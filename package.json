@@ -64,7 +64,7 @@
     "docs:check": "pnpm exec vitest run scripts/project-doc-site.spec.ts scripts/verify-doc-site-fragments.spec.ts scripts/verify-doc-site-table-filter.spec.ts && pnpm run docs:build",
     "docs:dev": "pnpm --filter @deepseek-ai/website run dev",
     "docs:preview": "pnpm --filter @deepseek-ai/website run preview",
-    "dsh": "node --import tsx/esm apps/cli/src/bin.ts",
+    "dsh": "node --heapsnapshot-near-heap-limit=1 --report-on-fatalerror --import tsx/esm apps/cli/src/bin.ts",
     "duplication": "jscpd --config .jscpd.json packages scripts",
     "gen-api-catalog": "tsx scripts/gen-api-catalog.ts",
     "gen-client-catalog": "tsx scripts/gen-client-catalog.ts",
