@@ -11,6 +11,8 @@ import { createTimestampFormatter, formatTimestamp } from './timestamp.ts'
 
 const PACKAGE_NAME = '@deepseek-ai/dsh-time-context'
 const SOURCE_NAME = 'time-context'
+const READING_OPEN = '<system-reminder>\n'
+const READING_CLOSE = '\n</system-reminder>'
 const READING = new RegExp(
   '^Time sampled while preparing turn (\\d+), step (\\d+): '
   + '(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:Z|[+-]\\d{2}:\\d{2})\\[[^\\]]+\\])\\n'
@@ -92,7 +94,12 @@ function validateReading(
     || typeof blockText !== 'string') {
     fail('time-context messages must contain exactly one text block')
   }
-  const match = READING.exec(blockText)
+  // The frame marks the reading as injected context; the snapshot section carries the reading without it.
+  const reading = blockText.startsWith(READING_OPEN) && blockText.endsWith(READING_CLOSE)
+    ? blockText.slice(READING_OPEN.length, -READING_CLOSE.length)
+    : undefined
+  if (reading === undefined) fail('time-context message must be one reading inside a <system-reminder> block')
+  const match = READING.exec(reading)
   if (match === null) fail('time-context message does not match the durable reading format')
   const turn = Number(match[1])
   const step = Number(match[2])
@@ -120,7 +127,7 @@ function validateReading(
     || section === undefined
     || Object.keys(section).length !== 2
     || section.name !== SOURCE_NAME
-    || section.text !== blockText) {
+    || section.text !== reading) {
     fail('time-context source must carry only the exact snapshot text, not request authority')
   }
   const renderedBrowserContext = match[4]
