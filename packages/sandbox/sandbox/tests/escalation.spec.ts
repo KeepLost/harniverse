@@ -98,13 +98,34 @@ describe('approveEscalation', () => {
     expect(seen[0]?.reason).toBe('escalate sandbox to workspace-write: the user asked to write in the workspace')
   })
 
-  it('a non-widening request fails closed with its own text and never asks', async () => {
+  it.each([
+    ['read-only', 'workspace-write'],
+    ['read-only', 'danger-full-access'],
+    ['workspace-write', 'danger-full-access'],
+  ] as const)('a weaker %s target keeps the effective %s mode without asking', async (requestedMode, effectiveMode) => {
+    const seen: unknown[] = []
+    const request = req({ requestedMode, effectiveMode })
+    await expect(approveEscalation(request, ingredients({ approver: approver('rejected', r => seen.push(r)) })))
+      .resolves.toBe(effectiveMode)
+    await expect(approveEscalation(request, ingredients({ approver: undefined, agent: undefined })))
+      .resolves.toBe(effectiveMode)
+    expect(seen).toEqual([])
+  })
+
+  it('the effective mode itself is a no-op that never asks', async () => {
+    const seen: unknown[] = []
+    await expect(approveEscalation(req({ requestedMode: 'read-only' }), ingredients({ approver: approver('allowed-once', r => seen.push(r)) })))
+      .resolves.toBe('read-only')
+    expect(seen).toEqual([])
+  })
+
+  it('an unknown target or effective mode fails closed with its own text and never asks', async () => {
     const seen: unknown[] = []
     const spy = ingredients({ approver: approver('allowed-once', r => seen.push(r)) })
-    await expect(approveEscalation(req({ requestedMode: 'read-only' }), spy))
-      .rejects.toThrow(/not strictly wider than this call's current "read-only" mode/)
-    await expect(approveEscalation(req({ requestedMode: 'workspace-write', effectiveMode: 'danger-full-access' as never }), spy))
-      .rejects.toThrow(/not strictly wider/)
+    await expect(approveEscalation(req({ requestedMode: 'unknown-mode' }), spy))
+      .rejects.toThrow('unsupported sandbox escalation from "read-only" to "unknown-mode"')
+    await expect(approveEscalation(req({ requestedMode: 'read-only', effectiveMode: 'unknown-mode' as never }), spy))
+      .rejects.toThrow('unsupported sandbox escalation from "unknown-mode" to "read-only"')
     expect(seen).toEqual([])
   })
 
