@@ -480,6 +480,11 @@
       name: '@deepseek-ai/dsh-repeat-tool-reminder'
       config:
         thresholds: [3, 5, 8]
+        # Bookkeeping updates between repeated calls must not hide a loop.
+        exclude: [todo_write, update_goal]
+        # Waiting for a background job or a user answer changes state, so a
+        # repeat after one is not a loop.
+        restartCountAfter: [job_output, ask_user_question]
         argumentsPreviewChars: 500
 
     # The Web seam and official search providers stay available for explicit

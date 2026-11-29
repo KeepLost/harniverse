@@ -13,17 +13,19 @@
     thresholds: [3, 5, 8]        # default; consecutive counts that trigger a reminder
     include: []                  # tool-name patterns to track; empty ⇒ all tools
     exclude: [todo_write]        # tool-name patterns transparent to the chain
+    restartCountAfter: [job_output] # successful calls to these tools end the count without counting
     argumentsPreviewChars: 500   # default; cap on arguments quoted in the detailed reminder
 ```
 
 插件加载时，`thresholds` 会对错误配置快速失败：空列表、非整数、小于 2 的值或重复值都会抛出错误，绝不静默回退到默认值；`argumentsPreviewChars` 同样只接受大于等于 1 的整数。系统会将列表按升序规范化；第一个阈值只发送简短的通用提醒，后续每个阈值都会发送详细版本，列出工具、连续次数和规范参数。参数内容截取前 `argumentsPreviewChars` 个字符，并附带省略字符数标记，避免循环中的 `write`／`edit` 载荷无限制进入下一次请求（链键始终比较完整的规范字符串；此上限只约束提醒，不影响检测）。
 
-`include`／`exclude` 条目支持 `*` 通配符，并针对调用时实际存在的工具执行谓词判断，而不是引用注册表条目。因此，与当前任何已注册工具都不匹配的模式并非错误（未加载 MCP 工具的部署中，`exclude: [mcp_*]` 仍然有效）；这与 `toolOrder` 的引用目标检查不同。
+`include`／`exclude`／`restartCountAfter` 条目支持 `*` 通配符，并针对调用时实际存在的工具执行谓词判断，而不是引用注册表条目。因此，与当前任何已注册工具都不匹配的模式并非错误（未加载 MCP 工具的部署中，`exclude: [mcp_*]` 仍然有效）；这与 `toolOrder` 的引用目标检查不同。
 
 ## 链语义
 
 链键为「`(tool name, canonical arguments)`」：规范化过程会对键进行深度排序，然后执行 `JSON.stringify`，因此仅属性顺序不同的参数对象会视为相同。若某次调用与上一条受跟踪调用相同，该 agent 的连续计数器递增；换成另一条受跟踪调用则重置为 1。
 
+- **`restartCountAfter` 调用会结束链。** 与 `restartCountAfter` 匹配的成功调用会在应用 `include`／`exclude` 之前删除该 agent 的链，且自身不计数，因此 `list → job_output → list` 不算重复；失败的调用则与其他调用一样计数。`dsh` 基础 bundle 列出了 `job_output` 与 `ask_user_question`。
 - **不受跟踪的调用对链透明。** 被 `include`／`exclude` 排除的调用既不递增计数器，也不重置计数器；因此，`grep X → todo_write → grep X` 仍算作连续两次 `grep X`，即使 `todo_write` 已被排除。这正是排除机制的价值：循环中穿插的记录类工具不能掩盖循环。
 - **被拒绝的调用也计数。** 检测位于 `tools/post-execute`；即便调用被 `tools/pre-execute` 监听器拒绝，该事件也会运行。模型反复尝试被拒绝的调用，恰恰是需要打断的循环。
 - **忽略内部子调用和没有 agent 的调用。** 带有 `exec.parent` 的调用（例如 `run_code` 程序内部调用的工具）既不递增也不重置链，只有模型直接发起的调用才计数；没有 agent 的调用没有需要提醒的模型，也没有可作为键的活跃 agent 对象。
@@ -86,5 +88,6 @@ The repeated calls are not making progress. Do not call this tool with these exa
 - **压缩（compaction）不会重置链**：跨越压缩检查点的链会继续计数。
 - **仅提供建议**：尚未实现达到较高阈值后升级为 `block`，但 `PostToolDecision` 已支持阻止调用。
 - **subagent 之间不共享链**：链始终按 agent 隔离；即使父 agent 与其 subagent 重复相同调用，也不会合并计数。
-- **合理的幂等轮询超过阈值后仍会收到提醒**：可通过 `thresholds`／`exclude` 配置释放压力。
+- **合理的幂等轮询超过阈值后仍会收到提醒**：除非其工具已列入 `restartCountAfter`——可通过 `thresholds`／`exclude`／`restartCountAfter` 配置释放压力。
+- **`restartCountAfter` 只匹配工具名**：列出 `job_output` 也会让重复的非阻塞读取（未设置 `wait`）不再收到提醒，而 jobs 提示词本就不鼓励这种读取。
 - **超过最高阈值后链不再提醒**：提醒只在精确达到所配置的次数时触发，超过后不会继续发送。
