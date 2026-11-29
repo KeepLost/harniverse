@@ -411,7 +411,7 @@ async create(agent: Agent, request: CreateWorktreeRequest = {}, signal?: AbortSi
 
 Types: [Agent](core.md)
 
-Source: [`packages/workspace/worktree/src/index.ts:60`](../../packages/workspace/worktree/src/index.ts)
+Source: [`packages/workspace/worktree/src/index.ts:61`](../../packages/workspace/worktree/src/index.ts)
 
 <a id="workspace-events"></a>
 

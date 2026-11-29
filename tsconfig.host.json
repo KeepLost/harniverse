@@ -284,6 +284,7 @@
     { "path": "./packages/sandbox/execution-descriptor" },
     { "path": "./packages/sandbox/sandbox-local" },
     { "path": "./packages/sandbox/sandbox-policy" },
+    { "path": "./packages/sandbox/sandbox-policy-git" },
     { "path": "./packages/sandbox/sandbox-windows-acl" },
     { "path": "./packages/vm/vm" },
     { "path": "./packages/vm/exec-world-settings" },
