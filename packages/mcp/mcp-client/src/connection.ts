@@ -1,8 +1,9 @@
 /**
  * Connection supervisor: owns the MCP client/transport generations for one
  * plugin instance, keeps the harness tool registry in sync with the live
- * generation, and — when the connection drops — restarts the configured
- * server with bounded exponential backoff.
+ * generation, and — when the connection drops or the server no longer knows
+ * its Streamable HTTP session — restarts the configured server with bounded
+ * exponential backoff.
  *
  * One outage shares one attempt budget (`maxAttempts` consecutive failed
  * attempts, delays doubling from `initialDelayMs` up to `maxDelayMs`). A
@@ -11,6 +12,11 @@
  * even one whose connects briefly succeed — still exhausts the cap instead of
  * restarting forever. Exhaustion unregisters the server's tools and stops;
  * disposal (including HMR) is the only way back from that state.
+ *
+ * A server that rejects a request for its session expires the generation: the
+ * generation stays current and open for the reconnect delay, so every request
+ * receives its own answer, and a tool call the server refused did not run and
+ * is sent once more on the replacement.
  *
  * @module
  */
@@ -26,12 +32,14 @@ import { boundedResourceResult, MAX_RESOURCE_RESULT_BYTES } from '@deepseek-ai/d
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { oauthConfigOf } from './oauth-options.ts'
 import { McpAuthorizationRequired } from './oauth-errors.ts'
+import { NEVER_ABORTED } from './oauth-request.ts'
 import { createOAuthSession, credentialsStoreOf } from './oauth-session.ts'
 import type { McpConnectionOAuth, McpOAuthAuthorizationState, McpOAuthSession } from './oauth-session.ts'
 import { mcpOAuthServerKey } from './oauth-store.ts'
+import { eventStreamRefused, McpSessionRefused, replacementWithin, sessionRejected } from './session-expiry.ts'
 import { createTransport } from './transport.ts'
 import { cursorGuard, listToolDescriptors, publicToolName, RawCallToolResultSchema, syncTools } from './tools.ts'
-import type { McpToolDescriptor, ToolBridgeOptions, ToolDisposers } from './tools.ts'
+import type { McpCallRecovery, McpToolDescriptor, ToolBridgeOptions, ToolDisposers } from './tools.ts'
 import type { ServerContext } from './server-context.ts'
 import type { Config } from './index.ts'
 
@@ -195,7 +203,10 @@ export interface SharedConnection extends ServerContext {
   resourceUris(): string[]
   /** Sorted URI templates from the same last successful inventory. */
   resourceTemplates(): string[]
-  /** One raw `tools/call` routed through the current generation. */
+  /**
+   * One raw `tools/call` routed through the current generation. A call the
+   * server refuses for its session is sent once more on the replacement.
+   */
   callTool(rawName: string, args: Record<string, unknown>, exec: { signal?: AbortSignal }): Promise<unknown>
   /** Observe inventory/connection changes; the disposer removes the listener. */
   subscribe(listener: () => void): () => void
@@ -266,6 +277,14 @@ function supervise(
   /** Live tool registrations owned by this server; only {@link enqueueSync} and dispose swap it. */
   let disposers: ToolDisposers = new Map()
   let reconnectTimer: NodeJS.Timeout | undefined
+  /** Closes an expired generation once no reconnect follows it. */
+  let releaseTimer: NodeJS.Timeout | undefined
+  /**
+   * The generation whose session the server rejected and the outcome its
+   * waiters receive; it stays current and open until the reconnect timer
+   * releases it, and the record leaves once the attempt replacing it settles.
+   */
+  let expired: { generation: Client; replacement: PromiseWithResolvers<boolean> } | undefined
   /** Consecutive failed connection attempts within the current outage. */
   let failedAttempts = 0
   /** When the current generation finished connect + initial sync; undefined while down. */
@@ -361,7 +380,10 @@ function supervise(
       } else if (mode === 'shared') {
         toolInventory = await listToolDescriptors(generation, config.serverName, () => isCurrent(generation))
       } else {
-        disposers = await syncTools(generation, ctx, syncOpts, disposers, () => isCurrent(generation), (next) => {
+        const recovery: McpCallRecovery = {
+          resend: (error, rawName, args, exec) => sendAgain(generation, error, rawName, args, exec.signal),
+        }
+        disposers = await syncTools(generation, ctx, { ...syncOpts, recovery }, disposers, () => isCurrent(generation), (next) => {
           disposers = next
           if (JSON.stringify(previousNames) !== JSON.stringify([...next.keys()])) notify()
         }, authorizationError)
@@ -432,9 +454,13 @@ function supervise(
     }
   }
 
+  /** Whether a failed re-sync of `generation` is reported: an expired generation has its reconnect pending. */
+  const reSyncIsReported = (generation: Client): boolean => !disposed && expired?.generation !== generation
+
   /** One disconnect decision per generation: the isCurrent guard makes racing close/error signals idempotent. */
   function generationDown(generation: Client): void {
-    if (!isCurrent(generation)) return
+    // The reconnect timer closes a generation whose session expired; its reconnect is already scheduled.
+    if (!isCurrent(generation) || expired?.generation === generation) return
     client = undefined
     clientClosed = undefined
     // A session waiting for authorization owns the downtime: no attempt can
@@ -446,6 +472,114 @@ function supervise(
     }
     scheduleReconnect()
     notify()
+  }
+
+  /**
+   * The server refused a request of the current, connected `generation` for its
+   * session: schedule the reconnect, and keep the generation current and open
+   * until it fires. Requests the server still answers return, each refused one
+   * rejects by itself, and a tool call among them is sent once more on the
+   * replacement. Called once per generation: scheduling the reconnect clears
+   * its connected state, so its error handler ignores what the server reports next.
+   */
+  function expire(generation: Client): void {
+    const record = { generation, replacement: Promise.withResolvers<boolean>() }
+    expired = record
+    scheduleReconnect()
+    if (reconnectTimer === undefined) {
+      // No reconnect follows: the calls learn so now, while the generation itself closes on a later turn, after the
+      // refused request rejected with its own error.
+      record.replacement.resolve(false)
+      releaseTimer = setTimeout(() => {
+        releaseTimer = undefined
+        settleReplacement(false)
+        settling = release(generation)
+      }, 0)
+      releaseTimer.unref()
+    }
+    notify()
+  }
+
+  /**
+   * Close a generation whose session expired. Requests still awaiting its answer fail once with the closure reason.
+   * @param generation - The expired generation, still current.
+   */
+  async function release(generation: Client): Promise<void> {
+    client = undefined
+    clientClosed = undefined
+    try { await generation.close() } catch { /* transport already gone */ }
+  }
+
+  /** Answer the calls refused by the expired generation with how the attempt replacing it ended. */
+  function settleReplacement(connected: boolean): void {
+    expired?.replacement.resolve(connected)
+    expired = undefined
+  }
+
+  /** The generation a new request goes out on: the connected one, or an expired one during its reconnect delay. */
+  function reachable(): Client | undefined {
+    const generation = client
+    return generation === undefined || (connectedAt === undefined && expired?.generation !== generation) ? undefined : generation
+  }
+
+  /** One raw `tools/call` on a generation, bounded by the configured timeout and the caller's signal. */
+  function rawCall(generation: Client, rawName: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+    return generation.request(
+      { method: 'tools/call', params: { name: rawName, arguments: args } },
+      RawCallToolResultSchema,
+      { timeout: config.toolCallTimeoutMs, ...signal !== undefined ? { signal } : {} },
+    )
+  }
+
+  /**
+   * The failure to report when the server refused a request sent on `generation` for its session.
+   * @returns The refusal, or undefined for any other rejection.
+   */
+  function refusal(generation: Client, error: unknown): McpSessionRefused | undefined {
+    return expired?.generation === generation && sessionRejected(error) ? new McpSessionRefused(expired.replacement.promise) : undefined
+  }
+
+  /**
+   * Send a call the server refused for its session once more, on the connection that replaces the refused one.
+   * @param generation - The generation the first attempt went out on.
+   * @param error - The first attempt's rejection.
+   * @param rawName - The refused call's upstream tool name.
+   * @param args - The refused call's arguments, sent unchanged.
+   * @param signal - Cancellation of the refused call.
+   * @returns The second attempt's raw result. Rejects with `error` when the server did not refuse the request for
+   *   its session, and with the not-run failure when no replacement connection serves the tool in time.
+   */
+  async function sendAgain(
+    generation: Client,
+    error: unknown,
+    rawName: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    const refused = refusal(generation, error)
+    // Any other rejection is the call's own failure.
+    if (refused === undefined) throw error
+    const replaced = await replacementWithin(refused, signal ?? NEVER_ABORTED, config.toolCallTimeoutMs)
+    const successor = reachable()
+    const listed = inventoryNames().includes(publicToolName(config.serverName, rawName))
+    // The replacement serves the call only while it is still current and still lists the tool.
+    if (!replaced || successor === undefined || !listed) throw refused
+    try {
+      return await rawCall(successor, rawName, args, signal)
+    } catch (again) {
+      const second = refusal(successor, again)
+      if (second !== undefined) throw second
+      throw again
+    }
+  }
+
+  /** One raw call on a generation; a call the server refuses for its session is sent once more on the replacement. */
+  async function callOn(generation: Client, rawName: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+    try {
+      return await rawCall(generation, rawName, args, signal)
+    } catch (error) {
+      return await sendAgain(generation, error, rawName, args, signal)
+    }
   }
 
   /** Wait for the transport-owned close signal without letting a broken transport wedge teardown forever. */
@@ -498,7 +632,9 @@ function supervise(
     ctx.logger.warn(`${label}: ${action} in ${delayMs}ms (attempt ${failedAttempts}/${policy.maxAttempts})`)
     reconnectTimer = setTimeout(() => {
       reconnectTimer = undefined
-      settling = connectGeneration(false)
+      // Only a generation whose session expired is still current here; it closes before its replacement connects.
+      const stale = expired
+      settling = stale === undefined ? connectGeneration(false) : release(stale.generation).then(() => connectGeneration(false))
     }, delayMs)
     // An armed reconnect timer must never hold the process open on its own.
     reconnectTimer.unref()
@@ -532,6 +668,20 @@ function supervise(
       // established generation can transition down directly from this signal.
       if (attemptSettled) generationDown(generation)
     }
+    generation.onerror = (error) => {
+      // Before the initial sync completes, and on a connection without a session id, these statuses are ordinary answers.
+      if (!isCurrent(generation) || connectedAt === undefined || generation.transport?.sessionId === undefined) return
+      if (sessionRejected(error)) {
+        expire(generation)
+        return
+      }
+      if (eventStreamRefused(error)) {
+        // A ping the server refuses for its session reports through this handler; any other outcome changes nothing.
+        void generation.ping({ timeout: config.toolCallTimeoutMs }).catch(() => {
+          /* the probe's failure reports through onerror */
+        })
+      }
+    }
     // Registered before connect so a list change during the initial sync is
     // queued behind it rather than dropped.
     generation.setNotificationHandler(
@@ -544,7 +694,7 @@ function supervise(
         } catch (error) {
           // Fetch-phase failure: the previous generation is still registered
           // and `disposers` still owns it — keep serving the last good list.
-          if (!disposed) ctx.logger.error(`${label}: tool re-sync failed: ${String(error)}`)
+          if (reSyncIsReported(generation)) ctx.logger.error(`${label}: tool re-sync failed: ${String(error)}`)
         }
       },
     )
@@ -556,7 +706,7 @@ function supervise(
         try {
           await enqueueSync(generation)
         } catch (error) {
-          if (!disposed) ctx.logger.error(`${label}: resource re-sync failed: ${String(error)}`)
+          if (reSyncIsReported(generation)) ctx.logger.error(`${label}: resource re-sync failed: ${String(error)}`)
         }
       },
     )
@@ -587,6 +737,7 @@ function supervise(
     } catch (error) {
       if (firstAttemptError === undefined) firstAttemptError = error
       lastError = error
+      settleReplacement(false)
       // Disposal clears current ownership before it closes the generation, so
       // only a live supervisor reports an attempt failure.
       if (isCurrent(generation)) ctx.logger.warn(`${label}: connection attempt failed: ${String(error)}`)
@@ -607,13 +758,14 @@ function supervise(
       if (!attached) closed.resolve()
     }
     attemptSettled = true
-    if (hasClosed()) {
+    if (hasClosed() || !isCurrent(generation)) {
+      settleReplacement(false)
       generationDown(generation)
       return
     }
-    if (!isCurrent(generation)) return
     serverInstructions = instructions
     connectedAt = Date.now()
+    settleReplacement(true)
     notify()
     if (failedAttempts > 0) ctx.logger.info(`${label}: reconnected and re-synced tools (attempt ${failedAttempts}/${policy.maxAttempts})`)
   }
@@ -670,48 +822,51 @@ function supervise(
     callTool(rawName: string, args: Record<string, unknown>, exec: { signal?: AbortSignal }): Promise<unknown> {
       const waiting = authorizationError()
       if (waiting !== undefined) return Promise.reject(waiting)
-      const generation = client
-      if (!generation || connectedAt === undefined) return Promise.reject(new Error(`${label}: server is disconnected`))
-      return generation.request(
-        { method: 'tools/call', params: { name: rawName, arguments: args } },
-        RawCallToolResultSchema,
-        { timeout: config.toolCallTimeoutMs, ...exec.signal !== undefined ? { signal: exec.signal } : {} },
-      )
+      const generation = reachable()
+      if (generation === undefined) return Promise.reject(new Error(`${label}: server is disconnected`))
+      return callOn(generation, rawName, args, exec.signal)
     },
     resources: {
       async request(request, exec): Promise<JsonValue> {
         const waiting = authorizationError()
         if (waiting !== undefined) throw waiting
-        const generation = client
-        if (!generation || connectedAt === undefined) throw new Error(`${label}: server is disconnected`)
+        const generation = reachable()
+        if (generation === undefined) throw new Error(`${label}: server is disconnected`)
         const options = { signal: exec.signal, timeout: config.toolCallTimeoutMs }
-        switch (request.method) {
-          case 'resources/list':
-            return boundedResourceResult(await generation.listResources(
-              request.cursor === undefined ? undefined : { cursor: request.cursor }, options,
-            )) as JsonValue
-          case 'resources/templates/list':
-            return boundedResourceResult(await generation.listResourceTemplates(
-              request.cursor === undefined ? undefined : { cursor: request.cursor }, options,
-            )) as JsonValue
-          case 'resources/read':
-            return boundedResourceResult(await generation.readResource({ uri: request.uri }, options)) as JsonValue
-          /* v8 ignore next 2 -- resource requests are the closed, typed tool operation union */
-          default:
-            return assertNever(request)
+        try {
+          switch (request.method) {
+            case 'resources/list':
+              return boundedResourceResult(await generation.listResources(
+                request.cursor === undefined ? undefined : { cursor: request.cursor }, options,
+              )) as JsonValue
+            case 'resources/templates/list':
+              return boundedResourceResult(await generation.listResourceTemplates(
+                request.cursor === undefined ? undefined : { cursor: request.cursor }, options,
+              )) as JsonValue
+            case 'resources/read':
+              return boundedResourceResult(await generation.readResource({ uri: request.uri }, options)) as JsonValue
+            /* v8 ignore next 2 -- resource requests are the closed, typed tool operation union */
+            default:
+              return assertNever(request)
+          }
+        } catch (error) {
+          // A request the server refused for its session did not run and is not sent again.
+          const refused = refusal(generation, error)
+          if (refused !== undefined) throw refused
+          throw error
         }
       },
     },
     async dispose(): Promise<void> {
       disposed = true
+      settleReplacement(false)
       oauth?.dispose()
       serverInstructions = ''
       discoveredResourceUris = []
       discoveredResourceTemplates = []
-      if (reconnectTimer !== undefined) {
-        clearTimeout(reconnectTimer)
-        reconnectTimer = undefined
-      }
+      for (const timer of [reconnectTimer, releaseTimer]) clearTimeout(timer)
+      reconnectTimer = undefined
+      releaseTimer = undefined
       const current = client
       const currentClosed = clientClosed
       client = undefined

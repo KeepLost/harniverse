@@ -1,27 +1,34 @@
 /**
  * Tests for the mcp-client connection supervisor: crash-driven reconnection
  * with bounded backoff, generation-safe tool re-registration, the failure
- * cap, the stability-window budget reset, and disposal stopping reconnection.
+ * cap, the stability-window budget reset, disposal stopping reconnection,
+ * and recovery after the server forgets a Streamable HTTP session.
  * Isolated file so vi.mock of the MCP SDK doesn't pollute other test suites.
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
+import type { ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import { CallId } from '@deepseek-ai/dsh-llm'
 import type { Config } from '@deepseek-ai/dsh-mcp-client'
+import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js'
+import { StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 
 // ---- Mock MCP SDK ----
 
 // vi.mock factories are hoisted above every import/const, so the mock fns and
 // class must be created inside vi.hoisted to exist when the factories run.
-const { mockConnect, mockClose, mockListTools, mockCallTool, mockSetNotificationHandler, MockClient, instances } = vi.hoisted(() => {
+const {
+  mockConnect, mockClose, mockListTools, mockCallTool, mockPing, mockSetNotificationHandler, MockClient, instances,
+} = vi.hoisted(() => {
   const mockConnect = vi.fn<() => Promise<void>>()
   const mockClose = vi.fn<() => Promise<void>>()
   const mockListTools = vi.fn<(_params?: Record<string, unknown>) => Promise<unknown>>()
   const mockCallTool = vi.fn<(
     _params?: Record<string, unknown>, _compatibilitySchema?: unknown, _options?: unknown,
   ) => Promise<unknown>>()
+  const mockPing = vi.fn<() => Promise<unknown>>()
   const mockSetNotificationHandler = vi.fn()
   const mockRequest = vi.fn(async (
     request: { method: string; params?: Record<string, unknown> },
@@ -34,8 +41,11 @@ const { mockConnect, mockClose, mockListTools, mockCallTool, mockSetNotification
   })
   class MockClient {
     onclose: (() => void) | undefined
+    onerror: ((error: Error) => void) | undefined
+    transport: { sessionId?: string } | undefined
     connect = mockConnect
     close = mockClose
+    ping = mockPing
     request = mockRequest
     setNotificationHandler = mockSetNotificationHandler
     getInstructions = () => undefined
@@ -46,7 +56,7 @@ const { mockConnect, mockClose, mockListTools, mockCallTool, mockSetNotification
     constructor() { instances.push(this) }
   }
   const instances: MockClient[] = []
-  return { mockConnect, mockClose, mockListTools, mockCallTool, mockSetNotificationHandler, MockClient, instances }
+  return { mockConnect, mockClose, mockListTools, mockCallTool, mockPing, mockSetNotificationHandler, MockClient, instances }
 })
 
 vi.mock('@modelcontextprotocol/sdk/client/index.js', () => ({
@@ -57,7 +67,9 @@ vi.mock('@modelcontextprotocol/sdk/client/stdio.js', () => ({
   StdioClientTransport: vi.fn(),
 }))
 
-vi.mock('@modelcontextprotocol/sdk/client/streamableHttp.js', () => ({
+// The transport is replaced; the error class stays real so a spec can report the SDK's own shapes.
+vi.mock('@modelcontextprotocol/sdk/client/streamableHttp.js', async importOriginal => ({
+  ...await importOriginal<typeof import('@modelcontextprotocol/sdk/client/streamableHttp.js')>(),
   StreamableHTTPClientTransport: vi.fn(),
 }))
 
@@ -65,10 +77,14 @@ vi.mock('@modelcontextprotocol/sdk/client/streamableHttp.js', () => ({
 // mocked SDK even through a static import.
 import { apply } from '@deepseek-ai/dsh-mcp-client/src/index.ts'
 import { RECONNECT_DEFAULTS, resolveReconnectPolicy, startConnection } from '@deepseek-ai/dsh-mcp-client/src/connection.ts'
+import type { ReconnectConfig } from '@deepseek-ai/dsh-mcp-client/src/connection.ts'
 
 // ---- Helpers ----
 
 const testToolSignal = new AbortController().signal
+
+/** The mocked SDK client, as the specs below handle it. */
+type Mock = InstanceType<typeof MockClient>
 
 async function mountRegistry(): Promise<Context> {
   const ctx = new Context()
@@ -124,6 +140,37 @@ function nextCallId(): CallId {
   return CallId(`reconnect-${++callSeq}`)
 }
 
+function httpConfig(reconnect?: Config['reconnect']): Config {
+  return {
+    transport: 'streamable-http',
+    serverName: 'srv',
+    url: 'http://127.0.0.1:1/mcp',
+    headers: {},
+    toolCallTimeoutMs: 60_000,
+    failOnStartupError: false,
+    ...reconnect === undefined ? {} : { reconnect },
+  }
+}
+
+/** The error the Streamable HTTP transport reports for a POST the server answered with `status` and `body`. */
+function postRejected(status: number, body = 'Session not found'): StreamableHTTPError {
+  return new StreamableHTTPError(status, `Error POSTing to endpoint: ${body}`)
+}
+
+/** The error the SDK reports when its own reconnect of the event stream is refused. */
+function streamRefused(): Error {
+  return new Error('Failed to reconnect SSE stream: Streamable HTTP error: Failed to open SSE stream: Not Found')
+}
+
+/** What a call the server refused for its session reports when it was not sent again. */
+const NOT_RUN = 'MCP server session expired; this call was not run. A new call may succeed after the client reconnects. State the server kept for the expired session may be lost.'
+/** The rejection the SDK reports for a request whose caller cancelled it. */
+const CANCELLED = 'MCP error -32001: AbortError: This operation was aborted'
+/** The rejection the SDK reports for a request still pending when its connection closed. */
+const CLOSED = 'MCP error -32000: Connection closed'
+/** Reconnect delays no test waits out with a real timer; such a test advances fake timers instead. */
+const WAITING = { initialDelayMs: 10_000, maxDelayMs: 10_000, maxAttempts: 5 }
+
 // ---- Tests ----
 
 describe('reconnect supervisor', () => {
@@ -139,6 +186,7 @@ describe('reconnect supervisor', () => {
     })
     mockListTools.mockResolvedValue(listing('remote'))
     mockCallTool.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] })
+    mockPing.mockResolvedValue({})
     ctx = await mountRegistry()
   })
 
@@ -476,6 +524,230 @@ describe('reconnect supervisor', () => {
     const staleHandler = mockSetNotificationHandler.mock.calls[0]![1] as () => Promise<void>
     await staleHandler()
     expect(mockListTools).toHaveBeenCalledTimes(listCalls)
+  })
+
+  // ---- Session expiry ----
+
+  /** Connect over HTTP, then give the generation the session id the expiry handling requires. */
+  async function connectWithSession(
+    reconnect: ReconnectConfig = WAITING,
+  ): Promise<{ handle: ReturnType<typeof startConnection>; expired: Mock }> {
+    const handle = startConnection(ctx, httpConfig(reconnect), resolveReconnectPolicy(reconnect, 'test'))
+    await handle.ready
+    const expired = instances[0]!
+    expired.transport = { sessionId: 'session-1' }
+    return { handle, expired }
+  }
+
+  function callRemote(signal: AbortSignal = testToolSignal): Promise<ToolExecutionResult> {
+    return ctx.tools.execute({ name: 'mcp__srv__remote', arguments: { key: 'value' }, callId: nextCallId(), signal })
+  }
+
+  /** Refuse the next call on `client` for its session the way the SDK does: `onerror` first, then the request. */
+  function refuseNextCall(client: Mock): void {
+    mockCallTool.mockImplementationOnce(() => {
+      const error = postRejected(404)
+      client.onerror?.(error)
+      return Promise.reject(error)
+    })
+  }
+
+  /** Run the notification handler registered at `index` of the current generation. */
+  function notify(index: number): Promise<void> {
+    return (mockSetNotificationHandler.mock.calls[index]![1] as () => Promise<void>)()
+  }
+
+  it('reconnects once when a connection whose session expired also reports that it closed', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const { handle, expired } = await connectWithSession({ initialDelayMs: 5, maxDelayMs: 40, maxAttempts: 2 })
+      const { errors } = captureLogs(ctx)
+      expired.onerror?.(postRejected(404))
+      expired.onclose?.()
+      expect(handle.connected()).toBe(false)
+
+      await vi.advanceTimersByTimeAsync(5)
+      await vi.waitFor(() => { expect(handle.connected()).toBe(true) })
+      expect(instances).toHaveLength(2)
+      expect(mockConnect).toHaveBeenCalledTimes(2)
+      expect(errors).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('sends again every call the server refuses before the reconnect delay ends, and keeps a call waiting while the expired connection re-syncs', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const { handle, expired } = await connectWithSession()
+      refuseNextCall(expired)
+      const waited = callRemote()
+      await vi.waitFor(() => { expect(handle.connected()).toBe(false) })
+      // A call that starts meanwhile goes out on the expired connection too.
+      refuseNextCall(expired)
+      const meanwhile = callRemote()
+      await vi.waitFor(() => { expect(mockCallTool).toHaveBeenCalledTimes(2) })
+      // A listing the expired connection completes meanwhile does not publish connected.
+      await notify(0)
+      expect(mockListTools).toHaveBeenCalledTimes(2)
+      expect(handle.connected()).toBe(false)
+
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect((await waited).isError).toBe(false)
+      expect((await meanwhile).isError).toBe(false)
+      expect(handle.connected()).toBe(true)
+      // The same request went to the expired connection and once to its replacement.
+      expect(mockCallTool.mock.calls.map(call => call[0])).toEqual([
+        { name: 'remote', arguments: { key: 'value' } }, { name: 'remote', arguments: { key: 'value' } },
+        { name: 'remote', arguments: { key: 'value' } }, { name: 'remote', arguments: { key: 'value' } },
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not send again a call in flight when another request meets the expired session', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const { handle, expired } = await connectWithSession({ initialDelayMs: 5, maxDelayMs: 40, maxAttempts: 5 })
+      const pending: PromiseWithResolvers<unknown> = Promise.withResolvers()
+      mockCallTool.mockImplementationOnce(() => pending.promise)
+      const accepted = callRemote()
+      await vi.waitFor(() => { expect(mockCallTool).toHaveBeenCalledTimes(1) })
+      // The server accepted the call; what it refuses is the ping that follows a refused event stream.
+      expired.close = vi.fn(() => {
+        pending.reject(new McpError(ErrorCode.ConnectionClosed, 'Connection closed'))
+        return mockClose.call(expired)
+      })
+      mockPing.mockImplementationOnce(() => {
+        const error = postRejected(404)
+        expired.onerror?.(error)
+        return Promise.reject(error)
+      })
+      expired.onerror?.(streamRefused())
+      expect(mockPing).toHaveBeenCalledTimes(1)
+      expect(handle.connected()).toBe(false)
+
+      await vi.advanceTimersByTimeAsync(5)
+      expect((await accepted).error?.message).toBe(CLOSED)
+      await vi.waitFor(() => { expect(handle.connected()).toBe(true) })
+      expect(mockCallTool).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('asks the server with a ping after a refused event stream, and reconnects only when the ping meets an expired session', async () => {
+    const { handle, expired } = await connectWithSession()
+    // A server without an event stream refuses the GET while the session is alive.
+    expired.onerror?.(streamRefused())
+    await vi.waitFor(() => { expect(mockPing).toHaveBeenCalledTimes(1) })
+    expect(mockPing).toHaveBeenLastCalledWith({ timeout: 60_000 })
+    // A ping that fails for another reason says nothing about the session.
+    mockPing.mockRejectedValueOnce(new TypeError('fetch failed'))
+    expired.onerror?.(streamRefused())
+    await vi.waitFor(() => { expect(mockPing).toHaveBeenCalledTimes(2) })
+    expect(instances).toHaveLength(1)
+    expect(handle.connected()).toBe(true)
+
+    mockPing.mockImplementationOnce(() => {
+      const error = postRejected(404)
+      expired.onerror?.(error)
+      return Promise.reject(error)
+    })
+    expired.onerror?.(streamRefused())
+    expect(mockPing).toHaveBeenCalledTimes(3)
+    expect(handle.connected()).toBe(false)
+    await handle.dispose()
+  })
+
+  it('logs a re-sync failure of a live connection, but not of a connection whose session expired', async () => {
+    const { handle, expired } = await connectWithSession()
+    const { errors } = captureLogs(ctx)
+    const failNextListing = (error: Error): void => {
+      mockListTools.mockImplementationOnce(() => {
+        expired.onerror?.(error)
+        return Promise.reject(error)
+      })
+    }
+    failNextListing(new Error('listing failed'))
+    await notify(0)
+    failNextListing(new Error('listing failed'))
+    await notify(1)
+    expect(errors).toHaveLength(2)
+    expect(errors[0]).toContain('tool re-sync failed')
+    expect(errors[1]).toContain('resource re-sync failed')
+
+    expired.onerror?.(postRejected(404))
+    failNextListing(postRejected(404))
+    await notify(0)
+    failNextListing(postRejected(404))
+    await notify(1)
+    expect(errors).toHaveLength(2)
+    expect(handle.connected()).toBe(false)
+    await handle.dispose()
+  })
+
+  it('does not send a rejected call again after its caller cancelled it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const { expired } = await connectWithSession({ initialDelayMs: 5, maxDelayMs: 40, maxAttempts: 5 })
+      const caller = new AbortController()
+      mockCallTool.mockImplementationOnce(() => {
+        caller.abort()
+        const error = postRejected(404)
+        expired.onerror?.(error)
+        return Promise.reject(error)
+      })
+
+      expect((await callRemote(caller.signal)).error?.message).toBe(CANCELLED)
+      await vi.advanceTimersByTimeAsync(5)
+      await vi.waitFor(() => { expect(instances).toHaveLength(2) })
+      expect(mockCallTool).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('resolves calls refused by an expired session when the client is disposed, leaving no timer', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const { handle, expired } = await connectWithSession()
+      refuseNextCall(expired)
+      const refused = callRemote()
+      await vi.waitFor(() => { expect(handle.connected()).toBe(false) })
+      expect(vi.getTimerCount()).toBe(2)
+
+      await handle.dispose()
+      expect((await refused).error?.message).toBe(NOT_RUN)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('reports an expired session as a lost connection when reconnect is disabled', async () => {
+    const { errors } = captureLogs(ctx)
+    const { handle, expired } = await connectWithSession({ enabled: false })
+    expired.onerror?.(postRejected(404))
+    expect(errors.some(line => line.includes('connection lost and reconnect is disabled'))).toBe(true)
+    expect(ctx.tools.get('mcp__srv__remote')).toBeDefined()
+
+    // The expired connection is closed although no reconnect follows.
+    await vi.waitFor(() => { expect(mockClose).toHaveBeenCalledTimes(1) })
+    expect(mockConnect).toHaveBeenCalledTimes(1)
+    expect(handle.connected()).toBe(false)
+  })
+
+  it('ignores an error reported by a disposed connection', async () => {
+    const { handle, expired } = await connectWithSession()
+    await handle.dispose()
+    expired.onerror?.(postRejected(404))
+    expired.onerror?.(streamRefused())
+
+    expect(mockPing).not.toHaveBeenCalled()
+    expect(instances).toHaveLength(1)
+    expect(handle.connected()).toBe(false)
   })
 })
 

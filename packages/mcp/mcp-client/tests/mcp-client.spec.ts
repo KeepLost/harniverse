@@ -527,6 +527,16 @@ describe('tool execution', () => {
     expect('value' in result).toBe(false)
   })
 
+  it('reports a call whose request failed as an error result', async () => {
+    const client = createMockClient([{ name: 'unreachable', inputSchema: { type: 'object' } }])
+    client.callTool.mockRejectedValue(new Error('connection reset'))
+
+    await syncTools(client as never, ctx, defaultOpts, new Map())
+    const result = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('transport'), name: 'mcp__srv__unreachable', arguments: {} })
+
+    expect(result).toMatchObject({ isError: true, error: { message: 'connection reset' } })
+  })
+
   it('rejects tools that require task-based execution', async () => {
     const client = createMockClient([
       { name: 'task-only', inputSchema: { type: 'object' }, execution: { taskSupport: 'required' } },

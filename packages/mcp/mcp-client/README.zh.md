@@ -100,7 +100,7 @@ MCP 客户端桥接插件：连接外部 [Model Context Protocol](https://modelc
 - 资源请求：`resources.request` 在存活连接上路由 `resources/list`、`resources/templates/list` 与 `resources/read`（connected 守卫、`toolCallTimeoutMs` 超时、支持中止）并返回原始 JSON 值；由 `mcp-resources` 的工具渲染。Profile 成员可见性在该表面强制执行（见上）。
 - 规范成功值是 `{ content: JsonValue[], structuredContent? }`；完整的 JSON MCP 块会保留给编程调用方。受支持且已声明的 `outputSchema` 会验证 `structuredContent`；不受支持的 schema 词汇会回退为不受约束的 `JsonValue`。
 - Native／模型渲染保留现有文本投影：文本块以换行连接，图片、音频、资源和不受支持的块会变成占位符。
-- 断开／崩溃时：supervisor 以指数退避（`reconnect.initialDelayMs` 逐次翻倍，上限 `reconnect.maxDelayMs`）重启原始服务器配置，成功后重新执行发现——恢复的世代会替换前一个，因此工具既不会重复也不会泄漏。中断期间最后一个正常世代保持注册；针对它的调用在恢复前会失败。
+- 断开／崩溃时：supervisor 以指数退避（`reconnect.initialDelayMs` 逐次翻倍，上限 `reconnect.maxDelayMs`）重启原始服务器配置，成功后重新执行发现——恢复的世代会替换前一个，因此工具既不会重复也不会泄漏。中断期间最后一个正常世代保持注册；针对它的调用在恢复前会失败。远程服务器不再接受该连接的 Streamable HTTP 会话时——POST 请求被以 HTTP 404，或提到会话／服务器未初始化的 HTTP 400 拒绝，例如服务器重启之后——supervisor 按同样方式重连。过期的连接在重连延迟内保持打开，因此每个请求都会收到自己的应答：被服务器拒绝的调用没有执行，会在新连接上重发一次；重连开始时仍未收到应答的调用失败一次且不会重发；之后的调用使用新会话。
 - 重连按中断预算控制：连续失败达到 `reconnect.maxAttempts` 次后，该服务器的工具会被注销，重连停止，直到 HMR 重载或重启 Host。连接存活超过 `maxDelayMs` 会重置预算，因此偶尔崩溃的服务器可以无限恢复，而崩溃循环的服务器——即使短暂连接成功——仍会耗尽上限而非永远重启。
 - 重连状态在日志中对用户可见：reconnecting（warn，含尝试次数和延迟）、recovered（info）、最终失败和 disabled-loss（error）。dispose（资源释放）会取消任何待执行的重连。设置 `reconnect.enabled: false` 时，连接丢失后工具保持注册但调用失败，直到重载——即手动恢复行为。
 
@@ -134,7 +134,7 @@ MCP 客户端桥接插件：连接外部 [Model Context Protocol](https://modelc
 
 #### 模型看到的内容
 
-公开工具名称和 JSON 参数会保留在 assistant 历史中。文本结果块会以换行连接为一个保留的 Native 文本结果；图片、音频、资源和不受支持的块在其中变为简短占位符。它们的完整 JSON 块及可选结构化内容保留在执行局部的规范值中；MCP `isError` 会通过注册表的错误路径拒绝调用。配置了 OAuth 的服务器等待授权期间，其调用以 `MCP OAuth requires authorization: <reason>` 失败。
+公开工具名称和 JSON 参数会保留在 assistant 历史中。文本结果块会以换行连接为一个保留的 Native 文本结果；图片、音频、资源和不受支持的块在其中变为简短占位符。它们的完整 JSON 块及可选结构化内容保留在执行局部的规范值中；MCP `isError` 会通过注册表的错误路径拒绝调用。配置了 OAuth 的服务器等待授权期间，其调用以 `MCP OAuth requires authorization: <reason>` 失败。因 Streamable HTTP 会话过期而被服务器拒绝的调用没有执行：重连后它会重发一次，否则模型看到 `Error: MCP server session expired; this call was not run. A new call may succeed after the client reconnects. State the server kept for the expired session may be lost.`
 
 #### Token 影响
 
@@ -164,7 +164,7 @@ instructions 块受 `maxInstructionBytes`（默认 32 KiB）约束；重连退�
 - **无资源内容订阅**：`notifications/resources/list_changed` 会刷新 URI 与模板发现；不桥接 `resources/subscribe` 或单个资源内容通知。两个发现列表原子发布，失败时保留最后成功的列表。
 - **SDK 负责解码**：结果大小限制在传输层解码 JSON 后执行，约束保留与渲染结果，不约束 SDK 的临时接收内存。协议协商与不支持版本的拒绝由 SDK 负责；仅提供资源的服务器无需 tools capability。
 - **启动超时继承自 MCP SDK**：DSH 尚未公开连接／发现超时。每次 initialize 请求或分页 `tools/list` 请求都使用 SDK 默认的 60 秒，因此在初始同步完成期间，无响应的 server 或 cursor chain 可能同时延迟激活与 teardown。
-- **重连在传输关闭时触发**：崩溃的 stdio 子进程会触发重连；Streamable HTTP 失败通过每次请求以及 SDK 传输自身的 SSE（Server-Sent Events）流恢复机制暴露，因此不可达的 HTTP 服务器会按调用重试，而非由 supervisor 重新 spawn。
+- **重连在传输关闭或 Streamable HTTP 会话过期时触发**：崩溃的 stdio 子进程会触发重连；服务器因会话拒绝请求时（HTTP 404，或响应体提到会话或服务器未初始化的 HTTP 400）同样触发，并使用配置的重连预算。仅事件流 GET 被拒绝不改变任何状态：supervisor 发送一次 ping，只有 ping 也因会话被拒绝才开始重连。自身请求被服务器拒绝的工具调用没有执行，会在新连接上重发一次；它在新会话中执行，结果不带“服务器为旧会话保存的状态可能已丢失”的提示。重连被禁用、下一次连接尝试失败或耗时超过 `toolCallTimeoutMs`、该工具不再列出，或新会话同样被拒绝时，这次调用不会重发，而是以“模型看到的内容”一节引用的未执行消息失败。延迟结束时仍未收到应答的请求以 SDK 的连接关闭错误失败一次且不会重发，因此多个并行调用中一部分会重发，其余的失败一次。被拒绝的资源请求报告同样的未执行失败，不会重发。服务器以 HTTP 200 加 JSON-RPC 错误报告会话过期时无法识别。其他 HTTP 请求失败仍通过每次请求以及 SDK 传输自身的 SSE（Server-Sent Events）流恢复机制暴露，因此不可达的 HTTP 服务器会按调用重试，而非由 supervisor 重新 spawn。
 - **Native 非文本渲染有损**：图片、音频与资源载荷在模型上下文中会变成占位符，即使执行局部的规范值保留了其 JSON 块。更丰富的 Native 多媒体投影暂缓实现。
 - **不强制执行不受支持的 MCP 输出 schema**：已声明 schema 使用 harness 子集之外的词汇时，`structuredContent` 会回退到 `JsonValue`。
 - **独立行没有进程内授权路径**：`cordis.yml` 中带 `oauth` 的行只使用已存储在其 `serverName` 下的授权；设置页仅授权机群条目。
