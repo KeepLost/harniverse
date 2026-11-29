@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 
 /** One `tools/call` the fixture received. */
-export interface FixtureCall {
+interface FixtureCall {
   /** Session id the request carried. */
   readonly session: string | undefined
   /** Tool name sent on the wire. */
