@@ -16,10 +16,21 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { TodoItem } from '@deepseek-ai/dsh-session'
 // Type-only: resolves ctx.sessionProjections for the optional unit child.
 import type {} from '@deepseek-ai/dsh-session-projection'
-// The `todos` projection-key declaration lives in src/types.ts (its one home);
-// this re-export projects the type face onto the package root AND keeps the
-// module edge in the emitted index.d.ts, so aggregate programs consuming the
-// declarations still receive the SessionProjectionMap merge.
+import {
+  DEFAULT_MAX_REMINDER_CHARS,
+  DEFAULT_REMINDER_INTERVAL_STEPS,
+  installTodoReminder,
+  MIN_REMINDER_CHARS,
+  TODO_WRITE_TOOL_NAME,
+  todoItemSchema,
+} from './reminder.ts'
+// The `todos` and `todoReminder` projection-key declarations live in src/types.ts
+// (their one home); this re-export projects the type face onto the package root AND
+// keeps the module edge in the emitted index.d.ts, so aggregate programs consuming
+// the declarations still receive the SessionProjectionMap merge. The reminder source
+// is re-exported for the same reason: loading the package root must also load the
+// `MessageSourceMap` merge that reminder.ts declares.
+export type { TodoReminderSource } from './reminder.ts'
 export type * from './types.ts'
 
 export const name = 'tool-todo'
@@ -34,6 +45,16 @@ interface ContinuationState {
   initialized: boolean
   todos: TodoItem[] | undefined
   warned: boolean
+}
+
+/** Advisory stale-list reminder configuration. */
+export interface ReminderConfig {
+  /** Whether to inject stale-list update reminders on accepted steps; defaults to false. */
+  enabled?: boolean
+  /** Completed model steps (`assistant/message` events) between reminders; defaults to 64. */
+  intervalSteps?: number
+  /** Maximum characters in one complete model-visible reminder; defaults to 16384. */
+  maxReminderChars?: number
 }
 
 /** Model-facing todo tool configuration. */
@@ -52,6 +73,8 @@ export interface Config {
   autoContinueMessage?: string
   /** Maximum consecutive automatic continuation turns before the plugin stops. */
   maxAutoContinueTurns?: number
+  /** Optional stale-list update reminder policy; disabled by default until opted in. */
+  reminder?: ReminderConfig
 }
 
 /** Schemastery configuration for the todo tool consumer. */
@@ -60,6 +83,19 @@ export const Config: z<Config> = z.object({
   autoContinueIncomplete: z.boolean().default(false),
   autoContinueMessage: z.string().min(1).default('This is an automatic system-injected continuation, not a user request. Continue working on incomplete TODO items. If all TODO items are complete, mark every item `completed` before stopping.'),
   maxAutoContinueTurns: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(8),
+  reminder: z.object({
+    enabled: z.boolean().default(false),
+    intervalSteps: z.number()
+      .step(1)
+      .min(1)
+      .max(Number.MAX_SAFE_INTEGER)
+      .default(DEFAULT_REMINDER_INTERVAL_STEPS),
+    maxReminderChars: z.number()
+      .step(1)
+      .min(MIN_REMINDER_CHARS)
+      .max(Number.MAX_SAFE_INTEGER)
+      .default(DEFAULT_MAX_REMINDER_CHARS),
+  }).default({}),
 })
 
 const DESCRIPTION_HEAD =
@@ -133,16 +169,13 @@ function toTodoList(raw: { content: string; status: string }[], allowParallel: b
 
 /** Wire payload schema of the `todos` projection (whole list or pre-first-write null). */
 const todosProjectionSchema: ZodType<TodoItem[] | null> = zod.union([
-  zod.array(zod.object({
-    content: zod.string(),
-    status: zod.union([zod.literal('pending'), zod.literal('in_progress'), zod.literal('completed')]),
-  })),
+  zod.array(todoItemSchema),
   zod.null(),
 ])
 
 /**
  * Register the `todo_write` tool on `ctx.tools` and, when the session-projection seam is composed,
- * the `todos` unit.
+ * the `todos` unit and the opt-in reminder schedule.
  * @param ctx - registrant context carrying the tool registry.
  * @param config - deployment's explicit todo policy.
  */
@@ -245,7 +278,7 @@ export function apply(ctx: Context, config: Config): void {
     })
   })
   ctx.tools.register(defineTool({
-    name: 'todo_write',
+    name: TODO_WRITE_TOOL_NAME,
     description: describe(allowParallel),
     parameters: {
       todos: {
@@ -321,4 +354,17 @@ export function apply(ctx: Context, config: Config): void {
     },
     presentCall: args => ({ card: 'generic', title: 'Update todo list', kind: 'other', rawInput: args.todos }),
   }))
+
+  // The reminder schedule rides the same optional projection seam as the
+  // `todos` unit: nothing is registered until a composition opts in AND mounts
+  // the registry, so default and headless assemblies carry zero overhead.
+  const reminder = config.reminder
+  if (reminder?.enabled === true) {
+    ctx.inject(['sessionProjections', 'tools'], (reminderCtx) => {
+      installTodoReminder(reminderCtx, {
+        intervalSteps: reminder.intervalSteps ?? DEFAULT_REMINDER_INTERVAL_STEPS,
+        maxReminderChars: reminder.maxReminderChars ?? DEFAULT_MAX_REMINDER_CHARS,
+      })
+    })
+  }
 }

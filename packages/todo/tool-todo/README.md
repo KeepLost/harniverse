@@ -22,6 +22,8 @@ The flag moves the model-facing instruction and the accepted input together — 
 
 `autoContinueIncomplete` optionally queues a system-injected continuation at the awaited `agent/turn-stopping` boundary when the latest list still contains `pending` or `in_progress` items. It is represented as a `user/message` on the current Session surface for wire compatibility, but its source carries `form: 'system-injection'` and it is not a human user request. The default is `false`; shipped coding compositions enable it with the default message “This is an automatic system-injected continuation, not a user request. Continue working on incomplete TODO items. If all TODO items are complete, mark every item `completed` before stopping.” and an eight-turn consecutive cap. `autoContinueMessage` changes that message, and `maxAutoContinueTurns` changes the cap. A pending next-turn message suppresses the automatic enqueue, while a changed todo list or non-continuation user-role message resets the consecutive count.
 
+`reminder` optionally advises the model to reconcile a stale list. It is disabled by default (`enabled: false`), and a composition that leaves it there registers nothing for it: no projection unit, no listener, no tokens. When `reminder.enabled` is `true`, `intervalSteps` (default `64`) is the number of `assistant/message` events that must follow the latest unfinished `todo/write` or delivered reminder before the next accepted step receives one, and `maxReminderChars` (default `16384`) caps the complete model-visible reminder text by JavaScript string length. The Loader rejects a non-integer interval, an interval below one or beyond the safe-integer range, and a cap too small to retain the fixed guidance and the truncation notice (§ Stale-list reminder).
+
 ## Validation
 
 Beyond the schema's type/required/enum checks, `execute` rejects an empty or duplicate `content`, and any item key beyond `content`/`status` — an extended item shape (ids, nesting) fails loud instead of silently flattening, keeping the logged snapshot equal to what the model believes it wrote. How many tasks may be `in_progress` at once is the deployment's call (§ Configuration): a composition that chooses `true` permits parallel work (concurrent subagents, background commands) to mark several tasks simultaneously. Ordering and the discipline of keeping the list current are left to the model via the tool description.
@@ -32,7 +34,15 @@ The canonical result is `{ todos, counts: { pending, inProgress, completed } }`;
 
 ## Session projection
 
-When the composition mounts `ctx.sessionProjections` ([`@deepseek-ai/dsh-session-projection`](../../session/session-projection/README.md)), this package registers the `todos` projection unit under an injected child: `init` = `null` (no write yet), `apply` = take the whole list from each `todo/write` and retain it across turn boundaries (a later write replaces it; every other event returns the same state reference), `view` = identity, `stateVersion` = 2. The key merges into `SessionProjectionMap` here (via the Service Definition package's `/types` outlet); the framework drives the unit and carriers serve the value on the history tail page and the `session/projection` push frame. Compositions without the registry are unaffected.
+When the composition mounts `ctx.sessionProjections` ([`@deepseek-ai/dsh-session-projection`](../../session/session-projection/README.md)), this package registers the `todos` projection unit under an injected child: `init` = `null` (no write yet), `apply` = take the whole list from each `todo/write` and retain it across turn boundaries (a later write replaces it; every other event returns the same state reference), `view` = identity, `stateVersion` = 2. The key merges into `SessionProjectionMap` here (via the Service Definition package's `/types` outlet); the framework drives the unit and carriers serve the value on the history tail page and the `session/projection` push frame. Compositions without the registry are unaffected. The opt-in reminder schedule registers its own host-only unit under the same seam (§ Stale-list reminder).
+
+## Stale-list reminder
+
+With `reminder.enabled: true`, a reminder becomes due only when the latest `todo/write` holds at least one `pending` or `in_progress` item, at least `reminder.intervalSteps` later `assistant/message` events exist, and the calling agent's tool view still exposes `todo_write`. The plugin evaluates this after the downstream `agent/pre-step` listeners accept the step: a rejected step or an aborted signal adds nothing. The reminder never creates a list, changes todo state, blocks a step, or rejects a final answer.
+
+Every `todo/write` resets the count, and a replacement holding only `completed` items (or an empty one) disarms reminders until a later unfinished list is written. A delivered reminder resets the count again, so an unchanged list can produce another reminder only after a full interval.
+
+The session log is the scheduling authority. When reminders are enabled and the registry is composed, the package registers a host-only `todoReminder` projection unit that folds `todo/write`, its own `todo-reminder` messages, and `assistant/message` events. A reopened or checkpoint-restored Session therefore rebuilds the current writer-authored list and the cadence from the log without a second authoritative todo copy or a new session event. The unit publishes nothing: its wire value is always `undefined`, so no `session/projection` frame or summary row carries it and clients read the key as capability absence. An unreadable persisted schedule (a corrupt checkpoint row) disarms reminders until the next `todo/write` replaces it. A composition without `ctx.sessionProjections` registers nothing for reminders even when they are enabled.
 
 ## Export shape
 
@@ -82,9 +92,35 @@ Each automatic continuation adds its configured message to the next request unti
 
 Append-only; the continuation message follows the reusable request prefix and does not rewrite earlier history.
 
+### Stale-list reminder
+
+#### What the model sees
+
+Only when `reminder.enabled` is `true` and the interval has elapsed: the next accepted request receives one retained user-role message. `<items>` holds one line per item of the latest list, numbered from one, with the status in brackets and JSON-quoted content. When the complete message would exceed `reminder.maxReminderChars`, the excerpt is a contiguous run centered on the transition from completed work to the first unfinished item — that item, its immediately preceding completed item, and the following work, then spare characters for earlier completed items — and the exact marker `[todo items outside this excerpt omitted; rebuild or clear the list instead of guessing their contents]` replaces the rest.
+
+##### Reminder template
+
+```markdown
+<system-reminder>
+An open task list has remained unchanged while the work continued. Reconcile it with actual progress before proceeding when the list is still useful. Invoke `todo_write` with `todos` set to the entire replacement array: move finished work to `completed` as soon as it finishes, mark work currently underway `in_progress`, and leave later work `pending`. Rebuild the array when its items no longer match the task. If tracking adds no value, clear the recorded list with `todos: []`. Keep this maintenance note out of the response to the user.
+
+Current todo list:
+<items>
+</system-reminder>
+```
+
+#### Token effect
+
+Zero while `reminder.enabled` is `false` (the default) or before a reminder is due. When due, each delivered reminder adds the fixed guidance plus a bounded excerpt of the current list to retained history until compaction shadows it; `reminder.intervalSteps` bounds the frequency and `reminder.maxReminderChars` bounds each reminder.
+
+#### KV Cache effect
+
+Append-only; the reminder follows the reusable request prefix. A later reminder adds another suffix, while compaction may replace an older visible span.
+
 ## Known Limitations and Deferred Work
 
 - **Single-owner scope only** — the list belongs to the one calling agent session; subagent/shared/swarm scopes are a deliberate cut (see § Single owner), and a non-agent caller is rejected.
 - **The item shape is deliberately minimal** — `content` plus three-state `status`; whole-list replacement needs no stable id, priority, or active-form fields.
 - **Whole-list replacement is the only operation** — no partial updates, no read-back tool; the model must resend the entire list each call.
 - **Automatic continuation is bounded and opt-in** — it does not run after an aborted or errored turn, suppresses itself when another next-turn message is queued, and stops after `maxAutoContinueTurns` consecutive turns.
+- **Reminders are advisory and opt-in** — disabled by default; when enabled, they only suggest an update after an unfinished `todo/write` and `intervalSteps` assistant messages, never force a first list, block a final answer, or certify completion, may omit items outside the active excerpt, and stay inert in a composition without `ctx.sessionProjections`.

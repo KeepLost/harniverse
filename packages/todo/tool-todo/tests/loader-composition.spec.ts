@@ -1,6 +1,7 @@
-// Proves `allowParallelInProgress` is real configurability and not a constant:
-// the flag is set in a cordis.yml booted through the real Loader, and both faces
-// it controls — the model-facing description and the accepted input — follow it.
+// Proves `allowParallelInProgress` and the opt-in `reminder` policy are real
+// configurability and not constants: each is set in a cordis.yml booted through the
+// real Loader, and the behavior it controls — the model-facing description, the
+// accepted input, or the pre-step reminder — follows it.
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,11 +11,12 @@ import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { FiberState } from '@deepseek-ai/cordis'
 import Include from '@deepseek-ai/cordis-plugin-include'
-import { CallId } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { CallId, createAssistantMessage } from '@deepseek-ai/dsh-llm'
+import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
 import AgentRegistry, { agentEvents, Inbox } from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import * as ToolTodo from '@deepseek-ai/dsh-tool-todo'
@@ -29,12 +31,10 @@ afterEach(async () => {
   root = undefined
 })
 
-function agent(ctx: Context, followup: (message: UserMessage) => void = () => {}): Agent {
+function agent(ctx: Context, followup: (message: UserMessage) => void = () => {}, session = Session.create(SessionId('todo-loader-agent'))): Agent {
   const scope = ctx.plugin(() => {})
-  const id = SessionId('todo-loader-agent')
-  const session = Session.create(id)
   const value: Agent = {
-    id, options: {}, session, inbox: new Inbox(session, { inserted: () => {}, discarded: () => {}, claimed: () => {} }),
+    id: session.id, options: {}, session, inbox: new Inbox(session, { inserted: () => {}, discarded: () => {}, claimed: () => {} }),
     status: 'idle', ctx: scope.ctx,
     followup, steer: () => {}, inject: () => {}, send: () => {}, cancel() {},
     runMaintenance: task => task(new AbortController().signal),
@@ -48,18 +48,30 @@ function resultText(result: { content: { type: string; text?: string }[] }): str
   return result.content.filter(block => block.type === 'text').map(block => block.text).join('')
 }
 
+/** Every module a test-only cordis.yml may name; a row loads only when the YAML lists it. */
+const MODULES = new Map<string, unknown>([
+  ['@deepseek-ai/dsh-agent', AgentRegistry],
+  ['@deepseek-ai/dsh-session', SessionStore],
+  ['@deepseek-ai/dsh-session-projection', SessionProjectionRegistry],
+  ['@deepseek-ai/dsh-system-prompt', SystemPrompt],
+  ['@deepseek-ai/dsh-tools', ToolRuntime],
+  ['@deepseek-ai/dsh-tool-todo', ToolTodo],
+])
+
 /**
  * Boot a cordis.yml carrying the given tool-todo config block.
  * @param configLines - YAML lines nested under the tool's `config:` key.
+ * @param plugins - additional plugin rows, loaded before tool-todo.
  * @returns the booted context.
  */
-async function boot(configLines: readonly string[]): Promise<Context> {
+async function boot(configLines: readonly string[], plugins: readonly string[] = []): Promise<Context> {
   root = await mkdtemp(join(tmpdir(), 'dsh-todo-loader-'))
   const configPath = join(root, 'cordis.yml')
   await writeFile(configPath, [
     "- name: '@deepseek-ai/dsh-agent'",
     "- name: '@deepseek-ai/dsh-system-prompt'",
     "- name: '@deepseek-ai/dsh-tools'",
+    ...plugins.map(name => `- name: '${name}'`),
     "- name: '@deepseek-ai/dsh-tool-todo'",
     ...configLines.length > 0 ? ['  config:', ...configLines] : [],
     '',
@@ -70,17 +82,11 @@ async function boot(configLines: readonly string[]): Promise<Context> {
   ctx.baseUrl = pathToFileURL(root).href + '/'
   await ctx.plugin(Loader)
   ctx.loader.builtins.include = Include
-  const modules = new Map<string, unknown>([
-    ['@deepseek-ai/dsh-agent', AgentRegistry],
-    ['@deepseek-ai/dsh-system-prompt', SystemPrompt],
-    ['@deepseek-ai/dsh-tools', ToolRuntime],
-    ['@deepseek-ai/dsh-tool-todo', ToolTodo],
-  ])
   ctx.loader.internal = {
     version: 'v2',
     async import(specifier: string) {
-      if (!modules.has(specifier)) throw new Error(`unexpected Loader import: ${specifier}`)
-      return modules.get(specifier)
+      if (!MODULES.has(specifier)) throw new Error(`unexpected Loader import: ${specifier}`)
+      return MODULES.get(specifier)
     },
   } as unknown as NonNullable<typeof ctx.loader.internal>
   await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(configPath).href } })
@@ -163,5 +169,83 @@ describe('tool-todo real Loader composition through cordis.yml', () => {
     // The policy is self-contained, so misconfiguration fails at load: the
     // entry's apply rejects and boot never reaches a running tool.
     await expect(boot(configLines)).rejects.toThrow(failure)
+  }, 30_000)
+
+  // The reminder schedule folds through the session-projection registry, so the
+  // composition mounts the registry and the session store (whose sessions
+  // publish `session/event`); the reminder itself enters only the pre-step
+  // decision, never the inbox.
+  const REMINDER_PLUGINS = ['@deepseek-ai/dsh-session', '@deepseek-ai/dsh-session-projection']
+
+  it('reminder.enabled injects the stale-list reminder on the next accepted step', async () => {
+    const ctx = await boot([
+      '    allowParallelInProgress: true',
+      '    reminder:',
+      '      enabled: true',
+      '      intervalSteps: 1',
+    ], REMINDER_PLUGINS)
+    const owner = agent(ctx, () => {}, ctx.sessions.create(SessionId('todo-loader-reminder-agent')))
+    owner.session.append('todo/write', { todos: [{ content: 'Follow up', status: 'in_progress' }] })
+    owner.session.append('assistant/message', {
+      turn: 1,
+      step: 1,
+      message: createAssistantMessage({
+        content: [{ type: 'text', text: 'working' }],
+        source: { provider: 'mock', model: 'mock' },
+      }),
+    }, { surfaceOp: 'append' })
+
+    const decision = await agentEvents(ctx, owner).waterfall(
+      'agent/pre-step',
+      { messages: [], turn: 1, step: 2, signal: new AbortController().signal },
+      () => Promise.resolve({ kind: 'enter' as const, messages: [] }),
+    )
+    expect(decision.kind).toBe('enter')
+    if (decision.kind !== 'enter') throw new Error('expected an entered step')
+    expect(decision.messages).toHaveLength(1)
+    const [message] = decision.messages
+    if (message === undefined) throw new Error('expected the reminder message')
+    const source = message.source
+    expect(source.kind).toBe('todo-reminder')
+    if (source.kind !== 'todo-reminder') throw new Error('expected a todo-reminder source')
+    expect(source.form).toBe('snapshot')
+    const [block] = message.content
+    expect(block?.type).toBe('text')
+    const text = block?.type === 'text' ? block.text : ''
+    expect(text).toContain('1. [in_progress] "Follow up"')
+    expect(source.sections).toEqual([{ name: 'todo-reminder', text }])
+    expect(owner.inbox.nextStep).toHaveLength(0)
+    expect(owner.inbox.nextTurn).toHaveLength(0)
+  }, 30_000)
+
+  it('reminder.enabled leaves the shipped default untouched: omitted, nothing is registered', async () => {
+    const ctx = await boot(['    allowParallelInProgress: true'], REMINDER_PLUGINS)
+    const owner = agent(ctx, () => {}, ctx.sessions.create(SessionId('todo-loader-no-reminder')))
+    owner.session.append('todo/write', { todos: [{ content: 'Follow up', status: 'in_progress' }] })
+    owner.session.append('assistant/message', {
+      turn: 1,
+      step: 1,
+      message: createAssistantMessage({
+        content: [{ type: 'text', text: 'working' }],
+        source: { provider: 'mock', model: 'mock' },
+      }),
+    }, { surfaceOp: 'append' })
+
+    const decision = await agentEvents(ctx, owner).waterfall(
+      'agent/pre-step',
+      { messages: [], turn: 1, step: 2, signal: new AbortController().signal },
+      () => Promise.resolve({ kind: 'enter' as const, messages: [] }),
+    )
+    expect(decision).toEqual({ kind: 'enter', messages: [] })
+    expect(ctx.sessionProjections.checkpoint(owner.session)).not.toHaveProperty('todoReminder')
+  }, 30_000)
+
+  it('fails loading when reminder.intervalSteps is below one', async () => {
+    await expect(boot([
+      '    allowParallelInProgress: true',
+      '    reminder:',
+      '      enabled: true',
+      '      intervalSteps: 0',
+    ], REMINDER_PLUGINS)).rejects.toThrow('intervalSteps')
   }, 30_000)
 })

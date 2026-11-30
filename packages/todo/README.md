@@ -6,7 +6,7 @@ The model-facing todo capability. It is a single **product** package because one
 
 | Package | Role | ctx key |
 |---|---|---|
-| [`tool-todo/`](tool-todo/README.md) | Stores and exposes the session's todo list. | (registers on `ctx.tools`) |
+| [`tool-todo/`](tool-todo/README.md) | Stores and exposes the session's todo list; optionally reminds the agent to reconcile a stale list. | (registers on `ctx.tools`, and on `ctx.sessionProjections` when composed) |
 
 The child README owns the tool, persistence, and rendering contract.
 
