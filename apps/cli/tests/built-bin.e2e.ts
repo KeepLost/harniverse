@@ -434,6 +434,30 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
     }
   }, 30_000)
 
+  it.each([
+    { args: ['--version'], code: 0 },
+    { args: ['--help'], code: 0 },
+    { args: ['--bogus'], code: 1 },
+    { args: ['plugin'], code: 1 },
+    { args: ['plugin', '--profile', 'web'], code: 1 },
+  ])('drains the event loop through beforeExit for $args', async ({ args, code }) => {
+    const home = mkdtempSync(join(tmpdir(), 'dsh-before-exit-'))
+    const hook = `data:text/javascript,${encodeURIComponent("process.once('beforeExit', (exitCode) => { process.stderr.write(`[beforeExit:${String(exitCode)}]`) })")}`
+    try {
+      const result = await execa(process.execPath, ['--import', hook, dshBin, ...args], {
+        input: '',
+        timeout: 25_000,
+        killSignal: 'SIGKILL',
+        reject: false,
+        env: { ...process.env, DSH_HOME: home },
+      })
+      expect(result.exitCode).toBe(code)
+      expect(result.stderr).toContain(`[beforeExit:${String(code)}]`)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  }, 30_000)
+
   it('does not load a project environment for --version', async () => {
     const project = mkdtempSync(join(tmpdir(), 'dsh-version-project-'))
     writeFileSync(join(project, '.env'), 'PATH=/project-only-path\n')

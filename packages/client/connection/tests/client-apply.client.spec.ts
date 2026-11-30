@@ -653,11 +653,11 @@ describe('connection client apply', () => {
     }
   })
 
-  it('retracts the host description while reconnecting and republishes the next generation', async () => {
+  it('keeps the identity and host description while reconnecting and republishes the next generation', async () => {
     ;(globalThis as Win).location = { hostname: 'localhost', search: '?fixture' }
     const handle = await mount()
     const descriptions: Array<boolean | undefined> = []
-    const reconnectSnapshots: Array<boolean | undefined> = []
+    const reconnectSnapshots: Array<{ identity: string | undefined; canOpenPath: boolean | undefined }> = []
     const stopDescription = handle.hostDescription.subscribe(() => {
       descriptions.push(handle.hostDescription.getSnapshot()?.canOpenPath)
     })
@@ -665,7 +665,10 @@ describe('connection client apply', () => {
     const loop = handle.start({
       onStateChange: (state) => {
         if (state === 'reconnecting') {
-          reconnectSnapshots.push(handle.hostDescription.getSnapshot()?.canOpenPath)
+          reconnectSnapshots.push({
+            identity: handle.authentication.getSnapshot()?.kind,
+            canOpenPath: handle.hostDescription.getSnapshot()?.canOpenPath,
+          })
         }
       },
     }, { backoffBaseMs: 10, backoffFactor: 1, backoffMaxMs: 10, streamOpenTimeoutMs: 500 })
@@ -680,12 +683,41 @@ describe('connection client apply', () => {
       if (timing === undefined) throw new Error('fixture timing hooks missing')
       timing.breakStreams()
 
-      await vi.waitFor(() => { expect(reconnectSnapshots).toEqual([undefined]) })
-      await vi.waitFor(() => { expect(descriptions).toEqual([true, undefined, true]) })
+      // A transport reconnect is not a principal transition: what the same Host
+      // authorized stays published until the next handshake replaces it.
+      await vi.waitFor(() => { expect(reconnectSnapshots).toEqual([{ identity: 'bypass', canOpenPath: true }]) })
+      await vi.waitFor(() => { expect(descriptions).toEqual([true, true]) })
       expect(handle.hostDescription.getSnapshot()?.canOpenPath).toBe(true)
     } finally {
       stopDescription()
       loop.stop()
+      warnSpy.mockRestore()
+    }
+  })
+
+  it('tells authentication listeners nothing when a reconnect restores the same identity', async () => {
+    ;(globalThis as Win).location = { hostname: 'localhost', search: '?fixture' }
+    const handle = await mount()
+    const kinds: Array<string | undefined> = []
+    const stopReading = handle.authentication.subscribe(() => { kinds.push(handle.authentication.getSnapshot()?.kind) })
+    const states: string[] = []
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const loop = handle.start({ onStateChange: state => states.push(state) }, {
+      backoffBaseMs: 10, backoffFactor: 1, backoffMaxMs: 10, streamOpenTimeoutMs: 500,
+    })
+    try {
+      await vi.waitFor(() => { expect(kinds).toEqual(['bypass']) })
+      const timing = (globalThis as Record<string, unknown>).__fxTiming as
+        | { breakStreams(): void }
+        | undefined
+      if (timing === undefined) throw new Error('fixture timing hooks missing')
+      timing.breakStreams()
+      await vi.waitFor(() => { expect(states).toEqual(['connected', 'reconnecting', 'connected']) })
+      expect(kinds).toEqual(['bypass'])
+      expect(handle.authentication.getSnapshot()?.kind).toBe('bypass')
+    } finally {
+      loop.stop()
+      stopReading()
       warnSpy.mockRestore()
     }
   })

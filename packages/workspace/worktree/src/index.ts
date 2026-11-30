@@ -7,6 +7,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-fs'
 import type {} from '@deepseek-ai/dsh-sandbox'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
+import * as sandboxPolicyGit from '@deepseek-ai/dsh-sandbox-policy-git'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import type {} from '@deepseek-ai/dsh-working-directory'
@@ -94,6 +95,14 @@ export class WorktreeService extends Service {
       this.lifetime.abort(new Error('worktree service disposed'))
       await Promise.allSettled(this.pending)
     })
+  }
+
+  /**
+   * Mount the linked-worktree grant beside the service: Git in a worktree writes the repository's Git
+   * directory, which lies outside the Session's workspace root.
+   */
+  protected async [Service.init](): Promise<void> {
+    await this.ctx.plugin(sandboxPolicyGit)
   }
 
   /**

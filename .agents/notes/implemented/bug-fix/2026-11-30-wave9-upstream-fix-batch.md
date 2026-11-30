@@ -1,0 +1,50 @@
+# Agent Note: Wave-9 upstream fix batch (repeat reminders after waits, framed time readings, CLI exit drain, weaker sandbox requests, MCP session expiry, source-launch heap diagnostics)
+
+Status: implemented
+
+English | [中文](2026-11-30-wave9-upstream-fix-batch.zh.md)
+
+## Problem
+
+Six upstream fixes inside the frozen wave-9 increment (pin `841f76d3c5`, dsh 0.2.3-alpha.3) correct defects this tree shares. Each was verified missing here against the upstream diff before the port:
+
+1. **Bookkeeping and waits hide repeat loops** — the base bundle tracked every tool, so a `todo_write` or `update_goal` call between two identical calls reset the chain and a loop interleaved with bookkeeping never drew a reminder, while repeated `job_output` or `ask_user_question` waits counted as a loop of their own (official `3a0d5f0d0b`).
+2. **Time readings were not marked as injected context** — the three-line reading reached the model as an unframed user message (official `1f44b874a4`).
+3. **The launcher exited through `process.exit`** — `--version`, `--help`, usage errors, and every `plugin` command called `process.exit`, which can block while V8's background compiler threads request a foreground collection (official `ece60ba9c7`, `c8f38d5b5e`).
+4. **A weaker `sandbox_permissions` request failed the call** — under an effective `danger-full-access` session a request for `workspace-write` threw "not strictly wider", although it needs no approval (official `2cc4d25bba`, `b0ece668f9`).
+5. **A forgotten Streamable HTTP session never reconnected** — after a server restart every request answered HTTP 404 while the supervisor still reported the connection connected, because the SDK reports a failed POST through `onerror`, which the supervisor never set (official `afad4cd500`, `ef850884df`, `e4f9506d5f`).
+6. **A source launch out of memory left no diagnostics** (official `0daacca2ed`, `acf8daa08e`).
+
+## Decision
+
+Each fix is ported in the upstream shape; deviations are recorded where this tree's contracts differ.
+
+- **Repeat reminder**: a new `restartCountAfter` pattern list ends the agent's chain, without counting, after a successful matching call; a failed call counts as any other call. The base bundle lists `job_output` and `ask_user_question`, and excludes `todo_write` and `update_goal` from tracking. Deviation: upstream also lists `wait_agent` and excludes `team_task_update`; neither tool exists here, and this tree's `subagent` tool has no wait action.
+- **Time reading**: the reading is a `<system-reminder>` block. The snapshot source keeps the unframed text. The package's runtime invariant, which this tree still carries, now requires the frame around exactly one reading and compares the snapshot section against the unframed reading.
+- **CLI exit**: `parseDshArgs` returns an `exit` invocation carrying Commander's status for help, the version, and usage diagnostics; `bin` sets `process.exitCode` and returns. `plugin` mode sets `process.exitCode` from `runPlugin` instead of calling `process.exit` with its result. A non-Commander error now propagates instead of exiting with status 1.
+- **Sandbox escalation**: `approveEscalation` returns the effective mode without approval when the requested mode is the effective mode or weaker; an unknown target or effective mode fails with `unsupported sandbox escalation from "<effective>" to "<requested>"`. `normalizeRedundantEscalation` stays: the tool families still drop a same-mode pair before the pairing validation, which therefore precedes the no-op as it does upstream.
+- **MCP session expiry**: a new `session-expiry.ts` classifies the SDK's `StreamableHTTPError` (a failed POST answered with HTTP 404, or HTTP 400 naming the session) and carries `McpSessionRefused`. The supervisor sets `generation.onerror`; a session rejection on the current, connected generation that holds a session id marks it expired and schedules the configured reconnect. The expired generation stays current and open for the reconnect delay, so a request the server still answers returns and each refused request rejects with its own error; the reconnect timer closes it before the replacement connects. A tool call the server refused did not run: the bridge waits for the first replacement attempt (bounded by `toolCallTimeoutMs` and the caller's signal) and sends the same call once more; otherwise the call fails with the not-run message. An event-stream refusal sends one ping probe, and only a ping rejected for its session starts the reconnect. Deviations from upstream: `ToolBridgeOptions.recovery` is one `resend` hook owned by the supervisor instead of upstream's `refusal` plus `publish(sends)` pair, because the register-mode bridge and the shared-mode `callTool` route differ here; `replacement` resolves to a boolean instead of the replacement's send functions; when reconnect is disabled or the budget is exhausted the waiters resolve `false` at once and the generation closes on a later macrotask; an aborted caller keeps the SDK's own rejection rather than a re-thrown signal reason; the classifier matches the transport's `Error POSTing to endpoint` marker because SDK 1.32.0 has no typed HTTP codes.
+- **Heap diagnostics**: the `dsh` script starts the source launcher with `--heapsnapshot-near-heap-limit=1` and `--report-on-fatalerror`; the repository root ignores `Heap.*.heapsnapshot` and `report.*.json`. Deviation: this tree has no `start:web` script and its `dev:web` does not spawn the launcher.
+- **Verified N/A, nothing ported**: `50669559f5` (`INVALID_TOOL_ARGUMENTS` retryable) — pi-ai 0.87.1 repairs or partially parses completed tool arguments and never fails them, so the failure has no producer here; reopen when the pi-ai 1.3.0 line lands. `ba5795bad8` (`verify-package-dependencies` type check) — no such script here. The `--session-id` preset scan of the headless runner — this tree's headless runner adopts no session. The `inspect(await tools.read(...))` example sentence of the `run_code` guidance (official `74cf97c265`) — deferred: seven committed ACP and headless example snapshots pin that prompt text and re-recording needs a real key.
+
+## Alternatives considered
+
+- **Port upstream's `McpGeneration` and status-cell supervisor** — rejected: this tree's supervisor carries its own OAuth session, shared mode, and outage budget; the behavior ports at the existing seams.
+- **Send every failed call again after a reconnect** — rejected: only a call the server refused for its session provably did not run; a request unanswered when the connection closes has an unknown outcome and must not run twice.
+- **Close the expired generation at once** — rejected: a request the server accepted can still return its result, and closing before the refused request rejects reports the closure reason instead of its own error.
+- **Reject a weaker sandbox request with a hint instead of running it** — rejected: the sandbox never narrows a call, so the request is already satisfied; a failure would make the model retry a call that was safe to run.
+- **Add `INVALID_TOOL_ARGUMENTS` to the retry defaults without a producer** — rejected: an inert code and a settings label for a failure nothing emits here.
+- **Port the PTC inspect example with this batch** — deferred rather than hand-edited: the pinned snapshots are recorded sessions whose request headers carry the prompt.
+
+## Consequences
+
+- Model-visible: a loop interleaved with `todo_write` or `update_goal` now draws reminders, repeated `job_output` or `ask_user_question` waits no longer do, and time readings arrive inside `<system-reminder>`. Sessions in neither pattern see no change.
+- A session at `danger-full-access` runs a `workspace-write` request at `danger-full-access` without an approval prompt; the model-visible failure text for an unknown mode changes to `unsupported sandbox escalation from "<mode>" to "<mode>"`.
+- An MCP tool call refused for an expired session runs on the new session without the model seeing the refusal; its result carries no notice that state the server kept for the old session may be lost. When reconnection is disabled, the next attempt fails or exceeds `toolCallTimeoutMs`, the tool is no longer listed, or the new session is rejected too, the model sees the not-run message instead.
+- Known gaps kept: a request still unanswered when the reconnect delay ends fails once with the SDK's connection-closed error and is not sent again; a server that reports an expired session with HTTP 200 and a JSON-RPC error is not detected.
+- The launcher process drains its event loop before exiting; a `plugin` command's exit status now comes from `process.exitCode`.
+- A `pnpm dsh` process that exhausts its heap writes snapshot and report files into the repository root; both contain process memory, including credentials, as `docs/development.md` now states.
+
+## Testing
+
+`repeat-tool-reminder.spec.ts` (restart patterns with `include`/`exclude` skipped tools; failed restart calls count; package at 100 %), `time-context.spec.ts` and `invariant.spec.ts` (framed reading, unframed snapshot section, unframed and wrongly closed frames rejected, framed section rejected; package at 100 %), `apps/cli/tests/args.spec.ts` (exit invocation, no `process.exit`, version output) and `apps/cli/tests/built-bin.e2e.ts` (`beforeExit` reached with the intended status for `--version`, `--help`, an unknown flag, and three `plugin` usage errors; every existing plugin-mode scenario exits naturally), `sandbox/tests/escalation.spec.ts`, `fs/tool-fs/tests/tools.spec.ts`, `shell/tool-bash` and `tool-pwsh` `tools.spec.ts` (weaker and same-mode requests run at the effective mode without a prompt; unknown modes fail closed; `escalation.ts` at 100 %), `mcp-client/tests/session-expiry.spec.ts` (a loopback Streamable HTTP server that forgets its session: expiry through HTTP 404 and HTTP 400, re-send in register and shared mode, every not-run outcome, the open expired generation, ignored startup and no-session rejections, the ping probe, resource requests; `connection.ts`, `tools.ts`, `session-expiry.ts` at 100 %) and `source-launch.compat.spec.ts` (launcher flags).

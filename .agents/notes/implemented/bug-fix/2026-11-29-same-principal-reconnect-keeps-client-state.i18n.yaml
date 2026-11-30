@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-11-29-same-principal-reconnect-keeps-client-state.md
+2026-11-29-same-principal-reconnect-keeps-client-state.md: efb007d88cf5c76374a970353f36ecb82d190bb4
+2026-11-29-same-principal-reconnect-keeps-client-state.zh.md: 140c7fa33023993c6853404a7c2a311dfa8bdfd2

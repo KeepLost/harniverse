@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
  * dsh — command-line entry. Dynamic imports per mode keep unrelated modes out
- * of each dispatch path; the adapter prints and exits for
- * `--help`/`--version`/a parse error, so only a valid mode reaches the switch.
+ * of each dispatch path; the adapter prints help, the version, and usage
+ * diagnostics itself and hands back the exit status, so only a valid mode or
+ * an `exit` reaches the switch.
  * @module @deepseek-ai/dsh/bin
  */
 
@@ -30,6 +31,9 @@ function readVersion(): string {
 const invocation = parseDshArgs(process.argv.slice(2), readVersion())
 
 switch (invocation.mode) {
+  case 'exit':
+    process.exitCode = invocation.exitCode
+    break
   case 'profile': {
     const { runProfile } = await import('./profile-boot.ts')
     await runProfile({
@@ -42,7 +46,7 @@ switch (invocation.mode) {
   }
   case 'plugin': {
     const { runPlugin } = await import('./plugin.ts')
-    process.exit(runPlugin(invocation.profile, invocation.args))
+    process.exitCode = runPlugin(invocation.profile, invocation.args)
     break
   }
   case 'dump-config': {

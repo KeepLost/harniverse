@@ -70,4 +70,21 @@ describe('settings domain base plugin', () => {
     await vi.waitFor(() => { expect(describeCall).toHaveBeenCalledTimes(2) })
     expect((ctx.get('settingsScope') as SettingsScopeBinder).describe().getSnapshot().status).toBe('ready')
   })
+
+  it('refetches the shared description when a new connection generation arrives, keeping the authorized view', async () => {
+    const describeCall = vi.fn().mockResolvedValue(described())
+    const { ctx, fiber } = bench(describeCall)
+    await fiber.await()
+    const face = (ctx.get('settingsScope') as SettingsScopeBinder).describe()
+    await vi.waitFor(() => { expect(face.getSnapshot().status).toBe('ready') })
+    await vi.waitFor(() => { expect(describeCall).toHaveBeenCalledOnce() })
+
+    ctx.emit('connection/reset')
+
+    // The generation was down for a moment, so a forwarded invalidation may
+    // have been missed; the view it already authorized stays on screen meanwhile.
+    expect(face.getSnapshot().status).toBe('ready')
+    await vi.waitFor(() => { expect(describeCall).toHaveBeenCalledTimes(2) })
+    expect(face.getSnapshot().view).toMatchObject({ writable: true, hasDocument: true })
+  })
 })

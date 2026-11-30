@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-在已挂载的文件系统与沙箱提供方之下创建保留的 Git worktree（`ctx.worktrees`），然后通过工作目录属主把新检出作为调用会话的工作目录进入。一个 worktree 是固定在本地可用 commit、branch 或 tag 上的新分支加检出 —— 不执行 fetch，且创建的检出与分支被有意保留：任何情况下都不会自动删除，创建失败后同样如此。
+在已挂载的文件系统与沙箱提供方之下创建保留的 Git worktree（`ctx.worktrees`），然后通过工作目录属主把新检出作为调用会话的工作目录进入。一个 worktree 是固定在本地可用 commit、branch 或 tag 上的新分支加检出 —— 不执行 fetch，且创建的检出与分支被有意保留：任何情况下都不会自动删除，创建失败后同样如此。该服务会挂载[linked-worktree 授权](../../sandbox/sandbox-policy-git/README.md)，在 macOS 与 Linux 上让直接开在 linked worktree 中的会话可在 `workspace-write` 下写入其仓库的 Git 目录。
 
 ## 行为
 

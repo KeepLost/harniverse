@@ -52,8 +52,18 @@ interface PluginInvocation {
   args: string[]
 }
 
-/** The resolved `dsh` invocation. Help, version, and errors exit inside {@link parseDshArgs}. */
-export type DshInvocation = ProfileInvocation | DumpConfigInvocation | DumpConfigSchemaInvocation | PluginInvocation
+/**
+ * {@link parseDshArgs} has already printed help, the version, or usage
+ * diagnostics. The caller sets `process.exitCode` and returns so Node drains
+ * V8 background tasks instead of blocking in `process.exit`.
+ */
+interface ExitInvocation {
+  mode: 'exit'
+  exitCode: number
+}
+
+/** The resolved `dsh` invocation. */
+export type DshInvocation = ProfileInvocation | DumpConfigInvocation | DumpConfigSchemaInvocation | PluginInvocation | ExitInvocation
 
 /** Launcher flags shared by the default command and the `web` alias. */
 interface BootOptions {
@@ -120,8 +130,8 @@ function resolveBoot(program: Command, profile: string, options: BootOptions, ar
 }
 
 /**
- * Resolve argv into one invocation, or print and exit for help, version, or an
- * error.
+ * Resolve argv into one invocation; help, version, and usage errors are printed
+ * before returning an `exit` invocation with the intended status code.
  * @param argv - arguments after the Node binary and script.
  * @param version - version string printed by `--version`.
  * @returns the resolved invocation.
@@ -240,7 +250,12 @@ export function parseDshArgs(argv: readonly string[], version: string): DshInvoc
   try {
     program.parse(argv, { from: 'user' })
   } catch (error) {
-    return process.exit(error instanceof CommanderError ? error.exitCode : 1)
+    // `.exitOverride()` throws `CommanderError` after writing `--version`, `--help`,
+    // or usage diagnostics. Returning lets Node service foreground V8 GC requests
+    // from background compiler threads instead of deadlocking in `process.exit`.
+    /* v8 ignore next -- exitOverride turns every Commander exit into CommanderError */
+    if (!(error instanceof CommanderError)) throw error
+    return { mode: 'exit', exitCode: error.exitCode }
   }
   /* v8 ignore next -- an action resolves or Commander throws */
   if (resolved === undefined) throw new Error('dsh: no invocation resolved')

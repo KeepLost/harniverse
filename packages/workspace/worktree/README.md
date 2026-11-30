@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-Creates retained Git worktrees under the mounted filesystem and sandbox providers (`ctx.worktrees`), then enters the new checkout as the calling session's working directory through the working-directory owner. A worktree is a fresh branch plus checkout pinned to a locally available commit, branch, or tag — no fetch is performed, and the created checkout and branch are deliberately retained: nothing is removed automatically, including after a failed creation.
+Creates retained Git worktrees under the mounted filesystem and sandbox providers (`ctx.worktrees`), then enters the new checkout as the calling session's working directory through the working-directory owner. A worktree is a fresh branch plus checkout pinned to a locally available commit, branch, or tag — no fetch is performed, and the created checkout and branch are deliberately retained: nothing is removed automatically, including after a failed creation. The service mounts the [linked-worktree grant](../../sandbox/sandbox-policy-git/README.md), which on macOS and Linux lets a Session opened in a linked worktree write its repository's Git directory under `workspace-write`.
 
 ## Behavior
 

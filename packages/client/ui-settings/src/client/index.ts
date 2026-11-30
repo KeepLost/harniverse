@@ -42,6 +42,8 @@ export function apply(ctx: ClientContext): void {
     const disposers = [
       ctx.remote.$on('settings/document-updated', () => { void mirror.load() }),
       ctx.remote.$on('settings/exposure-changed', () => { void mirror.load() }),
+      // The generation was down while it was replaced, so a forwarded invalidation may have been missed.
+      ctx.on('connection/reset', () => { void mirror.load() }),
     ]
     void mirror.ensure()
     return () => {

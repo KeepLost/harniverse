@@ -130,9 +130,16 @@ export interface ConnectionHandle {
   switchTarget(target: MachineTarget): Promise<void>
   /** Whether the current page authority is loopback; non-browser contexts default to true. */
   readonly isLoopback: boolean
-  /** Generation-scoped Host facts, including native path-open capability. */
+  /**
+   * Host facts verified by the latest readiness handshake, including native path-open capability.
+   * A transport reconnect keeps the last value until the next handshake replaces it; stop, a target
+   * switch, and an identity change clear it.
+   */
   readonly hostDescription: HostDescriptionSource
-  /** Host-verified page identity used by local settings and credential consumers. */
+  /**
+   * Host-verified page identity used by local settings and credential consumers. A transport
+   * reconnect of the same principal keeps it; a handshake that verifies another identity replaces it.
+   */
   readonly authentication: ConnectionAuthenticationSource
   /** Combined admission and transport health, without credential material. */
   readonly health: ConnectionHealthSource
@@ -217,10 +224,12 @@ export function apply(ctx: Context): void {
       try { listener() } catch (error) { console.error('[web-runtime] authentication listener threw:', error) }
     }
   }
+  /**
+   * Publish the page identity. A generation that restores the identity already
+   * published publishes nothing: a transport reconnect is not a principal
+   * transition, so consumers keep what the same Host authorized.
+   */
   const publishAuthentication = (next: AuthenticationPrincipalIdentity | undefined): void => {
-    /* v8 ignore next -- idempotence guard with no reachable caller: the loop
-     * always retracts through onStateChange('reconnecting') before it can
-     * publish a matched identity again, so no republish repeats an identity. */
     if (sameAuthenticationPrincipalIdentity(authentication, next)) return
     if (authentication === undefined && next === undefined) return
     authentication = next
@@ -393,10 +402,6 @@ export function apply(ctx: Context): void {
       onStateChange: (state) => {
         transportState = state
         publishHealth()
-        if (state === 'reconnecting') {
-          publishAuthentication(undefined)
-          publishDescription(undefined)
-        }
         sinks.onStateChange?.(state)
       },
     }, config ?? {})

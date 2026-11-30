@@ -21,7 +21,7 @@
 | `timeoutMs` | number | 超时覆盖值（毫秒）。执行器应用其配置的默认值与上限。 |
 | `workdir` | string | 本次调用的工作目录。默认取调用 agent（智能体）的会话 cwd（`session.header.cwd`），使每个会话在自己的工作区运行；相对 `workdir` 基于同一身份解析。 |
 | `run_in_background` | boolean | 立即返回 job id；不适用超时。 |
-| `sandbox_permissions` | string enum | 仅当已挂载沙箱执行器时公开（`ctx.shell.sandboxMode` 已定义）。普通调用省略；被拒后以足够且严格更宽的最窄模式重试同一命令。同模式声明被丢弃，按常驻策略执行且不审批；更窄请求失败关闭。 |
+| `sandbox_permissions` | string enum | 仅当已挂载沙箱执行器时公开（`ctx.shell.sandboxMode` 已定义）。普通调用省略；被拒后以足够且严格更宽的最窄模式重试同一命令。同模式或更窄模式的声明被丢弃，按常驻策略执行且不审批，因为沙箱从不收窄调用。 |
 | `justification` | string | 普通调用省略；真正升权必须用一句非空理由解释为何本命令需要更宽权限。同模式声明会丢弃此字段，即使它为空。 |
 
 `command`、`workdir` 与 `timeoutMs` 在执行前经 `ctx.shell.resolve()` 按执行器配置默认值解析。workdir 默认值在工具层于 `resolve()` 之前从调用 agent 的 `session.header.cwd` 取得——每次会话的 cwd 必须来自 `exec.agent`，因为 N 个会话共享一个执行器；仅当没有会话 cwd 时执行器才回退到自己的配置 / `process.cwd()`。
@@ -114,7 +114,7 @@ ack 是固定短行；任务输出按读取有界。
 
 #### 模型看到的内容
 
-校验与基础设施失败规范化为 `Error: <message>`。本包的稳定消息包括 `invalid arguments: invalid command: expected a non-empty string`、`invalid arguments: invalid description: expected a non-empty string`、`invalid arguments: invalid timeoutMs: expected a positive number, got <value>`、升权配对失败、共享的升级失败（非严格更宽、无审批服务、无 agent 可路由、无审批通道、用户拒绝、已取消）、`invalid arguments: run_in_background is disabled for this deployment (enableRunInBackground: false)`、`background jobs unavailable: load @deepseek-ai/dsh-jobs and @deepseek-ai/dsh-tool-jobs`、`invalid arguments: sandbox_permissions and justification are not available in this composition (no sandboxing executor to escalate)` 与 `tool call aborted`。每个失败还会在 `tool/result` 上记录 `error.name` 与 `error.code`：参数违规（包括 schema 未公开时传入的 `sandbox_permissions`、`justification` 或 `run_in_background`）为 `ToolArgsError` / `INVALID_ARGS`，缺少任务运行时为 `ToolContextUnavailableError` / `TOOL_CONTEXT_UNAVAILABLE`。
+校验与基础设施失败规范化为 `Error: <message>`。本包的稳定消息包括 `invalid arguments: invalid command: expected a non-empty string`、`invalid arguments: invalid description: expected a non-empty string`、`invalid arguments: invalid timeoutMs: expected a positive number, got <value>`、升权配对失败、共享的升级失败（不支持的沙箱升权、无审批服务、无 agent 可路由、无审批通道、用户拒绝、已取消）、`invalid arguments: run_in_background is disabled for this deployment (enableRunInBackground: false)`、`background jobs unavailable: load @deepseek-ai/dsh-jobs and @deepseek-ai/dsh-tool-jobs`、`invalid arguments: sandbox_permissions and justification are not available in this composition (no sandboxing executor to escalate)` 与 `tool call aborted`。每个失败还会在 `tool/result` 上记录 `error.name` 与 `error.code`：参数违规（包括 schema 未公开时传入的 `sandbox_permissions`、`justification` 或 `run_in_background`）为 `ToolArgsError` / `INVALID_ARGS`，缺少任务运行时为 `ToolContextUnavailableError` / `TOOL_CONTEXT_UNAVAILABLE`。
 
 #### Token 影响
 

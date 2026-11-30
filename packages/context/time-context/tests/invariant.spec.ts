@@ -27,7 +27,7 @@ function event(
     seq: 0,
     time,
     data: createUserMessage({
-      content: (content ?? [{ type: 'text', text }]) as ContentBlock[],
+      content: (content ?? [{ type: 'text', text: framed(text) }]) as ContentBlock[],
       source: plugin === 'time-context'
         ? {
           kind: 'plugin',
@@ -38,6 +38,11 @@ function event(
         : { kind: 'plugin', plugin },
     }),
   }
+}
+
+/** The model-read form of one reading: the frame marks it as injected context rather than user input. */
+function framed(reading: string): string {
+  return `<system-reminder>\n${reading}\n</system-reminder>`
 }
 
 function reading(
@@ -75,7 +80,7 @@ function preparing(turn: number, step: number, clientTimeZone?: string): Session
 
 function appendReading(session: Session, text: string): void {
   session.append('user/message', createUserMessage({
-    content: [{ type: 'text', text }],
+    content: [{ type: 'text', text: framed(text) }],
     source: {
       kind: 'plugin',
       plugin: 'time-context',
@@ -314,6 +319,25 @@ describe('time-context invariants', () => {
       expect(() => { ctx.emit('session/event', preparing(1, 1), malformed) })
         .toThrow(/must carry only the exact snapshot text/)
     }
+  })
+
+  it('rejects a reading outside its <system-reminder> frame', async () => {
+    const ctx = await setup()
+    for (const text of [reading(), `<system-reminder>\n${reading()}\n</reminder>`]) {
+      expect(() => { ctx.emit('session/event', preparing(1, 1), event(reading(), undefined, [{ type: 'text', text }])) })
+        .toThrow(/must be one reading inside a <system-reminder> block/)
+    }
+  })
+
+  it('rejects a snapshot section that carries the frame instead of the reading', async () => {
+    const ctx = await setup()
+    const base = event(reading())
+    const framedSource: SessionEvent<'user/message'> = {
+      ...base,
+      data: { ...base.data, source: { ...base.data.source as object, sections: [{ name: 'time-context', text: framed(reading()) }] } as never },
+    }
+    expect(() => { ctx.emit('session/event', preparing(1, 1), framedSource) })
+      .toThrow(/must carry only the exact snapshot text/)
   })
 
   it('validates a seeded Session created after invariant registration', async () => {

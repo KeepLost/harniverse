@@ -3,16 +3,18 @@ import { parseDshArgs } from '../src/args.ts'
 
 const parse = (argv: string[]) => parseDshArgs(argv, '1.2.3')
 
-/** Capture the process exit code while muting Commander's output. */
+/** Return the requested exit code while muting Commander's output and rejecting `process.exit`. */
 function exitCode(argv: string[]): number {
-  const exit = vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('exit') })
+  const exit = vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('unexpected process.exit') })
   vi.spyOn(process.stdout, 'write').mockReturnValue(true)
   vi.spyOn(process.stderr, 'write').mockReturnValue(true)
   try {
-    parse(argv)
-    throw new Error(`expected ${JSON.stringify(argv)} to exit`)
-  } catch {
-    return exit.mock.calls.at(-1)?.[0] as number
+    const invocation = parse(argv)
+    expect(exit).not.toHaveBeenCalled()
+    if (invocation.mode !== 'exit') {
+      throw new Error(`expected ${JSON.stringify(argv)} to return mode "exit", got ${JSON.stringify(invocation)}`)
+    }
+    return invocation.exitCode
   } finally {
     vi.restoreAllMocks()
   }
@@ -146,6 +148,16 @@ describe('parseDshArgs', () => {
   it('keeps its own help for an invocation with no app to hand it to', () => {
     expect(exitCode(['--help'])).toBe(0)
     expect(exitCode(['-h'])).toBe(0)
-    expect(exitCode(['--version'])).toBe(0)
+  })
+
+  it.each(['-V', '--version'])('prints the launcher version and returns exit 0 for %s', (flag) => {
+    const stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
+    const exit = vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('unexpected process.exit') })
+    for (const argv of [[flag], ['--profile', 'web', '--dump-default-config', flag]]) {
+      stdout.mockClear()
+      expect(parse(argv)).toEqual({ mode: 'exit', exitCode: 0 })
+      expect(stdout.mock.calls.map(([chunk]) => String(chunk)).join('')).toBe('1.2.3\n')
+    }
+    expect(exit).not.toHaveBeenCalled()
   })
 })

@@ -27,6 +27,24 @@ export interface ToolBridgeOptions {
   registrationFailure: 'contain' | 'throw'
   serverName: string
   toolCallTimeoutMs: number
+  /** Supervised connection: lets a call the server refused for its session be sent once more after the reconnect. */
+  recovery?: McpCallRecovery
+}
+
+/**
+ * Supervisor state a tool call needs to be sent again on a replacement connection.
+ */
+export interface McpCallRecovery {
+  /**
+   * Send a call the server refused for its session once more, on the connection that replaces the refused one.
+   * @param error - The first attempt's rejection.
+   * @param rawName - The refused call's upstream tool name.
+   * @param args - The refused call's arguments, sent unchanged.
+   * @param exec - The refused call's ToolRuntime invocation.
+   * @returns The second attempt's raw result. Rejects with `error` when the server did not refuse the request for
+   *   its session, and with the not-run failure when no replacement connection serves the tool in time.
+   */
+  resend(error: unknown, rawName: string, args: Record<string, unknown>, exec: ToolExecution): Promise<unknown>
 }
 
 /** State for one sync generation: the current set of disposers keyed by public name. */
@@ -236,7 +254,7 @@ export function publicToolName(serverName: string, rawName: string): string {
  *
  * @param client - Connected MCP Client instance used to list and call tools.
  * @param ctx - Cordis context providing the `tools` service for registration.
- * @param opts - Bridge options: server namespace and per-call timeout.
+ * @param opts - Bridge options: server namespace, per-call timeout, and the optional session-expiry recovery.
  * @param previous - Disposer map from the prior sync generation; disposed
  *   during the swap phase (only after the fetch phase succeeded).
  * @param isCurrent - connection ownership guard checked before every page and publication.
@@ -262,9 +280,16 @@ export async function syncTools(
   if (!isCurrent()) return previous
   const definitions = new Map<string, ToolDefinition>()
   for (const descriptor of descriptors) {
-    const definition = descriptorToDefinition(opts.serverName, descriptor, (rawName, args, exec) => {
+    const definition = descriptorToDefinition(opts.serverName, descriptor, async (rawName, args, exec) => {
       const waiting = authorize()
-      return waiting === undefined ? callToolUncached(client, rawName, args, exec, opts) : Promise.reject(waiting)
+      if (waiting !== undefined) throw waiting
+      try {
+        return await callToolUncached(client, rawName, args, exec, opts)
+      } catch (error) {
+        const again = opts.recovery?.resend(error, rawName, args, exec)
+        if (again === undefined) throw error
+        return await again
+      }
     })
     definitions.set(definition.name, definition)
   }
