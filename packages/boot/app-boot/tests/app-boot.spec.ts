@@ -812,3 +812,69 @@ describe('boot', () => {
     ].join('\n'))
   })
 })
+
+describe('installation-closure-first row imports', () => {
+  function stage(): { config: string; anchor: string } {
+    const dir = tmp()
+    const install = join(dir, 'install')
+    const anchor = join(install, 'package.json')
+    mkdirSync(install, { recursive: true })
+    writeFileSync(anchor, JSON.stringify({
+      name: 'dsh-app', dependencies: { 'in-box-plugin': '1.0.0', '@acme/scoped-plugin': '1.0.0' },
+    }))
+    for (const [root, origin] of [[install, 'installation'], [join(dir, 'profile'), 'profile']] as const) {
+      for (const [name, key] of [['in-box-plugin', 'inBox'], ['@acme/scoped-plugin', 'scoped']] as const) {
+        const plugin = join(root, 'node_modules', name)
+        mkdirSync(plugin, { recursive: true })
+        writeFileSync(join(plugin, 'package.json'), JSON.stringify({
+          name, type: 'module', exports: { '.': './index.mjs', './entry': './entry.mjs' },
+        }))
+        for (const file of ['Index', 'Entry']) {
+          writeFileSync(join(plugin, `${file.toLowerCase()}.mjs`), `export function apply(ctx) { ctx.provide("${key}${file}", "${origin}") }\n`)
+        }
+      }
+    }
+    const profile = join(dir, 'profile')
+    const outOfTree = join(profile, 'node_modules', 'out-of-tree-plugin')
+    mkdirSync(outOfTree, { recursive: true })
+    writeFileSync(join(outOfTree, 'package.json'), JSON.stringify({ name: 'out-of-tree-plugin', type: 'module', exports: './index.mjs' }))
+    writeFileSync(join(outOfTree, 'index.mjs'), 'export function apply(ctx) { ctx.provide("outOfTreeLoaded", true) }\n')
+    writeFileSync(join(profile, 'relative.mjs'), 'export function apply(ctx) { ctx.provide("relativeLoaded", true) }\n')
+    const config = join(profile, 'cordis.yml')
+    writeFileSync(config, [
+      '- id: in-box', "  name: 'in-box-plugin'",
+      '- id: in-box-entry', "  name: 'in-box-plugin/entry'",
+      '- id: scoped', "  name: '@acme/scoped-plugin/entry'",
+      '- id: out-of-tree', "  name: 'out-of-tree-plugin'",
+      '- id: relative', "  name: './relative.mjs'",
+      '',
+    ].join('\n'))
+    return { config, anchor }
+  }
+
+  it('loads an in-box plugin from the installation while the profile shadows its package name', async () => {
+    const { config, anchor } = stage()
+    const ctx = await boot(NAME, config, undefined, undefined, undefined, anchor)
+    try {
+      expect(ctx.get('inBoxIndex')).toBe('installation')
+      expect(ctx.get('inBoxEntry')).toBe('installation')
+      expect(ctx.get('scopedEntry')).toBe('installation')
+      expect(ctx.get('outOfTreeLoaded')).toBe(true)
+      expect(ctx.get('relativeLoaded')).toBe(true)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('keeps the configuration project resolution when no installation anchor is given', async () => {
+    const { config } = stage()
+    const ctx = await boot(NAME, config)
+    try {
+      expect(ctx.get('inBoxIndex')).toBe('profile')
+      expect(ctx.get('inBoxEntry')).toBe('profile')
+      expect(ctx.get('scopedEntry')).toBe('profile')
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+})

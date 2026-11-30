@@ -19,6 +19,10 @@
  * flat fallback directory `$DSH_HOME/profiles/node_modules` (one symlink per
  * package the installation's app and bundles depend on) makes every in-box
  * plugin Node-resolvable from any profile through the ordinary parent-walk.
+ * A plugin row whose bare name the installation ships imports the
+ * installation's copy before the profile's own `node_modules` copy
+ * ({@link installationClosure}); any other bare name keeps the profile's
+ * resolution.
  * @module @deepseek-ai/dsh-app-boot/profile
  */
 
@@ -208,35 +212,31 @@ function ensureSymlink(link: string, target: string): void {
   }
 }
 
+/** One package of the installation closure, as the launcher's resolution reaches it. */
+export interface InstalledPackage {
+  /** Package directory, resolved from {@link InstalledPackage.anchor}. */
+  readonly dir: string
+  /** Absolute path of the manifest whose dependency declaration reached the package. */
+  readonly anchor: string
+}
+
 /**
- * Maintain the flat module fallback `$DSH_HOME/profiles/node_modules`: one
- * symlink per package in the dsh app's resolvable dependency CLOSURE (BFS
- * over `dependencies` from the app manifest), each resolved from its own
- * real location. Node's parent-directory walk from any profile finds this
- * directory after the profile's own `node_modules`, so every in-box plugin
- * resolves without pnpm ever managing it — the exact "bundles come from the
- * installation" contract. The closure (not just direct dependencies) is
- * required for out-of-tree plugins: their peer dependencies name Service
- * Definition packages (`dsh-compaction`, `dsh-invariants`, ...) that the app
- * reaches only through its Service Provider packages. Symlinked packages
- * resolve their own dependencies from their real directories (Node's default
- * symlink-following), so each package needs only its one flat link.
- * Idempotent: correct links are kept and moved installations are
- * re-pointed; a stale link to a vanished package stays until its name is
- * reused (dangling links are invisible to resolution).
+ * The installation's resolvable dependency closure (BFS over `dependencies`
+ * and `peerDependencies` from the app manifest), each package resolved from
+ * its own real location: the bare names the installation ships. The closure
+ * (not just direct dependencies) is required for out-of-tree plugins: their
+ * peer dependencies name Service Definition packages that the app reaches only
+ * through its Service Provider packages. A declared-but-uninstalled
+ * dependency is skipped.
  * @param installAnchor - absolute path of the dsh app's package.json.
- * @param home - the Harness home; defaults to {@link resolveDshHome}.
+ * @returns bare name → package; the first resolution of a name wins, matching
+ * Node's own nearest-wins.
  */
-export function healProfilesModuleFallback(installAnchor: string, home: string = resolveDshHome()): void {
-  const profilesDir = join(home, PROFILES_DIR)
-  const modulesDir = join(profilesDir, 'node_modules')
-  mkdirSync(modulesDir, { recursive: true })
+export function installationClosure(installAnchor: string): ReadonlyMap<string, InstalledPackage> {
+  const packages = new Map<string, InstalledPackage>()
   const appManifest = JSON.parse(readFileSync(installAnchor, 'utf8')) as ProfileManifest
-  const links = new Map<string, string>()
   /* v8 ignore next -- a real app manifest always declares its name */
-  if (appManifest.name !== undefined) links.set(appManifest.name, dirname(installAnchor))
-  // BFS over the resolvable dependency graph; the visited set is the link
-  // map itself (first resolution wins, matching Node's own nearest-wins).
+  if (appManifest.name !== undefined) packages.set(appManifest.name, { dir: dirname(installAnchor), anchor: installAnchor })
   const queue: { anchor: string; manifest: ProfileManifest }[] = [{ anchor: installAnchor, manifest: appManifest }]
   for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
     // Peer dependencies participate: Service Definition packages (dsh-subprocess,
@@ -244,20 +244,39 @@ export function healProfilesModuleFallback(installAnchor: string, home: string =
     // dependencies, yet out-of-tree plugins import them directly.
     /* v8 ignore next -- a real app manifest always declares dependencies */
     for (const dep of [...Object.keys(next.manifest.dependencies ?? {}), ...Object.keys(next.manifest.peerDependencies ?? {})]) {
-      if (links.has(dep)) continue
+      if (packages.has(dep)) continue
       const dir = packageDirFromAnchor(next.anchor, dep)
-      // A declared-but-uninstalled dependency cannot be a loader-visible
-      // plugin; skip it rather than fail the whole boot.
       if (dir === undefined) continue
-      links.set(dep, dir)
+      packages.set(dep, { dir, anchor: next.anchor })
       const manifestPath = join(dir, 'package.json')
       queue.push({ anchor: manifestPath, manifest: JSON.parse(readFileSync(manifestPath, 'utf8')) as ProfileManifest })
     }
   }
-  for (const [packageName, target] of links) {
+  return packages
+}
+
+/**
+ * Maintain the flat module fallback `$DSH_HOME/profiles/node_modules`: one
+ * symlink per package of the installation closure
+ * ({@link installationClosure}), each pointing at the package's real
+ * directory. Node's parent-directory walk from any profile finds this
+ * directory after the profile's own `node_modules`, so every in-box plugin
+ * resolves without pnpm ever managing it. Symlinked packages resolve their
+ * own dependencies from their real directories (Node's default
+ * symlink-following), so each package needs only its one flat link.
+ * Idempotent: correct links are kept and moved installations are re-pointed;
+ * a stale link to a vanished package stays until its name is reused (dangling
+ * links are invisible to resolution).
+ * @param installAnchor - absolute path of the dsh app's package.json.
+ * @param home - the Harness home; defaults to {@link resolveDshHome}.
+ */
+export function healProfilesModuleFallback(installAnchor: string, home: string = resolveDshHome()): void {
+  const modulesDir = join(home, PROFILES_DIR, 'node_modules')
+  mkdirSync(modulesDir, { recursive: true })
+  for (const [packageName, { dir }] of installationClosure(installAnchor)) {
     const link = join(modulesDir, packageName)
     mkdirSync(dirname(link), { recursive: true })
-    ensureSymlink(link, target)
+    ensureSymlink(link, dir)
   }
 }
 

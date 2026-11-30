@@ -52,6 +52,7 @@ export {
   DEFAULT_PROFILE_BUNDLES,
   healProfilesModuleFallback,
   initProfile,
+  installationClosure,
   loadProfile,
   PROFILE_PATCH_FILENAME,
   PROFILE_TEMPLATES,
@@ -63,10 +64,12 @@ export {
   type DshBundleManifest,
   type DshManifestSection,
   type DshProfileManifest,
+  type InstalledPackage,
   type Profile,
   type ProfileLayer,
   type ProfileManifest,
 } from './profile.ts'
+import { installationClosure, type InstalledPackage } from './profile.ts'
 export {
   classifyDependencySpec,
   packPluginTarball,
@@ -548,12 +551,54 @@ function groupedDump(
 }
 
 /**
+ * Bare package name of a row specifier: `@scope/name/subpath` and `name/subpath`
+ * reduce to the package.
+ */
+function barePackageName(specifier: string): string {
+  const cut = specifier.startsWith('@') ? specifier.indexOf('/', specifier.indexOf('/') + 1) : specifier.indexOf('/')
+  return cut === -1 ? specifier : specifier.slice(0, cut)
+}
+
+/**
+ * The root Include of a host that resolves bare plugin names itself. A closed
+ * packaged runtime imports every bare name from `host`. A launch that names
+ * its installation imports a row whose bare name the installation ships from
+ * the installation's copy, even when the configuration project's own
+ * `node_modules` holds another one; every other bare name keeps the
+ * configuration project's resolution. Relative and `cordis:` specifiers keep
+ * the Include's own handling.
+ * @param host - base URL a closed runtime resolves bare names from, when it does.
+ * @param closure - the installation closure; empty for a closed runtime.
+ * @returns the Include class to register as the `cordis:include` builtin.
+ */
+function hostResolvedInclude(host: string | undefined, closure: ReadonlyMap<string, InstalledPackage>): typeof Include {
+  return class HostResolvedRootInclude extends Include {
+    override import(name: string, getOuterStack?: () => string[]): unknown {
+      const specifier = isAbsolute(name) ? pathToFileURL(name).href : name
+      if (name.startsWith('.') || name.startsWith('cordis:')) return super.import(specifier, getOuterStack)
+      const internal = this.ctx.loader.internal
+      /* v8 ignore next -- Node supplies the internal loader; this preserves the
+         original diagnostic for hypothetical embedders without it. */
+      if (internal === undefined) return super.import(specifier, getOuterStack)
+      if (host !== undefined) return internal.import(specifier, host, {})
+      const anchor = closure.get(barePackageName(specifier))?.anchor
+      return anchor === undefined
+        ? super.import(specifier, getOuterStack)
+        : internal.import(specifier, pathToFileURL(anchor).href, {})
+    }
+  }
+}
+
+/**
  * Mount and remember the exact root Include entry used by app boot and user patch-layer HMR.
  * @param ctx - context carrying an initialized Loader service.
  * @param absoluteConfigPath - absolute YAML or JSON configuration path.
  * @param patches - initial app and user patches, applied in order.
  * @param bareModuleBaseUrl - optional installed-host base for bare package
  * names; relative names continue to resolve beside the configuration file.
+ * @param installAnchor - optional absolute path of the dsh app's
+ * `package.json`; without `bareModuleBaseUrl`, a bare plugin row naming a
+ * package of the installation closure loads the installation's copy.
  * @returns the created root Include entry, or `undefined` when a surface
  * disposed the whole tree (taking the Loader service with it) while the
  * transactional create was still settling entry lifecycle.
@@ -563,20 +608,11 @@ export async function mountRootInclude(
   absoluteConfigPath: string,
   patches: readonly PatchOptions[] = [],
   bareModuleBaseUrl?: string,
+  installAnchor?: string,
 ): Promise<Entry | undefined> {
-  ctx.loader.builtins.include = bareModuleBaseUrl === undefined
+  ctx.loader.builtins.include = bareModuleBaseUrl === undefined && installAnchor === undefined
     ? Include
-    : class HostResolvedRootInclude extends Include {
-      override import(name: string, getOuterStack?: () => string[]): unknown {
-        const specifier = isAbsolute(name) ? pathToFileURL(name).href : name
-        if (name.startsWith('.') || name.startsWith('cordis:')) return super.import(specifier, getOuterStack)
-        const internal = this.ctx.loader.internal
-        /* v8 ignore next -- Node supplies the internal loader; this preserves the
-           original diagnostic for hypothetical embedders without it. */
-        if (internal === undefined) return super.import(specifier, getOuterStack)
-        return internal.import(specifier, bareModuleBaseUrl, {})
-      }
-    }
+    : hostResolvedInclude(bareModuleBaseUrl, installAnchor === undefined ? new Map() : installationClosure(installAnchor))
   // `cordis:group` alongside it: a group row is how a composition gives one
   // `isolate` realm to a provider and its consumers together, and an agent
   // preset living outside this workspace cannot resolve `@deepseek-ai/cordis-plugin-group`
@@ -1048,7 +1084,9 @@ export async function assertEntriesActivated(ctx: Context, binName: string): Pro
  * Boot the Loader against `absoluteConfigPath` and return only after the whole
  * tree settles. Relative entry names resolve against the config directory;
  * bare package names resolve there by default or against an explicit
- * `bareModuleBaseUrl` for closed packaged runtimes. The bootstrap include
+ * `bareModuleBaseUrl` for closed packaged runtimes, and a row naming a
+ * package of the installation closure resolves from the installation when
+ * `installAnchor` is given. The bootstrap include
  * is statically imported and mounted as the `cordis:include` builtin, loading
  * through the ambient module pipeline (vite/tsx/plain ESM). The package build
  * embeds Include while leaving Loader external, so the built include tree and
@@ -1068,6 +1106,9 @@ export async function assertEntriesActivated(ctx: Context, binName: string): Pro
  * @param bareModuleBaseUrl - optional installed-host base for bare package
  * names; use it when the host, rather than the configuration project, owns the
  * complete plugin set.
+ * @param installAnchor - optional absolute path of the dsh app's
+ * `package.json`; without `bareModuleBaseUrl`, an in-box plugin row loads the
+ * installation's copy ahead of a profile-local one.
  * @returns the root context once every entry has started, or as soon as a
  * surface disposed the tree while startup was still in flight.
  * @throws a labelled error after disposing the partial context — `host
@@ -1080,6 +1121,7 @@ export async function boot(
   patches?: PatchOptions[],
   prepare?: (ctx: Context) => Promise<void> | void,
   bareModuleBaseUrl?: string,
+  installAnchor?: string,
 ): Promise<Context> {
   const ctx = new Context()
   // Two failure labels: `prepare` runs before any config-tree entry mounts,
@@ -1097,7 +1139,7 @@ export async function boot(
     await ctx.plugin(Loader)
     await prepare?.(ctx)
     stage = 'plugin tree failed to load'
-    await mountRootInclude(ctx, absoluteConfigPath, patches, bareModuleBaseUrl)
+    await mountRootInclude(ctx, absoluteConfigPath, patches, bareModuleBaseUrl, installAnchor)
     // A surface can finish and dispose the whole tree while startup is still
     // in flight, before the last entry settles. The Loader service goes with
     // it, and the activation audit describes a live tree — reading `ctx.loader`
