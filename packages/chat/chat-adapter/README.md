@@ -30,13 +30,13 @@ An adapter owns the platform transport: authentication, long polling or a long c
 
 ## Errors
 
-Adapters throw `ChatAdapterError` with a closed `code`; the bridge maps each code to user-visible behavior.
+Adapters throw `ChatAdapterError` with a closed `code`; the bridge maps each code to user-visible behavior. For `send-failed` and `edit-failed`, `published` says whether the platform may hold the message: `'no'` when the platform answered with a refusal or the adapter refused before sending, `'unknown'` when the call produced no usable answer (a lost connection, a timeout, an unreadable body).
 
 | Code | Trigger | Bridge behavior |
 |---|---|---|
 | `auth-failed` | Platform rejected the credential (401 or 403) | Stops that adapter's loop and reports the failure in `/status`; never retries. |
 | `rate-limited` | Platform 429, with `retryAfterMs` | Backs off silently and pauses edit coalescing. |
-| `send-failed`, `edit-failed` | Network failure or platform 5xx | Replies once that sending failed; a failed edit falls back to a new message. |
+| `send-failed`, `edit-failed` | Network failure or platform 5xx | Replies once that sending failed, unless `published` is `'unknown'` and the platform may hold the message; a failed edit falls back to a new message. |
 | `file-too-large`, `file-type` | Platform file limit | Replies with the limit. |
 | `poll-conflict` | A second instance polls the same bot | Stops at once and reports the conflict. |
 | `network` | Connection lost | Reconnects with exponential backoff from 1 s to 30 s. |

@@ -30,13 +30,13 @@
 
 ## 错误
 
-适配器抛出带闭合 `code` 的 `ChatAdapterError`；桥把每个 code 映射为用户可见行为。
+适配器抛出带闭合 `code` 的 `ChatAdapterError`；桥把每个 code 映射为用户可见行为。对于 `send-failed` 与 `edit-failed`，`published` 说明平台是否可能已经持有该消息：平台以拒绝作答，或适配器在发送前拒绝时为 `'no'`；调用没有得到可用应答（连接丢失、超时、响应体不可读）时为 `'unknown'`。
 
 | Code | 触发 | 桥行为 |
 |---|---|---|
 | `auth-failed` | 平台拒绝凭据（401 或 403） | 停止该适配器的主循环并在 `/status` 报告失败；从不重试。 |
 | `rate-limited` | 平台 429，带 `retryAfterMs` | 静默退避并暂停编辑合并。 |
-| `send-failed`、`edit-failed` | 网络故障或平台 5xx | 回复一次发送失败；编辑失败则回退为发送新消息。 |
+| `send-failed`、`edit-failed` | 网络故障或平台 5xx | 回复一次发送失败，但 `published` 为 `'unknown'`、平台可能已持有该消息时不回复；编辑失败则回退为发送新消息。 |
 | `file-too-large`、`file-type` | 平台文件限制 | 回复该限制。 |
 | `poll-conflict` | 第二个实例轮询同一机器人 | 立即停止并报告冲突。 |
 | `network` | 连接中断 | 以 1 秒到 30 秒的指数退避重连。 |

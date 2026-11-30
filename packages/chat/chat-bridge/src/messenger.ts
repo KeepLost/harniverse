@@ -62,7 +62,8 @@ export class Messenger {
 
   /**
    * Send text, split at the platform limit. A rate limit waits for the platform's hint and retries once;
-   * any other failure sends a short notice once.
+   * any other failure sends a short notice once, unless the adapter reports that the platform may hold the
+   * message (`published: 'unknown'`).
    * @param adapter - the sending adapter.
    * @param route - destination.
    * @param text - message text.
@@ -97,7 +98,10 @@ export class Messenger {
           continue
         }
         this.log.warn(`send to ${adapter.platform}:${adapter.botId} failed`, error)
-        await adapter.send(route, { text: SEND_FAILED_NOTICE }).catch(() => undefined)
+        // A notice after an unknown outcome would contradict a message the platform may hold.
+        if (!(error instanceof ChatAdapterError && error.published === 'unknown')) {
+          await adapter.send(route, { text: SEND_FAILED_NOTICE }).catch(() => undefined)
+        }
         return undefined
       }
     }

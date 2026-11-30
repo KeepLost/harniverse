@@ -121,6 +121,16 @@ describe('classify', () => {
     expect(classify(new FeishuApiError('x', { status: 400 }), 'edit')).toMatchObject({ code: 'edit-failed' })
     expect(classify(new FeishuApiError('x', { status: 400 }), 'send')).toMatchObject({ code: 'send-failed' })
   })
+
+  it('says whether the platform may hold the message', () => {
+    expect(classify(new FeishuApiError('x', { status: 400 }), 'send')).toMatchObject({ code: 'send-failed', published: 'no' })
+    expect(classify(new FeishuApiError('x', { code: 230001 }), 'edit')).toMatchObject({ code: 'edit-failed', published: 'no' })
+    expect(classify('plain', 'send')).toMatchObject({ code: 'send-failed', published: 'unknown' })
+    expect(classify(new FeishuApiError('x', { transport: true }), 'send')).toMatchObject({ code: 'send-failed', published: 'unknown' })
+    expect(classify(new FeishuApiError('x', { status: 200, transport: true }), 'edit')).toMatchObject({ code: 'edit-failed', published: 'unknown' })
+    expect(classify(new FeishuApiError('x', { status: 500 }), 'run')).toMatchObject({ code: 'network', published: undefined })
+    expect(classify(new FeishuApiError('x', { status: 429 }), 'send')).toMatchObject({ code: 'rate-limited', published: undefined })
+  })
 })
 
 describe('outbound', () => {

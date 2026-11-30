@@ -1,8 +1,9 @@
 /** Messenger: cards with text fallback, settlement, and failure handling against stub adapters. */
 
 import { describe, expect, it } from 'vitest'
+import { ChatAdapterError } from '@deepseek-ai/dsh-chat-adapter'
 import { FakeChatAdapter } from '@deepseek-ai/dsh-chat-adapter-fake'
-import { Messenger } from '../src/messenger.ts'
+import { Messenger, SEND_FAILED_NOTICE } from '../src/messenger.ts'
 
 const TARGET = { platform: 'fake', botId: 'fake-bot', route: { kind: 'direct', chatId: '1' } } as const
 
@@ -66,5 +67,53 @@ describe('Messenger.settle', () => {
     await m.settle([interactive!], 'expired', 'x')
     expect(warnings).toEqual(['settling a card on fake:fake-bot failed'])
     await messenger().messenger.settle([plain!], 'answered', 'x')
+  })
+})
+
+describe('Messenger.reply', () => {
+  const route = TARGET.route
+
+  it('sends the failure notice once when the platform refused the message', async () => {
+    const adapter = new FakeChatAdapter()
+    adapter.failNext('send', new ChatAdapterError('send-failed', 'fake', 'refused', { published: 'no' }))
+    const { messenger: m, warnings } = messenger(adapter)
+    expect(await m.reply(adapter, route, 'answer')).toBeUndefined()
+    expect(adapter.transcript).toMatchObject([{ kind: 'send', message: { text: SEND_FAILED_NOTICE } }])
+    expect(warnings).toEqual(['send to fake:fake-bot failed'])
+  })
+
+  it('stays quiet when the platform may hold the message', async () => {
+    const adapter = new FakeChatAdapter()
+    adapter.failNext('send', new ChatAdapterError('send-failed', 'fake', 'timeout', { published: 'unknown' }))
+    const { messenger: m, warnings } = messenger(adapter)
+    expect(await m.reply(adapter, route, 'answer')).toBeUndefined()
+    expect(adapter.transcript).toEqual([])
+    expect(warnings).toEqual(['send to fake:fake-bot failed'])
+  })
+
+  it('keeps the failure notice for an error that carries no publication fact', async () => {
+    const adapter = new FakeChatAdapter()
+    adapter.failNext('send', new Error('unclassified'))
+    const { messenger: m } = messenger(adapter)
+    await m.reply(adapter, route, 'answer')
+    expect(adapter.transcript).toMatchObject([{ message: { text: SEND_FAILED_NOTICE } }])
+  })
+
+  it('ends a split reply at a failed chunk and claims failure only for a refusal', async () => {
+    const refused = new FakeChatAdapter({ capabilities: { maxTextLength: 4 } })
+    const lost = new FakeChatAdapter({ capabilities: { maxTextLength: 4 } })
+    for (const [adapter, published] of [[refused, 'no'], [lost, 'unknown']] as const) {
+      const send = adapter.send.bind(adapter)
+      let calls = 0
+      adapter.send = async (target, message) => {
+        calls += 1
+        if (calls === 2) throw new ChatAdapterError('send-failed', 'fake', 'second chunk', { published })
+        return send(target, message)
+      }
+    }
+    expect((await messenger(refused).messenger.reply(refused, route, 'one two'))?.messageId).toBe('fake-1')
+    expect(refused.transcript.map(entry => entry.kind === 'send' ? entry.message.text : entry.kind)).toEqual(['one', SEND_FAILED_NOTICE])
+    expect((await messenger(lost).messenger.reply(lost, route, 'one two'))?.messageId).toBe('fake-1')
+    expect(lost.transcript.map(entry => entry.kind === 'send' ? entry.message.text : entry.kind)).toEqual(['one'])
   })
 })

@@ -57,7 +57,7 @@ The bridge adds no isolation of its own. Pointing a member's `agentProfile` at a
 
 ## Rendering and files
 
-A turn started from chat is rendered as a placeholder that is edited in place at the platform's pace, then finished with the complete text, split at the platform's limit. Platforms that cannot edit receive only the final text. Reasoning is not shown and tool activity appears only as a tool name. A rate limit pauses edits for the platform's hint; a failed edit falls back to a new message.
+A turn started from chat is rendered as a placeholder that is edited in place at the platform's pace, then finished with the complete text, split at the platform's limit. Platforms that cannot edit receive only the final text. Reasoning is not shown and tool activity appears only as a tool name. A rate limit pauses edits for the platform's hint; a failed edit falls back to a new message. A chunk the platform refused is followed once by `Sending failed, try again later.`; when the adapter reports that the platform may hold the chunk, nothing is sent, so a chat never shows a failure notice beside a delivered reply.
 
 Files the model presents are sent only when the real path lies inside the session's working directory, is a regular file and not a symbolic link, and fits the size caps. Sessions on a remote host do not deliver files. Inbound images up to the inline cap are sent in the prompt; other attachments upload first.
 

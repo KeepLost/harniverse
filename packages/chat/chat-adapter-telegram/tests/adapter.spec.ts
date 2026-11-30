@@ -143,6 +143,16 @@ describe('classify', () => {
     expect(classify(new TelegramApiError('slow', { status: 429 }), 'send')).toMatchObject({ code: 'rate-limited', retryAfterMs: 1_000 })
     expect(classify(new TelegramApiError('nope', { status: 400 }), 'download')).toMatchObject({ code: 'network' })
   })
+
+  it('says whether the platform may hold the message', () => {
+    expect(classify(new TelegramApiError('nope', { status: 400 }), 'send')).toMatchObject({ code: 'send-failed', published: 'no' })
+    expect(classify(new TelegramApiError('boom', { status: 500 }), 'edit')).toMatchObject({ code: 'edit-failed', published: 'no' })
+    expect(classify('plain', 'send')).toMatchObject({ code: 'send-failed', published: 'unknown' })
+    expect(classify(new TelegramApiError('lost', { transport: true, aborted: true }), 'send')).toMatchObject({ code: 'send-failed', published: 'unknown' })
+    expect(classify(new TelegramApiError('invalid JSON', { status: 200, transport: true }), 'edit')).toMatchObject({ code: 'edit-failed', published: 'unknown' })
+    expect(classify(new TelegramApiError('nope', { status: 400 }), 'download')).toMatchObject({ code: 'network', published: undefined })
+    expect(classify(new TelegramApiError('slow', { status: 429 }), 'send')).toMatchObject({ code: 'rate-limited', published: undefined })
+  })
 })
 
 describe('outbound', () => {
@@ -203,7 +213,7 @@ describe('outbound', () => {
 
   it('rejects an action id Telegram would refuse and remembers a bounded number of prompts', async () => {
     const { adapter, server } = setup()
-    expect((await failure(adapter.sendInteraction(route, { kind: 'approval', body: 'b', actions: [{ id: 'x'.repeat(65), label: 'L' }] }))).code).toBe('send-failed')
+    expect(await failure(adapter.sendInteraction(route, { kind: 'approval', body: 'b', actions: [{ id: 'x'.repeat(65), label: 'L' }] }))).toMatchObject({ code: 'send-failed', published: 'no' })
     expect(server.calls).toHaveLength(0)
     const first = await adapter.sendInteraction(route, { kind: 'question', body: 'first', actions: [{ id: 'a', label: 'A' }] })
     for (let index = 0; index < 200; index += 1) await adapter.sendInteraction(route, { kind: 'question', body: `q${String(index)}`, actions: [{ id: 'a', label: 'A' }] })

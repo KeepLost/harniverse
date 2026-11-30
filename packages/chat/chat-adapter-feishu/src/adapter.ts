@@ -67,7 +67,9 @@ export function classify(error: unknown, operation: Operation): ChatAdapterError
   if (failure.status === 429) return new ChatAdapterError('rate-limited', 'feishu', 'rate limited', { ...options, retryAfterMs: (failure.retryAfterSeconds ?? 1) * 1_000 })
   if (failure.status === 413 || /too large|exceed/i.test(failure.message)) return new ChatAdapterError('file-too-large', 'feishu', failure.message, options)
   if (operation === 'run' || operation === 'download') return new ChatAdapterError('network', 'feishu', failure.message, options)
-  return new ChatAdapterError(operation === 'edit' ? 'edit-failed' : 'send-failed', 'feishu', failure.message, options)
+  return new ChatAdapterError(operation === 'edit' ? 'edit-failed' : 'send-failed', 'feishu', failure.message, {
+    ...options, published: failure.transport ? 'unknown' : 'no',
+  })
 }
 
 /** Feishu/Lark transport for one app. */

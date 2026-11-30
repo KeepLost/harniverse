@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-11-30-chat-send-unknown-outcome-keeps-quiet.md
+2026-11-30-chat-send-unknown-outcome-keeps-quiet.md: c78ba09f62580406f9ed2bbf6d76ecfe9477b4f7
+2026-11-30-chat-send-unknown-outcome-keeps-quiet.zh.md: d7c4002d5035adccecb1f699cec4c61eac5b8cbc

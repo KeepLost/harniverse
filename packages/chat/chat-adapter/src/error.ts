@@ -23,10 +23,20 @@ export class ChatAdapterError extends Error {
   readonly code: ChatAdapterErrorCode
   /** Platform-advised backoff in ms, when provided (HTTP 429 `retry_after`). */
   readonly retryAfterMs?: number
+  /**
+   * Whether the platform may hold the message of a failed `send-failed` or `edit-failed` call: `'no'` when the
+   * platform answered with a refusal or the adapter refused before sending, `'unknown'` when the call produced no
+   * usable answer. Absent for every other code.
+   */
+  readonly published?: 'no' | 'unknown'
 
-  constructor(code: ChatAdapterErrorCode, platform: ChatPlatformId, message: string, options?: { retryAfterMs?: number; cause?: unknown }) {
+  constructor(
+    code: ChatAdapterErrorCode, platform: ChatPlatformId, message: string,
+    options?: { retryAfterMs?: number; cause?: unknown; published?: 'no' | 'unknown' },
+  ) {
     super(`chat-adapter(${platform}): ${message}`, options)
     this.code = code
     if (options?.retryAfterMs !== undefined) this.retryAfterMs = options.retryAfterMs
+    if (options?.published !== undefined) this.published = options.published
   }
 }

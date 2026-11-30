@@ -47,6 +47,8 @@ The Telegram provider for the unified chat adapter registry ([contract](../chat-
 | Other failures while sending | `send-failed` |
 | Other failures while editing | `edit-failed` |
 
+`send-failed` and `edit-failed` carry `published`: `'unknown'` when the request produced no usable answer, `'no'` when Telegram answered with an error or the adapter refused before sending.
+
 `probe` classifies as polling does. A value that is not a bot token is `auth-failed`.
 
 ## Test status
