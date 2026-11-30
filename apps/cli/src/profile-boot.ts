@@ -290,6 +290,8 @@ async function runOwnedProfile(
     // application must not mutate the objects later reloads recompose from.
     // ponytail: Shared profiles require host-resolvable bare plugins; shared
     // out-of-tree bare plugins need a profile-local fallback resolver.
+    // An exclusive launch names its installation so an in-box plugin row loads
+    // the installation's copy ahead of a profile-local one.
     const ctx = await boot(NAME, rootConfig, structuredClone(allPatches(composed)), (hostCtx) => {
       app.current = hostCtx
       // Before any config-tree entry mounts, so plugins resolve all launch-time
@@ -301,7 +303,7 @@ async function runOwnedProfile(
         args: options.args,
         exit: code => void shutdown.shutdown(code),
       })
-    }, homeOwnership === 'shared' ? pathToFileURL(INSTALL_ANCHOR).href : undefined)
+    }, homeOwnership === 'shared' ? pathToFileURL(INSTALL_ANCHOR).href : undefined, INSTALL_ANCHOR)
     app.current = ctx
     // A surface can dispose the whole tree while boot or this post-boot watcher
     // setup is still in flight — a signal, or a fast one-shot's appExit. Loader

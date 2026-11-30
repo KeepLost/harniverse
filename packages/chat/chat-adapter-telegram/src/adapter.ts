@@ -69,7 +69,9 @@ export function classify(error: unknown, operation: Operation): ChatAdapterError
   }
   if (code === 413 || /too (?:big|large)/i.test(failure.message)) return new ChatAdapterError('file-too-large', 'telegram', failure.message, options)
   if (operation === 'poll' || operation === 'download') return new ChatAdapterError('network', 'telegram', failure.message, options)
-  return new ChatAdapterError(operation === 'edit' ? 'edit-failed' : 'send-failed', 'telegram', failure.message, options)
+  return new ChatAdapterError(operation === 'edit' ? 'edit-failed' : 'send-failed', 'telegram', failure.message, {
+    ...options, published: failure.transport ? 'unknown' : 'no',
+  })
 }
 
 /** Telegram transport for one bot. */
@@ -185,7 +187,7 @@ export class TelegramAdapter implements ChatAdapter {
   sendInteraction(route: ChatRoute, prompt: InteractionPrompt): Promise<SentRef> {
     for (const action of prompt.actions) {
       if (Buffer.byteLength(action.id, 'utf8') > CALLBACK_DATA_MAX_BYTES) {
-        return Promise.reject(new ChatAdapterError('send-failed', 'telegram', `action id "${action.id}" exceeds ${String(CALLBACK_DATA_MAX_BYTES)} bytes`))
+        return Promise.reject(new ChatAdapterError('send-failed', 'telegram', `action id "${action.id}" exceeds ${String(CALLBACK_DATA_MAX_BYTES)} bytes`, { published: 'no' }))
       }
     }
     return this.operate('send', async () => {

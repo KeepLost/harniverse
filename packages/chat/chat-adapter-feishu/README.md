@@ -47,6 +47,8 @@ The Feishu/Lark provider for the unified chat adapter registry ([contract](../ch
 | Other failures while sending or recalling | `send-failed` |
 | Other failures while updating a card | `edit-failed` |
 
+`send-failed` and `edit-failed` carry `published`: `'unknown'` when the request produced no usable answer, `'no'` when Feishu answered with an error.
+
 `probe` classifies as the connection does. A malformed app id and a blank secret are `auth-failed`.
 
 ## Test status

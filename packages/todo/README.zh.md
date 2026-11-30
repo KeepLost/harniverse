@@ -6,7 +6,7 @@
 
 | 包 | 职责 | ctx 键 |
 |---|---|---|
-| [`tool-todo/`](tool-todo/README.md) | 存储并公开会话的 todo 列表。 | （注册到 `ctx.tools`） |
+| [`tool-todo/`](tool-todo/README.md) | 存储并公开会话的 todo 列表；可选地提醒 agent 校准过时的列表。 | （注册到 `ctx.tools`，挂载时注册到 `ctx.sessionProjections`） |
 
 子级 README 负责工具、持久化和渲染约定。
 

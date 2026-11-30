@@ -47,6 +47,8 @@
 | 发送时的其他失败 | `send-failed` |
 | 编辑时的其他失败 | `edit-failed` |
 
+`send-failed` 与 `edit-failed` 携带 `published`：请求没有得到可用应答时为 `'unknown'`，Telegram 以错误作答或适配器在发送前拒绝时为 `'no'`。
+
 `probe` 的分类与轮询一致。不是机器人 token 的值为 `auth-failed`。
 
 ## 测试状态

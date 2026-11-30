@@ -47,6 +47,8 @@
 | 发送或撤回时的其他失败 | `send-failed` |
 | 更新卡片时的其他失败 | `edit-failed` |
 
+`send-failed` 与 `edit-failed` 携带 `published`：请求没有得到可用应答时为 `'unknown'`，飞书以错误作答时为 `'no'`。
+
 `probe` 的分类与连接一致。格式错误的应用 id 和空白 secret 为 `auth-failed`。
 
 ## 测试状态

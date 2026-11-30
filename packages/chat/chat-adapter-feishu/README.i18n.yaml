@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/chat/chat-adapter-feishu/README.md
-README.md: 693b5e04de2523782c8a50812df8fbd4a5f4452a
-README.zh.md: 0e6754067a2f22b70117880e58b330dc71e91021
+README.md: 612f8c179b9c5ebf17423fdd9607ba3e4a859a13
+README.zh.md: d58c597edbcf45d9edc467d83b68ce699c23cfb9

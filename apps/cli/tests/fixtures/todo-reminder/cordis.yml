@@ -1,0 +1,8 @@
+# Live patch for the Todo update-reminder snapshot: opt in below the default cadence.
+- id: tool-todo
+  config:
+    allowParallelInProgress: true
+    autoContinueIncomplete: true
+    reminder:
+      enabled: true
+      intervalSteps: 1

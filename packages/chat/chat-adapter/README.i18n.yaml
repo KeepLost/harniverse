@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/chat/chat-adapter/README.md
-README.md: f40bdd623e7a1188467c56f0d33b625f52a2107f
-README.zh.md: bd339da837f7ac4957ec4a275e89ae0316dc5f38
+README.md: 8c1671cfe5ad76f636fa848153d61fe0310daab0
+README.zh.md: 3d39b0bbbb955e68af45d9b6ff387afd380a08d3
