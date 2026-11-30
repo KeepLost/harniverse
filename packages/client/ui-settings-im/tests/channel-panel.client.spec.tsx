@@ -19,6 +19,7 @@ const TELEGRAM: ChatPlatformView = {
   fields: [{ key: 'token', label: '机器人 Token', secret: true, required: true }],
 }
 const FEISHU: ChatPlatformView = { platform: 'feishu', label: '飞书', fields: [] }
+const QQ: ChatPlatformView = { platform: 'qq', label: 'QQ', fields: [] }
 const SLACK: ChatPlatformView = { platform: 'slack', label: 'Slack', fields: [] }
 
 function bot(id: string, patch: Partial<ChatBotView> = {}): ChatBotView {
@@ -149,6 +150,7 @@ describe('ChannelPanel empty state', () => {
   it.each([
     [TELEGRAM, zh['empty.telegram']],
     [FEISHU, zh['empty.feishu']],
+    [QQ, zh['empty.qq']],
     [SLACK, zh['empty.generic']],
   ])('explains how to create a bot on %j', (platform, text) => {
     mount({ platform })

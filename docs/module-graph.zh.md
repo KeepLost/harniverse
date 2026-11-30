@@ -165,6 +165,7 @@ flowchart TD
   subgraph group_chat["packages/chat"]
     pkg_chat_adapter["chat-adapter"]
     pkg_chat_adapter_feishu["chat-adapter-feishu"]
+    pkg_chat_adapter_qq["chat-adapter-qq"]
     pkg_chat_adapter_telegram["chat-adapter-telegram"]
     pkg_chat_bridge["chat-bridge"]
     pkg_chat_harniverse_client["chat-harniverse-client"]
@@ -595,6 +596,9 @@ flowchart TD
   pkg_chat_adapter_feishu --> pkg_chat_adapter
   pkg_chat_adapter_feishu --> pkg_credentials
   pkg_chat_adapter_feishu --> pkg_invariants
+  pkg_chat_adapter_qq --> pkg_chat_adapter
+  pkg_chat_adapter_qq --> pkg_credentials
+  pkg_chat_adapter_qq --> pkg_invariants
   pkg_chat_adapter_telegram --> pkg_chat_adapter
   pkg_chat_adapter_telegram --> pkg_credentials
   pkg_chat_adapter_telegram --> pkg_invariants
@@ -2439,6 +2443,7 @@ flowchart TD
 | [`authentication-local`](../packages/auth/authentication-local) | `auth` | [`authentication`](../packages/auth/authentication), [`home-paths`](../packages/util/home-paths), [`invariants`](../packages/runtime-diagnostics/invariants) |
 | [`capabilities`](../packages/capability/capabilities) | `capability` | [`invariants`](../packages/runtime-diagnostics/invariants), [`scope`](../packages/core/scope), [`settings`](../packages/settings/settings) |
 | [`chat-adapter-feishu`](../packages/chat/chat-adapter-feishu) | `chat` | [`chat-adapter`](../packages/chat/chat-adapter), [`credentials`](../packages/credentials/credentials), [`invariants`](../packages/runtime-diagnostics/invariants) |
+| [`chat-adapter-qq`](../packages/chat/chat-adapter-qq) | `chat` | [`chat-adapter`](../packages/chat/chat-adapter), [`credentials`](../packages/credentials/credentials), [`invariants`](../packages/runtime-diagnostics/invariants) |
 | [`chat-adapter-telegram`](../packages/chat/chat-adapter-telegram) | `chat` | [`chat-adapter`](../packages/chat/chat-adapter), [`credentials`](../packages/credentials/credentials), [`invariants`](../packages/runtime-diagnostics/invariants) |
 | [`client-modules`](../packages/client/modules) | `client` | [`client-connection`](../packages/client/connection), [`invariants`](../packages/runtime-diagnostics/invariants) |
 | [`compaction-settings`](../packages/compaction/compaction-settings) | `compaction` | [`invariants`](../packages/runtime-diagnostics/invariants), [`settings`](../packages/settings/settings) |

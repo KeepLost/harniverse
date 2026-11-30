@@ -1,0 +1,40 @@
+# Agent Note: A QQ provider for the chat adapter registry
+
+Status: implemented
+
+English | [中文](2026-11-30-qq-chat-adapter.zh.md)
+
+## Problem
+
+The chat bridge reached two platforms, Telegram and Feishu, through one platform-neutral adapter contract. The wave-9 absorption review listed a QQ adapter as a product choice: the official harness ships one inside its experimental IM line (a vendored Satori-derived adapter under `vendor/im/adapter-qq`), and the review recorded three facts about the platform that shape any port. QQ official bots receive events only over an outbound WebSocket gateway, so no public ingress is needed; a reply is accepted without the active-message quota only while it carries the id of the message it answers (`msg_id`), inside a window and a reply budget; and the platform has no message update at all. The one contract gap the review named was that the bridge's send path does not carry a passive-reply id: `replyToMessageId` is set only on the first chunk of a group reply, and never for a direct chat.
+
+## Decision
+
+- A new package, `packages/chat/chat-adapter-qq` (`@deepseek-ai/dsh-chat-adapter-qq`), implements the existing contract without changing it: a function plugin that injects `chatAdapters` and `credentials`, registers the `qq` platform descriptor, and mounts one adapter per configured app. The bundles mount it beside the Feishu and Telegram rows (`chat-app` for the CLI, `web-app` with `apps: []` so the Settings page can list and mount QQ bots through the generic descriptor path).
+- The passive-reply gap is solved inside the adapter. `PassiveReplies` remembers the latest inbound message of every chat and the replies already booked against each remembered message. A send claims a ticket against the message the bridge names, else against the chat's latest message, inside the platform's window (five minutes for a group, sixty for a direct chat, closed two seconds early) and budget (five and four replies), and numbers each reply with a `msg_seq`. When nothing is claimable the message goes out actively, under the platform's quota, and the bridge sees whatever refusal the platform answers.
+- Scope follows what the platform offers and what the bridge can use. Text in both directions and file transfer are implemented: a C2C message, a group @-mention, and the full-mode `GROUP_MESSAGE_CREATE` (addressed only when it mentions the bot) become `message`s; files upload as base64 through the chat-scoped upload route and go out as media messages. Not implemented, because the platform has no API or the bridge has no consumer for it: message edit (the bridge already degrades to final-only output), the keyboard (buttons ride on markdown messages and need a platform permission; prompts arrive as text), typing hints, reactions, recall, streaming, and inbound edits and recalls. The capabilities block declares exactly that, so the bridge needs no QQ branch.
+- Attachments are admitted only over https from the platform's own download hosts (`qpic.cn`, `qq.com`, `qq.com.cn`), without following redirects, and under a size cap. The attachment id is the download URL, and `fetchAttachment` re-validates it, so a tampered or foreign id can never turn the bridge's download into a request to an arbitrary address. This keeps the review's standing position that the bridge never fetches a URL taken from a message: the URL here is one the platform issued for a file it hosts, confined to its hosts.
+- The entry exports only what the Loader reads (`name`, `inject`, `Config`, `apply`) and the `Config` type; the descriptor, the transports, and the adapter class live in `src/platform.ts`, `src/adapter.ts`, and their siblings, reachable by tests through relative imports. The two sibling adapters export theirs from the entry as baselined debt; a new package follows the rule instead of extending the baseline.
+- The token is cached with a single-flight refresh, refreshed a minute before it expires, and read again from the credential store at every fetch so a rotated AppSecret applies without a restart. A token failure is marked `token` and `published: 'no'`: no message request has left. `classify` maps a token refusal, a repeated 401, and gateway close codes 4004, 4012, and 4013 to `auth-failed`; HTTP 429 and the platform's quota codes to `rate-limited` with the `Retry-After` hint; HTTP 413 and an over-limit file to `file-too-large`; everything else to `network` while connecting or downloading and to `send-failed` while sending, with `published` set from the facts.
+- `apps[].appId` accepts a number because YAML reads an unquoted AppID as one; a quoted or unquoted AppID both work.
+
+## Alternatives considered
+
+- **Carry a passive-reply id through the bridge contract** — rejected: the bridge would learn a platform rule for one adapter, and the adapter already sees every inbound message, which is all the bookkeeping needs.
+- **Port the official IM host** — rejected, as the review recorded: the bridge already owns admission, pairing, sessions, and rendering, and the official host's intake-before-ACK dedupe duplicates what the bridge's `seen` table does on the platform message id.
+- **Implement the keyboard for interaction prompts** — deferred: the labels the bridge writes ("Approve once") exceed the platform's ten-character label limit, the keyboard needs a markdown message and a platform permission, and a refused card would leave an approval unreachable. Text prompts work today.
+- **Fetch attachments from any https URL the event carries** — rejected: the attachment id reaches the adapter from the bridge's event path and the log line prints it; a host allowlist keeps the fetch inside the platform.
+- **Export the descriptor and the adapter from the package entry like the siblings** — rejected: `verify-plugin-entry-exports` treats those exports as pre-gate debt, and a new baseline line needs the domain owner's confirmation.
+
+## Consequences
+
+- A QQ bot behind a home network works without port forwarding or a webhook URL; the gateway session survives the bridge's reconnects through `RESUME`, and an invalidated session identifies again.
+- Every message spends one passive reply of the message it answers. A reply split at 2,000 characters, a file, and a prompt can exhaust the five (group) or four (direct) replies a message grants; the rest goes out as quota-limited active messages or fails with the platform's refusal.
+- Two instances on one AppID compete for the gateway session. The adapter identifies again on `INVALID_SESSION` instead of reporting a conflict, so one instance per app is an operating rule, not an enforced one.
+- The Settings page lists QQ through the descriptor with a QQ-specific empty-state sentence; no client package other than `ui-settings-im` changed.
+- The platform's text-length and file-size limits are unpublished; 2,000 characters and 10 MiB are choices kept under the reported refusals.
+- No real QQ app has been used; the adapter is verified against a fake platform, recorded-shape fixtures, and a real Loader composition.
+
+## Testing
+
+`packages/chat/chat-adapter-qq/tests/token.spec.ts` (cache, refresh window, single-flight refresh, every failure kind), `api.spec.ts` (headers, the one 401 retry, answer and error decoding, the four routes), `gateway.spec.ts` (identify and resume, heartbeat liveness, dispatch handoff order, every ending), `normalize.spec.ts` (the three message events, mention handling, attachment admission, timestamps), `passive.spec.ts` (window, budget, latest-message fallback, bounds), `adapter.spec.ts` (the run loop, passive and active sends, files, downloads, classification), `descriptor.spec.ts` (fields, probe, mount, rotation, disposal), and `loader-composition.spec.ts` (a real Loader composition in which a stand-in host probes and mounts a managed app). Every source file stays at 100 % coverage. `packages/bundle/web-app/tests/web-app.spec.ts` pins the descriptor row; `packages/client/ui-settings-im/tests/channel-panel.client.spec.tsx` pins the empty-state copy.

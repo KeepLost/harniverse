@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-The chat bridge reaches a running Harniverse from messaging platforms without changing `/api`. One platform-neutral adapter contract lets Telegram, Feishu, and later platforms share a single bridge core; the client is the only code that calls `/api`, under one operator Grant. In the web Host the manager runs that bridge in-process.
+The chat bridge reaches a running Harniverse from messaging platforms without changing `/api`. One platform-neutral adapter contract lets Telegram, Feishu, QQ, and later platforms share a single bridge core; the client is the only code that calls `/api`, under one operator Grant. In the web Host the manager runs that bridge in-process.
 
 | Package | Role | `ctx` key |
 |---|---|---|
@@ -12,5 +12,6 @@ The chat bridge reaches a running Harniverse from messaging platforms without ch
 | [`chat-manager`](chat-manager/README.md) | Host plugin: the managed-bot registry, secrets, embedded bridge lifecycle, and the `chatBots` Remote of the Settings page | `chatManager` |
 | [`chat-adapter-telegram`](chat-adapter-telegram/README.md) | Telegram Bot API adapter over `fetch` | — |
 | [`chat-adapter-feishu`](chat-adapter-feishu/README.md) | Feishu/Lark long-connection adapter | — |
+| [`chat-adapter-qq`](chat-adapter-qq/README.md) | QQ official-bot WebSocket gateway adapter | — |
 
 The scripted test platform is [`chat-adapter-fake`](../test-support/chat-adapter-fake/README.md), and the `dsh chat` composition is [`chat-app`](../bundle/chat-app/README.md). The types, semantics, and generated Cordis API live on the [chat bridge subsystem page](../../docs/subsystems/chat-bridge.md).

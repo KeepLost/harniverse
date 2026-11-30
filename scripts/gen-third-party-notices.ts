@@ -172,6 +172,17 @@ const PORTED_SOURCE: readonly PortedOrigin[] = [
     ],
   },
   {
+    name: '@satorijs/adapter-qq',
+    license: 'MIT',
+    copyright: 'Copyright (c) 2019-present Shigma',
+    repo: 'https://github.com/satorijs/satori',
+    role: 'the QQ gateway op codes, session and resume rules, and passive-reply window facts that the QQ adapter implements without depending on the package',
+    files: [
+      'packages/chat/chat-adapter-qq/src/gateway.ts',
+      'packages/chat/chat-adapter-qq/src/passive.ts',
+    ],
+  },
+  {
     name: 'dsh-dream-skin',
     license: 'MIT',
     copyright: 'Copyright (c) 2026 dsh-dream-skin contributors',

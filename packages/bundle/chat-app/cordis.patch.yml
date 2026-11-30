@@ -54,6 +54,10 @@
       name: '@deepseek-ai/dsh-chat-adapter-feishu'
       disabled: !!js (['', 'run'].includes((ctx.get('cmdlineArgs')?.get() ?? []).join(' ')) === false)
 
+    - id: chat-qq
+      name: '@deepseek-ai/dsh-chat-adapter-qq'
+      disabled: !!js (['', 'run'].includes((ctx.get('cmdlineArgs')?.get() ?? []).join(' ')) === false)
+
     - id: chat-bridge
       name: '@deepseek-ai/dsh-chat-bridge'
       disabled: !!js (['', 'run'].includes((ctx.get('cmdlineArgs')?.get() ?? []).join(' ')) === false)

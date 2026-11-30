@@ -2,7 +2,7 @@
 
 [English](chat-bridge.md) | 中文
 
-聊天桥把即时通讯平台接到运行中的 Harniverse。[适配器 Service Definition](../../packages/chat/chat-adapter)拥有唯一的、与平台无关的约定；[`chat-adapter-telegram`](../../packages/chat/chat-adapter-telegram) 与 [`chat-adapter-feishu`](../../packages/chat/chat-adapter-feishu) 实现该约定，[`chat-adapter-fake`](../../packages/test-support/chat-adapter-fake) 是测试使用的脚本化平台。[`chat-harniverse-client`](../../packages/chat/chat-harniverse-client) 是唯一调用 `/api` 的包，[`chat-bridge`](../../packages/chat/chat-bridge) Consumer 把两侧连接起来，[`chat-app`](../../packages/bundle/chat-app) 组合包把它们组合成 `dsh chat`。桥是 `/api` 的客户端，由一个 operator Grant 认证；它不给 Harniverse 增加 endpoint，也不引入多用户概念。在 web Host 中，[`chat-manager`](../../packages/chat/chat-manager) 插件在进程内运行同一个桥，供 [`ui-settings-im`](../../packages/client/ui-settings-im) 的设置分区“IM 机器人”使用；它的注册表、`chatBots` Remote 与生命周期见下文“聊天管理器”。
+聊天桥把即时通讯平台接到运行中的 Harniverse。[适配器 Service Definition](../../packages/chat/chat-adapter)拥有唯一的、与平台无关的约定；[`chat-adapter-telegram`](../../packages/chat/chat-adapter-telegram)、[`chat-adapter-feishu`](../../packages/chat/chat-adapter-feishu) 与 [`chat-adapter-qq`](../../packages/chat/chat-adapter-qq) 实现该约定，[`chat-adapter-fake`](../../packages/test-support/chat-adapter-fake) 是测试使用的脚本化平台。[`chat-harniverse-client`](../../packages/chat/chat-harniverse-client) 是唯一调用 `/api` 的包，[`chat-bridge`](../../packages/chat/chat-bridge) Consumer 把两侧连接起来，[`chat-app`](../../packages/bundle/chat-app) 组合包把它们组合成 `dsh chat`。桥是 `/api` 的客户端，由一个 operator Grant 认证；它不给 Harniverse 增加 endpoint，也不引入多用户概念。在 web Host 中，[`chat-manager`](../../packages/chat/chat-manager) 插件在进程内运行同一个桥，供 [`ui-settings-im`](../../packages/client/ui-settings-im) 的设置分区“IM 机器人”使用；它的注册表、`chatBots` Remote 与生命周期见下文“聊天管理器”。
 
 来源：[`packages/chat/chat-adapter/src/types.ts`](../../packages/chat/chat-adapter/src/types.ts)
 
@@ -13,7 +13,7 @@
 平台 id 是开放字符串，新增平台无需修改该约定。
 
 ```ts type-equiv
-/** Open platform identity: shipped adapters use `telegram` and `feishu`. */
+/** Open platform identity: shipped adapters use `telegram`, `feishu`, and `qq`. */
 type ChatPlatformId = 'telegram' | 'feishu' | (string & {})
 ```
 
@@ -307,7 +307,7 @@ type RespondResult =
 
 ## `dsh chat` 应用
 
-[`chat-app`](../../packages/bundle/chat-app) 组合包为 `dsh chat` 和 `dsh chat run` 挂载适配器注册表、客户端、Telegram 与飞书 provider、存储和桥。`dsh chat init` 注册桥的 Grant 并打印 owner 配对码，`dsh chat status` 报告其健康状况，`dsh chat rotate-key` 更换签名密钥与 Grant；这三者只挂载存储、凭据和 runner 行。该组合包声明共享 home 所有权，因此四者在 Web 运行时都可用。web Host 也可以在进程内运行同一个桥，见下文“聊天管理器”；`dsh chat run` 与内嵌桥不得轮询同一个机器人。
+[`chat-app`](../../packages/bundle/chat-app) 组合包为 `dsh chat` 和 `dsh chat run` 挂载适配器注册表、客户端、Telegram、飞书与 QQ provider、存储和桥。`dsh chat init` 注册桥的 Grant 并打印 owner 配对码，`dsh chat status` 报告其健康状况，`dsh chat rotate-key` 更换签名密钥与 Grant；这三者只挂载存储、凭据和 runner 行。该组合包声明共享 home 所有权，因此四者在 Web 运行时都可用。web Host 也可以在进程内运行同一个桥，见下文“聊天管理器”；`dsh chat run` 与内嵌桥不得轮询同一个机器人。
 
 ## 聊天管理器
 
@@ -355,7 +355,7 @@ type RespondResult =
 
 ### 组合
 
-web 组合挂载 `chat-adapters`、带 `bots: []` 的 `chat-telegram`、带 `apps: []` 的 `chat-feishu` 和 `chat-manager`，其浏览器清单挂载 `ui-settings-im`。提供方行只注册各自的平台描述符；机器人保存在注册表中。`chat-harniverse-client` 与 `chat-bridge` 没有对应的行。内嵌桥把配对记录保存在 web Host 的存储中，与 `dsh chat` profile 的存储分开，所以在一处完成配对的 owner 需要在另一处重新配对。
+web 组合挂载 `chat-adapters`、带 `bots: []` 的 `chat-telegram`、带 `apps: []` 的 `chat-feishu`、带 `apps: []` 的 `chat-qq` 和 `chat-manager`，其浏览器清单挂载 `ui-settings-im`。提供方行只注册各自的平台描述符；机器人保存在注册表中。`chat-harniverse-client` 与 `chat-bridge` 没有对应的行。内嵌桥把配对记录保存在 web Host 的存储中，与 `dsh chat` profile 的存储分开，所以在一处完成配对的 owner 需要在另一处重新配对。
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 

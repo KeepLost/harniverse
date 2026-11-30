@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/chat-bridge.md
-chat-bridge.md: be54dba6126e665260f9c615fb49745bec8a0842
-chat-bridge.zh.md: 133b88df8250c8836ab6f8bd736cfa2022c766ad
+chat-bridge.md: d89afd1b5ea2dda336bd077a162a64368aabe3a1
+chat-bridge.zh.md: 45ec53702ea45ec2b0ef6c644de7910138b7212e

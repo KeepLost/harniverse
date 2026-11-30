@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/module-graph.md
-module-graph.md: 9a94a9c941794b4f04d7f02724a6b0b0f1da5e0d
-module-graph.zh.md: 82b37d7e2d333745557ec5a100f1d763883c24c2
+module-graph.md: 57fd106a780e1aab327bd5b25a5c7daed8c02ef0
+module-graph.zh.md: 2a03e75eb036daa57c2d4612794940c70b1440fb

@@ -7,7 +7,7 @@ export const NS = 'settings.im'
 export const zh = {
   'nav': 'IM 机器人',
   'title': 'IM 机器人',
-  'intro': '把 Telegram、飞书里的机器人接入 Harniverse，离开电脑也能继续和 Agent 对话。',
+  'intro': '把 Telegram、飞书、QQ 里的机器人接入 Harniverse，离开电脑也能继续和 Agent 对话。',
   'loading': '正在读取机器人状态…',
   'loadError': '无法读取机器人状态：{message}',
   'retry': '重试',
@@ -23,6 +23,7 @@ export const zh = {
   'bridge.errorBare': '聊天桥异常，机器人暂时无法收发消息。',
   'empty.telegram': '还没有接入 Telegram 机器人。先在 @BotFather 创建一个机器人并复制它的 Token，再点击“接入机器人”。',
   'empty.feishu': '还没有接入飞书机器人。先在飞书开放平台创建应用并开启机器人能力，再点击“接入机器人”填入应用凭据。',
+  'empty.qq': '还没有接入 QQ 机器人。先在 QQ 开放平台（q.qq.com）创建机器人并开启单聊与群聊消息权限，再点击“接入机器人”填入 AppID 和 AppSecret。',
   'empty.generic': '还没有接入机器人。先在该平台创建机器人并取得凭据，再点击“接入机器人”。',
   'form.title': '接入 {platform} 机器人',
   'form.alias': '别名（可选）',
@@ -120,7 +121,7 @@ export type ImKey = keyof typeof zh
 export const en: Record<ImKey, string> = {
   'nav': 'IM bots',
   'title': 'IM bots',
-  'intro': 'Connect your Telegram and Feishu bots to Harniverse so you can keep talking to the agent away from your computer.',
+  'intro': 'Connect your Telegram, Feishu, and QQ bots to Harniverse so you can keep talking to the agent away from your computer.',
   'loading': 'Reading bot status…',
   'loadError': 'Could not read bot status: {message}',
   'retry': 'Retry',
@@ -136,6 +137,7 @@ export const en: Record<ImKey, string> = {
   'bridge.errorBare': 'The chat bridge failed; bots cannot send or receive messages.',
   'empty.telegram': 'No Telegram bot is connected yet. Create one with @BotFather, copy its token, then choose “Connect a bot”.',
   'empty.feishu': 'No Feishu bot is connected yet. Create an app on the Feishu Open Platform and enable its bot capability, then choose “Connect a bot” and enter the app credentials.',
+  'empty.qq': 'No QQ bot is connected yet. Create a bot on the QQ Open Platform (q.qq.com) and enable direct and group messaging, then choose “Connect a bot” and enter the AppID and AppSecret.',
   'empty.generic': 'No bot is connected yet. Create a bot on the platform and get its credentials, then choose “Connect a bot”.',
   'form.title': 'Connect a {platform} bot',
   'form.alias': 'Alias (optional)',

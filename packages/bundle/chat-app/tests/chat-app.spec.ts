@@ -17,6 +17,7 @@ import * as FakePlugin from '@deepseek-ai/dsh-chat-adapter-fake'
 import type { FakeChatAdapter } from '@deepseek-ai/dsh-chat-adapter-fake'
 import * as TelegramPlugin from '@deepseek-ai/dsh-chat-adapter-telegram'
 import * as FeishuPlugin from '@deepseek-ai/dsh-chat-adapter-feishu'
+import * as QqPlugin from '@deepseek-ai/dsh-chat-adapter-qq'
 import * as BridgePlugin from '@deepseek-ai/dsh-chat-bridge'
 import HarniverseClient from '@deepseek-ai/dsh-chat-harniverse-client'
 import { internals as cmdlineInternals, provideCmdline } from '@deepseek-ai/dsh-cmdline'
@@ -85,6 +86,7 @@ const MODULES = (extra: Record<string, unknown> = {}): Map<string, unknown> => n
   ['@deepseek-ai/dsh-chat-harniverse-client', HarniverseClient],
   ['@deepseek-ai/dsh-chat-adapter-telegram', TelegramPlugin],
   ['@deepseek-ai/dsh-chat-adapter-feishu', FeishuPlugin],
+  ['@deepseek-ai/dsh-chat-adapter-qq', QqPlugin],
   ['@deepseek-ai/dsh-chat-bridge', BridgePlugin],
   ['@deepseek-ai/dsh-chat-adapter-fake', FakePlugin],
   ...Object.entries(extra),

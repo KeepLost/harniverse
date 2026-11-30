@@ -12,7 +12,7 @@
 
 | 成员 | 契约 |
 |---|---|
-| `platform`、`botId` | 开放的平台 id（`telegram`、`feishu` 或任意字符串）与稳定的机器人实例 id。二者组合是注册表键。 |
+| `platform`、`botId` | 开放的平台 id（`telegram`、`feishu`、`qq` 或任意字符串）与稳定的机器人实例 id。二者组合是注册表键。 |
 | `capabilities` | 声明式 `ChatAdapterCapabilities`；桥读取它来选择渲染路径。 |
 | `run(sink, signal)` | 驱动传输，并将规范化的 `ChatInbound` 事件交给 `sink.accept`。仅在 `signal` 中止时 resolve。`accept` resolve 即确认事件；去重归桥负责。 |
 | `stop()` | 幂等收尾连接与临时文件。 |
@@ -47,7 +47,7 @@
 
 `get(platform, botId)` 与 `list()` 读取当前集合。条目可读之后注册表发出 `chat-adapter/registered`，条目消失之后发出 `chat-adapter/unregistered`；消费者订阅二者来启动和停止各适配器的 `run` 循环。
 
-平台提供方是导出 `name`、`inject`、`Config` 和 `apply`、注入 `chatAdapters` 并注册其平台描述符的函数插件：[`chat-adapter-telegram`](../chat-adapter-telegram/README.md)、[`chat-adapter-feishu`](../chat-adapter-feishu/README.md)，以及测试支撑包 [`chat-adapter-fake`](../../test-support/chat-adapter-fake/README.md)。
+平台提供方是导出 `name`、`inject`、`Config` 和 `apply`、注入 `chatAdapters` 并注册其平台描述符的函数插件：[`chat-adapter-telegram`](../chat-adapter-telegram/README.md)、[`chat-adapter-feishu`](../chat-adapter-feishu/README.md)、[`chat-adapter-qq`](../chat-adapter-qq/README.md)，以及测试支撑包 [`chat-adapter-fake`](../../test-support/chat-adapter-fake/README.md)。
 
 ## 平台描述符
 
