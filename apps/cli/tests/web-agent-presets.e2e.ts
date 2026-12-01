@@ -92,6 +92,9 @@ async function bootWeb(
     // moved into the presets that a host row still waits for. The boot audit
     // is that assertion.
     { id: 'webserver', disabled: true },
+    // The chat manager mounts bots over the web surface and injects the
+    // `webServer` the row above withholds; its bots decide no agent capability.
+    { id: 'chat-manager', disabled: true },
     // The web bundle's runtime row injects `webServer`, so it cannot
     // activate without the bound port disabled above. It owns dist serving
     // and the URL context — surface glue, not anything that decides an
@@ -302,13 +305,13 @@ describe('the shipped Web composition', () => {
       // excluded for the reason the TUI composition e2e excludes them — they
       // depend on ripgrep being present on the machine.
       expect(toolNames(ctx, handle.agent).filter(name => name !== 'glob' && name !== 'grep')).toEqual([
-        'artifact_read', 'ask_user_question', 'bash', 'child_profile_define', 'child_profile_list',
-        'compaction_history_inspect', 'context_compact', 'create_goal',
-        'edit', 'exit_plan_mode', 'get_goal', 'job_kill', 'job_list', 'job_output', 'ralph', 'read', 'read_image',
-        'schedule_create', 'schedule_delete', 'schedule_list', 'schedule_update',
-        'session_create', 'session_event_search', 'session_find', 'session_inspect', 'session_message', 'session_search',
-        'session_unload', 'skill', 'subagent', 'todo_write', 'update_goal', 'web_fetch', 'web_search',
-        'workflow', 'write',
+        'apply_patch', 'artifact_read', 'ask_user_question', 'bash', 'child_profile_define', 'child_profile_list',
+        'compaction_history_inspect', 'context_compact', 'create_goal', 'create_worktree', 'edit', 'exit_plan_mode',
+        'get_goal', 'hook_add', 'hook_list', 'hook_remove', 'job_kill', 'job_list', 'job_output', 'peer', 'present',
+        'queue-history', 'queue-publish', 'queue-subscription', 'queue-topic', 'ralph', 'read', 'read_image',
+        'resource-quota', 'schedule_create', 'schedule_delete', 'schedule_list', 'schedule_update',
+        'session_create', 'session_find', 'session_inspect', 'session_message', 'session_search', 'session_unload',
+        'skill', 'subagent', 'todo_write', 'update_goal', 'web_fetch', 'web_search', 'workflow', 'write',
       ])
       const compaction = ctx.agentPresets.serviceFor(handle.agent, 'compaction')
       expect(compaction).toBeDefined()
@@ -329,8 +332,11 @@ describe('the shipped Web composition', () => {
       const assembly = await ctx.systemPrompt.assemble({ scope: handle.agent })
       expect(assembly.sections).toEqual([
         { name: 'harness:identity', text: HARNESS_IDENTITY },
+        // The environment paragraph names this machine; match its stable opening.
+        { name: 'environment:facts', text: expect.stringMatching(/^You are working on the machine /u) as string },
+        { name: 'mcp-resource-servers', text: '', interpolate: false },
         { name: 'context:file-reference', text: '' },
-        { name: 'tool:bash', text: 'Check the [exit code: N] marker on every bash result; investigate failures before moving on. Omit optional arguments that do not change this call.' },
+        { name: 'tool:bash', text: 'Check the [exit code: N] marker on every bash result; investigate failures before moving on. Omit optional arguments that do not change this call. On ordinary calls, omit both sandbox_permissions and justification; include them only for a denied command retried in a strictly wider mode with a non-empty reason.' },
         { name: 'ui:deliverable-file-references', text: 'When you successfully create or modify files, mention the primary outputs in your final response. To make those and any other changed-file references clickable in Web, format them as Markdown inline code using the exact file-tool path, or a basename when unique among the files changed in that turn.' },
       ])
       expect(assembly.contexts).toEqual([
@@ -338,13 +344,14 @@ describe('the shipped Web composition', () => {
         // match its stable opening instead of a literal.
         { name: 'harness:source', text: expect.stringContaining('The Harniverse implementation checkout is at') as string },
         { name: 'deployment:persona', text: expect.stringContaining(MINIMAL_PROMPT_PREFIX) as unknown as string },
+        { name: 'session-shell:current', text: '' },
+        { name: 'working-directory:current', text: '' },
         { name: 'sandbox:policy', text: '' },
         { name: 'approval:policy', text: '' },
         {
           name: 'supervision:policy',
           text: 'Supervision mode: supervised. Human questions and approval requests are available when the task genuinely requires a user decision. Inspect and use available tools before asking the user for discoverable facts.',
         },
-        { name: 'schedule:pending', text: '' },
       ])
       expect(assembly.tools.map(tool => tool.name)).toEqual(MINIMAL_TOOL_NAMES)
       expect(JSON.stringify(assembly.tools.find(tool => tool.name === 'str_replace_editor')?.parameters))

@@ -35,7 +35,7 @@ export interface SpeechPreparation {
  * and cancellation; the binding loads native code lazily at first use.
  */
 export interface SpeechRecognizer {
-  /** Registration id; consumers select this exact id (`'sensevoice'`, `'openai-compatible'`, …). */
+  /** Registration id; consumers select this exact id (`'sensevoice'`, `'openai-compatible'`, `'deepseek'`, …). */
   readonly id: string
   /** One-line human label for settings surfaces. */
   readonly label: string

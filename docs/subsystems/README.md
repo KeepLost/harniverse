@@ -31,6 +31,8 @@ One page per subsystem of the DeepSeek Harness: what it is, the data structures 
 | [user-questions.md](user-questions.md) | the UI-backed human question/answer seam: `AskUserQuestionRequest`, answer/options vocabulary, provider API, error taxonomy |
 | [approval.md](approval.md) | the one-shot user-approval seam: `ApprovalRequest`, `ApprovalOutcome`, per-session policy, audit events, and answerer contracts |
 | [speech.md](speech.md) | the speech seam: recognizer registry, WAV validation, local SenseVoice and cloud providers |
+| [read-aloud.md](read-aloud.md) | read-aloud: the speech-synthesis seam, reply segmentation and pacing, the `readAloud` Remote contract, and its failures |
+| [plugin-reference.md](plugin-reference.md) | plugin citations: the `dsh-plugin:` mention, the loaded-package roster, the pre-step expansion into read-only context |
 | [attachment.md](attachment.md) | durable image identity and metadata, validation inputs, verified reads, and the `AttachmentStore` seam |
 | [shell.md](shell.md) | the bash executor seam: `ShellExecRequest`/`Spec`, `ShellRunResult`, background `ShellProcess` handles |
 | [subprocess.md](subprocess.md) | the subprocess seam: fully-explicit `SubprocessSpawnSpec`, offset-based output readers, unclassified `SubprocessOutcome`, and the managed `DSH_*` environment vocabulary |

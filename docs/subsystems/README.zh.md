@@ -31,6 +31,8 @@
 | [user-questions.md](user-questions.md) | UI 支持的人工问答 seam：`AskUserQuestionRequest`、answer/options 词汇、提供方 API、错误分类体系 |
 | [approval.md](approval.md) | 一次性用户审批 seam：`ApprovalRequest`、`ApprovalOutcome`、逐会话策略、审计事件和 answerer 约定 |
 | [speech.md](speech.md) | 语音缝：识别器注册表、WAV 校验、本地 SenseVoice 与云端提供方 |
+| [read-aloud.md](read-aloud.md) | 朗读：语音合成缝、回复分段与节奏、`readAloud` Remote 契约及其失败 |
+| [plugin-reference.md](plugin-reference.md) | 插件引用：`dsh-plugin:` 提及、已加载包花名册、pre-step 展开为只读上下文 |
 | [attachment.md](attachment.md) | 持久图片标识与元数据、校验输入、经校验读取，以及 `AttachmentStore` seam |
 | [shell.md](shell.md) | bash 执行器 seam：`ShellExecRequest`/`Spec`、`ShellRunResult`、后台 `ShellProcess` 句柄 |
 | [subprocess.md](subprocess.md) | 子进程 seam：完全显式的 `SubprocessSpawnSpec`、基于偏移的输出读取器、不含分类的 `SubprocessOutcome`，以及受管 `DSH_*` 环境词汇 |

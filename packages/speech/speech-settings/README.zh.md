@@ -8,7 +8,7 @@
 
 | 字段 | 模式 | 默认值 |
 | --- | --- | --- |
-| `recognizer` | `'off' \| 'sensevoice' \| 'openai-compatible'` | `'off'` |
+| `recognizer` | `'off' \| 'sensevoice' \| 'openai-compatible' \| 'deepseek'` | `'off'` |
 | `language` | 字符串（2–35） | 未设（自动检测） |
 | `pushToTalkKey` | 字符串（1–32），界面侧转小写 | 未设（手势停用） |
 | `modelVariant` | `'int8' \| 'fp32'` | `'int8'` |

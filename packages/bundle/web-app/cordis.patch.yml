@@ -32,6 +32,19 @@
 - insert:
     - id: session-reference
       name: '@deepseek-ai/dsh-session-reference'
+    # Plugin citations from the `@` menu: the roster of loaded packages and the
+    # pre-step expansion into read-only context.
+    - id: plugin-reference
+      name: '@deepseek-ai/dsh-plugin-reference'
+    # Read-aloud: the synthesis registry (ctx.textToSpeech), the DeepSeek cloud
+    # synthesizer keyed by the stored DEEPSEEK_API_KEY, and the readAloud Remote
+    # that plans a stored reply into segments and synthesizes one per call.
+    - id: text-to-speech
+      name: '@deepseek-ai/dsh-text-to-speech'
+    - id: text-to-speech-deepseek
+      name: '@deepseek-ai/dsh-text-to-speech-deepseek'
+    - id: read-aloud
+      name: '@deepseek-ai/dsh-read-aloud'
     - id: file-reference-local
       name: '@deepseek-ai/dsh-file-reference-local'
     # Names the implementation checkout root and separates it from the working
@@ -574,6 +587,11 @@
     # assistant-message action strip, over the messageFeedback Remote.
     - id: ui-message-feedback
       name: '@deepseek-ai/dsh-client-ui-message-feedback'
+
+    # Read-aloud: the speaker toggle in the assistant-message action strip over
+    # the readAloud Remote, requesting one segment per call as playback advances.
+    - id: ui-read-aloud
+      name: '@deepseek-ai/dsh-client-ui-read-aloud'
 
     # Model selection: the /model popupSelect + composer seat over session.models.
     - id: ui-model-selection

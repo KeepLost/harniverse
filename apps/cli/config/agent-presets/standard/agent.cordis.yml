@@ -76,6 +76,9 @@
 # they need no realm. The `fs` service and its policy stay in the host.
 - id: tool-fs
   name: '@deepseek-ai/dsh-tool-fs'
+  config:
+    # `apply_patch` beside `edit`: one checked patch across files and regions.
+    applyPatch: true
 
 - id: tool-fs-search
   name: '@deepseek-ai/dsh-tool-fs-search'

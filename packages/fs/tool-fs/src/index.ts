@@ -30,7 +30,8 @@ export interface Config {
   readMaxLineLength?: number
   /** Maximum bytes returned for the selected lines of one `read` call. */
   readMaxBytes?: number
-  /** Register `apply_patch` and its guidance beside `edit`. Defaults to false; shipped compositions set it on their `tool-fs` rows. */
+  /** Register `apply_patch` and its guidance beside `edit`. Defaults to false; the `standard`, `code`, and `cordis`
+   * agent presets set it on their `tool-fs` rows. */
   applyPatch?: boolean
 }
 

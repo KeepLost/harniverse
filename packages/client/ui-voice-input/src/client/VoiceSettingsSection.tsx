@@ -50,7 +50,7 @@ export interface VoiceSettingsInjected {
 
 /** Speech settings section as the wire resolves it (apiKey redacted). */
 export interface VoiceSection {
-  recognizer?: 'off' | 'sensevoice' | 'openai-compatible'
+  recognizer?: 'off' | 'sensevoice' | 'openai-compatible' | 'deepseek'
   language?: string
   pushToTalkKey?: string
   modelVariant?: 'int8' | 'fp32'
@@ -120,6 +120,7 @@ export function VoiceSettingsSection(
           <option value="off">{t('settings.recognizer.off')}</option>
           <option value="sensevoice">{t('settings.recognizer.sensevoice')}</option>
           <option value="openai-compatible">{t('settings.recognizer.openai-compatible')}</option>
+          <option value="deepseek">{t('settings.recognizer.deepseek')}</option>
         </Select>
       </Row>
       <Row label={t('settings.language')}>

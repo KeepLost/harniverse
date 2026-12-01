@@ -2,9 +2,9 @@
 
 [English](README.md) | 中文
 
-Web `@` source 会并发请求纯路径文件候选和仅含元数据的会话候选。文件先在文件分组下显示，会话随后在会话分组下显示。带引号的 `@"path with spaces` 查询不会进入会话发现流程，两个领域的失败彼此独立降级。
+Web `@` source 会并发请求纯路径文件候选、仅含元数据的会话候选，以及插件引用的已加载包花名册。文件先在文件分组下显示，随后是会话，再后是插件。带引号的 `@"path with spaces` 查询不会进入会话与插件的发现流程，各领域的失败彼此独立降级。
 
-文件选择插入普通 `@path` 或 `@"path with spaces"` 文本；目录选择保持菜单打开以继续深入。会话选择保留规范的 `@[label](dsh-session:...)` mention 作为原子引用身份。现有输入占位符和事务模型负责会话 occurrence 生命周期，并在提交时序列化规范 mention；本包不会读取或附加文件内容。
+文件选择插入普通 `@path` 或 `@"path with spaces"` 文本；目录选择保持菜单打开以继续深入。会话选择保留规范的 `@[label](dsh-session:...)` mention，插件选择保留 `@[label](dsh-plugin:<package>)` mention，作为原子引用身份。现有输入占位符和事务模型负责会话 occurrence 生命周期，并在提交时序列化规范 mention；本包不会读取或附加文件内容。
 
 ## Model Experience
 

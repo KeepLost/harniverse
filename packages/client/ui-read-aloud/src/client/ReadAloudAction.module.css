@@ -1,0 +1,57 @@
+/* The read-aloud control. The button mirrors the shared message IconActions chrome
+   (MessageIconActions, ui-message-feedback) so slot-injected buttons match their
+   siblings at every size; the loading glyph turns while synthesis is awaited. */
+
+.action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(28px + var(--dsw-content-font-delta, 0px));
+  height: calc(28px + var(--dsw-content-font-delta, 0px));
+  padding: 6px;
+  border: none;
+  border-radius: 28px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  cursor: pointer;
+}
+
+.action svg {
+  /* The 16px glyphs follow the same px delta as the text they serve; the CSS
+     edge overrides each svg's own width/height attributes. */
+  width: calc(16px + var(--dsw-content-font-delta, 0px));
+  height: calc(16px + var(--dsw-content-font-delta, 0px));
+}
+
+@media (hover: hover) {
+  .action:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-secondary);
+  }
+}
+
+.action:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* A reading in progress keeps the business color with and without hover, so it is recognizable anywhere in the row. */
+.action[data-read-aloud='playing'] {
+  color: var(--dsw-alias-state-business-primary);
+}
+
+.loading {
+  animation: read-aloud-spin 1s linear infinite;
+}
+
+@keyframes read-aloud-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading {
+    animation: none;
+  }
+}

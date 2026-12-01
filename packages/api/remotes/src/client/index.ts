@@ -10,6 +10,8 @@ import officialSessionImportRemote from '@deepseek-ai/dsh-host-official-session-
 import skinLibraryRemote from '@deepseek-ai/dsh-host-skin-library/remote'
 import capabilityManagementRemote from '@deepseek-ai/dsh-host-capability-management/remote'
 import messageFeedbackRemote from '@deepseek-ai/dsh-message-feedback/remote'
+import readAloudRemote from '@deepseek-ai/dsh-read-aloud/remote'
+import pluginReferencesRemote from '@deepseek-ai/dsh-plugin-reference/remote'
 import sessionReferencesRemote from '@deepseek-ai/dsh-session-reference/remote'
 import schedulerRemote from '@deepseek-ai/dsh-scheduler/remote'
 import sessionReadingRemote from '@deepseek-ai/dsh-client-session-reading/remote'
@@ -85,6 +87,8 @@ export type {
 export type {} from '@deepseek-ai/dsh-host-skin-library/remote'
 export type {} from '@deepseek-ai/dsh-host-capability-management/remote'
 export type {} from '@deepseek-ai/dsh-message-feedback/remote'
+export type {} from '@deepseek-ai/dsh-read-aloud/remote'
+export type {} from '@deepseek-ai/dsh-plugin-reference/remote'
 export type {} from '@deepseek-ai/dsh-session-reference/remote'
 export type {} from '@deepseek-ai/dsh-client-session-reading/remote'
 export type {} from '@deepseek-ai/dsh-workspace-file-write/remote'
@@ -167,7 +171,9 @@ export type {
 // package, and this assembly is where both planes legitimately meet.
 export type { JsonValue } from '@deepseek-ai/dsh-session/types'
 export type { FileReferenceCandidate } from '@deepseek-ai/dsh-file-reference/types'
+export type { PluginMentionCandidate } from '@deepseek-ai/dsh-plugin-reference/types'
 export type { SessionReferenceMentionCandidate } from '@deepseek-ai/dsh-session-reference/types'
+export type { ReadAloudStatus, ReadingPlan, ReadingTarget, SegmentAudio, SegmentRequest } from '@deepseek-ai/dsh-read-aloud/types'
 export type {
   WorkspaceFileEncodingSource,
   WorkspaceFileOpenResult,
@@ -227,6 +233,8 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
       skinLibraryRemote,
       capabilityManagementRemote,
       messageFeedbackRemote,
+      readAloudRemote,
+      pluginReferencesRemote,
       sessionReferencesRemote,
       schedulerRemote,
       sessionReadingRemote,

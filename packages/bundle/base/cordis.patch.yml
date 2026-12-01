@@ -78,7 +78,7 @@
     - id: jobs
       name: '@deepseek-ai/dsh-jobs-local'
 
-    # Voice input seam + preference owner + the two shipped recognizers. The
+    # Voice input seam + preference owner + the shipped recognizers. The
     # service registers as ctx.speech; providers register recognizers into it,
     # and speech-settings pushes the user's resolved preferences per commit.
     # Assets download into $DSH_HOME/speech/sensevoice on first prepare; the
@@ -96,6 +96,11 @@
 
     - id: speech-openai
       name: '@deepseek-ai/dsh-speech-openai'
+
+    # Reads the stored DEEPSEEK_API_KEY through the credentials seam; the
+    # recognizer stays off until the user selects it in Settings.
+    - id: speech-deepseek
+      name: '@deepseek-ai/dsh-speech-deepseek'
 
     - id: llm-retry
       name: '@deepseek-ai/dsh-llm-retry'

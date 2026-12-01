@@ -2112,6 +2112,19 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'pluginReferenceResolver',
+    summary: 'Expands plugin citations into untrusted context ahead of the user message.',
+    description: 'Expands plugin citations into untrusted context ahead of the user message.',
+    methods: [
+      {
+        signature: '@Remote({ exportName: \'candidates\', requiredCapability: \'harniverse.observe\' }) candidates(query: string, signal: AbortSignal): Promise<PluginMentionCandidate[]>',
+        description: 'List the packages this composition loads for the `@` menu.',
+        parameters: [{ name: 'query', description: 'the text after `@`; empty lists every package.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'candidates ordered by label, at most `candidateLimit`.',
+      },
+    ],
+  },
+  {
     key: 'ptcRuntime',
     summary: 'Registers one `ctx.ptcRuntime` implementation.',
     description: 'Registers one `ctx.ptcRuntime` implementation. Program, budget, abort, and substrate failures resolve in PtcRunResult; only Service Definition contract misuse rejects. Implementations bridge structured-cloneable bindings, materialize each declared namespace rejection class, treat programs as hostile peers, isolate distinct state owners, and terminate and await in-flight runs during disposal.',
@@ -2209,6 +2222,31 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Aggregate stats for one topic (`harniverse.observe`).',
         parameters: [{ name: 'topicName', description: 'topic name.' }],
         returns: 'counts, subscriber total, and live offset bounds.',
+      },
+    ],
+  },
+  {
+    key: 'readAloud',
+    summary: 'Read-aloud calls never activate, read from, or submit to an Agent, and append no Session event.',
+    description: 'Read-aloud calls never activate, read from, or submit to an Agent, and append no Session event.',
+    methods: [
+      {
+        signature: '@Remote({ requiredCapability: \'harniverse.observe\' }) async status(): Promise<ReadAloudStatus>',
+        description: 'Report whether a reading can start now and what it speaks with, so the Client offers the action only while it can.',
+        parameters: [],
+        returns: '`ready` with the provider\'s voices, the configured voice, and the sample rate; `unavailable` otherwise.',
+      },
+      {
+        signature: '@Remote({ requiredCapability: \'harniverse.observe\' }) async plan(target: ReadingTarget, signal: AbortSignal): Promise<ReadingPlan>',
+        description: 'Locate one finalized assistant message and cut its readable text into segments. No text leaves the Host.',
+        parameters: [{ name: 'target', description: 'Session and message to read.' }, { name: 'signal', description: 'Client cancellation of the storage reads.' }],
+        returns: 'the message\'s segments, the voice, and the pacing and audio facts.',
+      },
+      {
+        signature: '@Remote({ requiredCapability: \'harniverse.operate\' }) async synthesize(request: SegmentRequest, signal: AbortSignal): Promise<SegmentAudio>',
+        description: 'Synthesize one planned segment in the plan\'s voice. The range must be a segment of the message under the current configuration and the voice one the provider offers, so a Client cannot have other text spoken.',
+        parameters: [{ name: 'request', description: 'the message, one segment of its plan, and the plan\'s voice.' }, { name: 'signal', description: 'Client cancellation; it ends the provider request.' }],
+        returns: 'the segment\'s complete audio as base64 PCM.',
       },
     ],
   },
@@ -3727,6 +3765,43 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'List fresh snapshots for exactly one owner.',
         parameters: [{ name: 'owner', description: 'exact owner whose sessions are visible.' }],
         returns: 'owner-visible snapshots in publication order.',
+      },
+    ],
+  },
+  {
+    key: 'textToSpeech',
+    summary: 'Process-wide registry of speech synthesis providers.',
+    description: 'Process-wide registry of speech synthesis providers. Load it as a plugin and it registers as `ctx.textToSpeech`; providers register into it and consumers resolve a text against one named provider, then pull its audio.',
+    methods: [
+      {
+        signature: 'register(provider: SynthesisProvider): () => Promise<void>',
+        description: 'Register one synthesizer; a duplicate id fails without replacing the original.',
+        parameters: [{ name: 'provider', description: 'synthesizer owned by the contributing fiber.' }],
+        returns: 'idempotent disposer which rejects later pulls, cancels, and joins provider calls in flight.',
+      },
+      {
+        signature: 'listProviders(): readonly SynthesisProviderInfo[]',
+        description: 'List every registered provider\'s facts.',
+        parameters: [],
+        returns: 'provider facts in registration order.',
+      },
+      {
+        signature: 'provider(id: SynthesisProviderId): SynthesisProvider | undefined',
+        description: 'Look up one registered provider.',
+        parameters: [{ name: 'id', description: 'registration id.' }],
+        returns: 'the provider, or undefined while none is registered under that id.',
+      },
+      {
+        signature: 'resolve(request: SynthesisRequest): SynthesisSpec',
+        description: 'Pin the named provider and the voice. A missing provider, a text over the provider\'s limit, and a voice the provider does not offer fail explicitly.',
+        parameters: [{ name: 'request', description: 'the provider to speak through, the complete text, and optionally its voice.' }],
+        returns: 'provider-pinned input for {@link TextToSpeech.synthesize}.',
+      },
+      {
+        signature: 'synthesize(spec: SynthesisSpec, signal: AbortSignal): AsyncIterable<Uint8Array>',
+        description: 'Speak through exactly the resolved provider; no fallback sends text elsewhere. A stream nobody pulls holds no provider call: withdrawal aborts the provider\'s signal and joins only calls in flight.',
+        parameters: [{ name: 'spec', description: 'resolved input; a withdrawn or replaced registration is rejected.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'the provider\'s audio; pulls after cancellation or withdrawal reject.',
       },
     ],
   },
@@ -6887,6 +6962,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type PluginDiagnosticSeverity = \'info\' | \'warning\' | \'error\';',
   },
   {
+    name: 'PluginMentionCandidate',
+    declaration: 'export interface PluginMentionCandidate {\n    readonly packageName: string;\n    readonly label: string;\n    readonly description: string;\n    readonly mention: string;\n}',
+  },
+  {
     name: 'PostToolDecision',
     declaration: 'export type PostToolDecision = {\n    kind: \'accept\';\n    content?: ContentBlock[];\n    value?: never;\n    additionalContexts?: UserMessage[];\n} | {\n    kind: \'accept\';\n    value: JsonValue;\n    content?: never;\n    additionalContexts?: UserMessage[];\n} | {\n    kind: \'block\';\n    feedback: ContentBlock[];\n    additionalContexts?: UserMessage[];\n};',
   },
@@ -7031,8 +7110,24 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface QueueTopicStats {\n    topic: QueueTopicInfo;\n    liveCount: number;\n    archivedCount: number;\n    subscriberCount: number;\n    oldestLiveOffset: number | null;\n    newestLiveOffset: number | null;\n}',
   },
   {
+    name: 'ReadAloudStatus',
+    declaration: 'export type ReadAloudStatus = {\n    readonly state: \'ready\';\n    readonly voices: readonly string[];\n    readonly voice: string;\n    readonly sampleRate: number;\n} | {\n    readonly state: \'unavailable\';\n};',
+  },
+  {
     name: 'ReadFileLine',
     declaration: 'export interface ReadFileLine {\n    number: number;\n    text: string;\n    startByte?: number;\n    endByte?: number;\n    complete?: boolean;\n}',
+  },
+  {
+    name: 'ReadingPlan',
+    declaration: 'export interface ReadingPlan {\n    readonly segments: readonly ReadingSegment[];\n    readonly dispatchBelowMs: number;\n    readonly sampleRate: number;\n    readonly voice: string;\n}',
+  },
+  {
+    name: 'ReadingSegment',
+    declaration: 'export interface ReadingSegment {\n    readonly start: number;\n    readonly end: number;\n}',
+  },
+  {
+    name: 'ReadingTarget',
+    declaration: 'export interface ReadingTarget {\n    readonly sessionId: SessionId;\n    readonly messageId: MessageId;\n}',
   },
   {
     name: 'ReadResultView',
@@ -7361,6 +7456,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SearchResultView',
     declaration: 'export type SearchResultView = SearchMatchesResultView | SearchPathsResultView;',
+  },
+  {
+    name: 'SegmentAudio',
+    declaration: 'export interface SegmentAudio {\n    readonly pcm: string;\n}',
+  },
+  {
+    name: 'SegmentRequest',
+    declaration: 'export interface SegmentRequest {\n    readonly sessionId: SessionId;\n    readonly messageId: MessageId;\n    readonly start: number;\n    readonly end: number;\n    readonly voice: string;\n}',
   },
   {
     name: 'SentRef',
@@ -8141,6 +8244,42 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SurfaceOp',
     declaration: 'export type SurfaceOp = \'append\' | {\n    op: \'replace\';\n    start: number;\n    end: number;\n};',
+  },
+  {
+    name: 'SynthesisAudioFormat',
+    declaration: 'export interface SynthesisAudioFormat {\n    readonly encoding: \'pcm-s16le\';\n    readonly sampleRate: number;\n}',
+  },
+  {
+    name: 'SynthesisAvailability',
+    declaration: 'export type SynthesisAvailability = {\n    readonly phase: \'ready\';\n} | {\n    readonly phase: \'unavailable\';\n    readonly reason: SynthesisUnavailableReason;\n} | {\n    readonly phase: \'failed\';\n    readonly message: string;\n};',
+  },
+  {
+    name: 'SynthesisInput',
+    declaration: 'export interface SynthesisInput {\n    readonly text: string;\n    readonly voice: string;\n}',
+  },
+  {
+    name: 'SynthesisProvider',
+    declaration: 'export interface SynthesisProvider {\n    readonly info: SynthesisProviderInfo;\n    availability?(): Promise<SynthesisAvailability>;\n    synthesize(input: SynthesisInput, signal: AbortSignal): AsyncIterable<Uint8Array>;\n}',
+  },
+  {
+    name: 'SynthesisProviderId',
+    declaration: 'export type SynthesisProviderId = Branded<\'SynthesisProviderId\'>;',
+  },
+  {
+    name: 'SynthesisProviderInfo',
+    declaration: 'export interface SynthesisProviderInfo {\n    readonly id: SynthesisProviderId;\n    readonly name: string;\n    readonly location: \'host-local\' | \'cloud\';\n    readonly audio: SynthesisAudioFormat;\n    readonly maxCharacters: number;\n    readonly voices: readonly string[];\n}',
+  },
+  {
+    name: 'SynthesisRequest',
+    declaration: 'export interface SynthesisRequest {\n    readonly provider: SynthesisProviderId;\n    readonly text: string;\n    readonly voice?: string;\n}',
+  },
+  {
+    name: 'SynthesisSpec',
+    declaration: 'export interface SynthesisSpec extends SynthesisInput {\n    readonly provider: SynthesisProvider;\n}',
+  },
+  {
+    name: 'SynthesisUnavailableReason',
+    declaration: 'export type SynthesisUnavailableReason = \'api-key-missing\';',
   },
   {
     name: 'SystemPrompt',

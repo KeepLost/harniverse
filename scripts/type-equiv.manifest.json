@@ -920,6 +920,26 @@
       "source": "packages/plan/plan-mode/src/index.ts"
     },
     {
+      "doc": "docs/subsystems/plugin-reference.md",
+      "symbol": "PluginReferenceInput",
+      "source": "packages/context/plugin-reference/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/plugin-reference.md",
+      "symbol": "PluginMentionCandidate",
+      "source": "packages/context/plugin-reference/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/plugin-reference.md",
+      "symbol": "ReferencedPlugin",
+      "source": "packages/context/plugin-reference/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/plugin-reference.md",
+      "symbol": "PluginReferenceSource",
+      "source": "packages/context/plugin-reference/src/types.ts"
+    },
+    {
       "doc": "docs/subsystems/ptc-runtime.md",
       "symbol": "PtcBindingErrorClass",
       "source": "packages/ptc-runtime/ptc-runtime/src/types.ts"

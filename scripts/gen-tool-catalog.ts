@@ -414,10 +414,12 @@ const TOOL_PACKAGES: ToolPackage[] = [
       // the attachments-conditional read_image schema without attachment I/O.
       await ctx.plugin(LocalFileSystem)
       await ctx.plugin(CatalogAttachmentStore)
-      await ctx.plugin(ToolFs)
+      // `applyPatch` follows the shipped presets (standard, code, cordis), so
+      // the harvested branch includes `apply_patch`.
+      await ctx.plugin(ToolFs, { applyPatch: true })
     },
     note:
-      'The read-before-write/edit policy is added by `@deepseek-ai/dsh-fs-observation-policy` (an `fs/*` event-gate plugin, no schema change); a deployment that loads these tools is expected to also load it. `read_image` is not registered without `ctx.attachments`; its schema is route-independent, and execution refuses unless the exact routed model declares image input.',
+      'The read-before-write/edit policy is added by `@deepseek-ai/dsh-fs-observation-policy` (an `fs/*` event-gate plugin, no schema change); a deployment that loads these tools is expected to also load it. `read_image` is not registered without `ctx.attachments`; its schema is route-independent, and execution refuses unless the exact routed model declares image input. `apply_patch` registers only under `applyPatch` (default off); the standard, code and cordis presets turn it on, so it is harvested here.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-fs-search',

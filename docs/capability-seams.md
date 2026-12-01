@@ -28,8 +28,15 @@ flowchart LR
   svc_speech["ctx.speech<br/>Speech recognition"]
   pkg_speech_sensevoice["speech-sensevoice"]
   pkg_speech_openai["speech-openai"]
+  pkg_speech_deepseek["speech-deepseek"]
   pkg_speech_settings["speech-settings"]
   pkg_host_apiproxy["host-apiproxy"]
+  pkg_text_to_speech["text-to-speech"]
+  svc_textToSpeech["ctx.textToSpeech<br/>Speech synthesis"]
+  pkg_text_to_speech_deepseek["text-to-speech-deepseek"]
+  pkg_read_aloud["read-aloud"]
+  svc_readAloud["ctx.readAloud<br/>Paced read-aloud Remote"]
+  pkg_client_ui_read_aloud["client-ui-read-aloud"]
   pkg_global_rules["global-rules"]
   svc_globalRules["ctx.globalRules<br/>User-global rules file"]
   pkg_attachment["attachment"]
@@ -142,6 +149,8 @@ flowchart LR
   pkg_session_reference["session-reference"]
   pkg_tool_session_query["tool-session-query"]
   svc_sessionReferenceResolver["ctx.sessionReferenceResolver<br/>Cross-session snapshot preparation"]
+  pkg_plugin_reference["plugin-reference"]
+  svc_pluginReferenceResolver["ctx.pluginReferenceResolver<br/>Plugin citations"]
   pkg_session_title["session-title"]
   svc_sessionTitle["ctx.sessionTitle<br/>Log-backed session titles"]
   pkg_session_title_first_prompt_llm["session-title-first-prompt-llm"]
@@ -394,11 +403,13 @@ flowchart LR
   pkg_plan_mode --> svc_planMode
   pkg_plugin_diagnostics --> svc_pluginDiagnostics
   pkg_plugin_diagnostics_cordis --> svc_pluginDiagnostics
+  pkg_plugin_reference --> svc_pluginReferenceResolver
   pkg_ptc_runtime --> svc_ptcRuntime
   pkg_ptc_runtime_node --> svc_ptcRuntime
   pkg_ptc_runtime_python --> svc_ptcRuntime
   pkg_pwsh_local --> svc_shell
   pkg_queue --> svc_queue
+  pkg_read_aloud --> svc_readAloud
   pkg_remote_hosts --> svc_remoteHosts
   pkg_remote_hosts_ssh --> svc_remoteHostSsh
   pkg_remote_runtime --> svc_remoteRuntime
@@ -434,6 +445,7 @@ flowchart LR
   pkg_skill_badge --> svc_skills
   pkg_skill_filesystem --> svc_skills
   pkg_speech --> svc_speech
+  pkg_speech_deepseek --> svc_speech
   pkg_speech_openai --> svc_speech
   pkg_speech_sensevoice --> svc_speech
   pkg_spill --> svc_spillStore
@@ -457,6 +469,8 @@ flowchart LR
   pkg_system_prompt --> svc_systemPrompt
   pkg_terminal --> svc_terminals
   pkg_terminal_bash --> svc_terminals
+  pkg_text_to_speech --> svc_textToSpeech
+  pkg_text_to_speech_deepseek --> svc_textToSpeech
   pkg_token_meter --> svc_tokenMeter
   pkg_tools --> svc_tools
   pkg_typert_registry --> svc_typert
@@ -539,8 +553,10 @@ flowchart LR
   svc_peerOutbox --> pkg_peer_app
   svc_peerOutbox --> pkg_tool_peer
   svc_pluginDiagnostics --> pkg_host_plugin_inventory
+  svc_pluginReferenceResolver --> pkg_client_ui_reference
   svc_ptcRuntime --> pkg_tools
   svc_queue --> pkg_client_ui_queue
+  svc_readAloud --> pkg_client_ui_read_aloud
   svc_remoteHostSsh --> pkg_remote_hosts
   svc_remoteHosts --> pkg_client_connection
   svc_remoteHosts --> pkg_client_ui_remote_hosts
@@ -626,6 +642,7 @@ flowchart LR
   svc_systemPrompt --> pkg_tool_web
   svc_systemPrompt --> pkg_tools
   svc_terminals --> pkg_tool_terminal
+  svc_textToSpeech --> pkg_read_aloud
   svc_tokenMeter --> pkg_compaction_basic
   svc_tokenMeter --> pkg_compaction_lossless
   svc_toolResultPruner --> pkg_compaction_basic
@@ -671,7 +688,9 @@ flowchart LR
 | `ctx.harniverseClient` | `core` | [`chat-harniverse-client`](../packages/chat/chat-harniverse-client) | - | [`chat-bridge`](../packages/chat/chat-bridge) | - | The client is the only package that calls /api for the chat bridge: it signs in with the operator Grant, keeps the event stream, and refuses requests outside its closed endpoint table. |
 | `ctx.chatBridge` | `core` | [`chat-bridge`](../packages/chat/chat-bridge) | - | [`chat-manager`](../packages/chat/chat-manager) | - | The bridge owns pairing codes, owner bindings, and the per-bot defaults applied to owner sessions; the manager reads and drives them while it embeds the bridge in the host. |
 | `ctx.chatManager` | `core` | [`chat-manager`](../packages/chat/chat-manager) | - | `ui-settings-im` | - | The manager owns the bot registry, write-only secrets, the bridge Grant, and the lifecycle of the embedded bridge and its per-bot platform scopes; the settings page only calls its Remote methods. |
-| `ctx.speech` | `seam` | [`speech`](../packages/speech/speech) | [`speech-sensevoice`](../packages/speech/speech-sensevoice), [`speech-openai`](../packages/speech/speech-openai) | [`speech-settings`](../packages/speech/speech-settings), [`host-apiproxy`](../packages/host/apiproxy) | - | The seam owns WAV validation and provider resolution; recognizers own preparation and inference; the apiproxy exposes transcribe/prepare to clients. |
+| `ctx.speech` | `seam` | [`speech`](../packages/speech/speech) | [`speech-sensevoice`](../packages/speech/speech-sensevoice), [`speech-openai`](../packages/speech/speech-openai), [`speech-deepseek`](../packages/speech/speech-deepseek) | [`speech-settings`](../packages/speech/speech-settings), [`host-apiproxy`](../packages/host/apiproxy) | - | The seam owns WAV validation and provider resolution; recognizers own preparation and inference; the apiproxy exposes transcribe/prepare to clients. |
+| `ctx.textToSpeech` | `seam` | [`text-to-speech`](../packages/speech/text-to-speech) | [`text-to-speech-deepseek`](../packages/speech/text-to-speech-deepseek) | [`read-aloud`](../packages/speech/read-aloud) | - | The seam owns the provider registry and request resolution; the provider owns the cloud request, its idle deadline, and failure classification; read-aloud resolves one segment per call. |
+| `ctx.readAloud` | `core` | [`read-aloud`](../packages/speech/read-aloud) | - | [`client-ui-read-aloud`](../packages/client/ui-read-aloud) | - | Owns the readAloud Remote: it locates a stored assistant reply, reduces its Markdown to speech text, cuts it into segments, and synthesizes one segment per call through ctx.textToSpeech under harniverse.operate. |
 | `ctx.globalRules` | `core` | [`global-rules`](../packages/context/global-rules) | - | [`host-apiproxy`](../packages/host/apiproxy) | - | The service owns the harness-home AGENTS.md read/write pair with optimistic version tokens; the apiproxy exposes it to the settings editor while the instruction loader reads the same file on its own. |
 | `ctx.attachments` | `seam` | [`attachment`](../packages/attachment/attachment) | [`attachment-local`](../packages/attachment/attachment-local) | `host-runtime`, [`llm-pi-ai`](../packages/llm/llm-pi-ai) | - | The host commits accepted images before session events; provider adapters resolve authorized durable references into provider-native content. |
 | `ctx.fileReferences` | `seam` | [`file-reference`](../packages/context/file-reference) | [`file-reference-local`](../packages/context/file-reference-local) | [`client-ui-reference`](../packages/client/ui-reference) | - | The abstract service returns path-only candidates in the addressed Agent workspace; the local provider owns bounded indexing and the browser consumer renders capability-gated completion without reading file contents. |
@@ -708,6 +727,7 @@ flowchart LR
 | `ctx.scheduler` | `core` | [`scheduler`](../packages/schedule/scheduler) | - | - | - | Central storage-domain records with at/after/every rules; delivery reaches live roots through the idle maintenance phase and cold sessions through the resume sequence, with optional pre-delivery resets and lazily created job sessions. |
 | `ctx.sessionQuery` | `seam` | [`session-query`](../packages/session-query/session-query) | [`session-query-sqlite`](../packages/session-query/session-query-sqlite) | [`session-reference`](../packages/context/session-reference), [`tool-session-query`](../packages/session-query/tool-session-query) | - | The interface supplies exact reads, status, finalized message tails, filters, and traces; its concrete backend adds full-text reconciliation, while the model consumer binds exact observations by id and owns optional cwd filtering plus cursor-free rendering. |
 | `ctx.sessionReferenceResolver` | `core` | [`session-reference`](../packages/context/session-reference) | - | - | - | Projects bounded current-surface conversation snapshots into durable untrusted message context; host adapters own mention syntax. |
+| `ctx.pluginReferenceResolver` | `core` | [`plugin-reference`](../packages/context/plugin-reference) | - | [`client-ui-reference`](../packages/client/ui-reference) | - | Owns the `@` menu roster of loaded packages and the pre-step expansion of `dsh-plugin:` citations into untrusted read-only context; the client reference source owns the menu. |
 | `ctx.sessionTitle` | `seam` | [`session-title`](../packages/session/session-title) | [`session-title-first-prompt-llm`](../packages/session/session-title-first-prompt-llm), [`session-title-all-prompts-llm`](../packages/session/session-title-all-prompts-llm) | - | - | Owns the deterministic fallback, latest-title fold, and sole optional asynchronous provider registration. |
 | `ctx.systemPrompt` | `core` | [`system-prompt`](../packages/core/system-prompt) | - | [`agent-loop`](../packages/core/agent-loop), [`tools`](../packages/core/tools), [`tool-fs`](../packages/fs/tool-fs), [`tool-terminal`](../packages/terminal/tool-terminal), [`tool-web`](../packages/web/tool-web) | - | Collects prompt sections and model-facing tool schemas for each step. |
 | `ctx.tools` | `core` | [`tools`](../packages/core/tools) | - | [`agent-loop`](../packages/core/agent-loop), [`tool-ask-user`](../packages/interaction/tool-ask-user), [`tool-bash`](../packages/shell/tool-bash), [`tool-cordis`](../packages/extensions/tool-cordis), [`tool-fs`](../packages/fs/tool-fs), [`tool-terminal`](../packages/terminal/tool-terminal), [`tool-skill`](../packages/skill/tool-skill), [`tool-subagent`](../packages/subagent/tool-subagent), [`tool-todo`](../packages/todo/tool-todo), [`tool-web`](../packages/web/tool-web) | - | Registers capabilities, owns PTC transport, and routes calls through pre-policy, monotonic guards, around dispatch, post-policy, and final-result observation. |

@@ -2633,6 +2633,24 @@ export interface PlanModeConfig {
 
 Source: [`packages/plan/plan-mode/src/index.ts:71`](../packages/plan/plan-mode/src/index.ts)
 
+<a id="deepseek-aidsh-plugin-reference"></a>
+
+## `@deepseek-ai/dsh-plugin-reference`
+
+Requires: `loader`
+
+```ts config-catalog
+/** Plugin-reference deployment configuration. */
+export interface Config {
+  /** Most plugins one message cites before the context counts the rest as omitted. */
+  readonly maxReferences: number
+  /** Most candidates one `@` menu query returns. */
+  readonly candidateLimit: number
+}
+```
+
+Source: [`packages/context/plugin-reference/src/config.ts:11`](../packages/context/plugin-reference/src/config.ts)
+
 <a id="deepseek-aidsh-ptc-runtime-node"></a>
 
 ## `@deepseek-ai/dsh-ptc-runtime-node`
@@ -2784,6 +2802,28 @@ export type QueueConfig = z.infer<typeof queueConfigSchema>
 Depends on: `z` (`zod`)
 
 Source: [`packages/queue/queue/src/index.ts:40`](../packages/queue/queue/src/index.ts)
+
+<a id="deepseek-aidsh-read-aloud"></a>
+
+## `@deepseek-ai/dsh-read-aloud`
+
+Requires: `textToSpeech` · `sessions` · `sessionPersistence`
+
+```ts config-catalog
+/** Pacing of one reading and the provider it speaks through. */
+export interface Config {
+  /** Registration id in `ctx.textToSpeech` of the provider that speaks every segment. */
+  readonly providerId: string
+  /** Voice of that provider; absent selects its first voice. */
+  readonly voice?: string
+  /** Estimated spoken length, in seconds, of the text one synthesis request carries. */
+  readonly segmentSeconds: number
+  /** The Client requests the next segment once this many seconds of received audio, or fewer, remain unplayed. */
+  readonly dispatchBelowSeconds: number
+}
+```
+
+Source: [`packages/speech/read-aloud/src/config.ts:7`](../packages/speech/read-aloud/src/config.ts)
 
 <a id="deepseek-aidsh-remote-hosts"></a>
 
@@ -3359,6 +3399,32 @@ export interface Config {
 
 Source: [`packages/skill/skill-filesystem/src/index.ts:47`](../packages/skill/skill-filesystem/src/index.ts)
 
+<a id="deepseek-aidsh-speech-deepseek"></a>
+
+## `@deepseek-ai/dsh-speech-deepseek`
+
+Requires: `speech`
+
+```ts config-catalog
+/** Cloud recognition deployment configuration; every field has a shipped default. */
+export interface Config {
+  /** Base URL of the DeepSeek tools API; the recognizer posts to `/asr` under it. */
+  readonly baseURL: string
+  /** Name of the credential holding the API key; resolved through the credentials seam for every request. */
+  readonly apiKeyEnv: string
+  /** Bound of one request including its response body. */
+  readonly timeoutMs: number
+  /** Largest recording, in bytes, sent to the service. */
+  readonly maxRequestBytes: number
+  /** Longest recording, in seconds, sent to the service. */
+  readonly maxDurationSeconds: number
+  /** Largest response body read, in bytes; a larger body fails the request. */
+  readonly maxResponseBytes: number
+}
+```
+
+Source: [`packages/speech/speech-deepseek/src/config.ts:17`](../packages/speech/speech-deepseek/src/config.ts)
+
 <a id="deepseek-aidsh-speech-openai"></a>
 
 ## `@deepseek-ai/dsh-speech-openai`
@@ -3421,7 +3487,7 @@ Requires: `settings` · `speech`
 /** Stored voice-input settings; every field is optional over the schema defaults. */
 export interface SpeechSettings {
   /** Selected recognizer, or `'off'` while voice input is disabled. */
-  recognizer?: 'off' | 'sensevoice' | 'openai-compatible'
+  recognizer?: 'off' | 'sensevoice' | 'openai-compatible' | 'deepseek'
   /** Default language hint (`'zh'`, `'en'`, …) passed when a request carries none. */
   language?: string
   /** Keyboard key held for push-to-talk (`'shift'`, `'ctrl'`, a letter); unset disables the gesture. */
@@ -3915,6 +3981,30 @@ export interface Config {
 
 Source: [`packages/terminal/terminal-bash/src/config.ts:9`](../packages/terminal/terminal-bash/src/config.ts)
 
+<a id="deepseek-aidsh-text-to-speech-deepseek"></a>
+
+## `@deepseek-ai/dsh-text-to-speech-deepseek`
+
+Requires: `textToSpeech`
+
+```ts config-catalog
+/** Cloud synthesis deployment configuration; every field has a shipped default. */
+export interface Config {
+  /** Registration id in `ctx.textToSpeech`; the read-aloud row selects this exact id. */
+  readonly providerId: string
+  /** Base URL of the DeepSeek tools API; the synthesizer posts to `/tts` under it. */
+  readonly baseURL: string
+  /** Name of the credential holding the API key; resolved through the credentials seam for every request. */
+  readonly apiKeyEnv: string
+  /** Voice every synthesis speaks with when the caller names none; one of `stella` and `tide`. */
+  readonly voice: string
+  /** Longest wait, in milliseconds, for the next audio bytes while a consumer is asking, the first bytes included. */
+  readonly idleTimeoutMs: number
+}
+```
+
+Source: [`packages/speech/text-to-speech-deepseek/src/config.ts:17`](../packages/speech/text-to-speech-deepseek/src/config.ts)
+
 <a id="deepseek-aidsh-time-context"></a>
 
 ## `@deepseek-ai/dsh-time-context`
@@ -4039,7 +4129,8 @@ export interface Config {
   readMaxLineLength?: number
   /** Maximum bytes returned for the selected lines of one `read` call. */
   readMaxBytes?: number
-  /** Register `apply_patch` and its guidance beside `edit`. Defaults to false; shipped compositions set it on their `tool-fs` rows. */
+  /** Register `apply_patch` and its guidance beside `edit`. Defaults to false; the `standard`, `code`, and `cordis`
+   * agent presets set it on their `tool-fs` rows. */
   applyPatch?: boolean
 }
 ```
@@ -5074,6 +5165,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@deepseek-ai/dsh-client-ui-permission-presets` ([`packages/client/ui-permission-presets/src/index.ts`](../packages/client/ui-permission-presets/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-plan` ([`packages/client/ui-plan/src/index.ts`](../packages/client/ui-plan/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-queue` ([`packages/client/ui-queue/src/index.ts`](../packages/client/ui-queue/src/index.ts))
+- `@deepseek-ai/dsh-client-ui-read-aloud` ([`packages/client/ui-read-aloud/src/index.ts`](../packages/client/ui-read-aloud/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-reference` ([`packages/client/ui-reference/src/index.ts`](../packages/client/ui-reference/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-remote-hosts` ([`packages/client/ui-remote-hosts/src/index.ts`](../packages/client/ui-remote-hosts/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-scheduler` ([`packages/client/ui-scheduler/src/index.ts`](../packages/client/ui-scheduler/src/index.ts))
@@ -5149,6 +5241,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@deepseek-ai/dsh-subprocess-ssh` — requires `ssh` ([`packages/ssh/subprocess-ssh/src/index.ts`](../packages/ssh/subprocess-ssh/src/index.ts))
 - `@deepseek-ai/dsh-subprocess-vm` — requires `vm` ([`packages/vm/subprocess-vm/src/index.ts`](../packages/vm/subprocess-vm/src/index.ts))
 - `@deepseek-ai/dsh-terminal` ([`packages/terminal/terminal/src/index.ts`](../packages/terminal/terminal/src/index.ts))
+- `@deepseek-ai/dsh-text-to-speech` ([`packages/speech/text-to-speech/src/index.ts`](../packages/speech/text-to-speech/src/index.ts))
 - `@deepseek-ai/dsh-tool-ask-user` — requires `tools` · `userQuestions` ([`packages/interaction/tool-ask-user/src/index.ts`](../packages/interaction/tool-ask-user/src/index.ts))
 - `@deepseek-ai/dsh-tool-call-timeout-policy` — requires `tools` ([`packages/guard/timeout-policy/src/index.ts`](../packages/guard/timeout-policy/src/index.ts))
 - `@deepseek-ai/dsh-tool-compaction` — requires `tools` · `compaction` · `tokenMeter` ([`packages/compaction/tool-compaction/src/index.ts`](../packages/compaction/tool-compaction/src/index.ts))
