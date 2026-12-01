@@ -208,6 +208,7 @@ const SENTENCE_MODEL_EXPERIENCE: Readonly<Record<string, SentenceContract>> = {
   'packages/chat/chat-harniverse-client': { kind: 'none', reason: 'The client carries requests the chat bridge composes and registers no model context.' },
   'packages/chat/chat-adapter-telegram': { kind: 'none', reason: 'The provider moves text between Telegram and the bridge and registers no model context.' },
   'packages/chat/chat-adapter-feishu': { kind: 'none', reason: 'The provider moves text between Feishu and the bridge and registers no model context.' },
+  'packages/chat/chat-adapter-qq': { kind: 'none', reason: 'The provider moves text between QQ and the bridge and registers no model context.' },
   'packages/chat/chat-manager': { kind: 'none', reason: 'The manager registers bots and runs the bridge lifecycle and registers no prompt, tool, or model-visible content.' },
   'packages/bundle/chat-app': { kind: 'none', reason: 'The bundle relays chat text to a Harniverse session and creates no Agent or model context.' },
   'packages/test-support/acp-snapshot': { kind: 'none', reason: 'The test harness observes and normalizes transcripts without changing live requests.' },

@@ -2,7 +2,7 @@
 
 English | [中文](chat-bridge.zh.md)
 
-The chat bridge connects messaging platforms to a running Harniverse. The [adapter Service Definition](../../packages/chat/chat-adapter) owns the one platform-neutral contract; [`chat-adapter-telegram`](../../packages/chat/chat-adapter-telegram) and [`chat-adapter-feishu`](../../packages/chat/chat-adapter-feishu) implement it, and [`chat-adapter-fake`](../../packages/test-support/chat-adapter-fake) is the scripted platform tests use. The [`chat-harniverse-client`](../../packages/chat/chat-harniverse-client) is the only package that calls `/api`, and the [`chat-bridge`](../../packages/chat/chat-bridge) consumer joins the two sides. The [`chat-app`](../../packages/bundle/chat-app) bundle composes them into `dsh chat`. The bridge is a client of `/api`, authenticated by one operator Grant; it adds no endpoint and no multi-user concept to Harniverse. In the web Host, the [`chat-manager`](../../packages/chat/chat-manager) plugin runs the same bridge in-process for the Settings section "IM 机器人" of [`ui-settings-im`](../../packages/client/ui-settings-im); its registry, `chatBots` Remote, and lifecycle are under Chat manager below.
+The chat bridge connects messaging platforms to a running Harniverse. The [adapter Service Definition](../../packages/chat/chat-adapter) owns the one platform-neutral contract; [`chat-adapter-telegram`](../../packages/chat/chat-adapter-telegram), [`chat-adapter-feishu`](../../packages/chat/chat-adapter-feishu), and [`chat-adapter-qq`](../../packages/chat/chat-adapter-qq) implement it, and [`chat-adapter-fake`](../../packages/test-support/chat-adapter-fake) is the scripted platform tests use. The [`chat-harniverse-client`](../../packages/chat/chat-harniverse-client) is the only package that calls `/api`, and the [`chat-bridge`](../../packages/chat/chat-bridge) consumer joins the two sides. The [`chat-app`](../../packages/bundle/chat-app) bundle composes them into `dsh chat`. The bridge is a client of `/api`, authenticated by one operator Grant; it adds no endpoint and no multi-user concept to Harniverse. In the web Host, the [`chat-manager`](../../packages/chat/chat-manager) plugin runs the same bridge in-process for the Settings section "IM 机器人" of [`ui-settings-im`](../../packages/client/ui-settings-im); its registry, `chatBots` Remote, and lifecycle are under Chat manager below.
 
 Source: [`packages/chat/chat-adapter/src/types.ts`](../../packages/chat/chat-adapter/src/types.ts)
 
@@ -13,7 +13,7 @@ Every platform implements `ChatAdapter`. The bridge reads `capabilities` to choo
 The platform id is an open string so a new platform needs no change to the contract.
 
 ```ts type-equiv
-/** Open platform identity: shipped adapters use `telegram` and `feishu`. */
+/** Open platform identity: shipped adapters use `telegram`, `feishu`, and `qq`. */
 type ChatPlatformId = 'telegram' | 'feishu' | (string & {})
 ```
 
@@ -307,7 +307,7 @@ A relative `workspace` is ignored with a warning. A valid one replaces the `imRo
 
 ## The `dsh chat` app
 
-The [`chat-app`](../../packages/bundle/chat-app) bundle mounts the adapter registry, the client, the Telegram and Feishu providers, storage, and the bridge for `dsh chat` and `dsh chat run`. `dsh chat init` registers the bridge Grant and prints an owner code, `dsh chat status` reports its health, and `dsh chat rotate-key` replaces the signing key and Grant; these three mount only the storage, credentials, and runner rows. The bundle declares shared home ownership, so all four work while Web runs. The web Host can run the same bridge in-process, described under Chat manager; `dsh chat run` and the embedded bridge must not poll the same bot.
+The [`chat-app`](../../packages/bundle/chat-app) bundle mounts the adapter registry, the client, the Telegram, Feishu, and QQ providers, storage, and the bridge for `dsh chat` and `dsh chat run`. `dsh chat init` registers the bridge Grant and prints an owner code, `dsh chat status` reports its health, and `dsh chat rotate-key` replaces the signing key and Grant; these three mount only the storage, credentials, and runner rows. The bundle declares shared home ownership, so all four work while Web runs. The web Host can run the same bridge in-process, described under Chat manager; `dsh chat run` and the embedded bridge must not poll the same bot.
 
 ## Chat manager
 
@@ -355,7 +355,7 @@ The bridge signs in with the API-client Grant `chat-bridge`, which holds `harniv
 
 ### Composition
 
-The web composition mounts `chat-adapters`, `chat-telegram` with `bots: []`, `chat-feishu` with `apps: []`, and `chat-manager`, and its browser roster mounts `ui-settings-im`. The provider rows only register their platform descriptors; the bots live in the registry. There is no row for `chat-harniverse-client` or `chat-bridge`. The embedded bridge keeps its pairings in the web Host's storage, apart from the `dsh chat` profile's, so an owner paired in one pairs again in the other.
+The web composition mounts `chat-adapters`, `chat-telegram` with `bots: []`, `chat-feishu` with `apps: []`, `chat-qq` with `apps: []`, and `chat-manager`, and its browser roster mounts `ui-settings-im`. The provider rows only register their platform descriptors; the bots live in the registry. There is no row for `chat-harniverse-client` or `chat-bridge`. The embedded bridge keeps its pairings in the web Host's storage, apart from the `dsh chat` profile's, so an owner paired in one pairs again in the other.
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 

@@ -41,6 +41,7 @@ export interface ChannelPanelProps {
 const EMPTY_COPY: Readonly<Record<string, ImKey>> = {
   telegram: 'empty.telegram',
   feishu: 'empty.feishu',
+  qq: 'empty.qq',
 }
 
 /**

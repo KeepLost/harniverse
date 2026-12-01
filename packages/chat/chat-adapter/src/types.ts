@@ -6,7 +6,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 
-/** Open platform identity: shipped adapters use `telegram` and `feishu`. */
+/** Open platform identity: shipped adapters use `telegram`, `feishu`, and `qq`. */
 export type ChatPlatformId = 'telegram' | 'feishu' | (string & {})
 
 /** Declarative capability set one adapter instance offers to the bridge core. */
@@ -168,7 +168,7 @@ export interface ChatAdapter {
 
 /** One credential or setting a platform needs before it can mount a bot. */
 export interface ChatPlatformField {
-  /** Stable key: 'token', 'appId', 'appSecret', 'baseUrl', 'domain'. */
+  /** Stable key: 'token', 'appId', 'appSecret', 'baseUrl', 'domain', 'sandbox'. */
   key: string
   /** Chinese product label. */
   label: string

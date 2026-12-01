@@ -346,6 +346,7 @@
     { "path": "./packages/chat/chat-manager" },
     { "path": "./packages/chat/chat-adapter-telegram" },
     { "path": "./packages/chat/chat-adapter-feishu" },
+    { "path": "./packages/chat/chat-adapter-qq" },
     { "path": "./packages/bundle/base" },
     { "path": "./packages/bundle/auth-app" },
     { "path": "./packages/peer/peer-protocol" },

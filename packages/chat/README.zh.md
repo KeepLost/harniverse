@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-聊天桥让即时通讯平台无需修改 `/api` 即可访问运行中的 Harniverse。一个与平台无关的适配器约定让 Telegram、飞书和后续平台共用同一个桥核心；客户端是唯一调用 `/api` 的代码，并且只使用一个 operator Grant。在 Web Host 中由管理器在进程内运行这座桥。
+聊天桥让即时通讯平台无需修改 `/api` 即可访问运行中的 Harniverse。一个与平台无关的适配器约定让 Telegram、飞书、QQ 和后续平台共用同一个桥核心；客户端是唯一调用 `/api` 的代码，并且只使用一个 operator Grant。在 Web Host 中由管理器在进程内运行这座桥。
 
 | 包 | 职责 | `ctx` key |
 |---|---|---|
@@ -12,5 +12,6 @@
 | [`chat-manager`](chat-manager/README.md) | Host 插件：受管机器人登记表、密钥、嵌入式桥的生命周期，以及设置页使用的 `chatBots` Remote | `chatManager` |
 | [`chat-adapter-telegram`](chat-adapter-telegram/README.md) | 基于 `fetch` 的 Telegram Bot API 适配器 | — |
 | [`chat-adapter-feishu`](chat-adapter-feishu/README.md) | 飞书／Lark 长连接适配器 | — |
+| [`chat-adapter-qq`](chat-adapter-qq/README.md) | QQ 官方机器人 WebSocket 网关适配器 | — |
 
 脚本化的测试平台是 [`chat-adapter-fake`](../test-support/chat-adapter-fake/README.md)，`dsh chat` 的组合是 [`chat-app`](../bundle/chat-app/README.md)。类型、语义和生成的 Cordis API 见[聊天桥子系统页面](../../docs/subsystems/chat-bridge.md)。

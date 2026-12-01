@@ -12,7 +12,7 @@ An adapter owns the platform transport: authentication, long polling or a long c
 
 | Member | Contract |
 |---|---|
-| `platform`, `botId` | Open platform id (`telegram`, `feishu`, or any string) and a stable bot instance id. The pair is the registry key. |
+| `platform`, `botId` | Open platform id (`telegram`, `feishu`, `qq`, or any string) and a stable bot instance id. The pair is the registry key. |
 | `capabilities` | Declarative `ChatAdapterCapabilities`; the bridge reads it to choose rendering paths. |
 | `run(sink, signal)` | Drives the transport and delivers normalized `ChatInbound` events to `sink.accept`. Resolves only when `signal` aborts. Resolving `accept` acknowledges the event; de-duplication belongs to the bridge. |
 | `stop()` | Idempotent teardown of connections and temporary files. |
@@ -47,7 +47,7 @@ Adapters throw `ChatAdapterError` with a closed `code`; the bridge maps each cod
 
 `get(platform, botId)` and `list()` read the live set. The registry emits `chat-adapter/registered` after an entry is readable and `chat-adapter/unregistered` after it is gone; a consumer subscribes to these to start and stop each adapter's `run` loop.
 
-Platform providers are function plugins that export `name`, `inject`, `Config`, and `apply`, inject `chatAdapters`, and register their platform descriptor: [`chat-adapter-telegram`](../chat-adapter-telegram/README.md), [`chat-adapter-feishu`](../chat-adapter-feishu/README.md), and the test-support [`chat-adapter-fake`](../../test-support/chat-adapter-fake/README.md).
+Platform providers are function plugins that export `name`, `inject`, `Config`, and `apply`, inject `chatAdapters`, and register their platform descriptor: [`chat-adapter-telegram`](../chat-adapter-telegram/README.md), [`chat-adapter-feishu`](../chat-adapter-feishu/README.md), [`chat-adapter-qq`](../chat-adapter-qq/README.md), and the test-support [`chat-adapter-fake`](../../test-support/chat-adapter-fake/README.md).
 
 ## Platform descriptors
 

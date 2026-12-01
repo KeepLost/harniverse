@@ -49,6 +49,7 @@
     "@deepseek-ai/dsh-authentication-local": "workspace:^",
     "@deepseek-ai/dsh-chat-adapter": "workspace:^",
     "@deepseek-ai/dsh-chat-adapter-feishu": "workspace:^",
+    "@deepseek-ai/dsh-chat-adapter-qq": "workspace:^",
     "@deepseek-ai/dsh-chat-adapter-telegram": "workspace:^",
     "@deepseek-ai/dsh-chat-bridge": "workspace:^",
     "@deepseek-ai/dsh-chat-harniverse-client": "workspace:^",

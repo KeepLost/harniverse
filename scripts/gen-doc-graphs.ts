@@ -110,7 +110,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     pkg: 'chat-adapter',
     title: 'Chat platform adapters',
     mode: 'seam',
-    implementations: ['chat-adapter-telegram', 'chat-adapter-feishu', 'chat-adapter-fake'],
+    implementations: ['chat-adapter-telegram', 'chat-adapter-feishu', 'chat-adapter-qq', 'chat-adapter-fake'],
     consumers: ['chat-bridge'],
     note: 'The registry owns the platform-neutral adapter contract and live adapter identity; each adapter owns one platform transport; the bridge owns admission, commands, and rendering.',
   },

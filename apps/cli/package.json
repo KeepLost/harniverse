@@ -35,6 +35,7 @@
     "@deepseek-ai/dsh-base": "workspace:^",
     "@deepseek-ai/dsh-chat-adapter": "workspace:^",
     "@deepseek-ai/dsh-chat-adapter-feishu": "workspace:^",
+    "@deepseek-ai/dsh-chat-adapter-qq": "workspace:^",
     "@deepseek-ai/dsh-chat-adapter-telegram": "workspace:^",
     "@deepseek-ai/dsh-chat-app": "workspace:^",
     "@deepseek-ai/dsh-chat-bridge": "workspace:^",

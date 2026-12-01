@@ -737,6 +737,32 @@ export interface AppConfig {
 
 Source: [`packages/chat/chat-adapter-feishu/src/index.ts:21`](../packages/chat/chat-adapter-feishu/src/index.ts)
 
+<a id="deepseek-aidsh-chat-adapter-qq"></a>
+
+## `@deepseek-ai/dsh-chat-adapter-qq`
+
+Requires: `chatAdapters` · `credentials`
+
+```ts config-catalog
+/** Provider configuration. */
+export interface Config {
+  /** One adapter is registered per configured app. */
+  apps: AppRow[]
+}
+
+/** One configured app as the row accepts it. */
+export interface AppRow {
+  /** Bot AppID; a number is accepted because YAML reads an unquoted AppID as one. */
+  appId: string | number
+  /** Credential reference holding the AppSecret. */
+  secretRef: string
+  /** Talk to the sandbox API instead of the production one. */
+  sandbox: boolean
+}
+```
+
+Source: [`packages/chat/chat-adapter-qq/src/index.ts:23`](../packages/chat/chat-adapter-qq/src/index.ts)
+
 <a id="deepseek-aidsh-chat-adapter-telegram"></a>
 
 ## `@deepseek-ai/dsh-chat-adapter-telegram`

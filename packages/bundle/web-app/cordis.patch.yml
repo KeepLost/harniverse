@@ -250,6 +250,11 @@
       config:
         apps: []
 
+    - id: chat-qq
+      name: '@deepseek-ai/dsh-chat-adapter-qq'
+      config:
+        apps: []
+
     - id: chat-manager
       name: '@deepseek-ai/dsh-chat-manager'
       config:

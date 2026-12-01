@@ -130,6 +130,7 @@ describe('web-app runtime glue', () => {
     expect(patch).toMatch(/id: chat-adapters\s+name: '@deepseek-ai\/dsh-chat-adapter'\n/)
     expect(patch).toMatch(/id: chat-telegram\s+name: '@deepseek-ai\/dsh-chat-adapter-telegram'\s+config:\s+bots: \[\]/)
     expect(patch).toMatch(/id: chat-feishu\s+name: '@deepseek-ai\/dsh-chat-adapter-feishu'\s+config:\s+apps: \[\]/)
+    expect(patch).toMatch(/id: chat-qq\s+name: '@deepseek-ai\/dsh-chat-adapter-qq'\s+config:\s+apps: \[\]/)
     expect(patch).toMatch(/id: chat-manager\s+name: '@deepseek-ai\/dsh-chat-manager'\s+config:\s+dshHome: !!js dshHomePath\(\)/)
     // The manager mounts the bridge and its client itself, inside its own scope.
     expect(patch).not.toMatch(/name: '@deepseek-ai\/dsh-chat-bridge'/)
@@ -137,6 +138,7 @@ describe('web-app runtime glue', () => {
     expect(manifest.dependencies).toMatchObject({
       '@deepseek-ai/dsh-chat-adapter': 'workspace:^',
       '@deepseek-ai/dsh-chat-adapter-feishu': 'workspace:^',
+      '@deepseek-ai/dsh-chat-adapter-qq': 'workspace:^',
       '@deepseek-ai/dsh-chat-adapter-telegram': 'workspace:^',
       '@deepseek-ai/dsh-chat-manager': 'workspace:^',
     })
