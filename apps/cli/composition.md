@@ -46,6 +46,8 @@ flowchart LR
   cfg --> plugin_dsh_base_speech_sensevoice
   plugin_dsh_base_speech_openai["speech-openai<br/>@deepseek-ai/dsh-speech-openai"]
   cfg --> plugin_dsh_base_speech_openai
+  plugin_dsh_base_speech_deepseek["speech-deepseek<br/>@deepseek-ai/dsh-speech-deepseek"]
+  cfg --> plugin_dsh_base_speech_deepseek
   plugin_dsh_base_llm_retry["llm-retry<br/>@deepseek-ai/dsh-llm-retry"]
   cfg --> plugin_dsh_base_llm_retry
   plugin_dsh_base_model_policy_fallback["model-policy-fallback<br/>@deepseek-ai/dsh-model-policy-fallback"]
@@ -263,6 +265,7 @@ flowchart LR
 | `speech-settings` | `@deepseek-ai/dsh-speech-settings` |
 | `speech-sensevoice` | `@deepseek-ai/dsh-speech-sensevoice` |
 | `speech-openai` | `@deepseek-ai/dsh-speech-openai` |
+| `speech-deepseek` | `@deepseek-ai/dsh-speech-deepseek` |
 | `llm-retry` | `@deepseek-ai/dsh-llm-retry` |
 | `model-policy-fallback` | `@deepseek-ai/dsh-model-policy-fallback` |
 | `settings` | `@deepseek-ai/dsh-settings-file` |
