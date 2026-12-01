@@ -27,6 +27,9 @@
       "path": "../../context/session-reference"
     },
     {
+      "path": "../../context/plugin-reference"
+    },
+    {
       "path": "../../credentials/credentials"
     },
     {
@@ -76,6 +79,9 @@
     },
     {
       "path": "../../ssh/remote-hosts"
+    },
+    {
+      "path": "../../speech/read-aloud"
     },
     {
       "path": "../../typert/protocol"

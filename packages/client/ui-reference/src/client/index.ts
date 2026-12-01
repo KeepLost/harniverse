@@ -1,4 +1,4 @@
-/** Unified Web `@` source for path-only files and canonical session mentions. */
+/** Unified Web `@` source for path-only files, canonical session mentions, and plugin citations. */
 
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
@@ -9,11 +9,12 @@ import type {
   InputTriggerSource,
 } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type { FileReferenceCandidate } from '@deepseek-ai/dsh-file-reference/types'
+import type { PluginMentionCandidate } from '@deepseek-ai/dsh-plugin-reference/types'
 import type { SessionReferenceMentionCandidate } from '@deepseek-ai/dsh-session-reference/types'
 
 export const inject = ['inputTriggers', 'remote']
 
-/** Mount one source; file and session domains fail independently. */
+/** Mount one source; the file, session, and plugin domains fail independently. */
 export function apply(ctx: ClientContext): void {
   const source: InputTriggerSource = {
     trigger: '@',
@@ -31,14 +32,23 @@ export function apply(ctx: ClientContext): void {
           request.query,
           request.signal,
         ).then(result => result.ok ? result.value : [], () => [])
-      const [fileItems, sessionItems] = await Promise.all([files, sessions])
+      const plugins = request.quoted === true
+        ? Promise.resolve([] as PluginMentionCandidate[])
+        : ctx.remote.pluginReferenceResolver.candidates(request.query, request.signal)
+          .then(result => result.ok ? result.value : [], () => [])
+      const [fileItems, sessionItems, pluginItems] = await Promise.all([files, sessions, plugins])
       if (request.signal.aborted) return []
-      return [...fileItems.flatMap(candidate => fileCandidate(candidate, request.quoted === true)), ...sessionItems.map(sessionCandidate)]
+      return [
+        ...fileItems.flatMap(candidate => fileCandidate(candidate, request.quoted === true)),
+        ...sessionItems.map(sessionCandidate),
+        ...pluginItems.map(pluginCandidate),
+      ]
     },
     onPick({ candidate }) {
       const value = parseCandidate(candidate.value)
       if (value?.kind === 'file') return { text: value.mention, ...value.fileKind === 'directory' ? { continue: true } : {} }
       if (value?.kind === 'session') return { insert: { source: 'reference', ref: value.mention, label: value.label, appearance: 'session', clipboardText: value.mention } }
+      if (value?.kind === 'plugin') return { insert: { source: 'reference', ref: value.mention, label: value.label, clipboardText: value.mention } }
       return undefined
     },
     codec: { clipboardText: ref => ref, serialize: ref => Promise.resolve(ref) },
@@ -50,6 +60,7 @@ export function apply(ctx: ClientContext): void {
 type ReferenceCandidateValue =
   | { kind: 'file'; fileKind: FileReferenceCandidate['kind']; label: string; mention: string }
   | { kind: 'session'; label: string; mention: string }
+  | { kind: 'plugin'; label: string; mention: string }
 
 function fileCandidate(candidate: FileReferenceCandidate, preserveQuote: boolean): InputTriggerCandidate[] {
   const mention = formatFileMention(candidate, preserveQuote)
@@ -67,6 +78,11 @@ function formatFileMention(candidate: FileReferenceCandidate, preserveQuote: boo
   if (!quoted) return `@${path}`
   if (candidate.kind === 'directory') return `@"${path}`
   return `@"${path}"`
+}
+
+function pluginCandidate(candidate: PluginMentionCandidate): InputTriggerCandidate {
+  const value: ReferenceCandidateValue = { kind: 'plugin', label: candidate.label, mention: candidate.mention }
+  return { name: `Plugin · ${candidate.label}`, description: candidate.description, section: 'Plugins', value: JSON.stringify(value) }
 }
 
 function sessionCandidate(candidate: SessionReferenceMentionCandidate) {

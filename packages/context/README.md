@@ -9,6 +9,7 @@ Product plugins that add model-visible request context without defining a tool. 
 | [`context-snapshot/`](context-snapshot/README.md) | Durable runtime-context snapshots for the system-prompt contexts plane | — |
 | [`harness-source/`](harness-source/README.md) | Checkout-root context naming the Harniverse implementation location | — |
 | [`session-reference/`](session-reference/README.md) | Bounded snapshots of other sessions | `ctx.sessionReferenceResolver` |
+| [`plugin-reference/`](plugin-reference/README.md) | Plugin citations from the `@` menu, expanded into read-only context | `ctx.pluginReferenceResolver` |
 | [`time-context/`](time-context/README.md) | Current-time and elapsed-time context | — |
 | [`tmux-context/`](tmux-context/README.md) | tmux location context | — |
 | [`agent-instructions/`](agent-instructions/README.md) | Workspace-instruction context | — |

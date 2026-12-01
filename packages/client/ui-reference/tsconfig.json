@@ -7,6 +7,7 @@
     { "path": "../../api/remotes/tsconfig.client.json" },
     { "path": "../../context/file-reference" },
     { "path": "../../context/session-reference" },
+    { "path": "../../context/plugin-reference" },
     { "path": "../../runtime-diagnostics/invariants" },
     { "path": "../runtime" },
     { "path": "../ui-input-trigger" },
