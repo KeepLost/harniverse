@@ -141,10 +141,21 @@ interface ToolSwitches {
 function registered(row: EntryOptions, name: string): boolean {
   const config = row.config as ToolSwitches | undefined
   if (row.name === '@deepseek-ai/dsh-tool-web') {
-    return name === 'web_search' ? config?.search === true : name === 'web_fetch' ? config?.fetch === true : false
+    return (name === 'web_search' ? config?.search : config?.fetch) === true
   }
   if (row.name === '@deepseek-ai/dsh-tool-fs') return name !== 'apply_patch' || config?.applyPatch === true
   return true
+}
+
+/**
+ * Whether a tool is visible under a row: a disabled row hides every tool; otherwise the row's config decides.
+ * @param row - the recipe's source or canonical row.
+ * @param name - a tool the package registers.
+ * @returns whether the tool is visible.
+ */
+function visibleTool(row: EntryOptions, name: string): boolean {
+  if (row.disabled === true) return false
+  return registered(row, name)
 }
 
 function toolsOf(row: EntryOptions): RecipeToolMember[] {
@@ -162,10 +173,7 @@ function toolsOf(row: EntryOptions): RecipeToolMember[] {
       ...config?.enableChildProfileList === true ? [{ name: 'child_profile_list', visible }] : [],
     ]
   }
-  return [...TOOLS_BY_PACKAGE[row.name] ?? []].map(name => ({
-    name,
-    visible: row.disabled !== true && registered(row, name),
-  }))
+  return [...TOOLS_BY_PACKAGE[row.name] ?? []].map(name => ({ name, visible: visibleTool(row, name) }))
 }
 
 function membersOf(rowId: string, row: EntryOptions): CapabilityMemberDescriptor[] | undefined {
