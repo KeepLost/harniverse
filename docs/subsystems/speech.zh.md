@@ -14,7 +14,7 @@ Source: [`packages/speech/speech/src/index.ts`](../../packages/speech/speech/src
  * and cancellation; the binding loads native code lazily at first use.
  */
 interface SpeechRecognizer {
-  /** Registration id; consumers select this exact id (`'sensevoice'`, `'openai-compatible'`, …). */
+  /** Registration id; consumers select this exact id (`'sensevoice'`, `'openai-compatible'`, `'deepseek'`, …). */
   readonly id: string
   /** One-line human label for settings surfaces. */
   readonly label: string
@@ -48,6 +48,7 @@ interface SpeechRecognizer {
 
 - **`speech-sensevoice`**——本地识别器。`<DSH_HOME>/speech/sensevoice/` 下 sha256 锁定的模型资产、有序来源探测与原子下载、`int8`/`fp32` 变体、原生绑定在首次转写时懒加载。`prepare` 下载并校验资产；`transcribe` 离线推理。
 - **`speech-openai`**——面向 OpenAI 兼容 `/audio/transcriptions` 端点的云识别器，带有序链与确定性 4xx 快速失败。
+- **`speech-deepseek`**——面向 DeepSeek `/v1/tools/asr` API 的云识别器：每段录音一次计费的多部分请求，以已存储的 `DEEPSEEK_API_KEY` 鉴权，不重试。
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 

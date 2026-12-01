@@ -108,6 +108,7 @@
     "@deepseek-ai/dsh-skill-badge": "workspace:^",
     "@deepseek-ai/dsh-skill-filesystem": "workspace:^",
     "@deepseek-ai/dsh-speech": "workspace:^",
+    "@deepseek-ai/dsh-speech-deepseek": "workspace:^",
     "@deepseek-ai/dsh-speech-openai": "workspace:^",
     "@deepseek-ai/dsh-speech-sensevoice": "workspace:^",
     "@deepseek-ai/dsh-speech-settings": "workspace:^",

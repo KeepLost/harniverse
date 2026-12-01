@@ -8,7 +8,7 @@ Root-owned settings namespace for voice input: the `speech` section of `$DSH_HOM
 
 | Field | Schema | Default |
 | --- | --- | --- |
-| `recognizer` | `'off' \| 'sensevoice' \| 'openai-compatible'` | `'off'` |
+| `recognizer` | `'off' \| 'sensevoice' \| 'openai-compatible' \| 'deepseek'` | `'off'` |
 | `language` | string (2–35) | unset (auto-detect) |
 | `pushToTalkKey` | string (1–32), lowercased by the UI | unset (gesture disabled) |
 | `modelVariant` | `'int8' \| 'fp32'` | `'int8'` |

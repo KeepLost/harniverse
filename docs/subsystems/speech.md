@@ -14,7 +14,7 @@ Source: [`packages/speech/speech/src/index.ts`](../../packages/speech/speech/src
  * and cancellation; the binding loads native code lazily at first use.
  */
 interface SpeechRecognizer {
-  /** Registration id; consumers select this exact id (`'sensevoice'`, `'openai-compatible'`, …). */
+  /** Registration id; consumers select this exact id (`'sensevoice'`, `'openai-compatible'`, `'deepseek'`, …). */
   readonly id: string
   /** One-line human label for settings surfaces. */
   readonly label: string
@@ -48,6 +48,7 @@ The service exposes registration (`registerRecognizer`), resolution (`resolve`, 
 
 - **`speech-sensevoice`** — local recognizer. Pinned sha256 model assets under `<DSH_HOME>/speech/sensevoice/`, ordered source probing with atomic download, `int8`/`fp32` variants, and a native binding loaded lazily on first transcription. `prepare` downloads and verifies the assets; `transcribe` runs offline inference.
 - **`speech-openai`** — cloud recognizer against OpenAI-compatible `/audio/transcriptions` endpoints with an ordered chain and deterministic-4xx fast failure.
+- **`speech-deepseek`** — cloud recognizer against the DeepSeek `/v1/tools/asr` API: one billed multipart request per recording, keyed by the stored `DEEPSEEK_API_KEY`, no retry.
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 

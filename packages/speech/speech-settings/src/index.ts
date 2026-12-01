@@ -19,7 +19,7 @@ export const SPEECH_SETTINGS_NAMESPACE = settingsNamespace('speech')
 /** Stored voice-input settings; every field is optional over the schema defaults. */
 export interface SpeechSettings {
   /** Selected recognizer, or `'off'` while voice input is disabled. */
-  recognizer?: 'off' | 'sensevoice' | 'openai-compatible'
+  recognizer?: 'off' | 'sensevoice' | 'openai-compatible' | 'deepseek'
   /** Default language hint (`'zh'`, `'en'`, …) passed when a request carries none. */
   language?: string
   /** Keyboard key held for push-to-talk (`'shift'`, `'ctrl'`, a letter); unset disables the gesture. */
@@ -32,7 +32,7 @@ export interface SpeechSettings {
 
 /** Stored voice-input settings schema. */
 export const Config: z<SpeechSettings> = z.object({
-  recognizer: z.union([z.const('off'), z.const('sensevoice'), z.const('openai-compatible')]),
+  recognizer: z.union([z.const('off'), z.const('sensevoice'), z.const('openai-compatible'), z.const('deepseek')]),
   language: z.string().min(2).max(35),
   pushToTalkKey: z.string().min(1).max(32),
   modelVariant: z.union([z.const('int8'), z.const('fp32')]),

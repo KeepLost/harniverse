@@ -13,7 +13,7 @@ The speech transcription Service Definition (`ctx.speech`): the recognizer regis
 - `transcribe(input, signal?)` — resolves through the preferences, merges the request language over the preference default, and delegates.
 - `validateWav(bytes, { sampleRate?, channels?, maxDurationSeconds })` — canonical PCM16 RIFF validation (44-byte header, one `fmt ` chunk, consistent sizes), parameterized; defaults match the provider-canonical 16 kHz mono.
 
-Shipped recognizers: [`@deepseek-ai/dsh-speech-sensevoice`](../speech-sensevoice/README.md) (`'sensevoice'`, host-local) and [`@deepseek-ai/dsh-speech-openai`](../speech-openai/README.md) (`'openai-compatible'`, cloud).
+Shipped recognizers: [`@deepseek-ai/dsh-speech-sensevoice`](../speech-sensevoice/README.md) (`'sensevoice'`, host-local) [`@deepseek-ai/dsh-speech-openai`](../speech-openai/README.md) (`'openai-compatible'`, cloud), and [`@deepseek-ai/dsh-speech-deepseek`](../speech-deepseek/README.md) (`'deepseek'`, cloud).
 
 ## Model Experience
 

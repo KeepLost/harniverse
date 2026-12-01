@@ -13,7 +13,7 @@
 - `transcribe(input, signal?)` — 按偏好解析，请求语言覆盖偏好默认值后委托执行。
 - `validateWav(bytes, { sampleRate?, channels?, maxDurationSeconds })` — 规范化 PCM16 RIFF 校验（44 字节头、单一 `fmt ` 块、尺寸一致），参数化；默认值匹配提供方规范的 16 kHz 单声道。
 
-已随仓识别器：[`@deepseek-ai/dsh-speech-sensevoice`](../speech-sensevoice/README.md)（`'sensevoice'`，本机）与 [`@deepseek-ai/dsh-speech-openai`](../speech-openai/README.md)（`'openai-compatible'`，云端）。
+已随仓识别器：[`@deepseek-ai/dsh-speech-sensevoice`](../speech-sensevoice/README.md)（`'sensevoice'`，本机）、[`@deepseek-ai/dsh-speech-openai`](../speech-openai/README.md)（`'openai-compatible'`，云端）与 [`@deepseek-ai/dsh-speech-deepseek`](../speech-deepseek/README.md)（`'deepseek'`，云端）。
 
 ## Model Experience
 

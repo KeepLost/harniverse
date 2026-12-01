@@ -2,7 +2,7 @@
  * The speech transcription Service Definition (`ctx.speech`). It owns the
  * recognizer registry, the user's persisted preferences, and request
  * resolution; local and cloud execution live in provider plugins
- * (`@deepseek-ai/dsh-speech-sensevoice`, `@deepseek-ai/dsh-speech-openai`)
+ * (`@deepseek-ai/dsh-speech-sensevoice`, `@deepseek-ai/dsh-speech-openai`, `@deepseek-ai/dsh-speech-deepseek`)
  * and persistence lives in `@deepseek-ai/dsh-speech-settings`.
  * @module @deepseek-ai/dsh-speech
  */
