@@ -202,14 +202,6 @@ export interface ShellOverlayOwnerProps {
 export interface ShellBackdropOwnerProps {}
 
 /**
- * Workbench owner share: the frame's resolved right-region occupancy.
- *
- * Current Session and Workspace arrive through global hooks; only geometry the
- * frame alone resolves is passed here. The frame publishes the region's px
- * width as the `--dsh-frame-right-width` custom property on the frame element,
- * which is how an overlay entry aligns its edge with this column.
- */
-/**
  * Owner share both workbench-section holes hand their registrants: which
  * section is showing, how to switch to one's own, and an opener's verbatim
  * request. A registrant self-identifies by its registration id — `current`
@@ -227,6 +219,11 @@ export interface WorkbenchSectionOwnerProps {
 
 /** Frame-owned presentation and section selection passed to the workbench. */
 export interface WorkbenchOwnerProps {
+  /**
+   * True while the workbench is the visible right occupant; a closed region
+   * keeps its subtree mounted (inert, zero width) and passes false.
+   */
+  open: boolean
   /**
    * True when the region covers the frame as a modal drawer (narrow viewport or
    * a fully conceded column). While true the frame's `shell.overlay` layer is

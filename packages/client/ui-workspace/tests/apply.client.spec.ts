@@ -7,7 +7,7 @@ import { apply, inject } from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { WorkspaceBrowserInjected, WorkspacePickerInjected } from '@deepseek-ai/dsh-client-ui-workspace/client'
 import { WorkspaceBrowser } from '../src/client/WorkspaceBrowser.tsx'
 import { WorkspacePicker } from '../src/client/WorkspacePicker.tsx'
-import { WorkspaceWorkbench, WorkspaceWorkbenchPreviewOverlay } from '../src/client/WorkspaceWorkbench.tsx'
+import { WorkspaceWorkbench } from '../src/client/WorkspaceWorkbench.tsx'
 import type { WorkspaceWorkbenchInjected } from '../src/client/contract/slots.ts'
 
 // The service reads its initial locale from the browser; these specs assert
@@ -76,12 +76,11 @@ type HoleName =
   | 'conversation.session.header.utilities'
   | 'conversation.input.dock'
   | 'workbench'
-  | 'shell.overlay'
 
 /** Declare any subset of the holes with a single root registration ('root' is a single slot). */
 function declare(slots: SlotRegistry, ...names: HoleName[]): () => void {
   const children = Object.fromEntries(names.map(name => [name, {
-    kind: name === 'conversation.session.header.utilities' || name === 'conversation.input.dock' || name === 'shell.overlay' ? 'list' : 'single',
+    kind: name === 'conversation.session.header.utilities' || name === 'conversation.input.dock' ? 'list' : 'single',
     scope: name === 'conversation.session.header.utilities' || name === 'conversation.input.dock' ? 'session' : 'root',
   }]))
   return slots.register({ name: 'root', children } as never, () => null)
@@ -94,7 +93,7 @@ describe('ui-workspace apply', () => {
 
   it('remounts machine surfaces and gives colliding workspace stores separate identities', async () => {
     const b = await bench()
-    declare(b.slots, 'sidebar.workspaces', 'workbench', 'shell.overlay')
+    declare(b.slots, 'sidebar.workspaces', 'workbench')
     await b.ctx.plugin({ inject: [...inject], apply }).await()
     const browser = b.slots.entries('sidebar.workspaces')[0]!
     const workbench = b.slots.entries('workbench')[0]!
@@ -102,7 +101,6 @@ describe('ui-workspace apply', () => {
     await Promise.resolve()
     expect(b.slots.entries('sidebar.workspaces')[0]).not.toBe(browser)
     expect(b.slots.entries('workbench')[0]!.store).not.toBe(workbench.store)
-    expect(b.slots.entries('workbench')[0]!.store).toBe(b.slots.entries('shell.overlay')[0]!.store)
     expect(b.slots.spec('sidebar.workspaces.machine')).toEqual({ kind: 'single', scope: 'root' })
     await b.ctx.fiber.dispose()
   })
@@ -188,10 +186,12 @@ describe('ui-workspace apply', () => {
 
   it('registers one top-level workbench and routes its authenticated read callbacks', async () => {
     const b = await bench()
-    declare(b.slots, 'workbench', 'shell.overlay', 'conversation.session.header.utilities')
+    declare(b.slots, 'workbench', 'conversation.session.header.utilities')
     await b.ctx.plugin({ inject: [...inject], apply }).await()
 
     expect(b.slots.entries('workbench')[0]!.component).toBe(WorkspaceWorkbench)
+    // The document preview is the workbench's own pane: no overlay companion.
+    expect(b.slots.entries('shell.overlay')).toHaveLength(0)
     const injected = (b.slots.entries('workbench')[0]!.inject as () => WorkspaceWorkbenchInjected)()
     const signal = new AbortController().signal
     await injected.listFiles('ws' as never, 'src', signal)
@@ -210,7 +210,6 @@ describe('ui-workspace apply', () => {
 
     expect(b.listFiles).toHaveBeenCalledWith('ws', 'src', signal)
     expect(b.searchFiles).toHaveBeenCalledWith('ws', 'needle', { include: ['*.ts'], exclude: ['dist/'] }, signal)
-    expect(b.slots.entries('shell.overlay')[0]!.component).toBe(WorkspaceWorkbenchPreviewOverlay)
     expect(b.readFile).toHaveBeenCalledWith('ws', 'README.md', undefined, signal)
     expect(b.readBinaryFile).toHaveBeenCalledWith('ws', 'pixel.png', signal)
     expect(b.gitStatus).toHaveBeenCalledWith('ws', signal)
@@ -272,14 +271,13 @@ describe('ui-workspace apply', () => {
 
   it('unregisters every entry on teardown', async () => {
     const b = await bench()
-    declare(b.slots, 'sidebar.workspaces', 'conversation.hero.workspace', 'workbench', 'shell.overlay', 'conversation.session.header.utilities')
+    declare(b.slots, 'sidebar.workspaces', 'conversation.hero.workspace', 'workbench', 'conversation.session.header.utilities')
     const fiber = b.ctx.plugin({ inject: [...inject], apply })
     await fiber.await()
     await fiber.dispose()
     expect(b.slots.entries('sidebar.workspaces')).toHaveLength(0)
     expect(b.slots.entries('conversation.hero.workspace')).toHaveLength(0)
     expect(b.slots.entries('workbench')).toHaveLength(0)
-    expect(b.slots.entries('shell.overlay')).toHaveLength(0)
     expect(b.slots.entries('conversation.session.header.utilities')).toHaveLength(0)
   })
 })

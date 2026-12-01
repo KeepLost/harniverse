@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 /**
- * Apply-level registration specs: the editor installs its occupant into both
- * preview-document holes once the ui-workspace entries declare them, both
- * registrations land as one transactional pair, and the pair re-installs
- * after the owner declarations collapse and return (the machine-switch
- * shape).
+ * Apply-level registration specs: the editor installs its occupant into the
+ * preview-document hole once the ui-workspace entry declares it, and the
+ * occupant re-installs after the owner declaration collapses and returns (the
+ * machine-switch shape).
  */
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
@@ -31,29 +30,20 @@ async function bench(options: {
   return { ctx, slots: ctx.get('slots') as SlotRegistry }
 }
 
-/** Declare the preview-document holes with one root registration. */
+/** Declare the workbench hole with one root registration. */
 function declareHoles(slots: SlotRegistry): () => void {
   return slots.register({
     name: 'root',
-    children: {
-      'workbench': { kind: 'single', scope: 'root' },
-      'shell.overlay': { kind: 'single', scope: 'root' },
-    },
+    children: { 'workbench': { kind: 'single', scope: 'root' } },
   } as never, () => null)
 }
 
-/** The ui-workspace stand-ins: workbench and overlay entries declaring the document holes. */
-async function declareOwners(slots: SlotRegistry): Promise<{ workbench: () => void; overlay: () => void }> {
-  const workbench = slots.register({
+/** The ui-workspace stand-in: the workbench entry declaring the document hole. */
+function declareOwner(slots: SlotRegistry): () => void {
+  return slots.register({
     name: 'workbench',
     children: { 'workbench.preview.document': { kind: 'single', scope: 'root' } },
   } as never, () => null)
-  const overlay = slots.register({
-    name: 'shell.overlay',
-    id: 'workspace-workbench-preview',
-    children: { 'shell.overlay.preview.document': { kind: 'single', scope: 'root' } },
-  } as never, () => null)
-  return { workbench, overlay }
 }
 
 describe('ui-workspace-editor apply', () => {
@@ -61,35 +51,31 @@ describe('ui-workspace-editor apply', () => {
     expect(inject).toEqual(['slots', 'workspaces', 'locale', 'remote', 'remote.workspaceFileWrite', 'connection'])
   })
 
-  it('installs the occupant pair behind both preview-document declarations', async () => {
+  it('installs the occupant behind the preview-document declaration', async () => {
     const b = await bench()
     declareHoles(b.slots)
     await b.ctx.plugin({ inject: [...inject], apply }).await()
-    // No owner declarations yet: nothing installed.
+    // No owner declaration yet: nothing installed.
     expect(b.slots.entries('workbench.preview.document')).toHaveLength(0)
-    const owners = await declareOwners(b.slots)
+    const owner = declareOwner(b.slots)
     expect(b.slots.entries('workbench.preview.document')).toHaveLength(1)
-    expect(b.slots.entries('shell.overlay.preview.document')).toHaveLength(1)
-    // Collapsing one declaration removes the transactional pair.
-    owners.overlay()
+    // Collapsing the declaration removes the occupant.
+    owner()
     expect(b.slots.entries('workbench.preview.document')).toHaveLength(0)
-    expect(b.slots.entries('shell.overlay.preview.document')).toHaveLength(0)
   })
 
-  it('re-installs the pair after the owner declarations return', async () => {
+  it('re-installs the occupant after the owner declaration returns', async () => {
     const b = await bench()
     declareHoles(b.slots)
     await b.ctx.plugin({ inject: [...inject], apply }).await()
-    const first = await declareOwners(b.slots)
+    const first = declareOwner(b.slots)
     expect(b.slots.entries('workbench.preview.document')).toHaveLength(1)
-    // A machine switch collapses the owner entries; the editor pair follows
-    // and re-installs after the re-declaration.
-    first.workbench()
-    first.overlay()
+    // A machine switch collapses the owner entry; the occupant follows and
+    // re-installs after the re-declaration.
+    first()
     expect(b.slots.entries('workbench.preview.document')).toHaveLength(0)
-    await declareOwners(b.slots)
+    declareOwner(b.slots)
     expect(b.slots.entries('workbench.preview.document')).toHaveLength(1)
-    expect(b.slots.entries('shell.overlay.preview.document')).toHaveLength(1)
   })
 })
 
@@ -112,16 +98,11 @@ describe('ui-workspace-editor apply wiring', () => {
     await b.ctx.plugin({ inject: [...inject], apply }).await()
     const root = b.slots.register({
       name: 'root',
-      children: { workbench: { kind: 'single', scope: 'root' }, 'shell.overlay': { kind: 'list', scope: 'root' } },
+      children: { workbench: { kind: 'single', scope: 'root' } },
     } as never, () => null)
     const owner = b.slots.register({
       name: 'workbench',
       children: { 'workbench.preview.document': { kind: 'single', scope: 'root' } },
-    } as never, () => null)
-    const overlayOwner = b.slots.register({
-      name: 'shell.overlay',
-      id: 'workspace-workbench-preview',
-      children: { 'shell.overlay.preview.document': { kind: 'single', scope: 'root' } },
     } as never, () => null)
     const face = (b.slots as unknown as {
       entries(key: string): Array<{ inject?: (...args: never[]) => Record<string, unknown> }>
@@ -157,7 +138,6 @@ describe('ui-workspace-editor apply wiring', () => {
     face.markDirty('ws-9', 'doc.ts')
     await face.confirmOverwrite('ws-9', 'doc.ts', 'three\n')
     face.detach('ws-9', 'doc.ts', undefined)
-    overlayOwner()
     owner()
     root()
   })
@@ -185,22 +165,16 @@ describe('unload guard disposal and remote machine keys', () => {
     await b.ctx.plugin({ inject: [...inject], apply }).await()
     const root = b.slots.register({
       name: 'root',
-      children: { workbench: { kind: 'single', scope: 'root' }, 'shell.overlay': { kind: 'list', scope: 'root' } },
+      children: { workbench: { kind: 'single', scope: 'root' } },
     } as never, () => null)
     const owner = b.slots.register({
       name: 'workbench',
       children: { 'workbench.preview.document': { kind: 'single', scope: 'root' } },
     } as never, () => null)
-    const overlayOwner = b.slots.register({
-      name: 'shell.overlay',
-      id: 'workspace-workbench-preview',
-      children: { 'shell.overlay.preview.document': { kind: 'single', scope: 'root' } },
-    } as never, () => null)
     const face = (b.slots as unknown as {
       entries(key: string): Array<{ inject?: (...args: never[]) => Record<string, unknown> }>
     }).entries('workbench.preview.document')[0]!.inject!() as { machineKey: string }
     expect(face.machineKey).toBe('remote:m1')
-    overlayOwner()
     owner()
     root()
   })

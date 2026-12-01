@@ -432,13 +432,13 @@ describe('AppFrame', () => {
   it('switches the physical right region to the workbench with its own width', () => {
     const { frame, instance, slotCalls, getByTestId, queryByTestId } = mountFrame()
     act(() => { instance.actions.openWorkbench() })
-    expect(tracks(frame)).toEqual([280, 760])
-    expect(frame.style.getPropertyValue('--dsh-frame-right-width')).toBe('760px')
+    expect(tracks(frame)).toEqual([280, 880])
+    expect(frame.style.getPropertyValue('--dsh-frame-right-width')).toBe('880px')
     expect(getByTestId('workbench-content')).toBeTruthy()
     expect(queryByTestId('details-content')).toBeNull()
     expect(frame.getAttribute('data-right-mode')).toBe('workbench')
     expect(slotCalls.filter(call => call.key === 'workbench').at(-1)?.props).toEqual({
-      drawer: false, section: 'files', select: expect.any(Function) as (section: string) => void, request: undefined,
+      open: true, drawer: false, section: 'files', select: expect.any(Function) as (section: string) => void, request: undefined,
     })
     expect(slotCalls.filter(call => call.key === 'shell.overlay').at(-1)?.props).toEqual({
       rightMode: 'workbench',
@@ -449,6 +449,34 @@ describe('AppFrame', () => {
     act(() => { instance.actions.closeWorkbench() })
     expect(column?.hasAttribute('inert')).toBe(true)
     expect(column?.getAttribute('aria-hidden')).toBe('true')
+  })
+
+  it('caps the sidebar drag at the widest width that still fits the docked right occupant', () => {
+    frameWidth = 1440 // 1440 - 480 (workbench center floor) - 560 (workbench min) = 400
+    const { frame, instance } = mountFrame()
+    act(() => { instance.actions.openWorkbench() })
+    const sidebar = frame.querySelectorAll('[role="separator"]')[0]!
+    expect(sidebar.getAttribute('aria-valuemax')).toBe('400')
+    const handles = frame.querySelectorAll('[class*="handle"]')
+    drag(handles[0]!, 280, 450)
+    // The drag stops at the cap: the workbench stays docked instead of flipping into the drawer.
+    expect(tracks(frame)).toEqual([400, 560])
+    expect(frame.hasAttribute('data-right-drawer')).toBe(false)
+    fireEvent.keyDown(sidebar, { key: 'End' })
+    expect(tracks(frame)[0]).toBe(400)
+    // Dragging back toward the contract range is free.
+    drag(handles[0]!, 400, 330)
+    expect(tracks(frame)[0]).toBe(330)
+  })
+
+  it('keeps the contract sidebar ceiling when the details panel is the docked occupant', () => {
+    frameWidth = 1440 // 1440 - 640 - 300 = 500 sits above SIDEBAR_MAX
+    const { frame, instance } = mountFrame()
+    act(() => { instance.actions.openDetails() })
+    const sidebar = frame.querySelectorAll('[role="separator"]')[0]!
+    expect(sidebar.getAttribute('aria-valuemax')).toBe(String(SIDEBAR_MAX))
+    fireEvent.keyDown(sidebar, { key: 'End' })
+    expect(tracks(frame)[0]).toBe(SIDEBAR_MAX)
   })
 
   it('keeps provisional right-panel actions when a late Workspace baseline resolves', () => {
@@ -472,7 +500,7 @@ describe('AppFrame', () => {
     expect(instance.getSnapshot().rightByAccount['workspace-a']).toMatchObject({ mode: 'workbench', open: true })
     expect(Object.keys(instance.getSnapshot().rightByAccount)
       .some(account => account.startsWith(PROVISIONAL_RIGHT_ACCOUNT_PREFIX))).toBe(false)
-    expect(tracks(frame)).toEqual([280, 760])
+    expect(tracks(frame)).toEqual([280, 880])
   })
 
   it('accounts a cwd-matched Session to its Workspace right-panel preference', () => {
@@ -488,7 +516,7 @@ describe('AppFrame', () => {
 
     act(() => { instance.actions.openWorkbench() })
 
-    expect(tracks(frame)).toEqual([280, 760])
+    expect(tracks(frame)).toEqual([280, 880])
     expect(instance.getSnapshot().activeRightAccount).toBe('workspace-a')
     expect(instance.getSnapshot().rightByAccount['workspace-a']).toMatchObject({ mode: 'workbench', open: true })
     expect(instance.getSnapshot().rightByAccount['']).toBeUndefined()
@@ -531,9 +559,9 @@ describe('AppFrame', () => {
     expect(frame.style.getPropertyValue('--dsh-frame-right-width')).toBe('0px')
     expect(frame.hasAttribute('data-right-drawer')).toBe(true)
     expect(getByTestId('workbench-content').parentElement?.hasAttribute('data-right-drawer')).toBe(true)
-    expect(instance.getSnapshot().rightByAccount['']?.widths.workbench).toBe(760)
+    expect(instance.getSnapshot().rightByAccount['']?.widths.workbench).toBe(880)
     expect(slotCalls.filter(call => call.key === 'workbench').at(-1)?.props).toEqual({
-      drawer: true, section: 'files', select: expect.any(Function) as (section: string) => void, request: undefined,
+      open: true, drawer: true, section: 'files', select: expect.any(Function) as (section: string) => void, request: undefined,
     })
     expect(slotCalls.filter(call => call.key === 'shell.overlay').at(-1)?.props).toEqual({
       rightMode: 'workbench',

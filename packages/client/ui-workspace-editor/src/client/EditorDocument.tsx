@@ -2,9 +2,9 @@
  * The preview-document occupant: a CodeMirror 6 editor with a manual-save
  * toolbar, dirty/failure status, and the conflict bar (reload / compare /
  * overwrite). Everything reactive arrives through the owner props and the
- * injected face; the draft account lives in the plugin store, so switching
- * the preview placement (overlay ↔ drawer) or the owner's Preview / Edit mode
- * unmounts this component, gets its document state serialized into the store,
+ * injected face; the draft account lives in the plugin store, so toggling
+ * the owner's Preview / Edit mode (or closing the preview) unmounts this
+ * component, gets its document state serialized into the store,
  * and remounts it with the undo history restored. The owner learns of landed
  * saves (`onSaved`) and keeps the dirty fact while the draft is held. Escape
  * reaches this surface before the preview's window-capture close (the preview

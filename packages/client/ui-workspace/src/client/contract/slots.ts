@@ -64,18 +64,12 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     /** Directory-flow hole under the sidebar browsing region (declared by the WorkspaceBrowser entry). */
     'sidebar.workspaces.directoryFlow': { kind: 'single'; scope: 'root'; owner: DirectoryFlowOwnerProps }
     /**
-     * Preview-document hole inside the drawer placement's document preview
-     * (declared by the workbench entry). Occupied by the composed editor
-     * plugin; an empty hole keeps the read-only preview, byte-identical to
-     * the pre-editor surface.
+     * Preview-document hole inside the workbench's document preview (declared
+     * by the workbench entry). Occupied by the composed editor plugin; an
+     * empty hole keeps the read-only preview, byte-identical to the
+     * pre-editor surface.
      */
     'workbench.preview.document': { kind: 'single'; scope: 'root'; owner: PreviewDocumentOwnerProps }
-    /**
-     * Preview-document hole inside the overlay placement's document preview
-     * (declared by the shell.overlay preview entry). Same owner contract and
-     * occupant as the drawer hole.
-     */
-    'shell.overlay.preview.document': { kind: 'single'; scope: 'root'; owner: PreviewDocumentOwnerProps }
   }
 }
 
@@ -85,7 +79,7 @@ export type DirectoryFlowSlotName =
   | 'sidebar.workspaces.directoryFlow'
 
 /**
- * Owner share of the two preview-document holes: the complete conversation
+ * Owner share of the preview-document hole: the complete conversation
  * between the read-only preview and a composed editing occupant. An editable
  * document shows its rendered preview by default; the owner mounts the
  * occupant only while the document's Preview / Edit toggle is on Edit. The
@@ -103,10 +97,8 @@ export interface PreviewDocumentOwnerProps {
   kind: 'markdown' | 'html' | 'code' | 'text' | 'csv' | 'tsv'
   /** Language id the preview derived for the document, when it found one. */
   language?: string
-  /** Whether this placement is the visible one. */
+  /** Whether the document showing is the active tab. */
   active: boolean
-  /** Which placement renders the occupant. */
-  placement: 'overlay' | 'in-column'
   /**
    * Present when preview-level facts already rule editing out; the occupant
    * renders its read-only fallback notice instead of an editable surface. The
@@ -130,10 +122,8 @@ export interface PreviewDocumentOwnerProps {
   onRequestClose(): void
 }
 
-/** The two preview-document holes; the editor plugin registers one component into both. */
-export type PreviewDocumentSlotName =
-  | 'workbench.preview.document'
-  | 'shell.overlay.preview.document'
+/** The preview-document hole; the editor plugin registers its component into it. */
+export type PreviewDocumentSlotName = 'workbench.preview.document'
 
 /**
  * Directory-picking share both trigger surfaces consume. Occupancy rides the
@@ -310,8 +300,7 @@ export type WorkspaceWorkbenchInjected = {
   /**
    * Reserved reactive compartment: true while the connected Host can open
    * paths with a native application (its description reports
-   * `canOpenPath`), and whether the drawer placement's preview-document
-   * hole has an occupant.
+   * `canOpenPath`), and whether the preview-document hole has an occupant.
    */
   hooks: {
     /** The Host's native path-open capability. */
@@ -327,35 +316,4 @@ export type WorkspaceWorkbenchProps =
   & PropsRenderSlots<'workbench.section.tab' | 'workbench.section.panel' | 'workbench.preview.document'>
   & PropsStore<ReturnType<typeof createWorkspaceWorkbenchStore>>
   & InjectFace<WorkspaceWorkbenchInjected>
-  & PropsLocale<'workspace'>
-
-/**
- * Preview-surface callbacks supplied by the apply world: the native
- * open-path action and its capability, shared with the workbench face.
- */
-export type WorkspacePreviewInjected = {
-  openPath: IWorkspaces['openPath']
-  /** Text re-read with an explicit encoding (the "reopen with encoding" action). */
-  readFile: IWorkspaces['readFile']
-  /** Reserved reactive compartment: see {@link WorkspaceWorkbenchInjected}. */
-  hooks: {
-    /** The Host's native path-open capability. */
-    canOpenPath: HostObservable<boolean>
-    /** Occupancy of the `shell.overlay.preview.document` hole. */
-    overlayDocumentOccupied: HostObservable<boolean>
-  }
-}
-
-/**
- * Props of the preview companion registered into the shell's overlay layer.
- *
- * The surface needs no inspection callbacks: the workbench performs every read
- * and the two registrations share one store handle, so this side only renders
- * what the shared account already holds.
- */
-export type WorkspacePreviewOverlayProps =
-  PropsRuntime<'shell.overlay'>
-  & PropsRenderSlots<'shell.overlay.preview.document'>
-  & PropsStore<ReturnType<typeof createWorkspaceWorkbenchStore>>
-  & InjectFace<WorkspacePreviewInjected>
   & PropsLocale<'workspace'>

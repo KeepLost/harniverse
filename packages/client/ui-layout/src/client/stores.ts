@@ -11,7 +11,7 @@ import { defineStore, type EngineStoreHandle } from '@deepseek-ai/dsh-client-run
 import {
   clampWidth, DETAILS_DEFAULT, DETAILS_MAX, DETAILS_MIN,
   SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN,
-  WORKBENCH_DEFAULT, WORKBENCH_MAX, WORKBENCH_MIN,
+  WORKBENCH_DEFAULT, WORKBENCH_DEFAULT_SINGLE_PANE, WORKBENCH_MAX, WORKBENCH_MIN,
 } from './columns.ts'
 
 /** The two plugin-owned surfaces sharing the shell's physical right region. */
@@ -52,7 +52,11 @@ function rightPreference(value: unknown): RightPanelPreference | undefined {
     open: candidate.open,
     widths: {
       details: clampWidth(widths.details, DETAILS_MIN, DETAILS_MAX),
-      workbench: clampWidth(widths.workbench, WORKBENCH_MIN, WORKBENCH_MAX),
+      // The two-pane body needs more room than the single-pane column did; an
+      // untouched single-pane default follows the current default.
+      workbench: widths.workbench === WORKBENCH_DEFAULT_SINGLE_PANE
+        ? WORKBENCH_DEFAULT
+        : clampWidth(widths.workbench, WORKBENCH_MIN, WORKBENCH_MAX),
     },
   }
 }

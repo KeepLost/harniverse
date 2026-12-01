@@ -2,8 +2,8 @@
  * The editor plugin's draft account: one JSON-compatible entry per
  * machine/workspace/path, holding the LF draft, its base version, the
  * decode facts a save must reproduce, the editor status machine state, and
- * the serialized CodeMirror history. Entries survive overlay↔drawer
- * placement switches and machine re-registrations because the store lives
+ * the serialized CodeMirror history. Entries survive Preview↔Edit toggles
+ * and machine re-registrations because the store lives
  * in the plugin's apply closure, never in a component or a registration
  * store seat. File content deliberately never enters browser persistence.
  * @module ui-workspace-editor/stores

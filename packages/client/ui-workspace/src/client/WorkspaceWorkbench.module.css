@@ -4,10 +4,12 @@
  * rows, radius 8, a 22px indent step, and hover fills from the interactive
  * tokens — the two surfaces sit side by side, so their rhythms must agree.
  *
- * Navigation sections are peer tabs along the top edge. The document region is
- * NOT part of this column: preview is a separate surface (see
- * WorkbenchPreview.module.css) that slides in from the left over the
- * conversation, because opening a file moves attention to file content.
+ * Navigation sections are peer tabs along the top edge. Below them the body
+ * holds two panes: the section's navigation (tree, search, Git) and, while a
+ * document is open, the document preview beside it (see
+ * WorkbenchPreview.module.css). The navigation pane keeps a fixed width and
+ * the preview takes the rest, so opening a file never touches the
+ * conversation column and the tree stays reachable beside its document.
  *
  * The workbench paints no surface of its own: the layout's details column
  * wrapper owns it (--dsw-surface-pane, opaque in drawer mode), so a
@@ -28,13 +30,19 @@
   --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
 }
 
-/* In drawer mode the preview is a whole-panel switch, not a split. Keep the
-   navigation mounted so its tree/search state survives, but remove its chrome
-   from layout and keyboard navigation while file content owns attention. */
-.root[data-preview] > .header,
-.root[data-preview] > .sectionTabs,
-.root[data-preview] > .navigator {
-  display: none;
+/* The body row: one full-width pane until a document opens, then the
+   navigation pane at a fixed width beside the document preview. */
+.body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.root[data-preview] > .body {
+  grid-template-columns: 280px minmax(0, 1fr);
 }
 
 .header {
@@ -163,7 +171,6 @@
   display: flex;
   min-width: 0;
   min-height: 0;
-  flex: 1;
   flex-direction: column;
 }
 
@@ -933,5 +940,30 @@
 
   .sectionTab {
     padding: 0 8px;
+  }
+}
+
+/* The navigation pane yields first when the column narrows: 220px leaves the
+   preview a useful width at the column's floor. */
+@container workbench (max-width: 619px) {
+  .root[data-preview] > .body {
+    grid-template-columns: 220px minmax(0, 1fr);
+  }
+}
+
+/* A phone-width region cannot hold two panes: the preview replaces the
+   navigation outright (its close control returns to the tree), the way the
+   drawer presented a document before the two-pane body. */
+@container workbench (max-width: 479px) {
+  .root[data-preview] > .body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .root[data-preview] > .body > .navigator {
+    display: none;
+  }
+
+  .root[data-preview] > .body > [data-preview-host] {
+    border-left: 0;
   }
 }

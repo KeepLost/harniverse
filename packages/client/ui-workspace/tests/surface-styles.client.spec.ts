@@ -1,9 +1,10 @@
 /**
  * Workspace skin-seam contract, asserted against the CSS text on disk: the
  * workbench leaves its surface to the layout's details column (its tab band,
- * segmented control, and fields paint no opaque alias over it), the sidebar
- * list fades its rows out rather than painting a fill over them, and the
- * preview sheet that slides over the conversation keeps its opaque fill.
+ * segmented control, fields, body row, and document pane paint no opaque alias
+ * over it), the sidebar list fades its rows out rather than painting a fill
+ * over them, and the two-pane body keeps the navigation pane at a fixed width
+ * beside the document.
  */
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -111,9 +112,30 @@ describe('WorkspaceBrowser.module.css list fade', () => {
   })
 })
 
-describe('WorkbenchPreview.module.css sheet', () => {
-  it('keeps the opaque pane alias because the sheet covers the conversation', () => {
-    expect(declarations(PREVIEW, '.host').get('background')).toBe('var(--dsw-alias-bg-base)')
+describe('WorkspaceWorkbench.module.css two-pane body', () => {
+  it('splits the body into a 280px navigation pane and the document once a preview shows', () => {
+    const body = declarations(WORKBENCH, '.body')
+    expect(body.get('display')).toBe('grid')
+    expect(body.get('grid-template-columns')).toBe('minmax(0, 1fr)')
+    expect(body.has('background')).toBe(false)
+    // The frame-independent rule (container queries below narrow it further).
+    const css = readFileSync(fileURLToPath(new URL(WORKBENCH, import.meta.url)), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ' ')
+    const split = (columns: string): RegExp => new RegExp(`\\.root\\[data-preview\\] > \\.body \\{\\s*grid-template-columns: ${columns};`)
+    expect(css).toMatch(split('280px minmax\\(0, 1fr\\)'))
+    const narrowed = (max: number, columns: string): RegExp => (
+      new RegExp(`@container workbench \\(max-width: ${String(max)}px\\) \\{\\s*\\.root\\[data-preview\\] > \\.body \\{\\s*grid-template-columns: ${columns};`)
+    )
+    expect(css).toMatch(narrowed(619, '220px minmax\\(0, 1fr\\)'))
+    expect(css).toMatch(narrowed(479, 'minmax\\(0, 1fr\\)'))
+  })
+})
+
+describe('WorkbenchPreview.module.css pane', () => {
+  it('paints no fill on the pane or its status line: the details column owns the surface', () => {
+    const host = declarations(PREVIEW, '.host')
+    expect(host.has('background')).toBe(false)
+    expect(host.get('border-left')).toBe('1px solid var(--dsw-alias-border-l2)')
+    expect(declarations(PREVIEW, '.statusLine').has('background')).toBe(false)
   })
 
   it('draws the mode toggle like the workbench segmented control: hairline track, alpha selection', () => {

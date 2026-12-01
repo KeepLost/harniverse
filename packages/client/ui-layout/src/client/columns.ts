@@ -60,7 +60,12 @@ export const WORKBENCH_MIN = 560
 /** Workspace workbench drag clamp ceiling. */
 export const WORKBENCH_MAX = 1040
 /** Workspace workbench width before any user drag. */
-export const WORKBENCH_DEFAULT = 760
+export const WORKBENCH_DEFAULT = 880
+/**
+ * Workbench width default before the two-pane body; a stored preference at
+ * exactly this value was never dragged and restores at {@link WORKBENCH_DEFAULT}.
+ */
+export const WORKBENCH_DEFAULT_SINGLE_PANE = 760
 /** Center floor while the wider workspace workbench is docked. */
 export const WORKBENCH_CENTER_MIN = 480
 /** Workbench switches to a full-frame drawer below this width. */

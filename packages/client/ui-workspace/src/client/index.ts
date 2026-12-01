@@ -2,7 +2,8 @@
  * Workspace plugin, browser half. WorkspaceBrowser fills the sidebar's
  * `sidebar.workspaces` hole, WorkspacePicker fills
  * `conversation.hero.workspace`, WorkspaceWorkbench fills the shell's
- * root-scoped `workbench` hole, and its button fills the Session-header
+ * root-scoped `workbench` hole (the file navigation and the document
+ * preview are its two panes), and its button fills the Session-header
  * utility hole. The entries read real Host Workspaces through standard
  * runtime hooks; browser and picker each declare a `single` directory-flow
  * child hole for the composed picker package (see the contract module doc). Export discipline:
@@ -15,12 +16,12 @@ import type { ConnectionHandle } from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
-import type { WorkspaceBrowserInjected, WorkspacePickerInjected, WorkspacePreviewInjected, WorkspaceWorkbenchInjected } from './contract/slots.ts'
+import type { WorkspaceBrowserInjected, WorkspacePickerInjected, WorkspaceWorkbenchInjected } from './contract/slots.ts'
 import { createWorkspaceViewStore, createWorkspaceWorkbenchStore } from './stores.ts'
 import { WorkspaceBrowser } from './WorkspaceBrowser.tsx'
 import { WorkspacePicker } from './WorkspacePicker.tsx'
 import { en, zh, type WorkspaceKey } from './locales.ts'
-import { WorkspaceWorkbench, WorkspaceWorkbenchPreviewOverlay } from './WorkspaceWorkbench.tsx'
+import { WorkspaceWorkbench } from './WorkspaceWorkbench.tsx'
 import { WorkspaceWorkbenchButton } from './WorkspaceWorkbenchButton.tsx'
 
 export type {
@@ -149,15 +150,13 @@ function* machineSurfaces(ctx: ClientContext, connection: ConnectionHandle): Gen
     createWorkspace: (input) => { current(); return ctx.workspaces.create(input) },
     hooks: { directoryFlow: pickerFlowSource },
   })
-  // Occupancy of the preview-document holes (the renderSlot result for an
+  // Occupancy of the preview-document hole (the renderSlot result for an
   // empty single slot is an empty fragment, not null, so the preview must
   // gate on occupancy before offering the seat to its document renderer).
-  const documentOccupancy = (hole: 'workbench.preview.document' | 'shell.overlay.preview.document'): HostObservable<boolean> => ({
-    getSnapshot: () => ctx.slots.entries(hole).length > 0,
-    subscribe: listener => ctx.slots.subscribe(hole, listener),
-  })
-  const drawerDocumentSource = documentOccupancy('workbench.preview.document')
-  const overlayDocumentSource = documentOccupancy('shell.overlay.preview.document')
+  const drawerDocumentSource: HostObservable<boolean> = {
+    getSnapshot: () => ctx.slots.entries('workbench.preview.document').length > 0,
+    subscribe: listener => ctx.slots.subscribe('workbench.preview.document', listener),
+  }
   // Each registration declares its directory-flow child in the same call;
   // slot injection follows both the owner and declaration HMR lifetimes.
   yield ctx.slots.inject('sidebar.workspaces', () => ctx.slots.register(
@@ -232,8 +231,8 @@ function* machineSurfaces(ctx: ClientContext, connection: ConnectionHandle): Gen
       locale: NS,
       // Contributed sections (browser, terminal, …): one tab beside the
       // shipped files/changes/search tabs, one body inside the tabpanel.
-      // The preview-document hole carries the drawer placement's editable
-      // document surface (the optional editor plugin's occupant).
+      // The preview-document hole carries the document preview's editable
+      // surface (the optional editor plugin's occupant).
       children: {
         'workbench.section.tab': { kind: 'list', scope: 'root' },
         'workbench.section.panel': { kind: 'list', scope: 'root' },
@@ -241,29 +240,6 @@ function* machineSurfaces(ctx: ClientContext, connection: ConnectionHandle): Gen
       },
     },
     WorkspaceWorkbench,
-  ))
-  // The preview surface is a second registration over the SAME store handle:
-  // it lives in the frame-wide overlay layer so it can slide over the
-  // conversation, which the workbench column (overflow-clipped) cannot do.
-  // It carries only the native open-path action and its capability.
-  const previewInjected = (): WorkspacePreviewInjected => ({
-    openPath,
-    readFile: (workspaceId, path, opts, signal) => { current(); return ctx.workspaces.readFile(workspaceId, path, opts, signal) },
-    hooks: { canOpenPath: canOpenPathSource, overlayDocumentOccupied: overlayDocumentSource },
-  })
-  yield ctx.slots.inject('shell.overlay', () => ctx.slots.register(
-    {
-      name: 'shell.overlay',
-      id: 'workspace-workbench-preview',
-      order: 10,
-      store: workbenchStore,
-      inject: previewInjected,
-      locale: NS,
-      // The overlay placement's editable document surface: same owner
-      // contract as the drawer hole, occupied by the same editor component.
-      children: { 'shell.overlay.preview.document': { kind: 'single', scope: 'root' } },
-    },
-    WorkspaceWorkbenchPreviewOverlay,
   ))
   yield ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register(
     {

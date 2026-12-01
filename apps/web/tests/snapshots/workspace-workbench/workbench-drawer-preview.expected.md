@@ -14,6 +14,9 @@
       - img
   - tabpanel "tracked.ts · changed":
     - text: ⁨tracked.ts⁩
+    - button "Close file preview":
+      - img
+    - text: diff --git a/tracked.ts b/tracked.ts index 81a1053..e498ce2 100644 --- a/tracked.ts +++ b/tracked.ts @@ -1 +1 @@ -export const state = 2 +export const state = 3
     - combobox "Reopen with encoding":
       - option "Auto-detect" [selected]
       - option "UTF-8"
@@ -24,6 +27,3 @@
       - option "EUC-KR"
       - option "Windows-1251"
       - option "Windows-1252"
-    - button "Close file preview":
-      - img
-    - text: diff --git a/tracked.ts b/tracked.ts index 81a1053..e498ce2 100644 --- a/tracked.ts +++ b/tracked.ts @@ -1 +1 @@ -export const state = 2 +export const state = 3

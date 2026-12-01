@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-web-react'
@@ -10,7 +9,7 @@ import type {
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import {
-  ChangesPanel, DirectoryChildren, globPatterns, SearchPanel, WorkspaceWorkbench, WorkspaceWorkbenchPreviewOverlay,
+  ChangesPanel, DirectoryChildren, globPatterns, SearchPanel, WorkspaceWorkbench,
 } from '../src/client/WorkspaceWorkbench.tsx'
 import { CsvTable, DiffPreview, FilePreview, TabStrip, WorkbenchPreview } from '../src/client/WorkbenchPreview.tsx'
 import { parseCsvPreview, previewType } from '../src/client/preview-kind.ts'
@@ -170,23 +169,21 @@ function mountWorkbench(
     workspaces?: WorkspaceView[]
     baselinesReady?: boolean
     drawer?: boolean
-    rightMode?: 'details' | 'workbench'
-    rightOpen?: boolean
+    /** Whether the frame shows the workbench as its open right occupant. */
+    open?: boolean
     section?: string
     store?: ReturnType<ReturnType<typeof createWorkspaceWorkbenchStore>['create']>
     initialSessions?: Record<string, { updatedAt?: number; running?: boolean }>
     canOpenPath?: boolean
     watchFiles?: WorkspaceFileWatch
     renderSlot?: WorkspaceWorkbenchProps['renderSlot']
-    overlayRenderSlot?: ComponentProps<typeof WorkspaceWorkbenchPreviewOverlay>['renderSlot']
     previewDocumentOccupied?: boolean
   } = {},
 ) {
   let current = 'current' in options ? options.current : sid('s-a')
   let section = options.section ?? 'files'
   const sections: string[] = []
-  let rightMode = options.rightMode ?? 'workbench'
-  let rightOpen = options.rightOpen ?? true
+  let open = options.open ?? true
   const workspaces = options.workspaces ?? [workspace('a', 's-a'), workspace('b', 's-b')]
   const sessions: SessionListState['byId'] = {
     [sid('s-a')]: { id: sid('s-a'), displayTitle: 'A', cwd: '/projects/a', running: false, blank: false, updatedAt: 1 },
@@ -239,6 +236,7 @@ function mountWorkbench(
         useContextMenu={() => ({ getTriggerProps: () => ({}) })}
         useStore={bindSnapshotSelector(instance)}
         actions={instance.actions}
+        open={open}
         drawer={options.drawer ?? false}
         section={section}
         select={selectSection}
@@ -250,22 +248,6 @@ function mountWorkbench(
         {...(options.watchFiles === undefined ? {} : { watchFiles: options.watchFiles })}
         {...services}
       />
-      <WorkspaceWorkbenchPreviewOverlay
-        useSessions={selector => selector(sessionState())}
-        useWorkspaces={selector => selector(workspaceState())}
-        useContextMenu={() => ({ getTriggerProps: () => ({}) })}
-        useStore={bindSnapshotSelector(instance)}
-        actions={instance.actions}
-        rightMode={rightMode}
-        rightOpen={rightOpen}
-        rightDrawer={options.drawer ?? false}
-        renderSlot={options.overlayRenderSlot ?? (() => null)}
-        t={t}
-        useCanOpenPath={canOpenPath}
-        useOverlayDocumentOccupied={selector => selector(options.previewDocumentOccupied ?? true)}
-        openPath={services.openPath}
-        readFile={services.readFile}
-      />
     </>
   )
   const view = render(element())
@@ -275,6 +257,7 @@ function mountWorkbench(
     services,
     section: () => section,
     sections,
+    selectSection,
     switchSession(next: string) { current = sid(next); view.rerender(element()) },
     setDrawer(next: boolean) { options.drawer = next; view.rerender(element()) },
     mutateSession(sessionId: string, patch: { updatedAt?: number; running?: boolean }) {
@@ -285,11 +268,7 @@ function mountWorkbench(
     },
     bumpActivity(sessionId: string, updatedAt: number) { this.mutateSession(sessionId, { updatedAt }) },
     flipRunning(sessionId: string, running: boolean) { this.mutateSession(sessionId, { running }) },
-    setRight(next: { mode?: 'details' | 'workbench'; open?: boolean }) {
-      rightMode = next.mode ?? rightMode
-      rightOpen = next.open ?? rightOpen
-      view.rerender(element())
-    },
+    setOpen(next: boolean) { open = next; view.rerender(element()) },
   }
 }
 
@@ -663,7 +642,7 @@ describe('workbench presentation units', () => {
       stubStripGeometry()
       const tabs = stripTabs()
       const view = render(<TabStrip tabs={tabs} activeTabId="0" t={t} onSelect={vi.fn()} onClose={vi.fn()} />)
-      // The active chip already sits at the strip's start; a first placement moves nothing.
+      // The active chip already sits at the strip's start; a fresh mount moves nothing.
       expect(writes).toEqual([])
       view.rerender(<TabStrip tabs={tabs} activeTabId="4" t={t} onSelect={vi.fn()} onClose={vi.fn()} />)
       // The chip at 600..740 clears the 8px inset past the 300px window: glide (no inline override).
@@ -676,40 +655,26 @@ describe('workbench presentation units', () => {
     }
   })
 
-  it('continues a remounted strip from its account\'s recorded offset and jumps a first placement to the chip', () => {
+  it('jumps a newly mounted strip to the active chip and glides later selections', () => {
     const { writes, restore } = stubStripScrollTo()
     try {
       stubStripGeometry()
-      const instance = createWorkspaceWorkbenchStore().create()
-      instance.actions.ensureWorkspace('w')
-      const account = instance.getSnapshot().byWorkspace['w']
-      if (account === undefined) throw new Error('expected the ensured account')
       const tabs = stripTabs()
-      // First placement, no recorded offset: jump (inline auto) straight to the active chip.
-      const first = render(<TabStrip tabs={tabs} activeTabId="4" t={t} onSelect={vi.fn()} onClose={vi.fn()} account={account} />)
+      // A freshly mounted strip never glides in from the row's start.
+      const view = render(<TabStrip tabs={tabs} activeTabId="4" t={t} onSelect={vi.fn()} onClose={vi.fn()} />)
       expect(writes).toEqual([[448, 'auto']])
-      // The user wheeled back before the placement switched; unmount records that stand.
-      first.container.querySelector<HTMLElement>('[role="tablist"]')!.scrollLeft = 10
-      first.unmount()
-      // The remounted strip restores the 10 under a jump, then glides only the remaining distance.
-      render(<TabStrip tabs={tabs} activeTabId="4" t={t} onSelect={vi.fn()} onClose={vi.fn()} account={account} />)
-      expect(writes.slice(1)).toEqual([[10, 'auto'], [448, '']])
-      // A remount whose recorded offset equals the fresh strip's scrollLeft skips
-      // the no-op jump and only glides to the active chip.
-      const other = instance.getSnapshot().byWorkspace['w2'] === undefined
-        ? (instance.actions.ensureWorkspace('w2'), instance.getSnapshot().byWorkspace['w2']!)
-        : instance.getSnapshot().byWorkspace['w2']!
-      const zero = render(<TabStrip tabs={tabs} activeTabId="4" t={t} onSelect={vi.fn()} onClose={vi.fn()} account={other} />)
-      zero.container.querySelector<HTMLElement>('[role="tablist"]')!.scrollLeft = 0
-      zero.unmount()
-      render(<TabStrip tabs={tabs} activeTabId="4" t={t} onSelect={vi.fn()} onClose={vi.fn()} account={other} />)
-      expect(writes.slice(4)).toEqual([[448, '']])
+      view.rerender(<TabStrip tabs={tabs} activeTabId="1" t={t} onSelect={vi.fn()} onClose={vi.fn()} />)
+      expect(writes.slice(1)).toEqual([[142, '']])
+      view.unmount()
+      // A remounted strip is fresh again: it jumps rather than glides.
+      render(<TabStrip tabs={tabs} activeTabId="4" t={t} onSelect={vi.fn()} onClose={vi.fn()} />)
+      expect(writes.slice(2)).toEqual([[448, 'auto']])
     } finally {
       restore()
     }
   })
 
-  it('moves nothing on a first placement whose chip already sits fully inside the window', () => {
+  it('moves nothing on a fresh mount whose chip already sits fully inside the window', () => {
     const { writes, restore } = stubStripScrollTo()
     try {
       stubStripGeometry()
@@ -819,7 +784,6 @@ describe('workbench presentation units', () => {
         tabs={[tab]}
         activeTabId="readme"
         open
-        placement="overlay"
         t={t}
         onSelect={vi.fn()}
         onClose={vi.fn()}
@@ -837,7 +801,6 @@ describe('workbench presentation units', () => {
         tabs={[tab]}
         activeTabId="readme"
         open
-        placement="overlay"
         t={t}
         onSelect={vi.fn()}
         onClose={vi.fn()}
@@ -854,7 +817,6 @@ describe('workbench presentation units', () => {
         tabs={[tab]}
         activeTabId="readme"
         open={false}
-        placement="overlay"
         t={t}
         onSelect={vi.fn()}
         onClose={vi.fn()}
@@ -880,7 +842,6 @@ describe('workbench presentation units', () => {
         tabs={tabs}
         activeTabId="second"
         open={false}
-        placement="overlay"
         t={t}
         onSelect={vi.fn()}
         onClose={vi.fn()}
@@ -892,7 +853,6 @@ describe('workbench presentation units', () => {
         tabs={tabs}
         activeTabId="second"
         open
-        placement="overlay"
         t={t}
         onSelect={vi.fn()}
         onClose={vi.fn()}
@@ -1199,11 +1159,12 @@ describe('WorkspaceWorkbench', () => {
     await waitFor(() => { expect(revokeObjectURL).toHaveBeenCalledWith('blob:pixel') })
   })
 
-  it('switches the drawer workbench wholly to preview and retains tabs on dismiss', async () => {
+  it('shows the open document beside the navigation in the drawer and retains tabs on dismiss', async () => {
     const readme: WorkspaceFileEntry = { name: 'README.md', path: 'README.md', kind: 'file' }
+    const readFile = vi.fn(async () => ({ path: 'README.md', content: 'drawer body', bytes: 11, truncated: false, encoding: 'utf-8', encodingSource: 'utf8' as const, bom: false, eol: 'LF' as const }))
     const view = mountWorkbench({
       listFiles: vi.fn(async () => ({ path: '', entries: [readme], truncated: false })),
-      readFile: vi.fn(async () => ({ path: 'README.md', content: 'drawer body', bytes: 11, truncated: false, encoding: 'utf-8', encodingSource: 'utf8' as const, bom: false, eol: 'LF' as const })),
+      readFile,
     }, { drawer: true })
 
     fireEvent.click(await view.findByRole('button', { name: /^MDREADME\.md$/ }))
@@ -1211,6 +1172,9 @@ describe('WorkspaceWorkbench', () => {
     expect(view.container.querySelectorAll('#workspace-workbench-panel')).toHaveLength(1)
     const root = view.getByLabelText('工作区工作台')
     expect(root.hasAttribute('data-preview')).toBe(true)
+    // The tree stays beside the document: its row is still the re-open gesture.
+    fireEvent.click(view.getByRole('button', { name: /^MDREADME\.md$/ }))
+    expect(readFile).toHaveBeenCalledTimes(2)
     fireEvent.click(view.getByRole('button', { name: '关闭文件预览' }))
     await waitFor(() => { expect(root.hasAttribute('data-preview')).toBe(false) })
     expect(view.instance.getSnapshot().byWorkspace.a).toMatchObject({
@@ -1218,7 +1182,53 @@ describe('WorkspaceWorkbench', () => {
     })
   })
 
-  it('withdraws and clears a docked preview when the workbench closes or switches', async () => {
+  it('keeps the tree beside the open document in the docked workbench, so another row switches files', async () => {
+    const readme: WorkspaceFileEntry = { name: 'README.md', path: 'README.md', kind: 'file' }
+    const notes: WorkspaceFileEntry = { name: 'notes.md', path: 'notes.md', kind: 'file' }
+    const view = mountWorkbench({
+      listFiles: vi.fn(async () => ({ path: '', entries: [readme, notes], truncated: false })),
+      readFile: vi.fn(async (_workspaceId: WorkspaceId, path: string) => ({
+        path, content: `body of ${path}`, bytes: 12, truncated: false, encoding: 'utf-8', encodingSource: 'utf8' as const, bom: false, eol: 'LF' as const,
+      })),
+    })
+
+    fireEvent.click(await view.findByRole('button', { name: /^MDREADME\.md$/ }))
+    const region = await view.findByRole('region', { name: '工作区文件预览' })
+    expect(view.getByLabelText('工作区工作台').hasAttribute('data-preview')).toBe(true)
+    // One document preview exists in the whole frame, inside the workbench.
+    expect(view.container.querySelectorAll('[data-preview-host]')).toHaveLength(1)
+    expect(view.getByLabelText('工作区工作台').contains(region)).toBe(true)
+    expect(view.getAllByRole('region', { name: '工作区文件预览' })).toHaveLength(1)
+    fireEvent.click(view.getByRole('button', { name: /^MDnotes\.md$/ }))
+    await waitFor(() => { expect(view.instance.getSnapshot().byWorkspace.a?.activeTabId).toBe('file:notes.md') })
+    expect(await within(region).findByText('body of notes.md')).toBeTruthy()
+  })
+
+  it('steps the open document aside for a contributed section and back, tabs retained', async () => {
+    const readme: WorkspaceFileEntry = { name: 'README.md', path: 'README.md', kind: 'file' }
+    const renderSlot = ((key: string) => (
+      key === 'workbench.section.panel' ? <div data-contributed-panel>contributed body</div> : null
+    )) as unknown as WorkspaceWorkbenchProps['renderSlot']
+    const view = mountWorkbench({
+      listFiles: vi.fn(async () => ({ path: '', entries: [readme], truncated: false })),
+      readFile: vi.fn(async () => ({ path: 'README.md', content: 'body', bytes: 4, truncated: false, encoding: 'utf-8', encodingSource: 'utf8' as const, bom: false, eol: 'LF' as const })),
+    }, { renderSlot })
+
+    fireEvent.click(await view.findByRole('button', { name: /^MDREADME\.md$/ }))
+    const region = await view.findByRole('region', { name: '工作区文件预览' })
+    const root = view.getByLabelText('工作区工作台')
+    act(() => { view.selectSection('browser') })
+    // The contributed section owns the whole body: no split, no preview.
+    expect(root.hasAttribute('data-preview')).toBe(false)
+    expect(view.queryByRole('region', { name: '工作区文件预览' })).toBeNull()
+    expect(view.container.querySelector('[data-contributed-panel]')).toBeTruthy()
+    expect(view.instance.getSnapshot().byWorkspace.a).toMatchObject({ previewOpen: true, tabs: [{ id: 'file:README.md' }] })
+    act(() => { view.selectSection('files') })
+    expect(root.hasAttribute('data-preview')).toBe(true)
+    expect(view.getByRole('region', { name: '工作区文件预览' })).toBe(region)
+  })
+
+  it('withdraws the open document when the workbench closes and clears it on a Workspace switch', async () => {
     const readme: WorkspaceFileEntry = { name: 'README.md', path: 'README.md', kind: 'file' }
     const view = mountWorkbench({
       listFiles: vi.fn(async () => ({ path: '', entries: [readme], truncated: false })),
@@ -1226,19 +1236,23 @@ describe('WorkspaceWorkbench', () => {
     })
 
     fireEvent.click(await view.findByRole('button', { name: /^MDREADME\.md$/ }))
-    expect(await view.findByRole('region', { name: '工作区文件预览' })).toBeTruthy()
-    act(() => { view.setRight({ open: false }) })
-    expect(view.queryByRole('region', { name: '工作区文件预览' })).toBeNull()
-    await waitFor(() => { expect(view.instance.getSnapshot().byWorkspace.a?.previewOpen).toBe(false) })
+    const root = view.getByLabelText('工作区工作台')
+    act(() => { view.setOpen(false) })
+    await waitFor(() => { expect(view.queryByRole('region', { name: '工作区文件预览' })).toBeNull() })
+    expect(view.instance.getSnapshot().byWorkspace.a?.previewOpen).toBe(false)
     expect(view.instance.getSnapshot().byWorkspace.a?.tabs).toHaveLength(1)
 
-    act(() => {
-      view.setRight({ open: true })
-      view.instance.actions.setPreviewOpen(wid('a'), true)
-    })
-    expect(await view.findByRole('region', { name: '工作区文件预览' })).toBeTruthy()
-    act(() => { view.setRight({ mode: 'details' }) })
+    // Reopening lands on the navigation pane; the retained tab reopens the document.
+    act(() => { view.setOpen(true) })
+    expect(root.hasAttribute('data-preview')).toBe(false)
+    expect(view.instance.getSnapshot().byWorkspace.a?.tabs).toEqual([expect.objectContaining({ id: 'file:README.md' })])
+    act(() => { view.instance.actions.setPreviewOpen(wid('a'), true) })
+    await waitFor(() => { expect(view.getByRole('region', { name: '工作区文件预览' })).toBeTruthy() })
+
+    // A Workspace switch retires the previous generation's open document with it.
+    act(() => { view.switchSession('s-b') })
     await waitFor(() => { expect(view.instance.getSnapshot().byWorkspace.a?.previewOpen).toBe(false) })
+    expect(view.instance.getSnapshot().byWorkspace.a?.tabs).toHaveLength(1)
   })
 
   it('retains failed Git sibling requests under the Workspace cancellation fence', async () => {
@@ -1716,23 +1730,21 @@ describe('workbench open-in-default-application actions', () => {
 
     fireEvent.click(await view.findByRole('button', { name: '在默认应用中打开“README.md”' }))
     fireEvent.click(view.getByRole('button', { name: /^MDREADME\.md$/ }))
-    const overlay = await view.findByRole('region', { name: '工作区文件预览' })
-    fireEvent.click(within(overlay).getByRole('button', { name: '在默认应用中打开此文件' }))
+    const preview = await view.findByRole('region', { name: '工作区文件预览' })
+    fireEvent.click(within(preview).getByRole('button', { name: '在默认应用中打开此文件' }))
     await waitFor(() => { expect(warn).toHaveBeenCalledTimes(2) })
     expect(warn).toHaveBeenCalledWith('open in default application failed:', expect.objectContaining({ message: 'no desktop' }))
     // The affordances stay usable after the failed hand-off.
-    expect(within(overlay).getByRole('button', { name: '在默认应用中打开此文件' })).toBeTruthy()
+    expect(within(preview).getByRole('button', { name: '在默认应用中打开此文件' })).toBeTruthy()
     warn.mockRestore()
     view.unmount()
   })
 
-  it('offers the preview header action on the docked workbench panel too', async () => {
+  it('offers the preview header action in the drawer workbench too', async () => {
     const readme: WorkspaceFileEntry = { name: 'README.md', path: 'README.md', kind: 'file' }
     const listFiles = vi.fn(async () => ({ path: '', entries: [readme], truncated: false }))
     const readFile = vi.fn(async () => ({ path: 'README.md', content: 'body', bytes: 4, truncated: false, encoding: 'utf-8', encodingSource: 'utf8' as const, bom: false, eol: 'LF' as const }))
     const openPath = vi.fn(async () => {})
-    // Drawer mode collapses the overlay variant, so the panel's own preview
-    // is the only rendered region.
     const view = mountWorkbench({ listFiles, readFile, openPath }, { canOpenPath: true, drawer: true })
 
     fireEvent.click(await view.findByRole('button', { name: /^MDREADME\.md$/ }))
@@ -1750,16 +1762,16 @@ describe('workbench open-in-default-application actions', () => {
     const view = mountWorkbench({ listFiles, readFile, openPath }, { canOpenPath: true })
 
     fireEvent.click(await view.findByRole('button', { name: /^MDREADME\.md$/ }))
-    const overlay = await view.findByRole('region', { name: '工作区文件预览' })
-    const headerAction = within(overlay).getByRole('button', { name: '在默认应用中打开此文件' })
+    const preview = await view.findByRole('region', { name: '工作区文件预览' })
+    const headerAction = within(preview).getByRole('button', { name: '在默认应用中打开此文件' })
     fireEvent.click(headerAction)
     expect(openPath).toHaveBeenCalledWith('/projects/a/README.md')
     view.unmount()
 
     const incapable = mountWorkbench({ listFiles, readFile, openPath }, { canOpenPath: false })
     fireEvent.click(await incapable.findByRole('button', { name: /^MDREADME\.md$/ }))
-    const bareOverlay = await incapable.findByRole('region', { name: '工作区文件预览' })
-    expect(within(bareOverlay).queryByRole('button', { name: '在默认应用中打开此文件' })).toBeNull()
+    const barePreview = await incapable.findByRole('region', { name: '工作区文件预览' })
+    expect(within(barePreview).queryByRole('button', { name: '在默认应用中打开此文件' })).toBeNull()
     incapable.unmount()
   })
 })
@@ -2012,153 +2024,148 @@ describe('preview-document dirty guard', () => {
 /** The owner handle a mounted editor occupant receives for one document. */
 interface OccupantOwner { path: string; onDirtyChange(dirty: boolean): void; onRequestClose(): void }
 
-describe('preview-document dirty guard across placements', () => {
+describe('preview-document dirty guard through the workbench', () => {
   const main: WorkspaceFileEntry = { name: 'main.ts', path: 'main.ts', kind: 'file' }
   const occupant = (owners: OccupantOwner[]) => ((key: string, owner: unknown) => {
-    if (key !== 'workbench.preview.document' && key !== 'shell.overlay.preview.document') return null
+    if (key !== 'workbench.preview.document') return null
     owners.push(owner as OccupantOwner)
     return <div data-editor-occupant tabIndex={-1}>editor</div>
   }) as never
 
-  describe.each([
-    { placement: 'in-column drawer', drawer: true },
-    { placement: 'overlay', drawer: false },
-  ])('$placement', ({ drawer }) => {
-    const mount = async () => {
-      const owners: OccupantOwner[] = []
-      const slot = occupant(owners)
-      const view = mountWorkbench({
-        listFiles: vi.fn(async () => ({ path: '', entries: [main], truncated: false })),
-        readFile: vi.fn(async (_workspaceId: WorkspaceId, path: string) => ({
-          path, content: 'x\n', bytes: 2, truncated: false, encoding: 'utf-8', encodingSource: 'utf8' as const, bom: false, eol: 'LF' as const,
-        })),
-      }, { drawer, renderSlot: slot, overlayRenderSlot: slot })
-      fireEvent.click(await view.findByRole('button', { name: /^TSmain\.ts$/ }))
-      const region = await view.findByRole('region', { name: '工作区文件预览' })
-      // A freshly opened document shows its rendered preview; the occupant mounts on Edit.
-      await within(region).findByText('x')
-      expect(owners).toHaveLength(0)
-      fireEvent.click(within(region).getByRole('button', { name: '编辑' }))
-      await waitFor(() => { expect(owners.length).toBeGreaterThan(0) })
-      const latest = (): OccupantOwner => owners.at(-1) as OccupantOwner
-      const account = () => view.instance.getSnapshot().byWorkspace.a
-      return { view, region, latest, account }
-    }
+  const mount = async () => {
+    const owners: OccupantOwner[] = []
+    const slot = occupant(owners)
+    const view = mountWorkbench({
+      listFiles: vi.fn(async () => ({ path: '', entries: [main], truncated: false })),
+      readFile: vi.fn(async (_workspaceId: WorkspaceId, path: string) => ({
+        path, content: 'x\n', bytes: 2, truncated: false, encoding: 'utf-8', encodingSource: 'utf8' as const, bom: false, eol: 'LF' as const,
+      })),
+    }, { renderSlot: slot })
+    fireEvent.click(await view.findByRole('button', { name: /^TSmain\.ts$/ }))
+    const region = await view.findByRole('region', { name: '工作区文件预览' })
+    // A freshly opened document shows its rendered preview; the occupant mounts on Edit.
+    await within(region).findByText('x')
+    expect(owners).toHaveLength(0)
+    fireEvent.click(within(region).getByRole('button', { name: '编辑' }))
+    await waitFor(() => { expect(owners.length).toBeGreaterThan(0) })
+    const latest = (): OccupantOwner => owners.at(-1) as OccupantOwner
+    const account = () => view.instance.getSnapshot().byWorkspace.a
+    return { view, region, latest, account }
+  }
 
-    it('closes a clean tab without confirming and after the dirty fact is cleared', async () => {
-      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
-      const { region, latest, account } = await mount()
-      act(() => { latest().onDirtyChange(true) })
-      act(() => { latest().onDirtyChange(false) })
-      fireEvent.click(within(region).getByRole('button', { name: '关闭 main.ts' }))
-      expect(confirmSpy).not.toHaveBeenCalled()
-      expect(account()?.tabs).toHaveLength(0)
-    })
-
-    it('keeps a dirty tab on a dismissed confirmation and closes it once confirmed', async () => {
-      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
-      const { region, latest, account } = await mount()
-      act(() => { latest().onDirtyChange(true) })
-      fireEvent.click(within(region).getByRole('button', { name: '关闭 main.ts' }))
-      expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('main.ts'))
-      expect(account()?.tabs).toHaveLength(1)
-      confirmSpy.mockReturnValue(true)
-      fireEvent.click(within(region).getByRole('button', { name: '关闭 main.ts' }))
-      expect(account()?.tabs).toHaveLength(0)
-    })
-
-    it('confirms before dismissing the preview over a dirty document', async () => {
-      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
-      const { region, latest, account } = await mount()
-      act(() => { latest().onDirtyChange(true) })
-      fireEvent.click(within(region).getByRole('button', { name: '关闭文件预览' }))
-      expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('main.ts'))
-      expect(account()?.previewOpen).toBe(true)
-      confirmSpy.mockReturnValue(true)
-      fireEvent.click(within(region).getByRole('button', { name: '关闭文件预览' }))
-      expect(account()?.previewOpen).toBe(false)
-    })
-
-    it('honours a close request from the editor only after confirming a dirty document', async () => {
-      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
-      const { latest, account } = await mount()
-      act(() => { latest().onDirtyChange(true) })
-      act(() => { latest().onRequestClose() })
-      expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('main.ts'))
-      expect(account()?.previewOpen).toBe(true)
-      confirmSpy.mockReturnValue(true)
-      act(() => { latest().onRequestClose() })
-      expect(account()?.previewOpen).toBe(false)
-    })
-
-    it('closes the preview on an editor close request for a clean document without confirming', async () => {
-      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
-      const { latest, account } = await mount()
-      act(() => { latest().onRequestClose() })
-      expect(confirmSpy).not.toHaveBeenCalled()
-      expect(account()?.previewOpen).toBe(false)
-    })
-
-    it('keeps the unsaved-edit fact across a toggle to Preview: the notice shows and closing still confirms', async () => {
-      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
-      const { region, latest, account } = await mount()
-      act(() => { latest().onDirtyChange(true) })
-      fireEvent.click(within(region).getByRole('button', { name: '预览' }))
-      expect(region.querySelector('[data-editor-occupant]')).toBeNull()
-      expect(within(region).getByText('预览显示的是已保存的版本，有尚未保存的修改')).toBeTruthy()
-
-      fireEvent.click(within(region).getByRole('button', { name: '关闭 main.ts' }))
-      expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('main.ts'))
-      expect(account()?.tabs).toHaveLength(1)
-      fireEvent.click(within(region).getByRole('button', { name: '关闭文件预览' }))
-      expect(account()?.previewOpen).toBe(true)
-
-      // The editor returns with the fact intact.
-      fireEvent.click(within(region).getByRole('button', { name: '编辑' }))
-      expect(region.querySelector('[data-editor-occupant]')).toBeTruthy()
-      expect(within(region).queryByText('预览显示的是已保存的版本，有尚未保存的修改')).toBeNull()
-      confirmSpy.mockReturnValue(true)
-      fireEvent.click(within(region).getByRole('button', { name: '关闭 main.ts' }))
-      expect(account()?.tabs).toHaveLength(0)
-    })
-
-    it('drops the unsaved-edit fact and the mode with the closed tab', async () => {
-      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
-      const { view, region, latest, account } = await mount()
-      act(() => { latest().onDirtyChange(true) })
-      expect(account()?.documentDirty).toEqual({ 'file:main.ts': true })
-      expect(account()?.previewMode).toEqual({ 'file:main.ts': 'edit' })
-      fireEvent.click(within(region).getByRole('button', { name: '关闭 main.ts' }))
-      expect(confirmSpy).toHaveBeenCalledTimes(1)
-      expect(account()?.documentDirty).toEqual({})
-      expect(account()?.previewMode).toEqual({})
-
-      // Reopening starts from the default Preview with nothing left to confirm.
-      confirmSpy.mockClear()
-      fireEvent.click(await view.findByRole('button', { name: /^TSmain\.ts$/ }))
-      const reopened = await view.findByRole('region', { name: '工作区文件预览' })
-      expect(reopened.querySelector('[data-editor-occupant]')).toBeNull()
-      fireEvent.click(within(reopened).getByRole('button', { name: '关闭 main.ts' }))
-      expect(confirmSpy).not.toHaveBeenCalled()
-    })
-
-    it('clears the stale-preview notice when the dirty fact is retracted while the editor is unmounted', async () => {
-      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
-      const { region, latest, account } = await mount()
-      const owner = latest()
-      act(() => { owner.onDirtyChange(true) })
-      fireEvent.click(within(region).getByRole('button', { name: '预览' }))
-      expect(within(region).getByText('预览显示的是已保存的版本，有尚未保存的修改')).toBeTruthy()
-      // A save that settles after the unmount retracts through the owner handle it captured.
-      act(() => { owner.onDirtyChange(false) })
-      expect(within(region).queryByText('预览显示的是已保存的版本，有尚未保存的修改')).toBeNull()
-      fireEvent.click(within(region).getByRole('button', { name: '关闭 main.ts' }))
-      expect(confirmSpy).not.toHaveBeenCalled()
-      expect(account()?.tabs).toHaveLength(0)
-    })
+  it('closes a clean tab without confirming and after the dirty fact is cleared', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const { region, latest, account } = await mount()
+    act(() => { latest().onDirtyChange(true) })
+    act(() => { latest().onDirtyChange(false) })
+    fireEvent.click(within(region).getByRole('button', { name: '关闭 main.ts' }))
+    expect(confirmSpy).not.toHaveBeenCalled()
+    expect(account()?.tabs).toHaveLength(0)
   })
 
-  it('keeps the mode and the unsaved-edit fact when the preview moves between placements', async () => {
+  it('keeps a dirty tab on a dismissed confirmation and closes it once confirmed', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const { region, latest, account } = await mount()
+    act(() => { latest().onDirtyChange(true) })
+    fireEvent.click(within(region).getByRole('button', { name: '关闭 main.ts' }))
+    expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('main.ts'))
+    expect(account()?.tabs).toHaveLength(1)
+    confirmSpy.mockReturnValue(true)
+    fireEvent.click(within(region).getByRole('button', { name: '关闭 main.ts' }))
+    expect(account()?.tabs).toHaveLength(0)
+  })
+
+  it('confirms before dismissing the preview over a dirty document', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const { region, latest, account } = await mount()
+    act(() => { latest().onDirtyChange(true) })
+    fireEvent.click(within(region).getByRole('button', { name: '关闭文件预览' }))
+    expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('main.ts'))
+    expect(account()?.previewOpen).toBe(true)
+    confirmSpy.mockReturnValue(true)
+    fireEvent.click(within(region).getByRole('button', { name: '关闭文件预览' }))
+    expect(account()?.previewOpen).toBe(false)
+  })
+
+  it('honours a close request from the editor only after confirming a dirty document', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const { latest, account } = await mount()
+    act(() => { latest().onDirtyChange(true) })
+    act(() => { latest().onRequestClose() })
+    expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('main.ts'))
+    expect(account()?.previewOpen).toBe(true)
+    confirmSpy.mockReturnValue(true)
+    act(() => { latest().onRequestClose() })
+    expect(account()?.previewOpen).toBe(false)
+  })
+
+  it('closes the preview on an editor close request for a clean document without confirming', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const { latest, account } = await mount()
+    act(() => { latest().onRequestClose() })
+    expect(confirmSpy).not.toHaveBeenCalled()
+    expect(account()?.previewOpen).toBe(false)
+  })
+
+  it('keeps the unsaved-edit fact across a toggle to Preview: the notice shows and closing still confirms', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const { region, latest, account } = await mount()
+    act(() => { latest().onDirtyChange(true) })
+    fireEvent.click(within(region).getByRole('button', { name: '预览' }))
+    expect(region.querySelector('[data-editor-occupant]')).toBeNull()
+    expect(within(region).getByText('预览显示的是已保存的版本，有尚未保存的修改')).toBeTruthy()
+
+    fireEvent.click(within(region).getByRole('button', { name: '关闭 main.ts' }))
+    expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('main.ts'))
+    expect(account()?.tabs).toHaveLength(1)
+    fireEvent.click(within(region).getByRole('button', { name: '关闭文件预览' }))
+    expect(account()?.previewOpen).toBe(true)
+
+    // The editor returns with the fact intact.
+    fireEvent.click(within(region).getByRole('button', { name: '编辑' }))
+    expect(region.querySelector('[data-editor-occupant]')).toBeTruthy()
+    expect(within(region).queryByText('预览显示的是已保存的版本，有尚未保存的修改')).toBeNull()
+    confirmSpy.mockReturnValue(true)
+    fireEvent.click(within(region).getByRole('button', { name: '关闭 main.ts' }))
+    expect(account()?.tabs).toHaveLength(0)
+  })
+
+  it('drops the unsaved-edit fact and the mode with the closed tab', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const { view, region, latest, account } = await mount()
+    act(() => { latest().onDirtyChange(true) })
+    expect(account()?.documentDirty).toEqual({ 'file:main.ts': true })
+    expect(account()?.previewMode).toEqual({ 'file:main.ts': 'edit' })
+    fireEvent.click(within(region).getByRole('button', { name: '关闭 main.ts' }))
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    expect(account()?.documentDirty).toEqual({})
+    expect(account()?.previewMode).toEqual({})
+
+    // Reopening starts from the default Preview with nothing left to confirm.
+    confirmSpy.mockClear()
+    fireEvent.click(await view.findByRole('button', { name: /^TSmain\.ts$/ }))
+    const reopened = await view.findByRole('region', { name: '工作区文件预览' })
+    expect(reopened.querySelector('[data-editor-occupant]')).toBeNull()
+    fireEvent.click(within(reopened).getByRole('button', { name: '关闭 main.ts' }))
+    expect(confirmSpy).not.toHaveBeenCalled()
+  })
+
+  it('clears the stale-preview notice when the dirty fact is retracted while the editor is unmounted', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const { region, latest, account } = await mount()
+    const owner = latest()
+    act(() => { owner.onDirtyChange(true) })
+    fireEvent.click(within(region).getByRole('button', { name: '预览' }))
+    expect(within(region).getByText('预览显示的是已保存的版本，有尚未保存的修改')).toBeTruthy()
+    // A save that settles after the unmount retracts through the owner handle it captured.
+    act(() => { owner.onDirtyChange(false) })
+    expect(within(region).queryByText('预览显示的是已保存的版本，有尚未保存的修改')).toBeNull()
+    fireEvent.click(within(region).getByRole('button', { name: '关闭 main.ts' }))
+    expect(confirmSpy).not.toHaveBeenCalled()
+    expect(account()?.tabs).toHaveLength(0)
+  })
+
+  it('keeps the occupant and its unsaved-edit fact mounted when the frame flips to the drawer', async () => {
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const owners: OccupantOwner[] = []
     const slot = occupant(owners)
@@ -2167,19 +2174,19 @@ describe('preview-document dirty guard across placements', () => {
       readFile: vi.fn(async (_workspaceId: WorkspaceId, path: string) => ({
         path, content: 'x\n', bytes: 2, truncated: false, encoding: 'utf-8', encodingSource: 'utf8' as const, bom: false, eol: 'LF' as const,
       })),
-    }, { drawer: false, renderSlot: slot, overlayRenderSlot: slot })
+    }, { renderSlot: slot })
     fireEvent.click(await view.findByRole('button', { name: /^TSmain\.ts$/ }))
-    const overlay = await view.findByRole('region', { name: '工作区文件预览' })
-    fireEvent.click(await within(overlay).findByRole('button', { name: '编辑' }))
+    const region = await view.findByRole('region', { name: '工作区文件预览' })
+    fireEvent.click(await within(region).findByRole('button', { name: '编辑' }))
     await waitFor(() => { expect(owners.length).toBeGreaterThan(0) })
     act(() => { (owners.at(-1) as OccupantOwner).onDirtyChange(true) })
+    const occupantNode = region.querySelector('[data-editor-occupant]')
 
+    // The drawer flip is the same pane in another frame mode: nothing remounts.
     view.setDrawer(true)
-    const drawer = await view.findByRole('region', { name: '工作区文件预览' })
-    expect(drawer.querySelector('[data-editor-occupant]')).toBeTruthy()
-    fireEvent.click(within(drawer).getByRole('button', { name: '预览' }))
-    expect(within(drawer).getByText('预览显示的是已保存的版本，有尚未保存的修改')).toBeTruthy()
-
+    expect(region.querySelector('[data-editor-occupant]')).toBe(occupantNode)
+    fireEvent.click(within(region).getByRole('button', { name: '预览' }))
+    expect(within(region).getByText('预览显示的是已保存的版本，有尚未保存的修改')).toBeTruthy()
     view.setDrawer(false)
     const back = await view.findByRole('region', { name: '工作区文件预览' })
     expect(back.querySelector('[data-editor-occupant]')).toBeNull()
@@ -2189,14 +2196,14 @@ describe('preview-document dirty guard across placements', () => {
     expect(view.instance.getSnapshot().byWorkspace.a?.tabs).toHaveLength(1)
   })
 
-  it('keeps the overlay preview on its read-only renderer while the hole is unoccupied', async () => {
+  it('keeps the preview on its read-only renderer while the hole is unoccupied', async () => {
     const owners: OccupantOwner[] = []
     const view = mountWorkbench({
       listFiles: vi.fn(async () => ({ path: '', entries: [main], truncated: false })),
       readFile: vi.fn(async (_workspaceId: WorkspaceId, path: string) => ({
         path, content: 'read only body', bytes: 14, truncated: false, encoding: 'utf-8', encodingSource: 'utf8' as const, bom: false, eol: 'LF' as const,
       })),
-    }, { drawer: false, previewDocumentOccupied: false, overlayRenderSlot: occupant(owners) })
+    }, { previewDocumentOccupied: false, renderSlot: occupant(owners) })
     fireEvent.click(await view.findByRole('button', { name: /^TSmain\.ts$/ }))
     const region = await view.findByRole('region', { name: '工作区文件预览' })
     expect(await within(region).findByText(/read only body/)).toBeTruthy()
@@ -2206,12 +2213,12 @@ describe('preview-document dirty guard across placements', () => {
 })
 
 describe.each([
-  { placement: 'in-column drawer', drawer: true, failure: 'reread failed' },
-  { placement: 'overlay', drawer: false, failure: 'Error: reread failed' },
-])('reopen with encoding ($placement)', ({ drawer, failure }) => {
+  { frame: 'docked', drawer: false },
+  { frame: 'drawer', drawer: true },
+])('reopen with encoding ($frame)', ({ drawer }) => {
+  const failure = 'reread failed'
   const notes: WorkspaceFileEntry = { name: 'main.ts', path: 'main.ts', kind: 'file' }
   const plain: WorkspaceFileEntry = { name: 'notes.txt', path: 'notes.txt', kind: 'file' }
-
   it('re-reads with the chosen encoding, re-detects on auto, and surfaces a read failure', async () => {
     const readFile = vi.fn(async (_workspaceId: WorkspaceId, path: string, opts?: { encoding?: string }) => ({
       path, content: 'body', bytes: 4, truncated: false,

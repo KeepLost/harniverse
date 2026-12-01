@@ -12,7 +12,7 @@ import {
 import {
   DETAILS_DEFAULT, DETAILS_MAX, DETAILS_MIN,
   SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN,
-  WORKBENCH_DEFAULT, WORKBENCH_MAX, WORKBENCH_MIN,
+  WORKBENCH_DEFAULT, WORKBENCH_DEFAULT_SINGLE_PANE, WORKBENCH_MAX, WORKBENCH_MIN,
 } from '@deepseek-ai/dsh-client-ui-layout/src/client/columns.ts'
 
 const PERSIST_KEY = 'dsh.layout.right.v1'
@@ -136,6 +136,16 @@ describe('createLayoutStore', () => {
       details: DETAILS_DEFAULT,
       workbench: WORKBENCH_DEFAULT,
     })
+  })
+
+  it('restores an untouched single-pane workbench default at the two-pane default and keeps a dragged width', () => {
+    localStorage.setItem(PERSIST_KEY, JSON.stringify({
+      'workspace-a': { mode: 'workbench', open: true, widths: { details: 360, workbench: WORKBENCH_DEFAULT_SINGLE_PANE } },
+      'workspace-b': { mode: 'workbench', open: true, widths: { details: 360, workbench: 700 } },
+    }))
+    const restored = createLayoutStore().create().getSnapshot().rightByAccount
+    expect(restored['workspace-a']?.widths.workbench).toBe(WORKBENCH_DEFAULT)
+    expect(restored['workspace-b']?.widths.workbench).toBe(700)
   })
 
   it('persists only per-Workspace right preferences and retains transient sidebar defaults', () => {

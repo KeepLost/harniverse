@@ -5,9 +5,8 @@
  * file-level-watch external-change detection with own-save echo suppression,
  * and the conflict settlement (reload / overwrite). Results write back
  * through the draft store keyed by the machine/workspace/path that initiated
- * them, so a late settlement after a placement switch or machine
- * re-registration lands on the originating entry or nowhere — never on
- * another document.
+ * them, so a late settlement after a remount or machine re-registration
+ * lands on the originating entry or nowhere — never on another document.
  * @module ui-workspace-editor/controller
  */
 import type { SnapshotStore, WorkspaceFileWatchFrame } from '@deepseek-ai/dsh-client-runtime/client'

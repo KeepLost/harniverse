@@ -1,94 +1,24 @@
-/* Workbench file preview: an independent surface that slides in from the LEFT
- * and covers the conversation, because opening a file moves attention to file
- * content rather than splitting it.
- *
- * Two placements, decided by the frame's own occupancy:
- *  - docked   the surface rides the frame-wide overlay layer, right edge butted
- *             against the workbench column via --dsh-frame-right-width;
- *  - drawer   the workbench column already covers the frame and that overlay
- *             layer is inert, so the surface fills its host instead.
- *
- * The overlay layer is click-through (AppFrame .overlayLayer) and its direct
- * children opt back in, so the closed surface must not remain a hit target:
- * .hidden withdraws pointer events and visibility after the slide. */
-
-.overlayClip {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  right: var(--dsh-frame-right-width, 0px);
-  width: min(
-    720px,
-    max(340px, 44vw),
-    calc(100% - var(--dsh-frame-sidebar-width, 0px) - var(--dsh-frame-right-width, 0px))
-  );
-  overflow: hidden;
-  /* shell.overlay opts direct children into hit testing. This wrapper is only
-     a clip; the surface inside owns the actual interactive rectangle. */
-  pointer-events: none !important;
-}
-
-.overlayClip > .host {
-  inset: 0;
-  width: auto;
-  pointer-events: auto;
-}
+/* Workbench file preview: the content pane beside the workbench's navigation
+ * pane (WorkspaceWorkbench.module.css owns the two-pane grid). The pane paints
+ * no surface of its own: the layout's details column wrapper owns it, so a
+ * translucent surface is applied once rather than stacked twice. */
 
 .host {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: auto;
-  /* Butt against the workbench column's left edge. The property is published
-     by ui-layout on the frame element; 0 keeps the surface full-width if the
-     frame ever renders without it. */
-  right: var(--dsh-frame-right-width, 0px);
-  /* Cover only the conversation, never the sidebar. At the workbench drawer
-     breakpoint the center track is at least 480px, so this remains useful
-     without crossing its left edge. */
-  width: min(
-    720px,
-    max(340px, 44vw),
-    calc(100% - var(--dsh-frame-sidebar-width, 0px) - var(--dsh-frame-right-width, 0px))
-  );
   display: flex;
-  flex-direction: column;
   min-width: 0;
+  min-height: 0;
+  flex-direction: column;
   box-sizing: border-box;
-  border-right: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-base);
-  box-shadow: var(--dsw-shadow-lv2);
+  border-left: 1px solid var(--dsw-alias-border-l2);
   /* The preview renders elevated document chrome and scrolls inside its body;
-     keep both scrollbar states on the same l2 surface family. */
+      keep both scrollbar states on the same l2 surface family. */
   --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
   --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
-  transition: transform var(--ds-transition-duration-slow) var(--ds-ease-in-out);
 }
 
-/* Closed: slid off the left edge, inert, and hidden once the slide finishes so
-   it leaves the accessibility tree without unmounting (tabs survive a close). */
+/* Closed: unmounted from layout and the accessibility tree, but kept in the
+   React tree so tabs survive a dismiss. */
 .hidden {
-  transform: translateX(-100%);
-  pointer-events: none;
-  visibility: hidden;
-  transition:
-    transform var(--ds-transition-duration-slow) var(--ds-ease-in-out),
-    visibility 0s linear var(--ds-transition-duration-slow);
-}
-
-/* In-column placement: the workbench region covers the frame, so the surface
-   is a plain block filling its host rather than a positioned overlay. */
-.docked {
-  position: static;
-  right: auto;
-  width: auto;
-  flex: 1;
-  transform: none;
-  border-right: 0;
-  box-shadow: none;
-}
-
-.docked.hidden {
   display: none;
 }
 
@@ -101,7 +31,7 @@
   min-height: 38px;
   overflow-x: auto;
   /* The scroll to a newly active chip glides; WorkbenchPreview.tsx overrides
-     this inline for the one-shot placement jump. */
+     this inline for the one-shot mount jump. */
   scroll-behavior: smooth;
   border-bottom: 1px solid var(--dsw-alias-border-l1);
   background: var(--dsw-alias-bg-layer-1);
@@ -216,8 +146,14 @@
   text-align: left;
 }
 
-.previewHeader small {
+.statusLine {
+  display: flex;
+  min-height: 24px;
   flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 12px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
   color: var(--dsw-alias-label-dimmed);
   font: var(--dsw-font-xxxs-11);
   white-space: nowrap;
@@ -500,11 +436,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .host,
-  .hidden {
-    transition: none;
-  }
-
   .loadingDot {
     animation: none;
   }

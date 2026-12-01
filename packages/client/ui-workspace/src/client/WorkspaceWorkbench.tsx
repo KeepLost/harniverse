@@ -11,7 +11,7 @@ import type {
   IWorkspaces, WorkspaceFileEntry, WorkspaceGitCommit, WorkspaceGitCommitFile, WorkspaceGitCommitRef,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import { ChangeFeed, resolveWorkspacePath } from '@deepseek-ai/dsh-client-runtime/client'
-import type { PreviewDocumentOwnerProps, WorkspacePreviewOverlayProps, WorkspaceWorkbenchProps } from './contract/slots.ts'
+import type { PreviewDocumentOwnerProps, WorkspaceWorkbenchProps } from './contract/slots.ts'
 import type {
   WorkbenchCommitFiles, WorkbenchDirectory, WorkbenchGitArea, WorkbenchSearch, WorkbenchSection,
   WorkbenchTab,
@@ -641,7 +641,7 @@ export function ChangesPanel(props: {
   )
 }
 
-/** Editor-occupant seat plus the dirty-document guard shared by both preview placements. */
+/** Editor-occupant seat plus the dirty-document guard of the document preview. */
 interface PreviewDocumentGuard {
   /** The seat threaded into the preview; undefined while no Workspace resolves or the hole is unoccupied. */
   seat: EditorSeat | undefined
@@ -653,13 +653,11 @@ interface PreviewDocumentGuard {
 
 /**
  * Gate every close path behind one confirmation over the Workspace account's
- * unsaved-edit facts. The facts live in the shared store, so both placements
- * agree on them and they stand while the occupant is unmounted (Preview mode,
- * another tab, the other placement).
+ * unsaved-edit facts. The facts live in the shared store, so they stand while
+ * the occupant is unmounted (Preview mode, another tab, a closed preview).
  */
 function usePreviewDocumentGuard(options: {
   workspaceId: string | undefined
-  placement: 'overlay' | 'in-column'
   occupied: boolean
   renderPreviewDocument: (owner: PreviewDocumentOwnerProps) => ReactNode
   /** Unsaved-edit facts of the Workspace account, keyed by tab id. */
@@ -682,7 +680,6 @@ function usePreviewDocumentGuard(options: {
   }, [confirmPath, dismiss])
   const seat: EditorSeat | undefined = workspaceId === undefined || !options.occupied ? undefined : {
     workspaceId,
-    placement: options.placement,
     render: owner => options.renderPreviewDocument(owner),
     isDirty,
     onDirtyChange: (path, dirty) => { actions.setDocumentDirty(workspaceId, fileTabId(path), dirty) },
@@ -739,6 +736,16 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
   useEffect(() => {
     if (workspaceId !== undefined) props.actions.ensureWorkspace(workspaceId)
   }, [props.actions, workspaceId])
+
+  // Closing the workbench withdraws the open document (its tabs stay), and a
+  // retired Workspace generation takes its open document with it, so reopening
+  // lands on the navigation pane.
+  useEffect(() => {
+    if (workspaceId !== undefined && !props.open) props.actions.setPreviewOpen(workspaceId, false)
+    return () => {
+      if (workspaceId !== undefined) props.actions.setPreviewOpen(workspaceId, false)
+    }
+  }, [props.actions, props.open, workspaceId])
 
   const loadDirectory = useCallback((path: string, silent = false) => {
     /* v8 ignore next -- no navigation or root-load effect renders without a resolved Workspace. */
@@ -1211,7 +1218,6 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
     : undefined
   const documentGuard = usePreviewDocumentGuard({
     workspaceId,
-    placement: 'in-column',
     occupied: drawerDocumentOccupied,
     renderPreviewDocument: owner => props.renderSlot('workbench.preview.document', owner),
     dirtyTabs: account?.documentDirty,
@@ -1228,7 +1234,6 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
   const git = account?.git
   /* v8 ignore next -- the changes section exists only on an initialized default account. */
   const gitArea = account?.gitArea ?? 'worktree'
-  const drawerPreviewOpen = props.drawer && account?.previewOpen === true
   const setSearchField = (patch: Partial<WorkbenchSearch>): void => {
     /* v8 ignore next -- the search panel renders only with a resolved Workspace. */
     if (workspaceId === undefined) return
@@ -1240,8 +1245,11 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
   // (browser, terminal, …) are session-bound and render either way.
   const hasWorkspace = workspace !== undefined && workspaceId !== undefined
   const builtinSection = section === 'files' || section === 'search' || section === 'changes'
+  // A contributed section (browser, terminal) owns the whole body: the open
+  // document steps aside, tabs retained, until a shipped section shows again.
+  const previewVisible = builtinSection && account?.previewOpen === true
   return (
-    <aside className={css.root} data-preview={drawerPreviewOpen || undefined} aria-label={props.t('workbench.aria')}>
+    <aside className={css.root} data-preview={previewVisible || undefined} aria-label={props.t('workbench.aria')}>
       <header className={css.header}>
         <div className={css.headerText}>
           <span className={css.headerLabel}>{props.t('workbench.label')}</span>
@@ -1300,283 +1308,162 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
           {props.renderSlot('workbench.section.tab', { current: section, select: props.select, request: props.request })}
         </div>
       </nav>
-      <section
-        id="workspace-workbench-navigation"
-        className={css.navigator}
-        role="tabpanel"
-        aria-labelledby={`workspace-workbench-section-${section}`}
-      >
-        <div className={css.navigatorBody}>
-          {!hasWorkspace && builtinSection && (
-            <div className={css.emptyState}>{props.t('workbench.noWorkspace')}</div>
-          )}
-          {hasWorkspace && section === 'files' && (
-            <>
-              {account?.fileWatch === 'manual' && (
-                <div className={css.navStatus}>{props.t('workbench.watchManual')}</div>
-              )}
-              {/*
-                Per-view actions live in the view's own header row, VS Code
-                style: the section tab strip stays a fixed-width tablist, so
-                contributed section tabs never slide under view actions on
-                phone widths.
-              */}
-              <div className={css.filesToolbar}>
-                <button
-                  type="button"
-                  className={css.iconButton}
-                  aria-label={props.t('workbench.newFile')}
-                  title={props.t('workbench.newFile')}
-                  onClick={() => { startCreate('file') }}
-                ><IconPlusOutline16 /></button>
-                <button
-                  type="button"
-                  className={css.iconButton}
-                  aria-label={props.t('workbench.newFolder')}
-                  title={props.t('workbench.newFolder')}
-                  onClick={() => { startCreate('directory') }}
-                ><IconProjectAddOutline16 /></button>
-                <button
-                  type="button"
-                  className={css.iconButton}
-                  aria-label={props.t('workbench.refreshFiles')}
-                  title={props.t('workbench.refreshFiles')}
-                  onClick={() => { loadDirectory(''); rereadOpenFileTabs() }}
-                ><IconRefreshOutline16 /></button>
-                <button
-                  type="button"
-                  className={css.iconButton}
-                  aria-label={props.t('workbench.collapseAll')}
-                  title={props.t('workbench.collapseAll')}
-                  onClick={() => { props.actions.collapseAllDirectories(workspaceId) }}
-                ><IconChevronUpOutline14 /></button>
-              </div>
-              <div className={css.navigatorScroll}>
-                <DirectoryChildren
-                  path=""
-                  depth={0}
-                  directories={directories}
-                  expanded={expanded}
-                  activePath={activeTab?.kind === 'diff' ? undefined : activeTab?.path}
-                  canOpenPath={canOpenPath}
-                  {...(createDraft === undefined ? {} : { createDraft })}
-                  t={props.t}
-                  onToggle={(path) => {
-                    const open = expanded[path] !== true
-                    lastDirectoryRef.current = path
-                    props.actions.setDirectoryExpanded(workspaceId, path, open)
-                    if (open && directories[path] === undefined) loadDirectory(path)
-                  }}
-                  onOpen={(entry) => {
-                    lastDirectoryRef.current = parentDirectory(entry.path)
-                    openFile(entry)
-                  }}
-                  onOpenExternal={(entry) => { openExternal(entry.path) }}
-                  onCreateSubmit={submitCreate}
-                  onCreateCancel={cancelCreate}
-                />
+      <div className={css.body}>
+        <section
+          id="workspace-workbench-navigation"
+          className={css.navigator}
+          role="tabpanel"
+          aria-labelledby={`workspace-workbench-section-${section}`}
+        >
+          <div className={css.navigatorBody}>
+            {!hasWorkspace && builtinSection && (
+              <div className={css.emptyState}>{props.t('workbench.noWorkspace')}</div>
+            )}
+            {hasWorkspace && section === 'files' && (
+              <>
+                {account?.fileWatch === 'manual' && (
+                  <div className={css.navStatus}>{props.t('workbench.watchManual')}</div>
+                )}
+                {/*
+                  Per-view actions live in the view's own header row, VS Code
+                  style: the section tab strip stays a fixed-width tablist, so
+                  contributed section tabs never slide under view actions on
+                  phone widths.
+                */}
+                <div className={css.filesToolbar}>
+                  <button
+                    type="button"
+                    className={css.iconButton}
+                    aria-label={props.t('workbench.newFile')}
+                    title={props.t('workbench.newFile')}
+                    onClick={() => { startCreate('file') }}
+                  ><IconPlusOutline16 /></button>
+                  <button
+                    type="button"
+                    className={css.iconButton}
+                    aria-label={props.t('workbench.newFolder')}
+                    title={props.t('workbench.newFolder')}
+                    onClick={() => { startCreate('directory') }}
+                  ><IconProjectAddOutline16 /></button>
+                  <button
+                    type="button"
+                    className={css.iconButton}
+                    aria-label={props.t('workbench.refreshFiles')}
+                    title={props.t('workbench.refreshFiles')}
+                    onClick={() => { loadDirectory(''); rereadOpenFileTabs() }}
+                  ><IconRefreshOutline16 /></button>
+                  <button
+                    type="button"
+                    className={css.iconButton}
+                    aria-label={props.t('workbench.collapseAll')}
+                    title={props.t('workbench.collapseAll')}
+                    onClick={() => { props.actions.collapseAllDirectories(workspaceId) }}
+                  ><IconChevronUpOutline14 /></button>
+                </div>
+                <div className={css.navigatorScroll}>
+                  <DirectoryChildren
+                    path=""
+                    depth={0}
+                    directories={directories}
+                    expanded={expanded}
+                    activePath={activeTab?.kind === 'diff' ? undefined : activeTab?.path}
+                    canOpenPath={canOpenPath}
+                    {...(createDraft === undefined ? {} : { createDraft })}
+                    t={props.t}
+                    onToggle={(path) => {
+                      const open = expanded[path] !== true
+                      lastDirectoryRef.current = path
+                      props.actions.setDirectoryExpanded(workspaceId, path, open)
+                      if (open && directories[path] === undefined) loadDirectory(path)
+                    }}
+                    onOpen={(entry) => {
+                      lastDirectoryRef.current = parentDirectory(entry.path)
+                      openFile(entry)
+                    }}
+                    onOpenExternal={(entry) => { openExternal(entry.path) }}
+                    onCreateSubmit={submitCreate}
+                    onCreateCancel={cancelCreate}
+                  />
+                  {props.renderSlot('workbench.section.panel', { current: section, select: props.select, request: props.request })}
+                </div>
+              </>
+            )}
+            {hasWorkspace && section === 'search' && (
+              <SearchPanel
+                {...searchAccount}
+                panel={props.renderSlot('workbench.section.panel', { current: section, select: props.select, request: props.request })}
+                t={props.t}
+                onQuery={(next) => { setSearchField({ query: next }) }}
+                onInclude={(next) => { setSearchField({ include: next }) }}
+                onExclude={(next) => { setSearchField({ exclude: next }) }}
+                onToggleFilters={() => {
+                  props.actions.setSearch(workspaceId, { ...searchAccount, filtersOpen: !searchAccount.filtersOpen })
+                }}
+                onOpen={openFile}
+              />
+            )}
+            {hasWorkspace && section === 'changes' && (
+              <ChangesPanel
+                area={gitArea}
+                branch={git?.branch ?? null}
+                upstream={git?.upstream ?? null}
+                ahead={git?.ahead ?? null}
+                behind={git?.behind ?? null}
+                statusEntries={git?.entries ?? []}
+                commits={git?.commits ?? []}
+                commitFiles={account?.commitFiles ?? {}}
+                expandedCommits={account?.expandedCommits ?? {}}
+                loading={git?.loading ?? true}
+                truncated={git?.truncated ?? false}
+                historyTruncated={git?.historyTruncated ?? false}
+                {...(git?.error === undefined ? {} : { error: git.error })}
+                panel={props.renderSlot('workbench.section.panel', { current: section, select: props.select, request: props.request })}
+                t={props.t}
+                onArea={(area) => { props.actions.setGitArea(workspaceId, area) }}
+                onRefresh={() => { loadGit() }}
+                onLoadMore={(depth) => { loadGit(false, depth) }}
+                onOpenDiff={openDiff}
+                onOpenFile={openFile}
+                onToggleCommit={toggleCommit}
+                onOpenCommitDiff={openCommitDiff}
+              />
+            )}
+            {(!builtinSection || !hasWorkspace) && (
+              <div className={css.navigatorPanel}>
                 {props.renderSlot('workbench.section.panel', { current: section, select: props.select, request: props.request })}
               </div>
-            </>
-          )}
-          {hasWorkspace && section === 'search' && (
-            <SearchPanel
-              {...searchAccount}
-              panel={props.renderSlot('workbench.section.panel', { current: section, select: props.select, request: props.request })}
-              t={props.t}
-              onQuery={(next) => { setSearchField({ query: next }) }}
-              onInclude={(next) => { setSearchField({ include: next }) }}
-              onExclude={(next) => { setSearchField({ exclude: next }) }}
-              onToggleFilters={() => {
-                props.actions.setSearch(workspaceId, { ...searchAccount, filtersOpen: !searchAccount.filtersOpen })
-              }}
-              onOpen={openFile}
-            />
-          )}
-          {hasWorkspace && section === 'changes' && (
-            <ChangesPanel
-              area={gitArea}
-              branch={git?.branch ?? null}
-              upstream={git?.upstream ?? null}
-              ahead={git?.ahead ?? null}
-              behind={git?.behind ?? null}
-              statusEntries={git?.entries ?? []}
-              commits={git?.commits ?? []}
-              commitFiles={account?.commitFiles ?? {}}
-              expandedCommits={account?.expandedCommits ?? {}}
-              loading={git?.loading ?? true}
-              truncated={git?.truncated ?? false}
-              historyTruncated={git?.historyTruncated ?? false}
-              {...(git?.error === undefined ? {} : { error: git.error })}
-              panel={props.renderSlot('workbench.section.panel', { current: section, select: props.select, request: props.request })}
-              t={props.t}
-              onArea={(area) => { props.actions.setGitArea(workspaceId, area) }}
-              onRefresh={() => { loadGit() }}
-              onLoadMore={(depth) => { loadGit(false, depth) }}
-              onOpenDiff={openDiff}
-              onOpenFile={openFile}
-              onToggleCommit={toggleCommit}
-              onOpenCommitDiff={openCommitDiff}
-            />
-          )}
-          {(!builtinSection || !hasWorkspace) && (
-            <div className={css.navigatorPanel}>
-              {props.renderSlot('workbench.section.panel', { current: section, select: props.select, request: props.request })}
-            </div>
-          )}
-        </div>
-      </section>
-      {/* Drawer mode: the region already covers the frame and the shell's
-          overlay layer is inert, so preview renders here instead of there. */}
-      {props.drawer && workspaceId !== undefined && (
-        <WorkbenchPreview
-          tabs={account?.tabs ?? []}
-          activeTabId={account?.activeTabId ?? null}
-          open={account?.previewOpen ?? false}
-          focusScopeKey={workspaceId}
-          account={account}
-          {...(activeTab?.path === undefined ? {} : { focusReturnPath: activeTab.path })}
-          {...(previewOpenExternal === undefined ? {} : { onOpenExternal: previewOpenExternal })}
-          placement="in-column"
-          t={props.t}
-          onSelect={(id) => { props.actions.selectTab(workspaceId, id) }}
-          onClose={(id) => {
-            const closing = account?.tabs.find(tab => tab.id === id)
-            /* v8 ignore next -- the close control renders only for a tab of this account, so the lookup always resolves. */
-            const title = closing?.title ?? id
-            if (!documentGuard.confirmPath(closing?.path, title)) return
-            props.actions.closeTab(workspaceId, id)
-          }}
-          onDismiss={() => { documentGuard.guardedDismiss(activeTab) }}
-          onReopenEncoding={reopenWithEncoding}
-          mode={activeMode}
-          onModeChange={(tabId, mode) => { props.actions.setPreviewMode(workspaceId, tabId, mode) }}
-          {...(documentGuard.seat === undefined ? {} : { editor: documentGuard.seat })}
-        />
-      )}
+            )}
+          </div>
+        </section>
+        {/* The document preview is the body's second pane in every frame mode:
+            docked, it splits the column with the navigation; as the frame's
+            drawer, the same split fills the frame. */}
+        {workspaceId !== undefined && (
+          <WorkbenchPreview
+            tabs={account?.tabs ?? []}
+            activeTabId={account?.activeTabId ?? null}
+            open={previewVisible}
+            focusScopeKey={workspaceId}
+            {...(activeTab?.path === undefined ? {} : { focusReturnPath: activeTab.path })}
+            {...(previewOpenExternal === undefined ? {} : { onOpenExternal: previewOpenExternal })}
+            {...(props.drawer ? { trapFocus: true } : {})}
+            t={props.t}
+            onSelect={(id) => { props.actions.selectTab(workspaceId, id) }}
+            onClose={(id) => {
+              const closing = account?.tabs.find(tab => tab.id === id)
+              /* v8 ignore next -- the close control renders only for a tab of this account, so the lookup always resolves. */
+              const title = closing?.title ?? id
+              if (!documentGuard.confirmPath(closing?.path, title)) return
+              props.actions.closeTab(workspaceId, id)
+            }}
+            onDismiss={() => { documentGuard.guardedDismiss(activeTab) }}
+            onReopenEncoding={reopenWithEncoding}
+            mode={activeMode}
+            onModeChange={(tabId, mode) => { props.actions.setPreviewMode(workspaceId, tabId, mode) }}
+            {...(documentGuard.seat === undefined ? {} : { editor: documentGuard.seat })}
+          />
+        )}
+      </div>
     </aside>
-  )
-}
-
-/**
- * The preview companion for the docked case: same store, rendered into the
- * frame-wide overlay layer so the surface can slide over the conversation.
- *
- * Registered separately from the workbench because the two live in different
- * frame regions; they share one store handle, so tabs and open-state are the
- * same facts on both sides.
- */
-export function WorkspaceWorkbenchPreviewOverlay(props: WorkspacePreviewOverlayProps) {
-  const sessionId = props.useSessions((state) => {
-    const current = state.current
-    return current !== undefined && state.byId[current] !== undefined ? current : undefined
-  })
-  const sessionCwd = props.useSessions(state => sessionId === undefined ? undefined : state.byId[sessionId]?.cwd)
-  const workspace = props.useWorkspaces(state => (
-    sessionId === undefined
-      ? undefined
-      : state.items.find(item => item.sessionIds.includes(sessionId))
-        ?? state.items.find(item => item.path === sessionCwd)
-  ))
-  const workspaceId = workspace?.workspaceId as string | undefined
-  const account = props.useStore(state => workspaceId === undefined ? undefined : state.byWorkspace[workspaceId])
-  const activeTab = account?.tabs.find(tab => tab.id === account.activeTabId)
-  const activeMode = activeTab === undefined ? undefined : account?.previewMode[activeTab.id]
-  const canOpenPath = props.useCanOpenPath(capable => capable)
-  const openExternal = useCallback((relativePath: string) => {
-    /* v8 ignore next -- the preview renders only after a Workspace account resolves. */
-    if (workspace === undefined) return
-    void props.openPath(resolveWorkspacePath(workspace.path, relativePath)).catch((error: unknown) => {
-      console.warn('open in default application failed:', error)
-    })
-  }, [props.openPath, workspace])
-  const previewOpenExternal = canOpenPath && activeTab !== undefined && activeTab.kind !== 'diff' && !activeTab.loading && activeTab.error === undefined
-    ? () => { openExternal(activeTab.path) }
-    : undefined
-  // "Reopen with encoding" on the overlay copy: same tab identity, explicit
-  // encoding re-read through the shared store account.
-  const reopenWithEncoding = useCallback((entryPath: string, encoding: string | undefined) => {
-    /* v8 ignore next -- the selector renders only after a Workspace account resolves. */
-    if (workspaceId === undefined || workspace === undefined) return
-    const id = `file:${entryPath}`
-    const descriptor = previewType(entryPath)
-    const pending: WorkbenchTab = {
-      id, path: entryPath, title: basename(entryPath), kind: descriptor.kind, loading: true,
-      ...(descriptor.language === undefined ? {} : { language: descriptor.language }),
-      ...(encoding === undefined ? {} : { encoding, encodingSource: 'explicit' as const }),
-    }
-    props.actions.openTab(workspaceId, pending)
-    void props.readFile(workspace.workspaceId, entryPath, encoding === undefined ? undefined : { encoding })
-      .then((value) => {
-        props.actions.updateTab(workspaceId, {
-          ...pending, content: value.content, bytes: value.bytes, truncated: value.truncated, loading: false,
-          encoding: value.encoding, encodingSource: value.encodingSource, bom: value.bom, eol: value.eol,
-        })
-      })
-      .catch((error: unknown) => {
-        props.actions.updateTab(workspaceId, { ...pending, loading: false, error: String(error) })
-      })
-  }, [props.actions, props.readFile, workspace, workspaceId])
-  // Same silent post-save re-read as the drawer placement, through the shared store account.
-  const refreshSaved = useCallback((entryPath: string) => {
-    /* v8 ignore next -- the editor occupant renders only after a Workspace account resolves. */
-    if (workspaceId === undefined || workspace === undefined) return
-    void props.readFile(workspace.workspaceId, entryPath)
-      .then((value) => { props.actions.updateTab(workspaceId, readTab(entryPath, value)) })
-      .catch((error: unknown) => { console.warn('refresh after save failed:', error) })
-  }, [props.actions, props.readFile, workspace, workspaceId])
-  useEffect(() => {
-    return () => {
-      if (workspaceId !== undefined) props.actions.setPreviewOpen(workspaceId, false)
-    }
-  }, [props.actions, workspaceId])
-  useEffect(() => {
-    if (
-      workspaceId !== undefined
-      && account?.previewOpen === true
-      && (!props.rightOpen || props.rightMode !== 'workbench')
-    ) props.actions.setPreviewOpen(workspaceId, false)
-  }, [account?.previewOpen, props.actions, props.rightMode, props.rightOpen, workspaceId])
-  const overlayDocumentOccupied = props.useOverlayDocumentOccupied(occupied => occupied)
-  const documentGuard = usePreviewDocumentGuard({
-    workspaceId,
-    placement: 'overlay',
-    occupied: overlayDocumentOccupied,
-    renderPreviewDocument: owner => props.renderSlot('shell.overlay.preview.document', owner),
-    dirtyTabs: account?.documentDirty,
-    actions: props.actions,
-    refreshSaved,
-    t: props.t,
-    dismiss: () => {
-      /* v8 ignore next -- the dismiss callback renders only with a resolved Workspace. */
-      if (workspaceId !== undefined) props.actions.setPreviewOpen(workspaceId, false)
-    },
-  })
-  if (workspaceId === undefined || props.rightDrawer || !props.rightOpen || props.rightMode !== 'workbench') return null
-  return (
-    <WorkbenchPreview
-      {...(documentGuard.seat === undefined ? {} : { editor: documentGuard.seat })}
-      tabs={account?.tabs ?? []}
-      activeTabId={account?.activeTabId ?? null}
-      open={account?.previewOpen === true}
-      focusScopeKey={workspaceId}
-      account={account}
-      {...(activeTab?.path === undefined ? {} : { focusReturnPath: activeTab.path })}
-      {...(previewOpenExternal === undefined ? {} : { onOpenExternal: previewOpenExternal })}
-      placement="overlay"
-      t={props.t}
-      onSelect={(id) => { props.actions.selectTab(workspaceId, id) }}
-      onClose={(id) => {
-        const closing = account?.tabs.find(tab => tab.id === id)
-        /* v8 ignore next -- the close control renders only for a tab of this account, so the lookup always resolves. */
-        const title = closing?.title ?? id
-        if (!documentGuard.confirmPath(closing?.path, title)) return
-        props.actions.closeTab(workspaceId, id)
-      }}
-      onDismiss={() => { documentGuard.guardedDismiss(activeTab) }}
-      onReopenEncoding={reopenWithEncoding}
-      mode={activeMode}
-      onModeChange={(tabId, mode) => { props.actions.setPreviewMode(workspaceId, tabId, mode) }}
-    />
   )
 }

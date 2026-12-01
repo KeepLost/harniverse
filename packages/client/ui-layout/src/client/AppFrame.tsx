@@ -403,8 +403,19 @@ export function AppFrame({
   const onDragEnd = useCallback(() => { setDragging(false) }, [])
   const onSidebarStart = useCallback(() => { sidebarBase.current = colsRef.current.sidebar; setDragging(true) }, [])
   const onDetailsStart = useCallback(() => { detailsBase.current = colsRef.current.details; setDragging(true) }, [])
+  // A docked right occupant's needs cap the sidebar drag: the pointer and
+  // keyboard paths stop at the widest sidebar that still fits the center floor
+  // and the right minimum, so a drag never flips the frame into the drawer
+  // form (a window narrower than the breakpoint still does). The solver keeps
+  // a docked sidebar at or under this cap by construction, so the drag only
+  // ever meets it from below.
+  const sidebarMax = rightOpen && !rightDrawer
+    ? clampWidth(viewport - rightLimits.centerMin - rightLimits.rightMin, SIDEBAR_MIN, SIDEBAR_MAX)
+    : SIDEBAR_MAX
+  const sidebarMaxRef = useRef(SIDEBAR_MAX)
+  sidebarMaxRef.current = sidebarMax
   const onSidebarDrag = useCallback((dx: number) => {
-    actions.setSidebar(sidebarBase.current + dx)
+    actions.setSidebar(Math.min(sidebarBase.current + dx, sidebarMaxRef.current))
   }, [actions])
   const onDetailsDrag = useCallback((dx: number) => {
     actions.setRightWidth(right.mode, detailsBase.current - dx)
@@ -544,6 +555,7 @@ export function AppFrame({
         >
           {right.mode === 'workbench'
             ? renderSlot('workbench', {
+              open: rightOpen,
               drawer: rightDrawer,
               section: workbenchSection,
               select: (section: string, request?: string) => { actions.setWorkbenchSection(section, request) },
@@ -562,7 +574,7 @@ export function AppFrame({
         })}
       </FrameRegion>
       {/* The collapsed rail is fixed-width: no resize handle while closed. */}
-      {!rightDrawer && !sidebarCollapsed && !sidebarDrawer && <DragHandle side="sidebar" left={cols.sidebar} value={cols.sidebar} min={SIDEBAR_MIN} max={SIDEBAR_MAX} label={t('resize.sidebar')} onSet={actions.setSidebar} onStart={onSidebarStart} onDrag={onSidebarDrag} onEnd={onDragEnd} />}
+      {!rightDrawer && !sidebarCollapsed && !sidebarDrawer && <DragHandle side="sidebar" left={cols.sidebar} value={cols.sidebar} min={SIDEBAR_MIN} label={t('resize.sidebar')} onSet={actions.setSidebar} onStart={onSidebarStart} onDrag={onSidebarDrag} onEnd={onDragEnd} max={sidebarMax} />}
       {cols.details > 0 && !rightDrawer && <DragHandle side="details" left={viewport - cols.details} value={cols.details} min={rightLimits.rightMin} max={rightLimits.rightMax} label={t('resize.right')} onSet={(value) => { actions.setRightWidth(right.mode, value) }} onStart={onDetailsStart} onDrag={onDetailsDrag} onEnd={onDragEnd} onReset={onDetailsReset} />}
     </div>
   )

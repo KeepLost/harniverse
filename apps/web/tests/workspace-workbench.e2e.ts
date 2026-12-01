@@ -107,43 +107,77 @@ describe.skipIf(MODE === 'record')('web e2e: read-only Workspace workbench', () 
     expect(await frame.getAttribute('data-right-drawer')).toBeNull()
     expect(await page.getByRole('separator', { name: 'Resize right panel' }).count()).toBe(1)
 
-    const navigation = workbench.getByRole('tabpanel')
+    const navigation = workbench.locator('#workspace-workbench-navigation')
     await navigation.getByRole('button', { name: /README\.md$/ }).click()
     let preview = page.getByRole('region', { name: 'Workspace file preview' })
     await preview.getByRole('heading', { name: 'Workbench E2E' }).waitFor({ timeout: 10_000 })
+    // The document is the workbench's second pane: the navigation keeps its
+    // fixed width beside it, the preview fills the rest of the column, and
+    // nothing reaches over the conversation column between the sidebar and
+    // the workbench.
     const sidebarBox = await frame.locator(':scope > *').first().boundingBox()
-    const previewClip = preview.locator('..')
-    const enteringClipBox = await previewClip.boundingBox()
-    if (enteringClipBox === null || sidebarBox === null) throw new Error('frame surface has no layout box')
-    expect(enteringClipBox.x).toBeGreaterThanOrEqual(sidebarBox.x + sidebarBox.width - 1)
+    const workbenchBox = await workbench.boundingBox()
+    const navigationBox = await navigation.boundingBox()
+    const previewBox = await preview.boundingBox()
+    if (sidebarBox === null || workbenchBox === null || navigationBox === null || previewBox === null) {
+      throw new Error('frame surface has no layout box')
+    }
+    expect(workbenchBox.x).toBeGreaterThanOrEqual(sidebarBox.x + sidebarBox.width - 1)
+    expect(navigationBox.x).toBeGreaterThanOrEqual(workbenchBox.x - 1)
+    expect(navigationBox.width).toBeGreaterThanOrEqual(220)
+    expect(navigationBox.width).toBeLessThanOrEqual(280)
+    expect(previewBox.x).toBeGreaterThanOrEqual(navigationBox.x + navigationBox.width - 1)
+    expect(Math.abs(previewBox.x + previewBox.width - workbenchBox.x - workbenchBox.width)).toBeLessThanOrEqual(1)
+    expect(await navigation.getByRole('button', { name: /README\.md$/ }).isVisible()).toBe(true)
     await compareGoldenWhenSettled(
       WORKBENCH_PREVIEW_EXPECTED,
       () => captureStableAria(page, '[role="region"][aria-label="Workspace file preview"]', scaffold.workspaceCwd),
       MODE,
     )
+    // Widening the workbench widens the document pane; the navigation pane
+    // keeps its width, and the pane's right edge stays on the column's.
     const detailsSeparator = page.getByRole('separator', { name: 'Resize right panel' })
     await detailsSeparator.focus()
     await detailsSeparator.press('ArrowLeft')
     await expect.poll(async () => {
-      const currentSidebar = await frame.locator(':scope > *').first().boundingBox()
       const currentWorkbench = await workbench.boundingBox()
-      const currentClip = await previewClip.boundingBox()
-      if (currentSidebar === null || currentWorkbench === null || currentClip === null) return Number.POSITIVE_INFINITY
+      const currentNavigation = await navigation.boundingBox()
+      const currentPreview = await preview.boundingBox()
+      if (currentWorkbench === null || currentNavigation === null || currentPreview === null) return Number.POSITIVE_INFINITY
       return Math.max(
-        currentSidebar.x + currentSidebar.width - currentClip.x,
-        Math.abs(currentClip.x + currentClip.width - currentWorkbench.x),
+        Math.abs(currentNavigation.width - navigationBox.width),
+        Math.abs(currentPreview.x + currentPreview.width - currentWorkbench.x - currentWorkbench.width),
+        currentPreview.width - previewBox.width > 0 ? 0 : 1,
       )
     }, { timeout: 10_000 }).toBeLessThanOrEqual(1)
     await detailsSeparator.press('ArrowRight')
     await expect.poll(async () => {
-      const workbenchBox = await workbench.boundingBox()
-      const clipBox = await previewClip.boundingBox()
-      if (workbenchBox === null || clipBox === null) return Number.POSITIVE_INFINITY
-      return Math.abs(clipBox.x + clipBox.width - workbenchBox.x)
+      const currentWorkbench = await workbench.boundingBox()
+      const currentPreview = await preview.boundingBox()
+      if (currentWorkbench === null || currentPreview === null) return Number.POSITIVE_INFINITY
+      return Math.abs(currentPreview.x + currentPreview.width - currentWorkbench.x - currentWorkbench.width)
     }, { timeout: 10_000 }).toBeLessThanOrEqual(1)
-    const clipBox = await previewClip.boundingBox()
-    if (clipBox === null) throw new Error('preview clip has no settled layout box')
-    expect(clipBox.x).toBeGreaterThanOrEqual(sidebarBox.x + sidebarBox.width - 1)
+    // The sidebar drag stops at the widest sidebar that still fits the
+    // workbench (1440 - the 480 conversation floor - the 560 workbench floor
+    // = 400): the frame never flips into the drawer form on a drag.
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await expect.poll(async () => frame.getAttribute('data-right-drawer'), { timeout: 10_000 }).toBeNull()
+    const sidebarSeparator = page.getByRole('separator', { name: 'Resize sidebar' })
+    await expect.poll(async () => sidebarSeparator.getAttribute('aria-valuemax'), { timeout: 10_000 }).toBe('400')
+    const sidebarHandleBox = await sidebarSeparator.boundingBox()
+    if (sidebarHandleBox === null) throw new Error('sidebar handle has no layout box')
+    const handleX = sidebarHandleBox.x + sidebarHandleBox.width / 2
+    const handleY = sidebarHandleBox.y + sidebarHandleBox.height / 2
+    await page.mouse.move(handleX, handleY)
+    await page.mouse.down()
+    await page.mouse.move(handleX + 400, handleY, { steps: 8 })
+    await page.mouse.up()
+    expect(await frame.getAttribute('data-right-drawer')).toBeNull()
+    await expect.poll(async () => sidebarSeparator.getAttribute('aria-valuenow'), { timeout: 10_000 }).toBe('400')
+    expect(await frame.getAttribute('data-right-drawer')).toBeNull()
+    await page.setViewportSize({ width: 1680, height: 900 })
+    await sidebarSeparator.focus()
+    await sidebarSeparator.press('Home')
     await workbench.getByRole('button', { name: 'Close workspace workbench' }).click()
     await expect.poll(() => preview.count(), { timeout: 10_000 }).toBe(0)
     await page.getByRole('button', { name: 'Open workspace workbench' }).click()
@@ -253,14 +287,15 @@ describe.skipIf(MODE === 'record')('web e2e: read-only Workspace workbench', () 
     // An outside write to an open file surfaces in the preview: re-clicking
     // the tree row re-reads the tab in place (watch frames or the re-open
     // gesture both land the fresh bytes through the same silent re-read).
-    // Drawer mode swaps the tree out while the preview shows, so dismiss it
+    // A phone-width drawer gives the document the whole body, so dismiss it
     // first; the retained tab re-opens with fresh bytes on the next row click.
     await workbench.getByRole('tab', { name: 'Files', exact: true }).click()
     await navigation.getByRole('button', { name: /tracked\.ts$/ }).click()
     drawerPreview = workbench.getByRole('region', { name: 'Workspace file preview' })
     await drawerPreview.getByText('export const state = 3', { exact: false }).waitFor({ timeout: 10_000 })
-    await writeFile(join(workspace, 'tracked.ts'), 'export const state = 4\n')
+    expect(await navigation.isVisible()).toBe(false)
     await drawerPreview.getByRole('button', { name: 'Close file preview' }).click()
+    await writeFile(join(workspace, 'tracked.ts'), 'export const state = 4\n')
     await navigation.getByRole('button', { name: /tracked\.ts$/ }).click()
     drawerPreview = workbench.getByRole('region', { name: 'Workspace file preview' })
     await drawerPreview.getByText('export const state = 4', { exact: false }).waitFor({ timeout: 10_000 })

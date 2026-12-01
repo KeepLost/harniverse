@@ -76,7 +76,6 @@ function setup(options: {
     path: 'a.ts',
     kind: 'code' as const,
     active: true,
-    placement: 'overlay' as const,
     onDirtyChange,
     onRequestClose,
     ...options.owner,
@@ -311,7 +310,6 @@ describe('WorkspaceEditorDocument', () => {
         path="mix.txt"
         kind="text"
         active
-        placement="in-column"
         onDirtyChange={vi.fn()}
         onRequestClose={vi.fn()}
         machineKey="host"
@@ -414,7 +412,6 @@ describe('WorkspaceEditorDocument save lifecycle states', () => {
         path="gone.txt"
         kind="text"
         active
-        placement="in-column"
         onDirtyChange={vi.fn()}
         onRequestClose={vi.fn()}
         machineKey="host"
@@ -459,7 +456,6 @@ describe('WorkspaceEditorDocument keyboard and encoding metadata', () => {
         path="bom.ts"
         kind="code"
         active
-        placement="overlay"
         onDirtyChange={vi.fn()}
         onRequestClose={vi.fn()}
         machineKey="host"
@@ -498,7 +494,6 @@ describe('WorkspaceEditorDocument keyboard and encoding metadata', () => {
         path="c.ts"
         kind="code"
         active
-        placement="overlay"
         onDirtyChange={vi.fn()}
         onRequestClose={vi.fn()}
         machineKey="host"

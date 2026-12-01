@@ -17,7 +17,7 @@ function previewProps(overrides: Partial<Parameters<typeof WorkbenchPreview>[0]>
     tabs: [htmlTab],
     activeTabId: 'page',
     open: true,
-    placement: 'in-column' as const,
+    trapFocus: true,
     t,
     onSelect: vi.fn(),
     onClose: vi.fn(),
@@ -79,16 +79,17 @@ describe('WorkbenchPreview frame focus fence', () => {
     frame.remove()
   })
 
-  it('ignores frame keys for overlay placement, closed previews, and opaque or missing content windows', () => {
+  it('lets Tab leave the frame outside the drawer, and ignores frame keys of closed previews and opaque or missing content windows', () => {
     const onDismiss = vi.fn()
-    const view = render(<WorkbenchPreview {...previewProps({ onDismiss, placement: 'overlay' })} />)
+    const view = render(<WorkbenchPreview {...previewProps({ onDismiss, trapFocus: false })} />)
     const frame = view.container.querySelector('iframe[title="page.html"]') as HTMLIFrameElement
     fireEvent.load(frame)
+    // Docked, the browser's own Tab order applies: the pane does not contain it.
     expect(frameKeyDown(frame, 'Tab')).toBe(true)
     expect(frameKeyDown(frame, 'Escape')).toBe(false)
     expect(onDismiss).toHaveBeenCalledOnce()
 
-    view.rerender(<WorkbenchPreview {...previewProps({ onDismiss, placement: 'overlay', open: false })} />)
+    view.rerender(<WorkbenchPreview {...previewProps({ onDismiss, trapFocus: false, open: false })} />)
     fireEvent.load(frame)
     view.unmount()
 
@@ -146,11 +147,11 @@ describe('WorkbenchPreview focus management', () => {
     document.body.append(opener)
 
     const view = render(
-      <WorkbenchPreview {...previewProps({ placement: 'overlay', focusReturnPath: 'docs/page.html' })} />,
+      <WorkbenchPreview {...previewProps({ focusReturnPath: 'docs/page.html' })} />,
     )
     await waitFor(() => { expect(view.getByRole('region', { name: '工作区文件预览' })).toBeTruthy() })
     view.rerender(
-      <WorkbenchPreview {...previewProps({ placement: 'overlay', focusReturnPath: 'docs/page.html', open: false })} />,
+      <WorkbenchPreview {...previewProps({ focusReturnPath: 'docs/page.html', open: false })} />,
     )
     await waitFor(() => { expect(view.container.querySelector('[inert]')).toBeTruthy() })
     expect(document.activeElement).not.toBe(opener)
@@ -159,11 +160,11 @@ describe('WorkbenchPreview focus management', () => {
     opener.hidden = false
     opener.style.display = 'none'
     const second = render(
-      <WorkbenchPreview {...previewProps({ placement: 'overlay', focusReturnPath: 'docs/page.html' })} />,
+      <WorkbenchPreview {...previewProps({ focusReturnPath: 'docs/page.html' })} />,
     )
     await waitFor(() => { expect(second.getByRole('region', { name: '工作区文件预览' })).toBeTruthy() })
     second.rerender(
-      <WorkbenchPreview {...previewProps({ placement: 'overlay', focusReturnPath: 'docs/page.html', open: false })} />,
+      <WorkbenchPreview {...previewProps({ focusReturnPath: 'docs/page.html', open: false })} />,
     )
     expect(document.activeElement).not.toBe(opener)
     second.unmount()
@@ -179,14 +180,14 @@ describe('WorkbenchPreview focus management', () => {
     expect(activeElementDescriptor).toBeDefined()
     Object.defineProperty(document, 'activeElement', { ...activeElementDescriptor!, get: () => null, configurable: true })
     const view = render(
-      <WorkbenchPreview {...previewProps({ placement: 'overlay', focusReturnPath: 'ghost' })} />,
+      <WorkbenchPreview {...previewProps({ focusReturnPath: 'ghost' })} />,
     )
     delete (document as { activeElement?: unknown }).activeElement
 
     await waitFor(() => { expect(view.getByRole('region', { name: '工作区文件预览' })).toBeTruthy() })
     outside.focus()
     view.rerender(
-      <WorkbenchPreview {...previewProps({ placement: 'overlay', focusReturnPath: 'ghost', open: false })} />,
+      <WorkbenchPreview {...previewProps({ focusReturnPath: 'ghost', open: false })} />,
     )
     await waitFor(() => { expect(view.container.querySelector('[inert]')).toBeTruthy() })
     expect(document.activeElement).toBe(outside)
