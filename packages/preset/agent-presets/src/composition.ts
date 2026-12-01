@@ -26,7 +26,7 @@ const TOOLS_BY_PACKAGE: Readonly<Record<string, readonly string[]>> = {
   '@deepseek-ai/dsh-tool-compaction': ['context_compact'],
   '@deepseek-ai/dsh-tool-compaction-history': ['compaction_history_inspect'],
   '@deepseek-ai/dsh-tool-cordis': ['cordis_define', 'cordis_inspect_list', 'cordis_inspect_query', 'cordis_inspect_self', 'cordis_run', 'cordis_stop', 'cordis_undefine'],
-  '@deepseek-ai/dsh-tool-fs': ['edit', 'read', 'read_image', 'write'],
+  '@deepseek-ai/dsh-tool-fs': ['apply_patch', 'edit', 'read', 'read_image', 'write'],
   '@deepseek-ai/dsh-tool-fs-search': ['glob', 'grep'],
   '@deepseek-ai/dsh-tool-goal': ['create_goal', 'get_goal', 'update_goal'],
   '@deepseek-ai/dsh-tool-hooks': ['hook_add', 'hook_list', 'hook_remove'],
@@ -123,6 +123,30 @@ interface RecipeToolMember {
   readonly visible: boolean
 }
 
+/** Row config keys that switch one tool of the package on or off. */
+interface ToolSwitches {
+  search?: unknown
+  fetch?: unknown
+  applyPatch?: unknown
+}
+
+/**
+ * Whether a row's config registers one tool of its package. `tool-web` registers `web_search` and `web_fetch`
+ * only under their switches and `tool-fs` registers `apply_patch` only under `applyPatch`; every other tool
+ * registers whenever its row loads.
+ * @param row - the recipe's source or canonical row.
+ * @param name - a tool the package registers.
+ * @returns whether the tool is registered under this row.
+ */
+function registered(row: EntryOptions, name: string): boolean {
+  const config = row.config as ToolSwitches | undefined
+  if (row.name === '@deepseek-ai/dsh-tool-web') {
+    return name === 'web_search' ? config?.search === true : name === 'web_fetch' ? config?.fetch === true : false
+  }
+  if (row.name === '@deepseek-ai/dsh-tool-fs') return name !== 'apply_patch' || config?.applyPatch === true
+  return true
+}
+
 function toolsOf(row: EntryOptions): RecipeToolMember[] {
   if (row.group && Array.isArray(row.config)) return row.config.flatMap(child => toolsOf(child as EntryOptions))
   if (row.name === '@deepseek-ai/dsh-tool-subagent') {
@@ -138,13 +162,9 @@ function toolsOf(row: EntryOptions): RecipeToolMember[] {
       ...config?.enableChildProfileList === true ? [{ name: 'child_profile_list', visible }] : [],
     ]
   }
-  const config = row.config as { search?: unknown; fetch?: unknown } | undefined
   return [...TOOLS_BY_PACKAGE[row.name] ?? []].map(name => ({
     name,
-    visible: row.disabled !== true
-      && (row.name !== '@deepseek-ai/dsh-tool-web'
-        || name === 'web_search' && config?.search === true
-        || name === 'web_fetch' && config?.fetch === true),
+    visible: row.disabled !== true && registered(row, name),
   }))
 }
 
@@ -204,6 +224,12 @@ function rowWithMemberSelection(
       ...(configured.config as Record<string, unknown> | undefined),
       enableChildProfileDefine: visible.has('child_profile_define'),
       enableChildProfileList: visible.has('child_profile_list'),
+    }
+  }
+  if (configured.name === '@deepseek-ai/dsh-tool-fs') {
+    configured.config = {
+      ...(configured.config as Record<string, unknown> | undefined),
+      applyPatch: visible.has('apply_patch'),
     }
   }
   if (tools.length > 0) configured.disabled = !tools.some(name => visible.has(name))

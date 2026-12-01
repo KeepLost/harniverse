@@ -136,7 +136,9 @@ describe('Agent Profile composition recipes', () => {
   it('describes built-in tools and Profile-safe persona configuration without mounting plugins', async () => {
     const catalog = await compositionCatalog([shippedPreset('standard')], 'standard')
     const filesystem = catalog.descriptors.find(entry => entry.id === 'plugin:tool-fs')
-    expect(filesystem?.members?.map(member => member.name)).toEqual(['edit', 'read', 'read_image', 'write'])
+    expect(filesystem?.members?.map(member => member.name)).toEqual(['apply_patch', 'edit', 'read', 'read_image', 'write'])
+    // The shipped presets turn `applyPatch` on, so every filesystem member is visible by default here.
+    expect(filesystem?.members?.every(member => member.defaultVisible)).toBe(true)
     const delegation = catalog.descriptors.find(entry => entry.id === 'plugin:delegation')
     expect(delegation?.members?.filter(member => member.defaultVisible).map(member => member.name)).toEqual(expect.arrayContaining([
       'subagent', 'child_profile_define', 'child_profile_list',
@@ -193,6 +195,32 @@ describe('Agent Profile composition recipes', () => {
         searchTimeoutMs: 60000,
       },
     })
+  })
+
+  it('lists apply_patch only under the row switch and compiles its visibility into applyPatch', async () => {
+    const plain = await written('plain-fs', ['- id: tool-fs', "  name: '@deepseek-ai/dsh-tool-fs'", ''].join('\n'))
+    const catalog = await compositionCatalog([shippedPreset('standard'), plain], 'plain-fs')
+    const filesystem = catalog.descriptors.find(descriptor => descriptor.id === 'plugin:tool-fs')
+    expect(filesystem?.members?.map(member => [member.name, member.defaultVisible])).toEqual([
+      ['apply_patch', false], ['edit', true], ['read', true], ['read_image', true], ['write', true],
+    ])
+
+    const entries = catalog.descriptors.map((descriptor): CapabilityCatalogEntry => {
+      const base = selected(descriptor)
+      if (descriptor.id !== 'plugin:tool-fs') return base
+      if (descriptor.members === undefined) throw new Error('tool-fs recipe must declare members')
+      return {
+        ...base,
+        memberSelection: 'custom',
+        memberEntries: descriptor.members.map(member => ({
+          ...member,
+          visible: member.name !== 'apply_patch',
+        })),
+      }
+    })
+    const patches = compositionPatches(catalog, entries)
+
+    expect(patches).toContainEqual({ id: 'tool-fs', config: { applyPatch: false } })
   })
 
   it('mounts only the selected Child Profile management member', async () => {

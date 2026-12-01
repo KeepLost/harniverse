@@ -32,6 +32,7 @@ const FILE_REFERENCE_PROMPT = fileURLToPath(new URL(
  * Note owns the rationale and its sources.
  */
 const EXPECTED_TOOLS = [
+  'apply_patch',
   'artifact_read',
   'ask_user_question',
   'bash',
