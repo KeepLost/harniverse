@@ -210,13 +210,20 @@ describe('AppFrame', () => {
     // The named view renders with its active owner share.
     expect(getByTestId('center-view-content')).toBeTruthy()
     const call = slotCalls.find(c => c.key === 'center.view')
-    expect(call?.props).toEqual({ active: true })
+    expect(call?.props).toEqual({ active: true, workbenchOpen: false })
 
-    // An opener's request rides the same owner share.
+    // An opener's request rides the same owner share, and so does the
+    // workbench's visibility: a view working beside the workbench (the
+    // document view) offers its own toggle for the column.
     act(() => { instance.actions.setCenterView('schedules', 'https://example.test/') })
     rerenderFrame()
     expect(slotCalls.filter(c => c.key === 'center.view').at(-1)?.props)
-      .toEqual({ active: true, request: 'https://example.test/' })
+      .toEqual({ active: true, workbenchOpen: false, request: 'https://example.test/' })
+    act(() => { instance.actions.openWorkbench() })
+    expect(slotCalls.filter(c => c.key === 'center.view').at(-1)?.props)
+      .toEqual({ active: true, workbenchOpen: true, request: 'https://example.test/' })
+    act(() => { instance.actions.closeWorkbench() })
+    expect(slotCalls.filter(c => c.key === 'center.view').at(-1)?.props).toMatchObject({ workbenchOpen: false })
 
     // Clearing returns to the live conversation.
     act(() => { instance.actions.setCenterView(undefined) })
@@ -432,13 +439,13 @@ describe('AppFrame', () => {
   it('switches the physical right region to the workbench with its own width', () => {
     const { frame, instance, slotCalls, getByTestId, queryByTestId } = mountFrame()
     act(() => { instance.actions.openWorkbench() })
-    expect(tracks(frame)).toEqual([280, 880])
-    expect(frame.style.getPropertyValue('--dsh-frame-right-width')).toBe('880px')
+    expect(tracks(frame)).toEqual([280, 360])
+    expect(frame.style.getPropertyValue('--dsh-frame-right-width')).toBe('360px')
     expect(getByTestId('workbench-content')).toBeTruthy()
     expect(queryByTestId('details-content')).toBeNull()
     expect(frame.getAttribute('data-right-mode')).toBe('workbench')
     expect(slotCalls.filter(call => call.key === 'workbench').at(-1)?.props).toEqual({
-      open: true, drawer: false, section: 'files', select: expect.any(Function) as (section: string) => void, request: undefined,
+      drawer: false, section: 'files', select: expect.any(Function) as (section: string) => void, request: undefined,
     })
     expect(slotCalls.filter(call => call.key === 'shell.overlay').at(-1)?.props).toEqual({
       rightMode: 'workbench',
@@ -451,22 +458,53 @@ describe('AppFrame', () => {
     expect(column?.getAttribute('aria-hidden')).toBe('true')
   })
 
+  it('docks the navigation-width workbench on a laptop viewport that the wide body turned into a drawer', () => {
+    frameWidth = 1200
+    const { frame, instance } = mountFrame()
+    act(() => { instance.actions.openWorkbench() })
+    expect(frame.hasAttribute('data-right-drawer')).toBe(false)
+    expect(tracks(frame)).toEqual([280, 360])
+  })
+
+  it('shows a contributed section at the wide default until the operator drags, and keeps a dragged width for every section', () => {
+    frameWidth = 1680
+    const { frame, instance } = mountFrame()
+    act(() => { instance.actions.openWorkbench() })
+    expect(tracks(frame)).toEqual([280, 360])
+    // The terminal needs the room the tree does not.
+    act(() => { instance.actions.setWorkbenchSection('terminal') })
+    expect(tracks(frame)).toEqual([280, 760])
+    act(() => { instance.actions.setWorkbenchSection('files') })
+    expect(tracks(frame)).toEqual([280, 360])
+    // A drag is the operator's answer for the whole column.
+    act(() => { instance.actions.setRightWidth('workbench', 600) })
+    act(() => { instance.actions.setWorkbenchSection('terminal') })
+    expect(tracks(frame)).toEqual([280, 600])
+    act(() => { instance.actions.setWorkbenchSection('files') })
+    expect(tracks(frame)).toEqual([280, 600])
+    // The handle's reset returns to the per-section defaults.
+    const right = frame.querySelectorAll('[role="separator"]')[1]!
+    fireEvent.doubleClick(right)
+    expect(tracks(frame)).toEqual([280, 360])
+  })
+
   it('caps the sidebar drag at the widest width that still fits the docked right occupant', () => {
-    frameWidth = 1440 // 1440 - 480 (workbench center floor) - 560 (workbench min) = 400
+    // 1440 - 480 (workbench center floor) - 280 (workbench min) = 680 sits above SIDEBAR_MAX, so the contract ceiling holds.
+    frameWidth = 1440
     const { frame, instance } = mountFrame()
     act(() => { instance.actions.openWorkbench() })
     const sidebar = frame.querySelectorAll('[role="separator"]')[0]!
-    expect(sidebar.getAttribute('aria-valuemax')).toBe('400')
+    expect(sidebar.getAttribute('aria-valuemax')).toBe(String(SIDEBAR_MAX))
     const handles = frame.querySelectorAll('[class*="handle"]')
     drag(handles[0]!, 280, 450)
     // The drag stops at the cap: the workbench stays docked instead of flipping into the drawer.
-    expect(tracks(frame)).toEqual([400, 560])
+    expect(tracks(frame)).toEqual([SIDEBAR_MAX, 360])
     expect(frame.hasAttribute('data-right-drawer')).toBe(false)
     fireEvent.keyDown(sidebar, { key: 'End' })
-    expect(tracks(frame)[0]).toBe(400)
+    expect(tracks(frame)[0]).toBe(SIDEBAR_MAX)
     // Dragging back toward the contract range is free.
-    drag(handles[0]!, 400, 330)
-    expect(tracks(frame)[0]).toBe(330)
+    drag(handles[0]!, SIDEBAR_MAX, SIDEBAR_MAX - 90)
+    expect(tracks(frame)[0]).toBe(SIDEBAR_MAX - 90)
   })
 
   it('keeps the contract sidebar ceiling when the details panel is the docked occupant', () => {
@@ -500,7 +538,7 @@ describe('AppFrame', () => {
     expect(instance.getSnapshot().rightByAccount['workspace-a']).toMatchObject({ mode: 'workbench', open: true })
     expect(Object.keys(instance.getSnapshot().rightByAccount)
       .some(account => account.startsWith(PROVISIONAL_RIGHT_ACCOUNT_PREFIX))).toBe(false)
-    expect(tracks(frame)).toEqual([280, 880])
+    expect(tracks(frame)).toEqual([280, 360])
   })
 
   it('accounts a cwd-matched Session to its Workspace right-panel preference', () => {
@@ -516,7 +554,7 @@ describe('AppFrame', () => {
 
     act(() => { instance.actions.openWorkbench() })
 
-    expect(tracks(frame)).toEqual([280, 880])
+    expect(tracks(frame)).toEqual([280, 360])
     expect(instance.getSnapshot().activeRightAccount).toBe('workspace-a')
     expect(instance.getSnapshot().rightByAccount['workspace-a']).toMatchObject({ mode: 'workbench', open: true })
     expect(instance.getSnapshot().rightByAccount['']).toBeUndefined()
@@ -551,7 +589,7 @@ describe('AppFrame', () => {
   })
 
   it('renders the workbench as a full-frame drawer below its breakpoint without changing width', () => {
-    frameWidth = 1200
+    frameWidth = 1030
     const { frame, instance, slotCalls, getByRole, getByTestId } = mountFrame()
     getByTestId('sidebar-content').focus()
     act(() => { instance.actions.openWorkbench() })
@@ -559,9 +597,9 @@ describe('AppFrame', () => {
     expect(frame.style.getPropertyValue('--dsh-frame-right-width')).toBe('0px')
     expect(frame.hasAttribute('data-right-drawer')).toBe(true)
     expect(getByTestId('workbench-content').parentElement?.hasAttribute('data-right-drawer')).toBe(true)
-    expect(instance.getSnapshot().rightByAccount['']?.widths.workbench).toBe(880)
+    expect(instance.getSnapshot().rightByAccount['']?.widths.workbench).toBe(360)
     expect(slotCalls.filter(call => call.key === 'workbench').at(-1)?.props).toEqual({
-      open: true, drawer: true, section: 'files', select: expect.any(Function) as (section: string) => void, request: undefined,
+      drawer: true, section: 'files', select: expect.any(Function) as (section: string) => void, request: undefined,
     })
     expect(slotCalls.filter(call => call.key === 'shell.overlay').at(-1)?.props).toEqual({
       rightMode: 'workbench',
@@ -588,7 +626,7 @@ describe('AppFrame', () => {
   })
 
   it('closes a drawer on Escape after its focused descendant loses focus', () => {
-    frameWidth = 1200
+    frameWidth = 1030
     const { frame, instance, getByRole } = mountFrame()
     act(() => { instance.actions.openWorkbench() })
     getByRole('button', { name: 'Workbench first' }).blur()
@@ -604,7 +642,7 @@ describe('AppFrame', () => {
     act(() => { instance.actions.openWorkbench() })
     getByRole('button', { name: 'Workbench first' }).focus()
 
-    frameWidth = 1200
+    frameWidth = 1030
     act(() => { fireResize?.(); vi.advanceTimersByTime(20) })
     const dialog = getByRole('dialog', { name: '工作区工作台' })
     fireEvent.keyDown(dialog, { key: 'Escape' })

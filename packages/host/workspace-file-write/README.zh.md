@@ -2,17 +2,18 @@
 
 中文 | [English](README.md)
 
-`ctx.workspaceFileWrite` 是工作台预览编辑占用者背后的 Host Remote：面向工作区（Workspace）作用域、要求 `harniverse.operate` 能力的文件 open/stat/save 与独占创建（文件和目录），服务用户发起的编辑。它与只读的 `workspace.files.*` 检查 API 相互独立组合——缺少本包（或浏览器侧的 `dsh-client-ui-workspace-editor` 行）时，工作台预览保持只读。
+`ctx.workspaceFileWrite` 是工作台预览编辑占用者背后的 Host Remote：面向工作区（Workspace）作用域、要求 `harniverse.operate` 能力的文件 open/stat/save、独占创建（文件和目录）与重命名，服务用户发起的编辑。它与只读的 `workspace.files.*` 检查 API 相互独立组合——缺少本包（或浏览器侧的 `dsh-client-ui-workspace-editor` 行）时，工作台预览保持只读。
 
 ## 服务面
 
-五个方法都以注册 Workspace 的 id 寻址（从不使用 Session），经 Typert 网关在共享 `/api` RPC 通道上暴露为 `workspaceFileWrite/open`、`/stat`、`/save`、`/createFile`、`/createDirectory`。
+六个方法都以注册 Workspace 的 id 寻址（从不使用 Session），经 Typert 网关在共享 `/api` RPC 通道上暴露为 `workspaceFileWrite/open`、`/stat`、`/save`、`/createFile`、`/createDirectory`、`/rename`。
 
 - **`open(workspaceId, path)`** 完整读取注册 Workspace 根内一个常规文件：≤ 1 MiB、能通过共享 codec 的有序候选链解码、单一换行风格。内容以 LF 规范化返回，附 `FsVersion` 基线与 `{encoding, encodingSource, bom, eol}` 决策。拒绝均为类型化拒绝：混合换行（`mixed-eol`）、不可解码/二进制（`not-text`）、超限（`too-large`）、路径含符号链接（`symlink`）、`.git` 路径段（`git-dir`）、越界（`path-invalid`）、缺失或非常规文件（`not-found`、`not-regular`）。
 - **`stat(workspaceId, path)`** 返回文件权威的 `FsVersion` 或 `absent`。watch 推送的 change 帧版本是另一种格式，绝不可与之比较。
 - **`save(workspaceId, path, { content, baseVersion, saveId })`** 经 `ctx.fs.writeText` 以 `replaceIfVersion` 写入，因此继承本地后端的按 target 锁（与 Agent 工具共享）、私有暂存、原子发布与 mode/DACL 保留。文件已被改动时以 `stale-version` 连同当前版本拒绝；原编码无法表示的字符以 `unmappable` 连同行列位置拒绝——绝不写入 `?` 字节。编码、BOM 与换行风格在 CAS 窗口内从磁盘文件重新推导（绝不采信线缆传值），并按原样写回。
 - **`createFile(workspaceId, path)`** 独占创建一个空文本文件：缺失的中间目录逐段校验并创建，最终条目经 `ctx.fs.writeText` 以 `createIfAbsent` 发布（同样的按 target 锁、私有暂存与原子不替换发布；POSIX 上经暂存原语以仅属主权限发布新文件），并在应答 `{ created: true }` 前以不跟随符号链接的描述符复核。最终条目已被任何对象（文件、目录或符号链接）占用时以 `exists` 拒绝；绝不截断或覆盖任何既有内容。
 - **`createDirectory(workspaceId, path)`** 创建一个目录（中间目录的逐段创建与校验同上），语义严格而非 mkdir -p 幂等：最终条目已被任何对象占用即以 `exists` 拒绝，创建后的目录同样经复核后才应答。
+- **`rename(workspaceId, path, newPath)`** 重命名或移动一个常规文本文件：源路径按 `open` 的规则解析，目标路径按 `createFile` 的规则解析（缺失的中间目录逐段创建，任何既有对象以 `exists` 拒绝，指向源自身以 `path-invalid` 拒绝），移动经由 `ctx.fs.moveFile` 在 `createIfAbsent` 下完成，因此两条路径按 canonical 顺序加锁，发布的字节复现源文件的编码与字节序标记，并且只有在目标发布之后才移除源（应答 `{ renamed: true }`）。无法解码的源以 `not-text` 拒绝；被并发写入者改动或移除的源以 `changed` 拒绝。
 
 `saveId` 是调用方铸造的幂等标识，弥补 Typert 路径缺失的 mutate 语义：同一 `saveId` 的重试请求回放已记录的结果而不再次写入（128 条结果的 FIFO 上界）。
 
@@ -22,7 +23,7 @@
 
 ## 事件与 Agent 提示
 
-每次提交的保存在写入选定点发出 `workspace-file/saved { workspaceId, path, version, bytes }`。本包同时监听该事件，向 canonical cwd 等于该 Workspace 路径的每个活动会话注入一条非唤醒、仅含路径的提示（每次保存至多 32 个会话；同一会话同一路径 10 秒内至多一条）。冷会话不收到；恢复的会话在其下一次认领时看到提示。创建操作不发出事件也不注入提示——创建不是编辑，工作区 watch 推送会自行报告新条目。
+每次提交的保存在写入选定点发出 `workspace-file/saved { workspaceId, path, version, bytes }`。本包同时监听该事件，向 canonical cwd 等于该 Workspace 路径的每个活动会话注入一条非唤醒、仅含路径的提示（每次保存至多 32 个会话；同一会话同一路径 10 秒内至多一条）。冷会话不收到；恢复的会话在其下一次认领时看到提示。创建与重命名不发出事件也不注入提示——二者都不是编辑，工作区 watch 推送会自行报告变动的条目。
 
 ## Model Experience
 
@@ -52,3 +53,4 @@ The user saved an edit to "src/main.ts" in the workbench editor. Your earlier vi
 - **提示插件不可单独组合** — 保存提示监听器随本包发布；希望"静默保存"的组合无法在移除 Remote 的同时保留它（调研的 D6 倾向独立的 `workspace-edit-notice` 插件）。
 - **远端版本错位** — 组合早于本包的远端 Host 会应答 `service-unavailable`；客户端占用者退回只读回退而不是假设两端同版本。
 - **SSH 执行世界** — 工作台编辑的是 Host 本地注册目录；执行世界为 `fs-ssh` 的会话在同名路径下写的是另一个文件系统。
+- **重命名是一次文本移动** — `rename` 经由 `ctx.fs.moveFile`，后者会对源解码再编码，因此无法解码的（二进制）文件以 `not-text` 拒绝而不会移动；在 `dsh-fs` 接缝上增加按字节保留的 `rename` 动词是升级路径。重命名不向 Agent 注入提示，之后向旧路径写入的 Agent 会把该文件重新创建出来；在大小写不敏感的文件系统上，仅改变大小写的重命名（`A.md` 到 `a.md`）会撞上源自身并以 `exists` 拒绝。

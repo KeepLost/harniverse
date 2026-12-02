@@ -185,17 +185,13 @@ export interface WorkspaceWorkbenchAccount {
   expandedDirectories: Record<string, boolean>
   tabs: WorkbenchTab[]
   activeTabId: string | null
-  /**
-   * Whether the preview surface is revealed. Closing it retains the tabs, so
-   * reopening a file returns to the same set rather than reloading it.
-   */
-  previewOpen: boolean
-  /** Per-tab surface choice shared by both preview placements; a tab without an entry shows its preview. */
+  /** Per-tab surface choice of the document view; a tab without an entry shows its preview. */
   previewMode: Record<string, WorkbenchPreviewMode>
   /**
-   * Tabs whose editor occupant holds unsaved edits. Both placements read and
-   * write it, so the close confirmation and the stale-preview notice agree
-   * while the editor is unmounted (Preview mode, another tab, the other placement).
+   * Tabs whose editor occupant holds unsaved edits. The workbench and the
+   * document view both read it, so the close confirmation and the
+   * stale-preview notice agree while the editor is unmounted (Preview mode,
+   * another tab, a closed document view).
    */
   documentDirty: Record<string, true>
   search: WorkbenchSearch
@@ -235,8 +231,9 @@ type WorkspaceWorkbenchActions = {
   updateTab: (draft: WorkspaceWorkbenchState, workspaceId: string, tab: WorkbenchTab) => void
   selectTab: (draft: WorkspaceWorkbenchState, workspaceId: string, tabId: string) => void
   closeTab: (draft: WorkspaceWorkbenchState, workspaceId: string, tabId: string) => void
+  /** Carry the open tab of a renamed file over to its new path and title. */
+  renameFileTab: (draft: WorkspaceWorkbenchState, workspaceId: string, oldPath: string, newPath: string, title: string) => void
   setSearch: (draft: WorkspaceWorkbenchState, workspaceId: string, value: WorkbenchSearch) => void
-  setPreviewOpen: (draft: WorkspaceWorkbenchState, workspaceId: string, open: boolean) => void
   setPreviewMode: (draft: WorkspaceWorkbenchState, workspaceId: string, tabId: string, mode: WorkbenchPreviewMode) => void
   setDocumentDirty: (draft: WorkspaceWorkbenchState, workspaceId: string, tabId: string, dirty: boolean) => void
   setGitArea: (draft: WorkspaceWorkbenchState, workspaceId: string, area: WorkbenchGitArea) => void
@@ -253,7 +250,6 @@ function defaultWorkbenchAccount(): WorkspaceWorkbenchAccount {
     expandedDirectories: { '': true },
     tabs: [],
     activeTabId: null,
-    previewOpen: false,
     previewMode: {},
     documentDirty: {},
     search: emptyWorkbenchSearch(),
@@ -312,7 +308,6 @@ export function createWorkspaceWorkbenchStore(): EngineStoreHandle<WorkspaceWork
         account.documentDirty = Object.fromEntries(
           Object.entries(account.documentDirty).filter(([tabId]) => openTabIds.has(tabId)),
         )
-        if (account.tabs.length === 0) account.previewOpen = false
         if (account.activeTabId !== null && !account.tabs.some(tab => tab.id === account.activeTabId)) {
           account.activeTabId = account.tabs.at(-1)?.id ?? null
         }
@@ -340,8 +335,6 @@ export function createWorkspaceWorkbenchStore(): EngineStoreHandle<WorkspaceWork
         if (index === -1) account.tabs.push(tab)
         else account.tabs[index] = tab
         account.activeTabId = tab.id
-        // Opening a document is the gesture that reveals the preview surface.
-        account.previewOpen = true
       },
       updateTab: (d, workspaceId, tab) => {
         const account = workbenchAccount(d, workspaceId)
@@ -349,9 +342,7 @@ export function createWorkspaceWorkbenchStore(): EngineStoreHandle<WorkspaceWork
         if (index !== -1) account.tabs[index] = tab
       },
       selectTab: (d, workspaceId, tabId) => {
-        const account = workbenchAccount(d, workspaceId)
-        account.activeTabId = tabId
-        account.previewOpen = true
+        workbenchAccount(d, workspaceId).activeTabId = tabId
       },
       closeTab: (d, workspaceId, tabId) => {
         const account = workbenchAccount(d, workspaceId)
@@ -363,12 +354,24 @@ export function createWorkspaceWorkbenchStore(): EngineStoreHandle<WorkspaceWork
         if (account.activeTabId === tabId) {
           account.activeTabId = account.tabs[Math.min(index, account.tabs.length - 1)]?.id ?? null
         }
-        // The last tab closing retires the surface: an empty preview covering
-        // the conversation would be chrome with nothing to show.
-        if (account.tabs.length === 0) account.previewOpen = false
+      },
+      renameFileTab: (d, workspaceId, oldPath, newPath, title) => {
+        const account = workbenchAccount(d, workspaceId)
+        const oldId = `file:${oldPath}`
+        const newId = `file:${newPath}`
+        const tab = account.tabs.find(entry => entry.id === oldId)
+        if (tab === undefined) return
+        account.tabs[account.tabs.indexOf(tab)] = { ...tab, id: newId, path: newPath, title }
+        const mode = account.previewMode[oldId]
+        if (mode !== undefined) {
+          account.previewMode = { ...omitKey(account.previewMode, oldId), [newId]: mode }
+        }
+        if (account.documentDirty[oldId] === true) {
+          account.documentDirty = { ...omitKey(account.documentDirty, oldId), [newId]: true }
+        }
+        if (account.activeTabId === oldId) account.activeTabId = newId
       },
       setSearch: (d, workspaceId, value) => { workbenchAccount(d, workspaceId).search = value },
-      setPreviewOpen: (d, workspaceId, open) => { workbenchAccount(d, workspaceId).previewOpen = open },
       setPreviewMode: (d, workspaceId, tabId, mode) => { workbenchAccount(d, workspaceId).previewMode[tabId] = mode },
       setDocumentDirty: (d, workspaceId, tabId, dirty) => {
         const account = workbenchAccount(d, workspaceId)

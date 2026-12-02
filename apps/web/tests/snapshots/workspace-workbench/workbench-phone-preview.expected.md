@@ -1,7 +1,9 @@
 - region "Workspace file preview":
+  - button "Workspace file tree":
+    - img
   - tablist "Open workspace files":
-    - tab "README.md"
-    - button "Close README.md":
+    - tab "HANDBOOK.md" [selected]
+    - button "Close HANDBOOK.md":
       - img
     - tab "guide.md"
     - button "Close guide.md":
@@ -9,14 +11,19 @@
     - tab "tracked.ts"
     - button "Close tracked.ts":
       - img
-    - tab "tracked.ts · changed" [selected]
+    - tab "tracked.ts · changed"
     - button "Close tracked.ts · changed":
       - img
-  - tabpanel "tracked.ts · changed":
-    - text: ⁨tracked.ts⁩
+  - tabpanel "HANDBOOK.md":
+    - text: ⁨HANDBOOK.md⁩
+    - button "Open this file in the default application":
+      - img
     - button "Close file preview":
       - img
-    - text: diff --git a/tracked.ts b/tracked.ts index 81a1053..e498ce2 100644 --- a/tracked.ts +++ b/tracked.ts @@ -1 +1 @@ -export const state = 2 +export const state = 3
+    - article:
+      - heading "Workbench E2E" [level=1]
+      - paragraph: Authenticated preview.
+    - text: "Encoding: utf-8 · LF"
     - combobox "Reopen with encoding":
       - option "Auto-detect" [selected]
       - option "UTF-8"
@@ -27,3 +34,4 @@
       - option "EUC-KR"
       - option "Windows-1251"
       - option "Windows-1252"
+    - text: 40 B

@@ -21,7 +21,8 @@ import {
   WORKBENCH_DRAWER_BREAKPOINT, WORKBENCH_MAX, WORKBENCH_MIN,
 } from './columns.ts'
 import {
-  PROVISIONAL_RIGHT_ACCOUNT_PREFIX, rightPreferenceFor, UNGROUPED_RIGHT_ACCOUNT, type createLayoutStore,
+  PROVISIONAL_RIGHT_ACCOUNT_PREFIX, rightPreferenceFor, UNGROUPED_RIGHT_ACCOUNT, workbenchWidthFor,
+  type createLayoutStore,
 } from './stores.ts'
 import css from './AppFrame.module.css'
 
@@ -379,7 +380,11 @@ export function AppFrame({
   const rightLimits = right.mode === 'workbench'
     ? { centerMin: WORKBENCH_CENTER_MIN, rightMin: WORKBENCH_MIN, rightMax: WORKBENCH_MAX }
     : { centerMin: 640, rightMin: DETAILS_MIN, rightMax: DETAILS_MAX }
-  const preferredRightWidth = rightOpen ? right.widths[right.mode] : 0
+  // A navigation section shows at the narrow default, a contributed one
+  // (browser, terminal) at the wide default, until the operator drags.
+  const preferredRightWidth = rightOpen
+    ? (right.mode === 'workbench' ? workbenchWidthFor(right, panels.workbenchSection) : right.widths.details)
+    : 0
   const dockedCols = computeColumns(viewport, sidebarPreference, preferredRightWidth, rightLimits)
   const rightDrawer = rightOpen && (
     viewport < (right.mode === 'workbench' ? WORKBENCH_DRAWER_BREAKPOINT : DETAILS_DRAWER_BREAKPOINT)
@@ -541,7 +546,11 @@ export function AppFrame({
             <FrameRegion className={css.centerViewLayer} blocked={rightDrawer}>
               {renderSlot(
                 'center.view',
-                { active: true, ...(panels.centerViewRequest === undefined ? {} : { request: panels.centerViewRequest }) },
+                {
+                  active: true,
+                  workbenchOpen: rightOpen && right.mode === 'workbench',
+                  ...(panels.centerViewRequest === undefined ? {} : { request: panels.centerViewRequest }),
+                },
                 { only: centerView },
               )}
             </FrameRegion>
@@ -555,7 +564,6 @@ export function AppFrame({
         >
           {right.mode === 'workbench'
             ? renderSlot('workbench', {
-              open: rightOpen,
               drawer: rightDrawer,
               section: workbenchSection,
               select: (section: string, request?: string) => { actions.setWorkbenchSection(section, request) },

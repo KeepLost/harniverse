@@ -41,9 +41,15 @@
       - button "TS added.ts"
       - button "Open “added.ts” in the default application":
         - img
-      - button "MD README.md"
-      - button "Open “README.md” in the default application":
+      - button "File actions for “added.ts”":
+        - img
+      - button "MD HANDBOOK.md"
+      - button "Open “HANDBOOK.md” in the default application":
+        - img
+      - button "File actions for “HANDBOOK.md”":
         - img
       - button "TS tracked.ts"
       - button "Open “tracked.ts” in the default application":
+        - img
+      - button "File actions for “tracked.ts”":
         - img

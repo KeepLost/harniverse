@@ -1,15 +1,13 @@
-/* Read-only Workspace workbench.
+/* Workspace workbench: the navigation column.
  *
  * Geometry follows the sidebar's own cell spec (rows/Rows.module.css): 34px
  * rows, radius 8, a 22px indent step, and hover fills from the interactive
  * tokens — the two surfaces sit side by side, so their rhythms must agree.
  *
- * Navigation sections are peer tabs along the top edge. Below them the body
- * holds two panes: the section's navigation (tree, search, Git) and, while a
- * document is open, the document preview beside it (see
- * WorkbenchPreview.module.css). The navigation pane keeps a fixed width and
- * the preview takes the rest, so opening a file never touches the
- * conversation column and the tree stays reachable beside its document.
+ * Navigation sections are peer tabs along the top edge; below them the body
+ * holds the showing section's navigation (tree, search, Git). A file the
+ * tree opens renders in the document view in the center column (see
+ * WorkbenchPreview.module.css), never inside this column.
  *
  * The workbench paints no surface of its own: the layout's details column
  * wrapper owns it (--dsw-surface-pane, opaque in drawer mode), so a
@@ -28,21 +26,6 @@
      selector's l2 surface family for a consistent scrollbar pair. */
   --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
   --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
-}
-
-/* The body row: one full-width pane until a document opens, then the
-   navigation pane at a fixed width beside the document preview. */
-.body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-}
-
-.root[data-preview] > .body {
-  grid-template-columns: 280px minmax(0, 1fr);
 }
 
 .header {
@@ -171,6 +154,7 @@
   display: flex;
   min-width: 0;
   min-height: 0;
+  flex: 1;
   flex-direction: column;
 }
 
@@ -240,16 +224,23 @@
   white-space: nowrap;
 }
 
-/* File rows carry a trailing open-external action revealed on hover and
-   keyboard focus; the wrapper keeps the action inside the row's hit area. */
+/* File rows carry trailing actions (open external, the file menu) revealed
+   on hover and keyboard focus; the wrapper keeps them inside the row's hit
+   area and shields their clicks from the row's own open. */
 .treeRowWrap {
   position: relative;
 }
 
-.treeRowAction {
+.treeRowActions {
   position: absolute;
   top: 50%;
   right: 6px;
+  display: inline-flex;
+  gap: 2px;
+  transform: translateY(-50%);
+}
+
+.treeRowAction {
   display: inline-grid;
   width: 24px;
   height: 24px;
@@ -262,7 +253,6 @@
   background: transparent;
   cursor: pointer;
   opacity: 0;
-  transform: translateY(-50%);
   transition: background var(--ds-transition-duration-fast) var(--ds-ease-in-out),
     color var(--ds-transition-duration-fast) var(--ds-ease-in-out),
     opacity var(--ds-transition-duration-fast) var(--ds-ease-in-out);
@@ -940,30 +930,5 @@
 
   .sectionTab {
     padding: 0 8px;
-  }
-}
-
-/* The navigation pane yields first when the column narrows: 220px leaves the
-   preview a useful width at the column's floor. */
-@container workbench (max-width: 619px) {
-  .root[data-preview] > .body {
-    grid-template-columns: 220px minmax(0, 1fr);
-  }
-}
-
-/* A phone-width region cannot hold two panes: the preview replaces the
-   navigation outright (its close control returns to the tree), the way the
-   drawer presented a document before the two-pane body. */
-@container workbench (max-width: 479px) {
-  .root[data-preview] > .body {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .root[data-preview] > .body > .navigator {
-    display: none;
-  }
-
-  .root[data-preview] > .body > [data-preview-host] {
-    border-left: 0;
   }
 }

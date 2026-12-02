@@ -112,29 +112,30 @@ describe('WorkspaceBrowser.module.css list fade', () => {
   })
 })
 
-describe('WorkspaceWorkbench.module.css two-pane body', () => {
-  it('splits the body into a 280px navigation pane and the document once a preview shows', () => {
-    const body = declarations(WORKBENCH, '.body')
-    expect(body.get('display')).toBe('grid')
-    expect(body.get('grid-template-columns')).toBe('minmax(0, 1fr)')
-    expect(body.has('background')).toBe(false)
-    // The frame-independent rule (container queries below narrow it further).
+describe('WorkspaceWorkbench.module.css navigation column', () => {
+  it('gives the whole column to the navigation: no split, no data-preview state', () => {
     const css = readFileSync(fileURLToPath(new URL(WORKBENCH, import.meta.url)), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ' ')
-    const split = (columns: string): RegExp => new RegExp(`\\.root\\[data-preview\\] > \\.body \\{\\s*grid-template-columns: ${columns};`)
-    expect(css).toMatch(split('280px minmax\\(0, 1fr\\)'))
-    const narrowed = (max: number, columns: string): RegExp => (
-      new RegExp(`@container workbench \\(max-width: ${String(max)}px\\) \\{\\s*\\.root\\[data-preview\\] > \\.body \\{\\s*grid-template-columns: ${columns};`)
-    )
-    expect(css).toMatch(narrowed(619, '220px minmax\\(0, 1fr\\)'))
-    expect(css).toMatch(narrowed(479, 'minmax\\(0, 1fr\\)'))
+    expect(css).not.toMatch(/\.body\s*\{/)
+    expect(css).not.toMatch(/data-preview/)
+    expect(declarations(WORKBENCH, '.navigator').get('flex')).toBe('1')
+  })
+
+  it('seats the file-row actions in one hover-revealed group inside the row hit area', () => {
+    const group = declarations(WORKBENCH, '.treeRowActions')
+    expect(group.get('position')).toBe('absolute')
+    expect(group.get('display')).toBe('inline-flex')
+    const action = declarations(WORKBENCH, '.treeRowAction')
+    expect(action.get('opacity')).toBe('0')
+    expect(action.has('position')).toBe(false)
   })
 })
 
 describe('WorkbenchPreview.module.css pane', () => {
-  it('paints no fill on the pane or its status line: the details column owns the surface', () => {
+  it('paints no fill or edge on the pane or its status line: the center-view layer owns the surface', () => {
     const host = declarations(PREVIEW, '.host')
     expect(host.has('background')).toBe(false)
-    expect(host.get('border-left')).toBe('1px solid var(--dsw-alias-border-l2)')
+    expect(host.has('border-left')).toBe(false)
+    expect(host.get('flex')).toBe('1')
     expect(declarations(PREVIEW, '.statusLine').has('background')).toBe(false)
   })
 

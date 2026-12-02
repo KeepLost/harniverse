@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -18,11 +18,11 @@ const FIXTURE = fileURLToPath(new URL('./snapshots/lifecycle-chrome/session.json
 const SNAPSHOT_DIR = fileURLToPath(new URL('./snapshots/workspace-workbench', import.meta.url))
 const WORKBENCH_EXPECTED = join(SNAPSHOT_DIR, 'workbench.expected.md')
 const WORKBENCH_PREVIEW_EXPECTED = join(SNAPSHOT_DIR, 'workbench-preview.expected.md')
-const WORKBENCH_DRAWER_PREVIEW_EXPECTED = join(SNAPSHOT_DIR, 'workbench-drawer-preview.expected.md')
+const WORKBENCH_PHONE_PREVIEW_EXPECTED = join(SNAPSHOT_DIR, 'workbench-phone-preview.expected.md')
 const PROMPT = 'Reply with the single word LIGHTHOUSE and stop.'
 const MODE = webSnapshotMode()
 
-describe.skipIf(MODE === 'record')('web e2e: read-only Workspace workbench', () => {
+describe.skipIf(MODE === 'record')('web e2e: Workspace workbench', () => {
   let scaffold: WebScaffold
   let browser: Browser
   let page: Page
@@ -97,8 +97,9 @@ describe.skipIf(MODE === 'record')('web e2e: read-only Workspace workbench', () 
     await scaffold?.close()
   })
 
-  it('docks on desktop and becomes a navigable mobile drawer', async () => {
+  it('docks as a navigation sidebar, shows opened documents in the center view, and renames files from the context menu', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-workspace-workbench'))
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
     await page.getByRole('button', { name: 'Open workspace workbench' }).click()
     const workbench = page.getByRole('complementary', { name: 'Workspace workbench' })
     await workbench.waitFor({ timeout: 15_000 })
@@ -108,46 +109,44 @@ describe.skipIf(MODE === 'record')('web e2e: read-only Workspace workbench', () 
     expect(await page.getByRole('separator', { name: 'Resize right panel' }).count()).toBe(1)
 
     const navigation = workbench.locator('#workspace-workbench-navigation')
-    await navigation.getByRole('button', { name: /README\.md$/ }).click()
-    let preview = page.getByRole('region', { name: 'Workspace file preview' })
+    const readme = navigation.getByRole('button', { name: /README\.md$/ })
+    await readme.click()
+    const preview = page.getByRole('region', { name: 'Workspace file preview' })
     await preview.getByRole('heading', { name: 'Workbench E2E' }).waitFor({ timeout: 10_000 })
-    // The document is the workbench's second pane: the navigation keeps its
-    // fixed width beside it, the preview fills the rest of the column, and
-    // nothing reaches over the conversation column between the sidebar and
-    // the workbench.
+    // The open document is the center view, to the left of the navigation
+    // sidebar: its right edge is the sidebar's left edge, it starts after the
+    // session column, and the workbench column never contains it.
     const sidebarBox = await frame.locator(':scope > *').first().boundingBox()
     const workbenchBox = await workbench.boundingBox()
-    const navigationBox = await navigation.boundingBox()
     const previewBox = await preview.boundingBox()
-    if (sidebarBox === null || workbenchBox === null || navigationBox === null || previewBox === null) {
+    if (sidebarBox === null || workbenchBox === null || previewBox === null) {
       throw new Error('frame surface has no layout box')
     }
-    expect(workbenchBox.x).toBeGreaterThanOrEqual(sidebarBox.x + sidebarBox.width - 1)
-    expect(navigationBox.x).toBeGreaterThanOrEqual(workbenchBox.x - 1)
-    expect(navigationBox.width).toBeGreaterThanOrEqual(220)
-    expect(navigationBox.width).toBeLessThanOrEqual(280)
-    expect(previewBox.x).toBeGreaterThanOrEqual(navigationBox.x + navigationBox.width - 1)
-    expect(Math.abs(previewBox.x + previewBox.width - workbenchBox.x - workbenchBox.width)).toBeLessThanOrEqual(1)
-    expect(await navigation.getByRole('button', { name: /README\.md$/ }).isVisible()).toBe(true)
+    expect(workbenchBox.width).toBeLessThanOrEqual(400)
+    expect(Math.abs(previewBox.x + previewBox.width - workbenchBox.x)).toBeLessThanOrEqual(1)
+    expect(previewBox.x).toBeGreaterThanOrEqual(sidebarBox.x + sidebarBox.width - 1)
+    expect(await page.evaluate(() => {
+      const column = document.querySelector('[aria-label="Workspace workbench"]')
+      const region = document.querySelector('[role="region"][aria-label="Workspace file preview"]')
+      return column === null || region === null ? true : column.contains(region)
+    })).toBe(false)
     await compareGoldenWhenSettled(
       WORKBENCH_PREVIEW_EXPECTED,
       () => captureStableAria(page, '[role="region"][aria-label="Workspace file preview"]', scaffold.workspaceCwd),
       MODE,
     )
-    // Widening the workbench widens the document pane; the navigation pane
-    // keeps its width, and the pane's right edge stays on the column's.
+    // Widening the navigation sidebar narrows the document: the document's
+    // right edge stays on the sidebar's left edge.
     const detailsSeparator = page.getByRole('separator', { name: 'Resize right panel' })
     await detailsSeparator.focus()
     await detailsSeparator.press('ArrowLeft')
     await expect.poll(async () => {
       const currentWorkbench = await workbench.boundingBox()
-      const currentNavigation = await navigation.boundingBox()
       const currentPreview = await preview.boundingBox()
-      if (currentWorkbench === null || currentNavigation === null || currentPreview === null) return Number.POSITIVE_INFINITY
+      if (currentWorkbench === null || currentPreview === null) return Number.POSITIVE_INFINITY
       return Math.max(
-        Math.abs(currentNavigation.width - navigationBox.width),
-        Math.abs(currentPreview.x + currentPreview.width - currentWorkbench.x - currentWorkbench.width),
-        currentPreview.width - previewBox.width > 0 ? 0 : 1,
+        Math.abs(currentPreview.x + currentPreview.width - currentWorkbench.x),
+        currentWorkbench.width - workbenchBox.width > 0 ? 0 : 1,
       )
     }, { timeout: 10_000 }).toBeLessThanOrEqual(1)
     await detailsSeparator.press('ArrowRight')
@@ -155,15 +154,16 @@ describe.skipIf(MODE === 'record')('web e2e: read-only Workspace workbench', () 
       const currentWorkbench = await workbench.boundingBox()
       const currentPreview = await preview.boundingBox()
       if (currentWorkbench === null || currentPreview === null) return Number.POSITIVE_INFINITY
-      return Math.abs(currentPreview.x + currentPreview.width - currentWorkbench.x - currentWorkbench.width)
+      return Math.abs(currentPreview.x + currentPreview.width - currentWorkbench.x)
     }, { timeout: 10_000 }).toBeLessThanOrEqual(1)
-    // The sidebar drag stops at the widest sidebar that still fits the
-    // workbench (1440 - the 480 conversation floor - the 560 workbench floor
-    // = 400): the frame never flips into the drawer form on a drag.
+
+    // While the narrow sidebar is docked, the sidebar drag keeps the contract
+    // ceiling (1440 - 480 - 280 = 680 sits above it): the frame never flips
+    // into the drawer form on a drag.
     await page.setViewportSize({ width: 1440, height: 900 })
     await expect.poll(async () => frame.getAttribute('data-right-drawer'), { timeout: 10_000 }).toBeNull()
     const sidebarSeparator = page.getByRole('separator', { name: 'Resize sidebar' })
-    await expect.poll(async () => sidebarSeparator.getAttribute('aria-valuemax'), { timeout: 10_000 }).toBe('400')
+    await expect.poll(async () => sidebarSeparator.getAttribute('aria-valuemax'), { timeout: 10_000 }).toBe('420')
     const sidebarHandleBox = await sidebarSeparator.boundingBox()
     if (sidebarHandleBox === null) throw new Error('sidebar handle has no layout box')
     const handleX = sidebarHandleBox.x + sidebarHandleBox.width / 2
@@ -173,25 +173,59 @@ describe.skipIf(MODE === 'record')('web e2e: read-only Workspace workbench', () 
     await page.mouse.move(handleX + 400, handleY, { steps: 8 })
     await page.mouse.up()
     expect(await frame.getAttribute('data-right-drawer')).toBeNull()
-    await expect.poll(async () => sidebarSeparator.getAttribute('aria-valuenow'), { timeout: 10_000 }).toBe('400')
+    await expect.poll(async () => sidebarSeparator.getAttribute('aria-valuenow'), { timeout: 10_000 }).toBe('420')
     expect(await frame.getAttribute('data-right-drawer')).toBeNull()
     await page.setViewportSize({ width: 1680, height: 900 })
     await sidebarSeparator.focus()
     await sidebarSeparator.press('Home')
+
+    // Closing the workbench leaves the document in the center; the document's
+    // own tree toggle (the conversation's entry sits under the view) brings
+    // the sidebar back beside it.
     await workbench.getByRole('button', { name: 'Close workspace workbench' }).click()
-    await expect.poll(() => preview.count(), { timeout: 10_000 }).toBe(0)
-    await page.getByRole('button', { name: 'Open workspace workbench' }).click()
-    await workbench.waitFor({ timeout: 10_000 })
-    expect(await page.getByRole('region', { name: 'Workspace file preview' }).count()).toBe(0)
+    await expect.poll(() => workbench.isVisible(), { timeout: 10_000 }).toBe(false)
+    expect(await preview.isVisible()).toBe(true)
+    const treeToggle = preview.getByRole('button', { name: 'Workspace file tree' })
+    await expect.poll(() => treeToggle.getAttribute('aria-pressed'), { timeout: 10_000 }).toBe('false')
+    await treeToggle.click()
+    await expect.poll(() => workbench.isVisible(), { timeout: 10_000 }).toBe(true)
+    await expect.poll(() => treeToggle.getAttribute('aria-pressed'), { timeout: 10_000 }).toBe('true')
+
+    // The file context menu copies the workspace-relative and the absolute
+    // path of the addressed file.
+    await readme.click({ button: 'right' })
+    await page.getByRole('menu').getByRole('menuitem', { name: 'Copy relative path' }).click()
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()), { timeout: 5_000 }).toBe('README.md')
+    await readme.click({ button: 'right' })
+    await page.getByRole('menu').getByRole('menuitem', { name: 'Copy path' }).click()
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()), { timeout: 5_000 }).toBe(join(workspace, 'README.md'))
+
+    // Rename: the inline input selects the name without its extension, Enter
+    // commits through the Host, the tree and the open document follow, and
+    // focus lands on the renamed row.
+    await readme.click({ button: 'right' })
+    await page.getByRole('menu').getByRole('menuitem', { name: 'Rename' }).click()
+    const renameInput = navigation.getByRole('textbox', { name: 'New name for “README.md”' })
+    await renameInput.waitFor({ timeout: 10_000 })
+    expect(await renameInput.evaluate((element) => {
+      const input = element as HTMLInputElement
+      return [input.selectionStart, input.selectionEnd]
+    })).toEqual([0, 6])
+    await renameInput.fill('HANDBOOK.md')
+    await renameInput.press('Enter')
+    const handbook = navigation.getByRole('button', { name: /HANDBOOK\.md$/ })
+    await handbook.waitFor({ timeout: 10_000 })
+    expect(await readFile(join(workspace, 'HANDBOOK.md'), 'utf8')).toContain('Workbench E2E')
+    await expect.poll(() => stat(join(workspace, 'README.md')).then(() => true, () => false), { timeout: 10_000 }).toBe(false)
+    await preview.getByRole('tab', { name: 'HANDBOOK.md' }).waitFor({ timeout: 10_000 })
+    expect(await preview.getByRole('tab', { name: 'README.md' }).count()).toBe(0)
+    await expect.poll(() => handbook.evaluate(element => element === document.activeElement), { timeout: 10_000 }).toBe(true)
 
     // Nested directories expand on demand and the collapse-all action folds
     // the whole tree back to the root.
-    await workbench.getByRole('tab', { name: 'Files', exact: true }).click()
     await navigation.getByRole('button', { name: 'docs', exact: true }).click()
     await navigation.getByRole('button', { name: /guide\.md$/ }).click()
-    preview = page.getByRole('region', { name: 'Workspace file preview' })
     await preview.getByRole('heading', { name: 'Guide', exact: true }).waitFor({ timeout: 10_000 })
-    await preview.getByRole('button', { name: 'Close file preview' }).click()
     await workbench.getByRole('button', { name: 'Collapse all folders' }).click()
     await expect.poll(async () => (
       await navigation.getByRole('button', { name: 'docs', exact: true }).getAttribute('aria-expanded')
@@ -203,15 +237,12 @@ describe.skipIf(MODE === 'record')('web e2e: read-only Workspace workbench', () 
     await navigation.getByLabel('Files to exclude').fill('dist/')
     await navigation.getByRole('searchbox', { name: 'Search workspace files' }).fill('tracked')
     await navigation.getByRole('button', { name: /tracked\.ts/ }).click()
-    preview = page.getByRole('region', { name: 'Workspace file preview' })
     await preview.getByText('export const state = 3', { exact: false }).waitFor({ timeout: 10_000 })
-    await preview.getByRole('button', { name: 'Close file preview' }).click()
 
     await workbench.getByRole('tab', { name: 'Changes', exact: true }).click()
     await navigation.getByText('Branch main', { exact: true }).waitFor({ timeout: 10_000 })
     await navigation.getByText('↑1 ↓0', { exact: true }).waitFor({ timeout: 10_000 })
     await navigation.getByRole('button', { name: /M.*tracked\.ts/ }).click()
-    preview = page.getByRole('region', { name: 'Workspace file preview' })
     await preview.getByText('diff --git', { exact: false }).waitFor({ timeout: 10_000 })
 
     // History: ref badges decorate the rows they point at, one commit expands
@@ -262,51 +293,59 @@ describe.skipIf(MODE === 'record')('web e2e: read-only Workspace workbench', () 
     // the goldens below stay byte-stable across fixture runs.
     await preview.getByRole('button', { name: /Close added\.ts/ }).click()
 
+    // A phone-width frame shows the workbench as a modal drawer over the
+    // document view; opening a file dismisses the drawer and hands the whole
+    // frame to the document.
+    await workbench.getByRole('tab', { name: 'Files', exact: true }).click()
     await page.setViewportSize({ width: 390, height: 844 })
     await expect.poll(() => frame.getAttribute('data-right-drawer'), { timeout: 10_000 }).toBe('true')
-    let drawerPreview = workbench.getByRole('region', { name: 'Workspace file preview' })
-    await drawerPreview.waitFor({ timeout: 10_000 })
-    await compareGoldenWhenSettled(
-      WORKBENCH_DRAWER_PREVIEW_EXPECTED,
-      () => captureStableAria(page, '[role="region"][aria-label="Workspace file preview"]', scaffold.workspaceCwd),
-      MODE,
-    )
-    await drawerPreview.getByRole('button', { name: 'Close file preview' }).click()
-    await workbench.getByRole('tab', { name: 'Files', exact: true }).click()
-    await navigation.getByRole('button', { name: /README\.md$/ }).click()
-    drawerPreview = workbench.getByRole('region', { name: 'Workspace file preview' })
-    await drawerPreview.waitFor({ timeout: 10_000 })
-    await drawerPreview.getByRole('button', { name: 'Close file preview' }).click()
-    await expect.poll(() => navigation.isVisible(), { timeout: 10_000 }).toBe(true)
     await compareGoldenWhenSettled(
       WORKBENCH_EXPECTED,
       () => captureStableAria(page, '[role="dialog"]', scaffold.workspaceCwd),
       MODE,
     )
+    await navigation.getByRole('button', { name: /HANDBOOK\.md$/ }).click()
+    await expect.poll(() => frame.getAttribute('data-right-drawer'), { timeout: 10_000 }).toBeNull()
+    await expect.poll(() => workbench.isVisible(), { timeout: 10_000 }).toBe(false)
+    await preview.getByRole('heading', { name: 'Workbench E2E' }).waitFor({ timeout: 10_000 })
+    const phoneBox = await preview.boundingBox()
+    if (phoneBox === null) throw new Error('phone document has no layout box')
+    expect(Math.abs(phoneBox.x)).toBeLessThanOrEqual(1)
+    expect(Math.abs(phoneBox.width - 390)).toBeLessThanOrEqual(1)
+    await compareGoldenWhenSettled(
+      WORKBENCH_PHONE_PREVIEW_EXPECTED,
+      () => captureStableAria(page, '[role="region"][aria-label="Workspace file preview"]', scaffold.workspaceCwd),
+      MODE,
+    )
+    // Dismissing the document returns to the conversation; the drawer's next
+    // file click reopens a document and dismisses the drawer again.
+    await preview.getByRole('button', { name: 'Close file preview' }).click()
+    await expect.poll(() => preview.count(), { timeout: 10_000 }).toBe(0)
+    expect(await page.getByRole('textbox', { name: 'Message the agent' }).isVisible()).toBe(true)
+    await page.getByRole('button', { name: 'Open workspace workbench' }).click()
+    await expect.poll(() => frame.getAttribute('data-right-drawer'), { timeout: 10_000 }).toBe('true')
+    await navigation.getByRole('button', { name: /tracked\.ts$/ }).click()
+    await expect.poll(() => workbench.isVisible(), { timeout: 10_000 }).toBe(false)
+    await preview.getByText('export const state = 3', { exact: false }).waitFor({ timeout: 10_000 })
 
-    // An outside write to an open file surfaces in the preview: re-clicking
+    // An outside write to an open file surfaces in the document: re-clicking
     // the tree row re-reads the tab in place (watch frames or the re-open
     // gesture both land the fresh bytes through the same silent re-read).
-    // A phone-width drawer gives the document the whole body, so dismiss it
-    // first; the retained tab re-opens with fresh bytes on the next row click.
-    await workbench.getByRole('tab', { name: 'Files', exact: true }).click()
-    await navigation.getByRole('button', { name: /tracked\.ts$/ }).click()
-    drawerPreview = workbench.getByRole('region', { name: 'Workspace file preview' })
-    await drawerPreview.getByText('export const state = 3', { exact: false }).waitFor({ timeout: 10_000 })
-    expect(await navigation.isVisible()).toBe(false)
-    await drawerPreview.getByRole('button', { name: 'Close file preview' }).click()
+    await preview.getByRole('button', { name: 'Close file preview' }).click()
+    await expect.poll(() => preview.count(), { timeout: 10_000 }).toBe(0)
     await writeFile(join(workspace, 'tracked.ts'), 'export const state = 4\n')
+    await page.getByRole('button', { name: 'Open workspace workbench' }).click()
+    await expect.poll(() => frame.getAttribute('data-right-drawer'), { timeout: 10_000 }).toBe('true')
     await navigation.getByRole('button', { name: /tracked\.ts$/ }).click()
-    drawerPreview = workbench.getByRole('region', { name: 'Workspace file preview' })
-    await drawerPreview.getByText('export const state = 4', { exact: false }).waitFor({ timeout: 10_000 })
+    await preview.getByText('export const state = 4', { exact: false }).waitFor({ timeout: 10_000 })
 
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])
-  }, 90_000)
+  }, 120_000)
 
   it('guards the snapshot inventory', async () => {
     await assertFixtureInventory(SNAPSHOT_DIR, [
-      'workbench.expected.md', 'workbench-preview.expected.md', 'workbench-drawer-preview.expected.md',
+      'workbench.expected.md', 'workbench-preview.expected.md', 'workbench-phone-preview.expected.md',
     ])
   })
 })

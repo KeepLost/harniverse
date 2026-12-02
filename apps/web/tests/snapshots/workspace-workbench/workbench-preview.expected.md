@@ -1,4 +1,6 @@
 - region "Workspace file preview":
+  - button "Workspace file tree" [pressed]:
+    - img
   - tablist "Open workspace files":
     - tab "README.md" [selected]
     - button "Close README.md":

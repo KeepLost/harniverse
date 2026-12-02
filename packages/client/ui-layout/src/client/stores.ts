@@ -11,8 +11,29 @@ import { defineStore, type EngineStoreHandle } from '@deepseek-ai/dsh-client-run
 import {
   clampWidth, DETAILS_DEFAULT, DETAILS_MAX, DETAILS_MIN,
   SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN,
-  WORKBENCH_DEFAULT, WORKBENCH_DEFAULT_SINGLE_PANE, WORKBENCH_MAX, WORKBENCH_MIN,
+  WORKBENCH_DEFAULT, WORKBENCH_MAX, WORKBENCH_MIN, WORKBENCH_UNTOUCHED_WIDTHS, WORKBENCH_WIDE_DEFAULT,
 } from './columns.ts'
+
+/** Section ids whose surfaces are navigation: they fit the narrow default. */
+const NAVIGATION_SECTIONS: ReadonlySet<string> = new Set(['files', 'search', 'changes'])
+
+/**
+ * Whether a stored workbench width was never dragged (it still equals a default).
+ * @param px - the stored width.
+ * @returns true for an untouched width.
+ */
+export function isUntouchedWorkbenchWidth(px: number): boolean {
+  return WORKBENCH_UNTOUCHED_WIDTHS.includes(px)
+}
+
+/**
+ * The workbench width a section shows at before any drag.
+ * @param section - the section showing in the workbench.
+ * @returns the navigation default for a shipped section, the wide default for a contributed one.
+ */
+export function workbenchDefaultWidth(section: string): number {
+  return NAVIGATION_SECTIONS.has(section) ? WORKBENCH_DEFAULT : WORKBENCH_WIDE_DEFAULT
+}
 
 /** The two plugin-owned surfaces sharing the shell's physical right region. */
 export type RightPanelMode = 'details' | 'workbench'
@@ -52,11 +73,9 @@ function rightPreference(value: unknown): RightPanelPreference | undefined {
     open: candidate.open,
     widths: {
       details: clampWidth(widths.details, DETAILS_MIN, DETAILS_MAX),
-      // The two-pane body needs more room than the single-pane column did; an
-      // untouched single-pane default follows the current default.
-      workbench: widths.workbench === WORKBENCH_DEFAULT_SINGLE_PANE
-        ? WORKBENCH_DEFAULT
-        : clampWidth(widths.workbench, WORKBENCH_MIN, WORKBENCH_MAX),
+      // An untouched width resolves per showing section at read time
+      // (workbenchWidthFor); a dragged width stays where the operator left it.
+      workbench: clampWidth(widths.workbench, WORKBENCH_MIN, WORKBENCH_MAX),
     },
   }
 }
@@ -161,13 +180,14 @@ export function createLayoutStore(): EngineStoreHandle<LayoutState, LayoutAction
             if (existing === undefined) {
               d.rightByAccount[account] = provisional
             } else {
-              const defaults = defaultRightPreference()
               d.rightByAccount[account] = {
                 mode: provisional.mode,
                 open: provisional.open,
                 widths: {
-                  details: provisional.widths.details === defaults.widths.details ? existing.widths.details : provisional.widths.details,
-                  workbench: provisional.widths.workbench === defaults.widths.workbench
+                  details: provisional.widths.details === defaultRightPreference().widths.details
+                    ? existing.widths.details
+                    : provisional.widths.details,
+                  workbench: isUntouchedWorkbenchWidth(provisional.widths.workbench)
                     ? existing.widths.workbench
                     : provisional.widths.workbench,
                 },
@@ -247,4 +267,16 @@ export function activeRightPreference(state: LayoutState): RightPanelPreference 
  */
 export function rightPreferenceFor(state: LayoutState, account: string): RightPanelPreference {
   return state.rightByAccount[account] ?? defaultRightPreference()
+}
+
+/**
+ * The workbench width the showing section renders at: an untouched stored
+ * width follows that section's default, a dragged one stands for every section.
+ * @param preference - the account's right-region preference.
+ * @param section - the section showing in the workbench.
+ * @returns the width in px.
+ */
+export function workbenchWidthFor(preference: RightPanelPreference, section: string): number {
+  const stored = preference.widths.workbench
+  return isUntouchedWorkbenchWidth(stored) ? workbenchDefaultWidth(section) : stored
 }

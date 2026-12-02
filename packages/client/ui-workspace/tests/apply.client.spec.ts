@@ -4,10 +4,12 @@ import { SlotRegistry } from '@deepseek-ai/dsh-client-runtime/client'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { usePinnedBrowserLanguages } from '@deepseek-ai/dsh-client-test-runtime'
 import { apply, inject } from '@deepseek-ai/dsh-client-ui-workspace/client'
-import type { WorkspaceBrowserInjected, WorkspacePickerInjected } from '@deepseek-ai/dsh-client-ui-workspace/client'
+import type { WorkspaceBrowserInjected, WorkspaceDocumentInjected, WorkspacePickerInjected } from '@deepseek-ai/dsh-client-ui-workspace/client'
+import type { MenuContribution } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import { WorkspaceBrowser } from '../src/client/WorkspaceBrowser.tsx'
 import { WorkspacePicker } from '../src/client/WorkspacePicker.tsx'
 import { WorkspaceWorkbench } from '../src/client/WorkspaceWorkbench.tsx'
+import { WorkspaceDocument } from '../src/client/WorkspaceDocument.tsx'
 import type { WorkspaceWorkbenchInjected } from '../src/client/contract/slots.ts'
 
 // The service reads its initial locale from the browser; these specs assert
@@ -47,13 +49,18 @@ async function bench() {
   const gitCommitDiff = vi.fn(async () => ({ diff: '', truncated: false }))
   const createFile = vi.fn(async () => ({ ok: true as const, value: { created: true as const } }))
   const createDirectory = vi.fn(async () => ({ ok: true as const, value: { created: true as const } }))
+  const renameFile = vi.fn(async () => ({ ok: true as const, value: { renamed: true as const } }))
+  const setCenterView = vi.fn()
+  const clearCenterView = vi.fn()
   ctx.provide('workspaces', {
     create, startSession, rename, insertSessionBefore,
     listFiles, searchFiles, readFile, readBinaryFile, gitStatus, gitCommits, gitDiff, gitCommitFiles, gitCommitDiff,
+    list: { getSnapshot: () => ({ items: [{ workspaceId: 'ws-a', path: '/projects/a', sessionIds: ['s-a'] }] }) },
+    openPath: vi.fn(async () => {}),
   } as never)
-  ctx.provide('remote.workspaceFileWrite', { open: vi.fn(), stat: vi.fn(), save: vi.fn(), createFile, createDirectory } as never)
+  ctx.provide('remote.workspaceFileWrite', { open: vi.fn(), stat: vi.fn(), save: vi.fn(), createFile, createDirectory, rename: renameFile } as never)
   ctx.provide('sessions', { open, clear, search, searchResultLimit: 20, binding, fork } as never)
-  ctx.provide('layout', { openWorkbench, closeWorkbench } as never)
+  ctx.provide('layout', { openWorkbench, closeWorkbench, setCenterView, clearCenterView } as never)
   const targetListeners = new Set<() => void>()
   let target: { kind: 'host' } | { kind: 'remote'; id: string } = { kind: 'host' }
   ctx.provide('connection', { target: { getSnapshot: () => target, subscribe: (listener: () => void) => {
@@ -65,9 +72,20 @@ async function bench() {
     ctx, slots: ctx.get('slots') as SlotRegistry, locale, create, startSession, rename,
     insertSessionBefore, open, clear, search, renameSession, binding, fork,
     openWorkbench, closeWorkbench, listFiles, searchFiles, readFile, readBinaryFile, gitStatus, gitCommits, gitDiff,
-    gitCommitFiles, gitCommitDiff, createFile, createDirectory,
+    gitCommitFiles, gitCommitDiff, createFile, createDirectory, renameFile, setCenterView, clearCenterView,
     switchTarget() { target = { kind: 'remote', id: 'remote' }; for (const listener of targetListeners) listener() },
   }
+}
+
+/** Provide a recording context-menu capability: every registration is kept with its disposer. */
+function provideContextMenus(ctx: Context): { contributions: MenuContribution<'file'>[]; notify: ReturnType<typeof vi.fn> } {
+  const contributions: MenuContribution<'file'>[] = []
+  const notify = vi.fn()
+  ctx.provide('contextMenus', {
+    register: (contribution: MenuContribution<'file'>) => { contributions.push(contribution); return () => {} },
+    notify,
+  } as never)
+  return { contributions, notify }
 }
 
 type HoleName =
@@ -76,11 +94,13 @@ type HoleName =
   | 'conversation.session.header.utilities'
   | 'conversation.input.dock'
   | 'workbench'
+  | 'center.view'
 
 /** Declare any subset of the holes with a single root registration ('root' is a single slot). */
 function declare(slots: SlotRegistry, ...names: HoleName[]): () => void {
+  const lists = new Set(['conversation.session.header.utilities', 'conversation.input.dock', 'center.view'])
   const children = Object.fromEntries(names.map(name => [name, {
-    kind: name === 'conversation.session.header.utilities' || name === 'conversation.input.dock' ? 'list' : 'single',
+    kind: lists.has(name) ? 'list' : 'single',
     scope: name === 'conversation.session.header.utilities' || name === 'conversation.input.dock' ? 'session' : 'root',
   }]))
   return slots.register({ name: 'root', children } as never, () => null)
@@ -205,8 +225,10 @@ describe('ui-workspace apply', () => {
     await injected.gitCommitDiff('ws' as never, 'aaaa', 'README.md', signal)
     await injected.createFile('ws' as never, 'notes/todo.md', signal)
     await injected.createDirectory('ws' as never, 'notes', signal)
+    await injected.renameFile('ws' as never, 'notes/todo.md', 'notes/done.md', signal)
     injected.openWorkbench()
     injected.closeWorkbench()
+    injected.openDocument()
 
     expect(b.listFiles).toHaveBeenCalledWith('ws', 'src', signal)
     expect(b.searchFiles).toHaveBeenCalledWith('ws', 'needle', { include: ['*.ts'], exclude: ['dist/'] }, signal)
@@ -219,8 +241,111 @@ describe('ui-workspace apply', () => {
     expect(b.gitCommitDiff).toHaveBeenCalledWith('ws', 'aaaa', 'README.md', signal)
     expect(b.createFile).toHaveBeenCalledWith('ws', 'notes/todo.md', signal)
     expect(b.createDirectory).toHaveBeenCalledWith('ws', 'notes', signal)
+    expect(b.renameFile).toHaveBeenCalledWith('ws', 'notes/todo.md', 'notes/done.md', signal)
     expect(b.openWorkbench).toHaveBeenCalledOnce()
     expect(b.closeWorkbench).toHaveBeenCalledOnce()
+    expect(b.setCenterView).toHaveBeenCalledWith('workbench.document')
+  })
+
+  it('registers the document view as a center view sharing the workbench store and declaring the editor hole', async () => {
+    const b = await bench()
+    declare(b.slots, 'workbench', 'center.view')
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+
+    const entry = b.slots.entries('center.view')[0]!
+    expect(entry.component).toBe(WorkspaceDocument)
+    expect(entry.options.id).toBe('workbench.document')
+    // One store handle feeds both entries, so the tree's tabs are the view's documents.
+    expect(entry.store).toBe(b.slots.entries('workbench')[0]!.store)
+    expect(b.slots.spec('workbench.preview.document')).toEqual({ kind: 'single', scope: 'root' })
+    expect(b.slots.entries('workbench')[0]!.children).not.toHaveProperty('workbench.preview.document')
+
+    const injected = (entry.inject as () => WorkspaceDocumentInjected)()
+    const signal = new AbortController().signal
+    await injected.readFile('ws' as never, 'README.md', undefined, signal)
+    expect(b.readFile).toHaveBeenCalledWith('ws', 'README.md', undefined, signal)
+    expect(injected.hooks.previewDocumentOccupied.getSnapshot()).toBe(false)
+    injected.closeDocument()
+    expect(b.clearCenterView).toHaveBeenCalledOnce()
+    injected.setWorkbenchOpen(true)
+    injected.setWorkbenchOpen(false)
+    expect(b.openWorkbench).toHaveBeenCalledOnce()
+    expect(b.closeWorkbench).toHaveBeenCalledOnce()
+    await injected.openPath('/projects/a/README.md')
+    // The view is a machine surface like the tree: a machine switch retires
+    // the callbacks of the generation that materialized them.
+    b.switchTarget()
+    await Promise.resolve()
+    expect(b.slots.entries('center.view')[0]!.component).toBe(WorkspaceDocument)
+    expect(() => { void injected.readFile('ws' as never, 'README.md', undefined, signal) }).toThrow('retired machine')
+    expect(b.readFile).toHaveBeenCalledOnce()
+    await b.ctx.fiber.dispose()
+  })
+
+  it('contributes rename and copy-path actions to the file menu when the menu capability is present', async () => {
+    const b = await bench()
+    const menus = provideContextMenus(b.ctx)
+    const written: string[] = []
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true, value: { writeText: vi.fn(async (text: string) => { written.push(text) }) },
+    })
+    declare(b.slots, 'workbench')
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    await vi.waitFor(() => { expect(menus.contributions).toHaveLength(1) })
+    const contribution = menus.contributions[0]!
+    expect(contribution).toMatchObject({ id: 'workspace.file', target: 'file', order: 100 })
+
+    const actions = await contribution.resolve({ sessionId: 's-a' as never, path: 'src/README.md' }, new AbortController().signal)
+    expect(actions.map(action => [action.id, action.label])).toEqual([
+      ['rename', '重命名'],
+      ['copyRelativePath', '复制相对路径'],
+      ['copyPath', '复制路径'],
+    ])
+    const injected = (b.slots.entries('workbench')[0]!.inject as () => WorkspaceWorkbenchInjected)()
+    expect(injected.hooks.renameRequest.getSnapshot()).toBeNull()
+    await actions[0]!.run?.()
+    expect(injected.hooks.renameRequest.getSnapshot()).toBe('src/README.md')
+    injected.clearRenameRequest()
+    expect(injected.hooks.renameRequest.getSnapshot()).toBeNull()
+
+    await actions[1]!.run?.()
+    await actions[2]!.run?.()
+    // The relative path is the tree path; the absolute one resolves through
+    // the Workspace that accounts for the Session.
+    expect(written).toEqual(['src/README.md', '/projects/a/src/README.md'])
+    expect(menus.notify).toHaveBeenCalledWith('已复制到剪贴板', true)
+    await b.ctx.fiber.dispose()
+  })
+
+  it('keeps the tree without a file menu when no menu capability is composed', async () => {
+    const b = await bench()
+    declare(b.slots, 'workbench')
+    const fiber = b.ctx.plugin({ inject: [...inject], apply })
+    await fiber.await()
+    expect(b.slots.entries('workbench')).toHaveLength(1)
+    expect((b.slots.entries('workbench')[0]!.inject as () => WorkspaceWorkbenchInjected)().hooks.renameRequest.getSnapshot()).toBeNull()
+  })
+
+  it('surfaces a refused clipboard write as the copy action failure without a success notice', async () => {
+    const b = await bench()
+    const menus = provideContextMenus(b.ctx)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true, value: { writeText: vi.fn(async () => { throw new Error('denied') }) },
+    })
+    // The execCommand fallback needs a document; this spec runs in node, so a
+    // refusing one stands in for it.
+    vi.stubGlobal('document', {
+      execCommand: () => false, activeElement: null,
+      createElement: () => ({ setAttribute() {}, style: {}, select() {}, remove() {} }), body: { appendChild() {} },
+    })
+    vi.stubGlobal('HTMLElement', Function)
+    declare(b.slots, 'workbench')
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    await vi.waitFor(() => { expect(menus.contributions).toHaveLength(1) })
+    const actions = await menus.contributions[0]!.resolve({ sessionId: 's-a' as never, path: 'README.md' }, new AbortController().signal)
+    await expect(actions[1]!.run?.()).rejects.toThrow('clipboard')
+    expect(menus.notify).not.toHaveBeenCalledWith(expect.anything(), true)
+    await b.ctx.fiber.dispose()
   })
 
   it('keeps the session-header utility without placing another button in the input dock', async () => {
@@ -279,5 +404,15 @@ describe('ui-workspace apply', () => {
     expect(b.slots.entries('conversation.hero.workspace')).toHaveLength(0)
     expect(b.slots.entries('workbench')).toHaveLength(0)
     expect(b.slots.entries('conversation.session.header.utilities')).toHaveLength(0)
+  })
+
+  it('unregisters the document view with the plugin', async () => {
+    const b = await bench()
+    declare(b.slots, 'workbench', 'center.view')
+    const fiber = b.ctx.plugin({ inject: [...inject], apply })
+    await fiber.await()
+    expect(b.slots.entries('center.view')).toHaveLength(1)
+    await fiber.dispose()
+    expect(b.slots.entries('center.view')).toHaveLength(0)
   })
 })

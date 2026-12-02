@@ -7,6 +7,10 @@
  *   consumes the shell's two-fact owner share (wide / expandSidebar).
  * - WorkspacePicker fills the conversation empty-state hole (menu + error
  *   dialog shared with the browser).
+ * - WorkspaceWorkbench fills the shell's `workbench` hole with the navigation
+ *   column (files, search, Git, contributed sections), and WorkspaceDocument
+ *   fills a `center.view` entry with the open documents; both share one
+ *   workbench store, so a file the tree opens shows in the center column.
  *
  * Each registration also declares one **directory-flow hole** (`single`
  * kind): the slot a composed picker package's client half fills with its
@@ -22,12 +26,15 @@
  * and a hole has exactly one declaring entry — they carry the same owner
  * contract and the same occupant.
  */
-import type { HostObservable, InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore, SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
+import type { HostObservable, InjectFace, PropsLocale, PropsRenderFactories, PropsRenderSlots, PropsRuntime, PropsStore, SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
 // Type-only: pull the owner SlotMap merges into programs that resolve the
 // runtime shares below.
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
+// Type-only: pulls the context-menu target families and the shared menu
+// button factory into the tree row's props.
+import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 // Type-only: pulls the optional `useSessionReading` root hook into the browser's props.
 import type {} from '@deepseek-ai/dsh-client-session-reading/client'
 import type { SessionReadingUnreadRows } from '@deepseek-ai/dsh-client-session-reading/client'
@@ -64,10 +71,10 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     /** Directory-flow hole under the sidebar browsing region (declared by the WorkspaceBrowser entry). */
     'sidebar.workspaces.directoryFlow': { kind: 'single'; scope: 'root'; owner: DirectoryFlowOwnerProps }
     /**
-     * Preview-document hole inside the workbench's document preview (declared
-     * by the workbench entry). Occupied by the composed editor plugin; an
-     * empty hole keeps the read-only preview, byte-identical to the
-     * pre-editor surface.
+     * Preview-document hole inside the document view's preview surface
+     * (declared by the workbench's center-view entry). Occupied by the
+     * composed editor plugin; an empty hole keeps the read-only preview,
+     * byte-identical to the pre-editor surface.
      */
     'workbench.preview.document': { kind: 'single'; scope: 'root'; owner: PreviewDocumentOwnerProps }
   }
@@ -286,11 +293,21 @@ export type WorkspaceWorkbenchInjected = {
   /** Create one workspace directory exclusively; same semantics as {@link createFile}. */
   createDirectory: ClientContext['remote']['workspaceFileWrite']['createDirectory']
   /**
+   * Rename or move one regular text file through the workspace-file-write
+   * Remote (`harniverse.operate`): the destination follows the exclusive
+   * create rules, so an existing entry refuses with `exists`.
+   */
+  renameFile: ClientContext['remote']['workspaceFileWrite']['rename']
+  /**
    * Open a Host-resolved path with the operating system's default
    * application; `resolveWorkspacePath` turns a Workspace-relative tree path
    * into the spelling this accepts.
    */
   openPath: IWorkspaces['openPath']
+  /** Reveal the open documents as the frame's center view, beside the workbench column. */
+  openDocument: () => void
+  /** Withdraw the rename request the file menu raised, once the tree took it. */
+  clearRenameRequest: () => void
   /**
    * The runtime's directory watch subscription, when the Host watch
    * transport has shipped; absent means watch-driven refresh is unavailable
@@ -305,15 +322,59 @@ export type WorkspaceWorkbenchInjected = {
   hooks: {
     /** The Host's native path-open capability. */
     canOpenPath: HostObservable<boolean>
-    /** Occupancy of the `workbench.preview.document` hole. */
-    previewDocumentOccupied: HostObservable<boolean>
+    /**
+     * Workspace-relative path of the file the context menu asked to rename;
+     * null while no request waits for the tree.
+     */
+    renameRequest: HostObservable<string | null>
   }
 }
 
 /** Full top-level workbench props: session runtime, shared store, callbacks, and locale. */
 export type WorkspaceWorkbenchProps =
   PropsRuntime<'workbench'>
-  & PropsRenderSlots<'workbench.section.tab' | 'workbench.section.panel' | 'workbench.preview.document'>
+  & PropsRenderSlots<'workbench.section.tab' | 'workbench.section.panel'>
+  & PropsRenderFactories
   & PropsStore<ReturnType<typeof createWorkspaceWorkbenchStore>>
   & InjectFace<WorkspaceWorkbenchInjected>
+  & PropsLocale<'workspace'>
+
+/**
+ * Document-view callbacks supplied by the apply world: the one text read the
+ * surface issues, the Host's native open, and the layout exit.
+ */
+export type WorkspaceDocumentInjected = {
+  /** Close the document view; the conversation column returns. */
+  closeDocument: () => void
+  /**
+   * Show or hide the workbench column beside the document view; the
+   * conversation's own workbench entry sits under the view, so the view
+   * carries the toggle.
+   */
+  setWorkbenchOpen: (open: boolean) => void
+  readFile: IWorkspaces['readFile']
+  /**
+   * Open a Host-resolved path with the operating system's default
+   * application; `resolveWorkspacePath` turns a Workspace-relative tree path
+   * into the spelling this accepts.
+   */
+  openPath: IWorkspaces['openPath']
+  /**
+   * Reserved reactive compartment: the Host's native path-open capability
+   * and the occupancy of the preview-document hole.
+   */
+  hooks: {
+    /** The Host's native path-open capability. */
+    canOpenPath: HostObservable<boolean>
+    /** Occupancy of the `workbench.preview.document` hole. */
+    previewDocumentOccupied: HostObservable<boolean>
+  }
+}
+
+/** Full props of the workbench's center-view entry: the shared store, the document callbacks, the editor hole, and locale. */
+export type WorkspaceDocumentProps =
+  PropsRuntime<'center.view'>
+  & PropsRenderSlots<'workbench.preview.document'>
+  & PropsStore<ReturnType<typeof createWorkspaceWorkbenchStore>>
+  & InjectFace<WorkspaceDocumentInjected>
   & PropsLocale<'workspace'>
