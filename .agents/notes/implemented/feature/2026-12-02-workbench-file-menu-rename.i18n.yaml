@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-02-workbench-file-menu-rename.md
-2026-12-02-workbench-file-menu-rename.md: 79abec1a01abf67d993585723761ef32971be319
-2026-12-02-workbench-file-menu-rename.zh.md: 3dd036973eb34db19c28403680b1dba6f94c005e
+2026-12-02-workbench-file-menu-rename.md: 908970acbe8e7028934c8b16c636872ce54bbff6
+2026-12-02-workbench-file-menu-rename.zh.md: 88b63e38fb96e946040dfea9f58216fc58bcdd0f

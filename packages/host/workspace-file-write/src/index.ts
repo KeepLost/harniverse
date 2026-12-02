@@ -12,9 +12,9 @@
  * intermediate directories are created and canonically verified one segment
  * at a time, the final entry refuses any existing occupant (`exists`), and
  * the published entry is re-verified through a no-follow descriptor before
- * the ack. `rename` moves one regular text file to a destination resolved
- * through the same exclusive-create rules, through `ctx.fs.moveFile` under
- * `createIfAbsent`. User saves bypass Agent
+ * the ack. `rename` moves one regular file or one directory to a
+ * destination resolved through the same exclusive-create rules, through one
+ * byte-level rename. User saves bypass Agent
  * sandbox presets and approvals by design (the answering principal already
  * holds `harniverse.operate`); the hard path rules in `containment.ts` are
  * the boundary. Saves record no Agent observation, so an Agent's next
@@ -30,7 +30,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
 import { FsError, FsVersion } from '@deepseek-ai/dsh-fs'
-import type { FsInfo, FsMoveOutcome, FsTarget, FsTextEncoding } from '@deepseek-ai/dsh-fs'
+import type { FsInfo, FsTarget, FsTextEncoding } from '@deepseek-ai/dsh-fs'
 import { encodeForWrite } from '@deepseek-ai/dsh-fs-codec'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
@@ -38,7 +38,11 @@ import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typer
 // itself comes from the type-only subpath the Remote boundary requires).
 import type {} from '@deepseek-ai/dsh-workspace'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
-import { canonicalTarget, canonicalTargetTolerant, containedRoot, containedSegments, sameFilesystemPath } from './containment.ts'
+import type { ContainedPath } from './containment.ts'
+import {
+  canonicalTarget, canonicalTargetTolerant, containedRoot, containedSegments, inspectEntry, moveEntry, pathWithin,
+  requireFreeDestination, sameFilesystemPath,
+} from './containment.ts'
 import {
   createExclusiveDirectory, ensureIntermediateDirectory, requireAbsentEntry, verifyCreatedEntry,
 } from './containment.ts'
@@ -374,20 +378,20 @@ export class WorkspaceFileWriteService extends TypertRemoteService {
   }
 
   /**
-   * Rename or move one regular text file (`harniverse.operate`). The source
-   * resolves through the editing Remote's canonical rules; the destination
-   * resolves through the exclusive-create rules (absent intermediate
-   * directories are created one validated segment at a time, and an existing
-   * entry of any kind refuses with `exists`). The move rides `ctx.fs.moveFile`
-   * under `createIfAbsent`, so both paths stay locked in canonical order, the
-   * published bytes reproduce the source's encoding and byte order mark, and
-   * the source is removed only after the destination published. A rename
-   * records no Agent observation and injects no notice.
+   * Rename or move one regular file or one directory (`harniverse.operate`).
+   * The source resolves through the editing Remote's canonical rules; the
+   * destination resolves through the exclusive-create rules (absent
+   * intermediate directories are created one validated segment at a time,
+   * and an existing entry of any kind refuses with `exists`). The move is one
+   * byte-level rename, so the entry's bytes, mode, and inode carry over — a
+   * binary file moves like a text file — and a directory cannot move into
+   * its own subtree. A rename records no Agent observation and injects no
+   * notice.
    * @param workspaceId - registered Workspace owning both paths.
-   * @param path - workspace-relative source file path.
+   * @param path - workspace-relative source path.
    * @param newPath - workspace-relative destination path.
-   * @param signal - request cancellation; checked before the destination stages.
-   * @returns an ack that the file exists at the destination and no longer at the source.
+   * @param signal - request cancellation; checked before the move.
+   * @returns an ack that the entry exists at the destination and no longer at the source.
    */
   @Remote({ exportName: 'rename', requiredCapability: 'harniverse.operate' })
   async rename(workspaceId: WorkspaceId, path: string, newPath: string, signal: AbortSignal): Promise<WorkspaceFileRenameResult> {
@@ -397,16 +401,14 @@ export class WorkspaceFileWriteService extends TypertRemoteService {
     }
     const sourceContained = await containedRoot(workspace.path, path)
     const canonicalSource = await canonicalTarget(sourceContained)
-    const source = await this.ctx.fs.resolve(canonicalSource)
-    const present = await this.statFile(source, signal)
-    /* v8 ignore next 3 -- reached only when a racing writer removes the source between its canonical resolution and the stat. */
-    if (present === undefined) {
-      throw new RemoteError<WorkspaceFileWriteErrorCode>('not-found', `workspace file ${JSON.stringify(path)} was not found`, {})
-    }
-    if (present.type !== 'file') {
-      throw new RemoteError<WorkspaceFileWriteErrorCode>('not-regular', `workspace entry ${JSON.stringify(path)} is not a regular file`, {})
+    const source = await inspectEntry(canonicalSource, path)
+    if (source.kind === 'other') {
+      throw new RemoteError<WorkspaceFileWriteErrorCode>('not-regular', `workspace entry ${JSON.stringify(path)} is not a regular file or directory`, {})
     }
     const destinationContained = await containedRoot(workspace.path, newPath)
+    // Both refusals are lexical and precede the destination walk, which
+    // creates absent intermediate directories: a directory must never gain
+    // an entry from an attempted move into itself.
     if (sameFilesystemPath(destinationContained.target, canonicalSource)) {
       throw new RemoteError<WorkspaceFileWriteErrorCode>(
         'path-invalid',
@@ -414,71 +416,68 @@ export class WorkspaceFileWriteService extends TypertRemoteService {
         {},
       )
     }
-    const destination = await this.resolveCreateTarget(workspaceId, newPath, signal)
-    signal.throwIfAborted()
-    let outcome: FsMoveOutcome
-    try {
-      outcome = await this.ctx.fs.moveFile(
-        source,
-        await this.ctx.fs.resolve(destination.finalTarget),
-        { expectedDestination: { kind: 'createIfAbsent' } },
-        signal,
-        { mode: 'workspace-write', workspaceRoot: sourceContained.root },
-      )
-    } catch (error: unknown) {
-      throw this.moveRefusal(error, path, newPath)
-    }
-    if (!outcome.sourceDeleted) {
+    if (source.kind === 'directory' && pathWithin(canonicalSource, destinationContained.target)) {
       throw new RemoteError<WorkspaceFileWriteErrorCode>(
-        'io',
-        `workspace file ${JSON.stringify(newPath)} was published but ${JSON.stringify(path)} could not be removed: ${outcome.sourceFailure.message}`,
+        'path-invalid',
+        `workspace directory ${JSON.stringify(path)} cannot move into itself`,
         {},
       )
+    }
+    const site = await this.resolveSite(destinationContained, signal)
+    const occupancy = await requireFreeDestination(site.finalTarget, newPath, canonicalSource, source)
+    signal.throwIfAborted()
+    try {
+      await moveEntry(canonicalSource, site.finalTarget, occupancy)
+    } catch (error: unknown) {
+      throw this.moveRefusal(error, path, newPath)
     }
     return { renamed: true }
   }
 
-  /** Map a move failure onto the typed refusal vocabulary. */
+  /** Map a rename failure onto the typed refusal vocabulary. */
   private moveRefusal(error: unknown, path: string, newPath: string): RemoteError<WorkspaceFileWriteErrorCode> {
-    const code = error instanceof FsError ? error.code : undefined
-    if (code === 'FS_SAME_TARGET') {
-      return new RemoteError<WorkspaceFileWriteErrorCode>(
-        'path-invalid',
-        `workspace path ${JSON.stringify(newPath)} names the entry being renamed`,
-        {},
-        { cause: error },
-      )
+    const failure = error instanceof Error ? error.message : String(error)
+    const code = (error as NodeJS.ErrnoException | null)?.code
+    const refuse = (refusal: WorkspaceFileWriteErrorCode, message: string): RemoteError<WorkspaceFileWriteErrorCode> =>
+      new RemoteError<WorkspaceFileWriteErrorCode>(refusal, message, {}, { cause: error })
+    // A refusal the containment rules already raised (a hop that could not
+    // be restored) keeps its own code and message.
+    if (error instanceof RemoteError) return error as RemoteError<WorkspaceFileWriteErrorCode>
+    if (code === 'ENOENT') return refuse('not-found', `workspace entry ${JSON.stringify(path)} was not found`)
+    if (code === 'EEXIST' || code === 'ENOTEMPTY' || code === 'ENOTDIR' || code === 'EISDIR') {
+      return refuse('exists', `workspace entry ${JSON.stringify(newPath)} already exists`)
     }
-    if (code === 'FS_NOT_TEXT') {
-      return new RemoteError<WorkspaceFileWriteErrorCode>(
-        'not-text',
-        `workspace file ${JSON.stringify(path)} is not decodable text and cannot be renamed`,
-        {},
-        { cause: error },
-      )
+    if (code === 'EINVAL') return refuse('path-invalid', `workspace path ${JSON.stringify(newPath)} cannot hold the entry being renamed`)
+    if (code === 'ELOOP') return refuse('symlink', `workspace path ${JSON.stringify(newPath)} contains a symbolic link`)
+    if (code === 'EXDEV') {
+      return refuse('io', `workspace entry ${JSON.stringify(path)} cannot be renamed to ${JSON.stringify(newPath)}: the two are on different filesystems`)
     }
-    if (code === 'FS_NOT_OBSERVED' || code === 'FS_NOT_REGULAR_FILE') {
-      return new RemoteError<WorkspaceFileWriteErrorCode>(
-        'exists',
-        `workspace entry ${JSON.stringify(newPath)} already exists`,
-        {},
-        { cause: error },
-      )
-    }
-    if (code === 'FS_STALE_VERSION') {
-      return new RemoteError<WorkspaceFileWriteErrorCode>(
-        'changed',
-        `workspace file ${JSON.stringify(path)} changed while it was being renamed`,
-        {},
-        { cause: error },
-      )
-    }
-    return new RemoteError<WorkspaceFileWriteErrorCode>(
+    return refuse(
       'io',
-      `workspace file ${JSON.stringify(path)} cannot be renamed to ${JSON.stringify(newPath)}: ${error instanceof Error ? error.message : String(error)}`,
-      {},
-      { cause: error },
+      `workspace entry ${JSON.stringify(path)} cannot be renamed to ${JSON.stringify(newPath)}: ${failure}`,
     )
+  }
+
+  /**
+   * Walk a contained destination to its final-entry site: absent
+   * intermediate directories are created and canonically verified one
+   * segment at a time. The final entry is left to the caller's rule.
+   */
+  private async resolveSite(contained: ContainedPath, signal: AbortSignal): Promise<{ finalTarget: string; display: string }> {
+    const segments = containedSegments(contained)
+    signal.throwIfAborted()
+    let parent = contained.root
+    for (const segment of segments.slice(0, -1)) {
+      parent = await ensureIntermediateDirectory(parent, segment, contained.relative)
+      signal.throwIfAborted()
+    }
+    const leaf = segments.at(-1)
+    /* v8 ignore next 2 -- containedSegments refuses root-naming paths, so the
+       segment list always carries a leaf; the guard only satisfies narrowing. */
+    if (leaf === undefined) {
+      throw new RemoteError<WorkspaceFileWriteErrorCode>('path-invalid', `workspace path ${JSON.stringify(contained.relative)} names the workspace root`, {})
+    }
+    return { finalTarget: join(parent, leaf), display: contained.relative }
   }
 
   /**
@@ -498,25 +497,12 @@ export class WorkspaceFileWriteService extends TypertRemoteService {
       throw new RemoteError<WorkspaceFileWriteErrorCode>('workspace-unknown', `unknown workspace ${JSON.stringify(String(workspaceId))}`, {})
     }
     const contained = await containedRoot(workspace.path, path)
-    const segments = containedSegments(contained)
-    signal.throwIfAborted()
-    let parent = contained.root
-    for (const segment of segments.slice(0, -1)) {
-      parent = await ensureIntermediateDirectory(parent, segment, contained.relative)
-      signal.throwIfAborted()
-    }
-    const leaf = segments.at(-1)
-    /* v8 ignore next 2 -- containedSegments refuses root-naming paths, so the
-       segment list always carries a leaf; the guard only satisfies narrowing. */
-    if (leaf === undefined) {
-      throw new RemoteError<WorkspaceFileWriteErrorCode>('path-invalid', `workspace path ${JSON.stringify(path)} names the workspace root`, {})
-    }
-    const finalTarget = join(parent, leaf)
-    await requireAbsentEntry(finalTarget, contained.relative)
+    const { finalTarget, display } = await this.resolveSite(contained, signal)
+    await requireAbsentEntry(finalTarget, display)
     return {
       finalTarget,
       policy: { mode: 'workspace-write', workspaceRoot: contained.root },
-      display: contained.relative,
+      display,
     }
   }
 

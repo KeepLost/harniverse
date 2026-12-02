@@ -137,6 +137,46 @@ describe('createWorkspaceWorkbenchStore', () => {
     expect(after?.documentDirty).toEqual({ 'file:src/new-name.md': true })
   })
 
+  it('carries everything under a renamed directory over to its new path', () => {
+    const { store, actions } = createWorkspaceWorkbenchStore().create()
+    actions.ensureWorkspace('a')
+    actions.setDirectory('a', 'notes', { entries: [{ name: 'guide.md', path: 'notes/guide.md', kind: 'file' }], truncated: false, loading: false })
+    actions.setDirectory('a', 'notes/images', { entries: [], truncated: false, loading: false })
+    actions.setDirectory('a', 'notes-old', { entries: [], truncated: false, loading: false })
+    actions.setDirectoryExpanded('a', 'notes', true)
+    actions.setDirectoryExpanded('a', 'notes/images', false)
+    actions.setDirectoryExpanded('a', 'notes-old', true)
+    actions.openTab('a', { id: 'file:notes/guide.md', path: 'notes/guide.md', title: 'guide.md', kind: 'markdown', loading: false, content: '# Guide' })
+    actions.openTab('a', { id: 'diff:worktree:notes/guide.md', path: 'notes/guide.md', title: 'guide.md', kind: 'diff', loading: false })
+    actions.openTab('a', { id: 'file:notes/images/logo.png', path: 'notes/images/logo.png', title: 'logo.png', kind: 'image', loading: false })
+    actions.openTab('a', { id: 'file:notes-old/note.md', path: 'notes-old/note.md', title: 'note.md', kind: 'text', loading: false })
+    actions.setPreviewMode('a', 'file:notes/guide.md', 'edit')
+    actions.setDocumentDirty('a', 'file:notes/images/logo.png', true)
+    actions.selectTab('a', 'file:notes/images/logo.png')
+
+    actions.renameDirectory('a', 'notes', 'content/v2/manual')
+
+    const account = store.getSnapshot().byWorkspace.a
+    expect(account?.tabs.map(tab => [tab.id, tab.path, tab.title])).toEqual([
+      ['file:content/v2/manual/guide.md', 'content/v2/manual/guide.md', 'guide.md'],
+      // A diff tab is an immutable snapshot of the path it opened at.
+      ['diff:worktree:notes/guide.md', 'notes/guide.md', 'guide.md'],
+      ['file:content/v2/manual/images/logo.png', 'content/v2/manual/images/logo.png', 'logo.png'],
+      ['file:notes-old/note.md', 'notes-old/note.md', 'note.md'],
+    ])
+    expect(account?.tabs[0]?.content).toBe('# Guide')
+    expect(account?.activeTabId).toBe('file:content/v2/manual/images/logo.png')
+    expect(account?.previewMode).toEqual({ 'file:content/v2/manual/guide.md': 'edit' })
+    expect(account?.documentDirty).toEqual({ 'file:content/v2/manual/images/logo.png': true })
+    expect(account?.expandedDirectories).toEqual({
+      '': true, 'content/v2/manual': true, 'content/v2/manual/images': false, 'notes-old': true,
+    })
+    expect(Object.keys(account?.directories ?? {})).toEqual(['content/v2/manual', 'content/v2/manual/images', 'notes-old'])
+    expect(account?.directories['content/v2/manual']?.entries).toEqual([
+      { name: 'guide.md', path: 'content/v2/manual/guide.md', kind: 'file' },
+    ])
+  })
+
   it('keeps retained accounts and reconciles tab edits, selection and activity', () => {
     const { store, actions } = createWorkspaceWorkbenchStore().create()
     actions.ensureWorkspace('a')

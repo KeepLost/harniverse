@@ -5,8 +5,9 @@
  * root-scoped `workbench` hole (the file navigation column), WorkspaceDocument
  * fills a `center.view` entry with the open documents (the two share one
  * workbench store), and the workbench button fills the Session-header
- * utility hole. The tree's file rows address the context-menu plugin, whose
- * `file` menu carries the rename and copy-path actions. The entries read
+ * utility hole. The tree's file and directory rows address the context-menu
+ * plugin, whose `file` and `directory` menus carry the rename and copy-path
+ * actions for their kind. The entries read
  * real Host Workspaces through standard runtime hooks; browser and picker
  * each declare a `single` directory-flow child hole for the composed picker
  * package (see the contract module doc). Export discipline:
@@ -21,9 +22,12 @@ import type { ConnectionHandle } from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 // Type-only: pulls the context-menu service and root seat merges.
 import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
+import type { ContextMenuTargetMap, MenuAction } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
-import type { WorkspaceBrowserInjected, WorkspaceDocumentInjected, WorkspacePickerInjected, WorkspaceWorkbenchInjected } from './contract/slots.ts'
+import type {
+  WorkspaceBrowserInjected, WorkspaceDocumentInjected, WorkspacePickerInjected, WorkspaceWorkbenchInjected, WorkbenchRenameRequest,
+} from './contract/slots.ts'
 import { createWorkspaceViewStore, createWorkspaceWorkbenchStore } from './stores.ts'
 import { WorkspaceBrowser } from './WorkspaceBrowser.tsx'
 import { WorkspacePicker } from './WorkspacePicker.tsx'
@@ -34,7 +38,7 @@ import { WorkspaceDocument } from './WorkspaceDocument.tsx'
 
 export type {
   DirectoryFlowOwnerProps, DirectoryFlowSlotName, DirectoryPickingHooks, DirectoryPickingInjected,
-  PreviewDocumentOwnerProps, PreviewDocumentSlotName,
+  PreviewDocumentOwnerProps, PreviewDocumentSlotName, WorkbenchRenameRequest,
   WorkspaceBrowserInjected, WorkspaceBrowserProps, WorkspaceDocumentInjected, WorkspacePickerInjected, WorkspacePickerProps,
 } from './contract/slots.ts'
 
@@ -60,50 +64,58 @@ const NS = 'workspace'
  * provides a waitable service. apply therefore depends on each slot
  * declaration through `slots.inject()` instead of assuming order. The typed
  * workspaceFileWrite Remote namespace is mounted by the client api-remotes
- * assembly in every web composition; the create verbs ride it under
- * `harniverse.operate`.
+ * assembly in every web composition; the create and rename verbs ride it
+ * under `harniverse.operate`.
  */
 export const inject = ['slots', 'sessions', 'workspaces', 'locale', 'layout', 'connection', 'remote.workspaceFileWrite']
 
 /** A writable snapshot source: the rename request's channel to the tree. */
-type RenameRequestSource = ReturnType<typeof createSnapshotStore<string | null>>
+type RenameRequestSource = ReturnType<typeof createSnapshotStore<WorkbenchRenameRequest | null>>
+
+/** What both entry menu families carry: the Session plus the entry's workspace-relative path. */
+type EntryTargetValue = Pick<ContextMenuTargetMap['file'], 'sessionId' | 'path'>
 
 /**
- * Register the file context menu: rename (handed to the tree through the
- * rename-request source), copy relative path, and copy the absolute path.
- * The menu capability is an optional edge — a composition without the
- * context-menu plugin keeps the tree, minus the menu.
+ * Register the file and the directory context menus: rename (handed to the
+ * tree through the rename-request source), copy relative path, and copy the
+ * absolute path. The menu capability is an optional edge — a composition
+ * without the context-menu plugin keeps the tree, minus the menus.
  * @param ctx - client root context.
  * @param renameRequest - the source the tree reads a rename request from.
  */
-function registerFileMenu(ctx: ClientContext, renameRequest: Pick<RenameRequestSource, 'set'>): void {
+function registerEntryMenus(ctx: ClientContext, renameRequest: Pick<RenameRequestSource, 'set'>): void {
   const t = ctx.locale.bind('workspace')
   ctx.inject(['contextMenus'], (child: ClientContext) => {
+    const actions = (kind: 'file' | 'directory') => ({ sessionId, path }: EntryTargetValue): MenuAction[] => [
+      // The Host refuses a rename that crosses the repository metadata
+      // directory, so the action is not offered there.
+      ...(path.split('/').includes('.git')
+        ? []
+        : [{ id: 'rename', label: t('workbench.rename'), run: () => { renameRequest.set({ path, kind }) } }]),
+      {
+        id: 'copyRelativePath',
+        label: t('workbench.copyRelativePath'),
+        failureLabel: t('workbench.copyPathFailed'),
+        run: () => copyToClipboard(child, t('workbench.copiedPath'), path),
+      },
+      {
+        id: 'copyPath',
+        label: t('workbench.copyPath'),
+        separatorBefore: true,
+        failureLabel: t('workbench.copyPathFailed'),
+        run: () => {
+          const workspace = ctx.workspaces.list.getSnapshot().items.find(item => item.sessionIds.includes(sessionId))
+          if (workspace === undefined) throw new Error(`no Workspace accounts the session ${JSON.stringify(String(sessionId))}`)
+          return copyToClipboard(child, t('workbench.copiedPath'), resolveWorkspacePath(workspace.path, path))
+        },
+      },
+    ]
     child.effect(() => child.contextMenus.register({
-      id: 'workspace.file',
-      target: 'file',
-      order: 100,
-      resolve: ({ sessionId, path }) => [
-        { id: 'rename', label: t('workbench.rename'), run: () => { renameRequest.set(path) } },
-        {
-          id: 'copyRelativePath',
-          label: t('workbench.copyRelativePath'),
-          failureLabel: t('workbench.copyPathFailed'),
-          run: () => copyToClipboard(child, t('workbench.copiedPath'), path),
-        },
-        {
-          id: 'copyPath',
-          label: t('workbench.copyPath'),
-          separatorBefore: true,
-          failureLabel: t('workbench.copyPathFailed'),
-          run: () => {
-            const workspace = ctx.workspaces.list.getSnapshot().items.find(item => item.sessionIds.includes(sessionId))
-            if (workspace === undefined) throw new Error(`no Workspace accounts the session ${JSON.stringify(String(sessionId))}`)
-            return copyToClipboard(child, t('workbench.copiedPath'), resolveWorkspacePath(workspace.path, path))
-          },
-        },
-      ],
+      id: 'workspace.file', target: 'file', order: 100, resolve: actions('file'),
     }), 'ui-workspace: file menu')
+    child.effect(() => child.contextMenus.register({
+      id: 'workspace.directory', target: 'directory', order: 100, resolve: actions('directory'),
+    }), 'ui-workspace: directory menu')
   })
 }
 
@@ -122,10 +134,10 @@ async function copyToClipboard(ctx: ClientContext, copied: string, path: string)
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-workspace: dictionaries')
   const connection = ctx.get('connection') as ConnectionHandle
-  // The file menu's rename action names the file here; the tree entry reads
-  // the request and takes it with clearRenameRequest.
-  const renameRequest = createSnapshotStore<string | null>(null)
-  registerFileMenu(ctx, renameRequest)
+  // The entry menus' rename action names the entry here; the tree entry
+  // reads the request and takes it with clearRenameRequest.
+  const renameRequest = createSnapshotStore<WorkbenchRenameRequest | null>(null)
+  registerEntryMenus(ctx, renameRequest)
 
   const mount = () => ctx.effect(() => machineSurfaces(ctx, connection, renameRequest), 'ui-workspace: machine surfaces')
   let dispose = mount()
@@ -146,8 +158,8 @@ function* machineSurfaces(
 ): Generator<() => void, void, void> {
   const target = connection.target.getSnapshot()
   const machineKey = target.kind === 'host' ? 'host' : `remote:${target.id}`
-  // Mounted once by the api-remotes assembly; the workbench create verbs ride
-  // it under `harniverse.operate`.
+  // Mounted once by the api-remotes assembly; the workbench create and
+  // rename verbs ride it under `harniverse.operate`.
   const fileWriteRemote = ctx.get('remote.workspaceFileWrite') as ClientContext['remote']['workspaceFileWrite']
   const current = (): void => {
     if (connection.target.getSnapshot() !== target) throw new Error('workspace view belongs to a retired machine')
@@ -286,7 +298,7 @@ function* machineSurfaces(
     gitCommitDiff: (workspaceId, hash, path, signal) => { current(); return ctx.workspaces.gitCommitDiff(workspaceId, hash, path, signal) },
     createFile: (workspaceId, path, signal) => { current(); return fileWriteRemote.createFile(workspaceId, path, signal) },
     createDirectory: (workspaceId, path, signal) => { current(); return fileWriteRemote.createDirectory(workspaceId, path, signal) },
-    renameFile: (workspaceId, path, newPath, signal) => { current(); return fileWriteRemote.rename(workspaceId, path, newPath, signal) },
+    renameEntry: (workspaceId, path, newPath, signal) => { current(); return fileWriteRemote.rename(workspaceId, path, newPath, signal) },
     openPath,
     openDocument: () => { ctx.layout.setCenterView(DOCUMENT_VIEW) },
     clearRenameRequest: () => { renameRequest.set(null) },

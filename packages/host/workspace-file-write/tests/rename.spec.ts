@@ -1,23 +1,26 @@
 /**
  * Service-level rename specs for the workspace file-editing Remote: rename
- * and move through `ctx.fs.moveFile` under `createIfAbsent`, the
- * intermediate-directory walk, the `exists` / same-entry refusals, the
- * containment fences, and the scripted-fs refusal arms, over the real local
- * fs backend, a scripted seam, and a controlled workspace-registry stub.
+ * and move of a file or a directory through one byte-level rename, the
+ * intermediate-directory walk, the `exists` / same-entry / into-itself
+ * refusals, and the containment fences, over the real local fs and a
+ * controlled workspace-registry stub.
  */
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { chmod, link, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { FsError } from '@deepseek-ai/dsh-fs'
-import type { FsInfo, FsTarget } from '@deepseek-ai/dsh-fs'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import WorkspaceFileWriteService from '../src/index.ts'
 import type { WorkspaceFileSavedEvent } from '../src/index.ts'
 
+const execFileAsync = promisify(execFile)
+const posix = process.platform !== 'win32'
+const binary = Buffer.from([0x00, 0xff, 0xfe, 0x00, 0x13, 0x37, 0x00, 0x42])
 let root: string | undefined
 let ctx: Context | undefined
 let savedEvents: WorkspaceFileSavedEvent[]
@@ -49,6 +52,13 @@ async function harness() {
   return { service: ctx.workspaceFileWrite, ws: WorkspaceId('ws-0'), signal: () => new AbortController().signal }
 }
 
+/** A directory with a nested text file and a binary one, as a move's subtree. */
+async function subtree() {
+  await mkdir(at('notes/guide'), { recursive: true })
+  await writeFile(at('notes/guide/part.md'), '# Part\n')
+  await writeFile(at('notes/pixel.png'), binary)
+}
+
 describe('workspace-file-write rename', () => {
   it('renames a file inside its directory and the source is gone', async () => {
     await writeFile(at('old.md'), '# Notes\n')
@@ -71,7 +81,7 @@ describe('workspace-file-write rename', () => {
     expect(readFileSync(at('src/deep/notes.md'), 'utf8')).toBe('body\n')
   })
 
-  it('reproduces the source bytes, byte order mark included', async () => {
+  it('carries the bytes over untouched, byte order mark included', async () => {
     const withBom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('# 标题\r\n', 'utf8')])
     await writeFile(at('bom.md'), withBom)
     const { service, ws, signal } = await harness()
@@ -79,13 +89,58 @@ describe('workspace-file-write rename', () => {
     expect(readFileSync(at('moved/bom.md'))).toEqual(withBom)
   })
 
-  it.skipIf(process.platform === 'win32')('keeps the file mode of the source', async () => {
+  it.skipIf(!posix)('keeps the file mode of the source', async () => {
     await writeFile(at('mode.txt'), 'x')
-    const { chmod } = await import('node:fs/promises')
     await chmod(at('mode.txt'), 0o640)
     const { service, ws, signal } = await harness()
     await service.rename(ws, 'mode.txt', 'mode2.txt', signal())
     expect(statSync(at('mode2.txt')).mode & 0o777).toBe(0o640)
+  })
+
+  it('renames a binary file like any other entry, bytes untouched', async () => {
+    await writeFile(at('binary.bin'), binary)
+    const { service, ws, signal } = await harness()
+    await expect(service.rename(ws, 'binary.bin', 'assets/binary.bin', signal())).resolves.toEqual({ renamed: true })
+    expect(existsSync(at('binary.bin'))).toBe(false)
+    expect(readFileSync(at('assets/binary.bin'))).toEqual(binary)
+  })
+
+  it.skipIf(!posix)('moves the entry itself, not a copy: a hard link keeps naming the moved inode', async () => {
+    await writeFile(at('origin.bin'), binary)
+    await link(at('origin.bin'), at('twin.bin'))
+    const inode = statSync(at('origin.bin')).ino
+    const { service, ws, signal } = await harness()
+    await service.rename(ws, 'origin.bin', 'moved.bin', signal())
+    expect(statSync(at('moved.bin')).ino).toBe(inode)
+    expect(readFileSync(at('twin.bin'))).toEqual(binary)
+  })
+
+  it('renames a directory with its whole subtree', async () => {
+    await subtree()
+    const { service, ws, signal } = await harness()
+    await expect(service.rename(ws, 'notes', 'manual', signal())).resolves.toEqual({ renamed: true })
+    expect(existsSync(at('notes'))).toBe(false)
+    expect(statSync(at('manual')).isDirectory()).toBe(true)
+    expect(readFileSync(at('manual/guide/part.md'), 'utf8')).toBe('# Part\n')
+    expect(readFileSync(at('manual/pixel.png'))).toEqual(binary)
+  })
+
+  it('moves a directory under absent intermediate directories with its subtree', async () => {
+    await subtree()
+    const { service, ws, signal } = await harness()
+    await service.rename(ws, 'notes', 'content/v2/notes', signal())
+    expect(statSync(at('content/v2')).isDirectory()).toBe(true)
+    expect(readFileSync(at('content/v2/notes/guide/part.md'), 'utf8')).toBe('# Part\n')
+    expect(existsSync(at('notes'))).toBe(false)
+  })
+
+  it('moves a directory out of its parent chain under a new name', async () => {
+    await subtree()
+    const { service, ws, signal } = await harness()
+    await service.rename(ws, 'notes/guide', 'guide', signal())
+    expect(statSync(at('guide')).isDirectory()).toBe(true)
+    expect(readFileSync(at('notes/pixel.png'))).toEqual(binary)
+    expect(existsSync(at('notes/guide'))).toBe(false)
   })
 
   it.each([
@@ -105,6 +160,15 @@ describe('workspace-file-write rename', () => {
     if (path === 'linked.txt') expect(readFileSync(at('real.txt'), 'utf8')).toBe('keep\n')
   })
 
+  it('refuses an existing destination for a directory source and leaves the subtree in place', async () => {
+    await subtree()
+    await mkdir(at('taken'))
+    const { service, ws, signal } = await harness()
+    await expect(service.rename(ws, 'notes', 'taken', signal())).rejects.toMatchObject({ code: 'exists' })
+    expect(readFileSync(at('notes/guide/part.md'), 'utf8')).toBe('# Part\n')
+    expect(readdirSync(at('taken'))).toEqual([])
+  })
+
   it.each([
     ['the identical path', 'a.md', 'a.md'],
     ['a dot-normalized spelling of the source', 'src/a.md', 'src/../src/a.md'],
@@ -115,9 +179,35 @@ describe('workspace-file-write rename', () => {
     await expect(service.rename(ws, source, destination, signal())).rejects.toMatchObject({ code: 'path-invalid' })
   })
 
+  it('refuses a directory destination that names the directory itself with path-invalid', async () => {
+    await subtree()
+    const { service, ws, signal } = await harness()
+    await expect(service.rename(ws, 'notes', './notes', signal())).rejects.toMatchObject({ code: 'path-invalid' })
+    expect(existsSync(at('notes/guide/part.md'))).toBe(true)
+  })
+
+  it.each([
+    ['a direct child', 'notes/inner'],
+    ['a deeper descendant', 'notes/guide/deeper/leaf'],
+    ['a dot-segment spelling of a child', 'notes/guide/../inner'],
+  ])('refuses moving a directory into %s with path-invalid and creates nothing inside it', async (_name, destination) => {
+    await subtree()
+    const { service, ws, signal } = await harness()
+    await expect(service.rename(ws, 'notes', destination, signal())).rejects.toMatchObject({ code: 'path-invalid' })
+    expect(readdirSync(at('notes')).sort()).toEqual(['guide', 'pixel.png'])
+    expect(readdirSync(at('notes/guide'))).toEqual(['part.md'])
+  })
+
+  it('moves a directory under a sibling whose name shares its prefix', async () => {
+    await subtree()
+    const { service, ws, signal } = await harness()
+    await service.rename(ws, 'notes', 'notes-v2', signal())
+    expect(readFileSync(at('notes-v2/guide/part.md'), 'utf8')).toBe('# Part\n')
+    expect(existsSync(at('notes'))).toBe(false)
+  })
+
   it.each([
     ['a missing source', 'missing.md', 'not-found'],
-    ['a directory source', 'dir', 'not-regular'],
     ['a symbolic-link source', 'linked.md', 'symlink'],
   ])('refuses %s', async (_name, source, code) => {
     await mkdir(at('dir'))
@@ -127,6 +217,13 @@ describe('workspace-file-write rename', () => {
     await expect(service.rename(ws, source, 'dest.md', signal())).rejects.toMatchObject({ code })
   })
 
+  it.skipIf(!posix)('refuses a special file source with not-regular', async () => {
+    await execFileAsync('mkfifo', [at('pipe')])
+    const { service, ws, signal } = await harness()
+    await expect(service.rename(ws, 'pipe', 'moved-pipe', signal())).rejects.toMatchObject({ code: 'not-regular' })
+    expect(existsSync(at('pipe'))).toBe(true)
+  })
+
   it.each([
     ['.git destination', 'a.md', '.git/config', 'git-dir'],
     ['escaping destination', 'a.md', '../outside.md', 'path-invalid'],
@@ -134,8 +231,12 @@ describe('workspace-file-write rename', () => {
     ['empty destination', 'a.md', '', 'path-invalid'],
     ['workspace root destination', 'a.md', '.', 'path-invalid'],
     ['.git source', '.git/config', 'b.md', 'git-dir'],
+    ['.git inside a directory destination', 'notes', '.git/notes', 'git-dir'],
   ])('refuses a %s', async (_name, source, destination, code) => {
     await writeFile(at('a.md'), 'x')
+    await mkdir(at('.git'))
+    await writeFile(at('.git/config'), '[core]')
+    await mkdir(at('notes'))
     const { service, ws, signal } = await harness()
     await expect(service.rename(ws, source, destination, signal())).rejects.toMatchObject({ code })
   })
@@ -155,12 +256,24 @@ describe('workspace-file-write rename', () => {
     await expect(service.rename(ws, 'a.md', 'blocker/b.md', signal())).rejects.toMatchObject({ code: 'path-invalid' })
   })
 
-  it('refuses an undecodable source with not-text and leaves it in place', async () => {
-    await writeFile(at('binary.bin'), Buffer.from([0x00, 0xff, 0xfe, 0x00, 0x13, 0x37, 0x00, 0x42]))
+  it.skipIf(!posix)('refuses a destination that is another hard link of the source with exists', async () => {
+    await writeFile(at('a.md'), 'same inode\n')
+    await link(at('a.md'), at('b.md'))
     const { service, ws, signal } = await harness()
-    await expect(service.rename(ws, 'binary.bin', 'moved.bin', signal())).rejects.toMatchObject({ code: 'not-text' })
-    expect(existsSync(at('binary.bin'))).toBe(true)
-    expect(existsSync(at('moved.bin'))).toBe(false)
+    await expect(service.rename(ws, 'a.md', 'b.md', signal())).rejects.toMatchObject({ code: 'exists' })
+    expect(readFileSync(at('a.md'), 'utf8')).toBe('same inode\n')
+    expect(readFileSync(at('b.md'), 'utf8')).toBe('same inode\n')
+  })
+
+  it.skipIf(!posix)('moves onto the destination spelling of a case-only rename that already names the source, leaving no hop behind', async () => {
+    // Two names of one inode under spellings that differ only in case: what
+    // a case-insensitive volume shows for the destination of a case-only rename.
+    await writeFile(at('a.md'), 'same inode\n')
+    await link(at('a.md'), at('A.md'))
+    const { service, ws, signal } = await harness()
+    await expect(service.rename(ws, 'a.md', 'A.md', signal())).resolves.toEqual({ renamed: true })
+    expect(readdirSync(root as string)).toEqual(['A.md'])
+    expect(readFileSync(at('A.md'), 'utf8')).toBe('same inode\n')
   })
 
   it('refuses an unknown workspace', async () => {
@@ -183,68 +296,5 @@ describe('workspace-file-write rename', () => {
     const { service, ws, signal } = await harness()
     await service.rename(ws, 'a.md', 'b.md', signal())
     expect(savedEvents).toHaveLength(0)
-  })
-})
-
-/** Scripted fs for the refusal arms: a regular-file stat and a controllable move. */
-function scriptedFs(move: () => Promise<unknown>) {
-  return {
-    async resolve(path: string): Promise<FsTarget> {
-      return { targetKey: path as never, displayPath: path }
-    },
-    async stat(): Promise<FsInfo | undefined> {
-      return { version: 'v1' as never, type: 'file' }
-    },
-    moveFile: move,
-  }
-}
-
-async function scriptedHarness(move: () => Promise<unknown>) {
-  await writeFile(at('a.md'), 'x')
-  ctx = new Context()
-  ctx.provide('fs', scriptedFs(move) as never)
-  ctx.provide('workspaceRegistry', {
-    get: (id: string) => (id === 'ws-0' ? { id: 'ws-0', path: realpathSync.native(root as string) } : undefined),
-  })
-  await ctx.plugin(WorkspaceFileWriteService)
-  return { service: ctx.workspaceFileWrite, ws: WorkspaceId('ws-0'), signal: () => new AbortController().signal }
-}
-
-describe('workspace-file-write rename refusal mapping', () => {
-  it.each([
-    ['a destination that became the source', 'FS_SAME_TARGET', 'path-invalid'],
-    ['an undecodable source reported by the backend', 'FS_NOT_TEXT', 'not-text'],
-    ['a destination created by a racing writer', 'FS_NOT_OBSERVED', 'exists'],
-    ['a destination that became a non-file', 'FS_NOT_REGULAR_FILE', 'exists'],
-    ['a source removed by a racing writer', 'FS_STALE_VERSION', 'changed'],
-    ['a backend I/O failure', 'FS_IO_ERROR', 'io'],
-  ])('maps %s', async (_name, code, expected) => {
-    const { service, ws, signal } = await scriptedHarness(async () => { throw new FsError('scripted', code as FsError['code']) })
-    await expect(service.rename(ws, 'a.md', 'b.md', signal())).rejects.toMatchObject({ code: expected })
-  })
-
-  it('maps a non-fs defect onto io', async () => {
-    const { service, ws, signal } = await scriptedHarness(async () => { throw new TypeError('backend defect') })
-    await expect(service.rename(ws, 'a.md', 'b.md', signal())).rejects.toMatchObject({ code: 'io', message: 'workspace file "a.md" cannot be renamed to "b.md": backend defect' })
-  })
-
-  it('renders a non-Error rejection through String', async () => {
-    const { service, ws, signal } = await scriptedHarness(async () => { throw 'backend refused' })
-    await expect(service.rename(ws, 'a.md', 'b.md', signal())).rejects.toMatchObject({
-      code: 'io', message: 'workspace file "a.md" cannot be renamed to "b.md": backend refused',
-    })
-  })
-
-  it('reports a published destination whose source stayed behind as io', async () => {
-    const { service, ws, signal } = await scriptedHarness(async () => ({
-      sourceBefore: 'x',
-      destination: { operation: 'create', version: 'v2', before: null, after: 'x' },
-      sourceDeleted: false,
-      sourceFailure: { code: 'FS_PERMISSION_DENIED', message: 'permission denied' },
-    }))
-    await expect(service.rename(ws, 'a.md', 'b.md', signal())).rejects.toMatchObject({
-      code: 'io',
-      message: 'workspace file "b.md" was published but "a.md" could not be removed: permission denied',
-    })
   })
 })

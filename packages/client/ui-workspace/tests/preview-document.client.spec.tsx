@@ -512,7 +512,7 @@ function workbenchStubs() {
     openDocument: () => {},
     clearRenameRequest: () => {},
     useRenameRequest: (<S,>(selector: (path: string | null) => S) => selector(null)) as never,
-    renameFile: () => Promise.resolve({ ok: true as const, value: { renamed: true as const } }),
+    renameEntry: () => Promise.resolve({ ok: true as const, value: { renamed: true as const } }),
     renderFactorySlot: () => null,
     listFiles: () => Promise.resolve({ path: '', entries: [], truncated: false }),
     searchFiles: () => Promise.resolve({ entries: [], truncated: false }),

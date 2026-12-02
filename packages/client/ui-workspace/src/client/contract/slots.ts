@@ -11,6 +11,9 @@
  *   column (files, search, Git, contributed sections), and WorkspaceDocument
  *   fills a `center.view` entry with the open documents; both share one
  *   workbench store, so a file the tree opens shows in the center column.
+ *   The tree's file and directory rows address the context-menu plugin,
+ *   whose `file` and `directory` menus carry the rename and copy-path
+ *   actions for their kind.
  *
  * Each registration also declares one **directory-flow hole** (`single`
  * kind): the slot a composed picker package's client half fills with its
@@ -268,7 +271,15 @@ export type WorkspacePickerProps =
   & DirectoryPickingHooks
   & PropsLocale<'workspace'>
 
-/** Workspace workbench callbacks supplied by the apply world: reads and exclusive creates. */
+/** One rename the entry menu asked the tree to start. */
+export interface WorkbenchRenameRequest {
+  /** Workspace-relative path of the entry. */
+  readonly path: string
+  /** Whether the entry is a file or a directory. */
+  readonly kind: 'file' | 'directory'
+}
+
+/** Workspace workbench callbacks supplied by the apply world: reads, exclusive creates, and renames. */
 export type WorkspaceWorkbenchInjected = {
   /** Open the workbench without starting an inspection request. */
   openWorkbench: () => void
@@ -293,11 +304,11 @@ export type WorkspaceWorkbenchInjected = {
   /** Create one workspace directory exclusively; same semantics as {@link createFile}. */
   createDirectory: ClientContext['remote']['workspaceFileWrite']['createDirectory']
   /**
-   * Rename or move one regular text file through the workspace-file-write
+   * Rename or move one file or one directory through the workspace-file-write
    * Remote (`harniverse.operate`): the destination follows the exclusive
    * create rules, so an existing entry refuses with `exists`.
    */
-  renameFile: ClientContext['remote']['workspaceFileWrite']['rename']
+  renameEntry: ClientContext['remote']['workspaceFileWrite']['rename']
   /**
    * Open a Host-resolved path with the operating system's default
    * application; `resolveWorkspacePath` turns a Workspace-relative tree path
@@ -323,10 +334,10 @@ export type WorkspaceWorkbenchInjected = {
     /** The Host's native path-open capability. */
     canOpenPath: HostObservable<boolean>
     /**
-     * Workspace-relative path of the file the context menu asked to rename;
-     * null while no request waits for the tree.
+     * The entry the context menu asked to rename; null while no request
+     * waits for the tree.
      */
-    renameRequest: HostObservable<string | null>
+    renameRequest: HostObservable<WorkbenchRenameRequest | null>
   }
 }
 

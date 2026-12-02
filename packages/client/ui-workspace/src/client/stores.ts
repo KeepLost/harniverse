@@ -233,6 +233,8 @@ type WorkspaceWorkbenchActions = {
   closeTab: (draft: WorkspaceWorkbenchState, workspaceId: string, tabId: string) => void
   /** Carry the open tab of a renamed file over to its new path and title. */
   renameFileTab: (draft: WorkspaceWorkbenchState, workspaceId: string, oldPath: string, newPath: string, title: string) => void
+  /** Carry everything under a renamed directory over to its new path: open file tabs, their per-tab facts, expansions, and listings. */
+  renameDirectory: (draft: WorkspaceWorkbenchState, workspaceId: string, oldPath: string, newPath: string) => void
   setSearch: (draft: WorkspaceWorkbenchState, workspaceId: string, value: WorkbenchSearch) => void
   setPreviewMode: (draft: WorkspaceWorkbenchState, workspaceId: string, tabId: string, mode: WorkbenchPreviewMode) => void
   setDocumentDirty: (draft: WorkspaceWorkbenchState, workspaceId: string, tabId: string, dirty: boolean) => void
@@ -271,6 +273,20 @@ function emptyWorkbenchSearch(): WorkbenchSearch {
 function omitKey<V>(record: Record<string, V>, key: string): Record<string, V> {
   const { [key]: _omitted, ...rest } = record
   return rest
+}
+
+/**
+ * A copy of `record` with every key naming `oldPath` or something below it
+ * re-keyed onto `newPath`; `idPrefix` is the key family's lead-in (a tab id
+ * starts with `file:`, a tree path with nothing).
+ */
+function rekeyUnder<V>(record: Record<string, V>, idPrefix: string, oldPath: string, newPath: string): Record<string, V> {
+  const from = `${idPrefix}${oldPath}`
+  const to = `${idPrefix}${newPath}`
+  return Object.fromEntries(Object.entries(record).map(([key, value]) => [
+    key === from || key.startsWith(`${from}/`) ? `${to}${key.slice(from.length)}` : key,
+    value,
+  ]))
 }
 
 function workbenchAccount(draft: WorkspaceWorkbenchState, workspaceId: string): WorkspaceWorkbenchAccount {
@@ -370,6 +386,38 @@ export function createWorkspaceWorkbenchStore(): EngineStoreHandle<WorkspaceWork
           account.documentDirty = { ...omitKey(account.documentDirty, oldId), [newId]: true }
         }
         if (account.activeTabId === oldId) account.activeTabId = newId
+      },
+      renameDirectory: (d, workspaceId, oldPath, newPath) => {
+        const account = workbenchAccount(d, workspaceId)
+        const prefix = `${oldPath}/`
+        // Everything below the renamed directory maps onto the same path
+        // below its new name.
+        const moved = (path: string): string => `${newPath}${path.slice(oldPath.length)}`
+        account.tabs = account.tabs.map((tab) => {
+          // A diff tab is an immutable snapshot of the path it opened at; it stays.
+          if (tab.kind === 'diff' || !tab.path.startsWith(prefix)) return tab
+          const path = moved(tab.path)
+          return { ...tab, id: `file:${path}`, path, title: path.slice(path.lastIndexOf('/') + 1) }
+        })
+        const active = account.activeTabId
+        if (active !== null && active.startsWith(`file:${prefix}`)) {
+          account.activeTabId = `file:${moved(active.slice('file:'.length))}`
+        }
+        account.previewMode = rekeyUnder(account.previewMode, 'file:', oldPath, newPath)
+        account.documentDirty = rekeyUnder(account.documentDirty, 'file:', oldPath, newPath)
+        account.expandedDirectories = rekeyUnder(account.expandedDirectories, '', oldPath, newPath)
+        const directories: Record<string, WorkbenchDirectory> = {}
+        for (const [path, directory] of Object.entries(account.directories)) {
+          if (path !== oldPath && !path.startsWith(prefix)) {
+            directories[path] = directory
+            continue
+          }
+          directories[path === oldPath ? newPath : moved(path)] = {
+            ...directory,
+            entries: directory.entries.map(entry => ({ ...entry, path: moved(entry.path) })),
+          }
+        }
+        account.directories = directories
       },
       setSearch: (d, workspaceId, value) => { workbenchAccount(d, workspaceId).search = value },
       setPreviewMode: (d, workspaceId, tabId, mode) => { workbenchAccount(d, workspaceId).previewMode[tabId] = mode },

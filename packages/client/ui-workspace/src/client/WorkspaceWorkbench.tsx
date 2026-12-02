@@ -30,11 +30,19 @@ import css from './WorkspaceWorkbench.module.css'
 
 type WorkbenchTranslate = WorkspaceWorkbenchProps['t']
 
-/** One file row's menu target: the current Session plus the workspace-relative path. */
-type FileTarget = Extract<ContextMenuTarget, { kind: 'file' }>
+/** One tree row's menu target: the current Session plus the entry's kind and workspace-relative path. */
+type EntryTarget = Extract<ContextMenuTarget, { kind: 'file' | 'directory' }>
 
-/** Inline tree-row input for renaming one file, VS Code explorer style: the name without its extension is selected. */
+/** The entry kinds the tree operates on through the menu. */
+type EntryKind = EntryTarget['kind']
+
+/**
+ * Inline tree-row input for renaming one file or directory, VS Code
+ * explorer style: a file's name is selected up to its extension, a
+ * directory's whole.
+ */
 function TreeRenameInput(props: {
+  kind: EntryKind
   name: string
   busy: boolean
   error?: string
@@ -51,7 +59,7 @@ function TreeRenameInput(props: {
     /* v8 ignore next -- the input is attached whenever this mounted component's effect runs. */
     if (input === null) return
     input.focus()
-    const dot = props.name.lastIndexOf('.')
+    const dot = props.kind === 'file' ? props.name.lastIndexOf('.') : -1
     input.setSelectionRange(0, dot > 0 ? dot : props.name.length)
   }, [])
   const submit = (): void => {
@@ -72,7 +80,7 @@ function TreeRenameInput(props: {
         type="text"
         className={css.treeCreateInput}
         value={value}
-        placeholder={props.t('workbench.createFileName')}
+        placeholder={props.t(props.kind === 'file' ? 'workbench.createFileName' : 'workbench.createFolderName')}
         aria-label={props.t('workbench.renameAria', { name: props.name })}
         disabled={props.busy}
         spellCheck={false}
@@ -220,14 +228,14 @@ export function DirectoryChildren(props: {
   canOpenPath: boolean
   /** Pending inline creation inside this tree, when its directory is the target. */
   createDraft?: { directoryPath: string; mode: 'file' | 'directory'; busy: boolean; error?: string }
-  /** Pending inline rename inside this tree, when its file is the target. */
-  renameDraft?: { path: string; busy: boolean; error?: string }
-  /** Current Session, which with a path forms a file row's menu target; absent binds no menu. */
+  /** Pending inline rename inside this tree, when its entry is the target. */
+  renameDraft?: { path: string; kind: EntryKind; busy: boolean; error?: string }
+  /** Current Session, which with a path forms a row's menu target; absent binds no menu. */
   sessionId?: SessionId
   /** Context-menu gesture bindings of the context-menu plugin; absent binds no menu. */
   menu?: ContextMenuBindings
-  /** Render the shared menu button for one file row; absent renders none. */
-  renderMenuButton?: (target: FileTarget, name: string) => ReactNode
+  /** Render the shared menu button for one file or directory row; absent renders none. */
+  renderMenuButton?: (target: EntryTarget, name: string) => ReactNode
   t: WorkbenchTranslate
   onToggle: (path: string) => void
   onOpen: (entry: WorkspaceFileEntry) => void
@@ -265,69 +273,77 @@ export function DirectoryChildren(props: {
       {directory.entries.map((entry) => {
         // 22px per level, matching the sidebar tree (16px slot + 6px gap).
         const inset = { paddingLeft: `${String(8 + props.depth * 22)}px` }
-        if (entry.kind === 'directory') {
-          const open = props.expanded[entry.path] === true
+        if (entry.kind !== 'file' && entry.kind !== 'directory') {
+          return <div key={entry.path} className={css.inertRow} style={inset} title={props.t('workbench.directoryUnsupported')}>{entry.name}</div>
+        }
+        const kind: EntryKind = entry.kind
+        const open = props.expanded[entry.path] === true
+        if (props.renameDraft?.path === entry.path && props.renameDraft.kind === kind) {
+          const draft = props.renameDraft
           return (
             <div key={entry.path}>
-              <button type="button" className={css.treeRow} style={inset} aria-expanded={open} onClick={() => { props.onToggle(entry.path) }}>
-                <span className={css.treeGlyph}>{open ? <IconChevronDownOutline14 /> : <IconChevronRightOutline14 />}</span>
-                <span className={css.treeGlyph}>{open ? <IconFolderOpen16 /> : <IconFolderClose16 />}</span>
-                <span>{entry.name}</span>
-              </button>
-              {open && <DirectoryChildren {...props} path={entry.path} depth={props.depth + 1} />}
+              <TreeRenameInput
+                kind={kind}
+                name={entry.name}
+                busy={draft.busy}
+                {...(draft.error === undefined ? {} : { error: draft.error })}
+                inset={8 + props.depth * 22}
+                t={props.t}
+                onSubmit={(value) => { props.onRenameSubmit?.(entry.path, value) }}
+                onCancel={() => { props.onRenameCancel?.() }}
+              />
+              {kind === 'directory' && open && <DirectoryChildren {...props} path={entry.path} depth={props.depth + 1} />}
             </div>
           )
         }
-        if (entry.kind !== 'file') {
-          return <div key={entry.path} className={css.inertRow} style={inset} title={props.t('workbench.directoryUnsupported')}>{entry.name}</div>
-        }
-        if (props.renameDraft?.path === entry.path) {
-          return (
-            <TreeRenameInput
-              key={entry.path}
-              name={entry.name}
-              busy={props.renameDraft.busy}
-              {...(props.renameDraft.error === undefined ? {} : { error: props.renameDraft.error })}
-              inset={8 + props.depth * 22}
-              t={props.t}
-              onSubmit={(value) => { props.onRenameSubmit?.(entry.path, value) }}
-              onCancel={() => { props.onRenameCancel?.() }}
-            />
-          )
-        }
         // Right-click, the menu key, and the row's own button all address the
-        // file through the context-menu plugin; without a Session or the
+        // entry through the context-menu plugin; without a Session or the
         // plugin the row keeps only its click.
-        const target: FileTarget | undefined = props.sessionId === undefined
+        const target: EntryTarget | undefined = props.sessionId === undefined
           ? undefined
-          : { kind: 'file', value: { sessionId: props.sessionId, path: entry.path } }
+          : { kind, value: { sessionId: props.sessionId, path: entry.path } }
         const menu = target === undefined || props.menu === undefined ? {} : props.menu.getTriggerProps(target)
+        const active = kind === 'file' && props.activePath === entry.path
         return (
-          <div key={entry.path} className={css.treeRowWrap}>
-            <button
-              type="button"
-              className={css.treeRow}
-              style={inset}
-              data-workbench-focus-path={entry.path}
-              data-active={props.activePath === entry.path || undefined}
-              aria-current={props.activePath === entry.path ? 'page' : undefined}
-              onClick={() => { props.onOpen(entry) }}
-              {...menu}
-            >
-              <span className={clsx(css.treeGlyph, css.fileGlyph)}>{extension(entry.path).slice(0, 3).toUpperCase() || 'TXT'}</span>
-              <span>{entry.name}</span>
-            </button>
-            <span className={css.treeRowActions}>
-              {props.canOpenPath && (
-                <button
-                  type="button"
-                  className={css.treeRowAction}
-                  aria-label={props.t('workbench.openExternal', { name: entry.name })}
-                  onClick={() => { props.onOpenExternal(entry) }}
-                ><IconRightUpOutline16 size={14} /></button>
-              )}
-              {target !== undefined && props.renderMenuButton?.(target, entry.name)}
-            </span>
+          <div key={entry.path}>
+            <div className={css.treeRowWrap}>
+              <button
+                type="button"
+                className={css.treeRow}
+                style={inset}
+                data-workbench-focus-path={entry.path}
+                data-active={active || undefined}
+                aria-current={active ? 'page' : undefined}
+                {...(kind === 'directory' ? { 'aria-expanded': open } : {})}
+                onClick={() => {
+                  if (kind === 'directory') props.onToggle(entry.path)
+                  else props.onOpen(entry)
+                }}
+                {...menu}
+              >
+                {kind === 'directory'
+                  ? (
+                    <>
+                      <span className={css.treeGlyph}>{open ? <IconChevronDownOutline14 /> : <IconChevronRightOutline14 />}</span>
+                      <span className={css.treeGlyph}>{open ? <IconFolderOpen16 /> : <IconFolderClose16 />}</span>
+                    </>
+                  )
+                  : <span className={clsx(css.treeGlyph, css.fileGlyph)}>{extension(entry.path).slice(0, 3).toUpperCase() || 'TXT'}</span>}
+                <span>{entry.name}</span>
+              </button>
+              <span className={css.treeRowActions}>
+                {props.canOpenPath && (
+                  <button
+                    type="button"
+                    className={css.treeRowAction}
+                    aria-label={props.t(kind === 'file' ? 'workbench.openExternal' : 'workbench.openExternalDirectory', { name: entry.name })}
+                    onClick={() => { props.onOpenExternal(entry) }}
+                  ><IconRightUpOutline16 size={14} /></button>
+                )}
+                {target !== undefined && props.renderMenuButton?.(target, entry.name)}
+              </span>
+            </div>
+            {kind === 'directory' && open && <DirectoryChildren {...props} path={entry.path} depth={props.depth + 1} />}
           </div>
         )
       })}
@@ -690,10 +706,10 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
   // the operator interacted with (an opened file's parent, an expanded
   // directory), defaulting to the workspace root.
   const [createDraft, setCreateDraft] = useState<{ mode: 'file' | 'directory'; directoryPath: string; busy: boolean; error?: string } | undefined>(undefined)
-  // Inline tree rename state, raised by the file menu's rename action and
+  // Inline tree rename state, raised by the entry menu's rename action and
   // settled by the workspace-file-write Remote.
-  const [renameDraft, setRenameDraft] = useState<{ path: string; busy: boolean; error?: string } | undefined>(undefined)
-  const requestedRename = props.useRenameRequest(path => path)
+  const [renameDraft, setRenameDraft] = useState<{ path: string; kind: EntryKind; busy: boolean; error?: string } | undefined>(undefined)
+  const requestedRename = props.useRenameRequest(request => request)
   // The row a finished rename must receive focus once its relisted listing
   // renders it.
   const renameFocusPath = useRef<string | null>(null)
@@ -703,9 +719,20 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
     if (requestedRename === null) return
     props.clearRenameRequest()
     // A document with unsaved edits keeps its path: the editor addresses
-    // its draft by it, so the rename asks for a save first.
-    const dirty = account?.documentDirty[fileTabId(requestedRename)] === true
-    setRenameDraft({ path: requestedRename, busy: false, ...(dirty ? { error: props.t('workbench.renameDirty', { name: basename(requestedRename) }) } : {}) })
+    // its draft by it, so the rename asks for a save first — for a
+    // directory, while any document below it is dirty.
+    const prefix = fileTabId(requestedRename.path)
+    const dirty = Object.keys(account?.documentDirty ?? {}).some(id => (
+      requestedRename.kind === 'file' ? id === prefix : id.startsWith(`${prefix}/`)
+    ))
+    setRenameDraft({
+      path: requestedRename.path,
+      kind: requestedRename.kind,
+      busy: false,
+      ...(dirty
+        ? { error: props.t(requestedRename.kind === 'file' ? 'workbench.renameDirty' : 'workbench.renameDirtyDirectory', { name: basename(requestedRename.path) }) }
+        : {}),
+    })
   }, [account?.documentDirty, props.clearRenameRequest, props.t, requestedRename])
   const openExternal = useCallback((relativePath: string) => {
     /* v8 ignore next -- file actions render only after a Workspace account resolves. */
@@ -719,9 +746,9 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
   // composition without that plugin omits the prop at runtime.
   const useContextMenu = props.useContextMenu as UseContextMenu | undefined
   const menu = useContextMenu?.()
-  const renderMenuButton = useCallback((target: FileTarget, name: string) => props.renderFactorySlot('contextMenu.button', {
+  const renderMenuButton = useCallback((target: EntryTarget, name: string) => props.renderFactorySlot('contextMenu.button', {
     target,
-    label: props.t('workbench.fileMenu', { name }),
+    label: props.t(target.kind === 'file' ? 'workbench.fileMenu' : 'workbench.directoryMenu', { name }),
     className: css.treeRowAction,
   }), [props.renderFactorySlot, props.t])
 
@@ -850,6 +877,8 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
     }
   }, [props.actions, watchFiles, workspaceId])
   const expandedDirectories = account?.expandedDirectories ?? { '': true }
+  // The listings the tree shows, by directory path.
+  const directories = account?.directories ?? {}
   // Collapsed directories keep a `false` key in the map; only `true`
   // entries are expanded, and only those are watched.
   const expandedPaths = Object.keys(expandedDirectories).filter(path => expandedDirectories[path] === true)
@@ -1129,39 +1158,53 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
 
   // Inline rename flow. The rename rides the workspaceFileWrite Remote
   // directly — like the creates, it never passes the read request fence —
-  // and the account follows the file: its open tab re-keys, both listings
-  // refresh, and the renamed row receives focus once it renders.
+  // and the account follows the entry: a file's open tab re-keys; a
+  // directory's open tabs, expansions, and listings re-key with it. Both
+  // listings refresh, and the renamed row receives focus once it renders.
   const submitRename = useCallback((oldPath: string, value: string) => {
     /* v8 ignore next -- submission renders only with a pending rename and a resolved Workspace. */
     if (workspaceId === undefined || workspace === undefined || renameDraft === undefined || renameDraft.busy) return
+    const kind = renameDraft.kind
     const base = parentDirectory(oldPath)
     const newPath = base === '' ? value : `${base}/${value}`
-    setRenameDraft({ path: oldPath, busy: true })
+    setRenameDraft({ path: oldPath, kind, busy: true })
     // A late reply must not clobber a draft the operator started afterwards.
-    const stillCurrent = (draft: { path: string; busy: boolean; error?: string } | undefined): boolean =>
+    const stillCurrent = (draft: { path: string; kind: EntryKind; busy: boolean; error?: string } | undefined): boolean =>
       draft !== undefined && draft.path === oldPath && draft.busy
-    void props.renameFile(workspace.workspaceId, oldPath, newPath).then((result) => {
+    void props.renameEntry(workspace.workspaceId, oldPath, newPath).then((result) => {
       if (!result.ok) {
         setRenameDraft(draft => stillCurrent(draft)
-          ? { path: oldPath, busy: false, error: result.error.code === 'exists' ? props.t('workbench.renameExists') : result.error.message }
+          ? { path: oldPath, kind, busy: false, error: result.error.code === 'exists' ? props.t('workbench.renameExists') : result.error.message }
           : draft)
         return
       }
       setRenameDraft(draft => stillCurrent(draft) ? undefined : draft)
-      props.actions.renameFileTab(workspaceId, oldPath, newPath, basename(newPath))
+      if (kind === 'directory') props.actions.renameDirectory(workspaceId, oldPath, newPath)
+      else props.actions.renameFileTab(workspaceId, oldPath, newPath, basename(newPath))
       renameFocusPath.current = newPath
       const parent = parentDirectory(newPath)
       let prefix = ''
       for (const segment of parent === '' ? [] : parent.split('/')) {
         prefix = prefix === '' ? segment : `${prefix}/${segment}`
         props.actions.setDirectoryExpanded(workspaceId, prefix, true)
+        // An expanded chain directory shows its listing right away.
+        loadDirectory(prefix, true)
       }
       // The entry left one directory and joined another: both relist.
       for (const directory of new Set([base, parent])) loadDirectory(directory, true)
+      // A moved directory carries its listed subtree along; each listing
+      // re-reads under its new path.
+      if (kind === 'directory') {
+        for (const listed of Object.keys(directories)) {
+          if (listed === oldPath || listed.startsWith(`${oldPath}/`)) {
+            loadDirectory(`${newPath}${listed.slice(oldPath.length)}`, true)
+          }
+        }
+      }
       // A move changes the Git status list; the history does not move.
       if (account?.git !== null && account?.git !== undefined) loadGit(true)
     })
-  }, [account?.git, loadDirectory, loadGit, props.actions, props.renameFile, props.t, renameDraft, workspace, workspaceId])
+  }, [account?.git, directories, loadDirectory, loadGit, props.actions, props.renameEntry, props.t, renameDraft, workspace, workspaceId])
   const cancelRename = useCallback(() => { setRenameDraft(undefined) }, [])
 
   const search = account?.search
@@ -1208,7 +1251,6 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
   ])
 
   const section = props.section
-  const directories = account?.directories ?? {}
   const expanded = expandedDirectories
   // A finished rename hands focus to the renamed row once its listing shows it.
   useEffect(() => {

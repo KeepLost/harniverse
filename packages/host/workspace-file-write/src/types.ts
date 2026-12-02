@@ -88,8 +88,8 @@ export interface WorkspaceFileCreateResult {
   readonly created: true
 }
 
-/** Result of one rename or move; the destination published and the source was removed before the ack. */
+/** Result of one rename or move of a file or directory; the entry moved and the source is gone before the ack. */
 export interface WorkspaceFileRenameResult {
-  /** Acknowledgment that the file now lives at the destination path. */
+  /** Acknowledgment that the entry now lives at the destination path. */
   readonly renamed: true
 }

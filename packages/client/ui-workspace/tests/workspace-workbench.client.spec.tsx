@@ -17,7 +17,7 @@ import { CsvTable, DiffPreview, FilePreview, TabStrip, WorkbenchPreview } from '
 import { parseCsvPreview, previewType } from '../src/client/preview-kind.ts'
 import { WorkspaceWorkbenchButton } from '../src/client/WorkspaceWorkbenchButton.tsx'
 import { WorkspaceDocument } from '../src/client/WorkspaceDocument.tsx'
-import type { WorkspaceWorkbenchProps } from '../src/client/contract/slots.ts'
+import type { WorkbenchRenameRequest, WorkspaceWorkbenchProps } from '../src/client/contract/slots.ts'
 import { zh } from '../src/client/locales.ts'
 import { createWorkspaceWorkbenchStore, type WorkbenchCommitFiles } from '../src/client/stores.ts'
 
@@ -162,7 +162,7 @@ function stripTabs() {
 type Services = Pick<WorkspaceWorkbenchProps,
   | 'listFiles' | 'searchFiles' | 'readFile' | 'readBinaryFile'
   | 'gitStatus' | 'gitCommits' | 'gitDiff' | 'gitCommitFiles' | 'gitCommitDiff'
-  | 'createFile' | 'createDirectory' | 'renameFile'
+  | 'createFile' | 'createDirectory' | 'renameEntry'
   | 'openWorkbench' | 'closeWorkbench' | 'openPath' | 'openDocument'>
 
 function mountWorkbench(
@@ -187,6 +187,8 @@ function mountWorkbench(
     menu?: ContextMenuBindings
     /** Whether the context-menu plugin's root seat is absent altogether, as in a composition without it. */
     withoutContextMenu?: boolean
+    /** A rename request already waiting for the tree when it mounts. */
+    pendingRename?: WorkbenchRenameRequest
   } = {},
 ) {
   let current = 'current' in options ? options.current : sid('s-a')
@@ -195,7 +197,7 @@ function mountWorkbench(
   // The frame mounts the document view only while the layout names it, the
   // way `openDocument` / `closeDocument` move the center view here.
   let open = options.open ?? false
-  let renameRequest: string | null = null
+  let renameRequest: WorkbenchRenameRequest | null = options.pendingRename ?? null
   const clearRenameRequest = vi.fn(() => { renameRequest = null })
   // Whether the workbench column shows beside the document view; the
   // document's toggle and the tree's own open/close both move it.
@@ -227,7 +229,7 @@ function mountWorkbench(
     gitCommitDiff: vi.fn(async () => ({ diff: '', truncated: false })),
     createFile: vi.fn(async () => ({ ok: true as const, value: { created: true as const } })),
     createDirectory: vi.fn(async () => ({ ok: true as const, value: { created: true as const } })),
-    renameFile: vi.fn(async () => ({ ok: true as const, value: { renamed: true as const } })),
+    renameEntry: vi.fn(async () => ({ ok: true as const, value: { renamed: true as const } })),
     openWorkbench: vi.fn(),
     closeWorkbench: vi.fn(),
     openPath: vi.fn(async (_path: string) => {}),
@@ -314,8 +316,8 @@ function mountWorkbench(
     section: () => section,
     sections,
     selectSection,
-    /** The file menu's rename request, as the apply world would raise it. */
-    requestRename(path: string) { renameRequest = path; view.rerender(element()) },
+    /** The entry menu's rename request, as the apply world would raise it. */
+    requestRename(path: string, kind: 'file' | 'directory' = 'file') { renameRequest = { path, kind }; view.rerender(element()) },
     clearRenameRequest,
     showDocument,
     switchSession(next: string) { current = sid(next); view.rerender(element()) },
@@ -399,6 +401,7 @@ describe('workbench presentation units', () => {
     expect(directory.getAttribute('aria-expanded')).toBe('true')
     expect(activeFile.getAttribute('aria-current')).toBe('page')
     expect(view.queryByRole('button', { name: '在默认应用中打开“NOTICE”' })).toBeNull()
+    expect(view.queryByRole('button', { name: '在文件管理器中打开“src”' })).toBeNull()
     fireEvent.click(directory)
     fireEvent.click(activeFile)
     expect(onToggle).toHaveBeenCalledWith('src')
@@ -411,6 +414,12 @@ describe('workbench presentation units', () => {
     const openExternal = view.getByRole('button', { name: '在默认应用中打开“NOTICE”' })
     fireEvent.click(openExternal)
     expect(onOpenExternal).toHaveBeenCalledWith({ name: 'NOTICE', path: 'NOTICE', kind: 'file' })
+    // A directory row opens in the file manager instead of an application.
+    view.rerender(<DirectoryChildren {...base} canOpenPath directories={{
+      '': { entries: [{ name: 'src', path: 'src', kind: 'directory' }], truncated: false, loading: false },
+    }} />)
+    fireEvent.click(view.getByRole('button', { name: '在文件管理器中打开“src”' }))
+    expect(onOpenExternal).toHaveBeenCalledWith({ name: 'src', path: 'src', kind: 'directory' })
   })
 
   it('renders and drives search result, empty, error, loading, and truncation states', () => {
@@ -1705,11 +1714,12 @@ describe('workbench file menu and inline rename', () => {
   const readResult = (path: string) => ({ path, content: 'body', bytes: 4, truncated: false, encoding: 'utf-8', encodingSource: 'utf8' as const, bom: false, eol: 'LF' as const })
   const fileTarget = { kind: 'file', value: { sessionId: sid('s-a'), path: 'README.md' } }
 
-  it('binds file rows, and only file rows, to the context menu through right-click and the menu key', async () => {
+  it('binds file and directory rows to the context menu through right-click and the menu key, each under its own target kind', async () => {
     const opened: { target: unknown; point: { x: number; y: number } }[] = []
     const menu = createContextMenuBindings((target, point) => { opened.push({ target, point }) }, () => true)
+    const linked: WorkspaceFileEntry = { name: 'linked', path: 'linked', kind: 'symlink' }
     const view = mountWorkbench({
-      listFiles: vi.fn(async () => ({ path: '', entries: [readme, docs], truncated: false })),
+      listFiles: vi.fn(async () => ({ path: '', entries: [readme, docs, linked], truncated: false })),
     }, { menu })
     const row = await view.findByRole('button', { name: /^MDREADME\.md$/ })
     fireEvent.contextMenu(row, { clientX: 10, clientY: 20 })
@@ -1717,10 +1727,16 @@ describe('workbench file menu and inline rename', () => {
     fireEvent.keyDown(row, { key: 'F10', shiftKey: true })
     expect(opened).toHaveLength(2)
     expect(opened[1]?.target).toEqual(fileTarget)
-    // A directory row carries no menu: nothing is contributed for it.
-    fireEvent.contextMenu(view.getByRole('button', { name: 'docs' }), { clientX: 10, clientY: 20 })
+    // A directory row addresses the directory family, so its menu carries
+    // the folder actions.
+    const directoryTarget = { kind: 'directory', value: { sessionId: sid('s-a'), path: 'docs' } }
+    fireEvent.contextMenu(view.getByRole('button', { name: 'docs' }), { clientX: 30, clientY: 40 })
+    expect(opened[2]).toEqual({ target: directoryTarget, point: { x: 30, y: 40 } })
     fireEvent.keyDown(view.getByRole('button', { name: 'docs' }), { key: 'ContextMenu' })
-    expect(opened).toHaveLength(2)
+    expect(opened[3]?.target).toEqual(directoryTarget)
+    // An unsupported entry is not a tree row and binds nothing.
+    fireEvent.contextMenu(view.getByText('linked'), { clientX: 50, clientY: 60 })
+    expect(opened).toHaveLength(4)
   })
 
   it('renders rows without any menu binding when the context-menu plugin is absent', async () => {
@@ -1745,13 +1761,19 @@ describe('workbench file menu and inline rename', () => {
       }) as never,
     })
     await view.findByRole('button', { name: /^MDREADME\.md$/ })
-    expect(seats).toHaveLength(1)
+    expect(seats).toHaveLength(2)
     expect(seats[0]?.name).toBe('contextMenu.button')
     expect(seats[0]?.props.target).toEqual(fileTarget)
     expect(seats[0]?.props.label).toBe('“README.md”的文件操作')
     expect(typeof seats[0]?.props.className).toBe('string')
     const row = view.getByRole('button', { name: /^MDREADME\.md$/ })
     expect(row.parentElement?.querySelector('[data-menu-button]')).toBeTruthy()
+    // The directory row seats the same button under its own target and a
+    // folder label.
+    expect(seats[1]?.name).toBe('contextMenu.button')
+    expect(seats[1]?.props.target).toEqual({ kind: 'directory', value: { sessionId: sid('s-a'), path: 'docs' } })
+    expect(seats[1]?.props.label).toBe('“docs”的文件夹操作')
+    expect(view.getByRole('button', { name: 'docs' }).parentElement?.querySelector('[data-menu-button]')).toBeTruthy()
     // Without the plugin's seat the rows keep only their click.
     const bare = mountWorkbench({ listFiles: vi.fn(async () => ({ path: '', entries: [readme], truncated: false })) })
     fireEvent.contextMenu(await bare.findByRole('button', { name: /^MDREADME\.md$/ }), { clientX: 1, clientY: 2 })
@@ -1764,11 +1786,11 @@ describe('workbench file menu and inline rename', () => {
       path: path ?? '', entries: path === undefined || path === '' ? [{ ...readme, name, path: name }] : [], truncated: false,
     }))
     const readFile = vi.fn(async (_workspaceId: WorkspaceId, path: string) => readResult(path))
-    const renameFile = vi.fn(async (_workspaceId: WorkspaceId, _oldPath: string, newPath: string) => {
+    const renameEntry = vi.fn(async (_workspaceId: WorkspaceId, _oldPath: string, newPath: string) => {
       name = newPath.split('/').pop() ?? newPath
       return { ok: true as const, value: { renamed: true as const } }
     })
-    const view = mountWorkbench({ listFiles, readFile, renameFile })
+    const view = mountWorkbench({ listFiles, readFile, renameEntry })
     fireEvent.click(await view.findByRole('button', { name: /^MDREADME\.md$/ }))
     const region = await view.findByRole('region', { name: '工作区文件预览' })
     listFiles.mockClear()
@@ -1783,7 +1805,7 @@ describe('workbench file menu and inline rename', () => {
 
     fireEvent.change(input, { target: { value: 'GUIDE.md' } })
     fireEvent.keyDown(input, { key: 'Enter' })
-    await waitFor(() => { expect(renameFile).toHaveBeenCalledWith(wid('a'), 'README.md', 'GUIDE.md') })
+    await waitFor(() => { expect(renameEntry).toHaveBeenCalledWith(wid('a'), 'README.md', 'GUIDE.md') })
     const renamedRow = await view.findByRole('button', { name: /^MDGUIDE\.md$/ })
     expect(view.queryByRole('textbox', { name: '输入“README.md”的新名称' })).toBeNull()
     expect(view.instance.getSnapshot().byWorkspace.a).toMatchObject({
@@ -1800,15 +1822,15 @@ describe('workbench file menu and inline rename', () => {
     const listFiles = vi.fn(async (_workspaceId: WorkspaceId, path?: string) => ({
       path: path ?? '', entries: path === 'docs' ? [{ ...readme, name: 'Guide.md', path: 'docs/Guide.md' }] : path === undefined || path === '' ? [readme, docs] : [], truncated: false,
     }))
-    const renameFile = vi.fn(async () => ({ ok: true as const, value: { renamed: true as const } }))
-    const view = mountWorkbench({ listFiles, renameFile })
+    const renameEntry = vi.fn(async () => ({ ok: true as const, value: { renamed: true as const } }))
+    const view = mountWorkbench({ listFiles, renameEntry })
     fireEvent.click(await view.findByRole('button', { name: /^MDREADME\.md$/ }))
     listFiles.mockClear()
     view.requestRename('README.md')
     const input = await view.findByRole('textbox', { name: '输入“README.md”的新名称' })
     fireEvent.change(input, { target: { value: 'docs/Guide.md' } })
     fireEvent.keyDown(input, { key: 'Enter' })
-    await waitFor(() => { expect(renameFile).toHaveBeenCalledWith(wid('a'), 'README.md', 'docs/Guide.md') })
+    await waitFor(() => { expect(renameEntry).toHaveBeenCalledWith(wid('a'), 'README.md', 'docs/Guide.md') })
     expect(view.instance.getSnapshot().byWorkspace.a?.expandedDirectories).toMatchObject({ '': true, docs: true })
     expect(view.instance.getSnapshot().byWorkspace.a?.tabs[0]).toMatchObject({ id: 'file:docs/Guide.md', path: 'docs/Guide.md', title: 'Guide.md' })
     // The source and the destination directories both relist.
@@ -1821,8 +1843,8 @@ describe('workbench file menu and inline rename', () => {
   })
 
   it('surfaces an exists refusal under the input and lets Escape cancel without a second attempt', async () => {
-    const renameFile = vi.fn(async () => ({ ok: false as const, error: { code: 'exists', message: 'workspace entry "taken.md" already exists', details: {} } }))
-    const view = mountWorkbench({ listFiles: vi.fn(async () => ({ path: '', entries: [readme], truncated: false })), renameFile })
+    const renameEntry = vi.fn(async () => ({ ok: false as const, error: { code: 'exists', message: 'workspace entry "taken.md" already exists', details: {} } }))
+    const view = mountWorkbench({ listFiles: vi.fn(async () => ({ path: '', entries: [readme], truncated: false })), renameEntry })
     await view.findByRole('button', { name: /^MDREADME\.md$/ })
     view.requestRename('README.md')
     const input = await view.findByRole('textbox', { name: '输入“README.md”的新名称' })
@@ -1834,28 +1856,170 @@ describe('workbench file menu and inline rename', () => {
     expect(view.queryByRole('textbox', { name: '输入“README.md”的新名称' })).toBeNull()
     expect(view.queryByRole('alert')).toBeNull()
     expect(view.getByRole('button', { name: /^MDREADME\.md$/ })).toBeTruthy()
-    expect(renameFile).toHaveBeenCalledOnce()
+    expect(renameEntry).toHaveBeenCalledOnce()
   })
 
   it('refuses to rename a document with unsaved edits and keeps its path', async () => {
-    const renameFile = vi.fn(async () => ({ ok: true as const, value: { renamed: true as const } }))
+    const renameEntry = vi.fn(async () => ({ ok: true as const, value: { renamed: true as const } }))
     const view = mountWorkbench({
       listFiles: vi.fn(async () => ({ path: '', entries: [readme], truncated: false })),
       readFile: vi.fn(async (_workspaceId: WorkspaceId, path: string) => readResult(path)),
-      renameFile,
+      renameEntry,
     })
     fireEvent.click(await view.findByRole('button', { name: /^MDREADME\.md$/ }))
     act(() => { view.instance.actions.setDocumentDirty(wid('a'), 'file:README.md', true) })
     view.requestRename('README.md')
     expect((await view.findByRole('alert')).textContent).toBe('「README.md」有未保存的修改，请先保存或放弃修改后再重命名')
     fireEvent.keyDown(view.getByRole('textbox', { name: '输入“README.md”的新名称' }), { key: 'Escape' })
-    expect(renameFile).not.toHaveBeenCalled()
+    expect(renameEntry).not.toHaveBeenCalled()
     expect(view.instance.getSnapshot().byWorkspace.a?.tabs[0]).toMatchObject({ id: 'file:README.md' })
   })
 
+  it('renames a directory inline: the whole name is selected, Enter commits, the open tabs, expansions, and listings follow, and focus lands on the renamed row', async () => {
+    let name = 'docs'
+    const guide = (directory: string): WorkspaceFileEntry => ({ name: 'guide.md', path: `${directory}/guide.md`, kind: 'file' })
+    const listFiles = vi.fn(async (_workspaceId: WorkspaceId, path?: string) => ({
+      path: path ?? '',
+      entries: path === name ? [guide(name)] : path === undefined || path === '' ? [readme, { ...docs, name, path: name }] : [],
+      truncated: false,
+    }))
+    const readFile = vi.fn(async (_workspaceId: WorkspaceId, path: string) => readResult(path))
+    const renameEntry = vi.fn(async (_workspaceId: WorkspaceId, _oldPath: string, newPath: string) => {
+      name = newPath.split('/').pop() ?? newPath
+      return { ok: true as const, value: { renamed: true as const } }
+    })
+    const view = mountWorkbench({ listFiles, readFile, renameEntry })
+    fireEvent.click(await view.findByRole('button', { name: 'docs' }))
+    fireEvent.click(await view.findByRole('button', { name: /^MDguide\.md$/ }))
+    const region = await view.findByRole('region', { name: '工作区文件预览' })
+    await within(region).findByRole('tab', { name: 'guide.md' })
+    listFiles.mockClear()
+
+    view.requestRename('docs', 'directory')
+    const input = await view.findByRole('textbox', { name: '输入“docs”的新名称' }) as HTMLInputElement
+    // A directory has no extension to keep: the whole name is selected.
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, 4])
+    expect(view.queryByRole('button', { name: 'docs' })).toBeNull()
+    // The expanded directory keeps its children listed under the input.
+    expect(view.getByRole('button', { name: /^MDguide\.md$/ })).toBeTruthy()
+
+    fireEvent.change(input, { target: { value: 'manual' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => { expect(renameEntry).toHaveBeenCalledWith(wid('a'), 'docs', 'manual') })
+    const renamedRow = await view.findByRole('button', { name: 'manual' })
+    expect(view.queryByRole('textbox', { name: '输入“docs”的新名称' })).toBeNull()
+    expect(view.instance.getSnapshot().byWorkspace.a).toMatchObject({
+      tabs: [{ id: 'file:manual/guide.md', path: 'manual/guide.md', title: 'guide.md' }], activeTabId: 'file:manual/guide.md',
+      expandedDirectories: { '': true, manual: true },
+    })
+    expect(await within(region).findByRole('tab', { name: 'guide.md' })).toBeTruthy()
+    // The listing the directory left, and the moved directory's own listing
+    // under its new name, both relist.
+    await waitFor(() => {
+      const paths = listFiles.mock.calls.map(call => call[1] ?? '')
+      expect(paths).toContain('')
+      expect(paths).toContain('manual')
+    })
+    expect(listFiles.mock.calls.map(call => call[1] ?? '')).not.toContain('docs')
+    await waitFor(() => { expect(document.activeElement).toBe(renamedRow) })
+  })
+
+  it('moves a directory along a relative path, expands the destination chain, and relists its listed subtree', async () => {
+    const listFiles = vi.fn(async (_workspaceId: WorkspaceId, path?: string) => ({
+      path: path ?? '',
+      entries: path === 'docs/images'
+        ? [{ name: 'logo.png', path: 'docs/images/logo.png', kind: 'file' as const }]
+        : path === 'docs'
+          ? [{ name: 'images', path: 'docs/images', kind: 'directory' as const }]
+          : path === undefined || path === '' ? [docs, { name: 'assets', path: 'assets', kind: 'directory' as const }] : [],
+      truncated: false,
+    }))
+    const renameEntry = vi.fn(async () => ({ ok: true as const, value: { renamed: true as const } }))
+    const view = mountWorkbench({ listFiles, renameEntry })
+    fireEvent.click(await view.findByRole('button', { name: 'docs' }))
+    fireEvent.click(await view.findByRole('button', { name: 'images' }))
+    await view.findByRole('button', { name: /^PNGlogo\.png$/ })
+    listFiles.mockClear()
+    view.requestRename('docs', 'directory')
+    const input = await view.findByRole('textbox', { name: '输入“docs”的新名称' })
+    fireEvent.change(input, { target: { value: 'assets/v2/docs' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => { expect(renameEntry).toHaveBeenCalledWith(wid('a'), 'docs', 'assets/v2/docs') })
+    await waitFor(() => {
+      // The directory's own expansion and its children's follow it, and the
+      // destination chain opens onto it.
+      expect(view.instance.getSnapshot().byWorkspace.a?.expandedDirectories).toEqual({
+        '': true, assets: true, 'assets/v2': true, 'assets/v2/docs': true, 'assets/v2/docs/images': true,
+      })
+      // Both listings the move touches, and the moved directory's own
+      // listings under their new paths, re-read.
+      const paths = listFiles.mock.calls.map(call => call[1] ?? '')
+      expect(paths).toContain('assets')
+      expect(paths).toContain('assets/v2/docs')
+      expect(paths).toContain('assets/v2/docs/images')
+    })
+  })
+
+  it('refuses to rename a directory while a document below it has unsaved edits, and only then', async () => {
+    const renameEntry = vi.fn(async () => ({ ok: true as const, value: { renamed: true as const } }))
+    const view = mountWorkbench({
+      listFiles: vi.fn(async (_workspaceId: WorkspaceId, path?: string) => ({
+        path: path ?? '',
+        entries: path === 'docs' ? [{ ...readme, name: 'guide.md', path: 'docs/guide.md' }] : path === undefined || path === '' ? [docs] : [],
+        truncated: false,
+      })),
+      readFile: vi.fn(async (_workspaceId: WorkspaceId, path: string) => readResult(path)),
+      renameEntry,
+    })
+    fireEvent.click(await view.findByRole('button', { name: 'docs' }))
+    fireEvent.click(await view.findByRole('button', { name: /^MDguide\.md$/ }))
+    act(() => { view.instance.actions.setDocumentDirty(wid('a'), 'file:docs/guide.md', true) })
+    view.requestRename('docs', 'directory')
+    expect((await view.findByRole('alert')).textContent).toBe('「docs」里有未保存的修改，请先保存或放弃修改后再重命名')
+    fireEvent.keyDown(view.getByRole('textbox', { name: '输入“docs”的新名称' }), { key: 'Escape' })
+    expect(renameEntry).not.toHaveBeenCalled()
+    expect(view.instance.getSnapshot().byWorkspace.a?.tabs[0]).toMatchObject({ id: 'file:docs/guide.md' })
+    // A dirty document elsewhere in the tree does not block the directory.
+    act(() => {
+      view.instance.actions.setDocumentDirty(wid('a'), 'file:docs/guide.md', false)
+      view.instance.actions.setDocumentDirty(wid('a'), 'file:docs-old/note.md', true)
+    })
+    view.requestRename('docs', 'directory')
+    await view.findByRole('textbox', { name: '输入“docs”的新名称' })
+    expect(view.queryByRole('alert')).toBeNull()
+  })
+
+  it('surfaces an exists refusal under the directory input and leaves the tree as it was', async () => {
+    const renameEntry = vi.fn(async () => ({ ok: false as const, error: { code: 'exists', message: 'workspace entry "taken" already exists', details: {} } }))
+    const view = mountWorkbench({ listFiles: vi.fn(async () => ({ path: '', entries: [docs], truncated: false })), renameEntry })
+    await view.findByRole('button', { name: 'docs' })
+    view.requestRename('docs', 'directory')
+    const input = await view.findByRole('textbox', { name: '输入“docs”的新名称' })
+    fireEvent.change(input, { target: { value: 'taken' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect((await view.findByRole('alert')).textContent).toBe('同名文件或文件夹已存在')
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(view.getByRole('button', { name: 'docs' })).toBeTruthy()
+    expect(view.queryByRole('alert')).toBeNull()
+    expect(renameEntry).toHaveBeenCalledOnce()
+  })
+
+  it('takes a rename request that was already waiting when the tree mounted', async () => {
+    const renameEntry = vi.fn(async () => ({ ok: true as const, value: { renamed: true as const } }))
+    const view = mountWorkbench({
+      listFiles: vi.fn(async () => ({ path: '', entries: [readme], truncated: false })),
+      renameEntry,
+    }, { pendingRename: { path: 'README.md', kind: 'file' } })
+    const input = await view.findByRole('textbox', { name: '输入“README.md”的新名称' })
+    expect(view.clearRenameRequest).toHaveBeenCalledOnce()
+    fireEvent.change(input, { target: { value: 'GUIDE.md' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => { expect(renameEntry).toHaveBeenCalledWith(wid('a'), 'README.md', 'GUIDE.md') })
+  })
+
   it('cancels on Escape and on an unchanged blur without calling the Remote', async () => {
-    const renameFile = vi.fn(async () => ({ ok: true as const, value: { renamed: true as const } }))
-    const view = mountWorkbench({ listFiles: vi.fn(async () => ({ path: '', entries: [readme], truncated: false })), renameFile })
+    const renameEntry = vi.fn(async () => ({ ok: true as const, value: { renamed: true as const } }))
+    const view = mountWorkbench({ listFiles: vi.fn(async () => ({ path: '', entries: [readme], truncated: false })), renameEntry })
     await view.findByRole('button', { name: /^MDREADME\.md$/ })
     view.requestRename('README.md')
     let input = await view.findByRole('textbox', { name: '输入“README.md”的新名称' })
@@ -1866,13 +2030,13 @@ describe('workbench file menu and inline rename', () => {
     input = await view.findByRole('textbox', { name: '输入“README.md”的新名称' })
     fireEvent.blur(input)
     expect(view.queryByRole('textbox', { name: '输入“README.md”的新名称' })).toBeNull()
-    expect(renameFile).not.toHaveBeenCalled()
+    expect(renameEntry).not.toHaveBeenCalled()
     // A changed blur commits instead.
     view.requestRename('README.md')
     input = await view.findByRole('textbox', { name: '输入“README.md”的新名称' })
     fireEvent.change(input, { target: { value: 'blurred.md' } })
     fireEvent.blur(input)
-    await waitFor(() => { expect(renameFile).toHaveBeenCalledWith(wid('a'), 'README.md', 'blurred.md') })
+    await waitFor(() => { expect(renameEntry).toHaveBeenCalledWith(wid('a'), 'README.md', 'blurred.md') })
   })
 })
 
@@ -1888,7 +2052,7 @@ describe('DirectoryChildren inline rename input', () => {
         expanded={{}}
         activePath={undefined}
         canOpenPath={false}
-        renameDraft={{ path: 'notes.md', busy: false }}
+        renameDraft={{ path: 'notes.md', kind: 'file', busy: false }}
         t={t}
         onToggle={vi.fn()}
         onOpen={vi.fn()}
@@ -1913,8 +2077,8 @@ describe('workbench inline rename edge cases', () => {
 
   it('selects the whole name of a file without an extension and cancels an emptied value on blur', async () => {
     const makefile = file('Makefile')
-    const renameFile = vi.fn(async () => ({ ok: true as const, value: { renamed: true as const } }))
-    const view = mountWorkbench({ listFiles: vi.fn(async () => ({ path: '', entries: [makefile], truncated: false })), renameFile })
+    const renameEntry = vi.fn(async () => ({ ok: true as const, value: { renamed: true as const } }))
+    const view = mountWorkbench({ listFiles: vi.fn(async () => ({ path: '', entries: [makefile], truncated: false })), renameEntry })
     await view.findByRole('button', { name: /^TXTMakefile$/ })
     view.requestRename('Makefile')
     const input = await view.findByRole('textbox', { name: '输入“Makefile”的新名称' }) as HTMLInputElement
@@ -1925,15 +2089,15 @@ describe('workbench inline rename edge cases', () => {
     fireEvent.change(input, { target: { value: '   ' } })
     fireEvent.blur(input)
     expect(view.queryByRole('textbox')).toBeNull()
-    expect(renameFile).not.toHaveBeenCalled()
+    expect(renameEntry).not.toHaveBeenCalled()
   })
 
   it('commits once while the rename is in flight, and relists Git beside the tree', async () => {
     const pending = Promise.withResolvers<{ ok: true; value: { renamed: true } }>()
-    const renameFile = vi.fn(() => pending.promise)
+    const renameEntry = vi.fn(() => pending.promise)
     const gitStatus = vi.fn(async () => ({ branch: 'main', upstream: null, ahead: null, behind: null, entries: [], truncated: false }))
     const gitCommits = vi.fn(async () => ({ commits: [], truncated: false }))
-    const view = mountWorkbench({ listFiles: vi.fn(async () => ({ path: '', entries: [file('a.ts')], truncated: false })), renameFile, gitStatus, gitCommits })
+    const view = mountWorkbench({ listFiles: vi.fn(async () => ({ path: '', entries: [file('a.ts')], truncated: false })), renameEntry, gitStatus, gitCommits })
     await view.findByRole('button', { name: /^TSa\.ts$/ })
     fireEvent.click(view.getByRole('tab', { name: '变更' }))
     await waitFor(() => { expect(gitStatus).toHaveBeenCalledOnce() })
@@ -1943,7 +2107,7 @@ describe('workbench inline rename edge cases', () => {
     fireEvent.change(input, { target: { value: 'b.ts' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     fireEvent.keyDown(view.getByRole('textbox', { name: '输入“a.ts”的新名称' }), { key: 'Enter' })
-    expect(renameFile).toHaveBeenCalledOnce()
+    expect(renameEntry).toHaveBeenCalledOnce()
     pending.resolve({ ok: true, value: { renamed: true } })
     // A move changes the Git status list, so the Git view refreshes with it.
     await waitFor(() => { expect(gitStatus).toHaveBeenCalledTimes(2) })
@@ -1957,24 +2121,24 @@ describe('workbench inline rename edge cases', () => {
       entries: path === 'docs' ? [{ ...file('guide.md'), name, path: `docs/${name}` }] : path === undefined || path === '' ? [dir('docs')] : [],
       truncated: false,
     }))
-    const renameFile = vi.fn(async (_workspaceId: WorkspaceId, _oldPath: string, newPath: string) => {
+    const renameEntry = vi.fn(async (_workspaceId: WorkspaceId, _oldPath: string, newPath: string) => {
       name = newPath.split('/').pop() ?? newPath
       return { ok: true as const, value: { renamed: true as const } }
     })
-    const view = mountWorkbench({ listFiles, renameFile })
+    const view = mountWorkbench({ listFiles, renameEntry })
     fireEvent.click(await view.findByRole('button', { name: 'docs' }))
     await view.findByRole('button', { name: /^MDguide\.md$/ })
     view.requestRename('docs/guide.md')
     const input = await view.findByRole('textbox', { name: '输入“guide.md”的新名称' })
     fireEvent.change(input, { target: { value: 'manual.md' } })
     fireEvent.keyDown(input, { key: 'Enter' })
-    await waitFor(() => { expect(renameFile).toHaveBeenCalledWith(wid('a'), 'docs/guide.md', 'docs/manual.md') })
+    await waitFor(() => { expect(renameEntry).toHaveBeenCalledWith(wid('a'), 'docs/guide.md', 'docs/manual.md') })
     await view.findByRole('button', { name: /^MDmanual\.md$/ })
   })
 
   it('moves a file into a deeper new chain and expands every level of it', async () => {
-    const renameFile = vi.fn(async () => ({ ok: true as const, value: { renamed: true as const } }))
-    const view = mountWorkbench({ listFiles: vi.fn(async () => ({ path: '', entries: [file('a.ts')], truncated: false })), renameFile })
+    const renameEntry = vi.fn(async () => ({ ok: true as const, value: { renamed: true as const } }))
+    const view = mountWorkbench({ listFiles: vi.fn(async () => ({ path: '', entries: [file('a.ts')], truncated: false })), renameEntry })
     await view.findByRole('button', { name: /^TSa\.ts$/ })
     view.requestRename('a.ts')
     const input = await view.findByRole('textbox', { name: '输入“a.ts”的新名称' })
@@ -1986,8 +2150,8 @@ describe('workbench inline rename edge cases', () => {
   })
 
   it('shows a Host refusal other than exists verbatim under the input', async () => {
-    const renameFile = vi.fn(async () => ({ ok: false as const, error: { code: 'io', message: 'disk gone', details: {} } }))
-    const view = mountWorkbench({ listFiles: vi.fn(async () => ({ path: '', entries: [file('a.ts')], truncated: false })), renameFile })
+    const renameEntry = vi.fn(async () => ({ ok: false as const, error: { code: 'io', message: 'disk gone', details: {} } }))
+    const view = mountWorkbench({ listFiles: vi.fn(async () => ({ path: '', entries: [file('a.ts')], truncated: false })), renameEntry })
     await view.findByRole('button', { name: /^TSa\.ts$/ })
     view.requestRename('a.ts')
     const input = await view.findByRole('textbox', { name: '输入“a.ts”的新名称' })
@@ -2000,10 +2164,10 @@ describe('workbench inline rename edge cases', () => {
     type Reply = { ok: boolean; error?: { code: string; message: string; details: {} }; value?: { renamed: true } }
     const first = Promise.withResolvers<Reply>()
     const second = Promise.withResolvers<Reply>()
-    const renameFile = vi.fn()
+    const renameEntry = vi.fn()
       .mockImplementationOnce(() => first.promise)
       .mockImplementationOnce(() => second.promise)
-    const view = mountWorkbench({ listFiles: vi.fn(async () => ({ path: '', entries: [file('a.ts'), file('b.ts')], truncated: false })), renameFile })
+    const view = mountWorkbench({ listFiles: vi.fn(async () => ({ path: '', entries: [file('a.ts'), file('b.ts')], truncated: false })), renameEntry })
     await view.findByRole('button', { name: /^TSa\.ts$/ })
     view.requestRename('a.ts')
     fireEvent.change(view.getByRole('textbox', { name: '输入“a.ts”的新名称' }), { target: { value: 'c.ts' } })
@@ -2108,21 +2272,26 @@ describe('workbench session-activity revalidation', () => {
 describe('workbench open-in-default-application actions', () => {
   it('resolves the tree row action through the workspace root and hides it without the capability', async () => {
     const readme: WorkspaceFileEntry = { name: 'README.md', path: 'README.md', kind: 'file' }
-    const listFiles = vi.fn(async () => ({ path: '', entries: [readme], truncated: false }))
+    const docs: WorkspaceFileEntry = { name: 'docs', path: 'docs', kind: 'directory' }
+    const listFiles = vi.fn(async (_workspaceId: WorkspaceId, path?: string) => ({ path: path ?? '', entries: path === undefined || path === '' ? [readme, docs] : [], truncated: false }))
     const openPath = vi.fn(async () => {})
     const view = mountWorkbench({ listFiles, openPath }, { canOpenPath: true })
 
     const action = await view.findByRole('button', { name: '在默认应用中打开“README.md”' })
     fireEvent.click(action)
     expect(openPath).toHaveBeenCalledWith('/projects/a/README.md')
+    // A directory row hands its folder to the file manager.
+    fireEvent.click(view.getByRole('button', { name: '在文件管理器中打开“docs”' }))
+    expect(openPath).toHaveBeenCalledWith('/projects/a/docs')
     // The row itself still opens the preview, not the external application.
     fireEvent.click(view.getByRole('button', { name: /^MDREADME\.md$/ }))
-    expect(openPath).toHaveBeenCalledTimes(1)
+    expect(openPath).toHaveBeenCalledTimes(2)
     view.unmount()
 
     const hidden = mountWorkbench({ listFiles, openPath }, { canOpenPath: false })
     await hidden.findByRole('button', { name: /^MDREADME\.md$/ })
     expect(hidden.queryByRole('button', { name: '在默认应用中打开“README.md”' })).toBeNull()
+    expect(hidden.queryByRole('button', { name: '在文件管理器中打开“docs”' })).toBeNull()
     hidden.unmount()
   })
 

@@ -78,11 +78,11 @@ async function bench() {
 }
 
 /** Provide a recording context-menu capability: every registration is kept with its disposer. */
-function provideContextMenus(ctx: Context): { contributions: MenuContribution<'file'>[]; notify: ReturnType<typeof vi.fn> } {
-  const contributions: MenuContribution<'file'>[] = []
+function provideContextMenus(ctx: Context): { contributions: MenuContribution<'file' | 'directory'>[]; notify: ReturnType<typeof vi.fn> } {
+  const contributions: MenuContribution<'file' | 'directory'>[] = []
   const notify = vi.fn()
   ctx.provide('contextMenus', {
-    register: (contribution: MenuContribution<'file'>) => { contributions.push(contribution); return () => {} },
+    register: (contribution: MenuContribution<'file' | 'directory'>) => { contributions.push(contribution); return () => {} },
     notify,
   } as never)
   return { contributions, notify }
@@ -225,7 +225,7 @@ describe('ui-workspace apply', () => {
     await injected.gitCommitDiff('ws' as never, 'aaaa', 'README.md', signal)
     await injected.createFile('ws' as never, 'notes/todo.md', signal)
     await injected.createDirectory('ws' as never, 'notes', signal)
-    await injected.renameFile('ws' as never, 'notes/todo.md', 'notes/done.md', signal)
+    await injected.renameEntry('ws' as never, 'notes/todo.md', 'notes/done.md', signal)
     injected.openWorkbench()
     injected.closeWorkbench()
     injected.openDocument()
@@ -282,7 +282,7 @@ describe('ui-workspace apply', () => {
     await b.ctx.fiber.dispose()
   })
 
-  it('contributes rename and copy-path actions to the file menu when the menu capability is present', async () => {
+  it('contributes rename and copy-path actions to the file and the directory menus when the menu capability is present', async () => {
     const b = await bench()
     const menus = provideContextMenus(b.ctx)
     const written: string[] = []
@@ -291,11 +291,12 @@ describe('ui-workspace apply', () => {
     })
     declare(b.slots, 'workbench')
     await b.ctx.plugin({ inject: [...inject], apply }).await()
-    await vi.waitFor(() => { expect(menus.contributions).toHaveLength(1) })
-    const contribution = menus.contributions[0]!
-    expect(contribution).toMatchObject({ id: 'workspace.file', target: 'file', order: 100 })
+    await vi.waitFor(() => { expect(menus.contributions).toHaveLength(2) })
+    const [file, directory] = menus.contributions as [MenuContribution<'file'>, MenuContribution<'directory'>]
+    expect(file).toMatchObject({ id: 'workspace.file', target: 'file', order: 100 })
+    expect(directory).toMatchObject({ id: 'workspace.directory', target: 'directory', order: 100 })
 
-    const actions = await contribution.resolve({ sessionId: 's-a' as never, path: 'src/README.md' }, new AbortController().signal)
+    const actions = await file.resolve({ sessionId: 's-a' as never, path: 'src/README.md' }, new AbortController().signal)
     expect(actions.map(action => [action.id, action.label])).toEqual([
       ['rename', '重命名'],
       ['copyRelativePath', '复制相对路径'],
@@ -304,7 +305,7 @@ describe('ui-workspace apply', () => {
     const injected = (b.slots.entries('workbench')[0]!.inject as () => WorkspaceWorkbenchInjected)()
     expect(injected.hooks.renameRequest.getSnapshot()).toBeNull()
     await actions[0]!.run?.()
-    expect(injected.hooks.renameRequest.getSnapshot()).toBe('src/README.md')
+    expect(injected.hooks.renameRequest.getSnapshot()).toEqual({ path: 'src/README.md', kind: 'file' })
     injected.clearRenameRequest()
     expect(injected.hooks.renameRequest.getSnapshot()).toBeNull()
 
@@ -314,6 +315,25 @@ describe('ui-workspace apply', () => {
     // the Workspace that accounts for the Session.
     expect(written).toEqual(['src/README.md', '/projects/a/src/README.md'])
     expect(menus.notify).toHaveBeenCalledWith('已复制到剪贴板', true)
+
+    // The directory menu carries the same three actions over a directory
+    // target: the rename request names the kind, and the copied paths end
+    // in the directory.
+    const folderActions = await directory.resolve({ sessionId: 's-a' as never, path: 'src/docs' }, new AbortController().signal)
+    expect(folderActions.map(action => [action.id, action.label])).toEqual([
+      ['rename', '重命名'],
+      ['copyRelativePath', '复制相对路径'],
+      ['copyPath', '复制路径'],
+    ])
+    await folderActions[0]!.run?.()
+    expect(injected.hooks.renameRequest.getSnapshot()).toEqual({ path: 'src/docs', kind: 'directory' })
+    injected.clearRenameRequest()
+    // Repository metadata offers the path actions but no rename.
+    const metadata = await directory.resolve({ sessionId: 's-a' as never, path: '.git/refs' }, new AbortController().signal)
+    expect(metadata.map(action => action.id)).toEqual(['copyRelativePath', 'copyPath'])
+    await folderActions[1]!.run?.()
+    await folderActions[2]!.run?.()
+    expect(written).toEqual(['src/README.md', '/projects/a/src/README.md', 'src/docs', '/projects/a/src/docs'])
     await b.ctx.fiber.dispose()
   })
 
@@ -341,7 +361,7 @@ describe('ui-workspace apply', () => {
     vi.stubGlobal('HTMLElement', Function)
     declare(b.slots, 'workbench')
     await b.ctx.plugin({ inject: [...inject], apply }).await()
-    await vi.waitFor(() => { expect(menus.contributions).toHaveLength(1) })
+    await vi.waitFor(() => { expect(menus.contributions).toHaveLength(2) })
     const actions = await menus.contributions[0]!.resolve({ sessionId: 's-a' as never, path: 'README.md' }, new AbortController().signal)
     await expect(actions[1]!.run?.()).rejects.toThrow('clipboard')
     expect(menus.notify).not.toHaveBeenCalledWith(expect.anything(), true)

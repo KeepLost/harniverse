@@ -97,7 +97,7 @@ describe.skipIf(MODE === 'record')('web e2e: Workspace workbench', () => {
     await scaffold?.close()
   })
 
-  it('docks as a navigation sidebar, shows opened documents in the center view, and renames files from the context menu', async () => {
+  it('docks as a navigation sidebar, shows opened documents in the center view, and renames files and folders from their context menus', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-workspace-workbench'))
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
     await page.getByRole('button', { name: 'Open workspace workbench' }).click()
@@ -223,12 +223,47 @@ describe.skipIf(MODE === 'record')('web e2e: Workspace workbench', () => {
 
     // Nested directories expand on demand and the collapse-all action folds
     // the whole tree back to the root.
-    await navigation.getByRole('button', { name: 'docs', exact: true }).click()
+    const docsRow = navigation.getByRole('button', { name: 'docs', exact: true })
+    await docsRow.click()
     await navigation.getByRole('button', { name: /guide\.md$/ }).click()
     await preview.getByRole('heading', { name: 'Guide', exact: true }).waitFor({ timeout: 10_000 })
+
+    // The directory context menu copies the directory's workspace-relative
+    // and absolute paths.
+    await docsRow.click({ button: 'right' })
+    await page.getByRole('menu').getByRole('menuitem', { name: 'Copy relative path' }).click()
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()), { timeout: 5_000 }).toBe('docs')
+    await docsRow.click({ button: 'right' })
+    await page.getByRole('menu').getByRole('menuitem', { name: 'Copy path' }).click()
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()), { timeout: 5_000 }).toBe(join(workspace, 'docs'))
+
+    // Rename through the Host moves the whole directory on disk; the tree,
+    // the open document below it, and the listing follow, and focus lands
+    // on the renamed row. A folder has no extension to keep, so the whole
+    // name is selected.
+    await docsRow.click({ button: 'right' })
+    await page.getByRole('menu').getByRole('menuitem', { name: 'Rename' }).click()
+    const folderInput = navigation.getByRole('textbox', { name: 'New name for “docs”' })
+    await folderInput.waitFor({ timeout: 10_000 })
+    expect(await folderInput.evaluate((element) => {
+      const input = element as HTMLInputElement
+      return [input.selectionStart, input.selectionEnd]
+    })).toEqual([0, 4])
+    await folderInput.fill('manual')
+    await folderInput.press('Enter')
+    const manualRow = navigation.getByRole('button', { name: 'manual', exact: true })
+    await manualRow.waitFor({ timeout: 10_000 })
+    expect((await stat(join(workspace, 'manual'))).isDirectory()).toBe(true)
+    expect(await readFile(join(workspace, 'manual/guide.md'), 'utf8')).toContain('Nested entry')
+    await expect.poll(() => stat(join(workspace, 'docs')).then(() => true, () => false), { timeout: 10_000 }).toBe(false)
+    await expect.poll(() => manualRow.getAttribute('aria-expanded'), { timeout: 10_000 }).toBe('true')
+    await navigation.getByRole('button', { name: /guide\.md$/ }).waitFor({ timeout: 10_000 })
+    expect(await preview.getByRole('tab', { name: 'guide.md' }).count()).toBe(1)
+    await expect.poll(() => manualRow.evaluate(element => element === document.activeElement), { timeout: 10_000 }).toBe(true)
+
     await workbench.getByRole('button', { name: 'Collapse all folders' }).click()
     await expect.poll(async () => (
-      await navigation.getByRole('button', { name: 'docs', exact: true }).getAttribute('aria-expanded')
+      await manualRow.getAttribute('aria-expanded')
     ), { timeout: 10_000 }).toBe('false')
 
     await workbench.getByRole('tab', { name: 'Search', exact: true }).click()
