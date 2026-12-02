@@ -6,6 +6,7 @@
  * fails too). Everything else about the move runs over the real local fs.
  */
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import type { Stats } from 'node:fs'
 import { link, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -17,7 +18,8 @@ import WorkspaceFileWriteService from '../src/index.ts'
 
 const scripted = vi.hoisted(() => ({
   failures: [] as (Error | string | null)[],
-  inspections: [] as unknown[],
+  /** Per-call overrides of one inspection: a failure to throw, or a replacement for the probed entry's facts. */
+  inspections: [] as (Error | ((stats: Stats) => Stats))[],
   // Makes the second hop replace the destination entry, the way a
   // case-insensitive volume renames an entry onto its own former spelling.
   caseInsensitiveVolume: false,
@@ -46,9 +48,10 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       await actual.rename(from, to)
     },
     lstat: async (...args: Parameters<typeof actual.lstat>) => {
-      const failure = scripted.inspections.shift()
-      if (failure !== undefined) throw failure
-      return actual.lstat(...args)
+      const inspection = scripted.inspections.shift()
+      if (inspection instanceof Error) throw inspection
+      const stats = await actual.lstat(...args)
+      return inspection === undefined ? stats : inspection(stats as Stats)
     },
   }
 })
@@ -130,6 +133,17 @@ describe('workspace-file-write rename refusal mapping', () => {
     await expect(service.rename(ws, 'a.md', 'b.md', signal())).rejects.toMatchObject({
       code: 'io', message: 'workspace entry "a.md" cannot be renamed to "b.md": backend refused',
     })
+  })
+
+  it('refuses a source that is neither a regular file nor a directory with not-regular', async () => {
+    await writeFile(at('special'), 'x')
+    const { service, ws, signal } = await harness()
+    // What inspecting a FIFO, socket, or device yields: not a file, not a directory.
+    scripted.inspections.push(stats => Object.assign(stats, { isFile: () => false }))
+    await expect(service.rename(ws, 'special', 'moved', signal())).rejects.toMatchObject({
+      code: 'not-regular', message: 'workspace entry "special" is not a regular file or directory',
+    })
+    expect(existsSync(at('special'))).toBe(true)
   })
 
   it('reports a source that vanishes between its canonical resolution and its inspection as not-found', async () => {

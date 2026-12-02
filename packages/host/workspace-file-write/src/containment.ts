@@ -16,7 +16,7 @@
 import { randomBytes } from 'node:crypto'
 import { constants } from 'node:fs'
 import type { Stats } from 'node:fs'
-import { lstat, mkdir, open, realpath, rename, stat, unlink } from 'node:fs/promises'
+import { lstat, mkdir, open, realpath, rename, rm, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import type { WorkspaceFileWriteErrorCode } from './types.ts'
@@ -382,8 +382,9 @@ export async function moveEntry(source: string, destination: string, occupancy: 
     throw error
   }
   // POSIX renames nothing between two names of one hard-linked file: the
-  // destination entry then already is the moved file, so the hop name is dropped.
-  if (await entryInfo(hop, destination) !== undefined) await unlink(hop)
+  // destination entry then already is the moved file, so the hop name is
+  // dropped. Otherwise the second hop consumed it and there is nothing to remove.
+  await rm(hop, { force: true })
 }
 
 /** Map a no-follow descriptor open failure onto the typed refusal vocabulary. */
