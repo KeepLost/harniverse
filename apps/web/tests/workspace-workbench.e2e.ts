@@ -343,10 +343,13 @@ describe.skipIf(MODE === 'record')('web e2e: Workspace workbench', () => {
     await expect.poll(() => frame.getAttribute('data-right-drawer'), { timeout: 10_000 }).toBeNull()
     await expect.poll(() => workbench.isVisible(), { timeout: 10_000 }).toBe(false)
     await preview.getByRole('heading', { name: 'Workbench E2E' }).waitFor({ timeout: 10_000 })
-    const phoneBox = await preview.boundingBox()
-    if (phoneBox === null) throw new Error('phone document has no layout box')
-    expect(Math.abs(phoneBox.x)).toBeLessThanOrEqual(1)
-    expect(Math.abs(phoneBox.width - 390)).toBeLessThanOrEqual(1)
+    // The drawer's dismissal settles before the document owns the whole
+    // frame; measure once it has.
+    await expect.poll(async () => {
+      const phoneBox = await preview.boundingBox()
+      if (phoneBox === null) return Number.POSITIVE_INFINITY
+      return Math.max(Math.abs(phoneBox.x), Math.abs(phoneBox.width - 390))
+    }, { timeout: 10_000 }).toBeLessThanOrEqual(1)
     await compareGoldenWhenSettled(
       WORKBENCH_PHONE_PREVIEW_EXPECTED,
       () => captureStableAria(page, '[role="region"][aria-label="Workspace file preview"]', scaffold.workspaceCwd),
