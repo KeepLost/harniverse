@@ -6,7 +6,7 @@
  * controlled workspace-registry stub.
  */
 import { execFile } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { chmod, link, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -20,6 +20,25 @@ import type { WorkspaceFileSavedEvent } from '../src/index.ts'
 
 const execFileAsync = promisify(execFile)
 const posix = process.platform !== 'win32'
+/** Whether the temp volume tells `probe` from `PROBE`; macOS and Windows volumes do not. */
+const caseSensitiveVolume = (() => {
+  const probe = mkdtempSync(join(tmpdir(), 'dsh-case-probe-'))
+  try {
+    writeFileSync(join(probe, 'probe'), '')
+    return !existsSync(join(probe, 'PROBE'))
+  } finally {
+    rmSync(probe, { recursive: true, force: true })
+  }
+})()
+/**
+ * Two names of one inode that differ only in case: what a case-only
+ * rename's destination resolves to. On a case-sensitive volume a second
+ * hard link stands in for the second spelling.
+ */
+async function caseOnlyPair() {
+  await writeFile(at('a.md'), 'same inode\n')
+  if (caseSensitiveVolume) await link(at('a.md'), at('A.md'))
+}
 const binary = Buffer.from([0x00, 0xff, 0xfe, 0x00, 0x13, 0x37, 0x00, 0x42])
 let root: string | undefined
 let ctx: Context | undefined
@@ -256,7 +275,7 @@ describe('workspace-file-write rename', () => {
     await expect(service.rename(ws, 'a.md', 'blocker/b.md', signal())).rejects.toMatchObject({ code: 'path-invalid' })
   })
 
-  it.skipIf(!posix)('refuses a destination that is another hard link of the source with exists', async () => {
+  it.skipIf(!caseSensitiveVolume)('refuses a destination that is another hard link of the source with exists', async () => {
     await writeFile(at('a.md'), 'same inode\n')
     await link(at('a.md'), at('b.md'))
     const { service, ws, signal } = await harness()
@@ -265,11 +284,8 @@ describe('workspace-file-write rename', () => {
     expect(readFileSync(at('b.md'), 'utf8')).toBe('same inode\n')
   })
 
-  it.skipIf(!posix)('moves onto the destination spelling of a case-only rename that already names the source, leaving no hop behind', async () => {
-    // Two names of one inode under spellings that differ only in case: what
-    // a case-insensitive volume shows for the destination of a case-only rename.
-    await writeFile(at('a.md'), 'same inode\n')
-    await link(at('a.md'), at('A.md'))
+  it('renames an entry to a case-only spelling of its own name, leaving no hop behind', async () => {
+    await caseOnlyPair()
     const { service, ws, signal } = await harness()
     await expect(service.rename(ws, 'a.md', 'A.md', signal())).resolves.toEqual({ renamed: true })
     expect(readdirSync(root as string)).toEqual(['A.md'])

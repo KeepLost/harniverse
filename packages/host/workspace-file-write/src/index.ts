@@ -41,7 +41,7 @@ import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import type { ContainedPath } from './containment.ts'
 import {
   canonicalTarget, canonicalTargetTolerant, containedRoot, containedSegments, inspectEntry, moveEntry, pathWithin,
-  requireFreeDestination, sameFilesystemPath,
+  requireFreeDestination,
 } from './containment.ts'
 import {
   createExclusiveDirectory, ensureIntermediateDirectory, requireAbsentEntry, verifyCreatedEntry,
@@ -409,7 +409,9 @@ export class WorkspaceFileWriteService extends TypertRemoteService {
     // Both refusals are lexical and precede the destination walk, which
     // creates absent intermediate directories: a directory must never gain
     // an entry from an attempted move into itself.
-    if (sameFilesystemPath(destinationContained.target, canonicalSource)) {
+    // Spelled exactly, the destination names the entry itself; a spelling
+    // that differs only in case is a case-only rename, resolved below.
+    if (destinationContained.target === canonicalSource) {
       throw new RemoteError<WorkspaceFileWriteErrorCode>(
         'path-invalid',
         `workspace path ${JSON.stringify(newPath)} names the entry being renamed`,

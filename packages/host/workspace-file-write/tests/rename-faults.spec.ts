@@ -5,7 +5,7 @@
  * failures of a case-only rename (a restored source, and a restore that
  * fails too). Everything else about the move runs over the real local fs.
  */
-import { readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { link, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -23,6 +23,17 @@ const scripted = vi.hoisted(() => ({
   caseInsensitiveVolume: false,
 }))
 
+/** Whether the temp volume tells `probe` from `PROBE`; macOS and Windows volumes do not. */
+const caseSensitiveVolume = (() => {
+  const probe = mkdtempSync(join(tmpdir(), 'dsh-case-probe-'))
+  try {
+    writeFileSync(join(probe, 'probe'), '')
+    return !existsSync(join(probe, 'PROBE'))
+  } finally {
+    rmSync(probe, { recursive: true, force: true })
+  }
+})()
+
 // `null` in the failure queue lets one rename pass through untouched.
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
@@ -31,7 +42,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     rename: async (from: string, to: string) => {
       const failure = scripted.failures.shift()
       if (failure !== undefined && failure !== null) throw failure
-      if (scripted.caseInsensitiveVolume && from.includes('.dsh-rename-')) await actual.unlink(to)
+      if (scripted.caseInsensitiveVolume && from.includes('.dsh-rename-')) await actual.rm(to, { force: true })
       await actual.rename(from, to)
     },
     lstat: async (...args: Parameters<typeof actual.lstat>) => {
@@ -77,11 +88,18 @@ async function harness() {
   return { service: ctx.workspaceFileWrite, ws: WorkspaceId('ws-0'), signal: () => new AbortController().signal }
 }
 
-/** Two names of one inode under spellings that differ only in case: a case-only rename's destination on a case-insensitive volume. */
+/**
+ * The source of a case-only rename: on a case-insensitive volume its
+ * destination spelling already resolves to the entry; on a case-sensitive
+ * one a second hard link stands in for that spelling.
+ */
 async function caseOnlyPair() {
   await writeFile(at('a.md'), 'same inode\n')
-  await link(at('a.md'), at('A.md'))
+  if (caseSensitiveVolume) await link(at('a.md'), at('A.md'))
 }
+
+/** The hop entries a failed or stranded rename left in the workspace, by name. */
+const hopEntries = (): string[] => readdirSync(root as string).filter(name => name.includes('.dsh-rename-'))
 
 describe('workspace-file-write rename refusal mapping', () => {
   it.each([
@@ -125,7 +143,7 @@ describe('workspace-file-write rename refusal mapping', () => {
 })
 
 describe('workspace-file-write case-only rename hops', () => {
-  it('completes a case-only rename through the hop on a case-insensitive volume', async () => {
+  it('completes a case-only rename through the hop', async () => {
     await caseOnlyPair()
     const { service, ws, signal } = await harness()
     scripted.caseInsensitiveVolume = true
@@ -142,8 +160,9 @@ describe('workspace-file-write case-only rename hops', () => {
     await expect(service.rename(ws, 'a.md', 'A.md', signal())).rejects.toMatchObject({
       code: 'io', message: 'workspace entry "a.md" cannot be renamed to "A.md": second hop',
     })
-    expect(readdirSync(root as string).sort()).toEqual(['A.md', 'a.md'])
+    expect(existsSync(at('a.md'))).toBe(true)
     expect(readFileSync(at('a.md'), 'utf8')).toBe('same inode\n')
+    expect(hopEntries()).toEqual([])
   })
 
   it('names the stranded hop entry when restoring the source name fails too', async () => {
@@ -158,10 +177,9 @@ describe('workspace-file-write case-only rename hops', () => {
     expect(refusal.message).toContain('.a.md.dsh-rename-')
     expect(refusal.message).toContain('second hop')
     expect(refusal.message).toContain('restore')
-    const entries = readdirSync(root as string).sort()
-    expect(entries).toHaveLength(2)
-    expect(entries[0]).toMatch(/^\.a\.md\.dsh-rename-[0-9a-f]{12}$/u)
-    expect(entries[1]).toBe('A.md')
-    expect(readFileSync(at('A.md'), 'utf8')).toBe('same inode\n')
+    expect(existsSync(at('a.md'))).toBe(false)
+    const stranded = hopEntries()
+    expect(stranded).toHaveLength(1)
+    expect(readFileSync(at(stranded[0] as string), 'utf8')).toBe('same inode\n')
   })
 })
