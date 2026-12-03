@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-11-27-acp-sign-in-session-binding-and-agent-state.zh.md)
 
+
+> Revised by [ACP approvals as the agent offers them, recorded agent behavior, and recoveries a transcript can see](2026-12-04-acp-approvals-as-offered-and-recorded-agent-behavior.md): a resume the agent refuses for any reason of its own now opens a fresh session, not only one the agent no longer holds; `ask` puts the agent's options to the person instead of answering with its first allowing option; and what an agent reports after its turn ended is shown.
 ## Problem
 
 [ACP mode](../architecture/2026-11-27-acp-client-core-and-acp-mode.md) shipped on three assumptions: that the agent is signed in before the harness connects, that a harness session never reopens, and that the agent reports nothing but text and tool calls. Run against the agents people use, each failed.

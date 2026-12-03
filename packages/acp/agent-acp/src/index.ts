@@ -30,6 +30,7 @@ import type {} from '@deepseek-ai/dsh-user-questions'
 import type { AskUserQuestionAnswer } from '@deepseek-ai/dsh-user-questions/types'
 import type { UserQuestionService } from '@deepseek-ai/dsh-user-questions'
 import { registerCommands } from './commands.ts'
+import { EXTERNAL_TOOL_PRESENTERS } from './present.ts'
 import { AcpStepDriver, permissionAnswerer, type AcpLaunch, type AcpPermissionMode, type LaunchDefinition } from './driver.ts'
 import { installPlanProjection } from './plan.ts'
 
@@ -434,5 +435,10 @@ export function apply(ctx: Context, config: Config): void {
   })
   ctx.inject(['commands'], (commandsCtx) => {
     registerCommands(commandsCtx, agent => drivers.get(agent.id)?.view())
+  })
+  // The registry knows no tool by an external agent's names; the calls the
+  // driver logs are drawn by the presenters it declares where this row stands.
+  ctx.inject(['tools'], (toolsCtx) => {
+    toolsCtx.tools.presentWith(EXTERNAL_TOOL_PRESENTERS)
   })
 }

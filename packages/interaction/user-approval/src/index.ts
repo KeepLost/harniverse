@@ -25,10 +25,11 @@ declare module '@deepseek-ai/cordis' {
      * Ask composed answerers for one decision. Return an outcome to claim the
      * request or call `next()`; failure yields the fail-closed default.
      * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
-     * @param req - the pending decision (agent, tool identity, reason, signal).
+     * @param req - the pending decision (agent, tool identity, reason, signal, and the
+     * choices a requester offered when it brought its own).
      * @mode waterfall
      */
-    'approval/request'(this: Scoped<ApprovalService>, req: ApprovalRequest, next: () => Promise<ApprovalOutcome>): Promise<ApprovalOutcome>
+    'approval/request'(this: Scoped<ApprovalService>, req: ApprovalRequest, next: () => Promise<ApprovalDecision>): Promise<ApprovalDecision>
   }
 }
 
@@ -40,22 +41,26 @@ declare module '@deepseek-ai/dsh-session/types' {
      * it with the `approval/decided` that always follows; `toolName` is the
      * tool the question is about, `callId` the exact tool call when the asker
      * had one, `reason` the asker's human-readable explanation (e.g. a hook's
-     * permission-decision reason).
+     * permission-decision reason), and `choices` the answer options a requester
+     * brought with its own request, offered to the person as they came.
      */
     'approval/asked': {
       id: ApprovalRequestId
       toolName: string
       callId?: CallId
       reason?: string
+      choices?: readonly ApprovalChoice[]
     }
     /**
      * The outcome of a prior `approval/asked` (same `id`) — log-only audit.
      * Exactly one per ask, appended when the outcome is known: a decision, a
-     * cancellation, or the fail-closed `'unavailable'`.
+     * cancellation, or the fail-closed `'unavailable'`. `choice` names the
+     * requester's own option the person picked, exactly when there was one.
      */
     'approval/decided': {
       id: ApprovalRequestId
       outcome: ApprovalOutcome
+      choice?: string
     }
     /**
      * The session's approval policy was switched — log-only, durable,
@@ -74,13 +79,20 @@ declare module '@deepseek-ai/dsh-session/types' {
 }
 
 import { ApprovalRequestId } from './types.ts'
-import type { ApprovalOutcome } from './types.ts'
+import type { AllowedChoice, ApprovalChoice, ApprovalDecision, ApprovalOutcome } from './types.ts'
 
 export { ApprovalRequestId } from './types.ts'
-export type { ApprovalOutcome } from './types.ts'
+export type { AllowedChoice, ApprovalChoice, ApprovalDecision, ApprovalOutcome } from './types.ts'
 
 /** Every {@link ApprovalOutcome}, for runtime normalization of answerer returns. */
 const OUTCOMES: readonly ApprovalOutcome[] = ['allowed-once', 'rejected', 'cancelled', 'unavailable']
+
+/** Whether a value an answerer returned is a picked choice in the vocabulary's shape. */
+function isAllowedChoice(value: unknown): value is AllowedChoice {
+  if (typeof value !== 'object' || value === null) return false
+  const candidate = value as { outcome?: unknown; choice?: unknown }
+  return candidate.outcome === 'allowed-once' && typeof candidate.choice === 'string'
+}
 
 /**
  * A session's approval policy — what happens to an {@link ApprovalService}
@@ -172,6 +184,12 @@ export interface ApprovalRequest {
    * immediately and a late answer from a still-pending answerer is discarded.
    */
   readonly signal?: AbortSignal
+  /**
+   * Answer options a requester brought with its own request, offered to the
+   * person as they came. Set by {@link ApprovalService.choose}; a request
+   * made through {@link ApprovalService.request} carries none.
+   */
+  readonly choices?: readonly ApprovalChoice[]
 }
 
 /** Plugin config. All optional — `static Config` supplies the defaults. */
@@ -256,6 +274,29 @@ export class ApprovalService extends Service {
    *   append commit point.
    */
   async request(req: ApprovalRequest): Promise<ApprovalOutcome> {
+    const decided = await this.settle(req)
+    /* v8 ignore next -- a request that offered no choice never settles on a picked one */
+    return typeof decided === 'string' ? decided : decided.outcome
+  }
+
+  /**
+   * Ask the composed answerers to decide one request that offers the
+   * requester's own answer options. The person picks one as it was offered,
+   * and that choice is what the caller receives and the audit records; the
+   * harness grants the one requested action either way. Every other rule of
+   * {@link ApprovalService.request} holds.
+   * @param req - the pending decision (agent, tool identity, reason, signal).
+   * @param choices - the answer options to offer the person.
+   * @returns the picked choice, or one of the closed outcomes that grants nothing.
+   * @throws when no turn is open or either audit event fails before the session
+   *   append commit point.
+   */
+  async choose(req: ApprovalRequest, choices: readonly ApprovalChoice[]): Promise<ApprovalDecision> {
+    return this.settle({ ...req, choices })
+  }
+
+  /** Append the audit pair of one request and settle on what the answerers decided. */
+  private async settle(req: ApprovalRequest): Promise<ApprovalDecision> {
     const session = req.agent.session
     if (this.ctx.get('supervision')?.allowsHumanInteraction(session) === false) return 'rejected'
     if (!hasOpenTurn(session.events)) {
@@ -271,10 +312,15 @@ export class ApprovalService extends Service {
       toolName: req.toolName,
       ...req.callId !== undefined ? { callId: req.callId } : {},
       ...req.reason !== undefined ? { reason: req.reason } : {},
+      ...req.choices === undefined ? {} : { choices: req.choices },
     })
-    const outcome = await this.decide(req, session)
-    session.append('approval/decided', { id, outcome })
-    return outcome
+    const decision = await this.decide(req, session)
+    session.append('approval/decided', {
+      id,
+      outcome: typeof decision === 'string' ? decision : decision.outcome,
+      ...typeof decision === 'string' ? {} : { choice: decision.choice },
+    })
+    return decision
   }
 
   /**
@@ -303,7 +349,7 @@ export class ApprovalService extends Service {
    * @param session - the request agent's session used for policy lookup.
    * @returns the normalized closed outcome.
    */
-  private async decide(req: ApprovalRequest, session: Session): Promise<ApprovalOutcome> {
+  private async decide(req: ApprovalRequest, session: Session): Promise<ApprovalDecision> {
     const signal = req.signal
     if (signal?.aborted) return 'cancelled'
     // The 'never' policy is decided HERE, before any dispatch: a listener
@@ -316,21 +362,28 @@ export class ApprovalService extends Service {
     // SYNCHRONOUSLY (before its first await) must land in the same rejection
     // path as an async one — `Promise.resolve(call())` would let it escape
     // the containment into the caller.
-    const answer: Promise<ApprovalOutcome> = Promise.resolve().then(
+    const offered = req.choices
+    const answer: Promise<ApprovalDecision> = Promise.resolve().then(
       () => this.ctx.waterfall(
         scopeTarget(this, req.agent), 'approval/request', req,
-        () => Promise.resolve<ApprovalOutcome>('unavailable'),
+        () => Promise.resolve<ApprovalDecision>('unavailable'),
       ),
     ).then(
-      // Normalize a rogue (non-vocabulary) answerer return to the fail-closed
-      // outcome instead of leaking it into callers' closed-union switches.
-      outcome => OUTCOMES.includes(outcome) ? outcome : 'unavailable',
+      // Normalize a rogue answerer return to the fail-closed outcome instead
+      // of leaking it into callers' closed-union switches: a value outside
+      // the vocabulary, or a choice the request never offered.
+      (decision) => {
+        if (typeof decision === 'string') return OUTCOMES.includes(decision) ? decision : 'unavailable'
+        return isAllowedChoice(decision) && offered?.some(choice => choice.id === decision.choice) === true
+          ? { outcome: 'allowed-once', choice: decision.choice }
+          : 'unavailable'
+      },
       // A throwing answerer must fail the QUESTION closed, not the caller's
       // tool call open — the seam contains its callbacks.
       () => 'unavailable',
     )
     if (signal === undefined) return answer
-    return await new Promise<ApprovalOutcome>((resolve) => {
+    return await new Promise<ApprovalDecision>((resolve) => {
       const onAbort = () => {
         signal.removeEventListener('abort', onAbort)
         resolve('cancelled')

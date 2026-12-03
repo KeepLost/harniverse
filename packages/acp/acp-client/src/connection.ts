@@ -22,6 +22,7 @@ import {
   DEFAULT_DISPOSE_EOF_GRACE_MS,
   DEFAULT_DISPOSE_GRACE_MS,
   spawnAcpChild,
+  withDiagnostics,
   type AcpChild,
 } from './transport.ts'
 import { toStopReason } from './update.ts'
@@ -37,11 +38,14 @@ import type {
   AcpExit,
   AcpPermissionAnswer,
   AcpPermissionAnswerer,
+  AcpPermissionRequest,
   AcpPromptBlock,
   AcpPromptOptions,
   AcpProtocol,
   AcpQuestionAnswer,
   AcpQuestionAnswerer,
+  AcpQuestionRequest,
+  AcpQuestionValue,
   AcpSession,
   AcpSessionInfo,
   AcpSessionModes,
@@ -75,6 +79,12 @@ export interface AcpConnectOptions {
   readonly disposeGraceMs?: number
   /** Cancels the handshake or the v2-to-v1 fallback; ignored afterwards. */
   readonly signal?: AbortSignal
+  /**
+   * An update the agent sent for a session while no turn of that session was
+   * open, such as the completion of work it continued after its turn ended.
+   * Without it such an update is dropped.
+   */
+  readonly onLateUpdate?: (sessionId: string, update: AcpUpdate) => void
 }
 
 /** One agent process with its binding: the unit the v2-to-v1 fallback replaces. */
@@ -82,7 +92,9 @@ interface Attempt {
   readonly child: AcpChild
   readonly binding: AcpBinding
   /** Rejects when the process failed to start or the connection closed. */
-  readonly broken: Promise<never>
+  broken: Promise<never>
+  /** Set once the handshake answered: the process has started, whatever closes later. */
+  started: boolean
 }
 
 /** The per-session routing state of a connection. */
@@ -111,14 +123,23 @@ class Turn implements AcpTurn {
   private readonly settled = Promise.withResolvers<AcpTurnEnd>()
   private readonly quiet = Promise.withResolvers<void>()
   private finished = false
+  /** The reply text the agent streamed, for its profile's failure notices. */
+  private reply = ''
+  /** Why the agent asked its model again, once per retry notice the profile read. */
+  readonly retries: string[] = []
   readonly end: Promise<AcpTurnEnd> = this.settled.promise
   readonly updates: AsyncIterable<AcpUpdate> = {
     [Symbol.asyncIterator]: () => ({ next: () => this.next() }),
   }
 
-  constructor() {
+  constructor(private readonly profile: AcpAgentProfile | undefined) {
     // A consumer may read only `updates`; its rejection is then observed here instead of as unhandled.
     void this.end.catch(() => {})
+  }
+
+  /** The reply with the agent's failure notice in its place, when its profile found one. */
+  failure(): string | undefined {
+    return this.profile?.failureNotice?.(this.reply)
   }
 
   get isFinished(): boolean {
@@ -132,6 +153,16 @@ class Turn implements AcpTurn {
 
   push(update: AcpUpdate): void {
     if (this.finished) return
+    if (update.kind === 'message-chunk') {
+      const text = update.content.type === 'text' && typeof update.content.text === 'string' ? update.content.text : ''
+      const retry = this.profile?.retryNotice?.(text)
+      // A retry notice is the agent's, not the reply: it is reported at the turn's end instead.
+      if (retry !== undefined) {
+        this.retries.push(retry)
+        return
+      }
+      this.reply += text
+    }
     const delivery = this.delivery
     if (delivery === undefined) {
       this.queued.push(update)
@@ -183,13 +214,38 @@ function openAttempt(
     disposeGraceMs: options.disposeGraceMs ?? DEFAULT_DISPOSE_GRACE_MS,
   })
   const binding = openBinding(version, child.io, options.cwd, options.clientInfo ?? DEFAULT_CLIENT_INFO, capabilities, handlers)
-  const broken = Promise.race([
+  // What the agent printed last says why it went away; the report waits a
+  // moment for that line rather than naming a bare closed connection.
+  const closed: Promise<never> = binding.closed.then(() => child.diagnosticsTail().then((tail): never => {
+    throw new AcpError('transport', withDiagnostics('the agent closed the connection', tail))
+  }))
+  // The report is delivered through the attempt; a path that settles another way leaves this rejection for here.
+  void closed.catch(observeIgnored)
+  const attempt: Attempt = { child, binding, started: false, broken: closed }
+  // A process that never started is reported as that, whichever of its
+  // streams is noticed closing first; one whose handshake answered is past
+  // its start, and a stream closing before that is waited on only as long as
+  // the diagnostics are.
+  attempt.broken = Promise.race([
     child.failed,
-    binding.closed.then((): never => { throw new AcpError('transport', 'the agent closed the connection') }),
+    binding.closed.then(() => Promise.race([
+      child.failed,
+      attempt.started ? closed : Promise.race([child.startSettled, child.diagnosticsTail().then(() => 'open' as const)]).then(start =>
+        start === 'failed' ? child.failed : closed),
+    ])),
   ])
   // Every guarded operation and the close watcher observe this rejection.
-  void broken.catch(observeIgnored)
-  return { child, binding, broken }
+  void attempt.broken.catch(observeIgnored)
+  return attempt
+}
+
+/**
+ * Note that the attempt's handshake answered: from here a closing stream is
+ * the agent going away, never a process that failed to start.
+ * @param attempt - the attempt whose process has started.
+ */
+function markStarted(attempt: Attempt): void {
+  attempt.started = true
 }
 
 /**
@@ -200,8 +256,25 @@ function openAttempt(
 function observeIgnored(): void {}
 
 /** The setup failure a cancelled handshake, sign-in, or fallback rejects with. */
-function abortError(): AcpError {
-  return new AcpError('transport', 'the connection setup was cancelled')
+class SetupCancelled extends AcpError {
+  constructor() {
+    super('transport', 'the connection setup was cancelled')
+  }
+}
+
+/**
+ * The failure to report for a lost connection: the peer's own request fails
+ * first, so a transport failure is replaced by the connection's report, which
+ * carries the agent's last diagnostics. A cancellation of this side's own is
+ * reported as it is.
+ * @param attempt - the attempt whose connection broke.
+ * @param error - what the operation rejected with.
+ * @returns the failure to throw.
+ */
+async function connectionFailure(attempt: Attempt, error: unknown): Promise<AcpError> {
+  const failure = toAcpError('protocol', error)
+  if (failure.kind !== 'transport' || failure instanceof SetupCancelled) return failure
+  return attempt.broken.catch((broken: unknown) => toAcpError('transport', broken))
 }
 
 /** Await one setup step, or fail as soon as the connection breaks or `signal` aborts. */
@@ -213,12 +286,12 @@ async function settleSetup<T>(
   // The signal's promise joins the race only when it can reject; without a
   // signal it stays pending and the race ignores it.
   const aborted = Promise.withResolvers<never>()
-  const onAbort = (): void => { aborted.reject(abortError()) }
+  const onAbort = (): void => { aborted.reject(new SetupCancelled()) }
   signal?.addEventListener('abort', onAbort, { once: true })
   try {
     return await Promise.race([operation(), attempt.broken, aborted.promise])
   } catch (error: unknown) {
-    throw toAcpError('protocol', error)
+    throw await connectionFailure(attempt, error)
   } finally {
     signal?.removeEventListener('abort', onAbort)
   }
@@ -288,6 +361,8 @@ class Connection implements AcpConnection {
     private readonly attempt: Attempt,
     private readonly definition: AcpAgentDefinition,
     private readonly hooks: AcpSignInHooks | undefined,
+    private readonly profile: AcpAgentProfile | undefined,
+    private readonly onLateUpdate: ((sessionId: string, update: AcpUpdate) => void) | undefined,
     readonly protocol: AcpProtocol,
     readonly agent: AcpAgentInfo,
   ) {
@@ -304,13 +379,14 @@ class Connection implements AcpConnection {
       terminalAuth: options.signIn?.terminal !== undefined,
     }
     const start = (version: AcpProtocol): Attempt => {
-      if (options.signal?.aborted === true) throw abortError()
+      if (options.signal?.aborted === true) throw new SetupCancelled()
       return openAttempt(options, version, capabilities, handlers)
     }
     const pinned = selectProfile({ profiles: options.profiles, pinned: options.definition.profile, agentName: undefined })
     const requested = options.definition.protocol ?? 1
     let answerer: AcpPermissionAnswerer = rejectAnswerer
     let questioner: AcpQuestionAnswerer = declineAnswerer
+    let profile: AcpAgentProfile | undefined
     let target: Connection | undefined
     const handlers: BindingHandlers = {
       update: (sessionId, update) => {
@@ -318,7 +394,14 @@ class Connection implements AcpConnection {
         /* v8 ignore next -- an agent cannot route updates before it answered initialize */
         target?.route(sessionId, update)
       },
-      permission: request => Promise.resolve().then(() => answerer(request)).catch(() => CANCELLED),
+      permission: (request) => {
+        // A question the agent put as a permission request goes to the person
+        // as that question, whatever the permission answerer would have answered.
+        const question = profile?.question?.(request)
+        return question === undefined
+          ? Promise.resolve().then(() => answerer(request)).catch(() => CANCELLED)
+          : askQuestion(questioner, question, request)
+      },
       question: request => Promise.resolve().then(() => questioner(request)).catch(() => CANCEL_QUESTION),
       link: (url) => {
         // The hook is read once, so a consumer that shows nothing reports exactly that.
@@ -339,13 +422,16 @@ class Connection implements AcpConnection {
       if (handshake.protocolVersion !== attempt.binding.version) {
         throw new AcpError('handshake', `the agent speaks ACP version ${handshake.protocolVersion}; this client speaks versions 1 and 2`)
       }
-      const profile = selectProfile({ profiles: options.profiles, pinned: options.definition.profile, agentName: handshake.name })
+      markStarted(attempt)
+      profile = selectProfile({ profiles: options.profiles, pinned: options.definition.profile, agentName: handshake.name })
       attempt.binding.use(profile?.customize)
       // Sign-in waits for the agent to demand it: one that is already signed in never asks.
       const connection = new Connection(
         attempt,
         options.definition,
         options.signIn,
+        profile,
+        options.onLateUpdate,
         attempt.binding.version,
         {
           ...handshake.name === undefined ? {} : { name: handshake.name },
@@ -360,7 +446,7 @@ class Connection implements AcpConnection {
       return connection
     } catch (error: unknown) {
       await release(attempt)
-      throw toAcpError('protocol', error)
+      throw await connectionFailure(attempt, error)
     }
   }
 
@@ -375,12 +461,18 @@ class Connection implements AcpConnection {
         live.configOptions = update.configOptions
         break
       case 'commands':
-        live.commands = update.commands
+        live.commands = withhold(this.profile, update.commands)
         break
       default:
         break
     }
-    live.turn?.push(update)
+    // A turn that already ended leaves its session with nowhere to deliver;
+    // the agent's later report is the consumer's to show, or dropped.
+    if (live.turn === undefined) {
+      this.onLateUpdate?.(sessionId, update)
+      return
+    }
+    live.turn.push(update)
   }
 
   /** End every active turn with `error` and stop admitting work. Idempotent. */
@@ -393,12 +485,12 @@ class Connection implements AcpConnection {
   private async guard<T>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> {
     if (this.closed) throw new AcpError('transport', 'the agent connection is closed')
     const aborted = Promise.withResolvers<never>()
-    const onAbort = (): void => { aborted.reject(abortError()) }
+    const onAbort = (): void => { aborted.reject(new SetupCancelled()) }
     signal?.addEventListener('abort', onAbort, { once: true })
     try {
       return await Promise.race([operation(), this.attempt.broken, aborted.promise])
     } catch (error: unknown) {
-      throw toAcpError('protocol', error)
+      throw await connectionFailure(this.attempt, error)
     } finally {
       signal?.removeEventListener('abort', onAbort)
     }
@@ -522,6 +614,9 @@ class Connection implements AcpConnection {
     value: AcpConfigValue,
     options: AcpSessionRequestOptions | undefined,
   ): Promise<readonly AcpConfigOption[]> {
+    // A value the agent's profile knows it cannot serve is refused here, before it poisons the session.
+    const reason = this.profile?.invalidOptionValue?.(configId, value)
+    if (reason !== undefined) throw new AcpError('unsupported', reason)
     const setup = await this.authenticated(() => this.attempt.binding.setConfigOption(sessionId, configId, value), options?.signal)
     applySetup(live, setup)
     return live.configOptions ?? []
@@ -533,7 +628,7 @@ class Connection implements AcpConnection {
     prompt: readonly AcpPromptBlock[],
     options: AcpPromptOptions | undefined,
   ): AcpTurn {
-    const turn = new Turn()
+    const turn = new Turn(this.profile)
     if (this.closed) {
       turn.fail(new AcpError('transport', 'the agent connection is closed'))
       return turn
@@ -575,9 +670,9 @@ class Connection implements AcpConnection {
         live.pending = undefined
         // A sign-in the agent demands here keeps the turn open until it is completed.
         const end = await this.prompted(() => this.attempt.binding.prompt(sessionId, prompt), signal)
-        turn.finish({ stopReason: toStopReason(end.stopReason), ...end.error === undefined ? {} : { error: end.error } })
+        turn.finish(turnEnd(turn, end))
       } catch (error: unknown) {
-        turn.fail(toAcpError('protocol', error))
+        turn.fail(await connectionFailure(this.attempt, error))
       } finally {
         signal?.removeEventListener('abort', onAbort)
         if (live.turn === turn) live.turn = undefined
@@ -627,6 +722,70 @@ class Connection implements AcpConnection {
 
 /** Answers every question with a refusal; the default of a connection whose consumer asks nothing. */
 const declineAnswerer: AcpQuestionAnswerer = () => DECLINE
+
+/**
+ * How a prompt's answer ends the turn: a reply the agent's profile reads as
+ * its own failure notice ends the turn as that failure, and the retry causes
+ * the profile collected ride along.
+ * @param turn - the turn that streamed the reply.
+ * @param end - the agent's raw answer to the prompt.
+ * @returns the turn's end.
+ */
+function turnEnd(turn: Turn, end: RawTurnEnd): AcpTurnEnd {
+  const failure = end.stopReason === 'end_turn' ? turn.failure() : undefined
+  const retries = turn.retries.length === 0 ? {} : { retries: [...turn.retries] }
+  if (failure !== undefined) return { stopReason: 'error', error: failure, ...retries }
+  return { stopReason: toStopReason(end.stopReason), ...end.error === undefined ? {} : { error: end.error }, ...retries }
+}
+
+/** The option a field's answer names: the value itself, or the first of a several-choice answer. */
+function optionOf(value: AcpQuestionValue | undefined): string | undefined {
+  const single = Array.isArray(value) ? (value as readonly unknown[])[0] : value
+  return typeof single === 'string' ? single : undefined
+}
+
+/**
+ * Put a question the agent sent as a permission request to the person, and
+ * answer the request with the option the person picked; anything else
+ * withholds consent.
+ * @param questioner - the consumer's question answerer.
+ * @param question - the profile's form of the request.
+ * @param request - the permission request it stands for.
+ * @returns the answer to send.
+ */
+async function askQuestion(
+  questioner: AcpQuestionAnswerer,
+  question: AcpQuestionRequest,
+  request: AcpPermissionRequest,
+): Promise<AcpPermissionAnswer> {
+  let answer: AcpQuestionAnswer
+  try {
+    answer = await questioner(question)
+  } catch {
+    // A question nobody could answer withholds consent, as an unanswerable approval does.
+    return CANCELLED
+  }
+  if (answer.action !== 'accept') return CANCELLED
+  const field = question.fields[0]
+  /* v8 ignore next 2 -- a profile's question carries exactly one field by contract; a malformed one withholds consent */
+  if (field === undefined) return CANCELLED
+  const optionId = optionOf(answer.content[field.name])
+  return optionId !== undefined && request.options.some(option => option.optionId === optionId)
+    ? { outcome: { outcome: 'selected', optionId } }
+    : CANCELLED
+}
+
+/**
+ * The commands the person is offered: those the agent's profile withholds are left out.
+ * @param profile - the connection's profile.
+ * @param commands - every command the agent offered.
+ * @returns the commands to offer.
+ */
+function withhold(profile: AcpAgentProfile | undefined, commands: readonly AcpCommand[]): readonly AcpCommand[] {
+  const withheld = profile?.withheldCommands
+  if (withheld === undefined) return commands
+  return commands.filter(command => !withheld.includes(command.name.replace(/^\//, '')))
+}
 
 /**
  * Start one external agent and negotiate the protocol. Sign-in waits for the

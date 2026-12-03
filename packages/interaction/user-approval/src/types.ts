@@ -27,3 +27,30 @@ export function ApprovalRequestId(id: string): ApprovalRequestId {
  * request, or unavailable answerer. Callers fail closed on `unavailable`.
  */
 export type ApprovalOutcome = 'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'
+
+/**
+ * One answer option a requester brought with its request, offered to the person
+ * as it came: an external agent's own "allow once", "always allow", or
+ * anything else it names.
+ */
+export interface ApprovalChoice {
+  readonly id: string
+  /** What the person reads. */
+  readonly label: string
+  /** The requester's own category of the option, such as `allow_once`; kept with the audit. */
+  readonly kind?: string
+}
+
+/**
+ * A grant of the one requested action in which the person picked one of the
+ * requester's own choices. Whatever that choice means later is the
+ * requester's to keep; the harness grants this action alone.
+ */
+export interface AllowedChoice {
+  readonly outcome: 'allowed-once'
+  /** The picked choice's `id`. */
+  readonly choice: string
+}
+
+/** What an answerer may return, and what a request that offered choices settles as. */
+export type ApprovalDecision = ApprovalOutcome | AllowedChoice

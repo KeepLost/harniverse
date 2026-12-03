@@ -590,6 +590,33 @@ Tool registry and execution pipeline. Scoped registrations shadow globals; one v
 presentAs(mode: ToolPresentationMode): () => void
 
 /**
+ * Present the tool calls no registered tool made under the calling scope
+ * through `presenters`: the calls an external agent's driver logs under a
+ * name this registry does not know. Nearest scope on the chain wins, and a
+ * registered tool's own presenters always outrank the fallback.
+ *
+ * One declaration per scope: the driver of a preset declares it where that
+ * preset stands, and a row mounted at the deployment root declares it there.
+ * A fallback claims only calls no registered tool made, and a driver's
+ * presenter reads what that driver recorded, so another driver's calls draw
+ * as they did.
+ *
+ * @param presenters - the call-time and result-time presenters.
+ * @returns the exact disposer that removes the declaration.
+ */
+presentWith(presenters: ToolPresenters): () => void
+
+/**
+ * The presenters that draw one tool call's events: the registered tool's
+ * own, else the nearest fallback declared on the scope's chain or at the
+ * deployment root, else none.
+ * @param name - the tool name as logged.
+ * @param scope - the scope the call was made under; omitted = the global view.
+ * @returns the presenters, or `undefined` when nothing presents that name.
+ */
+presenterFor(name: string, scope?: ScopeKey): ToolPresenters | undefined
+
+/**
  * Register globally or in the calling agent scope. Scoped tools shadow
  * globals; duplicates within one layer and the reserved `run_code` name fail.
  * @param definition - tool schema, execution, and optional finalization/presentation callbacks.
@@ -677,7 +704,7 @@ async execute(exec: ToolExecutionInput): Promise<ToolExecutionResult>
 
 Types: [ScopeKey](scope.md)
 
-Source: [`packages/core/tools/src/index.ts:836`](../../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:849`](../../packages/core/tools/src/index.ts)
 
 <a id="mcpmanagement-events"></a>
 

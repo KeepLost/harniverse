@@ -4,6 +4,8 @@
 
 [English](2026-11-27-acp-sign-in-session-binding-and-agent-state.md) | 中文
 
+
+> 由[ACP 审批按 agent 给出的样子、被记录的 agent 行为，以及对话记录看得见的恢复](2026-12-04-acp-approvals-as-offered-and-recorded-agent-behavior.md)修订：agent 以任何自身理由拒绝的恢复现在都会打开新会话，而不只是 agent 不再持有的会话；`ask` 把 agent 的选项交给该人，而不再以其第一个允许选项作答；agent 在回合结束后报告的内容会被展示。
 ## 问题
 
 [ACP 模式](../architecture/2026-11-27-acp-client-core-and-acp-mode.md)交付时基于三个假设：agent 在 harness 连接前已经登录，harness 会话从不重新打开，agent 除文本与工具调用外不报告任何东西。拿人们实际使用的 agent 一跑，每个假设都不成立。

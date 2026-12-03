@@ -21,6 +21,8 @@ interface Turn {
   /** Milliseconds to wait after the updates, letting them reach the client before what follows. */
   settle?: number
   echoCwd?: boolean
+  /** Updates to send once the prompt is answered: work the agent finishes after its turn ended. */
+  late?: Record<string, unknown>[]
 }
 
 interface Scenario {
@@ -46,6 +48,8 @@ interface Scenario {
   options?: { modes?: unknown; configOptions?: Record<string, unknown>[] }
   /** Make `session/load` fail with an internal error instead of answering. */
   loadFails?: boolean
+  /** End the process when asked to load, as an agent that dies on a resume. */
+  loadCloses?: boolean
   /** Advertise image prompts. */
   imagePrompts?: boolean
 }
@@ -126,6 +130,7 @@ app.onRequest(methods.agent.session.new, ({ params }) => {
 app.onRequest(methods.agent.session.load, ({ params }) => {
   log({ method: 'session/load', params })
   sessionCwd = params.cwd
+  if (scenario.loadCloses === true) process.exit(1)
   if (scenario.loadFails === true) throw new RequestError(-32603, 'Internal error')
   if (!openedSessions().includes(params.sessionId)) throw new RequestError(-32002, 'Resource not found')
   return { ...scenario.options } as never
@@ -183,6 +188,13 @@ app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
   }
   if (turn.settle !== undefined) await new Promise(resolveWait => setTimeout(resolveWait, turn.settle))
   if (turn.exit !== undefined) process.exit(turn.exit)
+  if (turn.late !== undefined) {
+    setTimeout(() => {
+      for (const update of turn.late ?? []) {
+        void client.notify(methods.client.session.update, { sessionId: params.sessionId, update } as never)
+      }
+    }, 20)
+  }
   if (turn.echoCwd === true) {
     await client.notify(methods.client.session.update, {
       sessionId: params.sessionId,

@@ -136,7 +136,7 @@ import { CREDENTIALS_DESCRIBE_MAX_REFS } from './api/index.ts'
 import { SessionTitleInvalidError } from '@deepseek-ai/dsh-session-title'
 import type { CallId, MessageId } from '@deepseek-ai/dsh-llm/brand'
 import type { ScopeKey } from '@deepseek-ai/dsh-scope'
-import type { ApprovalOutcome, ApprovalRequestId } from '@deepseek-ai/dsh-user-approval'
+import type { ApprovalChoice, ApprovalDecision, ApprovalRequestId } from '@deepseek-ai/dsh-user-approval'
 // Side-effect type import: resolves the `approval/request` waterfall and
 // `ctx.get('approval')` without a value dependency on the seam (optional composition).
 import type {} from '@deepseek-ai/dsh-user-approval'
@@ -1094,7 +1094,9 @@ interface PendingApproval {
   toolName: string
   callId?: CallId
   reason?: string
-  resolve(outcome: ApprovalOutcome): void
+  /** The requester's own answer options, when it brought any. */
+  choices?: readonly ApprovalChoice[]
+  resolve(decision: ApprovalDecision): void
 }
 
 /** Project a pending entry into its answerable mux frame (initial push and mux-open replay share it). */
@@ -1108,6 +1110,7 @@ function requestedFrame(pending: PendingApproval): RpcRequest<Extract<MuxFrame, 
       toolName: pending.toolName,
       ...pending.callId === undefined ? {} : { callId: pending.callId },
       ...pending.reason === undefined ? {} : { reason: pending.reason },
+      ...pending.choices === undefined ? {} : { choices: pending.choices },
     },
   }
 }
@@ -1180,7 +1183,7 @@ function viewFor(
   try {
     if (event.type === 'tool/call') {
       const { name, arguments: raw } = event.data as ToolCallData
-      const view = ctx.tools.get(name, scope)?.presentCall?.(JSON.parse(raw))
+      const view = ctx.tools.presenterFor(name, scope)?.presentCall?.(JSON.parse(raw))
       return view === undefined ? undefined : { for: 'call', view }
     }
     if (event.type === 'tool/result') {
@@ -1189,7 +1192,7 @@ function viewFor(
       const callId = message.source.callId
       const call = argsFor(callId) as { name: string; args: unknown } | undefined
       if (call === undefined) return undefined
-      const view = ctx.tools.get(call.name, scope)?.presentResult?.(call.args, {
+      const view = ctx.tools.presenterFor(call.name, scope)?.presentResult?.(call.args, {
         content: result.content,
         isError: result.isError === true,
         ...meta === undefined ? {} : { meta },
@@ -2559,7 +2562,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       // abort landing in that window would register the abort listener AFTER
       // the signal fired — never invoked, entry pending forever, zombie frame
       // on every mux replay. Settle synchronously instead of publishing.
-      if (req.signal?.aborted === true) return Promise.resolve<ApprovalOutcome>('cancelled')
+      if (req.signal?.aborted === true) return Promise.resolve<ApprovalDecision>('cancelled')
       // The audit pair `approval/asked` is already appended by the service
       // before dispatch, but dispatch rides a microtask: parallel tool calls
       // can append several asked events before any answerer runs. THIS
@@ -2591,20 +2594,22 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       // not this channel's question; delegate to the fail-closed default.
       if (approvalId === undefined) return next()
       const id = approvalId
-      return new Promise<ApprovalOutcome>((resolve) => {
-        const settle = (outcome: ApprovalOutcome): void => {
+      return new Promise<ApprovalDecision>((resolve) => {
+        const settle = (decision: ApprovalDecision): void => {
           /* v8 ignore next 3 -- defensive double-settle guard: respond() routes
              through the pending table (a settled id is not-pending before it can
              re-settle) and the first settle removes the abort listener, so no
              reachable path settles twice; kept against future settle callers. */
           if (!pendingApprovals.delete(pending.rpcId)) return
           req.signal?.removeEventListener('abort', onAbort)
-          broadcast({ type: 'approval/resolved', sessionId: pending.sessionId, approvalId: id, outcome })
+          // Subscribers learn that the action may run; which of the requester's
+          // options the person picked is the requester's business, not a UI state.
+          broadcast({ type: 'approval/resolved', sessionId: pending.sessionId, approvalId: id, outcome: typeof decision === 'string' ? decision : decision.outcome })
           notifyDetector.pendingResolved('approval', String(pending.rpcId))
           // A cancelled ask was already settled by the service's own signal
           // race, which discards this late resolution; resolving is a no-op
           // there and keeps this promise from dangling forever.
-          resolve(outcome)
+          resolve(decision)
         }
         const onAbort = (): void => { settle('cancelled') }
         const pending: PendingApproval = {
@@ -2614,6 +2619,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           toolName: req.toolName,
           ...req.callId === undefined ? {} : { callId: req.callId },
           ...req.reason === undefined ? {} : { reason: req.reason },
+          ...req.choices === undefined ? {} : { choices: req.choices },
           resolve: settle,
         }
         pendingApprovals.set(pending.rpcId, pending)
@@ -6620,7 +6626,13 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         if (!parsed.success || parsed.data.approvalId !== approval.approvalId || parsed.data.sessionId !== approval.sessionId) {
           return Promise.resolve({ accepted: false, reason: 'bad-response' })
         }
-        approval.resolve(parsed.data.outcome)
+        // A picked choice must be one the request offered, and only a request
+        // that offered choices takes one: anything else is a malformed answer.
+        const choice = parsed.data.choice
+        if (choice !== undefined && (approval.choices === undefined || parsed.data.outcome !== 'allowed-once' || !approval.choices.some(option => option.id === choice))) {
+          return Promise.resolve({ accepted: false, reason: 'bad-response' })
+        }
+        approval.resolve(choice === undefined ? parsed.data.outcome : { outcome: 'allowed-once', choice })
         return Promise.resolve({ accepted: true })
       }
       const pending = pendingQuestions.get(message.rpcId)

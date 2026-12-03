@@ -738,3 +738,63 @@ describe('scoped execution dispatch', () => {
     ]))
   })
 })
+
+describe('presentWith(): the presenter of calls no registered tool made', () => {
+  const external = { presentCall: () => ({ card: 'generic' as const, title: 'an external call' }) }
+  const nearer = { presentCall: () => ({ card: 'generic' as const, title: 'the nearer scope' }) }
+
+  /** A preset scope and an agent joined under it: the shape a preset deployment has. */
+  async function family(ctx: Context): Promise<{ preset: { scope: Scope; key: Agent }; child: { scope: Scope; key: Agent } }> {
+    const preset = await mintAgentScope(ctx, 'preset')
+    const child = { id: 'agent' as SessionId } as Agent
+    bindScopeParent(child, preset.key)
+    const scope = await claimScope(ctx, child)
+    return { preset, child: { scope, key: child } }
+  }
+
+  /** Hold a scope for `key` in a plugin of its own and hand it back. */
+  async function claimScope(ctx: Context, key: Agent): Promise<Scope> {
+    const holder: { scope?: Scope } = {}
+    await ctx.plugin(Object.assign((inner: Context) => { holder.scope = createScope(inner, key) },
+      { inject: ['tools', 'systemPrompt'] }))
+    return holder.scope as Scope
+  }
+
+  it('presents an unregistered name under the scope and its children, outside nothing, and a registered tool keeps its own', async () => {
+    const ctx = await mount()
+    const { preset, child } = await family(ctx)
+    expect(ctx.tools.presenterFor('Edit', preset.key)).toBeUndefined()
+
+    const dispose = preset.scope.ctx.tools.presentWith(external)
+    expect(ctx.tools.presenterFor('Edit', preset.key)).toBe(external)
+    expect(ctx.tools.presenterFor('Edit', child.key)).toBe(external)
+    expect(ctx.tools.presenterFor('Edit')).toBeUndefined()
+    expect(ctx.tools.presenterFor('Edit', (await mintAgentScope(ctx, 'bystander')).key)).toBeUndefined()
+    preset.scope.ctx.tools.register(tool('registered'))
+    expect(ctx.tools.presenterFor('registered', preset.key)).toMatchObject({ name: 'registered' })
+
+    dispose()
+    expect(ctx.tools.presenterFor('Edit', preset.key)).toBeUndefined()
+  })
+
+  it('lets the nearest scope win, covers every scope from the deployment root, and refuses a second declaration', async () => {
+    const ctx = await mount()
+    const { preset, child } = await family(ctx)
+    preset.scope.ctx.tools.presentWith(external)
+    expect(() => preset.scope.ctx.tools.presentWith(nearer)).toThrow(/conflicts/)
+
+    const dispose = child.scope.ctx.tools.presentWith(nearer)
+    expect(ctx.tools.presenterFor('Edit', child.key)).toBe(nearer)
+    expect(ctx.tools.presenterFor('Edit', preset.key)).toBe(external)
+    dispose()
+    expect(ctx.tools.presenterFor('Edit', child.key)).toBe(external)
+
+    // A row mounted at the root declares for the deployment; a scope's own still wins.
+    const rootDispose = ctx.tools.presentWith(nearer)
+    expect(ctx.tools.presenterFor('Edit')).toBe(nearer)
+    expect(ctx.tools.presenterFor('Edit', (await mintAgentScope(ctx, 'bystander')).key)).toBe(nearer)
+    expect(ctx.tools.presenterFor('Edit', preset.key)).toBe(external)
+    rootDispose()
+    expect(ctx.tools.presenterFor('Edit')).toBeUndefined()
+  })
+})

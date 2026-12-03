@@ -4,6 +4,8 @@ Status: implemented
 
 [English](2026-11-28-acp-content-passage-and-several-agents.md) | 中文
 
+
+> 由[ACP 审批按 agent 给出的样子、被记录的 agent 行为，以及对话记录看得见的恢复](2026-12-04-acp-approvals-as-offered-and-recorded-agent-behavior.md)补充：真实 agent 的被记录线路流量现在穿过真实绑定回放，工具、用量与选项的形状读自 agent 发出的内容；按需运行仍是覆盖任何抓包都没有的内容的办法。
 ## Problem
 
 [ACP 模式](2026-11-27-acp-sign-in-session-binding-and-agent-state.md)在该人与外部 agent 之间只传递文本，并且一个预设只绑定一个 agent。该人附加的截图永远到不了 agent；agent 的某个工具读到的图像从对话记录中被丢弃；agent 的上下文计量从客户端核心到达后被抛弃；agent 以文档形式保存的计划不予展示；会话重新打开之后 agent 报告的标题不被应用；在两个 agent 之间选择意味着两份预设副本。

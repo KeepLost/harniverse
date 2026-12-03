@@ -759,6 +759,13 @@ interface ToolView {
 export type ToolGuard = (execution: Readonly<ToolExecution>) => string | undefined
 
 /** One scope's complete tool-registry contribution. */
+/**
+ * How a tool's calls render: the two optional presenters of a
+ * {@link ToolDefinition}, or the ones a scope declares for calls no
+ * registered tool made under it.
+ */
+export type ToolPresenters = Pick<ToolDefinition, 'presentCall' | 'presentResult'>
+
 class ToolLayer implements ScopeLayer {
   readonly tools: NamedEntries<ToolDefinition>
   readonly restrictions = new AnonymousEntries<CompiledToolRestriction>()
@@ -769,6 +776,12 @@ class ToolLayer implements ScopeLayer {
    * "which form does the model see" is a contradiction, not a merge.
    */
   mode: ToolPresentationMode | undefined
+  /**
+   * Presenters for tool calls no registered tool made under this scope: the
+   * ones an external agent's driver declares for the calls it logs. One cell
+   * for the same reason as {@link mode}.
+   */
+  fallbackPresenter: ToolPresenters | undefined
 
   constructor(scope: ScopeKey | undefined) {
     this.tools = new NamedEntries(name => new Error(scope === undefined
@@ -779,7 +792,7 @@ class ToolLayer implements ScopeLayer {
   /** Whether every contribution table in this aggregate layer is empty. */
   isEmpty(): boolean {
     return this.tools.isEmpty() && this.restrictions.isEmpty() && this.guards.isEmpty()
-      && this.mode === undefined
+      && this.mode === undefined && this.fallbackPresenter === undefined
   }
 
   /** Whether every applicable restriction in this layer admits a tool name. */
@@ -1027,6 +1040,59 @@ export class ToolRuntime extends Service {
     }.bind(this), 'tools.presentAs()')
     // oxlint-disable-next-line typescript/no-misused-promises -- synchronous composite teardown; direct return preserves disposer identity
     return dispose
+  }
+
+  /**
+   * Present the tool calls no registered tool made under the calling scope
+   * through `presenters`: the calls an external agent's driver logs under a
+   * name this registry does not know. Nearest scope on the chain wins, and a
+   * registered tool's own presenters always outrank the fallback.
+   *
+   * One declaration per scope: the driver of a preset declares it where that
+   * preset stands, and a row mounted at the deployment root declares it there.
+   * A fallback claims only calls no registered tool made, and a driver's
+   * presenter reads what that driver recorded, so another driver's calls draw
+   * as they did.
+   *
+   * @param presenters - the call-time and result-time presenters.
+   * @returns the exact disposer that removes the declaration.
+   */
+  presentWith(presenters: ToolPresenters): () => void {
+    const ctx = this.ctx
+    const dispose = ctx.effect(function* (this: ToolRuntime) {
+      yield this.layers.effect(
+        ctx,
+        (layer) => {
+          if (layer.fallbackPresenter !== undefined) {
+            throw new Error('tools.presentWith() conflicts with the presenter already declared for this scope; one scope declares one')
+          }
+          layer.fallbackPresenter = presenters
+          return () => { layer.fallbackPresenter = undefined }
+        },
+        { label: 'tools.presentWith()' },
+      )
+    }.bind(this), 'tools.presentWith()')
+    // oxlint-disable-next-line typescript/no-misused-promises -- synchronous composite teardown; direct return preserves disposer identity
+    return dispose
+  }
+
+  /**
+   * The presenters that draw one tool call's events: the registered tool's
+   * own, else the nearest fallback declared on the scope's chain or at the
+   * deployment root, else none.
+   * @param name - the tool name as logged.
+   * @param scope - the scope the call was made under; omitted = the global view.
+   * @returns the presenters, or `undefined` when nothing presents that name.
+   */
+  presenterFor(name: string, scope?: ScopeKey): ToolPresenters | undefined {
+    const registered = this.view(scope).visible.get(name)
+    if (registered !== undefined) return registered
+    const layers = this.layers.chainLayers(scope)
+    for (let index = layers.length - 1; index >= 0; index -= 1) {
+      const presenter = layers[index]?.fallbackPresenter
+      if (presenter !== undefined) return presenter
+    }
+    return this.layers.global.fallbackPresenter
   }
 
   /**

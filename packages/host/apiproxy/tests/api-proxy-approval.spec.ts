@@ -345,3 +345,57 @@ describe('approval pending registry', () => {
     expect(outcome).toBe('unavailable')
   })
 })
+
+describe('an ask that offers the requester’s own choices', () => {
+  const CHOICES = [
+    { id: 'yes', label: 'Allow', kind: 'allow_once' },
+    { id: 'always', label: 'Always allow', kind: 'allow_always' },
+    { id: 'no', label: 'Reject', kind: 'reject_once' },
+  ]
+
+  it('carries them on the requested frame and settles on the one the client picked', async () => {
+    const { ctx, api } = await harness()
+    const abort = new AbortController()
+    const mux = openMux(api, abort)
+    const agent = agentOf(ctx)
+
+    const asked = ctx.approval.choose({ agent, toolName: 'shell', reason: 'printf DENY' }, CHOICES)
+    const requested = requestedOf(await mux.waitFor('approval/requested'))
+    expect(requested.choices).toEqual(CHOICES)
+    const envelope = mux.envelopes.find(e => e.payload.type === 'approval/requested') as RpcRequest<MuxFrame>
+    // A choice the request did not offer is a malformed answer, not merely late.
+    const picked = (choice: string): Parameters<ApiProxy['respond']>[0] => ({
+      type: 'client-response', rpcId: envelope.rpcId, result: { ok: true, value: { sessionId: requested.sessionId, approvalId: requested.approvalId, outcome: 'allowed-once', choice } },
+    })
+    expect(await api.respond(picked('nope'))).toEqual({ accepted: false, reason: 'bad-response' })
+    expect(await api.respond({ type: 'client-response', rpcId: envelope.rpcId, result: { ok: true, value: { sessionId: requested.sessionId, approvalId: requested.approvalId, outcome: 'rejected', choice: 'always' } } })).toEqual({ accepted: false, reason: 'bad-response' })
+    expect(await api.respond(picked('always'))).toEqual({ accepted: true })
+    await expect(asked).resolves.toEqual({ outcome: 'allowed-once', choice: 'always' })
+    expect(await mux.waitFor('approval/resolved')).toMatchObject({ outcome: 'allowed-once' })
+    abort.abort()
+  })
+
+  it('takes a bare grant too, and refuses a choice on a request that offered none', async () => {
+    const { ctx, api } = await harness()
+    const abort = new AbortController()
+    const mux = openMux(api, abort)
+    const agent = agentOf(ctx)
+
+    const withChoices = ctx.approval.choose({ agent, toolName: 'shell' }, CHOICES)
+    const offered = requestedOf(await mux.waitFor('approval/requested'))
+    const offeredEnvelope = mux.envelopes.find(e => e.payload.type === 'approval/requested') as RpcRequest<MuxFrame>
+    expect(await api.respond(answer(offeredEnvelope.rpcId, offered.sessionId, offered.approvalId, 'allowed-once'))).toEqual({ accepted: true })
+    await expect(withChoices).resolves.toBe('allowed-once')
+
+    const bare = ctx.approval.request({ agent, toolName: 'bash' })
+    await waitForCount(mux, 'approval/requested', 2)
+    const plain = requestedOf(mux.frames.filter(frame => frame.type === 'approval/requested').at(-1) as MuxFrame)
+    expect(plain.choices).toBeUndefined()
+    const plainEnvelope = mux.envelopes.filter(e => e.payload.type === 'approval/requested').at(-1) as RpcRequest<MuxFrame>
+    const picked = { type: 'client-response' as const, rpcId: plainEnvelope.rpcId, result: { ok: true as const, value: { sessionId: plain.sessionId, approvalId: plain.approvalId, outcome: 'allowed-once' as const, choice: 'always' } } }
+    expect(await api.respond(picked)).toEqual({ accepted: false, reason: 'bad-response' })
+    expect(await api.respond(answer(plainEnvelope.rpcId, plain.sessionId, plain.approvalId, 'rejected'))).toEqual({ accepted: true })
+    await expect(bare).resolves.toBe('rejected')
+    abort.abort()
+  })
+})

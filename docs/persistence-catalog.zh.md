@@ -182,13 +182,15 @@ Source: [`packages/acp/agent-acp/src/session.ts:50`](../packages/acp/agent-acp/s
  * it with the `approval/decided` that always follows; `toolName` is the
  * tool the question is about, `callId` the exact tool call when the asker
  * had one, `reason` the asker's human-readable explanation (e.g. a hook's
- * permission-decision reason).
+ * permission-decision reason), and `choices` the answer options a requester
+ * brought with its own request, offered to the person as they came.
  */
 'approval/asked': {
   id: ApprovalRequestId
   toolName: string
   callId?: CallId
   reason?: string
+  choices?: readonly ApprovalChoice[]
 }
 ```
 
@@ -204,11 +206,13 @@ Source: [`packages/acp/agent-acp/src/session.ts:50`](../packages/acp/agent-acp/s
 /**
  * The outcome of a prior `approval/asked` (same `id`) — log-only audit.
  * Exactly one per ask, appended when the outcome is known: a decision, a
- * cancellation, or the fail-closed `'unavailable'`.
+ * cancellation, or the fail-closed `'unavailable'`. `choice` names the
+ * requester's own option the person picked, exactly when there was one.
  */
 'approval/decided': {
   id: ApprovalRequestId
   outcome: ApprovalOutcome
+  choice?: string
 }
 ```
 

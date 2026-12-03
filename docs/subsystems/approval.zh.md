@@ -28,6 +28,41 @@ type ApprovalRequestId = Branded<'ApprovalRequestId'>
 type ApprovalOutcome = 'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'
 ```
 
+请求可以自带回答选项。该人随后按选项被给出的样子选中其一；结果词表保持封闭，办法是把这次授予记为 `allowed-once`，并把选中的选项记在它旁边。
+
+```ts type-equiv
+/**
+ * One answer option a requester brought with its request, offered to the person
+ * as it came: an external agent's own "allow once", "always allow", or
+ * anything else it names.
+ */
+interface ApprovalChoice {
+  readonly id: string
+  /** What the person reads. */
+  readonly label: string
+  /** The requester's own category of the option, such as `allow_once`; kept with the audit. */
+  readonly kind?: string
+}
+```
+
+```ts type-equiv
+/**
+ * A grant of the one requested action in which the person picked one of the
+ * requester's own choices. Whatever that choice means later is the
+ * requester's to keep; the harness grants this action alone.
+ */
+interface AllowedChoice {
+  readonly outcome: 'allowed-once'
+  /** The picked choice's `id`. */
+  readonly choice: string
+}
+```
+
+```ts type-equiv
+/** What an answerer may return, and what a request that offered choices settles as. */
+type ApprovalDecision = ApprovalOutcome | AllowedChoice
+```
+
 ## 按会话策略
 
 `ApprovalPolicy` 决定在交互式应答者运行之前发生什么。`ask` 委托给组合的应答者链，链的无应答默认值为 `unavailable`；`never` 确定性地返回 `rejected`，不分发任何应答者。生效值为会话日志中最后一条 `approval/policy` 事件，回退到服务配置。`setApprovalPolicy(session, policy)` 是唯一的写入路径，因此回放能重建覆盖值。
@@ -78,12 +113,20 @@ interface ApprovalRequest {
    * immediately and a late answer from a still-pending answerer is discarded.
    */
   readonly signal?: AbortSignal
+  /**
+   * Answer options a requester brought with its own request, offered to the
+   * person as they came. Set by {@link ApprovalService.choose}; a request
+   * made through {@link ApprovalService.request} carries none.
+   */
+  readonly choices?: readonly ApprovalChoice[]
 }
 ```
 
 ## 分发与审计
 
 `ctx.approval.request(req)` 要求发起请求的会话处于一个尚未结束的轮次内。它追加 `approval/asked`，获取一个结果，追加对应的 `approval/decided`，然后以该结果完成。`never` 策略在服务内部、waterfall 分发之前强制执行，因此即使后来以 `prepend` 注册的应答者也无法绕过它。应答者在负责处理该请求时返回结果，否则调用 `next()` 委托；第一个应答占据唯一的决策槽位。
+
+对自带回答选项的请求 —— 例如外部 agent 的“允许一次”“总是允许”“拒绝” —— `ctx.approval.choose(req, choices)` 走同一条路径。选项随请求到达应答者，并记在 `approval/asked` 上；选中某个选项的决定以 `AllowedChoice` 落定，`approval/decided` 在 `choice` 中记录它。harness 仍然只授予所请求的那一个操作：被选中的选项此后意味着什么由请求方自己维持。选中请求未提供的选项按 `unavailable` 关闭，而 `request()` 永远不会以选中的选项落定。
 
 审计事件仅写入日志，不进入模型 transcript（文本记录）。模型可见的行为是调用方派生的工具结果与当前运行时上下文快照。服务 dispose（资源释放）时会移除其上下文贡献；应答者监听器独立地通过 effect 绑定到其所属插件。
 
@@ -132,6 +175,20 @@ setPolicy(agent: Agent, policy: ApprovalPolicy): void
 async request(req: ApprovalRequest): Promise<ApprovalOutcome>
 
 /**
+ * Ask the composed answerers to decide one request that offers the
+ * requester's own answer options. The person picks one as it was offered,
+ * and that choice is what the caller receives and the audit records; the
+ * harness grants the one requested action either way. Every other rule of
+ * {@link ApprovalService.request} holds.
+ * @param req - the pending decision (agent, tool identity, reason, signal).
+ * @param choices - the answer options to offer the person.
+ * @returns the picked choice, or one of the closed outcomes that grants nothing.
+ * @throws when no turn is open or either audit event fails before the session
+ *   append commit point.
+ */
+async choose(req: ApprovalRequest, choices: readonly ApprovalChoice[]): Promise<ApprovalDecision>
+
+/**
  * The session's effective policy: its own `approval/policy` fold, else the
  * configured default (the schema already defaulted an omitted policy to
  * `'ask'`; the `??` only narrows the optional-input TYPE).
@@ -150,7 +207,7 @@ overrideOf(session: Session): ApprovalPolicy | undefined
 
 Types: [Agent](core.md) · [Session](session.md)
 
-Source: [`packages/interaction/user-approval/src/index.ts:193`](../../packages/interaction/user-approval/src/index.ts)
+Source: [`packages/interaction/user-approval/src/index.ts:211`](../../packages/interaction/user-approval/src/index.ts)
 
 <a id="approval-events"></a>
 
@@ -167,13 +224,14 @@ Ask composed answerers for one decision. Return an outcome to claim the request 
  * Ask composed answerers for one decision. Return an outcome to claim the
  * request or call `next()`; failure yields the fail-closed default.
  * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
- * @param req - the pending decision (agent, tool identity, reason, signal).
+ * @param req - the pending decision (agent, tool identity, reason, signal, and the
+ * choices a requester offered when it brought its own).
  * @mode waterfall
  */
-'approval/request'(this: Scoped<ApprovalService>, req: ApprovalRequest, next: () => Promise<ApprovalOutcome>): Promise<ApprovalOutcome>
+'approval/request'(this: Scoped<ApprovalService>, req: ApprovalRequest, next: () => Promise<ApprovalDecision>): Promise<ApprovalDecision>
 ```
 
 Types: [Scoped](scope.md)
 
-Source: [`packages/interaction/user-approval/src/index.ts:31`](../../packages/interaction/user-approval/src/index.ts)
+Source: [`packages/interaction/user-approval/src/index.ts:32`](../../packages/interaction/user-approval/src/index.ts)
 <!-- END GENERATED cordis-surface -->

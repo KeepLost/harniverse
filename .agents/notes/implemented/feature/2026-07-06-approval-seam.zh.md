@@ -4,6 +4,8 @@ Status: implemented
 
 [English](2026-07-06-approval-seam.md) | 中文
 
+
+> 由[ACP 审批按 agent 给出的样子、被记录的 agent 行为，以及对话记录看得见的恢复](2026-12-04-acp-approvals-as-offered-and-recorded-agent-behavior.md)扩展：`choose(req, choices)` 让请求方提供自己的回答选项，该人的选择以 `allowed-once` 落定，并在旁边记录被选中的 `choice`。结果词表与一次性规则保持不变。
 ## 问题
 
 两个调用方需要同一个封闭决策——「这个具体操作可以继续吗？」：`tools/pre-execute` 的 `ask` 决策（包括 Claude-Code 钩子桥的 `permissionDecision: ask`）以及[沙箱 Agent Note](2026-07-06-sandbox.md) 中拒绝后的一次性升级重试。一个共享的 seam 使它们无需各自发明独立的结果词汇、通道路由、取消机制和审计轨迹，同时保证没有应答者的部署永远不会批准一个无法应答的请求。应答者可以是交互式宿主，也可以是自动化控制器。

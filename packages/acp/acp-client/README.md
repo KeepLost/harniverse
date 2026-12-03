@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-The version-neutral Agent Client Protocol (ACP) client core. Any conforming agent is one `AcpAgentDefinition`; `connectAcpAgent` starts it over the [`dsh-subprocess`](../../subprocess/subprocess/README.md) seam, negotiates the protocol, and returns a connection whose sessions stream normalized updates. Sign-in completes when the agent first demands it. The library owns the protocol and the process; a consumer owns what it derives from the facts it receives: [`subagent/subagent-acp`](../../subagent/subagent-acp/README.md) collects one answer, and [`acp/agent-acp`](../agent-acp/README.md) writes a session log.
+The version-neutral Agent Client Protocol (ACP) client core. Any conforming agent is one `AcpAgentDefinition`; `connectAcpAgent` starts it over the [`dsh-subprocess`](../../subprocess/subprocess/README.md) seam, negotiates the protocol, and returns a connection whose sessions stream normalized updates. Sign-in completes when the agent first demands it, and a profile carries what was recorded of a real agent's own behavior on the wire. The library owns the protocol and the process; a consumer owns what it derives from the facts it receives: [`subagent/subagent-acp`](../../subagent/subagent-acp/README.md) collects one answer, and [`acp/agent-acp`](../agent-acp/README.md) writes a session log.
 
 ## Connect
 
@@ -16,7 +16,7 @@ const connection = await connectAcpAgent({
 })
 ```
 
-`connectAcpAgent` spawns the agent, sends `initialize`, and resolves with the live connection. Every failure, a cancelled setup included, rejects with an `AcpError` after the process it started is reaped; `AcpError.kind` names where the failure originated (`spawn`, `handshake`, `auth`, `unsupported`, `protocol`, or `transport`).
+`connectAcpAgent` spawns the agent, sends `initialize`, and resolves with the live connection. Every failure, a cancelled setup included, rejects with an `AcpError` after the process it started is reaped; `AcpError.kind` names where the failure originated (`spawn`, `handshake`, `auth`, `unsupported`, `protocol`, or `transport`). A failed start and a lost connection carry the agent's last diagnostics in the message, after a moment's wait for the line that says why.
 
 | `AcpConnectOptions` | Default | Meaning |
 |---|---|---|
@@ -31,6 +31,7 @@ const connection = await connectAcpAgent({
 | `disposeEofGraceMs` | `6000` | Window after stdin EOF before the teardown escalates. |
 | `disposeGraceMs` | `3000` | POSIX grace between SIGTERM and SIGKILL; Windows force-terminates directly. |
 | `signal` | none | Cancels the handshake or the v2-to-v1 fallback. |
+| `onLateUpdate` | none | Receives every update the agent sends for a session while no turn of that session is open, such as the completion of work it continued after its turn ended. |
 
 The client advertises an optional client capability only when the consumer provides it: form elicitation with `questions`, and terminal sign-in with `signIn.terminal`. It provides no filesystem or terminal to the agent, which self-serves in its own process; a request for such a capability is answered with `Method not found`.
 
@@ -43,6 +44,8 @@ The client advertises an optional client capability only when the consumer provi
 A connection hosts any number of sessions. `newSession()` opens one in the connection's working directory; `resumeSession()`, `listSessions()`, and `closeSession()` are available only when the agent advertised them and otherwise reject with an `AcpError` of kind `unsupported`. A v2 agent owes all three without advertising them.
 
 `session.prompt(blocks, { signal })` starts one turn and returns its `updates` and its `end`. A session runs one turn at a time: a second prompt while a turn is active rejects. A block the agent's handshake did not admit — an image without the `image` prompt capability — ends the turn with an `AcpError` of kind `unsupported` before anything is sent. Aborting `signal` ends the turn on this client's side at once, as `cancelled`, and sends `session/cancel`; the next prompt waits until the agent is quiet, so a cancelled turn's late updates never reach the one that follows. When the agent process exits, the active turn rejects with a transport error and later work refuses.
+
+An update that arrives after the turn ended would find no turn to deliver to: it reaches `onLateUpdate` instead, or is dropped without one.
 
 A session also carries what the agent offered for it: `modes`, `configOptions`, and `commands`, as last reported. `setMode(modeId)` switches the mode and `setConfigOption(configId, value)` sets one option; each reaches the agent, replaces what the session reports, and rejects when the agent refuses. A session that reported none can be switched nowhere.
 
@@ -67,9 +70,11 @@ Every `session/update` arrives as one `AcpUpdate`, in arrival order. A variant t
 | `state` | Foreground work `running`, `idle`, `requires_action`, or `unknown`, with the stop reason once idle. |
 | `other` | Any other variant, passed through. |
 
+A profile can read the reply a turn streamed as the agent's own failure notice; such a turn ends with `error` and the notice as its explanation. A profile can also read a message chunk as the agent's notice that it asks its model again: the chunk is kept out of the updates and the cause is listed in the turn's `retries`. |
+
 ## Permission requests
 
-The agent's `session/request_permission` reaches the connection's answerer as one `AcpPermissionRequest` with the agent's options; the answer selects one option or withholds consent. An answerer that throws withholds consent. `policyAnswerer('allow' | 'reject')` supplies the two fixed policies; a connection named without an answerer declines every request.
+The agent's `session/request_permission` reaches the connection's answerer as one `AcpPermissionRequest` with the agent's options; the answer selects one option or withholds consent. A request the profile reads as a question the agent put to the person goes to the questions answerer as that question instead, whatever the permission answerer would have answered, and the option picked is the answer sent. An answerer that throws withholds consent. `policyAnswerer('allow' | 'reject')` supplies the two fixed policies; a connection named without an answerer declines every request.
 
 ## Questions
 
@@ -81,7 +86,20 @@ A connected agent is never asked to sign in until it refuses a request with `Aut
 
 ## Agent profiles
 
-Agent-specific behavior is a profile: an id, the `agentInfo.name` values it applies to, and at most one request rewrite. `connectAcpAgent` pins the profile `definition.profile` names before the handshake, or selects the first supplied profile whose `agents` lists the name the agent reported. Without a profile the protocol path consults none.
+Agent-specific behavior is a profile: an id, the `agentInfo.name` values it applies to, and what was recorded of the agent on the wire. `connectAcpAgent` pins the profile `definition.profile` names before the handshake, or selects the first supplied profile whose `agents` lists the name the agent reported. Without a profile the protocol path consults none. A profile carries:
+
+| Member | Effect |
+|---|---|
+| `customize` | Rewrites agent-bound request params before they are sent. |
+| `question` | Reads a permission request that is really a question, and gives the question to put to the person. |
+| `failureNotice` | Reads a turn's whole streamed reply as the agent's own notice that the turn could not run. |
+| `retryNotice` | Reads a streamed chunk as the agent's notice that it asks its model again. |
+| `withheldCommands` | Commands the agent offers that are left out of the session's `commands`. |
+| `invalidOptionValue` | Rejects a configuration value the agent reports but cannot serve, before it is sent. |
+
+## Known profiles
+
+`KNOWN_AGENT_PROFILES` holds one profile per agent whose wire behavior was recorded and differs from the protocol's plain reading: [`antigravity.ts`](src/antigravity.ts) for Google Antigravity (`agy acp`), recorded by another ACP client against its 1.4 and 1.5 releases. It asks without forms through permission requests, reports failures and exhausted quota as reply text, repeats a notice while it asks its model again, offers a `logout` that would sign the host's shared account out, and lists internal model placeholders. The other known agents showed no such deviation when they were run.
 
 ## Known agents
 
@@ -104,4 +122,5 @@ This library registers no harness model context. It decides only what crosses th
 - **Audio and embedded-context prompts are not built** — `AcpPromptBlock` carries `text` and `image`; the other capability-gated prompt shapes have no consumer yet.
 - **No external session memory** — nothing here records an agent session id across connections; a consumer that needs to reattach stores the id itself and calls `resumeSession`.
 - **Only stdio** — the Streamable HTTP and WebSocket transports are drafts in the protocol and have no binding here.
-- **No profile is registered** — the four known agents needed no request rewrite when they were run; a profile is the place for one that does.
+- **One agent has a profile** — Antigravity is the agent whose deviations are recorded; the others showed none when they were run, and a profile is the place for what the next one shows.
+- **Late prose is not collected** — every late update reaches `onLateUpdate` as it came; what is worth showing is the consumer's decision.

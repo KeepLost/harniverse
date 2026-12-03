@@ -164,7 +164,7 @@ export type AcpPermissionMode = 'ask' | 'allow' | 'reject'
 
 Depends on: [`AcpProtocol`](../packages/acp/acp-client/src/index.ts)
 
-Source: [`packages/acp/agent-acp/src/index.ts:81`](../packages/acp/agent-acp/src/index.ts)
+Source: [`packages/acp/agent-acp/src/index.ts:82`](../packages/acp/agent-acp/src/index.ts)
 
 <a id="deepseek-aidsh-agent-default-model"></a>
 
@@ -4725,7 +4725,7 @@ export interface Config {
 export type ApprovalPolicy = 'ask' | 'never'
 ```
 
-Source: [`packages/interaction/user-approval/src/index.ts:178`](../packages/interaction/user-approval/src/index.ts)
+Source: [`packages/interaction/user-approval/src/index.ts:196`](../packages/interaction/user-approval/src/index.ts)
 
 <a id="deepseek-aidsh-vm-qemu-local"></a>
 

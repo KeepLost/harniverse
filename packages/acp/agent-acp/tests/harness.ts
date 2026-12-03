@@ -42,6 +42,8 @@ export interface Turn {
   exit?: number
   /** Never answer the prompt until it is cancelled. */
   hang?: boolean
+  /** Updates to send once the prompt is answered: work the agent finishes after its turn ended. */
+  late?: Record<string, unknown>[]
 }
 
 /** The script every process of the fake agent follows. */
