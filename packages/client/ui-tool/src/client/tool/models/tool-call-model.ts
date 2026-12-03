@@ -12,6 +12,7 @@
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { ToolCallBlock, ToolResultNode } from '@deepseek-ai/dsh-client-runtime/client'
 import { relativizeToCwd } from '@deepseek-ai/dsh-util-workspace-path'
+import { unmaskedText, type SentTextMask } from './text-mask.ts'
 
 export type { ToolCallBlock } from '@deepseek-ai/dsh-client-runtime/client'
 
@@ -217,9 +218,11 @@ function deriveBody(variant: ToolRowVariant, argsRaw: string): string | null {
  * @param toolName - wire tool name (dispatch-supplied; survives windowless results).
  * @param block - preparing call, dispatched call, or result off the snapshot caches.
  * @param cwd - session workspace root; workspace-rooted path summaries display relative to it.
+ * @param mask - the display text mask; it conceals a recognized credential in the summary,
+ *   body, and output, never in `filePath` (the path is what the open action uses).
  * @returns the row model.
  */
-export function toolRowModel(toolName: string, block: ToolCallBlock, cwd?: string): ToolRowModel {
+export function toolRowModel(toolName: string, block: ToolCallBlock, cwd?: string, mask: SentTextMask = unmaskedText): ToolRowModel {
   const variant = classifyTool(toolName)
   const done = 'kind' in block
   const preparing = !done && block.phase === 'preparing'
@@ -240,14 +243,15 @@ export function toolRowModel(toolName: string, block: ToolCallBlock, cwd?: strin
   // The empty string is "no text" for both derived result fields: a settled
   // call with blank content has nothing to expand, and a blank first line
   // would erase the collapsed error row's summary slot.
-  const output = done ? (resultText(block) || null) : null
+  const body = argsRaw === null ? null : deriveBody(variant, argsRaw)
+  const output = done ? (mask(resultText(block)) || null) : null
   const errorSummary = state === 'error' && output !== null ? firstLine(output) : null
   return {
     variant,
     title: toolTitle ?? VARIANT_TITLES[variant],
-    summary,
+    summary: mask(summary),
     filePath: argsRaw === null ? undefined : deriveFilePath(variant, argsRaw),
-    body: argsRaw === null ? null : deriveBody(variant, argsRaw),
+    body: body === null ? null : mask(body),
     output,
     errorSummary,
     images: done ? resultImages(block) : [],

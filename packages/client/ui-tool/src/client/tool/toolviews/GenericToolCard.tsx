@@ -33,13 +33,13 @@ export interface GenericToolCardProps extends ToolCallOwnerProps {
   t: ToolTreeProps['t']
 }
 
-export function GenericToolCard({ toolName, block, cwd, openFile, inspect, loadModelImage, t, tTool }: GenericToolCardProps) {
-  const model = toolRowModel(toolName, block, cwd)
-  const terminal = terminalCardModel(block, cwd)
-  const read = readCardModel(block, cwd)
-  const diff = diffCardModel(block)
-  const search = searchCardModel(block)
-  const web = webCardModel(block)
+export function GenericToolCard({ toolName, block, cwd, openFile, inspect, loadModelImage, t, tTool, maskText }: GenericToolCardProps) {
+  const model = toolRowModel(toolName, block, cwd, maskText)
+  const terminal = terminalCardModel(block, cwd, maskText)
+  const read = readCardModel(block, cwd, maskText)
+  const diff = diffCardModel(block, maskText)
+  const search = searchCardModel(block, maskText)
+  const web = webCardModel(block, maskText)
   // A failing exit status is the terminal card's own error signal (the call
   // itself settles isError:false), surfaced as the row's red state dot.
   const state = model.state === 'ok' && terminal !== null && terminalFailed(terminal)

@@ -145,11 +145,13 @@ export interface SubprocessSpawnSpec {
   /**
    * Which ambient environment the child inherits. `'scrubbed'` (the default)
    * starts from the credential-and-`DSH_*`-scrubbed parent environment;
-   * `'full'` starts from the harness's own `process.env` verbatim — reserved
-   * for callers whose execution mode already grants the child full-access
-   * trust (e.g. a `danger-full-access` shell policy or a user terminal), where
-   * silently dropping credential-shaped variables breaks the user's tools.
-   * Explicit {@link env} entries merge on top in either mode.
+   * `'full'` starts from the harness's own `process.env` verbatim — for a
+   * child that must run exactly as the user's own tools would: the
+   * model-facing shells (the bash/pwsh executors in every sandbox mode and
+   * the model-facing PTY) and a user terminal, where silently dropping
+   * credential-shaped variables breaks the user's tools. Such a spawner
+   * merges `dshEnvTombstones()` first, so the managed namespace stays free
+   * of inherited values. Explicit {@link env} entries merge on top in either mode.
    */
   ambientEnv?: 'full' | 'scrubbed' | undefined
   /**
@@ -273,9 +275,10 @@ export interface SubprocessTerminalSpawnSpec {
   env?: Record<string, string> | undefined
   /**
    * Which ambient environment the terminal inherits (`'scrubbed'` default;
-   * see {@link SubprocessSpawnSpec.ambientEnv}). A user terminal runs with the
-   * full harness environment so the user's own tools and startup files behave
-   * exactly as in their interactive shell.
+   * see {@link SubprocessSpawnSpec.ambientEnv}). A user terminal and the
+   * model-facing shell both run with the full harness environment, so the
+   * user's own tools and startup files behave exactly as in their
+   * interactive shell.
    */
   ambientEnv?: 'full' | 'scrubbed' | undefined
   /** Initial terminal row count. */

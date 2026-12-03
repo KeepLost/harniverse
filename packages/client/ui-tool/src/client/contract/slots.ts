@@ -1,6 +1,7 @@
 /** Tool UI slot declarations and their composed component props. */
-import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { HostObservable, InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
+import type { SentTextMask } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { ToolCallBlock } from '@deepseek-ai/dsh-client-runtime/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -71,12 +72,42 @@ export interface ToolCallOwnerProps {
    * Tool layer's own keys.
    */
   tTool: TranslateNS<'tool'>
+  /**
+   * Draw one piece of Tool text as the conversation page shows it: a credential
+   * the display rules recognize is concealed. Applied to what a view draws —
+   * never to `block`, the call exactly as it ran and as the model read it.
+   * Absent draws as written (a host that renders this slot without the
+   * conversation's mask).
+   */
+  maskText?: SentTextMask | undefined
 }
 
-/** Inject face of the Tool call-tree registration: the bound tool dictionary. */
+/**
+ * Inject face of the Tool call-tree registration: the bound tool dictionary and
+ * the conversation's display mask, bound to the `useTextMask` hook.
+ */
 export interface ToolTreeInjected {
   /** Stable Tool-namespace translate (see `locales.ts`). */
   tTool: TranslateNS<'tool'>
+  hooks: {
+    /**
+     * The conversation's combined text mask over its display rules. Riding the
+     * hooks compartment, a rule registered after the tree mounted (a plugin
+     * composed in) reaches every drawn card without a remount.
+     */
+    textMask: HostObservable<SentTextMask>
+  }
+}
+
+/**
+ * Inject face of the details output renderer: the conversation's display mask,
+ * bound to the `useTextMask` hook.
+ */
+export interface ToolDetailsInjected {
+  hooks: {
+    /** The conversation's combined text mask over its display rules. */
+    textMask: HostObservable<SentTextMask>
+  }
 }
 
 /** Full props of a registered atomic Tool view. */
@@ -92,3 +123,4 @@ export type ToolTreeProps = PropsRuntime<'conversation.chat.node', 'tool-call'>
 export type ToolDetailsProps = PropsRuntime<'conversation.details.tool'>
   & PropsRenderSlots<'conversation.details.tool.images'>
   & PropsLocale<'conversation'>
+  & InjectFace<ToolDetailsInjected>

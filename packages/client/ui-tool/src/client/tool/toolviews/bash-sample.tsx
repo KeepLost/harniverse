@@ -65,12 +65,12 @@ export function BashRow(props: BashRowProps) {
   return <StartedBashRow {...props} />
 }
 
-function StartedBashRow({ toolName, block, sessionId, useSessions, inspect, t }: BashRowProps) {
+function StartedBashRow({ toolName, block, sessionId, useSessions, inspect, t, maskText }: BashRowProps) {
   const model = toolRowModel(toolName, block)
   // Session workspace root: the terminal view's cwd resolves against it (an
   // omitted workdir IS the workspace), which the pure presenter cannot do.
   const cwd = useSessions(list => list.byId[sessionId]?.cwd)
-  const terminal = terminalCardModel(block, cwd)
+  const terminal = terminalCardModel(block, cwd, maskText)
   // A failing exit status is the terminal card's own error signal (the call
   // itself settles isError:false), surfaced as the row's red state dot.
   const state = model.state === 'ok' && terminal !== null && terminalFailed(terminal)

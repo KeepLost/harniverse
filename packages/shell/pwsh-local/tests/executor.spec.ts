@@ -226,7 +226,7 @@ describe('spawn construction (pure, every platform)', () => {
     await ctx.fiber.dispose()
   })
 
-  it('stamps ambientEnv "full" only for danger-full-access policies', async () => {
+  it('stamps ambientEnv "full" for every policy: the shell is the user\'s shell in every mode', async () => {
     const ctx = new Context()
     const subprocess = new CapturingSubprocessRuntime(ctx)
     await ctx.plugin(PwshLocalExecutor)
@@ -240,7 +240,7 @@ describe('spawn construction (pure, every platform)', () => {
       command: 'Write-Output free',
       sandboxPolicy: { mode: 'danger-full-access', workspaceRoot: root },
     }))
-    expect(subprocess.specs.map(spec => spec.ambientEnv)).toEqual([undefined, undefined, 'full'])
+    expect(subprocess.specs.map(spec => spec.ambientEnv)).toEqual(['full', 'full', 'full'])
   })
 })
 

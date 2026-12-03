@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { PassThrough } from 'node:stream'
 import { Context } from '@deepseek-ai/cordis'
-import { scrubbedParentEnv, SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
+import { dshEnvTombstones, scrubbedParentEnv, SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import type {
   SubprocessHandle,
   SubprocessOutputRead,
@@ -87,6 +87,23 @@ describe('SubprocessRuntime seam', () => {
     const remote = new Context()
     await remote.plugin(RemoteStub)
     expect(remote.subprocess.locality).toBe('remote')
+  })
+
+  it('dshEnvTombstones names every ambient DSH_ entry and nothing else', () => {
+    process.env.DSH_SCRUB_PROBE = 'stale'
+    process.env.dsh_scrub_probe_lower = 'stale'
+    process.env.SCRUB_PROBE_TOKEN = 'secret'
+    try {
+      const tombstones = dshEnvTombstones()
+      expect(Object.keys(tombstones).filter(key => /scrub_probe/i.test(key)).sort())
+        .toEqual(['DSH_SCRUB_PROBE', 'dsh_scrub_probe_lower'])
+      expect(tombstones.DSH_SCRUB_PROBE).toBeUndefined()
+      expect('SCRUB_PROBE_TOKEN' in tombstones).toBe(false)
+    } finally {
+      delete process.env.DSH_SCRUB_PROBE
+      delete process.env.dsh_scrub_probe_lower
+      delete process.env.SCRUB_PROBE_TOKEN
+    }
   })
 
   it('scrubbedParentEnv drops credential-shaped and DSH_ names (case-insensitively) but keeps PATH', () => {

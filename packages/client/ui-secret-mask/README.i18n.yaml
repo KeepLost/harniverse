@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-secret-mask/README.md
-README.md: f6edd5bde8521a83d8da8d36238442fb30514f0c
-README.zh.md: 408f9aaec19fff3569af1cc2cb00f4a5ad7d1cb4
+README.md: aaf79cd2a9591193f366cfedab62056ae79c97b5
+README.zh.md: 5e734dc9300dae4d1537e1529c0edaab65a1fb5f

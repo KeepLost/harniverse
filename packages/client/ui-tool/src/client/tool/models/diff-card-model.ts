@@ -9,6 +9,7 @@
  */
 import type { DiffBlockProps, DiffHunk } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ToolCallBlock } from './tool-call-model.ts'
+import { unmaskedText, type SentTextMask } from './text-mask.ts'
 
 /**
  * Diff-body lines the chat row shows before collapsing the middle — half the
@@ -79,19 +80,25 @@ function narrowDiffs(diffs: unknown): DiffHunk[] | null {
  * from the args), which outranks the view's `title`. A tool that names its own
  * diff header therefore does not surface that text on the Web row.
  * @param block - RunningToolCall or ToolResultNode off the snapshot caches.
+ * @param mask - the display text mask; it conceals a recognized credential in the drawn hunks' text, never in their paths.
  * @returns the diff-card props, or null for the generic path.
  */
-export function diffCardModel(block: ToolCallBlock): DiffCardModel | null {
+export function diffCardModel(block: ToolCallBlock, mask: SentTextMask = unmaskedText): DiffCardModel | null {
   if (!('kind' in block)) {
     // Running: the call view may carry the intended diff; the result is absent.
     const call = block.callView?.card === 'diff' ? block.callView : null
     const diffs = call === null ? null : narrowDiffs(call.diffs)
-    return diffs === null ? null : { card: { diffs } }
+    return diffs === null ? null : { card: { diffs: diffs.map(hunk => maskHunk(hunk, mask)) } }
   }
   // Settled: the result view's applied hunks replace the call-time diff. A
   // window that dropped the call head leaves only the result, which still
   // renders — the result view carries the whole change.
   const result = block.resultView?.card === 'diff' ? block.resultView : null
   const diffs = result === null ? null : narrowDiffs(result.diffs)
-  return diffs === null ? null : { card: { diffs } }
+  return diffs === null ? null : { card: { diffs: diffs.map(hunk => maskHunk(hunk, mask)) } }
+}
+
+/** One hunk with its two text sides drawn through the mask; the path stays as written. */
+function maskHunk(hunk: DiffHunk, mask: SentTextMask): DiffHunk {
+  return { path: hunk.path, oldText: hunk.oldText === null ? null : mask(hunk.oldText), newText: mask(hunk.newText) }
 }

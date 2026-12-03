@@ -12,7 +12,7 @@ Client 工具展示插件。`ui-conversation` 通过 `conversation.chat.node` �
 
 每个 root 和 child 包装层都保留 `data-chat-anchor-key="call:<id>"` 与 `data-chat-call-id` DOM 约定，供分页和 selection 使用。
 
-本包还通过 `ToolDetails` 填充 `conversation.details.tool`。行 renderer 与详情 renderer 共用同一组面向 `terminal`、`read`、`diff`、`search` 和 `web` render intent 的纯 card model。未知的 intent 标签和格式错误的 wire card 数据都会回退为压平的工具结果文本。已完结结果中的图片块从不并入该文本：它们以模型侧视图内联渲染在行的下方（聊天）与详情面板中——由 owner 提供的 `loadModelImage` loader 经会话授权的附件路由解析投影后的请求字节，共享附件图库负责尺寸与灯箱。详情面板中的图库经 `conversation.details.tool.images` 渲染——该席位由本包的详情条目声明，内置模型侧图库以优先级 100 占用；更低优先级的注册只替换详情呈现，注销后恢复。聊天行内的图库位于各 keyed toolview 条目自己的布局内，保持直接图库。
+本包还通过 `ToolDetails` 填充 `conversation.details.tool`。行 renderer 与详情 renderer 共用同一组面向 `terminal`、`read`、`diff`、`search` 和 `web` render intent 的纯 card model。未知的 intent 标签和格式错误的 wire card 数据都会回退为压平的工具结果文本。已完结结果中的图片块从不并入该文本：它们以模型侧视图内联渲染在行的下方（聊天）与详情面板中——由 owner 提供的 `loadModelImage` loader 经会话授权的附件路由解析投影后的请求字节，共享附件图库负责尺寸与灯箱。行、卡片与详情正文绘制的每个字符串都先经过会话的文本掩码:调用树与详情 renderer 经各自注入的 `hooks` 区绑定 `sentUserText.mask`(`useTextMask`),调用树把绑定的掩码以 `maskText` 交给每个 keyed 视图,纯 card model 则把显示规则识别出的凭证隐藏在命令行、输出、卡片文本、摘要与压平的结果里——绝不会隐藏路径或 URL,因为打开动作也使用它们。视图收到的冻结 `block` 永不被掩码:它正是工具执行、模型读到的那个调用。详情面板中的图库经 `conversation.details.tool.images` 渲染——该席位由本包的详情条目声明，内置模型侧图库以优先级 100 占用；更低优先级的注册只替换详情呈现，注销后恢复。聊天行内的图库位于各 keyed toolview 条目自己的布局内，保持直接图库。
 
 通用行把已知工具名称归类为 search、read、shell、write、edit、code 或 generic 变体。运行中、成功、失败和中断状态只来自冻结的 call/result slice。只有流式命名 tool-call 增量可知的调用渲染为不可展开的准备行（`phase: "preparing"`）；文件变更与 shell 命令通过 `tool` 命名空间词典把流式参数前缀显示为整 KB 进度，随后的 `tool/call` 提升会用已派发的材料替换该行。只有用户调用 Host 打开文件回调时，文件路径才相对会话 `cwd` 解析；展示代码不读取会话服务。
 
@@ -28,7 +28,7 @@ ctx.slots.inject('tool.call.toolview', () =>
   }, BusinessToolRow))
 ```
 
-owner 载荷为 `ToolCallOwnerProps`：`callId`、`toolName`、冻结的 `block`、可选 `cwd`，以及普通的 `openFile`、`inspect` 回调。注册项会收到常规的会话 slot 运行时共享数据，但不会收到 React node、运行时服务或 root/subcall 知识。
+owner 载荷为 `ToolCallOwnerProps`：`callId`、`toolName`、冻结的 `block`、可选 `cwd`、普通的 `openFile`、`inspect` 回调，以及可选的 `maskText` 显示掩码——只把它用于视图绘制的文本,绝不用于据以作答的 `block`。交互式视图(问题的选项、计划的裁决)按原样的 block 提交。注册项会收到常规的会话 slot 运行时共享数据，但不会收到 React node、运行时服务或 root/subcall 知识。
 
 本包当前拥有 generic fallback，以及 shell/pwsh、read、write/edit、grep/glob、web、todo、question 和 Code Dispatch 的内置展示。`ui-skill` 展示了业务包自行拥有的 `skill` 注册项。
 
@@ -47,3 +47,4 @@ owner 载荷为 `ToolCallOwnerProps`：`callId`、`toolName`、冻结的 `block`
 - Host 不把 `run_code` 暴露为 PTC 程序 binding，因此生产事件只产生一层分发；递归的运行时/UI 约定支持嵌套。
 - 第一方工具视图集中在本包，可以通过 keyed slot 独立迁移到各自所属的业务包。
 - 工具文案复用 `ui-conversation` locale namespace。
+- 被掩码的工具文本没有显示控件，其复制动作复制的是掩码后的字符串；在轨迹视图中读回原文。`todo`、提问与计划视图按原样绘制其交互材料（见[仅显示侧隐藏 Agent Note](../../../.agents/notes/implemented/feature/2026-12-03-display-only-credential-concealment.md)）。

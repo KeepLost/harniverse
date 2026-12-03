@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-这是一个基于 `ctx.subprocess.spawnTerminal`、为 `ctx.terminals` 提供的持久 POSIX shell 后端。它在共享 `ctx.sandboxPolicy` 下启动平台默认交互式 shell（macOS 上为 `/bin/zsh`，其他平台为 `/bin/bash`），保留有界的逐行输出并检测就绪状态；进程管理提供方则负责 PTY 分配、环境清理、前台进程组、信号发送和完整终端会话清理。因此，同一个 PTY 后端可以与本地或远程执行世界提供方组合。
+这是一个基于 `ctx.subprocess.spawnTerminal`、为 `ctx.terminals` 提供的持久 POSIX shell 后端。它在共享 `ctx.sandboxPolicy` 下启动平台默认交互式 shell（macOS 上为 `/bin/zsh`，其他平台为 `/bin/bash`），保留有界的逐行输出并检测就绪状态；进程管理提供方则负责 PTY 分配、环境基底（harness 的完整环境，即 `ambientEnv: 'full'`，仅先清空受管的 `DSH_*` 命名空间）、前台进程组、信号发送和完整终端会话清理。因此，同一个 PTY 后端可以与本地或远程执行世界提供方组合。
 
 ## 插件（`terminal-bash`）
 
@@ -34,3 +34,4 @@
 - 精确 stdin 等待检测取决于已挂载的进程管理提供方；无法证明该状态的提供方使用提示符标记和静默／超时就绪机制。
 - 清理保证以 `SubprocessTerminalHandle` 的保证为准；提供方特定的缺口属于该实现的约定，而非这个 PTY 消费方。
 - harness 进程退出后，会话无法继续存在。
+- 在任何沙箱模式下，面向模型的 shell 都与 bash 工具一样继承 harness 环境中的凭据：发送 `env` 就会打印出来，因为被剥掉用户变量的会话不是向模型承诺的那个 shell（见[仅显示侧隐藏 Agent Note](../../../.agents/notes/implemented/feature/2026-12-03-display-only-credential-concealment.md)）。

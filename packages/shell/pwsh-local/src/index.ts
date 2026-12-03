@@ -19,6 +19,7 @@ import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { SHELL_SETTINGS_NAMESPACE, ShellExecutor } from '@deepseek-ai/dsh-shell'
 import type { ShellExecRequest, ShellExecSpec, ShellProcess, ShellProcessRead, ShellRunResult, CollectedOutput } from '@deepseek-ai/dsh-shell'
+import { dshEnvTombstones } from '@deepseek-ai/dsh-subprocess'
 import type { SubprocessCollect, SubprocessHandle, SubprocessOutputReader, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import { installSettingsSection } from '@deepseek-ai/dsh-settings'
 import { clampTimeout, deadline, MAX_TIMER_DELAY_MS, timeoutOf } from '@deepseek-ai/dsh-timeout'
@@ -281,11 +282,14 @@ export class PwshLocalExecutor extends ShellExecutor {
       },
       graceMs: this.config.graceMs,
       signal,
-      env: { ...ENV_OVERRIDES, ...spec.env, ...spec.dshEnv },
-      // Full-access commands inherit the harness's complete environment so the
-      // user's credential/proxy/toolchain variables reach the child exactly as
-      // in their interactive PowerShell; confined modes keep the scrubbed base.
-      ...(spec.sandboxPolicy?.mode === 'danger-full-access' ? { ambientEnv: 'full' as const } : {}),
+      // Every command inherits the harness's complete environment, confined
+      // or not: the user's credential/proxy/toolchain variables reach the child
+      // exactly as in their interactive PowerShell. A command that runs
+      // without them is not the command the model issued; the sandbox
+      // confines what the child can reach, never what it can read. Only the
+      // managed `DSH_*` namespace is emptied first (see `env`).
+      env: { ...dshEnvTombstones(), ...ENV_OVERRIDES, ...spec.env, ...spec.dshEnv },
+      ambientEnv: 'full',
     }
   }
 

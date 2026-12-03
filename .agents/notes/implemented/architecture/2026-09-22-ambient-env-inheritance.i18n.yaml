@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-09-22-ambient-env-inheritance.md
-2026-09-22-ambient-env-inheritance.md: 10ecd451086620ccc79d910dc4d50807d53087c4
-2026-09-22-ambient-env-inheritance.zh.md: af1fd7ffde69facc2744ee4e29a6fc3c3833f404
+2026-09-22-ambient-env-inheritance.md: 165f0daf2d1e1202edd41dae741c3b4f271b038f
+2026-09-22-ambient-env-inheritance.zh.md: ea4641baf84506d4804c135e8d8080d13131bbf9

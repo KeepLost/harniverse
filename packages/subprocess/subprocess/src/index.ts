@@ -39,13 +39,34 @@ export type {
 } from './types.ts'
 
 /**
- * Credential-shaped environment names are NOT forwarded to children (the
- * harness's own `DEEPSEEK_API_KEY`/secrets must not leak into a spawned
- * process implicitly). One heuristic for every in-repo spawner; a
- * deliberately supplied entry survives because explicit env layers merge
- * after the scrub.
+ * Credential-shaped environment names are NOT forwarded to a child that
+ * starts from the scrubbed ambient base (the harness's own
+ * `DEEPSEEK_API_KEY`/secrets must not leak into a spawned process
+ * implicitly). One heuristic for every in-repo spawner that uses that base;
+ * the model-facing shells are the exception and inherit the complete
+ * environment (see `ambientEnv`), because a command that runs without the
+ * user's variables is not the command the model issued. A deliberately
+ * supplied entry survives because explicit env layers merge after the scrub.
  */
 export const SENSITIVE_ENV_PATTERN = /KEY|PASSWORD|SECRET|TOKEN/i
+
+/**
+ * Tombstones for every ambient `DSH_*` name. A spawner that bases its child
+ * on the complete ambient environment (`ambientEnv: 'full'`) merges these
+ * first, so the managed namespace stays free of inherited values — a current
+ * fact still arrives only as a deliberate entry — while every other variable,
+ * credentials included, flows exactly as the user's shell has it. Matches
+ * case-insensitively, like the scrub: Windows environment names are
+ * case-insensitive, so a parent `dsh_*` entry would otherwise survive.
+ * @returns explicit `undefined` entries, one per ambient `DSH_*` name.
+ */
+export function dshEnvTombstones(): Record<string, undefined> {
+  const tombstones: Record<string, undefined> = {}
+  for (const key of Object.keys(process.env)) {
+    if (key.toUpperCase().startsWith(DSH_ENV_PREFIX)) tombstones[key] = undefined
+  }
+  return tombstones
+}
 
 /**
  * The ambient parent environment minus credential-shaped names, minus all `DSH_*` names, and

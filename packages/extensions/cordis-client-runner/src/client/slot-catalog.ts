@@ -824,7 +824,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'conversation.details.tool.images\', () => ctx.slots.register(\n      { name: \'conversation.details.tool.images\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-tool/src/client/contract/slots.ts:36',
+    source: 'packages/client/ui-tool/src/client/contract/slots.ts:37',
   },
   {
     key: 'conversation.hero.agentPreset',
@@ -2448,10 +2448,11 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
       },
     ],
     ownerProps: [
-      '/** Standard owner currency supplied to every atomic Tool view. */\nexport interface ToolCallOwnerProps {\n  /** Tool call identity, stable across running and settled forms. */\n  callId: string\n  /** Wire Tool name and keyed dispatch value. */\n  toolName: string\n  /** Frozen running call or settled result node. */\n  block: ToolCallBlock\n  /** Session workspace root for relative summaries. */\n  cwd?: string | undefined\n  /** Open a Tool argument path through the Host. */\n  openFile: (path: string) => void\n  /** Inspect this call in the trajectory view when available. */\n  inspect?: (() => void) | undefined\n  /**\n   * Resolve a result image the way the model route received it (projected\n   * request-image bytes; the stored original when unresolvable) for inline\n   * display.\n   */\n  loadModelImage: (attachment: ImageAttachmentRef) => Promise<string>\n  /**\n   * Tool-namespace translate for preparation copy (`row.preparing`,\n   * `tool.preparing.content`); the conversation locale seat cannot carry the\n   * Tool layer\'s own keys.\n   */\n  tTool: TranslateNS<\'tool\'>\n}',
+      '/** Standard owner currency supplied to every atomic Tool view. */\nexport interface ToolCallOwnerProps {\n  /** Tool call identity, stable across running and settled forms. */\n  callId: string\n  /** Wire Tool name and keyed dispatch value. */\n  toolName: string\n  /** Frozen running call or settled result node. */\n  block: ToolCallBlock\n  /** Session workspace root for relative summaries. */\n  cwd?: string | undefined\n  /** Open a Tool argument path through the Host. */\n  openFile: (path: string) => void\n  /** Inspect this call in the trajectory view when available. */\n  inspect?: (() => void) | undefined\n  /**\n   * Resolve a result image the way the model route received it (projected\n   * request-image bytes; the stored original when unresolvable) for inline\n   * display.\n   */\n  loadModelImage: (attachment: ImageAttachmentRef) => Promise<string>\n  /**\n   * Tool-namespace translate for preparation copy (`row.preparing`,\n   * `tool.preparing.content`); the conversation locale seat cannot carry the\n   * Tool layer\'s own keys.\n   */\n  tTool: TranslateNS<\'tool\'>\n  /**\n   * Draw one piece of Tool text as the conversation page shows it: a credential\n   * the display rules recognize is con /* …truncated — full shape in source */',
     ],
     ownerPropsReferences: [
       'ImageAttachmentRef',
+      'SentTextMask',
       'TranslateNS',
     ],
     standardProps: [
@@ -2488,7 +2489,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'tool.call.toolview\', () => ctx.slots.register(\n      { name: \'tool.call.toolview\', key: \'<one key the owner dispatches>\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-tool/src/client/contract/slots.ts:27',
+    source: 'packages/client/ui-tool/src/client/contract/slots.ts:28',
   },
   {
     key: 'tool.view.cordis',

@@ -4,7 +4,11 @@ import type {
 } from '@deepseek-ai/dsh-client-runtime/client'
 import type { SessionProviderComponent, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import type { DetailsSlotProps, DetailsToolOwnerProps } from '@deepseek-ai/dsh-client-ui-conversation/src/client/contract/slots.ts'
+import type { ToolDetailsProps } from '../src/client/contract/slots.ts'
 import { ToolDetails } from '../src/client/tool/ToolDetails.tsx'
+
+/** The display mask as a direct-test seat: text is drawn as written. */
+export const useTextMask: ToolDetailsProps['useTextMask'] = selector => selector(text => text)
 
 /** Framework session-area seat used by direct DetailsPanel tests. */
 export const SessionProviderStub: SessionProviderComponent = ({ children }) => <>{children}</>
@@ -58,6 +62,6 @@ export function renderToolDetails(t: TranslateNS<'conversation'>): DetailsSlotPr
     // PropsRenderSlots keeps its key generic even for this one-key share;
     // recover the concrete owner selected by the adapter's fixed slot.
     const details = owner as unknown as DetailsToolOwnerProps
-    return <ToolDetails block={details.block} cwd={details.cwd} loadModelImage={details.loadModelImage} t={t} />
+    return <ToolDetails block={details.block} cwd={details.cwd} loadModelImage={details.loadModelImage} t={t} useTextMask={useTextMask} />
   }
 }

@@ -194,7 +194,7 @@ describe('BashTerminalBackend startup rollback', () => {
       () => session,
     )
     const previous = process.env.PTY_TEST_SECRET
-    process.env.PTY_TEST_SECRET = 'must-not-leak'
+    process.env.PTY_TEST_SECRET = 'ambient-inheritance'
     try {
       expect(await backend.spawn({ ...spec(agent(ctx)), cwd: '/work' })).toBe(session)
     } finally {
@@ -213,7 +213,11 @@ describe('BashTerminalBackend startup rollback', () => {
         DSH_SHELL: '1', DSH_SESSION_ID: 'agent', DSH_PTY_SESSION_ID: 'pty-1',
       },
     })
+    // The explicit env never carries an ambient value; the ambient base is the
+    // harness's own environment, so a credential-shaped variable reaches the
+    // model-facing shell exactly as it reaches the user's interactive one.
     expect(spawned?.env?.PTY_TEST_SECRET).toBeUndefined()
+    expect(spawned?.ambientEnv).toBe('full')
     expect(initialized).toHaveBeenCalledWith(undefined)
     expect((ctx.sandbox as RecordingSandbox).calls).toEqual([{
       argv: ['/bin/bash', '-i'],

@@ -20,7 +20,8 @@ subprocess 接缝在 `SubprocessSpawnSpec` 与 `SubprocessTerminalSpawnSpec` 上
 
 ## 后果
 
-`resolveExecutable` 保持脱敏基底(PATH 查找不受影响)。受约束的生成、模型子进程与模型 PTY 与之前逐字节一致。全访问 Shell 与用户终端现在匹配用户的交互环境,差异仅剩有文档的 `ENV_OVERRIDES`(模型输出的 `NO_COLOR`、`TERM=dumb`、分页器设置)与 harness 启动快照。测试通过探测变量覆盖了 subprocess 与 terminal 两条路径的完整继承与默认脱敏。
+- 自[仅在显示侧隐藏凭证的决策](../feature/2026-12-03-display-only-credential-concealment.md)起，面向模型的 shell（bash/pwsh 执行器与面向模型的 PTY）在任何沙箱模式下都标记 `'full'` 并首先合并 `dshEnvTombstones()`；`'full'` 不再只为完全信任保留，本 note 仍然拥有的，是 `'full'` 与 `'scrubbed'` 之间关于 `DSH_*`／代理的区分。
+- `resolveExecutable` 保持脱敏基底(PATH 查找不受影响)。受约束的生成、模型子进程与模型 PTY 与之前逐字节一致。全访问 Shell 与用户终端现在匹配用户的交互环境,差异仅剩有文档的 `ENV_OVERRIDES`(模型输出的 `NO_COLOR`、`TERM=dumb`、分页器设置)与 harness 启动快照。测试通过探测变量覆盖了 subprocess 与 terminal 两条路径的完整继承与默认脱敏。
 
 ## 范围
 

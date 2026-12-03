@@ -135,11 +135,13 @@ interface SubprocessSpawnSpec {
   /**
    * Which ambient environment the child inherits. `'scrubbed'` (the default)
    * starts from the credential-and-`DSH_*`-scrubbed parent environment;
-   * `'full'` starts from the harness's own `process.env` verbatim — reserved
-   * for callers whose execution mode already grants the child full-access
-   * trust (e.g. a `danger-full-access` shell policy or a user terminal), where
-   * silently dropping credential-shaped variables breaks the user's tools.
-   * Explicit {@link env} entries merge on top in either mode.
+   * `'full'` starts from the harness's own `process.env` verbatim — for a
+   * child that must run exactly as the user's own tools would: the
+   * model-facing shells (the bash/pwsh executors in every sandbox mode and
+   * the model-facing PTY) and a user terminal, where silently dropping
+   * credential-shaped variables breaks the user's tools. Such a spawner
+   * merges `dshEnvTombstones()` first, so the managed namespace stays free
+   * of inherited values. Explicit {@link env} entries merge on top in either mode.
    */
   ambientEnv?: 'full' | 'scrubbed' | undefined
   /**
@@ -331,7 +333,7 @@ abstract spawn(spec: SubprocessSpawnSpec): SubprocessHandle
 abstract spawnTerminal(spec: SubprocessTerminalSpawnSpec): Promise<SubprocessTerminalHandle>
 ```
 
-Source: [`packages/subprocess/subprocess/src/index.ts:168`](../../packages/subprocess/subprocess/src/index.ts)
+Source: [`packages/subprocess/subprocess/src/index.ts:189`](../../packages/subprocess/subprocess/src/index.ts)
 
 <a id="subprocess-events"></a>
 
@@ -353,7 +355,7 @@ One metered spawn's tree fully exited. Follows the matching `subprocess/spawned`
 'subprocess/exited'(event: SubprocessMeteredExit): void
 ```
 
-Source: [`packages/subprocess/subprocess/src/index.ts:97`](../../packages/subprocess/subprocess/src/index.ts)
+Source: [`packages/subprocess/subprocess/src/index.ts:118`](../../packages/subprocess/subprocess/src/index.ts)
 
 <a id="subprocessspawned--emit"></a>
 
@@ -373,7 +375,7 @@ One metered spawn started: a process spawned with a SubprocessCorrelation is now
 'subprocess/spawned'(event: SubprocessMeteredSpawn): void
 ```
 
-Source: [`packages/subprocess/subprocess/src/index.ts:90`](../../packages/subprocess/subprocess/src/index.ts)
+Source: [`packages/subprocess/subprocess/src/index.ts:111`](../../packages/subprocess/subprocess/src/index.ts)
 
 <a id="subprocessterminal-exited--emit"></a>
 
@@ -390,7 +392,7 @@ One metered terminal session fully exited.
 'subprocess/terminal-exited'(event: SubprocessMeteredTerminalExit): void
 ```
 
-Source: [`packages/subprocess/subprocess/src/index.ts:110`](../../packages/subprocess/subprocess/src/index.ts)
+Source: [`packages/subprocess/subprocess/src/index.ts:131`](../../packages/subprocess/subprocess/src/index.ts)
 
 <a id="subprocessterminal-spawned--emit"></a>
 
@@ -408,5 +410,5 @@ One metered terminal session became live (PTY spawns carry their own POSIX sessi
 'subprocess/terminal-spawned'(event: SubprocessMeteredTerminalSpawn): void
 ```
 
-Source: [`packages/subprocess/subprocess/src/index.ts:104`](../../packages/subprocess/subprocess/src/index.ts)
+Source: [`packages/subprocess/subprocess/src/index.ts:125`](../../packages/subprocess/subprocess/src/index.ts)
 <!-- END GENERATED cordis-surface -->

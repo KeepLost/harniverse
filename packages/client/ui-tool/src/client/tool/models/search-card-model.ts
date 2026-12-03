@@ -23,6 +23,7 @@
  */
 import type { SearchBlockProps, SearchFileGroup } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ToolCallBlock } from './tool-call-model.ts'
+import { unmaskedText, type SentTextMask } from './text-mask.ts'
 
 /**
  * Distributive `Omit`: a plain `Omit<A | B, K>` keeps only the keys common to
@@ -125,9 +126,12 @@ function flattenContent(content: readonly { type: string; text?: string }[]): st
  * `grep`/`glob` failure or nested `run_code` dispatch produces (its text keeps
  * the generic path).
  * @param block - RunningToolCall or ToolResultNode off the snapshot caches.
+ * @param mask - the display text mask; it conceals a recognized credential in the matched lines,
+ *   the replacement title, and the recovery locator — never in a path, which is also what the
+ *   open action uses.
  * @returns the search-card props, or null for the generic path.
  */
-export function searchCardModel(block: ToolCallBlock): SearchCardModel | null {
+export function searchCardModel(block: ToolCallBlock, mask: SentTextMask = unmaskedText): SearchCardModel | null {
   // Running: no result view exists yet, and a search card is result-only.
   if (!('kind' in block)) return null
   const result = block.resultView?.card === 'search' ? block.resultView : null
@@ -137,14 +141,24 @@ export function searchCardModel(block: ToolCallBlock): SearchCardModel | null {
   // uncapped card holds every match/path, so the raw text adds nothing the card
   // does not already show. When capped, the raw result's `Full … stored at …`
   // locator is the only way to retrieve the omitted rows, so include it.
-  const recovery = result.truncated ? flattenContent(block.content) : undefined
+  let recovery: string | undefined
+  if (result.truncated) {
+    const flattened = flattenContent(block.content)
+    recovery = flattened === undefined ? undefined : mask(flattened)
+  }
+  const title = result.title === undefined ? undefined : mask(result.title)
+  const drawn = (files: SearchFileGroup[]): SearchFileGroup[] =>
+    files.map(group => ({
+      path: group.path,
+      matches: group.matches.map(match => ({ lineNumber: match.lineNumber, line: mask(match.line) })),
+    }))
   if (result.shape === 'matches') {
     // `files` rides the untrusted wire frame: the host schema checks `card`/`shape`
     // strings but not the grouped `files` fields, so validate them before
     // SearchBlock, which would crash on a missing or malformed `files`.
     // Invalid fields select the generic view.
     if (!isValidFiles(result.files)) return null
-    return { title: result.title, recovery, card: { kind: 'matches', files: result.files, ...common } }
+    return { title, recovery, card: { kind: 'matches', files: drawn(result.files), ...common } }
   }
   // `shape` rides the same untrusted wire frame as `card`, so a version mismatch
   // or a loose protocol producer could deliver a `card: 'search'` subtype this
@@ -156,5 +170,5 @@ export function searchCardModel(block: ToolCallBlock): SearchCardModel | null {
   // `paths` is likewise unchecked by the wire schema; a known shape with a
   // missing/malformed array would crash the paths card at `.map`.
   if (!Array.isArray(result.paths) || !result.paths.every((path): path is string => typeof path === 'string')) return null
-  return { title: result.title, recovery, card: { kind: 'paths', paths: result.paths, ...common } }
+  return { title, recovery, card: { kind: 'paths', paths: result.paths, ...common } }
 }
