@@ -127,7 +127,7 @@ interface ShellExecSpec {
 }
 ```
 
-`stdin` 和 `env` 是受信任的进程内插件输入，不由 `dsh-tool-bash` 暴露。本地执行器会先清除环境中的凭据，再合并调用方显式提供的 env。见 [bash-stdin-env Agent Note](../../.agents/notes/implemented/architecture/2026-06-30-bash-stdin-env-trusted-plugin-api.md)。
+`stdin` 和 `env` 是受信任的进程内插件输入，不由 `dsh-tool-bash` 暴露。本地执行器让每条命令都以 harness 完整的环境基底起步（无论是否受限，均为 `ambientEnv: 'full'`），并在调用方显式 env 之前合并 `dshEnvTombstones()`，因此受管命名空间不含继承值，而用户的凭据像在交互式 shell 中一样到达子进程。见 [bash-stdin-env Agent Note](../../.agents/notes/implemented/architecture/2026-06-30-bash-stdin-env-trusted-plugin-api.md) 与[仅显示侧隐藏 Agent Note](../../.agents/notes/implemented/feature/2026-12-03-display-only-credential-concealment.md)。
 
 `stdoutMaxBytes` 同样仅供受信任插件使用。它让前台消费方能在有界解析预算内请求完整 stdout，而不会改变 stderr、后台任务或面向模型的 bash 工具的常规输出上限。
 

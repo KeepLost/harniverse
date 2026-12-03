@@ -9,6 +9,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import { TerminalBackendCleanupError } from '@deepseek-ai/dsh-terminal'
 import type { TerminalBackend, TerminalBackendSpawnSpec } from '@deepseek-ai/dsh-terminal'
+import { dshEnvTombstones } from '@deepseek-ai/dsh-subprocess'
 import type { SubprocessTerminalHandle, SubprocessTerminalSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import { effectiveSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
@@ -54,11 +55,13 @@ function ensureSandboxModeFence(ctx: Context, owner: Agent): void {
 }
 
 function childEnvironment(spec: TerminalBackendSpawnSpec, shellPath: string): Record<string, string> {
-  // The subprocess provider supplies its own scrubbed ambient base; these are
-  // deliberate terminal-specific overrides layered after it. zsh has no
+  // The ambient base is the harness's complete environment with the managed
+  // `DSH_*` namespace emptied; these are deliberate terminal-specific
+  // overrides layered after it. zsh has no
   // PROMPT_COMMAND hook, so it carries the private marker in PS1 itself.
   const zsh = isZshShell(shellPath)
   return {
+    ...dshEnvTombstones(),
     TERM: 'dumb',
     PAGER: 'cat',
     GIT_PAGER: 'cat',
@@ -131,6 +134,11 @@ export class BashTerminalBackend implements TerminalBackend {
       argv,
       cwd: spec.cwd ?? policy.workspaceRoot,
       env: childEnvironment(spec, this.config.shellPath),
+      // The model-facing shell inherits the harness's complete environment,
+      // confined or not, exactly as the bash tool does: a session that runs
+      // without the user's variables is not the shell the model was promised.
+      // Only the managed `DSH_*` namespace is emptied first (see `env`).
+      ambientEnv: 'full',
       rows: this.config.rows,
       cols: this.config.cols,
       graceMs: this.config.disposeGraceMs,

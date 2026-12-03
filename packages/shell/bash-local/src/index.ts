@@ -14,6 +14,7 @@ import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { commandShellArgv, SHELL_SETTINGS_NAMESPACE, ShellExecutor } from '@deepseek-ai/dsh-shell'
 import type { ShellExecRequest, ShellExecSpec, ShellProcess, ShellProcessRead, ShellRunResult, CollectedOutput } from '@deepseek-ai/dsh-shell'
+import { dshEnvTombstones } from '@deepseek-ai/dsh-subprocess'
 import type { SubprocessCollect, SubprocessHandle, SubprocessOutputReader, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import { installSettingsSection } from '@deepseek-ai/dsh-settings'
 import { clampTimeout, deadline, MAX_TIMER_DELAY_MS, timeoutOf } from '@deepseek-ai/dsh-timeout'
@@ -26,7 +27,7 @@ import type { SubprocessOutputDecoding } from '@deepseek-ai/dsh-subprocess'
  * interactive terminal features that would garble tool output (the same set
  * Codex hardcodes; Claude Code achieves it via TERM=dumb). Bash-tool policy —
  * merged first into the spawn's explicit env, so a trusted caller's own entry
- * still wins; the subprocess service applies its credential scrub independently.
+ * still wins; the ambient base underneath is the harness's complete environment.
  */
 export const ENV_OVERRIDES = {
   NO_COLOR: '1',
@@ -235,7 +236,7 @@ export class LocalBashExecutor extends ShellExecutor {
     })
     // The child's final locale decides the output decoding, so the merged env
     // is computed once and shared by the collect spec and the spawn.
-    const env = { ...ENV_OVERRIDES, ...spec.env, ...spec.dshEnv }
+    const env = { ...dshEnvTombstones(), ...ENV_OVERRIDES, ...spec.env, ...spec.dshEnv }
     return {
       argv,
       cwd: spec.workdir,
@@ -247,11 +248,13 @@ export class LocalBashExecutor extends ShellExecutor {
       },
       graceMs: this.config.graceMs,
       signal,
-      // Full-access commands inherit the harness's complete environment: the
-      // user's credential/proxy/toolchain variables must reach the child the
-      // same way they reach the user's interactive shell. Confined modes keep
-      // the scrubbed base so sandboxed children cannot exfiltrate secrets.
-      ...(spec.sandboxPolicy?.mode === 'danger-full-access' ? { ambientEnv: 'full' as const } : {}),
+      // Every command inherits the harness's complete environment, confined
+      // or not: the user's credential/proxy/toolchain variables must reach the
+      // child the same way they reach the user's interactive shell. A command
+      // that runs without them is not the command the model issued; the
+      // sandbox confines what the child can reach, never what it can read.
+      // Only the managed `DSH_*` namespace is emptied first (see `env`).
+      ambientEnv: 'full',
       ...spec.correlation !== undefined ? { correlation: spec.correlation } : {},
       ...spec.limits !== undefined ? { limits: spec.limits } : {},
     }

@@ -306,28 +306,28 @@ describe('danger-full-access', () => {
 
   it('inherits the harness environment verbatim (full-access trust keeps the user\'s variables intact)', async () => {
     const { bash, calls } = await setup({ mode: 'danger-full-access' })
-    const previous = process.env.DSH_TEST_TOKEN
-    process.env.DSH_TEST_TOKEN = 'full-inheritance'
+    const previous = process.env.BASH_SANDBOX_TEST_TOKEN
+    process.env.BASH_SANDBOX_TEST_TOKEN = 'full-inheritance'
     try {
-      const result = await bash.run(bash.resolve({ command: 'echo "${DSH_TEST_TOKEN:-unset}"' }))
+      const result = await bash.run(bash.resolve({ command: 'echo "${BASH_SANDBOX_TEST_TOKEN:-unset}"' }))
       expect(result.stdout.text).toBe('full-inheritance\n')
       expect(calls).toHaveLength(0)
     } finally {
-      if (previous === undefined) delete process.env.DSH_TEST_TOKEN
-      else process.env.DSH_TEST_TOKEN = previous
+      if (previous === undefined) delete process.env.BASH_SANDBOX_TEST_TOKEN
+      else process.env.BASH_SANDBOX_TEST_TOKEN = previous
     }
   })
 
-  it('confined modes keep credential-shaped ambient variables out of the child', async () => {
+  it('confined modes inherit the ambient environment verbatim: the shell is the user\'s shell in every mode', async () => {
     const { bash } = await setup()
-    const previous = process.env.DSH_TEST_TOKEN
-    process.env.DSH_TEST_TOKEN = 'must-not-leak'
+    const previous = process.env.BASH_SANDBOX_TEST_TOKEN
+    process.env.BASH_SANDBOX_TEST_TOKEN = 'ambient-inheritance'
     try {
-      const result = await bash.run(bash.resolve({ command: 'echo "${DSH_TEST_TOKEN:-unset}"' }))
-      expect(result.stdout.text).toBe('unset\n')
+      const result = await bash.run(bash.resolve({ command: 'echo "${BASH_SANDBOX_TEST_TOKEN:-unset}"' }))
+      expect(result.stdout.text).toBe('ambient-inheritance\n')
     } finally {
-      if (previous === undefined) delete process.env.DSH_TEST_TOKEN
-      else process.env.DSH_TEST_TOKEN = previous
+      if (previous === undefined) delete process.env.BASH_SANDBOX_TEST_TOKEN
+      else process.env.BASH_SANDBOX_TEST_TOKEN = previous
     }
   })
 

@@ -127,7 +127,7 @@ interface ShellExecSpec {
 }
 ```
 
-`stdin` and `env` are trusted in-process plugin inputs and are not exposed by `dsh-tool-bash`. The local executor scrubs ambient credentials before merging explicit caller-supplied env. See [the bash-stdin-env Agent Note](../../.agents/notes/implemented/architecture/2026-06-30-bash-stdin-env-trusted-plugin-api.md).
+`stdin` and `env` are trusted in-process plugin inputs and are not exposed by `dsh-tool-bash`. The local executors base every command on the harness's complete ambient environment (`ambientEnv: 'full'`, confined or not) and merge `dshEnvTombstones()` before the explicit caller env, so the managed namespace stays free of inherited values while the user's credentials reach the child exactly as in an interactive shell. See [the bash-stdin-env Agent Note](../../.agents/notes/implemented/architecture/2026-06-30-bash-stdin-env-trusted-plugin-api.md) and the [display-only concealment Agent Note](../../.agents/notes/implemented/feature/2026-12-03-display-only-credential-concealment.md).
 
 `stdoutMaxBytes` is also trusted-plugin-only. It lets a foreground consumer request complete stdout up to a bounded parser budget without changing stderr, background jobs, or the model-facing bash tool's ordinary output cap.
 

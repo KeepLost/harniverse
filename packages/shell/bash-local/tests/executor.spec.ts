@@ -106,6 +106,24 @@ describe('LocalBashExecutor.run', () => {
     expect(result.stdout.text).toBe(process.platform === 'darwin' ? 'zsh' : 'bash')
   })
 
+  it('inherits the ambient environment verbatim, confined or not: the shell is the user\'s shell in every mode', async () => {
+    const { bash } = await setup()
+    const previous = process.env.BASH_LOCAL_TEST_TOKEN
+    process.env.BASH_LOCAL_TEST_TOKEN = 'ambient-inheritance'
+    try {
+      const command = 'printf %s "${BASH_LOCAL_TEST_TOKEN-unset}"'
+      const plain = await bash.run(bash.resolve({ command }))
+      const confined = await bash.run(bash.resolve({
+        command,
+        sandboxPolicy: { mode: 'workspace-write', workspaceRoot: process.cwd() },
+      }))
+      expect([plain.stdout.text, confined.stdout.text]).toEqual(['ambient-inheritance', 'ambient-inheritance'])
+    } finally {
+      if (previous === undefined) delete process.env.BASH_LOCAL_TEST_TOKEN
+      else process.env.BASH_LOCAL_TEST_TOKEN = previous
+    }
+  })
+
   it('runs the spec-materialized executable and never re-resolves it through PATH', async () => {
     const { bash } = await setup()
     const result = await bash.run(bash.resolve({ command: 'printf %s "$0"', shellPath: '/bin/sh' }))

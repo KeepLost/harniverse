@@ -17,6 +17,8 @@ import { AssistantMarkdown, type AssistantMarkdownProps } from '../src/client/ch
 import { StatsLine } from '../src/client/chat/StatsLine.tsx'
 import { DetailsPanel } from '../src/client/skeleton/DetailsPanel.tsx'
 import { zh } from '../src/client/locales.ts'
+import { sentUserTextRules } from '../src/client/sent-user-text.ts'
+import type { SentUserTextRule } from '../src/client/sent-user-text.ts'
 import { chatSnapshotFixture } from './chat-snapshot-fixture.client.ts'
 
 // Mirrors the real lookup chain (conversation namespace, then common).
@@ -214,5 +216,79 @@ describe('render branch tails', () => {
       call: { name: 'read', argsRaw: '{"path":"notes/demo.txt"}' },
       content: [{ type: 'text', text: longText }],
     })
+  })
+
+  it('DetailsPanel conceals a recognized credential in the Input and the output fallback, and hands the seat the original block', () => {
+    localStorage.clear()
+    const argsRaw = '{"command":"echo sk-test123"}'
+    const snap = snapshotBase()
+    snap.runningCalls = [{
+      callId: 'r1', name: 'bash', argsRaw: '{}', turn: 1, step: 1, time: 1_000, callView: null,
+      subCalls: [{
+        kind: 'tool-result', seq: 2, time: 2_000, callId: 'c1', call: { name: 'bash', argsRaw }, callTime: 2_000,
+        content: [{ type: 'text', text: 'token sk-test123' }], isError: false, callView: null, resultView: null, subCalls: [],
+      }],
+    }]
+    snap.chat = chatSnapshotFixture({ runningCalls: snap.runningCalls })
+    const chat = createChatStore().create()
+    chat.actions.select({ turnSeq: 2, callId: 'c1', toolName: 'bash' } satisfies SelectionTarget)
+    const emptyList = createSnapshotStore<SessionListState>(
+      { ids: [], byId: {}, current: undefined, phase: 'ready', subagentsByParent: {}, jobsBySession: {}, currentAddress: undefined, selectionSeq: 0 })
+    const emptyWorkspaces = createSnapshotStore<WorkspaceListState>({
+      items: [], archivedSessionIds: [], pinnedSessionIds: [], state: 'idle', phase: 'ready', error: null,
+      baselinesReady: true, recentWorkspaceId: undefined,
+    })
+    const rule: SentUserTextRule = {
+      id: 'secret',
+      nextMatch: (text, from) => {
+        const start = text.indexOf('sk-test123', from)
+        return start < 0 ? undefined : { start, end: start + 10, data: { masked: 'sk-***' } }
+      },
+      Render: () => null,
+    }
+    const dispose = sentUserTextRules.register(rule)
+    const owners: DetailsToolOwnerProps[] = []
+    try {
+      // No Tool renderer is composed: the panel draws its own output fallback.
+      const view = render(
+        <DetailsPanel
+          SessionProvider={SessionProviderStub}
+          renderSlot={(_key, owner, options) => {
+            owners.push(owner as unknown as DetailsToolOwnerProps)
+            return options?.fallback
+          }}
+          sessionId={SID}
+          useSession={bindSnapshotSelector({ getSnapshot: () => snap, subscribe: () => () => {} })}
+          useSessions={bindSnapshotSelector(emptyList)}
+          useWorkspaces={bindSnapshotSelector(emptyWorkspaces)}
+          useContextMenu={() => ({ getTriggerProps: () => ({}) })}
+          useProjection={(() => undefined)}
+          useInput={(() => { throw new Error('unused') })}
+          inputActions={{
+            setDraft: () => {},
+            addImages: () => true,
+            removeImage: () => {},
+            pruneImages: () => {},
+            addFiles: () => false,
+            removeFile: () => {},
+            submit: () => {},
+          }}
+          useStore={bindSnapshotSelector(chat)}
+          actions={chat.actions}
+          closeDetails={vi.fn()}
+          loadModelImage={() => Promise.reject(new Error('unused'))}
+          t={t}
+        />,
+      )
+      const drawn = view.container.textContent ?? ''
+      expect(drawn).toContain('"command": "echo sk-***"')
+      expect(drawn).toContain('token sk-***')
+      expect(drawn).not.toContain('sk-test123')
+      // The seat, like the model and the log, still receives the original.
+      expect(owners).toHaveLength(1)
+      expect(owners[0]?.block).toMatchObject({ call: { argsRaw }, content: [{ text: 'token sk-test123' }] })
+    } finally {
+      dispose()
+    }
   })
 })

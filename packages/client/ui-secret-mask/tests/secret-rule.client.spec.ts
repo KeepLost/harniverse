@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest'
 import { CredentialScanner } from '../src/client/credential-scanner.ts'
 import { formatTables } from '../src/client/format-tables.ts'
+import { sentUserTextRules } from '@deepseek-ai/dsh-client-ui-conversation/src/client/sent-user-text.ts'
 import { createSecretRule } from '../src/client/secret-rule.tsx'
 
 // Samples are assembled at run time so the repository holds no literal in a credential format.
@@ -303,5 +304,19 @@ describe('forward queries and the rule', () => {
     const match = rule.nextMatch(`x ${key} y`, 0)
     expect(match).toBeDefined()
     expect(match?.data).toEqual({ masked: key.slice(0, 8) + stars(key.length - 8) })
+  })
+
+  it('conceals plain Tool text through the conversation registry, which draws the same masked form as the bubble', () => {
+    const password = join('d3pl0y', '-Pa', 'ss')
+    const address = `https://deploy:${password}@example.test/repo.git`
+    const dispose = sentUserTextRules.register(createSecretRule(() => '揭示'))
+    try {
+      const mask = sentUserTextRules.mask.getSnapshot()
+      expect(mask(`git clone ${address}`)).toBe(`git clone https://deploy:${stars(password.length)}@example.test/repo.git`)
+      expect(mask('git clone https://example.test/plain.git')).toBe('git clone https://example.test/plain.git')
+    } finally {
+      dispose()
+    }
+    expect(sentUserTextRules.mask.getSnapshot()(`git clone ${address}`)).toBe(`git clone ${address}`)
   })
 })

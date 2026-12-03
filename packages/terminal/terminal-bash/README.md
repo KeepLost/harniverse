@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-Persistent POSIX shell backend for `ctx.terminals` over `ctx.subprocess.spawnTerminal`. It starts the platform default interactive shell (`/bin/zsh` on macOS, `/bin/bash` elsewhere) under the shared `ctx.sandboxPolicy`, retains bounded line-oriented output, and detects readiness while the subprocess provider owns PTY allocation, environment scrubbing, foreground process groups, signalling, and complete terminal-session cleanup. The same PTY backend therefore composes with local or remote execution-world providers.
+Persistent POSIX shell backend for `ctx.terminals` over `ctx.subprocess.spawnTerminal`. It starts the platform default interactive shell (`/bin/zsh` on macOS, `/bin/bash` elsewhere) under the shared `ctx.sandboxPolicy`, retains bounded line-oriented output, and detects readiness while the subprocess provider owns PTY allocation, the ambient environment (the harness's complete environment — `ambientEnv: 'full'`, with the managed `DSH_*` namespace emptied first), foreground process groups, signalling, and complete terminal-session cleanup. The same PTY backend therefore composes with local or remote execution-world providers.
 
 ## Plugin (`terminal-bash`)
 
@@ -34,3 +34,4 @@ A standing-policy change appends an owner-rendered superseding runtime-context s
 - Exact stdin-wait detection depends on the mounted subprocess provider; providers that cannot prove it use prompt-marker and silence/timeout readiness.
 - Cleanup guarantees are those of `SubprocessTerminalHandle`; provider-specific gaps belong to that implementation's contract rather than this PTY consumer.
 - Sessions do not survive harness process exit.
+- The model-facing shell inherits the harness's ambient credentials in every sandbox mode, exactly as the bash tool does: a sent `env` prints them, because a session stripped of the user's variables is not the shell the model was promised ([display-only concealment Agent Note](../../../.agents/notes/implemented/feature/2026-12-03-display-only-credential-concealment.md)).

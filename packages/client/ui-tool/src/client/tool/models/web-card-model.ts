@@ -14,6 +14,7 @@
  */
 import type { WebBlockProps } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ToolCallBlock } from './tool-call-model.ts'
+import { unmaskedText, type SentTextMask } from './text-mask.ts'
 
 /**
  * Derive the web-card props for a tool call, or null when this call is not a
@@ -34,9 +35,11 @@ import type { ToolCallBlock } from './tool-call-model.ts'
  *   value): the wire cannot be trusted to be `search` or `fetch`, so it takes
  *   the generic path rather than rendering as a malformed fetch.
  * @param block - RunningToolCall or ToolResultNode off the snapshot caches.
+ * @param mask - the display text mask; it conceals a recognized credential in the answer,
+ *   titles, and snippets — never in a URL, which is also the link.
  * @returns the web-card props, or null for the generic path.
  */
-export function webCardModel(block: ToolCallBlock): WebBlockProps | null {
+export function webCardModel(block: ToolCallBlock, mask: SentTextMask = unmaskedText): WebBlockProps | null {
   // Running calls have no result view; the web card is result-only.
   if (!('kind' in block)) return null
   const result = block.resultView
@@ -44,11 +47,11 @@ export function webCardModel(block: ToolCallBlock): WebBlockProps | null {
   if (result.kind === 'search') {
     return {
       kind: 'search',
-      answer: result.answer,
+      answer: result.answer === undefined ? result.answer : mask(result.answer),
       sources: result.sources.map(source => ({
         url: source.url,
-        title: source.title,
-        snippet: source.snippet,
+        title: source.title === undefined ? source.title : mask(source.title),
+        snippet: source.snippet === undefined ? source.snippet : mask(source.snippet),
         publishedAt: source.publishedAt,
       })),
       truncated: result.truncated,

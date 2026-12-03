@@ -7,6 +7,7 @@ import type { ISession, SessionId, TodoItem, ToolResultNode } from '@deepseek-ai
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import { SlotTestRuntime, usePinnedBrowserLanguages, stubSettingsScope } from '@deepseek-ai/dsh-client-test-runtime'
 import { apply as applyConversation, inject as injectConversation } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import { sentUserTextRules } from '@deepseek-ai/dsh-client-ui-conversation/src/client/sent-user-text.ts'
 import { apply as applyTool, inject as injectTool } from '../src/client/apply.ts'
 import { toolChatSnapshot } from './tool-details-render.client.tsx'
 
@@ -151,5 +152,50 @@ describe('terminal card assembly', () => {
       expect(fallback!.querySelector('[data-terminal]')).not.toBeNull()
     })
     await runtime.dispose()
+  })
+})
+
+describe('display mask assembly', () => {
+  it('a rule registered in the conversation conceals a credential in the chat row while the frozen call stays as it ran', async () => {
+    // Built at runtime so no secret scanner matches the source.
+    const token = ['sk-', 'test', '123'].join('')
+    const call = bashResult(3, 'c1', {
+      call: { name: 'bash', argsRaw: JSON.stringify({ command: `echo ${token}`, description: `show ${token}` }) },
+      callView: { card: 'terminal', title: `echo ${token}`, description: `show ${token}` },
+      resultView: { card: 'terminal', output: `${token}\n`, exitCode: 0 },
+      content: [{ type: 'text', text: `${token}\n` }],
+    })
+    const runtime = await bench([call])
+    const dispose = sentUserTextRules.register({
+      id: 'secret',
+      nextMatch: (text, from) => {
+        const start = text.indexOf(token, from)
+        return start < 0 ? undefined : { start, end: start + token.length, data: { masked: 'sk-***' } }
+      },
+      Render: () => null,
+    })
+    try {
+      const view = runtime.renderRoot()
+      await runtime.flush()
+      // The keyed BashRow: the collapsed summary carries the description.
+      const summary = view.container.querySelector('[data-sample="bash"]')
+      expect(summary).not.toBeNull()
+      expect(summary!.textContent).toContain('show sk-***')
+      fireEvent.click(summary!)
+      await waitFor(() => {
+        const card = summary!.parentElement!.querySelector('[data-terminal]')
+        expect(card).not.toBeNull()
+        expect(card!.textContent).toContain('echo sk-***')
+      })
+      expect(view.container.textContent).not.toContain(token)
+      // The rule reached the already-mounted tree through the hooks compartment...
+      expect(sentUserTextRules.list().at(-1)?.id).toBe('secret')
+      // ...and nothing it drew wrote back into the call the tool ran.
+      expect(call.call?.argsRaw).toContain(token)
+      expect(call.resultView).toEqual({ card: 'terminal', output: `${token}\n`, exitCode: 0 })
+    } finally {
+      dispose()
+      await runtime.dispose()
+    }
   })
 })

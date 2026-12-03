@@ -44,11 +44,11 @@ function PreparingFileMutationRow({ toolName, callId, block, useSession, tTool, 
  * model-facing error text through its Output section and its first line in the
  * collapsed summary instead.
  */
-export function FileMutationRow(props: FileMutationRowProps) {
+export function FileMutationRow({ maskText, ...props }: FileMutationRowProps) {
   if (isPreparingCall(props.block)) return <PreparingFileMutationRow {...props} />
   const { toolName, block, cwd, openFile, inspect, loadModelImage, t } = props
-  const model = toolRowModel(toolName, block, cwd)
-  const diff = diffCardModel(block)
+  const model = toolRowModel(toolName, block, cwd, maskText)
+  const diff = diffCardModel(block, maskText)
   return (
     <ToolRow
       t={t}

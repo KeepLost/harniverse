@@ -12,6 +12,7 @@ import { resolveWorkspacePath } from '@deepseek-ai/dsh-client-runtime/client'
 import type { TerminalBlockLabels, TerminalBlockProps } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ToolCallBlock } from './tool-call-model.ts'
+import { unmaskedText, type SentTextMask } from './text-mask.ts'
 
 /**
  * Build the TerminalBlock display copy from the conversation locale seat —
@@ -177,16 +178,18 @@ function collapse(body: string, rooted: boolean, separator = '/'): string {
  * @param block - RunningToolCall or ToolResultNode off the snapshot caches.
  * @param sessionCwd - the session workspace root, which resolves an omitted or
  *   relative view cwd (see {@link resolveTerminalCwd}); absent leaves both unresolved.
+ * @param mask - the display text mask; it conceals a recognized credential in the command,
+ *   the description, and the output — the prompt line the user reads — never in `cwd`.
  * @returns the terminal-card props, or null for the generic path.
  */
-export function terminalCardModel(block: ToolCallBlock, sessionCwd?: string): TerminalCardModel | null {
+export function terminalCardModel(block: ToolCallBlock, sessionCwd?: string, mask: SentTextMask = unmaskedText): TerminalCardModel | null {
   const call = block.callView?.card === 'terminal' ? block.callView : null
   if (!('kind' in block)) {
     // Running: the call view exists, the result view does not yet.
     return call === null ? null : {
-      description: call.description,
+      description: call.description === undefined ? undefined : mask(call.description),
       card: {
-        command: call.title,
+        command: mask(call.title),
         cwd: resolveTerminalCwd(call.cwd, sessionCwd),
         output: undefined,
         exitCode: undefined,
@@ -198,19 +201,19 @@ export function terminalCardModel(block: ToolCallBlock, sessionCwd?: string): Te
   const result = block.resultView?.card === 'terminal' ? block.resultView : null
   if (result === null) return null
   return {
-    description: call?.description,
+    description: call?.description === undefined ? undefined : mask(call.description),
     card: {
       // The result's title REPLACES the pending one when the tool supplies it
       // (the presentation contract's replacement-title rule); the call title is
       // what a result without one keeps.
-      command: result.title ?? call?.title ?? '',
+      command: mask(result.title ?? call?.title ?? ''),
       // Only a PRESENT call view can mean "omitted the cwd, so use the
       // workspace". When the window dropped the call head there is no cwd
       // anywhere — the result view carries none — and the original call may
       // well have used an explicit workdir, so the prompt draws a bare `$`
       // rather than naming a directory this card cannot know.
       cwd: call === null ? undefined : resolveTerminalCwd(call.cwd, sessionCwd),
-      output: result.output,
+      output: result.output === undefined ? undefined : mask(result.output),
       exitCode: result.exitCode,
       signal: result.signal,
       running: false,

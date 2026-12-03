@@ -19,6 +19,7 @@ import { zh } from '../src/client/locales.ts'
 import { apply } from '../src/client/apply.ts'
 import { ToolDetails } from '../src/client/tool/ToolDetails.tsx'
 import { ToolImagesDefault } from '../src/client/tool/ToolImagesDefault.tsx'
+import { useTextMask } from './tool-details-render.client.tsx'
 
 const t = makeTranslate(zh, commonZh)
 
@@ -47,7 +48,7 @@ describe('ToolDetails seat routing', () => {
     const owners: { images: readonly ImageAttachmentRef[]; load: (a: ImageAttachmentRef) => Promise<string> }[] = []
     const load = () => Promise.resolve('blob:m')
     render(
-      <ToolDetails block={settled} loadModelImage={load} t={t} renderSlot={((key: string, owner: never) => {
+      <ToolDetails block={settled} loadModelImage={load} t={t} useTextMask={useTextMask} renderSlot={((key: string, owner: never) => {
         expect(key).toBe('conversation.details.tool.images')
         owners.push(owner)
         return <mark>seat</mark>
@@ -60,7 +61,7 @@ describe('ToolDetails seat routing', () => {
   })
 
   it('renders the shared gallery directly without a bound seat', async () => {
-    render(<ToolDetails block={settled} loadModelImage={() => Promise.resolve('blob:m')} t={t} />)
+    render(<ToolDetails block={settled} loadModelImage={() => Promise.resolve('blob:m')} t={t} useTextMask={useTextMask} />)
     expect(await screen.findByRole('img', { name: 'shot.png' })).toBeTruthy()
   })
 
@@ -86,7 +87,9 @@ describe('registry wiring', () => {
       },
     } as never, () => null)
     ctx.provide('locale', new LocaleRuntime(ctx))
-    const fiber = ctx.plugin({ inject: ['slots', 'locale'], apply })
+    // ui-tool reads the conversation's text mask through its declared inject.
+    ctx.provide('conversation', { sentUserText: { mask: { subscribe: () => () => {}, getSnapshot: () => (text: string) => text } } } as never)
+    const fiber = ctx.plugin({ inject: ['slots', 'locale', 'conversation'], apply })
     await fiber.await()
     return { slots, fiber }
   }

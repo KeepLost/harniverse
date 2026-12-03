@@ -16,6 +16,7 @@
 import type { ReadBlockLine, ReadBlockProps } from '@deepseek-ai/dsh-client-ui-primitives'
 import { relativizeToCwd } from '@deepseek-ai/dsh-util-workspace-path'
 import { type ToolCallBlock } from './tool-call-model.ts'
+import { unmaskedText, type SentTextMask } from './text-mask.ts'
 
 /**
  * Content lines the chat row's resident read body shows before collapsing the
@@ -60,18 +61,20 @@ export type ReadCardModel = Pick<ReadBlockProps, 'label' | 'lines' | 'totalLines
  * @param block - RunningToolCall or ToolResultNode off the snapshot caches.
  * @param sessionCwd - the session workspace root; a workspace-rooted absolute
  *   path label displays relative to it. Absent leaves the path as authored.
+ * @param mask - the display text mask; it conceals a recognized credential in the drawn lines
+ *   and in a title the tool supplied — never in the path label the open action uses.
  * @returns the read-card props, or null for the generic path.
  */
-export function readCardModel(block: ToolCallBlock, sessionCwd?: string): ReadCardModel | null {
+export function readCardModel(block: ToolCallBlock, sessionCwd?: string, mask: SentTextMask = unmaskedText): ReadCardModel | null {
   // Running has no result view; a read carries no content until execute returns.
   if (!('kind' in block)) return null
   const result = block.resultView?.card === 'read' ? block.resultView : null
   if (result === null) return null
   // Lines arrive frozen off the snapshot; copy into the primitive's own line
   // shape so the card never holds a reference into the runtime's cache.
-  const lines: ReadBlockLine[] = result.lines.map(line => ({ number: line.number, text: line.text }))
+  const lines: ReadBlockLine[] = result.lines.map(line => ({ number: line.number, text: mask(line.text) }))
   return {
-    label: result.title ?? relativizeToCwd(result.path, sessionCwd),
+    label: result.title === undefined ? relativizeToCwd(result.path, sessionCwd) : mask(result.title),
     lines,
     totalLines: result.totalLines ?? lines.length,
     lang: result.lang,

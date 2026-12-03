@@ -13,6 +13,7 @@ import type { ConversationSnapshot, RunningToolCall, ToolCallBlock, ToolResultNo
 import type { DetailsSlotProps } from '../contract/slots.ts'
 import { findToolCall } from './tool-node-reader.ts'
 import css from './DetailsPanel.module.css'
+import { useSentTextMask } from '../sent-user-text.ts'
 
 /** Full props composed by reference from the contract (automatic shares & injected share). */
 export type DetailsPanelProps = DetailsSlotProps
@@ -77,6 +78,11 @@ export function DetailsPanel({
   const material = useSession(
     s => (callId === undefined ? null : materialFor(s, callId)),
     (a, b) => shallowEqual(a, b))
+  // What the page draws: a credential the display rules recognize is
+  // concealed here like it is in a user bubble, while the selected call's
+  // frozen block — what the tool ran and the model read — is handed on as it
+  // is logged.
+  const maskText = useSentTextMask()
 
   return (
     <div className={css.root}>
@@ -103,7 +109,7 @@ export function DetailsPanel({
                 {material.argsRaw !== null && (
                   <section className={css.section}>
                     <div className={css.sectionLabel}>{t('details.input')}</div>
-                    <CodeBlock code={pretty(material.argsRaw)} lang="json" copyLabel={t('copy')} copiedLabel={t('copied')} />
+                    <CodeBlock code={maskText(pretty(material.argsRaw))} lang="json" copyLabel={t('copy')} copiedLabel={t('copied')} />
                   </section>
                 )}
                 <section className={css.section}>
@@ -121,7 +127,7 @@ export function DetailsPanel({
                       fallback: 'kind' in material.block
                         ? (
                           <pre className={css.code} data-error={material.block.isError || undefined}>
-                            {rawResultText(material.block)}
+                            {maskText(rawResultText(material.block))}
                           </pre>
                         )
                         : <div className={css.empty}>{t('details.running')}</div>,

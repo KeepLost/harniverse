@@ -17,6 +17,7 @@ interface ToolDetailsContentProps {
   loadModelImage: ToolDetailsProps['loadModelImage']
   renderSlot?: ToolDetailsProps['renderSlot']
   t: ToolDetailsProps['t']
+  useTextMask: ToolDetailsProps['useTextMask']
 }
 
 /**
@@ -26,12 +27,15 @@ interface ToolDetailsContentProps {
  * @param props - selected call slice, workspace root, model-side image loader, and locale seat.
  * @returns the details output body.
  */
-export function ToolDetails({ block, cwd, loadModelImage, renderSlot, t }: ToolDetailsContentProps) {
+export function ToolDetails({ block, cwd, loadModelImage, renderSlot, t, useTextMask }: ToolDetailsContentProps) {
+  // Everything this body draws goes through the conversation's text mask; the
+  // block itself is the call as it ran and as the model read it.
+  const maskText = useTextMask(mask => mask)
   const images = 'kind' in block ? resultImages(block) : []
   const gallery = renderSlot !== undefined && images.length > 0
     ? renderSlot('conversation.details.tool.images', { images, load: loadModelImage })
     : <ToolResultImages images={images} loadModelImage={loadModelImage} t={t} />
-  const terminal = terminalCardModel(block, cwd)
+  const terminal = terminalCardModel(block, cwd, maskText)
   if (terminal !== null) {
     return (
       <>
@@ -43,11 +47,11 @@ export function ToolDetails({ block, cwd, loadModelImage, renderSlot, t }: ToolD
       </>
     )
   }
-  const read = readCardModel(block, cwd)
+  const read = readCardModel(block, cwd, maskText)
   if (read !== null) return <ReadBlock {...read} className={css.read} />
-  const diff = diffCardModel(block)
+  const diff = diffCardModel(block, maskText)
   if (diff !== null) return <DiffBlock {...diff.card} className={css.cardBody} />
-  const search = searchCardModel(block)
+  const search = searchCardModel(block, maskText)
   if (search !== null) {
     return (
       <>
@@ -57,9 +61,9 @@ export function ToolDetails({ block, cwd, loadModelImage, renderSlot, t }: ToolD
       </>
     )
   }
-  const web = webCardModel(block)
+  const web = webCardModel(block, maskText)
   if (web !== null) {
-    const body = 'kind' in block ? resultText(block) : ''
+    const body = 'kind' in block ? maskText(resultText(block)) : ''
     return (
       <>
         <WebBlock {...web} className={css.web} />
@@ -72,7 +76,7 @@ export function ToolDetails({ block, cwd, loadModelImage, renderSlot, t }: ToolD
   return (
     <>
       <pre className={css.code} data-error={block.isError || undefined}>
-        {resultText(block)}
+        {maskText(resultText(block))}
       </pre>
       {gallery}
     </>

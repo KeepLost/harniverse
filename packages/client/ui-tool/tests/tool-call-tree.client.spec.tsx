@@ -45,6 +45,7 @@ function props(
     forkAt: vi.fn(),
     fileMentions: vi.fn(),
     t,
+    useTextMask: (selector: (mask: (text: string) => string) => unknown) => selector(text => text),
   } as unknown as ToolTreeProps
 }
 

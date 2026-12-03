@@ -32,9 +32,9 @@ const WEB_TITLES: Record<string, string> = {
  * the completed retrieval's web card as the row's collapsed-by-default card
  * body. The row discriminates on `toolName` only to pick its icon and title.
  */
-export function WebRow({ toolName, block, inspect, loadModelImage, t }: WebRowProps) {
-  const model = toolRowModel(toolName, block)
-  const web = webCardModel(block)
+export function WebRow({ toolName, block, inspect, loadModelImage, t, maskText }: WebRowProps) {
+  const model = toolRowModel(toolName, block, undefined, maskText)
+  const web = webCardModel(block, maskText)
   // Web search uses a globe; local grep/glob keep the magnifier family.
   const icon = toolName === 'web_fetch' ? <IconBrowseOutline16 size={14} /> : <IconGlobeOutline14 size={14} />
   return (

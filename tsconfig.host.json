@@ -103,6 +103,7 @@
     "apps/web/tests/browser-panel.e2e.ts",
     "apps/web/tests/terminal-panel.e2e.ts",
     "apps/web/tests/workflow-run.e2e.ts",
+    "apps/web/tests/tool-text-mask.e2e.ts",
     "apps/web/stress-tests/reasoning-chunks.stress.ts",
     "benchmarks/**/*.ts",
     "apps/cli/tests/**/*.ts",

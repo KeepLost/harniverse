@@ -116,9 +116,9 @@ function processIsRunning(pid: number): boolean {
 }
 
 describe('terminal-bash real shell', () => {
-  it('persists cwd and environment across sends, scrubs secrets, and closes', async () => {
-    const previous = process.env.DSH_TEST_SECRET
-    process.env.DSH_TEST_SECRET = 'must-not-leak'
+  it('persists cwd and environment across sends, inherits the ambient environment, and closes', async () => {
+    const previous = process.env.PTY_TEST_TOKEN
+    process.env.PTY_TEST_TOKEN = 'ambient-inheritance'
     try {
       const { ctx, root, agent } = await harness('danger-full-access')
       const created = await ctx.terminals.spawn(agent, { type: 'shell', name: 'main', cwd: root })
@@ -126,15 +126,15 @@ describe('terminal-bash real shell', () => {
 
       const first = ctx.terminals.startSend(agent, created.sessionId, { text: 'export KEEP=ok; cd /', submit: true })
       expect((await first.done).waitReason).toBe('stdin_read')
-      const second = ctx.terminals.startSend(agent, created.sessionId, { text: 'printf "cwd=%s keep=%s secret=%s\\n" "$PWD" "$KEEP" "${DSH_TEST_SECRET-unset}"', submit: true })
-      expect((await second.done).viewport).toContain('cwd=/ keep=ok secret=unset')
+      const second = ctx.terminals.startSend(agent, created.sessionId, { text: 'printf "cwd=%s keep=%s token=%s\\n" "$PWD" "$KEEP" "${PTY_TEST_TOKEN-unset}"', submit: true })
+      expect((await second.done).viewport).toContain('cwd=/ keep=ok token=ambient-inheritance')
 
-      expect(ctx.terminals.read(agent, created.sessionId, { offset: 0, count: 20 }).text).toContain('cwd=/ keep=ok secret=unset')
+      expect(ctx.terminals.read(agent, created.sessionId, { offset: 0, count: 20 }).text).toContain('cwd=/ keep=ok token=ambient-inheritance')
       expect(await ctx.terminals.kill(agent, created.sessionId)).toBe(true)
       expect(ctx.terminals.list(agent)).toEqual([])
     } finally {
-      if (previous === undefined) delete process.env.DSH_TEST_SECRET
-      else process.env.DSH_TEST_SECRET = previous
+      if (previous === undefined) delete process.env.PTY_TEST_TOKEN
+      else process.env.PTY_TEST_TOKEN = previous
     }
   }, 10_000)
 
