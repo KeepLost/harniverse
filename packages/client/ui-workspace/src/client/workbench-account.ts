@@ -8,6 +8,20 @@ import type { SessionId, WorkspaceView } from '@deepseek-ai/dsh-client-runtime/c
 import type { WorkspaceWorkbenchProps } from './contract/slots.ts'
 import type { WorkspaceWorkbenchAccount, WorkbenchTab } from './stores.ts'
 
+/**
+ * The Workspace that accounts for one Session: explicit membership first,
+ * its cwd second — the resolution every workbench surface agrees on.
+ * @param items - the registered Workspaces.
+ * @param sessionId - the Session to place.
+ * @param sessionCwd - the Session's working directory, when it names one.
+ * @returns the accounting Workspace, or undefined when none accounts for the Session.
+ */
+export function accountingWorkspace(
+  items: readonly WorkspaceView[], sessionId: SessionId, sessionCwd: string | undefined,
+): WorkspaceView | undefined {
+  return items.find(item => item.sessionIds.includes(sessionId)) ?? items.find(item => item.path === sessionCwd)
+}
+
 /** The three framework seats the account resolution reads. */
 type AccountSeats = Pick<WorkspaceWorkbenchProps, 'useSessions' | 'useWorkspaces' | 'useStore'>
 
@@ -37,10 +51,7 @@ export function useWorkbenchAccount(props: AccountSeats): WorkbenchAccount {
   })
   const sessionCwd = props.useSessions(state => sessionId === undefined ? undefined : state.byId[sessionId]?.cwd)
   const workspace = props.useWorkspaces(state => (
-    sessionId === undefined
-      ? undefined
-      : state.items.find(item => item.sessionIds.includes(sessionId))
-        ?? state.items.find(item => item.path === sessionCwd)
+    sessionId === undefined ? undefined : accountingWorkspace(state.items, sessionId, sessionCwd)
   ))
   const workspaceId = workspace?.workspaceId as string | undefined
   const account = props.useStore(state => workspaceId === undefined ? undefined : state.byWorkspace[workspaceId])

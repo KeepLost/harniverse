@@ -2,13 +2,15 @@
 // paths come pre-matched by the turn-tail chain from the mutation tools'
 // follow-along locations; presented declarations come from the
 // `deliverables/presented` session events. Neither reads the closing prose.
-// Clicking a chip goes through the same openFile the tool rows use — the
-// Host's own opener, on the Host machine.
+// Clicking a chip asks the workbench's document view first — the preview a
+// tree click opens, which a remote browser can read — and falls back to the
+// same openFile the tool rows use, the Host's own opener on the Host machine.
 
 import { useLayoutEffect, useRef, useState } from 'react'
 import { LinkIcon, classifyLinkPath } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { HostDescriptionSource } from '@deepseek-ai/dsh-client-connection/client'
-import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { SessionId } from '@deepseek-ai/dsh-client-runtime/client'
 import type { TurnTailOwnerProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { PresentedPath } from './presented.ts'
 import { basename } from './turn-deliverables.ts'
@@ -53,14 +55,21 @@ export function fitProducedFiles(
 export interface ProducedFilesInjected {
   /** Whether the browser itself is connected over loopback. */
   isLoopback: boolean
+  /**
+   * Ask the workbench's document view to show one file of a Session; true
+   * once it took the request, false when no workbench is composed, no
+   * Workspace accounts the Session, or the file lies outside it. The view
+   * runs `fallback` itself for a file it cannot show.
+   */
+  openDocument: (sessionId: SessionId, path: string, fallback: () => void) => boolean
   hooks: {
     /** Current generation's Host description, bound by the slot renderer. */
     hostDescription: HostDescriptionSource
   }
 }
 
-/** Matched deliverables plus the opener, locale, and injected Host capability. */
-export type ProducedFilesProps = Pick<TurnTailOwnerProps, 'openFile'> & {
+/** Matched deliverables plus the openers, the closing Session, locale, and injected Host capability. */
+export type ProducedFilesProps = Pick<TurnTailOwnerProps, 'openFile'> & Pick<PropsRuntime<'conversation.chat.turnTail'>, 'sessionId'> & {
   matched: {
     readonly produced: readonly string[]
     readonly presented: readonly PresentedPath[]
@@ -78,10 +87,15 @@ function moreLabel(t: ProducedFilesProps['t'], count: number): string {
  * @returns The deliverables rows.
  */
 export function ProducedFiles({
-  matched: { produced: paths, presented }, openFile, isLoopback, useHostDescription, t,
+  matched: { produced: paths, presented }, sessionId, openFile, openDocument, isLoopback, useHostDescription, t,
 }: ProducedFilesProps) {
   const hostCanOpenPath = useHostDescription(description => description?.canOpenPath === true)
   const canOpenPath = isLoopback && hostCanOpenPath
+  // The document view answers when it can; the Host opener answers a decline
+  // and a file the view cannot show.
+  const open = (path: string): void => {
+    if (!openDocument(sessionId, path, () => { openFile(path) })) openFile(path)
+  }
   const limit = Math.min(paths.length, SHOWN_LIMIT)
   const [shownCount, setShownCount] = useState(limit)
   const rowRef = useRef<HTMLDivElement>(null)
@@ -133,7 +147,7 @@ export function ProducedFiles({
               // that share a basename; the chip itself stays short.
               title={path}
               aria-label={t('produced.open', { name: path })}
-              onClick={() => { openFile(path) }}
+              onClick={() => { open(path) }}
             >
               <LinkIcon kind={classifyLinkPath(path)} className={css.fileIcon} />
               <span className={css.fileName}>{basename(path)}</span>
@@ -155,7 +169,7 @@ export function ProducedFiles({
               className={css.file}
               title={file.description === undefined ? file.path : `${file.path} — ${file.description}`}
               aria-label={t('presented.open', { name: file.path })}
-              onClick={() => { openFile(file.path) }}
+              onClick={() => { open(file.path) }}
             >
               <LinkIcon kind={classifyLinkPath(file.path)} className={css.fileIcon} />
               <span className={css.fileName}>{basename(file.path)}</span>

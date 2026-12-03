@@ -23,12 +23,15 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 // Type-only: pulls the context-menu service and root seat merges.
 import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type { ContextMenuTargetMap, MenuAction } from '@deepseek-ai/dsh-client-ui-context-menu/client'
-import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { ChatDocumentOpener } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {
-  WorkspaceBrowserInjected, WorkspaceDocumentInjected, WorkspacePickerInjected, WorkspaceWorkbenchInjected, WorkbenchRenameRequest,
+  WorkspaceBrowserInjected, WorkspaceDocumentInjected, WorkspacePickerInjected, WorkspaceWorkbenchInjected, WorkbenchDocumentRequest,
+  WorkbenchRenameRequest,
 } from './contract/slots.ts'
 import { createWorkspaceViewStore, createWorkspaceWorkbenchStore } from './stores.ts'
+import { accountingWorkspace } from './workbench-account.ts'
+import { documentPath } from './document-path.ts'
 import { WorkspaceBrowser } from './WorkspaceBrowser.tsx'
 import { WorkspacePicker } from './WorkspacePicker.tsx'
 import { en, zh, type WorkspaceKey } from './locales.ts'
@@ -38,7 +41,7 @@ import { WorkspaceDocument } from './WorkspaceDocument.tsx'
 
 export type {
   DirectoryFlowOwnerProps, DirectoryFlowSlotName, DirectoryPickingHooks, DirectoryPickingInjected,
-  PreviewDocumentOwnerProps, PreviewDocumentSlotName, WorkbenchRenameRequest,
+  PreviewDocumentOwnerProps, PreviewDocumentSlotName, WorkbenchDocumentRequest, WorkbenchRenameRequest,
   WorkspaceBrowserInjected, WorkspaceBrowserProps, WorkspaceDocumentInjected, WorkspacePickerInjected, WorkspacePickerProps,
 } from './contract/slots.ts'
 
@@ -71,6 +74,8 @@ export const inject = ['slots', 'sessions', 'workspaces', 'locale', 'layout', 'c
 
 /** A writable snapshot source: the rename request's channel to the tree. */
 type RenameRequestSource = ReturnType<typeof createSnapshotStore<WorkbenchRenameRequest | null>>
+/** A writable snapshot source: the document request's channel to the tree. */
+type DocumentRequestSource = ReturnType<typeof createSnapshotStore<WorkbenchDocumentRequest | null>>
 
 /** What both entry menu families carry: the Session plus the entry's workspace-relative path. */
 type EntryTargetValue = Pick<ContextMenuTargetMap['file'], 'sessionId' | 'path'>
@@ -119,6 +124,47 @@ function registerEntryMenus(ctx: ClientContext, renameRequest: Pick<RenameReques
   })
 }
 
+/**
+ * Build the `chatDocumentOpener` service: it places a file of the current
+ * Session's Workspace on the tree's request channel, and the tree opens it
+ * exactly as a tree click would. The tree consumes the request, so the
+ * workbench opens while the tree is away; the service declines — leaving the
+ * file to the requester — when no Workspace accounts the Session or the file
+ * lies outside it.
+ * @param ctx - client root context.
+ * @param documentRequest - the source the tree reads a document request from.
+ * @returns the service and the presence report the tree's entry injects.
+ */
+function documentOpener(ctx: ClientContext, documentRequest: DocumentRequestSource): {
+  opener: ChatDocumentOpener
+  /** The channel the tree reads a document request from. */
+  request: DocumentRequestSource
+  clearRequest: () => void
+  /** The presence report the tree's entry injects. */
+  setTreePresent: (present: boolean) => void
+} {
+  let treePresent = false
+  return {
+    request: documentRequest,
+    clearRequest: () => { documentRequest.set(null) },
+    setTreePresent: (present) => { treePresent = present },
+    opener: {
+      open(sessionId, path, fallback) {
+        const sessions = ctx.sessions.list.getSnapshot()
+        if (sessions.current !== sessionId) return false
+        const cwd = sessions.byId[sessionId]?.cwd
+        const workspace = accountingWorkspace(ctx.workspaces.list.getSnapshot().items, sessionId, cwd)
+        if (workspace === undefined) return false
+        const relative = documentPath(workspace.path, cwd, path)
+        if (relative === undefined) return false
+        if (!treePresent) ctx.layout.openWorkbench()
+        documentRequest.set({ workspaceId: workspace.workspaceId, path: relative, fallback })
+        return true
+      },
+    },
+  }
+}
+
 /** Write one path to the clipboard and confirm it through the menu's notice; a refused write surfaces as the action's failure. */
 async function copyToClipboard(ctx: ClientContext, copied: string, path: string): Promise<void> {
   if (!(await writeClipboard(path))) throw new Error('the host refused the clipboard write')
@@ -138,8 +184,13 @@ export function apply(ctx: ClientContext): void {
   // reads the request and takes it with clearRenameRequest.
   const renameRequest = createSnapshotStore<WorkbenchRenameRequest | null>(null)
   registerEntryMenus(ctx, renameRequest)
+  // The conversation's file links open documents here; the tree takes their
+  // requests, and the service follows the plugin's lifetime.
+  const documentRequest = createSnapshotStore<WorkbenchDocumentRequest | null>(null)
+  const documents = documentOpener(ctx, documentRequest)
+  ctx.provide('chatDocumentOpener', documents.opener)
 
-  const mount = () => ctx.effect(() => machineSurfaces(ctx, connection, renameRequest), 'ui-workspace: machine surfaces')
+  const mount = () => ctx.effect(() => machineSurfaces(ctx, connection, renameRequest, documents), 'ui-workspace: machine surfaces')
   let dispose = mount()
   ctx.effect(() => {
     const unsubscribe = connection.target.subscribe(() => {
@@ -155,6 +206,7 @@ function* machineSurfaces(
   ctx: ClientContext,
   connection: ConnectionHandle,
   renameRequest: RenameRequestSource,
+  documents: ReturnType<typeof documentOpener>,
 ): Generator<() => void, void, void> {
   const target = connection.target.getSnapshot()
   const machineKey = target.kind === 'host' ? 'host' : `remote:${target.id}`
@@ -302,8 +354,10 @@ function* machineSurfaces(
     openPath,
     openDocument: () => { ctx.layout.setCenterView(DOCUMENT_VIEW) },
     clearRenameRequest: () => { renameRequest.set(null) },
+    clearDocumentRequest: documents.clearRequest,
+    setTreePresent: documents.setTreePresent,
     ...(watchFiles === undefined ? {} : { watchFiles }),
-    hooks: { canOpenPath: canOpenPathSource, renameRequest },
+    hooks: { canOpenPath: canOpenPathSource, renameRequest, documentRequest: documents.request },
   })
   yield ctx.slots.inject('workbench', () => ctx.slots.register(
     {

@@ -14,13 +14,15 @@ import {
 import type {
   ConversationEventInput, ConversationLocationDataStore, ConversationMatch, ConversationNodeDefinition,
   ConversationTimelineSnapshot, ConversationTurnDataMap, ConversationViewDefinition,
-  ConversationViewNode, ToolResultNode, TurnLocation,
+  ConversationViewNode, SessionId, ToolResultNode, TurnLocation,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import { apply as applyLocale, inject as localeInject } from '@deepseek-ai/dsh-client-locale/client'
-import type { ChatFileMentions, TurnTailOwnerProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type {
+  ChatDocumentOpener, ChatFileMentions, TurnTailOwnerProps,
+} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { makeTranslate, stubSettingsScope } from '@deepseek-ai/dsh-client-test-runtime'
 import {
-  fitProducedFiles, ProducedFiles, type ProducedFilesProps,
+  fitProducedFiles, ProducedFiles, type ProducedFilesInjected, type ProducedFilesProps,
 } from '../src/client/ProducedFiles.tsx'
 import {
   basename, deliverablesDefinition, deliverablesFileMentions, producedForClosing,
@@ -80,13 +82,15 @@ const presented = (
   })),
 })
 
+const SID = 's1' as SessionId
+
 function tailOwner(
   data: DeliverablesTurnData | undefined,
   seq: number,
   openFile: (path: string) => void = () => {},
   turn = 1,
 ): TurnTailOwnerProps {
-  return { seq, openFile, turn: turnLocation(turn, data) }
+  return { seq, sessionId: SID, openFile, turn: turnLocation(turn, data) }
 }
 
 interface TimelineSnapshot {
@@ -360,6 +364,8 @@ describe('presented-file Turn data', () => {
 
 describe('ProducedFiles row', () => {
   const t = makeTranslate(zh)
+  /** A document view that takes nothing: every file falls to the Host opener. */
+  const declining: Pick<ProducedFilesProps, 'sessionId' | 'openDocument'> = { sessionId: SID, openDocument: () => false }
   const capability = (
     canOpenPath: boolean | undefined,
     isLoopback = true,
@@ -389,7 +395,7 @@ describe('ProducedFiles row', () => {
   it('measures once where the runtime has no ResizeObserver', () => {
     vi.stubGlobal('ResizeObserver', undefined)
     const view = render(
-      <ProducedFiles matched={{ produced: ['only.ts'], presented: [] }} openFile={vi.fn()} {...capability(true)} t={t} />,
+      <ProducedFiles matched={{ produced: ['only.ts'], presented: [] }} openFile={vi.fn()} {...declining} {...capability(true)} t={t} />,
     )
     expect(view.getByRole('button', { name: '打开 only.ts' })).toBeDefined()
     view.unmount()
@@ -426,7 +432,7 @@ describe('ProducedFiles row', () => {
       })
 
     const view = render(
-      <ProducedFiles matched={{ produced: paths, presented: [] }} openFile={openFile} {...capability(true)} t={t} />,
+      <ProducedFiles matched={{ produced: paths, presented: [] }} openFile={openFile} {...declining} {...capability(true)} t={t} />,
     )
     expect(view.getByText('产物')).toBeTruthy()
     const row = view.container.querySelector('[data-produced-files-row]')
@@ -462,7 +468,7 @@ describe('ProducedFiles row', () => {
     view.rerender(
       <ProducedFiles
         matched={{ produced: paths.slice(0, 1), presented: [] }}
-        openFile={openFile}
+        openFile={openFile} {...declining}
         {...capability(true)}
         t={t}
       />,
@@ -480,7 +486,7 @@ describe('ProducedFiles row', () => {
     const view = render(
       <ProducedFiles
         matched={{ produced: ['a.md'], presented: [] }}
-        openFile={openFile}
+        openFile={openFile} {...declining}
         {...capability(true)}
         t={t}
       />,
@@ -491,7 +497,7 @@ describe('ProducedFiles row', () => {
       view.rerender(
         <ProducedFiles
           matched={{ produced: overflowing, presented: [] }}
-          openFile={openFile}
+          openFile={openFile} {...declining}
           {...unavailable}
           t={t}
         />,
@@ -500,11 +506,46 @@ describe('ProducedFiles row', () => {
     }
   })
 
+  it('opens produced and declared files in the document view first and falls back to the Host opener when it declines', () => {
+    const openFile = vi.fn<(path: string) => void>()
+    const openDocument = vi.fn<(sessionId: SessionId, path: string, fallback: () => void) => boolean>(() => true)
+    const declared: readonly PresentedPath[] = [{ seq: 2, index: 0, path: 'out/report.pdf' }]
+    const view = render(
+      <ProducedFiles
+        matched={{ produced: ['deep/a.html'], presented: declared }}
+        openFile={openFile}
+        sessionId={SID}
+        openDocument={openDocument}
+        {...capability(false)}
+        t={t}
+      />,
+    )
+    fireEvent.click(view.getByRole('button', { name: '打开 deep/a.html' }))
+    fireEvent.click(view.getByRole('button', { name: '打开 out/report.pdf' }))
+    // The document view is asked for the closing Session's file and takes
+    // both; the Host opener stays out of it.
+    expect(openDocument.mock.calls).toEqual([
+      [SID, 'deep/a.html', expect.any(Function)], [SID, 'out/report.pdf', expect.any(Function)],
+    ])
+    expect(openFile).not.toHaveBeenCalled()
+    // A file the view took but cannot show comes back through the fallback.
+    openDocument.mock.calls[0]![2]()
+    expect(openFile).toHaveBeenCalledOnce()
+    expect(openFile).toHaveBeenCalledWith('deep/a.html')
+    openFile.mockClear()
+    // A declined file — no Workspace accounts the Session, or the file lies
+    // outside it — goes to the Host opener exactly as before.
+    openDocument.mockReturnValue(false)
+    fireEvent.click(view.getByRole('button', { name: '打开 deep/a.html' }))
+    expect(openFile).toHaveBeenCalledOnce()
+    expect(openFile).toHaveBeenCalledWith('deep/a.html')
+  })
+
   it('uses singular English copy when exactly one file is hidden', () => {
     const view = render(
       <ProducedFiles
         matched={{ produced: ['a.md', 'b.md', 'c.md', 'd.md', 'e.md', 'f.md', 'g.md'], presented: [] }}
-        openFile={() => {}}
+        openFile={() => {}} {...declining}
         {...capability(false)}
         t={makeTranslate(en)}
       />,
@@ -523,7 +564,7 @@ describe('ProducedFiles row', () => {
     const view = render(
       <ProducedFiles
         matched={{ produced: [], presented: declared }}
-        openFile={openFile}
+        openFile={openFile} {...declining}
         {...capability(false)}
         t={t}
       />,
@@ -610,7 +651,13 @@ describe('plugin registration', () => {
     await fiber.await()
     const [entry] = ctx.slots.entries('conversation.chat.turnTail')
     expect(entry).toBeDefined()
-    expect(entry?.inject?.()).toEqual({ isLoopback: false, hooks: { hostDescription } })
+    const face = entry?.inject?.() as unknown as ProducedFilesInjected
+    expect(face).toMatchObject({ isLoopback: false, hooks: { hostDescription } })
+    // Without the workbench plugin no document view exists: the face declines
+    // and never runs the requester's fallback itself.
+    const fallback = vi.fn()
+    expect(face.openDocument(SID, 'site/report.html', fallback)).toBe(false)
+    expect(fallback).not.toHaveBeenCalled()
 
     // The prose face is live while the plugin is: a produced turn yields a
     // resolver whose matches open through the owner-supplied opener.
@@ -640,5 +687,50 @@ describe('plugin registration', () => {
     expect(ctx.slots.entries('conversation.chat.turnTail')).toHaveLength(0)
     // Fiber teardown retracts the service: the consumer's ctx.get sees the off state.
     expect((ctx as unknown as { get(name: string): unknown }).get('chatFileMentions')).toBeUndefined()
+  })
+
+  it('hands produced-file opens to the composed document view, the Host opener answering a decline', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SlotRegistry).await()
+    await ctx.plugin(ConversationEventRegistry).await()
+    ctx.slots.register({
+      name: 'root',
+      children: { 'conversation.chat.turnTail': { kind: 'chain', scope: 'session' } },
+    } as never, () => null)
+    const hostDescription = { getSnapshot: () => undefined, subscribe: () => () => {} }
+    ctx.provide('connection', { api: { settings: {} }, isLoopback: true, hostDescription } as never)
+    ctx.provide('remote', { $on: () => () => {} } as never)
+    ctx.provide('settingsScope', { bind: () => stubSettingsScope().scope } as never)
+    const documentOpen = vi.fn<ChatDocumentOpener['open']>(() => true)
+    ctx.provide('chatDocumentOpener', { open: documentOpen })
+    await ctx.plugin({ inject: localeInject, apply: applyLocale }).await()
+    const fiber = ctx.plugin({ inject: [...inject], apply })
+    await fiber.await()
+    const face = ctx.slots.entries('conversation.chat.turnTail')[0]!.inject?.() as unknown as ProducedFilesInjected
+    const fallback = vi.fn()
+    expect(face.openDocument(SID, 'deep/a.html', fallback)).toBe(true)
+    // The service is read at click time, so composing the workbench in or out
+    // takes effect without re-registering the row.
+    expect(documentOpen).toHaveBeenCalledWith(SID, 'deep/a.html', fallback)
+
+    // The prose links ride the same route: the mention asks the document view
+    // for the closing Session's file and keeps the Host opener for a decline.
+    const service = (ctx as unknown as { get(name: string): ChatFileMentions | undefined }).get('chatFileMentions')
+    const hostOpen = vi.fn<(path: string) => void>()
+    const resolver = service?.forClosing(tailOwner(produced([2, 'site/report.html']), 3, hostOpen))
+    resolver?.resolve('report.html')?.open()
+    expect(documentOpen).toHaveBeenLastCalledWith(SID, 'site/report.html', expect.any(Function))
+    expect(hostOpen).not.toHaveBeenCalled()
+    // A file the view took but cannot show comes back to the Host opener.
+    documentOpen.mock.calls.at(-1)![2]()
+    expect(hostOpen).toHaveBeenCalledOnce()
+    expect(hostOpen).toHaveBeenCalledWith('site/report.html')
+    hostOpen.mockClear()
+    documentOpen.mockReturnValueOnce(false)
+    resolver?.resolve('site/report.html')?.open()
+    expect(hostOpen).toHaveBeenCalledOnce()
+    expect(hostOpen).toHaveBeenCalledWith('site/report.html')
+
+    await fiber.dispose()
   })
 })

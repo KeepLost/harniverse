@@ -8,7 +8,7 @@
  * the owning view renders an empty chain and inert prose at zero cost.
  */
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
-import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
+import type { ClientContext, SessionId } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ChatFileMentions } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import { ProducedFiles } from './ProducedFiles.tsx'
@@ -31,6 +31,20 @@ export { producedForClosing } from './turn-deliverables.ts'
 export const inject = ['slots', 'locale', 'conversationEvents', 'connection']
 
 /**
+ * The workbench's document view for one produced file, read at click time so
+ * composing the workbench in or out takes effect live; absent, every file
+ * falls to the opener the tool rows use.
+ * @param ctx - client root context.
+ * @param sessionId - the Session whose Workspace accounts the file.
+ * @param path - the produced path, as the Turn recorded it.
+ * @param fallback - the opener that answers when the document view declines
+ * or cannot show the file.
+ */
+function openDocument(ctx: ClientContext, sessionId: SessionId, path: string, fallback: (path: string) => void): void {
+  if (ctx.get('chatDocumentOpener')?.open(sessionId, path, () => { fallback(path) }) !== true) fallback(path)
+}
+
+/**
  * Client plugin body: register the dictionaries and the turn-tail entry.
  * @param ctx - client root context.
  */
@@ -46,6 +60,8 @@ export function apply(ctx: ClientContext): void {
       locale: NS,
       inject: () => ({
         isLoopback: connection.isLoopback,
+        openDocument: (sessionId: SessionId, path: string, fallback: () => void): boolean =>
+          ctx.get('chatDocumentOpener')?.open(sessionId, path, fallback) === true,
         hooks: { hostDescription: connection.hostDescription },
       }),
     }, ProducedFiles),
@@ -63,7 +79,11 @@ export function apply(ctx: ClientContext): void {
         ...match.produced,
         ...match.presented.map(file => file.path),
       ])]
-      return deliverablesFileMentions(paths, owner.openFile, path => t('produced.open', { name: path }))
+      return deliverablesFileMentions(
+        paths,
+        (path) => { openDocument(ctx, owner.sessionId, path, owner.openFile) },
+        path => t('produced.open', { name: path }),
+      )
     },
   }
   ctx.provide('chatFileMentions', mentions)

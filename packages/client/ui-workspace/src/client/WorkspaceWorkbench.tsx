@@ -12,7 +12,7 @@ import type {
 } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ContextMenuBindings, ContextMenuTarget, UseContextMenu } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import { ChangeFeed, resolveWorkspacePath } from '@deepseek-ai/dsh-client-runtime/client'
-import type { WorkspaceWorkbenchProps } from './contract/slots.ts'
+import type { WorkbenchDocumentRequest, WorkspaceWorkbenchProps } from './contract/slots.ts'
 import type {
   WorkbenchCommitFiles, WorkbenchDirectory, WorkbenchGitArea, WorkbenchSearch, WorkbenchSection,
   WorkbenchTab,
@@ -702,6 +702,12 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
   const retainedWorkspaces = props.useWorkspaces(state => state.baselinesReady ? state.items : null)
   const runRequest = useRequestFence(workspaceId)
   const canOpenPath = props.useCanOpenPath(capable => capable)
+  // The document opener mounts the workbench while the tree is away, so the
+  // tree reports whether it is here to take a request.
+  useEffect(() => {
+    props.setTreePresent(true)
+    return () => { props.setTreePresent(false) }
+  }, [props.setTreePresent])
   // Inline tree creation state: target directory follows the last tree row
   // the operator interacted with (an opened file's parent, an expanded
   // directory), defaulting to the workspace root.
@@ -899,9 +905,12 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
     props.openDocument()
     if (props.drawer) props.closeWorkbench()
   }, [props.closeWorkbench, props.drawer, props.openDocument])
-  const openFile = useCallback((entry: WorkspaceFileEntry) => {
+  const openFile = useCallback((entry: WorkspaceFileEntry, requested?: WorkbenchDocumentRequest) => {
     /* v8 ignore next -- file actions render only after a Workspace account resolves. */
-    if (workspaceId === undefined || workspace === undefined) return
+    if (workspaceId === undefined || workspace === undefined) {
+      requested?.fallback()
+      return
+    }
     const id = fileTabId(entry.path)
     const existing = account?.tabs.find(tab => tab.id === id)
     if (existing !== undefined && existing.error === undefined) {
@@ -918,11 +927,26 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
       ...(descriptor.language === undefined ? {} : { language: descriptor.language }),
     }
     props.actions.openTab(workspaceId, pending)
+    // A document the conversation asked for shows only once its read lands,
+    // and one the workbench cannot read goes back to the requester instead
+    // of opening on its error.
+    const failed = (error: string): void => {
+      if (requested === undefined) {
+        props.actions.updateTab(workspaceId, { ...pending, loading: false, error })
+        return
+      }
+      props.actions.closeTab(workspaceId, id)
+      requested.fallback()
+    }
+    const landed = (): void => { if (requested !== undefined) revealDocument() }
     if (descriptor.kind === 'image' || descriptor.kind === 'pdf') {
       runRequest(
         signal => props.readBinaryFile(workspace.workspaceId, entry.path, signal),
-        (value) => { props.actions.updateTab(workspaceId, { ...pending, ...value, loading: false }) },
-        (error) => { props.actions.updateTab(workspaceId, { ...pending, loading: false, error }) },
+        (value) => {
+          props.actions.updateTab(workspaceId, { ...pending, ...value, loading: false })
+          landed()
+        },
+        failed,
         `tab:${id}`,
       )
     } else {
@@ -933,13 +957,29 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
             ...pending, content: value.content, bytes: value.bytes, truncated: value.truncated, loading: false,
             encoding: value.encoding, encodingSource: value.encodingSource, bom: value.bom, eol: value.eol,
           })
+          landed()
         },
-        (error) => { props.actions.updateTab(workspaceId, { ...pending, loading: false, error }) },
+        failed,
         `tab:${id}`,
       )
     }
-    revealDocument()
+    if (requested === undefined) revealDocument()
   }, [account?.tabs, props.actions, props.readBinaryFile, props.readFile, rereadTab, revealDocument, runRequest, workspace, workspaceId])
+
+  // A document the conversation asked for (the chatDocumentOpener service)
+  // opens exactly as a tree click would; the tree takes the request once.
+  const requestedDocument = props.useDocumentRequest(request => request)
+  useEffect(() => {
+    if (requestedDocument === null) return
+    props.clearDocumentRequest()
+    // The Workspace the request resolved against must still be the one
+    // showing; a Session switch in between hands the file back.
+    if (workspace?.workspaceId !== requestedDocument.workspaceId) {
+      requestedDocument.fallback()
+      return
+    }
+    openFile({ name: basename(requestedDocument.path), path: requestedDocument.path, kind: 'file' }, requestedDocument)
+  }, [openFile, props.clearDocumentRequest, requestedDocument, workspace?.workspaceId])
 
   // Inline creation flow: the input lands inside the target directory (VS
   // Code explorer semantics). Creates ride the workspaceFileWrite Remote

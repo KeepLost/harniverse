@@ -52,14 +52,22 @@ async function bench() {
   const renameFile = vi.fn(async () => ({ ok: true as const, value: { renamed: true as const } }))
   const setCenterView = vi.fn()
   const clearCenterView = vi.fn()
+  const workspaceItems = [{ workspaceId: 'ws-a', path: '/projects/a', sessionIds: ['s-a', 's-e'] }]
   ctx.provide('workspaces', {
     create, startSession, rename, insertSessionBefore,
     listFiles, searchFiles, readFile, readBinaryFile, gitStatus, gitCommits, gitDiff, gitCommitFiles, gitCommitDiff,
-    list: { getSnapshot: () => ({ items: [{ workspaceId: 'ws-a', path: '/projects/a', sessionIds: ['s-a'] }] }) },
+    list: { getSnapshot: () => ({ items: workspaceItems }) },
     openPath: vi.fn(async () => {}),
   } as never)
   ctx.provide('remote.workspaceFileWrite', { open: vi.fn(), stat: vi.fn(), save: vi.fn(), createFile, createDirectory, rename: renameFile } as never)
-  ctx.provide('sessions', { open, clear, search, searchResultLimit: 20, binding, fork } as never)
+  // The session list the document opener places a Session by: summaries by
+  // id and the current selection.
+  const sessions: Record<string, { id: string; cwd?: string }> = { 's-a': { id: 's-a', cwd: '/projects/a' } }
+  let current = 's-a'
+  ctx.provide('sessions', {
+    open, clear, search, searchResultLimit: 20, binding, fork,
+    list: { getSnapshot: () => ({ current, byId: sessions }) },
+  } as never)
   ctx.provide('layout', { openWorkbench, closeWorkbench, setCenterView, clearCenterView } as never)
   const targetListeners = new Set<() => void>()
   let target: { kind: 'host' } | { kind: 'remote'; id: string } = { kind: 'host' }
@@ -73,6 +81,7 @@ async function bench() {
     insertSessionBefore, open, clear, search, renameSession, binding, fork,
     openWorkbench, closeWorkbench, listFiles, searchFiles, readFile, readBinaryFile, gitStatus, gitCommits, gitDiff,
     gitCommitFiles, gitCommitDiff, createFile, createDirectory, renameFile, setCenterView, clearCenterView,
+    sessions, setCurrent(id: string) { current = id },
     switchTarget() { target = { kind: 'remote', id: 'remote' }; for (const listener of targetListeners) listener() },
   }
 }
@@ -412,6 +421,74 @@ describe('ui-workspace apply', () => {
     const browser = (b.slots.entries('sidebar.workspaces')[0]!.inject as () => WorkspaceBrowserInjected)()
     await expect(browser.searchSessions('needle', new AbortController().signal))
       .rejects.toThrow('index unavailable')
+  })
+
+  it('opens a file of the current Session in the workbench through the chatDocumentOpener service', async () => {
+    const b = await bench()
+    declare(b.slots, 'workbench')
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const opener = b.ctx.get('chatDocumentOpener')
+    if (opener === undefined) throw new Error('chatDocumentOpener was not provided')
+    const injected = (b.slots.entries('workbench')[0]!.inject as () => WorkspaceWorkbenchInjected)()
+    expect(injected.hooks.documentRequest.getSnapshot()).toBeNull()
+    const fallback = vi.fn()
+
+    // The tree is away (the frame renders it only while the right region
+    // shows the workbench): the workbench opens so the request has a taker.
+    expect(opener.open('s-a' as never, 'src/README.md', fallback)).toBe(true)
+    expect(b.openWorkbench).toHaveBeenCalledOnce()
+    expect(injected.hooks.documentRequest.getSnapshot()).toMatchObject({ workspaceId: 'ws-a', path: 'src/README.md' })
+    injected.clearDocumentRequest()
+    expect(injected.hooks.documentRequest.getSnapshot()).toBeNull()
+
+    // A mounted tree needs no column change. A relative path resolves
+    // against the Session cwd, wherever it sits under the Workspace root,
+    // and an absolute one must lie inside that root.
+    injected.setTreePresent(true)
+    b.sessions['s-a'] = { id: 's-a', cwd: '/projects/a/packages/core' }
+    expect(opener.open('s-a' as never, '../../notes/guide.md', fallback)).toBe(true)
+    expect(injected.hooks.documentRequest.getSnapshot()).toMatchObject({ workspaceId: 'ws-a', path: 'notes/guide.md' })
+    expect(opener.open('s-a' as never, '/projects/a/README.md', fallback)).toBe(true)
+    expect(injected.hooks.documentRequest.getSnapshot()?.path).toBe('README.md')
+    expect(b.openWorkbench).toHaveBeenCalledOnce()
+
+    // A Session the Workspace accounts for but that names no cwd resolves
+    // against the Workspace root; one accounted by its cwd alone resolves too.
+    b.sessions['s-e'] = { id: 's-e' }
+    b.setCurrent('s-e')
+    expect(opener.open('s-e' as never, 'README.md', fallback)).toBe(true)
+    expect(injected.hooks.documentRequest.getSnapshot()?.path).toBe('README.md')
+    b.sessions['s-d'] = { id: 's-d', cwd: '/projects/a' }
+    b.setCurrent('s-d')
+    expect(opener.open('s-d' as never, 'README.md', fallback)).toBe(true)
+
+    // Declines: a Session that is not the current one, one no Workspace
+    // accounts for, a file outside the Workspace, and the root itself. The
+    // requester's opener is never the service's to run.
+    expect(opener.open('s-a' as never, 'README.md', fallback)).toBe(false)
+    b.sessions['s-x'] = { id: 's-x' }
+    b.setCurrent('s-x')
+    expect(opener.open('s-x' as never, 'README.md', fallback)).toBe(false)
+    b.sessions['s-a'] = { id: 's-a', cwd: '/projects/a' }
+    b.setCurrent('s-a')
+    expect(opener.open('s-a' as never, '../other/README.md', fallback)).toBe(false)
+    expect(opener.open('s-a' as never, '/projects/ab/README.md', fallback)).toBe(false)
+    expect(opener.open('s-a' as never, '/tmp/elsewhere/README.md', fallback)).toBe(false)
+    expect(opener.open('s-a' as never, '.', fallback)).toBe(false)
+    expect(injected.hooks.documentRequest.getSnapshot()?.path).toBe('README.md')
+    expect(fallback).not.toHaveBeenCalled()
+    expect(b.openWorkbench).toHaveBeenCalledOnce()
+
+    // The service outlives a machine switch: the request channel is the
+    // plugin's, and the remounted tree reads the same source.
+    b.switchTarget()
+    await Promise.resolve()
+    expect(b.ctx.get('chatDocumentOpener')).toBe(opener)
+    injected.setTreePresent(false)
+    expect(opener.open('s-a' as never, 'README.md', fallback)).toBe(true)
+    expect(b.openWorkbench).toHaveBeenCalledTimes(2)
+    await b.ctx.fiber.dispose()
+    expect(b.ctx.get('chatDocumentOpener')).toBeUndefined()
   })
 
   it('unregisters every entry on teardown', async () => {

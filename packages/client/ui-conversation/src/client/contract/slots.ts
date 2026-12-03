@@ -378,10 +378,36 @@ export interface ChatFileMentions {
   forClosing(owner: TurnTailOwnerProps): MarkdownFileMentions | undefined
 }
 
+/**
+ * Optional in-app document preview, provided by the workbench plugin
+ * (ui-workspace) and reached through `ctx.get('chatDocumentOpener')`
+ * (optional-service convention): a file link the conversation owns asks it
+ * first and falls back to the Host opener when it declines or the document
+ * view cannot show the file. Absent service — the workbench plugin composed
+ * out — keeps every link on the Host opener.
+ */
+export interface ChatDocumentOpener {
+  /**
+   * Reveal one file of a Session's Workspace in the workbench's document
+   * view.
+   * @param sessionId - the Session whose Workspace accounts the file.
+   * @param path - absolute, or relative to the Session cwd.
+   * @param fallback - the requester's own opener; runs when the document view
+   * cannot show the file or its Workspace stopped showing before the view
+   * took the request.
+   * @returns true once the document view took the request; false when no
+   * Workspace accounts the Session, the Session is not the current one, or
+   * the file lies outside that Workspace.
+   */
+  open(sessionId: SessionId, path: string, fallback: () => void): boolean
+}
+
 declare module '@deepseek-ai/cordis' {
   interface Context {
     /** Prose file-mention provider (ui-deliverables); reach via ctx.get — optional. */
     chatFileMentions: ChatFileMentions
+    /** In-app document preview (ui-workspace); reach via ctx.get — optional. */
+    chatDocumentOpener: ChatDocumentOpener
   }
 }
 
@@ -395,6 +421,8 @@ export interface TurnTailOwnerProps {
   turn: TurnLocation
   /** The closing assistant's seq — the anchor the tail renders under. */
   seq: number
+  /** The Session the closing Turn belongs to; the address a document opener needs. */
+  sessionId: SessionId
   /**
    * Open a filesystem path through the Host (tool-row semantics; the chat
    * view resolves relative paths against the session cwd).

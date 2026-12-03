@@ -17,7 +17,7 @@ import { CsvTable, DiffPreview, FilePreview, TabStrip, WorkbenchPreview } from '
 import { parseCsvPreview, previewType } from '../src/client/preview-kind.ts'
 import { WorkspaceWorkbenchButton } from '../src/client/WorkspaceWorkbenchButton.tsx'
 import { WorkspaceDocument } from '../src/client/WorkspaceDocument.tsx'
-import type { WorkbenchRenameRequest, WorkspaceWorkbenchProps } from '../src/client/contract/slots.ts'
+import type { WorkbenchDocumentRequest, WorkbenchRenameRequest, WorkspaceWorkbenchProps } from '../src/client/contract/slots.ts'
 import { zh } from '../src/client/locales.ts'
 import { createWorkspaceWorkbenchStore, type WorkbenchCommitFiles } from '../src/client/stores.ts'
 
@@ -163,7 +163,7 @@ type Services = Pick<WorkspaceWorkbenchProps,
   | 'listFiles' | 'searchFiles' | 'readFile' | 'readBinaryFile'
   | 'gitStatus' | 'gitCommits' | 'gitDiff' | 'gitCommitFiles' | 'gitCommitDiff'
   | 'createFile' | 'createDirectory' | 'renameEntry'
-  | 'openWorkbench' | 'closeWorkbench' | 'openPath' | 'openDocument'>
+  | 'openWorkbench' | 'closeWorkbench' | 'openPath' | 'openDocument' | 'setTreePresent'>
 
 function mountWorkbench(
   overrides: Partial<Services> = {},
@@ -189,6 +189,8 @@ function mountWorkbench(
     withoutContextMenu?: boolean
     /** A rename request already waiting for the tree when it mounts. */
     pendingRename?: WorkbenchRenameRequest
+    /** A document request already waiting for the tree when it mounts. */
+    pendingDocument?: WorkbenchDocumentRequest
   } = {},
 ) {
   let current = 'current' in options ? options.current : sid('s-a')
@@ -199,6 +201,10 @@ function mountWorkbench(
   let open = options.open ?? false
   let renameRequest: WorkbenchRenameRequest | null = options.pendingRename ?? null
   const clearRenameRequest = vi.fn(() => { renameRequest = null })
+  let documentRequest: WorkbenchDocumentRequest | null = options.pendingDocument ?? null
+  const clearDocumentRequest = vi.fn(() => { documentRequest = null })
+  // The tree reports its presence; the apply world's opener reads it.
+  const setTreePresent = vi.fn<(present: boolean) => void>()
   // Whether the workbench column shows beside the document view; the
   // document's toggle and the tree's own open/close both move it.
   let workbenchOpen = true
@@ -234,6 +240,7 @@ function mountWorkbench(
     closeWorkbench: vi.fn(),
     openPath: vi.fn(async (_path: string) => {}),
     openDocument: vi.fn(),
+    setTreePresent,
     ...overrides,
   }
   const closeDocument = vi.fn()
@@ -277,6 +284,8 @@ function mountWorkbench(
         renderFactorySlot={options.renderFactorySlot ?? (() => null)}
         useRenameRequest={selector => selector(renameRequest)}
         clearRenameRequest={clearRenameRequest}
+        useDocumentRequest={selector => selector(documentRequest)}
+        clearDocumentRequest={clearDocumentRequest}
         t={t}
         useCanOpenPath={canOpenPath}
         {...(options.watchFiles === undefined ? {} : { watchFiles: options.watchFiles })}
@@ -319,6 +328,10 @@ function mountWorkbench(
     /** The entry menu's rename request, as the apply world would raise it. */
     requestRename(path: string, kind: 'file' | 'directory' = 'file') { renameRequest = { path, kind }; view.rerender(element()) },
     clearRenameRequest,
+    /** The document opener's request, as the apply world would raise it. */
+    requestDocument(request: WorkbenchDocumentRequest) { documentRequest = request; view.rerender(element()) },
+    clearDocumentRequest,
+    setTreePresent,
     showDocument,
     switchSession(next: string) { current = sid(next); view.rerender(element()) },
     setDrawer(next: boolean) { options.drawer = next; view.rerender(element()) },
@@ -2833,5 +2846,86 @@ describe.each([
     fireEvent.change(await within(region).findByRole('combobox', { name: '以指定编码重新打开' }), { target: { value: 'big5' } })
     await waitFor(() => { expect(within(region).getByText(/big5 · BOM · LF/)).toBeTruthy() })
     expect(readFile.mock.calls.at(-1)?.slice(0, 3)).toEqual([wid('a'), 'notes.txt', { encoding: 'big5' }])
+  })
+})
+
+describe('workbench document requests from the conversation', () => {
+  const read = (path: string) => ({ path, content: `body of ${path}`, bytes: 12, truncated: false, encoding: 'utf-8', encodingSource: 'utf8' as const, bom: false, eol: 'LF' as const })
+
+  it('reports its presence to the apply world for as long as it is mounted', () => {
+    const view = mountWorkbench()
+    expect(view.setTreePresent.mock.calls).toEqual([[true]])
+    view.unmount()
+    expect(view.setTreePresent.mock.calls).toEqual([[true], [false]])
+  })
+
+  it('takes a document request that was already waiting, reveals the document only once its read lands, and withdraws the request', async () => {
+    const reading = Promise.withResolvers<ReturnType<typeof read>>()
+    const readFile = vi.fn((_workspaceId: WorkspaceId, path: string) => { expect(path).toBe('notes/guide.md'); return reading.promise })
+    const fallback = vi.fn()
+    const view = mountWorkbench({ readFile }, { pendingDocument: { workspaceId: wid('a'), path: 'notes/guide.md', fallback } })
+    // The request is taken at once; the tab loads without the view yet.
+    expect(view.clearDocumentRequest).toHaveBeenCalledOnce()
+    await waitFor(() => { expect(view.instance.getSnapshot().byWorkspace.a?.tabs).toMatchObject([{ id: 'file:notes/guide.md', loading: true }]) })
+    expect(view.services.openDocument).not.toHaveBeenCalled()
+    expect(view.queryByRole('region', { name: '工作区文件预览' })).toBeNull()
+    reading.resolve(read('notes/guide.md'))
+    const region = await view.findByRole('region', { name: '工作区文件预览' })
+    expect(await within(region).findByText('body of notes/guide.md')).toBeTruthy()
+    expect(view.services.openDocument).toHaveBeenCalledOnce()
+    expect(readFile).toHaveBeenCalledOnce()
+    expect(fallback).not.toHaveBeenCalled()
+  })
+
+  it('hands a document it cannot read back to the requester instead of opening it on an error', async () => {
+    const readFile = vi.fn(async (_workspaceId: WorkspaceId, path: string) => { throw new Error(`workspace file read failed: ${path} is not valid UTF-8 text`) })
+    const fallback = vi.fn()
+    const view = mountWorkbench({ readFile }, { pendingDocument: { workspaceId: wid('a'), path: 'out/report.docx', fallback } })
+    await waitFor(() => { expect(fallback).toHaveBeenCalledOnce() })
+    // No tab, no document view, no drawer movement: the requester's opener answers.
+    expect(view.instance.getSnapshot().byWorkspace.a?.tabs ?? []).toEqual([])
+    expect(view.services.openDocument).not.toHaveBeenCalled()
+    expect(view.services.closeWorkbench).not.toHaveBeenCalled()
+    expect(view.clearDocumentRequest).toHaveBeenCalledOnce()
+  })
+
+  it('hands back a request whose Workspace is no longer the one showing', () => {
+    const fallback = vi.fn()
+    const view = mountWorkbench({}, { pendingDocument: { workspaceId: wid('b'), path: 'README.md', fallback } })
+    expect(fallback).toHaveBeenCalledOnce()
+    expect(view.clearDocumentRequest).toHaveBeenCalledOnce()
+    expect(view.services.readFile).not.toHaveBeenCalled()
+    expect(view.services.openDocument).not.toHaveBeenCalled()
+  })
+
+  it('reuses an open document: the request selects, re-reads, and reveals it', async () => {
+    const readme: WorkspaceFileEntry = { name: 'README.md', path: 'README.md', kind: 'file' }
+    const readFile = vi.fn(async (_workspaceId: WorkspaceId, path: string) => read(path))
+    const view = mountWorkbench({ listFiles: vi.fn(async () => ({ path: '', entries: [readme], truncated: false })), readFile })
+    fireEvent.click(await view.findByRole('button', { name: /^MDREADME\.md$/ }))
+    fireEvent.click(view.getByRole('button', { name: '关闭文件预览' }))
+    await waitFor(() => { expect(view.queryByRole('region', { name: '工作区文件预览' })).toBeNull() })
+    const fallback = vi.fn()
+    view.requestDocument({ workspaceId: wid('a'), path: 'README.md', fallback })
+    await view.findByRole('region', { name: '工作区文件预览' })
+    expect(view.instance.getSnapshot().byWorkspace.a?.tabs).toHaveLength(1)
+    expect(view.clearDocumentRequest).toHaveBeenCalledOnce()
+    expect(fallback).not.toHaveBeenCalled()
+  })
+
+  it('raises a later request while mounted and steps a drawer-form workbench aside only for a shown document', async () => {
+    const readFile = vi.fn(async (_workspaceId: WorkspaceId, path: string) => {
+      if (path === 'missing.md') throw new Error('workspace file read failed: missing.md was not found')
+      return read(path)
+    })
+    const fallback = vi.fn()
+    const view = mountWorkbench({ readFile }, { drawer: true })
+    view.requestDocument({ workspaceId: wid('a'), path: 'missing.md', fallback })
+    await waitFor(() => { expect(fallback).toHaveBeenCalledOnce() })
+    expect(view.services.closeWorkbench).not.toHaveBeenCalled()
+    view.requestDocument({ workspaceId: wid('a'), path: 'notes/guide.md', fallback })
+    await view.findByRole('region', { name: '工作区文件预览' })
+    expect(view.services.closeWorkbench).toHaveBeenCalledOnce()
+    expect(fallback).toHaveBeenCalledOnce()
   })
 })
