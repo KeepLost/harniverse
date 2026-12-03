@@ -84,7 +84,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     kind: 'list',
     scope: 'root',
     summary: 'A named full-center view over the conversation.',
-    doc: 'A named full-center view over the conversation. Entries render only\nwhile the layout names their id (`ctx.layout.setCenterView`); the\nconversation stays mounted underneath, inert, and a session switch\nclears the view. Registering adds a candidate view beside the shipped\nones — it never replaces the conversation seat.',
+    doc: 'A named full-center view over the conversation. Entries render only\nwhile the layout names their id (`ctx.layout.setCenterView`); the\nconversation stays mounted underneath, inert, and a session switch\nclears the view. Registering adds a candidate view beside the shipped\nones (the dashboard, the workbench\'s open document) — it never\nreplaces the conversation seat.',
     registerOptions: [
       {
         name: 'id',
@@ -106,7 +106,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
       },
     ],
     ownerProps: [
-      '/**\n * Center-view owner share: the occupancy fact the frame alone resolves. The\n * frame renders only the named entry, so `active` is always true at the\n * render site — it exists so an entry can treat its mount as activation.\n */\nexport interface CenterViewOwnerProps {\n  /** True while this view occupies the center column. */\n  active: boolean\n  /**\n   * What the opener asked this view to show, when it asked for something\n   * specific (the browser panel\'s destination URL is the shipped case). The\n   * layout carries the string verbatim and never interprets it; a view opened\n   * from its own trigger receives undefined and shows its default state.\n   */\n  request?: string\n}',
+      '/**\n * Center-view owner share: the occupancy fact the frame alone resolves. The\n * frame renders only the named entry, so `active` is always true at the\n * render site — it exists so an entry can treat its mount as activation.\n */\nexport interface CenterViewOwnerProps {\n  /** True while this view occupies the center column. */\n  active: boolean\n  /**\n   * True while the workspace workbench is the visible right occupant. The\n   * conversation\'s own workbench entry sits under a view, so a view that\n   * works beside the workbench (the document view) offers its own toggle.\n   */\n  workbenchOpen: boolean\n  /**\n   * What the opener asked this view to show, when it asked for something\n   * specific (the browser panel\'s destination URL is the shipped case). The\n   * layout carries the string verbatim and never interprets it; a view opened\n   * from its own trigger receives undefined and shows its default state.\n   */\n  request?: string\n}',
     ],
     ownerPropsReferences: [],
     standardProps: [
@@ -121,10 +121,11 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     declaredBy: 'an entry in \'root\' (client-ui-layout), so it exists while that entry is mounted',
     occupants: [
       'client-ui-dashboard DashboardView id \'dashboard\'',
+      'client-ui-workspace WorkspaceDocument',
     ],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'center.view\', () => ctx.slots.register(\n      { name: \'center.view\', id: \'my-entry\', order: 100, label: \'My entry\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-layout/src/client/index.ts:79',
+    source: 'packages/client/ui-layout/src/client/index.ts:80',
   },
   {
     key: 'contextMenu.content',
@@ -978,7 +979,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'conversation.hero.workspace.directoryFlow\', () => ctx.slots.register(\n      { name: \'conversation.hero.workspace.directoryFlow\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-workspace/src/client/contract/slots.ts:63',
+    source: 'packages/client/ui-workspace/src/client/contract/slots.ts:73',
   },
   {
     key: 'conversation.input.commands',
@@ -1604,7 +1605,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'details\', () => ctx.slots.register(\n      { name: \'details\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-layout/src/client/index.ts:107',
+    source: 'packages/client/ui-layout/src/client/index.ts:108',
   },
   {
     key: 'root',
@@ -2167,7 +2168,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'shell.backdrop\', () => ctx.slots.register(\n      { name: \'shell.backdrop\', id: \'my-entry\', order: 100, label: \'My entry\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-layout/src/client/index.ts:144',
+    source: 'packages/client/ui-layout/src/client/index.ts:146',
   },
   {
     key: 'shell.overlay',
@@ -2211,39 +2212,10 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     declaredBy: 'an entry in \'root\' (client-ui-layout), so it exists while that entry is mounted',
     occupants: [
       'client-ui-context-menu MenuOverlay id \'context-menu\'',
-      'client-ui-workspace WorkspaceWorkbenchPreviewOverlay id \'workspace-workbench-preview\'',
     ],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'shell.overlay\', () => ctx.slots.register(\n      { name: \'shell.overlay\', id: \'my-entry\', order: 100, label: \'My entry\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-layout/src/client/index.ts:129',
-  },
-  {
-    key: 'shell.overlay.preview.document',
-    kind: 'single',
-    scope: 'root',
-    summary: 'Preview-document hole inside the overlay placement\'s document preview (declared by the shell.overlay preview entry).',
-    doc: 'Preview-document hole inside the overlay placement\'s document preview\n(declared by the shell.overlay preview entry). Same owner contract and\noccupant as the drawer hole.',
-    registerOptions: [],
-    ownerProps: [
-      '/**\n * Owner share of the two preview-document holes: the complete conversation\n * between the read-only preview and a composed editing occupant. An editable\n * document shows its rendered preview by default; the owner mounts the\n * occupant only while the document\'s Preview / Edit toggle is on Edit. The\n * occupant owns the document\'s draft, its save lifecycle, and its conflict\n * handling; the owner keeps rendering the read-only families for tabs outside\n * the editable set and confirms before closing a dirty document, including one\n * whose occupant is unmounted in Preview mode.\n */\nexport interface PreviewDocumentOwnerProps {\n  /** Workspace owning the document. */\n  workspaceId: WorkspaceId\n  /** Workspace-relative document path. */\n  path: string\n  /** Preview family of the document; only editable families receive an occupant. */\n  kind: \'markdown\' | \'html\' | \'code\' | \'text\' | \'csv\' | \'tsv\'\n  /** Language id the preview derived for the document, when it found one. */\n  language?: string\n  /** Whether this placement is the visible one. */\n  active: boolean\n  /** Which placement renders the occupant. */\n  placement: \'overlay\' | \'in-column\'\n  /**\n   * Present when preview-level  /* …truncated — full shape in source */',
-    ],
-    ownerPropsReferences: [],
-    standardProps: [
-      'useSessions: SnapshotSelectorHook<SessionListState>',
-      'useWorkspaces: SnapshotSelectorHook<import(\'./contract/workspaces.ts\').WorkspaceListState>',
-      'useSessionReading?: SnapshotSelectorHook<SessionReadingState>',
-      'useContextMenu: UseContextMenu',
-    ],
-    keyDomain: '',
-    hookContext: '',
-    slotInject: '',
-    declaredBy: 'an entry in \'shell.overlay\' (client-ui-workspace), so it exists while that entry is mounted',
-    occupants: [
-      'client-ui-workspace-editor WorkspaceEditorDocument',
-    ],
-    replaceRisk: 'shadows-shipped-ui',
-    example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'shell.overlay.preview.document\', () => ctx.slots.register(\n      { name: \'shell.overlay.preview.document\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-workspace/src/client/contract/slots.ts:78',
+    source: 'packages/client/ui-layout/src/client/index.ts:131',
   },
   {
     key: 'sidebar',
@@ -2432,7 +2404,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'sidebar.workspaces.directoryFlow\', () => ctx.slots.register(\n      { name: \'sidebar.workspaces.directoryFlow\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-workspace/src/client/contract/slots.ts:65',
+    source: 'packages/client/ui-workspace/src/client/contract/slots.ts:75',
   },
   {
     key: 'sidebar.workspaces.machine',
@@ -2458,7 +2430,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'sidebar.workspaces.machine\', () => ctx.slots.register(\n      { name: \'sidebar.workspaces.machine\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-workspace/src/client/contract/slots.ts:61',
+    source: 'packages/client/ui-workspace/src/client/contract/slots.ts:71',
   },
   {
     key: 'tool.call.toolview',
@@ -2563,11 +2535,11 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     key: 'workbench',
     kind: 'single',
     scope: 'root',
-    summary: 'Workspace-oriented root surface sharing the physical right region with details.',
-    doc: 'Workspace-oriented root surface sharing the physical right region with\ndetails. The occupant receives the frame\'s resolved occupancy mode so a\nsurface of its own can pick between a frame-wide overlay (docked: the\ncenter column still exists) and an in-column presentation (drawer: the\nregion covers the frame and the overlay layer is inert).',
+    summary: 'Workspace-oriented root surface sharing the physical right region with details: the workbench\'s navigation column (files, search, Git, and the contributed sections).',
+    doc: 'Workspace-oriented root surface sharing the physical right region with\ndetails: the workbench\'s navigation column (files, search, Git, and the\ncontributed sections). The occupant receives the frame\'s resolved\noccupancy mode, so it can tell the docked column (the center column\nstill exists) from the modal drawer (the region covers the frame and\nthe overlay layer is inert).',
     registerOptions: [],
     ownerProps: [
-      '/** Frame-owned presentation and section selection passed to the workbench. */\nexport interface WorkbenchOwnerProps {\n  /**\n   * True when the region covers the frame as a modal drawer (narrow viewport or\n   * a fully conceded column). While true the frame\'s `shell.overlay` layer is\n   * inert, so a companion surface must render inside this column instead.\n   */\n  drawer: boolean\n  /** Section showing in the workbench: a shipped id or a contributed section\'s id. */\n  section: string\n  /** Switch the workbench to a section; an opener may hand that section a request. */\n  select: (section: string, request?: string) => void\n  /**\n   * What an opener asked the showing section to display, when it asked for\n   * something specific (the browser section\'s destination URL). Carried\n   * verbatim; the layout never interprets it.\n   */\n  request: string | undefined\n}',
+      '/** Frame-owned presentation and section selection passed to the workbench. */\nexport interface WorkbenchOwnerProps {\n  /**\n   * True when the region covers the frame as a modal drawer (narrow viewport or\n   * a fully conceded column). While true the frame\'s `shell.overlay` layer and\n   * the center column are inert, so a companion surface must render inside\n   * this column instead.\n   */\n  drawer: boolean\n  /** Section showing in the workbench: a shipped id or a contributed section\'s id. */\n  section: string\n  /** Switch the workbench to a section; an opener may hand that section a request. */\n  select: (section: string, request?: string) => void\n  /**\n   * What an opener asked the showing section to display, when it asked for\n   * something specific (the browser section\'s destination URL). Carried\n   * verbatim; the layout never interprets it.\n   */\n  request: string | undefined\n}',
     ],
     ownerPropsReferences: [],
     standardProps: [
@@ -2585,17 +2557,17 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'workbench\', () => ctx.slots.register(\n      { name: \'workbench\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-layout/src/client/index.ts:115',
+    source: 'packages/client/ui-layout/src/client/index.ts:117',
   },
   {
     key: 'workbench.preview.document',
     kind: 'single',
     scope: 'root',
-    summary: 'Preview-document hole inside the drawer placement\'s document preview (declared by the workbench entry).',
-    doc: 'Preview-document hole inside the drawer placement\'s document preview\n(declared by the workbench entry). Occupied by the composed editor\nplugin; an empty hole keeps the read-only preview, byte-identical to\nthe pre-editor surface.',
+    summary: 'Preview-document hole inside the document view\'s preview surface (declared by the workbench\'s center-view entry).',
+    doc: 'Preview-document hole inside the document view\'s preview surface\n(declared by the workbench\'s center-view entry). Occupied by the\ncomposed editor plugin; an empty hole keeps the read-only preview,\nbyte-identical to the pre-editor surface.',
     registerOptions: [],
     ownerProps: [
-      '/**\n * Owner share of the two preview-document holes: the complete conversation\n * between the read-only preview and a composed editing occupant. An editable\n * document shows its rendered preview by default; the owner mounts the\n * occupant only while the document\'s Preview / Edit toggle is on Edit. The\n * occupant owns the document\'s draft, its save lifecycle, and its conflict\n * handling; the owner keeps rendering the read-only families for tabs outside\n * the editable set and confirms before closing a dirty document, including one\n * whose occupant is unmounted in Preview mode.\n */\nexport interface PreviewDocumentOwnerProps {\n  /** Workspace owning the document. */\n  workspaceId: WorkspaceId\n  /** Workspace-relative document path. */\n  path: string\n  /** Preview family of the document; only editable families receive an occupant. */\n  kind: \'markdown\' | \'html\' | \'code\' | \'text\' | \'csv\' | \'tsv\'\n  /** Language id the preview derived for the document, when it found one. */\n  language?: string\n  /** Whether this placement is the visible one. */\n  active: boolean\n  /** Which placement renders the occupant. */\n  placement: \'overlay\' | \'in-column\'\n  /**\n   * Present when preview-level  /* …truncated — full shape in source */',
+      '/**\n * Owner share of the preview-document hole: the complete conversation\n * between the read-only preview and a composed editing occupant. An editable\n * document shows its rendered preview by default; the owner mounts the\n * occupant only while the document\'s Preview / Edit toggle is on Edit. The\n * occupant owns the document\'s draft, its save lifecycle, and its conflict\n * handling; the owner keeps rendering the read-only families for tabs outside\n * the editable set and confirms before closing a dirty document, including one\n * whose occupant is unmounted in Preview mode.\n */\nexport interface PreviewDocumentOwnerProps {\n  /** Workspace owning the document. */\n  workspaceId: WorkspaceId\n  /** Workspace-relative document path. */\n  path: string\n  /** Preview family of the document; only editable families receive an occupant. */\n  kind: \'markdown\' | \'html\' | \'code\' | \'text\' | \'csv\' | \'tsv\'\n  /** Language id the preview derived for the document, when it found one. */\n  language?: string\n  /** Whether the document showing is the active tab. */\n  active: boolean\n  /**\n   * Present when preview-level facts already rule editing out; the occupant\n   * renders its read-only fallback not /* …truncated — full shape in source */',
     ],
     ownerPropsReferences: [],
     standardProps: [
@@ -2607,13 +2579,13 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     keyDomain: '',
     hookContext: '',
     slotInject: '',
-    declaredBy: 'an entry in \'workbench\' (client-ui-workspace), so it exists while that entry is mounted',
+    declaredBy: 'an entry in \'center.view\' (client-ui-workspace), so it exists while that entry is mounted',
     occupants: [
       'client-ui-workspace-editor WorkspaceEditorDocument',
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'workbench.preview.document\', () => ctx.slots.register(\n      { name: \'workbench.preview.document\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-workspace/src/client/contract/slots.ts:72',
+    source: 'packages/client/ui-workspace/src/client/contract/slots.ts:82',
   },
   {
     key: 'workbench.section.panel',
@@ -2642,7 +2614,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
       },
     ],
     ownerProps: [
-      '/**\n * Workbench owner share: the frame\'s resolved right-region occupancy.\n *\n * Current Session and Workspace arrive through global hooks; only geometry the\n * frame alone resolves is passed here. The frame publishes the region\'s px\n * width as the `--dsh-frame-right-width` custom property on the frame element,\n * which is how an overlay entry aligns its edge with this column.\n */\n/**\n * Owner share both workbench-section holes hand their registrants: which\n * section is showing, how to switch to one\'s own, and an opener\'s verbatim\n * request. A registrant self-identifies by its registration id — `current`\n * and `select` are the workbench\'s, `request` is whatever an opener asked\n * the showing section to display.\n */\nexport interface WorkbenchSectionOwnerProps {\n  /** Section id currently showing (\'files\' | \'changes\' | \'search\' | a contributed id). */\n  current: string\n  /** Switch the workbench to a section (the registrant passes its own id). */\n  select: (section: string) => void\n  /** What an opener asked the showing section to display; undefined when opened bare. */\n  request: string | undefined\n}',
+      '/**\n * Owner share both workbench-section holes hand their registrants: which\n * section is showing, how to switch to one\'s own, and an opener\'s verbatim\n * request. A registrant self-identifies by its registration id — `current`\n * and `select` are the workbench\'s, `request` is whatever an opener asked\n * the showing section to display.\n */\nexport interface WorkbenchSectionOwnerProps {\n  /** Section id currently showing (\'files\' | \'changes\' | \'search\' | a contributed id). */\n  current: string\n  /** Switch the workbench to a section (the registrant passes its own id). */\n  select: (section: string) => void\n  /** What an opener asked the showing section to display; undefined when opened bare. */\n  request: string | undefined\n}',
     ],
     ownerPropsReferences: [],
     standardProps: [
@@ -2661,7 +2633,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'workbench.section.panel\', () => ctx.slots.register(\n      { name: \'workbench.section.panel\', id: \'my-entry\', order: 100, label: \'My entry\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-layout/src/client/index.ts:97',
+    source: 'packages/client/ui-layout/src/client/index.ts:98',
   },
   {
     key: 'workbench.section.tab',
@@ -2690,7 +2662,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
       },
     ],
     ownerProps: [
-      '/**\n * Workbench owner share: the frame\'s resolved right-region occupancy.\n *\n * Current Session and Workspace arrive through global hooks; only geometry the\n * frame alone resolves is passed here. The frame publishes the region\'s px\n * width as the `--dsh-frame-right-width` custom property on the frame element,\n * which is how an overlay entry aligns its edge with this column.\n */\n/**\n * Owner share both workbench-section holes hand their registrants: which\n * section is showing, how to switch to one\'s own, and an opener\'s verbatim\n * request. A registrant self-identifies by its registration id — `current`\n * and `select` are the workbench\'s, `request` is whatever an opener asked\n * the showing section to display.\n */\nexport interface WorkbenchSectionOwnerProps {\n  /** Section id currently showing (\'files\' | \'changes\' | \'search\' | a contributed id). */\n  current: string\n  /** Switch the workbench to a section (the registrant passes its own id). */\n  select: (section: string) => void\n  /** What an opener asked the showing section to display; undefined when opened bare. */\n  request: string | undefined\n}',
+      '/**\n * Owner share both workbench-section holes hand their registrants: which\n * section is showing, how to switch to one\'s own, and an opener\'s verbatim\n * request. A registrant self-identifies by its registration id — `current`\n * and `select` are the workbench\'s, `request` is whatever an opener asked\n * the showing section to display.\n */\nexport interface WorkbenchSectionOwnerProps {\n  /** Section id currently showing (\'files\' | \'changes\' | \'search\' | a contributed id). */\n  current: string\n  /** Switch the workbench to a section (the registrant passes its own id). */\n  select: (section: string) => void\n  /** What an opener asked the showing section to display; undefined when opened bare. */\n  request: string | undefined\n}',
     ],
     ownerPropsReferences: [],
     standardProps: [
@@ -2709,7 +2681,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'workbench.section.tab\', () => ctx.slots.register(\n      { name: \'workbench.section.tab\', id: \'my-entry\', order: 100, label: \'My entry\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-layout/src/client/index.ts:89',
+    source: 'packages/client/ui-layout/src/client/index.ts:90',
   },
 ]
 /* jscpd:ignore-end */

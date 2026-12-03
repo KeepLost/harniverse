@@ -123,6 +123,9 @@
 
 .centerCol {
   position: relative; /* anchors the center-view layer, which covers the column */
+  /* The view layer's z-index stays inside the column: the frame's drag
+     handles straddle the column edges and must stay reachable under a view. */
+  isolation: isolate;
   min-width: 0;
   display: flex;
   flex-direction: column;

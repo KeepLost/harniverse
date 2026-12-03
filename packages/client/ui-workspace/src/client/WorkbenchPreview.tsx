@@ -1,25 +1,16 @@
-/**
- * The workbench's file-preview surface: document tabs over one rendered
- * document, presented as a panel that slides in from the left over the
- * conversation.
- *
- * Two placements share this component (WorkbenchPreview.module.css owns the
- * geometry): `overlay` rides the frame-wide overlay layer while the workbench
- * is docked, and `in-column` fills the workbench region while that region is a
- * drawer. Closed keeps the subtree mounted, so tabs survive a dismiss.
- */
+/** The document view's surface: document tabs over one rendered document (WorkbenchPreview.module.css owns the geometry). */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
-import clsx from 'clsx'
 import {
-  CodeBlock, IconCloseOutline16, IconRightUpOutline16, MarkdownText,
+  CodeBlock, IconCloseOutline16, IconFolderOpen16, IconRightUpOutline16, MarkdownText,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PreviewDocumentOwnerProps, WorkspaceWorkbenchProps } from './contract/slots.ts'
-import type { WorkbenchPreviewMode, WorkbenchTab, WorkspaceWorkbenchAccount } from './stores.ts'
+import type { PreviewDocumentOwnerProps, WorkspaceDocumentProps } from './contract/slots.ts'
+import type { WorkbenchPreviewMode, WorkbenchTab } from './stores.ts'
 import { parseCsvPreview } from './preview-kind.ts'
+import { focusTargetForPath } from './workbench-focus.ts'
 import css from './WorkbenchPreview.module.css'
 
-type WorkbenchTranslate = WorkspaceWorkbenchProps['t']
+type WorkbenchTranslate = WorkspaceDocumentProps['t']
 
 const FOCUSABLE_SELECTOR = 'iframe, button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [contenteditable="true"], [tabindex]:not([tabindex="-1"])'
 
@@ -47,12 +38,6 @@ function canRestoreFocus(element: HTMLElement): boolean {
     current = current.parentElement
   }
   return true
-}
-
-function focusTargetForPath(path: string | undefined): HTMLElement | null {
-  if (path === undefined) return null
-  return [...document.querySelectorAll<HTMLElement>('[data-workbench-focus-path]')]
-    .find(element => element.dataset.workbenchFocusPath === path) ?? null
 }
 
 interface ObjectUrlState {
@@ -124,9 +109,6 @@ export function DiffPreview({ content }: { content: string }) {
 /** Edge kept around the active chip so it does not sit flush against the strip's clip edge. */
 const STRIP_EDGE_INSET = 8
 
-/** Strip scroll offsets by workspace account: a strip replacing another for the same account continues from where it stood. */
-const stripOffsets = new WeakMap<WorkspaceWorkbenchAccount, number>()
-
 /** Move the strip to `left` at once, overriding the stylesheet's smooth `scroll-behavior` for this one call. */
 function jumpStripTo(element: HTMLElement, left: number): void {
   element.style.scrollBehavior = 'auto'
@@ -150,27 +132,15 @@ function activeChipScrollTarget(strip: HTMLElement, chip: HTMLElement): number {
 /**
  * Bring the active tab's chip into the strip's view whenever the active tab or
  * the row of tabs changes: a chip past the strip's edge scrolls to it on the
- * stylesheet's glide; one already in view moves nothing. A strip newly mounted
- * jumps to its account's recorded offset and glides only the remaining
- * distance, or jumps to the chip with no record, so a placement switch
- * continues where the other placement stood and a first placement never glides
- * from the row's start. The strip records its offset when it unmounts.
+ * stylesheet's glide; one already in view moves nothing. A newly mounted strip
+ * jumps straight to its chip, so it never glides in from the row's start.
  */
 function useActiveTabInView(
   strip: RefObject<HTMLDivElement | null>,
-  account: WorkspaceWorkbenchAccount | undefined,
   tabs: readonly WorkbenchTab[],
   activeTabId: string | null,
 ): void {
   const placed = useRef(false)
-  useLayoutEffect(() => {
-    if (account === undefined) return undefined
-    const element = strip.current
-    /* v8 ignore next -- the strip div is rendered unconditionally with the preview. */
-    if (element === null) return undefined
-    // Layout cleanup runs before React detaches the strip, so it still reads the live offset.
-    return () => { stripOffsets.set(account, element.scrollLeft) }
-  }, [strip, account])
   useLayoutEffect(() => {
     const element = strip.current
     /* v8 ignore next -- the strip div is rendered unconditionally with the preview. */
@@ -179,13 +149,11 @@ function useActiveTabInView(
     if (chip === null) return
     const first = !placed.current
     placed.current = true
-    const recorded = first && account !== undefined ? stripOffsets.get(account) : undefined
-    if (recorded !== undefined && recorded !== element.scrollLeft) jumpStripTo(element, recorded)
     const target = activeChipScrollTarget(element, chip)
     if (target === element.scrollLeft) return
-    if (first && recorded === undefined) jumpStripTo(element, target)
+    if (first) jumpStripTo(element, target)
     else element.scrollTo({ left: target })
-  }, [strip, account, tabs, activeTabId])
+  }, [strip, tabs, activeTabId])
 }
 
 /** Package-internal document-tab presentation, exported for direct component accounting. */
@@ -195,11 +163,9 @@ export function TabStrip(props: {
   onSelect: (id: string) => void
   onClose: (id: string) => void
   t: WorkbenchTranslate
-  /** Workspace account whose recorded strip offset a remounted strip continues; absent keeps the strip unrecorded. */
-  account?: WorkspaceWorkbenchAccount | undefined
 }) {
   const strip = useRef<HTMLDivElement | null>(null)
-  useActiveTabInView(strip, props.account, props.tabs, props.activeTabId)
+  useActiveTabInView(strip, props.tabs, props.activeTabId)
   return (
     <div ref={strip} className={css.tabStrip} role="tablist" tabIndex={-1} aria-label={props.t('workbench.tabsAria')}>
       {props.tabs.map((tab, index) => (
@@ -279,8 +245,6 @@ const EDITABLE_KINDS: ReadonlySet<WorkbenchTab['kind']> = new Set(['markdown', '
 export interface EditorSeat {
   /** Workspace owning the previewed documents. */
   workspaceId: string
-  /** Which placement this surface renders. */
-  placement: 'overlay' | 'in-column'
   /** Render the preview-document occupant for one document, or null while the hole is empty. */
   render: (owner: PreviewDocumentOwnerProps) => ReactNode
   /** Whether a document holds unsaved edits (the preview then shows the saved version with a notice). */
@@ -352,7 +316,6 @@ export function FilePreview({ tab, onDismiss, t, onFrameLoad, onOpenExternal, on
         kind: tab.kind as PreviewDocumentOwnerProps['kind'],
         ...(tab.language === undefined ? {} : { language: tab.language }),
         active: true,
-        placement: editor.placement,
         onDirtyChange: (dirty) => { editor.onDirtyChange(tab.path, dirty) },
         onSaved: () => { editor.onSaved(tab.path) },
         onRequestClose: () => { editor.onRequestClose(tab.path, tab.title) },
@@ -404,28 +367,6 @@ export function FilePreview({ tab, onDismiss, t, onFrameLoad, onOpenExternal, on
             </button>
           </div>
         )}
-        {tab.encoding !== undefined && (
-          <small>
-            {t('workbench.encodingLabel')}: {tab.encoding}
-            {tab.bom ? ' · BOM' : ''} · {tab.eol}
-          </small>
-        )}
-        {onReopenEncoding !== undefined && (
-          <select
-            className={css.encodingSelect}
-            aria-label={t('workbench.encodingReopen')}
-            value={tab.encodingSource === 'explicit' ? tab.encoding : ''}
-            onChange={(event) => {
-              onReopenEncoding(event.currentTarget.value === '' ? undefined : event.currentTarget.value)
-            }}
-          >
-            <option value="">{t('workbench.encodingAuto')}</option>
-            {REOPEN_ENCODINGS.map(entry => (
-              <option key={entry.value} value={entry.value}>{entry.label}</option>
-            ))}
-          </select>
-        )}
-        {tab.bytes !== undefined && <small>{tab.bytes.toLocaleString()} B</small>}
         {onOpenExternal !== undefined && tab.error === undefined && (
           <button
             type="button"
@@ -445,28 +386,51 @@ export function FilePreview({ tab, onDismiss, t, onFrameLoad, onOpenExternal, on
       )}
       <div className={css.previewBody}>{body}</div>
       {tab.truncated && <div className={css.previewNotice}>{t('workbench.previewTruncated')}</div>}
+      {/* The document facts sit on a status line under the body, where they
+          never compete with the path for the header's width. */}
+      {(tab.encoding !== undefined || onReopenEncoding !== undefined || tab.bytes !== undefined) && (
+        <div className={css.statusLine}>
+          {tab.encoding !== undefined && (
+            <small>
+              {t('workbench.encodingLabel')}: {tab.encoding}
+              {tab.bom ? ' · BOM' : ''} · {tab.eol}
+            </small>
+          )}
+          {onReopenEncoding !== undefined && (
+            <select
+              className={css.encodingSelect}
+              aria-label={t('workbench.encodingReopen')}
+              value={tab.encodingSource === 'explicit' ? tab.encoding : ''}
+              onChange={(event) => {
+                onReopenEncoding(event.currentTarget.value === '' ? undefined : event.currentTarget.value)
+              }}
+            >
+              <option value="">{t('workbench.encodingAuto')}</option>
+              {REOPEN_ENCODINGS.map(entry => (
+                <option key={entry.value} value={entry.value}>{entry.label}</option>
+              ))}
+            </select>
+          )}
+          {tab.bytes !== undefined && <small>{tab.bytes.toLocaleString()} B</small>}
+        </div>
+      )}
     </div>
   )
   return surface
 }
 
-/** Where the surface is mounted, which decides its geometry. */
-export type WorkbenchPreviewPlacement = 'overlay' | 'in-column'
-
-/** The preview surface: tab strip over one rendered document. */
+/** The document surface: tab strip over one rendered document. */
 export function WorkbenchPreview(props: {
   tabs: WorkbenchTab[]
   activeTabId: string | null
-  open: boolean
-  /** Identity of the visible owner, which restarts focus management on a switch. */
-  focusScopeKey?: string
-  /** Workspace account whose recorded strip offset the other placement's strip left; absent keeps the strip unrecorded. */
-  account?: WorkspaceWorkbenchAccount | undefined
-  /** Workspace-relative path used to hand the opener across placements. */
+  /** Workspace-relative path of the opener row, so focus can return to it after a dismiss. */
   focusReturnPath?: string
   /** Open the previewed file with the Host's default application; absent hides the action. */
   onOpenExternal?: () => void
-  placement: WorkbenchPreviewPlacement
+  /** Whether the workbench column shows beside the document view; with the toggle it seats the strip's leading control. */
+  workbenchOpen?: boolean
+  /** Show or hide the workbench column; absent renders no toggle. */
+  onToggleWorkbench?: () => void
   t: WorkbenchTranslate
   onSelect: (id: string) => void
   onClose: (id: string) => void
@@ -485,32 +449,26 @@ export function WorkbenchPreview(props: {
   const frameCleanups = useRef(new Map<HTMLIFrameElement, () => void>())
   const onDismiss = useRef(props.onDismiss)
   onDismiss.current = props.onDismiss
+  // The opener row is read when the surface mounts and unmounts; a later
+  // tab switch must not re-run the hand-off.
+  const returnPath = useRef(props.focusReturnPath)
+  returnPath.current = props.focusReturnPath
   const activeTab = props.tabs.find(tab => tab.id === props.activeTabId)
   const clearFrameListeners = (): void => {
     for (const cleanup of frameCleanups.current.values()) cleanup()
     frameCleanups.current.clear()
   }
   const bindFrame = (frame: HTMLIFrameElement): void => {
-    if (!props.open || ref.current?.contains(frame) !== true) return
+    if (ref.current?.contains(frame) !== true) return
     frameCleanups.current.get(frame)?.()
     try {
       const contentWindow = frame.contentWindow
       if (contentWindow === null) return
       const onFrameKeyDown = (event: KeyboardEvent): void => {
-        if (event.key === 'Escape') {
-          event.preventDefault()
-          event.stopImmediatePropagation()
-          onDismiss.current()
-          return
-        }
-        if (event.key !== 'Tab' || props.placement !== 'in-column') return
-        const panel = frame.closest<HTMLElement>('[data-preview-host]')
-        if (panel === null) return
-        const focusable = visibleFocusableDescendants(panel)
-        const index = focusable.indexOf(frame)
-        if (index === -1) return
+        if (event.key !== 'Escape') return
         event.preventDefault()
-        focusable[(index + (event.shiftKey ? -1 : 1) + focusable.length) % focusable.length]?.focus()
+        event.stopImmediatePropagation()
+        onDismiss.current()
       }
       contentWindow.addEventListener('keydown', onFrameKeyDown, true)
       frameCleanups.current.set(frame, () => { contentWindow.removeEventListener('keydown', onFrameKeyDown, true) })
@@ -522,23 +480,21 @@ export function WorkbenchPreview(props: {
   }
   useEffect(() => clearFrameListeners, [
     activeTab?.content, activeTab?.dataBase64, activeTab?.error, activeTab?.id,
-    activeTab?.kind, activeTab?.loading, activeTab?.mediaType, props.mode, props.open, props.placement,
+    activeTab?.kind, activeTab?.loading, activeTab?.mediaType, props.mode,
   ])
-  useLayoutEffect(() => { ref.current?.toggleAttribute('inert', !props.open) }, [props.open])
   useEffect(() => {
-    if (!props.open) return
     const panel = ref.current
     /* v8 ignore next -- the surface div is attached whenever this mounted component's effect runs. */
     if (panel === null) return
     const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    restoreFocus.current = focusTargetForPath(props.focusReturnPath)
+    restoreFocus.current = (returnPath.current === undefined ? null : focusTargetForPath(returnPath.current))
       ?? (active !== null && !panel.contains(active) ? active : null)
+    // The surface is new to the document, so focus always lands on its
+    // selected tab (the strip's own chip), never on a control it carried over.
     const focusable = visibleFocusableDescendants(panel)
-    if (active === null || !focusable.includes(active)) {
-      const selected = panel.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
-      const first = selected !== null && focusable.includes(selected) ? selected : focusable[0]
-      ;(first ?? panel).focus()
-    }
+    const selected = panel.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+    const first = selected !== null && focusable.includes(selected) ? selected : focusable[0]
+    ;(first ?? panel).focus()
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return
       // The preview-document occupant owns Escape while focus is inside it
@@ -548,8 +504,7 @@ export function WorkbenchPreview(props: {
       // the same ownership while it exists.
       if (event.target instanceof Element && event.target.closest('[data-workspace-editor], [data-workbench-create]') !== null) return
       event.preventDefault()
-      // The preview is nested inside the shell drawer on narrow screens. Stop
-      // its document listener from also closing the whole workbench.
+      // Stop the frame's own Escape listeners from also acting on the key.
       event.stopImmediatePropagation()
       onDismiss.current()
     }
@@ -561,41 +516,44 @@ export function WorkbenchPreview(props: {
       const target = restoreFocus.current
       restoreFocus.current = null
       if (target !== null && canRestoreFocus(target)) target.focus()
-      else if (
-        target !== null
-        && target.isConnected
-        && props.focusReturnPath !== undefined
-        && target.closest('[inert]') === null
-      ) {
-        // Keep the logical opener for the next placement to restore after its
-        // navigation surface becomes visible again.
+      else if (target !== null && target.isConnected && returnPath.current !== undefined && target.closest('[inert]') === null) {
+        // The opener row is mounted but not focusable yet (its directory is
+        // collapsed or loading): leave focus where it is rather than jump.
       } else if (target !== null || (document.activeElement instanceof HTMLElement && panel.contains(document.activeElement))) {
         visibleFocusableDescendants(document.body).find(element => !panel.contains(element))?.focus()
       }
     }
-  }, [props.focusScopeKey, props.open, props.placement])
-  const surface = (
+  }, [])
+  return (
     <div
       ref={ref}
       data-preview-host
-      className={clsx(
-        css.host,
-        props.placement === 'in-column' && css.docked,
-        !props.open && css.hidden,
-      )}
-      role={props.open ? 'region' : undefined}
+      className={css.host}
+      role="region"
       aria-label={props.t('workbench.previewAria')}
-      aria-hidden={props.open ? undefined : true}
-      tabIndex={props.open ? -1 : undefined}
+      tabIndex={-1}
     >
-      <TabStrip
-        tabs={props.tabs}
-        activeTabId={props.activeTabId}
-        t={props.t}
-        onSelect={props.onSelect}
-        onClose={props.onClose}
-        account={props.account}
-      />
+      <div className={css.stripRow}>
+        {props.onToggleWorkbench !== undefined && (
+          <button
+            type="button"
+            className={css.treeToggle}
+            aria-label={props.t('workbench.treeToggle')}
+            aria-pressed={props.workbenchOpen === true}
+            title={props.t('workbench.treeToggle')}
+            onClick={props.onToggleWorkbench}
+          >
+            <IconFolderOpen16 />
+          </button>
+        )}
+        <TabStrip
+          tabs={props.tabs}
+          activeTabId={props.activeTabId}
+          t={props.t}
+          onSelect={props.onSelect}
+          onClose={props.onClose}
+        />
+      </div>
       <FilePreview
         tab={activeTab}
         t={props.t}
@@ -613,7 +571,4 @@ export function WorkbenchPreview(props: {
       />
     </div>
   )
-  return props.placement === 'overlay'
-    ? <div className={css.overlayClip}>{surface}</div>
-    : surface
 }

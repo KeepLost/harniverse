@@ -1,10 +1,20 @@
 - region "Workspace file preview":
+  - button "Workspace file tree" [pressed]:
+    - img
   - tablist "Open workspace files":
     - tab "README.md" [selected]
     - button "Close README.md":
       - img
   - tabpanel "README.md":
-    - text: "⁨README.md⁩ Encoding: utf-8 · LF"
+    - text: ⁨README.md⁩
+    - button "Open this file in the default application":
+      - img
+    - button "Close file preview":
+      - img
+    - article:
+      - heading "Workbench E2E" [level=1]
+      - paragraph: Authenticated preview.
+    - text: "Encoding: utf-8 · LF"
     - combobox "Reopen with encoding":
       - option "Auto-detect" [selected]
       - option "UTF-8"
@@ -16,10 +26,3 @@
       - option "Windows-1251"
       - option "Windows-1252"
     - text: 40 B
-    - button "Open this file in the default application":
-      - img
-    - button "Close file preview":
-      - img
-    - article:
-      - heading "Workbench E2E" [level=1]
-      - paragraph: Authenticated preview.

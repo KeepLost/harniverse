@@ -87,3 +87,9 @@ export interface WorkspaceFileCreateResult {
   /** Acknowledgment that a new entry now exists at the requested path. */
   readonly created: true
 }
+
+/** Result of one rename or move of a file or directory; the entry moved and the source is gone before the ack. */
+export interface WorkspaceFileRenameResult {
+  /** Acknowledgment that the entry now lives at the destination path. */
+  readonly renamed: true
+}

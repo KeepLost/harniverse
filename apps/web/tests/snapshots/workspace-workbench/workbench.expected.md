@@ -34,16 +34,30 @@
         - img
         - img
         - text: .git
-      - button "docs":
+      - button "Open “.git” in the file manager":
+        - img
+      - button "Folder actions for “.git”":
+        - img
+      - button "manual":
         - img
         - img
-        - text: docs
+        - text: manual
+      - button "Open “manual” in the file manager":
+        - img
+      - button "Folder actions for “manual”":
+        - img
       - button "TS added.ts"
       - button "Open “added.ts” in the default application":
         - img
-      - button "MD README.md"
-      - button "Open “README.md” in the default application":
+      - button "File actions for “added.ts”":
+        - img
+      - button "MD HANDBOOK.md"
+      - button "Open “HANDBOOK.md” in the default application":
+        - img
+      - button "File actions for “HANDBOOK.md”":
         - img
       - button "TS tracked.ts"
       - button "Open “tracked.ts” in the default application":
+        - img
+      - button "File actions for “tracked.ts”":
         - img

@@ -4234,6 +4234,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'workspaceId', description: 'registered Workspace owning the path.' }, { name: 'path', description: 'workspace-relative directory path.' }, { name: 'signal', description: 'request cancellation.' }],
         returns: 'an ack that a new directory exists at the path.',
       },
+      {
+        signature: '@Remote({ exportName: \'rename\', requiredCapability: \'harniverse.operate\' }) async rename(workspaceId: WorkspaceId, path: string, newPath: string, signal: AbortSignal): Promise<WorkspaceFileRenameResult>',
+        description: 'Rename or move one regular file or one directory (`harniverse.operate`). The source resolves through the editing Remote\'s canonical rules; the destination resolves through the exclusive-create rules (absent intermediate directories are created one validated segment at a time, and an existing entry of any kind refuses with `exists`). The move is one byte-level rename, so the entry\'s bytes, mode, and inode carry over — a binary file moves like a text file — and a directory cannot move into its own subtree. A rename records no Agent observation and injects no notice.',
+        parameters: [{ name: 'workspaceId', description: 'registered Workspace owning both paths.' }, { name: 'path', description: 'workspace-relative source path.' }, { name: 'newPath', description: 'workspace-relative destination path.' }, { name: 'signal', description: 'request cancellation; checked before the move.' }],
+        returns: 'an ack that the entry exists at the destination and no longer at the source.',
+      },
     ],
   },
   {
@@ -8812,6 +8818,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkspaceFileOpenResult',
     declaration: 'export interface WorkspaceFileOpenResult {\n    readonly content: string;\n    readonly version: string;\n    readonly bytes: number;\n    readonly encoding: string;\n    readonly encodingSource: WorkspaceFileEncodingSource;\n    readonly bom: boolean;\n    readonly eol: \'LF\' | \'CRLF\';\n}',
+  },
+  {
+    name: 'WorkspaceFileRenameResult',
+    declaration: 'export interface WorkspaceFileRenameResult {\n    readonly renamed: true;\n}',
   },
   {
     name: 'WorkspaceFilesApi',

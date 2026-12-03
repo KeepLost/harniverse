@@ -1,10 +1,10 @@
 /**
  * Workspace editor plugin, browser half. Registers the CodeMirror document
- * occupant into ui-workspace's two preview-document holes through
- * `slots.inject()`: the ui-workspace entries may activate later or replace
- * their declarations (machine switches re-register them), and the editor
- * follows those declaration lifetimes while its draft store — created once
- * in this apply — survives them. Wire traffic rides the typed
+ * occupant into ui-workspace's preview-document hole through
+ * `slots.inject()`: the ui-workspace entry may activate later or replace its
+ * declaration (machine switches re-register it), and the editor follows that
+ * declaration lifetime while its draft store — created once in this apply —
+ * survives it. Wire traffic rides the typed
  * workspaceFileWrite Remote over the shared `/api` channel; saves never pass
  * any request fence. Export discipline: packages/client/AGENTS.md.
  */
@@ -12,7 +12,7 @@ import type { ClientContext, WorkspaceFileWatch } from '@deepseek-ai/dsh-client-
 import type { ConnectionHandle, WorkspaceId } from '@deepseek-ai/dsh-api-remotes/client'
 // Type-only: pulls the locale plugin's Context merge (ctx.locale).
 import type {} from '@deepseek-ai/dsh-client-locale/client'
-// Type-only: the preview-document holes' owner contract and SlotMap merge.
+// Type-only: the preview-document hole's owner contract and SlotMap merge.
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import { WorkspaceEditorController } from './editor-controller.ts'
 import type { WorkspaceEditorWire } from './editor-controller.ts'
@@ -121,20 +121,9 @@ export function apply(ctx: ClientContext): void {
     }
   }
 
-  // Both declaration lifetimes must be live before the pair installs; the
-  // generator makes the two registrations one transactional effect, and
-  // either declaration collapsing rolls both back together.
-  ctx.slots.inject('workbench.preview.document', () =>
-    ctx.slots.inject('shell.overlay.preview.document', function* () {
-      yield ctx.slots.register({
-        name: 'workbench.preview.document',
-        inject: injected,
-        locale: NS,
-      }, WorkspaceEditorDocument)
-      yield ctx.slots.register({
-        name: 'shell.overlay.preview.document',
-        inject: injected,
-        locale: NS,
-      }, WorkspaceEditorDocument)
-    }))
+  ctx.slots.inject('workbench.preview.document', () => ctx.slots.register({
+    name: 'workbench.preview.document',
+    inject: injected,
+    locale: NS,
+  }, WorkspaceEditorDocument))
 }

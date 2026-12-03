@@ -1,23 +1,21 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import { WorkbenchPreview } from '../src/client/WorkbenchPreview.tsx'
-import type { WorkspaceWorkbenchProps } from '../src/client/contract/slots.ts'
+import type { WorkspaceDocumentProps } from '../src/client/contract/slots.ts'
 import { zh } from '../src/client/locales.ts'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
-const t: WorkspaceWorkbenchProps['t'] = makeTranslate(zh, commonZh)
+const t: WorkspaceDocumentProps['t'] = makeTranslate(zh, commonZh)
 const htmlTab = { id: 'page', path: 'page.html', title: 'page.html', kind: 'html' as const, loading: false, content: '<h1>frame body</h1>' }
 
 function previewProps(overrides: Partial<Parameters<typeof WorkbenchPreview>[0]> = {}) {
   return {
     tabs: [htmlTab],
     activeTabId: 'page',
-    open: true,
-    placement: 'in-column' as const,
     t,
     onSelect: vi.fn(),
     onClose: vi.fn(),
@@ -33,45 +31,29 @@ const frameKeyDown = (frame: HTMLIFrameElement, key: string, shiftKey = false): 
 }
 
 describe('WorkbenchPreview frame focus fence', () => {
-  it('dismisses on frame Escape and cycles panel focus with Tab in both directions', () => {
+  it('dismisses on frame Escape, lets Tab follow the browser order, and binds only frames inside the panel', () => {
     const onDismiss = vi.fn()
     const view = render(<WorkbenchPreview {...previewProps({ onDismiss })} />)
-    const panel = view.getByRole('region', { name: '工作区文件预览' })
     const frame = view.container.querySelector('iframe[title="page.html"]') as HTMLIFrameElement
     fireEvent.load(frame)
 
     expect(frameKeyDown(frame, 'a')).toBe(true)
     expect(onDismiss).not.toHaveBeenCalled()
-
-    const hidden = document.createElement('button')
-    hidden.type = 'button'
-    hidden.style.display = 'none'
-    panel.append(hidden)
-
-    const tabButton = within(panel).getByRole('tab', { name: 'page.html' })
-    const closeButton = within(panel).getByRole('button', { name: '关闭文件预览' })
-    expect(frameKeyDown(frame, 'Tab')).toBe(false)
-    expect(document.activeElement).toBe(tabButton)
-    expect(frameKeyDown(frame, 'Tab', true)).toBe(false)
-    expect(document.activeElement).toBe(closeButton)
-    expect(hidden).toBeTruthy()
+    // The document view is no modal: Tab inside the frame follows the
+    // browser's own order instead of being cycled inside the panel.
+    expect(frameKeyDown(frame, 'Tab')).toBe(true)
+    expect(frameKeyDown(frame, 'Tab', true)).toBe(true)
+    expect(onDismiss).not.toHaveBeenCalled()
 
     fireEvent.load(frame)
     expect(frameKeyDown(frame, 'Escape')).toBe(false)
     expect(onDismiss).toHaveBeenCalledOnce()
 
-    frame.style.display = 'none'
-    expect(frameKeyDown(frame, 'Tab')).toBe(true)
-    expect(document.activeElement).toBe(closeButton)
-    frame.style.display = ''
-
-    panel.removeAttribute('data-preview-host')
-    expect(frameKeyDown(frame, 'Tab')).toBe(true)
-    expect(document.activeElement).toBe(closeButton)
-    panel.setAttribute('data-preview-host', '')
-
+    // A frame outside the panel is never bound: a late load after a move
+    // leaves the frame's keys to the browser.
     document.body.append(frame)
     fireEvent.load(frame)
+    expect(frameKeyDown(frame, 'Escape')).toBe(true)
 
     view.unmount()
     frameKeyDown(frame, 'Escape')
@@ -79,17 +61,14 @@ describe('WorkbenchPreview frame focus fence', () => {
     frame.remove()
   })
 
-  it('ignores frame keys for overlay placement, closed previews, and opaque or missing content windows', () => {
+
+  it('ignores frame keys of opaque or missing content windows', () => {
     const onDismiss = vi.fn()
-    const view = render(<WorkbenchPreview {...previewProps({ onDismiss, placement: 'overlay' })} />)
+    const view = render(<WorkbenchPreview {...previewProps({ onDismiss })} />)
     const frame = view.container.querySelector('iframe[title="page.html"]') as HTMLIFrameElement
     fireEvent.load(frame)
-    expect(frameKeyDown(frame, 'Tab')).toBe(true)
     expect(frameKeyDown(frame, 'Escape')).toBe(false)
     expect(onDismiss).toHaveBeenCalledOnce()
-
-    view.rerender(<WorkbenchPreview {...previewProps({ onDismiss, placement: 'overlay', open: false })} />)
-    fireEvent.load(frame)
     view.unmount()
 
     const contentWindowGetter = vi.spyOn(HTMLIFrameElement.prototype, 'contentWindow', 'get')
@@ -105,6 +84,7 @@ describe('WorkbenchPreview frame focus fence', () => {
     expect(onDismiss).toHaveBeenCalledOnce()
     binding.unmount()
   })
+
 
   it('binds pdf frame keys after the object URL resolves', async () => {
     vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn(() => 'blob:manual'), revokeObjectURL: vi.fn() })
@@ -125,6 +105,28 @@ describe('WorkbenchPreview frame focus fence', () => {
   })
 })
 
+describe('WorkbenchPreview workbench toggle', () => {
+  it('seats a pressed toggle beside the tab strip and reports the toggles', () => {
+    const onToggleWorkbench = vi.fn()
+    const view = render(<WorkbenchPreview {...previewProps({ workbenchOpen: true, onToggleWorkbench })} />)
+    const toggle = view.getByRole('button', { name: '工作区文件树' })
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    // The toggle leads the strip, outside the tablist itself.
+    const strip = view.getByRole('tablist', { name: '已打开的工作区文件' })
+    expect(strip.contains(toggle)).toBe(false)
+    expect(toggle.compareDocumentPosition(strip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    fireEvent.click(toggle)
+    expect(onToggleWorkbench).toHaveBeenCalledOnce()
+    view.rerender(<WorkbenchPreview {...previewProps({ workbenchOpen: false, onToggleWorkbench })} />)
+    expect(view.getByRole('button', { name: '工作区文件树' }).getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('renders no toggle without a toggle callback', () => {
+    const view = render(<WorkbenchPreview {...previewProps({ workbenchOpen: true })} />)
+    expect(view.queryByRole('button', { name: '工作区文件树' })).toBeNull()
+  })
+})
+
 describe('WorkbenchPreview focus management', () => {
   it('focuses the panel itself when no tab or focusable element exists and ignores non-Escape keys', async () => {
     const onDismiss = vi.fn()
@@ -138,7 +140,7 @@ describe('WorkbenchPreview focus management', () => {
     expect(onDismiss).toHaveBeenCalledOnce()
   })
 
-  it('keeps a hidden opener for a later placement instead of stealing focus', async () => {
+  it('leaves focus where it is on unmount while the opener row stays unrenderable', async () => {
     const opener = document.createElement('button')
     opener.type = 'button'
     opener.dataset.workbenchFocusPath = 'docs/page.html'
@@ -146,28 +148,48 @@ describe('WorkbenchPreview focus management', () => {
     document.body.append(opener)
 
     const view = render(
-      <WorkbenchPreview {...previewProps({ placement: 'overlay', focusReturnPath: 'docs/page.html' })} />,
+      <WorkbenchPreview {...previewProps({ focusReturnPath: 'docs/page.html' })} />,
     )
     await waitFor(() => { expect(view.getByRole('region', { name: '工作区文件预览' })).toBeTruthy() })
-    view.rerender(
-      <WorkbenchPreview {...previewProps({ placement: 'overlay', focusReturnPath: 'docs/page.html', open: false })} />,
-    )
-    await waitFor(() => { expect(view.container.querySelector('[inert]')).toBeTruthy() })
-    expect(document.activeElement).not.toBe(opener)
+    // The opener row exists but is hidden: leaving the view does not jump
+    // focus to it.
     view.unmount()
+    expect(document.activeElement).not.toBe(opener)
 
     opener.hidden = false
     opener.style.display = 'none'
     const second = render(
-      <WorkbenchPreview {...previewProps({ placement: 'overlay', focusReturnPath: 'docs/page.html' })} />,
+      <WorkbenchPreview {...previewProps({ focusReturnPath: 'docs/page.html' })} />,
     )
     await waitFor(() => { expect(second.getByRole('region', { name: '工作区文件预览' })).toBeTruthy() })
-    second.rerender(
-      <WorkbenchPreview {...previewProps({ placement: 'overlay', focusReturnPath: 'docs/page.html', open: false })} />,
-    )
-    expect(document.activeElement).not.toBe(opener)
     second.unmount()
+    expect(document.activeElement).not.toBe(opener)
     opener.remove()
+  })
+
+
+  it('parks focus on the first visible focusable outside the panel, skipping hidden, inert, and aria-hidden elements', async () => {
+    const make = (attributes: Record<string, string>): HTMLButtonElement => {
+      const element = document.createElement('button')
+      element.type = 'button'
+      for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value)
+      document.body.append(element)
+      return element
+    }
+    const hidden = make({ hidden: '' })
+    const ariaHidden = make({ 'aria-hidden': 'true' })
+    const displayNone = make({})
+    displayNone.style.display = 'none'
+    const inert = make({ inert: '' })
+    const visibilityHidden = make({})
+    visibilityHidden.style.visibility = 'hidden'
+    const reachable = make({})
+
+    const view = render(<WorkbenchPreview {...previewProps()} />)
+    await waitFor(() => { expect(view.getByRole('region', { name: '工作区文件预览' })).toBeTruthy() })
+    view.unmount()
+    expect(document.activeElement).toBe(reachable)
+    for (const element of [hidden, ariaHidden, displayNone, inert, visibilityHidden, reachable]) element.remove()
   })
 
   it('leaves focus alone when no restore target exists and focus sits outside the panel', async () => {
@@ -179,20 +201,17 @@ describe('WorkbenchPreview focus management', () => {
     expect(activeElementDescriptor).toBeDefined()
     Object.defineProperty(document, 'activeElement', { ...activeElementDescriptor!, get: () => null, configurable: true })
     const view = render(
-      <WorkbenchPreview {...previewProps({ placement: 'overlay', focusReturnPath: 'ghost' })} />,
+      <WorkbenchPreview {...previewProps({ focusReturnPath: 'ghost' })} />,
     )
     delete (document as { activeElement?: unknown }).activeElement
 
     await waitFor(() => { expect(view.getByRole('region', { name: '工作区文件预览' })).toBeTruthy() })
     outside.focus()
-    view.rerender(
-      <WorkbenchPreview {...previewProps({ placement: 'overlay', focusReturnPath: 'ghost', open: false })} />,
-    )
-    await waitFor(() => { expect(view.container.querySelector('[inert]')).toBeTruthy() })
-    expect(document.activeElement).toBe(outside)
     view.unmount()
+    expect(document.activeElement).toBe(outside)
     outside.remove()
   })
+
 })
 
 describe('WorkbenchPreview encoding surface', () => {

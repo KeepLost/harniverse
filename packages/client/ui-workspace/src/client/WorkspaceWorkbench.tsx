@@ -8,10 +8,11 @@ import {
   IconSearchOutline16, IconSettingsOutline16,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {
-  IWorkspaces, WorkspaceFileEntry, WorkspaceGitCommit, WorkspaceGitCommitFile, WorkspaceGitCommitRef,
+  SessionId, WorkspaceFileEntry, WorkspaceGitCommit, WorkspaceGitCommitFile, WorkspaceGitCommitRef,
 } from '@deepseek-ai/dsh-client-runtime/client'
+import type { ContextMenuBindings, ContextMenuTarget, UseContextMenu } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import { ChangeFeed, resolveWorkspacePath } from '@deepseek-ai/dsh-client-runtime/client'
-import type { PreviewDocumentOwnerProps, WorkspacePreviewOverlayProps, WorkspaceWorkbenchProps } from './contract/slots.ts'
+import type { WorkspaceWorkbenchProps } from './contract/slots.ts'
 import type {
   WorkbenchCommitFiles, WorkbenchDirectory, WorkbenchGitArea, WorkbenchSearch, WorkbenchSection,
   WorkbenchTab,
@@ -21,12 +22,92 @@ import {
   GRAPH_SWIMLANE_HEIGHT, commitGraphPlaceholderShapes, commitGraphRowShapes, layoutCommitGraph,
 } from './git-graph.ts'
 import type { CommitGraphRow } from './git-graph.ts'
-import { WorkbenchPreview } from './WorkbenchPreview.tsx'
-import type { EditorSeat } from './WorkbenchPreview.tsx'
+import { useWorkbenchAccount } from './workbench-account.ts'
+import { basename, fileTabId, parentDirectory } from './workbench-tab.ts'
+import { focusTargetForPath } from './workbench-focus.ts'
+import { useRequestFence } from './use-request-fence.ts'
 import css from './WorkspaceWorkbench.module.css'
 
 type WorkbenchTranslate = WorkspaceWorkbenchProps['t']
-type TextRead = Awaited<ReturnType<IWorkspaces['readFile']>>
+
+/** One tree row's menu target: the current Session plus the entry's kind and workspace-relative path. */
+type EntryTarget = Extract<ContextMenuTarget, { kind: 'file' | 'directory' }>
+
+/** The entry kinds the tree operates on through the menu. */
+type EntryKind = EntryTarget['kind']
+
+/**
+ * Inline tree-row input for renaming one file or directory, VS Code
+ * explorer style: a file's name is selected up to its extension, a
+ * directory's whole.
+ */
+function TreeRenameInput(props: {
+  kind: EntryKind
+  name: string
+  busy: boolean
+  error?: string
+  inset: number
+  t: WorkbenchTranslate
+  onSubmit: (value: string) => void
+  onCancel: () => void
+}) {
+  const [value, setValue] = useState(props.name)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const cancelled = useRef(false)
+  useEffect(() => {
+    const input = inputRef.current
+    /* v8 ignore next -- the input is attached whenever this mounted component's effect runs. */
+    if (input === null) return
+    input.focus()
+    const dot = props.kind === 'file' ? props.name.lastIndexOf('.') : -1
+    input.setSelectionRange(0, dot > 0 ? dot : props.name.length)
+  }, [])
+  const submit = (): void => {
+    /* v8 ignore next -- a busy input is disabled, so no commit gesture reaches it. */
+    if (props.busy) return
+    const next = value.trim()
+    if (next === '' || next === props.name) {
+      cancelled.current = true
+      props.onCancel()
+      return
+    }
+    props.onSubmit(next)
+  }
+  return (
+    <div className={css.treeCreate} style={{ paddingLeft: `${String(props.inset)}px` }}>
+      <input
+        ref={inputRef}
+        type="text"
+        className={css.treeCreateInput}
+        value={value}
+        placeholder={props.t(props.kind === 'file' ? 'workbench.createFileName' : 'workbench.createFolderName')}
+        aria-label={props.t('workbench.renameAria', { name: props.name })}
+        disabled={props.busy}
+        spellCheck={false}
+        autoComplete="off"
+        onChange={(event) => { setValue(event.currentTarget.value) }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault()
+            submit()
+          } else if (event.key === 'Escape') {
+            event.preventDefault()
+            // The inline input owns Escape while it exists (the create
+            // input's marker tells the frame's dismissal layers so): stopping
+            // the native propagation keeps them from also reacting.
+            event.stopPropagation()
+            cancelled.current = true
+            props.onCancel()
+          }
+        }}
+        onBlur={() => { if (!cancelled.current) submit() }}
+        data-workbench-create
+      />
+      {props.busy && <span className={css.treeCreateStatus}>{props.t('workbench.renameBusy')}</span>}
+      {props.error !== undefined && <div className={css.navError} role="alert">{props.error}</div>}
+    </div>
+  )
+}
 
 /** Section tabs in render order; the glyph is the affordance on a narrow region. */
 const SECTIONS: ReadonlyArray<{ section: WorkbenchSection; labelKey: 'workbench.files' | 'workbench.search' | 'workbench.changes' }> = [
@@ -48,37 +129,10 @@ const GIT_HISTORY_PAGE = 50
  */
 const GIT_HISTORY_MAX = 500
 
-function basename(path: string): string {
-  /* v8 ignore next -- split always returns at least one element, including for an empty string. */
-  return path.split('/').pop() ?? path
-}
-
-/** Tab id the workbench gives one opened file. */
-function fileTabId(path: string): string {
-  return `file:${path}`
-}
-
-/** The tab a finished text read of one file yields, with the decode facts the read reported. */
-function readTab(path: string, value: TextRead): WorkbenchTab {
-  const descriptor = previewType(path)
-  return {
-    id: fileTabId(path), path, title: basename(path), kind: descriptor.kind, loading: false,
-    ...(descriptor.language === undefined ? {} : { language: descriptor.language }),
-    content: value.content, bytes: value.bytes, truncated: value.truncated,
-    encoding: value.encoding, encodingSource: value.encodingSource, bom: value.bom, eol: value.eol,
-  }
-}
-
 function extension(path: string): string {
   const name = basename(path)
   const index = name.lastIndexOf('.')
   return index === -1 ? '' : name.slice(index + 1).toLowerCase()
-}
-
-/** Directory-prefix of one tree path: `a/b/c.md` yields `a/b`, a root file yields `''`. */
-function parentDirectory(path: string): string {
-  const index = path.lastIndexOf('/')
-  return index === -1 ? '' : path.slice(0, index)
 }
 
 /** Inline tree-row input for exclusive file/folder creation, VS Code explorer style. */
@@ -163,55 +217,6 @@ export function globPatterns(field: string): string[] {
   return patterns
 }
 
-type RequestRunner = <T>(
-  request: (signal: AbortSignal) => Promise<T>,
-  accept: (value: T) => void,
-  reject: (error: string) => void,
-  resource: string,
-) => () => void
-
-/** Abort superseded resource requests and reject every result from an older Workspace generation. */
-function useRequestFence(workspaceId: string | undefined): RequestRunner {
-  const generation = useRef(0)
-  const active = useRef(new Set<AbortController>())
-  const byResource = useRef(new Map<string, AbortController>())
-  useEffect(() => {
-    generation.current++
-    return () => {
-      generation.current++
-      for (const controller of active.current) controller.abort()
-      active.current.clear()
-      byResource.current.clear()
-    }
-  }, [workspaceId])
-  return useCallback(<T,>(
-    request: (signal: AbortSignal) => Promise<T>,
-    accept: (value: T) => void,
-    reject: (error: string) => void,
-    resource: string,
-  ) => {
-    byResource.current.get(resource)?.abort()
-    const controller = new AbortController()
-    const started = generation.current
-    active.current.add(controller)
-    byResource.current.set(resource, controller)
-    void request(controller.signal).then((value) => {
-      if (!controller.signal.aborted && generation.current === started) accept(value)
-    }).catch((error: unknown) => {
-      if (controller.signal.aborted || generation.current !== started) return
-      reject(error instanceof Error ? error.message : String(error))
-    }).finally(() => {
-      active.current.delete(controller)
-      if (byResource.current.get(resource) === controller) byResource.current.delete(resource)
-    })
-    return () => {
-      controller.abort()
-      active.current.delete(controller)
-      if (byResource.current.get(resource) === controller) byResource.current.delete(resource)
-    }
-  }, [])
-}
-
 /** Package-internal recursive directory presentation, exported for direct component accounting. */
 export function DirectoryChildren(props: {
   path: string
@@ -223,6 +228,14 @@ export function DirectoryChildren(props: {
   canOpenPath: boolean
   /** Pending inline creation inside this tree, when its directory is the target. */
   createDraft?: { directoryPath: string; mode: 'file' | 'directory'; busy: boolean; error?: string }
+  /** Pending inline rename inside this tree, when its entry is the target. */
+  renameDraft?: { path: string; kind: EntryKind; busy: boolean; error?: string }
+  /** Current Session, which with a path forms a row's menu target; absent binds no menu. */
+  sessionId?: SessionId
+  /** Context-menu gesture bindings of the context-menu plugin; absent binds no menu. */
+  menu?: ContextMenuBindings
+  /** Render the shared menu button for one file or directory row; absent renders none. */
+  renderMenuButton?: (target: EntryTarget, name: string) => ReactNode
   t: WorkbenchTranslate
   onToggle: (path: string) => void
   onOpen: (entry: WorkspaceFileEntry) => void
@@ -230,6 +243,10 @@ export function DirectoryChildren(props: {
   onOpenExternal: (entry: WorkspaceFileEntry) => void
   onCreateSubmit: (name: string) => void
   onCreateCancel: () => void
+  /** Commit the new name (or relative path) of the file being renamed; required while a rename draft shows. */
+  onRenameSubmit?: (oldPath: string, value: string) => void
+  /** Withdraw the pending rename; required while a rename draft shows. */
+  onRenameCancel?: () => void
 }) {
   const directory = props.directories[props.path]
   const draft = props.createDraft?.directoryPath === props.path ? props.createDraft : undefined
@@ -256,44 +273,77 @@ export function DirectoryChildren(props: {
       {directory.entries.map((entry) => {
         // 22px per level, matching the sidebar tree (16px slot + 6px gap).
         const inset = { paddingLeft: `${String(8 + props.depth * 22)}px` }
-        if (entry.kind === 'directory') {
-          const open = props.expanded[entry.path] === true
+        if (entry.kind !== 'file' && entry.kind !== 'directory') {
+          return <div key={entry.path} className={css.inertRow} style={inset} title={props.t('workbench.directoryUnsupported')}>{entry.name}</div>
+        }
+        const kind: EntryKind = entry.kind
+        const open = props.expanded[entry.path] === true
+        if (props.renameDraft?.path === entry.path && props.renameDraft.kind === kind) {
+          const draft = props.renameDraft
           return (
             <div key={entry.path}>
-              <button type="button" className={css.treeRow} style={inset} aria-expanded={open} onClick={() => { props.onToggle(entry.path) }}>
-                <span className={css.treeGlyph}>{open ? <IconChevronDownOutline14 /> : <IconChevronRightOutline14 />}</span>
-                <span className={css.treeGlyph}>{open ? <IconFolderOpen16 /> : <IconFolderClose16 />}</span>
-                <span>{entry.name}</span>
-              </button>
-              {open && <DirectoryChildren {...props} path={entry.path} depth={props.depth + 1} />}
+              <TreeRenameInput
+                kind={kind}
+                name={entry.name}
+                busy={draft.busy}
+                {...(draft.error === undefined ? {} : { error: draft.error })}
+                inset={8 + props.depth * 22}
+                t={props.t}
+                onSubmit={(value) => { props.onRenameSubmit?.(entry.path, value) }}
+                onCancel={() => { props.onRenameCancel?.() }}
+              />
+              {kind === 'directory' && open && <DirectoryChildren {...props} path={entry.path} depth={props.depth + 1} />}
             </div>
           )
         }
-        if (entry.kind !== 'file') {
-          return <div key={entry.path} className={css.inertRow} style={inset} title={props.t('workbench.directoryUnsupported')}>{entry.name}</div>
-        }
+        // Right-click, the menu key, and the row's own button all address the
+        // entry through the context-menu plugin; without a Session or the
+        // plugin the row keeps only its click.
+        const target: EntryTarget | undefined = props.sessionId === undefined
+          ? undefined
+          : { kind, value: { sessionId: props.sessionId, path: entry.path } }
+        const menu = target === undefined || props.menu === undefined ? {} : props.menu.getTriggerProps(target)
+        const active = kind === 'file' && props.activePath === entry.path
         return (
-          <div key={entry.path} className={css.treeRowWrap}>
-            <button
-              type="button"
-              className={css.treeRow}
-              style={inset}
-              data-workbench-focus-path={entry.path}
-              data-active={props.activePath === entry.path || undefined}
-              aria-current={props.activePath === entry.path ? 'page' : undefined}
-              onClick={() => { props.onOpen(entry) }}
-            >
-              <span className={clsx(css.treeGlyph, css.fileGlyph)}>{extension(entry.path).slice(0, 3).toUpperCase() || 'TXT'}</span>
-              <span>{entry.name}</span>
-            </button>
-            {props.canOpenPath && (
+          <div key={entry.path}>
+            <div className={css.treeRowWrap}>
               <button
                 type="button"
-                className={css.treeRowAction}
-                aria-label={props.t('workbench.openExternal', { name: entry.name })}
-                onClick={() => { props.onOpenExternal(entry) }}
-              ><IconRightUpOutline16 size={14} /></button>
-            )}
+                className={css.treeRow}
+                style={inset}
+                data-workbench-focus-path={entry.path}
+                data-active={active || undefined}
+                aria-current={active ? 'page' : undefined}
+                {...(kind === 'directory' ? { 'aria-expanded': open } : {})}
+                onClick={() => {
+                  if (kind === 'directory') props.onToggle(entry.path)
+                  else props.onOpen(entry)
+                }}
+                {...menu}
+              >
+                {kind === 'directory'
+                  ? (
+                    <>
+                      <span className={css.treeGlyph}>{open ? <IconChevronDownOutline14 /> : <IconChevronRightOutline14 />}</span>
+                      <span className={css.treeGlyph}>{open ? <IconFolderOpen16 /> : <IconFolderClose16 />}</span>
+                    </>
+                  )
+                  : <span className={clsx(css.treeGlyph, css.fileGlyph)}>{extension(entry.path).slice(0, 3).toUpperCase() || 'TXT'}</span>}
+                <span>{entry.name}</span>
+              </button>
+              <span className={css.treeRowActions}>
+                {props.canOpenPath && (
+                  <button
+                    type="button"
+                    className={css.treeRowAction}
+                    aria-label={props.t(kind === 'file' ? 'workbench.openExternal' : 'workbench.openExternalDirectory', { name: entry.name })}
+                    onClick={() => { props.onOpenExternal(entry) }}
+                  ><IconRightUpOutline16 size={14} /></button>
+                )}
+                {target !== undefined && props.renderMenuButton?.(target, entry.name)}
+              </span>
+            </div>
+            {kind === 'directory' && open && <DirectoryChildren {...props} path={entry.path} depth={props.depth + 1} />}
           </div>
         )
       })}
@@ -641,94 +691,66 @@ export function ChangesPanel(props: {
   )
 }
 
-/** Editor-occupant seat plus the dirty-document guard shared by both preview placements. */
-interface PreviewDocumentGuard {
-  /** The seat threaded into the preview; undefined while no Workspace resolves or the hole is unoccupied. */
-  seat: EditorSeat | undefined
-  /** Whether closing one document may proceed; a dirty document confirms first. */
-  confirmPath: (path: string | undefined, title: string) => boolean
-  /** Dismiss the preview; a dirty active document confirms first. */
-  guardedDismiss: (active: WorkbenchTab | undefined) => void
-}
-
 /**
- * Gate every close path behind one confirmation over the Workspace account's
- * unsaved-edit facts. The facts live in the shared store, so both placements
- * agree on them and they stand while the occupant is unmounted (Preview mode,
- * another tab, the other placement).
+ * The Workspace workbench's navigation column: files, search, and Git over the
+ * current Session's Workspace, occupying the shell's workbench slot. A file
+ * the tree opens becomes a tab in the shared store and shows in the
+ * document view (WorkspaceDocument) in the center column.
  */
-function usePreviewDocumentGuard(options: {
-  workspaceId: string | undefined
-  placement: 'overlay' | 'in-column'
-  occupied: boolean
-  renderPreviewDocument: (owner: PreviewDocumentOwnerProps) => ReactNode
-  /** Unsaved-edit facts of the Workspace account, keyed by tab id. */
-  dirtyTabs: Record<string, true> | undefined
-  actions: Pick<WorkspaceWorkbenchProps['actions'], 'setDocumentDirty'>
-  /** Re-read one saved file so the rendered preview shows its saved text. */
-  refreshSaved: (path: string) => void
-  t: WorkbenchTranslate
-  dismiss: () => void
-}): PreviewDocumentGuard {
-  const { t, dismiss, dirtyTabs, actions, workspaceId } = options
-  const isDirty = useCallback((path: string) => dirtyTabs?.[fileTabId(path)] === true, [dirtyTabs])
-  const confirmPath = useCallback((path: string | undefined, title: string) => {
-    if (path === undefined || !isDirty(path)) return true
-    return window.confirm(t('workbench.dirtyConfirm', { name: title }))
-  }, [isDirty, t])
-  const guardedDismiss = useCallback((active: WorkbenchTab | undefined) => {
-    if (active !== undefined && !confirmPath(active.path, active.title)) return
-    dismiss()
-  }, [confirmPath, dismiss])
-  const seat: EditorSeat | undefined = workspaceId === undefined || !options.occupied ? undefined : {
-    workspaceId,
-    placement: options.placement,
-    render: owner => options.renderPreviewDocument(owner),
-    isDirty,
-    onDirtyChange: (path, dirty) => { actions.setDocumentDirty(workspaceId, fileTabId(path), dirty) },
-    onSaved: options.refreshSaved,
-    onRequestClose: (path, title) => {
-      if (!confirmPath(path, title)) return
-      dismiss()
-    },
-  }
-  return { seat, confirmPath, guardedDismiss }
-}
-
-/** Top-level read-only Workspace workbench occupying the shell's workbench slot. */
 export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
-  const sessionId = props.useSessions((state) => {
-    const current = state.current
-    return current !== undefined && state.byId[current] !== undefined ? current : undefined
-  })
-  const sessionCwd = props.useSessions(state => sessionId === undefined ? undefined : state.byId[sessionId]?.cwd)
-  const workspace = props.useWorkspaces(state => (
-    sessionId === undefined
-      ? undefined
-      : state.items.find(item => item.sessionIds.includes(sessionId))
-        ?? state.items.find(item => item.path === sessionCwd)
-  ))
+  const { sessionId, workspace, workspaceId, account, activeTab } = useWorkbenchAccount(props)
   const retainedWorkspaces = props.useWorkspaces(state => state.baselinesReady ? state.items : null)
-  const workspaceId = workspace?.workspaceId as string | undefined
-  const account = props.useStore(state => workspaceId === undefined ? undefined : state.byWorkspace[workspaceId])
-  const activeTab = account?.tabs.find(tab => tab.id === account.activeTabId)
-  const activeMode = activeTab === undefined ? undefined : account?.previewMode[activeTab.id]
   const runRequest = useRequestFence(workspaceId)
   const canOpenPath = props.useCanOpenPath(capable => capable)
   // Inline tree creation state: target directory follows the last tree row
   // the operator interacted with (an opened file's parent, an expanded
   // directory), defaulting to the workspace root.
   const [createDraft, setCreateDraft] = useState<{ mode: 'file' | 'directory'; directoryPath: string; busy: boolean; error?: string } | undefined>(undefined)
+  // Inline tree rename state, raised by the entry menu's rename action and
+  // settled by the workspace-file-write Remote.
+  const [renameDraft, setRenameDraft] = useState<{ path: string; kind: EntryKind; busy: boolean; error?: string } | undefined>(undefined)
+  const requestedRename = props.useRenameRequest(request => request)
+  // The row a finished rename must receive focus once its relisted listing
+  // renders it.
+  const renameFocusPath = useRef<string | null>(null)
   const lastDirectoryRef = useRef('')
-  useEffect(() => { setCreateDraft(undefined) }, [workspaceId])
+  useEffect(() => { setCreateDraft(undefined); setRenameDraft(undefined) }, [workspaceId])
+  useEffect(() => {
+    if (requestedRename === null) return
+    props.clearRenameRequest()
+    // A document with unsaved edits keeps its path: the editor addresses
+    // its draft by it, so the rename asks for a save first — for a
+    // directory, while any document below it is dirty.
+    const prefix = fileTabId(requestedRename.path)
+    const dirty = Object.keys(account?.documentDirty ?? {}).some(id => (
+      requestedRename.kind === 'file' ? id === prefix : id.startsWith(`${prefix}/`)
+    ))
+    setRenameDraft({
+      path: requestedRename.path,
+      kind: requestedRename.kind,
+      busy: false,
+      ...(dirty
+        ? { error: props.t(requestedRename.kind === 'file' ? 'workbench.renameDirty' : 'workbench.renameDirtyDirectory', { name: basename(requestedRename.path) }) }
+        : {}),
+    })
+  }, [account?.documentDirty, props.clearRenameRequest, props.t, requestedRename])
   const openExternal = useCallback((relativePath: string) => {
     /* v8 ignore next -- file actions render only after a Workspace account resolves. */
     if (workspace === undefined) return
-    // Open failures are non-fatal diagnostics; the tree and preview stay usable.
+    // Open failures are non-fatal diagnostics; the tree stays usable.
     void props.openPath(resolveWorkspacePath(workspace.path, relativePath)).catch((error: unknown) => {
       console.warn('open in default application failed:', error)
     })
   }, [props.openPath, workspace])
+  // The root seat exists only under the context-menu plugin's type merge; a
+  // composition without that plugin omits the prop at runtime.
+  const useContextMenu = props.useContextMenu as UseContextMenu | undefined
+  const menu = useContextMenu?.()
+  const renderMenuButton = useCallback((target: EntryTarget, name: string) => props.renderFactorySlot('contextMenu.button', {
+    target,
+    label: props.t(target.kind === 'file' ? 'workbench.fileMenu' : 'workbench.directoryMenu', { name }),
+    className: css.treeRowAction,
+  }), [props.renderFactorySlot, props.t])
 
   useEffect(() => {
     if (retainedWorkspaces !== null) {
@@ -855,6 +877,8 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
     }
   }, [props.actions, watchFiles, workspaceId])
   const expandedDirectories = account?.expandedDirectories ?? { '': true }
+  // The listings the tree shows, by directory path.
+  const directories = account?.directories ?? {}
   // Collapsed directories keep a `false` key in the map; only `true`
   // entries are expanded, and only those are watched.
   const expandedPaths = Object.keys(expandedDirectories).filter(path => expandedDirectories[path] === true)
@@ -868,16 +892,24 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
     // unchanged directories.
   }, [expandedKey, workspaceId])
 
+  // Opening a document is also the gesture that reveals it: the document
+  // view takes the center column, and a drawer-form workbench steps aside so
+  // the view is not hidden behind it.
+  const revealDocument = useCallback(() => {
+    props.openDocument()
+    if (props.drawer) props.closeWorkbench()
+  }, [props.closeWorkbench, props.drawer, props.openDocument])
   const openFile = useCallback((entry: WorkspaceFileEntry) => {
     /* v8 ignore next -- file actions render only after a Workspace account resolves. */
     if (workspaceId === undefined || workspace === undefined) return
-    const id = `file:${entry.path}`
+    const id = fileTabId(entry.path)
     const existing = account?.tabs.find(tab => tab.id === id)
     if (existing !== undefined && existing.error === undefined) {
       props.actions.selectTab(workspaceId, id)
       // Re-clicking an open file is the tree's re-open gesture: re-read so
       // outside writes surface without leaving the tab.
       rereadTab(existing)
+      revealDocument()
       return
     }
     const descriptor = previewType(entry.path)
@@ -906,7 +938,8 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
         `tab:${id}`,
       )
     }
-  }, [account?.tabs, props.actions, props.readBinaryFile, props.readFile, rereadTab, runRequest, workspace, workspaceId])
+    revealDocument()
+  }, [account?.tabs, props.actions, props.readBinaryFile, props.readFile, rereadTab, revealDocument, runRequest, workspace, workspaceId])
 
   // Inline creation flow: the input lands inside the target directory (VS
   // Code explorer semantics). Creates ride the workspaceFileWrite Remote
@@ -954,46 +987,6 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
     })
   }, [createDraft, loadDirectory, openFile, props.actions, props.createDirectory, props.createFile, props.t, workspace, workspaceId])
   const cancelCreate = useCallback(() => { setCreateDraft(undefined) }, [])
-
-  // "Reopen with encoding": re-reads one text tab with an explicit encoding
-  // (or re-detects), keeping the tab identity so the surface does not move.
-  const reopenWithEncoding = useCallback((entryPath: string, encoding: string | undefined) => {
-    /* v8 ignore next -- the selector renders only after a Workspace account resolves. */
-    if (workspaceId === undefined || workspace === undefined) return
-    const id = `file:${entryPath}`
-    const descriptor = previewType(entryPath)
-    const pending: WorkbenchTab = {
-      id, path: entryPath, title: basename(entryPath), kind: descriptor.kind, loading: true,
-      ...(descriptor.language === undefined ? {} : { language: descriptor.language }),
-      ...(encoding === undefined ? {} : { encoding, encodingSource: 'explicit' as const }),
-    }
-    props.actions.openTab(workspaceId, pending)
-    runRequest(
-      signal => props.readFile(workspace.workspaceId, entryPath, encoding === undefined ? undefined : { encoding }, signal),
-      (value) => {
-        props.actions.updateTab(workspaceId, {
-          ...pending, content: value.content, bytes: value.bytes, truncated: value.truncated, loading: false,
-          encoding: value.encoding, encodingSource: value.encodingSource, bom: value.bom, eol: value.eol,
-        })
-      },
-      (error) => { props.actions.updateTab(workspaceId, { ...pending, loading: false, error }) },
-      `tab:${id}`,
-    )
-  }, [props.actions, props.readFile, runRequest, workspace, workspaceId])
-
-  // Re-read a file the editor just saved so the rendered preview shows the
-  // saved text. Silent: the tab never enters the loading state, so the open
-  // editor and the tab strip do not flash.
-  const refreshSaved = useCallback((entryPath: string) => {
-    /* v8 ignore next -- the editor occupant renders only after a Workspace account resolves. */
-    if (workspaceId === undefined || workspace === undefined) return
-    runRequest(
-      signal => props.readFile(workspace.workspaceId, entryPath, undefined, signal),
-      (value) => { props.actions.updateTab(workspaceId, readTab(entryPath, value)) },
-      (error) => { console.warn('refresh after save failed:', error) },
-      `tab:${fileTabId(entryPath)}`,
-    )
-  }, [props.actions, props.readFile, runRequest, workspace, workspaceId])
 
   // The history window re-fetches whole from HEAD at the requested depth:
   // topo-ordered lanes make an append cursor reorder-prone, while a replaced
@@ -1065,6 +1058,7 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
     const existing = account?.tabs.find(tab => tab.id === id)
     if (existing !== undefined && existing.error === undefined) {
       props.actions.selectTab(workspaceId, id)
+      revealDocument()
       return
     }
     const pending: WorkbenchTab = {
@@ -1080,7 +1074,8 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
       (error) => { props.actions.updateTab(workspaceId, { ...pending, loading: false, error }) },
       `tab:${id}`,
     )
-  }, [account?.tabs, props.actions, props.gitCommitDiff, props.t, runRequest, workspace, workspaceId])
+    revealDocument()
+  }, [account?.tabs, props.actions, props.gitCommitDiff, props.t, revealDocument, runRequest, workspace, workspaceId])
 
   const gitMissing = props.section === 'changes' && account !== undefined && account.git === null
   useEffect(() => {
@@ -1142,6 +1137,7 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
     const existing = account.tabs.find(tab => tab.id === id)
     if (existing !== undefined && existing.error === undefined) {
       props.actions.selectTab(workspaceId, id)
+      revealDocument()
       return
     }
     const pending: WorkbenchTab = {
@@ -1157,7 +1153,59 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
       (error) => { props.actions.updateTab(workspaceId, { ...pending, loading: false, error }) },
       `tab:${id}`,
     )
-  }, [account, props.actions, props.gitDiff, props.t, runRequest, workspace, workspaceId])
+    revealDocument()
+  }, [account, props.actions, props.gitDiff, props.t, revealDocument, runRequest, workspace, workspaceId])
+
+  // Inline rename flow. The rename rides the workspaceFileWrite Remote
+  // directly — like the creates, it never passes the read request fence —
+  // and the account follows the entry: a file's open tab re-keys; a
+  // directory's open tabs, expansions, and listings re-key with it. Both
+  // listings refresh, and the renamed row receives focus once it renders.
+  const submitRename = useCallback((oldPath: string, value: string) => {
+    /* v8 ignore next -- submission renders only with a pending rename and a resolved Workspace. */
+    if (workspaceId === undefined || workspace === undefined || renameDraft === undefined || renameDraft.busy) return
+    const kind = renameDraft.kind
+    const base = parentDirectory(oldPath)
+    const newPath = base === '' ? value : `${base}/${value}`
+    setRenameDraft({ path: oldPath, kind, busy: true })
+    // A late reply must not clobber a draft the operator started afterwards.
+    const stillCurrent = (draft: { path: string; kind: EntryKind; busy: boolean; error?: string } | undefined): boolean =>
+      draft !== undefined && draft.path === oldPath && draft.busy
+    void props.renameEntry(workspace.workspaceId, oldPath, newPath).then((result) => {
+      if (!result.ok) {
+        setRenameDraft(draft => stillCurrent(draft)
+          ? { path: oldPath, kind, busy: false, error: result.error.code === 'exists' ? props.t('workbench.renameExists') : result.error.message }
+          : draft)
+        return
+      }
+      setRenameDraft(draft => stillCurrent(draft) ? undefined : draft)
+      if (kind === 'directory') props.actions.renameDirectory(workspaceId, oldPath, newPath)
+      else props.actions.renameFileTab(workspaceId, oldPath, newPath, basename(newPath))
+      renameFocusPath.current = newPath
+      const parent = parentDirectory(newPath)
+      let prefix = ''
+      for (const segment of parent === '' ? [] : parent.split('/')) {
+        prefix = prefix === '' ? segment : `${prefix}/${segment}`
+        props.actions.setDirectoryExpanded(workspaceId, prefix, true)
+        // An expanded chain directory shows its listing right away.
+        loadDirectory(prefix, true)
+      }
+      // The entry left one directory and joined another: both relist.
+      for (const directory of new Set([base, parent])) loadDirectory(directory, true)
+      // A moved directory carries its listed subtree along; each listing
+      // re-reads under its new path.
+      if (kind === 'directory') {
+        for (const listed of Object.keys(directories)) {
+          if (listed === oldPath || listed.startsWith(`${oldPath}/`)) {
+            loadDirectory(`${newPath}${listed.slice(oldPath.length)}`, true)
+          }
+        }
+      }
+      // A move changes the Git status list; the history does not move.
+      if (account?.git !== null && account?.git !== undefined) loadGit(true)
+    })
+  }, [account?.git, directories, loadDirectory, loadGit, props.actions, props.renameEntry, props.t, renameDraft, workspace, workspaceId])
+  const cancelRename = useCallback(() => { setRenameDraft(undefined) }, [])
 
   const search = account?.search
   const query = search?.query ?? ''
@@ -1202,33 +1250,22 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
     props.searchFiles, query, requestKey, runRequest, workspace, workspaceId,
   ])
 
-  const drawerDocumentOccupied = props.usePreviewDocumentOccupied(occupied => occupied)
   const section = props.section
-  const directories = account?.directories ?? {}
   const expanded = expandedDirectories
-  const previewOpenExternal = canOpenPath && activeTab !== undefined && activeTab.kind !== 'diff' && !activeTab.loading && activeTab.error === undefined
-    ? () => { openExternal(activeTab.path) }
-    : undefined
-  const documentGuard = usePreviewDocumentGuard({
-    workspaceId,
-    placement: 'in-column',
-    occupied: drawerDocumentOccupied,
-    renderPreviewDocument: owner => props.renderSlot('workbench.preview.document', owner),
-    dirtyTabs: account?.documentDirty,
-    actions: props.actions,
-    refreshSaved,
-    t: props.t,
-    dismiss: () => {
-      /* v8 ignore next -- the dismiss callback renders only with a resolved Workspace. */
-      if (workspaceId !== undefined) props.actions.setPreviewOpen(workspaceId, false)
-    },
-  })
+  // A finished rename hands focus to the renamed row once its listing shows it.
+  useEffect(() => {
+    const path = renameFocusPath.current
+    if (path === null) return
+    const target = focusTargetForPath(path)
+    if (target === null) return
+    renameFocusPath.current = null
+    target.focus()
+  }, [directories])
   const searchAccount: WorkbenchSearch = search
     ?? { query: '', include: '', exclude: '', filtersOpen: false, entries: [], truncated: false, loading: false }
   const git = account?.git
   /* v8 ignore next -- the changes section exists only on an initialized default account. */
   const gitArea = account?.gitArea ?? 'worktree'
-  const drawerPreviewOpen = props.drawer && account?.previewOpen === true
   const setSearchField = (patch: Partial<WorkbenchSearch>): void => {
     /* v8 ignore next -- the search panel renders only with a resolved Workspace. */
     if (workspaceId === undefined) return
@@ -1241,7 +1278,7 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
   const hasWorkspace = workspace !== undefined && workspaceId !== undefined
   const builtinSection = section === 'files' || section === 'search' || section === 'changes'
   return (
-    <aside className={css.root} data-preview={drawerPreviewOpen || undefined} aria-label={props.t('workbench.aria')}>
+    <aside className={css.root} aria-label={props.t('workbench.aria')}>
       <header className={css.header}>
         <div className={css.headerText}>
           <span className={css.headerLabel}>{props.t('workbench.label')}</span>
@@ -1360,7 +1397,15 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
                   activePath={activeTab?.kind === 'diff' ? undefined : activeTab?.path}
                   canOpenPath={canOpenPath}
                   {...(createDraft === undefined ? {} : { createDraft })}
+                  {...(renameDraft === undefined ? {} : { renameDraft })}
+                  // A Workspace resolves only under a Session, so the tree's
+                  // rows always address one.
+                  sessionId={sessionId as SessionId}
+                  {...(menu === undefined ? {} : { menu })}
+                  renderMenuButton={renderMenuButton}
                   t={props.t}
+                  onRenameSubmit={submitRename}
+                  onRenameCancel={cancelRename}
                   onToggle={(path) => {
                     const open = expanded[path] !== true
                     lastDirectoryRef.current = path
@@ -1426,157 +1471,6 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
           )}
         </div>
       </section>
-      {/* Drawer mode: the region already covers the frame and the shell's
-          overlay layer is inert, so preview renders here instead of there. */}
-      {props.drawer && workspaceId !== undefined && (
-        <WorkbenchPreview
-          tabs={account?.tabs ?? []}
-          activeTabId={account?.activeTabId ?? null}
-          open={account?.previewOpen ?? false}
-          focusScopeKey={workspaceId}
-          account={account}
-          {...(activeTab?.path === undefined ? {} : { focusReturnPath: activeTab.path })}
-          {...(previewOpenExternal === undefined ? {} : { onOpenExternal: previewOpenExternal })}
-          placement="in-column"
-          t={props.t}
-          onSelect={(id) => { props.actions.selectTab(workspaceId, id) }}
-          onClose={(id) => {
-            const closing = account?.tabs.find(tab => tab.id === id)
-            /* v8 ignore next -- the close control renders only for a tab of this account, so the lookup always resolves. */
-            const title = closing?.title ?? id
-            if (!documentGuard.confirmPath(closing?.path, title)) return
-            props.actions.closeTab(workspaceId, id)
-          }}
-          onDismiss={() => { documentGuard.guardedDismiss(activeTab) }}
-          onReopenEncoding={reopenWithEncoding}
-          mode={activeMode}
-          onModeChange={(tabId, mode) => { props.actions.setPreviewMode(workspaceId, tabId, mode) }}
-          {...(documentGuard.seat === undefined ? {} : { editor: documentGuard.seat })}
-        />
-      )}
     </aside>
-  )
-}
-
-/**
- * The preview companion for the docked case: same store, rendered into the
- * frame-wide overlay layer so the surface can slide over the conversation.
- *
- * Registered separately from the workbench because the two live in different
- * frame regions; they share one store handle, so tabs and open-state are the
- * same facts on both sides.
- */
-export function WorkspaceWorkbenchPreviewOverlay(props: WorkspacePreviewOverlayProps) {
-  const sessionId = props.useSessions((state) => {
-    const current = state.current
-    return current !== undefined && state.byId[current] !== undefined ? current : undefined
-  })
-  const sessionCwd = props.useSessions(state => sessionId === undefined ? undefined : state.byId[sessionId]?.cwd)
-  const workspace = props.useWorkspaces(state => (
-    sessionId === undefined
-      ? undefined
-      : state.items.find(item => item.sessionIds.includes(sessionId))
-        ?? state.items.find(item => item.path === sessionCwd)
-  ))
-  const workspaceId = workspace?.workspaceId as string | undefined
-  const account = props.useStore(state => workspaceId === undefined ? undefined : state.byWorkspace[workspaceId])
-  const activeTab = account?.tabs.find(tab => tab.id === account.activeTabId)
-  const activeMode = activeTab === undefined ? undefined : account?.previewMode[activeTab.id]
-  const canOpenPath = props.useCanOpenPath(capable => capable)
-  const openExternal = useCallback((relativePath: string) => {
-    /* v8 ignore next -- the preview renders only after a Workspace account resolves. */
-    if (workspace === undefined) return
-    void props.openPath(resolveWorkspacePath(workspace.path, relativePath)).catch((error: unknown) => {
-      console.warn('open in default application failed:', error)
-    })
-  }, [props.openPath, workspace])
-  const previewOpenExternal = canOpenPath && activeTab !== undefined && activeTab.kind !== 'diff' && !activeTab.loading && activeTab.error === undefined
-    ? () => { openExternal(activeTab.path) }
-    : undefined
-  // "Reopen with encoding" on the overlay copy: same tab identity, explicit
-  // encoding re-read through the shared store account.
-  const reopenWithEncoding = useCallback((entryPath: string, encoding: string | undefined) => {
-    /* v8 ignore next -- the selector renders only after a Workspace account resolves. */
-    if (workspaceId === undefined || workspace === undefined) return
-    const id = `file:${entryPath}`
-    const descriptor = previewType(entryPath)
-    const pending: WorkbenchTab = {
-      id, path: entryPath, title: basename(entryPath), kind: descriptor.kind, loading: true,
-      ...(descriptor.language === undefined ? {} : { language: descriptor.language }),
-      ...(encoding === undefined ? {} : { encoding, encodingSource: 'explicit' as const }),
-    }
-    props.actions.openTab(workspaceId, pending)
-    void props.readFile(workspace.workspaceId, entryPath, encoding === undefined ? undefined : { encoding })
-      .then((value) => {
-        props.actions.updateTab(workspaceId, {
-          ...pending, content: value.content, bytes: value.bytes, truncated: value.truncated, loading: false,
-          encoding: value.encoding, encodingSource: value.encodingSource, bom: value.bom, eol: value.eol,
-        })
-      })
-      .catch((error: unknown) => {
-        props.actions.updateTab(workspaceId, { ...pending, loading: false, error: String(error) })
-      })
-  }, [props.actions, props.readFile, workspace, workspaceId])
-  // Same silent post-save re-read as the drawer placement, through the shared store account.
-  const refreshSaved = useCallback((entryPath: string) => {
-    /* v8 ignore next -- the editor occupant renders only after a Workspace account resolves. */
-    if (workspaceId === undefined || workspace === undefined) return
-    void props.readFile(workspace.workspaceId, entryPath)
-      .then((value) => { props.actions.updateTab(workspaceId, readTab(entryPath, value)) })
-      .catch((error: unknown) => { console.warn('refresh after save failed:', error) })
-  }, [props.actions, props.readFile, workspace, workspaceId])
-  useEffect(() => {
-    return () => {
-      if (workspaceId !== undefined) props.actions.setPreviewOpen(workspaceId, false)
-    }
-  }, [props.actions, workspaceId])
-  useEffect(() => {
-    if (
-      workspaceId !== undefined
-      && account?.previewOpen === true
-      && (!props.rightOpen || props.rightMode !== 'workbench')
-    ) props.actions.setPreviewOpen(workspaceId, false)
-  }, [account?.previewOpen, props.actions, props.rightMode, props.rightOpen, workspaceId])
-  const overlayDocumentOccupied = props.useOverlayDocumentOccupied(occupied => occupied)
-  const documentGuard = usePreviewDocumentGuard({
-    workspaceId,
-    placement: 'overlay',
-    occupied: overlayDocumentOccupied,
-    renderPreviewDocument: owner => props.renderSlot('shell.overlay.preview.document', owner),
-    dirtyTabs: account?.documentDirty,
-    actions: props.actions,
-    refreshSaved,
-    t: props.t,
-    dismiss: () => {
-      /* v8 ignore next -- the dismiss callback renders only with a resolved Workspace. */
-      if (workspaceId !== undefined) props.actions.setPreviewOpen(workspaceId, false)
-    },
-  })
-  if (workspaceId === undefined || props.rightDrawer || !props.rightOpen || props.rightMode !== 'workbench') return null
-  return (
-    <WorkbenchPreview
-      {...(documentGuard.seat === undefined ? {} : { editor: documentGuard.seat })}
-      tabs={account?.tabs ?? []}
-      activeTabId={account?.activeTabId ?? null}
-      open={account?.previewOpen === true}
-      focusScopeKey={workspaceId}
-      account={account}
-      {...(activeTab?.path === undefined ? {} : { focusReturnPath: activeTab.path })}
-      {...(previewOpenExternal === undefined ? {} : { onOpenExternal: previewOpenExternal })}
-      placement="overlay"
-      t={props.t}
-      onSelect={(id) => { props.actions.selectTab(workspaceId, id) }}
-      onClose={(id) => {
-        const closing = account?.tabs.find(tab => tab.id === id)
-        /* v8 ignore next -- the close control renders only for a tab of this account, so the lookup always resolves. */
-        const title = closing?.title ?? id
-        if (!documentGuard.confirmPath(closing?.path, title)) return
-        props.actions.closeTab(workspaceId, id)
-      }}
-      onDismiss={() => { documentGuard.guardedDismiss(activeTab) }}
-      onReopenEncoding={reopenWithEncoding}
-      mode={activeMode}
-      onModeChange={(tabId, mode) => { props.actions.setPreviewMode(workspaceId, tabId, mode) }}
-    />
   )
 }

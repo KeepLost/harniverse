@@ -16,11 +16,11 @@ describe('createWorkspaceWorkbenchStore', () => {
     actions.ensureWorkspace('b')
 
     expect(store.getSnapshot().byWorkspace.a).toMatchObject({
-      activeTabId: 'file:a.ts', previewOpen: true,
+      activeTabId: 'file:a.ts',
       search: { query: 'a', include: '*.ts', exclude: 'dist/', filtersOpen: true }, git: { branch: 'main' },
     })
     expect(store.getSnapshot().byWorkspace.b).toMatchObject({
-      tabs: [], activeTabId: null, previewOpen: false, git: null,
+      tabs: [], activeTabId: null, git: null,
     })
   })
 
@@ -33,14 +33,12 @@ describe('createWorkspaceWorkbenchStore', () => {
     actions.updateTab('a', { id: 'missing', path: 'missing', title: 'missing', kind: 'text', loading: false })
     actions.closeTab('a', 'missing')
     actions.closeTab('a', 'two')
-    actions.setPreviewOpen('a', false)
     actions.selectTab('a', 'three')
     actions.ensureWorkspace('b')
     actions.retainWorkspaces(['a'])
 
     expect(store.getSnapshot().byWorkspace.a?.tabs.map(tab => tab.id)).toEqual(['one', 'three'])
     expect(store.getSnapshot().byWorkspace.a?.activeTabId).toBe('three')
-    expect(store.getSnapshot().byWorkspace.a?.previewOpen).toBe(true)
     expect(store.getSnapshot().byWorkspace.b).toBeUndefined()
   })
 
@@ -62,7 +60,7 @@ describe('createWorkspaceWorkbenchStore', () => {
 
     expect(store.getSnapshot().byWorkspace.a).toMatchObject({
       directories: {}, tabs: [], activeTabId: null,
-      expandedDirectories: {}, previewOpen: false,
+      expandedDirectories: {},
       search: { query: 'x', include: '*.py', filtersOpen: true, loading: false }, git: null,
       commitFiles: {},
     })
@@ -101,17 +99,82 @@ describe('createWorkspaceWorkbenchStore', () => {
     expect(store.getSnapshot().byWorkspace.a?.expandedDirectories).toEqual({ '': true, other: true })
   })
 
-  it('dismisses without losing tabs and closes the surface with the final tab', () => {
+  it('closes the final tab and clears the selection with it', () => {
     const { store, actions } = createWorkspaceWorkbenchStore().create()
     actions.openTab('a', { id: 'one', path: 'one', title: 'one', kind: 'text', loading: false })
-    actions.setPreviewOpen('a', false)
-
-    expect(store.getSnapshot().byWorkspace.a).toMatchObject({
-      tabs: [{ id: 'one' }], activeTabId: 'one', previewOpen: false,
-    })
+    expect(store.getSnapshot().byWorkspace.a).toMatchObject({ tabs: [{ id: 'one' }], activeTabId: 'one' })
     actions.selectTab('a', 'one')
     actions.closeTab('a', 'one')
-    expect(store.getSnapshot().byWorkspace.a).toMatchObject({ tabs: [], activeTabId: null, previewOpen: false })
+    expect(store.getSnapshot().byWorkspace.a).toMatchObject({ tabs: [], activeTabId: null })
+  })
+
+  it('carries a renamed file tab, its mode, its unsaved-edit fact, and its selection to the new path', () => {
+    const { store, actions } = createWorkspaceWorkbenchStore().create()
+    actions.openTab('a', { id: 'file:src/old.md', path: 'src/old.md', title: 'old.md', kind: 'markdown', loading: false, content: '#' })
+    actions.openTab('a', { id: 'file:other.md', path: 'other.md', title: 'other.md', kind: 'markdown', loading: false, content: '#' })
+    actions.selectTab('a', 'file:src/old.md')
+    actions.setPreviewMode('a', 'file:src/old.md', 'edit')
+    actions.setDocumentDirty('a', 'file:src/old.md', true)
+
+    actions.renameFileTab('a', 'src/old.md', 'src/new-name.md', 'new-name.md')
+
+    const account = store.getSnapshot().byWorkspace.a
+    expect(account?.tabs.map(tab => [tab.id, tab.path, tab.title])).toEqual([
+      ['file:src/new-name.md', 'src/new-name.md', 'new-name.md'],
+      ['file:other.md', 'other.md', 'other.md'],
+    ])
+    expect(account?.activeTabId).toBe('file:src/new-name.md')
+    expect(account?.previewMode).toEqual({ 'file:src/new-name.md': 'edit' })
+    expect(account?.documentDirty).toEqual({ 'file:src/new-name.md': true })
+    // A file without an open tab renames without touching the account.
+    actions.renameFileTab('a', 'unopened.md', 'renamed.md', 'renamed.md')
+    expect(store.getSnapshot().byWorkspace.a).toBe(account)
+    // A clean tab carries no mode or dirty fact over.
+    actions.renameFileTab('a', 'other.md', 'other-renamed.md', 'other-renamed.md')
+    const after = store.getSnapshot().byWorkspace.a
+    expect(after?.tabs[1]).toMatchObject({ id: 'file:other-renamed.md', title: 'other-renamed.md' })
+    expect(after?.previewMode).toEqual({ 'file:src/new-name.md': 'edit' })
+    expect(after?.documentDirty).toEqual({ 'file:src/new-name.md': true })
+  })
+
+  it('carries everything under a renamed directory over to its new path', () => {
+    const { store, actions } = createWorkspaceWorkbenchStore().create()
+    actions.ensureWorkspace('a')
+    actions.setDirectory('a', 'notes', { entries: [{ name: 'guide.md', path: 'notes/guide.md', kind: 'file' }], truncated: false, loading: false })
+    actions.setDirectory('a', 'notes/images', { entries: [], truncated: false, loading: false })
+    actions.setDirectory('a', 'notes-old', { entries: [], truncated: false, loading: false })
+    actions.setDirectoryExpanded('a', 'notes', true)
+    actions.setDirectoryExpanded('a', 'notes/images', false)
+    actions.setDirectoryExpanded('a', 'notes-old', true)
+    actions.openTab('a', { id: 'file:notes/guide.md', path: 'notes/guide.md', title: 'guide.md', kind: 'markdown', loading: false, content: '# Guide' })
+    actions.openTab('a', { id: 'diff:worktree:notes/guide.md', path: 'notes/guide.md', title: 'guide.md', kind: 'diff', loading: false })
+    actions.openTab('a', { id: 'file:notes/images/logo.png', path: 'notes/images/logo.png', title: 'logo.png', kind: 'image', loading: false })
+    actions.openTab('a', { id: 'file:notes-old/note.md', path: 'notes-old/note.md', title: 'note.md', kind: 'text', loading: false })
+    actions.setPreviewMode('a', 'file:notes/guide.md', 'edit')
+    actions.setDocumentDirty('a', 'file:notes/images/logo.png', true)
+    actions.selectTab('a', 'file:notes/images/logo.png')
+
+    actions.renameDirectory('a', 'notes', 'content/v2/manual')
+
+    const account = store.getSnapshot().byWorkspace.a
+    expect(account?.tabs.map(tab => [tab.id, tab.path, tab.title])).toEqual([
+      ['file:content/v2/manual/guide.md', 'content/v2/manual/guide.md', 'guide.md'],
+      // A diff tab is an immutable snapshot of the path it opened at.
+      ['diff:worktree:notes/guide.md', 'notes/guide.md', 'guide.md'],
+      ['file:content/v2/manual/images/logo.png', 'content/v2/manual/images/logo.png', 'logo.png'],
+      ['file:notes-old/note.md', 'notes-old/note.md', 'note.md'],
+    ])
+    expect(account?.tabs[0]?.content).toBe('# Guide')
+    expect(account?.activeTabId).toBe('file:content/v2/manual/images/logo.png')
+    expect(account?.previewMode).toEqual({ 'file:content/v2/manual/guide.md': 'edit' })
+    expect(account?.documentDirty).toEqual({ 'file:content/v2/manual/images/logo.png': true })
+    expect(account?.expandedDirectories).toEqual({
+      '': true, 'content/v2/manual': true, 'content/v2/manual/images': false, 'notes-old': true,
+    })
+    expect(Object.keys(account?.directories ?? {})).toEqual(['content/v2/manual', 'content/v2/manual/images', 'notes-old'])
+    expect(account?.directories['content/v2/manual']?.entries).toEqual([
+      { name: 'guide.md', path: 'content/v2/manual/guide.md', kind: 'file' },
+    ])
   })
 
   it('keeps retained accounts and reconciles tab edits, selection and activity', () => {
@@ -125,7 +188,7 @@ describe('createWorkspaceWorkbenchStore', () => {
     actions.setGitArea('a', 'staged')
     actions.setSyncedActivity('a', 12)
     expect(store.getSnapshot().byWorkspace.a).toMatchObject({
-      tabs: [], activeTabId: null, previewOpen: false, gitArea: 'staged', syncedActivity: 12,
+      tabs: [], activeTabId: null, gitArea: 'staged', syncedActivity: 12,
     })
   })
 
@@ -142,11 +205,11 @@ describe('createWorkspaceWorkbenchStore', () => {
     actions.openTab('a', { id: 'one', path: 'one', title: 'one', kind: 'text', loading: false })
     actions.openTab('a', { id: 'two', path: 'two', title: 'two', kind: 'text', loading: false })
     actions.closeTab('a', 'one')
-    expect(store.getSnapshot().byWorkspace.a).toMatchObject({ activeTabId: 'two', previewOpen: true })
+    expect(store.getSnapshot().byWorkspace.a).toMatchObject({ activeTabId: 'two' })
     actions.openTab('a', { id: 'one', path: 'one', title: 'one', kind: 'text', loading: false })
     actions.selectTab('a', 'two')
     actions.closeTab('a', 'two')
-    expect(store.getSnapshot().byWorkspace.a).toMatchObject({ activeTabId: 'one', previewOpen: true })
+    expect(store.getSnapshot().byWorkspace.a).toMatchObject({ activeTabId: 'one' })
   })
 })
 

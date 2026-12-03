@@ -1,9 +1,10 @@
 /**
  * Workspace skin-seam contract, asserted against the CSS text on disk: the
  * workbench leaves its surface to the layout's details column (its tab band,
- * segmented control, and fields paint no opaque alias over it), the sidebar
- * list fades its rows out rather than painting a fill over them, and the
- * preview sheet that slides over the conversation keeps its opaque fill.
+ * segmented control, fields, body row, and document pane paint no opaque alias
+ * over it), the sidebar list fades its rows out rather than painting a fill
+ * over them, and the two-pane body keeps the navigation pane at a fixed width
+ * beside the document.
  */
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -111,9 +112,31 @@ describe('WorkspaceBrowser.module.css list fade', () => {
   })
 })
 
-describe('WorkbenchPreview.module.css sheet', () => {
-  it('keeps the opaque pane alias because the sheet covers the conversation', () => {
-    expect(declarations(PREVIEW, '.host').get('background')).toBe('var(--dsw-alias-bg-base)')
+describe('WorkspaceWorkbench.module.css navigation column', () => {
+  it('gives the whole column to the navigation: no split, no data-preview state', () => {
+    const css = readFileSync(fileURLToPath(new URL(WORKBENCH, import.meta.url)), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ' ')
+    expect(css).not.toMatch(/\.body\s*\{/)
+    expect(css).not.toMatch(/data-preview/)
+    expect(declarations(WORKBENCH, '.navigator').get('flex')).toBe('1')
+  })
+
+  it('seats the file-row actions in one hover-revealed group inside the row hit area', () => {
+    const group = declarations(WORKBENCH, '.treeRowActions')
+    expect(group.get('position')).toBe('absolute')
+    expect(group.get('display')).toBe('inline-flex')
+    const action = declarations(WORKBENCH, '.treeRowAction')
+    expect(action.get('opacity')).toBe('0')
+    expect(action.has('position')).toBe(false)
+  })
+})
+
+describe('WorkbenchPreview.module.css pane', () => {
+  it('paints no fill or edge on the pane or its status line: the center-view layer owns the surface', () => {
+    const host = declarations(PREVIEW, '.host')
+    expect(host.has('background')).toBe(false)
+    expect(host.has('border-left')).toBe(false)
+    expect(host.get('flex')).toBe('1')
+    expect(declarations(PREVIEW, '.statusLine').has('background')).toBe(false)
   })
 
   it('draws the mode toggle like the workbench segmented control: hairline track, alpha selection', () => {

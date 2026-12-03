@@ -2,32 +2,48 @@
  * Workspace plugin, browser half. WorkspaceBrowser fills the sidebar's
  * `sidebar.workspaces` hole, WorkspacePicker fills
  * `conversation.hero.workspace`, WorkspaceWorkbench fills the shell's
- * root-scoped `workbench` hole, and its button fills the Session-header
- * utility hole. The entries read real Host Workspaces through standard
- * runtime hooks; browser and picker each declare a `single` directory-flow
- * child hole for the composed picker package (see the contract module doc). Export discipline:
+ * root-scoped `workbench` hole (the file navigation column), WorkspaceDocument
+ * fills a `center.view` entry with the open documents (the two share one
+ * workbench store), and the workbench button fills the Session-header
+ * utility hole. The tree's file and directory rows address the context-menu
+ * plugin, whose `file` and `directory` menus carry the rename and copy-path
+ * actions for their kind. The entries read
+ * real Host Workspaces through standard runtime hooks; browser and picker
+ * each declare a `single` directory-flow child hole for the composed picker
+ * package (see the contract module doc). Export discipline:
  * packages/client/AGENTS.md.
  */
+import { writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
+import { createSnapshotStore, resolveWorkspacePath } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-api-remotes/client'
 // Type-only: pulls the locale plugin's Context merge (ctx.locale).
 import type {} from '@deepseek-ai/dsh-client-locale/client'
+// Type-only: pulls the context-menu service and root seat merges.
+import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
+import type { ContextMenuTargetMap, MenuAction } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
-import type { WorkspaceBrowserInjected, WorkspacePickerInjected, WorkspacePreviewInjected, WorkspaceWorkbenchInjected } from './contract/slots.ts'
+import type {
+  WorkspaceBrowserInjected, WorkspaceDocumentInjected, WorkspacePickerInjected, WorkspaceWorkbenchInjected, WorkbenchRenameRequest,
+} from './contract/slots.ts'
 import { createWorkspaceViewStore, createWorkspaceWorkbenchStore } from './stores.ts'
 import { WorkspaceBrowser } from './WorkspaceBrowser.tsx'
 import { WorkspacePicker } from './WorkspacePicker.tsx'
 import { en, zh, type WorkspaceKey } from './locales.ts'
-import { WorkspaceWorkbench, WorkspaceWorkbenchPreviewOverlay } from './WorkspaceWorkbench.tsx'
+import { WorkspaceWorkbench } from './WorkspaceWorkbench.tsx'
 import { WorkspaceWorkbenchButton } from './WorkspaceWorkbenchButton.tsx'
+import { WorkspaceDocument } from './WorkspaceDocument.tsx'
 
 export type {
   DirectoryFlowOwnerProps, DirectoryFlowSlotName, DirectoryPickingHooks, DirectoryPickingInjected,
-  PreviewDocumentOwnerProps, PreviewDocumentSlotName,
-  WorkspaceBrowserInjected, WorkspaceBrowserProps, WorkspacePickerInjected, WorkspacePickerProps,
+  PreviewDocumentOwnerProps, PreviewDocumentSlotName, WorkbenchRenameRequest,
+  WorkspaceBrowserInjected, WorkspaceBrowserProps, WorkspaceDocumentInjected, WorkspacePickerInjected, WorkspacePickerProps,
 } from './contract/slots.ts'
+
+/** The `center.view` entry id the workbench's open documents render under. */
+const DOCUMENT_VIEW = 'workbench.document'
 export type { WorkspaceKey } from './locales.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
@@ -48,10 +64,66 @@ const NS = 'workspace'
  * provides a waitable service. apply therefore depends on each slot
  * declaration through `slots.inject()` instead of assuming order. The typed
  * workspaceFileWrite Remote namespace is mounted by the client api-remotes
- * assembly in every web composition; the create verbs ride it under
- * `harniverse.operate`.
+ * assembly in every web composition; the create and rename verbs ride it
+ * under `harniverse.operate`.
  */
 export const inject = ['slots', 'sessions', 'workspaces', 'locale', 'layout', 'connection', 'remote.workspaceFileWrite']
+
+/** A writable snapshot source: the rename request's channel to the tree. */
+type RenameRequestSource = ReturnType<typeof createSnapshotStore<WorkbenchRenameRequest | null>>
+
+/** What both entry menu families carry: the Session plus the entry's workspace-relative path. */
+type EntryTargetValue = Pick<ContextMenuTargetMap['file'], 'sessionId' | 'path'>
+
+/**
+ * Register the file and the directory context menus: rename (handed to the
+ * tree through the rename-request source), copy relative path, and copy the
+ * absolute path. The menu capability is an optional edge — a composition
+ * without the context-menu plugin keeps the tree, minus the menus.
+ * @param ctx - client root context.
+ * @param renameRequest - the source the tree reads a rename request from.
+ */
+function registerEntryMenus(ctx: ClientContext, renameRequest: Pick<RenameRequestSource, 'set'>): void {
+  const t = ctx.locale.bind('workspace')
+  ctx.inject(['contextMenus'], (child: ClientContext) => {
+    const actions = (kind: 'file' | 'directory') => ({ sessionId, path }: EntryTargetValue): MenuAction[] => [
+      // The Host refuses a rename that crosses the repository metadata
+      // directory, so the action is not offered there.
+      ...(path.split('/').includes('.git')
+        ? []
+        : [{ id: 'rename', label: t('workbench.rename'), run: () => { renameRequest.set({ path, kind }) } }]),
+      {
+        id: 'copyRelativePath',
+        label: t('workbench.copyRelativePath'),
+        failureLabel: t('workbench.copyPathFailed'),
+        run: () => copyToClipboard(child, t('workbench.copiedPath'), path),
+      },
+      {
+        id: 'copyPath',
+        label: t('workbench.copyPath'),
+        separatorBefore: true,
+        failureLabel: t('workbench.copyPathFailed'),
+        run: () => {
+          const workspace = ctx.workspaces.list.getSnapshot().items.find(item => item.sessionIds.includes(sessionId))
+          if (workspace === undefined) throw new Error(`no Workspace accounts the session ${JSON.stringify(String(sessionId))}`)
+          return copyToClipboard(child, t('workbench.copiedPath'), resolveWorkspacePath(workspace.path, path))
+        },
+      },
+    ]
+    child.effect(() => child.contextMenus.register({
+      id: 'workspace.file', target: 'file', order: 100, resolve: actions('file'),
+    }), 'ui-workspace: file menu')
+    child.effect(() => child.contextMenus.register({
+      id: 'workspace.directory', target: 'directory', order: 100, resolve: actions('directory'),
+    }), 'ui-workspace: directory menu')
+  })
+}
+
+/** Write one path to the clipboard and confirm it through the menu's notice; a refused write surfaces as the action's failure. */
+async function copyToClipboard(ctx: ClientContext, copied: string, path: string): Promise<void> {
+  if (!(await writeClipboard(path))) throw new Error('the host refused the clipboard write')
+  ctx.contextMenus.notify(copied, true)
+}
 
 /**
  * Register the browser and picker once their slot declarations are on the
@@ -62,8 +134,12 @@ export const inject = ['slots', 'sessions', 'workspaces', 'locale', 'layout', 'c
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-workspace: dictionaries')
   const connection = ctx.get('connection') as ConnectionHandle
+  // The entry menus' rename action names the entry here; the tree entry
+  // reads the request and takes it with clearRenameRequest.
+  const renameRequest = createSnapshotStore<WorkbenchRenameRequest | null>(null)
+  registerEntryMenus(ctx, renameRequest)
 
-  const mount = () => ctx.effect(() => machineSurfaces(ctx, connection), 'ui-workspace: machine surfaces')
+  const mount = () => ctx.effect(() => machineSurfaces(ctx, connection, renameRequest), 'ui-workspace: machine surfaces')
   let dispose = mount()
   ctx.effect(() => {
     const unsubscribe = connection.target.subscribe(() => {
@@ -75,11 +151,15 @@ export function apply(ctx: ClientContext): void {
 }
 
 /** One machine's registrations own its local interaction state and callbacks. */
-function* machineSurfaces(ctx: ClientContext, connection: ConnectionHandle): Generator<() => void, void, void> {
+function* machineSurfaces(
+  ctx: ClientContext,
+  connection: ConnectionHandle,
+  renameRequest: RenameRequestSource,
+): Generator<() => void, void, void> {
   const target = connection.target.getSnapshot()
   const machineKey = target.kind === 'host' ? 'host' : `remote:${target.id}`
-  // Mounted once by the api-remotes assembly; the workbench create verbs ride
-  // it under `harniverse.operate`.
+  // Mounted once by the api-remotes assembly; the workbench create and
+  // rename verbs ride it under `harniverse.operate`.
   const fileWriteRemote = ctx.get('remote.workspaceFileWrite') as ClientContext['remote']['workspaceFileWrite']
   const current = (): void => {
     if (connection.target.getSnapshot() !== target) throw new Error('workspace view belongs to a retired machine')
@@ -149,15 +229,13 @@ function* machineSurfaces(ctx: ClientContext, connection: ConnectionHandle): Gen
     createWorkspace: (input) => { current(); return ctx.workspaces.create(input) },
     hooks: { directoryFlow: pickerFlowSource },
   })
-  // Occupancy of the preview-document holes (the renderSlot result for an
+  // Occupancy of the preview-document hole (the renderSlot result for an
   // empty single slot is an empty fragment, not null, so the preview must
   // gate on occupancy before offering the seat to its document renderer).
-  const documentOccupancy = (hole: 'workbench.preview.document' | 'shell.overlay.preview.document'): HostObservable<boolean> => ({
-    getSnapshot: () => ctx.slots.entries(hole).length > 0,
-    subscribe: listener => ctx.slots.subscribe(hole, listener),
-  })
-  const drawerDocumentSource = documentOccupancy('workbench.preview.document')
-  const overlayDocumentSource = documentOccupancy('shell.overlay.preview.document')
+  const documentSource: HostObservable<boolean> = {
+    getSnapshot: () => ctx.slots.entries('workbench.preview.document').length > 0,
+    subscribe: listener => ctx.slots.subscribe('workbench.preview.document', listener),
+  }
   // Each registration declares its directory-flow child in the same call;
   // slot injection follows both the owner and declaration HMR lifetimes.
   yield ctx.slots.inject('sidebar.workspaces', () => ctx.slots.register(
@@ -220,9 +298,12 @@ function* machineSurfaces(ctx: ClientContext, connection: ConnectionHandle): Gen
     gitCommitDiff: (workspaceId, hash, path, signal) => { current(); return ctx.workspaces.gitCommitDiff(workspaceId, hash, path, signal) },
     createFile: (workspaceId, path, signal) => { current(); return fileWriteRemote.createFile(workspaceId, path, signal) },
     createDirectory: (workspaceId, path, signal) => { current(); return fileWriteRemote.createDirectory(workspaceId, path, signal) },
+    renameEntry: (workspaceId, path, newPath, signal) => { current(); return fileWriteRemote.rename(workspaceId, path, newPath, signal) },
     openPath,
+    openDocument: () => { ctx.layout.setCenterView(DOCUMENT_VIEW) },
+    clearRenameRequest: () => { renameRequest.set(null) },
     ...(watchFiles === undefined ? {} : { watchFiles }),
-    hooks: { canOpenPath: canOpenPathSource, previewDocumentOccupied: drawerDocumentSource },
+    hooks: { canOpenPath: canOpenPathSource, renameRequest },
   })
   yield ctx.slots.inject('workbench', () => ctx.slots.register(
     {
@@ -232,38 +313,38 @@ function* machineSurfaces(ctx: ClientContext, connection: ConnectionHandle): Gen
       locale: NS,
       // Contributed sections (browser, terminal, …): one tab beside the
       // shipped files/changes/search tabs, one body inside the tabpanel.
-      // The preview-document hole carries the drawer placement's editable
-      // document surface (the optional editor plugin's occupant).
       children: {
         'workbench.section.tab': { kind: 'list', scope: 'root' },
         'workbench.section.panel': { kind: 'list', scope: 'root' },
-        'workbench.preview.document': { kind: 'single', scope: 'root' },
       },
     },
     WorkspaceWorkbench,
   ))
-  // The preview surface is a second registration over the SAME store handle:
-  // it lives in the frame-wide overlay layer so it can slide over the
-  // conversation, which the workbench column (overflow-clipped) cannot do.
-  // It carries only the native open-path action and its capability.
-  const previewInjected = (): WorkspacePreviewInjected => ({
-    openPath,
-    readFile: (workspaceId, path, opts, signal) => { current(); return ctx.workspaces.readFile(workspaceId, path, opts, signal) },
-    hooks: { canOpenPath: canOpenPathSource, overlayDocumentOccupied: overlayDocumentSource },
-  })
-  yield ctx.slots.inject('shell.overlay', () => ctx.slots.register(
+  // The open documents render as the frame's center view, left of the
+  // navigation column; the same store handle hands both entries one account.
+  yield ctx.slots.inject('center.view', () => ctx.slots.register(
     {
-      name: 'shell.overlay',
-      id: 'workspace-workbench-preview',
-      order: 10,
+      name: 'center.view',
+      id: DOCUMENT_VIEW,
       store: workbenchStore,
-      inject: previewInjected,
+      inject: (): WorkspaceDocumentInjected => ({
+        closeDocument: () => { ctx.layout.clearCenterView() },
+        setWorkbenchOpen: (open) => {
+          if (open) ctx.layout.openWorkbench()
+          else ctx.layout.closeWorkbench()
+        },
+        readFile: (workspaceId, path, opts, signal) => { current(); return ctx.workspaces.readFile(workspaceId, path, opts, signal) },
+        openPath,
+        hooks: { canOpenPath: canOpenPathSource, previewDocumentOccupied: documentSource },
+      }),
       locale: NS,
-      // The overlay placement's editable document surface: same owner
-      // contract as the drawer hole, occupied by the same editor component.
-      children: { 'shell.overlay.preview.document': { kind: 'single', scope: 'root' } },
+      // The preview-document hole carries the document preview's editable
+      // surface (the optional editor plugin's occupant).
+      children: {
+        'workbench.preview.document': { kind: 'single', scope: 'root' },
+      },
     },
-    WorkspaceWorkbenchPreviewOverlay,
+    WorkspaceDocument,
   ))
   yield ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register(
     {

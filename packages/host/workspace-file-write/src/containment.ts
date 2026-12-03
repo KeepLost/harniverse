@@ -7,14 +7,17 @@
  * lexical spelling (a symbolic link anywhere on the final spelling refuses).
  * Exclusive creates walk the path one segment at a time under the same
  * canonical-identity rule and re-verify the published entry before the ack.
+ * A rename inspects its canonical source, requires a free destination site
+ * under the same walk, and moves the entry through one byte-level rename.
  * The rules are deliberately not configurable.
  * @module @deepseek-ai/dsh-workspace-file-write/containment
  */
 
+import { randomBytes } from 'node:crypto'
 import { constants } from 'node:fs'
 import type { Stats } from 'node:fs'
-import { lstat, mkdir, open, realpath, stat } from 'node:fs/promises'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { lstat, mkdir, open, realpath, rename, rm, stat } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import type { WorkspaceFileWriteErrorCode } from './types.ts'
 
@@ -84,6 +87,18 @@ export function lexicalContainedPath(root: string, path: string): string {
     throw pathError('path-invalid', `workspace path ${JSON.stringify(path)} escapes the workspace`)
   }
   return target
+}
+
+/**
+ * Whether one canonical directory contains another path, itself included:
+ * the rule that keeps a rename from moving a directory into its own subtree.
+ * @param directory - the canonical directory being renamed.
+ * @param target - a lexically validated candidate destination.
+ * @returns `true` when the target names the directory or something below it.
+ */
+export function pathWithin(directory: string, target: string): boolean {
+  const fromDirectory = relative(directory, target)
+  return fromDirectory === '' || !(fromDirectory === '..' || fromDirectory.startsWith(`..${sep}`) || isAbsolute(fromDirectory))
 }
 
 /**
@@ -275,6 +290,101 @@ export async function createExclusiveDirectory(target: string, display: DisplayP
     }
     throw pathError('io', `workspace directory ${JSON.stringify(display)} cannot be created: ${failureText(error)}`)
   }
+}
+
+/** The entry kinds a rename moves; every other kind (sockets, FIFOs, devices) stays. */
+export type EntryKind = 'file' | 'directory' | 'other'
+
+/** One inspected entry: its kind and the device/inode identity a rename carries over. */
+export interface EntryIdentity {
+  readonly kind: EntryKind
+  readonly dev: number
+  readonly ino: number
+}
+
+/**
+ * Inspect one canonical entry without following a final symbolic link: the
+ * rename's view of its source.
+ * @param target - the canonical source path.
+ * @param display - the workspace-relative request path for refusal messages.
+ * @returns the entry's kind and identity.
+ */
+export async function inspectEntry(target: string, display: DisplayPath): Promise<EntryIdentity> {
+  const info = await entryInfo(target, display)
+  if (info === undefined) {
+    throw pathError('not-found', `workspace entry ${JSON.stringify(display)} was not found`)
+  }
+  return {
+    kind: info.isDirectory() ? 'directory' : info.isFile() ? 'file' : 'other',
+    dev: info.dev,
+    ino: info.ino,
+  }
+}
+
+/** What a rename's destination site holds: nothing, or the source entry under a case-only spelling of its name. */
+export type DestinationOccupancy = 'absent' | 'same-entry'
+
+/**
+ * Refuse a final entry that is anything but absent. The one occupant a
+ * rename tolerates is the source entry under a spelling of its own name
+ * that differs only in case: on a case-insensitive volume, that is what the
+ * destination of a case-only rename already resolves to.
+ * @param target - the validated lexical final-entry path.
+ * @param display - the workspace-relative request path for refusal messages.
+ * @param source - the canonical source path.
+ * @param identity - the inspected source's identity.
+ * @returns what the site holds.
+ */
+export async function requireFreeDestination(
+  target: string,
+  display: DisplayPath,
+  source: string,
+  identity: EntryIdentity,
+): Promise<DestinationOccupancy> {
+  const present = await entryInfo(target, display)
+  if (present === undefined) return 'absent'
+  if (present.dev === identity.dev && present.ino === identity.ino && target.toLowerCase() === source.toLowerCase()) {
+    return 'same-entry'
+  }
+  throw pathError('exists', `workspace entry ${JSON.stringify(display)} already exists`)
+}
+
+/**
+ * Move one inspected entry onto its free destination site through a single
+ * rename: bytes, mode, and inode carry over and nothing is written. A
+ * `same-entry` site hops through a unique sibling name first, because a
+ * case-insensitive volume renames an entry onto its own spelling in place
+ * or not at all; when the second hop fails the entry returns to its source
+ * name before the failure surfaces.
+ * @param source - the canonical source path.
+ * @param destination - the validated lexical final-entry path.
+ * @param occupancy - what {@link requireFreeDestination} found at the site.
+ */
+export async function moveEntry(source: string, destination: string, occupancy: DestinationOccupancy): Promise<void> {
+  if (occupancy === 'absent') {
+    await rename(source, destination)
+    return
+  }
+  const hop = join(dirname(source), `.${basename(source)}.dsh-rename-${randomBytes(6).toString('hex')}`)
+  await rename(source, hop)
+  try {
+    await rename(hop, destination)
+  } catch (error: unknown) {
+    try {
+      await rename(hop, source)
+    } catch (restoreFailure: unknown) {
+      throw pathError(
+        'io',
+        `workspace entry moved to ${JSON.stringify(hop)} could not take its destination (${failureText(error)}), `
+        + `and restoring its source name failed too (${failureText(restoreFailure)})`,
+      )
+    }
+    throw error
+  }
+  // POSIX renames nothing between two names of one hard-linked file: the
+  // destination entry then already is the moved file, so the hop name is
+  // dropped. Otherwise the second hop consumed it and there is nothing to remove.
+  await rm(hop, { force: true })
 }
 
 /** Map a no-follow descriptor open failure onto the typed refusal vocabulary. */

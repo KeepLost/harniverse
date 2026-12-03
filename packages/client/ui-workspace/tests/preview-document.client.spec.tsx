@@ -3,7 +3,7 @@
  * Preview-document occupancy specs: an editable family shows its rendered
  * preview by default and takes the editor seat in Edit mode (everything else
  * keeps its read-only render), the Preview / Edit toggle drives the mode the
- * workbench store keeps per tab across tab and placement switches, the
+ * workbench store keeps per tab across tab switches and drawer flips, the
  * occupant defers window-capture Escape, and its dirty fact gates closing
  * through the owner's confirmation.
  */
@@ -15,15 +15,16 @@ import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import { WorkbenchPreview } from '../src/client/WorkbenchPreview.tsx'
 import type { EditorSeat } from '../src/client/WorkbenchPreview.tsx'
-import { WorkspaceWorkbench, WorkspaceWorkbenchPreviewOverlay } from '../src/client/WorkspaceWorkbench.tsx'
-import type { PreviewDocumentOwnerProps, WorkspaceWorkbenchProps } from '../src/client/contract/slots.ts'
+import { WorkspaceWorkbench } from '../src/client/WorkspaceWorkbench.tsx'
+import { WorkspaceDocument } from '../src/client/WorkspaceDocument.tsx'
+import type { PreviewDocumentOwnerProps, WorkspaceDocumentProps } from '../src/client/contract/slots.ts'
 import { createWorkspaceWorkbenchStore } from '../src/client/stores.ts'
 import type { WorkbenchPreviewMode } from '../src/client/stores.ts'
 import { zh } from '../src/client/locales.ts'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
-const t: WorkspaceWorkbenchProps['t'] = makeTranslate(zh, commonZh)
+const t: WorkspaceDocumentProps['t'] = makeTranslate(zh, commonZh)
 
 const codeTab = { id: 'file:main.ts', path: 'src/main.ts', title: 'main.ts', kind: 'code' as const, language: 'typescript', loading: false, content: 'export {}\n' }
 const imageTab = { id: 'file:logo.png', path: 'logo.png', title: 'logo.png', kind: 'image' as const, loading: false, dataBase64: '', mediaType: 'image/png' }
@@ -32,8 +33,6 @@ function previewProps(overrides: Partial<Parameters<typeof WorkbenchPreview>[0]>
   return {
     tabs: [codeTab],
     activeTabId: 'file:main.ts',
-    open: true,
-    placement: 'in-column' as const,
     t,
     onSelect: vi.fn(),
     onClose: vi.fn(),
@@ -46,7 +45,6 @@ function previewProps(overrides: Partial<Parameters<typeof WorkbenchPreview>[0]>
 function seat(overrides: Partial<EditorSeat> = {}): EditorSeat {
   return {
     workspaceId: 'ws-1',
-    placement: 'in-column',
     render: owner => (
       <div data-editor-occupant={owner.path} data-workspace-editor role="textbox" tabIndex={-1}>
         editor
@@ -238,19 +236,19 @@ describe('Preview / Edit mode toggle', () => {
   })
 })
 
-describe('workbench-level hole occupancy', () => {
+describe('document-view hole occupancy', () => {
   it('keeps the read-only markdown renderer and skips the hole render while unoccupied', async () => {
     const store = createWorkspaceWorkbenchStoreLike()
     const calls: string[] = []
     const view = render(
-      <WorkspaceWorkbench
-        {...workbenchStubs()}
+      <WorkspaceDocument
+        {...documentStubs()}
         useStore={bindSnapshotSelectorLike(store)}
         actions={store.actions as never}
-        drawer
-        section="files"
-        select={() => {}}
-        request={undefined}
+        useContextMenu={() => ({ getTriggerProps: () => ({}) })}
+        active={true}
+        workbenchOpen={false}
+        readFile={documentStubs().readFile}
         renderSlot={((key: string) => {
           calls.push(key)
           return undefined
@@ -277,7 +275,7 @@ const readResult = (path: string, content: string) => ({
   path, content, bytes: content.length, truncated: false, encoding: 'utf-8', encodingSource: 'utf8' as const, bom: false, eol: 'LF' as const,
 })
 
-/** Both preview placements over one reactive store account, so the shared mode and dirty facts are observable. */
+/** The workbench over one reactive store account, so the per-tab mode and dirty facts are observable. */
 function mountPlacements(options: {
   drawer: boolean
   store?: WorkbenchStore
@@ -290,11 +288,13 @@ function mountPlacements(options: {
   const defaultRead = async (_workspaceId: unknown, path: string) => readResult(path, '# Title\n\nBody.\n')
   const readFile = (options.readFile ?? defaultRead) as never
   const slot = ((key: string, owner: Owner) => {
-    if (key !== 'workbench.preview.document' && key !== 'shell.overlay.preview.document') return null
+    if (key !== 'workbench.preview.document') return null
     owners.push(owner)
     return options.slot?.(owner) ?? <div data-editor-occupant={owner.path} data-workspace-editor tabIndex={-1}>editor</div>
   }) as never
   const occupied = (<S,>(selector: (occupied: boolean) => S) => selector(true)) as never
+  // The frame mounts the navigation column and the document view side by
+  // side over the one account; the drawer flag is the column's own form.
   const element = (drawer: boolean) => (
     <>
       <WorkspaceWorkbench
@@ -309,23 +309,16 @@ function mountPlacements(options: {
         renderSlot={slot}
         t={t}
         useCanOpenPath={useFalseSelector}
-        usePreviewDocumentOccupied={occupied}
       />
-      <WorkspaceWorkbenchPreviewOverlay
-        useSessions={stubs.useSessions}
-        useWorkspaces={stubs.useWorkspaces}
-        useContextMenu={() => ({ getTriggerProps: () => ({}) })}
+      <WorkspaceDocument
+        {...documentStubs()}
+        readFile={readFile}
         useStore={bindSnapshotSelector(store)}
         actions={store.actions}
-        rightMode="workbench"
-        rightOpen
-        rightDrawer={drawer}
         renderSlot={slot}
         t={t}
         useCanOpenPath={useFalseSelector}
-        useOverlayDocumentOccupied={occupied}
-        openPath={stubs.openPath}
-        readFile={readFile}
+        usePreviewDocumentOccupied={occupied}
       />
     </>
   )
@@ -342,9 +335,9 @@ function mountPlacements(options: {
 }
 
 describe.each([
-  { placement: 'in-column drawer', drawer: true },
-  { placement: 'overlay', drawer: false },
-])('Preview / Edit mode through the workbench ($placement)', ({ drawer }) => {
+  { frame: 'docked', drawer: false },
+  { frame: 'drawer', drawer: true },
+])('Preview / Edit mode through the workbench ($frame)', ({ drawer }) => {
   it('opens on the rendered markdown and mounts the occupant only after Edit, then returns to the rendered text', async () => {
     const harness = mountPlacements({ drawer })
     const region = await waitFor(() => harness.region())
@@ -361,7 +354,7 @@ describe.each([
     expect(region.querySelector('article h1')?.textContent).toBe('Title')
   })
 
-  it('keeps the mode per tab across tab switches and across a placement switch', async () => {
+  it('keeps the mode per tab across tab switches and across a drawer flip', async () => {
     const store = createWorkspaceWorkbenchStoreLike()
     store.actions.openTab('ws-a', {
       id: 'file:NOTES.md', path: 'NOTES.md', title: 'NOTES.md', kind: 'markdown', loading: false,
@@ -516,6 +509,11 @@ function workbenchStubs() {
     useContextMenu: () => ({ getTriggerProps: () => ({}) }),
     openWorkbench: () => {},
     closeWorkbench: () => {},
+    openDocument: () => {},
+    clearRenameRequest: () => {},
+    useRenameRequest: (<S,>(selector: (path: string | null) => S) => selector(null)) as never,
+    renameEntry: () => Promise.resolve({ ok: true as const, value: { renamed: true as const } }),
+    renderFactorySlot: () => null,
     listFiles: () => Promise.resolve({ path: '', entries: [], truncated: false }),
     searchFiles: () => Promise.resolve({ entries: [], truncated: false }),
     readFile: () => Promise.resolve({ path: '', content: '', bytes: 0, truncated: false, encoding: 'utf-8', encodingSource: 'utf8' as const, bom: false, eol: 'LF' as const }),
@@ -528,5 +526,21 @@ function workbenchStubs() {
     createFile: () => Promise.resolve({ ok: true as const, value: { created: true as const } }),
     createDirectory: () => Promise.resolve({ ok: true as const, value: { created: true as const } }),
     openPath: () => Promise.resolve(),
+  }
+}
+
+/** The document view's own seats: the center-view owner share and the layout exit. */
+function documentStubs() {
+  const stubs = workbenchStubs()
+  return {
+    useSessions: stubs.useSessions,
+    useWorkspaces: stubs.useWorkspaces,
+    useContextMenu: stubs.useContextMenu,
+    active: true as const,
+    workbenchOpen: false as const,
+    closeDocument: () => {},
+    setWorkbenchOpen: () => {},
+    readFile: stubs.readFile,
+    openPath: stubs.openPath,
   }
 }

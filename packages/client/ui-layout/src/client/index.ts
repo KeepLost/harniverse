@@ -74,7 +74,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
      * while the layout names their id (`ctx.layout.setCenterView`); the
      * conversation stays mounted underneath, inert, and a session switch
      * clears the view. Registering adds a candidate view beside the shipped
-     * ones — it never replaces the conversation seat.
+     * ones (the dashboard, the workbench's open document) — it never
+     * replaces the conversation seat.
      */
     'center.view': { kind: 'list'; scope: 'root'; owner: CenterViewOwnerProps }
     /**
@@ -107,10 +108,11 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'details': { kind: 'single'; scope: 'session'; owner: DetailsOwnerProps }
     /**
      * Workspace-oriented root surface sharing the physical right region with
-     * details. The occupant receives the frame's resolved occupancy mode so a
-     * surface of its own can pick between a frame-wide overlay (docked: the
-     * center column still exists) and an in-column presentation (drawer: the
-     * region covers the frame and the overlay layer is inert).
+     * details: the workbench's navigation column (files, search, Git, and the
+     * contributed sections). The occupant receives the frame's resolved
+     * occupancy mode, so it can tell the docked column (the center column
+     * still exists) from the modal drawer (the region covers the frame and
+     * the overlay layer is inert).
      */
     'workbench': { kind: 'single'; scope: 'root'; owner: WorkbenchOwnerProps }
     /**
@@ -171,6 +173,12 @@ export interface CenterViewOwnerProps {
   /** True while this view occupies the center column. */
   active: boolean
   /**
+   * True while the workspace workbench is the visible right occupant. The
+   * conversation's own workbench entry sits under a view, so a view that
+   * works beside the workbench (the document view) offers its own toggle.
+   */
+  workbenchOpen: boolean
+  /**
    * What the opener asked this view to show, when it asked for something
    * specific (the browser panel's destination URL is the shipped case). The
    * layout carries the string verbatim and never interprets it; a view opened
@@ -202,14 +210,6 @@ export interface ShellOverlayOwnerProps {
 export interface ShellBackdropOwnerProps {}
 
 /**
- * Workbench owner share: the frame's resolved right-region occupancy.
- *
- * Current Session and Workspace arrive through global hooks; only geometry the
- * frame alone resolves is passed here. The frame publishes the region's px
- * width as the `--dsh-frame-right-width` custom property on the frame element,
- * which is how an overlay entry aligns its edge with this column.
- */
-/**
  * Owner share both workbench-section holes hand their registrants: which
  * section is showing, how to switch to one's own, and an opener's verbatim
  * request. A registrant self-identifies by its registration id — `current`
@@ -229,8 +229,9 @@ export interface WorkbenchSectionOwnerProps {
 export interface WorkbenchOwnerProps {
   /**
    * True when the region covers the frame as a modal drawer (narrow viewport or
-   * a fully conceded column). While true the frame's `shell.overlay` layer is
-   * inert, so a companion surface must render inside this column instead.
+   * a fully conceded column). While true the frame's `shell.overlay` layer and
+   * the center column are inert, so a companion surface must render inside
+   * this column instead.
    */
   drawer: boolean
   /** Section showing in the workbench: a shipped id or a contributed section's id. */

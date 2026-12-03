@@ -1,0 +1,51 @@
+/** Document-tab identity and path helpers shared by the workbench entries. */
+import type { IWorkspaces } from '@deepseek-ai/dsh-client-runtime/client'
+import type { WorkbenchTab } from './stores.ts'
+import { previewType } from './preview-kind.ts'
+
+type TextRead = Awaited<ReturnType<IWorkspaces['readFile']>>
+
+/**
+ * The last `/`-separated segment of a workspace-relative path.
+ * @param path - workspace-relative path.
+ * @returns the file or directory name.
+ */
+export function basename(path: string): string {
+  /* v8 ignore next -- split always returns at least one element, including for an empty string. */
+  return path.split('/').pop() ?? path
+}
+
+/**
+ * The tab id the workbench gives one opened file.
+ * @param path - workspace-relative file path.
+ * @returns the tab id.
+ */
+export function fileTabId(path: string): string {
+  return `file:${path}`
+}
+
+/**
+ * Directory-prefix of one tree path: `a/b/c.md` yields `a/b`, a root file yields `''`.
+ * @param path - workspace-relative path.
+ * @returns the parent directory path, or the empty string for the root.
+ */
+export function parentDirectory(path: string): string {
+  const index = path.lastIndexOf('/')
+  return index === -1 ? '' : path.slice(0, index)
+}
+
+/**
+ * The tab a finished text read of one file yields, with the decode facts the read reported.
+ * @param path - workspace-relative file path.
+ * @param value - the finished read.
+ * @returns the tab carrying the decoded content.
+ */
+export function readTab(path: string, value: TextRead): WorkbenchTab {
+  const descriptor = previewType(path)
+  return {
+    id: fileTabId(path), path, title: basename(path), kind: descriptor.kind, loading: false,
+    ...(descriptor.language === undefined ? {} : { language: descriptor.language }),
+    content: value.content, bytes: value.bytes, truncated: value.truncated,
+    encoding: value.encoding, encodingSource: value.encodingSource, bom: value.bom, eol: value.eol,
+  }
+}

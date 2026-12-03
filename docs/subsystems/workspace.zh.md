@@ -248,9 +248,27 @@ The workspace file-editing Remote. Methods are addressed by Workspace id (never 
  * @returns an ack that a new directory exists at the path.
  */
 @Remote({ exportName: 'createDirectory', requiredCapability: 'harniverse.operate' }) async createDirectory(workspaceId: WorkspaceId, path: string, signal: AbortSignal): Promise<WorkspaceFileCreateResult>
+
+/**
+ * Rename or move one regular file or one directory (`harniverse.operate`).
+ * The source resolves through the editing Remote's canonical rules; the
+ * destination resolves through the exclusive-create rules (absent
+ * intermediate directories are created one validated segment at a time,
+ * and an existing entry of any kind refuses with `exists`). The move is one
+ * byte-level rename, so the entry's bytes, mode, and inode carry over — a
+ * binary file moves like a text file — and a directory cannot move into
+ * its own subtree. A rename records no Agent observation and injects no
+ * notice.
+ * @param workspaceId - registered Workspace owning both paths.
+ * @param path - workspace-relative source path.
+ * @param newPath - workspace-relative destination path.
+ * @param signal - request cancellation; checked before the move.
+ * @returns an ack that the entry exists at the destination and no longer at the source.
+ */
+@Remote({ exportName: 'rename', requiredCapability: 'harniverse.operate' }) async rename(workspaceId: WorkspaceId, path: string, newPath: string, signal: AbortSignal): Promise<WorkspaceFileRenameResult>
 ```
 
-Source: [`packages/host/workspace-file-write/src/index.ts:128`](../../packages/host/workspace-file-write/src/index.ts)
+Source: [`packages/host/workspace-file-write/src/index.ts:134`](../../packages/host/workspace-file-write/src/index.ts)
 
 <a id="ctxworkspaceregistry--workspaceregistry"></a>
 
@@ -487,5 +505,5 @@ One user file edit committed through the workbench editor. Emitted at the write'
 'workspace-file/saved'(event: WorkspaceFileSavedEvent): void
 ```
 
-Source: [`packages/host/workspace-file-write/src/index.ts:95`](../../packages/host/workspace-file-write/src/index.ts)
+Source: [`packages/host/workspace-file-write/src/index.ts:101`](../../packages/host/workspace-file-write/src/index.ts)
 <!-- END GENERATED cordis-surface -->
