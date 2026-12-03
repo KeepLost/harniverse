@@ -145,3 +145,40 @@ describe('the words a late report and a retry carry', () => {
     }
   })
 })
+
+describe('what of a call’s report is worth keeping', () => {
+  it('keeps only changes that name a file and a new text, a missing old text being a created file', async () => {
+    const h = await harness([{ updates: [
+      { sessionUpdate: 'tool_call', toolCallId: 'd1', title: 'Edit' },
+      { sessionUpdate: 'tool_call_update', toolCallId: 'd1', status: 'completed', content: [
+        { type: 'diff', path: 'new.ts', newText: 'fresh' },
+        { type: 'diff', newText: 'no file' },
+        { type: 'diff', path: 'same.ts', oldText: 'x' },
+        { type: 'content', content: { type: 'text', text: 'ok' } },
+      ] },
+      chunk('done'),
+    ] }])
+    try {
+      const agent = await run(h, 'edit')
+      expect(metas(agent)).toEqual([{ acp: { title: 'Edit', diffs: [{ path: 'new.ts', oldText: null, newText: 'fresh' }] } }])
+    } finally {
+      await h.ctx.fiber.dispose()
+      dispose(h)
+    }
+  })
+
+  it('keep only the files a location names, with their line when it is a number', async () => {
+    const h = await harness([{ updates: [
+      { sessionUpdate: 'tool_call', toolCallId: 'l1', title: 'Read' },
+      { sessionUpdate: 'tool_call_update', toolCallId: 'l1', status: 'completed', locations: ['a.ts', { line: 3 }, { path: 'a.ts', line: '3' }, { path: 'b.ts' }, { path: 'c.ts', line: 4 }] },
+      chunk('done'),
+    ] }])
+    try {
+      const agent = await run(h, 'read')
+      expect(metas(agent)).toEqual([{ acp: { title: 'Read', locations: [{ path: 'a.ts' }, { path: 'b.ts' }, { path: 'c.ts', line: 4 }] } }])
+    } finally {
+      await h.ctx.fiber.dispose()
+      dispose(h)
+    }
+  })
+})

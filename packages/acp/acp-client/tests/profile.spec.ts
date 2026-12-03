@@ -113,6 +113,14 @@ describe('a question the agent sends as a permission request', () => {
     await (await multi.newSession()).prompt([]).end
     expect((await picked.promise).outcome).toEqual({ outcome: 'selected', optionId: 'no' })
     await multi.dispose()
+
+    // An answer that is no text names no option.
+    const counted = Promise.withResolvers<RequestPermissionResponse>()
+    const numeric = harness(asking('interaction_3', counted.resolve))
+    const digits = await numeric.connect({ questions: () => ({ action: 'accept', content: { answer: 2 } }) })
+    await (await digits.newSession()).prompt([]).end
+    expect((await counted.promise).outcome).toEqual({ outcome: 'cancelled' })
+    await digits.dispose()
   })
 
   it('leaves a request about a tool to the permission answerer', async () => {

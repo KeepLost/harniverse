@@ -740,7 +740,7 @@ function turnEnd(turn: Turn, end: RawTurnEnd): AcpTurnEnd {
 
 /** The option a field's answer names: the value itself, or the first of a several-choice answer. */
 function optionOf(value: AcpQuestionValue | undefined): string | undefined {
-  const single = Array.isArray(value) ? (value as readonly unknown[])[0] : value
+  const single: unknown = Array.isArray(value) ? (value as readonly unknown[])[0] : value
   return typeof single === 'string' ? single : undefined
 }
 
