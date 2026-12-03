@@ -279,6 +279,24 @@ export interface WorkbenchRenameRequest {
   readonly kind: 'file' | 'directory'
 }
 
+/**
+ * One document the conversation asked the tree to open, handed over by the
+ * `chatDocumentOpener` service: a file of the Workspace accounting the
+ * current Session, in the tree's own path spelling.
+ */
+export interface WorkbenchDocumentRequest {
+  /** The Workspace the file resolved against when the request was raised. */
+  readonly workspaceId: WorkspaceId
+  /** Workspace-relative file path. */
+  readonly path: string
+  /**
+   * The requester's own opener for the file. The tree runs it when its read
+   * fails or its Workspace is no longer the one showing, instead of opening
+   * the document on an error.
+   */
+  readonly fallback: () => void
+}
+
 /** Workspace workbench callbacks supplied by the apply world: reads, exclusive creates, and renames. */
 export type WorkspaceWorkbenchInjected = {
   /** Open the workbench without starting an inspection request. */
@@ -319,6 +337,15 @@ export type WorkspaceWorkbenchInjected = {
   openDocument: () => void
   /** Withdraw the rename request the file menu raised, once the tree took it. */
   clearRenameRequest: () => void
+  /** Withdraw the document request the conversation raised, once the tree took it. */
+  clearDocumentRequest: () => void
+  /**
+   * Report whether the tree is mounted. A document request needs the tree to
+   * open it, so the document opener mounts the workbench while the tree is
+   * away (the frame renders the tree only while the right region shows the
+   * workbench).
+   */
+  setTreePresent: (present: boolean) => void
   /**
    * The runtime's directory watch subscription, when the Host watch
    * transport has shipped; absent means watch-driven refresh is unavailable
@@ -328,7 +355,7 @@ export type WorkspaceWorkbenchInjected = {
   /**
    * Reserved reactive compartment: true while the connected Host can open
    * paths with a native application (its description reports
-   * `canOpenPath`), and whether the preview-document hole has an occupant.
+   * `canOpenPath`), and the requests waiting for the tree.
    */
   hooks: {
     /** The Host's native path-open capability. */
@@ -338,6 +365,8 @@ export type WorkspaceWorkbenchInjected = {
      * waits for the tree.
      */
     renameRequest: HostObservable<WorkbenchRenameRequest | null>
+    /** The document the conversation asked for; null while none waits for the tree. */
+    documentRequest: HostObservable<WorkbenchDocumentRequest | null>
   }
 }
 

@@ -2,7 +2,10 @@
 // ends with. Cold-seeds ten writes (zero model calls), then verifies the real
 // assembled lane keeps a precise +N and a capability-gated folder handoff.
 // The folder request is intercepted so one real browser click can exercise
-// the full client carrier without launching a native application in CI.
+// the full client carrier without launching a native application in CI. A
+// chip click opens the workbench's document view through the real Host read.
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Browser, Page } from 'playwright'
 import { chromium } from 'playwright'
@@ -111,6 +114,11 @@ describe('web e2e: a finished turn ends with the files it produced', () => {
 
   beforeAll(async () => {
     scaffold = await launchWebScaffold({ extraOverlayPath: OVERLAY })
+    // The seeded writes name files the Session never wrote; they exist on
+    // disk and the Session's cwd is a registered Workspace, so the document
+    // view can read them back.
+    for (const path of PRODUCED) await writeFile(join(scaffold.workspaceCwd, path), `content of ${path}\n`)
+    await scaffold.ctx.workspaceRegistry.create(scaffold.workspaceCwd)
     await seedSession(scaffold, producedFixture(), SEED_ID)
     browser = await chromium.launch()
     page = await newEnglishPage(browser)
@@ -129,10 +137,12 @@ describe('web e2e: a finished turn ends with the files it produced', () => {
 
   it.skipIf(MODE === 'record')('keeps a narrow ten-file summary on one line with +8 and a folder action', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-produced-files'))
-    const groupRow = page.locator('[role="treeitem"]').first()
-    await groupRow.waitFor({ timeout: 15_000 })
-    if (await groupRow.getAttribute('aria-expanded') !== 'true') await groupRow.click()
-    const sessionRow = page.locator('[role="treeitem"]').nth(1)
+    // The registered Workspace groups its own blank Session; the cold seed
+    // stays Ungrouped and is that group's only Session.
+    const ungrouped = page.getByRole('treeitem', { name: 'Ungrouped', exact: true })
+    await ungrouped.waitFor({ timeout: 15_000 })
+    if (await ungrouped.getAttribute('aria-expanded') !== 'true') await ungrouped.click()
+    const sessionRow = page.locator('[role="treeitem"]').last()
     await sessionRow.waitFor({ timeout: 10_000 })
     await sessionRow.click()
 
@@ -182,6 +192,23 @@ describe('web e2e: a finished turn ends with the files it produced', () => {
       clientWidth: element.clientWidth, scrollWidth: element.scrollWidth,
     }))
     expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.clientWidth)
+
+    // A produced-file chip opens the workbench's document view — the preview
+    // a tree click opens, readable from a remote browser — through the real
+    // Host read; the native opener stays out of it.
+    const chipOpen = vi.spyOn(scaffold.ctx.apiProxy.host, 'openPath')
+    try {
+      await chips.nth(0).click({ clickCount: 1 })
+      const preview = page.getByRole('region', { name: 'Workspace file preview' })
+      await preview.getByText(`content of ${PRODUCED[0]}`).waitFor({ timeout: 15_000 })
+      expect(await preview.getByRole('tab', { name: PRODUCED[0] }).count()).toBe(1)
+      expect(chipOpen).not.toHaveBeenCalled()
+      await preview.getByRole('button', { name: 'Close file preview' }).click()
+      await expect.poll(() => page.getByRole('region', { name: 'Workspace file preview' }).count()).toBe(0)
+      expect(chipOpen).not.toHaveBeenCalled()
+    } finally {
+      chipOpen.mockRestore()
+    }
 
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])

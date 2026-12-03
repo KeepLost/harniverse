@@ -17,7 +17,8 @@ import {
 } from '@deepseek-ai/dsh-client-runtime/client'
 import { RpcId, type ClientResponse, type RpcReceipt } from '@deepseek-ai/dsh-client-connection/client'
 import type {
-  ChatNode, ChatNodeOwnerProps, ChatNodeViewProps, ChatViewSlotProps, SelectionTarget, UseChatNodeTurnData,
+  ChatNode, ChatNodeOwnerProps, ChatNodeViewProps, ChatViewSlotProps, SelectionTarget, TurnTailOwnerProps,
+  UseChatNodeTurnData,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
@@ -178,8 +179,12 @@ function makeHarness(init?: Partial<ConversationSnapshot>) {
   }> = []
   const renderCommandSlot = ((_key: string, _owner: object, opts?: { fallback?: React.ReactNode }) =>
     opts?.fallback ?? null) as unknown as React.ComponentProps<typeof CommandNodeView>['renderSlot']
-  const renderTurnTail = ((_key: string, _owner: object) => null) as unknown as
-    React.ComponentProps<typeof TurnTailNodeView>['renderSlotChain']
+  // Every tail chain dispatch keeps its owner currency for the assertions.
+  const turnTailOwners: TurnTailOwnerProps[] = []
+  const renderTurnTail = ((_key: string, owner: object) => {
+    turnTailOwners.push(owner as TurnTailOwnerProps)
+    return null
+  }) as unknown as React.ComponentProps<typeof TurnTailNodeView>['renderSlotChain']
   const renderTurnTailSlot = (() => null) as unknown as
     React.ComponentProps<typeof TurnTailNodeView>['renderSlot']
   const renderSlot = ((key: string, owner: object, opts?: {
@@ -303,7 +308,7 @@ function makeHarness(init?: Partial<ConversationSnapshot>) {
   const setSelection = (next: SelectionTarget | null): void => { chat.actions.select(next) }
   return {
     set, ChatView, props, openDetails, openFile, loadOlder, inspectCall,
-    chatScroll, forkAt, setSelection, toolOwners, recallSteering,
+    chatScroll, forkAt, setSelection, toolOwners, recallSteering, turnTailOwners,
   }
 }
 
@@ -352,16 +357,20 @@ describe('Chat node rendering', () => {
       turnEnds: new Map([[1, 4]]),
     })
     // Stub provider mirroring the real service: only produced files resolve.
-    h.props.fileMentions = owner => ({
-      resolve: (value) => {
-        if (value !== 'report.html') return undefined
-        return {
-          open: () => { h.openFile(`for-seq-${String(owner.seq)}/site/report.html`) },
-          label: '打开 site/report.html',
-          title: 'site/report.html',
-        }
-      },
-    })
+    const owners: TurnTailOwnerProps[] = []
+    h.props.fileMentions = (owner) => {
+      owners.push(owner)
+      return {
+        resolve: (value) => {
+          if (value !== 'report.html') return undefined
+          return {
+            open: () => { h.openFile(`for-seq-${String(owner.seq)}/site/report.html`) },
+            label: '打开 site/report.html',
+            title: 'site/report.html',
+          }
+        },
+      }
+    }
     const view = render(<h.ChatView {...h.props} />)
     // Exactly one live mention: the closing message links, the mid-turn
     // narration stays inert code, and the unknown file resolves to nothing.
@@ -372,6 +381,17 @@ describe('Chat node rendering', () => {
     fireEvent.click(mention)
     // The vocabulary was built from the closing message's own owner currency.
     expect(h.openFile).toHaveBeenCalledWith('for-seq-4/site/report.html')
+    // The closing message's owner names its Session: the address a document
+    // opener needs.
+    expect(owners.map(owner => owner.sessionId)).toEqual([SID])
+  })
+
+  it('addresses the tail chain with the closing Turn, its opener, and the Session', () => {
+    const h = makeHarness({ nodes: [user(1, 'build it'), assistant(2, 'done', 1)], turnEnds: new Map([[1, 2]]) })
+    render(<h.ChatView {...h.props} />)
+    expect(h.turnTailOwners).toHaveLength(1)
+    expect(h.turnTailOwners[0]).toMatchObject({ sessionId: SID, seq: 2, turn: { turn: 1 } })
+    expect(h.turnTailOwners[0]?.openFile).toBe(h.openFile)
   })
 
   it('formatRunDuration localizes units and floors partial seconds', () => {

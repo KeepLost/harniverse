@@ -3,12 +3,13 @@
 // file three ways: by unique basename (links), ambiguously (stays inert), and
 // as a file the turn never touched (stays inert). Package tests cover the
 // resolver in isolation; only the assembled application shows a real write's
-// locations reaching the prose as an opener. The click itself is not driven
-// here: it hands the path to the Host's opener, which would launch a real
-// application on the machine running the suite (the produced-files restraint).
+// locations reaching the prose as an opener, and the mention opening the
+// workbench's document view through the real Host read.
+import { mkdir, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import type { Browser, Page } from 'playwright'
 import { chromium } from 'playwright'
-import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFailed, vi } from 'vitest'
 import { CallId, createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SESSION_FORMAT_VERSION, Session, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-title'
@@ -123,6 +124,14 @@ describe('web e2e: inline-code mentions of produced files', () => {
 
   beforeAll(async () => {
     scaffold = await launchWebScaffold({})
+    // The seeded writes name files the Session never wrote; they exist on
+    // disk and the Session's cwd is a registered Workspace, so the document
+    // view can read them back.
+    for (const path of WRITES) {
+      await mkdir(dirname(join(scaffold.workspaceCwd, path)), { recursive: true })
+      await writeFile(join(scaffold.workspaceCwd, path), `content of ${path}\n`)
+    }
+    await scaffold.ctx.workspaceRegistry.create(scaffold.workspaceCwd)
     await seedSession(scaffold, mentionFixture(), SEED_ID)
     browser = await chromium.launch()
     page = await newEnglishPage(browser)
@@ -138,10 +147,12 @@ describe('web e2e: inline-code mentions of produced files', () => {
 
   it.skipIf(MODE === 'record')('links the unique mention and leaves ambiguous and unknown code inert', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-produced-file-mentions'))
-    const groupRow = page.locator('[role="treeitem"]').first()
-    await groupRow.waitFor({ timeout: 15_000 })
-    await groupRow.click()
-    const sessionRow = page.locator('[role="treeitem"]').nth(1)
+    // The registered Workspace groups its own blank Session; the cold seed
+    // stays Ungrouped and is that group's only Session.
+    const ungrouped = page.getByRole('treeitem', { name: 'Ungrouped', exact: true })
+    await ungrouped.waitFor({ timeout: 15_000 })
+    if (await ungrouped.getAttribute('aria-expanded') !== 'true') await ungrouped.click()
+    const sessionRow = page.locator('[role="treeitem"]').last()
     await sessionRow.waitFor({ timeout: 10_000 })
     await sessionRow.click()
     await expect.poll(() => page.getByText(DONE, { exact: true }).count(), { timeout: 15_000 }).toBe(1)
@@ -155,6 +166,24 @@ describe('web e2e: inline-code mentions of produced files', () => {
     expect(await mentions.first().getAttribute('title')).toBe('site/report.html')
     // The turn still ends with its produced-files row (all three writes).
     expect(await page.getByText('Produced', { exact: true }).count()).toBe(1)
+
+    // The mention opens the workbench's document view — the preview a tree
+    // click opens, readable from a remote browser — with the written file's
+    // content, read through the real Host; the native opener stays out of it.
+    const chipOpen = vi.spyOn(scaffold.ctx.apiProxy.host, 'openPath')
+    try {
+      await mentions.first().click({ clickCount: 1 })
+      const preview = page.getByRole('region', { name: 'Workspace file preview' })
+      // An HTML document renders in a sandboxed frame fed by the read.
+      const frame = preview.locator('iframe[title="report.html"]')
+      await frame.waitFor({ timeout: 15_000 })
+      await expect.poll(() => frame.getAttribute('srcdoc'), { timeout: 10_000 }).toContain(`content of ${WRITES[0]}`)
+      expect(await preview.getByRole('tab', { name: 'report.html' }).count()).toBe(1)
+      expect(await preview.locator(`[title="${WRITES[0]}"]`).count()).toBeGreaterThan(0)
+      expect(chipOpen).not.toHaveBeenCalled()
+    } finally {
+      chipOpen.mockRestore()
+    }
 
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])
