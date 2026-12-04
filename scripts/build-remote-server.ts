@@ -7,6 +7,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { parseArgs, promisify } from 'node:util'
+import { pathToFileURL } from 'node:url'
 import { dump, load } from 'js-yaml'
 
 const PACKAGE = '@deepseek-ai/dsh-remote-server'
@@ -135,13 +136,22 @@ async function manifest(path: string): Promise<PackageManifest> {
   return JSON.parse(await readFile(path, 'utf8')) as PackageManifest
 }
 
+/** The `allowBuilds` key for the workspace package whose install script the deployment needs.
+ * pnpm names a `file:` dependency by its URL: a joined path reads `file://C:\\…` on Windows and no URL at all elsewhere.
+ * @param shadow - disposable workspace copy that holds the package.
+ * @returns the key pnpm reports for the package.
+ */
+export function approvedBuild(shadow: string): string {
+  return `@deepseek-ai/dsh-subprocess-local@${pathToFileURL(join(shadow, 'packages/subprocess/subprocess-local')).href}`
+}
+
 /** Copy built workspace inputs, never .env, checkout sources, or installed workspace links. */
 async function snapshotWorkspace(workspace: string, shadow: string): Promise<WorkspaceSnapshot> {
   for (const name of ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']) await copyFile(join(workspace, name), join(shadow, name))
   const workspaceConfig = load(await readFile(join(shadow, 'pnpm-workspace.yaml'), 'utf8')) as Record<string, unknown>
   const allowBuilds = workspaceConfig.allowBuilds as Record<string, unknown> | undefined
   if (allowBuilds !== undefined) {
-    allowBuilds[`@deepseek-ai/dsh-subprocess-local@file://${join(shadow, 'packages/subprocess/subprocess-local')}`] = true
+    allowBuilds[approvedBuild(shadow)] = true
     await writeFile(join(shadow, 'pnpm-workspace.yaml'), dump(workspaceConfig))
   }
   const lockfile = load(await readFile(join(workspace, 'pnpm-lock.yaml'), 'utf8')) as {
@@ -283,7 +293,8 @@ export async function buildRemoteServer(options: BuildOptions): Promise<string> 
   }
   await mkdir(dirname(output), { recursive: true })
   const staging = await mkdtemp(join(dirname(output), '.remote-server-artifact-'))
-  const shadow = await mkdtemp(join(tmpdir(), 'remote-server-workspace-'))
+  // pnpm resolves the workspace to its real path when it names build approvals: macOS keeps its temporary directory behind a symlink.
+  const shadow = await realpath(await mkdtemp(join(tmpdir(), 'remote-server-workspace-')))
   try {
     const snapshot = await snapshotWorkspace(workspace, shadow)
     const app = join(staging, 'app')

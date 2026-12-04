@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { buildRemoteServer, inspectNode, sealArtifact } from './build-remote-server.ts'
+import { approvedBuild, buildRemoteServer, inspectNode, sealArtifact } from './build-remote-server.ts'
 
 const directories: string[] = []
 afterEach(async () => { for (const path of directories.splice(0)) await rm(path, { recursive: true, force: true }) })
@@ -42,6 +42,12 @@ it('refuses artifact symlinks escaping into the checkout or a temporary deploy s
   await writeFile(join(root, 'outside.js'), 'outside')
   await symlink('../outside.js', join(artifact, 'dependency.js'))
   await expect(sealArtifact(artifact, await inspectNode(process.execPath), '1')).rejects.toThrow(/escapes/)
+})
+
+it('approves the spawn helper build under the file URL pnpm reports', () => {
+  const key = approvedBuild(join(tmpdir(), 'shadow'))
+  expect(key).toMatch(/^@deepseek-ai\/dsh-subprocess-local@file:\/\/\/\S*\/shadow\/packages\/subprocess\/subprocess-local$/u)
+  expect(key.includes('\\')).toBe(false)
 })
 
 it('runs deploy in a disposable workspace and preserves the checkout after deployment failure', async () => {
