@@ -290,13 +290,15 @@ export async function buildRemoteServer(options: BuildOptions): Promise<string> 
     const modulesPath = join(workspace, 'node_modules/.modules.yaml')
     const modules = await exists(modulesPath) ? load(await readFile(modulesPath, 'utf8')) as { storeDir?: string } : undefined
     const storeArgs = typeof modules?.storeDir === 'string' ? ['--store-dir', modules.storeDir] : []
-    // Let pnpm validate override-aware specifiers; plain string comparison misreads link overrides.
+    // Let pnpm validate override-aware specifiers; plain string comparison misreads link overrides. Only a resolution
+    // ever caches package metadata, so a lockfile that was installed frozen leaves none: these two steps prefer the
+    // cache and otherwise ask the registry, while the bytes below come from the store alone.
     await run(process.execPath, [pnpm, '--config.manage-package-manager-versions=false',
-      'install', '--lockfile-only', '--frozen-lockfile', '--offline', '--ignore-scripts', '--config.auto-install-peers=true', ...storeArgs,
+      'install', '--lockfile-only', '--frozen-lockfile', '--prefer-offline', '--ignore-scripts', '--config.auto-install-peers=true', ...storeArgs,
     ], shadow)
     await promoteRuntimePeers(shadow, snapshot)
     await run(process.execPath, [pnpm, '--config.manage-package-manager-versions=false',
-      'install', '--lockfile-only', '--offline', '--ignore-scripts', '--config.auto-install-peers=true', ...storeArgs,
+      'install', '--lockfile-only', '--prefer-offline', '--ignore-scripts', '--config.auto-install-peers=true', ...storeArgs,
     ], shadow)
     await run(process.execPath, [pnpm,
       '--config.manage-package-manager-versions=false', '--filter', PACKAGE,
