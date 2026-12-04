@@ -792,6 +792,9 @@ export type ConversationSessionHeaderSlotProps =
 /** The pending approval carrier the owner dispatches into the composer chain. */
 export type ApprovalWait = PendingWait<'approval'>
 
+/** One answer option a requester brought with its approval request, as it arrived on the wire. */
+export type ApprovalChoice = NonNullable<ApprovalWait['payload']['choices']>[number]
+
 /**
  * Approval domain face over the carrier (the ui-user-questions PendingQuestion
  * pattern): render identity and question material forwarded transparently;
@@ -826,21 +829,36 @@ export class PendingApproval {
   }
 
   /**
+   * The requester's own answer options when it brought any, in its order and
+   * its words; absent when the question is the harness's own yes or no.
+   */
+  get choices(): readonly ApprovalChoice[] | undefined {
+    return this.wait.payload.choices
+  }
+
+  /**
    * Deliver the user's decision; a rejected carrier receipt throws. Panel
    * removal stays frame-driven: the broadcast `approval/resolved` settles the
    * wait and drops it from the pending list.
-   * @param outcome - the only two client-answerable outcomes.
+   * @param decision - a refusal, the harness's one-shot grant, or the
+   *   requester's own option the person picked.
    */
-  async answer(outcome: 'allowed-once' | 'rejected'): Promise<void> {
+  async answer(decision: ApprovalAnswer): Promise<void> {
     const receipt = await this.wait.respond({
       ok: true,
-      value: { sessionId: this.wait.sessionId, approvalId: this.wait.payload.approvalId, outcome },
+      value: { sessionId: this.wait.sessionId, approvalId: this.wait.payload.approvalId, ...(typeof decision === 'string' ? { outcome: decision } : decision) },
     })
     if (!receipt.accepted) {
       throw new Error(`approval response rejected: ${receipt.reason}`)
     }
   }
 }
+
+/** What the person answers an approval with: a refusal, a one-shot grant, or a picked option of the requester's own. */
+export type ApprovalAnswer =
+  | 'allowed-once'
+  | 'rejected'
+  | { readonly outcome: 'allowed-once'; readonly choice: string }
 
 /**
  * Full approval-composer props: the framework runtime share (chain currency +

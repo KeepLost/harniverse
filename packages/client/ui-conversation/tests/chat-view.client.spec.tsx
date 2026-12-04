@@ -1710,3 +1710,96 @@ describe('ApprovalPanel keyboard', () => {
     expect(settled.container.querySelector('[data-approval-scroll]')?.textContent).not.toContain('ls')
   })
 })
+
+describe('ApprovalPanel with the requester’s own choices', () => {
+  // An external agent's options, in its order and its words.
+  const CHOICES = [
+    { id: 'yes', label: 'Allow once', kind: 'allow_once' },
+    { id: 'always', label: 'Always allow', kind: 'allow_always' },
+    { id: 'later', label: 'Ask again later', kind: 'other' },
+    { id: 'no', label: 'Reject', kind: 'reject_once' },
+  ]
+
+  /** Approval carrier carrying the requester's choices; its response the case settles by hand. */
+  type Respond = (message: ClientResponse) => Promise<RpcReceipt>
+  function choicesBench(choices: typeof CHOICES | undefined, respond: Respond = async () => ({ accepted: true })) {
+    const payload = { approvalId: 'ap-c', toolName: 'shell', reason: 'printf DENY', ...(choices === undefined ? {} : { choices }) }
+    const wait = new PendingWait(
+      'approval', RpcId('r-choices'), SID,
+      payload as unknown as PendingWait<'approval'>['payload'],
+      respond,
+    )
+    const props = { ...makeHarness().props, matched: wait } as unknown as React.ComponentProps<typeof ApprovalPanel>
+    const view = render(<ApprovalPanel {...props} />)
+    const body = view.container.querySelector('[data-approval-scroll]') as HTMLElement
+    const labels = () => [...view.container.querySelectorAll('button')].map(button => button.textContent)
+    const scope = within(view.container)
+    const click = (name: string) => { fireEvent.click(scope.getByRole('button', { name })) }
+    const enter = () => {
+      body.focus()
+      const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+      body.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    return { view, body, labels, click, enter }
+  }
+
+  it('offers them in the requester’s order and words, and sends back the one the person picked', async () => {
+    const respond = vi.fn(async (): Promise<RpcReceipt> => ({ accepted: true }))
+    const allow = choicesBench(CHOICES, respond)
+    expect(allow.labels()).toEqual(['Allow once', 'Always allow', 'Ask again later', 'Reject'])
+    allow.click('Always allow')
+    await waitFor(() => {
+      expect(respond).toHaveBeenCalledWith({
+        type: 'client-response', rpcId: RpcId('r-choices'),
+        result: { ok: true, value: { sessionId: SID, approvalId: 'ap-c', outcome: 'allowed-once', choice: 'always' } },
+      })
+    })
+    // A refusal is a refusal, whichever of the requester's words carried it.
+    const refuse = choicesBench(CHOICES, respond)
+    refuse.click('Reject')
+    await waitFor(() => {
+      expect(respond).toHaveBeenLastCalledWith({
+        type: 'client-response', rpcId: RpcId('r-choices'),
+        result: { ok: true, value: { sessionId: SID, approvalId: 'ap-c', outcome: 'rejected' } },
+      })
+    })
+    // An option that is neither grant nor refusal still goes back as picked: what it means is the requester's.
+    const custom = choicesBench(CHOICES, respond)
+    custom.click('Ask again later')
+    await waitFor(() => {
+      expect(respond).toHaveBeenLastCalledWith({
+        type: 'client-response', rpcId: RpcId('r-choices'),
+        result: { ok: true, value: { sessionId: SID, approvalId: 'ap-c', outcome: 'allowed-once', choice: 'later' } },
+      })
+    })
+  })
+
+  it('lets Enter pick the option that grants this one action, and nothing when there is none', async () => {
+    const respond = vi.fn(async (): Promise<RpcReceipt> => ({ accepted: true }))
+    const once = choicesBench(CHOICES, respond)
+    expect(once.enter()).toBe(true)
+    await waitFor(() => {
+      expect(respond).toHaveBeenCalledWith({
+        type: 'client-response', rpcId: RpcId('r-choices'),
+        result: { ok: true, value: { sessionId: SID, approvalId: 'ap-c', outcome: 'allowed-once', choice: 'yes' } },
+      })
+    })
+    const none = choicesBench(CHOICES.filter(choice => choice.kind !== 'allow_once'), respond)
+    expect(none.enter()).toBe(true)
+    expect(respond).toHaveBeenCalledOnce()
+    fireEvent.keyDown(none.body, { key: 'Escape' })
+    await waitFor(() => {
+      expect(respond).toHaveBeenLastCalledWith({
+        type: 'client-response', rpcId: RpcId('r-choices'),
+        result: { ok: true, value: { sessionId: SID, approvalId: 'ap-c', outcome: 'rejected' } },
+      })
+    })
+  })
+
+  it('answers a request that offered no choice with the harness’s own two buttons', () => {
+    const respond = vi.fn(async (): Promise<RpcReceipt> => ({ accepted: true }))
+    const plain = choicesBench(undefined, respond)
+    expect(plain.labels()).toEqual(['拒绝', '允许一次'])
+  })
+})

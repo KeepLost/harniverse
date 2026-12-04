@@ -524,3 +524,73 @@ describe('approval policy (the approval/policy fold)', () => {
     expect(await contextFor()).toBeUndefined()
   })
 })
+
+describe('ApprovalService.choose (a request that offers the requester’s own choices)', () => {
+  const CHOICES = [
+    { id: 'yes', label: 'Allow', kind: 'allow_once' },
+    { id: 'always', label: 'Always allow', kind: 'allow_always' },
+    { id: 'no', label: 'Reject', kind: 'reject_once' },
+  ]
+
+  it('hands the choices to the answerers, settles on the one picked, and audits both', async () => {
+    const ctx = await mounted()
+    const { agent, appended } = fakeAgent()
+    const seen: ApprovalRequest[] = []
+    ctx.on('approval/request', (req) => {
+      seen.push(req)
+      return Promise.resolve({ outcome: 'allowed-once', choice: 'always' })
+    })
+
+    await expect(ctx.approval.choose(requestOf(agent, { toolName: 'shell', reason: 'rm -rf build' }), CHOICES))
+      .resolves.toEqual({ outcome: 'allowed-once', choice: 'always' })
+    expect(seen[0]?.choices).toEqual(CHOICES)
+    expect(appended.map(entry => entry.type)).toEqual(['approval/asked', 'approval/decided'])
+    expect(appended[0]?.data).toMatchObject({ toolName: 'shell', reason: 'rm -rf build', choices: CHOICES })
+    expect(appended[1]?.data).toEqual(expect.objectContaining({ outcome: 'allowed-once', choice: 'always' }))
+  })
+
+  it('fails closed on a choice the request did not offer, or a value in no shape at all, and records no choice', async () => {
+    // The last three are what no answerer should return; the seam still fails closed on each.
+    for (const rogue of [{ outcome: 'allowed-once', choice: 'nope' }, null, 42, { outcome: 'rejected', choice: 'no' }]) {
+      const ctx = await mounted()
+      const { agent, appended } = fakeAgent()
+      ctx.on('approval/request', () => Promise.resolve(rogue as never))
+
+      await expect(ctx.approval.choose(requestOf(agent), CHOICES)).resolves.toBe('unavailable')
+      expect(appended[1]?.data).toEqual(expect.objectContaining({ outcome: 'unavailable' }))
+      expect(appended[1]?.data).not.toHaveProperty('choice')
+    }
+  })
+
+  it('keeps a closed outcome as it is', async () => {
+    const ctx = await mounted()
+    const { agent, appended } = fakeAgent()
+    ctx.on('approval/request', () => Promise.resolve('rejected'))
+
+    await expect(ctx.approval.choose(requestOf(agent), CHOICES)).resolves.toBe('rejected')
+    expect(appended[1]?.data).toEqual(expect.objectContaining({ outcome: 'rejected' }))
+  })
+
+  it('never settles a request without choices on a picked choice', async () => {
+    const ctx = await mounted()
+    const { agent, appended } = fakeAgent()
+    ctx.on('approval/request', req => Promise.resolve(req.choices === undefined ? { outcome: 'allowed-once', choice: 'always' } : 'allowed-once'))
+
+    await expect(ctx.approval.request(requestOf(agent))).resolves.toBe('unavailable')
+    expect(appended[0]?.data).not.toHaveProperty('choices')
+  })
+
+  it('rejects under the never policy without consulting an answerer', async () => {
+    const ctx = new Context()
+    await ctx.plugin(ApprovalService, { policy: 'never' })
+    const listener = vi.fn(async () => ({ outcome: 'allowed-once' as const, choice: 'always' }))
+    ctx.on('approval/request', listener)
+    const session = Session.create(SessionId('sess-choose-never'))
+    session.append('turn/start', { turn: 1 })
+    const agent = { id: 'sess-choose-never', session } as unknown as Agent
+
+    await expect(ctx.approval.choose(requestOf(agent), CHOICES)).resolves.toBe('rejected')
+    expect(listener).not.toHaveBeenCalled()
+    expect(session.events.find(event => event.type === 'approval/asked')?.data).toMatchObject({ choices: CHOICES })
+  })
+})

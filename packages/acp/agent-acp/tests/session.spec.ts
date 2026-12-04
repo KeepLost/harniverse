@@ -95,7 +95,7 @@ describe('the binding to the external session', () => {
         })
         expect(notices).toHaveLength(1)
         expect((notices[0] as { data: { content: { text: string }[] } }).data.content[0]?.text)
-          .toBe('The external agent no longer holds session external-1; this turn opens a fresh one.')
+          .toBe('The external agent did not resume session external-1: Resource not found. This turn opens a fresh one.')
         expect(replies(reopened)).toEqual(['one', 'two'])
       } finally {
         await second.ctx.fiber.dispose()
@@ -147,21 +147,54 @@ describe('the binding to the external session', () => {
     }
   })
 
-  it('fails the turn when the agent refuses the reattachment for another reason', async () => {
-    const first = await harness([{ updates: [chunk('one')] }], {}, { persist: true }, { resumable: true })
+  it('opens a fresh external session, and says why, when the agent refuses the reattachment for a reason of its own', async () => {
+    const first = await harness([{ updates: [chunk('one')] }, { updates: [chunk('two')] }], {}, { persist: true }, { resumable: true })
     try {
       await run(first, 'one')
       await first.ctx.fiber.dispose()
       const second = await reopen(first, {}, { persist: true })
       try {
-        // The script the reopened harness follows now fails every load.
+        // The script the reopened harness follows now fails every load: a
+        // session the agent keeps in another folder, or cannot rebuild.
         const file = join(first.dir, 'scenario.json')
         writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')) as object, loadFails: true }))
         const reopened = await restore(second)
         reopened.followup(say('two'))
         await waitForIdle(second.ctx, reopened)
+        // The transcript is not left failing the same way on every turn.
+        expect(core(reopened).at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+        expect(methods(second).filter(method => method === 'session/new' || method === 'session/load')).toEqual(['session/new', 'session/load', 'session/new'])
+        expect(bindings(reopened).map(binding => binding.reached)).toEqual(['new', 'new'])
+        const notices = of(reopened, 'user/message').filter((event) => {
+          const source = (event as { data: { source: { form?: string } } }).data.source
+          return source.form === 'notice'
+        })
+        expect(notices.map(event => (event as { data: { content: { text: string }[] } }).data.content[0]?.text))
+          .toEqual(['The external agent did not resume session external-1: Internal error. This turn opens a fresh one.'])
+        expect(replies(reopened)).toEqual(['one', 'two'])
+      } finally {
+        await second.ctx.fiber.dispose()
+      }
+    } finally {
+      dispose(first)
+    }
+  })
+
+  it('fails the turn when the connection breaks during the reattachment, opening nothing', async () => {
+    const first = await harness([{ updates: [chunk('one')] }, { updates: [chunk('two')] }], {}, { persist: true }, { resumable: true })
+    try {
+      await run(first, 'one')
+      await first.ctx.fiber.dispose()
+      const second = await reopen(first, {}, { persist: true })
+      try {
+        const file = join(first.dir, 'scenario.json')
+        writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')) as object, loadCloses: true }))
+        const reopened = await restore(second)
+        reopened.followup(say('two'))
+        await waitForIdle(second.ctx, reopened)
         const ending = core(reopened).at(-1)
-        expect(ending?.type === 'turn/end' && ending.data.reason.kind === 'error' ? ending.data.reason.error.message : '').toContain('Internal error')
+        expect(ending?.type === 'turn/end' && ending.data.reason.kind === 'error' ? ending.data.reason.error.message : '').toContain('the agent closed the connection')
+        expect(methods(second).filter(method => method === 'session/new')).toHaveLength(1)
         expect(bindings(reopened)).toHaveLength(1)
       } finally {
         await second.ctx.fiber.dispose()

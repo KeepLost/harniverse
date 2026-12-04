@@ -180,19 +180,21 @@ Source: [`packages/core/agent/src/types.ts:41`](../packages/core/agent/src/types
  * it with the `approval/decided` that always follows; `toolName` is the
  * tool the question is about, `callId` the exact tool call when the asker
  * had one, `reason` the asker's human-readable explanation (e.g. a hook's
- * permission-decision reason).
+ * permission-decision reason), and `choices` the answer options a requester
+ * brought with its own request, offered to the person as they came.
  */
 'approval/asked': {
   id: ApprovalRequestId
   toolName: string
   callId?: CallId
   reason?: string
+  choices?: readonly ApprovalChoice[]
 }
 ```
 
 Types: [CallId](subsystems/core.md)
 
-Source: [`packages/interaction/user-approval/src/index.ts:45`](../packages/interaction/user-approval/src/index.ts)
+Source: [`packages/interaction/user-approval/src/index.ts:47`](../packages/interaction/user-approval/src/index.ts)
 
 <a id="approvaldecided--log-only"></a>
 
@@ -202,15 +204,17 @@ Source: [`packages/interaction/user-approval/src/index.ts:45`](../packages/inter
 /**
  * The outcome of a prior `approval/asked` (same `id`) — log-only audit.
  * Exactly one per ask, appended when the outcome is known: a decision, a
- * cancellation, or the fail-closed `'unavailable'`.
+ * cancellation, or the fail-closed `'unavailable'`. `choice` names the
+ * requester's own option the person picked, exactly when there was one.
  */
 'approval/decided': {
   id: ApprovalRequestId
   outcome: ApprovalOutcome
+  choice?: string
 }
 ```
 
-Source: [`packages/interaction/user-approval/src/index.ts:56`](../packages/interaction/user-approval/src/index.ts)
+Source: [`packages/interaction/user-approval/src/index.ts:60`](../packages/interaction/user-approval/src/index.ts)
 
 <a id="approvalpolicy--log-only"></a>
 
@@ -232,7 +236,7 @@ Source: [`packages/interaction/user-approval/src/index.ts:56`](../packages/inter
 }
 ```
 
-Source: [`packages/interaction/user-approval/src/index.ts:68`](../packages/interaction/user-approval/src/index.ts)
+Source: [`packages/interaction/user-approval/src/index.ts:73`](../packages/interaction/user-approval/src/index.ts)
 
 ### `assistant/*`
 

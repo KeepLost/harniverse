@@ -9,7 +9,7 @@
 import { basename } from 'node:path'
 import type { AgentContextEventData, AgentHost, StepDriver, StepEndReason, StepPosition } from '@deepseek-ai/dsh-agent'
 import type { AttachmentStore, ImageAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment'
-import { allowAnswer, connectAcpAgent, isAcpError, isAcpNotFound } from '@deepseek-ai/dsh-acp-client'
+import { AcpError, allowAnswer, connectAcpAgent, isAcpError, isRecord, KNOWN_AGENT_PROFILES, onceAnswer } from '@deepseek-ai/dsh-acp-client'
 import type {
   AcpAgentDefinition,
   AcpCommand,
@@ -141,6 +141,8 @@ interface SegmentCall {
   arguments: string
   /** The agent's latest title for the call, when it published one. */
   title: string | undefined
+  /** The agent's category of the call, when it published one. */
+  kind: string | undefined
   completion: AcpToolCallPatch | undefined
 }
 
@@ -303,7 +305,8 @@ function toFailure(error: unknown): Error {
 
 /**
  * Answer every permission request with the plugin's configured mode. `ask`
- * routes through the approval seam, which fails closed without an answerer.
+ * puts the agent's own options to the person through the approval seam and
+ * sends back the one picked; the seam fails closed without an answerer.
  * @param mode - `ask`, `allow`, or `reject`.
  * @param host - the agent whose session receives the approval audit.
  * @returns the answerer the connection uses.
@@ -315,14 +318,19 @@ export function permissionAnswerer(mode: AcpPermissionMode, host: AgentHost): Ac
     const approval = host.ownerCtx.get('approval')
     if (approval === undefined) return { outcome: { outcome: 'cancelled' } }
     const callId = request.toolCallId === undefined ? undefined : CallId(request.toolCallId)
-    const outcome = await approval.request({
+    const decision = await approval.choose({
       agent: host.agent,
       toolName: request.title === undefined || request.title === '' ? 'an external tool' : request.title,
       ...callId === undefined ? {} : { callId },
       ...request.reason === undefined ? {} : { reason: request.reason },
       signal: request.signal,
-    })
-    return outcome === 'allowed-once' ? allowAnswer(request) : { outcome: { outcome: 'cancelled' } }
+    }, request.options.map(option => ({ id: option.optionId, label: option.name, kind: option.kind })))
+    // An answerer that could show no options, such as a chat bridge's two
+    // buttons, grants once: the agent's one-time option, never one it keeps.
+    if (decision === 'allowed-once') return onceAnswer(request)
+    return typeof decision === 'string'
+      ? { outcome: { outcome: 'cancelled' } }
+      : { outcome: { outcome: 'selected', optionId: decision.choice } }
   }
 }
 
@@ -521,9 +529,11 @@ export class AcpStepDriver implements StepDriver<void> {
         this.binding = { id: recorded.sessionId, reached: 'resumed' }
         return session
       } catch (error: unknown) {
-        // An agent that no longer holds the session gets a fresh one; any other refusal is the turn's failure.
-        if (!isAcpNotFound(error)) throw error
-        this.notify(`The external agent no longer holds session ${recorded.sessionId}; this turn opens a fresh one.`, 'External session not resumed')
+        // An agent that no longer holds the session gets a fresh one. So does one that refuses it for a reason of its
+        // own: a session it keeps in another folder, or one it can no longer rebuild. A transcript must not be stuck
+        // failing the same way on every turn; a connection that broke, or a sign-in nobody completed, still fails.
+        if (!(error instanceof AcpError) || error.kind === 'transport' || error.kind === 'auth' || error.kind === 'spawn') throw error
+        this.notify(`The external agent did not resume session ${recorded.sessionId}: ${error.message}. This turn opens a fresh one.`, 'External session not resumed')
       }
     }
     const session = await connection.newSession({ signal })
@@ -573,7 +583,31 @@ export class AcpStepDriver implements StepDriver<void> {
       permission: this.options.permission,
       questions: this.answerQuestion,
       signIn: this.signIn,
+      profiles: KNOWN_AGENT_PROFILES,
+      onLateUpdate: (_sessionId, update) => { this.late(update) },
     })
+  }
+
+  /**
+   * Put a report the agent sent after its turn ended in front of the person:
+   * a tool call it finished late, or a notice it published.
+   */
+  private late(update: AcpUpdate): void {
+    // The turn it belonged to is over: nothing claims a queued context message,
+    // so a late report opens a turn of its own to be read now.
+    if (update.kind === 'notice') {
+      this.announce(`${update.title}${update.message === undefined ? '' : `: ${update.message}`}`, update.title)
+      return
+    }
+    if (update.kind !== 'tool-call' || (update.patch.status !== 'completed' && update.patch.status !== 'failed')) return
+    const title = update.patch.title?.trim() || update.patch.name || 'a tool call'
+    this.announce(`The external agent reported after its turn ended: ${title} (${update.patch.status}).`, 'Late tool report')
+  }
+
+  /** Say that the agent asked its model again during the turn, and why. */
+  retried(causes: readonly string[]): void {
+    const distinct = [...new Set(causes)]
+    this.notify(`The external agent asked its model again ${causes.length === 1 ? 'once' : `${causes.length} times`}: ${distinct.join('; ')}.`, 'Model asked again')
   }
 
   /** Answer the agent's question through the consumer, and record what was asked and answered. */
@@ -593,10 +627,23 @@ export class AcpStepDriver implements StepDriver<void> {
    * where it starts no external turn.
    */
   private notify(body: string, summary: string): void {
-    this.host.agent.inject(createUserMessage({
+    this.host.agent.inject(this.noticeMessage(body, summary))
+  }
+
+  /**
+   * Put one notice in front of the person in a turn of its own. For a report
+   * that arrives while no turn is open, which would otherwise wait for the
+   * next message the person sends.
+   */
+  private announce(body: string, summary: string): void {
+    this.host.agent.followup(this.noticeMessage(body, summary))
+  }
+
+  private noticeMessage(body: string, summary: string): ReturnType<typeof createUserMessage> {
+    return createUserMessage({
       content: [{ type: 'text', text: body }],
       source: { kind: 'plugin', plugin: 'agent-acp', form: 'notice', summary: boundContextSummary(summary) },
-    }))
+    })
   }
 
   /** Apply a title the agent gave the session; one the person chose stays. */
@@ -659,6 +706,79 @@ export class AcpStepDriver implements StepDriver<void> {
   }
 }
 
+/** A file the agent said a call touched, as the protocol carries a location. */
+type RecordedLocation = {
+  path: string
+  line?: number
+}
+
+/** A change the agent reported for a call: the file, its text before, and its text after. */
+type RecordedDiff = {
+  path: string
+  /** `null` for a file the change created. */
+  oldText: string | null
+  newText: string
+}
+
+/** What the agent reported of one finished tool call, for the UI that draws it. */
+type RecordedReport = {
+  title?: string
+  kind?: string
+  diffs?: RecordedDiff[]
+  locations?: RecordedLocation[]
+}
+
+/** The text of a field when it is one, else `undefined`. */
+function stringOf(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined
+}
+
+/** Read the diffs the agent sent with a call; one that names no file or no new text is not a change. */
+function diffsOf(content: readonly AcpContentBlock[] | null | undefined): RecordedDiff[] {
+  const diffs: RecordedDiff[] = []
+  for (const item of content ?? []) {
+    const path = stringOf(item.path)
+    const newText = stringOf(item.newText)
+    if (item.type !== 'diff' || path === undefined || newText === undefined) continue
+    const oldText = stringOf(item.oldText)
+    diffs.push({ path, oldText: oldText === undefined ? null : oldText, newText })
+  }
+  return diffs
+}
+
+/** Read the files the agent said a call touched. */
+function locationsOf(locations: readonly unknown[] | null | undefined): RecordedLocation[] {
+  const found: RecordedLocation[] = []
+  for (const item of locations ?? []) {
+    if (!isRecord(item)) continue
+    const path = stringOf(item.path)
+    if (path === undefined) continue
+    const line = typeof item.line === 'number' ? item.line : undefined
+    found.push({ path, ...line === undefined ? {} : { line } })
+  }
+  return found
+}
+
+/**
+ * What the agent reported of one finished tool call, for the UI that draws it.
+ * @param call - the call as the segment collected it.
+ * @returns the report, or `undefined` when the agent said nothing beyond a status.
+ */
+function recordedReport(call: SegmentCall): RecordedReport | undefined {
+  const completion = call.completion
+  if (completion === undefined) return undefined
+  const title = call.title?.trim() ?? ''
+  const diffs = diffsOf(completion.content)
+  const locations = locationsOf(completion.locations)
+  const report: RecordedReport = {
+    ...title === '' ? {} : { title },
+    ...call.kind === undefined ? {} : { kind: call.kind },
+    ...diffs.length === 0 ? {} : { diffs },
+    ...locations.length === 0 ? {} : { locations },
+  }
+  return Object.keys(report).length === 0 ? undefined : report
+}
+
 /** One step's worth of the external turn: the durable events a model-loop step produces. */
 class Segment {
   private readonly assembler = new BlockAssembler()
@@ -704,6 +824,7 @@ class Segment {
       }
       // A cancelled turn does the same; a refused or failed one streamed in full.
       await this.flush(this.position.signal.aborted)
+      if (end.retries !== undefined && end.retries.length > 0) this.driver.retried(end.retries)
       switch (end.stopReason) {
         case 'end_turn':
           return { kind: 'completed' }
@@ -828,6 +949,7 @@ class Segment {
         name: patch.name ?? patch.kind ?? 'tool',
         arguments: patch.rawInput === undefined ? patch.title ?? '' : JSON.stringify(patch.rawInput),
         title: patch.title ?? undefined,
+        kind: patch.kind ?? undefined,
         completion: undefined,
       }
       this.calls.push(call)
@@ -839,6 +961,7 @@ class Segment {
       this.block = undefined
     }
     if (patch.title !== undefined && patch.title !== null) call.title = patch.title
+    if (patch.kind !== undefined && patch.kind !== null) call.kind = patch.kind
     if (patch.status !== 'completed' && patch.status !== 'failed') return false
     call.completion = patch
     return true
@@ -932,6 +1055,7 @@ class Segment {
     for (const call of this.calls) {
       const completion = call.completion
       const isError = completion === undefined || completion.status === 'failed'
+      const report = recordedReport(call)
       this.host.session.append('tool/result', {
         turn,
         step,
@@ -943,6 +1067,8 @@ class Segment {
           isError,
         }),
         ...isError ? { error: { name: 'AcpToolError', code: completion === undefined ? 'incomplete' : 'failed' } } : {},
+        // What the agent said of the call, for the presenters that draw it: a diff it reported is drawn from here.
+        ...report === undefined ? {} : { meta: { acp: report } },
       }, { surfaceOp: 'append' })
     }
   }

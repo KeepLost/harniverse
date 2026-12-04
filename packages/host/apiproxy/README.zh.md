@@ -116,7 +116,7 @@ Host 会把每一种可能改变已授权 Settings namespace 集合的已提交�
 
 
 - **转发的 Remote 事件寄居在这套 legacy 帧联合里**：`host/remote-event` 住在 `HostFrame` 中，是为了让投递路径复用现有宿主流、不必新开第三条下行通道，因此读起来像是本包拥有 Remote 事件契约。并非如此：名单归 `dsh-api-remotes`，消费端动词是 `ctx.remote.$on`。将来宿主流整体搬离本包时，该帧随之搬走，消费端契约不受影响（[原委](../../../.agents/notes/implemented/architecture/2026-08-10-remote-event-delivery.md)）。
-- **待处理交互状态位于宿主侧**：wire 使用 POST `/api/respond` 加 `RpcReceipt`；`src/api-proxy.ts` 中的表只处理问题，不包含审批条目。
+- **待处理交互状态位于宿主侧**：wire 对提问与审批一律使用 POST `/api/respond` 加 `RpcReceipt`。`approval/requested` 帧在请求方自带选项时携带其 `choices`，回答以 id 指明其中之一；指明其它任何选项的回答，或在未提供任何选项的帧上给出选择，都以 `bad-response` 拒绝。
 - **队列撤回止步于认领边界**：`session.updateQueue` 只能在 AgentLoop 认领前收回待处理单次入队项；已认领或已结算的批次即为模型已读，经 `queue-item-not-found.details.status` 中的生命周期拒绝（[决策](../../../.agents/notes/implemented/feature/2026-10-06-recall-pending-steering.md)）。移除不回收该单次入队项的附件（本包没有 `retirePrompt` 等价物），也绝不为了暴露冷会话的待处理残留而复活它。
 - **预留 seam 不进入 `RpcMethodMap`**：`prompt.mode: 'inject'` 和 `job.list` 是已记录的预留项；模型发现使用 `llm.models`。未知方法会在信封解析时直接失败，而不会返回「尚未实现」错误码。
 - **Session 删除不是安全擦除**：它保留共享附件，派生查询索引中的字节也可能留到索引下一次对账持久状态。该操作拒绝实时 Session 和任何存在持久或实时子级的 Session，而不定义级联或孤儿语义。

@@ -18,4 +18,10 @@ export interface ApprovalResponsePayload {
   sessionId: SessionId
   approvalId: ApprovalRequestId
   outcome: 'allowed-once' | 'rejected'
+  /**
+   * The requester's own option the person picked, by its id on the requested
+   * frame; present only for a request that offered choices, and then exactly
+   * when the outcome is `allowed-once`.
+   */
+  choice?: string
 }

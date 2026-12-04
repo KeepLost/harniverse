@@ -5,6 +5,8 @@ Status: implemented
 [English](2026-11-27-acp-client-core-and-acp-mode.md) | 中文
 
 > 同日由[按需的 ACP 登录、持久化的外部会话绑定，以及 agent 报告的内容](../feature/2026-11-27-acp-sign-in-session-binding-and-agent-state.md)修订：客户端在 agent 首次要求时完成登录，ACP 模式记录外部会话并在重新打开时重新接入。本 note 中与此相悖之处，描述的是首个版本。
+>
+> 由[ACP 审批按 agent 给出的样子、被记录的 agent 行为，以及对话记录看得见的恢复](../feature/2026-12-04-acp-approvals-as-offered-and-recorded-agent-behavior.md)扩展：画像接缝现在承载被记录的 agent 行为，权限请求连同 agent 自己的选项一起交给该人。本说明把画像描述为仅一次请求改写之处，描述的是首个版本。
 
 ## Problem
 

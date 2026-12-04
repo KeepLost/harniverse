@@ -418,6 +418,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['when no turn is open or either audit event fails before the session append commit point.'],
       },
       {
+        signature: 'async choose(req: ApprovalRequest, choices: readonly ApprovalChoice[]): Promise<ApprovalDecision>',
+        description: 'Ask the composed answerers to decide one request that offers the requester\'s own answer options. The person picks one as it was offered, and that choice is what the caller receives and the audit records; the harness grants the one requested action either way. Every other rule of ApprovalService.request holds.',
+        parameters: [{ name: 'req', description: 'the pending decision (agent, tool identity, reason, signal).' }, { name: 'choices', description: 'the answer options to offer the person.' }],
+        returns: 'the picked choice, or one of the closed outcomes that grants nothing.',
+        throws: ['when no turn is open or either audit event fails before the session append commit point.'],
+      },
+      {
         signature: 'effectivePolicy(session: Session): ApprovalPolicy',
         description: 'The session\'s effective policy: its own `approval/policy` fold, else the configured default (the schema already defaulted an omitted policy to `\'ask\'`; the `??` only narrows the optional-input TYPE).',
         parameters: [{ name: 'session', description: 'the exact accepted session whose policy applies.' }],
@@ -3904,6 +3911,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the exact disposer that restores the deployment default.',
       },
       {
+        signature: 'presentWith(presenters: ToolPresenters): () => void',
+        description: 'Present the tool calls no registered tool made under the calling scope through `presenters`: the calls an external agent\'s driver logs under a name this registry does not know. Nearest scope on the chain wins, and a registered tool\'s own presenters always outrank the fallback.\n\nOne declaration per scope: the driver of a preset declares it where that preset stands, and a row mounted at the deployment root declares it there. A fallback claims only calls no registered tool made, and a driver\'s presenter reads what that driver recorded, so another driver\'s calls draw as they did.',
+        parameters: [{ name: 'presenters', description: 'the call-time and result-time presenters.' }],
+        returns: 'the exact disposer that removes the declaration.',
+      },
+      {
+        signature: 'presenterFor(name: string, scope?: ScopeKey): ToolPresenters | undefined',
+        description: 'The presenters that draw one tool call\'s events: the registered tool\'s own, else the nearest fallback declared on the scope\'s chain or at the deployment root, else none.',
+        parameters: [{ name: 'name', description: 'the tool name as logged.' }, { name: 'scope', description: 'the scope the call was made under; omitted = the global view.' }],
+        returns: 'the presenters, or `undefined` when nothing presents that name.',
+      },
+      {
         signature: 'register(definition: ToolDefinition): () => void',
         description: 'Register globally or in the calling agent scope. Scoped tools shadow globals; duplicates within one layer and the reserved `run_code` name fail.',
         parameters: [{ name: 'definition', description: 'tool schema, execution, and optional finalization/presentation callbacks.' }],
@@ -4458,10 +4477,10 @@ export const EVENT_API: readonly EventApiEntry[] = [
   {
     name: 'approval/request',
     mode: 'waterfall',
-    signature: '\'approval/request\'(this: Scoped<ApprovalService>, req: ApprovalRequest, next: () => Promise<ApprovalOutcome>): Promise<ApprovalOutcome>',
+    signature: '\'approval/request\'(this: Scoped<ApprovalService>, req: ApprovalRequest, next: () => Promise<ApprovalDecision>): Promise<ApprovalDecision>',
     summary: 'Ask composed answerers for one decision.',
     description: 'Ask composed answerers for one decision. Return an outcome to claim the request or call `next()`; failure yields the fail-closed default. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.',
-    parameters: [{ name: 'req', description: 'the pending decision (agent, tool identity, reason, signal).' }],
+    parameters: [{ name: 'req', description: 'the pending decision (agent, tool identity, reason, signal, and the choices a requester offered when it brought its own).' }],
   },
   {
     name: 'authentication/available',
@@ -5128,6 +5147,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type AgentSubjectEvent = {\n    [K in keyof Events]: Events[K] extends (this: Scoped<Agent>, ...args: infer P) => unknown ? P extends [\n        infer Payload,\n        ...unknown[]\n    ] ? Payload extends {\n        agent: Agent;\n    } ? K : never : never : never;\n}[keyof Events];',
   },
   {
+    name: 'AllowedChoice',
+    declaration: 'export interface AllowedChoice {\n    readonly outcome: \'allowed-once\';\n    readonly choice: string;\n}',
+  },
+  {
     name: 'ApiApi',
     declaration: 'export interface ApiApi {\n    describe(request: RpcRequest<Record<string, never>>): Promise<RpcResponse<ApiContractDescription>>;\n}',
   },
@@ -5144,6 +5167,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ApprovalDecidedData {\n    approvalId: ApprovalRequestId;\n    outcome: ApprovalOutcome;\n    turn: number;\n    seq: number;\n}',
   },
   {
+    name: 'ApprovalDecision',
+    declaration: 'export type ApprovalDecision = ApprovalOutcome | AllowedChoice;',
+  },
+  {
     name: 'ApprovalOutcome',
     declaration: 'export type ApprovalOutcome = \'allowed-once\' | \'rejected\' | \'cancelled\' | \'unavailable\';',
   },
@@ -5153,7 +5180,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ApprovalRequest',
-    declaration: 'export interface ApprovalRequest {\n    readonly agent: Agent;\n    readonly toolName: string;\n    readonly callId?: CallId;\n    readonly reason?: string;\n    readonly signal?: AbortSignal;\n}',
+    declaration: 'export interface ApprovalRequest {\n    readonly agent: Agent;\n    readonly toolName: string;\n    readonly callId?: CallId;\n    readonly reason?: string;\n    readonly signal?: AbortSignal;\n    readonly choices?: readonly ApprovalChoice[];\n}',
   },
   {
     name: 'ApprovalRequestedData',
@@ -5161,7 +5188,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ApprovalService',
-    declaration: 'export class ApprovalService extends Service {\n    static Config: z<Config>;\n    constructor(ctx: Context, public config: Config);\n    setPolicy(agent: Agent, policy: ApprovalPolicy): void;\n    async request(req: ApprovalRequest): Promise<ApprovalOutcome>;\n    effectivePolicy(session: Session): ApprovalPolicy;\n    overrideOf(session: Session): ApprovalPolicy | undefined;\n}',
+    declaration: 'export class ApprovalService extends Service {\n    static Config: z<Config>;\n    constructor(ctx: Context, public config: Config);\n    setPolicy(agent: Agent, policy: ApprovalPolicy): void;\n    async request(req: ApprovalRequest): Promise<ApprovalOutcome>;\n    async choose(req: ApprovalRequest, choices: readonly ApprovalChoice[]): Promise<ApprovalDecision>;\n    effectivePolicy(session: Session): ApprovalPolicy;\n    overrideOf(session: Session): ApprovalPolicy | undefined;\n}',
   },
   {
     name: 'ArchiveSessionOptions',
@@ -8500,6 +8527,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ToolPresentationMode = \'native\' | \'code\' | \'both\';',
   },
   {
+    name: 'ToolPresenters',
+    declaration: 'export type ToolPresenters = Pick<ToolDefinition, \'presentCall\' | \'presentResult\'>;',
+  },
+  {
     name: 'ToolProviderResult',
     declaration: 'export interface ToolProviderResult {\n    readonly schemas: readonly ToolSchema[];\n    readonly knownNames?: readonly string[];\n}',
   },
@@ -8533,7 +8564,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolRuntime',
-    declaration: 'export class ToolRuntime extends Service {\n    static inject;\n    static Config: z<Config>;\n    readonly [TOOL_RUNTIME_SCHEDULER]: ToolRuntimeScheduler;\n    constructor(ctx: Context, config: Config = {});\n    presentAs(mode: ToolPresentationMode): () => void;\n    register(definition: ToolDefinition): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    guard(guard: ToolGuard): () => void;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    schemas(scope?: ScopeKey): ToolSchema[];\n    has(name: string, scope?: ScopeKey): boolean;\n    executionMode(exec: ToolExecutionInput): ToolExecutionMode;\n    async execute(exec: ToolExecutionInput): Promise<ToolExecutionResult>;\n}',
+    declaration: 'export class ToolRuntime extends Service {\n    static inject;\n    static Config: z<Config>;\n    readonly [TOOL_RUNTIME_SCHEDULER]: ToolRuntimeScheduler;\n    constructor(ctx: Context, config: Config = {});\n    presentAs(mode: ToolPresentationMode): () => void;\n    presentWith(presenters: ToolPresenters): () => void;\n    presenterFor(name: string, scope?: ScopeKey): ToolPresenters | undefined;\n    register(definition: ToolDefinition): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    guard(guard: ToolGuard): () => void;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    schemas(scope?: ScopeKey): ToolSchema[];\n    has(name: string, scope?: ScopeKey): boolean;\n    executionMode(exec: ToolExecutionInput): ToolExecutionMode;\n    async execute(exec: ToolExecutionInput): Promise<ToolExecutionResult>;\n}',
   },
   {
     name: 'ToolRuntimeScheduler',

@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-11-27-acp-client-core-and-acp-mode.md
-2026-11-27-acp-client-core-and-acp-mode.md: fa85e576a12f5c66e98761d58f0513f858f3cc24
-2026-11-27-acp-client-core-and-acp-mode.zh.md: 8a64dd9a2114696dd6545550d6040a6fbcf70575
+2026-11-27-acp-client-core-and-acp-mode.md: 6932dc8d0626e435ead628037e6e7bd21939afb9
+2026-11-27-acp-client-core-and-acp-mode.zh.md: 55c219961f03df3b807ae852de9f9e32725b2e5a

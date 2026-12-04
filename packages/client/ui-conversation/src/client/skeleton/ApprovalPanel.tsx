@@ -12,14 +12,21 @@
 // InputBar returns) on the broadcast resolved frame. Keyboard parity with
 // the buttons: Enter allows once and Escape rejects while focus stays in
 // the panel, with IME composition and native button-Enter clicks left to
-// their own owners.
+// their own owners. When the requester brought its own answer options (an
+// external agent's "allow once", "always allow", "reject"), the action row
+// offers them in its order and its words instead of the harness's two.
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { RunningToolCall } from '@deepseek-ai/dsh-client-runtime/client'
-import { PendingApproval, type ApprovalComposerProps } from '../contract/slots.ts'
+import { PendingApproval, type ApprovalAnswer, type ApprovalChoice, type ApprovalComposerProps } from '../contract/slots.ts'
 import { rootToolCall } from './tool-node-reader.ts'
 import css from './ApprovalPanel.module.css'
+
+/** What a choice of the requester's sends back: its own refusals refuse, anything else is the option the person picked. */
+export function decisionFor(choice: ApprovalChoice): ApprovalAnswer {
+  return choice.kind?.startsWith('reject') === true ? 'rejected' : { outcome: 'allowed-once', choice: choice.id }
+}
 
 /** Extract the shell command from an approval's paired running call (bash-family args carry `command`); undefined hides the line. */
 export function commandOf(call: RunningToolCall | undefined): string | undefined {
@@ -71,11 +78,11 @@ function ApprovalFlow({ pending, command, t }: {
     active.current = true
     return () => { active.current = false }
   }, [])
-  const answer = (outcome: 'allowed-once' | 'rejected'): void => {
+  const answer = (decision: ApprovalAnswer): void => {
     if (waiting.current) return
     waiting.current = true
     setAnswered(true)
-    void pending.answer(outcome).catch(() => {
+    void pending.answer(decision).catch(() => {
       if (!active.current) return
       waiting.current = false
       setAnswered(false)
@@ -95,8 +102,35 @@ function ApprovalFlow({ pending, command, t }: {
     event.stopPropagation()
     // oxlint-disable-next-line typescript/no-deprecated -- IME 229 covers engines without isComposing.
     if (event.repeat || composing.current || compositionEnded.current || event.nativeEvent.isComposing || event.keyCode === 229) return
-    answer(event.key === 'Enter' ? 'allowed-once' : 'rejected')
+    if (event.key === 'Escape') {
+      answer('rejected')
+      return
+    }
+    // Enter grants once: the harness's own grant, or the requester's option that grants this one action.
+    const once = pending.choices === undefined ? 'allowed-once' as const : pending.choices.find(choice => choice.kind === 'allow_once')
+    if (once !== undefined) answer(once === 'allowed-once' ? once : decisionFor(once))
   }
+  // The requester's own options, in its order and its words; else the harness's yes or no.
+  const actions = pending.choices === undefined
+    ? [
+      <Button key="reject" variant="outline" className={css.reject} disabled={answered} onClick={() => { answer('rejected') }}>
+        {t('approval.reject')}
+      </Button>,
+      <Button key="allow" variant="primary" disabled={answered} onClick={() => { answer('allowed-once') }}>
+        {t('approval.allowOnce')}
+      </Button>,
+    ]
+    : pending.choices.map(choice => (
+      <Button
+        key={choice.id}
+        variant={choice.kind?.startsWith('allow') === true ? 'primary' : 'outline'}
+        className={choice.kind?.startsWith('allow') === true ? undefined : css.reject}
+        disabled={answered}
+        onClick={() => { answer(decisionFor(choice)) }}
+      >
+        {choice.label}
+      </Button>
+    ))
   return (
     <div
       className={css.root}
@@ -117,12 +151,7 @@ function ApprovalFlow({ pending, command, t }: {
           {command !== undefined && <div className={css.command}>{command}</div>}
         </div>
         <div className={css.actionRow}>
-          <Button variant="outline" className={css.reject} disabled={answered} onClick={() => { answer('rejected') }}>
-            {t('approval.reject')}
-          </Button>
-          <Button variant="primary" disabled={answered} onClick={() => { answer('allowed-once') }}>
-            {t('approval.allowOnce')}
-          </Button>
+          {actions}
         </div>
       </div>
     </div>

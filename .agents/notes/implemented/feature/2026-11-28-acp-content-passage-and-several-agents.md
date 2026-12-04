@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-11-28-acp-content-passage-and-several-agents.zh.md)]
 
+
+> Supplemented by [ACP approvals as the agent offers them, recorded agent behavior, and recoveries a transcript can see](2026-12-04-acp-approvals-as-offered-and-recorded-agent-behavior.md): recorded wire traffic of real agents is now replayed through the real binding, so tool, accounting, and option shapes are read from what the agents sent; the on-demand run remains the way to cover what no capture holds.
 ## Problem
 
 [ACP mode](2026-11-27-acp-sign-in-session-binding-and-agent-state.md) passed text and nothing else between the person and the external agent, and bound one preset to one agent. A screenshot the person attached never reached the agent; an image a tool of the agent read was dropped from the transcript; the agent's context accounting arrived from the client core and was discarded; a plan the agent kept as a document was not shown; a title the agent reported after the session was reopened was not applied; and choosing between two agents meant two preset copies.

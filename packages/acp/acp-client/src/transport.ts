@@ -36,6 +36,23 @@ const DIAGNOSTIC_LINE_LIMIT = 200
 /** The longest run of bytes without a line end kept before it is offered as a line. */
 const DIAGNOSTIC_RUN_LIMIT = 8192
 
+/** The newest diagnostics a failure's message carries. */
+export const DIAGNOSTIC_TAIL_LIMIT = 8192
+
+/** How long a failure waits for the agent's last diagnostics before it is reported. */
+const DIAGNOSTIC_TAIL_GRACE_MS = 500
+
+/**
+ * Append what the agent printed last to a failure's message.
+ * @param message - the failure without the agent's diagnostics.
+ * @param tail - the newest diagnostics, possibly empty.
+ * @returns the message, then the diagnostics on their own lines.
+ */
+export function withDiagnostics(message: string, tail: string): string {
+  const text = tail.trim()
+  return text === '' ? message : `${message}\n${text}`
+}
+
 /**
  * The agent's diagnostics, line by line: what it printed before a reader
  * arrived first, then what it prints live.
@@ -44,8 +61,11 @@ class Diagnostics {
   private readonly buffered: string[] = []
   private pending: PromiseWithResolvers<IteratorResult<string, undefined>> | undefined
   private rest = ''
+  private tail = ''
   private ended = false
   private taken = false
+  readonly endedStream: Promise<void>
+  private readonly streamEnded = Promise.withResolvers<void>()
   /** The one reader of these diagnostics; a second iterator is refused. */
   readonly lines: AsyncIterable<string> = {
     [Symbol.asyncIterator]: () => {
@@ -69,9 +89,15 @@ class Diagnostics {
     if (this.buffered.length > DIAGNOSTIC_LINE_LIMIT) this.buffered.shift()
   }
 
+  constructor() {
+    this.endedStream = this.streamEnded.promise
+  }
+
   /** Add one chunk of the agent's stderr. */
   push(chunk: Buffer): void {
-    this.rest += chunk.toString('utf8')
+    const text = chunk.toString('utf8')
+    this.tail = (this.tail + text).slice(-DIAGNOSTIC_TAIL_LIMIT)
+    this.rest += text
     let at: number
     while ((at = this.rest.indexOf('\n')) >= 0) {
       this.offer(this.rest.slice(0, at))
@@ -85,11 +111,28 @@ class Diagnostics {
 
   /** The agent's stderr ended; a reader waiting for a line is released. */
   end(): void {
+    if (this.ended) return
     if (this.rest !== '') this.offer(this.rest)
     this.rest = ''
     this.ended = true
     this.pending?.resolve({ value: undefined, done: true })
     this.pending = undefined
+    this.streamEnded.resolve()
+  }
+
+  /**
+   * The newest diagnostics, once the stream ended or a short grace passed: a
+   * process that just died may still be flushing the line that says why.
+   * @returns the tail, possibly empty.
+   */
+  async tailAfterExit(): Promise<string> {
+    let timer: NodeJS.Timeout | undefined
+    await Promise.race([
+      this.endedStream,
+      new Promise<void>((resolve) => { timer = setTimeout(resolve, DIAGNOSTIC_TAIL_GRACE_MS) }),
+    ])
+    clearTimeout(timer)
+    return this.tail
   }
 
   private next(): Promise<IteratorResult<string, undefined>> {
@@ -110,8 +153,12 @@ export interface AcpChild {
    * start. It never settles when the process exits cleanly.
    */
   readonly failed: Promise<never>
+  /** How the process ended, once its start did: `failed` when it could not start, `exited` when it ran and ended. */
+  readonly startSettled: Promise<'exited' | 'failed'>
   /** The process tree's outcome once it exited; a failed start reports no exit. */
   readonly exited: Promise<SubprocessOutcome>
+  /** The newest diagnostics the agent printed, after a short wait for its last lines. */
+  diagnosticsTail(): Promise<string>
   /** Run the teardown ladder. Later calls join the first. */
   dispose(): Promise<void>
 }
@@ -199,15 +246,18 @@ export function spawnAcpChild(options: SpawnAcpChildOptions): AcpChild {
   child.stdin.on('error', closeOutput)
   // A failed start surfaces as `done` rejecting; a clean exit must never
   // settle `failed`, so the success arm parks forever.
+  const diagnostics = new Diagnostics()
+  // What the agent printed before it failed says why; the message waits a
+  // moment for the last line rather than reporting a bare spawn failure.
   const failed: Promise<never> = child.done.then(
     /* v8 ignore next -- the success arm's never-settling executor is intentionally empty. */
     () => new Promise<never>(() => {}),
-    (error: unknown) => Promise.reject(new AcpError('spawn', `the agent process failed to start: ${error instanceof Error ? error.message : String(error)}`, { cause: error })),
+    (error: unknown) => diagnostics.tailAfterExit().then(tail => Promise.reject(new AcpError('spawn', withDiagnostics(`the agent process failed to start: ${error instanceof Error ? error.message : String(error)}`, tail), { cause: error }))),
   )
   void failed.catch(() => {
     // The failure is observed by whoever races it; this keeps it never unhandled.
   })
-  const diagnostics = new Diagnostics()
+  const startSettled: Promise<'exited' | 'failed'> = child.done.then(() => 'exited' as const, () => 'failed' as const)
   // A sign-in address reaches the person only through what the agent prints.
   const copy = options.copyDiagnostics ?? ((chunk: Buffer): void => { process.stderr.write(chunk) })
   const stderr = child.stderr
@@ -231,6 +281,8 @@ export function spawnAcpChild(options: SpawnAcpChildOptions): AcpChild {
     diagnostics: diagnostics.lines,
     failed,
     exited: child.done.catch(() => ({ exitCode: null, signal: null })),
+    diagnosticsTail: () => diagnostics.tailAfterExit(),
+    startSettled,
     dispose: () => (disposal ??= disposeAcpChild(child, options.disposeEofGraceMs)),
   }
 }

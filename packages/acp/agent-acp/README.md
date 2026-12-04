@@ -22,6 +22,9 @@ A step whose input no person wrote — context a harness plugin injected while n
 | A sign-in nobody completes | `error` (`ACP_TURN`), naming the method or the program to run |
 | A credential reference nobody stored | `error` (`ACP_CREDENTIAL`), naming the reference |
 | A session with no workspace and no configured `cwd` | `error` (`ACP_NO_CWD`), rather than binding the agent to the server's launch directory |
+| A whole reply that the agent's profile reads as its own failure notice | `error` (`ACP_TURN`), carrying the notice |
+
+A failed start and a lost connection carry the agent's last diagnostics in the turn's failure, so the person reads why the agent went away.
 
 ## Images
 
@@ -37,7 +40,7 @@ The agent is asked to sign in only when it refuses a request for that reason, so
 
 ## The external session
 
-The first turn opens a session on the agent and records it in the session log as `acp/session`: the agent's session id, how it was launched, and the working directory. When the harness reopens the session, the next turn reattaches to that external session while the agent still holds it and advertises resume; the harness transcript stays either way. An agent that no longer holds the session gets a fresh one, and the transcript says so. A fork inherits its parent's events but none of its own, so it opens an external session of its own. `resume: false` opens a fresh external session at every harness start.
+The first turn opens a session on the agent and records it in the session log as `acp/session`: the agent's session id, how it was launched, and the working directory. When the harness reopens the session, the next turn reattaches to that external session while the agent still holds it and advertises resume; the harness transcript stays either way. An agent that refuses the resume gets a fresh one, and a notice says why: one that no longer holds the session, keeps it in another folder, or can no longer rebuild it, so no transcript is left failing the same way on every turn. A connection that breaks during the resume, or a sign-in nobody completes, still fails the turn. A fork inherits its parent's events but none of its own, so it opens an external session of its own. `resume: false` opens a fresh external session at every harness start.
 
 ## Several agents in one preset
 
@@ -54,6 +57,9 @@ The row may name several agents under `agents`; a session then runs `default`, e
 | Question | A question to the person through the user-questions seam, answered field by field; what was asked and answered is recorded as one completed `acp_question` call beside the agent's tool calls. Without the seam the question is declined. |
 | Mode, options, commands | Kept for the `acp` commands, and replaced by every later report. |
 | Context and cost | The log-only `agent/context` record of the [`dsh-agent`](../../core/agent/README.md) vocabulary: the tokens the agent holds in context, the window it budgets against, and the session cost so far. The token meter's occupancy ring reads it, and `/acp` prints it. A report that repeats the standing record writes nothing. |
+| A diff sent with a tool call's result | Kept on the `tool/result` event's `meta`, where the presenters the row declares for its calls draw it as a diff card; the result's text keeps the agent's words. |
+| A report after its turn ended | A notice in a turn of its own: a tool call it finished late, or a notice it published. Prose it streams late is dropped. |
+| A notice that it asks its model again | One notice saying how many times and why, while its retry notices stay out of the reply; only for an agent whose profile reads them, today Google Antigravity. |
 
 ## The acp commands
 
@@ -74,7 +80,7 @@ The row registers four commands for the sessions it drives. `/acp` shows the ext
 | `protocol` | `1` | ACP version requested at the handshake: `1`, or `2` with a v1 fallback. |
 | `authMethod` | the agent's first | Id of the sign-in method this row completes when the agent demands sign-in. |
 | `resume` | `true` | Whether a reopened harness session reattaches to the external session its log records. |
-| `permission` | `ask` | `ask` routes each permission request through the approval seam and fails closed without an answerer; `allow` takes the agent's first allow option; `reject` declines every request. |
+| `permission` | `ask` | `ask` puts the agent's own options to the person through the approval seam, as the agent offered them, and sends back the one picked; an answerer that shows no options grants the agent's one-time option, and without an answerer the request fails closed. A question the agent sends as a permission request is never auto-allowed: it is put to the person as that question. `allow` takes the agent's first allow option; `reject` declines every request. |
 
 ```yaml
 - id: agent-acp
@@ -102,7 +108,7 @@ The row registers four commands for the sessions it drives. `/acp` shows the ext
 
 ## Process lifetime
 
-The external process starts at the first step and serves every later turn of that agent. It is reaped when the agent's scope unwinds, when the person switches to another agent, and a process that exits on its own is replaced by a fresh one at the next turn. Its stderr stays on the harness's own stderr; the addresses it prints during a sign-in are read from it on the way.
+The external process starts at the first step and serves every later turn of that agent. It is reaped when the agent's scope unwinds, when the person switches to another agent, and a process that exits on its own is replaced by a fresh one at the next turn. Its stderr stays on the harness's own stderr; the addresses it prints during a sign-in are read from it on the way, and its last lines travel with a failed start or a lost connection. The client's known profiles ride on every start: today Google Antigravity's, which withholds the agent's `logout` and refuses a model value that is one of its internal placeholders.
 
 The package has no default export. Cordis loader unwrapping would otherwise hide the named `inject` metadata; see [postmortem 0001](../../../docs/postmortem/0001-acp-default-export-drops-inject.md).
 
@@ -130,3 +136,5 @@ Independent of every harness request cache. Reuse depends on the external agent'
 - **The agent's choice is kept for the harness process** — a switch made after the last message is not remembered across a restart, and the session-creation dialogs offer no agent picker; `/acp-agent` is the switch.
 - **The `todos` list has one unit** — a composition that mounts the todo tool must leave this row's list out, and the other way round.
 - **No attachment, filesystem, terminal, or MCP passthrough** — the client advertises none of these capabilities, so the agent reads and writes its own process's files.
+- **A running external call shows only its name and input** — the row's presenters read what the agent reported once the call finished; nothing of the kind or title it carries is known while it runs.
+- **A late reply is not shown** — prose the agent streams after its turn ended is dropped; a tool call it finishes and a notice it publishes are reported.

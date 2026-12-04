@@ -26,6 +26,18 @@ export function allowAnswer(request: AcpPermissionRequest): AcpPermissionAnswer 
 }
 
 /**
+ * Select the option that grants this one request and nothing later; without
+ * one, withhold consent. A grant the person gave once never picks an option
+ * the agent would remember.
+ * @param request - the permission request with the agent's options.
+ * @returns the answer to send.
+ */
+export function onceAnswer(request: AcpPermissionRequest): AcpPermissionAnswer {
+  const once = request.options.find(option => option.kind === 'allow_once')
+  return once === undefined ? CANCELLED : { outcome: { outcome: 'selected', optionId: once.optionId } }
+}
+
+/**
  * Answer every request with one fixed policy. `allow` declines a request that offers no allow option.
  * @param policy - the fixed policy.
  * @returns the answerer.

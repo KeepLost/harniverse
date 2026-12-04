@@ -1,0 +1,23 @@
+# Recorded ACP wire captures
+
+Test fixtures only; nothing here ships. Each file is an unedited capture of a
+real ACP agent's stdio traffic, recorded by another ACP client while it drove
+the agent: `{ direction, process, message }` lines, `in` being what the agent
+sent and `out` what that client sent. They are vendored so this client reads
+real agent output without the accounts the agents need.
+
+Source: `src/main/acp/fixtures` of <https://github.com/stablyai/orca> at commit
+`2cffdeda72c` (2026-11-22), MIT License, Copyright (c) 2026 Lovecast Inc.
+
+| File | Agent and release | What it holds |
+|---|---|---|
+| `antigravity-v1.4.3-options.json` | Google Antigravity 1.4.3 | `initialize`, the session's modes and options, and the model option of four accounts |
+| `antigravity-v1.5.9-empty-output-retries.jsonl` | Google Antigravity 1.5.9 | The notices it streams while it asks its model again, with its usage reports |
+| `grok-v1.0.70-initialize.jsonl` | Grok 1.0.70 | Its `initialize` answer |
+| `opencode-v2-tool.jsonl` | OpenCode 2 | One prompt: a thought, a permitted shell call, a usage report, and an option report |
+| `opencode-v2-deny.jsonl` | OpenCode 2 | The same call refused, and the tool call it reports as failed |
+| `opencode-v2-reopen.jsonl` | OpenCode 2 | A reopened session: `session/load`, a cancelled prompt, two refusals |
+| `opencode-v1-provider-error.jsonl` | OpenCode 1 | A prompt the agent's provider refused |
+| `opencode-v1-stray-write.jsonl` | OpenCode 1 | A read, a write it asked the client for, and the diff it reported |
+| `omp-v17-reply-after-thought.jsonl` | oh-my-pi 17 | Two prompts with commands, titles, and usage reports |
+| `s5-plan-approved.jsonl` | Grok | A plan it put to the person through its own extension methods |

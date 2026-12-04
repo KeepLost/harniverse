@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-11-27-acp-sign-in-session-binding-and-agent-state.md
-2026-11-27-acp-sign-in-session-binding-and-agent-state.md: c78984db405485f3745824e0dd2787122854971a
-2026-11-27-acp-sign-in-session-binding-and-agent-state.zh.md: bcd86ccf241d174b1b86a9c04445f5a1a094ba1f
+2026-11-27-acp-sign-in-session-binding-and-agent-state.md: 37ac4d4f95b6496053cb75aac07277976762adb9
+2026-11-27-acp-sign-in-session-binding-and-agent-state.zh.md: 2722d47f18f1585351a127fc006e908a047a49b8

@@ -23,6 +23,8 @@ import { CompactionId } from '@deepseek-ai/dsh-compaction'
 import type { MuxFrame, RpcRequest } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { RpcId } from '@deepseek-ai/dsh-host-apiproxy/api/rpc'
 import { createApiProxy } from '@deepseek-ai/dsh-host-apiproxy'
+import { createScope } from '@deepseek-ai/dsh-scope'
+import type { Scope } from '@deepseek-ai/dsh-scope'
 
 const reply = (text: string): Promise<ContentBlock[]> => Promise.resolve([{ type: 'text', text }])
 
@@ -458,5 +460,45 @@ describe('mux live view computation', () => {
     const frames = await collected
     const result = frames.find(f => f.type === 'session/event' && f.event.type === 'tool/result')
     expect(result?.type === 'session/event' && result.view).toEqual({ for: 'result', view: { card: 'terminal', output: 'done' } })
+  })
+  it('draws a call no registered tool made through the presenter its scope declared, from the meta its driver recorded', async () => {
+    const { ctx } = await harness()
+    const api = createApiProxy(ctx, { defaultModelSelection: () => ({ provider: 'p', model: 'm' }), cwd: '/tmp' })
+    const session = ctx.sessions.create()
+    // An external agent's driver logs calls under names this registry does not know, and declares their presenter in its scope.
+    const agent = { id: session.id, session, status: 'idle' } as unknown as Agent
+    let scope!: Scope
+    await ctx.plugin(Object.assign((inner: Context) => { scope = createScope(inner, agent) }, { inject: ['tools'] }))
+    ;(agent as { ctx: Context }).ctx = scope.ctx
+    scope.ctx.tools.presentWith({
+      presentResult: (_args, result) => {
+        const report = (result.meta as { acp?: { title?: string } } | undefined)?.acp
+        return report === undefined ? undefined : { card: 'generic', title: report.title ?? 'external call' }
+      },
+    })
+    ctx.agents.register(agent)
+    session.append('turn/start', { turn: 1 })
+    session.append('tool/call', { turn: 1, step: 1, callId: CallId('x-1'), name: 'Edit', arguments: '{"file_path":"a.ts"}' })
+    session.append('tool/result', {
+      turn: 1, step: 1,
+      message: createToolResultMessage({ callId: CallId('x-1'), content: [{ type: 'text', text: 'ok' }], isError: false }),
+      meta: { acp: { title: 'Edit a.ts' } },
+    }, { surfaceOp: 'append' })
+    session.append('tool/call', { turn: 1, step: 1, callId: CallId('x-2'), name: 'Bash', arguments: '{"command":"ls"}' })
+    session.append('tool/result', {
+      turn: 1, step: 1,
+      message: createToolResultMessage({ callId: CallId('x-2'), content: [{ type: 'text', text: 'a.ts' }], isError: false }),
+    }, { surfaceOp: 'append' })
+
+    const response = await api.sessions.history({ rpcId: RpcId('t-external'), payload: { sessionId: session.id } })
+    expect(response.result.ok).toBe(true)
+    if (!response.result.ok) throw new Error('unreachable')
+    const views = response.result.value.events
+      .filter(entry => entry.event.type === 'tool/result')
+      .map(entry => [entry.event.type, (entry.event.data as SessionEvent<'tool/result'>['data']).message.source.callId, entry.view] as const)
+    expect(views).toEqual([
+      ['tool/result', 'x-1', { for: 'result', view: { card: 'generic', title: 'Edit a.ts' } }],
+      ['tool/result', 'x-2', undefined],
+    ])
   })
 })

@@ -7,7 +7,7 @@
  */
 
 import type { AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions/types'
-import type { ApprovalOutcome, ApprovalRequestId } from '@deepseek-ai/dsh-user-approval/types'
+import type { ApprovalChoice, ApprovalOutcome, ApprovalRequestId } from '@deepseek-ai/dsh-user-approval/types'
 import type { Message } from '@deepseek-ai/dsh-llm/types'
 import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
 import type { CallId } from '@deepseek-ai/dsh-llm/brand'
@@ -182,7 +182,16 @@ export interface BrowserStreamBinding {
 export type MuxFrame =
   | { type: 'session/event'; sessionId: SessionId; event: SessionEvent; view?: ToolEventView }
   | { type: 'session/subscribed'; sessionId: SessionId; lastSeq: number }
-  | { type: 'approval/requested'; sessionId: SessionId; approvalId: ApprovalRequestId; toolName: string; callId?: CallId; reason?: string }
+  | {
+    type: 'approval/requested'
+    sessionId: SessionId
+    approvalId: ApprovalRequestId
+    toolName: string
+    callId?: CallId
+    reason?: string
+    /** The requester's own answer options, offered to the person as they came. */
+    choices?: readonly ApprovalChoice[]
+  }
   | { type: 'approval/resolved'; sessionId: SessionId; approvalId: ApprovalRequestId; outcome: ApprovalOutcome }
   | { type: 'question/requested'; sessionId: SessionId; questions: AskUserQuestionItem[] }
   | { type: 'question/resolved'; sessionId: SessionId; questionRpcId: RpcId; outcome: 'answered' | 'cancelled' }

@@ -28,6 +28,41 @@ type ApprovalRequestId = Branded<'ApprovalRequestId'>
 type ApprovalOutcome = 'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'
 ```
 
+A request may bring its own answer options. A person then picks one as it was offered; the outcome vocabulary stays closed by recording the grant as `allowed-once` and the pick beside it.
+
+```ts type-equiv
+/**
+ * One answer option a requester brought with its request, offered to the person
+ * as it came: an external agent's own "allow once", "always allow", or
+ * anything else it names.
+ */
+interface ApprovalChoice {
+  readonly id: string
+  /** What the person reads. */
+  readonly label: string
+  /** The requester's own category of the option, such as `allow_once`; kept with the audit. */
+  readonly kind?: string
+}
+```
+
+```ts type-equiv
+/**
+ * A grant of the one requested action in which the person picked one of the
+ * requester's own choices. Whatever that choice means later is the
+ * requester's to keep; the harness grants this action alone.
+ */
+interface AllowedChoice {
+  readonly outcome: 'allowed-once'
+  /** The picked choice's `id`. */
+  readonly choice: string
+}
+```
+
+```ts type-equiv
+/** What an answerer may return, and what a request that offered choices settles as. */
+type ApprovalDecision = ApprovalOutcome | AllowedChoice
+```
+
 ## Per-session policy
 
 `ApprovalPolicy` determines what happens before interactive answerers run. `ask` delegates to the composed answerer chain, whose no-answer default is `unavailable`; `never` deterministically returns `rejected` without dispatching any answerer. The effective value is the last `approval/policy` event in the session log, falling back to the service config. `setApprovalPolicy(session, policy)` is the single write path, so replay reconstructs the override.
@@ -78,12 +113,20 @@ interface ApprovalRequest {
    * immediately and a late answer from a still-pending answerer is discarded.
    */
   readonly signal?: AbortSignal
+  /**
+   * Answer options a requester brought with its own request, offered to the
+   * person as they came. Set by {@link ApprovalService.choose}; a request
+   * made through {@link ApprovalService.request} carries none.
+   */
+  readonly choices?: readonly ApprovalChoice[]
 }
 ```
 
 ## Dispatch and audit
 
 `ctx.approval.request(req)` requires the requesting session to be inside an open turn. It appends `approval/asked`, obtains one outcome, appends the matching `approval/decided`, and resolves with that outcome. The `never` policy is enforced inside the service before waterfall dispatch, so even an answerer registered later with `prepend` cannot bypass it. Answerers return an outcome when they own the request or call `next()` to delegate; the first answer occupies the single decision slot.
+
+`ctx.approval.choose(req, choices)` is the same path for a request that offers the requester's own answer options — an external agent's "allow once", "always allow", "reject". The options travel on the request to the answerers and on `approval/asked`; a decision on an offered option settles as an `AllowedChoice` and `approval/decided` records it in `choice`. The harness still grants the one requested action alone: what the picked option means later is the requester's to keep. A picked option the request did not offer fails closed as `unavailable`, and `request()` never settles on a picked option.
 
 The audit events are log-only and do not enter the model transcript. Model-visible behavior is the caller's derived tool result plus the current runtime-context snapshot. Service disposal removes its context contribution; answerer listeners are independently effect-bound to their owning plugins.
 
@@ -132,6 +175,20 @@ setPolicy(agent: Agent, policy: ApprovalPolicy): void
 async request(req: ApprovalRequest): Promise<ApprovalOutcome>
 
 /**
+ * Ask the composed answerers to decide one request that offers the
+ * requester's own answer options. The person picks one as it was offered,
+ * and that choice is what the caller receives and the audit records; the
+ * harness grants the one requested action either way. Every other rule of
+ * {@link ApprovalService.request} holds.
+ * @param req - the pending decision (agent, tool identity, reason, signal).
+ * @param choices - the answer options to offer the person.
+ * @returns the picked choice, or one of the closed outcomes that grants nothing.
+ * @throws when no turn is open or either audit event fails before the session
+ *   append commit point.
+ */
+async choose(req: ApprovalRequest, choices: readonly ApprovalChoice[]): Promise<ApprovalDecision>
+
+/**
  * The session's effective policy: its own `approval/policy` fold, else the
  * configured default (the schema already defaulted an omitted policy to
  * `'ask'`; the `??` only narrows the optional-input TYPE).
@@ -150,7 +207,7 @@ overrideOf(session: Session): ApprovalPolicy | undefined
 
 Types: [Agent](core.md) · [Session](session.md)
 
-Source: [`packages/interaction/user-approval/src/index.ts:193`](../../packages/interaction/user-approval/src/index.ts)
+Source: [`packages/interaction/user-approval/src/index.ts:211`](../../packages/interaction/user-approval/src/index.ts)
 
 <a id="approval-events"></a>
 
@@ -167,13 +224,14 @@ Ask composed answerers for one decision. Return an outcome to claim the request 
  * Ask composed answerers for one decision. Return an outcome to claim the
  * request or call `next()`; failure yields the fail-closed default.
  * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
- * @param req - the pending decision (agent, tool identity, reason, signal).
+ * @param req - the pending decision (agent, tool identity, reason, signal, and the
+ * choices a requester offered when it brought its own).
  * @mode waterfall
  */
-'approval/request'(this: Scoped<ApprovalService>, req: ApprovalRequest, next: () => Promise<ApprovalOutcome>): Promise<ApprovalOutcome>
+'approval/request'(this: Scoped<ApprovalService>, req: ApprovalRequest, next: () => Promise<ApprovalDecision>): Promise<ApprovalDecision>
 ```
 
 Types: [Scoped](scope.md)
 
-Source: [`packages/interaction/user-approval/src/index.ts:31`](../../packages/interaction/user-approval/src/index.ts)
+Source: [`packages/interaction/user-approval/src/index.ts:32`](../../packages/interaction/user-approval/src/index.ts)
 <!-- END GENERATED cordis-surface -->

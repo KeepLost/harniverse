@@ -5,6 +5,8 @@ Status: implemented
 English | [中文](2026-11-27-acp-client-core-and-acp-mode.zh.md)
 
 > Revised the same day by [ACP sign-in on demand, a durable external-session binding, and what the agent reports](../feature/2026-11-27-acp-sign-in-session-binding-and-agent-state.md): the client completes sign-in when the agent first demands it, and ACP mode records the external session and reattaches to it on reopen. Where this note says otherwise, it describes the first release.
+>
+> Extended by [ACP approvals as the agent offers them, recorded agent behavior, and recoveries a transcript can see](../feature/2026-12-04-acp-approvals-as-offered-and-recorded-agent-behavior.md): the profile seam now carries recorded agent behavior, and a permission request is put to the person with the agent's own options. Where this note describes the profile as a request rewrite alone, it describes the first release.
 
 ## Problem
 

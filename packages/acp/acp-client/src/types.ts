@@ -163,6 +163,11 @@ export interface AcpTurnEnd {
   readonly stopReason: AcpStopReason
   /** The agent's own explanation of a failed turn, when it gave one. */
   readonly error?: string
+  /**
+   * Why the agent retried its model call during the turn, once per retry, in
+   * order; present only for an agent whose profile reads its retry notices.
+   */
+  readonly retries?: readonly string[]
 }
 
 /** One prompt exchange with an agent session. */
@@ -470,9 +475,9 @@ export interface AcpAgentRequest {
 }
 
 /**
- * Agent-specific behavior layered on top of the protocol. A profile carries
- * data and at most a request rewrite; the protocol path consults no profile
- * unless the agent definition pins one or the agent's reported name matches.
+ * Agent-specific behavior layered on top of the protocol, recorded from the
+ * wire behavior of a real agent. The protocol path consults no profile unless
+ * the agent definition pins one or the agent's reported name matches.
  */
 export interface AcpAgentProfile {
   readonly id: string
@@ -480,6 +485,37 @@ export interface AcpAgentProfile {
   readonly agents?: readonly string[]
   /** Rewrite agent-bound request params before they are sent. */
   readonly customize?: AcpProfileCustomize
+  /**
+   * A permission request that is really a question the agent put to the person
+   * because it has no form elicitation: the question to put instead, with one
+   * single-choice field whose option values are the request's option ids, or
+   * `undefined` for a request about running a tool. Such a question is never
+   * auto-approved, whatever the permission answerer would have answered.
+   */
+  readonly question?: (request: AcpPermissionRequest) => AcpQuestionRequest | undefined
+  /**
+   * Whether a turn's whole streamed reply is the agent's own notice that the
+   * turn could not run rather than an answer; returns the failure for the
+   * person. A turn whose reply matches ends with stop reason `error`.
+   */
+  readonly failureNotice?: (reply: string) => string | undefined
+  /**
+   * A streamed message chunk that is the agent's own notice that it is asking
+   * its model again, rather than reply text; returns the cause. The chunk is
+   * kept out of the reply and reported in the turn's `retries`.
+   */
+  readonly retryNotice?: (text: string) => string | undefined
+  /**
+   * Commands the agent offers that are withheld from the person, by name,
+   * such as one that signs the account every session of this host shares out.
+   */
+  readonly withheldCommands?: readonly string[]
+  /**
+   * Rejects a configuration value the agent reports but cannot serve, such as
+   * an internal placeholder; returns the reason, or `undefined` for a value it
+   * takes.
+   */
+  readonly invalidOptionValue?: (configId: string, value: AcpConfigValue) => string | undefined
 }
 
 /** Rewrite agent-bound request params before they are sent. */
