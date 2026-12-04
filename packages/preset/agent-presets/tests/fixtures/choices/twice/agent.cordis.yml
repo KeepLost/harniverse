@@ -1,0 +1,9 @@
+# A miscomposition: two rows declare the same choice for one preset.
+- id: first
+  name: ../../plugins/choice.js
+  config:
+    choice: flavor
+- id: second
+  name: ../../plugins/choice.js
+  config:
+    choice: flavor

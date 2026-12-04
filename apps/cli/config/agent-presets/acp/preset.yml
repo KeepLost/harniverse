@@ -1,0 +1,3 @@
+name: ACP 模式
+description: 由外部 ACP agent（Claude Code、Codex、Gemini CLI、Antigravity）担任主 agent，Harniverse 只作为前端；新建会话时选择要连接的 agent。
+order: 5

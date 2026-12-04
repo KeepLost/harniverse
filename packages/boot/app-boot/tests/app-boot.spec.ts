@@ -1,9 +1,10 @@
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import type { ModuleLoader, ResolveResult } from '@deepseek-ai/cordis-plugin-loader'
 import {
   assertEntriesActivated, assertEntriesLoaded, boot,
   FAIL_LOUD_RELEASE_TIMEOUT_MS,
@@ -814,7 +815,19 @@ describe('boot', () => {
 })
 
 describe('installation-closure-first row imports', () => {
-  function stage(): { config: string; anchor: string } {
+  type ProfileCopies = 'own' | 'linked' | 'none'
+  interface Stage {
+    config: string
+    anchor: string
+    install: string
+  }
+  const SHADOWED = ['in-box-plugin', '@acme/scoped-plugin'] as const
+
+  /** The base URL the Include resolves a configuration's rows from: its directory. */
+  const configDirectory = (config: string): string => new URL('.', pathToFileURL(config)).href
+
+  /** Stage an installation and a profile whose `node_modules` holds the given kind of copy of each in-box plugin. */
+  function stage(profileCopies: ProfileCopies = 'own'): Stage {
     const dir = tmp()
     const install = join(dir, 'install')
     const anchor = join(install, 'package.json')
@@ -835,6 +848,13 @@ describe('installation-closure-first row imports', () => {
       }
     }
     const profile = join(dir, 'profile')
+    for (const name of SHADOWED) {
+      const own = join(profile, 'node_modules', name)
+      if (profileCopies === 'own') continue
+      rmSync(own, { recursive: true })
+      // The maintained fallback holds one link per in-box package, pointing at the installation's copy.
+      if (profileCopies === 'linked') symlinkSync(join(install, 'node_modules', name), own, 'junction')
+    }
     const outOfTree = join(profile, 'node_modules', 'out-of-tree-plugin')
     mkdirSync(outOfTree, { recursive: true })
     writeFileSync(join(outOfTree, 'package.json'), JSON.stringify({ name: 'out-of-tree-plugin', type: 'module', exports: './index.mjs' }))
@@ -849,32 +869,94 @@ describe('installation-closure-first row imports', () => {
       '- id: relative', "  name: './relative.mjs'",
       '',
     ].join('\n'))
-    return { config, anchor }
+    return { config, anchor, install }
   }
 
-  it('loads an in-box plugin from the installation while the profile shadows its package name', async () => {
-    const { config, anchor } = stage()
-    const ctx = await boot(NAME, config, undefined, undefined, undefined, anchor)
+  /**
+   * Boot while recording the base URL every row import was requested from,
+   * through the Node loader shape `shape` leaves in place.
+   */
+  async function bootRecordingParents(
+    config: string,
+    anchor: string | undefined,
+    shape: (internal: ModuleLoader) => ModuleLoader = internal => internal,
+  ): Promise<{ ctx: Context; parents: string[] }> {
+    const parents: string[] = []
+    const ctx = await boot(NAME, config, undefined, (ctx) => {
+      const internal = ctx.loader.internal
+      if (internal === undefined) throw new Error('Node supplies the internal module loader')
+      ctx.loader.internal = new Proxy(shape(internal), {
+        get(target, property) {
+          const value: unknown = Reflect.get(target, property, target)
+          if (typeof value !== 'function') return value
+          const method = value as (...args: unknown[]) => unknown
+          if (property !== 'import') return (...args: unknown[]) => method.apply(target, args)
+          return (specifier: string, parentURL: string, ...rest: unknown[]) => {
+            parents.push(parentURL)
+            return method.apply(target, [specifier, parentURL, ...rest])
+          }
+        },
+      })
+    }, undefined, anchor)
+    return { ctx, parents }
+  }
+
+  /** The Node 22 loader shape: `resolve` answers what Node 24's `resolveSync` does. */
+  function v1Loader(internal: ModuleLoader): ModuleLoader {
+    return new Proxy(internal, {
+      get(target, property) {
+        if (property === 'version') return 'v1'
+        if (property === 'resolve') {
+          return async (specifier: string, parentURL: string): Promise<ResolveResult> => target.version === 'v2'
+            ? target.resolveSync(parentURL, { specifier })
+            : target.resolve(specifier, parentURL, {})
+        }
+        const value: unknown = Reflect.get(target, property, target)
+        return typeof value === 'function' ? (...args: unknown[]) => (value as (...args: unknown[]) => unknown).apply(target, args) : value
+      },
+    })
+  }
+
+  async function expectLoaded(ctx: Context, origin: 'installation' | 'profile'): Promise<void> {
     try {
-      expect(ctx.get('inBoxIndex')).toBe('installation')
-      expect(ctx.get('inBoxEntry')).toBe('installation')
-      expect(ctx.get('scopedEntry')).toBe('installation')
+      expect(ctx.get('inBoxIndex')).toBe(origin)
+      expect(ctx.get('inBoxEntry')).toBe(origin)
+      expect(ctx.get('scopedEntry')).toBe(origin)
       expect(ctx.get('outOfTreeLoaded')).toBe(true)
       expect(ctx.get('relativeLoaded')).toBe(true)
     } finally {
       await ctx.fiber.dispose()
     }
+  }
+
+  it('loads an in-box plugin from the installation while the profile shadows its package name', async () => {
+    const { config, anchor, install } = stage()
+    const { ctx, parents } = await bootRecordingParents(config, anchor)
+    await expectLoaded(ctx, 'installation')
+    expect(parents).toContain(pathToFileURL(join(install, 'package.json')).href)
+    expect(parents).toContain(configDirectory(config))
+  })
+
+  for (const [label, shape] of [['Node 24', (internal: ModuleLoader) => internal], ['Node 22', v1Loader]] as const) {
+    it(`keeps the configuration project resolution when it already reaches the installation's copy (${label} loader)`, async () => {
+      const { config, anchor } = stage('linked')
+      const { ctx, parents } = await bootRecordingParents(config, anchor, shape)
+      await expectLoaded(ctx, 'installation')
+      expect(parents.length).toBeGreaterThan(0)
+      expect(new Set(parents)).toEqual(new Set([configDirectory(config)]))
+    })
+  }
+
+  it('loads an in-box plugin from the installation when the configuration cannot resolve the name', async () => {
+    const { config, anchor, install } = stage('none')
+    const { ctx, parents } = await bootRecordingParents(config, anchor)
+    await expectLoaded(ctx, 'installation')
+    expect(parents).toContain(pathToFileURL(join(install, 'package.json')).href)
   })
 
   it('keeps the configuration project resolution when no installation anchor is given', async () => {
     const { config } = stage()
-    const ctx = await boot(NAME, config)
-    try {
-      expect(ctx.get('inBoxIndex')).toBe('profile')
-      expect(ctx.get('inBoxEntry')).toBe('profile')
-      expect(ctx.get('scopedEntry')).toBe('profile')
-    } finally {
-      await ctx.fiber.dispose()
-    }
+    const { ctx } = await bootRecordingParents(config, undefined)
+    await expectLoaded(ctx, 'profile')
   })
 })

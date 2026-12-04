@@ -64,7 +64,7 @@ export type {
 export type { Session } from './sessions/session.ts'
 export type { ISession, ProjectionsFace, SessionFace } from './contract/session.ts'
 export type { AgentContext, ISessions } from './contract/sessions.ts'
-export type { IWorkspaces, WorkspaceSearchFilters } from './contract/workspaces.ts'
+export type { IWorkspaces, StartSessionOutcome, WorkspaceSearchFilters } from './contract/workspaces.ts'
 export type {
   SessionBinding, SessionListPhase, SessionListState, SessionProvideContribution,
   SessionProvideDescriptor, SessionSearchResultItem, SessionSummary, SubagentCatalogSnapshot,

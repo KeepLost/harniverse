@@ -46,7 +46,7 @@ Status: implemented
 
 token 计量器的 `contextPressure` 单元升到 `stateVersion` 5，因此此前写入的持久化投影缓存会重新折叠一次。
 
-agent 流式发来的图像排在其文本之后，与到达顺序无关；音频在两个方向上都不传递；文档计划不按 Markdown 渲染；agent 的选择只在 harness 进程内有效。各项均见于其所属的 README。
+agent 流式发来的图像排在其文本之后，与到达顺序无关；音频在两个方向上都不传递；文档计划不按 Markdown 渲染。各项均见于其所属的 README。
 
 ## Required verification
 

@@ -39,7 +39,7 @@ describe('the plan the agent reports', () => {
     try {
       const agent = await run(h, 'go')
       const types = core(agent).map(event => event.type)
-      expect(types.slice(0, 8)).toEqual(['turn/start', 'step/start', 'user/message', 'acp/session', 'assistant/chunk', 'assistant/chunk', 'todo/write', 'assistant/chunk'])
+      expect(types.slice(0, 9)).toEqual(['turn/start', 'step/start', 'user/message', 'acp/agent', 'acp/session', 'assistant/chunk', 'assistant/chunk', 'todo/write', 'assistant/chunk'])
       expect(data<{ todos: { content: string; status: string }[] }>(of(agent, 'todo/write'))).toEqual([
         { todos: [{ content: 'Read the spec', status: 'completed' }, { content: 'Ship it', status: 'in_progress' }] },
         { todos: [{ content: 'Only this', status: 'pending' }] },
@@ -114,7 +114,7 @@ describe('the title and the notices the agent reports', () => {
       expect(methods(h).filter(method => method === 'session/prompt')).toHaveLength(1)
       // The notice lands in a step of its own after the answer, which spends no external turn.
       expect(core(agent).map(event => event.type)).toEqual([
-        'turn/start', 'step/start', 'user/message', 'acp/session', 'assistant/chunk', 'assistant/chunk',
+        'turn/start', 'step/start', 'user/message', 'acp/agent', 'acp/session', 'assistant/chunk', 'assistant/chunk',
         'assistant/message', 'step/end', 'step/start', 'user/message', 'step/end', 'turn/end',
       ])
     } finally {

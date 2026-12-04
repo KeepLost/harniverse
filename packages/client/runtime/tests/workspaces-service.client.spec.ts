@@ -495,6 +495,67 @@ describe('WorkspaceRuntime', () => {
     await expect(focused).resolves.toBe('s-policy')
   })
 
+  it('connectWorkspace never reuses for a request naming picks, and carries them to the Host', async () => {
+    const ctx = new Context()
+    const api = new FakeApiClient()
+    const sessions = new SessionRuntime(ctx, api, fakeRemote())
+    const workspaces = new WorkspaceRuntime(ctx, api, sessions)
+    api.onWorkspaceList = () => Promise.resolve(ok({
+      items: [workspace('alpha', [sid('s-named')])] as never[],
+      pinnedSessionIds: [],
+    }))
+    api.onList = () => Promise.resolve(ok({
+      items: [{ sessionId: sid('s-named'), updatedAt: 1, running: false, blank: true, cwd: '/w/alpha', agentProfile: 'acp' }] as never[],
+      pinnedSessionIds: [],
+    }))
+    await Promise.all([workspaces.refresh(), sessions.refresh()])
+    await Promise.resolve()
+
+    // A request naming no pick reuses the member blank as it always did.
+    await expect(workspaces.connectWorkspace(wid('alpha'), 'acp')).resolves.toBe('s-named')
+    await expect(workspaces.connectWorkspace(wid('alpha'), 'acp', undefined, undefined, {})).resolves.toBe('s-named')
+    expect(api.callsOf('session.create')).toEqual([])
+
+    // A blank on the same Profile may stand on a pick this request does not
+    // name, and nothing on the wire says which: the request mints its own.
+    api.onCreate = () => Promise.resolve(ok({ sessionId: sid('s-codex') }))
+    await expect(workspaces.connectWorkspace(wid('alpha'), 'acp', undefined, undefined, { agent: 'codex' })).resolves.toBe('s-codex')
+    api.onCreate = () => Promise.resolve(ok({ sessionId: sid('s-claude') }))
+    await expect(workspaces.connectWorkspace(wid('alpha'), 'acp', undefined, undefined, { agent: 'claude' })).resolves.toBe('s-claude')
+    expect(api.callsOf('session.create')).toEqual([
+      { workspaceId: 'alpha', agentProfile: 'acp', choices: { agent: 'codex' } },
+      { workspaceId: 'alpha', agentProfile: 'acp', choices: { agent: 'claude' } },
+    ])
+  })
+
+  it('concurrent connects share one attempt per set of picks and mint separately otherwise', async () => {
+    const ctx = new Context()
+    const api = new FakeApiClient()
+    const sessions = new SessionRuntime(ctx, api, fakeRemote())
+    const workspaces = new WorkspaceRuntime(ctx, api, sessions)
+    api.onWorkspaceList = () => Promise.resolve(ok({ items: [workspace('beta')] as never[], pinnedSessionIds: [] }))
+    api.onList = () => Promise.resolve(ok({ items: [] as never[] }))
+    await Promise.all([workspaces.refresh(), sessions.refresh()])
+    await Promise.resolve()
+    const codex = deferred<Awaited<ReturnType<FakeApiClient['onCreate']>>>()
+    const claude = deferred<Awaited<ReturnType<FakeApiClient['onCreate']>>>()
+    api.onCreate = (payload: unknown) => (
+      (payload as { choices?: { agent?: string } }).choices?.agent === 'codex' ? codex.promise : claude.promise
+    )
+    const first = workspaces.connectWorkspace(wid('beta'), 'acp', undefined, undefined, { agent: 'codex' })
+    const second = workspaces.connectWorkspace(wid('beta'), 'acp', undefined, undefined, { agent: 'codex' })
+    const other = workspaces.connectWorkspace(wid('beta'), 'acp', undefined, undefined, { agent: 'claude' })
+    expect(api.callsOf('session.create')).toEqual([
+      { workspaceId: 'beta', agentProfile: 'acp', choices: { agent: 'codex' } },
+      { workspaceId: 'beta', agentProfile: 'acp', choices: { agent: 'claude' } },
+    ])
+    codex.resolve(ok({ sessionId: sid('s-codex') }))
+    claude.resolve(ok({ sessionId: sid('s-claude') }))
+    await expect(first).resolves.toBe('s-codex')
+    await expect(second).resolves.toBe('s-codex')
+    await expect(other).resolves.toBe('s-claude')
+  })
+
   it('a rejected first prompt keeps the blank session eligible for connectWorkspace reuse', async () => {
     const ctx = new Context()
     const api = new FakeApiClient()
@@ -642,22 +703,22 @@ describe('WorkspaceRuntime', () => {
     const unresolved = new Promise<SessionId>(() => {})
     const connect = vi.spyOn(workspaces, 'connectWorkspace').mockReturnValue(unresolved)
 
-    workspaces.startSession(wid('recent-home'))
+    void workspaces.startSession(wid('recent-home'))
     await Promise.resolve()
     expect(connect).toHaveBeenLastCalledWith(wid('recent-home'))
 
-    workspaces.startSession()
+    void workspaces.startSession()
     await Promise.resolve()
     expect(connect).toHaveBeenLastCalledWith(wid('current-home'))
 
     sessions.clear()
-    workspaces.startSession()
+    void workspaces.startSession()
     await Promise.resolve()
     expect(connect).toHaveBeenLastCalledWith(wid('recent-home'))
 
     // A model-profile-only start routes through the parameterized arm
     // (shell follows as the fourth startSession parameter, unset here).
-    workspaces.startSession(undefined, undefined, 'focused')
+    void workspaces.startSession(undefined, undefined, 'focused')
     await Promise.resolve()
     expect(connect).toHaveBeenLastCalledWith(wid('recent-home'), undefined, 'focused', undefined)
 
@@ -666,7 +727,7 @@ describe('WorkspaceRuntime', () => {
     const emptySessions = new SessionRuntime(emptyCtx, emptyApi, fakeRemote())
     const emptyWorkspaces = new WorkspaceRuntime(emptyCtx, emptyApi, emptySessions)
     const clear = vi.spyOn(emptySessions, 'clear')
-    emptyWorkspaces.startSession()
+    void emptyWorkspaces.startSession()
     expect(clear).toHaveBeenCalledOnce()
   })
 

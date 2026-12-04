@@ -20,6 +20,9 @@ import type {
   AcpSignInHooks,
 } from '@deepseek-ai/dsh-acp-client'
 import type { AgentHost } from '@deepseek-ai/dsh-agent'
+import type { AgentPresetChoiceValue } from '@deepseek-ai/dsh-agent-presets'
+// Type-only: the roster a preset's rows declare their creation choices to.
+import type {} from '@deepseek-ai/dsh-agent-presets'
 import type {} from '@deepseek-ai/dsh-commands'
 import type {} from '@deepseek-ai/dsh-credentials'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
@@ -33,6 +36,7 @@ import { registerCommands } from './commands.ts'
 import { EXTERNAL_TOOL_PRESENTERS } from './present.ts'
 import { AcpStepDriver, permissionAnswerer, type AcpLaunch, type AcpPermissionMode, type LaunchDefinition } from './driver.ts'
 import { installPlanProjection } from './plan.ts'
+import { installDetailProjection } from './detail.ts'
 
 export type { AcpDriverOptions, AcpDriverView, AcpLaunch, AcpPermissionMode, LaunchDefinition } from './driver.ts'
 export type { AcpSessionEventData, AcpTitleEventData } from './session.ts'
@@ -156,6 +160,8 @@ type ResolvedConfig = Required<Pick<Config, 'env' | 'credentialEnv' | 'protocol'
 interface ResolvedLaunch extends AcpLaunch {
   /** Environment variable → credential reference. */
   readonly credentials: Record<string, string>
+  /** What makes the agent work on a host, when a known agent says. */
+  readonly hint: string | undefined
 }
 
 /**
@@ -186,9 +192,10 @@ function resolveCwd(cwd: string | undefined): string | undefined {
  * Resolve how one external agent is launched: a known agent fills in what the
  * entry leaves unset.
  * @param config - the launch fields of one entry, defaults applied.
- * @returns the agent definition every driven session starts for it.
+ * @returns the definition every driven session starts for the agent, and the
+ *   catalog entry it fills in from, when `agent` names one.
  */
-function launchOf(config: LaunchFields): LaunchDefinition {
+function launchOf(config: LaunchFields): { readonly definition: LaunchDefinition; readonly known: ReturnType<typeof knownAgent> } {
   const known = config.agent === undefined ? undefined : knownAgent(config.agent)
   if (config.agent !== undefined && known === undefined) {
     throw new Error(`agent-acp: no known agent is named "${config.agent}" (known: ${KNOWN_IDS})`)
@@ -200,11 +207,42 @@ function launchOf(config: LaunchFields): LaunchDefinition {
   assertProtocol(config.protocol)
   const { authMethod, protocol, env } = config
   return {
-    command,
-    args: config.args ?? known?.args ?? [],
-    env,
-    protocol,
-    ...authMethod === undefined ? {} : { authMethod },
+    known,
+    definition: {
+      command,
+      args: config.args ?? known?.args ?? [],
+      env,
+      protocol,
+      ...authMethod === undefined ? {} : { authMethod },
+    },
+  }
+}
+
+/**
+ * What a person choosing between agents is told about one of them, and
+ * whether this host can start it: a launcher the host cannot resolve stays
+ * offered but refused, with the reason. Read at every ask.
+ * @param launch - one agent the row resolved.
+ * @param resolve - whether the host can resolve an executable.
+ * @returns the value a creation surface offers.
+ */
+async function offered(launch: ResolvedLaunch, resolve: (command: string) => Promise<string>): Promise<AgentPresetChoiceValue> {
+  const { command } = launch.definition
+  try {
+    await resolve(command)
+  } catch (error: unknown) {
+    return {
+      id: launch.name,
+      label: launch.label,
+      available: false,
+      unavailableReason: `cannot find "${command}" on this host: ${error instanceof Error ? error.message : String(error)}`,
+    }
+  }
+  return {
+    id: launch.name,
+    label: launch.label,
+    ...launch.hint === undefined ? {} : { hint: launch.hint },
+    available: true,
   }
 }
 
@@ -221,18 +259,22 @@ function launchesOf(config: ResolvedConfig): { readonly launches: readonly Resol
   const entries = Object.entries(config.agents)
   if (entries.length === 0) {
     const { agent, command, args, authMethod } = config
+    const single = launchOf({
+      env: config.env,
+      protocol: config.protocol,
+      ...agent === undefined ? {} : { agent },
+      ...command === undefined ? {} : { command },
+      ...args === undefined ? {} : { args },
+      ...authMethod === undefined ? {} : { authMethod },
+    })
     return {
       launches: [{
         name: SINGLE,
-        definition: launchOf({
-          env: config.env,
-          protocol: config.protocol,
-          ...agent === undefined ? {} : { agent },
-          ...command === undefined ? {} : { command },
-          ...args === undefined ? {} : { args },
-          ...authMethod === undefined ? {} : { authMethod },
-        }),
+        // A row that drives one agent shows no name of its own, so the label names the agent itself.
+        label: single.known?.name ?? single.definition.command,
+        definition: single.definition,
         credentials: config.credentialEnv,
+        hint: single.known?.hint,
       }],
       defaultAgent: SINGLE,
     }
@@ -244,7 +286,14 @@ function launchesOf(config: ResolvedConfig): { readonly launches: readonly Resol
   let first = ''
   for (const [name, entry] of entries) {
     if (first === '') first = name
-    launches.push({ name, definition: launchOf(entry), credentials: entry.credentialEnv })
+    const launch = launchOf(entry)
+    launches.push({
+      name,
+      label: launch.known?.name ?? name,
+      definition: launch.definition,
+      credentials: entry.credentialEnv,
+      hint: launch.known?.hint,
+    })
   }
   if (config.default !== undefined && config.agents[config.default] === undefined) {
     throw new Error(`agent-acp: default names no entry of agents: "${config.default}" (named: ${launches.map(launch => launch.name).join(', ')})`)
@@ -405,10 +454,26 @@ export function apply(ctx: Context, config: Config): void {
   const { launches, defaultAgent } = launchesOf(resolved)
   const agents: readonly AcpLaunch[] = launches.map((launch) => {
     const resolveEnv = credentialResolver(ctx, launch.credentials)
-    const { credentials: _bound, definition } = launch
-    return resolveEnv === undefined ? { name: launch.name, definition } : { name: launch.name, definition, resolveEnv }
+    const { credentials: _bound, hint: _known, name, label, definition } = launch
+    return resolveEnv === undefined ? { name, label, definition } : { name, label, definition, resolveEnv }
   })
   const subprocess = ctx.subprocess
+  // The session header names the agent a session runs: a known agent's own
+  // name, else the name the person configured it under.
+  installDetailProjection(ctx, recorded => launches.find(launch => launch.name === recorded)?.label)
+  // A row that drives several agents asks which one before a session starts;
+  // the pick is the record every later turn reads.
+  if (launches.length > 1) {
+    ctx.inject(['agentPresets'], (rosterCtx) => {
+      rosterCtx.agentPresets.declareChoice({
+        id: 'agent',
+        label: 'External agent',
+        default: defaultAgent,
+        values: () => Promise.all(launches.map(launch => offered(launch, command => subprocess.resolveExecutable(command)))),
+        apply: (agent, name) => { agent.session.append('acp/agent', { agent: name }) },
+      })
+    })
+  }
   const cwd = resolveCwd(resolved.cwd)
   installPlanProjection(ctx)
   const drivers = new Map<SessionId, AcpStepDriver>()

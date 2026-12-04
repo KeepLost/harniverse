@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-04-in-box-rows-share-the-importers-module-plane.md
+2026-12-04-in-box-rows-share-the-importers-module-plane.md: fd19e57160b440bebce742dece61747776c3a7f9
+2026-12-04-in-box-rows-share-the-importers-module-plane.zh.md: fce5b0e464910a3d46d12e8c477d5c45e20329bc

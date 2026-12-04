@@ -179,6 +179,67 @@ export function presetOptions(
   }))
 }
 
+/** One value a creation choice offers, as the host reports it. */
+export interface AgentPresetChoiceValueOption {
+  /** What the pick names on the wire. */
+  id: string
+  /** Short display name. */
+  label: string
+  /** How to make this value usable, in one sentence. */
+  hint?: string
+  /** Whether a session can start on this value now. */
+  available: boolean
+  /** Why not, when `available` is false. */
+  unavailableReason?: string
+}
+
+/** One question a preset's rows put to the person before a session starts. */
+export interface AgentPresetChoiceOption {
+  /** Choice id; the key the pick is sent under. */
+  id: string
+  /** What is being chosen, as the preset words it. */
+  label: string
+  /** The value a session starts on when the person names none. */
+  default?: string
+  /** The values to offer, in the preset's order. */
+  values: readonly AgentPresetChoiceValueOption[]
+}
+
+/** What a preset asks before a session starts, or the message to show in its place. */
+export type ChoicesRead =
+  | { ok: true; choices: readonly AgentPresetChoiceOption[]; response: Pick<RpcResponse<unknown>, 'authentication'> }
+  | { ok: false; error: string; response?: Pick<RpcResponse<unknown>, 'authentication'> }
+
+/**
+ * Read what one preset asks before a session starts, folding both refusal
+ * shapes into one message the same way {@link readRoster} does.
+ * @param api - the agent-preset wire face.
+ * @param id - the preset about to compose a session.
+ * @returns the choices, or the message to show in their place.
+ */
+export async function readChoices(api: Pick<IApiClient, 'agentPresets'>, id: string): Promise<ChoicesRead> {
+  try {
+    const response = await api.agentPresets.choices({ agentPreset: id })
+    return response.result.ok
+      ? { ok: true, choices: response.result.value.choices, response }
+      : { ok: false, error: response.result.error.message, response }
+  } catch (error) {
+    return { ok: false, error: messageOf(error) }
+  }
+}
+
+/**
+ * Whether a question read belongs to the principal that asked for it, the
+ * way {@link beginRosterRead} judges a roster read.
+ * @param read - the read that settled.
+ * @param describeFace - shared principal-aware Settings description.
+ * @param fence - principal generation captured before the read.
+ * @returns whether the caller may act on what was read.
+ */
+export function ownsChoicesRead(read: ChoicesRead, describeFace: SettingsDescribeFace, fence: number): boolean {
+  return read.response !== undefined ? describeFace.acceptResponse(read.response, fence) : describeFace.isCurrent(fence)
+}
+
 /** Agent-preset settings-row snapshot. */
 export interface AgentPresetSettingsState {
   status: 'idle' | 'loading' | 'ready' | 'saving' | 'unavailable' | 'error'
@@ -192,6 +253,11 @@ export interface AgentPresetSettingsState {
   writable: boolean
   currentValue: string
   options: readonly AgentPresetOption[]
+  /**
+   * The preset the person picked as the default that asks something before a
+   * session starts, which the row cannot answer; null when none is.
+   */
+  asks: string | null
 }
 
 const INITIAL: AgentPresetSettingsState = {
@@ -202,6 +268,7 @@ const INITIAL: AgentPresetSettingsState = {
   writable: true,
   currentValue: '',
   options: [],
+  asks: null,
 }
 
 /** Reads the roster and persists the chosen default. */
@@ -254,6 +321,7 @@ export class AgentPresetSettingsController {
       this.set({
         status: 'ready',
         error: null,
+        asks: null,
         writable: mirrored.view.writable,
         options: presetOptions(presets),
         // A roster can mark nothing default: settings can name a preset that
@@ -268,14 +336,29 @@ export class AgentPresetSettingsController {
   /**
    * Persist one preset as the default for sessions created later. Running
    * sessions keep the composition they were created with, so this never
-   * disturbs work in progress.
+   * disturbs work in progress. A preset that asks something before a session
+   * starts is not written: nothing on this row could answer it.
    * @param id - the preset to make default.
    * @returns once the write settled and the roster was re-read.
    */
   async select(id: string): Promise<void> {
     const before = this.store.getSnapshot()
     if (before.status === 'saving' || id === before.currentValue) return
-    this.set({ status: 'saving', error: null, currentValue: id })
+    const fence = this.describeFace.writeFence()
+    this.set({ status: 'saving', error: null, asks: null })
+    // A preset that asks something before a session starts has no answer on
+    // this row: the new-session chip is where that question is asked.
+    const asking = await readChoices(this.api, id)
+    if (!ownsChoicesRead(asking, this.describeFace, fence)) return
+    if (!asking.ok) {
+      this.set({ status: 'ready', error: asking.error })
+      return
+    }
+    if (asking.choices.length > 0) {
+      this.set({ status: 'ready', asks: id })
+      return
+    }
+    this.set({ currentValue: id })
     const result = await writeDefaultPreset(this.api, id, this.describeFace)
     if (!result.accepted) return
     if (result.error !== undefined) {

@@ -315,6 +315,8 @@ export class FakeApiClient implements IApiClient {
       this.record('agentPreset.openDocument', payload, Promise.resolve(ok({ opened: true as const }))),
     remove: (payload: { agentPreset: string }) =>
       this.record('agentPreset.remove', payload, Promise.resolve(ok({}))),
+    choices: (payload: { agentPreset: string }) =>
+      this.record('agentPreset.choices', payload, Promise.resolve(ok({ agentPreset: payload.agentPreset, trust: 'user' as const, choices: [] }))),
   }
 
   readonly skills: IApiClient['skills'] = {

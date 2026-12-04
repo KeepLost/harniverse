@@ -398,6 +398,12 @@
       "stability": "stable"
     },
     {
+      "method": "agentPreset.choices",
+      "requiredCapability": "harniverse.observe",
+      "effect": "read",
+      "stability": "stable"
+    },
+    {
       "method": "goal.create",
       "requiredCapability": "harniverse.operate",
       "effect": "mutate",

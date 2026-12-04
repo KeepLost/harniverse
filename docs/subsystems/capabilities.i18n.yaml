@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/capabilities.md
-capabilities.md: ae6b609578219d84abb1465452381cddec8932c5
-capabilities.zh.md: 6ca9be225bd11a37bd89e852e9972d58750dc040
+capabilities.md: dee21e0a0814c4926ac369c752b48f87326e220f
+capabilities.zh.md: 7052c006575d03d1344a71556525b14c5986c204

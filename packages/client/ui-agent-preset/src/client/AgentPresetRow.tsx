@@ -57,13 +57,15 @@ export function AgentPresetRow({ load, select, useAgentPreset, t }: AgentPresetR
   const chosen = state.options.find(option => option.id === state.currentValue)
   const chosenText = chosen === undefined ? undefined : presetDisplayText(chosen, t)
   const label = state.currentValue === '' ? t('loading') : (chosenText?.name ?? state.currentValue)
-  const description: string = state.error ?? t('description')
+  // A pick this row refused says so where its description otherwise would.
+  const refused: string | null = state.asks === null ? state.error : t('defaultNeedsChoice')
+  const description: string = refused ?? t('description')
 
   return (
     <div className={css.row}>
       <div className={css.rowText}>
         <div className={css.title}>{t('title')}</div>
-        <div className={css.desc} role={state.error === null ? undefined : 'alert'}>{description}</div>
+        <div className={css.desc} role={refused === null ? undefined : 'alert'}>{description}</div>
       </div>
       <PresetMenu
         options={state.options}

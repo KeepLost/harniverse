@@ -16,9 +16,17 @@ chip 以部署默认值打开。选择另一个 Profile 会通过 `session.creat
 
 chip 从不修改当前 Session，无论它空白还是已经开始。Profile 身份从 Session 创建起即不可变。
 
+## 预设提出的选项
+
+有些预设需要一个超出其 id 的回答 —— ACP 模式，它要问会话运行哪个外部 agent。在这样的预设上选择并不会启动会话：chip 向宿主询问该预设要什么（`agentPreset.choices`），把第一个尚未回答的选项以菜单形式开在同一枚 chip 上，并在最后一个选项得到回答后，通过 `session.create({ workspaceId, agentProfile, choices })` 启动会话。带选择的请求总是创建独立的 Session：空白 Session 可能站在该请求未指明的选择上，而线路上没有任何内容说明是哪些。
+
+每个取值显示其标签，以及它需要什么才能工作；本机无法启动的取值仍然可见但不能选，并用宿主的原话说明原因。对于随附的 `acp` 预设，选项的标题与四个随附 agent 的提示来自当前 locale；个人复制的预设保留其行给出的文字。被拒绝的启动带着宿主的原因回到选项，**重新检测** 会重读提供了什么，对应此后才安装的启动程序。离开选项 —— 点 chip、点**返回**，或关闭菜单 —— 不会启动任何东西。
+
+两个默认值设置表层都不会写入这样的预设：General 行与管理分区的默认操作会答复说该预设还要再问一个问题，不能设为默认，因为普通的新建会话入口没有地方问它。
+
 ## 会话标题旁的标签
 
-第三个表层，位于会话标题旁：**本 Session** 所运行的 Profile，作为静态装饰呈现。它从 Session 摘要读取不可变的 `agentProfile`，并在 General 行所读的同一份名单上解析显示名称。名单读取落地之前，标签不渲染任何内容，而不是闪现原始 preset id；已完成的名单确实不含该会话的 preset（部署漂移）时，以记录在案的 id 作为诚实名称。
+第三个表层，位于会话标题旁：**本 Session** 所运行的 Profile，作为静态装饰呈现。它从 Session 摘要读取不可变的 `agentProfile`，并在 General 行所读的同一份名单上解析显示名称。预设的各行还可以维护 `presetDetail` 投影 —— 一小段限定语，例如 ACP 会话运行的外部 agent —— 标签在预设名之后读取它。名单读取落地之前，标签不渲染任何内容，而不是闪现原始 preset id；已完成的名单确实不含该会话的 preset（部署漂移）时，以记录在案的 id 作为诚实名称。
 
 ## 它读什么、写什么
 
@@ -26,7 +34,7 @@ chip 从不修改当前 Session，无论它空白还是已经开始。Profile �
 
 本地创作的 preset 的权限恰好等于它所引用的插件，因此列表会标注 `user` 行，而不是把每个 preset 都呈现为随附且已审核的。
 
-preset 文件提供一套未国际化的 `name` 与 `description`，Web 将其用于所有 `user` 行和未知的 `system` 行。对于四个随附 id（`standard`、`code`、`minimal` 与 `cordis`），只有名单将该行标记为 `system` 时，Web 才会从当前 locale 解析这两个字段；同名的 `user` preset 仍使用其文件元数据。
+preset 文件提供一套未国际化的 `name` 与 `description`，Web 将其用于所有 `user` 行和未知的 `system` 行。对于五个随附 id（`standard`、`code`、`minimal`、`cordis` 与 `acp`），只有名单将该行标记为 `system` 时，Web 才会从当前 locale 解析这两个字段；同名的 `user` preset 仍使用其文件元数据。
 
 本行会在自身 namespace 的 `settings/document-updated` 时重新读取。独立转发的 `agent-presets/change` 会直接刷新每一个已经加载的名单消费方，包括 General 行、管理分区、新会话 chip 与标题标签目录；它不会强制刷新 Settings describe。认证身份转换更强：每个表面都会先同步清空前一 principal 的名单、viewer、已显示路径、复制草稿、确认对话框和暂存 Profile，再为新 principal 重新读取。每个名单、读取、复制、打开、删除及设置结算都携带共享 principal fence；验收失败会停止本地发布及所有后续操作。
 
@@ -68,4 +76,6 @@ Indirectly, through the preset a later session is composed from; [`dsh-agent-pre
 
 - **没有元数据的 preset 按 id 列出** —— 展示文本是可选的，未取名的副本刻意回退到目录名，而不是与其来源呈现得一模一样。
 - **展示的路径是文本，不是链接** —— 宿主没有桌面打开器时，卡片显示目录供手工复制；浏览器自身无法打开宿主文件系统上的位置。
+- **不可用的原因是宿主自己的句子** —— 选择器用当前 locale 加上前缀，其余部分按宿主的原话显示。
+- **只有随附的选项有翻译** —— 个人复制的预设对其选项标题与每个取值的提示显示其行的英文。
 - **组装编辑没有文件系统 watcher** —— 下一次 Host 名单读取会对行元数据、健康状态与组装 stamp 取指纹，并在变化时发出 `agent-presets/change`；已加载消费方随后收敛，但外部编辑要等到某个消费方请求名单后才会被发现。

@@ -34,6 +34,15 @@ const HEADER_EXPECTED = join(SNAPSHOT_DIR, 'header.expected.md')
 const SHIPPED_PRESETS = fileURLToPath(new URL('../../cli/config/agent-presets', import.meta.url))
 const MODE = webSnapshotMode()
 const SEED_ID = 'agent-preset-selection-web-e2e'
+const ACP_SEED_ID = 'agent-preset-selection-web-e2e-acp'
+const ACP_TITLE = 'ACP seeded turn'
+/** The shipped ACP preset's agent names, by the label the picker shows. */
+const AGENT_NAMES: Record<string, string> = {
+  'Claude Code': 'claude',
+  Codex: 'codex',
+  'Gemini CLI': 'gemini',
+  'Google Antigravity': 'antigravity',
+}
 /** A project skill only a preset that mounts `skill-filesystem` can discover. */
 const SKILL_NAME = 'preset-catalog-demo'
 
@@ -65,20 +74,24 @@ async function seedWorkspaceSkill(workspaceCwd: string): Promise<void> {
  * the golden to a provider's wording for no gain.
  * @returns a tokenized session log ending on a closed turn.
  */
-function seedLog(): string {
+function seedLog(title = 'Seeded turn', leading: Record<string, unknown>[] = []): string {
   const time = 1784974100000
   const at = (index: number, event: Record<string, unknown>): string =>
     JSON.stringify({ ...event, seq: index, time: time + index })
+  const events = [
+    ...leading,
+    { type: 'turn/start', data: { turn: 1, trigger: { kind: 'message', source: { kind: 'user', rpcId: 'seed' } } } },
+    {
+      type: 'user/message',
+      data: { content: [{ type: 'text', text: `${title}.` }], source: { kind: 'user', rpcId: 'seed' } },
+      surfaceOp: 'append',
+    },
+    { type: 'session/title', data: { title, messageSeqs: [1], source: { kind: 'fallback' } } },
+    { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+  ]
   return [
     JSON.stringify({ type: 'session', version: 0, id: '{{sessionId}}', createdAt: time, cwd: '{{cwd}}/workspace' }),
-    at(0, { type: 'turn/start', data: { turn: 1, trigger: { kind: 'message', source: { kind: 'user', rpcId: 'seed' } } } }),
-    at(1, {
-      type: 'user/message',
-      data: { content: [{ type: 'text', text: 'Seeded turn.' }], source: { kind: 'user', rpcId: 'seed' } },
-      surfaceOp: 'append',
-    }),
-    at(2, { type: 'session/title', data: { title: 'Seeded turn', messageSeqs: [1], source: { kind: 'fallback' } } }),
-    at(3, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } }),
+    ...events.map((event, index) => at(index, event)),
   ].join('\n')
 }
 
@@ -179,6 +192,10 @@ describe('web e2e: agent-preset selection', () => {
     // session rather than an echo of the current default.
     const seededId = await seedSession(scaffold, seedLog(), SEED_ID, 'minimal')
     await seedSubagent(scaffold, seededId)
+    // A session that records which external agent it runs, the way one created
+    // from the chip's question does, is what makes the header's qualifier a
+    // claim read from the log rather than a label typed by the UI.
+    await seedSession(scaffold, seedLog(ACP_TITLE, [{ type: 'acp/agent', data: { agent: 'claude' } }]), ACP_SEED_ID, 'acp')
     await seedWorkspaceSkill(scaffold.workspaceCwd)
     browser = await chromium.launch()
     page = await newEnglishPage(browser)
@@ -264,6 +281,10 @@ describe('web e2e: agent-preset selection', () => {
     // assuming that the host must create another session row.
     await page.getByRole('button', { name: 'Minimal mode' }).click()
     await page.getByRole('menuitem', { name: /^Standard mode/ }).first().click()
+    // The switch lands when the session becomes current; typing before that
+    // would address the composer of the session being left.
+    await expect.poll(async () => page.getByRole('button', { name: 'Standard mode' }).isEnabled(), { timeout: 15_000 })
+      .toBe(true)
 
     await composer.fill('/')
     await expect.poll(() => menuOptions(page), { timeout: 15_000 })
@@ -273,6 +294,55 @@ describe('web e2e: agent-preset selection', () => {
     expect(onStandard.some(option => option.startsWith('plan'))).toBe(true)
     await composer.fill('')
   }, 90_000)
+
+  it('asks which agent a session on ACP mode runs, and starts it with the pick', async () => {
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-agent-preset-acp'))
+    await page.getByRole('button', { name: 'Standard mode' }).click()
+    await page.getByRole('menuitem', { name: /ACP mode/ }).click()
+
+    // The pick opens the preset's question over the chip in place of a session.
+    const question = page.getByRole('menu')
+    await question.waitFor({ timeout: 10_000 })
+    await expect.poll(() => question.innerText(), { timeout: 15_000 }).toContain('Choose External agent')
+    // Every agent the shipped preset drives is offered, each saying what it
+    // takes to work or why this host cannot start it; the golden files are
+    // not used here because which launchers exist is a fact about the host.
+    const agents = Object.keys(AGENT_NAMES)
+    const rows = await question.getByRole('menuitem').all()
+    const offered: { text: string; enabled: boolean }[] = []
+    for (const row of rows) {
+      const text = await row.innerText()
+      if (!agents.some(agent => text.includes(agent))) continue
+      offered.push({ text, enabled: await row.isEnabled() })
+    }
+    expect(offered.map(value => agents.find(agent => value.text.includes(agent)))).toEqual(agents)
+    for (const value of offered) {
+      expect(/Started through npx|Needs Google Antigravity/.test(value.text) || value.text.includes('Unavailable: '), value.text).toBe(true)
+      // A value this host cannot launch says so and cannot be picked.
+      expect(value.text.includes('Unavailable: ')).toBe(!value.enabled)
+    }
+    const pick = offered.find(value => value.enabled)
+    if (pick === undefined) throw new Error('this host can start none of the shipped agents')
+
+    const picked = agents.find(agent => pick.text.includes(agent)) ?? ''
+    await question.getByRole('menuitem', { name: new RegExp(picked) }).click()
+
+    // The session starts on the preset with the pick recorded before anything ran: the record is the log's first event.
+    await expect.poll(async () => (await sessionItems(scaffold.baseUrl))
+      .some(item => item.agentProfile === 'acp' && item.sessionId !== ACP_SEED_ID), { timeout: 15_000 })
+      .toBe(true)
+    const acpSession = (await sessionItems(scaffold.baseUrl)).find(item => item.agentProfile === 'acp' && item.sessionId !== ACP_SEED_ID)
+    if (acpSession === undefined) throw new Error('the ACP session was not created')
+    const events = scaffold.ctx.sessions.get(sessionId(acpSession.sessionId))?.events ?? []
+    // The record is written at creation, ahead of anything a turn would write.
+    const record = events.findIndex(event => event.type === 'acp/agent')
+    expect(record).toBeGreaterThanOrEqual(0)
+    expect(events[record]).toMatchObject({ data: { agent: AGENT_NAMES[picked] } })
+    expect(events.slice(record + 1).some(event => event.type === 'turn/start')).toBe(false)
+    // The question closed with the pick, and the chip names the preset the session runs.
+    expect(await page.getByText('Check again').count()).toBe(0)
+    expect(await page.getByRole('button', { name: 'ACP mode' }).isVisible()).toBe(true)
+  })
 
   it('labels a resumed session with the preset it was created under', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-agent-preset-header'))
@@ -295,6 +365,15 @@ describe('web e2e: agent-preset selection', () => {
     // Static chrome, not a control: the header can only report a composition
     // the host would refuse to change.
     expect(snapshot).not.toContain('button "Minimal mode"')
+
+    // The other ungrouped seed records which external agent it runs, the way
+    // one created from the chip's question does. The qualifier after the
+    // preset's name is the projection the ACP row keeps from that record.
+    const rows = ungrouped.locator('..').getByRole('treeitem')
+    await rows.nth((await rows.count()) - 2).click()
+    await page.getByText(`${ACP_TITLE}.`).waitFor({ timeout: 15_000 })
+    await expect.poll(async () => page.locator('[data-agent-preset-label="acp"]').innerText(), { timeout: 15_000 })
+      .toBe('ACP mode · Claude Code')
   })
 
   it('drove every surface without a page error or a stream warning', () => {

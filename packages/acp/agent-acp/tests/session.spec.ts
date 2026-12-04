@@ -28,7 +28,7 @@ describe('the binding to the external session', () => {
     try {
       const agent = await run(h, 'hi')
       expect(core(agent).map(event => event.type)).toEqual([
-        'turn/start', 'step/start', 'user/message', 'acp/session', 'assistant/chunk', 'assistant/chunk',
+        'turn/start', 'step/start', 'user/message', 'acp/agent', 'acp/session', 'assistant/chunk', 'assistant/chunk',
         'assistant/message', 'step/end', 'turn/end',
       ])
       expect(bindings(agent)).toEqual([{

@@ -16,9 +16,17 @@ The chip opens on the deployment default. Picking another Profile starts a disti
 
 The chip never mutates the current Session, whether blank or started. Profile identity is immutable from Session creation onward.
 
+## The question a preset asks
+
+Some presets need one answer more than their id — ACP mode, which asks which external agent a session runs. A pick on one of those does not start the session: the chip asks the host what the preset asks (`agentPreset.choices`), opens the first unanswered choice as a menu over the same chip, and starts the session through `session.create({ workspaceId, agentProfile, choices })` once the last one has an answer. A request carrying picks always creates a distinct Session: a blank one may stand on picks the request does not name, and nothing on the wire says which.
+
+Each value shows its label and what it takes to work; one this host cannot start stays visible but cannot be picked, and says why in the host's words. For the shipped `acp` preset the choice's title and the four shipped agents' hints come from the active locale; a preset a person duplicated keeps the words its row gave. A refused start returns to the question with the host's reason, and **Check again** re-reads what is offered, for a launcher installed since. Leaving the question — by the chip, by **Back**, or by a dismissal — starts nothing.
+
+Neither default-setting surface writes such a preset: the General row and the management section's default action answer that the preset asks one more question and cannot be the default, because the plain New Session entries have nowhere to ask it.
+
 ## The session-header label
 
-A third surface, beside the session title: the Profile THIS Session runs, as static chrome. It reads immutable `agentProfile` from the Session summary and resolves the display name against the same roster the General row reads. Until that roster read settles, the label renders nothing rather than flashing the raw preset id; once a completed roster genuinely lacks the session's preset (deployment drift), the id of record is the honest name.
+A third surface, beside the session title: the Profile THIS Session runs, as static chrome. It reads immutable `agentProfile` from the Session summary and resolves the display name against the same roster the General row reads. A preset's rows may also keep a `presetDetail` projection — a short qualifier such as the external agent an ACP session runs — and the label reads it after the preset's name. Until that roster read settles, the label renders nothing rather than flashing the raw preset id; once a completed roster genuinely lacks the session's preset (deployment drift), the id of record is the honest name.
 
 ## What it reads and writes
 
@@ -26,7 +34,7 @@ Options and the current default both come from one `agentPreset.list` call. The 
 
 A locally authored preset is exactly as privileged as the plugins it names, so the list marks `user` rows rather than presenting every preset as shipped and vetted.
 
-Preset files publish one unlocalized `name` and `description`, which Web uses for every `user` row and unknown `system` row. For the four shipped ids (`standard`, `code`, `minimal`, and `cordis`), Web resolves both fields from its active locale only when the roster marks the row `system`; an identically named `user` preset keeps its file metadata.
+Preset files publish one unlocalized `name` and `description`, which Web uses for every `user` row and unknown `system` row. For the five shipped ids (`standard`, `code`, `minimal`, `cordis`, and `acp`), Web resolves both fields from its active locale only when the roster marks the row `system`; an identically named `user` preset keeps its file metadata.
 
 The row re-reads on `settings/document-updated` for its own namespace. The independently forwarded `agent-presets/change` event refreshes every loaded roster consumer directly, including the General row, management section, new-session chip, and header-label catalog; it does not force a Settings describe refresh. Authentication identity changes are stronger: every surface synchronously clears its prior roster, viewer, revealed paths, copy draft, confirmation dialog, and staged Profile before re-reading for the new principal. Every roster, read, copy, open, remove, and settings settlement carries the shared principal fence; rejection stops local publication and all follow-on operations.
 
@@ -68,4 +76,6 @@ No direct invalidation. Changing the default never touches a running session's p
 
 - **A preset without metadata is listed by id** — display text is optional, and a copy given no name deliberately falls back to its directory name rather than presenting itself identically to its source.
 - **A revealed path is display text, not a link** — where the host has no desktop opener the row shows the directory to copy by hand; the browser cannot open a host filesystem location itself.
+- **An unavailable reason is the host's own sentence** — the picker prefixes it in the active locale and shows the rest as the host worded it.
+- **Only the shipped choice is translated** — a preset a person duplicated shows its row's English for the choice's title and every value's hint.
 - **Composition edits have no filesystem watcher** — the next Host roster read fingerprints row metadata, health, and composition stamps and emits `agent-presets/change` when they moved; loaded consumers then converge, but an external edit remains unseen until some consumer requests the roster.

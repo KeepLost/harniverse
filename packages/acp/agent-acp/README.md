@@ -4,11 +4,17 @@ English | [中文](README.zh.md)
 
 ACP mode: an agent whose turns are turns of an external Agent Client Protocol (ACP) agent. The row contributes the step driver to every agent whose scope descends from its own, so a preset names ACP mode by composing this row and nothing else. Harniverse is then only the frontend: the external agent brings its own model, system prompt, tools, and skills, and the session log carries what it produced. The protocol, the process, the sign-in, and the teardown belong to [`acp/acp-client`](../acp-client/README.md).
 
-## Preset template
+## The shipped preset
 
-[`preset/acp/`](preset/acp/agent.cordis.yml) is a template, not part of the shipped roster: an external agent is something you install yourself. Copy the directory to `${DSH_HOME:-$HOME/.dsh}/.agent-presets/acp/` and name the agent you have with `agent` — `claude-acp` (Claude Code), `codex-acp` (Codex), `gemini` (Gemini CLI), or `antigravity-acp` (Google Antigravity) — or, for any other conforming agent, with `command` and `args`. A known agent fills in the command the row leaves unset.
+The roster ships ACP mode ([`apps/cli/config/agent-presets/acp/`](../../../apps/cli/config/agent-presets/acp/agent.cordis.yml)): this row driving the four known agents — Claude Code, Codex, Gemini CLI, and Google Antigravity — with Claude Code as the one a session starts on when nobody picks. A new session on the preset is asked which agent to run, on the new-session screen ([`ui-agent-preset`](../../client/ui-agent-preset/README.md#the-question-a-preset-asks)); the settings page lists the preset beside the others, and duplicating it there is how a person gets a preset of their own to edit. The composition carries no persona, tools, skills, MCP servers, or model route: everything a harness agent would bring is the external agent's own.
 
-The template carries no persona, tools, skills, MCP servers, or model route: everything a harness agent would bring is the external agent's own.
+An agent the catalog does not know is named by `command` and `args` in the copy's `agents`, under a name of the person's choosing.
+
+## The agent a session runs
+
+A row that drives several agents declares one creation choice, `agent`, through the roster ([`dsh-agent-presets`](../../preset/agent-presets/README.md#creation-choices)). Its values are the entries under `agents`, each carrying a known agent's own name, a sentence on what makes it work, and whether this host can resolve the launcher; a launcher this host cannot resolve stays offered but is refused with the reason. The creation request carries the pick, and the row records it as `acp/agent` before anything runs. Detection resolves the launcher alone: an agent that starts through `npx` is offered wherever `npx` resolves, and its adapter download and its sign-in happen at the first turn.
+
+The row also keeps the session's `presetDetail` projection — the name of the agent its log last recorded — which the session header reads after the preset's name.
 
 ## What a turn writes
 
@@ -40,11 +46,11 @@ The agent is asked to sign in only when it refuses a request for that reason, so
 
 ## The external session
 
-The first turn opens a session on the agent and records it in the session log as `acp/session`: the agent's session id, how it was launched, and the working directory. When the harness reopens the session, the next turn reattaches to that external session while the agent still holds it and advertises resume; the harness transcript stays either way. An agent that refuses the resume gets a fresh one, and a notice says why: one that no longer holds the session, keeps it in another folder, or can no longer rebuild it, so no transcript is left failing the same way on every turn. A connection that breaks during the resume, or a sign-in nobody completes, still fails the turn. A fork inherits its parent's events but none of its own, so it opens an external session of its own. `resume: false` opens a fresh external session at every harness start.
+The first turn opens a session on the agent and records it in the session log as `acp/session`: the agent's session id, how it was launched, and the working directory. When the harness reopens the session, the next turn reattaches to that external session while the agent still holds it and advertises resume; the harness transcript stays either way. Which agent that is comes from the log too: the latest `acp/agent` record names the agent the next message runs on across reopen and restart — the pick made at creation, a later `/acp-agent`, or the agent the first turn found in effect. An agent that refuses the resume gets a fresh one, and a notice says why: one that no longer holds the session, keeps it in another folder, or can no longer rebuild it, so no transcript is left failing the same way on every turn. A connection that breaks during the resume, or a sign-in nobody completes, still fails the turn. A fork inherits its parent's events but none of its own, so it opens an external session of its own. `resume: false` opens a fresh external session at every harness start.
 
 ## Several agents in one preset
 
-The row may name several agents under `agents`; a session then runs `default`, else the first entry, until the person picks another with `/acp-agent`. Switching reaps the running agent's process; the chosen agent's next message continues the external session it opened earlier in this same session while it still holds one, and opens a fresh one otherwise. A reopened session continues with the agent it last talked to. The person's switch is kept for the life of the harness process; a switch made after the last message of a session is not remembered across a restart.
+The row may name several agents under `agents`; a session starts on the one picked at creation, else on `default`, else on the first entry. `/acp-agent` moves the next messages to another: the switch is recorded as `acp/agent`, so a reopened session continues with the agent chosen last rather than the one it last talked to. Switching reaps the running agent's process; the chosen agent's next message continues the external session it opened earlier in this same session while it still holds one, and opens a fresh one otherwise. A fork inherits the record and none of the bindings, so it starts on its parent's agent with an external session of its own to open.
 
 ## What the agent reports
 
@@ -133,7 +139,8 @@ Independent of every harness request cache. Reuse depends on the external agent'
 - **An agent's streamed images follow its text** — the text of a segment is one block, and the images it streamed come after it, whatever order they arrived in; images a tool call reported keep their place in that call's result.
 - **Audio is not carried in either direction** — the harness stores no audio attachment, and the client sends no audio block.
 - **A document plan is shown as its text** — the notice carries the document verbatim; it is not rendered as Markdown, and its checkboxes do not feed the todo list.
-- **The agent's choice is kept for the harness process** — a switch made after the last message is not remembered across a restart, and the session-creation dialogs offer no agent picker; `/acp-agent` is the switch.
+- **Detection resolves the launcher only** — an agent that starts through `npx` is offered wherever `npx` resolves; an adapter that fails to download, or a sign-in nobody completes, shows at the first turn.
+- **Only the shipped preset's agent copy is translated** — the Web UI localizes the choice's title and the four shipped agents' hints; a preset a person duplicated shows the catalog's own English for any agent it adds.
 - **The `todos` list has one unit** — a composition that mounts the todo tool must leave this row's list out, and the other way round.
 - **No attachment, filesystem, terminal, or MCP passthrough** — the client advertises none of these capabilities, so the agent reads and writes its own process's files.
 - **A running external call shows only its name and input** — the row's presenters read what the agent reported once the call finished; nothing of the kind or title it carries is known while it runs.

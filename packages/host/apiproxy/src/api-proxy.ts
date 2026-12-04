@@ -59,11 +59,11 @@ declare module '@deepseek-ai/dsh-workspace' {
 }
 // Type-only: brings the `ctx.tools` Context merge into this program (viewFor reads presenters).
 import {
-  InvalidPresetIdError, PresetExistsError, PresetMountError,
+  InvalidPresetIdError, PresetChoiceValueError, PresetExistsError, PresetMountError,
   PresetNotWritableError, resolveSessionProfile,
-  SETTINGS_NAMESPACE as AGENT_PRESET_SETTINGS_NAMESPACE, UnknownPresetError,
+  SETTINGS_NAMESPACE as AGENT_PRESET_SETTINGS_NAMESPACE, UnknownPresetChoiceError, UnknownPresetError,
 } from '@deepseek-ai/dsh-agent-presets'
-import type { PresetBearingSession } from '@deepseek-ai/dsh-agent-presets'
+import type { AgentPresetChoices, PresetBearingSession } from '@deepseek-ai/dsh-agent-presets'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-api-terminal-controller'
 import type {} from '@deepseek-ai/dsh-api-browser-controller'
@@ -658,6 +658,15 @@ function presetFailure(request: RpcRequest<unknown>, error: unknown): RpcRespons
       code: 'agent-preset-invalid',
       message: error.message,
       details: { agentPreset: error.presetId, reason: error.reason },
+    })
+  }
+  // A pick is refused in the operation that would publish the session, so the
+  // same code answers from either path: nothing was created.
+  if (error instanceof UnknownPresetChoiceError || error instanceof PresetChoiceValueError) {
+    return err(request, {
+      code: 'agent-preset-invalid',
+      message: error.message,
+      details: { agentPreset: error.presetId, reason: error.message },
     })
   }
   return undefined
@@ -1475,7 +1484,7 @@ function presetError(agentPreset: string, error: unknown): RpcError {
   if (error instanceof PresetNotWritableError) {
     return { code: 'agent-preset-read-only', message: error.message, details: { agentPreset, reason: error.message } }
   }
-  if (error instanceof InvalidPresetIdError || error instanceof PresetExistsError) {
+  if (error instanceof InvalidPresetIdError || error instanceof PresetExistsError || error instanceof PresetMountError) {
     return { code: 'agent-preset-invalid', message: error.message, details: { agentPreset, reason: error.message } }
   }
   return { code: 'internal', message: `agent preset "${agentPreset}": ${String(error)}`, details: {} }
@@ -2136,6 +2145,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     presetId: string | undefined,
     applyProfilePermission = false,
     modelProfileId?: string,
+    choices: AgentPresetChoices = {},
   ): Promise<{
     agentProfile?: string
     setup: (agentCtx: Context) => Promise<void>
@@ -2160,6 +2170,9 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         const policyAgent = agentCtx.agent
         if (policyAgent !== undefined) ctx.get('modelPolicy')?.initialize(policyAgent.session, modelProfileId)
         await presets.mount(agentCtx, resolvedId)
+        // The picks reach the rows that declared the choices while the agent is
+        // still unpublished: one that cannot be recorded rolls the creation back.
+        if (Object.keys(choices).length > 0) await presets.applyChoices(agentCtx, choices)
         if (applyProfilePermission && profile.permissionPreset !== undefined) {
           const permissions = ctx.get('permissionPresets')
           if (permissions === undefined) {
@@ -2776,6 +2789,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     checkPersistedIdentity: boolean,
     presetId?: string,
     modelProfileId?: string,
+    choices: AgentPresetChoices = {},
   ): Promise<Agent> {
     const archived = archivedSessionUnavailable(sessionId)
     if (archived !== undefined) throw new Error(archived.error.message)
@@ -2827,7 +2841,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         } catch (error: unknown) {
           throw new Error(`failed to ensure project directory "${cwd}": ${String(error)}`, { cause: error })
         }
-        const composition = await composeAgent(presetId, true, modelProfileId)
+        const composition = await composeAgent(presetId, true, modelProfileId, choices)
         return (await ctx.agents.create({
           sessionId,
           agentOptions: agentOptions(),
@@ -3603,8 +3617,14 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             })
           }
         }
+        const choices = request.payload.choices
+        if (choices !== undefined && Object.keys(choices).length > 0 && ctx.get('agentPresets') === undefined) {
+          return err(request, noRoster(requestedPreset ?? ''))
+        }
         try {
-          await ensureSession(sessionId, cwd, request.payload.sessionId !== undefined, requestedPreset, request.payload.modelProfile)
+          await ensureSession(
+            sessionId, cwd, request.payload.sessionId !== undefined, requestedPreset, request.payload.modelProfile, choices,
+          )
         } catch (error: unknown) {
           if (error instanceof AgentPresetConflict) {
             return err(request, {
@@ -5827,6 +5847,25 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         try {
           await presets.remove(agentPreset)
           return ok(request, {})
+        } catch (error: unknown) {
+          return err(request, presetError(agentPreset, error))
+        }
+      },
+
+      // What a picker offers before a session starts. Composing the Profile's
+      // rows is what this read shares with a cold transcript read: the rows
+      // declare the choices, and no agent, session, or turn starts here.
+      async choices(request) {
+        const { agentPreset } = request.payload
+        const presets = ctx.get('agentPresets')
+        if (presets === undefined) return err(request, noRoster(agentPreset))
+        try {
+          const preset = await presets.resolve(agentPreset)
+          return ok(request, {
+            agentPreset: preset.id,
+            trust: preset.trust,
+            choices: await presets.choices(preset.id),
+          })
         } catch (error: unknown) {
           return err(request, presetError(agentPreset, error))
         }

@@ -389,6 +389,16 @@ export interface SessionsApi {
      * anything is created. Absent uses the host default.
      */
     shell?: string
+    /**
+     * The person's picks for the choices the Profile's rows put before a
+     * session starts, by choice id — `agentPreset.choices` says which a
+     * Profile asks. A pick that names no declared choice, a value it does not
+     * offer, or one that cannot start a session fails the create with
+     * `agent-preset-invalid`, and nothing is created. Absent leaves every
+     * declaring row the value it stands on. A request that adopts an existing
+     * session leaves that session's records as they stand.
+     */
+    choices?: Readonly<Record<string, string>>
   }>):
   Promise<RpcResponse<{ sessionId: SessionId; agentProfile?: string; modelProfile?: string }>>
 

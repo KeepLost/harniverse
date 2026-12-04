@@ -17,6 +17,7 @@
  * consumer exists.
  */
 export const KNOWN_SESSION_EVENT_TYPES: ReadonlySet<string> = new Set([
+  'acp/agent',
   'acp/session',
   'acp/title',
   'agent/context',

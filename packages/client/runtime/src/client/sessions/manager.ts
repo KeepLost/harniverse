@@ -544,6 +544,8 @@ export class SessionManager {
       agentProfile?: string
       modelProfile?: string
       shell?: string
+      /** The person's picks for the choices the Profile's rows ask before a session starts. */
+      choices?: Readonly<Record<string, string>>
     } = {},
   ): Promise<RpcResult<{ sessionId: SessionId }>> {
     try {
@@ -552,6 +554,7 @@ export class SessionManager {
         ...opts.agentProfile === undefined ? {} : { agentProfile: opts.agentProfile },
         ...opts.modelProfile === undefined ? {} : { modelProfile: opts.modelProfile },
         ...opts.shell === undefined ? {} : { shell: opts.shell },
+        ...opts.choices === undefined ? {} : { choices: opts.choices },
       }
       const payload = opts.workspaceId !== undefined
         ? { workspaceId: opts.workspaceId, ...shared }

@@ -198,7 +198,7 @@ describe('the shipped Web composition', () => {
   })
 
   it('executes the global /reset command through every shipped Profile', async () => {
-    for (const profile of ['standard', 'minimal', 'cordis', 'code'] as const) {
+    for (const profile of ['standard', 'minimal', 'cordis', 'code', 'acp'] as const) {
       const handle = await ctx.agents.create({
         sessionId: SessionId(`preset-reset-${profile}-${randomUUID()}`),
         setup: agentCtx => ctx.agentPresets.mount(agentCtx, profile).then(() => undefined),
@@ -226,6 +226,7 @@ describe('the shipped Web composition', () => {
   })
 
   it('executes the global /compact command through every shipped Profile provider', async () => {
+    // ACP mode mounts no compaction of its own: the external agent owns its context.
     for (const profile of ['standard', 'minimal', 'cordis', 'code'] as const) {
       const handle = await ctx.agents.create({
         sessionId: SessionId(`preset-compact-${profile}-${randomUUID()}`),
@@ -288,7 +289,7 @@ describe('the shipped Web composition', () => {
   it('supplies both shipped presets, and only those, from the system root', async () => {
     const listed = await ctx.agentPresets.list()
 
-    expect(listed.map(preset => preset.id).sort()).toEqual(['code', 'cordis', 'minimal', 'standard'])
+    expect(listed.map(preset => preset.id).sort()).toEqual(['acp', 'code', 'cordis', 'minimal', 'standard'])
     expect(listed.every(preset => preset.trust === 'system')).toBe(true)
     expect(ctx.agentPresets.defaultId).toBe('standard')
   })

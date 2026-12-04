@@ -26,14 +26,19 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import type { CapabilityCatalogEntry, CapabilityRuntimeEntry } from '@deepseek-ai/dsh-capabilities'
 import z from '@deepseek-ai/schemastery'
 import { bindScopeParent, createScope, scopeOf, type Scope, type ScopeKey } from '@deepseek-ai/dsh-scope'
-// Type-only: resolves the `agent/created` lifecycle event this service watches.
-import type {} from '@deepseek-ai/dsh-agent'
+// Type-only: resolves the `agent/created` lifecycle event this service watches,
+// and the `Agent` a creation choice is applied to.
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import { settingsNamespace, type SettingsScope, type default as SettingsService } from '@deepseek-ai/dsh-settings'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 import { discoverPresets, USER_PRESET_DIR } from './discovery.ts'
 import { copyComposition, deleteComposition, readComposition } from './authoring.ts'
 import { mountPreset, serviceForAgent, standingMountFor } from './mount.ts'
 import { PresetExistsError } from './authoring.ts'
+import {
+  PresetChoiceValueError, UnknownPresetChoiceError,
+  type AgentPresetChoice, type AgentPresetChoices, type AgentPresetChoiceView,
+} from './choices.ts'
 import { PresetMountError, UnknownPresetError, type AgentPreset, type Config, type PresetRoot } from './preset.ts'
 import {
   compositionCatalog as readCompositionCatalog,
@@ -72,6 +77,10 @@ export { resolveSessionProfile, type PresetBearingSession } from './session.ts'
 export { compositionCatalog, compositionPatches, type PresetCompositionCatalog } from './composition.ts'
 export { PresetMountError, UnknownPresetError } from './preset.ts'
 export type { AgentPreset, Config, PresetRoot, PresetTrust } from './preset.ts'
+export {
+  PresetChoiceValueError, UnknownPresetChoiceError,
+  type AgentPresetChoice, type AgentPresetChoiceValue, type AgentPresetChoiceView, type AgentPresetChoices,
+} from './choices.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -261,6 +270,17 @@ export class AgentPresets extends Service {
    */
   private readonly standing = new Map<string, Promise<StandingMount>>()
   private readonly generations = new Map<string, number>()
+
+  /**
+   * Creation choices by the standing scope key they were declared in, in
+   * declaration order. Keyed by scope rather than by preset id because a row
+   * declares from its context, and a superseded generation's declarations
+   * must not answer for the generation that replaced them.
+   */
+  private readonly choiceDeclarations = new Map<ScopeKey, AgentPresetChoice[]>()
+
+  /** The preset each standing scope key was mounted for, for the messages this service words. */
+  private readonly presetOfKey = new Map<ScopeKey, string>()
 
   /**
    * Compose one agent from a preset: ensure the preset's standing mount, then
@@ -475,10 +495,104 @@ export class AgentPresets extends Service {
    * @returns the standing scope key readers pass as a registry view scope.
    * @throws when the preset is unknown or its composition is unusable.
    */
-  async standingKeyFor(id?: string): Promise<ScopeKey> {
+  async   standingKeyFor(id?: string): Promise<ScopeKey> {
     const preset = await this.resolveMountable(id)
     return (await this.ensureStanding(preset)).key
   }
+
+  /**
+   * The creation choices one preset's rows declare, with their values read.
+   *
+   * Ensuring the standing mount is what composes the rows that declare, and
+   * starts no agent, session, or turn — the same stance as
+   * {@link standingKeyFor}. Values are read on every call, so what a picker
+   * offers follows the host as it stands.
+   * @param id - the preset id, or `undefined` for {@link defaultId}.
+   * @returns the choices in declaration order; empty for a preset that asks nothing more.
+   * @throws when the preset is unknown or its composition is unusable.
+   */
+  async choices(id?: string): Promise<readonly AgentPresetChoiceView[]> {
+    const preset = await this.resolveMountable(id)
+    const { key } = await this.ensureStanding(preset)
+    return Promise.all((this.choiceDeclarations.get(key) ?? []).map(async (choice) => {
+      const values = await choice.values()
+      return {
+        id: choice.id,
+        label: choice.label,
+        ...choice.default === undefined ? {} : { default: choice.default },
+        values,
+      }
+    }))
+  }
+
+  /**
+   * Declare one creation choice for the preset the caller stands in.
+   *
+   * A preset row calls this from its own context, so the choice is filed
+   * under that preset's standing scope and offered for that preset alone. A
+   * row the deployment composes outside every preset declares nothing — there
+   * is no preset to offer the choice for — and gets a disposer that does
+   * nothing. One preset declares each choice id once.
+   * @param choice - the choice, the values it offers, and where a pick is recorded.
+   * @returns the disposer that withdraws the declaration.
+   * @throws when the id is declared for the caller's preset already.
+   */
+  declareChoice(choice: AgentPresetChoice): () => void {
+    const ctx = this.ctx
+    const key = scopeOf(ctx)
+    if (key === undefined) return () => {}
+    const dispose = ctx.effect(function* (this: AgentPresets) {
+      const declared = this.choiceDeclarations.get(key) ?? []
+      if (declared.some(existing => existing.id === choice.id)) {
+        throw new Error(`agent-presets: choice "${choice.id}" is already declared for preset "${this.presetOfKey.get(key) ?? 'this scope'}"; one preset declares each choice once`)
+      }
+      this.choiceDeclarations.set(key, declared)
+      declared.push(choice)
+      yield () => {
+        declared.splice(declared.indexOf(choice), 1)
+        if (declared.length === 0) this.choiceDeclarations.delete(key)
+      }
+    }.bind(this), 'agentPresets.declareChoice()')
+    return () => void dispose()
+  }
+
+  /**
+   * Hand the person's picks to the rows that declared them, for one agent
+   * just composed from its preset.
+   *
+   * Call from the agent factory's `setup(agentCtx)`, after {@link mount}: a
+   * pick that names no declared choice, a value the choice does not offer, or
+   * one that cannot start a session fails right there, so no session is
+   * published half-decided. A request that names nothing reaches no row, and
+   * each declaring row keeps the value it stands on.
+   * @param agentCtx - the agent's scope context, already mounted on its preset.
+   * @param picks - the person's picks, by choice id.
+   * @throws when a pick names no declared choice, an unoffered value, or an
+   *   unavailable one — or when the context carries no agent to record it for.
+   */
+  async applyChoices(agentCtx: Context, picks: AgentPresetChoices): Promise<void> {
+    const entries = Object.entries(picks)
+    if (entries.length === 0) return
+    const standing = standingMountFor(agentCtx)
+    const presetId = standing?.presetId ?? 'none'
+    const declared = standing === undefined ? [] : this.choiceDeclarations.get(standing.key) ?? []
+    for (const [choiceId, value] of entries) {
+      const choice = declared.find(candidate => candidate.id === choiceId)
+      if (choice === undefined) throw new UnknownPresetChoiceError(presetId, choiceId, declared.map(candidate => candidate.id))
+      const values = await choice.values()
+      const offered = values.find(candidate => candidate.id === value)
+      if (offered === undefined) {
+        throw new PresetChoiceValueError(presetId, choiceId, value, `is not offered (offered: ${values.map(candidate => candidate.id).join(', ') || 'none'})`)
+      }
+      if (!offered.available) {
+        throw new PresetChoiceValueError(presetId, choiceId, value, `cannot start a session on this host: ${offered.unavailableReason ?? 'it is unavailable'}`)
+      }
+      const agent: Agent | undefined = agentCtx.agent
+      if (agent === undefined) throw new Error('agent-presets: a choice is recorded for an agent, and this context carries none')
+      await choice.apply(agent, value)
+    }
+  }
+
 
   /**
    * Runtime assembly of one preset's standing generation, for a reader holding
@@ -527,6 +641,7 @@ export class AgentPresets extends Service {
     const created = (async (): Promise<StandingMount> => {
       const key: ScopeKey = { agentPreset: preset.id }
       const scope = createScope(this.selfCtx, key)
+      this.presetOfKey.set(key, preset.id)
       try {
         // Stamped before the file is read: an edit racing the mount makes the
         // stamp stale rather than silently current, so the next session

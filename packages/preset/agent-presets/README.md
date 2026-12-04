@@ -49,6 +49,16 @@ The creation header's `agentProfile` field is the sole authority for the Profile
 
 An existing Session cannot change Profile, including before its first turn. A caller that needs another tool set, prompt, hooks, or default permission creates another Session. This keeps Profile identity, durable history, and the model-visible composition aligned without a second mutable identity record.
 
+## Creation choices
+
+Some compositions need one decision more than a preset id: which external agent to drive, which runtime to run on. That decision belongs to the row that owns it. A row inside a preset calls `ctx.agentPresets.declareChoice` from its own context, naming a choice id, a label, the values it offers — each with `available` and, when it is refused, the reason — and the `apply` that records the person's pick for one agent where the row reads it back. The roster files the choice under that preset's standing scope and offers it for that preset alone: `choices(id)` ensures the mount, reads every value afresh so that what a picker offers follows the host, and answers in declaration order. A creation request carries its picks by choice id; the agent factory's `setup` hands them to `applyChoices` after `mount()`, where a refused pick rolls the creation back. [`acp/agent-acp`](../../acp/agent-acp/README.md#the-agent-a-session-runs) declares one today.
+
+The roster also owns the `presetDetail` projection key: a short qualifier a preset's rows keep for the session header, read after the preset's name, and `undefined` while the session's preset records none.
+
+- `ctx.agentPresets.choices(id?): Promise<readonly AgentPresetChoiceView[]>` The creation choices one preset's rows declare, each with its values read at the call. Ensures the preset's standing mount — the rows are what declare — and starts no agent, session, or turn; a preset whose rows declare nothing answers with an empty list. Refuses a broken preset like `mount()`.
+- `ctx.agentPresets.declareChoice(choice: AgentPresetChoice): () => void` File one creation choice under the preset the calling context stands in, and return the disposer that withdraws it. A context outside every preset declares nothing and gets a disposer that does nothing; one preset declares each choice id once.
+- `ctx.agentPresets.applyChoices(agentCtx, picks): Promise<void>` Hand a creation request's picks to the rows that declared them, for one agent already mounted on its preset. A pick that names no declared choice, a value the choice does not offer, or one that cannot start a session fails right there, so no session is published half-decided; a request that names nothing reaches no row.
+
 ## Authoring
 
 Authoring is copy-only. A new preset is a whole-directory copy of an existing one — composition, metadata, skill directories, assets — landed under the first `user` root; the inputs are two ids the service resolves against its own roots plus an optional display name, so no caller ever supplies composition text and a copy grants nothing the roster did not already carry. Everything after creation happens in the preset's own files. `copy()` refuses three things before anything lands:

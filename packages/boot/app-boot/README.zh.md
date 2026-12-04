@@ -32,7 +32,7 @@ Loader 并发挂载各个条目，因此当其他环节失败时，某个界面�
 
 `cordis:group` 与 `cordis:include` 一并注册，使一份组装能把一个提供方与它的消费方放进同一个 `isolate` realm。两者都通过宿主的模块管线加载，而非被包含树自身的说明符解析，这正是让本工作区之外的组装——放在 harness home 下的 agent preset——能够使用 group 行的原因。
 
-配置中的裸插件 specifier（`@deepseek-ai/dsh-*`、npm 包）通过 Cordis Loader 的内部模块 loader 解析。默认情况下，它们从配置目录解析；封闭运行时会向 `boot` 或 `mountRootInclude` 传入 `bareModuleBaseUrl`，使已安装包树保持权威，即使配置位于另一个 Node 项目中也不受遮蔽。改传 `installAnchor` 的启动器对树外插件保留配置目录的解析，但裸名称属于安装依赖闭包（`installationClosure`，即 `healProfilesModuleFallback` 所链接的集合）的行从安装副本加载，因此以内置名称装进 profile 的包永远不会遮蔽随发行版交付的那一个。相对 specifier 始终以配置目录为基准解析。仓库 bin 会安装 Loader 的可选对等依赖（peer dependency） `node-addon-require-builtin`；外部调用方必须提供该组件，或者把插件安装到普通 Node import 解析可以找到的位置。构建后的 `dsh-app-boot` 产物内嵌静态挂载的 Include 实现，但仍将 Loader 保持为外部依赖，因此 include 树与宿主会绑定到同一个 Loader peer。`pnpm dsh` 源码路径还会将 manifest（元数据清单）声明的 workspace 包映射到其 TypeScript 源码；其配置门禁要求每个随附的原始／Web 裸插件都出现在解析所用 manifest 的 `dependencies` 中。
+配置中的裸插件 specifier（`@deepseek-ai/dsh-*`、npm 包）通过 Cordis Loader 的内部模块 loader 解析。默认情况下，它们从配置目录解析；封闭运行时会向 `boot` 或 `mountRootInclude` 传入 `bareModuleBaseUrl`，使已安装包树保持权威，即使配置位于另一个 Node 项目中也不受遮蔽。改传 `installAnchor` 的启动器对树外插件保留配置目录的解析；对裸名称属于安装依赖闭包（`installationClosure`，即 `healProfilesModuleFallback` 所链接的集合）的行，先按配置目录的方式解析该名称，若结果已是安装副本则沿用这一解析——在 `pnpm dsh` 下即为其 `tsconfig` paths 把该名称映射到的 TypeScript 源码，也是所有导入它的包加载的同一个模块实例——否则从安装锚点导入该行，因此以内置名称装进 profile 的包永远不会遮蔽随发行版交付的那一个。相对 specifier 始终以配置目录为基准解析。仓库 bin 会安装 Loader 的可选对等依赖（peer dependency） `node-addon-require-builtin`；外部调用方必须提供该组件，或者把插件安装到普通 Node import 解析可以找到的位置。构建后的 `dsh-app-boot` 产物内嵌静态挂载的 Include 实现，但仍将 Loader 保持为外部依赖，因此 include 树与宿主会绑定到同一个 Loader peer。`pnpm dsh` 源码路径还会将 manifest（元数据清单）声明的 workspace 包映射到其 TypeScript 源码；其配置门禁要求每个随附的原始／Web 裸插件都出现在解析所用 manifest 的 `dependencies` 中。
 
 此包不包含 loader 钩子，也不提供开发模式接口。[`dsh` 应用](../../../apps/cli/README.md) 持有自己的 Node 源码启动钩子，并在启动序列中使用这些 helper；构建后的消费方仍使用普通 Node 包解析。
 
@@ -42,7 +42,7 @@ profile 是位于 `$DSH_HOME/profiles/<name>` 下的目录（harness home 由 [`
 
 `loadProfile(..., { readOnly: true, userLayer: false })` 检查组合包元数据和 patch，不创建 profile，也不持久化规范化结果；缺失的随附 profile 在内存中使用模板。只有组合包列表非空且每个 manifest 都声明 `dsh.bundle.homeOwnership: "shared"` 时，返回的 `homeOwnership` 才为 `shared`；省略、未知或混合声明均要求 `exclusive` 所有权。共享声明是组合包作者作出的承诺：其提供方自行协调 home 写入，包括用户添加的 patch；该声明不会使任意插件都具备安全并发能力。
 
-CLI 在准备阶段之前为独占组合获取 home 租约，并为每个组合获取独立的 profile 租约。共享组合不改动 `profiles/node_modules`，而是将安装锚点作为 `boot` 的 `bareModuleBaseUrl`；其裸插件名因此必须能从已安装宿主解析：dsh 应用 manifest 把它们逐一声明为依赖，`apps/cli/tests/profile-ownership.spec.ts` 对每个随发行版交付的共享组合包检查这一点。相对插件仍以 profile 目录为基准。租约在插件树 dispose 结算后释放；插件树 dispose 被拒绝或超时时，保留所有权直至进程退出，再通过已退出持有者回收机制恢复。持有者记录解除链接后，即使后继进程已占据目录，清理空目录也能容忍该竞争，且不会删除后继进程的记录独占组合把该锚点作为 `installAnchor` 传入：内置插件行即使遇到 profile 自身 `node_modules` 中的另一份副本，也从安装副本加载；树外插件保留 profile 的解析。
+CLI 在准备阶段之前为独占组合获取 home 租约，并为每个组合获取独立的 profile 租约。共享组合不改动 `profiles/node_modules`，而是将安装锚点作为 `boot` 的 `bareModuleBaseUrl`；其裸插件名因此必须能从已安装宿主解析：dsh 应用 manifest 把它们逐一声明为依赖，`apps/cli/tests/profile-ownership.spec.ts` 对每个随发行版交付的共享组合包检查这一点。相对插件仍以 profile 目录为基准。租约在插件树 dispose 结算后释放；插件树 dispose 被拒绝或超时时，保留所有权直至进程退出，再通过已退出持有者回收机制恢复。持有者记录解除链接后，即使后继进程已占据目录，清理空目录也能容忍该竞争，且不会删除后继进程的记录。独占组合把该锚点作为 `installAnchor` 传入：内置插件行即使遇到 profile 自身 `node_modules` 中的另一份副本，也从安装副本加载；树外插件保留 profile 的解析。
 
 用户级的机器本地偏好同样位于 harness home 中：
 

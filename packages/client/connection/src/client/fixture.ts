@@ -3295,6 +3295,12 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
         fixturePresets.delete(agentPreset)
         return ok(request, {})
       },
+      // A fixture preset asks nothing before a session starts.
+      choices: request => ok(request, {
+        agentPreset: request.payload.agentPreset,
+        trust: fixturePresets.get(request.payload.agentPreset)?.trust ?? 'user',
+        choices: [],
+      }),
     },
 
     skills: {
@@ -3759,6 +3765,7 @@ export class FixtureApiClient extends AbstractApiClient {
       case 'agentPreset.copy': return this.fixtureApi.agentPresets.copy(request)
       case 'agentPreset.openDocument': return this.fixtureApi.agentPresets.openDocument(request, new AbortController().signal)
       case 'agentPreset.remove': return this.fixtureApi.agentPresets.remove(request)
+      case 'agentPreset.choices': return this.fixtureApi.agentPresets.choices(request)
       case 'goal.create': return this.fixtureApi.goals.create(request)
       case 'goal.edit': return this.fixtureApi.goals.edit(request)
       case 'goal.pause': return this.fixtureApi.goals.pause(request)

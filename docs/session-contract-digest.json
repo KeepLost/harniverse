@@ -3,6 +3,7 @@
   "policy": "v0-additive-only",
   "sessionFormatVersion": 0,
   "eventTypes": [
+    "acp/agent",
     "acp/session",
     "acp/title",
     "agent/context",
@@ -69,6 +70,7 @@
     "user/message"
   ],
   "eventPayloads": {
+    "acp/agent": "AcpAgentEventData",
     "acp/session": "AcpSessionEventData",
     "acp/title": "AcpTitleEventData",
     "agent/context": "AgentContextEventData",

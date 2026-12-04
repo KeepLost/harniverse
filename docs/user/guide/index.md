@@ -106,6 +106,7 @@ The server prints accepted and rejected connection/authentication events with ch
 
 ## Continue
 
+- [Use ACP mode](./acp.md)
 - [Configure models](./providers.md)
 - [Use the Python SDK](./python-sdk.md)
 - [Use other CLI modes](../../../apps/cli/README.md)

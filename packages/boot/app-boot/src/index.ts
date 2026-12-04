@@ -12,13 +12,13 @@
 // of the package root; importing a dedicated lib subpath instead would break
 // the no-build source launcher (tsx remaps only the root export to src).
 import './threadpool-floor.js'
-import { pathToFileURL } from 'node:url'
-import { readFileSync } from 'node:fs'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { realpathSync, readFileSync } from 'node:fs'
 import { inspect, parseEnv } from 'node:util'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import * as yaml from 'js-yaml'
 import { Context, type FiberState } from '@deepseek-ai/cordis'
-import Loader, { type Entry, type EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
+import Loader, { type Entry, type EntryOptions, type ModuleLoader } from '@deepseek-ai/cordis-plugin-loader'
 import Include, { applyEntryPatches, entryListSchema, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import Group from '@deepseek-ai/cordis-plugin-group'
 import { dshHomePath, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
@@ -560,11 +560,38 @@ function barePackageName(specifier: string): string {
 }
 
 /**
+ * Whether Node, resolving `specifier` for a configuration at `parent`, reaches
+ * a module inside `dir`: that resolution already loads the copy at `dir`, so
+ * the row keeps it.
+ * @param internal - the Node module loader the Include imports through.
+ * @param specifier - the row's bare specifier.
+ * @param parent - base URL of the configuration holding the row.
+ * @param dir - directory of the package the resolution is compared with.
+ * @returns whether the resolved module lies inside `dir`; a name that does not
+ * resolve from `parent` resolves nowhere.
+ */
+async function resolvesInto(internal: ModuleLoader, specifier: string, parent: string, dir: string): Promise<boolean> {
+  try {
+    const { url } = internal.version === 'v2'
+      ? internal.resolveSync(parent, { specifier })
+      : await internal.resolve(specifier, parent, {})
+    return realpathSync.native(fileURLToPath(url)).startsWith(realpathSync.native(dir) + sep)
+  } catch {
+    // A name the configuration cannot resolve, a module outside the file
+    // system, or a directory that is not on disk reaches nothing of `dir`.
+    return false
+  }
+}
+
+/**
  * The root Include of a host that resolves bare plugin names itself. A closed
  * packaged runtime imports every bare name from `host`. A launch that names
- * its installation imports a row whose bare name the installation ships from
- * the installation's copy, even when the configuration project's own
- * `node_modules` holds another one; every other bare name keeps the
+ * its installation resolves a row whose bare name the installation ships as
+ * the configuration project would, and keeps that resolution when it already
+ * reaches the installation's copy — a `tsx` source launch reaches it through
+ * its `tsconfig` paths, in the plane the packages that import it share; a
+ * profile that installed another copy under that name makes the row import
+ * from the installation's anchor instead. Every other bare name keeps the
  * configuration project's resolution. Relative and `cordis:` specifiers keep
  * the Include's own handling.
  * @param host - base URL a closed runtime resolves bare names from, when it does.
@@ -581,10 +608,13 @@ function hostResolvedInclude(host: string | undefined, closure: ReadonlyMap<stri
          original diagnostic for hypothetical embedders without it. */
       if (internal === undefined) return super.import(specifier, getOuterStack)
       if (host !== undefined) return internal.import(specifier, host, {})
-      const anchor = closure.get(barePackageName(specifier))?.anchor
-      return anchor === undefined
+      const installed = closure.get(barePackageName(specifier))
+      if (installed === undefined) return super.import(specifier, getOuterStack)
+      // An Include sets its configuration directory as the base URL before any row imports.
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- the Include constructor assigns baseUrl
+      return resolvesInto(internal, specifier, this.ctx.baseUrl!, installed.dir).then((reached): unknown => reached
         ? super.import(specifier, getOuterStack)
-        : internal.import(specifier, pathToFileURL(anchor).href, {})
+        : internal.import(specifier, pathToFileURL(installed.anchor).href, {}))
     }
   }
 }
@@ -598,7 +628,8 @@ function hostResolvedInclude(host: string | undefined, closure: ReadonlyMap<stri
  * names; relative names continue to resolve beside the configuration file.
  * @param installAnchor - optional absolute path of the dsh app's
  * `package.json`; without `bareModuleBaseUrl`, a bare plugin row naming a
- * package of the installation closure loads the installation's copy.
+ * package of the installation closure loads that copy unless the
+ * configuration's own resolution already reaches it.
  * @returns the created root Include entry, or `undefined` when a surface
  * disposed the whole tree (taking the Loader service with it) while the
  * transactional create was still settling entry lifecycle.
@@ -1086,7 +1117,8 @@ export async function assertEntriesActivated(ctx: Context, binName: string): Pro
  * bare package names resolve there by default or against an explicit
  * `bareModuleBaseUrl` for closed packaged runtimes, and a row naming a
  * package of the installation closure resolves from the installation when
- * `installAnchor` is given. The bootstrap include
+ * `installAnchor` is given and the configuration's own resolution of the name
+ * reaches another copy. The bootstrap include
  * is statically imported and mounted as the `cordis:include` builtin, loading
  * through the ambient module pipeline (vite/tsx/plain ESM). The package build
  * embeds Include while leaving Loader external, so the built include tree and
@@ -1107,8 +1139,8 @@ export async function assertEntriesActivated(ctx: Context, binName: string): Pro
  * names; use it when the host, rather than the configuration project, owns the
  * complete plugin set.
  * @param installAnchor - optional absolute path of the dsh app's
- * `package.json`; without `bareModuleBaseUrl`, an in-box plugin row loads the
- * installation's copy ahead of a profile-local one.
+ * `package.json`; without `bareModuleBaseUrl`, an in-box plugin row whose
+ * configuration resolution reaches another copy loads the installation's.
  * @returns the root context once every entry has started, or as soon as a
  * surface disposed the tree while startup was still in flight.
  * @throws a labelled error after disposing the partial context — `host

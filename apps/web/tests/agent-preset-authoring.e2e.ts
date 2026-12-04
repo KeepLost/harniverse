@@ -120,6 +120,18 @@ describe('web e2e: agent-preset authoring is a host-side copy', () => {
     await viewer.waitFor({ state: 'detached', timeout: 10_000 })
   }, 60_000)
 
+  it('refuses ACP mode as the default: the chip is where its agent is chosen', async () => {
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-preset-authoring-acp-default'))
+    const dialog = settingsDialog()
+    await dialog.getByRole('button', { name: '设为默认: ACP 模式' }).click()
+
+    // The question a session on it has to answer has no answer on this page.
+    await expect.poll(async () => dialog.getByRole('alert').innerText(), { timeout: 10_000 })
+      .toBe('该模式在新建会话时还需要你再做选择，不能设为默认。请在新会话界面选择它。')
+    expect(await dialog.getByRole('button', { name: '当前使用: ACP 模式' }).count()).toBe(0)
+    expect(await dialog.getByRole('button', { name: '当前使用: 标准模式' }).count()).toBe(1)
+  }, 60_000)
+
   it('copies 极简模式 whole under a new id and lands in its files', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-preset-authoring-copy'))
     const dialog = settingsDialog()

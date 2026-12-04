@@ -10,16 +10,22 @@
  *
  * The menu opens on the staged choice, which starts as the deployment default.
  * Picking stages; the choice reaches a session when one becomes current.
+ *
+ * A preset that asks something before a session opens that question in place
+ * of the menu, anchored to the same chip: one choice at a time, each value
+ * with what it takes to work, and the last answer starts the session.
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type PropsWithChildren } from 'react'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
 import { IconAgentPresetOutline16, IconChevronDownOutline14, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 // Type-only: pulls the ui-conversation SlotMap merge (the hero seat).
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { AgentPresetSeatState } from './seat-store.ts'
-import { presetDisplayText } from './locales.ts'
+import type { AgentPresetAsking, AgentPresetSeatState } from './seat-store.ts'
+import type { AgentPresetOption } from './settings-store.ts'
+import { choiceDisplayText, presetDisplayText, type AgentPresetSettingsKey } from './locales.ts'
 import css from './AgentPresetSeat.module.css'
 
 /** Registration-side business face for the hero chip. */
@@ -32,6 +38,12 @@ export interface AgentPresetSeatInjected {
   load: () => Promise<void>
   /** Stage one preset for the next session. */
   select: (id: string) => Promise<void>
+  /** Answer the choice the staged preset is asking; the last answer starts the session. */
+  choose: (choiceId: string, value: string) => Promise<void>
+  /** Ask the host again what the staged preset offers. */
+  reask: () => Promise<void>
+  /** Leave the question without starting a session. */
+  cancelAsking: () => void
   /** Clear the one-shot introduce cue once the chip has played it. */
   introduced: () => void
 }
@@ -68,7 +80,7 @@ export type AgentPresetSeatProps =
  * @param props - composed slot props.
  * @returns the chip, or null when the deployment composes no presets.
  */
-export function AgentPresetSeat({ load, select, introduced, useAgentPresetSeat, t }: AgentPresetSeatProps) {
+export function AgentPresetSeat({ load, select, choose, reask, cancelAsking, introduced, useAgentPresetSeat, t }: AgentPresetSeatProps) {
   const state = useAgentPresetSeat(snapshot => snapshot)
   const [open, setOpen] = useState(false)
 
@@ -76,7 +88,8 @@ export function AgentPresetSeat({ load, select, introduced, useAgentPresetSeat, 
     void load()
   }, [load])
 
-  const chosen = state.options.find(option => option.id === state.current)
+  const asking = state.asking
+  const chosen = state.options.find(option => option.id === (asking?.presetId ?? state.current))
   const chosenText = chosen === undefined ? undefined : presetDisplayText(chosen, t)
   const label = chosenText?.name ?? state.current
   const ready = state.options.length > 0 && state.current !== ''
@@ -125,6 +138,37 @@ export function AgentPresetSeat({ load, select, introduced, useAgentPresetSeat, 
     )
     : label
 
+  const chip = (
+    <button
+      type="button"
+      className={css.seat}
+      aria-haspopup="menu"
+      aria-expanded={open || asking !== null}
+      title={state.error ?? t('seatHint')}
+      disabled={state.busy}
+      onClick={() => {
+        // The question is the chip's while it is open: the chip closes it, and nothing starts.
+        if (asking !== null) {
+          cancelAsking()
+          return
+        }
+        setOpen(value => !value)
+      }}
+    >
+      <IconAgentPresetOutline16 className={introducing ? `${css.seatIcon} ${css.introIcon}` : css.seatIcon} />
+      {shownLabel}
+      <IconChevronDownOutline14 className={css.chevron} />
+    </button>
+  )
+
+  if (asking !== null) {
+    return (
+      <AskingMenu asking={asking} staged={chosen} choose={choose} reask={reask} cancelAsking={cancelAsking} t={t}>
+        {chip}
+      </AskingMenu>
+    )
+  }
+
   return (
     <Menu
       open={open}
@@ -150,21 +194,74 @@ export function AgentPresetSeat({ load, select, introduced, useAgentPresetSeat, 
       }}
       align="start"
       portal
-      anchor={(
-        <button
-          type="button"
-          className={css.seat}
-          aria-haspopup="menu"
-          aria-expanded={open}
-          title={state.error ?? t('seatHint')}
-          disabled={state.busy}
-          onClick={() => { setOpen(value => !value) }}
-        >
-          <IconAgentPresetOutline16 className={introducing ? `${css.seatIcon} ${css.introIcon}` : css.seatIcon} />
-          {shownLabel}
-          <IconChevronDownOutline14 className={css.chevron} />
-        </button>
-      )}
+      anchor={chip}
+    />
+  )
+}
+
+/** What the question over the chip needs from it. */
+interface AskingMenuProps {
+  /** What the staged preset still asks, and what was answered. */
+  asking: AgentPresetAsking
+  /** The staged preset's roster row, for its display copy. */
+  staged: AgentPresetOption | undefined
+  choose: AgentPresetSeatInjected['choose']
+  reask: AgentPresetSeatInjected['reask']
+  cancelAsking: AgentPresetSeatInjected['cancelAsking']
+  t: (key: AgentPresetSettingsKey) => string
+}
+
+/**
+ * The question a preset asks before a session starts: its first unanswered
+ * choice, one row per value. A value this host cannot start stays visible,
+ * refuses to be picked, and says why. Closing the question starts nothing.
+ * @param props - the staged preset's question, and the chip it hangs from.
+ * @returns the menu over the chip.
+ */
+function AskingMenu({ asking, staged, choose, reask, cancelAsking, t, children }: PropsWithChildren<AskingMenuProps>) {
+  const choice = asking.choices[0]
+  if (choice === undefined) return children
+  const copy = choiceDisplayText(staged ?? { id: asking.presetId, trust: asking.trust }, choice, t)
+  const refused = (reason: string | undefined): string => `${t('choiceUnavailablePrefix')}${reason ?? ''}`
+  const items: MenuEntry[] = [
+    { type: 'label', id: 'asking-title', text: `${t('choiceTitlePrefix')}${copy.title}` },
+    ...asking.error === null ? [] : [{ type: 'label' as const, id: 'asking-error', text: asking.error }],
+    ...choice.values.map(value => ({
+      id: value.id,
+      label: (
+        <span className={css.item}>
+          <span className={css.itemName}>{value.label}</span>
+          <span className={css.itemDesc}>
+            {value.available ? (copy.hintOf(value) ?? '') : refused(value.unavailableReason)}
+          </span>
+        </span>
+      ),
+      ...value.available ? {} : { disabled: true },
+    })),
+    { type: 'separator', id: 'asking-separator' },
+    { id: 'asking-recheck', label: t('choiceRecheck') },
+    { id: 'asking-back', label: t('choiceBack') },
+  ]
+  return (
+    <Menu
+      open
+      onClose={cancelAsking}
+      items={items}
+      selectedId={asking.picks[choice.id]}
+      onSelect={(id) => {
+        if (id === 'asking-recheck') {
+          void reask()
+          return
+        }
+        if (id === 'asking-back') {
+          cancelAsking()
+          return
+        }
+        void choose(choice.id, id)
+      }}
+      align="start"
+      portal
+      anchor={children}
     />
   )
 }

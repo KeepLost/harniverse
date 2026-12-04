@@ -1,0 +1,6 @@
+# A preset whose row asks one question before a session starts.
+- id: choice
+  name: ../../plugins/choice.js
+  config:
+    choice: flavor
+    default: one

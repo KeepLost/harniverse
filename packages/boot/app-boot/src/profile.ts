@@ -19,10 +19,11 @@
  * flat fallback directory `$DSH_HOME/profiles/node_modules` (one symlink per
  * package the installation's app and bundles depend on) makes every in-box
  * plugin Node-resolvable from any profile through the ordinary parent-walk.
- * A plugin row whose bare name the installation ships imports the
- * installation's copy before the profile's own `node_modules` copy
- * ({@link installationClosure}); any other bare name keeps the profile's
- * resolution.
+ * A plugin row whose bare name the installation ships resolves as the
+ * profile would and keeps that resolution when it already reaches the
+ * installation's copy; a row that reaches another copy imports the
+ * installation's ({@link installationClosure}). Any other bare name keeps
+ * the profile's resolution.
  * @module @deepseek-ai/dsh-app-boot/profile
  */
 

@@ -11,8 +11,9 @@ import type { SettingsDescribeFace, SettingsMirrorSnapshot } from '@deepseek-ai/
 import {
   AGENT_PRESET_SETTINGS_NS, AgentPresetSettingsController as SharedAgentPresetSettingsController, messageOf,
 } from '../src/client/settings-store.ts'
+import type { AgentPresetChoiceOption } from '../src/client/settings-store.ts'
 import { AgentPresetSeatController } from '../src/client/seat-store.ts'
-import type { SeatSessionSummary } from '../src/client/seat-store.ts'
+import type { SeatSessionSummary, SeatStart } from '../src/client/seat-store.ts'
 
 class AgentPresetSettingsController extends SharedAgentPresetSettingsController {
   constructor(api: IApiClient) {
@@ -46,10 +47,22 @@ function fakeApi(
     failList?: string
     failWriteWith?: Error
     readOnly?: boolean
+    /** What one preset asks before a session starts, by preset id. */
+    choices?: Readonly<Record<string, readonly AgentPresetChoiceOption[]>>
+    failChoices?: string
+    /** Reject `agentPreset.choices` with this error, as a dead transport does. */
+    throwChoices?: Error
   } = {},
 ): IApiClient {
   return {
     agentPresets: {
+      choices: (payload: { agentPreset: string }) => {
+        if (options.throwChoices !== undefined) return Promise.reject(options.throwChoices)
+        const answered = options.failChoices === undefined
+          ? { rpcId: 'r', result: { ok: true as const, value: { agentPreset: payload.agentPreset, trust: 'system' as const, choices: options.choices?.[payload.agentPreset] ?? [] } } }
+          : { rpcId: 'r', result: { ok: false as const, error: { code: 'internal', message: options.failChoices, details: {} } } }
+        return Promise.resolve(answered)
+      },
       list: () => Promise.resolve(options.failList === undefined
         ? { rpcId: 'r', result: { ok: true as const, value: { presets } } }
         : { rpcId: 'r', result: { ok: false as const, error: { code: 'internal', message: options.failList, details: {} } } }),
@@ -79,6 +92,22 @@ function fakeApi(
     },
   } as unknown as IApiClient
 }
+
+/** What the `acp` preset asks: which external agent a session runs. */
+const AGENTS: readonly AgentPresetChoiceOption[] = [{
+  id: 'agent',
+  label: 'External agent',
+  default: 'claude',
+  values: [
+    { id: 'claude', label: 'Claude Code', hint: 'Started through npx.', available: true },
+    { id: 'agy', label: 'Google Antigravity', available: false, unavailableReason: 'cannot find "agy"' },
+  ],
+}]
+const WITH_ACP = [
+  { id: 'standard', trust: 'system' as const, isDefault: true },
+  { id: 'minimal', trust: 'system' as const, isDefault: false },
+  { id: 'acp', trust: 'system' as const, isDefault: false },
+]
 
 describe('the agent-preset settings controller', () => {
   it('disables the control when this browser may not write settings', async () => {
@@ -225,6 +254,49 @@ describe('the agent-preset settings controller', () => {
     expect(controller.store.getSnapshot().status).toBe('ready')
   })
 
+  it('names a transport that rejects the question read as the row error, and writes nothing', async () => {
+    const writes: Recorded[] = []
+    const controller = new AgentPresetSettingsController(fakeApi([
+      { id: 'standard', trust: 'system', isDefault: true },
+      { id: 'acp', trust: 'system', isDefault: false },
+    ], { writes, throwChoices: new Error('socket closed') }))
+    await controller.load()
+
+    await controller.select('acp')
+
+    expect(writes).toEqual([])
+    expect(controller.store.getSnapshot()).toMatchObject({ status: 'ready', error: 'socket closed', asks: null, currentValue: 'standard' })
+  })
+
+  it('refuses as the default a preset that asks something before a session starts, and writes nothing', async () => {
+    const writes: Recorded[] = []
+    const controller = new AgentPresetSettingsController(fakeApi([
+      { id: 'standard', trust: 'system', isDefault: true },
+      { id: 'acp', trust: 'system', isDefault: false },
+    ], { writes, choices: { acp: AGENTS } }))
+    await controller.load()
+
+    await controller.select('acp')
+
+    // The question has no answer on this row: the new-session chip is where it is asked.
+    expect(writes).toEqual([])
+    expect(controller.store.getSnapshot()).toMatchObject({ status: 'ready', asks: 'acp', currentValue: 'standard', error: null })
+  })
+
+  it('names a failed question read as the row error, and writes nothing', async () => {
+    const writes: Recorded[] = []
+    const controller = new AgentPresetSettingsController(fakeApi([
+      { id: 'standard', trust: 'system', isDefault: true },
+      { id: 'acp', trust: 'system', isDefault: false },
+    ], { writes, failChoices: 'preset "acp" failed to mount' }))
+    await controller.load()
+
+    await controller.select('acp')
+
+    expect(writes).toEqual([])
+    expect(controller.store.getSnapshot()).toMatchObject({ status: 'ready', error: 'preset "acp" failed to mount', asks: null })
+  })
+
   it('reads an Error\'s message and stringifies anything else', () => {
     // A transport rejects with an Error, but a host or a runtime can reject
     // with anything and the surface still has to say something.
@@ -262,10 +334,34 @@ describe('the new-session chip controller', () => {
   function chip(
     presets: { id: string; trust: 'system' | 'user'; isDefault: boolean }[],
     current: { id: string; blank: boolean; agentProfile?: string } | undefined,
-    options: { starts?: string[]; failList?: string; throwOn?: 'list' } = {},
+    options: {
+      starts?: string[]
+      /** The picks each start carried, beside `starts`. */
+      picks?: (Readonly<Record<string, string>> | undefined)[]
+      /** What one preset asks before a session starts, by preset id. */
+      choices?: Readonly<Record<string, readonly AgentPresetChoiceOption[]>>
+      failChoices?: string
+      /** Makes every start settle as a refusal with this message. */
+      refuse?: string
+      failList?: string
+      throwOn?: 'list' | 'choices'
+    } = {},
   ): AgentPresetSeatController {
     const api = {
       agentPresets: {
+        choices: (payload: { agentPreset: string }) => {
+          if (options.throwOn === 'choices') return Promise.reject(new Error('socket closed'))
+          const answered = options.failChoices === undefined
+            ? {
+              rpcId: 'r',
+              result: {
+                ok: true as const,
+                value: { agentPreset: payload.agentPreset, trust: 'system' as const, choices: options.choices?.[payload.agentPreset] ?? [] },
+              },
+            }
+            : { rpcId: 'r', result: { ok: false as const, error: { code: 'internal', message: options.failChoices, details: {} } } }
+          return Promise.resolve(answered)
+        },
         list: () => {
           if (options.throwOn === 'list') return Promise.reject(new Error('socket closed'))
           return Promise.resolve(options.failList === undefined
@@ -277,7 +373,13 @@ describe('the new-session chip controller', () => {
     return new AgentPresetSeatController(
       api,
       () => current as SeatSessionSummary | undefined,
-      (profile) => { options.starts?.push(profile) },
+      (profile, picks) => {
+        options.starts?.push(profile)
+        options.picks?.push(picks)
+        // The chip only asks which way the start settled; the id is opaque to it.
+        const settled = options.refuse === undefined ? { opened: 's-new' } : { refused: new Error(options.refuse) }
+        return Promise.resolve(settled as unknown as SeatStart)
+      },
       {
         writeFence: () => 0,
         isCurrent: () => true,
@@ -409,6 +511,172 @@ describe('the new-session chip controller', () => {
     // A settings push re-reads the roster; it must not silently discard what
     // the user picked for the session they are about to start.
     expect(controller.store.getSnapshot().current).toBe('minimal')
+  })
+
+  it('opens the question a preset asks in place of a session, and starts the session on the last answer', async () => {
+    const starts: string[] = []
+    const picks: (Readonly<Record<string, string>> | undefined)[] = []
+    const controller = chip(WITH_ACP, undefined, { starts, picks, choices: { acp: AGENTS } })
+    await controller.load()
+
+    await controller.select('acp')
+
+    // Nothing started: the chip names the staged preset and asks what it asks.
+    expect(starts).toEqual([])
+    expect(controller.store.getSnapshot().asking).toEqual({
+      presetId: 'acp', trust: 'system', choices: AGENTS, picks: {}, error: null,
+    })
+    expect(controller.store.getSnapshot()).toMatchObject({ current: 'acp', busy: false })
+
+    await controller.choose('agent', 'claude')
+
+    expect(starts).toEqual(['acp'])
+    expect(picks).toEqual([{ agent: 'claude' }])
+    expect(controller.store.getSnapshot().asking).toBeNull()
+    expect(controller.store.getSnapshot().busy).toBe(true)
+  })
+
+  it('asks each remaining choice in turn, and starts the session with every pick', async () => {
+    const picks: (Readonly<Record<string, string>> | undefined)[] = []
+    const controller = chip(WITH_ACP, undefined, {
+      picks,
+      choices: {
+        acp: [
+          { id: 'agent', label: 'External agent', values: [{ id: 'claude', label: 'Claude Code', available: true }] },
+          { id: 'model', label: 'Model', values: [{ id: 'opus', label: 'Opus', available: true }] },
+        ],
+      },
+    })
+    await controller.load()
+    await controller.select('acp')
+
+    await controller.choose('agent', 'claude')
+
+    expect(picks).toEqual([])
+    expect(controller.store.getSnapshot().asking).toMatchObject({
+      picks: { agent: 'claude' },
+      choices: [{ id: 'model' }],
+    })
+
+    await controller.choose('model', 'opus')
+
+    expect(picks).toEqual([{ agent: 'claude', model: 'opus' }])
+    expect(controller.store.getSnapshot().asking).toBeNull()
+  })
+
+  it('brings a refused start back to the question, saying why and keeping the picks made', async () => {
+    const picks: (Readonly<Record<string, string>> | undefined)[] = []
+    const controller = chip(WITH_ACP, undefined, { picks, choices: { acp: AGENTS }, refuse: 'agent-presets: preset "acp", choice "agent": "claude" cannot start a session on this host' })
+    await controller.load()
+    await controller.select('acp')
+
+    await controller.choose('agent', 'claude')
+
+    // The answer was not taken: the question stands as it stood, with the Host's reason.
+    expect(controller.store.getSnapshot().asking).toEqual({
+      presetId: 'acp', trust: 'system', choices: AGENTS, picks: {}, error: 'agent-presets: preset "acp", choice "agent": "claude" cannot start a session on this host',
+    })
+    expect(controller.store.getSnapshot()).toMatchObject({ busy: false, current: 'acp' })
+  })
+
+  it('drops the stage and shows why when the Host refuses a session on a preset that asks nothing', async () => {
+    const controller = chip(ROSTER, undefined, { refuse: 'the composition failed to mount' })
+    await controller.load()
+
+    await controller.select('minimal')
+
+    expect(controller.store.getSnapshot()).toMatchObject({ busy: false, error: 'the composition failed to mount', current: 'standard', asking: null })
+  })
+
+  it('leaves the question without starting a session, naming the current Session\'s preset again', async () => {
+    const starts: string[] = []
+    const controller = chip(WITH_ACP, { id: 's1', blank: true, agentProfile: 'minimal' }, { starts, choices: { acp: AGENTS } })
+    await controller.load()
+    await controller.select('acp')
+
+    controller.cancelAsking()
+
+    expect(starts).toEqual([])
+    expect(controller.store.getSnapshot()).toMatchObject({ asking: null, error: null, current: 'minimal' })
+  })
+
+  it('asks the Host again what is offered, keeping the picks made', async () => {
+    const offered: Record<string, readonly AgentPresetChoiceOption[]> = {
+      acp: [
+        { id: 'agent', label: 'External agent', values: [{ id: 'claude', label: 'Claude Code', available: true }] },
+        { id: 'runtime', label: 'Runtime', values: [{ id: 'node', label: 'Node', available: false }] },
+      ],
+    }
+    const controller = chip(WITH_ACP, undefined, { choices: offered })
+    await controller.load()
+    await controller.select('acp')
+    await controller.choose('agent', 'claude')
+    // A launcher appears on the host between the two reads.
+    offered.acp = [
+      { id: 'agent', label: 'External agent', values: [{ id: 'claude', label: 'Claude Code', available: true }] },
+      { id: 'runtime', label: 'Runtime', values: [{ id: 'node', label: 'Node', available: true }] },
+    ]
+
+    await controller.reask()
+
+    expect(controller.store.getSnapshot().asking).toMatchObject({
+      picks: { agent: 'claude' },
+      choices: [{ id: 'runtime', values: [{ id: 'node', available: true }] }],
+    })
+  })
+
+  it('reports a refused question read without starting anything', async () => {
+    const starts: string[] = []
+    const controller = chip(WITH_ACP, undefined, { starts, failChoices: 'preset "acp" failed to mount' })
+    await controller.load()
+
+    await controller.select('acp')
+
+    expect(starts).toEqual([])
+    expect(controller.store.getSnapshot()).toMatchObject({ busy: false, asking: null, error: 'preset "acp" failed to mount', current: 'standard' })
+  })
+
+  it('ignores an answer, a re-ask, and a departure while nothing is asked', async () => {
+    const starts: string[] = []
+    const controller = chip(ROSTER, undefined, { starts })
+    await controller.load()
+
+    await controller.choose('agent', 'claude')
+    await controller.reask()
+    controller.cancelAsking()
+
+    expect(starts).toEqual([])
+    expect(controller.store.getSnapshot()).toMatchObject({ asking: null, busy: false, error: null, current: 'standard' })
+  })
+
+  it('names the deployment default again when the question is left with no Session current', async () => {
+    const controller = chip(WITH_ACP, undefined, { choices: { acp: AGENTS } })
+    await controller.load()
+    await controller.select('acp')
+
+    controller.cancelAsking()
+
+    expect(controller.store.getSnapshot()).toMatchObject({ asking: null, current: 'standard' })
+  })
+
+  it('names the Session current again when a refused start came from a preset that asks nothing', async () => {
+    const controller = chip(ROSTER, { id: 's1', blank: true, agentProfile: 'minimal' }, { refuse: 'the composition failed to mount' })
+    await controller.load()
+
+    await controller.select('minimal')
+
+    expect(controller.store.getSnapshot()).toMatchObject({ busy: false, current: 'minimal', error: 'the composition failed to mount' })
+  })
+
+  it('reports a transport that rejects the question read', async () => {
+    const starts: string[] = []
+    const controller = chip(WITH_ACP, undefined, { starts, throwOn: 'choices' })
+    await controller.load()
+
+    await controller.select('acp')
+
+    expect(starts).toEqual([])
+    expect(controller.store.getSnapshot()).toMatchObject({ busy: false, asking: null, error: 'socket closed', current: 'standard' })
   })
 
   it('reports a refused roster read without emptying the chip', async () => {
@@ -551,6 +819,10 @@ describe('the new-session chip against a principal that moved on', () => {
     const api = {
       agentPresets: {
         list: () => Promise.resolve({ rpcId: 'r', result: { ok: true as const, value: { presets: ROSTER } } }),
+        choices: () => Promise.resolve({
+          rpcId: 'r',
+          result: { ok: true as const, value: { agentPreset: 'standard', trust: 'system' as const, choices: [] } },
+        }),
       },
     } as unknown as IApiClient
     return new AgentPresetSeatController(api, () => currentSession, undefined, describeFace)
@@ -564,7 +836,7 @@ describe('the new-session chip against a principal that moved on', () => {
     controller.reset()
 
     expect(controller.store.getSnapshot()).toEqual({
-      options: [], current: '', error: null, busy: false, introduce: false,
+      options: [], current: '', error: null, busy: false, introduce: false, asking: null,
     })
     await controller.load()
     expect(controller.store.getSnapshot().current).toBe('standard')
@@ -576,8 +848,62 @@ describe('the new-session chip against a principal that moved on', () => {
     await controller.load()
 
     expect(controller.store.getSnapshot()).toEqual({
-      options: [], current: '', error: null, busy: false, introduce: false,
+      options: [], current: '', error: null, busy: false, introduce: false, asking: null,
     })
+  })
+
+  it('ignores a question answer that belongs to a prior principal', async () => {
+    const started: string[] = []
+    const api = {
+      agentPresets: {
+        list: () => Promise.resolve({
+          rpcId: 'r',
+          result: { ok: true as const, value: { presets: WITH_ACP } },
+        }),
+        choices: () => Promise.resolve({
+          rpcId: 'r',
+          // The answer arrives after the principal moved on: nothing it says may open a question.
+          result: { ok: true as const, value: { agentPreset: 'acp', trust: 'system' as const, choices: AGENTS } },
+        }),
+      },
+    } as unknown as IApiClient
+    const controller = new AgentPresetSeatController(
+      api,
+      () => undefined,
+      (profile) => { started.push(profile) },
+      { writeFence: () => 1, isCurrent: () => true, acceptResponse: () => false } as never,
+    )
+    await controller.load()
+    const before = controller.store.getSnapshot()
+
+    await controller.select('acp')
+
+    expect(started).toEqual([])
+    // The pick stays staged for the session it names; no question of a former principal shows.
+    expect(controller.store.getSnapshot()).toEqual({ ...before, current: 'acp', busy: true })
+  })
+
+  it('swallows a question transport failure the current principal no longer owns', async () => {
+    const started: string[] = []
+    const api = {
+      agentPresets: {
+        list: () => Promise.resolve({ rpcId: 'r', result: { ok: true as const, value: { presets: WITH_ACP } } }),
+        choices: () => Promise.reject(new Error('socket closed')),
+      },
+    } as unknown as IApiClient
+    const controller = new AgentPresetSeatController(
+      api,
+      () => undefined,
+      (profile) => { started.push(profile) },
+      { writeFence: () => 1, isCurrent: () => false, acceptResponse: () => true } as never,
+    )
+    await controller.load()
+    const before = controller.store.getSnapshot()
+
+    await controller.select('acp')
+
+    expect(started).toEqual([])
+    expect(controller.store.getSnapshot()).toEqual({ ...before, current: 'acp', busy: true })
   })
 
   it('swallows a roster transport failure the current principal no longer owns', async () => {

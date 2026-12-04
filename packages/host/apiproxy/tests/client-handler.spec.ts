@@ -159,6 +159,7 @@ function scriptedApi(overrides: {
       copy: r => ok(r, { agentPreset: r.payload.agentPreset }),
       openDocument: r => ok(r, { opened: true as const }),
       remove: r => ok(r, {}),
+      choices: r => ok(r, { agentPreset: r.payload.agentPreset, trust: 'user' as const, choices: [] }),
       ...overrides.agentPresets,
     },
     goals: {
@@ -321,6 +322,10 @@ describe('unary round trip', () => {
 
     const listed = await c.agentPresets.list({})
     expect(listed.result).toEqual({ ok: true, value: { presets: [], authorable: false, hasDocument: false } })
+    // What one Profile asks before a session starts crosses the same wire,
+    // with the Profile's trust so a picker knows whose copy to localize.
+    const asked = await c.agentPresets.choices({ agentPreset: 'mine' })
+    expect(asked.result).toEqual({ ok: true, value: { agentPreset: 'mine', trust: 'user', choices: [] } })
 
     // The switch carries the session it is about: the host refuses one whose
     // conversation has started, and it can only know which by id.

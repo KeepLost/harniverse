@@ -97,6 +97,16 @@
       - 'button "复制: 创造模式"':
         - img
         - text: 复制
+    - listitem:
+      - 'button "设为默认: ACP 模式"':
+        - text: ACP 模式 内置 由外部 ACP agent 担任主 agent，Harniverse 只作为前端。新建会话时选择要连接的 agent：Claude Code、Codex、Gemini CLI 或 Antigravity。
+        - code: acp
+      - 'button "查看: ACP 模式"':
+        - img
+        - text: 查看
+      - 'button "复制: ACP 模式"':
+        - img
+        - text: 复制
   - heading "自定义" [level=3]
   - list:
     - listitem:

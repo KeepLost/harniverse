@@ -108,6 +108,7 @@ export const sessionCreateRequestSchema = z.object({
   agentProfile: z.string().optional(),
   modelProfile: z.string().min(1).optional(),
   shell: z.string().min(1).optional(),
+  choices: z.record(z.string().min(1), z.string().min(1)).optional(),
 }).refine(
   payload => payload.workspaceId === undefined || payload.cwd === undefined,
   { message: 'session.create accepts workspaceId or cwd, not both' },

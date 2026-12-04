@@ -20,6 +20,7 @@ afterEach(cleanup)
 const READY: AgentPresetSectionState = {
   status: 'ready',
   error: null,
+  asks: null,
   authorable: true,
   hasDocument: true,
   rows: [
@@ -83,6 +84,12 @@ describe('the preset list', () => {
     const actions = renderSection()
 
     await waitFor(() => { expect(actions.load).toHaveBeenCalledTimes(1) })
+  })
+
+  it('says why a preset that asks something before a session starts cannot be the default', () => {
+    renderSection({ asks: 'acp' })
+
+    expect(screen.getByRole('alert').textContent).toBe(en.defaultNeedsChoice)
   })
 
   it('shows resolved copy for built-ins and falls back to custom ids', () => {

@@ -1,0 +1,48 @@
+# ACP mode: an EXTERNAL agent that speaks the Agent Client Protocol (ACP)
+# over stdio takes every turn. Harniverse is only the frontend — the
+# composition carries none of what a harness agent would bring, because the
+# external agent brings its own model, system prompt, tools, and skills.
+#
+# The row drives the agents named under `agents`. A new session is asked which
+# one to run, `/acp-agent` moves the next messages to another, and `default`
+# is the one a session starts on when nobody is asked. Each entry names a
+# known agent, whose command and arguments the client fills in; any other
+# conforming agent is named by `command` and `args` instead. A known agent
+# that starts through `npx` downloads its adapter the first time it runs.
+#
+# Sign-in happens when the agent first demands it, inside the turn that needed
+# it. An API key goes through the credentials service rather than into this
+# file:
+#
+#   credentialEnv:
+#     ANTHROPIC_API_KEY: ANTHROPIC_API_KEY
+#
+# The external agent's session is recorded in the harness session, and a
+# reopened harness session reattaches to it while the agent still holds it.
+# A permission request reaches the approval prompt with the agent's own
+# options (`permission: ask`); `/acp` shows the agent's session, modes, and
+# options, and `/acp-mode` and `/acp-option` switch them.
+#
+# Images travel both ways: the ones the person attaches reach the agent when
+# it accepts image prompts, and the ones the agent sends are stored as
+# attachments of the session. Both need the attachment store in the
+# composition, which the base bundle mounts.
+#
+# A service row in a preset MUST sit inside a group carrying an `isolate`
+# realm unless it only consumes host registries. This row publishes nothing:
+# it contributes the session's step driver to the host agent registry.
+
+- id: agent-acp
+  name: '@deepseek-ai/dsh-agent-acp'
+  config:
+    agents:
+      claude:
+        agent: claude-acp
+      codex:
+        agent: codex-acp
+      gemini:
+        agent: gemini
+      antigravity:
+        agent: antigravity-acp
+    default: claude
+    permission: ask

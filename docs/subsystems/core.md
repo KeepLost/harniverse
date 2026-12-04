@@ -612,6 +612,49 @@ compositionRuntime(agentCtx: Context): { readonly agentProfile: string readonly 
 async standingKeyFor(id?: string): Promise<ScopeKey>
 
 /**
+ * The creation choices one preset's rows declare, with their values read.
+ *
+ * Ensuring the standing mount is what composes the rows that declare, and
+ * starts no agent, session, or turn — the same stance as
+ * {@link standingKeyFor}. Values are read on every call, so what a picker
+ * offers follows the host as it stands.
+ * @param id - the preset id, or `undefined` for {@link defaultId}.
+ * @returns the choices in declaration order; empty for a preset that asks nothing more.
+ * @throws when the preset is unknown or its composition is unusable.
+ */
+async choices(id?: string): Promise<readonly AgentPresetChoiceView[]>
+
+/**
+ * Declare one creation choice for the preset the caller stands in.
+ *
+ * A preset row calls this from its own context, so the choice is filed
+ * under that preset's standing scope and offered for that preset alone. A
+ * row the deployment composes outside every preset declares nothing — there
+ * is no preset to offer the choice for — and gets a disposer that does
+ * nothing. One preset declares each choice id once.
+ * @param choice - the choice, the values it offers, and where a pick is recorded.
+ * @returns the disposer that withdraws the declaration.
+ * @throws when the id is declared for the caller's preset already.
+ */
+declareChoice(choice: AgentPresetChoice): () => void
+
+/**
+ * Hand the person's picks to the rows that declared them, for one agent
+ * just composed from its preset.
+ *
+ * Call from the agent factory's `setup(agentCtx)`, after {@link mount}: a
+ * pick that names no declared choice, a value the choice does not offer, or
+ * one that cannot start a session fails right there, so no session is
+ * published half-decided. A request that names nothing reaches no row, and
+ * each declaring row keeps the value it stands on.
+ * @param agentCtx - the agent's scope context, already mounted on its preset.
+ * @param picks - the person's picks, by choice id.
+ * @throws when a pick names no declared choice, an unoffered value, or an
+ *   unavailable one — or when the context carries no agent to record it for.
+ */
+async applyChoices(agentCtx: Context, picks: AgentPresetChoices): Promise<void>
+
+/**
  * Runtime assembly of one preset's standing generation, for a reader holding
  * no Agent. Same values {@link compositionRuntime} reports for a joined
  * Agent: ensuring the standing mount composes plugins but starts no agent,
@@ -625,7 +668,7 @@ async standingCompositionRuntime(id?: string): Promise<{ readonly agentProfile: 
 
 Types: [CapabilityRuntimeEntry](capabilities.md) · [PresetCompositionCatalog](capabilities.md) · [ScopeKey](scope.md)
 
-Source: [`packages/preset/agent-presets/src/index.ts:89`](../../packages/preset/agent-presets/src/index.ts)
+Source: [`packages/preset/agent-presets/src/index.ts:98`](../../packages/preset/agent-presets/src/index.ts)
 
 <a id="ctxagents--agentregistry"></a>
 

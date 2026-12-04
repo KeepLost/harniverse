@@ -3,7 +3,9 @@
  * a General-settings row for the default preset, a chip on the new-session
  * screen for the session about to start, a read-only label in the session
  * header, and a settings section that manages the roster (copy, delete,
- * default, and the way into a preset's own files).
+ * default, and the way into a preset's own files). A preset that asks
+ * something before a session starts — which external agent to drive — asks
+ * it from the chip, one choice at a time.
  *
  * A running session keeps the composition it began with (the host refuses to
  * adopt an existing session under a different preset). That is what splits
@@ -19,6 +21,9 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 // Type-only: pulls the settings shell's SlotMap merge (the 'settings.section' and 'settings.nav.icon' entries).
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
+// Type-only: pulls the roster's `presetDetail` projection key, the qualifier the
+// session header reads after a preset's name.
+import type {} from '@deepseek-ai/dsh-agent-presets/types'
 import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
 import { AgentPresetNavIcon } from './NavIcon.tsx'
 import { AgentPresetLabel } from './AgentPresetLabel.tsx'
@@ -39,7 +44,9 @@ export type { AgentPresetLabelInjected, AgentPresetLabelProps } from './AgentPre
 export type { AgentPresetRowInjected, AgentPresetRowProps } from './AgentPresetRow.tsx'
 export type { AgentPresetSeatInjected, AgentPresetSeatProps } from './AgentPresetSeat.tsx'
 export type { AgentPresetSectionInjected, AgentPresetSectionProps } from './AgentPresetSection.tsx'
-export type { AgentPresetSeatState, SeatSessionSummary } from './seat-store.ts'
+export type {
+  AgentPresetAsking, AgentPresetChoiceOption, AgentPresetChoiceValueOption, AgentPresetSeatState, SeatSessionSummary,
+} from './seat-store.ts'
 export {
   draftBlocker, type AgentPresetSectionState, type CopyDraft, type PresetRow, type PresetView,
 } from './section-store.ts'
@@ -151,9 +158,7 @@ export function apply(ctx: ClientContext): void {
           blank: summary.blank,
           ...summary.agentProfile === undefined ? {} : { agentProfile: summary.agentProfile },
         }
-    }, (agentProfile) => {
-      scope.workspaces.startSession(undefined, agentProfile)
-    }, describeFace)
+    }, (agentProfile, choices) => scope.workspaces.startSession(undefined, agentProfile, undefined, undefined, choices), describeFace)
     const seatPrincipal = {
       active: () => seat.store.getSnapshot().options.length > 0 || seat.store.getSnapshot().current !== '',
       reset: () => { seat.reset() },
@@ -166,6 +171,9 @@ export function apply(ctx: ClientContext): void {
       hooks: { agentPresetSeat: seat.store },
       load: () => seat.load(),
       select: (id: string) => seat.select(id),
+      choose: (choiceId: string, value: string) => seat.choose(choiceId, value),
+      reask: () => seat.reask(),
+      cancelAsking: () => { seat.cancelAsking() },
       introduced: () => { seat.introduced() },
     })
 
@@ -199,7 +207,7 @@ export function apply(ctx: ClientContext): void {
         // The introduce cue makes the chip announce the pick the user never
         // made on this screen — the stage happened back in settings.
         seat.stage('cordis', true)
-        scope.workspaces.startSession(undefined, 'cordis')
+        void scope.workspaces.startSession(undefined, 'cordis')
       }
       const chip = scope.slots.register({
         name: 'conversation.hero.agentPreset',

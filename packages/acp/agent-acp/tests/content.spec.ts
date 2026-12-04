@@ -18,6 +18,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import * as acp from '../src/index.ts'
+import { recordedAgent, recordedBinding } from '../src/session.ts'
 import { chunk, dispose, fakeAgent, harness, reopen, restore, run, say, waitForIdle, type Harness, type Mounts } from './harness.ts'
 
 /** A valid 1x1 PNG, as the protocol's image block carries it. */
@@ -451,6 +452,112 @@ describe('several agents in one preset', () => {
     } catch (error) {
       rmSync(dir, { recursive: true, force: true })
       throw error
+    }
+  })
+
+  it('keeps a switch made after the last message when the session is reopened', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-acp-agents-'))
+    writeFileSync(join(dir, 'first.json'), JSON.stringify({ turns: [{ updates: [chunk('from first')] }], resumable: true }))
+    writeFileSync(join(dir, 'second.json'), JSON.stringify({ turns: [{ updates: [chunk('from second')] }], resumable: true }))
+    const config: Partial<acp.Config> = { agents: { first: entry(dir, 'first', []), second: entry(dir, 'second', ['--second']) } }
+    const mounts: Mounts = { commands: true, bare: true, persist: true }
+    const chosen = (agent: Agent): string[] => of(agent, 'acp/agent').map(event => (event as { data: { agent: string } }).data.agent)
+    const h = await harness([], config, mounts)
+    try {
+      const agent = await run(h, 'one')
+      expect(replies(agent)).toEqual(['from first'])
+      // A session that started on the default records it with its first turn.
+      expect(chosen(agent)).toEqual(['first'])
+      expect((await command(h, agent, '/acp-agent second'))?.result).toMatchObject({ kind: 'success' })
+      expect(chosen(agent)).toEqual(['first', 'second'])
+      await h.ctx.sessions.flush(agent.session)
+      await h.ctx.fiber.dispose()
+      const second = await reopen(h, config, mounts)
+      try {
+        const reopened = await restore(second)
+        // The switch was the person's last word on it: the next message runs on the second agent, not the one last talked to.
+        reopened.followup(say('two'))
+        await waitForIdle(second.ctx, reopened)
+        expect(replies(reopened).at(-1)).toBe('from second')
+        expect(chosen(reopened)).toEqual(['first', 'second'])
+      } finally {
+        await second.ctx.fiber.dispose()
+      }
+    } catch (error) {
+      rmSync(dir, { recursive: true, force: true })
+      throw error
+    }
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('starts a fork on the agent its parent had chosen, with an external session of its own to open', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-acp-agents-'))
+    writeFileSync(join(dir, 'first.json'), JSON.stringify({ turns: [{ updates: [chunk('from first')] }], resumable: true }))
+    writeFileSync(join(dir, 'second.json'), JSON.stringify({ turns: [{ updates: [chunk('from second')] }], resumable: true }))
+    const config: Partial<acp.Config> = { agents: { first: entry(dir, 'first', []), second: entry(dir, 'second', ['--second']) } }
+    const h = await harness([], config, { commands: true, bare: true })
+    try {
+      const agent = await run(h, 'one')
+      expect((await command(h, agent, '/acp-agent second'))?.result).toMatchObject({ kind: 'success' })
+      const fork = h.ctx.sessions.fork(agent.session)
+      // The choice is not a binding to an external session: the fork inherits the one and opens none of the other.
+      expect(recordedAgent(fork)).toBe('second')
+      expect(recordedBinding(fork)).toBeUndefined()
+    } finally {
+      await h.ctx.fiber.dispose()
+      dispose(h)
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('continues, for a log that records no choice, with the agent its binding was made to', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-acp-agents-'))
+    writeFileSync(join(dir, 'first.json'), JSON.stringify({ turns: [{ updates: [chunk('from first')] }], resumable: true }))
+    writeFileSync(join(dir, 'second.json'), JSON.stringify({ turns: [{ updates: [chunk('from second')] }], resumable: true }))
+    const config: Partial<acp.Config> = { agents: { first: entry(dir, 'first', []), second: entry(dir, 'second', ['--second']) } }
+    const h = await harness([], config, { bare: true })
+    try {
+      // A log written before any choice was recorded: the binding alone says which agent the session talked to.
+      const handle = await h.ctx.agentLoop.createAgent(h.ctx, {
+        sessionId: SessionId('acp'),
+        meta: { cwd: h.dir },
+        seed: [{
+          type: 'acp/session',
+          seq: 0,
+          time: 0,
+          data: { sessionId: 'external-1', reached: 'new', command: process.execPath, args: [fakeAgent, '--second'], protocol: 1, cwd: h.dir },
+        }],
+      })
+      handle.agent.followup(say('one'))
+      await waitForIdle(h.ctx, handle.agent)
+      expect(replies(handle.agent).at(-1)).toBe('from second')
+      expect(of(handle.agent, 'acp/agent').map(event => (event as { data: { agent: string } }).data.agent)).toEqual(['second'])
+    } finally {
+      await h.ctx.fiber.dispose()
+      dispose(h)
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('starts on the default when the log names an agent the row no longer drives', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-acp-agents-'))
+    writeFileSync(join(dir, 'first.json'), JSON.stringify({ turns: [{ updates: [chunk('from first')] }], resumable: true }))
+    const config: Partial<acp.Config> = { agents: { first: entry(dir, 'first', []) } }
+    const h = await harness([], config, { bare: true })
+    try {
+      // A record left by a composition that drove another agent: it names nobody here, and no session was ever bound.
+      const agent = h.ctx.agentLoop.create(SessionId('acp'), {}, { cwd: h.dir })
+      agent.session.append('acp/agent', { agent: 'ghost' })
+      agent.followup(say('one'))
+      await waitForIdle(h.ctx, agent)
+      expect(replies(agent)).toEqual(['from first'])
+      // The turn ran on the default, and the log now records that.
+      expect(agent.session.events.filter(event => event.type === 'acp/agent').map(event => (event as { data: { agent: string } }).data.agent))
+        .toEqual(['ghost', 'first'])
+    } finally {
+      await h.ctx.fiber.dispose()
+      dispose(h)
+      rmSync(dir, { recursive: true, force: true })
     }
   })
 
