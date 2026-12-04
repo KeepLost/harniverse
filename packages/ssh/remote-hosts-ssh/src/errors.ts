@@ -4,6 +4,7 @@ import type { RemoteHostSshErrorCode } from './types.ts'
 const messages: Record<RemoteHostSshErrorCode, string> = {
   INVALID_CONFIG: 'Invalid SSH configuration', INVALID_ARGUMENT: 'Invalid SSH operation argument',
   HOST_KEY_MISMATCH: 'SSH host key does not match the approved fingerprint',
+  TRANSPORT_UNAVAILABLE: 'The system OpenSSH client is unavailable on this host',
   CONNECT_FAILED: 'SSH connection failed', OPERATION_FAILED: 'SSH operation failed',
   CLOSED: 'SSH connection is closed', ABORTED: 'SSH operation aborted',
   TIMED_OUT: 'SSH operation timed out', LIMIT_EXCEEDED: 'SSH result exceeds the configured byte limit',

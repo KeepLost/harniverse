@@ -32,12 +32,12 @@ headless 通过已挂载的文件系统提供方记录和检查 Session cwd。�
 
 ## 远程主机部署与同步
 
-本地 remote-host 协调器通过部署中主机视图的有界 `progress` 字段报告每个部署步骤。阶段从产物检查推进到上传——这是唯一携带按文件 `current`/`total` 计数的阶段，其余阶段一律为 `1`/`1`——随后是校验、远端授权、远端进程启动与回环隧道，最后结束于设置与凭据同步。值绝不包含命令输出或秘密数据。
+本地 remote-host 协调器通过部署中主机视图的有界 `progress` 字段报告每个部署步骤。阶段从产物检查推进到上传——这是唯一携带按文件 `current`/`total` 计数的阶段，其余阶段一律为 `1`/`1`——随后是校验、远端授权、远端进程启动与回环隧道，最后结束于设置与凭据同步；版本更替会加入远端重启与旧版本清理。值绝不包含命令输出或秘密数据。
 
 ```ts type-equiv
 /** The operation currently keeping a remote host in the deploying state. */
 type RemoteHostProgressPhase = 'checking-artifact' | 'uploading' | 'verifying' | 'authorizing'
-  | 'starting' | 'forwarding' | 'synchronizing'
+  | 'starting' | 'forwarding' | 'synchronizing' | 'restarting' | 'cleaning'
 ```
 
 ```ts type-equiv
@@ -48,6 +48,8 @@ interface RemoteHostProgress {
   total: number
 }
 ```
+
+已建立的会话掉线后进入 `reconnecting` 状态，协调器按其配置的节奏重试。运行着与本地制品不同 release 的运行时在空闲时被重启，在忙碌时通过 `updateAvailable` 报告；`upgrade` 按请求执行该重启。协调器通过 `installArtifact` 安装主机本地的远程服务端制品，并通过 `listSshConfigHosts` 列出操作者的 OpenSSH 客户端主机；主机可选择系统 OpenSSH 客户端及跳板机，详见[传输 README](../../packages/ssh/remote-hosts-ssh/README.md#transports)。
 
 同步发送完整的仅限 Host 物化设置快照（`ctx.settings.materialize(ns)`，owner 钩子解析诸如环境凭据引用之类的主机环境事实），并经凭据服务解析 schema 选中的凭据引用；主机进程环境绝不复制，超出可引用密钥形态的提供方原生凭据体系也不会跨过该边界。远端凭据存储是当前连接协调方的镜像而非独占租约：重连或后继协调方呈上不同会话密钥即接管镜像，并由其完整快照重建，因此崩溃的协调方绝不会把后来的实例锁在远端 home 之外。部署、授权与同步的完整契约见[协调器 README](../../packages/ssh/remote-hosts/README.md)。
 
@@ -229,9 +231,44 @@ authentication(id: RemoteHostId): unknown
  * @returns read-only active mapping descriptions.
  */
 reverseMappings(id: RemoteHostId): readonly ActiveReverseMapping[]
+
+/**
+ * List the concrete `Host` aliases of an OpenSSH client configuration.
+ * @param config - client configuration file; defaults to the operator's `~/.ssh/config`.
+ * @returns resolved aliases sorted by name; empty when the file does not exist.
+ */
+listSshConfigHosts(config?: string): Promise<SshConfigHost[]>
+
+/**
+ * Verify one remote-server artifact and install it under the local artifacts root,
+ * replacing a previous artifact for the same platform and architecture.
+ * @param input - host-local artifact directory or archive.
+ * @returns the installed artifact's target, version, and digest.
+ */
+installArtifact(input: InstallArtifactInput): Promise<InstalledArtifact>
+
+/**
+ * Open the host's native file chooser seeded at the operator's downloads directory.
+ * Serves the `native` interaction only; clients route through `keyFilePicker` first.
+ * @returns the picked file's host-local path, or nothing when cancelled.
+ */
+pickArtifactFile(): Promise<PickKeyFileResult>
+
+/**
+ * Restart an idle connected remote runtime into the locally installed artifact's release.
+ * @param id - local registry identity of the host.
+ * @returns the reconnected host view.
+ */
+upgrade(id: RemoteHostId): Promise<RemoteHostView>
+
+/**
+ * Forget this coordinator's grant on the remote runtime and disconnect.
+ * @param id - local registry identity of the host.
+ */
+revoke(id: RemoteHostId): Promise<void>
 ```
 
-Source: [`packages/ssh/remote-hosts/src/types.ts:156`](../../packages/ssh/remote-hosts/src/types.ts)
+Source: [`packages/ssh/remote-hosts/src/types.ts:205`](../../packages/ssh/remote-hosts/src/types.ts)
 
 <a id="ctxremotehostssh--remotehostsshprovider"></a>
 
@@ -258,7 +295,7 @@ open(config: RemoteHostSshConfig, authentication: RemoteHostSshAuthentication, s
 verify(config: RemoteHostSshTarget, authentication: RemoteHostSshAuthentication, command: string, signal?: AbortSignal): Promise<RemoteHostSshVerification>
 ```
 
-Source: [`packages/ssh/remote-hosts-ssh/src/types.ts:88`](../../packages/ssh/remote-hosts-ssh/src/types.ts)
+Source: [`packages/ssh/remote-hosts-ssh/src/types.ts:110`](../../packages/ssh/remote-hosts-ssh/src/types.ts)
 
 <a id="ctxremoteruntime--remoteruntime"></a>
 
@@ -267,10 +304,19 @@ Source: [`packages/ssh/remote-hosts-ssh/src/types.ts:88`](../../packages/ssh/rem
 Remote control provider. Browser and SSH connections never own its decrypted lifetime.
 
 ```ts cordis-catalog
-/** Report lock state and process identity without credential names or values.
+/** Report lock state, agent activity, release, and process identity without credential names or values.
  * @returns the current runtime status.
  */
 @Remote({ requiredCapability: 'harniverse.observe' }) status(): RemoteRuntimeStatus
+
+/** Forget one coordinator grant of this home, so its holder can no longer authenticate here.
+ * @param name - deterministic `remote-host-<id>` grant name.
+ * @returns whether a grant existed and was revoked.
+ */
+@Remote({ requiredCapability: 'harniverse.administer' }) async revokeGrant(name: string): Promise<boolean>
+
+/** Ask the composing app to stop through its graceful path once this response is on the wire. */
+@Remote({ requiredCapability: 'harniverse.administer' }) shutdown(): void
 
 /** Adopt the coordinator's session key: a repeat is a no-op, a different key takes over the stored mirror.
  * @param key - canonical base64url encoding of 32 random bytes from the local authority.
@@ -291,7 +337,7 @@ Remote control provider. Browser and SSH connections never own its decrypted lif
 assertUnlocked(): void
 ```
 
-Source: [`packages/ssh/remote-runtime/src/index.ts:44`](../../packages/ssh/remote-runtime/src/index.ts)
+Source: [`packages/ssh/remote-runtime/src/index.ts:59`](../../packages/ssh/remote-runtime/src/index.ts)
 
 <a id="ctxssh--sshconnection"></a>
 
@@ -331,16 +377,33 @@ Source: [`packages/ssh/ssh/src/index.ts:56`](../../packages/ssh/ssh/src/index.ts
 
 #### `remote-runtime/ownerless` — emit
 
-Emitted once per starvation episode when no owner RPC arrived within the configured exit window; a later owner contact re-arms the next one.
+Emitted once per starvation episode when no owner RPC arrived within the configured exit window and no agent is running; a later owner contact re-arms the next one.
 
 ```ts cordis-catalog
 /**
  * Emitted once per starvation episode when no owner RPC arrived within the
- * configured exit window; a later owner contact re-arms the next one.
+ * configured exit window and no agent is running; a later owner contact
+ * re-arms the next one.
  * @mode emit
  */
 'remote-runtime/ownerless'(): void
 ```
 
-Source: [`packages/ssh/remote-runtime/src/index.ts:36`](../../packages/ssh/remote-runtime/src/index.ts)
+Source: [`packages/ssh/remote-runtime/src/index.ts:43`](../../packages/ssh/remote-runtime/src/index.ts)
+
+<a id="remote-runtimeshutdown--emit"></a>
+
+#### `remote-runtime/shutdown` — emit
+
+Emitted after an authorized owner asked the runtime to stop.
+
+```ts cordis-catalog
+/**
+ * Emitted after an authorized owner asked the runtime to stop.
+ * @mode emit
+ */
+'remote-runtime/shutdown'(): void
+```
+
+Source: [`packages/ssh/remote-runtime/src/index.ts:48`](../../packages/ssh/remote-runtime/src/index.ts)
 <!-- END GENERATED cordis-surface -->

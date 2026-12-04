@@ -1,0 +1,94 @@
+# Build the remote-server artifacts the remote-hosts coordinator deploys: one sealed
+# native directory per platform and architecture. Cross-compilation is unsupported,
+# so every target builds on its own runner and embeds that runner's Node.
+# Every run boots its artifact with the app's smoke test and installs its own
+# archive and directory through the coordinator's installer, so an uploaded file
+# is exactly what starts and what `installArtifact` accepts.
+# A pull request that touches the server proves the build; a release tag or a
+# manual dispatch produces the artifacts operators download from the run.
+name: Remote Server Artifacts
+
+on:
+  pull_request:
+    paths:
+      - 'apps/remote-server/**'
+      - 'scripts/build-remote-server.ts'
+      - 'packages/ssh/remote-hosts/src/artifact.ts'
+      - 'packages/ssh/remote-hosts/src/install.ts'
+      - '.github/workflows/remote-server-artifacts.yml'
+  push:
+    tags: ['harniverse-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PRIMARY_NODE_VERSION: '24'
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: linux-x64
+          - runner: macos-15
+            target: darwin-arm64
+          - runner: macos-15-intel
+            target: darwin-x64
+          - runner: windows-2025
+            target: win32-x64
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v5
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.PRIMARY_NODE_VERSION }}
+
+      - name: Install (immutable)
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the sealed artifact
+        shell: bash
+        run: pnpm run build:remote-server --output "dist/remote-server/${{ matrix.target }}"
+
+      - name: Boot the built artifact
+        shell: bash
+        env:
+          DSH_REMOTE_ARTIFACT: ${{ github.workspace }}/dist/remote-server/${{ matrix.target }}
+        run: pnpm exec vitest run apps/remote-server/tests/built-smoke.spec.ts
+
+      - name: Pack the archive and install both forms as the coordinator does
+        shell: bash
+        run: |
+          tar -czf "remote-server-${{ matrix.target }}.tar.gz" -C dist/remote-server "${{ matrix.target }}"
+          node --import tsx --input-type=module -e "
+            import { resolve } from 'node:path'
+            import { installArtifact } from './packages/ssh/remote-hosts/src/install.ts'
+            const archive = await installArtifact(resolve('dist/installed'), resolve('remote-server-${{ matrix.target }}.tar.gz'))
+            const directory = await installArtifact(resolve('dist/installed'), resolve('dist/remote-server/${{ matrix.target }}'))
+            if (archive.digest !== directory.digest) throw new Error('the archive and the directory seal differently')
+            console.log('installed', JSON.stringify(archive))
+          "
+
+      - name: Upload the artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: remote-server-${{ matrix.target }}
+          path: remote-server-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'pull_request' && 7 || 90 }}

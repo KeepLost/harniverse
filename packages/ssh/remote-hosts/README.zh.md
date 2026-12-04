@@ -6,7 +6,7 @@
 
 ## 配置与所有权
 
-`artifactsRoot` 必须是本地绝对目录，包含按 `linux-x64`、`linux-arm64`、`darwin-x64`、`darwin-arm64`、`win32-x64`、`win32-arm64` 命名的原生产物目录。所选目录必须包含[远程服务器产物](../../../apps/remote-server/README.md#artifact-and-build-commands)，包括清单与摘要；只需准备实际使用的平台。`dshHome` 覆盖本地注册表目录，否则采用标准 `DSH_HOME` 解析。`startupTimeoutMs` 默认 60000，`requestTimeoutMs` 默认 30000，两者均为不超过 2147483647 的正整数。`heartbeatIntervalMs`（默认 10000）设置已连接会话对远端运行时无主退出窗口的 `status` 保活周期。
+`artifactsRoot` 必须是本地绝对目录，包含按 `linux-x64`、`linux-arm64`、`darwin-x64`、`darwin-arm64`、`win32-x64`、`win32-arm64` 命名的原生产物目录。所选目录必须包含[远程服务器产物](../../../apps/remote-server/README.md#artifact-and-build-commands)，包括清单与摘要；只需准备实际使用的平台。`dshHome` 覆盖本地注册表目录，否则采用标准 `DSH_HOME` 解析。`startupTimeoutMs` 默认 60000，`requestTimeoutMs` 默认 30000，两者均为不超过 2147483647 的正整数。`heartbeatIntervalMs`（默认 10000）设置已连接会话对远端运行时无主退出窗口的 `status` 保活周期。`reconnectDelaysMs`（默认从 1s 到 60s 共十次）规定已建立会话掉线后的重试节奏；时间表用尽即停止重试。
 
 本地 `remote-hosts.json` 格式为 `{ version: 1, hosts: HostRecord[] }`，主机 ID 是带品牌类型的 UUID `RemoteHostId`。文件只保存主机配置和凭据引用，不保存凭据值或连接状态。组合应用负责独占本地 Harness home；注册表写入串行化，通过私有临时文件原子重命名提交。主机操作按 ID 排队，不锁住其他主机。外部修改注册表后应重新加载插件。
 
@@ -14,11 +14,11 @@
 
 ## 管理 API
 
-Remote 命名空间为 `remoteHosts`。`list()` 与 `keyFilePicker()` 要求 `harniverse.observe`；`upsert(input)`、`removeHost(id)`、`verify(input)`、`pickKeyFile()`、`listKeyFiles(input)`、`connect(input)`、`disconnect(id)` 要求 `harniverse.administer`。正常授权的本地所有者可调用这些方法。即使界面正在显示远程工作区，管理请求也必须始终发往原始本地主机。
+Remote 命名空间为 `remoteHosts`。`list()`、`keyFilePicker()` 与 `listSshConfigHosts(config?)` 要求 `harniverse.observe`；`upsert(input)`、`removeHost(id)`、`verify(input)`、`pickKeyFile()`、`listKeyFiles(input)`、`connect(input)`、`disconnect(id)`、`upgrade(id)`、`revoke(id)`、`installArtifact(input)` 与 `pickArtifactFile()` 要求 `harniverse.administer`。正常授权的本地所有者可调用这些方法。即使界面正在显示远程工作区，管理请求也必须始终发往原始本地主机。
 
 `removeHost` 是本地 `ctx.remoteHosts.remove(id)` 方法导出的 Remote 名称。Client Gateway 的命名空间 Service 自身用 `remove` 卸载方法，因此同名 Remote 方法无法挂载。
 
-`upsert` 完整替换主机配置。创建时省略 `id`，编辑时保留返回的 ID。默认值为 `port: 22`、`reverseMappings: []`、`storeCredentials: false`。已连接主机必须先断开再编辑。必填字段为 `name`、`host`、`username`、`fingerprint`、`platform`（`linux`、`darwin`、`win32`）、`architecture`（`x64`、`arm64`）、`authentication`；未知字段被拒绝。
+`upsert` 完整替换主机配置。创建时省略 `id`，编辑时保留返回的 ID。默认值为 `port: 22`、`reverseMappings: []`、`storeCredentials: false`。已连接主机必须先断开再编辑。必填字段为 `name`、`host`、`username`、`fingerprint`、`platform`（`linux`、`darwin`、`win32`）、`architecture`（`x64`、`arm64`）、`authentication`。两个可选字段选择 SSH 客户端：`transport`（`ssh2`，默认；或 `openssh`，即系统 OpenSSH 客户端，需要密钥或 agent 登录）与 `proxyJump`（`[user@]host[:port]`，仅由系统客户端到达）。未知字段被拒绝。
 
 认证形式为 `{ kind: "password", passwordRef? }`、`{ kind: "key", privateKeyRef?, keyPath?, passphraseRef? }` 或 `{ kind: "agent", socket }`。SSH agent 套接字或 Windows 命名管道必须显式指定。引用名遵守凭据服务的 POSIX 标识符格式。私钥要么是引用内容（`privateKeyRef`），要么是保留在记录上的宿主本地文件路径（`keyPath`）——路径只是普通字符串，因为它指向 Host 所在机器上的文件，由 Host 在使用时自行读取；提交的秘密二选一：`privateKey` 或 `privateKeyPath`。
 
@@ -63,11 +63,21 @@ Remote 命名空间为 `remoteHosts`。`list()` 与 `keyFilePicker()` 要求 `ha
 
 临时登录先不带 `secrets` 调用 upsert，再调用 `connect({ id, secrets: { kind: "password", password }, storeCredentials: false })`。`connect({ id })` 解析已保存引用。`connect` 中显式设置 `storeCredentials: true` 会在连接前保存提交的凭据。并发连接合并，首次受理的参数生效；已连接时再次 connect 会重新同步设置和凭据。Upsert 拒绝未获存储同意的 secrets，不会悄悄保留或丢弃。
 
-`list()` 返回配置，以及 `state`（`offline`、`connecting`、`deploying`、`connected`、`error`）、可选的固定脱敏 `error`，以及——仅在 `state` 为 `deploying` 时——可选的有界 `progress`（`{ phase, current, total }`），指名当前部署步骤；`uploading` 携带按文件的计数，其余阶段一律为 `1`/`1`，且值绝不包含命令输出或秘密数据。UI 轮询进度；不返回本地隧道端口或访问令牌，不发出未类型化事件。
+`list()` 返回配置，以及 `state`（`offline`、`connecting`、`deploying`、`connected`、`error`）、可选的固定脱敏 `error`，以及——仅在 `state` 为 `deploying` 时——可选的有界 `progress`（`{ phase, current, total }`），指名当前部署步骤；`uploading` 携带按文件的计数，其余阶段一律为 `1`/`1`，且值绝不包含命令输出或秘密数据。`reconnecting` 出现在已建立的连接掉线之后；`updateAvailable: true` 标记运行着与本地制品不同 release 的已连接运行时；`restarting` 与 `cleaning` 阶段属于版本更替。UI 轮询进度；不返回本地隧道端口或访问令牌，不发出未类型化事件。
+
+### 连续性、版本与制品
+
+已建立的会话掉线后进入 `reconnecting`，按 `reconnectDelaysMs` 以已保存的登录重试；此间发出的请求最多等待一个 `requestTimeoutMs`。部署、登录或主机密钥问题以其自身的诊断结束重试，`disconnect` 亦可将其停止。建立阶段的失败直接报告原因——`CONNECT_FAILED`，系统客户端缺失时为 `TRANSPORT_UNAVAILABLE`——不进行重试。
+
+附着时，运行时报告的 release 与本地制品比对。运行着其他 release 的空闲运行时会被停止、清理并重新部署，然后会话才附着；忙碌的运行时保持不动，视图报告 `updateAvailable: true`。`upgrade(id)` 把空闲的已连接运行时重启到本地已安装的 release：忙碌的运行时以 `REMOTE_BUSY` 拒绝并保留会话，反向映射与心跳在重启后依然有效。运行时通过其自身的 `shutdown` 请求停止；早于该请求的运行时由其经验证的 Node 发送信号结束。`revoke(id)` 让运行时忘记本协调器的授权并断开连接；从未部署过的主机无可撤销。
+
+`installArtifact({ path })` 校验一份主机本地的制品——`<platform>-<arch>` 目录，或恰好包含一个该目录的 `.tar`、`.tgz`、`.tar.gz` 压缩包——并在 `artifactsRoot` 下原子替换该目标。压缩包在解压前先被列出并限制大小（`INVALID_ARTIFACT_SOURCE`），解压出的文件树必须与自身清单一致（`INVALID_ARTIFACT`）。`pickArtifactFile()` 是原生文件选择器的一半，起始目录为操作者的下载目录。`Remote Server Artifacts` 工作流为每个发布 tag 构建这些压缩包；本地构建命令为 `pnpm run build:remote-server --output <dir>/<platform>-<arch>`。
+
+`listSshConfigHosts(config?)` 列出 OpenSSH 客户端配置——默认为操作者的 `~/.ssh/config`——中的具体 `Host` 别名，以及客户端自行解析出的地址、端口、用户、身份文件与跳板机，供管理界面将其采纳为主机记录。协调器自身的连接从不读取该文件；只有系统客户端的跳板一跳会使用它。
 
 ## 部署、认证与同步
 
-传输前验证清单摘要、平台、架构、路径、每个本地文件的哈希和可移植树内链接。链接物化为已校验的普通文件树，避免依赖 Windows 符号链接权限。上传写入私有随机暂存目录，验证全部成功后才成为 `server/releases/<manifest-digest>`。现有发布目录也重新验证，并拒绝额外文件；不执行或复用不完整暂存目录。所选产物目录不存在时，需要它的连接以 `ARTIFACT_NOT_FOUND` 失败；存在但检验不过时以 `INVALID_ARTIFACT` 失败。Host 只记录被吞原因的错误名与错误码——绝不记录消息——使面向操作者的失败文案停留在封闭的 reason 上。部署随推进通过视图的 `progress` 字段发布当前步骤：`checking-artifact`、`uploading`（按文件计数）、`verifying`、`authorizing`（bootstrap 授权）、`starting`、`forwarding`（回环隧道）与 `synchronizing`（设置与凭据）。
+传输前验证清单摘要、平台、架构、路径、每个本地文件的哈希和可移植树内链接。链接物化为已校验的普通文件树，避免依赖 Windows 符号链接权限。上传写入私有随机暂存目录，验证全部成功后才成为 `server/releases/<manifest-digest>`。现有发布目录也重新验证，并拒绝额外文件；不执行或复用不完整暂存目录。所选产物目录不存在时，需要它的连接以 `ARTIFACT_NOT_FOUND` 失败；存在但检验不过时以 `INVALID_ARTIFACT` 失败。Host 只记录被吞原因的错误名与错误码——绝不记录消息——使面向操作者的失败文案停留在封闭的 reason 上。部署随推进通过视图的 `progress` 字段发布当前步骤：`checking-artifact`、`uploading`（按文件计数）、`verifying`、`authorizing`（bootstrap 授权）、`starting`、`forwarding`（回环隧道）与 `synchronizing`（设置与凭据）。 在管理上禁止 TCP 转发的服务器经由 exec 通道获得同一条隧道：每个被代理的套接字都在已部署 release 的 Node 上运行一个标准流桥。
 
 运行复制的 Node 前，Linux 使用 `sha256sum`，macOS 使用 `shasum -a 256`，Windows 使用 PowerShell `Get-FileHash`。随后由已验证的 Node 校验完整传输树并恢复执行位。原生哈希命令失败即中止。远端不需要源码、全局 Node、包管理器或依赖安装。原生哈希工具及可信私有路径祖先是前提；可在执行过程中替换文件的同用户攻击者不在此信任边界内。
 
@@ -117,4 +127,4 @@ node_modules/.bin/tsx packages/ssh/remote-hosts/build-typert.ts
 - 共享锁文件、Host 聚合、源码别名、bundle、根构建、目录及中央 Agent Note 注册由外部集成负责，本次包级交付不修改这些文件。
 - 本地凭据存储安全由选定的可写提供者负责。远端加密提供者拒绝 `set`，不能直接充当本地可写权威库；如需本地加密写入，必须提供单独实现。
 - 真实 macOS/Windows OpenSSH 部署和断线持久性必须在相应原生主机验证。Windows CIM 后台启动受账户策略影响；包测试不能证明这些平台保证或所有平台的完整产物启动。
-- 没有自动重连、实时设置订阅、远程升级/重启、授权撤销、凭据垃圾回收或旧发布清理。显式 connect 执行同步；活动进程继续使用其正在运行的版本。
+- 重连与升级都会重新发送完整的同步；设置不做实时订阅，被替换的协调器凭据引用不做垃圾回收。

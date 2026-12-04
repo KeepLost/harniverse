@@ -2358,6 +2358,35 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'id', description: 'local registry identity of the host.' }],
         returns: 'read-only active mapping descriptions.',
       },
+      {
+        signature: 'listSshConfigHosts(config?: string): Promise<SshConfigHost[]>',
+        description: 'List the concrete `Host` aliases of an OpenSSH client configuration.',
+        parameters: [{ name: 'config', description: 'client configuration file; defaults to the operator\'s `~/.ssh/config`.' }],
+        returns: 'resolved aliases sorted by name; empty when the file does not exist.',
+      },
+      {
+        signature: 'installArtifact(input: InstallArtifactInput): Promise<InstalledArtifact>',
+        description: 'Verify one remote-server artifact and install it under the local artifacts root, replacing a previous artifact for the same platform and architecture.',
+        parameters: [{ name: 'input', description: 'host-local artifact directory or archive.' }],
+        returns: 'the installed artifact\'s target, version, and digest.',
+      },
+      {
+        signature: 'pickArtifactFile(): Promise<PickKeyFileResult>',
+        description: 'Open the host\'s native file chooser seeded at the operator\'s downloads directory. Serves the `native` interaction only; clients route through `keyFilePicker` first.',
+        parameters: [],
+        returns: 'the picked file\'s host-local path, or nothing when cancelled.',
+      },
+      {
+        signature: 'upgrade(id: RemoteHostId): Promise<RemoteHostView>',
+        description: 'Restart an idle connected remote runtime into the locally installed artifact\'s release.',
+        parameters: [{ name: 'id', description: 'local registry identity of the host.' }],
+        returns: 'the reconnected host view.',
+      },
+      {
+        signature: 'revoke(id: RemoteHostId): Promise<void>',
+        description: 'Forget this coordinator\'s grant on the remote runtime and disconnect.',
+        parameters: [{ name: 'id', description: 'local registry identity of the host.' }],
+      },
     ],
   },
   {
@@ -2386,9 +2415,20 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     methods: [
       {
         signature: '@Remote({ requiredCapability: \'harniverse.observe\' }) status(): RemoteRuntimeStatus',
-        description: 'Report lock state and process identity without credential names or values.',
+        description: 'Report lock state, agent activity, release, and process identity without credential names or values.',
         parameters: [],
         returns: 'the current runtime status.',
+      },
+      {
+        signature: '@Remote({ requiredCapability: \'harniverse.administer\' }) async revokeGrant(name: string): Promise<boolean>',
+        description: 'Forget one coordinator grant of this home, so its holder can no longer authenticate here.',
+        parameters: [{ name: 'name', description: 'deterministic `remote-host-<id>` grant name.' }],
+        returns: 'whether a grant existed and was revoked.',
+      },
+      {
+        signature: '@Remote({ requiredCapability: \'harniverse.administer\' }) shutdown(): void',
+        description: 'Ask the composing app to stop through its graceful path once this response is on the wire.',
+        parameters: [],
       },
       {
         signature: '@Remote({ requiredCapability: \'harniverse.administer\' }) async unlock(key: string): Promise<void>',
@@ -4770,8 +4810,16 @@ export const EVENT_API: readonly EventApiEntry[] = [
     name: 'remote-runtime/ownerless',
     mode: 'emit',
     signature: '\'remote-runtime/ownerless\'(): void',
-    summary: 'Emitted once per starvation episode when no owner RPC arrived within the configured exit window; a later owner contact re-arms the next one.',
-    description: 'Emitted once per starvation episode when no owner RPC arrived within the configured exit window; a later owner contact re-arms the next one.',
+    summary: 'Emitted once per starvation episode when no owner RPC arrived within the configured exit window and no agent is running; a later owner contact re-arms the next one.',
+    description: 'Emitted once per starvation episode when no owner RPC arrived within the configured exit window and no agent is running; a later owner contact re-arms the next one.',
+    parameters: [],
+  },
+  {
+    name: 'remote-runtime/shutdown',
+    mode: 'emit',
+    signature: '\'remote-runtime/shutdown\'(): void',
+    summary: 'Emitted after an authorized owner asked the runtime to stop.',
+    description: 'Emitted after an authorized owner asked the runtime to stop.',
     parameters: [],
   },
   {
@@ -6288,7 +6336,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'HostConfig',
-    declaration: 'export interface HostConfig {\n    name: string;\n    host: string;\n    port: number;\n    username: string;\n    fingerprint: string;\n    platform: RemotePlatform;\n    architecture: RemoteArchitecture;\n    dshHome?: string;\n    authentication: HostAuthentication;\n    reverseMappings: ReverseMapping[];\n}',
+    declaration: 'export interface HostConfig {\n    name: string;\n    host: string;\n    port: number;\n    username: string;\n    fingerprint: string;\n    platform: RemotePlatform;\n    architecture: RemoteArchitecture;\n    dshHome?: string;\n    authentication: HostAuthentication;\n    reverseMappings: ReverseMapping[];\n    transport?: SshTransport;\n    proxyJump?: string;\n}',
   },
   {
     name: 'HostDescription',
@@ -6345,6 +6393,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'InboxTarget',
     declaration: 'export type InboxTarget = \'next-turn\' | \'next-step\';',
+  },
+  {
+    name: 'InstallArtifactInput',
+    declaration: 'export interface InstallArtifactInput {\n    path: string;\n}',
+  },
+  {
+    name: 'InstalledArtifact',
+    declaration: 'export interface InstalledArtifact {\n    platform: RemotePlatform;\n    architecture: RemoteArchitecture;\n    version: string;\n    digest: string;\n}',
   },
   {
     name: 'InteractionPrompt',
@@ -7240,7 +7296,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'RemoteHostProgressPhase',
-    declaration: 'export type RemoteHostProgressPhase = \'checking-artifact\' | \'uploading\' | \'verifying\' | \'authorizing\' | \'starting\' | \'forwarding\' | \'synchronizing\';',
+    declaration: 'export type RemoteHostProgressPhase = \'checking-artifact\' | \'uploading\' | \'verifying\' | \'authorizing\' | \'starting\' | \'forwarding\' | \'synchronizing\' | \'restarting\' | \'cleaning\';',
   },
   {
     name: 'RemoteHostSshAuthentication',
@@ -7248,11 +7304,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'RemoteHostSshConfig',
-    declaration: 'export interface RemoteHostSshConfig extends RemoteHostSshTarget {\n    fingerprint: string;\n}',
+    declaration: 'export interface RemoteHostSshConfig extends RemoteHostSshTarget {\n    fingerprint: string;\n    transport?: RemoteHostSshTransport;\n    proxyJump?: string;\n}',
   },
   {
     name: 'RemoteHostSshConnection',
-    declaration: 'export interface RemoteHostSshConnection {\n    readonly closed: Promise<void>;\n    readonly signal: AbortSignal;\n    exec(command: string, input?: string | Buffer, signal?: AbortSignal): Promise<RemoteHostSshExecResult>;\n    upload(localPath: string, remotePath: string, signal?: AbortSignal): Promise<void>;\n    readFile(path: string, signal?: AbortSignal): Promise<Buffer>;\n    realpath(path: string, signal?: AbortSignal): Promise<string>;\n    mkdir(path: string, signal?: AbortSignal): Promise<void>;\n    forward(remoteHost: string, remotePort: number, signal?: AbortSignal): Promise<RemoteHostSshForward>;\n    reverse(config: RemoteHostSshReverseConfig, signal?: AbortSignal): Promise<RemoteHostSshForward>;\n    dispose(): Promise<void>;\n}',
+    declaration: 'export interface RemoteHostSshConnection {\n    readonly closed: Promise<void>;\n    readonly signal: AbortSignal;\n    exec(command: string, input?: string | Buffer, signal?: AbortSignal): Promise<RemoteHostSshExecResult>;\n    upload(localPath: string, remotePath: string, signal?: AbortSignal): Promise<void>;\n    readFile(path: string, signal?: AbortSignal): Promise<Buffer>;\n    realpath(path: string, signal?: AbortSignal): Promise<string>;\n    mkdir(path: string, signal?: AbortSignal): Promise<void>;\n    forward(remoteHost: string, remotePort: number, signal?: AbortSignal, options?: RemoteHostSshForwardOptions): Promise<RemoteHostSshForward>;\n    reverse(config: RemoteHostSshReverseConfig, signal?: AbortSignal): Promise<RemoteHostSshForward>;\n    dispose(): Promise<void>;\n}',
   },
   {
     name: 'RemoteHostSshExecResult',
@@ -7263,6 +7319,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface RemoteHostSshForward {\n    readonly port: number;\n    close(): Promise<void>;\n}',
   },
   {
+    name: 'RemoteHostSshForwardOptions',
+    declaration: 'export interface RemoteHostSshForwardOptions {\n    bridge?: string;\n}',
+  },
+  {
     name: 'RemoteHostSshReverseConfig',
     declaration: 'export interface RemoteHostSshReverseConfig {\n    remotePort?: number;\n    localHost: string;\n    localPort: number;\n}',
   },
@@ -7271,16 +7331,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface RemoteHostSshTarget {\n    host: string;\n    port?: number;\n    username: string;\n}',
   },
   {
+    name: 'RemoteHostSshTransport',
+    declaration: 'export type RemoteHostSshTransport = \'ssh2\' | \'openssh\';',
+  },
+  {
     name: 'RemoteHostSshVerification',
     declaration: 'export interface RemoteHostSshVerification {\n    fingerprint: string;\n    output: string;\n}',
   },
   {
     name: 'RemoteHostState',
-    declaration: 'export type RemoteHostState = \'offline\' | \'connecting\' | \'deploying\' | \'connected\' | \'error\';',
+    declaration: 'export type RemoteHostState = \'offline\' | \'connecting\' | \'deploying\' | \'connected\' | \'reconnecting\' | \'error\';',
   },
   {
     name: 'RemoteHostView',
-    declaration: 'export interface RemoteHostView extends HostRecord {\n    state: RemoteHostState;\n    error?: string;\n    progress?: RemoteHostProgress;\n}',
+    declaration: 'export interface RemoteHostView extends HostRecord {\n    state: RemoteHostState;\n    error?: string;\n    progress?: RemoteHostProgress;\n    updateAvailable?: boolean;\n}',
   },
   {
     name: 'RemotePlatform',
@@ -7288,7 +7352,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'RemoteRuntimeStatus',
-    declaration: 'export interface RemoteRuntimeStatus {\n    locked: boolean;\n    bootId: string;\n    platform: string;\n    arch: string;\n}',
+    declaration: 'export interface RemoteRuntimeStatus {\n    locked: boolean;\n    bootId: string;\n    platform: string;\n    arch: string;\n    busy: boolean;\n    release?: string;\n}',
   },
   {
     name: 'ReplayEnvelope',
@@ -8093,6 +8157,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SpillSource',
     declaration: 'export interface SpillSource {\n    toolName: string;\n    callId: CallId;\n    label: string;\n}',
+  },
+  {
+    name: 'SshConfigHost',
+    declaration: 'export interface SshConfigHost {\n    alias: string;\n    host: string;\n    port: number;\n    username: string;\n    identityFiles: string[];\n    proxyJump?: string;\n}',
   },
   {
     name: 'StepDriver',

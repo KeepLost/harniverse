@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
-import type { AuthSecrets, ConnectivityResult, KeyFileListing, KeyFilePicker, ListKeyFilesInput, PickKeyFileResult, RemoteHostId, RemoteHostProgressPhase, RemoteHostView, ReverseMapping, UpsertHostInput } from '@deepseek-ai/dsh-remote-hosts/types'
+import type { AuthSecrets, ConnectivityResult, InstalledArtifact, KeyFileListing, KeyFilePicker, ListKeyFilesInput, PickKeyFileResult, RemoteHostId, RemoteHostProgressPhase, RemoteHostView, ReverseMapping, SshConfigHost, SshTransport, UpsertHostInput } from '@deepseek-ai/dsh-remote-hosts/types'
 import {
   IconChevronDownOutline14, IconCloseOutline16, IconFolderOpenOutline16, IconGlobeOutline14,
 } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -22,6 +22,11 @@ interface RemoteHostsActions {
   openRemote: (id: RemoteHostId) => void | Promise<void>
   disconnect: (id: RemoteHostId) => Promise<RemoteResult<void>>
   remove: (id: RemoteHostId) => Promise<RemoteResult<void>>
+  upgrade: (id: RemoteHostId) => Promise<RemoteResult<RemoteHostView>>
+  revoke: (id: RemoteHostId) => Promise<RemoteResult<void>>
+  installArtifact: (path: string) => Promise<RemoteResult<InstalledArtifact>>
+  pickArtifactFile: () => Promise<RemoteResult<PickKeyFileResult>>
+  listSshConfigHosts: () => Promise<RemoteResult<SshConfigHost[]>>
 }
 
 export type RemoteHostsViewProps =
@@ -42,6 +47,8 @@ type Draft = {
   manualPaste: boolean
   keyPath: string
   remember: boolean
+  transport: SshTransport
+  proxyJump: string
   mappings: ReverseMapping[]
   mappingLocalHost: string
   mappingLocalPort: string
@@ -54,7 +61,8 @@ type Tested = ConnectivityResult
 const initialDraft: Draft = {
   name: '', host: '', port: '22', username: '', platform: 'auto',
   architecture: 'auto', kind: 'password', secret: '', credential: '', manualPaste: false, keyPath: '',
-  remember: true, mappings: [], mappingLocalHost: '127.0.0.1', mappingLocalPort: '3000', mappingOrigin: '',
+  remember: true, transport: 'ssh2', proxyJump: '', mappings: [], mappingLocalHost: '127.0.0.1', mappingLocalPort: '3000',
+  mappingOrigin: '',
 }
 
 /** Fields whose change invalidates a completed connectivity test. */
@@ -65,7 +73,7 @@ function stateLabel(t: RemoteHostsViewProps['t'], state: RemoteHostView['state']
     ? 'stateOffline'
     : state === 'connecting'
       ? 'stateConnecting'
-      : state === 'deploying'
+      : state === 'reconnecting' ? 'stateReconnecting' : state === 'deploying'
         ? 'stateDeploying'
         : state === 'connected' ? 'stateConnected' : 'stateError'
   return t(key)
@@ -79,6 +87,8 @@ const progressLocaleKeys: Record<RemoteHostProgressPhase, Parameters<RemoteHosts
   starting: 'progressStarting',
   forwarding: 'progressForwarding',
   synchronizing: 'progressSynchronizing',
+  restarting: 'progressRestarting',
+  cleaning: 'progressCleaning',
 }
 
 function progressLabel(t: RemoteHostsViewProps['t'], phase: RemoteHostProgressPhase): string {
@@ -86,7 +96,8 @@ function progressLabel(t: RemoteHostsViewProps['t'], phase: RemoteHostProgressPh
 }
 
 export function RemoteHostsView({
-  list, upsert, verify, keyFilePicker, pickKeyFile, listKeyFiles, connect, openRemote, disconnect, remove, t,
+  list, upsert, verify, keyFilePicker, pickKeyFile, listKeyFiles, connect, openRemote, disconnect, remove,
+  upgrade, revoke, installArtifact, pickArtifactFile, listSshConfigHosts, t,
 }: RemoteHostsViewProps) {
   const [hosts, setHosts] = useState<RemoteHostView[]>([])
   const [draft, setDraft] = useState(initialDraft)
@@ -98,6 +109,10 @@ export function RemoteHostsView({
   const [pickerKind, setPickerKind] = useState<KeyFilePicker['kind'] | undefined>()
   const [optionsOpen, setOptionsOpen] = useState(false)
   const [keyBrowserOpen, setKeyBrowserOpen] = useState(false)
+  const [importing, setImporting] = useState(false)
+  const [artifactPath, setArtifactPath] = useState('')
+  const [installed, setInstalled] = useState<InstalledArtifact | undefined>()
+  const [sshHosts, setSshHosts] = useState<SshConfigHost[]>([])
   const keyPathInput = useRef<HTMLInputElement>(null)
   const refreshGeneration = useRef(0)
 
@@ -119,7 +134,8 @@ export function RemoteHostsView({
     void refresh()
     return () => { refreshGeneration.current++ }
   }, [refresh])
-  const connecting = pendingConnect !== undefined || hosts.some(host => host.state === 'connecting' || host.state === 'deploying')
+  const connecting = pendingConnect !== undefined
+    || hosts.some(host => host.state === 'connecting' || host.state === 'deploying' || host.state === 'reconnecting')
   useEffect(() => {
     if (!connecting) return
     const timer = setInterval(() => { void refresh() }, 1_000)
@@ -137,17 +153,46 @@ export function RemoteHostsView({
     return () => { cancelled = true }
   }, [keyFilePicker])
 
-  const withBusy = async (id: string, task: () => Promise<RemoteResult<unknown>>): Promise<void> => {
+  /** Run one host action under the shared busy marker. @returns whether it succeeded. */
+  const withBusy = async (id: string, task: () => Promise<RemoteResult<unknown>>): Promise<boolean> => {
     setBusy(id)
     setError(undefined)
     try {
       const result = await task()
       if (!result.ok) throw new Error(remoteIssue(t, result.error))
       await refresh()
+      return true
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
+      return false
     } finally {
       setBusy(undefined)
+    }
+  }
+
+  /** Adopt the address, port, user, route, and key the OpenSSH client resolves for one alias. */
+  const adoptSshConfig = (alias: string): void => {
+    const entry = sshHosts.find(item => item.alias === alias)
+    if (entry === undefined) return
+    const keyPath = entry.identityFiles[0]
+    setDraft(previous => ({
+      ...previous,
+      // A typed name survives; an empty one takes the alias.
+      name: previous.name === '' ? entry.alias : previous.name,
+      host: entry.host, port: String(entry.port), username: entry.username,
+      transport: 'openssh', proxyJump: entry.proxyJump ?? '',
+      ...(keyPath === undefined ? {} : { kind: 'key' as const, manualPaste: false, keyPath }),
+    }))
+    setTested(undefined)
+  }
+
+  // The operator's client configuration is an optional shortcut: without a readable one the form stays manual.
+  const loadSshConfigHosts = async (): Promise<void> => {
+    try {
+      const result = await listSshConfigHosts()
+      if (result.ok) setSshHosts(result.value)
+    } catch {
+      // The listing is unavailable on this machine; the form stays manual.
     }
   }
 
@@ -187,7 +232,9 @@ export function RemoteHostsView({
     setTested(undefined)
     setOptionsOpen(false)
     setError(undefined)
+    setImporting(false)
     setEditing(true)
+    void loadSshConfigHosts()
   }
 
   const closeEditor = (): void => {
@@ -202,6 +249,9 @@ export function RemoteHostsView({
    * @returns localized copy for the first blocking field, or undefined.
    */
   const draftIssue = (): string | undefined => {
+    // The system client runs without a terminal and reads its jump host from one option value.
+    if (draft.transport === 'openssh' && draft.kind === 'password') return t('errorOpensshPassword')
+    if (draft.transport === 'openssh' && /[\s\\/]/.test(draft.proxyJump)) return t('errorProxyJump')
     if (draft.kind === 'password') return draft.credential === '' ? t('errorPasswordEmpty') : undefined
     if (draft.manualPaste) return draft.secret === '' ? t('errorInlineKeyEmpty') : undefined
     if (draft.keyPath === '') return t('errorKeyPathEmpty')
@@ -294,6 +344,9 @@ export function RemoteHostsView({
       platform: draft.platform === 'auto' ? tested.platform : draft.platform,
       architecture: draft.architecture === 'auto' ? tested.architecture : draft.architecture,
       authentication, reverseMappings: draft.mappings,
+      ...(draft.transport === 'openssh'
+        ? { transport: 'openssh' as const, ...(draft.proxyJump === '' ? {} : { proxyJump: draft.proxyJump }) }
+        : {}),
       ...(draft.remember ? { secrets: submitted, storeCredentials: true } : {}),
     }
     try {
@@ -324,6 +377,45 @@ export function RemoteHostsView({
     closeEditor()
   }
 
+  const openImport = (): void => {
+    setArtifactPath('')
+    setError(undefined)
+    setEditing(false)
+    setImporting(true)
+  }
+
+  const chooseArtifactFile = async (): Promise<void> => {
+    setBusy('pick')
+    setError(undefined)
+    try {
+      const result = await pickArtifactFile()
+      if (!result.ok) {
+        setError(remoteIssue(t, result.error))
+        return
+      }
+      // A cancelled chooser leaves the typed path untouched.
+      if (result.value.path !== undefined) setArtifactPath(result.value.path)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setBusy(undefined)
+    }
+  }
+
+  // The drawer closes only on success: a refused path stays there for another try.
+  const install = async (): Promise<void> => {
+    if (artifactPath === '') {
+      setError(t('artifactPathEmpty'))
+      return
+    }
+    if (!await withBusy('install', async () => {
+      const result = await installArtifact(artifactPath)
+      if (result.ok) setInstalled(result.value)
+      return result
+    })) return
+    setImporting(false)
+  }
+
   const displayedHosts = hosts.map(host =>
     pendingConnect === host.id && (host.state === 'offline' || host.state === 'error')
       ? { ...host, state: 'connecting' as const }
@@ -338,10 +430,16 @@ export function RemoteHostsView({
         <span className={css.headerActions}>
           <button type="button" disabled={busy !== undefined} onClick={() => { void refresh() }}>{t('refresh')}</button>
           <button type="button" disabled={busy !== undefined} onClick={openEditor}>{t('add')}</button>
+          <button type="button" disabled={busy !== undefined} onClick={openImport}>{t('installArtifact')}</button>
         </span>
       </header>
       <div className={css.body}>
         {error ? <p className={css.alert} role="alert">{error}</p> : null}
+        {installed ? (
+          <p className={css.note} role="status">{t('artifactInstalled', {
+            target: `${installed.platform}-${installed.architecture}`, version: installed.version,
+          })}</p>
+        ) : null}
         {hosts.length === 0 && !editing ? <p className={css.note}>{t('empty')}</p> : null}
         {hosts.length > 0 ? (
           <ul className={css.cards}>
@@ -373,9 +471,19 @@ export function RemoteHostsView({
                   ) : null}
                 </div>
                 <div className={css.rowActions}>
-                  {host.state === 'connected'
-                    ? <><button type="button" onClick={() => { void openRemoteHost(host.id) }}>{t('openRemote')}</button><button type="button" disabled={busy === host.id} onClick={() => { void withBusy(host.id, () => disconnect(host.id)) }}>{t('disconnect')}</button></>
+                  {host.state === 'connected' ? (
+                    <>
+                      <button type="button" onClick={() => { void openRemoteHost(host.id) }}>{t('openRemote')}</button>
+                      {host.updateAvailable ? (
+                        <button type="button" disabled={busy !== undefined}
+                          onClick={() => { void withBusy(host.id, () => upgrade(host.id)) }}>{t('upgrade')}</button>
+                      ) : null}
+                    </>
+                  ) : null}
+                  {host.state === 'connected' || host.state === 'reconnecting'
+                    ? <button type="button" disabled={busy === host.id} onClick={() => { void withBusy(host.id, () => disconnect(host.id)) }}>{t('disconnect')}</button>
                     : <button type="button" disabled={busy === host.id || host.state === 'connecting' || host.state === 'deploying'} onClick={() => { void connectHost(host.id) }}>{t('connect')}</button>}
+                  <button type="button" disabled={busy === host.id} onClick={() => { void withBusy(host.id, () => revoke(host.id)) }}>{t('revoke')}</button>
                   <button type="button" disabled={busy === host.id} onClick={() => { void withBusy(host.id, () => remove(host.id)) }}>{t('remove')}</button>
                 </div>
               </li>
@@ -390,6 +498,18 @@ export function RemoteHostsView({
             </header>
             <form className={css.drawerBody} onSubmit={(event) => { event.preventDefault(); void submit() }}>
               <div className={css.formGrid}>
+                {sshHosts.length > 0 ? (
+                  <label htmlFor="remote-host-ssh-config" className={css.wideField}>{t('sshConfigImport')}
+                    <select id="remote-host-ssh-config" value="" onChange={(event) => { adoptSshConfig(event.target.value) }}>
+                      <option value="">{t('sshConfigPlaceholder')}</option>
+                      {sshHosts.map(entry => (
+                        <option key={entry.alias} value={entry.alias}>
+                          {entry.alias} · {entry.username}@{entry.host}:{String(entry.port)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
                 <label htmlFor="remote-host-name">{t('name')}<input id="remote-host-name" required value={draft.name} onChange={(event) => { update('name', event.target.value) }} /></label>
                 <label htmlFor="remote-host-address">{t('host')}<input id="remote-host-address" required value={draft.host} onChange={(event) => { update('host', event.target.value) }} /></label>
                 <label htmlFor="remote-host-port">{t('port')}<input id="remote-host-port" required inputMode="numeric" value={draft.port} onChange={(event) => { update('port', event.target.value) }} /></label>
@@ -437,6 +557,13 @@ export function RemoteHostsView({
                     <div id="remote-host-options" className={css.optionsBody}>
                       <label htmlFor="remote-host-platform">{t('platform')}<select id="remote-host-platform" value={draft.platform} onChange={(event) => { update('platform', event.target.value as Draft['platform']) }}><option value="auto">{t('decideAtConnect')}</option><option value="linux">Linux</option><option value="darwin">macOS</option><option value="win32">Windows</option></select></label>
                       <label htmlFor="remote-host-architecture">{t('architecture')}<select id="remote-host-architecture" value={draft.architecture} onChange={(event) => { update('architecture', event.target.value as Draft['architecture']) }}><option value="auto">{t('decideAtConnect')}</option><option value="x64">x64</option><option value="arm64">arm64</option></select></label>
+                      <label htmlFor="remote-host-transport">{t('transport')}<select id="remote-host-transport" value={draft.transport} onChange={(event) => { update('transport', event.target.value as Draft['transport']) }}><option value="ssh2">{t('transportSsh2')}</option><option value="openssh">{t('transportOpenssh')}</option></select></label>
+                      {draft.transport === 'openssh' ? (
+                        <>
+                          <label htmlFor="remote-host-proxy-jump">{t('proxyJump')}<input id="remote-host-proxy-jump" placeholder={t('proxyJumpPlaceholder')} value={draft.proxyJump} onChange={(event) => { update('proxyJump', event.target.value) }} /></label>
+                          <p className={css.optionsHint}>{t('transportHint')}</p>
+                        </>
+                      ) : null}
                       <p className={css.optionsHint}>{t('optionalHint')}</p>
                     </div>
                   ) : null}
@@ -466,6 +593,36 @@ export function RemoteHostsView({
             <KeyFileBrowser open={keyBrowserOpen} t={t}
               list={path => listKeyFiles(path === undefined ? {} : { path })}
               onPick={adoptKeyFile} onClose={() => { setKeyBrowserOpen(false) }} />
+          </div>
+        ) : null}
+        {importing ? (
+          <div className={css.drawer} role="dialog" aria-label={t('installTitle')}
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape' || busy !== undefined) return
+              event.preventDefault()
+              setImporting(false)
+            }}>
+            <header className={css.drawerHeader}>
+              <span className={css.drawerTitle}>{t('installTitle')}</span>
+              <button type="button" className={css.drawerClose} aria-label={t('close')} title={t('close')} onClick={() => { setImporting(false) }}><IconCloseOutline16 /></button>
+            </header>
+            <form className={css.drawerBody} onSubmit={(event) => { event.preventDefault(); void install() }}>
+              <div className={css.formGrid}>
+                <label htmlFor="remote-artifact-path" className={css.wideField}>{t('artifactPath')}
+                  <input id="remote-artifact-path" required value={artifactPath} onChange={(event) => { setArtifactPath(event.target.value) }} />
+                </label>
+                {pickerKind === 'native' ? (
+                  <button type="button" className={css.keyFileButton} disabled={busy !== undefined} onClick={() => { void chooseArtifactFile() }}>
+                    <IconFolderOpenOutline16 />{t('artifactChoose')}
+                  </button>
+                ) : null}
+                <p className={css.optionsHint}>{t('artifactHint')}</p>
+              </div>
+              <div className={css.drawerActions}>
+                <button type="submit" className={css.primary} disabled={busy !== undefined}>{t('installArtifact')}</button>
+                <button type="button" disabled={busy !== undefined} onClick={() => { setImporting(false) }}>{t('cancel')}</button>
+              </div>
+            </form>
           </div>
         ) : null}
       </div>

@@ -162,6 +162,7 @@
 }
 
 .statePill[data-state='connecting'],
+.statePill[data-state='reconnecting'],
 .statePill[data-state='deploying'] {
   color: var(--dsw-alias-state-warn-label);
 }

@@ -16,6 +16,8 @@ Status: implemented
 - `dsh-remote-hosts` 运行会话级保活：`establish` 完成后，会话每 `heartbeatIntervalMs`（默认 10 秒）调用一次 `rpc('status')`。定时器在会话释放与 SSH 连接中止时清除。保活失败被吞掉——连接丢失检测负责失败上报。
 - remote-server 应用在其 boot 回调中订阅该事件并向自身发送 `SIGTERM`，走可执行文件既有的优雅停止（树释放、端点撤除、租约释放、10 秒硬期限）。检测留在协议插件；退出动作留在应用。
 
+**2026-12 修订：**处于 `busy` 的运行时——有 agent 正在运行回合、有待处理输入，或有终端存在所有者活动——不再在窗口到期时退出：它在空闲后发出该事件，并且无论如何会在距最后一次所有者接触 `Config.ownerlessMaxMs`（默认 24 小时）之后发出。应用现在因 `remote-runtime/shutdown` 而停止，不再只依赖该事件；重新连接的协调器会发现同一个 boot 仍在运行。见[连续性笔记](../feature/2026-12-05-remote-host-continuity-upgrades-and-system-openssh.md)。
+
 退出窗口内的重连不再需要等待租约持有者消失；该缺口由同一 PR 的后续契约变更补上：远端凭据存储是当前连接协调方的镜像而非独占租约。`dsh-credentials-encrypted` 新增 `takeover(key)`——重复当前密钥为 no-op，任何其他密钥都会丢弃当前会话与存储文档，由下一次 `replace` 重建镜像——runtime 的 `unlock` Remote 现在调用它。因此崩溃协调方的后继者即使在孤儿仍存活时也能连上（已验证：`SIGKILL` 所有者后在窗口内以全新本地 home 与不同密钥重连 → connected），而上述无主退出仍会在所有所有者消失后回收进程。并发实例共享同一运行时；凭据与设置镜像反映最后建立连接的协调方。
 
 ## 曾考虑的替代方案

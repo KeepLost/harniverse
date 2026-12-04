@@ -1,10 +1,11 @@
 /** Deployment owns files and startup; transport teardown never owns the remote process. */
 import { randomUUID } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import { posix } from 'node:path'
 import type { RemoteHostSshConnection } from '@deepseek-ai/dsh-remote-hosts-ssh'
 import type { Artifact } from './artifact.ts'
-import type { HostRecord, RemoteHostProgress } from './types.ts'
-import { command, nodeCommand, quote } from './platform.ts'
+import { grantName, type HostRecord, type RemoteHostProgress } from './types.ts'
+import { command, nodeCommand, quote, remoteHome } from './platform.ts'
 import { RemoteHostsError } from './validation.ts'
 
 async function execute(connection: RemoteHostSshConnection, cmd: string, input?: string, signal?: AbortSignal): Promise<string> {
@@ -128,7 +129,7 @@ export async function bootstrapGrant(
   connection: RemoteHostSshConnection, host: HostRecord, home: string, release: string, publicKey: string, signal: AbortSignal,
 ): Promise<string> {
   const output = await execute(connection, nodeCommand(host.platform, release, home, GRANT, true), JSON.stringify({
-    name: `remote-host-${host.id}`, publicKey,
+    name: grantName(host.id), publicKey,
     capabilities: ['harniverse.observe', 'harniverse.operate', 'harniverse.administer', 'harniverse.authorize'],
   }), signal)
   const value: unknown = JSON.parse(output)
@@ -175,4 +176,82 @@ export async function startDetached(
       + 'if($result.ReturnValue -ne 0){throw \'detached process creation failed\'}'
     : script
   await execute(connection, command(host.platform, detached), undefined, signal)
+}
+
+/** Ask the remote runtime to stop and wait for its process to exit.
+ * @param connection - owned SSH connection.
+ * @param host - target host platform and path policy.
+ * @param home - validated remote Harness home.
+ * @param release - verified release directory whose Node probes the process.
+ * @param pid - remote process identifier.
+ * @param timeoutMs - how long the process may take to exit.
+ * @param signal - cancellation for the wait.
+ * @param request - sends the stop; its reply may never arrive.
+ */
+export async function stopRemote(
+  connection: RemoteHostSshConnection, host: HostRecord, home: string, release: string, pid: number, timeoutMs: number,
+  signal: AbortSignal, request: () => Promise<unknown>,
+): Promise<void> {
+  await request().catch(() => {})
+  const deadline = Date.now() + timeoutMs
+  while (await processAlive(connection, host, home, release, pid, signal)) {
+    if (Date.now() >= deadline) throw new RemoteHostsError('REMOTE_STOP_TIMED_OUT')
+    await delay(200, undefined, { signal })
+  }
+}
+
+function cleanScript(keep: string): string {
+  return `import {readdir,rm,lstat} from 'node:fs/promises';const releases=process.env.DSH_HOME+'/server/releases';const keep=${JSON.stringify(keep)};`
+    + 'let removed=0;for(const entry of await readdir(releases)){if(entry===keep||!/^(?:[0-9a-f]{64}|\\.upload-[0-9a-f-]{36})$/.test(entry))continue;'
+    + 'const info=await lstat(releases+\'/\'+entry);if(info.isDirectory()&&!info.isSymbolicLink()){await rm(releases+\'/\'+entry,{recursive:true,force:true});removed++;}}'
+    + 'process.stdout.write(String(removed));'
+}
+
+/** Remove every superseded release and abandoned upload below the remote releases directory.
+ * @param connection - owned SSH connection.
+ * @param host - target host platform and path policy.
+ * @param home - validated remote Harness home.
+ * @param release - verified release directory whose Node runs the cleanup.
+ * @param keep - digest of the release that stays.
+ * @param signal - cancellation for the operation.
+ * @returns how many directories were removed.
+ */
+export async function cleanReleases(
+  connection: RemoteHostSshConnection, host: HostRecord, home: string, release: string, keep: string, signal: AbortSignal,
+): Promise<number> {
+  const output = await execute(connection, nodeCommand(host.platform, release, home, cleanScript(keep)), undefined, signal)
+  const removed = Number(output)
+  if (!Number.isSafeInteger(removed) || removed < 0) throw new RemoteHostsError('REMOTE_COMMAND_FAILED')
+  return removed
+}
+
+/** Signal one remote process from the verified Node when the runtime predates the shutdown request.
+ * @param connection - owned SSH connection.
+ * @param host - target host platform and path policy.
+ * @param home - validated remote Harness home.
+ * @param release - verified release directory whose Node sends the signal.
+ * @param pid - remote process identifier.
+ * @param signal - cancellation for the operation.
+ */
+export async function terminateRemote(
+  connection: RemoteHostSshConnection, host: HostRecord, home: string, release: string, pid: number, signal: AbortSignal,
+): Promise<void> {
+  if (!Number.isSafeInteger(pid) || pid < 1) throw new RemoteHostsError('INVALID_PROCESS_STATUS')
+  await execute(connection, nodeCommand(host.platform, release, home,
+    `try{process.kill(${pid},'SIGTERM')}catch(e){if(e.code!=='ESRCH')throw e}process.stdout.write('signaled')`), undefined, signal)
+}
+
+/** Whether the remote home already holds a release directory, without deploying anything.
+ * @param connection - owned SSH connection.
+ * @param host - target host platform and path policy.
+ * @param signal - cancellation for the operation.
+ * @returns whether `<home>/server/releases` exists.
+ */
+export async function isDeployed(connection: RemoteHostSshConnection, host: HostRecord, signal: AbortSignal): Promise<boolean> {
+  const home = remoteHome(host.platform, await connection.realpath('.', signal), host.dshHome)
+  const q = (value: string) => quote(host.platform, value)
+  const result = await connection.exec(command(host.platform, host.platform === 'win32'
+    ? `if(Test-Path -LiteralPath ${q(`${home}/server/releases`)} -PathType Container){exit 0}else{exit 1}`
+    : `if [ -d ${q(`${home}/server/releases`)} ]; then exit 0; else exit 1; fi`), undefined, signal)
+  return result.exitCode === 0
 }

@@ -19,7 +19,14 @@ const manifestSchema = z.strictObject({
 /** One verified artifact file ready for transfer. */
 export interface DeployFile { path: string; localPath: string; sha256: string; bytes: number; mode: number }
 /** Complete verified native remote-server artifact. */
-export interface Artifact { digest: string; executable: string; files: DeployFile[] }
+export interface Artifact {
+  digest: string
+  version: string
+  executable: string
+  files: DeployFile[]
+  /** Paths of the manifest's portable link entries, materialized as aliases among `files`. */
+  links: string[]
+}
 
 async function hashFile(path: string): Promise<string> {
   const hash = createHash('sha256')
@@ -102,5 +109,6 @@ export async function inspectArtifact(root: string, platform: RemotePlatform, ar
   }
   for (const file of manifest.files) if (file.link !== undefined) expand(file.path, file.path, new Set())
   if (!regular.has(executable) || !regular.has('app/lib/bin.js')) throw new RemoteHostsError('INVALID_ARTIFACT')
-  return { digest, executable, files: [...result.values()] }
+  return { digest, version: manifest.version, executable, files: [...result.values()],
+    links: manifest.files.filter(file => file.link !== undefined).map(file => file.path) }
 }

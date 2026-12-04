@@ -33,6 +33,7 @@
     "build:lib": "npm run build:lib:host && npm run build:lib:client",
     "build:lib:client": "tsc -b tsconfig.client.json && tsdown --env.DSH_BUILD_FACE client",
     "build:lib:host": "node --max-old-space-size=6144 node_modules/typescript/bin/tsc -b tsconfig.host.json && tsdown --env.DSH_BUILD_FACE host",
+    "build:remote-server": "tsx scripts/build-remote-server.ts",
     "build:web": "pnpm --filter @deepseek-ai/dsh-web-frontend run build",
     "change-scope": "tsx scripts/change-scope.ts",
     "check:all": "tsx scripts/run-gates.ts check-all",

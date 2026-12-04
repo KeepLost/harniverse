@@ -48,6 +48,11 @@ export function apply(ctx: ClientContext): void {
       openRemote,
       disconnect: (id: RemoteHostId) => ctx.remote.remoteHosts.disconnect(id),
       remove: (id: RemoteHostId) => ctx.remote.remoteHosts.removeHost(id),
+      upgrade: (id: RemoteHostId) => ctx.remote.remoteHosts.upgrade(id),
+      revoke: (id: RemoteHostId) => ctx.remote.remoteHosts.revoke(id),
+      installArtifact: (path: string) => ctx.remote.remoteHosts.installArtifact({ path }),
+      pickArtifactFile: () => ctx.remote.remoteHosts.pickArtifactFile(),
+      listSshConfigHosts: () => ctx.remote.remoteHosts.listSshConfigHosts(),
     }),
   }, RemoteHostsView))
   ctx.slots.inject('sidebar.workspaces.machine', () => ctx.slots.register({

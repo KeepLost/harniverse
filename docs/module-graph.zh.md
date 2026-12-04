@@ -918,15 +918,6 @@ flowchart TD
   pkg_read_aloud --> pkg_session_persistence
   pkg_read_aloud --> pkg_text_to_speech
   pkg_read_aloud --> pkg_typert_protocol
-  pkg_remote_runtime --> pkg_agent
-  pkg_remote_runtime --> pkg_authentication
-  pkg_remote_runtime --> pkg_credentials_encrypted
-  pkg_remote_runtime --> pkg_home_paths
-  pkg_remote_runtime --> pkg_host_webserver
-  pkg_remote_runtime --> pkg_invariants
-  pkg_remote_runtime --> pkg_session
-  pkg_remote_runtime --> pkg_settings
-  pkg_remote_runtime --> pkg_typert_protocol
   pkg_terminal --> pkg_agent
   pkg_terminal --> pkg_brand
   pkg_terminal --> pkg_invariants
@@ -1097,6 +1088,17 @@ flowchart TD
   pkg_shell_registry_settings --> pkg_invariants
   pkg_shell_registry_settings --> pkg_settings
   pkg_shell_registry_settings --> pkg_shell
+  pkg_remote_runtime --> pkg_agent
+  pkg_remote_runtime --> pkg_authentication
+  pkg_remote_runtime --> pkg_authentication_local
+  pkg_remote_runtime --> pkg_credentials_encrypted
+  pkg_remote_runtime --> pkg_home_paths
+  pkg_remote_runtime --> pkg_host_webserver
+  pkg_remote_runtime --> pkg_invariants
+  pkg_remote_runtime --> pkg_session
+  pkg_remote_runtime --> pkg_settings
+  pkg_remote_runtime --> pkg_terminal
+  pkg_remote_runtime --> pkg_typert_protocol
   pkg_terminal_bash --> pkg_agent
   pkg_terminal_bash --> pkg_invariants
   pkg_terminal_bash --> pkg_sandbox
@@ -2561,7 +2563,6 @@ flowchart TD
 | [`session-title`](../packages/session/session-title) | `session` | [`brand`](../packages/util/brand), [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`session-projection`](../packages/session/session-projection) |
 | [`shell`](../packages/shell/shell) | `shell` | [`invariants`](../packages/runtime-diagnostics/invariants), [`sandbox`](../packages/sandbox/sandbox), [`settings`](../packages/settings/settings), [`subprocess`](../packages/subprocess/subprocess) |
 | [`read-aloud`](../packages/speech/read-aloud) | `speech` | [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`session-persistence`](../packages/session/session-persistence), [`text-to-speech`](../packages/speech/text-to-speech), [`typert-protocol`](../packages/typert/protocol) |
-| [`remote-runtime`](../packages/ssh/remote-runtime) | `ssh` | [`agent`](../packages/core/agent), [`authentication`](../packages/auth/authentication), [`credentials-encrypted`](../packages/credentials/credentials-encrypted), [`home-paths`](../packages/util/home-paths), [`host-webserver`](../packages/host/webserver), [`invariants`](../packages/runtime-diagnostics/invariants), [`session`](../packages/core/session), [`settings`](../packages/settings/settings), [`typert-protocol`](../packages/typert/protocol) |
 | [`terminal`](../packages/terminal/terminal) | `terminal` | [`agent`](../packages/core/agent), [`brand`](../packages/util/brand), [`invariants`](../packages/runtime-diagnostics/invariants) |
 | [`loader-smoke`](../packages/test-support/loader-smoke) | `test-support` | [`agent`](../packages/core/agent), [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`session`](../packages/core/session) |
 | [`sandbox-vm`](../packages/vm/sandbox-vm) | `vm` | [`invariants`](../packages/runtime-diagnostics/invariants), [`sandbox`](../packages/sandbox/sandbox), [`vm`](../packages/vm/vm) |
@@ -2594,6 +2595,7 @@ flowchart TD
 | [`bash-local`](../packages/shell/bash-local) | `shell` | [`fs-codec`](../packages/fs/fs-codec), [`invariants`](../packages/runtime-diagnostics/invariants), [`settings`](../packages/settings/settings), [`shell`](../packages/shell/shell), [`subprocess`](../packages/subprocess/subprocess), [`timeout`](../packages/util/timeout) |
 | [`pwsh-local`](../packages/shell/pwsh-local) | `shell` | [`fs-codec`](../packages/fs/fs-codec), [`invariants`](../packages/runtime-diagnostics/invariants), [`settings`](../packages/settings/settings), [`shell`](../packages/shell/shell), [`subprocess`](../packages/subprocess/subprocess), [`timeout`](../packages/util/timeout) |
 | [`shell-registry-settings`](../packages/shell/shell-registry-settings) | `shell` | [`invariants`](../packages/runtime-diagnostics/invariants), [`settings`](../packages/settings/settings), [`shell`](../packages/shell/shell) |
+| [`remote-runtime`](../packages/ssh/remote-runtime) | `ssh` | [`agent`](../packages/core/agent), [`authentication`](../packages/auth/authentication), [`authentication-local`](../packages/auth/authentication-local), [`credentials-encrypted`](../packages/credentials/credentials-encrypted), [`home-paths`](../packages/util/home-paths), [`host-webserver`](../packages/host/webserver), [`invariants`](../packages/runtime-diagnostics/invariants), [`session`](../packages/core/session), [`settings`](../packages/settings/settings), [`terminal`](../packages/terminal/terminal), [`typert-protocol`](../packages/typert/protocol) |
 | [`terminal-bash`](../packages/terminal/terminal-bash) | `terminal` | [`agent`](../packages/core/agent), [`invariants`](../packages/runtime-diagnostics/invariants), [`sandbox`](../packages/sandbox/sandbox), [`sandbox-policy`](../packages/sandbox/sandbox-policy), [`session`](../packages/core/session), [`shell`](../packages/shell/shell), [`subprocess`](../packages/subprocess/subprocess), [`terminal`](../packages/terminal/terminal) |
 | [`fs-vm`](../packages/vm/fs-vm) | `vm` | [`fs`](../packages/fs/fs), [`invariants`](../packages/runtime-diagnostics/invariants), [`sandbox`](../packages/sandbox/sandbox), [`sandbox-policy`](../packages/sandbox/sandbox-policy), [`vm`](../packages/vm/vm) |
 | [`token-meter`](../packages/llm/token-meter) | `llm` | [`agent`](../packages/core/agent), [`compaction`](../packages/compaction/compaction), [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`session-projection`](../packages/session/session-projection) |

@@ -2844,10 +2844,15 @@ export interface Config {
   requestTimeoutMs?: number
   /** Keepalive period for the remote runtime's owner lease (default 10s; below the 45s exit window). */
   heartbeatIntervalMs?: number
+  /**
+   * Delay before each reconnect attempt after a lost established connection; the attempts end when the schedule is
+   * spent (default 1s to 60s over ten attempts).
+   */
+  reconnectDelaysMs?: number[]
 }
 ```
 
-Source: [`packages/ssh/remote-hosts/src/types.ts:142`](../packages/ssh/remote-hosts/src/types.ts)
+Source: [`packages/ssh/remote-hosts/src/types.ts:180`](../packages/ssh/remote-hosts/src/types.ts)
 
 <a id="deepseek-aidsh-remote-hosts-ssh"></a>
 
@@ -2867,7 +2872,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/ssh/remote-hosts-ssh/src/types.ts:21`](../packages/ssh/remote-hosts-ssh/src/types.ts)
+Source: [`packages/ssh/remote-hosts-ssh/src/types.ts:29`](../packages/ssh/remote-hosts-ssh/src/types.ts)
 
 <a id="deepseek-aidsh-remote-runtime"></a>
 
@@ -2882,10 +2887,14 @@ export interface Config {
   dshHome?: string
   /** Exit an ownerless runtime after this long without an authenticated owner RPC (default 45s). */
   ownerlessExitMs?: number
+  /** Keep serving running agents without an owner for at most this long, then exit anyway (default 24h). */
+  ownerlessMaxMs?: number
+  /** Digest of the running release, reported by `status` for the coordinator's upgrade decision. */
+  release?: string
 }
 ```
 
-Source: [`packages/ssh/remote-runtime/src/index.ts:21`](../packages/ssh/remote-runtime/src/index.ts)
+Source: [`packages/ssh/remote-runtime/src/index.ts:23`](../packages/ssh/remote-runtime/src/index.ts)
 
 <a id="deepseek-aidsh-repeat-tool-reminder"></a>
 

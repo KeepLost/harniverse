@@ -10,18 +10,22 @@
 
 | 方法 | 线上参数 | 所需能力 | 返回值 |
 | --- | --- | --- | --- |
-| `status()` | `{}` | `harniverse.observe` | `{ locked, bootId, platform, arch }` |
+| `status()` | `{}` | `harniverse.observe` | `{ locked, bootId, platform, arch, busy, release? }` |
 | `unlock(key)` | `{ key }` | `harniverse.administer` | void |
 | `replaceCredentials(snapshot)` | `{ snapshot }` | `harniverse.administer` | void |
 | `syncSettings(snapshot)` | `{ snapshot }` | `harniverse.administer` | void |
+| `shutdown()` | `{}` | `harniverse.administer` | void |
+| `revokeGrant(name)` | `{ name }` | `harniverse.administer` | boolean |
 
 `key` 是加密提供者要求的 32 字节随机密钥，采用无填充的规范 base64url 编码。凭据快照类型为 `Record<string, string>`，替换会删除未包含的引用；`{}` 删除全部引用。设置使用现有 Session `JsonValue` 类型，而不是 `unknown`，因此 Typert 能生成严格的递归 JSON schema。先解锁，再替换凭据并同步设置；两项同步均成功后才开始 Agent 工作。远端存储是当前连接协调方的镜像而非独占租约：重复当前密钥为 no-op，换密钥即接管——旧镜像被丢弃，由调用方的完整快照重建——因此崩溃协调方的后继者总能登入。
+
+`status().busy` 在任何存活 Agent 正在运行回合、持有待处理输入，或其终端存在所有者活动时为真；`release` 回显 `Config.release`，即组合应用声明的当前运行 release 的摘要。`shutdown()` 在响应发出后发出 `remote-runtime/shutdown`；停止的含义由组合应用负责。`revokeGrant(name)` 通过认证注册表吊销协调器授权 `remote-host-<uuid>` 并返回该授权是否存在；其他名称一律拒绝。该请求经由这条授权本身认证的会话发出，因此调用方随后结束该会话。
 
 `assertUnlocked(): void` 是同进程消费者可调用的实际准入检查，在锁定或已释放时抛错，不等待重连。插件通过 `ctx.agents.registerAdmission()` 注册该检查，卸载插件会移除策略。新建、恢复和分叉均受驱动的准入检查约束。浏览器或 SSH 连接断开不会锁定凭据或释放 Agent。加密提供者在自身释放时擦除密钥；即使已有加密文件，新进程仍从锁定状态启动。
 
 ## 无主退出
 
-每次通过认证的 Remote 调用都会刷新所有者存活租约。当 `Config.ownerlessExitMs`（默认 `45_000`）内没有任何所有者 RPC 到达时，运行时按饥饿周期发出一次 `remote-runtime/ownerless` 事件；之后的所有者接触会重新武装下一周期。remote-server 应用订阅该事件并通过可执行文件的优雅停止自行退出，因此本地实例死亡不会留下持有独占 home 租约、以 `REMOTE_RPC_REJECTED` 拒绝后继者的孤儿进程。协调方会话通过周期性 `status` 保活（`remoteHosts.heartbeatIntervalMs`，默认 `10_000`）维持租约。
+每次通过认证的 Remote 调用都会刷新所有者存活租约。当 `Config.ownerlessExitMs`（默认 `45_000`）内没有任何所有者 RPC 到达时，运行时进入无主状态。无主运行时在 `status().busy` 为真期间继续服务，让 Agent 跑完缺席所有者发起的回合；一旦没有任何 Agent 在运行回合或持有待处理输入，它按饥饿周期发出一次 `remote-runtime/ownerless`；自最后一次所有者接触起超过 `Config.ownerlessMaxMs`（默认 `86_400_000`，不得短于退出窗口）则无论是否仍有活动都会发出。之后的所有者接触会重新武装下一周期。remote-server 应用订阅该事件并通过可执行文件的优雅停止自行退出，因此本地实例死亡不会留下持有独占 home 租约、以 `REMOTE_RPC_REJECTED` 拒绝后继者的孤儿进程；重连的协调方则会发现同一次启动仍在运行。协调方会话通过周期性 `status` 保活（`remoteHosts.heartbeatIntervalMs`，默认 `10_000`）维持租约。
 
 
 ## 设置同步

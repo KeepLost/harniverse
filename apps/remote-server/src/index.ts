@@ -42,13 +42,16 @@ export async function runRemoteServer(): Promise<Context> {
     return await boot('dsh-remote-server', config, patches, (ctx) => {
       // Registered before child plugins: reverse teardown releases the lease last.
       ctx.effect(() => release)
-      // An ownerless runtime cannot admit any successor while it lives; the
-      // terminate signal routes through the executable's graceful stop (lease
-      // release, endpoint withdrawal) instead of a new in-process exit path.
-      ctx.on('remote-runtime/ownerless', () => {
-        process.stderr.write('remote-server: owner absent beyond the exit window; terminating\n')
+      // An ownerless runtime cannot admit any successor while it lives, and an
+      // owner's upgrade needs the old release gone; both route through the
+      // executable's graceful stop (lease release, endpoint withdrawal) instead
+      // of a new in-process exit path.
+      const stop = (reason: string) => {
+        process.stderr.write(`remote-server: ${reason}; terminating\n`)
         process.kill(process.pid, 'SIGTERM')
-      })
+      }
+      ctx.on('remote-runtime/ownerless', () => { stop('owner absent beyond the exit window') })
+      ctx.on('remote-runtime/shutdown', () => { stop('owner requested shutdown') })
       ctx.provide(DSH_LAUNCH_ENVIRONMENT_KEY, environment)
       provideCmdline(ctx, { args: ['--port', '0'], exit: (code) => { throw new Error(`remote-server: unexpected startup exit ${code}`) } })
     })

@@ -15,6 +15,9 @@ export type HostAuthentication =
   | { kind: 'key'; privateKeyRef?: string; keyPath?: string; passphraseRef?: string }
   | { kind: 'agent'; socket: string }
 
+/** SSH client that reaches a host: the built-in library, or the system OpenSSH client. */
+export type SshTransport = 'ssh2' | 'openssh'
+
 /** Exact per-host authorization for one remote loopback reverse listener. */
 export interface ReverseMapping {
   localHost: string
@@ -36,6 +39,10 @@ export interface HostConfig {
   dshHome?: string
   authentication: HostAuthentication
   reverseMappings: ReverseMapping[]
+  /** SSH client for this host; absent selects the built-in library transport. */
+  transport?: SshTransport
+  /** `[user@]host[:port]` jump host, reached through the system OpenSSH client only. */
+  proxyJump?: string
 }
 /** Persisted host record with its stable local identity. */
 export interface HostRecord extends HostConfig { id: RemoteHostId }
@@ -108,11 +115,11 @@ export interface ConnectHostInput {
   secrets?: AuthSecrets
   storeCredentials?: boolean
 }
-/** Lifecycle state of one local remote-host session. */
-export type RemoteHostState = 'offline' | 'connecting' | 'deploying' | 'connected' | 'error'
+/** Lifecycle state of one local remote-host session; `reconnecting` follows a lost established connection. */
+export type RemoteHostState = 'offline' | 'connecting' | 'deploying' | 'connected' | 'reconnecting' | 'error'
 /** The operation currently keeping a remote host in the deploying state. */
 export type RemoteHostProgressPhase = 'checking-artifact' | 'uploading' | 'verifying' | 'authorizing'
-  | 'starting' | 'forwarding' | 'synchronizing'
+  | 'starting' | 'forwarding' | 'synchronizing' | 'restarting' | 'cleaning'
 /** Bounded progress for one deployment step; values never contain command or secret data. */
 export interface RemoteHostProgress {
   phase: RemoteHostProgressPhase
@@ -126,6 +133,37 @@ export interface RemoteHostView extends HostRecord {
   error?: string
   /** Current deployment step, present only while the host is deploying. */
   progress?: RemoteHostProgress
+  /** A locally installed artifact differs from the release the connected runtime reports. */
+  updateAvailable?: boolean
+}
+/** One `Host` alias of the operator's OpenSSH client configuration, as `ssh -G` resolves it. */
+export interface SshConfigHost {
+  /** First concrete alias of its `Host` line. */
+  alias: string
+  /** Resolved `hostname`. */
+  host: string
+  /** Resolved `port`. */
+  port: number
+  /** Resolved `user`. */
+  username: string
+  /** Resolved `identityfile` paths, in client order. */
+  identityFiles: string[]
+  /** Resolved `proxyjump` other than `none`. */
+  proxyJump?: string
+}
+/** A verified remote-server artifact installed into the local artifacts root. */
+export interface InstalledArtifact {
+  platform: RemotePlatform
+  architecture: RemoteArchitecture
+  /** Artifact manifest version. */
+  version: string
+  /** Manifest digest that names the remote release directory after deployment. */
+  digest: string
+}
+/** A host-local artifact to verify and install. */
+export interface InstallArtifactInput {
+  /** Absolute path of a `<platform>-<arch>` artifact directory or of a `.tar.gz`, `.tgz`, or `.tar` archive holding one. */
+  path: string
 }
 /** SSH target plus explicit credentials used for a connectivity test. */
 export interface VerifyHostInput { host: string; port?: number; username: string; secrets: AuthSecrets }
@@ -150,7 +188,18 @@ export interface Config {
   requestTimeoutMs?: number
   /** Keepalive period for the remote runtime's owner lease (default 10s; below the 45s exit window). */
   heartbeatIntervalMs?: number
+  /**
+   * Delay before each reconnect attempt after a lost established connection; the attempts end when the schedule is
+   * spent (default 1s to 60s over ten attempts).
+   */
+  reconnectDelaysMs?: number[]
 }
+
+/** Deterministic name of the coordinator grant one host bootstraps on its remote runtime.
+ * @param id - local host identity.
+ * @returns the grant name `remote-host-<id>`.
+ */
+export function grantName(id: RemoteHostId): string { return `remote-host-${id}` }
 
 /** Definition consumed by management UIs and trusted same-process proxy plugins. */
 export interface RemoteHostsProvider {
@@ -233,4 +282,34 @@ export interface RemoteHostsProvider {
    * @returns read-only active mapping descriptions.
    */
   reverseMappings(id: RemoteHostId): readonly ActiveReverseMapping[]
+  /**
+   * List the concrete `Host` aliases of an OpenSSH client configuration.
+   * @param config - client configuration file; defaults to the operator's `~/.ssh/config`.
+   * @returns resolved aliases sorted by name; empty when the file does not exist.
+   */
+  listSshConfigHosts(config?: string): Promise<SshConfigHost[]>
+  /**
+   * Verify one remote-server artifact and install it under the local artifacts root,
+   * replacing a previous artifact for the same platform and architecture.
+   * @param input - host-local artifact directory or archive.
+   * @returns the installed artifact's target, version, and digest.
+   */
+  installArtifact(input: InstallArtifactInput): Promise<InstalledArtifact>
+  /**
+   * Open the host's native file chooser seeded at the operator's downloads directory.
+   * Serves the `native` interaction only; clients route through `keyFilePicker` first.
+   * @returns the picked file's host-local path, or nothing when cancelled.
+   */
+  pickArtifactFile(): Promise<PickKeyFileResult>
+  /**
+   * Restart an idle connected remote runtime into the locally installed artifact's release.
+   * @param id - local registry identity of the host.
+   * @returns the reconnected host view.
+   */
+  upgrade(id: RemoteHostId): Promise<RemoteHostView>
+  /**
+   * Forget this coordinator's grant on the remote runtime and disconnect.
+   * @param id - local registry identity of the host.
+   */
+  revoke(id: RemoteHostId): Promise<void>
 }

@@ -1,8 +1,9 @@
 import { Context } from '@deepseek-ai/cordis'
+import { spawn } from 'node:child_process'
 import { createConnection, createServer } from 'node:net'
 import { once } from 'node:events'
 import type { ServerChannel } from 'ssh2'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import RemoteHostSsh from '../src/index.ts'
 import type { RemoteHostSshConnection } from '../src/types.ts'
 import { fixture } from './fixture.ts'
@@ -174,4 +175,91 @@ it('joins a channel whose open acknowledgment arrives after forwarding close beg
   await closing
   expect(closed).toBe(true)
   expect(connection.signal.aborted).toBe(false)
+})
+
+describe('a server that prohibits forwarding channels', () => {
+  const bridge = (port: number) => `${process.execPath} --input-type=module -e 'import net from "node:net";const socket=net.connect({host:"127.0.0.1",port:${port}});process.stdin.pipe(socket).on("error",()=>process.exit(1));socket.on("error",()=>process.exit(1));socket.pipe(process.stdout);process.stdin.on("end",()=>socket.end())'`
+  let refusing: Awaited<ReturnType<typeof fixture>>
+  let echo: Awaited<ReturnType<typeof echoServer>>
+  let ctx: Context
+  let service: RemoteHostSsh
+  beforeEach(async () => {
+    // Each exec channel runs the caller's command the way a remote login shell would.
+    refusing = await fixture({ forwarding: false, exec: (stream, command) => {
+      const child = spawn('sh', ['-c', command], { stdio: ['pipe', 'pipe', 'pipe'] })
+      child.stdout.pipe(stream)
+      child.stderr.resume()
+      stream.pipe(child.stdin)
+      child.once('exit', (code) => { stream.exit(code ?? 1); stream.end() })
+      return true
+    } })
+    echo = await echoServer()
+    ctx = new Context()
+    service = new RemoteHostSsh(ctx, { operationTimeoutMs: 1000 })
+  })
+  afterEach(async () => {
+    await ctx.fiber.dispose()
+    await refusing.close()
+    await echo.close()
+  })
+
+  it('bridges every accepted socket through the caller command instead of a refused channel', async () => {
+    const connection = await service.open(refusing.config, { kind: 'password', password: 'fixture-password' })
+    const forward = await connection.forward('127.0.0.1', echo.port, undefined, { bridge: bridge(echo.port) })
+    expect(await exchange(forward.port, 'bridged')).toBe('bridged')
+    // The second socket skips the channel round trip the server already refused.
+    expect(await exchange(forward.port, 'again')).toBe('again')
+    expect(refusing.commands).toEqual([bridge(echo.port), bridge(echo.port)])
+    await forward.close()
+    const socket = createConnection({ host: '127.0.0.1', port: forward.port })
+    expect((await once(socket, 'error'))[0]).toMatchObject({ code: 'ECONNREFUSED' })
+  })
+
+  it('closes accepted sockets without a bridge and keeps the transport usable', async () => {
+    const connection = await service.open(refusing.config, { kind: 'password', password: 'fixture-password' })
+    const forward = await connection.forward('127.0.0.1', echo.port)
+    const socket = createConnection({ host: '127.0.0.1', port: forward.port })
+    expect(String(await once(socket, 'close'))).toBeDefined()
+    expect((await connection.exec('echo alive')).stdout.toString()).toBe('alive\n')
+    await expect(connection.forward('127.0.0.1', echo.port, undefined, { bridge: '' })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+    await forward.close()
+  })
+
+  it('closes an accepted socket whose bridge command is refused or already gone', async () => {
+    const connection = await service.open(refusing.config, { kind: 'password', password: 'fixture-password' })
+    const forward = await connection.forward('127.0.0.1', echo.port, undefined, { bridge: bridge(echo.port) })
+    expect(await exchange(forward.port, 'bridged')).toBe('bridged')
+    // A socket closed before its exec channel opens releases the channel instead of piping it.
+    const early = createConnection({ host: '127.0.0.1', port: forward.port })
+    early.once('connect', () => { early.destroy() })
+    await new Promise(resolve => setTimeout(resolve, 100))
+    expect(await exchange(forward.port, 'later')).toBe('later')
+    await forward.close()
+    await connection.dispose()
+  })
+
+  it('destroys the socket of a bridge whose exec channel is refused', async () => {
+    const host = await fixture({ forwarding: false, rejectExec: true })
+    try {
+      const connection = await service.open(host.config, { kind: 'password', password: 'fixture-password' })
+      const forward = await connection.forward('127.0.0.1', echo.port, undefined, { bridge: bridge(echo.port) })
+      const socket = createConnection({ host: '127.0.0.1', port: forward.port })
+      expect(String(await once(socket, 'close'))).toBeDefined()
+      await forward.close()
+    } finally { await host.close() }
+  })
+
+  it('destroys the socket of a bridge still opening when the transport closes', async () => {
+    const host = await fixture({ forwarding: false, holdExec: true })
+    try {
+      const connection = await service.open(host.config, { kind: 'password', password: 'fixture-password' })
+      const forward = await connection.forward('127.0.0.1', echo.port, undefined, { bridge: bridge(echo.port) })
+      const socket = createConnection({ host: '127.0.0.1', port: forward.port })
+      await once(socket, 'connect')
+      await expect.poll(() => host.commands.length).toBe(1)
+      const closed = once(socket, 'close')
+      await connection.dispose()
+      await closed
+    } finally { await host.close() }
+  })
 })

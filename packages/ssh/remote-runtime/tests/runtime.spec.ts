@@ -2,12 +2,13 @@ import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import EncryptedCredentialProvider from '@deepseek-ai/dsh-credentials-encrypted'
+import { createAuthenticationClientGrant } from '@deepseek-ai/dsh-authentication-local'
 import { SettingsProvider, settingsNamespace } from '@deepseek-ai/dsh-settings'
 import ModelPolicy from '@deepseek-ai/dsh-model-policy'
 import SessionStore from '@deepseek-ai/dsh-session'
 import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
 import z from '@deepseek-ai/schemastery'
-import { randomBytes } from 'node:crypto'
+import { generateKeyPairSync, randomBytes } from 'node:crypto'
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -24,7 +25,16 @@ class MemorySettings extends SettingsProvider {
 const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => { while (cleanups.length) await cleanups.pop()!() })
 
-async function mount(home?: string, deployment: { host?: string; mode?: string; encrypted?: boolean; ownerlessExitMs?: number } = {}) {
+type Deployment = {
+  host?: string
+  mode?: string
+  encrypted?: boolean
+  ownerlessExitMs?: number
+  ownerlessMaxMs?: number
+  release?: string
+}
+
+async function mount(home?: string, deployment: Deployment = {}) {
   if (home === undefined) {
     home = await mkdtemp(join(tmpdir(), 'remote-runtime-'))
     const dir = home
@@ -46,7 +56,9 @@ async function mount(home?: string, deployment: { host?: string; mode?: string; 
   }))
   const theme = ctx.settings.register(settingsNamespace('ui-theme'), z.object({ dark: z.boolean().default(false) }))
   const fiber = ctx.plugin(RemoteRuntime, { dshHome: home,
-    ...(deployment.ownerlessExitMs === undefined ? {} : { ownerlessExitMs: deployment.ownerlessExitMs }) })
+    ...(deployment.ownerlessExitMs === undefined ? {} : { ownerlessExitMs: deployment.ownerlessExitMs }),
+    ...(deployment.ownerlessMaxMs === undefined ? {} : { ownerlessMaxMs: deployment.ownerlessMaxMs }),
+    ...(deployment.release === undefined ? {} : { release: deployment.release }) })
   await fiber
   return { ctx, home, fiber, model, search, theme, runtime: ctx.remoteRuntime }
 }
@@ -54,7 +66,7 @@ async function mount(home?: string, deployment: { host?: string; mode?: string; 
 it('rejects locked admission, replaces credentials exactly, and restarts locked', async () => {
   const first = await mount()
   const { runtime, ctx, home } = first
-  expect(runtime.status()).toMatchObject({ locked: true, platform: process.platform, arch: process.arch })
+  expect(runtime.status()).toMatchObject({ locked: true, platform: process.platform, arch: process.arch, busy: false })
   expect(() => { runtime.assertUnlocked() }).toThrow(/locked/)
   expect(() => { ctx.agents.assertAdmission({} as never) }).toThrow(/locked/)
   await expect(runtime.replaceCredentials({ KEY: 'value' })).rejects.toThrow(/locked/)
@@ -130,17 +142,23 @@ it('publishes an owner-only endpoint and removes only its own descriptor on disp
 it('withdraws the admission policy and declares capability metadata on every Remote', async () => {
   const { ctx, runtime, fiber } = await mount()
   expect(remoteMethods(runtime).map(({ method, requiredCapability }) => [method, requiredCapability])).toEqual([
-    ['status', 'harniverse.observe'], ['unlock', 'harniverse.administer'],
-    ['replaceCredentials', 'harniverse.administer'], ['syncSettings', 'harniverse.administer'],
+    ['status', 'harniverse.observe'], ['revokeGrant', 'harniverse.administer'], ['shutdown', 'harniverse.administer'],
+    ['unlock', 'harniverse.administer'], ['replaceCredentials', 'harniverse.administer'], ['syncSettings', 'harniverse.administer'],
   ])
   await fiber.dispose()
   expect(() => { ctx.agents.assertAdmission({} as never) }).not.toThrow()
 })
 
 it('rejects status access after the runtime fiber has been disposed', async () => {
-  const { runtime, fiber } = await mount()
+  const { ctx, runtime, fiber } = await mount()
+  let stops = 0
+  ctx.on('remote-runtime/shutdown', () => { stops++ })
   await fiber.dispose()
   expect(() => runtime.status()).toThrow(/disposed/)
+  // A request racing disposal reaches a stopped runtime and emits nothing.
+  runtime.shutdown()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  expect(stops).toBe(0)
 })
 
 it('refuses non-loopback, bypass, and structurally similar credential providers', async () => {
@@ -211,4 +229,77 @@ it('stays owned while owner contact keeps arriving within the exit window', asyn
 
 it('rejects an ownerless exit window outside the safe range', async () => {
   await expect(mount(undefined, { ownerlessExitMs: 100 })).rejects.toThrow(/ownerlessExitMs/)
+  await expect(mount(undefined, { ownerlessMaxMs: 100 })).rejects.toThrow(/ownerlessMaxMs/)
+  await expect(mount(undefined, { ownerlessExitMs: 500, ownerlessMaxMs: 400 })).rejects.toThrow(/shorter/)
+  await expect(mount(undefined, { release: 'not-a-digest' })).rejects.toThrow(/release/)
+})
+
+/** Publish one live agent entry so the runtime observes real registry activity. */
+function publish(ctx: Context, id: string, status: 'idle' | 'running', hasPending = false): () => void {
+  const agent = { id, session: { id }, status, inbox: { hasPending } } as never
+  return ctx.agents.enter(agent, undefined)
+}
+
+it('keeps serving running agents after the owner leaves and exits once they settle', async () => {
+  const { ctx, runtime } = await mount(undefined, { ownerlessExitMs: 250 })
+  let episodes = 0
+  ctx.on('remote-runtime/ownerless', () => { episodes++ })
+  const detach = publish(ctx, '11111111-1111-4111-8111-111111111111', 'running')
+  await new Promise(resolve => setTimeout(resolve, 700))
+  expect(episodes).toBe(0)
+  expect(runtime.status().busy).toBe(true)
+  detach()
+  await new Promise(resolve => setTimeout(resolve, 400))
+  expect(episodes).toBe(1)
+}, 10_000)
+
+it('counts a live owner terminal as busy but not as a reason to outlive the owner', async () => {
+  const { ctx, runtime } = await mount(undefined, { ownerlessExitMs: 250 })
+  let episodes = 0
+  ctx.on('remote-runtime/ownerless', () => { episodes++ })
+  let live = true
+  ctx.provide('terminals', { hasOwnerActivity: () => live } as never)
+  const detach = publish(ctx, '33333333-3333-4333-8333-333333333333', 'idle')
+  expect(runtime.status().busy).toBe(true)
+  await new Promise(resolve => setTimeout(resolve, 500))
+  // An idle agent's terminal is not work the absent owner started.
+  expect(episodes).toBe(1)
+  live = false
+  expect(runtime.status().busy).toBe(false)
+  detach()
+}, 10_000)
+
+it('counts pending input as activity and stops deferring once the bound passes', async () => {
+  const { ctx, runtime } = await mount(undefined, { ownerlessExitMs: 250, ownerlessMaxMs: 600 })
+  let episodes = 0
+  ctx.on('remote-runtime/ownerless', () => { episodes++ })
+  const detach = publish(ctx, '22222222-2222-4222-8222-222222222222', 'idle', true)
+  expect(runtime.status().busy).toBe(true)
+  await new Promise(resolve => setTimeout(resolve, 800))
+  // The owner is gone and the bound passed: a busy runtime still exits, bounded.
+  expect(episodes).toBe(1)
+  detach()
+}, 10_000)
+
+it('reports the running release and stops on an authorized shutdown request', async () => {
+  const { ctx, runtime } = await mount(undefined, { release: 'a'.repeat(64) })
+  expect(runtime.status()).toMatchObject({ busy: false, release: 'a'.repeat(64) })
+  let stops = 0
+  ctx.on('remote-runtime/shutdown', () => { stops++ })
+  runtime.shutdown()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  expect(stops).toBe(1)
+  expect(runtime.status().busy).toBe(false)
+})
+
+it('forgets exactly the named coordinator grant and refuses other grant names', async () => {
+  const { runtime, home } = await mount()
+  const name = 'remote-host-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+  await expect(runtime.revokeGrant('device')).rejects.toThrow(/coordinator grant names/)
+  expect(await runtime.revokeGrant(name)).toBe(false)
+  const { publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
+  await createAuthenticationClientGrant({ name, publicKey: publicKey.export({ format: 'der', type: 'spki' }).toString('base64url'),
+    capabilities: ['harniverse.observe', 'harniverse.operate', 'harniverse.administer', 'harniverse.authorize'] }, { dshHome: home })
+  expect(await runtime.revokeGrant(name)).toBe(true)
+  expect(await runtime.revokeGrant(name)).toBe(false)
 })

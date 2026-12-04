@@ -6,7 +6,7 @@ import { hostInput } from './fixture.ts'
 import type { HostRecord } from '../src/types.ts'
 
 const host: HostRecord = { ...hostInput, id: remoteHostId('84fbdabb-7814-4d13-a19a-5afeb7b1eb50'), reverseMappings: [] }
-const artifact = { digest: 'a'.repeat(64), executable: 'node', files: [
+const artifact = { digest: 'a'.repeat(64), version: 'test', executable: 'node', links: [], files: [
   { path: 'node', localPath: '/local/node', sha256: 'b'.repeat(64), bytes: 100, mode: 0o700 },
   { path: 'app/lib/bin.js', localPath: '/local/bin.js', sha256: 'c'.repeat(64), bytes: 100, mode: 0o600 },
 ] }
