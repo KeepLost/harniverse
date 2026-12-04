@@ -38,7 +38,7 @@ The driver seam splits the agent machine from the step. [`@deepseek-ai/dsh-agent
 
 **The SDK's client app for the wire.** It drops update variants outside its schema, so a newer agent's output would be lost silently; it also offers no way to read `session/update` raw. The JSON-RPC peer is small and fully under this repository's tests.
 
-**Ship the ACP preset in the roster.** It would advertise a mode that fails for anyone without an external agent installed, and it would change the settings and picker snapshots. The template keeps the mode an explicit opt-in.
+**Ship the ACP preset in the roster.** It would advertise a mode that fails for anyone without an external agent installed, and it would change the settings and picker snapshots. The template keeps the mode an explicit opt-in. [ACP mode in the shipped roster](../feature/2026-12-04-acp-mode-in-the-roster-with-an-agent-picker.md) reverses this: the preset ships, and the picker tells a person which agents their host can start.
 
 ## Consequences
 

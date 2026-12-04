@@ -98,6 +98,24 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 
 ### `acp/*`
 
+<a id="acpagent--log-only"></a>
+
+#### `acp/agent` — log-only
+
+```ts persistence-catalog
+/**
+ * The external agent a harness session runs: the one the person picked
+ * when the session was created, or picked later with `/acp-agent`, or the
+ * one the first turn found in effect. The latest event in the log names
+ * the agent the next message runs on, across reopen and restart alike; a
+ * fork inherits its parent's events and so starts on the agent its parent
+ * had chosen. Log-only.
+ */
+'acp/agent': AcpAgentEventData
+```
+
+Source: [`packages/acp/agent-acp/src/session.ts:58`](../packages/acp/agent-acp/src/session.ts)
+
 <a id="acpsession--log-only"></a>
 
 #### `acp/session` — log-only
@@ -112,7 +130,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 'acp/session': AcpSessionEventData
 ```
 
-Source: [`packages/acp/agent-acp/src/session.ts:43`](../packages/acp/agent-acp/src/session.ts)
+Source: [`packages/acp/agent-acp/src/session.ts:49`](../packages/acp/agent-acp/src/session.ts)
 
 <a id="acptitle--log-only"></a>
 
@@ -128,7 +146,7 @@ Source: [`packages/acp/agent-acp/src/session.ts:43`](../packages/acp/agent-acp/s
 'acp/title': AcpTitleEventData
 ```
 
-Source: [`packages/acp/agent-acp/src/session.ts:50`](../packages/acp/agent-acp/src/session.ts)
+Source: [`packages/acp/agent-acp/src/session.ts:65`](../packages/acp/agent-acp/src/session.ts)
 
 ### `agent/*`
 

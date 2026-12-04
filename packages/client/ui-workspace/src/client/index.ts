@@ -236,7 +236,7 @@ function* machineSurfaces(
   const browserInjected = (): WorkspaceBrowserInjected => ({
     // Explicit group actions keep their target; unscoped New Session inherits
     // the current Session Workspace before the recent-Workspace fallback.
-    startSession: (workspaceId) => { current(); ctx.workspaces.startSession(workspaceId) },
+    startSession: (workspaceId) => { current(); void ctx.workspaces.startSession(workspaceId) },
     open: (sessionId) => { current(); ctx.sessions.open(sessionId) },
     searchSessions,
     searchResultLimit: ctx.sessions.searchResultLimit,

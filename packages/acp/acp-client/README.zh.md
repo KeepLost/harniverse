@@ -103,7 +103,7 @@ agent 特定的行为是一个画像：一个 id、它适用的 `agentInfo.name`
 
 ## 已知 agent
 
-`KNOWN_AGENTS` 是关于官方 ACP registry 所列、本客户端运行或探测过的 agent 的数据：每个如何通过 stdio 启动（`command`、`args`），从哪里读取 API 密钥（`credentialEnv`），如何登录，以及它报告的名称。`knownAgent(id)` 查找其中一个。协议路径不使用其中任何内容；消费者指明一个来补全定义。
+`KNOWN_AGENTS` 是关于官方 ACP registry 所列、本客户端运行或探测过的 agent 的数据：每个如何通过 stdio 启动（`command`、`args`），从哪里读取 API 密钥（`credentialEnv`），如何登录（`signIn`），一句说明它在本机如何才能工作的话（`hint`），以及它报告的名称。`knownAgent(id)` 查找其中一个。协议路径不使用其中任何内容；消费者指明一个来补全定义，选择器向人展示 `hint`。
 
 ## 回收
 

@@ -17,6 +17,8 @@ export interface AcpKnownAgent {
   readonly credentialEnv: readonly string[]
   /** How a person signs in, in one sentence. */
   readonly signIn: string
+  /** What makes this agent work on a host, in one sentence, for a person choosing between agents. */
+  readonly hint: string
   /** Exact `agentInfo.name` values the agent reports at the handshake. */
   readonly agentNames: readonly string[]
 }
@@ -30,6 +32,7 @@ export const KNOWN_AGENTS: readonly AcpKnownAgent[] = [
     args: ['-y', '@agentclientprotocol/claude-agent-acp'],
     credentialEnv: ['ANTHROPIC_API_KEY'],
     signIn: 'A terminal login the adapter offers (`--cli auth login` for a Claude subscription or the Anthropic Console); a session opens before it and the first prompt is refused until it is done.',
+    hint: 'Started through npx, which downloads the adapter at first start; signs in when the first prompt is refused, with a Claude subscription or an Anthropic API key.',
     agentNames: ['@agentclientprotocol/claude-agent-acp'],
   },
   {
@@ -39,6 +42,7 @@ export const KNOWN_AGENTS: readonly AcpKnownAgent[] = [
     args: ['-y', '@agentclientprotocol/codex-acp'],
     credentialEnv: ['CODEX_API_KEY', 'OPENAI_API_KEY'],
     signIn: 'An API key the adapter reads from the environment, or a ChatGPT login it opens in the browser.',
+    hint: 'Started through npx, which downloads the adapter at first start; signs in with a ChatGPT login or an OpenAI API key.',
     agentNames: ['@agentclientprotocol/codex-acp'],
   },
   {
@@ -48,6 +52,7 @@ export const KNOWN_AGENTS: readonly AcpKnownAgent[] = [
     args: ['-y', '@google/gemini-cli', '--acp'],
     credentialEnv: ['GEMINI_API_KEY'],
     signIn: 'A Google account the CLI opens in the browser, or a Gemini API key.',
+    hint: 'Started through npx, which downloads the CLI at first start; signs in with a Google account or a Gemini API key.',
     agentNames: [],
   },
   {
@@ -57,6 +62,7 @@ export const KNOWN_AGENTS: readonly AcpKnownAgent[] = [
     args: ['acp'],
     credentialEnv: ['GEMINI_API_KEY'],
     signIn: 'A Google account, a Gemini Enterprise account, or a Gemini API key, each through the agent itself; `agy acp --login` completes one outside the harness.',
+    hint: 'Needs Google Antigravity on the PATH (`agy`); signs in with a Google account or a Gemini API key.',
     agentNames: ['antigravity-acp'],
   },
 ]

@@ -26,6 +26,7 @@ afterEach(cleanup)
 const ROW_READY: AgentPresetSettingsState = {
   status: 'ready',
   error: null,
+  asks: null,
   writable: true,
   currentValue: 'standard',
   // `mine` deliberately names itself nothing: the row must fall back to the
@@ -42,6 +43,7 @@ const SEAT_READY: AgentPresetSeatState = {
   busy: false,
   error: null,
   introduce: false,
+  asking: null,
 }
 
 function renderRow(state: Partial<AgentPresetSettingsState> = {}) {
@@ -60,6 +62,9 @@ function renderSeat(state: Partial<AgentPresetSeatState> = {}) {
   const actions = {
     load: vi.fn(() => Promise.resolve()),
     select: vi.fn(() => Promise.resolve()),
+    choose: vi.fn(() => Promise.resolve()),
+    reask: vi.fn(() => Promise.resolve()),
+    cancelAsking: vi.fn(),
     introduced: vi.fn(),
   }
   render(<AgentPresetSeat {...({
@@ -73,6 +78,7 @@ function renderSeat(state: Partial<AgentPresetSeatState> = {}) {
 function renderLabel(
   summary: { blank: boolean; agentProfile?: string } | undefined,
   roster: Partial<AgentPresetSettingsState> = {},
+  detail?: string,
 ) {
   // The chip and the label read the same roster, metadata included.
   const store = createSnapshotStore<AgentPresetSettingsState>({
@@ -84,6 +90,7 @@ function renderLabel(
     load,
     sessionId: 's1',
     useSessions: bindSnapshotSelector(sessions),
+    useProjection: () => detail,
     useAgentPresets: bindSnapshotSelector(store),
     t: (key: keyof typeof en) => en[key],
   } as unknown as AgentPresetLabelProps)} />)
@@ -169,6 +176,14 @@ describe('the General-settings row', () => {
     renderRow({ error: 'roster unavailable' })
 
     expect(screen.getByRole('alert').textContent).toBe('roster unavailable')
+  })
+
+  it('says why a preset that asks something before a session starts cannot be the default', () => {
+    renderRow({ asks: 'acp', error: null })
+
+    expect(screen.getByRole('alert').textContent).toBe(en.defaultNeedsChoice)
+    // The description gives way to the reason; the two never read at once.
+    expect(screen.queryByText(en.description)).toBeNull()
   })
 
   it('renders nothing when the deployment composes no presets', () => {
@@ -365,6 +380,173 @@ describe('the chip introduce cue', () => {
   })
 })
 
+describe('the question a preset asks before a session starts', () => {
+  const AGENTS = {
+    presetId: 'acp',
+    trust: 'system' as const,
+    picks: {},
+    error: null,
+    choices: [{
+      id: 'agent',
+      label: 'External agent',
+      values: [
+        { id: 'claude', label: 'Claude Code', hint: 'Started through npx, which downloads the adapter at first start.', available: true },
+        {
+          id: 'antigravity',
+          label: 'Google Antigravity',
+          hint: 'Needs Google Antigravity on the PATH (`agy`).',
+          available: false,
+          unavailableReason: 'cannot find "agy"',
+        },
+      ],
+    }],
+  }
+  const ASKING: AgentPresetSeatState = {
+    ...SEAT_READY,
+    current: 'acp',
+    options: [...SEAT_READY.options, { id: 'acp', trust: 'system' }],
+    asking: AGENTS,
+  }
+
+  it('is open over the chip naming the staged preset, without a click', () => {
+    renderSeat(ASKING)
+
+    const chip = screen.getByRole('button')
+    expect(chip.textContent).toContain(en.presetAcpName)
+    expect(chip.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByText(`${en.choiceTitlePrefix}${en.acpAgentChoice}`)).toBeTruthy()
+  })
+
+  it('gives each value what it takes to work, in the locale a shipped preset reads from', () => {
+    renderSeat(ASKING)
+
+    // The row's own sentence is what a person's preset shows; a shipped one is translated.
+    expect(screen.getByText(en.acpAgentClaude)).toBeTruthy()
+    expect(screen.queryByText('Started through npx, which downloads the adapter at first start.')).toBeNull()
+    expect(screen.getByText('Claude Code')).toBeTruthy()
+    expect(screen.getByText('Google Antigravity')).toBeTruthy()
+  })
+
+  it('keeps a value this host cannot start visible, refused, and saying why', () => {
+    renderSeat(ASKING)
+
+    // A refused row stays focusable so its reason can be read, and never activates.
+    const row = screen.getAllByRole('menuitem').find(item => item.textContent?.includes('Google Antigravity'))
+    if (row === undefined) throw new Error('the refused value renders no row')
+    expect(row.hasAttribute('disabled')).toBe(true)
+    expect(screen.getAllByText(`${en.choiceUnavailablePrefix}cannot find "agy"`).length).toBeGreaterThan(0)
+
+    fireEvent.click(screen.getByText('Google Antigravity'))
+
+    expect(screen.getByText(`${en.choiceTitlePrefix}${en.acpAgentChoice}`)).toBeTruthy()
+  })
+
+  it('hands a picked value to the staged preset\'s question', async () => {
+    const actions = renderSeat(ASKING)
+
+    fireEvent.click(screen.getByText('Claude Code'))
+
+    await waitFor(() => { expect(actions.choose).toHaveBeenCalledWith('agent', 'claude') })
+  })
+
+  it('keeps the words a person\'s own preset gave its question', () => {
+    renderSeat({
+      ...ASKING,
+      options: [...SEAT_READY.options, { id: 'mine-acp', trust: 'user' }],
+      current: 'mine-acp',
+      asking: {
+        ...AGENTS,
+        presetId: 'mine-acp',
+        trust: 'user',
+        choices: [{
+          id: 'engine',
+          label: 'Which engine',
+          values: [{ id: 'local', label: 'Local build', hint: 'Needs the toolchain on the PATH.', available: true }],
+        }],
+      },
+    })
+
+    expect(screen.getByText(`${en.choiceTitlePrefix}Which engine`)).toBeTruthy()
+    expect(screen.getByText('Needs the toolchain on the PATH.')).toBeTruthy()
+  })
+
+  it('shows why the last answer did not start a session', () => {
+    renderSeat({ ...ASKING, asking: { ...AGENTS, error: 'cannot find "npx" on this host' } })
+
+    expect(screen.getByText('cannot find "npx" on this host')).toBeTruthy()
+  })
+
+  it('shows only the chip while nothing is left to ask', () => {
+    renderSeat({ ...ASKING, asking: { ...AGENTS, choices: [] } })
+
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(screen.getByRole('button').textContent).toContain(en.presetAcpName)
+  })
+
+  it('words the question from the row alone when the roster has not caught up with the staged preset', () => {
+    renderSeat({ ...ASKING, options: SEAT_READY.options })
+
+    expect(screen.getByText(`${en.choiceTitlePrefix}External agent`)).toBeTruthy()
+  })
+
+  it('leaves the sentence empty for a value that needs nothing and says only that one refused without a reason is unavailable', () => {
+    renderSeat({
+      ...ASKING,
+      asking: {
+        ...AGENTS,
+        choices: [{
+          id: 'engine',
+          label: 'Engine',
+          values: [
+            { id: 'plain', label: 'Plain', available: true },
+            { id: 'mute', label: 'Mute', available: false },
+          ],
+        }],
+      },
+    })
+
+    expect(screen.getByText('Plain')).toBeTruthy()
+    expect(screen.getByText('Mute')).toBeTruthy()
+    // The refused value says only that it is unavailable: the host gave no reason.
+    expect([...document.querySelectorAll('[role="menuitem"]')].map(item => item.textContent)).toContain(`Mute${en.choiceUnavailablePrefix}`)
+  })
+
+  it('closes without starting anything from the chip', () => {
+    const actions = renderSeat(ASKING)
+
+    fireEvent.click(screen.getByRole('button'))
+
+    expect(actions.cancelAsking).toHaveBeenCalledTimes(1)
+    expect(actions.choose).not.toHaveBeenCalled()
+  })
+
+  it('closes without starting anything from Back', () => {
+    const actions = renderSeat(ASKING)
+
+    fireEvent.click(screen.getAllByRole('menuitem').find(item => item.textContent === en.choiceBack) as HTMLElement)
+
+    expect(actions.cancelAsking).toHaveBeenCalledTimes(1)
+    expect(actions.choose).not.toHaveBeenCalled()
+  })
+
+  it('closes without starting anything from a dismissal', () => {
+    const actions = renderSeat(ASKING)
+
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+
+    expect(actions.cancelAsking).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks the host again what is offered', () => {
+    const actions = renderSeat(ASKING)
+
+    fireEvent.click(screen.getByText(en.choiceRecheck))
+
+    expect(actions.reask).toHaveBeenCalledTimes(1)
+    expect(actions.cancelAsking).not.toHaveBeenCalled()
+  })
+})
+
 describe('the session-header label', () => {
   it('names the preset the session runs, and never offers a switch', async () => {
     const { load } = renderLabel({ blank: false, agentProfile: 'standard' })
@@ -373,6 +555,13 @@ describe('the session-header label', () => {
     // A control here would promise a switch the host refuses outright.
     expect(screen.queryByRole('button')).toBeNull()
     expect(screen.getByTitle(en.presetStandardDescription).textContent).toBe(en.presetStandardName)
+  })
+
+  it('reads the qualifier the preset keeps after its name', async () => {
+    renderLabel({ blank: false, agentProfile: 'standard' }, {}, 'Codex')
+
+    await waitFor(() => { expect(screen.getByTitle(en.presetStandardDescription)).toBeTruthy() })
+    expect(screen.getByTitle(en.presetStandardDescription).textContent).toBe(`${en.presetStandardName} · Codex`)
   })
 
   it('falls back to the id, and to the generic hint, when metadata is absent', () => {

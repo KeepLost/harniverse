@@ -22,6 +22,31 @@ export interface AgentPresetEntry {
   readonly broken?: string
 }
 
+/** One value a Profile's creation choice offers. */
+export interface AgentPresetChoiceValueEntry {
+  /** What the pick names on the wire. */
+  readonly id: string
+  /** Short display name. */
+  readonly label: string
+  /** How to make this value usable, in one sentence. */
+  readonly hint?: string
+  /** Whether a session can start on this value now. */
+  readonly available: boolean
+  /** Why not, when `available` is false. */
+  readonly unavailableReason?: string
+}
+
+/** One question a Profile's rows put to the person before a session starts. */
+export interface AgentPresetChoiceEntry {
+  /** Choice id; the key `session.create` names the pick by. */
+  readonly id: string
+  /** What is being chosen, shown as the picker's title. */
+  readonly label: string
+  /** The value a session starts on when the person names none. */
+  readonly default?: string
+  readonly values: readonly AgentPresetChoiceValueEntry[]
+}
+
 /** Agent Profile roster and privileged authoring methods. */
 export interface AgentPresetsApi {
   /** List every Profile in root-precedence order and deployment authoring capabilities. */
@@ -50,4 +75,15 @@ export interface AgentPresetsApi {
 
   /** Delete a locally authored Profile. */
   remove(request: RpcRequest<{ agentPreset: string }>): Promise<RpcResponse<{}>>
+
+  /**
+   * Read what one Profile asks before a session starts. The Profile's rows
+   * are what declare a choice, so this composes them — and starts no agent,
+   * session, or turn. A Profile that asks nothing answers with an empty list.
+   */
+  choices(request: RpcRequest<{ agentPreset: string }>): Promise<RpcResponse<{
+    agentPreset: string
+    trust: 'system' | 'user'
+    choices: readonly AgentPresetChoiceEntry[]
+  }>>
 }

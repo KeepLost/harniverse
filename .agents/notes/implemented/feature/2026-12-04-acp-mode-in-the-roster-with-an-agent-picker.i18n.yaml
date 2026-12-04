@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-04-acp-mode-in-the-roster-with-an-agent-picker.md
+2026-12-04-acp-mode-in-the-roster-with-an-agent-picker.md: 7ab4ea771ad8dad7d0fc3ee7b5bb2056e5f3ef4e
+2026-12-04-acp-mode-in-the-roster-with-an-agent-picker.zh.md: 27c23097d6aaf5c5a0c326c3c0e7898eb603673f

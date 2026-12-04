@@ -43,8 +43,8 @@ export function apply(ctx: ClientContext): void {
     const shell = connection?.hostDescription.getSnapshot()?.shell
     return {
       startSession: (workspaceId, shellChoice) => {
-        if (shellChoice === undefined) ctx.workspaces.startSession(workspaceId)
-        else ctx.workspaces.startSession(workspaceId, undefined, undefined, shellChoice)
+        if (shellChoice === undefined) void ctx.workspaces.startSession(workspaceId)
+        else void ctx.workspaces.startSession(workspaceId, undefined, undefined, shellChoice)
       },
       toggleSidebar: () => { ctx.layout.toggleSidebar() },
       shellChoices: shell === undefined

@@ -290,6 +290,10 @@ function fakeApi(overrides: Partial<{ muxFrames: MuxFrame[]; hostFrames: HostFra
       remove(request: RpcRequest<{ agentPreset: string }>) {
         return Promise.resolve({ rpcId: request.rpcId, result: { ok: true as const, value: {} } })
       },
+      choices(request: RpcRequest<{ agentPreset: string }>) {
+        const value = { agentPreset: request.payload.agentPreset, trust: 'user' as const, choices: [] }
+        return Promise.resolve({ rpcId: request.rpcId, result: { ok: true as const, value } })
+      },
     },
     skills: {
       async list(request) {
@@ -562,6 +566,8 @@ describe('unary round trip (handler ⇄ client, no network)', () => {
     expect((await c.agentPresets.openDocument({ agentPreset: 'mine' })).result)
       .toEqual({ ok: true, value: { opened: true } })
     expect((await c.agentPresets.remove({ agentPreset: 'mine' })).result).toEqual({ ok: true, value: {} })
+    expect((await c.agentPresets.choices({ agentPreset: 'mine' })).result)
+      .toEqual({ ok: true, value: { agentPreset: 'mine', trust: 'user', choices: [] } })
   })
 
   it('round-trips the native picker without the default unary timeout', async () => {

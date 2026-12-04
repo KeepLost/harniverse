@@ -105,7 +105,7 @@ Agent Profile roster or composition topology changed; consumers refetch their pr
 'agent-presets/change'(): void
 ```
 
-Source: [`packages/preset/agent-presets/src/types.ts:6`](../../packages/preset/agent-presets/src/types.ts)
+Source: [`packages/preset/agent-presets/src/types.ts:9`](../../packages/preset/agent-presets/src/types.ts)
 
 <a id="capabilities-events"></a>
 

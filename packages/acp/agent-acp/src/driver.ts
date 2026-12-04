@@ -51,7 +51,7 @@ import type {} from '@deepseek-ai/dsh-session-title'
 // Type-only: resolves the `approval` service the permission answerer reads through `ctx.get`.
 import type {} from '@deepseek-ai/dsh-user-approval'
 import { planTodos } from './plan.ts'
-import { appliedTitle, recordedBinding, recordedContext, type AcpSessionEventData } from './session.ts'
+import { appliedTitle, recordedAgent, recordedBinding, recordedContext, type AcpSessionEventData } from './session.ts'
 
 /** How the driver answers the external agent's permission requests. */
 export type AcpPermissionMode = 'ask' | 'allow' | 'reject'
@@ -63,6 +63,8 @@ export type LaunchDefinition = AcpAgentDefinition & { readonly args: readonly st
 export interface AcpLaunch {
   /** Name the person picks the agent by. */
   readonly name: string
+  /** What the person calls it: a known agent's own name, else the name they configured. */
+  readonly label: string
   readonly definition: LaunchDefinition
   /** Resolves the credential-backed environment of one start; a resolved value is never kept. */
   readonly resolveEnv?: () => Promise<Record<string, string>>
@@ -405,15 +407,31 @@ export class AcpStepDriver implements StepDriver<void> {
   }
 
   /**
-   * The agent the next message runs on: the one the person chose, else the
-   * one this session last talked to while it still drives it, else the row's
-   * default. The log is read once; a later choice is the person's.
+   * The agent the next message runs on: the one the log last recorded for
+   * this session, else the one it last talked to while the row still drives
+   * it, else the row's default. The log is read once; a later choice is the
+   * person's own.
    */
   private selected(): string {
     if (this.choice !== undefined) return this.choice
+    const recorded = recordedAgent(this.host.session)
+    const chosen = this.options.agents.find(agent => agent.name === recorded)
+    if (chosen !== undefined) return (this.choice = chosen.name)
     const last = recordedBinding(this.host.session)
     const named = this.options.agents.find(agent => last !== undefined && launched(agent.definition, last))
     return (this.choice = named?.name ?? this.options.defaultAgent)
+  }
+
+  /**
+   * Record the agent in effect when the log names another. A session created
+   * with a pick, or switched with `/acp-agent`, carries its record already;
+   * one that started on the row's default gets it with its first turn, so the
+   * session header can name what it runs.
+   */
+  private recordAgent(): void {
+    const selected = this.selected()
+    if (recordedAgent(this.host.session) === selected) return
+    this.host.session.append('acp/agent', { agent: selected })
   }
 
   /** The launch of the agent in effect. */
@@ -441,6 +459,9 @@ export class AcpStepDriver implements StepDriver<void> {
       throw new LlmError('the external agent is running a turn: wait for it to end before choosing another agent', 'ACP_TURN_ACTIVE')
     }
     const changed = this.selected() !== name
+    // The record outlives this process: a reopened session continues with the
+    // agent the person chose, not the one it last talked to.
+    if (recordedAgent(this.host.session) !== name) this.host.session.append('acp/agent', { agent: name })
     this.choice = name
     if (!changed) return false
     await this.close()
@@ -498,6 +519,7 @@ export class AcpStepDriver implements StepDriver<void> {
   }
 
   private async open(position: StepPosition, messages: readonly UserMessage[]): Promise<Exchange> {
+    this.recordAgent()
     const connection = await this.connect()
     const session = (this.session ??= await this.attach(connection, position.signal))
     // The handshake decides what the agent takes, so the prompt is built once it answered.

@@ -5,3 +5,4 @@
   - menuitem "PTC mode All Standard mode capabilities, with tools exposed through the PTC SDK so the model can combine multi-step operations in one TypeScript program."
   - menuitem "Minimal mode Two-tool coding agent with platform shell and str_replace_editor; internal automatic lossless compaction stays hidden."
   - menuitem "Creator mode Built for creating custom agent presets, with all Standard mode capabilities plus runtime inspection, plugin experiments, and preset-authoring guidance."
+  - 'menuitem "ACP mode An external ACP agent takes every turn and Harniverse is only the frontend. A new session asks which agent to connect: Claude Code, Codex, Gemini CLI, or Antigravity."'

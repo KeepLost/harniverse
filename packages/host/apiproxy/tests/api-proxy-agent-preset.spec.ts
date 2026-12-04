@@ -15,13 +15,21 @@ import SessionStore, { SessionId, type Session } from '@deepseek-ai/dsh-session'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import { RpcId, type RpcRequest } from '../src/api/rpc.ts'
 import {
-  InvalidPresetIdError, PresetExistsError, UnknownPresetError,
+  InvalidPresetIdError, PresetChoiceValueError, PresetExistsError, UnknownPresetChoiceError, UnknownPresetError,
 } from '@deepseek-ai/dsh-agent-presets'
+import type { AgentPresetChoices, AgentPresetChoiceView } from '@deepseek-ai/dsh-agent-presets'
 import type {} from '@deepseek-ai/dsh-agent-presets/types'
 import type {} from '@deepseek-ai/dsh-permission-presets'
 import { GoalId } from '@deepseek-ai/dsh-goal'
 import { createApiProxy } from '../src/api-proxy.ts'
 import { describe, expect, it } from 'vitest'
+
+declare module '@deepseek-ai/dsh-session/types' {
+  interface SessionEventMap {
+    /** What the roster double records for a pick, where a real row records its own. */
+    'test/pick': { choice: string; value: string }
+  }
+}
 
 let nextRpc = 0
 function request<P>(payload: P): RpcRequest<P> {
@@ -44,6 +52,7 @@ function roster(
   userIds: readonly string[] = [],
   profilePermissions: Readonly<Record<string, string>> = {},
   profileSupervision: Readonly<Record<string, 'supervised' | 'unsupervised'>> = {},
+  profileChoices: Readonly<Record<string, readonly AgentPresetChoiceView[]>> = {},
 ): unknown {
   const trustOf = (id: string): 'system' | 'user' => (userIds.includes(id) ? 'user' : 'system')
   const presetOf = (id: string): object => ({
@@ -85,6 +94,25 @@ function roster(
       if (!ids.includes(id)) return Promise.reject(new UnknownPresetError(id, ids))
       return Promise.resolve({ id, trust: 'system', path: `/presets/${id}.yml` })
     },
+    // What the real roster reads from the rows that declare: the choices a
+    // profile asks, and the picks it hands back to them.
+    choices: (id?: string) => {
+      const wanted = id ?? ids[0] ?? ''
+      if (!ids.includes(wanted)) return Promise.reject(new UnknownPresetError(wanted, ids))
+      return Promise.resolve(profileChoices[wanted] ?? [])
+    },
+    applyChoices: async (agentCtx: Context, picks: AgentPresetChoices) => {
+      const agent = (agentCtx as { agent?: Agent }).agent
+      for (const [choice, value] of Object.entries(picks)) {
+        const offered = (profileChoices[String(agent?.session.header.agentProfile)] ?? [])
+          .find(candidate => candidate.id === choice)
+        const picked = offered?.values.find(candidate => candidate.id === value)
+        if (offered === undefined) throw new UnknownPresetChoiceError('acp', choice, AGENTS.map(candidate => candidate.id))
+        if (picked === undefined) throw new PresetChoiceValueError('acp', choice, value, 'is not offered (offered: none)')
+        if (!picked.available) throw new PresetChoiceValueError('acp', choice, value, `cannot start a session on this host: ${picked.unavailableReason ?? 'it is unavailable'}`)
+        agent?.session.append('test/pick', { choice, value })
+      }
+    },
     // The standing scope key a cold transcript read resolves presenters in.
     standingKeyFor: (id?: string) => {
       const wanted = id ?? ids[0] ?? ''
@@ -119,6 +147,7 @@ async function harness(
     defaults?: Record<string, unknown>
     profilePermissions?: Readonly<Record<string, string>>
     profileSupervision?: Readonly<Record<string, 'supervised' | 'unsupervised'>>
+    profileChoices?: Readonly<Record<string, readonly AgentPresetChoiceView[]>>
   } = {},
 ) {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-apiproxy-preset-')))
@@ -128,7 +157,10 @@ async function harness(
   await ctx.plugin(UserQuestionService)
   ctx.provide('sessionPersistence', (persistence ?? { list: () => Promise.resolve([]) }) as never)
   if (presets !== undefined) {
-    ctx.provide('agentPresets', roster(presets, options.userIds, options.profilePermissions, options.profileSupervision) as never)
+    ctx.provide(
+      'agentPresets',
+      roster(presets, options.userIds, options.profilePermissions, options.profileSupervision, options.profileChoices) as never,
+    )
   }
   ctx.provide('permissionPresets', {
     set: (session: Session, preset: string) => {
@@ -358,6 +390,131 @@ describe('session.create with an agent profile', () => {
  * requests that are ABOUT a session from OUTSIDE it, so it addresses the
  * instance through the agent instead of reading a root-realm singleton.
  */
+/** What the `acp` profile asks of the gateway double: one choice, two values, one of them refused. */
+const AGENTS: readonly AgentPresetChoiceView[] = [{
+  id: 'agent',
+  label: 'External agent',
+  default: 'first',
+  values: [
+    { id: 'first', label: 'First', available: true },
+    { id: 'gone', label: 'Gone', available: false, unavailableReason: 'cannot find "gone"' },
+  ],
+}]
+const ASKING = { profileChoices: { acp: AGENTS } }
+
+/** The picks a session's log records, in order. */
+const picksOf = (session: Session | undefined): unknown[] => (session?.events ?? [])
+  .filter(event => event.type === 'test/pick')
+  .map(event => event.data)
+
+describe('session.create with the choices a profile asks', () => {
+  it('hands each pick to the roster before the agent is published', async () => {
+    const { api, ctx } = await harness(['acp'], undefined, ASKING)
+    const published: unknown[][] = []
+    ctx.on('agent/created', ({ agent }) => { published.push(picksOf(agent.session)) })
+
+    const created = await api.sessions.create(request({ sessionId: SessionId('c1'), agentProfile: 'acp', choices: { agent: 'first' } }))
+
+    expect(created.result.ok).toBe(true)
+    expect(published).toEqual([[{ choice: 'agent', value: 'first' }]])
+    expect(picksOf(ctx.sessions.get(SessionId('c1')))).toEqual([{ choice: 'agent', value: 'first' }])
+  })
+
+  it('reaches no row when the caller names no pick', async () => {
+    const { api, ctx } = await harness(['acp'], undefined, ASKING)
+
+    const created = await api.sessions.create(request({ sessionId: SessionId('c2'), agentProfile: 'acp', choices: {} }))
+
+    expect(created.result.ok).toBe(true)
+    expect(picksOf(ctx.sessions.get(SessionId('c2')))).toEqual([])
+  })
+
+  it('answers a refused pick as an invalid preset, and creates nothing', async () => {
+    const { api, ctx } = await harness(['acp'], undefined, ASKING)
+    const published: string[] = []
+    ctx.on('agent/created', ({ agent }) => { published.push(agent.id) })
+
+    const response = await api.sessions.create(request({ sessionId: SessionId('c3'), agentProfile: 'acp', choices: { agent: 'gone' } }))
+
+    expect(response.result).toMatchObject({
+      ok: false,
+      error: {
+        code: 'agent-preset-invalid',
+        message: 'agent-presets: preset "acp", choice "agent": "gone" cannot start a session on this host: cannot find "gone"',
+        details: { agentPreset: 'acp', reason: 'agent-presets: preset "acp", choice "agent": "gone" cannot start a session on this host: cannot find "gone"' },
+      },
+    })
+    expect(published).toEqual([])
+    expect(ctx.agents.get(SessionId('c3'))).toBeUndefined()
+  })
+
+  it('answers a pick naming no declared choice, and one naming no offered value', async () => {
+    const { api } = await harness(['acp'], undefined, ASKING)
+
+    const unknown = await api.sessions.create(request({ sessionId: SessionId('c4'), agentProfile: 'acp', choices: { color: 'red' } }))
+    const unoffered = await api.sessions.create(request({ sessionId: SessionId('c5'), agentProfile: 'acp', choices: { agent: 'third' } }))
+
+    for (const response of [unknown, unoffered]) {
+      expect(response.result).toMatchObject({ ok: false, error: { code: 'agent-preset-invalid' } })
+    }
+    if (unknown.result.ok || unoffered.result.ok) throw new Error('unreachable')
+    expect(unknown.result.error.message).toBe('agent-presets: preset "acp" declares no choice "color" (declared: agent)')
+    expect(unoffered.result.error.message).toBe('agent-presets: preset "acp", choice "agent": "third" is not offered (offered: none)')
+  })
+
+  it('says no roster is composed, rather than a refused pick, when a deployment has none', async () => {
+    const { api } = await harness()
+
+    const response = await api.sessions.create(request({ sessionId: SessionId('c6'), choices: { agent: 'first' } }))
+
+    expect(response.result).toMatchObject({
+      ok: false,
+      error: { code: 'agent-preset-not-found', message: 'this deployment composes no agent presets' },
+    })
+  })
+
+  it('leaves the records of a session it adopts as they stand', async () => {
+    const { api, ctx } = await harness(['acp'], undefined, ASKING)
+    await api.sessions.create(request({ sessionId: SessionId('c7'), agentProfile: 'acp', choices: { agent: 'first' } }))
+
+    const adopted = await api.sessions.create(request({ sessionId: SessionId('c7'), agentProfile: 'acp', choices: { agent: 'gone' } }))
+
+    expect(adopted.result.ok).toBe(true)
+    expect(picksOf(ctx.sessions.get(SessionId('c7')))).toEqual([{ choice: 'agent', value: 'first' }])
+  })
+})
+
+describe('agentPreset.choices', () => {
+  it('answers what the profile asks, with its trust', async () => {
+    const { api } = await harness(['standard', 'acp'], undefined, { ...ASKING, userIds: ['acp'] })
+
+    const response = await api.agentPresets.choices(request({ agentPreset: 'acp' }))
+
+    expect(response.result).toEqual({ ok: true, value: { agentPreset: 'acp', trust: 'user', choices: AGENTS } })
+  })
+
+  it('answers an empty list for a profile that asks nothing', async () => {
+    const { api } = await harness(['standard'], undefined, ASKING)
+
+    const response = await api.agentPresets.choices(request({ agentPreset: 'standard' }))
+
+    expect(response.result).toEqual({ ok: true, value: { agentPreset: 'standard', trust: 'system', choices: [] } })
+  })
+
+  it('names an unknown profile, and a deployment that composes none', async () => {
+    const { api } = await harness(['standard'])
+    expect((await api.agentPresets.choices(request({ agentPreset: 'nope' }))).result).toMatchObject({
+      ok: false,
+      error: { code: 'agent-preset-not-found' },
+    })
+    const bare = await harness()
+    expect((await bare.api.agentPresets.choices(request({ agentPreset: 'acp' }))).result).toMatchObject({
+      ok: false,
+      error: { code: 'agent-preset-not-found', message: 'this deployment composes no agent presets' },
+    })
+  })
+})
+
 describe('a capability the session\'s preset mounts', () => {
   it('serves the goal RPC from the session\'s own goal service', async () => {
     const { api } = await harness(['standard'])

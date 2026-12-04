@@ -205,7 +205,7 @@ export function apply(ctx: ClientContext): void {
         const summary = state.current === undefined ? undefined : state.byId[state.current]
         return summary === undefined ? undefined : { id: summary.id, blank: summary.blank }
       },
-      (modelProfile: string) => { workspaces.startSession(undefined, undefined, modelProfile) },
+      (modelProfile: string) => { void workspaces.startSession(undefined, undefined, modelProfile) },
     )
     const seatInject = (): ModelProfileSeatInjected => ({
       hooks: { modelProfileSeat: seat.store },

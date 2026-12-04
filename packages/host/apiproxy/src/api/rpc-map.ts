@@ -98,6 +98,7 @@ export interface RpcMethodMap {
   'agentPreset.copy': AgentPresetsApi['copy']
   'agentPreset.openDocument': AgentPresetsApi['openDocument']
   'agentPreset.remove': AgentPresetsApi['remove']
+  'agentPreset.choices': AgentPresetsApi['choices']
   'goal.create': GoalsApi['create']
   'goal.edit': GoalsApi['edit']
   'goal.pause': GoalsApi['pause']
@@ -189,6 +190,7 @@ export const RPC_METHOD_CAPABILITIES: { readonly [K in keyof RpcMethodMap]: Auth
   'agentPreset.copy': 'harniverse.administer',
   'agentPreset.openDocument': 'harniverse.administer',
   'agentPreset.remove': 'harniverse.administer',
+  'agentPreset.choices': 'harniverse.observe',
   'goal.create': 'harniverse.operate',
   'goal.edit': 'harniverse.operate',
   'goal.pause': 'harniverse.operate',
@@ -280,6 +282,7 @@ export const RPC_METHOD_EFFECTS: { readonly [K in keyof RpcMethodMap]: 'read' | 
   'agentPreset.copy': 'mutate',
   'agentPreset.openDocument': 'read',
   'agentPreset.remove': 'mutate',
+  'agentPreset.choices': 'read',
   'goal.create': 'mutate',
   'goal.edit': 'mutate',
   'goal.pause': 'mutate',

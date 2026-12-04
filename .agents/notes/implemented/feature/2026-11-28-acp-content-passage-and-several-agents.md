@@ -46,7 +46,7 @@ Three records were added under the additive-only policy — `agent/context` in t
 
 The token meter's `contextPressure` unit moved to `stateVersion` 5, so a persisted projection cache written before folds again once.
 
-An agent's streamed images follow its text whatever order they arrived in, audio is carried in neither direction, a document plan is not rendered as Markdown, and the selection of an agent lives for the harness process. Each is in the owning README.
+An agent's streamed images follow its text whatever order they arrived in, audio is carried in neither direction, and a document plan is not rendered as Markdown. Each is in the owning README.
 
 ## Required verification
 

@@ -89,6 +89,10 @@ async function bench() {
     api: {
       agentPresets: {
         list: () => { calls.push('list'); return Promise.resolve(ROSTER) },
+        choices: () => Promise.resolve({
+          rpcId: 'r',
+          result: { ok: true as const, value: { agentPreset: 'standard', trust: 'system' as const, choices: [] } },
+        }),
         read: () => Promise.resolve({
           rpcId: 'r',
           result: { ok: true as const, value: { agentPreset: 'standard', trust: 'system', content: '' } },
@@ -163,13 +167,19 @@ function declareConversation(slots: SlotRegistry): () => void {
   } as never, () => null)
 }
 
-/** A workspaces double recording new-session starts. */
+/** A workspaces double recording new-session starts and the picks each carried. */
 function workspacesDouble() {
   const starts: unknown[] = []
+  const picks: (Readonly<Record<string, string>> | undefined)[] = []
   return {
     starts,
-    startSession: (workspaceId?: unknown, agentProfile?: string) => {
+    picks,
+    startSession: (
+      workspaceId?: unknown, agentProfile?: string, _model?: unknown, _shell?: unknown, choices?: Readonly<Record<string, string>>,
+    ) => {
       starts.push([workspaceId ?? null, agentProfile ?? null])
+      picks.push(choices)
+      return Promise.resolve(undefined)
     },
   }
 }
@@ -459,6 +469,55 @@ describe('ui-agent-preset apply', () => {
     sessions.notify()
 
     await vi.waitFor(() => { expect(chip.hooks.agentPresetSeat.getSnapshot().busy).toBe(false) })
+  })
+
+  it('asks what a Profile asks before starting a Session on it, and starts it with the pick', async () => {
+    const { ctx, slots } = await bench()
+    declareRoot(slots)
+    declareConversation(slots)
+    ctx.provide('conversation', {} as never)
+    ctx.provide('sessions', sessionsDouble({ byId: {} }) as never)
+    const workspaces = workspacesDouble()
+    ctx.provide('workspaces', workspaces as never)
+    const api = (ctx.get('connection') as unknown as {
+      api: { agentPresets: { choices: (payload: { agentPreset: string }) => Promise<unknown> } }
+    }).api
+    api.agentPresets.choices = payload => Promise.resolve({
+      rpcId: 'r',
+      result: {
+        ok: true as const,
+        value: {
+          agentPreset: payload.agentPreset,
+          trust: 'system' as const,
+          choices: [{ id: 'agent', label: 'External agent', values: [{ id: 'claude', label: 'Claude Code', available: true }] }],
+        },
+      },
+    })
+    await ctx.plugin({ inject: [...inject, 'conversation', 'sessions', 'workspaces'], apply }).await()
+    const seat = (slots.entries('conversation.hero.agentPreset')[0]!
+      .inject as unknown as () => AgentPresetSeatInjected)()
+    await seat.load()
+
+    // The pick opens the Profile's question in place of a Session.
+    await seat.select('standard')
+    expect(workspaces.starts).toEqual([])
+    expect(seat.hooks.agentPresetSeat.getSnapshot().asking).toMatchObject({ presetId: 'standard', choices: [{ id: 'agent' }] })
+
+    // Asking the Host again keeps the question open.
+    await seat.reask()
+    expect(seat.hooks.agentPresetSeat.getSnapshot().asking).toMatchObject({ presetId: 'standard', choices: [{ id: 'agent' }] })
+
+    // The answer is what the Session starts with.
+    await seat.choose('agent', 'claude')
+    expect(workspaces.starts).toEqual([[null, 'standard']])
+    expect(workspaces.picks).toEqual([{ agent: 'claude' }])
+    expect(seat.hooks.agentPresetSeat.getSnapshot().asking).toBeNull()
+
+    // Leaving the question starts nothing.
+    await seat.select('standard')
+    seat.cancelAsking()
+    expect(seat.hooks.agentPresetSeat.getSnapshot().asking).toBeNull()
+    expect(workspaces.starts).toEqual([[null, 'standard']])
   })
 
   it('does not assign a Profile to an existing profile-less Session', async () => {

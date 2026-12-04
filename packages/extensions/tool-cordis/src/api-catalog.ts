@@ -213,6 +213,26 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['when the preset is unknown or its composition is unusable.'],
       },
       {
+        signature: 'async choices(id?: string): Promise<readonly AgentPresetChoiceView[]>',
+        description: 'The creation choices one preset\'s rows declare, with their values read.\n\nEnsuring the standing mount is what composes the rows that declare, and starts no agent, session, or turn — the same stance as standingKeyFor. Values are read on every call, so what a picker offers follows the host as it stands.',
+        parameters: [{ name: 'id', description: 'the preset id, or `undefined` for {@link defaultId}.' }],
+        returns: 'the choices in declaration order; empty for a preset that asks nothing more.',
+        throws: ['when the preset is unknown or its composition is unusable.'],
+      },
+      {
+        signature: 'declareChoice(choice: AgentPresetChoice): () => void',
+        description: 'Declare one creation choice for the preset the caller stands in.\n\nA preset row calls this from its own context, so the choice is filed under that preset\'s standing scope and offered for that preset alone. A row the deployment composes outside every preset declares nothing — there is no preset to offer the choice for — and gets a disposer that does nothing. One preset declares each choice id once.',
+        parameters: [{ name: 'choice', description: 'the choice, the values it offers, and where a pick is recorded.' }],
+        returns: 'the disposer that withdraws the declaration.',
+        throws: ['when the id is declared for the caller\'s preset already.'],
+      },
+      {
+        signature: 'async applyChoices(agentCtx: Context, picks: AgentPresetChoices): Promise<void>',
+        description: 'Hand the person\'s picks to the rows that declared them, for one agent just composed from its preset.\n\nCall from the agent factory\'s `setup(agentCtx)`, after mount: a pick that names no declared choice, a value the choice does not offer, or one that cannot start a session fails right there, so no session is published half-decided. A request that names nothing reaches no row, and each declaring row keeps the value it stands on.',
+        parameters: [{ name: 'agentCtx', description: 'the agent\'s scope context, already mounted on its preset.' }, { name: 'picks', description: 'the person\'s picks, by choice id.' }],
+        throws: ['when a pick names no declared choice, an unoffered value, or an unavailable one — or when the context carries no agent to record it for.'],
+      },
+      {
         signature: 'async standingCompositionRuntime(id?: string): Promise<{ readonly agentProfile: string readonly generation: string readonly capabilities: readonly CapabilityRuntimeEntry[] }>',
         description: 'Runtime assembly of one preset\'s standing generation, for a reader holding no Agent. Same values compositionRuntime reports for a joined Agent: ensuring the standing mount composes plugins but starts no agent, session, or turn, so a cold Session reads the composition it recorded.',
         parameters: [{ name: 'id', description: 'the preset id, or `undefined` for {@link defaultId}.' }],
@@ -5125,6 +5145,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'AgentPreset',
     declaration: 'export interface AgentPreset {\n    readonly id: string;\n    readonly trust: PresetTrust;\n    readonly path: string;\n    readonly name?: string;\n    readonly description?: string;\n    readonly order?: number;\n    readonly permissionPreset?: string;\n    readonly supervisionMode?: \'supervised\' | \'unsupervised\';\n    readonly broken?: string;\n}',
+  },
+  {
+    name: 'AgentPresetChoice',
+    declaration: 'export interface AgentPresetChoice {\n    readonly id: string;\n    readonly label: string;\n    readonly default?: string;\n    values(): Promise<readonly AgentPresetChoiceValue[]> | readonly AgentPresetChoiceValue[];\n    apply(agent: Agent, value: string): Promise<void> | void;\n}',
+  },
+  {
+    name: 'AgentPresetChoices',
+    declaration: 'export type AgentPresetChoices = Readonly<Record<string, string>>;',
+  },
+  {
+    name: 'AgentPresetChoiceValue',
+    declaration: 'export interface AgentPresetChoiceValue {\n    readonly id: string;\n    readonly label: string;\n    readonly hint?: string;\n    readonly available: boolean;\n    readonly unavailableReason?: string;\n}',
+  },
+  {
+    name: 'AgentPresetChoiceView',
+    declaration: 'export interface AgentPresetChoiceView {\n    readonly id: string;\n    readonly label: string;\n    readonly default?: string;\n    readonly values: readonly AgentPresetChoiceValue[];\n}',
   },
   {
     name: 'AgentSetup',

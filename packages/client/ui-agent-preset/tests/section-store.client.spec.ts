@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { IApiClient } from '@deepseek-ai/dsh-api-remotes/client'
 import { AgentPresetSectionController, draftBlocker } from '../src/client/section-store.ts'
 import type { CopyDraft, PresetRow } from '../src/client/section-store.ts'
+import type { AgentPresetChoiceOption } from '../src/client/settings-store.ts'
 
 const DESCRIBE_FACE = {
   writeFence: () => 0,
@@ -50,6 +51,12 @@ interface FakeOptions {
   hasDocument?: boolean
   /** Hold `remove` until this resolves, to observe the in-flight state. */
   holdRemove?: Promise<void>
+  /** What one preset asks before a session starts, by preset id. */
+  choices?: Readonly<Record<string, readonly AgentPresetChoiceOption[]>>
+  /** Reject `agentPreset.choices` with this message. */
+  failChoices?: string
+  /** Throw from `agentPreset.choices`, as a dead transport does. */
+  throwChoices?: boolean
 }
 
 const ok = (value: unknown) => Promise.resolve({ rpcId: 'r', result: { ok: true as const, value } })
@@ -72,6 +79,12 @@ function fakeApi(
   const record = (method: string, payload: unknown): void => { options.calls?.push({ method, payload }) }
   return {
     agentPresets: {
+      choices: (payload: { agentPreset: string }) => {
+        record('choices', payload)
+        if (options.throwChoices === true) return Promise.reject(new Error('socket closed'))
+        if (options.failChoices !== undefined) return fail(options.failChoices)
+        return ok({ agentPreset: payload.agentPreset, trust: 'system' as const, choices: options.choices?.[payload.agentPreset] ?? [] })
+      },
       list: () => {
         record('list', {})
         if (options.throwList === true) return Promise.reject(new Error('socket closed'))
@@ -178,7 +191,7 @@ describe('loading the roster', () => {
     ;(controller as unknown as { reset(): void }).reset()
 
     expect(controller.store.getSnapshot()).toEqual({
-      status: 'idle', error: null, authorable: false, hasDocument: false,
+      status: 'idle', error: null, asks: null, authorable: false, hasDocument: false,
       rows: [], copy: null, view: null, pendingDelete: null, deleting: false,
       revealedPaths: {},
     })
@@ -603,6 +616,48 @@ describe('the default preset', () => {
 
     expect(controller.store.getSnapshot().error).toContain('read-only settings')
   })
+
+  it('refuses as the default a preset that asks something before a session starts, and writes nothing', async () => {
+    const { controller, defaultId, calls } = harness({
+      choices: {
+        mine: [{
+          id: 'agent',
+          label: 'External agent',
+          values: [{ id: 'claude', label: 'Claude Code', available: true }],
+        }],
+      },
+    })
+    await controller.load()
+
+    await controller.makeDefault('mine')
+
+    // The question has no answer on this page: the new-session chip is where it is asked.
+    expect(defaultId.id).not.toBe('mine')
+    expect(calls?.filter(call => call.method === 'settings.update')).toEqual([])
+    expect(controller.store.getSnapshot()).toMatchObject({ asks: 'mine', error: null })
+  })
+
+  it('names a transport that rejects the question read as the page error, and writes nothing', async () => {
+    const { controller, defaultId, calls } = harness({ throwChoices: true })
+    await controller.load()
+
+    await controller.makeDefault('mine')
+
+    expect(defaultId.id).not.toBe('mine')
+    expect(calls.filter(call => call.method === 'settings.update')).toEqual([])
+    expect(controller.store.getSnapshot()).toMatchObject({ asks: null, error: 'socket closed' })
+  })
+
+  it('names a failed question read as the page error, and writes nothing', async () => {
+    const { controller, defaultId, calls } = harness({ failChoices: 'preset "mine" failed to mount' })
+    await controller.load()
+
+    await controller.makeDefault('mine')
+
+    expect(defaultId.id).not.toBe('mine')
+    expect(calls.filter(call => call.method === 'settings.update')).toEqual([])
+    expect(controller.store.getSnapshot()).toMatchObject({ asks: null, error: 'preset "mine" failed to mount' })
+  })
 })
 
 describe('a principal that moved on mid-flight', () => {
@@ -734,8 +789,36 @@ describe('a principal that moved on mid-flight', () => {
     expect(state.error).toBe('socket closed')
   })
 
-  it('makes no default write count when the settings answer is foreign', async () => {
+  it('writes nothing and shows nothing when a rejected question read belongs to a prior principal', async () => {
+    const { controller, calls } = harness({ throwChoices: true }, STALE_FACE)
+
+    await controller.makeDefault('mine')
+
+    expect(calls.filter(call => call.method === 'settings.update')).toEqual([])
+    expect(controller.store.getSnapshot()).toMatchObject({ asks: null, error: null })
+  })
+
+  it('writes no default when the question answer is foreign', async () => {
     const { controller, calls } = harness({}, REJECT_FACE)
+
+    await controller.makeDefault('mine')
+
+    expect(calls.filter(call => call.method === 'settings.update')).toEqual([])
+  })
+
+  /** The question read is this principal's; every settings answer after it is foreign. */
+  const SETTINGS_FOREIGN_FACE = {
+    writeFence: () => 1,
+    isCurrent: () => true,
+    acceptResponse: (() => {
+      let answers = 0
+      return () => answers++ === 0
+    })(),
+    acceptView: () => false,
+  } as never
+
+  it('makes no default write count when the settings answer is foreign', async () => {
+    const { controller, calls } = harness({}, SETTINGS_FOREIGN_FACE)
 
     await controller.makeDefault('mine')
 

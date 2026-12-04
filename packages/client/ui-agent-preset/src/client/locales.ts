@@ -17,6 +17,9 @@ export type AgentPresetSettingsKey =
   | 'openLocation' | 'showLocation' | 'revealedPathLabel'
   | 'idRequired' | 'idInvalid' | 'idTaken'
   | 'deleteTitle' | 'deleteDescription' | 'deleteConfirm' | 'deleting'
+  | 'presetAcpName' | 'presetAcpDescription'
+  | 'acpAgentChoice' | 'acpAgentClaude' | 'acpAgentCodex' | 'acpAgentGemini' | 'acpAgentAntigravity'
+  | 'choiceTitlePrefix' | 'choiceBack' | 'choiceRecheck' | 'choiceUnavailablePrefix' | 'defaultNeedsChoice'
 
 /** English copy. */
 export const en: Record<AgentPresetSettingsKey, string> = {
@@ -82,6 +85,24 @@ export const en: Record<AgentPresetSettingsKey, string> = {
     'The preset directory is deleted. Sessions already running on it keep working; new sessions cannot select it.',
   deleteConfirm: 'Delete',
   deleting: 'Deleting…',
+  presetAcpName: 'ACP mode',
+  presetAcpDescription:
+    'An external ACP agent takes every turn and Harniverse is only the frontend. '
+    + 'A new session asks which agent to connect: Claude Code, Codex, Gemini CLI, or Antigravity.',
+  acpAgentChoice: 'External agent',
+  acpAgentClaude:
+    'Started through npx, which downloads the adapter at first start; signs in when the first prompt is refused, '
+    + 'with a Claude subscription or an Anthropic API key.',
+  acpAgentCodex: 'Started through npx, which downloads the adapter at first start; signs in with a ChatGPT login or an OpenAI API key.',
+  acpAgentGemini: 'Started through npx, which downloads the CLI at first start; signs in with a Google account or a Gemini API key.',
+  acpAgentAntigravity: 'Needs Google Antigravity on the PATH (`agy`); signs in with a Google account or a Gemini API key.',
+  choiceTitlePrefix: 'Choose ',
+  choiceBack: 'Back',
+  choiceRecheck: 'Check again',
+  choiceUnavailablePrefix: 'Unavailable: ',
+  defaultNeedsChoice:
+    'This mode asks one more question when a session starts, so it cannot be the default. '
+    + 'Choose it on the new-session screen.',
 }
 
 /** Simplified Chinese copy. */
@@ -139,6 +160,18 @@ export const zh: Record<AgentPresetSettingsKey, string> = {
   deleteDescription: '预设目录将被删除。已在其上运行的会话不受影响；新会话将无法再选择它。',
   deleteConfirm: '删除',
   deleting: '正在删除…',
+  presetAcpName: 'ACP 模式',
+  presetAcpDescription: '由外部 ACP agent 担任主 agent，Harniverse 只作为前端。新建会话时选择要连接的 agent：Claude Code、Codex、Gemini CLI 或 Antigravity。',
+  acpAgentChoice: '外部 Agent',
+  acpAgentClaude: '通过 npx 启动，首次启动时下载适配器；首个请求被拒绝时按提示登录，可用 Claude 订阅或 Anthropic API key。',
+  acpAgentCodex: '通过 npx 启动，首次启动时下载适配器；用 ChatGPT 账号或 OpenAI API key 登录。',
+  acpAgentGemini: '通过 npx 启动，首次启动时下载 CLI；用 Google 账号或 Gemini API key 登录。',
+  acpAgentAntigravity: '需要本机 PATH 中有 Google Antigravity（agy）；用 Google 账号或 Gemini API key 登录。',
+  choiceTitlePrefix: '选择',
+  choiceBack: '返回',
+  choiceRecheck: '重新检测',
+  choiceUnavailablePrefix: '不可用：',
+  defaultNeedsChoice: '该模式在新建会话时还需要你再做选择，不能设为默认。请在新会话界面选择它。',
 }
 
 /** Preset roster fields needed to resolve Web display copy. */
@@ -171,6 +204,27 @@ const BUILT_IN_PRESET_KEYS: Readonly<Partial<Record<string, PresetLocaleKeys>>> 
   code: { name: 'presetCodeName', description: 'presetCodeDescription' },
   minimal: { name: 'presetMinimalName', description: 'presetMinimalDescription' },
   cordis: { name: 'presetCordisName', description: 'presetCordisDescription' },
+  acp: { name: 'presetAcpName', description: 'presetAcpDescription' },
+}
+
+/** A shipped preset's creation choice, with the copy of each value it ships. */
+interface ChoiceLocale {
+  /** What is being chosen. */
+  readonly title: AgentPresetSettingsKey
+  /** How one shipped value is made usable, by value id. */
+  readonly values: Readonly<Record<string, AgentPresetSettingsKey>>
+}
+
+const BUILT_IN_CHOICES: Readonly<Record<string, ChoiceLocale>> = {
+  'acp/agent': {
+    title: 'acpAgentChoice',
+    values: {
+      claude: 'acpAgentClaude',
+      codex: 'acpAgentCodex',
+      gemini: 'acpAgentGemini',
+      antigravity: 'acpAgentAntigravity',
+    },
+  },
 }
 
 /**
@@ -188,5 +242,58 @@ export function presetDisplayText(
   return {
     name: preset.name ?? preset.id,
     ...preset.description === undefined ? {} : { description: preset.description },
+  }
+}
+
+/** What a creation choice needs of its roster row and of one of its values. */
+export interface ChoiceDisplaySource {
+  /** The choice's id, which with the preset's id picks its shipped copy. */
+  readonly id: string
+  /** What is being chosen, as the preset words it. */
+  readonly label: string
+}
+
+/** What one creation-choice value needs for its copy. */
+export interface ChoiceValueDisplaySource {
+  /** The value's id, which picks its shipped copy. */
+  readonly id: string
+  /** How the value is made usable, as the preset words it. */
+  readonly hint?: string
+}
+
+/** Display copy resolved for a creation choice. */
+export interface ChoiceDisplayText {
+  /** Localized title of a shipped choice, else the preset's own words. */
+  readonly title: string
+  /**
+   * How one value is made usable: localized for a shipped value, else the
+   * preset's own sentence.
+   * @param value - one value the choice offers.
+   * @returns the sentence, or undefined when the preset published none.
+   */
+  hintOf: (value: ChoiceValueDisplaySource) => string | undefined
+}
+
+/**
+ * Resolve a creation choice's copy under the same rule as preset names: a
+ * choice a shipped preset declares reads from the active locale, and one a
+ * person's own preset declares keeps the words its row gave it.
+ * @param preset - the roster row whose choice is rendered.
+ * @param choice - the choice being rendered.
+ * @param t - active Web locale lookup.
+ * @returns the choice's title and the resolver for its values' copy.
+ */
+export function choiceDisplayText(
+  preset: PresetDisplaySource,
+  choice: ChoiceDisplaySource,
+  t: (key: AgentPresetSettingsKey) => string,
+): ChoiceDisplayText {
+  const locale = preset.trust === 'system' ? BUILT_IN_CHOICES[`${preset.id}/${choice.id}`] : undefined
+  return {
+    title: locale === undefined ? choice.label : t(locale.title),
+    hintOf: (value) => {
+      const key = locale?.values[value.id]
+      return key === undefined ? value.hint : t(key)
+    },
   }
 }

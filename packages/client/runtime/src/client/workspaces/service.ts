@@ -8,7 +8,7 @@ import type {
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { SessionsPort, SessionsPortList } from '../contract/sessions-port.ts'
-import type { IWorkspaces, WorkspaceListState, WorkspaceSearchFilters } from '../contract/workspaces.ts'
+import type { IWorkspaces, StartSessionOutcome, WorkspaceListState, WorkspaceSearchFilters } from '../contract/workspaces.ts'
 import { WorkspaceFileWatchError, type WorkspaceFileWatchFrame } from './change-feed.ts'
 import { WorkspaceManager } from './manager.ts'
 
@@ -146,16 +146,24 @@ export class WorkspaceRuntime implements IWorkspaces {
    * ignores it: a reusable blank Session keeps its own Profile and the caller
    * that cares switches it live, because a Model Profile is mutable per
    * Session while an Agent Profile is not.
+   * @param choices - the person's picks for the choices the Profile's rows ask
+   *   before a session starts. A request carrying any never reuses: a blank
+   *   Session may stand on picks this request does not name, and the records
+   *   that say which are the declaring rows' own.
    * @returns the reused or newly created session id.
    */
-  async connectWorkspace(workspaceId: WorkspaceId, agentProfile?: string, modelProfile?: string, shell?: string): Promise<SessionId> {
+  async connectWorkspace(
+    workspaceId: WorkspaceId, agentProfile?: string, modelProfile?: string, shell?: string, choices?: Readonly<Record<string, string>>,
+  ): Promise<SessionId> {
     const manager = this.manager
     const workspace = this.list.getSnapshot().items.find(item => item.workspaceId === workspaceId)
     if (workspace === undefined) throw new Error(`workspaces.connectWorkspace: unknown workspace ${workspaceId}`)
     // Coalesce concurrent connects: a create's summary lands without cwd
     // until the host frame arrives, so a second call inside that window
     // would miss the reuse scan and mint another hidden blank session.
-    const connectKey = `${workspaceId}\0${agentProfile ?? ''}\0${modelProfile ?? ''}\0${shell ?? ''}`
+    const named = Object.entries(choices ?? {}).sort(([a], [b]) => a.localeCompare(b))
+    const picks = named.length === 0 ? '' : JSON.stringify(named)
+    const connectKey = `${workspaceId}\0${agentProfile ?? ''}\0${modelProfile ?? ''}\0${shell ?? ''}\0${picks}`
     const inflight = this.connecting.get(connectKey)
     if (inflight !== undefined) return inflight
     // Reuse requires workspace membership (id in sessionIds AND same
@@ -167,7 +175,8 @@ export class WorkspaceRuntime implements IWorkspaces {
     // no grouping surface can show, so New Session mints a fresh one instead.
     const archived = this.list.getSnapshot().archivedSessionIds
     const sessions = this.sessions.list.getSnapshot()
-    for (const id of sessions.ids) {
+    const reusable = picks === '' ? sessions.ids : []
+    for (const id of reusable) {
       const summary = sessions.byId[id]
       if (summary !== undefined && summary.blank && summary.cwd === workspace.path
         && workspace.sessionIds.includes(summary.id)
@@ -179,6 +188,7 @@ export class WorkspaceRuntime implements IWorkspaces {
       ...agentProfile === undefined ? {} : { agentProfile },
       ...modelProfile === undefined ? {} : { modelProfile },
       ...shell === undefined ? {} : { shell },
+      ...choices === undefined ? {} : { choices },
     }).then((id) => {
       if (manager !== this.manager) throw new Error('runtime: machine target changed')
       return id
@@ -248,8 +258,13 @@ export class WorkspaceRuntime implements IWorkspaces {
    * stays usable).
    * @param workspaceId - explicit target Workspace for scoped actions.
    * @param agentProfile - explicit immutable Agent Profile for the new Session.
+   * @param choices - the person's picks for the choices the Profile's rows ask before a session starts.
+   * @returns how the attempt settled, or `undefined` at once when no Workspace
+   *   is a target and the view cleared into its session-less state.
    */
-  startSession(workspaceId?: WorkspaceId, agentProfile?: string, modelProfile?: string, shell?: string): void {
+  startSession(
+    workspaceId?: WorkspaceId, agentProfile?: string, modelProfile?: string, shell?: string, choices?: Readonly<Record<string, string>>,
+  ): Promise<StartSessionOutcome | undefined> {
     const manager = this.manager
     const workspace = this.list.getSnapshot()
     const current = this.sessions.list.getSnapshot().current
@@ -259,14 +274,22 @@ export class WorkspaceRuntime implements IWorkspaces {
     const target = workspaceId ?? currentWorkspaceId ?? workspace.recentWorkspaceId
     if (target === undefined) {
       this.sessions.clear()
-      return
+      return Promise.resolve(undefined)
     }
-    const connected = agentProfile === undefined && modelProfile === undefined && shell === undefined
-      ? this.connectWorkspace(target)
-      : this.connectWorkspace(target, agentProfile, modelProfile, shell)
-    void connected.then(
-      (sessionId) => { if (manager === this.manager) this.sessions.open(sessionId) },
-      (reason: unknown) => { console.warn('new session failed:', reason) },
+    const connected = choices === undefined
+      ? (agentProfile === undefined && modelProfile === undefined && shell === undefined
+        ? this.connectWorkspace(target)
+        : this.connectWorkspace(target, agentProfile, modelProfile, shell))
+      : this.connectWorkspace(target, agentProfile, modelProfile, shell, choices)
+    return connected.then(
+      (sessionId) => {
+        if (manager === this.manager) this.sessions.open(sessionId)
+        return { opened: sessionId }
+      },
+      (reason: unknown) => {
+        console.warn('new session failed:', reason)
+        return { refused: reason }
+      },
     )
   }
 

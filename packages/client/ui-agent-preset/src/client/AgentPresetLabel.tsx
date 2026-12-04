@@ -6,6 +6,10 @@
  * a control here would promise a switch the host refuses; naming what the
  * session runs is the honest affordance, and the choice itself lives on the
  * new-session screen ({@link AgentPresetSeat}).
+ *
+ * A preset's rows may keep a qualifier for the session — the `presetDetail`
+ * projection, which for ACP mode names the external agent — and the label
+ * reads it after the preset's name.
  */
 
 import { useEffect } from 'react'
@@ -40,9 +44,10 @@ export type AgentPresetLabelProps =
  * @returns the label, or null when the session records no preset.
  */
 export function AgentPresetLabel({
-  sessionId, useSessions, useAgentPresets, load, t,
+  sessionId, useSessions, useProjection, useAgentPresets, load, t,
 }: AgentPresetLabelProps) {
   const preset = useSessions(state => state.byId[sessionId]?.agentProfile)
+  const detail = useProjection('presetDetail')
   const options = useAgentPresets(state => state.options)
   const rosterStatus = useAgentPresets(state => state.status)
 
@@ -70,6 +75,7 @@ export function AgentPresetLabel({
     >
       <IconAgentPresetOutline16 size={14} className={css.icon} />
       {text?.name ?? preset}
+      {detail === undefined ? null : ` · ${detail}`}
     </span>
   )
 }

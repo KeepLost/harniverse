@@ -26,6 +26,12 @@ export interface AcpSessionEventData {
   readonly cwd: string
 }
 
+/** Payload of the log-only `acp/agent` event. */
+interface AcpAgentEventData {
+  /** Name of the entry under `agents` that the next messages run on. */
+  readonly agent: string
+}
+
 /** Payload of the log-only `acp/title` event. */
 export interface AcpTitleEventData {
   /** The title as the title service accepted it. */
@@ -41,6 +47,15 @@ declare module '@deepseek-ai/dsh-session/types' {
      * boundary and so opens an external session of its own. Log-only.
      */
     'acp/session': AcpSessionEventData
+    /**
+     * The external agent a harness session runs: the one the person picked
+     * when the session was created, or picked later with `/acp-agent`, or the
+     * one the first turn found in effect. The latest event in the log names
+     * the agent the next message runs on, across reopen and restart alike; a
+     * fork inherits its parent's events and so starts on the agent its parent
+     * had chosen. Log-only.
+     */
+    'acp/agent': AcpAgentEventData
     /**
      * A title the external agent gave the session, written right after the
      * rename that applied it. The latest event in the session's own log names
@@ -65,6 +80,19 @@ export function recordedBinding(
   const own = session.header.seedLength ?? 0
   const event = session.events.findLast(item => item.type === 'acp/session' && item.seq >= own && accepts(item.data))
   return event?.type === 'acp/session' ? event.data : undefined
+}
+
+/**
+ * The agent the person chose for this session, as the log last recorded it.
+ * Read from the whole log, the seed boundary included: a choice is not a
+ * binding to an external session, so a fork starts on the agent its parent
+ * had chosen.
+ * @param session - the session whose log to read.
+ * @returns the name last recorded, or `undefined` when none is.
+ */
+export function recordedAgent(session: Session): string | undefined {
+  const event = session.events.findLast(item => item.type === 'acp/agent')
+  return event?.type === 'acp/agent' ? event.data.agent : undefined
 }
 
 /**

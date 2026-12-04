@@ -17,7 +17,7 @@
 import type { IApiClient } from '@deepseek-ai/dsh-api-remotes/client'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import type { SettingsDescribeFace } from '@deepseek-ai/dsh-client-ui-settings/client'
-import { beginRosterRead, messageOf, writeDefaultPreset } from './settings-store.ts'
+import { beginRosterRead, messageOf, ownsChoicesRead, readChoices, writeDefaultPreset } from './settings-store.ts'
 
 /** Ids a preset directory may be named, mirroring the host's own rule. */
 const PRESET_ID = /^[a-z0-9][a-z0-9-]*$/
@@ -74,6 +74,11 @@ export interface AgentPresetSectionState {
   status: 'idle' | 'loading' | 'ready' | 'unavailable' | 'error'
   /** Whole-load failure text; a copy failure stays on the dialog. */
   error: string | null
+  /**
+   * The preset the person set as the default that asks something before a
+   * session starts, which this page cannot answer; null when none is.
+   */
+  asks: string | null
   /** Whether the deployment configures a root new presets can be written to. */
   authorable: boolean
   /** Whether the host can open a preset directory on a native desktop. */
@@ -98,6 +103,7 @@ export interface AgentPresetSectionState {
 const INITIAL: AgentPresetSectionState = {
   status: 'idle',
   error: null,
+  asks: null,
   authorable: false,
   hasDocument: false,
   rows: [],
@@ -178,6 +184,7 @@ export class AgentPresetSectionController {
     this.set({
       status: 'ready',
       error: null,
+      asks: null,
       authorable,
       hasDocument,
       rows: presets.map(preset => ({ ...preset })),
@@ -345,11 +352,27 @@ export class AgentPresetSectionController {
 
   /**
    * Make one preset the default for sessions created later. Running sessions
-   * keep the composition they began with, so this never disturbs work.
+   * keep the composition they began with, so this never disturbs work. A
+   * preset that asks something before a session starts is not written:
+   * nothing on this page could answer it.
    * @param id - the preset to make default.
    * @returns once the write settled and the roster was re-read.
    */
   async makeDefault(id: string): Promise<void> {
+    const fence = this.describeFace.writeFence()
+    this.set({ asks: null, error: null })
+    // A preset that asks something before a session starts has no answer on
+    // this page: the new-session chip is where that question is asked.
+    const asking = await readChoices(this.api, id)
+    if (!ownsChoicesRead(asking, this.describeFace, fence)) return
+    if (!asking.ok) {
+      this.set({ error: asking.error })
+      return
+    }
+    if (asking.choices.length > 0) {
+      this.set({ asks: id })
+      return
+    }
     const result = await writeDefaultPreset(this.api, id, this.describeFace)
     if (!result.accepted) return
     if (result.error !== undefined) {

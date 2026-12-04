@@ -111,8 +111,8 @@ describe('an ACP-mode agent', () => {
     try {
       const agent = await run(h, 'hi there')
       expect(core(agent).map(event => event.type)).toEqual([
-        'turn/start', 'step/start', 'user/message', 'acp/session', 'assistant/chunk', 'assistant/chunk', 'assistant/chunk',
-        'assistant/message', 'step/end', 'turn/end',
+        'turn/start', 'step/start', 'user/message', 'acp/agent', 'acp/session', 'assistant/chunk', 'assistant/chunk',
+        'assistant/chunk', 'assistant/message', 'step/end', 'turn/end',
       ])
       expect(core(agent).find(event => event.type === 'acp/session')).toMatchObject({ data: { sessionId: 'external-1', reached: 'new' } })
       expect(textOf(core(agent).find(event => event.type === 'assistant/message'))).toBe('Hello world')

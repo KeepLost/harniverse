@@ -103,7 +103,7 @@ Agent-specific behavior is a profile: an id, the `agentInfo.name` values it appl
 
 ## Known agents
 
-`KNOWN_AGENTS` is data about the agents the official ACP registry lists that this client was run against or probed: how each is launched over stdio (`command`, `args`), where it reads an API key (`credentialEnv`), how a person signs in, and the names it reports. `knownAgent(id)` finds one. The protocol path uses none of it; a consumer names one to fill in a definition.
+`KNOWN_AGENTS` is data about the agents the official ACP registry lists that this client was run against or probed: how each is launched over stdio (`command`, `args`), where it reads an API key (`credentialEnv`), how a person signs in (`signIn`), what makes it work on a host in one sentence (`hint`), and the names it reports. `knownAgent(id)` finds one. The protocol path uses none of it; a consumer names one to fill in a definition, and a picker shows a person the `hint`.
 
 ## Teardown
 

@@ -164,7 +164,7 @@ export type AcpPermissionMode = 'ask' | 'allow' | 'reject'
 
 Depends on: [`AcpProtocol`](../packages/acp/acp-client/src/index.ts)
 
-Source: [`packages/acp/agent-acp/src/index.ts:82`](../packages/acp/agent-acp/src/index.ts)
+Source: [`packages/acp/agent-acp/src/index.ts:86`](../packages/acp/agent-acp/src/index.ts)
 
 <a id="deepseek-aidsh-agent-default-model"></a>
 

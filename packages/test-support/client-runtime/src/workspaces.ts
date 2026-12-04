@@ -1,7 +1,7 @@
 /** Test-owned workspaces face: the renderer standard-kit observable plus recorded actions. */
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import type {
-  DirectoryListing, IWorkspaces, SessionId, SnapshotStore, WorkspaceFileEntry, WorkspaceGitCommit,
+  DirectoryListing, IWorkspaces, SessionId, SnapshotStore, StartSessionOutcome, WorkspaceFileEntry, WorkspaceGitCommit,
   WorkspaceGitCommitFile, WorkspaceGitStatusEntry, WorkspaceId, WorkspaceListState, WorkspaceSearchFilters, WorkspaceView,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import { workspaceListState } from './fixtures.ts'
@@ -65,10 +65,21 @@ export class TestWorkspaces implements IWorkspaces {
   /**
    * New-session flow (recorded; stubbed behavior runs when installed).
    * @param workspaceId - optional explicit workspace target.
+   * @param args - the Profile, model, shell, and creation picks a new Session starts with.
+   * @returns how the stub settled it, or undefined when the stub answers nothing.
    */
-  startSession(workspaceId?: WorkspaceId): void {
-    this.calls.push({ method: 'startSession', args: [workspaceId] })
-    this.stubs.get('startSession')?.(workspaceId)
+  startSession(
+    workspaceId?: WorkspaceId,
+    agentProfile?: string,
+    modelProfile?: string,
+    shell?: string,
+    choices?: Readonly<Record<string, string>>,
+  ): Promise<StartSessionOutcome | undefined> {
+    const rest = [agentProfile, modelProfile, shell, choices].filter(arg => arg !== undefined)
+    this.calls.push({ method: 'startSession', args: [workspaceId, ...rest] })
+    return Promise.resolve(
+      this.stubs.get('startSession')?.(workspaceId, agentProfile, modelProfile, shell, choices) as StartSessionOutcome | undefined,
+    )
   }
 
   /**

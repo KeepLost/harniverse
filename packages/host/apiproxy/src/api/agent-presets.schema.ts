@@ -6,7 +6,7 @@
 import { z } from 'zod'
 import type { RequestPayload, ResponseValue } from './rpc-map.ts'
 import type { Wire } from './rpc.schema.ts'
-import type { AgentPresetEntry } from './agent-presets.ts'
+import type { AgentPresetChoiceEntry, AgentPresetChoiceValueEntry, AgentPresetEntry } from './agent-presets.ts'
 
 /** AgentPresetEntry row of agentPreset.list. */
 export const agentPresetEntrySchema = z.object({
@@ -76,3 +76,31 @@ export const agentPresetRemoveRequestSchema = z.object({
 /** agentPreset.remove response value. */
 export const agentPresetRemoveValueSchema = z.object({
 }) satisfies z.ZodType<Wire<ResponseValue<'agentPreset.remove'>>>
+/** One value of a creation choice, as `agentPreset.choices` offers it. */
+export const agentPresetChoiceValueSchema = z.object({
+  id: z.string().min(1),
+  label: z.string(),
+  hint: z.string().optional(),
+  available: z.boolean(),
+  unavailableReason: z.string().optional(),
+}) satisfies z.ZodType<Wire<AgentPresetChoiceValueEntry>>
+
+/** One creation choice, as `agentPreset.choices` offers it. */
+export const agentPresetChoiceSchema = z.object({
+  id: z.string().min(1),
+  label: z.string(),
+  default: z.string().optional(),
+  values: z.array(agentPresetChoiceValueSchema),
+}) satisfies z.ZodType<Wire<AgentPresetChoiceEntry>>
+
+/** agentPreset.choices request payload. */
+export const agentPresetChoicesRequestSchema = z.object({
+  agentPreset: z.string().min(1),
+}) satisfies z.ZodType<Wire<RequestPayload<'agentPreset.choices'>>>
+
+/** agentPreset.choices response value. */
+export const agentPresetChoicesValueSchema = z.object({
+  agentPreset: z.string(),
+  trust: z.union([z.literal('system'), z.literal('user')]),
+  choices: z.array(agentPresetChoiceSchema),
+}) satisfies z.ZodType<Wire<ResponseValue<'agentPreset.choices'>>>

@@ -106,6 +106,7 @@ pnpm run web:container -- --port 3000
 
 ## 继续使用
 
+- [使用 ACP 模式](./acp.md)
 - [配置模型](./providers.md)
 - [使用 Python SDK](./python-sdk.md)
 - [使用其他 CLI 模式](../../../apps/cli/README.md)

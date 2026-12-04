@@ -25,6 +25,12 @@ export interface WorkspaceSearchFilters {
   exclude?: string[]
 }
 
+/** How one New Session attempt settled. */
+export type StartSessionOutcome =
+  | { readonly opened: SessionId }
+  /** The Host refused the create; the value is what the runtime rejected with. */
+  | { readonly refused: unknown }
+
 /** The workspaces-service face injected as `ctx.workspaces`. */
 export interface IWorkspaces {
   /** The useWorkspaces standard feed (read face — writes stay inside the domain). */
@@ -32,17 +38,30 @@ export interface IWorkspaces {
   /**
    * Connect a Workspace to its reusable or freshly created blank session.
    * @param workspaceId - target workspace.
+   * @param agentProfile - the immutable Agent Profile a new Session is composed from.
+   * @param modelProfile - the Model Profile a new Session starts on.
+   * @param shell - the shell registry entry a new Session runs from birth.
+   * @param choices - the person's picks for the choices the Profile's rows ask
+   *   before a session starts, by choice id. A request carrying any always
+   *   creates a distinct Session: a blank one may stand on other picks.
    * @returns the connected session id.
    */
-  connectWorkspace(workspaceId: WorkspaceId, agentProfile?: string, modelProfile?: string, shell?: string): Promise<SessionId>
+  connectWorkspace(
+    workspaceId: WorkspaceId, agentProfile?: string, modelProfile?: string, shell?: string, choices?: Readonly<Record<string, string>>,
+  ): Promise<SessionId>
   /**
    * The New Session flow: connect the explicit, current-Session, or recent
-   * Workspace and open the resulting session; failures surface on the session
-   * list state.
+   * Workspace and open the resulting session.
    * @param workspaceId - explicit target; omitted inherits the current
    * Session's Workspace before falling back to the recency projection.
+   * @param choices - the person's picks for the choices the Profile's rows ask
+   *   before a session starts, by choice id.
+   * @returns how the attempt settled, or `undefined` at once when no Workspace
+   *   is a target and the view cleared into its session-less state.
    */
-  startSession(workspaceId?: WorkspaceId, agentProfile?: string, modelProfile?: string, shell?: string): void
+  startSession(
+    workspaceId?: WorkspaceId, agentProfile?: string, modelProfile?: string, shell?: string, choices?: Readonly<Record<string, string>>,
+  ): Promise<StartSessionOutcome | undefined>
   /**
    * Register an existing path as a Workspace.
    * @param input - the Host create payload.
