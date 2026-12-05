@@ -71,6 +71,6 @@
     "@deepseek-ai/dsh-subprocess": "workspace:^",
     "@deepseek-ai/dsh-typert-protocol": "workspace:^",
     "@types/ws": "^8.18.1",
-    "ws": "^8.21.1"
+    "ws": "^8.23.0"
   }
 }
