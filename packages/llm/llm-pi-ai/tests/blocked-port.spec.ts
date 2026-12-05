@@ -8,8 +8,10 @@ import { assemble } from './assemble.ts'
 import { textEvents } from './mock-server.ts'
 
 /**
- * Refused ports to try for the provider stand-in. The set shares no port with the one
- * `dsh-http-proxy`'s own suite tries, so the two never race for a port when they run side by side.
+ * Ports to try for the provider stand-in, each on the Fetch standard's bad-port list
+ * (https://fetch.spec.whatwg.org/#bad-port) — the list Node's own `fetch` refuses before dispatch,
+ * which is what used to fail this route. The set shares no port with the one `dsh-http-proxy`'s own
+ * suite tries, so the two never race for a port when they run side by side.
  */
 const REFUSED_PORTS = [6666, 6667, 6566, 5060, 4190, 2049, 1723, 1720, 1719, 995]
 
@@ -42,8 +44,7 @@ const origin: Server = createServer((request: IncomingMessage, response: ServerR
 })
 
 /**
- * Reserve the first refused port that is free and hand it back for the stand-in to bind, proving on
- * the way that global fetch refuses it.
+ * Reserve the first refused port that is free and hand it back for the stand-in to bind.
  * @returns a promise settling with the base URL of the reserved loopback port.
  */
 function reserveRefusedPort(): Promise<string> {
@@ -62,16 +63,7 @@ function reserveRefusedPort(): Promise<string> {
       })
       probe.listen(port, '127.0.0.1', () => {
         const base = `http://127.0.0.1:${String((probe.address() as AddressInfo).port)}`
-        probe.close(() => {
-          void fetch(`${base}/v1/models`).then(
-            () => { reject(new Error(`global fetch reached ${base}: the port is no longer one the Fetch standard blocks`)) },
-            (error: unknown) => {
-              const { cause, message } = error as Error & { cause?: Error }
-              if (cause?.message === 'bad port') resolve(base)
-              else reject(new Error(`global fetch did not refuse ${base} as a bad port: ${message}`))
-            },
-          )
-        })
+        probe.close(() => { resolve(base) })
       })
     }
     attempt(0)
@@ -106,7 +98,7 @@ afterEach(() => {
   modelsHeaders = {}
 })
 
-describe('a provider route on a port global fetch refuses', () => {
+describe('a provider route on a port Node\'s own fetch refuses', () => {
   it('streams the provider answer through the shipping adapter', async () => {
     const result = await assemble(ctx, {
       provider: 'gateway',

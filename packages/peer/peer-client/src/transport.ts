@@ -2,7 +2,7 @@
 
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { Agent } from 'undici'
+import { Agent } from 'node:https'
 import type { Context } from '@deepseek-ai/cordis'
 import { HostRegistry } from '@deepseek-ai/dsh-remote-hosts/registry'
 import type { RemoteHostSshAuthentication, RemoteHostSshConnection, RemoteHostSshForward } from '@deepseek-ai/dsh-remote-hosts-ssh'
@@ -38,7 +38,9 @@ export function pinnedIdentityChecker(pin: string): (hostname: string, certifica
 /**
  * Resolve the fetch one target's calls use, enforcing its pinned TLS fingerprint.
  * A pinned target must be reached over HTTPS — directly or through an SSH
- * forward, the certificate verification rides the same TLS connection.
+ * forward, the certificate verification rides the same TLS connection. The pin
+ * travels as the process fetch's `agent` option: an HTTPS pool whose handshake
+ * check rejects every certificate but the pinned one.
  * @param pin - pinned base64 SHA-256 fingerprint, when the target carries one.
  * @param origin - exact origin the calls dial.
  * @param fetchImpl - transport fetch the pin wraps.
@@ -54,8 +56,8 @@ export function pinnedFetchFor(
   if (!origin.startsWith('https://')) {
     throw new PeerError('PIN_MISMATCH', 'a pinned target must be reached over HTTPS')
   }
-  const agent = new Agent({ connect: { rejectUnauthorized: true, checkServerIdentity: pinnedIdentityChecker(pin) } })
-  return (input, init) => fetchImpl(input, { ...init, dispatcher: agent } as RequestInit)
+  const agent = new Agent({ keepAlive: true, rejectUnauthorized: true, checkServerIdentity: pinnedIdentityChecker(pin) })
+  return (input, init) => fetchImpl(input, { ...init, agent } as RequestInit)
 }
 
 /**

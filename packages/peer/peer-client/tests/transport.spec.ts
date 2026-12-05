@@ -3,6 +3,8 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Agent as HttpsAgent } from 'node:https'
+import type { DetailedPeerCertificate } from 'node:tls'
 import { createHash, randomBytes } from 'node:crypto'
 import { afterEach, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
@@ -176,7 +178,18 @@ it('pins fetches onto HTTPS and refuses pinned plain-HTTP origins', async () => 
     seen.push(init)
     return new Response('ok')
   })
-  const pinned = pinnedFetchFor('A'.repeat(43), 'https://box.example.org:8443', capturing)
-  await pinned('https://box.example.org:8443/api/peer/result', { method: 'POST' })
-  expect((seen[0] as { dispatcher?: unknown } | undefined)?.dispatcher).toBeDefined()
+  const raw = Buffer.from('presented-certificate')
+  const certificate = { raw } as unknown as DetailedPeerCertificate
+  const pin = createHash('sha256').update(raw).digest('base64')
+  const target = 'https://box.example.org:8443'
+  const pinned = pinnedFetchFor('A'.repeat(43), target, capturing)
+  await pinned(`${target}/api/peer/result`, { method: 'POST' })
+  // The pin is the HTTPS pool the call names: its handshake check refuses any other certificate.
+  const agent = (seen[0] as { agent?: HttpsAgent } | undefined)?.agent
+  expect(agent).toBeInstanceOf(HttpsAgent)
+  expect(agent?.options.rejectUnauthorized).toBe(true)
+  expect(agent?.options.checkServerIdentity?.('box.example.org', certificate)?.message).toContain('PIN_MISMATCH')
+  const matching = pinnedFetchFor(pin, target, capturing)
+  await matching(`${target}/api/peer/result`, { method: 'POST' })
+  expect(((seen[1] as { agent?: HttpsAgent } | undefined)?.agent?.options.checkServerIdentity)?.('box.example.org', certificate)).toBeUndefined()
 })

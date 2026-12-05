@@ -1136,7 +1136,6 @@
         "@earendil-works/pi-coding-agent",
         "@agentclientprotocol/sdk",
         "cross-spawn",
-        "undici",
         "which"
       ]
     },

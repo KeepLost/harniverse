@@ -5,7 +5,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { acquireHomeOwnership, boot, healProfilesModuleFallback } from '@deepseek-ai/dsh-app-boot'
 import { provideCmdline } from '@deepseek-ai/dsh-cmdline'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
-import { installProxyFromEnvironment } from '@deepseek-ai/dsh-http-proxy'
+import { installOutboundTransport } from '@deepseek-ai/dsh-http-proxy'
 import { createLaunchEnvironmentSnapshot, DSH_LAUNCH_ENVIRONMENT_KEY } from '@deepseek-ai/dsh-launch-environment'
 import type {} from '@deepseek-ai/dsh-remote-runtime'
 import { composeRemoteServer, INSTALL_ANCHOR } from './composition.ts'
@@ -38,7 +38,7 @@ export async function runRemoteServer(): Promise<Context> {
     await writeFile(config, '[]\n', { mode: 0o600 })
     const values = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined))
     const environment = createLaunchEnvironmentSnapshot([{ source: 'process', values }])
-    releases.push(await installProxyFromEnvironment(environment, (message) => { process.stderr.write(`${message}\n`) }))
+    releases.push(await installOutboundTransport(environment, (message) => { process.stderr.write(`${message}\n`) }))
     return await boot('dsh-remote-server', config, patches, (ctx) => {
       // Registered before child plugins: reverse teardown releases the lease last.
       ctx.effect(() => release)

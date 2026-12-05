@@ -28,7 +28,6 @@
 import { INVALID_CREDENTIAL_CODE, LlmError, normalizeApiKey } from '@deepseek-ai/dsh-llm'
 import type { LlmDiscoveredModel, LlmModelDiscoveryRequest } from '@deepseek-ai/dsh-llm'
 import { attributionHeaders } from '@deepseek-ai/dsh-llm'
-import { fetchUnblocked } from '@deepseek-ai/dsh-http-proxy'
 import type { ResolvedPiAiCredential } from './adapter.ts'
 import { catalogModels } from './catalog.ts'
 
@@ -424,7 +423,7 @@ export async function discoverModels(
   const fetchPage = async (url: string): Promise<ReturnType<typeof readListing>> => {
     let response: Response
     try {
-      response = await fetchUnblocked(url, {
+      response = await fetch(url, {
         method: 'GET',
         headers: buildHeaders(),
         ...request.signal === undefined ? {} : { signal: request.signal },
