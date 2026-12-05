@@ -962,7 +962,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 'subagent/descriptor': SubagentDescriptorData
 ```
 
-来源：[`packages/subagent/subagent/src/descriptor.ts:37`](../packages/subagent/subagent/src/descriptor.ts)
+来源：[`packages/subagent/subagent/src/descriptor.ts:41`](../packages/subagent/subagent/src/descriptor.ts)
 
 ### `supervision/*`
 

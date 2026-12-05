@@ -4338,7 +4338,7 @@
           "seq": 3,
           "time": 0,
           "data": {
-            "version": 3,
+            "version": 4,
             "mode": "one-shot",
             "provider": "spawn"
           }

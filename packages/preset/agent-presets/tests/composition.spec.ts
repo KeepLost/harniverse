@@ -223,6 +223,48 @@ describe('Agent Profile composition recipes', () => {
     expect(patches).toContainEqual({ id: 'tool-fs', config: { applyPatch: false } })
   })
 
+  it('lists no mutating tool under readOnly and compiles the selection back into the switch', async () => {
+    const reading = await written('reading-fs', [
+      '- id: tool-fs', "  name: '@deepseek-ai/dsh-tool-fs'", '  config:', '    readOnly: true', '',
+    ].join('\n'))
+    const readingCatalog = await compositionCatalog([shippedPreset('standard'), reading], 'reading-fs')
+    type Catalog = Awaited<ReturnType<typeof compositionCatalog>>
+    const members = (catalog: Catalog) =>
+      catalog.descriptors.find(descriptor => descriptor.id === 'plugin:tool-fs')?.members
+        ?.map(member => [member.name, member.defaultVisible])
+    expect(members(readingCatalog)).toEqual([
+      ['apply_patch', false], ['edit', false], ['read', true], ['read_image', true], ['write', false],
+    ])
+    const writableCatalog = await compositionCatalog([shippedPreset('standard')], 'standard')
+    expect(members(writableCatalog)).toEqual([
+      ['apply_patch', true], ['edit', true], ['read', true], ['read_image', true], ['write', true],
+    ])
+
+    const compiled = async (
+      catalog: Catalog,
+      visible: readonly string[],
+    ): Promise<unknown> => {
+      const entries = catalog.descriptors.map((descriptor): CapabilityCatalogEntry => {
+        const base = selected(descriptor)
+        if (descriptor.id !== 'plugin:tool-fs') return base
+        if (descriptor.members === undefined) throw new Error('tool-fs recipe must declare members')
+        return {
+          ...base,
+          memberSelection: 'custom',
+          memberEntries: descriptor.members.map(member => ({ ...member, visible: visible.includes(member.name) })),
+        }
+      })
+      return compositionPatches(catalog, entries).find(patch => patch.id === 'tool-fs')?.config
+    }
+
+    // Every mutating member hidden: the reading row keeps the switch its source set.
+    expect(await compiled(readingCatalog, ['read', 'read_image'])).toEqual({ readOnly: true, applyPatch: false })
+    // One mutating member shown lifts readOnly; the adapter restricts the members left hidden.
+    expect(await compiled(readingCatalog, ['read', 'read_image', 'write'])).toEqual({ applyPatch: false, readOnly: false })
+    // Every mutating member of a writable row hidden turns the switch on.
+    expect(await compiled(writableCatalog, ['read', 'read_image'])).toEqual({ applyPatch: false, readOnly: true })
+  })
+
   it('mounts only the selected Child Profile management member', async () => {
     const catalog = await compositionCatalog([shippedPreset('standard')], 'standard')
     const entries = catalog.descriptors.map((descriptor): CapabilityCatalogEntry => {

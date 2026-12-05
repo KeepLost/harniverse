@@ -8,8 +8,10 @@
  * The descriptor deliberately snapshots explicit fields rather than the
  * merge-extensible `AgentOptions` object: an unrelated extension value cannot
  * make continuation fail merely because it is not JSON, and later composition
- * inputs require a deliberate {@link SUBAGENT_DESCRIPTOR_VERSION} change. It
- * omits `subagentDepth` — cold resume trusts the persisted header's
+ * inputs require a deliberate {@link SUBAGENT_DESCRIPTOR_VERSION} change: a
+ * version-4 record may name the agent preset the child runs on, and a
+ * version-3 record, which cannot, still reads as one that joins its parent's
+ * composition. It omits `subagentDepth` — cold resume trusts the persisted header's
  * `delegationDepth` as the monotone floor — and `outputSchema`, which belongs
  * to one activation's result contract rather than durable child composition.
  * Per-activation knobs such as `maxTokens` are omitted for the same reason as
@@ -46,7 +48,20 @@ declare module '@deepseek-ai/dsh-session/types' {
  * Supporting another composition input is a deliberate version change, never
  * an implicit extra field.
  */
-export const SUBAGENT_DESCRIPTOR_VERSION = 3
+export const SUBAGENT_DESCRIPTOR_VERSION = 4
+
+/**
+ * The first continuable record that may name the agent preset the child runs
+ * on. An earlier record reads as a child that joined its parent's composition.
+ */
+const PRESET_DESCRIPTOR_VERSION = 4
+
+/**
+ * The descriptor versions this runtime reads: the current one and the one
+ * before it. An older record is not reconstructed, and a newer one carries
+ * inputs this runtime does not know.
+ */
+const READABLE_DESCRIPTOR_VERSIONS: ReadonlySet<number> = new Set([PRESET_DESCRIPTOR_VERSION - 1, SUBAGENT_DESCRIPTOR_VERSION])
 
 /** Fields shared by every supported `subagent/descriptor` payload. */
 interface SubagentDescriptorBase {
@@ -84,6 +99,8 @@ export interface ContinuableSubagentDescriptorData extends SubagentDescriptorBas
   readonly persona?: string
   /** Child tool scoping reapplied on resume. */
   readonly toolFilter?: ToolRestriction
+  /** The agent preset the child runs on instead of its parent's; absent when it joined its parent's. */
+  readonly preset?: string
 }
 
 /** The supported durable subagent identity and optional continuation composition. */
@@ -120,6 +137,8 @@ export interface ContinuableSubagentDescriptorInput extends SubagentDescriptorIn
   readonly persona?: string
   /** Requested child tool scoping. */
   readonly toolFilter?: ToolRestriction
+  /** Requested agent preset the child runs on instead of its parent's. */
+  readonly preset?: string
   readonly childProfile?: ResolvedChildProfile
 }
 
@@ -143,6 +162,8 @@ const CONTINUABLE_DESCRIPTOR_KEYS = new Set([
   'persona',
   'toolFilter',
 ])
+/** The fields of a continuable record that may name the child's preset. */
+const PRESET_NAMING_DESCRIPTOR_KEYS = new Set([...CONTINUABLE_DESCRIPTOR_KEYS, 'preset'])
 const TOOL_FILTER_KEYS = new Set(['allow', 'deny'])
 
 /** Whether a persisted JSON value is an object record. */
@@ -208,7 +229,7 @@ function parseSubagentDescriptor(value: unknown): SubagentDescriptorData | undef
   if (typeof version !== 'number') {
     throw new Error('persisted subagent descriptor version must be a number')
   }
-  if (version !== SUBAGENT_DESCRIPTOR_VERSION) return undefined
+  if (!READABLE_DESCRIPTOR_VERSIONS.has(version)) return undefined
 
   const mode = value['mode']
   if (mode !== 'one-shot' && mode !== 'continuable') {
@@ -216,7 +237,9 @@ function parseSubagentDescriptor(value: unknown): SubagentDescriptorData | undef
   }
   assertKnownKeys(
     value,
-    mode === 'one-shot' ? ONE_SHOT_DESCRIPTOR_KEYS : CONTINUABLE_DESCRIPTOR_KEYS,
+    mode === 'one-shot'
+      ? ONE_SHOT_DESCRIPTOR_KEYS
+      : version < PRESET_DESCRIPTOR_VERSION ? CONTINUABLE_DESCRIPTOR_KEYS : PRESET_NAMING_DESCRIPTOR_KEYS,
     'payload',
   )
   const provider = value['provider']
@@ -229,7 +252,7 @@ function parseSubagentDescriptor(value: unknown): SubagentDescriptorData | undef
       ? parseResolvedChildProfile(value['childProfile'])
       : undefined
     return {
-      version: SUBAGENT_DESCRIPTOR_VERSION,
+      version,
       mode,
       provider,
       ...label !== undefined ? { label } : {},
@@ -246,11 +269,12 @@ function parseSubagentDescriptor(value: unknown): SubagentDescriptorData | undef
   const toolFilter = Object.hasOwn(value, 'toolFilter')
     ? parseToolFilter(value['toolFilter'])
     : undefined
+  const preset = version < PRESET_DESCRIPTOR_VERSION ? undefined : optionalString(value, 'preset')
   const childProfile = Object.hasOwn(value, 'childProfile')
     ? parseResolvedChildProfile(value['childProfile'])
     : undefined
   return {
-    version: SUBAGENT_DESCRIPTOR_VERSION,
+    version,
     mode,
     provider,
     label,
@@ -258,6 +282,7 @@ function parseSubagentDescriptor(value: unknown): SubagentDescriptorData | undef
     ...agentModel !== undefined ? { agentModel } : {},
     ...persona !== undefined ? { persona } : {},
     ...toolFilter !== undefined ? { toolFilter } : {},
+    ...preset !== undefined ? { preset } : {},
     ...childProfile !== undefined ? { childProfile } : {},
   }
 }
@@ -301,6 +326,7 @@ export function snapshotSubagentDescriptor(input: SubagentDescriptorInput): Suba
       ...input.agentModel !== undefined ? { agentModel: input.agentModel } : {},
       ...input.persona !== undefined ? { persona: input.persona } : {},
       ...input.toolFilter !== undefined ? { toolFilter: input.toolFilter } : {},
+      ...input.preset !== undefined ? { preset: input.preset } : {},
       ...input.childProfile !== undefined ? { childProfile: input.childProfile } : {},
     }
   const snapshot = snapshotJsonValue(candidate)
@@ -317,8 +343,8 @@ export function snapshotSubagentDescriptor(input: SubagentDescriptorInput): Suba
  * composition.
  * @param events - the loaded child session events.
  * @returns the descriptor, or `undefined` when the log has none or its
- *   version is not {@link SUBAGENT_DESCRIPTOR_VERSION} (the child cannot be
- *   classified by this runtime).
+ *   version is not one this runtime reads (the child cannot be classified by
+ *   it).
  * @throws when a current-version persisted payload does not match its complete
  *   declared schema.
  */

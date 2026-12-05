@@ -20,7 +20,7 @@
 {"type":"step/end","seq":40,"time":1785730448979,"data":{"turn":1,"step":1}}
 {"type":"turn/end","seq":41,"time":1785730448979,"data":{"turn":1,"reason":{"kind":"completed"}}}
 {"type":"session/end-seed","seq":42,"time":1785730449008,"data":{}}
-{"type":"subagent/descriptor","seq":43,"time":1788000475479,"data":{"version":3,"mode":"continuable","provider":"fork","label":"Recall project codeword","agentProvider":"deepseek-official","agentModel":"deepseek-v4-flash"}}
+{"type":"subagent/descriptor","seq":43,"time":1788000475479,"data":{"version":4,"mode":"continuable","provider":"fork","label":"Recall project codeword","agentProvider":"deepseek-official","agentModel":"deepseek-v4-flash"}}
 {"type":"session/end-seed","seq":44,"time":1788000475483,"data":{}}
 {"type":"approval/policy","seq":45,"time":1788000475484,"data":{"policy":"never","source":"delegation"}}
 {"type":"agent/inbox/spliced","seq":46,"time":1786357523265,"data":{"target":"next-turn","start":0,"inserted":[{"content":[{"type":"text","text":"What is the project codeword mentioned earlier in this conversation? Reply with exactly that one word and nothing else."}],"source":{"kind":"user"},"role":"user","id":"d037163e-ed56-4c9c-b5d1-57df017d618c"}]}}

@@ -107,6 +107,16 @@
       - 'button "复制: ACP 模式"':
         - img
         - text: 复制
+    - listitem:
+      - 'button "设为默认: 编排模式"':
+        - text: 编排模式 内置 只协调、不亲手开发的 Agent：没有 Shell 与编辑器，只读取、搜索、拆解、委派和验收，实际工作由运行在标准模式上的子代理完成。
+        - code: orchestrator
+      - 'button "查看: 编排模式"':
+        - img
+        - text: 查看
+      - 'button "复制: 编排模式"':
+        - img
+        - text: 复制
   - heading "自定义" [level=3]
   - list:
     - listitem:

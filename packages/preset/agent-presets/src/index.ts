@@ -283,6 +283,14 @@ export class AgentPresets extends Service {
   private readonly presetOfKey = new Map<ScopeKey, string>()
 
   /**
+   * The preset id of every standing scope key whose mount has settled, so a
+   * synchronous join can tell a composed generation from one still mounting
+   * or one that failed. Weak: a superseded generation stays a valid join
+   * target for as long as it lives, and is forgotten when it is gone.
+   */
+  private readonly settledKeys = new WeakMap<ScopeKey, string>()
+
+  /**
    * Compose one agent from a preset: ensure the preset's standing mount, then
    * parent the agent's scope key to it so the mount's registrations and
    * listeners cover this agent.
@@ -341,6 +349,39 @@ export class AgentPresets extends Service {
     if (standing === undefined) return undefined
     bindScopeParent(agentKey, standing.key)
     return standing.presetId
+  }
+
+  /**
+   * Join one agent to the standing composition {@link standingKeyFor} handed
+   * out, synchronously.
+   *
+   * A delegation that runs its child on another preset than its parent's
+   * cannot await inside the child's creation window, where a join must be
+   * installed. The caller therefore ensures the mount first — `await
+   * standingKeyFor(id)` — and binds to that exact generation here: the same
+   * plugin instances, tool registrations, and prompt sections every other
+   * agent on that generation runs on, and nothing mounted anew.
+   *
+   * Only a key whose mount has settled is accepted. One from a mount still in
+   * flight would publish the agent before its composition exists, and one
+   * from a mount that failed would publish it on an empty scope.
+   * @param agentCtx - the joining agent's scope context.
+   * @param key - the standing scope key an awaited {@link standingKeyFor} returned.
+   * @returns the preset id joined, for the caller to record.
+   * @throws when `agentCtx` carries no scope, when `key` is not the key of a
+   *   settled standing mount, or when the agent already joined a preset.
+   */
+  joinStanding(agentCtx: Context, key: ScopeKey): string {
+    const agentKey = scopeOf(agentCtx)
+    if (agentKey === undefined) {
+      throw new Error('agent-presets: refusing to compose an unscoped context; the scope key is what joins an agent to its preset')
+    }
+    const presetId = this.settledKeys.get(key)
+    if (presetId === undefined) {
+      throw new Error('agent-presets: refusing to join a scope key that is not a settled standing mount; await standingKeyFor(id) before the creation window')
+    }
+    bindScopeParent(agentKey, key)
+    return presetId
   }
 
   /**
@@ -656,6 +697,7 @@ export class AgentPresets extends Service {
         composition.capture?.mount(scope.ctx, composition.entries)
         await mountPreset(scope.ctx, preset, composition.patches, { generation, capabilities: runtimeEntries })
         this.selfCtx.get('capabilities')?.mountComposition(scope.ctx, composition.entries)
+        this.settledKeys.set(key, preset.id)
         return { key, scope, stamp, composition: composition.signature, generation, capabilities: runtimeEntries }
       } catch (error) {
         this.standing.delete(preset.id)

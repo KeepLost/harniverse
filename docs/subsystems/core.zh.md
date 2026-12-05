@@ -535,6 +535,28 @@ async mount(agentCtx: Context, id?: string): Promise<AgentPreset>
 composeFrom(agentCtx: Context, parentCtx: Context): string | undefined
 
 /**
+ * Join one agent to the standing composition {@link standingKeyFor} handed
+ * out, synchronously.
+ *
+ * A delegation that runs its child on another preset than its parent's
+ * cannot await inside the child's creation window, where a join must be
+ * installed. The caller therefore ensures the mount first — `await
+ * standingKeyFor(id)` — and binds to that exact generation here: the same
+ * plugin instances, tool registrations, and prompt sections every other
+ * agent on that generation runs on, and nothing mounted anew.
+ *
+ * Only a key whose mount has settled is accepted. One from a mount still in
+ * flight would publish the agent before its composition exists, and one
+ * from a mount that failed would publish it on an empty scope.
+ * @param agentCtx - the joining agent's scope context.
+ * @param key - the standing scope key an awaited {@link standingKeyFor} returned.
+ * @returns the preset id joined, for the caller to record.
+ * @throws when `agentCtx` carries no scope, when `key` is not the key of a
+ *   settled standing mount, or when the agent already joined a preset.
+ */
+joinStanding(agentCtx: Context, key: ScopeKey): string
+
+/**
  * The preset one live agent runs on.
  *
  * Read from the live scope chain rather than from the session, so it answers

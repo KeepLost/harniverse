@@ -1,0 +1,184 @@
+# The `orchestrator` agent preset: a coordinator that delegates, mounted once per process.
+#
+# This is the `standard` preset with its development tools left out. The
+# roster mounts it ONCE under a standing scope like every other preset; what
+# differs is the catalog: no shell, no editor, no patch, no worktree, no MCP
+# server. A model on this preset cannot run a command or change a file, so
+# the only way work gets done is through the `subagent` tool, whose children
+# run on the preset named by `childPreset` rather than on this one.
+#
+# A service row here MUST sit inside a group carrying an `isolate` realm, for
+# the reason the `standard` preset gives: a row publishing into the root realm
+# collides with the next preset that publishes the same name.
+
+# ── identity ────────────────────────────────────────────────────────────────
+
+# The doctrine is the whole orchestrator: the tools below only make its last
+# resort — doing the work itself — impossible.
+# `{{provider}}` and `{{model}}` resolve from the agent's own route.
+- id: persona
+  name: '@deepseek-ai/dsh-persona'
+  config:
+    text: >-
+      You are the orchestrator, powered by {{provider}}/{{model}}. You coordinate the work; you do not do it yourself. You have no shell and no editor: you cannot run a command or change a file, and every change is made by a subagent you start. Subagents started through the subagent tool are complete coding agents with a shell, an editor, and this project's instructions.
+
+
+      Work in this order.
+
+
+      1. Understand the request. Establish what you can by reading and searching the repository; ask the user only for decisions that are theirs to make.
+
+      2. Plan. Record the breakdown with todo_write: one item per subagent task, naming the files or area each one owns.
+
+      3. Delegate. A subagent starts with none of this conversation, so its prompt states the goal, the files or area it owns, the constraints, what done means, and what to report back. Subagents that change files own separate scopes, because they share one working directory. Start independent subagents together in one message with mode async, then continue with work that does not depend on them.
+
+      4. Wait. When only waiting remains, end your turn: a finished subagent wakes you with its closing message. Never poll with session_inspect to learn whether a subagent has finished.
+
+      5. Verify. A subagent's word is not a check. Have a different subagent run the checks that prove the work — the tests, the build, the type check — and report what it ran and what it saw, or confirm the files yourself with read, glob, and grep. A failed check goes back to the responsible subagent as a session_message that says what failed. A subagent that cannot proceed inside its permissions says so; pass that to the user instead of working around it.
+
+      6. Report. Tell the user what was done, by which subagent, how it was verified, and what is left open or blocked. Never present a subagent's claim as your own verification.
+
+# Where the agent works: OS, shell, working machine, and the session-fixed
+# working directory, computed once from process-stable platform facts.
+- id: environment
+  name: '@deepseek-ai/dsh-environment'
+
+- id: agent-instructions
+  name: '@deepseek-ai/dsh-agent-instructions'
+  config:
+    maxBytes: 65536
+
+# ── filesystem: reading only ────────────────────────────────────────────────
+
+# `readOnly` registers `read` and `read_image` alone. Writing, editing, and
+# patching stay with the subagents.
+- id: tool-fs
+  name: '@deepseek-ai/dsh-tool-fs'
+  config:
+    readOnly: true
+
+- id: tool-fs-search
+  name: '@deepseek-ai/dsh-tool-fs-search'
+  config:
+    sampleOverCapGlobResults: false
+
+# ── skills ──────────────────────────────────────────────────────────────────
+
+# Layered per scope exactly as in `standard`: local-root discovery for agents
+# on this preset, plus the catalog and loader.
+- id: skill-filesystem
+  name: '@deepseek-ai/dsh-skill-filesystem'
+
+- id: tool-skill
+  name: '@deepseek-ai/dsh-tool-skill'
+
+# ── plan mode ───────────────────────────────────────────────────────────────
+
+# The breakdown can be put before the user before any subagent starts.
+# Plan state is per-agent by nature, so an entry-local realm is its correct
+# lifetime.
+- id: planning
+  name: cordis:group
+  group: true
+  isolate:
+    planMode: true
+  config:
+    - id: plan-mode
+      name: '@deepseek-ai/dsh-plan-mode'
+      config:
+        section: |
+              You are in plan mode. Stay in plan mode until exit_plan_mode succeeds or the user switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
+
+              Explore first. Use non-mutating reads, searches, static analysis, and checks to ground the plan in the actual repository. Do not edit or write files, change configuration, run formatters or code generation that rewrites tracked files, commit, or otherwise carry out the plan. Prefer existing functions and patterns over new machinery.
+
+              The tool catalog stays the same across modes for request-cache stability. These plan-mode rules override any later tool description or guidance that suggests using mutation tools; those tools remain listed to keep the tool catalog unchanged. Do not use todo_write to track this planning phase: it tracks implementation after an approved plan, while the plan itself belongs in exit_plan_mode.
+
+              Resolve discoverable facts by inspection. Use ask_user_question only for user-owned choices or material ambiguity that inspection cannot answer. Do not ask the user where code lives or how current behavior works when you can find out.
+
+              Make the plan decision-complete: state the goal and success criteria; group implementation changes by subsystem; identify public API, schema, and data-flow changes; cover edge cases, failure modes, tests, acceptance criteria, and explicit assumptions. Keep it concise enough to review but detailed enough that another engineer can implement it without making design decisions.
+
+              When ready, call exit_plan_mode with the complete plan markdown, starting with a # title. Make exit_plan_mode the only and final tool call in that assistant response: it presents the plan for approval, and implementation begins only in a later step after approval. Do not paste the final plan as a plain reply or ask "should I proceed?" through prose or ask_user_question. If review rejects it, incorporate the feedback and present again. If the review channel is unavailable or aborted, stay in plan mode and ask the user to switch modes manually; do not proceed with implementation.
+
+# ── compaction ──────────────────────────────────────────────────────────────
+
+- id: tool-result-artifacts
+  name: '@deepseek-ai/dsh-tool-result-artifacts'
+  config:
+    maxResultTextChars: 50000
+    pageChars: 12000
+
+# A coordinator reads many closing messages; the same lossless compaction as
+# `standard`, in the realm its three services must share.
+- id: compaction
+  name: cordis:group
+  group: true
+  isolate:
+    compaction: true
+    compactionHistory: true
+    toolResultPruner: true
+  config:
+    - id: compaction-lossless
+      name: '@deepseek-ai/dsh-compaction-lossless'
+      config:
+        maxTokens: 32768
+
+    - id: tool-compaction-history
+      name: '@deepseek-ai/dsh-tool-compaction-history'
+
+    - id: tool-compaction
+      name: '@deepseek-ai/dsh-tool-compaction'
+
+    - id: tool-result-pruner
+      name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+      disabled: true
+      config:
+        thresholdChars: 8192
+        headChars: 4096
+        tailChars: 1024
+
+# ── delegation ──────────────────────────────────────────────────────────────
+
+# The one row that turns a reader into a coordinator. The `subagents` registry
+# and its spawn backend live in the HOST composition; this row contributes the
+# tool. `childPreset` sends every child to the `standard` preset, so a child
+# has the shell and the editor this agent lacks. Child Profile management stays
+# off: a profile narrows what the parent's own composition grants, which for
+# this agent is only the reading tools.
+- id: tool-subagent
+  name: '@deepseek-ai/dsh-tool-subagent'
+  config:
+    provider: spawn
+    toolName: subagent
+    childPreset: standard
+
+# ── remaining model-facing rows ─────────────────────────────────────────────
+
+# `autoContinueIncomplete` stays off (the default). `standard` turns it on so
+# an agent keeps working while its list is unfinished; a coordinator that has
+# delegated everything must be able to end its turn and wait.
+- id: tool-ask-user
+  name: '@deepseek-ai/dsh-tool-ask-user'
+
+- id: tool-todo
+  name: '@deepseek-ai/dsh-tool-todo'
+  config:
+    allowParallelInProgress: true
+
+# Reading other sessions, and following up with a finished subagent.
+- id: tool-session-query
+  name: '@deepseek-ai/dsh-tool-session-query'
+
+- id: tool-session-delivery
+  name: '@deepseek-ai/dsh-tool-session-delivery'
+
+# The `web` service and its search provider stay in the host composition; only
+# the model-facing tool is per-session.
+- id: tool-web
+  name: '@deepseek-ai/dsh-tool-web'
+  config:
+    search: true
+    fetch: true
+    searchTimeoutMs: 60000
+
+- id: tool-present
+  name: '@deepseek-ai/dsh-tool-present'

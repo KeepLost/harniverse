@@ -27,6 +27,7 @@ import type {} from '@deepseek-ai/dsh-supervision'
 // keeps its model-facing rows on the host plane, where the child already sees
 // them through the tool registry's global layer.
 import type {} from '@deepseek-ai/dsh-agent-presets'
+import type { ScopeKey } from '@deepseek-ai/dsh-scope'
 import { delegationDepthOf } from './depth.ts'
 
 /** Thrown when starting a child would exceed the requested depth cap. */
@@ -95,11 +96,13 @@ export function resolveChildAgentOptions(
  * composition and its header still names the older one. Recording it is what
  * makes a child's history reconstructable: without it a cold read of the child
  * resolves the deployment default and rebuilds turns under a tool set the
- * child never had.
+ * child never had. A delegation that names another preset for the child
+ * records that one instead.
  * @param parent - the delegating parent agent.
  * @param childDepth - the resolved delegation depth to persist.
  * @param lineageSeedLength - how many leading events came from the parent's log.
  * @param workspaceCwd - optional child workspace selected relative to the parent.
+ * @param preset - the preset the delegation named for the child, if any.
  * @returns the `meta` for `ctx.agents.create()`.
  */
 export function childSessionMeta(
@@ -107,9 +110,10 @@ export function childSessionMeta(
   childDepth: number,
   lineageSeedLength: number,
   workspaceCwd?: string,
+  preset?: string,
 ): NonNullable<CreateAgentOptions['meta']> {
   const parentHeader = parent.session.header
-  const agentProfile = parent.ctx.get('agentPresets')?.composedPreset(parent.ctx)
+  const agentProfile = preset ?? parent.ctx.get('agentPresets')?.composedPreset(parent.ctx)
   return {
     ...workspaceCwd !== undefined
       ? { cwd: workspaceCwd }
@@ -131,6 +135,12 @@ export interface ChildComposition {
   readonly persona?: string | undefined
   /** Per-child tool scoping. */
   readonly toolFilter?: ToolRestriction | undefined
+  /**
+   * The standing scope key of the preset the delegation named for the child,
+   * resolved by the caller before the creation window. The child joins that
+   * composition instead of its parent's.
+   */
+  readonly standing?: ScopeKey | undefined
 }
 
 /**
@@ -145,11 +155,11 @@ export const SUBAGENT_DELEGATION_CONTEXT
     + 'limitation in your reply so the delegating agent can handle it.'
 
 /**
- * Compose one child inside its creation window: join its parent's preset,
- * register the fixed delegation-scope statement, then apply the child's own
- * shadowing persona context and tool restriction, all owned by the child's
- * scope and therefore invisible to its parent and siblings. Creation and cold
- * resume both pass through here.
+ * Compose one child inside its creation window: join its parent's preset, or
+ * the one its delegation named, register the fixed delegation-scope statement,
+ * then apply the child's own shadowing persona context and tool restriction,
+ * all owned by the child's scope and therefore invisible to its parent and
+ * siblings. Creation and cold resume both pass through here.
  *
  * The join comes first and the child's own registrations second, which is the
  * order the layering already implies — the nearest scope wins a name, and a
@@ -163,15 +173,26 @@ export const SUBAGENT_DELEGATION_CONTEXT
  * sections. Taking the parent as a parameter is what makes that omission
  * unrepresentable at the call sites.
  * @param childCtx - the child agent's scoped creation context.
- * @param parent - the delegating parent whose composition the child joins.
- * @param composition - the per-child persona and tool filter to install.
+ * @param parent - the delegating parent whose composition the child joins
+ *   when its delegation named no other preset.
+ * @param composition - the per-child persona, tool filter, and named preset
+ *   standing key to install.
+ * @throws when the delegation named a preset and the roster that resolved its
+ *   standing key is no longer composed.
  */
 export function applyChildComposition(
   childCtx: Context,
   parent: Agent,
   composition: ChildComposition,
 ): void {
-  childCtx.get('agentPresets')?.composeFrom(childCtx, parent.ctx)
+  const presets = childCtx.get('agentPresets')
+  if (composition.standing === undefined) {
+    presets?.composeFrom(childCtx, parent.ctx)
+  } else if (presets === undefined) {
+    throw new Error('subagent: the delegation named a preset, which the agent-presets roster resolved; that roster is no longer composed')
+  } else {
+    presets.joinStanding(childCtx, composition.standing)
+  }
   // Order 120: after the sandbox:policy (110) and approval:policy (115) sentences.
   childCtx.systemPrompt.context({ name: 'subagent:delegation', order: 120, text: SUBAGENT_DELEGATION_CONTEXT })
   if (composition.persona !== undefined) {

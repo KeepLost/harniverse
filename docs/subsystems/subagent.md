@@ -93,6 +93,15 @@ interface SubagentStartRequest {
    * persona (strict `{{…}}` interpolation against the registered variables).
    */
   readonly persona?: string
+  /**
+   * Optional agent preset the child runs on instead of joining its parent's
+   * composition. Continuable children only: the continuation manager ensures
+   * the preset's standing mount before the child's creation window, joins it
+   * there, records the id on the child's session header, and restores the
+   * join on a cold resume. Rejected on the deprecated one-shot start, for a
+   * child seeded with its parent's history, and beside a `childProfile`.
+   */
+  readonly preset?: string
   /** Host-resolved parent-private profile, immutable across the child lifetime. */
   readonly childProfile?: ResolvedChildProfile
 }
@@ -126,6 +135,8 @@ persisted Session
 ```
 
 `SubagentRuntime.startContinuable()` reserves the stable child id, snapshots the versioned `subagent/descriptor` payload, asks the named provider for its detached `ContinuableCreateSpec`, creates the child Agent through a private activation-owner scope, establishes any continuable-parent ownership, and submits the initial prompt. It resolves with `{ childId, messageId }` when inbox acceptance yields the message id — without waiting for the turn to start or for the message to enter the Session log. Every failure before that acceptance rejects with neither id, disposing any created handle and rolling back the Activation and parent ownership.
+
+A request may name a `preset`: the child then joins that agent preset's standing composition instead of its parent's. The manager ensures the mount before the child's synchronous creation window and binds to it there, records the id on the child's session header and in the descriptor, and joins the same preset again on a cold resume. A one-shot start, a child whose provider seeds it with parent history, and a request carrying both `preset` and `childProfile` are rejected. The roster side of the join is [`dsh-agent-presets`](../../packages/preset/agent-presets/README.md#composing-a-child-agent).
 
 `SubagentRuntime.followup()` is the sole continuation-message operation, and routing depends only on Activation residency:
 
