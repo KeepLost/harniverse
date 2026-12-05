@@ -52,6 +52,7 @@ import type {
 } from '@deepseek-ai/dsh-llm'
 import { wireDiagnosticHeaders, wireRequestMetadata } from '@deepseek-ai/dsh-llm'
 import type { RequestImageBudgetLimits } from '@deepseek-ai/dsh-llm/request-images'
+import { fetchUnblocked } from '@deepseek-ai/dsh-http-proxy'
 import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import { idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import type { ResolvedPiAiProviderProfile } from './config.ts'
@@ -581,7 +582,7 @@ export class PiAiAdapter extends LlmAdapter {
         // Profile headers are deployment-owned; attribution names are
         // Harness-owned and therefore win collisions.
         headers: requestHeaders(profile.headers, credential),
-        fetch: enforceAttributionFetch(globalThis.fetch),
+        fetch: enforceAttributionFetch(fetchUnblocked),
       }
       // The two protocols this adapter assembles itself take their options
       // through the protocol's own vocabulary; every other protocol keeps
