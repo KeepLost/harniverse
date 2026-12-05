@@ -35,7 +35,8 @@ import type { ContentBlock, MessageId, MessageSource } from '@deepseek-ai/dsh-ll
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
-import type { ToolRestriction } from '@deepseek-ai/dsh-tools'
+import type { ScopeKey } from '@deepseek-ai/dsh-scope'
+import type {} from '@deepseek-ai/dsh-agent-presets'
 import { foldSubagentDescriptor, snapshotSubagentDescriptor } from './descriptor.ts'
 import type { SubagentDescriptorData } from './descriptor.ts'
 import {
@@ -46,7 +47,7 @@ import {
   resolveChildAgentOptions,
   resolveChildDepth,
 } from './child-agent.ts'
-import type { DelegatedPolicyOverrides } from './child-agent.ts'
+import type { ChildComposition, DelegatedPolicyOverrides } from './child-agent.ts'
 import { assertSubagentMaxDepth } from './depth.ts'
 import { assertResolvedChildProfile, childProfileToolFilter } from './profile.ts'
 import { seedDescriptorTurn } from './descriptor-seed.ts'
@@ -265,7 +266,12 @@ interface MaterializeInputs {
     delegatedPolicies: DelegatedPolicyOverrides
   }
   agentOptions: AgentOptions
-  composition: { persona?: string | undefined; toolFilter?: ToolRestriction | undefined }
+  /**
+   * The child's persona and tool scoping, plus the preset its delegation
+   * named: that one is resolved to a standing scope key here, before the
+   * synchronous creation window joins it.
+   */
+  composition: ChildComposition & { readonly preset?: string | undefined }
   profile?: import('./types.ts').ResolvedChildProfile
   signal: AbortSignal
 }
@@ -416,6 +422,14 @@ export class SubagentContinuationManager {
     const parent = request.parent
     this.assertAdmitting(parent)
     this.requirePersistence()
+    // A Child Profile narrows what the parent's own composition grants, which
+    // says nothing about a preset the parent does not run on.
+    if (request.preset !== undefined && request.childProfile !== undefined) {
+      throw new SubagentError(
+        'a child composes from the preset its delegation named or from its Child Profile, never both',
+        'UNSUPPORTED_PROFILE',
+      )
+    }
     const effectiveMaxDepth = request.childProfile?.maxDepth ?? request.maxDepth
     assertSubagentMaxDepth(effectiveMaxDepth)
     if (request.childProfile !== undefined) {
@@ -451,6 +465,7 @@ export class SubagentContinuationManager {
       ...agentModel !== undefined ? { agentModel } : {},
       ...request.persona !== undefined ? { persona: request.persona } : {},
       ...request.toolFilter !== undefined ? { toolFilter: request.toolFilter } : {},
+      ...request.preset !== undefined ? { preset: request.preset } : {},
       ...request.childProfile !== undefined ? { childProfile: request.childProfile } : {},
     })
     // Capture before the first await: a later parent switch belongs to the
@@ -462,6 +477,14 @@ export class SubagentContinuationManager {
       parent,
       signal: spec.signal,
     })
+    // A seeded child's history was produced under its parent's composition;
+    // running the rest of it under another preset would split the two.
+    if (request.preset !== undefined && prepared.seed !== undefined) {
+      throw new SubagentError(
+        `subagent provider "${spec.provider}" seeds children with the parent's history, so its children cannot join preset "${request.preset}"`,
+        'UNSUPPORTED_CAPABILITY',
+      )
+    }
     spec.signal.throwIfAborted()
     this.assertAdmitting(parent)
 
@@ -474,13 +497,20 @@ export class SubagentContinuationManager {
         parent,
         create: {
           seed,
-          meta: childSessionMeta(parent, childDepth, lineageSeedLength, request.childProfile?.workspaceCwd),
+          meta: childSessionMeta(
+            parent,
+            childDepth,
+            lineageSeedLength,
+            request.childProfile?.workspaceCwd,
+            request.preset,
+          ),
           delegatedPolicies,
         },
         agentOptions: resolveChildAgentOptions(parent, requestedAgentOptions, childDepth),
         composition: {
           persona: request.persona,
           toolFilter: childToolFilter,
+          preset: request.preset,
         },
         ...request.childProfile === undefined ? {} : { profile: request.childProfile },
         signal: spec.signal,
@@ -961,7 +991,7 @@ export class SubagentContinuationManager {
           ...descriptor.agentProvider !== undefined ? { provider: descriptor.agentProvider } : {},
           ...descriptor.agentModel !== undefined ? { model: descriptor.agentModel } : {},
         },
-        composition: { persona: descriptor.persona, toolFilter: descriptor.toolFilter },
+        composition: { persona: descriptor.persona, toolFilter: descriptor.toolFilter, preset: descriptor.preset },
         ...descriptor.childProfile === undefined ? {} : { profile: descriptor.childProfile },
         signal: options.signal,
       })
@@ -1035,6 +1065,12 @@ export class SubagentContinuationManager {
     // `AgentRegistry.enter()` is the authoritative collision boundary for an id
     // some other owner holds — a duplicate would reject there with rollback.
     inputs.signal.throwIfAborted()
+    // A named preset must be mounted before the window opens: a join is
+    // synchronous, and the child would otherwise publish on a composition
+    // still being built.
+    const { preset, ...composition } = inputs.composition
+    const standing = preset === undefined ? undefined : await this.standingScope(preset)
+    inputs.signal.throwIfAborted()
     const setup = (childCtx: Context): AgentSetupCommit => {
       // Only fresh creation seeds the delegation policy onto the child's own
       // log (after any fork seed, so fresh policy wins stale seed state); a
@@ -1042,7 +1078,7 @@ export class SubagentContinuationManager {
       if (create !== undefined) {
         appendDelegatedPolicyOverrides((childCtx.agent as Agent).session, create.delegatedPolicies)
       }
-      applyChildComposition(childCtx, parent, inputs.composition)
+      applyChildComposition(childCtx, parent, standing === undefined ? composition : { ...composition, standing })
       if (inputs.profile !== undefined) this.ownerCtx.get('subagents')?.applyChildProfileSetup(childCtx, inputs.profile)
       return this.setupRegistry.apply(childCtx)
     }
@@ -1117,6 +1153,33 @@ export class SubagentContinuationManager {
     }
     this.watchSettlement(activation)
     return activation
+  }
+
+  /**
+   * Resolve the standing scope key of the preset a delegation named for its
+   * child, mounting that preset's composition if no agent joined it yet.
+   * @param preset - the agent preset id the child is to run on.
+   * @returns the standing scope key the creation window joins.
+   * @throws when the host composes no preset roster, or the roster does not
+   *   supply a usable composition under that id.
+   */
+  private async standingScope(preset: string): Promise<ScopeKey> {
+    const roster = this.ownerCtx.get('agentPresets')
+    if (roster === undefined) {
+      throw new SubagentError(
+        `child preset "${preset}" requires the agent-presets roster, which this host does not compose`,
+        'PRESET_UNAVAILABLE',
+      )
+    }
+    try {
+      return await roster.standingKeyFor(preset)
+    } catch (error: unknown) {
+      throw new SubagentError(
+        `child preset "${preset}" cannot be composed: ${errorChain(error)}`,
+        'PRESET_UNAVAILABLE',
+        { cause: error },
+      )
+    }
   }
 
   /**

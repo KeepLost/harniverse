@@ -33,6 +33,9 @@ export interface Config {
   /** Register `apply_patch` and its guidance beside `edit`. Defaults to false; the `standard`, `code`, and `cordis`
    * agent presets set it on their `tool-fs` rows. */
   applyPatch?: boolean
+  /** Register only `read` and `read_image`, leaving `write`, `edit`, and `apply_patch` out. Defaults to false; the
+   * `orchestrator` agent preset sets it on its `tool-fs` row. */
+  readOnly?: boolean
 }
 
 export const Config: z<Config> = z.object({
@@ -40,6 +43,7 @@ export const Config: z<Config> = z.object({
   readMaxLineLength: z.number().default(READ_MAX_LINE_LENGTH),
   readMaxBytes: z.number().default(READ_MAX_BYTES),
   applyPatch: z.boolean().default(false),
+  readOnly: z.boolean().default(false),
 })
 
 /** The shape after schemastery applied the defaults. */
@@ -52,13 +56,16 @@ function assertPositiveInteger(name: string, value: number): void {
   }
 }
 
-/** Register the full `read`/`write`/`edit` filesystem tool suite, plus `read_image` while `attachments` is mounted. */
+/** Register the `read`/`write`/`edit` filesystem tool suite, or only its reading tools under `readOnly`. */
 export function apply(ctx: Context, config: Config): void {
   // schemastery (Config) has already filled every defaulted field.
   const resolved = config as ResolvedConfig
   assertPositiveInteger('readLimit', resolved.readLimit)
   assertPositiveInteger('readMaxLineLength', resolved.readMaxLineLength)
   assertPositiveInteger('readMaxBytes', resolved.readMaxBytes)
+  if (resolved.readOnly && resolved.applyPatch) {
+    throw new Error('tool-fs: `applyPatch` registers a mutating tool and cannot combine with `readOnly`')
+  }
   applyReadTool(ctx, {
     limit: resolved.readLimit,
     maxLineLength: resolved.readMaxLineLength,
@@ -70,6 +77,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.inject(['attachments'], (imageCtx) => {
     applyReadImageTool(imageCtx)
   })
+  if (resolved.readOnly) return
   // One escalation API shared by both mutating tools: advertisement gating,
   // per-call policy resolution, and denial-marker mapping, all keyed off whether
   // the mounted ctx.fs confines (ctx.fs.sandboxMode).

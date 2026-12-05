@@ -107,10 +107,22 @@ describe('durable descriptor projection', () => {
       label: 'reviewer',
     })
 
-    expect(descriptor).toEqual({ version: 3, mode: 'continuable', provider: 'native', label: 'reviewer' })
-    for (const key of ['agentProvider', 'agentModel', 'persona', 'toolFilter', 'childProfile']) {
+    expect(descriptor).toEqual({ version: 4, mode: 'continuable', provider: 'native', label: 'reviewer' })
+    for (const key of ['agentProvider', 'agentModel', 'persona', 'toolFilter', 'preset', 'childProfile']) {
       expect(descriptor).not.toHaveProperty(key)
     }
+  })
+
+  it('carries the preset a continuable descriptor names', () => {
+    const descriptor = snapshotSubagentDescriptor({
+      mode: 'continuable',
+      provider: 'native',
+      label: 'worker',
+      preset: 'worker',
+    })
+
+    expect(descriptor).toEqual({ version: 4, mode: 'continuable', provider: 'native', label: 'worker', preset: 'worker' })
+    expect(foldSubagentDescriptor(stored(descriptor))).toEqual(descriptor)
   })
 
   it('carries every optional field a continuable descriptor declares', () => {
@@ -140,7 +152,22 @@ describe('durable descriptor projection', () => {
   it('reads back a continuable descriptor that declares no optional field', () => {
     const descriptor = { version: 3, mode: 'continuable', provider: 'native', label: 'reviewer' }
 
-    expect(foldSubagentDescriptor(stored(descriptor))).toEqual(descriptor)
+    const folded = foldSubagentDescriptor(stored(descriptor))
+    expect(folded).toEqual(descriptor)
+    // A record older than the preset input reads as a child that joined its parent's composition.
+    expect(folded).not.toHaveProperty('preset')
+  })
+
+  it('refuses a version-3 record that names a preset, which that version cannot declare', () => {
+    const record = { version: 3, mode: 'continuable', provider: 'native', label: 'worker', preset: 'worker' }
+
+    expect(() => foldSubagentDescriptor(stored(record))).toThrow(/unknown field "preset"/)
+  })
+
+  it('refuses a preset that is not a string', () => {
+    const record = { version: 4, mode: 'continuable', provider: 'native', label: 'worker', preset: 7 }
+
+    expect(() => foldSubagentDescriptor(stored(record))).toThrow(/preset must be a string/)
   })
 
   it('omits an absent label and child profile from a one-shot descriptor', () => {
@@ -155,6 +182,7 @@ describe('durable descriptor projection', () => {
   it('has no descriptor for a log that never recorded one', () => {
     expect(foldSubagentDescriptor([])).toBeUndefined()
     expect(foldSubagentDescriptor(stored({ version: 2, mode: 'one-shot', provider: 'native' }))).toBeUndefined()
+    expect(foldSubagentDescriptor(stored({ version: 5, mode: 'continuable', provider: 'native', label: 'worker' }))).toBeUndefined()
   })
 })
 

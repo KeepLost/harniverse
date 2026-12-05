@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/user/guide/index.md
-index.md: 04da35f7528bd8017f9aa2aa865dbcdcbcedd501
-index.zh.md: d5fb3297b4c6b602f1ed7301d9313be06c361144
+index.md: 96582fcd221c415abee3292bc8e75f415e40e255
+index.zh.md: a4d498cac5a9ebfc8e479245e073716b297b8ee0

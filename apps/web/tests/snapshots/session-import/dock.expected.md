@@ -8,4 +8,5 @@
     - option "极简模式"
     - option "创造模式"
     - option "ACP 模式"
+    - option "编排模式"
   - button "继续对话"

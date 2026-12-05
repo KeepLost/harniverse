@@ -255,6 +255,15 @@ export interface SubagentStartRequest {
    * persona (strict `{{…}}` interpolation against the registered variables).
    */
   readonly persona?: string
+  /**
+   * Optional agent preset the child runs on instead of joining its parent's
+   * composition. Continuable children only: the continuation manager ensures
+   * the preset's standing mount before the child's creation window, joins it
+   * there, records the id on the child's session header, and restores the
+   * join on a cold resume. Rejected on the deprecated one-shot start, for a
+   * child seeded with its parent's history, and beside a `childProfile`.
+   */
+  readonly preset?: string
   /** Host-resolved parent-private profile, immutable across the child lifetime. */
   readonly childProfile?: ResolvedChildProfile
 }

@@ -30,7 +30,7 @@ subagent seam 允许一个 agent（智能体）通过具名提供方把工作委
 | `listChildren(parentSessionId, signal?)` | 按 `createdAt`、再按 id 的顺序列出由会话支撑的直接 subagent，包括其 `one-shot`／`continuable` 模式、`running`／`inactive` 活动状态、根据 origin 分类得出的一层 `hasChildren` 提示，以及每个子级的诊断信息，且不会加载或恢复它们。该操作直接读取在线会话存储和可选的会话持久化（没有持久化时只枚举在线子级），并要求已挂载 `sessionProjections` 注册表；不要求 `ctx.agents`、继续执行管理器或任何查询服务。 |
 | `listDescendants(rootSessionId, signal?)` | 从同一份在线优先语料按稳定 pre-order 展平根的完整会话树，并为每个 subagent 条目附加持久 `parentId` 与相对根的 `depth`。普通会话与一次性 child 仍作为遍历节点，因此其下的可继续后代仍可发现。身份、diagnostic、依赖与取消约定均沿用 `listChildren()`。 |
 
-`SubagentStartRequest.label` 是由会话支撑的一次性 child 所使用的可选简短持久化显示标签。面向模型的委派会提供其已有的 `description`；底层调用方无需凭空构造展示元数据。可继续启动始终携带自身的必填标签。`signal` 是必填项，也是一次性 `start` 的规范取消通道。发布前中止会使 `start()` 在回滚后拒绝；发布后中止会取消已返回 run 的剩余轮次工作，但不会隐藏其 id。请求还可以选择模型、要求结构化输出、限制委派深度、约束 child Tool、设置 child persona，或携带由 Host 解析的 `childProfile`。Profile 只包含 opaque harness、model-route、Tool、Skill、MCP、child-profile 与 scheduler 引用及受限 workspace 路径；`resolveChildProfile()` 会拒绝超出 parent grant 的请求，不会静默裁剪。服务会在 provider 启动前解析 opaque model route，应用 Profile 的 depth/token 上限，并拒绝 harness 与所选 provider 不匹配的 Profile。不可变 revision 与 SHA-256 digest 会进入持久 descriptor，供冷恢复重建。可选的 `dsh-tool-subagent` Profile 管理入口只在配置显式启用时暴露 `child_profile_define`、`child_profile_list` 与 `child_profile_id` 委派。对于可继续启动或后续操作，调用方信号只负责 inbox 接受前的查找、物化和准入；此后，Activation 由管理器独立拥有，因此调用方取消既不会取消已接受的轮次，也不会 dispose（资源释放）子 agent。
+`SubagentStartRequest.label` 是由会话支撑的一次性 child 所使用的可选简短持久化显示标签。面向模型的委派会提供其已有的 `description`；底层调用方无需凭空构造展示元数据。可继续启动始终携带自身的必填标签。`signal` 是必填项，也是一次性 `start` 的规范取消通道。发布前中止会使 `start()` 在回滚后拒绝；发布后中止会取消已返回 run 的剩余轮次工作，但不会隐藏其 id。请求还可以选择模型、要求结构化输出、限制委派深度、约束 child Tool、设置 child persona、携带由 Host 解析的 `childProfile`，或为可继续 child 点名它要运行的 agent preset（`preset`）。Profile 只包含 opaque harness、model-route、Tool、Skill、MCP、child-profile 与 scheduler 引用及受限 workspace 路径；`resolveChildProfile()` 会拒绝超出 parent grant 的请求，不会静默裁剪。服务会在 provider 启动前解析 opaque model route，应用 Profile 的 depth/token 上限，并拒绝 harness 与所选 provider 不匹配的 Profile。不可变 revision 与 SHA-256 digest 会进入持久 descriptor，供冷恢复重建。可选的 `dsh-tool-subagent` Profile 管理入口只在配置显式启用时暴露 `child_profile_define`、`child_profile_list` 与 `child_profile_id` 委派。对于可继续启动或后续操作，调用方信号只负责 inbox 接受前的查找、物化和准入；此后，Activation 由管理器独立拥有，因此调用方取消既不会取消已接受的轮次，也不会 dispose（资源释放）子 agent。
 
 后续操作的权限来自子 agent 持久化 header 中记录的确切在线直接父级。冷恢复会在重建前检查该权限，并在最终无 await 的 inbox 准入区间再次检查，因此在物化期间被注销或替换的 parent 无法授权投递。后续操作上的 `source` 记录谁提供了所投递的消息，不授予任何权限。
 
@@ -49,11 +49,13 @@ subagent seam 允许一个 agent（智能体）通过具名提供方把工作委
 
 `childSessionMeta()` 把所加入的 preset id 记在子 agent 的持久化 header 上，理由与顶层会话记录自己的那一个相同：preset 决定了模型所见的工具 schema 与提示段，因此冷读子 agent 的历史时必须重建那份组装，而不是部署默认值。该值从父方**活着的** scope 链读取，而不是从父方 header 读取，因为在空白期切换过 preset 的父方运行在更新的那份组装上，而它的 header 仍写着旧的那个。
 
+`SubagentStartRequest.preset` 为可继续 child 点名另一个 agent preset。管理器在 child 的创建窗口之前 await `standingKeyFor(preset)`——加入操作是同步的，child 不能在一份仍在构建的组装上发布——并由 `applyChildComposition()` 在窗口内调用 `joinStanding()`，于是 child 跑在该 preset 的代际上，而父方保持自己的组装。`childSessionMeta()` 把被点名的 preset 记在 child 的 header 上，描述符携带它，冷恢复时重新加入同一个 preset。未组装 preset roster 的宿主以 `PRESET_UNAVAILABLE` 拒绝该请求；roster 在该 id 下提供不出可用的组装时同样如此，启动时与之后的恢复各拒绝一次。
+
 可继续创建对应可选的 `SubagentProvider.prepareContinuable?()` 方法：方法是否存在就是能力检查，因此服务会在没有该方法的提供方上拒绝可继续 Invocation。该方法只返回已分离的 `ContinuableCreateSpec`（`{ seed? }`）。它只是数据，不携带任何能力：不包含 Agent、`AgentHandle`、提示词投递、结果、dispose 或恢复操作。准备完成后，身份预留、组合、Agent 创建、提示词投递、冷恢复、所有权和 dispose 均由继续执行管理器负责。一次性 `SubagentRun` 仅作为已弃用的遗留调用路径保留。服务可以针对不同的同级子 agent 并发调用同一提供方：每次准备都拥有各自的可变状态和取消路径，一项操作的失败、结果或清理不得使另一项操作结算或释放。提供方可以在内部按自身容量排队，但不得改变这项独立性约定。
 
 ## 持久化描述符
 
-该 Service Definition 拥有版本化的 `subagent/descriptor` 会话事件词汇（`src/descriptor.ts`）：`snapshotSubagentDescriptor()` 会在提供方工作之前校验并分离记录，`foldSubagentDescriptor()` 则会在从已加载子 agent 日志中恢复描述符之前，校验当前版本的完整 payload。每次由本地会话支撑的启动都会追加一个带有提供方名称与生命周期 `mode` 的描述符。`one-shot` 描述符可以携带调用方拥有的可选持久化显示 `label`；`continuable` 描述符要求其持久化创建标签，并另外记录已解析的子 agent `agentOptions.provider`／`model`，以及用于从持久化存储恢复的可选 `persona`／`toolFilter`。这些是显式字段，绝不是可通过合并扩展的 `AgentOptions` 对象，因此无关的扩展值不会破坏继续执行。描述符省略 `subagentDepth`（持久化 header 的 `delegationDepth` 是单调下界）和 `outputSchema`（单次 Activation 的结果约定）。该事件只进入日志：不含 `surfaceOp`，不进入模型历史，并由仅追加日志跨压缩（compaction）保留。格式错误的当前版本 payload 属于损坏；本运行时无法对不受支持的版本进行分类。
+该 Service Definition 拥有版本化的 `subagent/descriptor` 会话事件词汇（`src/descriptor.ts`）：`snapshotSubagentDescriptor()` 会在提供方工作之前校验并分离记录，`foldSubagentDescriptor()` 则会在从已加载子 agent 日志中恢复描述符之前，校验当前版本的完整 payload。每次由本地会话支撑的启动都会追加一个带有提供方名称与生命周期 `mode` 的描述符。`one-shot` 描述符可以携带调用方拥有的可选持久化显示 `label`；`continuable` 描述符要求其持久化创建标签，并另外记录已解析的子 agent `agentOptions.provider`／`model`，以及用于从持久化存储恢复的可选 `persona`／`toolFilter`／`preset`。这些是显式字段，绝不是可通过合并扩展的 `AgentOptions` 对象，因此无关的扩展值不会破坏继续执行。描述符省略 `subagentDepth`（持久化 header 的 `delegationDepth` 是单调下界）和 `outputSchema`（单次 Activation 的结果约定）。该事件只进入日志：不含 `surfaceOp`，不进入模型历史，并由仅追加日志跨压缩（compaction）保留。格式错误的当前版本 payload 属于损坏。当前版本为 4；版本 3 的记录（最后一个不能点名 preset 的版本）读作加入了父方组装的 child，其余版本本运行时无法分类。
 
 ## 委派深度
 
@@ -159,6 +161,7 @@ You are a delegated subagent: your permission scope was fixed when you were star
 
 - **Skill/MCP 注册表投影取决于部署**：Profile setup seam 会强制执行已挂载的 Tool 边界并拒绝未选中的 MCP Tool；暴露更丰富原生 Skill/MCP 注册表的部署必须注册自己的作用域内 `ChildProfileSetup` contribution。
 
+- **被点名的 preset 把 child 绑定到它的 roster 行消失为止**：该 preset 被删除或损坏后 child 继续运行，但它下一次冷恢复以 `PRESET_UNAVAILABLE` 拒绝；没有任何机制把它重新绑定到父方的组装。
 - **ACP 子 agent 仍为一次性，且无法通过追踪枚举**：ACP 运行在 parent 会话语料中没有本地 child 会话。ACP 的 `prepareContinuable` 需要在提供方专用描述符数据中持久化远端会话 id，以及逐子 agent 的继续执行能力声明，因为 ACP 的 `loadSession` 支持按子 agent 协商，而不是通过方法是否存在来确定。远程提供方还需要一份独立的 Activation 所有权约定，具备等效的经认证控制和子先于父的完全停稳保证，才能支持可继续子 agent。
 - **无 host-user 继续执行**：`followup()` 要求确切在线直接父级。只有 `interrupt()` 接受持久化 parent 地址形式的用户授权，因为停止一个轮次是幂等的且不投递任何内容；未来 host 适配器需要具体的经认证交互，才能让该 seam 获得用户投递能力。
 - **不对当前轮次进行 steering**：可继续消息和唤醒式 report 会排入后续轮次，均不会重定向正在进行的轮次。

@@ -128,12 +128,16 @@ interface ToolSwitches {
   search?: unknown
   fetch?: unknown
   applyPatch?: unknown
+  readOnly?: unknown
 }
+
+/** The `tool-fs` tools that change the filesystem; `readOnly` registers none of them. */
+const MUTATING_FILESYSTEM_TOOLS: ReadonlySet<string> = new Set(['apply_patch', 'edit', 'write'])
 
 /**
  * Whether a row's config registers one tool of its package. `tool-web` registers `web_search` and `web_fetch`
- * only under their switches and `tool-fs` registers `apply_patch` only under `applyPatch`; every other tool
- * registers whenever its row loads.
+ * only under their switches and `tool-fs` registers `apply_patch` only under `applyPatch` and none of its
+ * mutating tools under `readOnly`; every other tool registers whenever its row loads.
  * @param row - the recipe's source or canonical row.
  * @param name - a tool the package registers.
  * @returns whether the tool is registered under this row.
@@ -143,7 +147,10 @@ function registered(row: EntryOptions, name: string): boolean {
   if (row.name === '@deepseek-ai/dsh-tool-web') {
     return (name === 'web_search' ? config?.search : config?.fetch) === true
   }
-  if (row.name === '@deepseek-ai/dsh-tool-fs') return name !== 'apply_patch' || config?.applyPatch === true
+  if (row.name === '@deepseek-ai/dsh-tool-fs') {
+    if (config?.readOnly === true && MUTATING_FILESYSTEM_TOOLS.has(name)) return false
+    return name !== 'apply_patch' || config?.applyPatch === true
+  }
   return true
 }
 
@@ -235,9 +242,15 @@ function rowWithMemberSelection(
     }
   }
   if (configured.name === '@deepseek-ai/dsh-tool-fs') {
+    const source = configured.config as ToolSwitches | undefined
     configured.config = {
-      ...(configured.config as Record<string, unknown> | undefined),
+      ...source,
       applyPatch: visible.has('apply_patch'),
+      // A selection that leaves every mutating tool hidden turns `readOnly` on,
+      // and one that shows any of them lifts a `readOnly` the source row set.
+      ...[...MUTATING_FILESYSTEM_TOOLS].every(name => !visible.has(name))
+        ? { readOnly: true }
+        : source?.readOnly === true ? { readOnly: false } : {},
     }
   }
   if (tools.length > 0) configured.disabled = !tools.some(name => visible.has(name))

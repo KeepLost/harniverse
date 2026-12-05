@@ -34,6 +34,7 @@ export interface SetupOptions {
   mode?: SandboxMode
   provider?: typeof LocalFileSystem
   applyPatch?: boolean
+  readOnly?: boolean
 }
 
 export async function setup(options: SetupOptions = {}) {
@@ -55,7 +56,10 @@ export async function setup(options: SetupOptions = {}) {
     await ctx.plugin(SandboxedFileSystem, { cwd: providerRoot })
   } else await ctx.plugin(options.provider ?? LocalFileSystem, { cwd: providerRoot })
   if (options.policy !== false) await ctx.plugin(FsPolicy)
-  const toolFiber = await ctx.plugin(ToolFs, { applyPatch: options.applyPatch ?? true })
+  const toolFiber = await ctx.plugin(ToolFs, {
+    applyPatch: options.applyPatch ?? true,
+    ...options.readOnly === undefined ? {} : { readOnly: options.readOnly },
+  })
   const fs = ctx.fs as LocalFileSystem
   const controller = new AbortController()
   const exec: ToolExecution = {

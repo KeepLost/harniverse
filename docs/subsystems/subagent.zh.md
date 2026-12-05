@@ -93,6 +93,15 @@ interface SubagentStartRequest {
    * persona (strict `{{…}}` interpolation against the registered variables).
    */
   readonly persona?: string
+  /**
+   * Optional agent preset the child runs on instead of joining its parent's
+   * composition. Continuable children only: the continuation manager ensures
+   * the preset's standing mount before the child's creation window, joins it
+   * there, records the id on the child's session header, and restores the
+   * join on a cold resume. Rejected on the deprecated one-shot start, for a
+   * child seeded with its parent's history, and beside a `childProfile`.
+   */
+  readonly preset?: string
   /** Host-resolved parent-private profile, immutable across the child lifetime. */
   readonly childProfile?: ResolvedChildProfile
 }
@@ -126,6 +135,8 @@ persisted Session
 ```
 
 `SubagentRuntime.startContinuable()` 会预留稳定的子 agent id，对版本化的 `subagent/descriptor` payload 建立快照，向指定提供方索取其分离的 `ContinuableCreateSpec`，通过私有的 activation-owner 作用域创建子 Agent，建立任何可继续父级的所有权，并提交初始提示词。当收件箱（inbox）准入产出消息 id 时，它以 `{ childId, messageId }` resolve——无需等待轮次开始，也无需等待消息进入会话日志。在该准入之前的任何失败都会以两个 id 都不返回的方式 reject，并 dispose（资源释放）任何已创建的 handle，回滚 Activation 与父级所有权。
+
+请求可以点名一个 `preset`：子代理随即加入该 agent preset 的常驻组装，而不是其父方的组装。管理器在子代理同步的创建窗口之前确保挂载完成，并在窗口内绑定到它；该 id 记入子代理的会话头与描述符，冷恢复时重新加入同一个 preset。一次性启动、被提供方种入父方历史的子代理，以及同时携带 `preset` 与 `childProfile` 的请求都会被拒绝。加入操作在名册一侧的约定见 [`dsh-agent-presets`](../../packages/preset/agent-presets/README.md#composing-a-child-agent)。
 
 `SubagentRuntime.followup()` 是唯一的继续执行消息操作，其路由仅取决于 Activation 的驻留状态：
 

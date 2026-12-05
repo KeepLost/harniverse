@@ -1,0 +1,42 @@
+# Agent Note: An orchestrator is a preset, not a team substrate
+
+Status: implemented
+
+English | [中文](2026-12-05-orchestrator-is-a-preset.zh.md)
+
+## Problem
+
+An agent that coordinates several workers needs three things it did not have: no way to do the development itself, workers that can, and a reason to delegate rather than to start editing. A model told in prose to "only coordinate" still holds the shell and the editor, and sooner or later uses them. The upstream Agent Teams answer — a durable lead and teammate roster, a shared task board, a tree-wide mailbox, and a session team mode — was rejected here as a substrate built to carry what the existing subagent tools already express: `subagent` starts workers, a settlement notice wakes the parent when one finishes, `session_message` resumes a finished worker, and `todo_write` holds the breakdown.
+
+Two facts blocked the smaller answer. A child agent joins its parent's standing composition through `composeFrom`, so a coordinator composed without development tools would start workers without them too. And `tool-fs` registers `read`, `write`, and `edit` together, so a reading-only composition had to give up `read` as well.
+
+## Decision
+
+**The `orchestrator` preset, plus one field on a delegation.**
+
+- [`tool-fs`](../../../../packages/fs/tool-fs/README.md) gains `readOnly`: the row registers `read` and `read_image` alone, builds no sandbox controller, and rejects `applyPatch` beside it. The roster's composition catalog knows the switch: the mutating members are invisible under it, and a stored member selection compiles back into it.
+- [`dsh-subagent`](../../../../packages/subagent/subagent/README.md) accepts `SubagentStartRequest.preset`, the agent preset a continuable child runs on. The continuation manager awaits `standingKeyFor(preset)` before the child's creation window, because a join is synchronous and a child must not publish on a composition still mounting; `applyChildComposition()` then calls `AgentPresets.joinStanding(agentCtx, key)` inside the window. `childSessionMeta()` records the preset on the child's header, the continuable descriptor carries it (version 4; a version-3 record reads as a child on its parent's composition), and a cold resume joins the same preset again. A one-shot start, a child seeded with parent history, and a request carrying both `preset` and `childProfile` reject it.
+- [`tool-subagent`](../../../../packages/subagent/tool-subagent/README.md) gains `childPreset`, which sets that field for every delegation of one instance. It refuses the deprecated one-shot lifecycle, a host that composes no roster, and a provider whose children inherit the parent's context, each at load.
+- The shipped `orchestrator` preset is `standard` with its development rows left out — no shell, editor, patch, worktree, MCP server, background-job controls, or hooks — plus `tool-fs` under `readOnly` and one `tool-subagent` instance with `childPreset: standard`. Its persona carries the working method: understand, plan into `todo_write`, delegate self-contained briefs, end the turn when only waiting remains, verify through a different subagent, and report who did what and how it was verified. `autoContinueIncomplete` stays off so the orchestrator can rest while its workers run.
+
+No tool name, service, persisted board, or inbox is added. A coordinator is an agent whose catalog lacks the tools that do work; a worker is an ordinary agent on `standard`.
+
+## Alternatives considered
+
+**The upstream Agent Teams substrate.** Rejected as standing: a roster, a task board, a tree-wide mailbox, team tools, and a session mode — 1,373 source lines and a UI — to carry what `subagent`, the settlement notice, `session_message`, and `todo_write` already do for any agent.
+
+**Prompt only, on a copy of `standard`.** Zero code, and workers run at once because they join the same composition. Rejected as the answer: the coordinator keeps the shell and the editor, so "does no development itself" is a request to the model rather than a fact about the request it sends. It remains a way to try the method before adopting the preset.
+
+**A tool allowlist installed in the coordinator's own agent scope, over a full copy of `standard`.** Children do not import their parent agent's tool restrictions, so the workers would have kept the whole catalog. Rejected: one more package whose list is either an allowlist that breaks whenever `standard` renames a tool or a denylist that lets every new mutating tool through by default, and a composition file that no longer states the agent's catalog.
+
+**Workers as out-of-process Harness runtimes on `subagent-dsh-sdk`.** No seam change, because such children compose themselves. Rejected: one Harness process per worker, where in-process children share the coordinator's.
+
+**Joining by preset id instead of by standing key.** Rejected during implementation: between a caller's `await standingKeyFor()` and its synchronous window another session can start the next generation of the same preset, and a lookup by id would then find no settled mount and fail a child whose caller did everything right. The key names the generation the caller ensured.
+
+## Consequences
+
+The roster gains one synchronous method, the subagent seam one optional request field and a descriptor version, `tool-fs` one switch, and `tool-subagent` one key. An orchestrator cannot run a command or change a file, and a worker it starts cannot lack either. What that costs is listed under [dsh-subagent § Known Limitations](../../../../packages/subagent/subagent/README.md#known-limitations-and-deferred-work) and in the [user guide](../../../../docs/user/guide/orchestrator.md): parallel workers share one working directory, with scopes kept apart only by their briefs; workers act inside the sandbox fixed at delegation and cannot raise an approval, so the orchestrator relays the limitation; "verified" always names the subagent that ran the check; and a worker whose preset is later deleted keeps running but cannot be resumed. An unknown `childPreset` fails the first delegation rather than the load, because the roster resolves ids asynchronously. The member selection stored for a preset is compiled back into `readOnly`, so an operator who shows one mutating member of a reading row lifts the switch and leaves the remaining hidden members to the adapter's restriction.
+
+## Required verification
+
+Per-file 100% coverage for the touched `src`. [`read-only.spec.ts`](../../../../packages/fs/tool-fs/tests/read-only.spec.ts) drives `tool-fs` under `readOnly`, with and without a confining filesystem. [`mount.spec.ts`](../../../../packages/preset/agent-presets/tests/mount.spec.ts) joins a child to a named standing mount and refuses every other key; [`composition.spec.ts`](../../../../packages/preset/agent-presets/tests/composition.spec.ts) lists the mutating members under `readOnly` and compiles a stored selection back into the switch. [`continuation-preset.spec.ts`](../../../../packages/subagent/subagent/tests/continuation-preset.spec.ts) runs the continuation stack over two fixture presets: the child's request carries the named preset's tools, its header and descriptor record it, a cold resume joins it again, and every refusal lands before a child exists; [`profile.spec.ts`](../../../../packages/subagent/subagent/tests/profile.spec.ts) reads a version-3 record and refuses one that names a preset. [`child-preset.spec.ts`](../../../../packages/subagent/tool-subagent/tests/child-preset.spec.ts) drives the real tool and each load-time refusal. [`web-agent-presets.e2e.ts`](../../../../apps/cli/tests/web-agent-presets.e2e.ts) boots the shipped Web composition: the orchestrator's catalog is pinned with no development tool and its doctrine word for word, and a real `subagent` call hands the child `bash`, `edit`, and `write` on `standard`. A real session on the shipped Web composition, with a live model, is the end-to-end evidence: given a scratch repository whose test suite failed for one missing function, the orchestrator worked as its doctrine says — it searched, read, planned into `todo_write`, delegated, and reported with `glob`, `read`, `subagent`, `todo_write`, and `present` alone; one worker on `standard` reproduced the failure with `bash`, added the function with `edit`, and watched the suite pass; a second worker ran the checks again; the suite passed at the end.
