@@ -220,7 +220,10 @@ async function exchange(outgoing: Outgoing, url: URL, timeouts: FetchTimeouts, r
   for (let index = 0; index < hop.response.rawHeaders.length; index += 2) {
     headers.append(String(hop.response.rawHeaders[index]), String(hop.response.rawHeaders[index + 1]))
   }
-  const stream = status === 204 || status === 205 || status === 304 ? null : decoded(hop, outgoing.signal, timeouts.idleMs)
+  // A HEAD answer names its coding and length without carrying the body they describe.
+  const stream = status === 204 || status === 205 || status === 304
+    ? null
+    : decoded(hop, outgoing.signal, timeouts.idleMs, outgoing.method !== 'HEAD')
   if (stream === null) hop.response.resume()
   return {
     status,
@@ -259,10 +262,10 @@ function redirectedRequest(outgoing: Outgoing, status: number, from: URL, to: UR
 }
 
 /** The answer body as the caller reads it: content-decoded when its coding is known, and never idle past the bound. */
-function decoded(hop: ProxyHop, signal: AbortSignal, idleMs: number): WebStream<Uint8Array> {
+function decoded(hop: ProxyHop, signal: AbortSignal, idleMs: number, carriesBody: boolean): WebStream<Uint8Array> {
   const bounded = idleBounded(hop, signal, idleMs)
   const coding = hop.response.headers['content-encoding']?.trim().toLowerCase()
-  const decoder = coding === undefined ? undefined : DECODERS[coding]
+  const decoder = !carriesBody || coding === undefined ? undefined : DECODERS[coding]
   // A pipeline tears the bounded body down together with its decoder, so a reader that stops
   // reading stops the hop whichever of the two it lets go of.
   return Readable.toWeb(decoder === undefined ? bounded : pipeline(bounded, decoder(), () => {})) as WebStream<Uint8Array>

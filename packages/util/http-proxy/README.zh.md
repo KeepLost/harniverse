@@ -39,7 +39,7 @@ import {
 - **每个 URL 都会被发送。** `http:` 或 `https:` 目标按当前策略走：经由策略点名的代理，或通过 keep-alive 连接池直连源站。没有任何端口被拒绝。其它 scheme 的 URL（`data:`、`blob:`）不触达网络，原样交给 Node 自己的 `fetch`。
 - **请求的样子与 `fetch` 发出的一致。** 调用者未指定时补上 `accept: */*`、`accept-language: *`、`sec-fetch-mode: cors`、`user-agent: node` 与 `accept-encoding: gzip, deflate`。可计数的 body 携带 `content-length`，`ReadableStream` body 以分块发送并保留调用者给出的长度，无 body 的 `PUT`、`POST`、`PATCH`、`QUERY`、`PROPFIND` 或 `PROPPATCH` 以 `content-length: 0` 结束。
 - **重定向遵循 `fetch` 的规则。** 默认的 `follow` 最多二十跳：303 把除 `HEAD` 外的一切变成 `GET`，301 或 302 把 `POST` 变成 `GET`，保持方法的请求会重发其可计数的 body，前往另一个 origin 的一跳会丢弃 `authorization`、`proxy-authorization`、`cookie` 与 `host`。`manual` 返回重定向本身，`error` 使调用失败，最终答复在 `response.url` 与 `response.redirected` 中带着它来自的 URL。
-- **内容编码会被解码。** `gzip`、`x-gzip`、`deflate`、`br` 与 `zstd` 的答复按解码后读取，header 保持源站发送的样子；客户端不认识的编码按到达时的样子透传。
+- **内容编码会被解码。** `gzip`、`x-gzip`、`deflate`、`br` 与 `zstd` 的答复按解码后读取，header 保持源站发送的样子；客户端不认识的编码按到达时的样子透传，`HEAD` 的答复——它点名一个编码和一个长度却不携带 body——则原样放过。
 - **等待有上限。** 等待状态行满 300 秒即失败，等待中的读取者满 300 秒没有收到 chunk 时 body 失败——与 Node `fetch` 的上限相同。`createPolicyFetch` 可以替换它们。
 - **失败的样子与 `fetch` 一致。** 传输失败以 `TypeError('fetch failed', { cause })` 拒绝；被中止的信号以信号自身的原因拒绝——无论是在任何东西发出之前、等待状态行期间，还是 body 传输中途。
 - **调用者可以指定自己的连接池。** 通过 `agent`（本客户端唯一新增的选项，`PolicyFetchInit`），调用者传入一个 `https.Agent`：直连跳借用它的连接，经隧道的 `https:` 跳用它所携带的选项装扮 TLS 握手——peer 连接就是这样钉住服务器身份的。

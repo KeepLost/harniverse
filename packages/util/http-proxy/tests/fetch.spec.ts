@@ -324,6 +324,20 @@ describe('policyFetch', () => {
     expect(response.url).toBe(`${originUrl}/cookies`)
   })
 
+  it('takes a HEAD answer at its word: the coding and length it names, with no body to decode', async () => {
+    const compressed = brotliCompressSync(Buffer.from('export const cached = true'))
+    answer = (_record, reply) => {
+      reply.writeHead(200, { 'content-type': 'text/javascript', 'content-encoding': 'br', 'content-length': String(compressed.length) })
+      reply.end()
+    }
+    const response = await policyFetch(`${originUrl}/assets/index-12345678.js`, { method: 'HEAD', headers: { 'accept-encoding': 'br' } })
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-encoding')).toBe('br')
+    expect(response.headers.get('content-length')).toBe(String(compressed.length))
+    expect(await response.text()).toBe('')
+    expect(seen.at(-1)?.method).toBe('HEAD')
+  })
+
   it('reuses the origin\'s connection across requests', async () => {
     await echoed(`${originUrl}/one`)
     await echoed(`${originUrl}/two`)
