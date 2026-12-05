@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-05-harness-owns-outbound-fetch.md
+2026-12-05-harness-owns-outbound-fetch.md: 8e8d5cf4f006a00a2c1c38c4fc62ecb9c61c955f
+2026-12-05-harness-owns-outbound-fetch.zh.md: e8d78bd00f5f8d1d76e530a39c923e539d2be1c6

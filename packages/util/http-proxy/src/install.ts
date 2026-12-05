@@ -1,6 +1,7 @@
 /**
- * Proxy installation: the transport half of this package. It owns the global-dispatcher symbol
- * Node's built-in `fetch` resolves through and the process-wide record of which policy is active.
+ * Proxy installation: the half of this package that swaps what a process sends with. It owns the
+ * global-dispatcher symbol Node's `WebSocket` resolves through, mounts the process `fetch`, and
+ * records which policy is active.
  *
  * Harniverse carries this natively — Node bundles no importable `undici` — so the installed
  * dispatcher is {@link ProxyDispatcher} and the swap happens through the dispatcher symbol itself.
@@ -14,18 +15,15 @@ import {
 } from './dispatcher.ts'
 import {
   DIRECT_POLICY,
-  explicitlyBypasses,
-  proxyForUrl,
   resolveProxyPolicy,
   PROXY_ENV_NAMES,
   type EnvLookup,
   type ProxyPolicy,
 } from './policy.ts'
+import { installPolicyFetch } from './fetch.ts'
+import { activatePolicy, activePolicy } from './route.ts'
 
-/** The active policy, or `undefined` until one is installed. Process-wide, like the dispatcher it tracks. */
-let active: ProxyPolicy | undefined
-
-/** The dispatcher installed with {@link active}, so a route can hand back the one already routing. */
+/** The dispatcher installed with {@link activatePolicy}, so a route can hand back the one already routing. */
 let installed: ProxyDispatcher | undefined
 
 /** The policy the launch environment resolved to; the target a `null` override restores. */
@@ -37,50 +35,7 @@ let launchAgent: ProxyDispatcher | undefined
 /** The global dispatcher before the launch install — usually Node's own default, restored on direct overrides. */
 let launchDelegate: Dispatcher | undefined
 
-/**
- * How this process must send one request.
- *
- * A caller that branches on the answer builds its transport from the returned proxy URL, so the
- * route and the hop cannot disagree after an install or disposal lands between two separate reads.
- * The proxied arm carries no transport of its own: the one shared tunnel builder serves every
- * native consumer, so no caller can send a proxied request some other way.
- */
-export type ProxyRoute =
-  | { readonly proxied: true; readonly proxy: string }
-  | { readonly proxied: false }
-
-/** A route that sends nothing through a proxy, shared because it carries no per-request state. */
-const DIRECT_ROUTE: ProxyRoute = { proxied: false }
-
-/**
- * Decide how to send one request, answering from a single read of the active policy.
- *
- * @param url - the request URL.
- * @returns the proxied route with its proxy URL, or the direct route.
- */
-export function proxyRouteFor(url: URL): ProxyRoute {
-  const policy = active
-  if (policy === undefined) return DIRECT_ROUTE
-  const proxy = proxyForUrl(policy, url)
-  return proxy === undefined ? DIRECT_ROUTE : { proxied: true, proxy }
-}
-
-/**
- * Whether the active policy's bypass list explicitly names one destination — the operator's entry,
- * not this package's loopback floor and not `*`. A consumer whose direct path is otherwise
- * public-only (`dsh-web-fetch-http`) reads this as the operator's opt-in for that destination,
- * so naming `10.0.0.0/8` or `.corp.internal` under `no_proxy` also permits fetching there while
- * everything un-named keeps its default scope.
- *
- * @param url - the request URL.
- * @returns true when an operator-written bypass entry covers the URL; false when nothing is installed.
- */
-export function operatorBypassed(url: URL): boolean {
-  const policy = active
-  return policy === undefined ? false : explicitlyBypasses(policy.noProxy, url)
-}
-
-/** The dispatcher global `fetch` is using now; `undefined` is Node's own internal default. */
+/** The dispatcher behind the symbol now; `undefined` is Node's own internal default. */
 function currentGlobalDispatcher(): Dispatcher | undefined {
   const value = (globalThis as Record<symbol, unknown>)[GLOBAL_DISPATCHER_SYMBOL]
   /* v8 ignore next -- Node normally exposes a dispatcher after fetch boot. */
@@ -99,26 +54,27 @@ function setGlobalDispatcher(dispatcher: Dispatcher | undefined): void {
 /**
  * Route this process's outbound HTTP through `policy`.
  *
- * Installing replaces the dispatcher behind Node's global `fetch`, so every caller that issues a
- * plain `fetch()` is covered without knowing this package exists. A policy that proxies nothing
- * installs nothing: with no proxy exported, `fetch` keeps Node's internal default transport
- * byte-for-byte. The process environment is never rewritten — children get the user's own
- * variables or none (see {@link clearedProxyEnv}), never a normalization derived here.
+ * Requests are covered by the mounted `policyFetch`, which reads the policy per hop; installing
+ * replaces the dispatcher behind the symbol as well, so every `WebSocket` upgrade follows the
+ * policy without knowing this package exists. A policy that proxies nothing installs nothing:
+ * with no proxy exported, nothing stands behind the symbol. The process environment is never
+ * rewritten — children get the user's own variables or none (see {@link clearedProxyEnv}), never a
+ * normalization derived here.
  *
  * @param policy - the resolved policy to install.
  * @returns a disposer restoring the previous dispatcher and policy, then closing the agent.
  */
 function installGlobalProxy(policy: ProxyPolicy): Promise<() => Promise<void>> {
-  const previousPolicy = active
+  const previousPolicy = activePolicy()
   if (policy.source === 'none') {
     // A direct policy mounted over an installed one must actually stop proxying. Recording the policy
     // alone would leave the previous dispatcher as the global one, so a plain `fetch()` would keep
     // tunnelling while `proxyRouteFor()` reported a direct connection — and a layer meant to switch
     // proxying off would be a silent no-op. With nothing installed there is nothing to displace.
     if (previousPolicy === undefined) {
-      active = policy
+      activatePolicy(policy)
       return Promise.resolve(() => {
-        active = previousPolicy
+        activatePolicy(previousPolicy)
         return Promise.resolve()
       })
     }
@@ -126,11 +82,11 @@ function installGlobalProxy(policy: ProxyPolicy): Promise<() => Promise<void>> {
     // The dispatcher the proxied install displaced is the direct one this window restores — Node's
     // own default when there was none, which is exactly the pre-install behavior.
     setGlobalDispatcher(previousInstalled?.delegate)
-    active = policy
+    activatePolicy(policy)
     installed = undefined
     return Promise.resolve(() => {
       setGlobalDispatcher(previousInstalled)
-      active = previousPolicy
+      activatePolicy(previousPolicy)
       installed = previousInstalled
       return Promise.resolve()
     })
@@ -139,11 +95,11 @@ function installGlobalProxy(policy: ProxyPolicy): Promise<() => Promise<void>> {
   const previousInstalled = installed
   const agent = new ProxyDispatcher(policy, previousDispatcher)
   setGlobalDispatcher(agent)
-  active = policy
+  activatePolicy(policy)
   installed = agent
   return Promise.resolve(async () => {
     setGlobalDispatcher(previousDispatcher)
-    active = previousPolicy
+    activatePolicy(previousPolicy)
     installed = previousInstalled
     await agent.close()
   })
@@ -184,6 +140,28 @@ export async function installProxyFromEnvironment(
 }
 
 /**
+ * Mount the whole outbound transport of a process from `env`: the proxy policy, installed for the
+ * upgrades Node's `WebSocket` still routes through the dispatcher symbol, and the `fetch` every
+ * later caller in the process sends with. The launcher calls it before the first plugin mounts;
+ * nothing needs the two halves apart.
+ *
+ * @param env - the launch environment, whose own layering already prefers real variables over `.env` files.
+ * @param report - receives one message per rejected value, in the order the values were considered.
+ * @returns a disposer restoring the `fetch` that was in place, the previous dispatcher, policy, and environment.
+ */
+export async function installOutboundTransport(
+  env: EnvLookup,
+  report: (message: string) => void,
+): Promise<() => Promise<void>> {
+  const restoreFetch = installPolicyFetch()
+  const disposePolicy = await installProxyFromEnvironment(env, report)
+  return async () => {
+    restoreFetch()
+    await disposePolicy()
+  }
+}
+
+/**
  * Switch the process-wide proxy policy after launch — the runtime half of the network-proxy
  * settings page. `null` restores the launch environment's policy exactly (direct when launch
  * exported nothing); a policy whose source is `none` uninstalls to the pre-launch dispatcher.
@@ -200,12 +178,12 @@ export async function setProxyOverride(policy: ProxyPolicy | null): Promise<void
   const previousAgent = installed
   if (next.source === 'none') {
     setGlobalDispatcher(launchDelegate)
-    active = next
+    activatePolicy(next)
     installed = undefined
   } else {
     const agent = new ProxyDispatcher(next, launchDelegate)
     setGlobalDispatcher(agent)
-    active = next
+    activatePolicy(next)
     installed = agent
   }
   if (previousAgent !== undefined && previousAgent !== launchAgent) await previousAgent.close()

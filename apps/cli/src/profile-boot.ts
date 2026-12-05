@@ -37,7 +37,7 @@ import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 const SHIPPED_PRESET_ROOT = fileURLToPath(new URL('../config/agent-presets/', import.meta.url))
 
 import { DSH_LAUNCH_ENVIRONMENT_KEY, type LaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environment'
-import { installProxyFromEnvironment } from '@deepseek-ai/dsh-http-proxy'
+import { installOutboundTransport } from '@deepseek-ai/dsh-http-proxy'
 import { provideCmdline } from '@deepseek-ai/dsh-cmdline'
 import { createProcessShutdown, type ProcessShutdown } from './process-shutdown.ts'
 
@@ -206,12 +206,15 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
     await homeOwner?.release()
   } }
   // Before the first plugin mounts and before anything can issue a request: Node's fetch ignores the
-  // proxy environment on its own, so every profile would otherwise connect directly. Resolving from
-  // the launcher's snapshot — not `process.env` — is what lets a proxy declared in a `.env` layer
-  // work, which the NODE_USE_ENV_PROXY flag cannot do because Node samples the environment at start.
-  let disposeProxy: Awaited<ReturnType<typeof installProxyFromEnvironment>>
+  // proxy environment on its own, so every profile would otherwise connect directly, and it refuses
+  // the ports the Fetch standard reserves for other protocols. Mounting the harness transport — the
+  // policy-routed `fetch` everything then sends with, and the dispatcher WebSocket upgrades keep —
+  // covers both. Resolving from the launcher's snapshot — not `process.env` — is what lets a proxy
+  // declared in a `.env` layer work, which the NODE_USE_ENV_PROXY flag cannot do because Node
+  // samples the environment at start.
+  let disposeTransport: Awaited<ReturnType<typeof installOutboundTransport>>
   try {
-    disposeProxy = await installProxyFromEnvironment(
+    disposeTransport = await installOutboundTransport(
       options.environment,
       (message) => { process.stderr.write(`${NAME}: ${message}\n`) },
     )
@@ -219,19 +222,19 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
     await owner.release()
     throw error
   }
-  return runOwnedProfile(options, owner, disposeProxy, homeOwnership)
+  return runOwnedProfile(options, owner, disposeTransport, homeOwnership)
 }
 
 async function runOwnedProfile(
   options: RunProfileOptions, owner: { release(): Promise<void> },
-  disposeProxy: Awaited<ReturnType<typeof installProxyFromEnvironment>>, homeOwnership: Profile['homeOwnership'],
+  disposeTransport: Awaited<ReturnType<typeof installOutboundTransport>>, homeOwnership: Profile['homeOwnership'],
 ): Promise<{ ctx: Context; shutdown: ProcessShutdown }> {
   const app: { current?: Context } = {}
   const shutdown = createProcessShutdown(async () => {
     // A failed drain leaves the lease held until process exit and dead-owner recovery.
     await app.current?.fiber.dispose()
     try {
-      await disposeProxy()
+      await disposeTransport()
     } finally {
       try { await owner.release() } finally {
         uninstallFailLoud()

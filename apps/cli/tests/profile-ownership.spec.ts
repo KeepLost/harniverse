@@ -14,13 +14,13 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { acquireHomeOwnership, boot, loadOverlayPatches, loadProfile, PROFILE_TEMPLATES } from '@deepseek-ai/dsh-app-boot'
 import { INSTALL_ANCHOR, runProfile } from '../src/profile-boot.ts'
 
-const disposeProxy = vi.fn(async () => {})
+const disposeTransport = vi.fn(async () => {})
 vi.mock('@deepseek-ai/dsh-app-boot', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@deepseek-ai/dsh-app-boot')>()
   return { ...actual, boot: vi.fn(actual.boot) }
 })
 vi.mock('@deepseek-ai/dsh-http-proxy', () => ({
-  installProxyFromEnvironment: vi.fn(async () => disposeProxy),
+  installOutboundTransport: vi.fn(async () => disposeTransport),
 }))
 
 const previousHome = process.env.DSH_HOME
@@ -32,12 +32,12 @@ afterEach(async () => {
   else process.env.DSH_HOME = previousHome
   if (root !== undefined) await rm(root, { recursive: true, force: true })
   root = undefined
-  disposeProxy.mockClear()
+  disposeTransport.mockClear()
   vi.restoreAllMocks()
   process.exitCode = previousExitCode
 })
 
-it('releases home, proxy and process listeners when profile preparation fails', async () => {
+it('releases home, outbound transport and process listeners when profile preparation fails', async () => {
   root = await mkdtemp(join(tmpdir(), 'dsh-profile-owner-'))
   const home = join(root, 'home')
   process.env.DSH_HOME = home
@@ -51,7 +51,7 @@ it('releases home, proxy and process listeners when profile preparation fails', 
     environment: createLaunchEnvironmentSnapshot([]),
     profile: 'empty', patchFiles: [join(root, 'missing.patch.yml')], args: [],
   })).rejects.toThrow(/missing.patch.yml/)
-  expect(disposeProxy).toHaveBeenCalledOnce()
+  expect(disposeTransport).toHaveBeenCalledOnce()
   expect(process.listenerCount('SIGTERM')).toBe(beforeTerm)
   expect(process.listenerCount('SIGINT')).toBe(beforeInt)
   expect(process.listenerCount('unhandledRejection')).toBe(beforeRejection)

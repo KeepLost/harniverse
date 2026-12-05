@@ -4,7 +4,7 @@
 
 /**
  * Native transport for an installed proxy policy: a hand-rolled dispatcher speaking the contract
- * Node's global `fetch` and `WebSocket` resolve through their global-dispatcher symbol, plus the proxy-hop
+ * Node's own `fetch` and `WebSocket` resolve through their global-dispatcher symbol, plus the proxy-hop
  * builder (`requestViaProxy`) every native consumer reuses.
  *
  * Node bundles no importable `undici`, so this module IS the tunnel: `http:` targets are sent to
@@ -15,9 +15,9 @@
  */
 
 import { once } from 'node:events'
-import type { ClientRequest, IncomingMessage } from 'node:http'
-import { request as httpRequest } from 'node:http'
-import { request as httpsRequest } from 'node:https'
+import { Agent as HttpAgent, type ClientRequest, type IncomingMessage, request as httpRequest } from 'node:http'
+import { Agent as HttpsAgent, request as httpsRequest } from 'node:https'
+import type { ConnectionOptions as TlsOptions } from 'node:tls'
 import { isIP } from 'node:net'
 import type { Socket } from 'node:net'
 import type { Duplex } from 'node:stream'
@@ -25,9 +25,10 @@ import { connect as tlsConnect } from 'node:tls'
 import { proxyForUrl, type ProxyPolicy } from './policy.ts'
 
 /**
- * The symbol Node's global `fetch` reads its dispatcher through, once per call. Setting it installs
- * a dispatcher for every plain `fetch()` in the process; deleting it restores Node's internal
- * default, which never passes through this symbol.
+ * The symbol Node's own `fetch` and `WebSocket` read their dispatcher through, once per call. The
+ * `fetch` this package mounts never reads it: what still does is a `WebSocket` upgrade, and Node's
+ * own `fetch` wherever a caller reaches it. Deleting the symbol restores Node's internal default,
+ * which never passes through it.
  */
 export const GLOBAL_DISPATCHER_SYMBOL = Symbol.for('undici.globalDispatcher.1')
 
@@ -92,9 +93,13 @@ export interface ProxyRequestOptions {
   /** Flat `[name, value, …]` or object headers; the target supplies the `host` header. */
   readonly headers: readonly (string | Buffer)[] | Record<string, string | string[]>
   /** Request body chunks, or `undefined`/`null` when the request carries none. */
-  readonly body?: AsyncIterable<Uint8Array> | null
+  readonly body?: Iterable<Uint8Array> | AsyncIterable<Uint8Array> | null
   /** Aborts the hop at any phase. */
   readonly signal?: AbortSignal
+  /** The HTTPS pool a direct hop borrows from; absent, the shared keep-alive pool of the URL's scheme. */
+  readonly agent?: HttpsAgent
+  /** A caller's options for the TLS handshake of a tunnelled `https:` hop. */
+  readonly tls?: TlsOptions
 }
 
 /**
@@ -143,7 +148,7 @@ export function requestViaProxy(proxyUrl: string, url: URL, options: ProxyReques
     connect.once('connect', (_response: IncomingMessage, socket: Socket) => {
       // A refused CONNECT surfaces through the request's own error path, so this handler only
       // sees established tunnels.
-      const tlsSocket = tlsConnect({ socket, servername: sniOf(url) })
+      const tlsSocket = tlsConnect({ ...options.tls, socket, servername: sniOf(url) })
       tlsSocket.once('error', fail)
       // The inner request is spoken as plain HTTP over the already-established TLS socket. No
       // `agent` may be set: an explicit `agent: false` makes Node allocate its own connection and
@@ -178,8 +183,18 @@ export function requestViaProxy(proxyUrl: string, url: URL, options: ProxyReques
 }
 
 /**
- * Send one request directly to `url` on a per-request socket, for a process whose global dispatcher
- * this package owns but whose policy leaves the URL direct and no displaced dispatcher can serve.
+ * One keep-alive pool per network scheme, so a direct hop reuses an origin's connection the way
+ * `fetch` does. Idle pooled sockets are unreferenced and never hold the process open.
+ */
+const pools: Record<'http:' | 'https:', HttpAgent> = {
+  'http:': new HttpAgent({ keepAlive: true }),
+  'https:': new HttpsAgent({ keepAlive: true }),
+}
+
+/**
+ * Send one request directly to `url`, for a process whose global dispatcher this package owns but
+ * whose policy leaves the URL direct and no displaced dispatcher can serve, and for every request
+ * the process `fetch` routes straight to its origin.
  *
  * @param url - the request target.
  * @param options - method, headers, body, and abort signal.
@@ -193,7 +208,7 @@ export function requestDirect(url: URL, options: ProxyRequestOptions): Promise<P
       port: url.port === '' ? undefined : url.port,
       path: `${url.pathname}${url.search}`,
       method: options.method,
-      agent: false,
+      agent: options.agent ?? pools[url.protocol === 'https:' ? 'https:' : 'http:'],
       headers: { ...foldHeaders(options.headers), host: url.host },
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     }
@@ -488,7 +503,7 @@ function proxyTransportRequest(
  * Write the request body with real backpressure: a full socket buffer pauses the body iterable
  * until the request drains, and a request that dies mid-body stops the write loop.
  */
-function pipeBody(request: ClientRequest, body: AsyncIterable<Uint8Array> | null | undefined): void {
+function pipeBody(request: ClientRequest, body: Iterable<Uint8Array> | AsyncIterable<Uint8Array> | null | undefined): void {
   if (body === null || body === undefined) {
     request.end()
     return

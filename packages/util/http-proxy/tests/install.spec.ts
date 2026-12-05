@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import { syncBuiltinESMExports } from 'node:module'
 import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
+import { Agent as HttpsAgent } from 'node:https'
 import { connect, type AddressInfo } from 'node:net'
 import type { Duplex } from 'node:stream'
 import tls from 'node:tls'
@@ -338,6 +339,22 @@ describe('installProxyFromEnvironment', () => {
     }
   })
 
+  it('dresses a tunnelled TLS handshake with the agent options the caller names', async () => {
+    connectMode = 'tunnel'
+    const { dispose } = await install(proxyAll())
+    try {
+      // The caller's agent trusts the fixture itself, so its identity check is the one thing that
+      // can still refuse the handshake inside the tunnel.
+      const refusing = new HttpsAgent({ ca: certificate, checkServerIdentity: () => new Error('peer: PIN_MISMATCH') })
+      await expect(fetch(secureUrl, { agent: refusing } as RequestInit)).rejects.toThrow()
+      expect(proxied.filter(entry => entry.startsWith('CONNECT'))).toHaveLength(1)
+      const accepting = new HttpsAgent({ ca: certificate, checkServerIdentity: () => undefined })
+      await expect((await fetch(secureUrl, { agent: accepting } as RequestInit)).text()).resolves.toBe('SECURE-VIA-PROXY')
+    } finally {
+      await dispose()
+    }
+  })
+
   it('aborts a proxied fetch through the caller\'s signal', async () => {
     const { dispose } = await install(proxyAll())
     try {
@@ -362,12 +379,24 @@ describe('installProxyFromEnvironment', () => {
     }
     const previous = currentDispatcher()
     setDispatcher(stub)
+    // The process `fetch` sends through this package's own client, so the dispatcher is driven at
+    // the contract Node calls it with.
     try {
       const { dispose } = await install(env({ HTTPS_PROXY: proxyUrl }))
       try {
-        const failure = await fetch(proxyTarget).then(() => undefined, (error: unknown) => error as Error & { cause?: unknown })
-        expect(failure).toBeDefined()
-        expect((failure?.cause as Error | undefined)?.message).toBe('delegate-marker')
+        const failure = await new Promise<Error>((resolve) => {
+          (currentDispatcher() as Dispatcher).dispatch(
+            { path: '/probe', origin: 'http://origin.test', method: 'GET', headers: [], body: null },
+            {
+              onConnect() {},
+              onHeaders: () => { throw new Error('unexpected response') },
+              onData: () => false,
+              onComplete: () => { throw new Error('unexpected completion') },
+              onError: (error) => { resolve(error) },
+            },
+          )
+        })
+        expect(failure).toBe(marker)
         expect(proxied).toEqual([])
       } finally {
         await dispose()

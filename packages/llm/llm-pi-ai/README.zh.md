@@ -135,7 +135,7 @@ profile 的 `models` 列表是*替换*该路由已安装 catalog，而不是扩�
 
 ## 端点询问
 
-插件提供 `ctx.llm.registerModelDiscovery('llm-pi-ai', …)`，用来回答「这个提供方能服务哪些模型？」——针对配置界面正在编辑或起草的路由。它刻意**不是** catalog 刷新：什么都不存储，回复是界面供用户采纳的候选。`settings.yaml` 始终是唯一决定路由服务什么的东西。探测请求本身经由 `fetchUnblocked` 发出（见[出站传输](README.md#outbound-transport)），因此 `fetch` 自己会拒绝的端口上的 base URL 也能照常被询问。
+插件提供 `ctx.llm.registerModelDiscovery('llm-pi-ai', …)`，用来回答「这个提供方能服务哪些模型？」——针对配置界面正在编辑或起草的路由。它刻意**不是** catalog 刷新：什么都不存储，回复是界面供用户采纳的候选。`settings.yaml` 始终是唯一决定路由服务什么的东西。
 
 点名了**已安装 catalog 所提供路由**的请求，直接由该 catalog 作答，完全不联网：pi-ai 的注册表才是它自家提供方的权威列表，且携带列表端点不会公布的上下文窗口与输出上限。这类路由根本不需要 `baseURL`。显式的 `mode: 'endpoint'` 会放弃这份答案、转而询问配置的 base URL——部署问的是这个端点*现在*实际服务什么，躲在 catalog 看不见的 proxy 之后——而且它需要一个可以询问的 base URL。只有 catalog 未描述的路由——网关、自建服务——才会默认经协议层询问；若它也没给端点，则会被告知去设置一个或手工填写模型。每条回复都携带自己的 `source`（`catalog` 或 `endpoint`），采纳界面据此能分清一份安装内的答案与一次实时的答案。
 
@@ -168,10 +168,6 @@ profile 的 `models` 列表是*替换*该路由已安装 catalog，而不是扩�
 如果 listener 改写已组装 assistant 内容，loop 会在记录消息前丢弃回放状态，因为其提供方元数据不再描述该内容。无效版本、格式错误元数据、消息与回放状态之间的提供方／模型不匹配，以及内容／块不匹配都会显式以 `LlmError('INVALID_REPLAY_STATE')` 失败。
 
 当 agent loop 提供运行时网络观察器时，本适配器会为每次提供方尝试报告一条 `llm/wire-attempt` 记录。记录保存协议、端点、请求大小、规范 fingerprint、非上下文参数、响应状态和诊断 header、耗时以及归一化的提供方错误；消息、工具和系统内容仍通过 Session 日志引用，不会复制到网络记录中。对于没有暴露响应回调的 pi-ai HTTP 错误，适配器会从其带状态行的错误文本中解析返回状态和提供方消息，保证持久记录仍包含这些事实。
-
-### 出站传输
-
-适配器自己发出的每个请求——无论是 provider 流还是端点询问——都经由 [dsh-http-proxy](../../util/http-proxy/README.md#dsh-http-proxy) 的 `fetchUnblocked` 离开，而不是 `globalThis.fetch`。Node 的 `fetch` 会在分发之前拒绝端口被 Fetch 标准屏蔽的 `http(s)` URL（IRC 的 6665–6669、X11 的 6000、10080 等），于是网关恰好监听在 `:6666` 的路由得到的是 `TRANSPORT`——几毫秒内 `Connection error.`，且每次重试都是如此。`fetchUnblocked` 把 `fetch` 能服务的 URL 原样交给它，把被拒绝的 URL 交给当前代理策略自己的传输发送，因此这类路由表现得与其它路由无异，而其它路由照旧经由已安装的 dispatcher 解析。这条路径按源站到达时的样子交回答复：重定向以其状态原样返回而不跟随，内容编码也不解码（[dsh-http-proxy § 已知限制](../../util/http-proxy/README.md#known-limitations-and-deferred-work)）。
 
 ## 词汇差异
 
@@ -246,4 +242,3 @@ pi-ai 事件会变为 harness 推理、文本、工具调用、usage 与 finish 
 - **历史中的 `system` 消息使用 pi-ai 通用上下文转换**：提供方特定位置由 pi-ai 决定，而非由 harness 拥有的协议覆盖决定。
 - **无法获取提供方 HTTP 状态**：pi-ai 错误事件不会在所有提供方上公开稳定 HTTP 状态；失败只公开稳定 harness 错误 code。
 - **重试策略由提供方持有，而不是 SDK 重试**：每个提供方 profile 都可以配置嵌套的 `retryPolicy`，由 `dsh-llm-retry` 在 agent 的失败步骤扩展点上执行；pi-ai SDK 重试仍保持禁用，因此持久化的 agent 步骤与 `llm/retry` 事件记录每次可见尝试，直接 `ctx.llm.stream()` 调用仍只尝试一次。
-- **端口被 `fetch` 拒绝的路由走的是一条更薄的传输**——`fetchUnblocked` 能抵达，但其回复既不重定向也不做内容解码，且每个请求各开一个 socket；见[出站传输](README.md#outbound-transport)与 [dsh-http-proxy § 已知限制](../../util/http-proxy/README.md#known-limitations-and-deferred-work)。
