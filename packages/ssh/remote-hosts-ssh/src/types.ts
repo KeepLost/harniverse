@@ -6,12 +6,20 @@ export interface RemoteHostSshTarget {
   username: string
 }
 
+/** SSH client that carries a connection. */
+export type RemoteHostSshTransport = 'ssh2' | 'openssh'
+
 /** Each connection requires an independently approved OpenSSH SHA256 pin. */
 export interface RemoteHostSshConfig extends RemoteHostSshTarget {
   fingerprint: string
+  /** Client for this connection; absent selects the built-in library transport. */
+  transport?: RemoteHostSshTransport
+  /** `[user@]host[:port]` jump host; only the system OpenSSH transport has a route to it. */
+  proxyJump?: string
 }
 
-/** Credentials are explicit; no ambient SSH config or agent is consulted. */
+/** Credentials are explicit; no ambient identity is consulted. The system OpenSSH transport
+ * answers a key or an agent login only: without a terminal it cannot answer a password prompt. */
 export type RemoteHostSshAuthentication =
   | { kind: 'password'; password: string }
   | { kind: 'key'; privateKey: string; passphrase?: string }
@@ -35,6 +43,16 @@ export interface RemoteHostSshExecResult {
   stderr: Buffer
   exitCode: number | null
   signal: string | null
+}
+
+/** Options for one local forward. */
+export interface RemoteHostSshForwardOptions {
+  /**
+   * Caller-authored command that joins its own stdin and stdout to the remote
+   * endpoint. It runs once per accepted socket when the server administratively
+   * prohibits `direct-tcpip` channels, so only an exec channel is needed.
+   */
+  bridge?: string
 }
 
 /** A connection-owned listener; close also drains its accepted sockets. */
@@ -68,8 +86,12 @@ export interface RemoteHostSshConnection {
   realpath(path: string, signal?: AbortSignal): Promise<string>
   /** Create one directory with mode 0700; existing paths remain errors. */
   mkdir(path: string, signal?: AbortSignal): Promise<void>
-  /** Listen on local 127.0.0.1 and connect accepted sockets to this remote target. */
-  forward(remoteHost: string, remotePort: number, signal?: AbortSignal): Promise<RemoteHostSshForward>
+  /** Listen on local 127.0.0.1 and connect accepted sockets to this remote target.
+   * @param options - optional fallback for servers that prohibit TCP forwarding.
+   */
+  forward(
+    remoteHost: string, remotePort: number, signal?: AbortSignal, options?: RemoteHostSshForwardOptions,
+  ): Promise<RemoteHostSshForward>
   /** Bind remote 127.0.0.1 and authorize exactly this connection's mapping. */
   reverse(config: RemoteHostSshReverseConfig, signal?: AbortSignal): Promise<RemoteHostSshForward>
   /** Close transport resources; no remote agent lifecycle command or signal is sent. */
@@ -106,5 +128,5 @@ export interface RemoteHostSshProvider {
 
 /** Stable, secret-free transport failure categories. */
 export type RemoteHostSshErrorCode =
-  | 'INVALID_CONFIG' | 'INVALID_ARGUMENT' | 'HOST_KEY_MISMATCH'
+  | 'INVALID_CONFIG' | 'INVALID_ARGUMENT' | 'HOST_KEY_MISMATCH' | 'TRANSPORT_UNAVAILABLE'
   | 'CONNECT_FAILED' | 'OPERATION_FAILED' | 'CLOSED' | 'ABORTED' | 'TIMED_OUT' | 'LIMIT_EXCEEDED'

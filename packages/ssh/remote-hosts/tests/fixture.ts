@@ -43,7 +43,7 @@ export async function load(ctx: Context, home: string, modules: Record<string, o
   await ctx.loader.await()
 }
 
-export async function artifact(root: string, platform = fixturePlatform, architecture = fixtureArchitecture): Promise<void> {
+export async function artifact(root: string, platform = fixturePlatform, architecture = fixtureArchitecture): Promise<string> {
   const dir = join(root, `${platform}-${architecture}`)
   await mkdir(join(dir, 'app/lib'), { recursive: true })
   await copyFile(process.execPath, join(dir, 'node'))
@@ -57,10 +57,23 @@ export async function artifact(root: string, platform = fixturePlatform, archite
     node: { platform, arch: architecture, version: process.version, modules: process.versions.modules },
     launch: { executable: 'node', args: ['app/lib/bin.js', '--port', '0'] }, files })
   await writeFile(join(dir, 'manifest.json'), manifest)
-  await writeFile(join(dir, 'manifest.sha256'), `${createHash('sha256').update(manifest).digest('hex')}  manifest.json\n`)
+  const digest = createHash('sha256').update(manifest).digest('hex')
+  await writeFile(join(dir, 'manifest.sha256'), `${digest}  manifest.json\n`)
+  return digest
 }
 
-export async function fixture(options: { ownerlessExitMs?: number; heartbeatIntervalMs?: number } = {}) {
+export interface FixtureOptions {
+  ownerlessExitMs?: number
+  heartbeatIntervalMs?: number
+  /** Release digest the remote runtime reports; `artifact` makes it the fixture artifact's own digest. */
+  remoteRelease?: string
+  /** Reconnect schedule of the local coordinator; the default spans minutes. */
+  reconnectDelaysMs?: number[]
+  /** Startup budget of the local coordinator; the default of a minute hides slow fixtures. */
+  startupTimeoutMs?: number
+}
+
+export async function fixture(options: FixtureOptions = {}) {
   const root = await mkdtemp(join(tmpdir(), 'remote-hosts-'))
   const local = join(root, 'local')
   const remote = join(root, 'remote home\'s')
@@ -78,8 +91,14 @@ export async function fixture(options: { ownerlessExitMs?: number; heartbeatInte
     pickerKind: 'native' as 'native' | 'browse',
     forwardFail: false, reverseFail: false, discoveryFail: false, endpointMismatchOnStart: false,
     discoveryMissesAfterStart: 0, failedForwards: 0,
-    deadProcessProbes: 0, restartOnStart: false }
+    deadProcessProbes: 0, restartOnStart: false,
+    forwardOptions: [] as Array<{ bridge?: string }>, processDead: false, shutdowns: 0, pinFailOnce: false,
+    /** Live process answers a stop still receives before the endpoint process reports gone. */
+    stopDelay: 0, stopHangs: false, tlsOnStart: false, abortOnForward: false, transportUnavailable: false }
   const controllers: AbortController[] = []
+  // The remote composition is loaded after the artifact so a runtime can report the artifact's own release.
+  await mkdir(join(root, 'artifacts'), { recursive: true })
+  const artifactDigest = await artifact(join(root, 'artifacts'))
   try {
     await load(remoteCtx, remote, { credentials: Encrypted, settings: Settings, authentication: Authentication,
       webserver: WebServer, agents: Agents, runtime: Runtime, gateway: Gateway, typert: Typert, connection: Connection }, [
@@ -88,10 +107,13 @@ export async function fixture(options: { ownerlessExitMs?: number; heartbeatInte
       { id: 'authentication', name: 'authentication', config: { dshHome: remote, watch: false } },
       { id: 'webserver', name: 'webserver', inject: ['authentication'], config: { host: '127.0.0.1', port: 0 } },
       { id: 'agents', name: 'agents' }, { id: 'runtime', name: 'runtime', config: { dshHome: remote,
-        ...(options.ownerlessExitMs === undefined ? {} : { ownerlessExitMs: options.ownerlessExitMs }) } },
+        ...(options.ownerlessExitMs === undefined ? {} : { ownerlessExitMs: options.ownerlessExitMs }),
+        ...(options.remoteRelease === undefined ? {} : { release: options.remoteRelease === 'artifact' ? artifactDigest : options.remoteRelease }) } },
       { id: 'typert', name: 'typert' }, { id: 'gateway', name: 'gateway' }, { id: 'connection', name: 'connection' },
     ])
     const endpoint = JSON.parse(await readFile(join(remote, 'server/endpoint.json'), 'utf8')) as Endpoint
+    // The fixture's remote runtime keeps running; a shutdown only makes its endpoint process look gone.
+    remoteCtx.on('remote-runtime/shutdown', () => { observations.shutdowns++; observations.processDead = true })
     const provider: RemoteHostSshProvider = {
       async verify(config, auth, command) {
         observations.verifications.push({ config, auth, command })
@@ -102,7 +124,9 @@ export async function fixture(options: { ownerlessExitMs?: number; heartbeatInte
       },
       async open(config, auth, signal) {
         observations.opens.push({ config, auth })
+        if (observations.pinFailOnce) { observations.pinFailOnce = false; throw new Error('secret upstream password rejection') }
         if (observations.pinFail) throw new Error('secret upstream password rejection')
+        if (observations.transportUnavailable) throw Object.assign(new Error('secret client absence'), { name: 'RemoteHostSshError', code: 'TRANSPORT_UNAVAILABLE' })
         if (observations.holdOpen) {
           await new Promise<void>((_resolve, reject) => {
             if (signal?.aborted) reject(new Error('cancelled'))
@@ -132,14 +156,21 @@ export async function fixture(options: { ownerlessExitMs?: number; heartbeatInte
               grant ??= await Authentication.createAuthenticationClientGrant(grantInput, { dshHome: remote })
               return { stdout: Buffer.from(JSON.stringify({ id: grant.id })), stderr: Buffer.alloc(0), exitCode: 0, signal: null }
             }
+            if (/process\.kill\(\d+,'SIGTERM'\)/u.test(cmd)) {
+              return { stdout: Buffer.from('signaled'), stderr: Buffer.alloc(0), exitCode: 0, signal: null }
+            }
             if (cmd.includes('process.kill')) {
-              const state = observations.deadProcessProbes > 0 ? (observations.deadProcessProbes--, 'dead') : 'live'
+              const stopping = observations.processDead && !observations.stopHangs
+              const state = stopping && observations.stopDelay > 0 ? (observations.stopDelay--, 'live')
+                : stopping || observations.deadProcessProbes > 0 ? (observations.deadProcessProbes--, 'dead') : 'live'
               return { stdout: Buffer.from(state), stderr: Buffer.alloc(0), exitCode: 0, signal: null }
             }
             if (cmd.includes('nohup')) {
               observations.starts++
+              observations.processDead = false
               if (observations.restartOnStart) await writeFile(join(remote, 'server/endpoint.json'), JSON.stringify({
                 ...endpoint, pid: process.pid, ...(observations.endpointMismatchOnStart ? { bootId: 'ecaf46e5-b82a-40af-9b56-0a119053d7c8' } : {}),
+                ...(observations.tlsOnStart ? { protocol: 'https:' } : {}),
               }))
               return { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), exitCode: 0, signal: null }
             }
@@ -165,7 +196,9 @@ export async function fixture(options: { ownerlessExitMs?: number; heartbeatInte
           async realpath() { return remote }, async readFile(path) { return readFile(path) },
           async mkdir(path) { await mkdir(path, { mode: 0o700 }) },
           async upload(source, target) { observations.uploads++; await copyFile(source, target) },
-          async forward(host, port) {
+          async forward(host, port, _signal, forwardOptions) {
+            if (forwardOptions !== undefined) observations.forwardOptions.push(forwardOptions)
+            if (observations.abortOnForward) { controller.abort(); throw new Error('transport lost mid-establishment') }
             if (observations.forwardFail) throw new Error('forward failed')
             if (host !== '127.0.0.1' || port !== endpoint.port) throw new Error('wrong forward')
             observations.forwards++
@@ -204,7 +237,6 @@ export async function fixture(options: { ownerlessExitMs?: number; heartbeatInte
         }
       }
     }
-    await artifact(join(root, 'artifacts'))
     await load(ctx, local, { hosts: Hosts, ssh: { default: Ssh }, picker: { default: Picker },
       credentials: LocalCredentials, settings: Settings,
       authentication: Authentication, webserver: WebServer, gateway: Gateway, typert: Typert, connection: Connection }, [
@@ -212,12 +244,14 @@ export async function fixture(options: { ownerlessExitMs?: number; heartbeatInte
       { id: 'settings', name: 'settings', config: { dshHome: local, watch: false } },
       { id: 'ssh', name: 'ssh' }, { id: 'picker', name: 'picker' },
       { id: 'hosts', name: 'hosts', config: { dshHome: local, artifactsRoot: join(root, 'artifacts'),
-        ...(options.heartbeatIntervalMs === undefined ? {} : { heartbeatIntervalMs: options.heartbeatIntervalMs }) } },
+        ...(options.heartbeatIntervalMs === undefined ? {} : { heartbeatIntervalMs: options.heartbeatIntervalMs }),
+        ...(options.reconnectDelaysMs === undefined ? {} : { reconnectDelaysMs: options.reconnectDelaysMs }),
+        ...(options.startupTimeoutMs === undefined ? {} : { startupTimeoutMs: options.startupTimeoutMs }) } },
       { id: 'authentication', name: 'authentication', config: { dshHome: local, mode: 'bypass', watch: false } },
       { id: 'webserver', name: 'webserver', inject: ['authentication'], config: { host: '127.0.0.1', port: 0 } },
       { id: 'typert', name: 'typert' }, { id: 'gateway', name: 'gateway' }, { id: 'connection', name: 'connection' },
     ])
-    return { ctx, remoteCtx, root, local, remote, endpoint, observations, controllers,
+    return { ctx, remoteCtx, root, local, remote, endpoint, observations, controllers, artifactDigest,
       async cleanup() { await ctx.fiber.dispose(); await remoteCtx.fiber.dispose(); await rm(root, { recursive: true, force: true }) } }
   } catch (error) {
     await ctx.fiber.dispose(); await remoteCtx.fiber.dispose(); await rm(root, { recursive: true, force: true }); throw error

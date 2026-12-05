@@ -12198,6 +12198,9 @@ importers:
       '@deepseek-ai/dsh-settings-file':
         specifier: workspace:^
         version: link:../../settings/settings-file
+      '@deepseek-ai/dsh-terminal':
+        specifier: workspace:^
+        version: link:../../terminal/terminal
       '@deepseek-ai/dsh-typert-generator':
         specifier: workspace:^
         version: link:../../typert/generator

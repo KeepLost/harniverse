@@ -9,10 +9,12 @@ const ref = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/)
 export const idSchema = z.uuid()
 const port = z.number().int().min(1).max(65535)
 /** Absolute host-local path: POSIX-absolute, or drive/UNC-qualified on Windows. */
-const absolutePath = z.string().min(1).max(1024).refine((value) => {
+export const absolutePath = z.string().min(1).max(1024).refine((value) => {
   const paths = /^[A-Za-z]:[\\/]/.test(value) || value.startsWith('\\\\') ? win32 : posix
   return paths.isAbsolute(value)
 }, { message: 'absolute host-local path required' })
+/** Jump host spelling `[user@]host[:port]` the system OpenSSH client accepts. */
+const jumpHost = text.refine(value => !/[\s\\/]/u.test(value), { message: 'jump host required as [user@]host[:port]' })
 /** Schema for secret-free persisted authentication references. */
 export const authenticationSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('password'), passwordRef: ref.optional() }),
@@ -46,7 +48,16 @@ export const hostSchema = z.strictObject({
     Buffer.from(value.slice(7), 'base64').toString('base64').replace(/=+$/, '') === value.slice(7)),
   platform: z.enum(['linux', 'darwin', 'win32']), architecture: z.enum(['x64', 'arm64']),
   dshHome: text.optional(), authentication: authenticationSchema, reverseMappings: z.array(mappingSchema).max(64).default([]),
+  transport: z.enum(['ssh2', 'openssh']).optional(), proxyJump: jumpHost.optional(),
 }).superRefine((host, ctx) => {
+  // The system client runs without a terminal, so it cannot answer a password prompt.
+  if (host.transport === 'openssh' && host.authentication.kind === 'password') {
+    ctx.addIssue({ code: 'custom', message: 'the system OpenSSH transport needs a key or agent login' })
+  }
+  // A jump host is resolved by the system client only; the built-in library has no route to it.
+  if (host.proxyJump !== undefined && host.transport !== 'openssh') {
+    ctx.addIssue({ code: 'custom', message: 'proxyJump requires the system OpenSSH transport' })
+  }
   if (host.dshHome !== undefined) {
     const paths = host.platform === 'win32' ? win32 : posix
     const normalized = paths.normalize(host.dshHome)
@@ -70,6 +81,8 @@ export const connectSchema = z.strictObject({
 export const verifySchema = z.strictObject({ host: text, port: port.optional(), username: text, secrets: secretsSchema })
 /** Schema for one browse key-file listing request. */
 export const listKeyFilesSchema = z.strictObject({ path: absolutePath.optional() })
+/** Schema for one artifact installation request. */
+export const installArtifactSchema = z.strictObject({ path: absolutePath })
 
 /** Parse an untrusted UUID into the local branded identity.
  * @param value - untrusted UUID.

@@ -12,8 +12,11 @@ export const endpointSchema = z.strictObject({ version: z.literal(1), host: z.li
   port: z.number().int().min(1).max(65535), protocol: z.enum(['http:', 'https:']), pid: z.number().int().positive(), bootId: z.uuid() })
 /** Inferred remote endpoint discovery shape. */
 export type Endpoint = z.infer<typeof endpointSchema>
-/** Schema for the remote runtime status response. */
-export const statusSchema = z.strictObject({ locked: z.boolean(), bootId: z.uuid(), platform: z.string(), arch: z.string() })
+/** Schema for the remote runtime status response; a legacy runtime reports neither activity nor release. */
+export const statusSchema = z.strictObject({ locked: z.boolean(), bootId: z.uuid(), platform: z.string(), arch: z.string(),
+  busy: z.boolean().optional(), release: z.string().regex(/^[0-9a-f]{64}$/u).optional() })
+/** Inferred remote runtime status shape. */
+export type RuntimeStatus = z.infer<typeof statusSchema>
 
 /** Authenticated request transport over one SSH local forward. */
 export class HostTransport {

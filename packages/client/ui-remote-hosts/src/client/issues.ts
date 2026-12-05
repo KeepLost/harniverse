@@ -36,6 +36,12 @@ export function remoteIssue(t: IssueTranslate, failure: RemoteFailure): string {
     case 'INVALID_ARTIFACT':
     case 'ARTIFACT_HASH_MISMATCH': return t('errorArtifactInvalid')
     case 'CONNECT_FAILED': return t('errorConnectFailed')
+    case 'CONNECTION_LOST': return t('errorConnectionLost')
+    case 'TRANSPORT_UNAVAILABLE': return t('errorTransportUnavailable')
+    case 'REMOTE_BUSY': return t('errorRemoteBusy')
+    case 'NOT_CONNECTED': return t('errorNotConnected')
+    case 'ARTIFACT_SOURCE_NOT_FOUND': return t('errorArtifactSourceNotFound')
+    case 'INVALID_ARTIFACT_SOURCE': return t('errorInvalidArtifactSource')
     default: return typeof failure.message === 'string' && failure.message !== '' ? failure.message : t('actionFailed')
   }
 }

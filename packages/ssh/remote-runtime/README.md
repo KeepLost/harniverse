@@ -10,16 +10,20 @@ The generated Remote namespace is `remoteRuntime`. `./typert` supplies Host meta
 
 | Method | Wire arguments | Capability | Result |
 | --- | --- | --- | --- |
-| `status()` | `{}` | `harniverse.observe` | `{ locked, bootId, platform, arch }` |
+| `status()` | `{}` | `harniverse.observe` | `{ locked, bootId, platform, arch, busy, release? }` |
 | `unlock(key)` | `{ key }` | `harniverse.administer` | void |
 | `replaceCredentials(snapshot)` | `{ snapshot }` | `harniverse.administer` | void |
 | `syncSettings(snapshot)` | `{ snapshot }` | `harniverse.administer` | void |
+| `shutdown()` | `{}` | `harniverse.administer` | void |
+| `revokeGrant(name)` | `{ name }` | `harniverse.administer` | boolean |
 
 `key` is the encrypted provider's canonical unpadded base64url encoding of 32 random bytes. The credential snapshot is `Record<string, string>`: replacement deletes omitted references, including every reference for `{}`. Settings use the existing Session `JsonValue` type rather than `unknown`, so Typert emits strict recursive JSON schemas. Unlock first, then replace credentials and synchronize settings; begin agent work after both synchronization calls succeed. The remote store is the connecting coordinator's mirror, not an exclusive lease: repeating the active key is a no-op, and a different key takes the session over — the previous mirror is discarded and the caller's complete snapshot rebuilds it — so a crashed coordinator's successor always gets in.
 
+`status().busy` is true while any live agent runs a turn, holds pending input, or owns a terminal with owner activity; `release` echoes `Config.release`, the digest of the running release that the composing app declares. `revokeGrant(name)` forgets the coordinator grant `remote-host-<uuid>` through the authentication registry and reports whether it existed; any other name rejects. The request travels on a session that grant itself authenticated, so the caller ends that session with it. `shutdown()` emits `remote-runtime/shutdown` once its response is on its way; the composing app owns what stopping means.
+
 ## Ownerless exit
 
-Every authenticated Remote call refreshes an owner-liveness lease. When no owner RPC arrives within `Config.ownerlessExitMs` (default `45_000`), the runtime emits `remote-runtime/ownerless` once per starvation episode; a later owner contact re-arms the next one. The remote-server app subscribes and terminates itself through the executable's graceful stop, so a dead local instance never leaves an orphan holding the exclusive home lease and rejecting successors with `REMOTE_RPC_REJECTED`. The coordinating host session keeps the lease fresh with periodic `status` keepalives (`remoteHosts.heartbeatIntervalMs`, default `10_000`).
+Every authenticated Remote call refreshes an owner-liveness lease. When no owner RPC arrives within `Config.ownerlessExitMs` (default `45_000`), the runtime is ownerless. An ownerless runtime keeps serving while `status().busy` is true, so agents finish the turns an absent owner started; it emits `remote-runtime/ownerless` once per starvation episode as soon as no agent is running or holding pending input, and regardless of activity once `Config.ownerlessMaxMs` (default `86_400_000`, never shorter than the exit window) has passed since the last owner contact. A later owner contact re-arms the next episode. The remote-server app subscribes and terminates itself through the executable's graceful stop, so a dead local instance never leaves an orphan holding the exclusive home lease and rejecting successors with `REMOTE_RPC_REJECTED`; a reconnecting coordinator instead finds the same boot still running. The coordinating host session keeps the lease fresh with periodic `status` keepalives (`remoteHosts.heartbeatIntervalMs`, default `10_000`).
 
 `assertUnlocked(): void` is a concrete same-process admission check for consumers. It throws while locked or disposed and does not wait for reconnect. The plugin installs it through `ctx.agents.registerAdmission()`; disposing the plugin removes that policy. New creation, restoration, and fork operations are subject to the driver's admission check. Disconnecting a browser or SSH transport does not lock credentials or dispose agents. The encrypted provider owns key erasure on its own disposal, and a new process starts locked even when encrypted storage exists.
 

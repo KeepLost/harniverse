@@ -1,4 +1,7 @@
-import { readFile, realpath } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { composeEntries } from '@deepseek-ai/dsh-app-boot'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
@@ -27,6 +30,22 @@ it('composes the shipped plugin layers into an authenticated loopback-only locke
   expect(preset.roots).toHaveLength(1)
   expect(preset.roots[0]?.trust).toBe('system')
   expect(await realpath(preset.roots[0]!.path)).toBe(await realpath(fileURLToPath(new URL('../../cli/config/agent-presets/', import.meta.url))))
+})
+
+it('reports the installed release digest to the remote runtime and nothing outside a release', async () => {
+  const temp = await mkdtemp(join(tmpdir(), 'remote-server-release-'))
+  try {
+    const app = join(temp, 'app')
+    await mkdir(app)
+    for (const name of ['package.json', 'cordis.patch.yml']) await copyFile(new URL(`../${name}`, import.meta.url), join(app, name))
+    await symlink(resolve(import.meta.dirname, '../node_modules'), join(app, 'node_modules'), 'junction')
+    const manifest = '{"formatVersion":1}\n'
+    await writeFile(join(temp, 'manifest.json'), manifest)
+    const compose = () => new Map(composeEntries([composeRemoteServer(join(app, 'package.json'))]).map(row => [row.id, row]))
+    expect(compose().get('remote-runtime')?.config).toEqual({ release: createHash('sha256').update(manifest).digest('hex') })
+    await rm(join(temp, 'manifest.json'))
+    expect(compose().get('remote-runtime')?.config).toBeUndefined()
+  } finally { await rm(temp, { recursive: true, force: true }) }
 })
 
 it('retains the CLI package as the shipped preset and plugin dependency closure', async () => {

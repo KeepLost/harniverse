@@ -1,5 +1,6 @@
 /** The installed app manifest owns its bundle order and shipped Agent Presets. */
-import { statSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { PatchOptions } from '@deepseek-ai/cordis-plugin-include'
@@ -8,6 +9,16 @@ import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 
 /** Resolver anchor shared by source and built layouts. */
 export const INSTALL_ANCHOR = fileURLToPath(new URL('../package.json', import.meta.url))
+
+/** Digest of the release manifest above the app directory; an app outside a release declares none. */
+function releaseDigest(app: string): string | undefined {
+  let bytes: Buffer
+  try { bytes = readFileSync(join(app, '..', 'manifest.json')) } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
+  }
+  return createHash('sha256').update(bytes).digest('hex')
+}
 
 /**
  * Read the app's profile tuple and layer its bundle patches over an empty tree.
@@ -38,5 +49,7 @@ export function composeRemoteServer(anchor: string = INSTALL_ANCHOR): PatchOptio
     },
   })
   patches.push({ id: 'remote-hosts', config: { dshHome: dshHomePath(), artifactsRoot: dshHomePath('artifacts') } })
+  const release = releaseDigest(dir)
+  if (release !== undefined) patches.push({ id: 'remote-runtime', config: { release } })
   return patches
 }

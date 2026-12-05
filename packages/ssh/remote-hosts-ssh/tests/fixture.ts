@@ -21,7 +21,18 @@ function parseIdentity(): ParsedKey {
 }
 const publicKey = parseIdentity()
 
-export async function fixture() {
+export interface FixtureOptions {
+  /** Install the forwarding peer; false leaves `direct-tcpip` refused, as an `AllowTcpForwarding no` server does. */
+  forwarding?: boolean
+  /** Take over one exec channel; returning true skips the fixture's echo behaviour. */
+  exec?: (stream: ServerChannel, command: string) => boolean
+  /** Refuse every exec channel, as a server with a restricted `ForceCommand` policy does. */
+  rejectExec?: boolean
+  /** Leave every exec channel unanswered until the connection ends. */
+  holdExec?: boolean
+}
+
+export async function fixture(options: FixtureOptions = {}) {
   const peers = new Set<Connection>()
   const commands: string[] = []
   const authentications: string[] = []
@@ -44,20 +55,23 @@ export async function fixture() {
       else auth.reject(['password', 'publickey'])
     })
     peer.on('ready', () => {
-      forwarding.push(serveForwarding(peer, events, holds))
+      if (options.forwarding !== false) forwarding.push(serveForwarding(peer, events, holds))
       peer.on('session', (accept) => {
         const session = accept()
         session.on('sftp', (accept) => {
           events.emit('sftp')
           if (!holds.has('sftp')) serveSftp(accept(), files, events, holds)
         })
-        session.on('exec', (accept, _reject, info) => {
+        session.on('exec', (accept, reject, info) => {
           commands.push(info.command)
+          if (options.rejectExec) { reject(); return }
+          if (options.holdExec) return
           const stream = accept()
           channels.add(stream)
           stream.on('error', () => {}) // Cancellation closes active fixture channels.
           stream.once('close', () => { channels.delete(stream) })
           events.emit('exec', info.command)
+          if (options.exec?.(stream, info.command) === true) return
           if (info.command === 'hang') return
           const input: Buffer[] = []
           stream.on('data', (chunk: Buffer) => input.push(chunk))

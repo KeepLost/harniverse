@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
-import type { ConnectivityResult, RemoteHostId, RemoteHostProgress, RemoteHostView } from '@deepseek-ai/dsh-remote-hosts/types'
+import type { ConnectivityResult, InstalledArtifact, RemoteHostId, RemoteHostProgress, RemoteHostView, SshConfigHost } from '@deepseek-ai/dsh-remote-hosts/types'
 import { RemoteHostsView, type RemoteHostsViewProps } from '../src/client/RemoteHostsView.tsx'
 import { zh } from '../src/client/locales.ts'
 
@@ -40,6 +40,11 @@ type Face = {
   openRemote: RemoteHostsViewProps['openRemote']
   disconnect: RemoteHostsViewProps['disconnect']
   remove: RemoteHostsViewProps['remove']
+  upgrade: RemoteHostsViewProps['upgrade']
+  revoke: RemoteHostsViewProps['revoke']
+  installArtifact: RemoteHostsViewProps['installArtifact']
+  pickArtifactFile: RemoteHostsViewProps['pickArtifactFile']
+  listSshConfigHosts: RemoteHostsViewProps['listSshConfigHosts']
 }
 
 function mount(overrides: Partial<Face> = {}, initialHosts: RemoteHostView[] = []) {
@@ -56,6 +61,12 @@ function mount(overrides: Partial<Face> = {}, initialHosts: RemoteHostView[] = [
     openRemote: vi.fn(),
     disconnect: vi.fn(async () => ({ ok: true as const, value: undefined })),
     remove: vi.fn(async () => ({ ok: true as const, value: undefined })),
+    upgrade: vi.fn(async () => ({ ok: true as const, value: host({ state: 'connected' }) })),
+    revoke: vi.fn(async () => ({ ok: true as const, value: undefined })),
+    installArtifact: vi.fn<RemoteHostsViewProps['installArtifact']>(async () => ({ ok: true as const,
+      value: { platform: 'linux', architecture: 'x64', version: '1.2.3', digest: 'a'.repeat(64) } })),
+    pickArtifactFile: vi.fn(async () => ({ ok: true as const, value: {} })),
+    listSshConfigHosts: vi.fn(async () => ({ ok: true as const, value: [] })),
     ...overrides,
   }
   const props = {
@@ -838,5 +849,262 @@ describe('RemoteHostsView', () => {
     const savedInput = upsert.mock.calls[0]?.[0]
     expect(savedInput?.secrets).toBeUndefined()
     expect(connect).toHaveBeenCalledWith(hostId, { kind: 'password', password: 'secret' })
+  })
+})
+
+describe('RemoteHostsView continuity and artifacts', () => {
+  const otherId = '22222222-2222-4222-8222-222222222222' as RemoteHostId
+  const refusal = (why: string) => ({ ok: false as const,
+    error: { code: 'remote-host-failed', message: `remote-hosts: ${why}`, details: { reason: why } } })
+  const installed: InstalledArtifact = { platform: 'linux', architecture: 'x64', version: '1.2.3', digest: 'a'.repeat(64) }
+  const aliases: SshConfigHost[] = [
+    { alias: 'lab', host: '10.0.0.7', port: 2222, username: 'ops', identityFiles: ['/home/me/.ssh/id_ed25519'], proxyJump: 'bastion:22' },
+    { alias: 'bare', host: 'bare.example.test', port: 22, username: 'dev', identityFiles: [] },
+  ]
+  const field = (label: string): HTMLInputElement => screen.getByLabelText(label) as HTMLInputElement
+  const openEditor = async (): Promise<void> => {
+    fireEvent.click(screen.getByRole('button', { name: zh.add }))
+    await screen.findByLabelText(zh.name)
+  }
+  const submit = (dialog: HTMLElement): void => { fireEvent.submit(dialog.querySelector('form')!) }
+
+  it('renders the reconnecting state, keeps polling, and lets the operator stop the attempts', async () => {
+    const callbacks: TimerHandler[] = []
+    const originalInterval = globalThis.setInterval
+    const interval = vi.spyOn(globalThis, 'setInterval').mockImplementation((handler, timeout) => {
+      if (timeout === 1_000) callbacks.push(handler)
+      return originalInterval(handler, timeout)
+    })
+    const disconnect = vi.fn(async () => ({ ok: true as const, value: undefined }))
+    try {
+      mount({ disconnect }, [host({ state: 'reconnecting' })])
+      await screen.findByText(zh.stateReconnecting)
+      expect(screen.queryByRole('button', { name: zh.connect })).toBeNull()
+      expect(screen.queryByRole('button', { name: zh.openRemote })).toBeNull()
+      await waitFor(() => { expect(callbacks.length).toBeGreaterThan(0) })
+      fireEvent.click(screen.getByRole('button', { name: zh.disconnect }))
+      await waitFor(() => { expect(disconnect).toHaveBeenCalledWith(hostId) })
+    } finally {
+      interval.mockRestore()
+    }
+  })
+
+  it('offers an upgrade only while an update is available and reports a busy runtime', async () => {
+    const upgrade = vi.fn<RemoteHostsViewProps['upgrade']>().mockResolvedValueOnce(refusal('REMOTE_BUSY'))
+    mount({ upgrade }, [host({ state: 'connected', updateAvailable: true }), host({ id: otherId, name: 'Current', state: 'connected' })])
+    await waitFor(() => { expect(screen.getAllByRole('button', { name: zh.upgrade })).toHaveLength(1) })
+    expect(screen.getAllByRole('button', { name: zh.openRemote })).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: zh.upgrade }))
+    await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe(zh.errorRemoteBusy) })
+    expect(upgrade).toHaveBeenCalledWith(hostId)
+  })
+
+  it('revokes a host from its card and names the reason a refusal carries', async () => {
+    const revoke = vi.fn<RemoteHostsViewProps['revoke']>().mockResolvedValueOnce(refusal('NOT_CONNECTED'))
+    mount({ revoke }, [host()])
+    await waitFor(() => { expect(screen.getByRole('button', { name: zh.revoke })).toBeTruthy() })
+    fireEvent.click(screen.getByRole('button', { name: zh.revoke }))
+    await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe(zh.errorNotConnected) })
+    expect(revoke).toHaveBeenCalledWith(hostId)
+  })
+
+  it('installs an artifact from a typed path, ignoring Escape while the install runs', async () => {
+    let release!: (value: RemoteResult<InstalledArtifact>) => void
+    const installArtifact = vi.fn<RemoteHostsViewProps['installArtifact']>(() => new Promise((resolve) => { release = resolve }))
+    const { face } = mount({ installArtifact })
+    fireEvent.click(screen.getByRole('button', { name: zh.installArtifact }))
+    const dialog = screen.getByRole('dialog')
+    submit(dialog)
+    expect(screen.getByRole('alert').textContent).toBe(zh.artifactPathEmpty)
+    expect(installArtifact).not.toHaveBeenCalled()
+    fireEvent.change(field(zh.artifactPath), { target: { value: '/downloads/remote-server-linux-x64.tar.gz' } })
+    submit(dialog)
+    await waitFor(() => { expect(installArtifact).toHaveBeenCalledWith('/downloads/remote-server-linux-x64.tar.gz') })
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    release({ ok: true, value: installed })
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    expect(screen.getByRole('status').textContent).toBe('已安装远程服务端制品 linux-x64 1.2.3，下次连接或升级时部署。')
+    expect(face.installArtifact).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the install drawer open for a refused path until Escape closes it', async () => {
+    const installArtifact = vi.fn<RemoteHostsViewProps['installArtifact']>()
+      .mockResolvedValueOnce(refusal('ARTIFACT_SOURCE_NOT_FOUND'))
+      .mockResolvedValueOnce(refusal('INVALID_ARTIFACT_SOURCE'))
+    mount({ installArtifact })
+    fireEvent.click(screen.getByRole('button', { name: zh.installArtifact }))
+    fireEvent.change(field(zh.artifactPath), { target: { value: '/downloads/missing.tar.gz' } })
+    for (const copy of [zh.errorArtifactSourceNotFound, zh.errorInvalidArtifactSource]) {
+      submit(screen.getByRole('dialog'))
+      await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe(copy) })
+      expect(screen.getByRole('dialog')).toBeTruthy()
+    }
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: zh.installArtifact }))
+    fireEvent.click(screen.getByRole('button', { name: zh.close }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: zh.installArtifact }))
+    fireEvent.click(screen.getByRole('button', { name: zh.cancel }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('takes the artifact path from the native chooser, keeps it when dismissed, and reports chooser failures', async () => {
+    const pickArtifactFile = vi.fn<RemoteHostsViewProps['pickArtifactFile']>()
+      .mockResolvedValueOnce({ ok: true as const, value: { path: '/downloads/picked.tar.gz' } })
+      .mockResolvedValueOnce({ ok: true as const, value: {} })
+      .mockResolvedValueOnce(refusal('KEY_PICKER_FAILED'))
+      .mockRejectedValueOnce(new Error('chooser exploded'))
+      .mockRejectedValueOnce('chooser offline')
+    mount({ pickArtifactFile })
+    fireEvent.click(screen.getByRole('button', { name: zh.installArtifact }))
+    const choose = async (): Promise<void> => {
+      fireEvent.click(await waitFor(() => {
+        const button = screen.getByRole<HTMLButtonElement>('button', { name: zh.artifactChoose })
+        expect(button.disabled).toBe(false)
+        return button
+      }))
+    }
+    await choose()
+    await waitFor(() => { expect(field(zh.artifactPath).value).toBe('/downloads/picked.tar.gz') })
+    await choose()
+    await waitFor(() => { expect(pickArtifactFile).toHaveBeenCalledTimes(2) })
+    expect(field(zh.artifactPath).value).toBe('/downloads/picked.tar.gz')
+    await choose()
+    await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe(zh.errorKeyPickFailed) })
+    await choose()
+    await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe('chooser exploded') })
+    await choose()
+    await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe('chooser offline') })
+  })
+
+  it('offers no artifact chooser where the composition serves browsing', async () => {
+    const keyFilePicker = vi.fn(async () => ({ ok: true as const, value: { kind: 'browse' as const } }))
+    mount({ keyFilePicker })
+    fireEvent.click(screen.getByRole('button', { name: zh.installArtifact }))
+    await waitFor(() => { expect(keyFilePicker).toHaveBeenCalled() })
+    await waitFor(() => { expect(screen.queryByRole('button', { name: zh.artifactChoose })).toBeNull() })
+    expect(screen.getByLabelText(zh.artifactPath)).toBeTruthy()
+  })
+
+  it('adopts an OpenSSH client host into the draft and saves it on the system client', async () => {
+    const listSshConfigHosts = vi.fn(async () => ({ ok: true as const, value: aliases }))
+    const { face } = mount({ listSshConfigHosts })
+    await openEditor()
+    await waitFor(() => { expect(screen.getByLabelText(zh.sshConfigImport)).toBeTruthy() })
+    expect(screen.getByLabelText(zh.sshConfigImport)).toBeTruthy()
+    fireEvent.change(screen.getByLabelText(zh.sshConfigImport), { target: { value: 'lab' } })
+    expect(field(zh.name).value).toBe('lab')
+    expect(field(zh.host).value).toBe('10.0.0.7')
+    expect(field(zh.port).value).toBe('2222')
+    expect(field(zh.username).value).toBe('ops')
+    expect(field(zh.keyPath).value).toBe('/home/me/.ssh/id_ed25519')
+    fireEvent.click(screen.getByRole('button', { name: zh.optionalSettings }))
+    expect(field(zh.transport).value).toBe('openssh')
+    expect(field(zh.proxyJump).value).toBe('bastion:22')
+    fireEvent.click(screen.getByRole('button', { name: zh.test }))
+    await waitFor(() => { expect(saveButton().disabled).toBe(false) })
+    fireEvent.click(saveButton())
+    await waitFor(() => { expect(face.upsert).toHaveBeenCalled() })
+    const secrets = { kind: 'key' as const, privateKeyPath: '/home/me/.ssh/id_ed25519' }
+    expect(face.verify).toHaveBeenCalledWith({ host: '10.0.0.7', port: 2222, username: 'ops', secrets })
+    expect(face.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'lab', host: '10.0.0.7', port: 2222, username: 'ops', transport: 'openssh', proxyJump: 'bastion:22',
+      authentication: { kind: 'key' }, secrets, storeCredentials: true,
+    }))
+  })
+
+  it('keeps a typed name, ignores the placeholder, and leaves the login alone without an identity', async () => {
+    const listSshConfigHosts = vi.fn<RemoteHostsViewProps['listSshConfigHosts']>()
+      .mockResolvedValueOnce({ ok: true as const, value: aliases })
+      .mockResolvedValueOnce({ ok: true as const, value: aliases })
+    mount({ listSshConfigHosts })
+    await openEditor()
+    await waitFor(() => { expect(screen.getByLabelText(zh.sshConfigImport)).toBeTruthy() })
+    fireEvent.change(field(zh.name), { target: { value: 'Mine' } })
+    fireEvent.change(screen.getByLabelText(zh.sshConfigImport), { target: { value: 'lab' } })
+    expect(field(zh.name).value).toBe('Mine')
+    fireEvent.change(screen.getByLabelText(zh.sshConfigImport), { target: { value: '' } })
+    expect(field(zh.name).value).toBe('Mine')
+    expect(field(zh.host).value).toBe('10.0.0.7')
+    fireEvent.click(screen.getByRole('button', { name: zh.cancel }))
+
+    await openEditor()
+    await waitFor(() => { expect(screen.getByLabelText(zh.sshConfigImport)).toBeTruthy() })
+    fireEvent.change(screen.getByLabelText(zh.sshConfigImport), { target: { value: 'bare' } })
+    expect(field(zh.name).value).toBe('bare')
+    expect(field(zh.host).value).toBe('bare.example.test')
+    expect(field(zh.port).value).toBe('22')
+    expect(field(zh.username).value).toBe('dev')
+    expect(screen.getByLabelText(zh.password)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: zh.optionalSettings }))
+    expect(field(zh.transport).value).toBe('openssh')
+    expect(field(zh.proxyJump).value).toBe('')
+    fireEvent.click(screen.getByRole('button', { name: zh.cancel }))
+  })
+
+  it('stays manual when the client configuration cannot be listed', async () => {
+    const refused = vi.fn<RemoteHostsViewProps['listSshConfigHosts']>().mockResolvedValue(refusal('VERIFY_FAILED'))
+    const first = mount({ listSshConfigHosts: refused })
+    await openEditor()
+    await waitFor(() => { expect(refused).toHaveBeenCalledTimes(1) })
+    expect(screen.queryByLabelText(zh.sshConfigImport)).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+    first.view.unmount()
+
+    const offline = vi.fn<RemoteHostsViewProps['listSshConfigHosts']>().mockRejectedValue('offline')
+    mount({ listSshConfigHosts: offline })
+    await openEditor()
+    await waitFor(() => { expect(offline).toHaveBeenCalledTimes(1) })
+    expect(screen.queryByLabelText(zh.sshConfigImport)).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('refuses what the system client cannot carry before spending a connectivity test on it', async () => {
+    const { face } = mount({})
+    await openEditor()
+    completeDraft('build.example.test')
+    fireEvent.click(screen.getByRole('button', { name: zh.optionalSettings }))
+    expect(screen.queryByLabelText(zh.proxyJump)).toBeNull()
+    fireEvent.change(screen.getByLabelText(zh.transport), { target: { value: 'openssh' } })
+    fireEvent.change(field(zh.proxyJump), { target: { value: 'bastion:22' } })
+    fireEvent.click(screen.getByRole('button', { name: zh.test }))
+    expect(screen.getByRole('alert').textContent).toBe(zh.errorOpensshPassword)
+    expect(face.verify).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByLabelText(zh.auth), { target: { value: 'key' } })
+    fireEvent.change(field(zh.keyPath), { target: { value: '/home/me/.ssh/id_ed25519' } })
+    fireEvent.change(field(zh.proxyJump), { target: { value: 'ops@bastion/22' } })
+    fireEvent.click(screen.getByRole('button', { name: zh.test }))
+    expect(screen.getByRole('alert').textContent).toBe(zh.errorProxyJump)
+    expect(face.verify).not.toHaveBeenCalled()
+    // A system-client host without a jump host is saved without the option.
+    fireEvent.change(field(zh.proxyJump), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: zh.test }))
+    await waitFor(() => { expect(saveButton().disabled).toBe(false) })
+    fireEvent.click(saveButton())
+    await waitFor(() => { expect(face.upsert).toHaveBeenCalled() })
+    const saved = vi.mocked(face.upsert).mock.calls[0]?.[0]
+    expect(saved).toMatchObject({ transport: 'openssh', authentication: { kind: 'key' } })
+    expect(saved && 'proxyJump' in saved).toBe(false)
+  })
+
+  it('names the restart and cleanup phases of an upgrade', async () => {
+    mount({}, [host({ state: 'deploying', progress: { phase: 'restarting', current: 1, total: 1 } }),
+      host({ id: otherId, state: 'deploying', progress: { phase: 'cleaning', current: 1, total: 1 } })])
+    await screen.findByText(zh.progressRestarting)
+    expect(screen.getByText(zh.progressCleaning)).toBeTruthy()
+  })
+
+  it('localizes reconnect and system-client reasons', async () => {
+    const connect = vi.fn<RemoteHostsViewProps['connect']>()
+      .mockResolvedValueOnce(refusal('CONNECTION_LOST'))
+      .mockResolvedValueOnce(refusal('TRANSPORT_UNAVAILABLE'))
+    mount({ connect }, [host()])
+    await waitFor(() => { expect(screen.getByRole('button', { name: zh.connect })).toBeTruthy() })
+    for (const copy of [zh.errorConnectionLost, zh.errorTransportUnavailable]) {
+      fireEvent.click(screen.getByRole('button', { name: zh.connect }))
+      await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe(copy) })
+    }
   })
 })

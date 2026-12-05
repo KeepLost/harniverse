@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-09-30-ownerless-remote-runtime-exit.md
-2026-09-30-ownerless-remote-runtime-exit.md: 7901ea1259fa1731eaaa6b7fb0d405e0220faac3
-2026-09-30-ownerless-remote-runtime-exit.zh.md: c369aa8126fd05e9ea85f815987c1ba8bec6a887
+2026-09-30-ownerless-remote-runtime-exit.md: 343b131b3d30ee0373cf09e61e358fda0136b31b
+2026-09-30-ownerless-remote-runtime-exit.zh.md: 6ff53a06154a7175b286b47b7fe35de5853c75c5

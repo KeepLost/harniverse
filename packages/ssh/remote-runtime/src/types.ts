@@ -4,6 +4,10 @@ export interface RemoteRuntimeStatus {
   bootId: string
   platform: string
   arch: string
+  /** Whether any live agent runs a turn or holds pending input. */
+  busy: boolean
+  /** Digest of the running release; absent when the app declares none. */
+  release?: string
 }
 
 /** Discovery document consumed locally over SSH, never a credential carrier. */

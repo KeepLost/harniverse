@@ -11,6 +11,9 @@
  *
  * One resolver, one tunnel: `requestViaProxy` is the single way a proxied request is spoken, so the
  * installed dispatcher, `dsh-web-fetch-http`, and any later native consumer cannot disagree.
+ *
+ * `fetchUnblocked` is the one way to reach what that dispatcher can never be handed: global `fetch`
+ * refuses a URL on a port the Fetch standard blocks before it dispatches anything.
  * @module @deepseek-ai/dsh-http-proxy
  */
 
@@ -22,6 +25,7 @@ export {
   setProxyOverride,
   type ProxyRoute,
 } from './install.ts'
+export { fetchRefuses, fetchUnblocked } from './fetch.ts'
 export {
   requestViaProxy,
   type DispatchHandlers,

@@ -37,6 +37,11 @@ describe('client composition', () => {
       connect: vi.fn(async (input: unknown) => ({ ok: true, value: input })),
       disconnect: vi.fn(async () => ({ ok: true, value: undefined })),
       removeHost: vi.fn(async () => ({ ok: true, value: undefined })),
+      upgrade: vi.fn(async (input: unknown) => ({ ok: true, value: input })),
+      revoke: vi.fn(async () => ({ ok: true, value: undefined })),
+      installArtifact: vi.fn(async (input: unknown) => ({ ok: true, value: input })),
+      pickArtifactFile: vi.fn(async () => ({ ok: true, value: {} })),
+      listSshConfigHosts: vi.fn(async () => ({ ok: true, value: [] })),
     }
     const layout = { setCenterView: vi.fn(), clearCenterView: vi.fn() }
     const connection = { switchTarget: vi.fn(), target: { getSnapshot: () => ({ kind: 'host' }), subscribe: () => () => {} } }
@@ -77,6 +82,15 @@ describe('client composition', () => {
     // The view-facing callback keeps the short name; the Remote method carries
     // the exported name because the namespace service owns `remove`.
     expect(remoteHosts.removeHost).toHaveBeenCalledWith('host-id')
+    await tab.upgrade!('host-id')
+    expect(remoteHosts.upgrade).toHaveBeenCalledWith('host-id')
+    await tab.revoke!('host-id')
+    expect(remoteHosts.revoke).toHaveBeenCalledWith('host-id')
+    await tab.installArtifact!('/downloads/remote-server-linux-x64.tar.gz')
+    expect(remoteHosts.installArtifact).toHaveBeenCalledWith({ path: '/downloads/remote-server-linux-x64.tar.gz' })
+    await tab.pickArtifactFile!()
+    await tab.listSshConfigHosts!()
+    expect(remoteHosts.listSshConfigHosts).toHaveBeenCalledWith()
     vi.stubGlobal('location', { href: 'http://localhost:3000/' })
     const open = vi.fn()
     vi.stubGlobal('open', open)

@@ -3,8 +3,9 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import schema from '@deepseek-ai/schemastery'
 import type { ConnectConfig } from 'ssh2'
 import { SshTransport } from './connection.ts'
+import { OpenSshTransport } from './openssh.ts'
 import { RemoteHostSshError, isRecord, validPort, validText } from './errors.ts'
-import type { Config, RemoteHostSshAuthentication, RemoteHostSshConfig, RemoteHostSshConnection, RemoteHostSshProvider, RemoteHostSshTarget, RemoteHostSshVerification } from './types.ts'
+import type { Config, RemoteHostSshAuthentication, RemoteHostSshConfig, RemoteHostSshConnection, RemoteHostSshProvider, RemoteHostSshTarget, RemoteHostSshTransport, RemoteHostSshVerification } from './types.ts'
 
 export type * from './types.ts'
 export { RemoteHostSshError } from './errors.ts'
@@ -22,7 +23,17 @@ function validateTarget(config: unknown): asserts config is RemoteHostSshTarget 
   if (!isRecord(config) || !validText(config.host) || !validText(config.username) || !validPort(config.port ?? 22)) {
     throw new RemoteHostSshError('INVALID_CONFIG')
   }
+  const transport: unknown = config.transport
+  if (transport !== undefined && transport !== 'ssh2' && transport !== 'openssh') throw new RemoteHostSshError('INVALID_CONFIG')
+  // A jump host has no route through the library, and the client passes the text to its own option parser.
+  const jump: unknown = config.proxyJump
+  if (jump !== undefined && (transport !== 'openssh' || typeof jump !== 'string' || !validText(jump) || /[\s\\/]/u.test(jump))) {
+    throw new RemoteHostSshError('INVALID_CONFIG')
+  }
 }
+
+/** Either transport, while it is being established. */
+type Owned = SshTransport | OpenSshTransport
 
 function authenticationOptions(auth: unknown): ConnectConfig {
   if (!isRecord(auth)) throw new RemoteHostSshError('INVALID_CONFIG')
@@ -45,7 +56,7 @@ function authenticationOptions(auth: unknown): ConnectConfig {
   throw new RemoteHostSshError('INVALID_CONFIG')
 }
 
-/** Default ssh2 Service Provider; consumers inject `remoteHostSsh`. */
+/** Default Service Provider over the built-in ssh2 client or the system OpenSSH client; consumers inject `remoteHostSsh`. */
 export class RemoteHostSsh extends Service implements RemoteHostSshProvider {
   static Config: schema<Config> = schema.object({
     connectTimeoutMs: schema.number().default(defaults.connectTimeoutMs),
@@ -54,7 +65,7 @@ export class RemoteHostSsh extends Service implements RemoteHostSshProvider {
     maxReadBytes: schema.number().default(defaults.maxReadBytes),
   })
   private readonly limits: Required<Config>
-  private readonly connections = new Set<SshTransport>()
+  private readonly connections = new Set<Pick<RemoteHostSshConnection, 'closed' | 'signal' | 'dispose'>>()
   private disposal: Promise<void> | undefined
 
   /**
@@ -72,7 +83,7 @@ export class RemoteHostSsh extends Service implements RemoteHostSshProvider {
   }
 
   /**
-   * @param config - Per-host endpoint and approved OpenSSH SHA256 fingerprint.
+   * @param config - Per-host endpoint, approved OpenSSH SHA256 fingerprint, and client.
    * @param authentication - Explicit credentials; no ambient identity fallback.
    * @param signal - Cancels connection establishment only.
    * @returns an authenticated, caller-owned connection.
@@ -85,9 +96,8 @@ export class RemoteHostSsh extends Service implements RemoteHostSshProvider {
       || Buffer.from(config.fingerprint.slice(7), 'base64').toString('base64').replace(/=+$/, '') !== config.fingerprint.slice(7)) {
       throw new RemoteHostSshError('INVALID_CONFIG')
     }
-    const auth = authenticationOptions(authentication)
-    const connection = this.create(signal)
-    await connection.connect(config, auth, config.fingerprint, signal)
+    const connection = this.create(signal, config.transport ?? 'ssh2')
+    await this.establish(connection, config, authentication, config.fingerprint, signal)
     if (connection.signal.aborted || this.disposal !== undefined) {
       await connection.dispose()
       throw new RemoteHostSshError('CLOSED')
@@ -102,14 +112,13 @@ export class RemoteHostSsh extends Service implements RemoteHostSshProvider {
    * @param signal - Cancels the attempt.
    * @returns the fingerprint successful authentication confirmed, and the probe's stdout.
    */
-  async verify(config: RemoteHostSshTarget, authentication: RemoteHostSshAuthentication, command: string,
+  async verify(config: RemoteHostSshTarget & Partial<Pick<RemoteHostSshConfig, 'transport' | 'proxyJump'>>, authentication: RemoteHostSshAuthentication, command: string,
     signal?: AbortSignal): Promise<RemoteHostSshVerification> {
     validateTarget(config)
     if (!validText(command)) throw new RemoteHostSshError('INVALID_CONFIG')
-    const auth = authenticationOptions(authentication)
-    const connection = this.create(signal)
+    const connection = this.create(signal, config.transport ?? 'ssh2')
     try {
-      const fingerprint = await connection.connect(config, auth, undefined, signal)
+      const fingerprint = await this.establish(connection, config, authentication, undefined, signal)
       const result = await connection.exec(command, undefined, signal)
       if (result.exitCode !== 0 || result.signal !== null) throw new RemoteHostSshError('OPERATION_FAILED')
       return { fingerprint, output: result.stdout.toString('utf8') }
@@ -127,13 +136,29 @@ export class RemoteHostSsh extends Service implements RemoteHostSshProvider {
     return this.disposal
   }
 
-  private create(signal?: AbortSignal): SshTransport {
+  private create(signal?: AbortSignal, transport: RemoteHostSshTransport = 'ssh2'): Owned {
     if (this.disposal !== undefined) throw new RemoteHostSshError('CLOSED')
     if (signal?.aborted) throw new RemoteHostSshError('ABORTED')
-    const connection = new SshTransport(this.limits)
+    const connection: Owned = transport === 'openssh' ? new OpenSshTransport(this.limits) : new SshTransport(this.limits)
     this.connections.add(connection)
     void connection.closed.then(() => { this.connections.delete(connection) })
     return connection
+  }
+
+  /** Authenticate through the connection's own client; the system client takes credentials, the library takes options.
+   * @param connection - owned transport to establish.
+   * @param config - validated target and optional jump host.
+   * @param authentication - explicit credentials.
+   * @param pin - approved fingerprint, or undefined to accept the key this attempt observes.
+   * @param signal - cancels the establishment.
+   */
+  private establish(
+    connection: Owned, config: RemoteHostSshTarget & Pick<RemoteHostSshConfig, 'proxyJump'>, authentication: RemoteHostSshAuthentication,
+    pin: string | undefined, signal?: AbortSignal,
+  ): Promise<string> {
+    return connection instanceof OpenSshTransport
+      ? connection.connect(config, authentication, pin, signal)
+      : connection.connect(config, authenticationOptions(authentication), pin, signal)
   }
 }
 

@@ -64,3 +64,23 @@ export function nodeCommand(platform: RemotePlatform, release: string, home: str
     ? `$env:DSH_HOME=${q(home)}; $env:NODE_OPTIONS=''; $env:NODE_PATH=''; $utf8=New-Object Text.UTF8Encoding($false); [Console]::InputEncoding=$utf8; [Console]::OutputEncoding=$utf8; $OutputEncoding=$utf8; $data=[Console]::In.ReadToEnd(); Set-Location -LiteralPath ${q(app ? `${release}/app` : release)}; $data | & ${q(node)} --input-type=module -e ${q(script)}; exit $LASTEXITCODE`
     : `cd ${q(app ? `${release}/app` : release)} && env DSH_HOME=${q(home)} NODE_OPTIONS='' NODE_PATH='' ${q(node)} --input-type=module -e ${q(script)}`)
 }
+
+/** Build a command whose stdin and stdout join one remote loopback port under the verified Node binary.
+ * It serves where sshd prohibits TCP forwarding, so only an exec channel is available.
+ * @param platform - target remote platform.
+ * @param release - verified release directory.
+ * @param home - remote Harness home.
+ * @param port - listening remote loopback port.
+ * @returns executable command text.
+ */
+export function bridgeCommand(platform: RemotePlatform, release: string, home: string, port: number): string {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new RemoteHostsError('INVALID_REMOTE_PORT')
+  const q = (value: string) => quote(platform, value)
+  const script = `import net from 'node:net';const socket=net.connect({host:'127.0.0.1',port:${port}});`
+    + "process.stdin.pipe(socket).on('error',()=>process.exit(1));socket.on('error',()=>process.exit(1));"
+    + "socket.pipe(process.stdout);process.stdin.on('end',()=>socket.end())"
+  // The stream must not pass through PowerShell's console decoding: the verified Node inherits the channel handles.
+  return platform === 'win32'
+    ? command(platform, `$env:NODE_OPTIONS=''; $env:NODE_PATH=''; & ${q(`${release}/node.exe`)} --input-type=module -e ${q(script)}; exit $LASTEXITCODE`)
+    : nodeCommand(platform, release, home, script)
+}

@@ -8,7 +8,7 @@
 
 启动时将 `DSH_HOME` 指向远端专用状态目录。可执行入口仅接受 `--port 0` 和 `--help`，并向现有 Web 启动插件传递 `--port 0`。远程层固定使用 `authenticated` 认证和 `127.0.0.1:0` 监听地址。进程脱离终端及服务生命周期由监督程序或 SSH 协调器负责。
 
-该层禁用本地凭据、harness-source、自动目录选择器和客户端 HMR，并插入加密凭据、浏览式目录选择器与 [`remote-runtime`](../../packages/ssh/remote-runtime/README.md)。Web 界面上下文被禁用。AgentLoop 额外等待 `remoteRuntime`，因此其工厂无法在锁定准入策略安装前变为可用。应用不加载自动发现的 `.env` 文件，而是使用继承的启动环境快照和现有 HTTP 代理安装器。
+该层禁用本地凭据、harness-source、自动目录选择器和客户端 HMR，并插入加密凭据、浏览式目录选择器与 [`remote-runtime`](../../packages/ssh/remote-runtime/README.md)。Web 界面上下文被禁用。AgentLoop 额外等待 `remoteRuntime`，因此其工厂无法在锁定准入策略安装前变为可用。应用不加载自动发现的 `.env` 文件，而是使用继承的启动环境快照和现有 HTTP 代理安装器。应用从制品目录运行时，把该制品 `manifest.json` 的 SHA-256 作为 release 传给 `remote-runtime`，协调器由此得知运行时运行的是哪个 release；运行时发出 `remote-runtime/shutdown` 时，应用自行优雅停止。
 
 对 `@deepseek-ai/dsh` 的依赖保留其构建后的 CLI、完整的 `config/agent-presets` 文件树及这些预设需要的插件依赖。应用将 `agent-presets` 指向该安装目录，不导入 CLI 源码或未公开的 `profile-boot` 导出。启动后通过 `DSH_HOME/server/endpoint.json` 发现实际端点；其格式与控制接口由运行时参考定义。
 
@@ -22,9 +22,13 @@ node_modules/.bin/tsx scripts/build-remote-server.ts \
   --output /absolute/path/to/new/remote-server-directory
 ```
 
+经由根包脚本，已安装的 pnpm 会被自动定位：`pnpm run build:remote-server --output /absolute/path/to/new/remote-server-directory`。
+
 默认流程执行仓库构建、编译应用项目并运行其包级 tsdown 配置。`--skip-build` 要求已有产物，包括生成的 Typert 契约、Web 前端和客户端插件包。`--node /absolute/path/to/node` 可指定现有且兼容的二进制。构建器不安装 pnpm、不调用 `pnpm exec`、不覆盖已有输出，也不修改工作区锁文件。
 
-部署使用现代 `pnpm deploy --prod --offline`，仅在一次性工作区副本中启用依赖注入模式。它使用共享锁文件和已安装工作区的存储。清单必须已经与锁文件一致；协调器尚未完成集成时，部署前即失败。临时输入包含包清单和所选包的构建资源，排除源码、测试、`.env` 文件和工作区已安装链接。不使用旧版 deploy，因为它可能脱离共享锁文件重新解析依赖版本范围。
+部署使用现代 `pnpm deploy --prod --offline`，仅在一次性工作区副本中启用依赖注入模式。它使用共享锁文件和已安装工作区的存储。在它之前的两次锁文件校验优先使用包元数据缓存，缓存缺失时才询问 registry——只有解析过程会缓存元数据，而冻结安装不做任何解析；部署本身的字节则仅取自存储。清单必须已经与锁文件一致；协调器尚未完成集成时，部署前即失败。临时输入包含包清单和所选包的构建资源，排除源码、测试、`.env` 文件和工作区已安装链接。不使用旧版 deploy，因为它可能脱离共享锁文件重新解析依赖版本范围。
+
+`Remote Server Artifacts` 工作流在 `linux-x64`、`darwin-arm64`、`darwin-x64` 与 `win32-x64` 上原生构建制品，触发时机为每个 `harniverse-v*` tag、手动触发，以及——作为构建证明——触及服务端的 pull request。它为每个目标上传一个 `remote-server-<platform>-<arch>.tar.gz`：压缩包内含唯一的 `<platform>-<arch>` 目录，[remote-hosts 协调器](../../packages/ssh/remote-hosts/README.md#continuity-releases-and-artifacts)通过 `installArtifact` 安装它。工作流在上传前会用下文的冒烟测试启动每个制品，并用该安装器安装自己产出的压缩包与目录。其余目标只能在各自的主机上用上述命令构建。
 
 输出目录包含：
 

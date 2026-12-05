@@ -4,7 +4,7 @@ import type { EventEmitter } from 'node:events'
 import { createServer, Socket } from 'node:net'
 import ssh2, { type OpenSSHAgent as SshAgent, type ClientChannel, type ConnectConfig, type SFTPWrapper } from 'ssh2'
 import { RemoteHostSshError, isRecord, validPort, validText } from './errors.ts'
-import type { Config, RemoteHostSshConnection, RemoteHostSshExecResult, RemoteHostSshForward, RemoteHostSshReverseConfig, RemoteHostSshTarget } from './types.ts'
+import type { Config, RemoteHostSshConnection, RemoteHostSshExecResult, RemoteHostSshForward, RemoteHostSshForwardOptions, RemoteHostSshReverseConfig, RemoteHostSshTarget } from './types.ts'
 
 const { Client, OpenSSHAgent } = ssh2
 
@@ -34,6 +34,14 @@ function sftpDone(start: (callback: (error?: Error | null) => void) => void): Pr
   })
 }
 
+/** RFC 4254 reason ssh2 reports when the server administratively refuses a channel. */
+const SSH_OPEN_ADMINISTRATIVELY_PROHIBITED = 1
+
+/** Whether a refused channel open means the server prohibits forwarding rather than that the target is down. */
+function forwardingProhibited(error: Error): boolean {
+  return (error as { reason?: unknown }).reason === SSH_OPEN_ADMINISTRATIVELY_PROHIBITED
+}
+
 function release(resource: Resource): void {
   // ssh2's destroy sends CHANNEL_CLOSE; its close event still waits for the
   // readable side to drain, including channels paused by a broken pipe.
@@ -55,6 +63,7 @@ export class SshTransport implements RemoteHostSshConnection {
   private readonly cleanup = new Set<() => Promise<void>>()
   private readonly reverseMappings = new Map<number, { config: RemoteHostSshReverseConfig; tunnel: Tunnel }>()
   private readonly pendingPorts = new Set<number>()
+  private forwardingRefused = false
 
   /** @param limits - Bounds validated by the mounting service. */
   constructor(private readonly limits: Required<Config>) {
@@ -388,14 +397,38 @@ export class SshTransport implements RemoteHostSshConnection {
     return tunnel
   }
 
+  /** Run the caller's bridge command for one accepted socket when forwarding channels are refused.
+   * @param socket - accepted loopback socket.
+   * @param command - caller-authored bridge command.
+   * @param tunnel - owner of every resource of this listener.
+   */
+  private connectBridge(socket: Socket, command: string, tunnel: Tunnel): void {
+    const pending = this.operation<void>((channelOp) => {
+      this.client.exec(command, (error, stream) => {
+        if (error) { socket.destroy(); channelOp.succeed(); return }
+        tunnel.own(stream)
+        if (!tunnel.active() || socket.destroyed || !channelOp.active()) release(stream)
+        else this.pipe(socket, stream)
+        channelOp.succeed()
+      })
+    }).catch(() => { socket.destroy() })
+    tunnel.wait(pending)
+  }
+
   /**
    * @param remoteHost - Fixed remote destination for accepted loopback sockets.
    * @param remotePort - Destination TCP port.
    * @param signal - Listener-establishment cancellation only.
+   * @param options - Optional bridge for servers that administratively prohibit forwarding channels.
    * @returns the local ephemeral port and an idempotent, draining close operation.
    */
-  async forward(remoteHost: string, remotePort: number, signal?: AbortSignal): Promise<RemoteHostSshForward> {
-    if (!validText(remoteHost) || !validPort(remotePort)) throw new RemoteHostSshError('INVALID_ARGUMENT')
+  async forward(
+    remoteHost: string, remotePort: number, signal?: AbortSignal, options?: RemoteHostSshForwardOptions,
+  ): Promise<RemoteHostSshForward> {
+    if (!validText(remoteHost) || !validPort(remotePort) || (options?.bridge !== undefined && !validText(options.bridge))) {
+      throw new RemoteHostSshError('INVALID_ARGUMENT')
+    }
+    const bridge = options?.bridge
     let tunnel: Tunnel | undefined
     try {
       return await this.operation<RemoteHostSshForward>((op) => {
@@ -404,9 +437,18 @@ export class SshTransport implements RemoteHostSshConnection {
           const owner = tunnel as Tunnel
           owner.own(socket)
           if (!owner.active()) return
+          // A server that refused one forwarding channel refuses the next; skip that round trip.
+          if (this.forwardingRefused && bridge !== undefined) { this.connectBridge(socket, bridge, owner); return }
           const pending = this.operation<void>((channelOp) => {
             this.client.forwardOut('127.0.0.1', socket.remotePort ?? 0, remoteHost, remotePort, (error, stream) => {
-              if (error) { socket.destroy(); channelOp.succeed(); return }
+              if (error) {
+                if (bridge !== undefined && forwardingProhibited(error)) {
+                  this.forwardingRefused = true
+                  this.connectBridge(socket, bridge, owner)
+                } else socket.destroy()
+                channelOp.succeed()
+                return
+              }
               owner.own(stream)
               if (!owner.active() || socket.destroyed || !channelOp.active()) release(stream)
               else this.pipe(socket, stream)

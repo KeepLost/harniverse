@@ -190,7 +190,10 @@ it('contains verify and connect transport failures and retries after a lost loca
     f.observations.reverseFail = false
     await f.ctx.remoteHosts.connect({ id: host.id, secrets: { kind: 'password', password: 'one-use' } })
     f.controllers[2]!.abort()
-    expect((await f.ctx.remoteHosts.list())[0]?.error).toBe('remote-hosts: CONNECTION_LOST')
+    // A lost established connection is retried; with no stored login the retry settles on that diagnosis at once.
+    expect((await f.ctx.remoteHosts.list())[0]?.state).toBe('reconnecting')
+    await expect.poll(async () => (await f.ctx.remoteHosts.list())[0]?.error, { timeout: 8_000 }).toBe('remote-hosts: CREDENTIAL_REQUIRED')
+    expect((await f.ctx.remoteHosts.list())[0]?.state).toBe('error')
     await f.ctx.remoteHosts.connect({ id: host.id, secrets: { kind: 'password', password: 'one-use' } })
     expect(f.observations.opens).toHaveLength(4)
     await f.ctx.remoteHosts.disconnect(host.id)
