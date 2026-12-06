@@ -403,7 +403,7 @@ async resolveByPath(path: string): Promise<Workspace | undefined>
 
 Types: [SessionId](core.md)
 
-Source: [`packages/workspace/workspace/src/index.ts:167`](../../packages/workspace/workspace/src/index.ts)
+Source: [`packages/workspace/workspace/src/index.ts:202`](../../packages/workspace/workspace/src/index.ts)
 
 <a id="ctxworktrees--worktreeservice"></a>
 
@@ -455,7 +455,7 @@ Ask the composed providers what still runs for a session before it is archived. 
 'workspace/session-activity'( request: SessionActivityRequest, next: () => Promise<readonly SessionActivity[]>, ): Promise<readonly SessionActivity[]>
 ```
 
-Source: [`packages/workspace/workspace/src/index.ts:125`](../../packages/workspace/workspace/src/index.ts)
+Source: [`packages/workspace/workspace/src/index.ts:127`](../../packages/workspace/workspace/src/index.ts)
 
 <a id="workspacesession-stop--parallel"></a>
 
@@ -482,7 +482,7 @@ Stop a session's running work because the caller archived it with `stopActivity`
 'workspace/session-stop'(request: SessionActivityRequest): Promise<void> | void
 ```
 
-Source: [`packages/workspace/workspace/src/index.ts:144`](../../packages/workspace/workspace/src/index.ts)
+Source: [`packages/workspace/workspace/src/index.ts:146`](../../packages/workspace/workspace/src/index.ts)
 
 <a id="workspace-file-events"></a>
 

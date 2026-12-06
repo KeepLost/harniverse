@@ -2892,6 +2892,30 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     return operation
   }
 
+  /** The persistence listing in flight, shared by every caller that arrives before it settles. */
+  let coldListing: Promise<SessionHeader[]> | undefined
+
+  /**
+   * Join the persistence listing in flight, or start one: requests that arrive
+   * while a slow Host is still walking the Session tree read one walk. An
+   * aborted caller stops waiting; the walk it leaves keeps serving the others.
+   * @param persistence - the mounted persistence service.
+   * @param signal - the caller's cancellation.
+   * @returns the persisted Session headers.
+   */
+  function listCold(persistence: SessionPersistence, signal?: AbortSignal): Promise<SessionHeader[]> {
+    coldListing ??= persistence.list().finally(() => { coldListing = undefined })
+    const listing = coldListing
+    if (signal === undefined) return listing
+    return new Promise((resolve, reject) => {
+      const aborted = (): void => {
+        reject(signal.reason instanceof Error ? signal.reason : new Error('the persistence listing was aborted', { cause: signal.reason }))
+      }
+      signal.addEventListener('abort', aborted, { once: true })
+      void listing.then(resolve, reject).finally(() => { signal.removeEventListener('abort', aborted) })
+    })
+  }
+
   /**
    * Build the session.list baseline shared by listing and search visibility.
    * Attached sessions come from memory; servable cold sessions merge from
@@ -2914,7 +2938,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     const attached = new Set(items.map(item => item.sessionId))
     const persistence = ctx.get('sessionPersistence')
     if (persistence !== undefined) {
-      const cold = (await persistence.list(signal))
+      const cold = (await listCold(persistence, signal))
         .filter(meta => !attached.has(meta.id) && meta.cwd !== undefined && meta.origin === undefined)
       signal?.throwIfAborted()
       for (let offset = 0; offset < cold.length; offset += COLD_SUMMARY_BATCH_SIZE) {

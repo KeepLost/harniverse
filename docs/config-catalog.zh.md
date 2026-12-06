@@ -166,7 +166,7 @@ export type AcpPermissionMode = 'ask' | 'allow' | 'reject'
 
 Depends on: [`AcpProtocol`](../packages/acp/acp-client/src/index.ts)
 
-Source: [`packages/acp/agent-acp/src/index.ts:81`](../packages/acp/agent-acp/src/index.ts)
+Source: [`packages/acp/agent-acp/src/index.ts:86`](../packages/acp/agent-acp/src/index.ts)
 
 <a id="deepseek-aidsh-agent-default-model"></a>
 
@@ -668,7 +668,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/shell/bash-local/src/index.ts:60`](../packages/shell/bash-local/src/index.ts)
+Source: [`packages/shell/bash-local/src/index.ts:61`](../packages/shell/bash-local/src/index.ts)
 
 <a id="deepseek-aidsh-bash-sandbox"></a>
 
@@ -1320,7 +1320,7 @@ export interface GovernorHistoryConfig {
 }
 ```
 
-Source: [`packages/monitor/governor/src/types.ts:189`](../packages/monitor/governor/src/types.ts)
+Source: [`packages/monitor/governor/src/types.ts:209`](../packages/monitor/governor/src/types.ts)
 
 <a id="deepseek-aidsh-headless"></a>
 
@@ -1493,7 +1493,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/host/deepseek-chat-import/src/index.ts:38`](../packages/host/deepseek-chat-import/src/index.ts)
+Source: [`packages/host/deepseek-chat-import/src/index.ts:35`](../packages/host/deepseek-chat-import/src/index.ts)
 
 <a id="deepseek-aidsh-host-directory-picker-browse"></a>
 
@@ -1525,7 +1525,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/host/frontend-static/src/index.ts:28`](../packages/host/frontend-static/src/index.ts)
+Source: [`packages/host/frontend-static/src/index.ts:29`](../packages/host/frontend-static/src/index.ts)
 
 <a id="deepseek-aidsh-host-official-session-import"></a>
 
@@ -1719,7 +1719,7 @@ export interface DeepSeekCatalogModel {
 
 Depends on: [`ModelModality`](../packages/llm/llm/src/index.ts) · [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
 
-Source: [`packages/llm/llm-deepseek/src/index.ts:93`](../packages/llm/llm-deepseek/src/index.ts)
+Source: [`packages/llm/llm-deepseek/src/index.ts:94`](../packages/llm/llm-deepseek/src/index.ts)
 
 <a id="deepseek-aidsh-llm-pi-ai"></a>
 
@@ -1964,7 +1964,7 @@ type WithheldThinkingFormat = 'qwen-chat-template' | 'baseten'
 
 Depends on: `Api` (`@earendil-works/pi-ai`) · `CacheRetention` (`@earendil-works/pi-ai`) · `ChatTemplateKwargValue` (`@earendil-works/pi-ai`) · `Model` (`@earendil-works/pi-ai`) · `ModelThinkingLevel` (`@earendil-works/pi-ai`) · `OpenAICompletionsCompat` (`@earendil-works/pi-ai`) · [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts) · `ThinkingBudgets` (`@earendil-works/pi-ai`) · `Transport` (`@earendil-works/pi-ai`)
 
-Source: [`packages/llm/llm-pi-ai/src/config.ts:185`](../packages/llm/llm-pi-ai/src/config.ts)
+Source: [`packages/llm/llm-pi-ai/src/config.ts:231`](../packages/llm/llm-pi-ai/src/config.ts)
 
 <a id="deepseek-aidsh-llm-replay"></a>
 
@@ -2728,7 +2728,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/ptc-runtime/ptc-runtime-python/src/index.ts:24`](../packages/ptc-runtime/ptc-runtime-python/src/index.ts)
+Source: [`packages/ptc-runtime/ptc-runtime-python/src/index.ts:25`](../packages/ptc-runtime/ptc-runtime-python/src/index.ts)
 
 <a id="deepseek-aidsh-pwsh-local"></a>
 
@@ -2761,7 +2761,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/shell/pwsh-local/src/index.ts:61`](../packages/shell/pwsh-local/src/index.ts)
+Source: [`packages/shell/pwsh-local/src/index.ts:62`](../packages/shell/pwsh-local/src/index.ts)
 
 <a id="deepseek-aidsh-pwsh-sandbox"></a>
 
@@ -3079,7 +3079,7 @@ export interface Config {
 export type JsonlCompression = 'zstd' | 'none'
 ```
 
-Source: [`packages/session/session-persistence-jsonl/src/index.ts:173`](../packages/session/session-persistence-jsonl/src/index.ts)
+Source: [`packages/session/session-persistence-jsonl/src/index.ts:181`](../packages/session/session-persistence-jsonl/src/index.ts)
 
 <a id="deepseek-aidsh-session-persistence-sqlite"></a>
 
@@ -4214,7 +4214,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/hooks/tool-hooks/src/index.ts:69`](../packages/hooks/tool-hooks/src/index.ts)
+Source: [`packages/hooks/tool-hooks/src/index.ts:62`](../packages/hooks/tool-hooks/src/index.ts)
 
 <a id="deepseek-aidsh-tool-jobs"></a>
 
@@ -4664,7 +4664,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/workflow/tool-workflow/src/index.ts:40`](../packages/workflow/tool-workflow/src/index.ts)
+Source: [`packages/workflow/tool-workflow/src/index.ts:41`](../packages/workflow/tool-workflow/src/index.ts)
 
 <a id="deepseek-aidsh-tools"></a>
 
@@ -4700,7 +4700,7 @@ export interface Config {
 export type ToolPresentationMode = 'native' | 'code' | 'both'
 ```
 
-Source: [`packages/core/tools/src/index.ts:686`](../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:697`](../packages/core/tools/src/index.ts)
 
 <a id="deepseek-aidsh-typert-loader"></a>
 
@@ -4747,7 +4747,7 @@ export interface Config {
 export type ApprovalPolicy = 'ask' | 'never'
 ```
 
-Source: [`packages/interaction/user-approval/src/index.ts:178`](../packages/interaction/user-approval/src/index.ts)
+Source: [`packages/interaction/user-approval/src/index.ts:196`](../packages/interaction/user-approval/src/index.ts)
 
 <a id="deepseek-aidsh-vm-qemu-local"></a>
 
@@ -5120,6 +5120,25 @@ export interface Config {
 
 Source: [`packages/session/working-directory/src/types.ts:18`](../packages/session/working-directory/src/types.ts)
 
+<a id="deepseek-aidsh-workspace"></a>
+
+## `@deepseek-ai/dsh-workspace`
+
+Requires: `storageDomain` · `sessionPersistence`
+
+```ts config-catalog
+/** Workspace registry deployment policy. */
+export interface Config {
+  /**
+   * Maximum Session cwd resolutions (`realpath` and `stat`) in flight while the
+   * registry indexes Session headers. Defaults to 4.
+   */
+  readonly indexConcurrency?: number
+}
+```
+
+Source: [`packages/workspace/workspace/src/index.ts:160`](../packages/workspace/workspace/src/index.ts)
+
 <a id="deepseek-aidsh-worktree"></a>
 
 ## `@deepseek-ai/dsh-worktree`
@@ -5271,7 +5290,6 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@deepseek-ai/dsh-tool-subagent-control` — requires `tools` · `subagents` ([`packages/subagent/tool-subagent-control/src/index.ts`](../packages/subagent/tool-subagent-control/src/index.ts))
 - `@deepseek-ai/dsh-tool-worktree` — requires `tools` · `worktrees` ([`packages/workspace/tool-worktree/src/index.ts`](../packages/workspace/tool-worktree/src/index.ts))
 - `@deepseek-ai/dsh-user-questions` ([`packages/interaction/user-questions/src/index.ts`](../packages/interaction/user-questions/src/index.ts))
-- `@deepseek-ai/dsh-workspace` — requires `storageDomain` · `sessionPersistence` ([`packages/workspace/workspace/src/index.ts`](../packages/workspace/workspace/src/index.ts))
 - `@deepseek-ai/dsh-workspace-file-write` — requires `workspaceRegistry` · `fs` ([`packages/host/workspace-file-write/src/index.ts`](../packages/host/workspace-file-write/src/index.ts))
 
 ## Seam packages (not directly loadable)

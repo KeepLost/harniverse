@@ -24,6 +24,8 @@ DeepSeek Harness 的 Workspace 实体注册表（`ctx.workspaceRegistry`）：�
 
 创建和删除操作会在记录和顺序可能分叉之前，先持久化明确的待处理变更标记。启动时只补全该标记所指明的变更，随后清除标记；没有标记的顺序／表不一致仍属于来源不明的损坏，并会明确报错。删除后重新注册同一路径会生成新的 Workspace id，且不会自动重新接纳保留下来的会话。
 
+`indexConcurrency`（默认 `4`）限制注册表为已存储的 Session 头建立索引时同时在途的目录查询（`realpath` 与 `stat`）数量；每一轮索引对每个不同的 Session 目录只解析一次。
+
 ## 归档准入与会话活动
 
 注册表拥有归档准入，但不认识任何活动家族：每个提供方通过声明合并向开放的 `SessionActivityKindMap` 并入自己的键，并经注册表派发的两个 Cordis 事件之一上报。随附家族为 `turn`（API 代理）、`job`（本机任务注册表）、`subagent`（Subagent 运行时）与 `schedule`（调度器）；各提供方的 README 拥有其家族的计数口径与停止行为。渲染活动的消费方只能看到自己程序编译进的键，对其余键回退到通用描述。

@@ -8,6 +8,8 @@
 import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import { Context, Service } from '@deepseek-ai/cordis'
+import z from '@deepseek-ai/schemastery'
+import pLimit, { type LimitFunction } from 'p-limit'
 import type { SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import type { DomainGlobal, KvTable } from '@deepseek-ai/dsh-storage-domain'
@@ -151,6 +153,39 @@ interface BootstrapGroup {
   readonly newestAt: number
 }
 
+/** Default maximum Session cwd resolutions in flight while indexing headers. */
+const DEFAULT_INDEX_CONCURRENCY = 4
+
+/** Workspace registry deployment policy. */
+export interface Config {
+  /**
+   * Maximum Session cwd resolutions (`realpath` and `stat`) in flight while the
+   * registry indexes Session headers. Defaults to 4.
+   */
+  readonly indexConcurrency?: number
+}
+
+/** How one Session cwd resolved for the header index. */
+type SessionCwd =
+  | { readonly status: 'directory'; readonly path: string }
+  | { readonly status: 'invalid'; readonly reason: string }
+
+/**
+ * Canonicalize one Session cwd. Resolution never rejects: a cwd that fails
+ * `realpath` or `stat`, or names something other than a directory, is invalid.
+ */
+async function resolveSessionCwd(cwd: string): Promise<SessionCwd> {
+  try {
+    const path = await realpathNormalize(cwd)
+    if (!(await stat(path)).isDirectory()) {
+      return { status: 'invalid', reason: `cwd '${cwd}' is not a directory` }
+    }
+    return { status: 'directory', path }
+  } catch {
+    return { status: 'invalid', reason: `cwd '${cwd}' does not resolve` }
+  }
+}
+
 const sameIds = (left: readonly WorkspaceId[], right: readonly WorkspaceId[]): boolean =>
   left.length === right.length && left.every((id, index) => id === right[index])
 
@@ -167,10 +202,16 @@ const compareHeaders = (left: SessionHeader, right: SessionHeader): number =>
 export class WorkspaceRegistry extends Service {
   static inject = ['storageDomain', 'sessionPersistence']
 
+  static Config: z<Config, Required<Config>> = z.object({
+    indexConcurrency: z.natural().min(1).default(DEFAULT_INDEX_CONCURRENCY),
+  })
+
   private table?: KvTable<WorkspaceId, WorkspaceRecord>
   private global?: DomainGlobal<WorkspaceDomainState>
   private deletionGlobal?: DomainGlobal<WorkspaceDeletionDomainState>
   private state?: WorkspaceDomainState
+  /** Bounds Session cwd resolutions across concurrent header indexing. */
+  private readonly indexLimit: LimitFunction
   private readonly entities = new Map<WorkspaceId, WorkspaceEntity>()
   private readonly headers = new Map<SessionId, SessionHeader>()
   private readonly sessionPaths = new Map<SessionId, string>()
@@ -187,8 +228,13 @@ export class WorkspaceRegistry extends Service {
     },
   }
 
-  constructor(ctx: Context) {
+  /**
+   * @param ctx - the owning plugin context.
+   * @param config - header indexing deployment policy.
+   */
+  constructor(ctx: Context, config: Config = {}) {
     super(ctx, 'workspaceRegistry')
+    this.indexLimit = pLimit(WorkspaceRegistry.Config(config).indexConcurrency)
   }
 
   /** Open the domain, finish bootstrap when required, and rebuild the ordered cache. */
@@ -821,28 +867,36 @@ export class WorkspaceRegistry extends Service {
     await this.indexHeaders(headers)
   }
 
+  /**
+   * Index headers in order. Each distinct cwd resolves once per call, so the
+   * index observes one filesystem state per directory; nothing is retained
+   * after the call.
+   */
   private async indexHeaders(headers: readonly SessionHeader[]): Promise<void> {
-    for (const header of headers) await this.indexHeader(header)
+    const pending = new Map<string, Promise<SessionCwd>>()
+    for (const { cwd } of headers) {
+      if (cwd !== undefined && !pending.has(cwd)) pending.set(cwd, this.indexLimit(() => resolveSessionCwd(cwd)))
+    }
+    const resolved = new Map<string, SessionCwd>()
+    for (const [cwd, resolution] of pending) resolved.set(cwd, await resolution)
+    for (const header of headers) {
+      this.indexHeader(header, header.cwd === undefined ? undefined : resolved.get(header.cwd))
+    }
   }
 
-  private async indexHeader(header: SessionHeader): Promise<void> {
+  private indexHeader(header: SessionHeader, cwd: SessionCwd | undefined): void {
     this.headers.set(header.id, header)
     this.sessionPaths.delete(header.id)
-    if (header.cwd === undefined) {
+    if (cwd === undefined) {
       this.invalidSessionPaths.set(header.id, 'header has no cwd')
       return
     }
-    try {
-      const path = await realpathNormalize(header.cwd)
-      if (!(await stat(path)).isDirectory()) {
-        this.invalidSessionPaths.set(header.id, `cwd '${header.cwd}' is not a directory`)
-        return
-      }
-      this.sessionPaths.set(header.id, path)
+    if (cwd.status === 'directory') {
+      this.sessionPaths.set(header.id, cwd.path)
       this.invalidSessionPaths.delete(header.id)
-    } catch {
-      this.invalidSessionPaths.set(header.id, `cwd '${header.cwd}' does not resolve`)
+      return
     }
+    this.invalidSessionPaths.set(header.id, cwd.reason)
   }
 
   private async indexLiveSessions(): Promise<void> {

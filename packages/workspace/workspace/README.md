@@ -24,6 +24,8 @@ The entity/storage rationale lives in the [domain Agent Note](../../../.agents/n
 
 Create and delete persist an explicit pending-mutation marker before their record and order can diverge. Startup completes only the marked mutation, then clears the marker; an unmarked order/table mismatch remains unexplained corruption and fails loud. Deleting and re-registering the same path creates a fresh Workspace id and does not automatically re-adopt the retained Sessions.
 
+`indexConcurrency` (default `4`) caps the directory lookups (`realpath` and `stat`) in flight while the registry indexes stored Session headers; each indexing pass resolves every distinct Session directory once.
+
 ## Archive admission and session activity
 
 The registry owns archive admission and knows no activity family: each provider merges its own key into the open `SessionActivityKindMap` (declaration merging) and reports through one of two Cordis events the registry dispatches. The shipped families are `turn` (the API proxy), `job` (the local job registry), `subagent` (the Subagent runtime), and `schedule` (the scheduler); each provider's README owns what its family counts and how its stop behaves. A consumer rendering activities sees exactly the keys its program compiled and falls through to a generic description for any other.

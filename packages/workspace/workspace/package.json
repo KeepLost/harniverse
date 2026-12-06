@@ -46,6 +46,8 @@
     "@deepseek-ai/cordis": "workspace:^"
   },
   "dependencies": {
+    "@deepseek-ai/schemastery": "workspace:^",
+    "p-limit": "7.3.3",
     "zod": "^4.6.6"
   },
   "devDependencies": {

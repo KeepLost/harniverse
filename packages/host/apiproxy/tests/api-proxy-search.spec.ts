@@ -754,10 +754,9 @@ describe('session.search', () => {
     const ctx = await baseContext()
     const controller = new AbortController()
     const cold = Array.from({ length: 32 }, (_, index) => header(`cold-${index}`, `/cold-${index}`))
-    const list = vi.fn((signal?: AbortSignal) => {
-      expect(signal).toBe(controller.signal)
-      return Promise.resolve(cold)
-    })
+    // The listing is shared between concurrent callers, so it carries no single
+    // caller's signal; the caller's own cancellation still stops its cold-summary work below.
+    const list = vi.fn((_signal?: AbortSignal) => Promise.resolve(cold))
     let locateCalls = 0
     ctx.provide('sessionPersistence', {
       list,
