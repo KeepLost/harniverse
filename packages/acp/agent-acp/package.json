@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-agent-acp",
   "description": "ACP mode step driver: an agent whose turns are turns of an external Agent Client Protocol agent",
-  "version": "1.0.0-rc.3",
+  "version": "1.0.0-rc.4",
   "publishConfig": {
     "access": "public"
   },

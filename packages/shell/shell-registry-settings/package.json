@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-shell-registry-settings",
   "description": "Root settings namespace for the shell registry: registered shell entries plus the default sessions fall back to, exposed in-process for router probing and the session resolver",
-  "version": "1.0.0-rc.3",
+  "version": "1.0.0-rc.4",
   "publishConfig": {
     "access": "public"
   },

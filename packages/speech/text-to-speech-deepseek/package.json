@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-text-to-speech-deepseek",
   "description": "DeepSeek cloud speech synthesizer provider: one billed request per text segment over the credentials seam, streaming 24 kHz PCM",
-  "version": "1.0.0-rc.3",
+  "version": "1.0.0-rc.4",
   "publishConfig": {
     "access": "public"
   },

@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-tool-hooks",
   "description": "Model-facing hook installation, removal, and listing tools across session, workspace, and global scopes",
-  "version": "1.0.0-rc.3",
+  "version": "1.0.0-rc.4",
   "publishConfig": {
     "access": "public"
   },

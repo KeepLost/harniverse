@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-peer-protocol",
   "description": "Shared peer vocabulary: invite payload codec, home-anchored instance identity, and grant-name conventions",
-  "version": "1.0.0-rc.3",
+  "version": "1.0.0-rc.4",
   "type": "module",
   "license": "MIT",
   "publishConfig": {

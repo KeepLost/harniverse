@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-peer-app",
   "description": "One-shot peer pairing management app: invite, add, list, and forget paired instances",
-  "version": "1.0.0-rc.3",
+  "version": "1.0.0-rc.4",
   "type": "module",
   "license": "MIT",
   "dsh": {

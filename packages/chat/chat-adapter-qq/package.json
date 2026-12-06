@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-chat-adapter-qq",
   "description": "QQ official bot provider for the unified chat adapter registry: WebSocket gateway events, passive replies, and file transfer over fetch and ws",
-  "version": "1.0.0-rc.3",
+  "version": "1.0.0-rc.4",
   "publishConfig": {
     "access": "public"
   },
