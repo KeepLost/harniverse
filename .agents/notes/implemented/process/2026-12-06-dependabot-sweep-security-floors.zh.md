@@ -31,7 +31,7 @@ Status: implemented
 
 ## 后果
 
-十条告警随锁文件关闭：`cross-spawn` ×3、`dompurify` ×2、`minimatch` ×2、`ws`、`tar` GHSA-ph3c-p786-j4rp，以及 `glob` GHSA-qxr8-q827-836c。GHSA-c6wh-w8c3-cv3g 发布的范围是 `<= 14.0.5` 且无下界，因此 `glob` 7.2.3——在桌面打包链里只被 `@electron/asar` 与 `rimraf` 2 解析——可能让这一条继续开放；它从出厂代码不可达。二十条仅 8 线修复的 tar 告警因上述原因在构建工具链里保持开放，待 `node-gyp` 或 `app-builder-lib` 接受 tar 8 时移动。dependabot #316、#317、#332、#352、#354、#359 作为“经此处落地”关闭；#315、#318、#319 作为“暂缓”关闭，理由同上。CI 负责穷尽的道，包括实际运行 tar 7.5.24 的桌面打包与原生构建。
+十条告警随锁文件关闭：`cross-spawn` ×3、`dompurify` ×2、`minimatch` ×2、`ws`、`tar` GHSA-ph3c-p786-j4rp，以及 `glob` GHSA-qxr8-q827-836c。GHSA-c6wh-w8c3-cv3g 发布的范围是 `<= 14.0.5` 且无下界，因此 `glob` 7.2.3——在桌面打包链里只被 `@electron/asar` 与 `rimraf` 2 解析——可能让这一条继续开放；它从出厂代码不可达。dependabot #316、#317、#332、#352、#354、#359 作为“经此处落地”关闭；#315、#318、#319 作为“暂缓”关闭，理由同上。同日的[跟进笔记](2026-12-06-dependabot-major-updates-and-tar-dismissal.md)随后让三个暂缓的大版本落地、再移一次 minimatch 底线，并把 tar 与 glob 的通告按“仅构建期”dismiss。CI 负责穷尽的道，包括实际运行 tar 7.5.24 的桌面打包与原生构建。
 
 ## 测试
 
@@ -39,4 +39,4 @@ Status: implemented
 
 ## 相关
 
-override 体制的历史见 `pnpm-workspace.yaml` 注释；上一轮清扫见 [hono 底线笔记](2026-11-14-dependabot-sweep-hono-override.md)；本次清扫所供的候选版遵循[发版策略](../../../../docs/release-policy.md)。
+override 体制的历史见 `pnpm-workspace.yaml` 注释；上一轮清扫见 [hono 底线笔记](2026-11-14-dependabot-sweep-hono-override.md)；本次清扫遗留的事项由[同日跟进](2026-12-06-dependabot-major-updates-and-tar-dismissal.md)收尾；它所供的候选版遵循[发版策略](../../../../docs/release-policy.md)。

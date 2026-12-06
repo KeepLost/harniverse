@@ -38,10 +38,12 @@ overrides:
   # GHSA-g3hv-75wg-m249: minimatch 7.0.0–11.0.0 denial of service via
   # globparts amplification; GHSA-cf2h-pxjq-68xw / GHSA-c859-jr93-m5j4:
   # quadratic compile time for long wildcard patterns and an escape() whose
-  # output stops matching its literal input; reachable transitively through
-  # the electron-builder chain and test tooling — pin every resolution
-  # inside the vulnerable range to the fix.
-  'minimatch@>=7.0.0 <=11.0.7': '11.0.8'
+  # output stops matching its literal input; GHSA-3924-r96c-gp9w: a `__proto__`
+  # options key is scored like no options and so poisons the module-global
+  # matcher cache for later callers; reachable transitively through the
+  # electron-builder chain, test tooling, and the pi agents — pin every
+  # resolution inside the vulnerable range to the fix.
+  'minimatch@>=7.0.0 <=11.0.9': '11.0.10'
   # GHSA-3g3m-2fjr-6pw4: glob 9.0.0–14.0.1 AbortSignal cancellation bypass
   # allows post-timeout filesystem traversal; GHSA-qxr8-q827-836c /
   # GHSA-c6wh-w8c3-cv3g: an absolute `ignore` pattern is silently bypassed
@@ -229,7 +231,7 @@ minimumReleaseAgeExclude:
   - 'http-cache-semantics@4.3.0'
   # The releases fixing the minimatch and glob advisory families named at
   # their overrides above; pinned by those overrides.
-  - 'minimatch@11.0.8'
+  - 'minimatch@11.0.10'
   - 'glob@14.0.6'
   # The minimum releases fixing the cross-spawn, dompurify, and tar advisory
   # families named at their overrides above.
