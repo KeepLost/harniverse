@@ -20,7 +20,7 @@ Status: implemented
 
 ## Consequences
 
-PNG 传输放弃少量额外压缩收益，避免每次未缓存请求中的同步重压缩。其他静态资源类型保留各自的编码策略。[显式页面路由决策](2026-08-20-explicit-web-index-paths.md)与 [API 响应编码决策](../architecture/2026-08-23-api-response-encoding.md)继续独立适用；这条资源类型规则不取代其中任何一个。
+PNG 传输放弃少量额外压缩收益，避免每次未缓存请求中的同步重压缩。其他静态资源类型保留各自的编码策略；对 JS 与 CSS 而言，就是构建期生成的 `.br`/`.gz` 伴随文件，缺失时则异步按需压缩（见 [Host 响应性笔记](../architecture/2026-12-07-host-main-thread-responsiveness.md)）。[显式页面路由决策](2026-08-20-explicit-web-index-paths.md)与 [API 响应编码决策](../architecture/2026-08-23-api-response-encoding.md)继续独立适用；这条资源类型规则不取代其中任何一个。
 
 ## Verification
 

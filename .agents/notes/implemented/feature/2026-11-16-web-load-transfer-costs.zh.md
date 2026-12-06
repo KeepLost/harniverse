@@ -13,7 +13,7 @@ Status: implemented
 
 ## Decision
 
-- **压缩并按 rev 缓存插件 bundle**（`@deepseek-ai/dsh-client-modules`）。该路由现在解析表记录，把 bundle 一次读入 `EncodedArtifact`（`plain` + 异步填充的 `br`/`gzip`，即 Bootstrap 聚合所用的同一主线程外 `fillEncoding`），并以 Brotli 优先应答、带 `vary: accept-encoding`。`?rev=` 与组合行匹配的请求按定义即内容寻址（rev 就是 bundle 的 sha1 内容哈希），因此应答 `private, max-age=31536000, immutable`；rev 缺失或过期——手工抓取、HMR 重建进行中——保持 `no-cache`，不会钉住过期内容。工件按 `id\0rev` 保存在 FIFO 有界映射（96 项）中，HMR 世代更替而无无界增长。Source map 保持其 `no-cache` JSON 路径。
+- **压缩并按 rev 缓存插件 bundle**（`@deepseek-ai/dsh-client-modules`）。该路由现在解析表记录，把 bundle 一次读入 `EncodedArtifact`（`plain` + `br`/`gzip`，经 Bootstrap 聚合所用的同一主线程外 `fillEncoding` 填充；自 [Host 响应性笔记](../architecture/2026-12-07-host-main-thread-responsiveness.md)起两者都由按内容寻址的磁盘编码缓存填充），并以 Brotli 优先应答、带 `vary: accept-encoding`。`?rev=` 与组合行匹配的请求按定义即内容寻址（rev 就是 bundle 的 sha1 内容哈希），因此应答 `private, max-age=31536000, immutable`；rev 缺失或过期——手工抓取、HMR 重建进行中——保持 `no-cache`，不会钉住过期内容。工件按 `id\0rev` 保存在 FIFO 有界映射（96 项）中，HMR 世代更替而无无界增长。Source map 保持其 `no-cache` JSON 路径。
 - **壁纸下载迁移到 `GET /skins/wallpapers/<sha256>`**（`@deepseek-ai/dsh-host-skin-library`），位于与插件 bundle 路由相同的 Connection 信任栅栏与 `harniverse.observe` 准入之后。store 增加 `readWallpaperBytes`（同样的哈希与签名校验）；路由以 `private, max-age=31536000, immutable` 提供校验后的字节——替换壁纸得到新哈希即新 URL。`readWallpaper` Remote 与 `WallpaperContent` 类型删除：该路由是唯一下载面，`ui-skin` 直接抓取 `Blob`（其 `WallpaperUrlCache` 失去了 base64 解码步骤）。壁纸哈希设置保存在页面权威的设置存储中，因此从页面权威提供字节也让被选中的远程机器不再抹掉本地选择的背景。
 
 ## Alternatives considered

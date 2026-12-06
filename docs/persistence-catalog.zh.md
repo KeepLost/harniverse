@@ -484,7 +484,7 @@ Source: [`packages/acp/agent-acp/src/session.ts:65`](../packages/acp/agent-acp/s
 'feedback/record': { text: string }
 ```
 
-来源：[`packages/feedback/command-feedback/src/index.ts:62`](../packages/feedback/command-feedback/src/index.ts)
+来源：[`packages/feedback/command-feedback/src/index.ts:24`](../packages/feedback/command-feedback/src/index.ts)
 
 ### `goal/*`
 
@@ -519,7 +519,7 @@ Source: [`packages/acp/agent-acp/src/session.ts:65`](../packages/acp/agent-acp/s
 }
 ```
 
-来源：[`packages/monitor/governor/src/index.ts:56`](../packages/monitor/governor/src/index.ts)
+来源：[`packages/monitor/governor/src/index.ts:58`](../packages/monitor/governor/src/index.ts)
 
 ### `hook/*`
 
@@ -618,7 +618,7 @@ Source: [`packages/acp/agent-acp/src/session.ts:65`](../packages/acp/agent-acp/s
 'image/offload': ImageOffloadEventData
 ```
 
-来源：[`packages/compaction/image-offload-policy/src/types.ts:65`](../packages/compaction/image-offload-policy/src/types.ts)
+来源：[`packages/compaction/image-offload-policy/src/types.ts:79`](../packages/compaction/image-offload-policy/src/types.ts)
 
 ### `import/*`
 
@@ -744,7 +744,7 @@ Source: [`packages/acp/agent-acp/src/session.ts:65`](../packages/acp/agent-acp/s
 'plan/mode': { active: boolean }
 ```
 
-来源：[`packages/plan/plan-mode/src/index.ts:53`](../packages/plan/plan-mode/src/index.ts)
+来源：[`packages/plan/plan-mode/src/index.ts:54`](../packages/plan/plan-mode/src/index.ts)
 
 ### `request/*`
 
@@ -903,7 +903,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 
 类型：[SessionTitleLlmRequestEventData](subsystems/session-title.md)
 
-来源：[`packages/session/session-title-llm/src/index.ts:43`](../packages/session/session-title-llm/src/index.ts)
+来源：[`packages/session/session-title-llm/src/index.ts:45`](../packages/session/session-title-llm/src/index.ts)
 
 ### `session-shell/*`
 
@@ -919,7 +919,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 'session-shell/change': import('./types.ts').SessionShellChange
 ```
 
-来源：[`packages/shell/session-shell/src/index.ts:51`](../packages/shell/session-shell/src/index.ts)
+来源：[`packages/shell/session-shell/src/index.ts:68`](../packages/shell/session-shell/src/index.ts)
 
 ### `step/*`
 
@@ -975,7 +975,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 'supervision/mode': { mode: SupervisionMode; source?: 'delegation' }
 ```
 
-来源：[`packages/interaction/supervision/src/index.ts:35`](../packages/interaction/supervision/src/index.ts)
+来源：[`packages/interaction/supervision/src/index.ts:38`](../packages/interaction/supervision/src/index.ts)
 
 ### `todo/*`
 

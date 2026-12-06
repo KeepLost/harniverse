@@ -20,7 +20,7 @@ The [static frontend plugin](../../../../packages/host/frontend-static/README.md
 
 ## Consequences
 
-PNG transfers give up the small additional compression gain and avoid synchronous recompression on every uncached request. Other static asset types retain their encoding policy. The [explicit page-routing decision](2026-08-20-explicit-web-index-paths.md) and [API response encoding decision](../architecture/2026-08-23-api-response-encoding.md) remain independently applicable; neither is superseded by this asset-type rule.
+PNG transfers give up the small additional compression gain and avoid synchronous recompression on every uncached request. Other static asset types keep their own encoding policy, which for JS and CSS is a build-time `.br`/`.gz` sidecar or, failing that, asynchronous on-demand compression ([host responsiveness note](../architecture/2026-12-07-host-main-thread-responsiveness.md)). The [explicit page-routing decision](2026-08-20-explicit-web-index-paths.md) and [API response encoding decision](../architecture/2026-08-23-api-response-encoding.md) remain independently applicable; neither is superseded by this asset-type rule.
 
 ## Verification
 
