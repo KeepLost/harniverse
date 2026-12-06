@@ -345,12 +345,14 @@
         trustedHosts: !!js ctx.webStartup.trustedHosts
         trustedOrigins: !!js ctx.webStartup.trustedOrigins
 
-    # The client-plugin reload chain, always mounted: it is idle until a
-    # rebuild watcher (pnpm run dev:web) actually rewrites client bundles. It
-    # is a row rather than a child of web-runtime because its node half is a
+    # The client-plugin reload chain, mounted only beside a rebuild watcher
+    # (DSH_CLIENT_HMR=1 pnpm dsh web plus pnpm run dev:web): its bundle stat
+    # poll is development machinery, so an ordinary Host never runs it. It is
+    # a row rather than a child of web-runtime because its node half is a
     # client-side package, which a host-side bundle cannot import.
     - id: client-hmr
       name: '@deepseek-ai/dsh-client-hmr'
+      disabled: !!js "!process.env.DSH_CLIENT_HMR"
 
     # User-global rules editor seam: serves reads and version-checked writes
     # of the harness home's AGENTS.md to the settings panel. Home resolution

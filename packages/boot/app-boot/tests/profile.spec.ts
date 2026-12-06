@@ -12,6 +12,7 @@ import {
   composeEntries,
   healProfilesModuleFallback,
   initProfile,
+  installationClosure,
   loadProfile,
   PROFILE_PATCH_FILENAME,
   PROFILE_TEMPLATES,
@@ -257,6 +258,22 @@ describe('composeEntries', () => {
     expect(warnings.join('\n')).toContain('"missing"')
     // Default warn sink: skipped patches are silently dropped (boot repeats them).
     expect(composeEntries([[{ id: 'missing', config: {} }]])).toEqual([])
+  })
+})
+
+describe('installationClosure', () => {
+  it('walks an installation once per process', () => {
+    const anchor = stageInstallation({ 'plain-lib': {} })
+    const first = installationClosure(anchor)
+    // The installation grows afterwards; a running process keeps the closure it walked at boot.
+    const appManifest = JSON.parse(readFileSync(anchor, 'utf8')) as { dependencies: Record<string, string> }
+    appManifest.dependencies['late-dep'] = '0.0.0'
+    writeFileSync(anchor, JSON.stringify(appManifest))
+    mkdirSync(join(anchor, '..', 'node_modules', 'late-dep'), { recursive: true })
+    writeFileSync(join(anchor, '..', 'node_modules', 'late-dep', 'package.json'), JSON.stringify({ name: 'late-dep', version: '0.0.0' }))
+    expect(installationClosure(anchor)).toBe(first)
+    expect(first.has('late-dep')).toBe(false)
+    expect(installationClosure(stageInstallation({ 'late-dep': {} })).has('late-dep')).toBe(true)
   })
 })
 

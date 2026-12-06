@@ -10,7 +10,7 @@ Loader 的 `baseUrl` 是 profile 目录，所以 Node 查找裸插件名时最�
 
 ## Decision
 
-- `installationClosure(installAnchor)` 是“安装自带哪些包”的唯一定义：即 `healProfilesModuleFallback` 早已走过的、从应用 manifest 出发对 `dependencies` 与 `peerDependencies` 的 BFS，现在改为共用。每个条目记录包目录，以及其声明到达该包的那个 manifest。
+- `installationClosure(installAnchor)` 是“安装自带哪些包”的唯一定义：即 `healProfilesModuleFallback` 早已走过的、从应用 manifest 出发对 `dependencies` 与 `peerDependencies` 的 BFS，现在改为共用。每个条目记录包目录，以及其声明到达该包的那个 manifest。该遍历在进程生命周期内按安装锚点记忆化。
 - `boot` 与 `mountRootInclude` 接受 `installAnchor`。在没有 `bareModuleBaseUrl` 时，根 Include 对裸名称位于闭包内的行，先按配置项目的方式解析，若结果已是安装副本则沿用这一解析；落到另一份副本的行则以“到达该包的那个 manifest 所发起的 import”导入，因此加载的正是闭包解析到的那个副本。其余裸名称保留配置项目自身的解析。相对、绝对与 `cordis:` specifier 不受影响。只从 manifest 导入，会让 `pnpm dsh` 源码启动的行从 `lib/` 加载，而导入它们的包从 `src/` 加载；[后续修复](../bug-fix/2026-12-04-in-box-rows-share-the-importers-module-plane.md)记录了该缺陷以及关闭它的解析检查。
 - 封装打包的运行时（`bareModuleBaseUrl`）契约不变：宿主拥有完整的插件集合。
 - CLI 为独占组合传入 `INSTALL_ANCHOR`；共享组合仍像以前一样把锚点作为 `bareModuleBaseUrl` 传入。

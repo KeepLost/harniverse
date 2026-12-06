@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/api-gateway.md
-api-gateway.md: 6612508e40dad66387406f5466ce95410b090fad
-api-gateway.zh.md: f1aa6056bd018865b28e206a9e5a7ad4f4a29de2
+api-gateway.md: 102fc7e27ccdd655fa7699c5ac61203c26cb55f9
+api-gateway.zh.md: 9c1e09026d74aca93c2a79a5c35ee1e8ae4ee337

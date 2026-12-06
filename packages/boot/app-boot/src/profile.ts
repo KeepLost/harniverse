@@ -221,6 +221,9 @@ export interface InstalledPackage {
   readonly anchor: string
 }
 
+/** Closures walked so far, keyed by the installation anchor they were walked from. */
+const closures = new Map<string, ReadonlyMap<string, InstalledPackage>>()
+
 /**
  * The installation's resolvable dependency closure (BFS over `dependencies`
  * and `peerDependencies` from the app manifest), each package resolved from
@@ -228,12 +231,16 @@ export interface InstalledPackage {
  * (not just direct dependencies) is required for out-of-tree plugins: their
  * peer dependencies name Service Definition packages that the app reaches only
  * through its Service Provider packages. A declared-but-uninstalled
- * dependency is skipped.
+ * dependency is skipped. Walked once per anchor in a process: the module
+ * fallback healer and the host-resolved include both read this closure during
+ * boot, and a running process never sees its installation change.
  * @param installAnchor - absolute path of the dsh app's package.json.
  * @returns bare name → package; the first resolution of a name wins, matching
  * Node's own nearest-wins.
  */
 export function installationClosure(installAnchor: string): ReadonlyMap<string, InstalledPackage> {
+  const walked = closures.get(installAnchor)
+  if (walked !== undefined) return walked
   const packages = new Map<string, InstalledPackage>()
   const appManifest = JSON.parse(readFileSync(installAnchor, 'utf8')) as ProfileManifest
   /* v8 ignore next -- a real app manifest always declares its name */
@@ -253,6 +260,7 @@ export function installationClosure(installAnchor: string): ReadonlyMap<string, 
       queue.push({ anchor: manifestPath, manifest: JSON.parse(readFileSync(manifestPath, 'utf8')) as ProfileManifest })
     }
   }
+  closures.set(installAnchor, packages)
   return packages
 }
 

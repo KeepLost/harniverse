@@ -96,6 +96,7 @@ it('hot-reloads a real client-plugin source edit without refreshing the page', a
       world,
       {
         DEEPSEEK_API_KEY: 'keyless-hmr-no-call',
+        DSH_CLIENT_HMR: '1', // the reload chain is a development row
         DSH_HOME: join(world, '.dsh'),
       },
     ))
