@@ -127,24 +127,26 @@ function contextFromLogs(contents: readonly string[]): NormalizeContext {
   }
 }
 
-/** Canonicalize the one unordered pair emitted by concurrent child lifecycles. */
+/**
+ * Canonicalize the unordered adjacent pairs emitted by concurrent child lifecycles: the settled-subagent notice races
+ * the workflow run, so it may land before the run starts or after the first child has. Its canonical place is between
+ * the run start and that child.
+ */
 function canonicalizeAdvancedWorkflowEvents(events: readonly JsonObject[]): JsonObject[] {
   for (let index = 0; index < events.length - 1; index++) {
     const left = events[index]
     const right = events[index + 1]
     if (left === undefined || right === undefined) continue
-    const isPair = (left.type === 'agent/inbox/spliced' && right.type === 'tool-workflow/agent-start')
-      || (left.type === 'tool-workflow/agent-start' && right.type === 'agent/inbox/spliced')
-    if (!isPair) continue
+    const overtakesRunStart = left.type === 'agent/inbox/spliced' && right.type === 'tool-workflow/run-start'
+    const trailsAgentStart = left.type === 'tool-workflow/agent-start' && right.type === 'agent/inbox/spliced'
+    if (!overtakesRunStart && !trailsAgentStart) continue
     const leftSeq = typeof left.seq === 'number' ? left.seq : undefined
     const rightSeq = typeof right.seq === 'number' ? right.seq : undefined
     if (leftSeq === undefined || rightSeq === undefined) return [...events]
-    const first = left.type === 'agent/inbox/spliced' ? left : right
-    const second = left.type === 'agent/inbox/spliced' ? right : left
     return [
       ...events.slice(0, index),
-      { ...first, seq: Math.min(leftSeq, rightSeq) },
-      { ...second, seq: Math.max(leftSeq, rightSeq) },
+      { ...right, seq: Math.min(leftSeq, rightSeq) },
+      { ...left, seq: Math.max(leftSeq, rightSeq) },
       ...events.slice(index + 2),
     ]
   }
