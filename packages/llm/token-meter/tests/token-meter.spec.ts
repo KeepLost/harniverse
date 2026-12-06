@@ -1,8 +1,8 @@
-import { describe, expect, expectTypeOf, it } from 'vitest'
+import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { createUserMessage, CallId, createMessage } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, Message, TokenUsage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { Session, SessionId, canonicalHeader } from '@deepseek-ai/dsh-session'
+import SessionStore, { Session, SessionId, SESSION_FORMAT_VERSION, canonicalHeader } from '@deepseek-ai/dsh-session'
 import type { EpochHeader, SessionEvent } from '@deepseek-ai/dsh-session'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import type { TokenMeasurement, TokenMeterConfig } from '@deepseek-ai/dsh-token-meter'
@@ -688,5 +688,30 @@ describe('malformed replay and listener lifecycle', () => {
     activeMeter = ctx.tokenMeter
     expect(activeMeter.measure(session).logRevision).toBe(3)
     await secondFiber.dispose()
+  })
+})
+
+describe('catch-up reads', () => {
+  it('catches up one sequence at a time without materializing the event snapshot', () => {
+    const store = new Context()
+    void new SessionStore(store)
+    const session = store.sessions.create(SessionId('incremental-catch-up'))
+    appendSuccessfulCall(session, header('mock'))
+    const snapshot = vi.spyOn(Session.prototype, 'events', 'get')
+    try {
+      const measurement = new TokenMeter(new Context()).measure(session)
+      expect(measurement.logRevision).toBe(session.seq)
+      expect(snapshot).not.toHaveBeenCalled()
+    } finally {
+      snapshot.mockRestore()
+    }
+  })
+
+  it('names the missing history event of a windowed session', () => {
+    const id = SessionId('missing-history')
+    const tail: SessionEvent[] = [{ type: 'turn/end', seq: 1, time: 2, data: { turn: 1, reason: { kind: 'completed' } } }]
+    const session = Session.fromRestore(id, tail, { id, version: SESSION_FORMAT_VERSION, createdAt: 1 },
+      { firstSeq: 1, eventAt: () => undefined }, { nodes: [], replaceGeneration: 0 })
+    expect(() => new TokenMeter(new Context()).measure(session)).toThrow(`session "${id}" has no event at seq 0`)
   })
 })

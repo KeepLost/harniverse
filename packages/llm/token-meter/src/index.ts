@@ -172,9 +172,14 @@ export class TokenMeter extends Service {
       this.states.set(session, state)
     }
 
-    while (state.consumedEvents < session.events.length) {
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- contiguous session seqs index the durable log
-      const event = session.events[state.consumedEvents]!
+    // One absolute sequence at a time: the full snapshot copies the whole log
+    // once per append, which every streamed chunk pays.
+    const durableTail = session.seq
+    while (state.consumedEvents < durableTail) {
+      const event = session.eventAt(state.consumedEvents)
+      if (event === undefined) {
+        throw new Error(`session "${session.id}" has no event at seq ${state.consumedEvents}`)
+      }
       this._foldEvent(session, state, event)
       state.consumedEvents += 1
     }
@@ -294,10 +299,10 @@ export class TokenMeter extends Service {
       }
       seen.add(seq)
       // Session construction validates contiguous seqs, and the explicit
-      // earlier-than-assistant check above therefore guarantees existence.
-      const source = session.events[seq]
+      // earlier-than-assistant check above therefore guarantees existence:
+      // this pass already resolved every sequence below the current one.
       // oxlint-disable-next-line typescript/no-non-null-assertion
-      const sourceEvent = source!
+      const sourceEvent = session.eventAt(seq)!
       if (sourceEvent.type !== 'assistant/chunk') {
         throw new Error(`token meter: assistant/message at seq ${event.seq} source seq ${seq} is not assistant/chunk`)
       }
