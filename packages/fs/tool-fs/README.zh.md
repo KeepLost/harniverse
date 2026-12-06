@@ -26,6 +26,9 @@ await ctx.plugin(ToolFs)                                  // this package — re
 | `readMaxLineLength` | `2000` | 同一逻辑行进入续读前最多选择的 Unicode 码点数。 |
 | `readMaxBytes` | `40960` | 一次调用所选内容的最大 UTF-8 字节数（40 KiB）；溢出时返回精确续读游标。 |
 | `applyPatch` | `false` | 在 `edit` 旁注册 `apply_patch` 及其指引；`standard`、`code`、`cordis` 三个 agent 预设在其 `tool-fs` 行上开启。 |
+| `readOnly` | `false` | 只注册 `read` 与 `read_image`，不注册 `write`、`edit` 与 `apply_patch`；`orchestrator` agent 预设在其 `tool-fs` 行上开启。 |
+
+`readOnly` 是这套工具单独的只读一半：该行只注册 `read` 与 `read_image`，不注册 `write`、`edit` 或 `apply_patch`，因此在这样的预设上，模型无法经由此包改动文件。随附的 `orchestrator` 预设开启它，因为每一处改动都由它的子代理——而不是 agent 自己——完成。该开关属于这一行，所以加入该预设的进程内子代理会继承它；子代理需要写文件的预设会把它们送往另一个预设（[`childPreset`](../../subagent/tool-subagent/README.md)）。`applyPatch` 与 `readOnly` 并用是加载错误，因为补丁工具本身就是改动工具。
 
 ## 工具（schema 见[文件系统工具 schema Agent Note](../../../.agents/notes/implemented/feature/2026-06-17-filesystem-tool-schemas.md)）
 

@@ -17,6 +17,7 @@
 - `ctx.agentPresets.resolve(id?): Promise<AgentPreset>` 按 id 取一个 preset，缺省取 `defaultId`。没有任何根目录提供该 id 时抛错，并列出可用 id。损坏的 preset 照样解析——删除、读取与上报都需要这一行。
 - `ctx.agentPresets.mount(agentCtx, id?): Promise<AgentPreset>` 用一个 preset 组装一个 agent——确保其常驻挂载（并发去重）并把 agent 的 scope key 认父到它——返回该 preset 供调用方记录。对损坏的 preset 直接以发现时记下的原因拒绝，所以每种不可加载的形态都在加载器介入之前以同一方式失败。
 - `ctx.agentPresets.composeFrom(agentCtx, parentCtx): string | undefined` 让一个 agent 加入另一个 agent 已在运行的常驻组装，返回所加入的 preset id——父方未加入任何 preset 时返回 `undefined`，那是无 roster 的部署，不是错误。这是认父而非挂载，因此同步、且自身没有组装失败模式；调用方用错（上下文无 scope、agent 已加入过）仍会拒绝。
+- `ctx.agentPresets.joinStanding(agentCtx, key): string` 让一个 agent 同步加入 `standingKeyFor(id)` 已交付的常驻组装，返回所加入的 preset id。它服务于让子代理跑在另一个 preset 上的委派：调用方在子代理的创建窗口之前 await 挂载完成，并在窗口内绑定到那一个代际。无 scope 的上下文、已加入过 preset 的 agent，以及挂载尚未结算的 key 都会被拒绝。
 - `ctx.agentPresets.composedPreset(agentCtx): string | undefined` 某个**活着的** agent 正在运行的 preset，从其 scope 链读取而不是从其会话读取——对于持久化 header 尚在构建中的 agent，这是唯一能拿到的答案。
 - `ctx.agentPresets.standingKeyFor(id?): Promise<ScopeKey>` 没有 agent 的宿主读取方（冷读记录）解析 preset 注册所用的常驻 scope key；确保挂载而不启动任何 agent、会话或轮次。与 `mount()` 一样拒绝损坏的 preset。
 - `ctx.agentPresets.capabilityRecipes(id?): Promise<CapabilityDescriptor[]>` 直接从健康 Profile YAML 文件读取部署级顶层插件配方集合，包括声明的内置 Tool 成员、PTC presentation 的 `run_code` member 与 Persona 的 Profile 安全配置契约。传入 Profile 时使用该文件的原生选择、成员与配置默认值；省略 Profile 时表示显式的全局 override，不会把任意 Profile 的原生行合并为全局默认值；读取配方不会挂载任何插件。
@@ -42,6 +43,8 @@ subagent 的子 agent 通过 `composeFrom()` 加入其父方的常驻组装，�
 按 id 重新挂载父方的 preset 与认父有两处差别，且两处都要紧。父方启动后被编辑过的组装文件会把与父方历史所产出时**不同**的一个代际交给子 agent；而此后被删除的 preset 会让子 agent 直接失败，尽管其父方仍在正常运行。认父还是同步的，这正是进程内 subagent 驱动能够使用它的前提——它们在同步的创建窗口里组装子 agent。
 
 子 agent 会把所加入的 id 记在自己的持久化 header 上（见 [`dsh-subagent`](../../subagent/subagent/README.md)），因此冷读子 agent 的历史时重建的是它实际运行过的组装，而不是部署默认值。
+
+委派也可以改为点名子代理要跑的 preset。继续执行管理器在子代理的创建窗口之前 await `standingKeyFor(id)`，并在窗口内调用 `joinStanding()`，于是子代理跑在该 preset 当前的代际上，而父方保持自己的组装——`orchestrator` preset 正是这样把工作交给由 `standard` 组装的子代理的。子代理的 header 与描述符记录被点名的 preset，冷恢复时重新加入它（见 [dsh-subagent](../../subagent/subagent/README.md#continuable-children-and-activations)）。
 
 ### Session 实际运行的是哪个 Profile
 

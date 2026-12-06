@@ -26,6 +26,9 @@ All keys are optional; the defaults are the shipped read caps.
 | `readMaxLineLength` | `2000` | Maximum Unicode code points selected from one logical line before same-line continuation. |
 | `readMaxBytes` | `40960` | Maximum UTF-8 bytes across one call's selected content (40 KiB); overflow returns an exact continuation cursor. |
 | `applyPatch` | `false` | Register `apply_patch` and its guidance beside `edit`; the `standard`, `code`, and `cordis` agent presets set it on their `tool-fs` rows. |
+| `readOnly` | `false` | Register only `read` and `read_image`, leaving `write`, `edit`, and `apply_patch` out; the `orchestrator` agent preset sets it on its `tool-fs` row. |
+
+`readOnly` is the reading half of the suite on its own: the row registers `read` and `read_image` and none of `write`, `edit`, or `apply_patch`, so a model on such a preset cannot change a file through this package. The shipped `orchestrator` preset sets it because its subagents — not the agent itself — make every change. The switch belongs to the row, so an in-process child that joins the preset inherits it; a preset whose children must write sends them to another one ([`childPreset`](../../subagent/tool-subagent/README.md)). `applyPatch` beside `readOnly` is a load error, since the patch tool is a mutating tool.
 
 ## Tools (schemas per [the filesystem tool schemas Agent Note](../../../.agents/notes/implemented/feature/2026-06-17-filesystem-tool-schemas.md))
 

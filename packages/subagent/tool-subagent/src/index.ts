@@ -23,6 +23,10 @@ import type {
   SubagentRun,
 } from '@deepseek-ai/dsh-subagent'
 import type {} from '@deepseek-ai/dsh-system-prompt'
+// Type-only: make `ctx.get('agentPresets')` resolve to the preset roster. A
+// `childPreset` deployment needs that roster; the lookup stays optional so
+// every other composition loads without it.
+import type {} from '@deepseek-ai/dsh-agent-presets'
 
 export const name = 'tool-subagent'
 export const inject = ['tools', 'subagents', 'systemPrompt']
@@ -81,6 +85,14 @@ export interface Config {
    * budget belongs to the child runtime or its own deployment.
    */
   maxDepth?: number | 'provider-managed'
+  /**
+   * Agent preset id every child runs on instead of joining this agent's
+   * composition — how an agent with no development tools hands the work to
+   * children that have them. Requires the continuable lifecycle, the
+   * agent-presets roster, and a provider whose children start from a fresh
+   * context. An id the roster does not supply fails the first delegation.
+   */
+  childPreset?: string
   /** Expose parent-private `child_profile_define`. */
   enableChildProfileDefine?: boolean
   /** Expose parent-private `child_profile_list`. */
@@ -105,6 +117,7 @@ export const Config: z<Config> = z.object({
     deny: z.array(z.string()).default(undefined as unknown as string[]),
   }).default(undefined as unknown as { allow: string[]; deny: string[] }),
   maxDepth: z.union([z.natural().max(Number.MAX_SAFE_INTEGER), z.const('provider-managed' as const)]).default(3),
+  childPreset: z.string(),
   enableChildProfileDefine: z.boolean().default(false),
   enableChildProfileList: z.boolean().default(false),
 })
@@ -429,6 +442,18 @@ export function apply(ctx: Context, config: Config): void {
   }
   const backgroundEnabled = config.enableRunInBackground !== false
   const toolName = config.toolName ?? 'subagent'
+  const childPreset = config.childPreset
+  // Both are load-time facts: which lifecycle this instance runs, and whether
+  // the host composes the roster that resolves a preset id at all.
+  if (childPreset !== undefined) {
+    // oxlint-disable-next-line typescript/no-deprecated -- the retained legacy key decides which lifecycle this instance runs.
+    if (config.backgroundMode === 'one-shot') {
+      throw new Error('tool-subagent: `childPreset` requires the continuable lifecycle; remove `backgroundMode: \'one-shot\'`')
+    }
+    if (ctx.get('agentPresets') === undefined) {
+      throw new Error('tool-subagent: `childPreset` requires the agent-presets roster, which this host does not compose')
+    }
+  }
   // Mirror provider lifecycle because sibling load order and HMR replacement
   // can change provider availability while this fiber remains active.
   let disposeTool: (() => void) | undefined
@@ -440,6 +465,14 @@ export function apply(ctx: Context, config: Config): void {
       throw new Error(
         `tool-subagent: provider "${provider.name}" cannot enforce maxDepth (no depthLimit capability) — `
         + 'set maxDepth: \'provider-managed\' to leave the recursion budget to the provider',
+      )
+    }
+    // A child seeded with the parent's history would run the rest of that
+    // history under another preset's tools; the seam refuses it at the call.
+    if (childPreset !== undefined && provider.inheritsParentContext) {
+      throw new Error(
+        `tool-subagent: provider "${provider.name}" seeds children with the parent's history `
+        + `and cannot run them on childPreset "${childPreset}"`,
       )
     }
     const wording = providerWording(provider.inheritsParentContext)
@@ -537,6 +570,7 @@ export function apply(ctx: Context, config: Config): void {
           ...config.persona !== undefined ? { persona: config.persona } : {},
           ...config.toolFilter !== undefined ? { toolFilter: config.toolFilter } : {},
           ...maxDepth !== undefined ? { maxDepth } : {},
+          ...childPreset !== undefined ? { preset: childPreset } : {},
           ...childProfile !== undefined ? { childProfile } : {},
         }
 

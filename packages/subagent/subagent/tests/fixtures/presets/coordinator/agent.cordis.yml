@@ -1,0 +1,5 @@
+# The composition a coordinator runs on: one tool of its own and none of a worker's.
+- id: only
+  name: ../../plugins/preset-tool.js
+  config:
+    tool: coordinator_only

@@ -7,6 +7,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { boot, healProfilesModuleFallback, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import { provideCmdline } from '@deepseek-ai/dsh-cmdline'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { assembleContextFor } from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -23,7 +24,7 @@ import type { UserMcpServerConfig } from '@deepseek-ai/dsh-mcp-user-config'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-token-meter'
 import { RpcId } from '@deepseek-ai/dsh-host-apiproxy/api'
-import { HARNESS_IDENTITY } from '@deepseek-ai/dsh-system-prompt'
+import { HARNESS_IDENTITY, PERSONA_SECTION } from '@deepseek-ai/dsh-system-prompt'
 
 const CONFIG_DIR = fileURLToPath(new URL('../config/', import.meta.url))
 const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url))
@@ -198,7 +199,7 @@ describe('the shipped Web composition', () => {
   })
 
   it('executes the global /reset command through every shipped Profile', async () => {
-    for (const profile of ['standard', 'minimal', 'cordis', 'code', 'acp'] as const) {
+    for (const profile of ['standard', 'minimal', 'cordis', 'code', 'acp', 'orchestrator'] as const) {
       const handle = await ctx.agents.create({
         sessionId: SessionId(`preset-reset-${profile}-${randomUUID()}`),
         setup: agentCtx => ctx.agentPresets.mount(agentCtx, profile).then(() => undefined),
@@ -289,7 +290,7 @@ describe('the shipped Web composition', () => {
   it('supplies both shipped presets, and only those, from the system root', async () => {
     const listed = await ctx.agentPresets.list()
 
-    expect(listed.map(preset => preset.id).sort()).toEqual(['acp', 'code', 'cordis', 'minimal', 'standard'])
+    expect(listed.map(preset => preset.id).sort()).toEqual(['acp', 'code', 'cordis', 'minimal', 'orchestrator', 'standard'])
     expect(listed.every(preset => preset.trust === 'system')).toBe(true)
     expect(ctx.agentPresets.defaultId).toBe('standard')
   })
@@ -810,6 +811,108 @@ describe('a delegated child', () => {
     }
   })
 
+})
+
+describe('the orchestrator preset', () => {
+  /** Tools that run a command, change a file, or redefine the agent's own runtime. */
+  const DEVELOPMENT_TOOLS = [
+    'apply_patch', 'bash', 'cordis_run', 'create_worktree', 'edit', 'hook_add', 'job_output', 'pwsh', 'write',
+  ]
+  // The route only resolves the persona's `{{provider}}/{{model}}`; no request is sent.
+  const mountOrchestrator = (label: string) => ctx.agents.create({
+    sessionId: SessionId(`preset-${label}-${randomUUID()}`),
+    agentOptions: { provider: 'deepseek-official', model: 'deepseek-v4-flash' },
+    setup: agentCtx => ctx.agentPresets.mount(agentCtx, 'orchestrator').then(() => undefined),
+  })
+
+  it('gives the orchestrator no tool that does the work itself', async () => {
+    const handle = await mountOrchestrator('orchestrator')
+    try {
+      const names = toolNames(ctx, handle.agent)
+      expect(names.filter(name => DEVELOPMENT_TOOLS.includes(name))).toEqual([])
+      // The whole catalog, so that a tool joining the orchestrator is a reviewed change.
+      expect(names).toMatchInlineSnapshot(`
+        [
+          "artifact_read",
+          "ask_user_question",
+          "compaction_history_inspect",
+          "context_compact",
+          "exit_plan_mode",
+          "glob",
+          "grep",
+          "present",
+          "read",
+          "read_image",
+          "session_create",
+          "session_find",
+          "session_inspect",
+          "session_message",
+          "session_search",
+          "session_unload",
+          "skill",
+          "subagent",
+          "todo_write",
+          "web_fetch",
+          "web_search",
+        ]
+      `)
+      const prompt = await ctx.systemPrompt.assemble(assembleContextFor(handle.agent))
+      const doctrine = prompt.contexts.find(context => context.name === PERSONA_SECTION)?.text
+      // The doctrine is the orchestrator's whole behavior; it is pinned word for word.
+      expect(doctrine).toMatchInlineSnapshot(`
+        "You are the orchestrator, powered by {{provider}}/{{model}}. You coordinate the work; you do not do it yourself. You have no shell and no editor: you cannot run a command or change a file, and every change is made by a subagent you start. Subagents started through the subagent tool are complete coding agents with a shell, an editor, and this project's instructions.
+
+        Work in this order.
+
+        1. Understand the request. Establish what you can by reading and searching the repository; ask the user only for decisions that are theirs to make.
+        2. Plan. Record the breakdown with todo_write: one item per subagent task, naming the files or area each one owns.
+        3. Delegate. A subagent starts with none of this conversation, so its prompt states the goal, the files or area it owns, the constraints, what done means, and what to report back. Subagents that change files own separate scopes, because they share one working directory. Start independent subagents together in one message with mode async, then continue with work that does not depend on them.
+        4. Wait. When only waiting remains, end your turn: a finished subagent wakes you with its closing message. Never poll with session_inspect to learn whether a subagent has finished.
+        5. Verify. A subagent's word is not a check. Have a different subagent run the checks that prove the work — the tests, the build, the type check — and report what it ran and what it saw, or confirm the files yourself with read, glob, and grep. A failed check goes back to the responsible subagent as a session_message that says what failed. A subagent that cannot proceed inside its permissions says so; pass that to the user instead of working around it.
+        6. Report. Tell the user what was done, by which subagent, how it was verified, and what is left open or blocked. Never present a subagent's claim as your own verification."
+      `)
+    } finally {
+      await handle.dispose()
+    }
+  })
+
+  it('hands the subagents an orchestrator starts the development tools it lacks', async () => {
+    const composed = new Map<SessionId, string[]>()
+    const profiles = new Map<SessionId, string | undefined>()
+    ctx.on('agent/created', ({ agent }) => {
+      composed.set(agent.id, toolNames(ctx, agent))
+      profiles.set(agent.id, agent.session.header.agentProfile)
+    })
+
+    const handle = await mountOrchestrator('orchestrating-parent')
+    try {
+      const started = await ctx.tools.execute({
+        signal: new AbortController().signal,
+        callId: CallId('orchestrator-delegates'),
+        name: 'subagent',
+        arguments: { description: 'worker task', prompt: 'add the missing test' },
+        agent: handle.agent,
+      })
+
+      expect(started.isError).toBe(false)
+      const receipt = started.isError ? undefined : started.value
+      expect(receipt).toMatchObject({ mode: 'async' })
+      if (typeof receipt !== 'object' || receipt === null || Array.isArray(receipt)) {
+        throw new Error('expected an async invocation receipt')
+      }
+      const sessionId = receipt.sessionId
+      if (typeof sessionId !== 'string') throw new Error('expected a durable child session id')
+      const childId = SessionId(sessionId)
+      expect(composed.get(childId)).toEqual(expect.arrayContaining(['bash', 'edit', 'write']))
+      // The child's catalog is a superset of its orchestrator's: nothing the orchestrator can do is lost on the way down.
+      expect(composed.get(childId)?.filter(name => (composed.get(handle.agent.id) ?? []).includes(name)))
+        .toEqual(composed.get(handle.agent.id))
+      expect(profiles.get(childId)).toBe('standard')
+      expect(ctx.agentPresets.composedPreset(handle.agent.ctx)).toBe('orchestrator')
+    } finally {
+      await handle.dispose()
+    }
+  })
 })
 
 describe('a launcher that configures no writable root', () => {

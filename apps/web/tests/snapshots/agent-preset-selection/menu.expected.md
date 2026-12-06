@@ -6,3 +6,4 @@
   - menuitem "Minimal mode Two-tool coding agent with platform shell and str_replace_editor; internal automatic lossless compaction stays hidden."
   - menuitem "Creator mode Built for creating custom agent presets, with all Standard mode capabilities plus runtime inspection, plugin experiments, and preset-authoring guidance."
   - 'menuitem "ACP mode An external ACP agent takes every turn and Harniverse is only the frontend. A new session asks which agent to connect: Claude Code, Codex, Gemini CLI, or Antigravity."'
+  - menuitem "编排模式 只协调、不亲手开发的 Agent：没有 Shell 与编辑器，只读取、搜索、拆解、委派和验收，实际工作由运行在标准模式上的子代理完成。"

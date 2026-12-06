@@ -4139,6 +4139,9 @@ export interface Config {
   /** Register `apply_patch` and its guidance beside `edit`. Defaults to false; the `standard`, `code`, and `cordis`
    * agent presets set it on their `tool-fs` rows. */
   applyPatch?: boolean
+  /** Register only `read` and `read_image`, leaving `write`, `edit`, and `apply_patch` out. Defaults to false; the
+   * `orchestrator` agent preset sets it on its `tool-fs` row. */
+  readOnly?: boolean
 }
 ```
 
@@ -4498,6 +4501,14 @@ export interface Config {
    * budget belongs to the child runtime or its own deployment.
    */
   maxDepth?: number | 'provider-managed'
+  /**
+   * Agent preset id every child runs on instead of joining this agent's
+   * composition — how an agent with no development tools hands the work to
+   * children that have them. Requires the continuable lifecycle, the
+   * agent-presets roster, and a provider whose children start from a fresh
+   * context. An id the roster does not supply fails the first delegation.
+   */
+  childPreset?: string
   /** Expose parent-private `child_profile_define`. */
   enableChildProfileDefine?: boolean
   /** Expose parent-private `child_profile_list`. */
@@ -4507,7 +4518,7 @@ export interface Config {
 
 Depends on: [`AgentOptions`](subsystems/core.md)
 
-Source: [`packages/subagent/tool-subagent/src/index.ts:34`](../packages/subagent/tool-subagent/src/index.ts)
+Source: [`packages/subagent/tool-subagent/src/index.ts:38`](../packages/subagent/tool-subagent/src/index.ts)
 
 <a id="deepseek-aidsh-tool-subagent-oar"></a>
 

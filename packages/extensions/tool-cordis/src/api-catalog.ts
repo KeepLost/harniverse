@@ -163,6 +163,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['when `agentCtx` carries no scope, or has already joined a preset.'],
       },
       {
+        signature: 'joinStanding(agentCtx: Context, key: ScopeKey): string',
+        description: 'Join one agent to the standing composition standingKeyFor handed out, synchronously.\n\nA delegation that runs its child on another preset than its parent\'s cannot await inside the child\'s creation window, where a join must be installed. The caller therefore ensures the mount first — `await standingKeyFor(id)` — and binds to that exact generation here: the same plugin instances, tool registrations, and prompt sections every other agent on that generation runs on, and nothing mounted anew.\n\nOnly a key whose mount has settled is accepted. One from a mount still in flight would publish the agent before its composition exists, and one from a mount that failed would publish it on an empty scope.',
+        parameters: [{ name: 'agentCtx', description: 'the joining agent\'s scope context.' }, { name: 'key', description: 'the standing scope key an awaited {@link standingKeyFor} returned.' }],
+        returns: 'the preset id joined, for the caller to record.',
+        throws: ['when `agentCtx` carries no scope, when `key` is not the key of a settled standing mount, or when the agent already joined a preset.'],
+      },
+      {
         signature: 'composedPreset(agentCtx: Context): string | undefined',
         description: 'The preset one live agent runs on.\n\nRead from the live scope chain rather than from the session, so it answers for an agent whose session has not recorded a preset yet — a child agent whose durable header is being built from its parent\'s composition.',
         parameters: [{ name: 'agentCtx', description: 'the agent\'s scope context.' }],
@@ -5916,7 +5923,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ContinuableSubagentDescriptorData',
-    declaration: 'export interface ContinuableSubagentDescriptorData extends SubagentDescriptorBase {\n    readonly mode: \'continuable\';\n    readonly label: string;\n    readonly agentProvider?: string;\n    readonly agentModel?: string;\n    readonly persona?: string;\n    readonly toolFilter?: ToolRestriction;\n}',
+    declaration: 'export interface ContinuableSubagentDescriptorData extends SubagentDescriptorBase {\n    readonly mode: \'continuable\';\n    readonly label: string;\n    readonly agentProvider?: string;\n    readonly agentModel?: string;\n    readonly persona?: string;\n    readonly toolFilter?: ToolRestriction;\n    readonly preset?: string;\n}',
   },
   {
     name: 'CordisDynamicPackageId',
@@ -8272,7 +8279,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SubagentStartRequest',
-    declaration: 'export interface SubagentStartRequest {\n    readonly label?: string;\n    readonly prompt: ContentBlock[];\n    readonly parent: Agent;\n    readonly signal: AbortSignal;\n    readonly agentOptions?: AgentOptions;\n    readonly outputSchema?: ObjectJsonSchema;\n    readonly maxDepth?: number;\n    readonly toolFilter?: ToolRestriction;\n    readonly persona?: string;\n    readonly childProfile?: ResolvedChildProfile;\n}',
+    declaration: 'export interface SubagentStartRequest {\n    readonly label?: string;\n    readonly prompt: ContentBlock[];\n    readonly parent: Agent;\n    readonly signal: AbortSignal;\n    readonly agentOptions?: AgentOptions;\n    readonly outputSchema?: ObjectJsonSchema;\n    readonly maxDepth?: number;\n    readonly toolFilter?: ToolRestriction;\n    readonly persona?: string;\n    readonly preset?: string;\n    readonly childProfile?: ResolvedChildProfile;\n}',
   },
   {
     name: 'SubagentStopReason',

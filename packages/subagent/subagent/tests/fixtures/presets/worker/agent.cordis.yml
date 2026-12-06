@@ -1,0 +1,5 @@
+# The composition a delegated worker runs on when its delegation names this preset.
+- id: only
+  name: ../../plugins/preset-tool.js
+  config:
+    tool: worker_only

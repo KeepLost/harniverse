@@ -228,6 +228,74 @@ describe('composing a child agent from its parent', () => {
   })
 })
 
+describe('joining a child to a standing mount its delegation named', () => {
+  /** Create one agent joined inside its creation window to the key `standingKeyFor` handed out. */
+  async function childOn(ctx: Context, id: string, presetId: string): Promise<Agent> {
+    const standing = await ctx.agentPresets.standingKeyFor(presetId)
+    const handle = await ctx.agents.create({
+      sessionId: SessionId(id),
+      setup: (childCtx: Context) => void ctx.agentPresets.joinStanding(childCtx, standing),
+    })
+    return handle.agent
+  }
+
+  it('gives the child the named preset rather than its parent\'s', async () => {
+    const parent = await agentOn(ctx, 'sess-orchestrating-parent', 'minimal')
+
+    const child = await childOn(ctx, 'sess-named-child', 'standard')
+
+    expect(toolNames(ctx, parent)).toEqual(['beta'])
+    expect(toolNames(ctx, child)).toEqual(['alpha'])
+    expect(ctx.agentPresets.composedPreset(child.ctx)).toBe('standard')
+  })
+
+  it('composes nothing of its own: it binds to the mount its caller ensured', async () => {
+    await ctx.agentPresets.standingKeyFor('standard')
+    const before = livePresetMounts().length
+
+    const child = await childOn(ctx, 'sess-bound-child', 'standard')
+
+    expect(livePresetMounts()).toHaveLength(before)
+    expect(toolNames(ctx, child)).toEqual(['alpha'])
+  })
+
+  it('reports the preset id joined, for the durable header', async () => {
+    const standing = await ctx.agentPresets.standingKeyFor('standard')
+    let joined: string | undefined
+    const handle = await ctx.agents.create({
+      sessionId: SessionId('sess-reported-child'),
+      setup: (childCtx: Context) => { joined = ctx.agentPresets.joinStanding(childCtx, standing) },
+    })
+
+    expect(joined).toBe('standard')
+    expect(ctx.agentPresets.composedPreset(handle.agent.ctx)).toBe('standard')
+  })
+
+  it('refuses a scope key that is no settled standing mount', () => {
+    const scope = createScope(ctx, {})
+
+    expect(() => ctx.agentPresets.joinStanding(scope.ctx, {})).toThrow(/not a settled standing mount/)
+  })
+
+  it('refuses an unscoped context', async () => {
+    const standing = await ctx.agentPresets.standingKeyFor('standard')
+
+    expect(() => ctx.agentPresets.joinStanding(ctx, standing)).toThrow(/unscoped context/)
+  })
+
+  it('leaves no half-joined agent when the context already joined a preset', async () => {
+    const standing = await ctx.agentPresets.standingKeyFor('standard')
+    await expect(ctx.agents.create({
+      sessionId: SessionId('sess-twice-joined'),
+      setup: async (agentCtx: Context) => {
+        await ctx.agentPresets.mount(agentCtx, 'standard')
+        ctx.agentPresets.joinStanding(agentCtx, standing)
+      },
+    })).rejects.toThrow(/already bound to a parent/)
+    expect(ctx.agents.get(SessionId('sess-twice-joined'))).toBeUndefined()
+  })
+})
+
 describe('rejecting a composition that cannot be used', () => {
   it('refuses to mount into a context that carries no agent scope', async () => {
     await expect(ctx.agentPresets.mount(ctx, 'standard'))

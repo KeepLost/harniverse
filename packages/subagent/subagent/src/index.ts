@@ -767,6 +767,12 @@ export class SubagentRuntime extends Service {
    */
   async start(name: string, request: SubagentStartRequest): Promise<SubagentRun> {
     const provider = this.expectProvider(name)
+    if (request.preset !== undefined) {
+      throw new SubagentError(
+        'a one-shot subagent joins its parent\'s composition; name `preset` on the continuable lifecycle instead',
+        'UNSUPPORTED_CAPABILITY',
+      )
+    }
     const childProfile = request.childProfile
     this.assertCapabilities(provider, request)
     const effectiveMaxDepth = childProfile?.maxDepth ?? request.maxDepth
