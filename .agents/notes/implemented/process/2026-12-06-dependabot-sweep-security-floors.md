@@ -31,7 +31,7 @@ Thirty-one dependabot alerts were open on six packages — twenty-one on `tar`, 
 
 ## Consequences
 
-Ten alerts close with the lockfile: `cross-spawn` ×3, `dompurify` ×2, `minimatch` ×2, `ws`, `tar` GHSA-ph3c-p786-j4rp, and `glob` GHSA-qxr8-q827-836c. GHSA-c6wh-w8c3-cv3g is published as `<= 14.0.5` without a lower bound, so `glob` 7.2.3 — resolved only by `@electron/asar` and `rimraf` 2 in the desktop-packaging chain — may keep that one open; it is not reachable from shipped code. The twenty 8-only tar advisories stay open in build tooling for the reason recorded above and move when `node-gyp` or `app-builder-lib` accepts tar 8. Dependabot #316, #317, #332, #352, #354, and #359 close as landed here; #315, #318, and #319 close as deferred with the rationale above. CI owns the exhaustive lanes, including the desktop packaging and native builds that exercise tar 7.5.24.
+Ten alerts close with the lockfile: `cross-spawn` ×3, `dompurify` ×2, `minimatch` ×2, `ws`, `tar` GHSA-ph3c-p786-j4rp, and `glob` GHSA-qxr8-q827-836c. GHSA-c6wh-w8c3-cv3g is published as `<= 14.0.5` without a lower bound, so `glob` 7.2.3 — resolved only by `@electron/asar` and `rimraf` 2 in the desktop-packaging chain — may keep that one open; it is not reachable from shipped code. Dependabot #316, #317, #332, #352, #354, and #359 close as landed here; #315, #318, and #319 close as deferred with the rationale above. The same day's [follow-up note](2026-12-06-dependabot-major-updates-and-tar-dismissal.md) then lands the three deferred majors, moves the minimatch floor once more, and dismisses the tar and glob advisories as build-time-only. CI owns the exhaustive lanes, including the desktop packaging and native builds that exercise tar 7.5.24.
 
 ## Testing
 
@@ -39,4 +39,4 @@ The lockfile swaps exactly eight entries and nothing else (`@modelcontextprotoco
 
 ## Related
 
-The override regime's history lives in `pnpm-workspace.yaml` comments; the previous sweep is [the hono floor note](2026-11-14-dependabot-sweep-hono-override.md); the candidate this sweep feeds follows the [release policy](../../../../docs/release-policy.md).
+The override regime's history lives in `pnpm-workspace.yaml` comments; the previous sweep is [the hono floor note](2026-11-14-dependabot-sweep-hono-override.md); what this sweep left open is closed by [the same day's follow-up](2026-12-06-dependabot-major-updates-and-tar-dismissal.md); the candidate it feeds follows the [release policy](../../../../docs/release-policy.md).
