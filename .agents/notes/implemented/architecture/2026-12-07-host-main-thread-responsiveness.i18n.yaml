@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-07-host-main-thread-responsiveness.md
-2026-12-07-host-main-thread-responsiveness.md: f8e9f6326447ce77d897478141b74bd18e256807
-2026-12-07-host-main-thread-responsiveness.zh.md: 0b730b9e64e0dc7249450c16e958cb23d3cf2e89
+2026-12-07-host-main-thread-responsiveness.md: 8e10f0222af816bcd71c66d277080869ab78c133
+2026-12-07-host-main-thread-responsiveness.zh.md: 9580a933b9ccf266ef17873b31ae76b173812244

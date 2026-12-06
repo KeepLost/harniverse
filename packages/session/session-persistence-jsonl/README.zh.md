@@ -88,6 +88,6 @@ JSONL 存储不修改实时请求前缀。只有重建历史、当前 envelope �
 - **只加载已配置编码和当前 `SESSION_FORMAT_VERSION`（v0）**：更改压缩需要独立/全新根，或选择遗留原始 mode；预发布格式没有迁移。
 - **平铺文件存储布局不加载**：加载前使用独立根，或将预发布产物移入项目/会话目录布局。
 - **压缩文件不能直接按行读取**：使用后端加载；或在写入新根前选择 `compression: 'none'`，以便外部行 reader 使用。
-- **解码与解析仍在主线程**——切片限制了每个回合的时长，但工作本身没有移到 worker 线程。大于一个切片的单条 JSON 记录（超大工具输出）在一个回合内解析；`compression: 'none'` 日志、`decodeZstdArtifact` 与末帧截断恢复仍是一次同步解析。worker 线程解码器需要独立的构建入口，且主线程要付出结构化克隆反序列化的代价；可结合 governor 事件循环监测的实测再评估。
+- **解码与解析仍在主线程**——切片限制了每个回合的时长，但工作本身没有移到 worker 线程。大于一个切片的单条 JSON 记录（超大工具输出）在一个回合内解析；`compression: 'none'` 日志、`decodeZstdArtifact` 与末帧截断恢复仍是一次同步解析。在 55 MiB 日志上，worker 线程解码器原型没有带来主线程节省（结构化克隆反序列化的代价与 `JSON.parse` 相当），墙钟时间却翻倍；仅当 governor 事件循环监测显示恢复仍在拖垮 Host 时再重新评估。
 - **每会话一个活动 writer**：写入按会话目录由内核仲裁。第二个后端实例或进程写入同一会话时，会以 `SessionAlreadyOwnedError` 拒绝，直到持有者 retire、删除或进程死亡（见 [跨进程写租约](#cross-process-write-lease)）。卡死但存活的持有者会保留租约直到进程退出；在 POSIX 上手动移除 `session.lock` 会使其排他失效。
 - **POSIX 实体化需要硬链接支持**：第一次 append 使用 `link()`，使同 id 竞态失败，而不覆盖已提交日志；Windows 使用无替换 write-through rename。
