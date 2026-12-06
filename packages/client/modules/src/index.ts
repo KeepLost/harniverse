@@ -26,13 +26,13 @@ import { readFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
-import { brotliCompress, gzip } from 'node:zlib'
 import { Service } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { WebBootEntry, WebBootGraph } from './client/manifest.ts'
+import { encoded } from './encoding-cache.ts'
 
 export type {
   BootManifest, BootModuleRow, BootPluginRow, WebBootEntry, WebBootGraph,
@@ -379,11 +379,15 @@ export class ClientModuleRegistry extends Service {
     }
   }
 
-  /** Fill one artifact's wire encodings off the main thread. */
+  /**
+   * Fill one artifact's wire encodings off the main thread. Each encoding is
+   * the stored encoding of exactly these bytes, or a compression that is
+   * stored for the next start.
+   */
   private fillEncoding(artifacts: Map<string, EncodedArtifact>, key: string, artifact: EncodedArtifact): void {
-    const settle = (kind: 'br' | 'gzip', error: Error | null, body?: Buffer): void => {
+    const settle = (kind: 'br' | 'gzip', error: unknown, body?: Buffer): void => {
       if (error !== null || body === undefined) {
-        this.ctx.logger.warn(`client-modules: bootstrap ${kind} compression failed; the route keeps serving the plain body (${String(error ?? 'no output')})`)
+        this.ctx.logger.warn(`client-modules: bootstrap ${kind} compression failed; the route keeps serving the plain body`, error)
         return
       }
       /* v8 ignore next 2 -- a fill can only land after its key changed when two
@@ -392,8 +396,14 @@ export class ClientModuleRegistry extends Service {
       if (artifacts.get(key) !== artifact) return
       artifact[kind] = body
     }
-    brotliCompress(artifact.plain, (error, body) => { settle('br', error, body) })
-    gzip(artifact.plain, (error, body) => { settle('gzip', error, body) })
+    for (const kind of ['br', 'gzip'] as const) {
+      encoded(artifact.plain, kind, (error) => {
+        this.ctx.logger.warn(`client-modules: a ${kind} encoding was compressed but could not be stored for the next start (${String(error)})`)
+      }).then(
+        (body) => { settle(kind, null, body) },
+        (error: unknown) => { settle(kind, error) },
+      )
+    }
   }
 
   private notifyGraphChanged(): void {

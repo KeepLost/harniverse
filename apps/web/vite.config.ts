@@ -1,4 +1,7 @@
+import { readFile, writeFile } from 'node:fs/promises'
+import { extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { brotliCompressSync, gzipSync } from 'node:zlib'
 import { defineConfig } from 'vite'
 import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -23,6 +26,41 @@ function clientDocumentTitle(): Plugin {
       return html.replace(`<title>${DEFAULT_CLIENT_TITLE}</title>`, `<title>${title}</title>`)
     },
   }
+}
+
+/**
+ * Write Brotli and gzip siblings (`<asset>.br`, `<asset>.gz`) beside every
+ * built script and stylesheet. The Host's static fallback serves such a
+ * sibling as the asset's transport encoding, so a slow Host never compresses
+ * its shell on the request path.
+ *
+ * Each sibling is compressed from the file as written, never from
+ * `generateBundle` output: Vite prepends the preload dependency map and
+ * appends source-map comments and CSS markers after plugin hooks, and a
+ * sibling that decoded to anything but the written bytes would break the
+ * asset for every browser that offers Brotli or gzip.
+ */
+function precompressAssets(): Plugin {
+  return {
+    name: 'harniverse-client-precompress-assets',
+    apply: 'build',
+    async writeBundle(options, bundle) {
+      // A build that only generates output in memory has no files to compress.
+      if (options.dir === undefined) return
+      for (const fileName of Object.keys(bundle)) {
+        if (!isPrecompressible(fileName)) continue
+        const source = await readFile(join(options.dir, fileName))
+        await writeFile(join(options.dir, `${fileName}.br`), brotliCompressSync(source))
+        await writeFile(join(options.dir, `${fileName}.gz`), gzipSync(source))
+      }
+    },
+  }
+}
+
+/** Whether a built file is a hashed script or stylesheet under `assets/`. */
+function isPrecompressible(fileName: string): boolean {
+  const extension = extname(fileName)
+  return fileName.startsWith('assets/') && (extension === '.js' || extension === '.css')
 }
 
 /** Fail before a Vite dev or preview server can expose the boot-manifest-free shell. */
@@ -107,7 +145,7 @@ function npmPackageOf(id: string): string | undefined {
 }
 
 export default defineConfig({
-  plugins: [rejectStandaloneServe(), clientDocumentTitle(), react()],
+  plugins: [rejectStandaloneServe(), clientDocumentTitle(), precompressAssets(), react()],
   build: {
     sourcemap: true,
     rollupOptions: {
