@@ -562,7 +562,8 @@ describe('client bundle activation', () => {
     expect(brotliDecompressSync(body).equals(plain)).toBe(true)
     expect(compression.calls).toBe(compressionsBefore + 1)
     expect(storeFailure).toHaveBeenCalledOnce()
-    expect(String(storeFailure.mock.calls[0]?.[0])).toContain('EISDIR')
+    // POSIX reports a rename over a directory as EISDIR; Windows reports EPERM.
+    expect(String(storeFailure.mock.calls[0]?.[0])).toMatch(/\b(?:EISDIR|EPERM)\b/)
   })
 
   it('treats a compression that returns no body as a failed encoding', async () => {
