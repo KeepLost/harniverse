@@ -8,7 +8,6 @@
 import { createHash } from 'node:crypto'
 import { createServer, type IncomingMessage, type IncomingHttpHeaders, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 
@@ -381,8 +380,7 @@ export class OAuthFixture {
     server.registerTool('ping', { description: 'Replies pong.', inputSchema: {} }, async () => ({ content: [{ type: 'text', text: 'pong' }] }))
     const transport = new StreamableHTTPServerTransport({})
     response.on('close', () => { void transport.close(); void server.close() })
-    // The SDK types its optional transport callbacks without `| undefined`; the SDK built the object.
-    await server.connect(transport as Transport)
+    await server.connect(transport)
     await transport.handleRequest(request, response)
   }
 }

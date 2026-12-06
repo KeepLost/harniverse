@@ -16,6 +16,7 @@ Status: implemented
 - **cross-spawn 落在 7.1.2，而非最低修复版 7.1.1。** 7.1.2 还恢复了批处理文件在 `%~dp0` 下看到自己所在目录的能力——7.1.0 对 `PATH` 上找到的 shim（例如 Gradle 的）破坏了这一点，一个在 Windows 上派生命令 shim 的 agent 会继承这个回归。
 - **tar 留在 7 线。** 二十一条 tar 告警里有二十条只在 8.x 修复，而 tar 8 是一套新 API——回调与 Node.js 流被移除，`Parser`、`Pack`、`Unpack` 不再是流——仅有的两个消费者却仍声明 `^7`：`node-gyp` 12.4.0 在发版说明所记载的源码安装过程中解压 Node 头文件，`app-builder-lib` 26.15.7 在桌面打包内部解压；两者最新的发布（`node-gyp` 13.1.0、`app-builder-lib` 26.18.0）也是如此。本次清扫取 7.5.24——它关闭 GHSA-ph3c-p786-j4rp——其余二十条保持开放，直到某个消费者的发布接受 tar 8。
 - **三个兼容的 dependabot 升级落地：**`@modelcontextprotocol/sdk` 1.32.0 → 1.32.2，落在 `mcp-client`、`ssh` 与钉版（#316）；`smol-toml` 1.9.0 → 1.9.1，落在根清单与钉版（#317）；`actions/setup-python` 6.3.0 → 7.1.0，落在 `ci.yml`、`build-exe-for-python-sdk.yml` 与 `python-release.yml`（#332）。
+- **MCP SDK 的升级移除三处类型断言。** 1.32.2 用 `| undefined` 为传输层的可选回调标注类型，客户端传输工厂与两个服务器 fixture 此前为 `exactOptionalPropertyTypes` 不匹配而保留的 `as Transport` 断言随之删除；全仓库的类型感知 lint 现在会拒绝它们。
 - **三个大版本暂缓，无一因为缺陷：**`immer` 10 → 11.2.9（#319）重写了终结流程，并在客户端 store 里默认开启宽松迭代；`@anthropic-ai/sdk` 0.93 → 1.5.0（#315）跨过 Claude Code 提供方的 0.x 边界，需要真实提供方验证；`@openai/codex` 0.147 → 0.166（#318）移动了适配器对话的 Codex app-server，需要原生 Codex 测试。三者都不带告警，因此各自属于一次单独的、经充分验证的改动，而不是候选版清扫。
 
 ## 备选方案
@@ -34,7 +35,7 @@ Status: implemented
 
 ## 测试
 
-锁文件恰好替换八个条目，别无其他（`@modelcontextprotocol/sdk`、`cross-spawn`、`dompurify`、`glob`、`minimatch`、`smol-toml`、`tar`、`ws`）。对解析到被移动依赖的九个包，加上发版与声明清单脚本，跑聚焦 vitest：97 个文件、1523 个测试；唯一的失败——`remote-hosts` 的 `continuity.spec.ts`，在两个并行 worker 下的一次八秒重连轮询——单独运行三次三次通过，随所在包在单 worker 下（20 个文件、97 个测试）通过。`verify-third-party-notices`、`verify-mermaid`（经 mermaid 的 dompurify）、`verify-package-invariants`、`verify-dsh-package-licenses`、`typecheck` 与 `build:lib:host` 均为绿；构建出的 `subagent-oar` bundle 解析到 `cross-spawn` 7.1.2；`node-gyp install` 经 tar 7.5.24 下载并解压 Node 24.14.0 头文件。
+锁文件恰好替换八个条目，别无其他（`@modelcontextprotocol/sdk`、`cross-spawn`、`dompurify`、`glob`、`minimatch`、`smol-toml`、`tar`、`ws`）。对解析到被移动依赖的九个包，加上发版与声明清单脚本，跑聚焦 vitest：97 个文件、1523 个测试；唯一的失败——`remote-hosts` 的 `continuity.spec.ts`，在两个并行 worker 下的一次八秒重连轮询——单独运行三次三次通过，随所在包在单 worker 下（20 个文件、97 个测试）通过。`verify-third-party-notices`、`verify-mermaid`（经 mermaid 的 dompurify）、`verify-package-invariants`、`verify-dsh-package-licenses`、`typecheck` 与 `build:lib:host` 均为绿；构建出的 `subagent-oar` bundle 解析到 `cross-spawn` 7.1.2；`node-gyp install` 经 tar 7.5.24 下载并解压 Node 24.14.0 头文件。移除断言后重跑 `mcp-client` 与 `ssh`：23 个文件、359 个测试，三个被改动的文件通过类型感知 lint。
 
 ## 相关
 
