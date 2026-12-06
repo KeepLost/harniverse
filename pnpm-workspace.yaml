@@ -36,22 +36,36 @@ overrides:
   # consumers) — pin every resolution inside the vulnerable range to the fix.
   '@hono/node-server@>=2.0.0 <2.1.6': '2.1.7'
   # GHSA-g3hv-75wg-m249: minimatch 7.0.0–11.0.0 denial of service via
-  # globparts amplification; reachable transitively through the
-  # electron-builder chain and test tooling — pin every resolution inside
-  # the vulnerable range to the fix.
-  'minimatch@>=7.0.0 <11.0.1': '11.0.1'
+  # globparts amplification; GHSA-cf2h-pxjq-68xw / GHSA-c859-jr93-m5j4:
+  # quadratic compile time for long wildcard patterns and an escape() whose
+  # output stops matching its literal input; reachable transitively through
+  # the electron-builder chain and test tooling — pin every resolution
+  # inside the vulnerable range to the fix.
+  'minimatch@>=7.0.0 <=11.0.7': '11.0.8'
   # GHSA-3g3m-2fjr-6pw4: glob 9.0.0–14.0.1 AbortSignal cancellation bypass
-  # allows post-timeout filesystem traversal; declared via
+  # allows post-timeout filesystem traversal; GHSA-qxr8-q827-836c /
+  # GHSA-c6wh-w8c3-cv3g: an absolute `ignore` pattern is silently bypassed
+  # when `root`/`cwd` contains braces; declared via
   # @modelcontextprotocol/server-filesystem (mcp-client tests) — pin every
   # resolution inside the vulnerable range to the fix.
-  'glob@>=9.0.0 <=14.0.1': '14.0.2'
+  'glob@>=9.0.0 <=14.0.5': '14.0.6'
+  # GHSA-ghv9-86vm-4v8m / GHSA-m6qr-m48x-3xhh / GHSA-w3gc-668g-rf8f:
+  # cross-spawn 7.0.0–7.1.1 — Windows command injection when spawning batch
+  # files or a command that is not a plain program name or path, and
+  # argument injection via backslashes before a double quote; reached
+  # through the embedded OAR runtime, the pi agents, eslint, and the
+  # electron-builder chain — pin every resolution inside the vulnerable
+  # range to the fix. 7.1.2 also restores a batch file's own directory
+  # under `%~dp0`, which 7.1.0 had broken for Gradle-style shims.
+  'cross-spawn@>=7.0.0 <7.1.2': '7.1.2'
   '@deepseek-ai/cosmokit': 'link:vendor/cosmokit'
   '@deepseek-ai/schemastery': 'link:vendor/schemastery'
   # GHSA-22jm-h49p-29qw / GHSA-6prh-2h8m-c8cw / GHSA-rvq5-wwqv-78pq
   # (CVE-2026-111767/111769/111771): @modelcontextprotocol/sdk < 1.32.0
   # SSTI in tool descriptions and two request-forgery vectors; declared by
   # mcp-client and ssh plus transitive consumers — pin every resolution.
-  '@modelcontextprotocol/sdk': '1.32.0'
+  # The pin follows the manifests' compatible bumps: 1.32.2 (dependabot #316).
+  '@modelcontextprotocol/sdk': '1.32.2'
   # GHSA-698v-4r3x-3vcv / GHSA-587h-7wmj-h5pm / GHSA-r825-w8mm-5pxw
   # (CVE-2026-112943/112942/112944): vite 8.0.0–8.1.5 — dev-server fs
   # exposure and request-smuggling in proxy mode; only the vitest chain
@@ -82,9 +96,11 @@ overrides:
   dayjs: '1.11.23'
   # GHSA-c6gr-qvv4-5v3f / GHSA-cg2g-xh64-v4q7 / GHSA-mrv2-3pqr-j5jr:
   # dompurify <= 3.4.16 — SAFE_FOR_TEMPLATES and IN_PLACE sanitizer bypasses
-  # plus an SMIL href guard skip; mermaid and vitepress chains resolve the
-  # vulnerable line.
-  dompurify: '3.4.17'
+  # plus an SMIL href guard skip; GHSA-qm7q-q8h9-jg8q / GHSA-hrxw-jjj6-2g2j:
+  # a nested <form> and orphaned end tags reassemble a template expression
+  # when the sanitized output is reparsed; mermaid and vitepress chains
+  # resolve the vulnerable line.
+  dompurify: '3.5.0'
   # GHSA-rxp7-6hxx-x8q5: ip-address <= 10.7.3 quadratic zone-identifier
   # matching stalls the process; transitive under express-rate-limit,
   # mcp-client, ssh, and subagent packages.
@@ -112,8 +128,16 @@ overrides:
   # affected, and the 0.16 line pulled in by mermaid and
   # micromark-extension-math has no patch release — collapse to one version.
   katex: '0.18.2'
-  # GHSA-r4xh-jqrq-34v2: quadratic parse() in smol-toml <= 1.8.0.
-  smol-toml: '1.9.0'
+  # GHSA-r4xh-jqrq-34v2: quadratic parse() in smol-toml <= 1.8.0. The pin
+  # follows the root manifest's compatible bump: 1.9.1 (dependabot #317).
+  smol-toml: '1.9.1'
+  # GHSA-ph3c-p786-j4rp: tar 7.0.0–7.5.23 — a non-finite PAX size bypasses
+  # validation and drops extraction entries; transitive under node-gyp
+  # (native builds) and app-builder-lib (desktop packaging) — pin every
+  # resolution inside the vulnerable range to the fix. The other open tar
+  # advisories are fixed only on the 8 line, whose rewritten API neither
+  # consumer accepts yet (both declare ^7); this stays on the last 7 release.
+  'tar@>=7.0.0 <7.5.24': '7.5.24'
   # CVE-2026-93749 (GHSA-68fv-2mgg-jv7q): source-map-js < 1.2.2, reached
   # through postcss and the Vue compiler (build time only).
   source-map-js: '1.2.2'
@@ -152,6 +176,13 @@ overrides:
   # vite copy — a split (6.4.4 vs 6.4.5) makes their ViteDevServer types
   # structurally incompatible in .vitepress/config.ts.
   'vitepress>vite': '6.4.5'
+  # GHSA-37g9-w4hg-h9qr: ws >= 8.0.0 < 8.23.0 — a peer that floods Ping
+  # frames while stopping reads buffers the automatic Pong responses until
+  # the process runs out of memory; declared directly by the websocket
+  # packages and resolved as the optional @google/genai backend's peer —
+  # pin every resolution below the fix to the release the manifests resolve,
+  # so the workspace carries one ws copy.
+  'ws@>=8.0.0 <8.23.1': '8.23.1'
 
 peerDependencyRules:
   allowedVersions:
@@ -196,10 +227,15 @@ minimumReleaseAgeExclude:
   # The only release fixing CVE-2026-93748 (GHSA-ch52-4w7c-c8xp) in the
   # desktop-packaging-only cacheable-request chain; pinned by the override above.
   - 'http-cache-semantics@4.3.0'
-  # The only releases fixing GHSA-g3hv-75wg-m249 (minimatch) and
-  # GHSA-3g3m-2fjr-6pw4 (glob); pinned by the overrides above.
-  - 'minimatch@11.0.1'
-  - 'glob@14.0.2'
+  # The releases fixing the minimatch and glob advisory families named at
+  # their overrides above; pinned by those overrides.
+  - 'minimatch@11.0.8'
+  - 'glob@14.0.6'
+  # The minimum releases fixing the cross-spawn, dompurify, and tar advisory
+  # families named at their overrides above.
+  - 'cross-spawn@7.1.2'
+  - 'dompurify@3.5.0'
+  - 'tar@7.5.24'
   - node-addon-native-custom-loader@0.1.4
   - node-addon-require-builtin-darwin-arm64@0.1.4
   - node-addon-require-builtin-darwin-x64@0.1.4
@@ -210,7 +246,7 @@ minimumReleaseAgeExclude:
   - node-addon-require-builtin-win32-x64-msvc@0.1.4
   - node-addon-require-builtin@0.1.4
   - http-cache-semantics@4.3.0
-  - '@modelcontextprotocol/sdk@1.32.0'
+  - '@modelcontextprotocol/sdk@1.32.2'
   - hono@4.13.16
   - vite@8.1.6
 
