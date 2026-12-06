@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-peer-host",
   "description": "Accepting side of instance pairing: the capability-gated peer/hello Remote and the paired-peer store",
-  "version": "1.0.0-rc.3",
+  "version": "1.0.0-rc.4",
   "type": "module",
   "license": "MIT",
   "publishConfig": {

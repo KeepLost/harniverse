@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-identity",
   "description": "Single-source product identity for outbound requests: the harniverse User-Agent token, manifest-granted version, and MCP clientInfo (static public facts only)",
-  "version": "1.0.0-rc.3",
+  "version": "1.0.0-rc.4",
   "publishConfig": {
     "access": "public"
   },

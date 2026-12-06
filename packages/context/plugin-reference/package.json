@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-plugin-reference",
   "description": "Plugin citations from the composer @ menu, expanded on agent/pre-step into untrusted model context (ctx.pluginReferenceResolver)",
-  "version": "1.0.0-rc.3",
+  "version": "1.0.0-rc.4",
   "publishConfig": {
     "access": "public"
   },

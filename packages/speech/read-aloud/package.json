@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-read-aloud",
   "description": "Paced read-aloud of finalized assistant replies: the readAloud Remote plans a stored message into segments and synthesizes one per call through ctx.textToSpeech",
-  "version": "1.0.0-rc.3",
+  "version": "1.0.0-rc.4",
   "publishConfig": {
     "access": "public"
   },

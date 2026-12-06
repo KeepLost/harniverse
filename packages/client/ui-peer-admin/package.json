@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-client-ui-peer-admin",
   "description": "Paired-peer governance center: roster, surface approval, budgets, and session audit",
-  "version": "1.0.0-rc.3",
+  "version": "1.0.0-rc.4",
   "publishConfig": {
     "access": "public"
   },

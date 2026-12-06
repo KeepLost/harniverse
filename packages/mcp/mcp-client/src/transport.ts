@@ -40,13 +40,9 @@ export function createTransport(config: Config, fetch?: FetchLike): Transport {
         cwd: config.cwd,
       })
     case 'streamable-http':
-      // The MCP SDK's StreamableHTTPClientTransport has optional callback
-      // properties typed without `| undefined` (exactOptionalPropertyTypes
-      // mismatch with the Transport interface); the SDK constructed the
-      // object, so the cast records only that widening.
       return new StreamableHTTPClientTransport(
         new URL(config.url),
         { requestInit: { headers: config.headers }, ...fetch === undefined ? {} : { fetch } },
-      ) as Transport
+      )
   }
 }

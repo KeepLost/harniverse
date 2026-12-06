@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-remote-hosts",
   "description": "Local authoritative SSH remote-host coordinator",
-  "version": "1.0.0-rc.3",
+  "version": "1.0.0-rc.4",
   "publishConfig": {
     "access": "public"
   },
@@ -54,7 +54,7 @@
   ],
   "dependencies": {
     "@deepseek-ai/schemastery": "workspace:^",
-    "ws": "^8.21.1",
+    "ws": "^8.23.0",
     "zod": "^4.6.6"
   },
   "peerDependencies": {

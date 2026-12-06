@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-client-ui-settings-exec-world",
   "description": "Execution world settings section: the host-local / VM world family picker over the exec-world settings namespace, applied by the host composition on the next start",
-  "version": "1.0.0-rc.3",
+  "version": "1.0.0-rc.4",
   "publishConfig": {
     "access": "public"
   },

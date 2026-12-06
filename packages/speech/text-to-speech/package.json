@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-text-to-speech",
   "description": "Speech synthesis Service Definition (ctx.textToSpeech): a registry of named providers that stream 16-bit mono PCM",
-  "version": "1.0.0-rc.3",
+  "version": "1.0.0-rc.4",
   "publishConfig": {
     "access": "public"
   },

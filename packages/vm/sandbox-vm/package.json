@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-sandbox-vm",
   "description": "World-boundary confinement semantics (ctx.sandbox over ctx.vm)",
-  "version": "1.0.0-rc.3",
+  "version": "1.0.0-rc.4",
   "publishConfig": {
     "access": "public"
   },

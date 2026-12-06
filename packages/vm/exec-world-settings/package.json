@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-exec-world-settings",
   "description": "Root settings namespace for the execution world: the host-local capability family (default) or the VM family, published as the execWorld switchboard the capability-provider rows gate on",
-  "version": "1.0.0-rc.3",
+  "version": "1.0.0-rc.4",
   "publishConfig": {
     "access": "public"
   },

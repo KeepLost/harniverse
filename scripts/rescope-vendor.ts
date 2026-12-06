@@ -115,6 +115,12 @@ const GENERIC_SKIPS: readonly GenericSkip[] = [
   { file: 'apps/web/tests/cordis-tool-round.e2e.ts', upstream: ['cordis'] },
   { file: 'packages/preset/agent-presets/tests/session.spec.ts', upstream: ['cordis'] },
   { file: 'packages/preset/agent-presets/tests/composition.spec.ts', upstream: ['cordis'] },
+  // The `applyPatch` option doc names the `cordis` preset id among the presets
+  // that turn the option on, and the generated config catalog carries that
+  // sentence verbatim — product data, not a package reference.
+  { file: 'packages/fs/tool-fs/src/index.ts', upstream: ['cordis'] },
+  { file: 'docs/config-catalog.md', upstream: ['cordis'] },
+  { file: 'docs/config-catalog.zh.md', upstream: ['cordis'] },
   // The execution-world contract names the `cordis` preset id as its
   // Host-local exclusion, and the MCP generation-composition roster loops
   // preset ids — product data, not package specifiers.

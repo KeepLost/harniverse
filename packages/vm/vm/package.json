@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-vm",
   "description": "Execution-world Service Definition (ctx.vm) for the DeepSeek Harness: the world-neutral exec/fs surface, egress-approval vocabulary, and the VmWorld service contract",
-  "version": "1.0.0-rc.3",
+  "version": "1.0.0-rc.4",
   "publishConfig": {
     "access": "public"
   },

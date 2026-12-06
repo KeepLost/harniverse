@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-vm-qemu-local",
   "description": "Local micro-VM execution-world seed for the DeepSeek Harness: boots a QEMU microvm guest with no network device and speaks a versioned frame protocol over virtio-serial",
-  "version": "1.0.0-rc.3",
+  "version": "1.0.0-rc.4",
   "publishConfig": {
     "access": "public"
   },

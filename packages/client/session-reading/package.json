@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-client-session-reading",
   "description": "Per-session reading memory: the Host sessionReading Remote fed by durable turn settlements, and the browser root hook behind the session rows' unread marker",
-  "version": "1.0.0-rc.3",
+  "version": "1.0.0-rc.4",
   "publishConfig": {
     "access": "public"
   },

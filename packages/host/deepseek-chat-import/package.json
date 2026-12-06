@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-host-deepseek-chat-import",
   "description": "Archival import of DeepSeek chat exports (chat.deepseek.com) uploaded by the browser",
-  "version": "1.0.0-rc.3",
+  "version": "1.0.0-rc.4",
   "publishConfig": {
     "access": "public"
   },
