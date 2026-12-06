@@ -38,9 +38,11 @@ JSONL 持久会话存储后端：`SessionPersistence` 的一个具体实现（`d
 
 默认产物是独立 [Zstandard frame](../../../.agents/notes/implemented/architecture/2026-07-19-zstandard-jsonl-session-logs.md) 的标准拼接：一个仅包含 header 行的带 checksum frame，后跟每个持久 append 批次一个带 checksum frame。后端使用 Node 内置 Zstandard API 和默认压缩级别，不提供级别开关。列表只读取并验证 header frame；压缩 header 帧损坏（magic 或 checksum 错误）的 Session 会从 `list()` 中省略，而不是让整个列表失败，而该 Session 的定向读取仍以损坏错误拒绝，且绝不重写受损字节。`compression: 'none'` 在原始表示中保留相同逻辑行。
 
+读取压缩日志时保持 Host 事件循环可响应。解码器以不超过 1 MiB 的切片交付明文；读取器解析完一个切片后，若已超出 16 ms 时间预算，就让出事件循环并在继续前观察取消。因此加载会话是一连串短回合，而不是一次同步解码加解析。损坏的 frame 仍会让整次读取失败：checksum 在该 frame 的最后一个切片校验。
+
 包根还导出该容器的整件读取器，供在存储之外读取同一 framing 的消费方使用，例如官方日志的归档导入：`isZstdArtifact(bytes)` 检测 frame magic，`decodeZstdArtifact(bytes)` 按顺序解码并校验每个完整 frame 的 checksum，丢弃 EOF 截断的末帧，并拒绝结构无效的字节。Node 的一次性解码器在第一个 frame 后就停止，因此多帧产物需要这个读取器。
 
-一个根只属于一种编码。启动发现和定向查找会拒绝相反 suffix，错误会命名不兼容产物，并指示调用方选择匹配 mode 或独立根。平铺 `<project>/<id>.jsonl*` 产物也会被拒绝，而不是忽略。不提供迁移、混合根回退或双写。
+一个根只属于一种编码。启动发现和定向查找会拒绝相反 suffix，错误会命名不兼容产物，并指示调用方选择匹配 mode 或独立根。平铺 `<project>/<id>.jsonl*` 产物也会被拒绝，而不是忽略。不提供迁移、混合根回退或双写。首次列表复用编码检查自身的遍历：一次遍历选出全部 Session 日志，同一项目下的 Session 目录并行探测，各头行并发读取。
 
 ## 持久性与崩溃语义
 
@@ -86,5 +88,6 @@ JSONL 存储不修改实时请求前缀。只有重建历史、当前 envelope �
 - **只加载已配置编码和当前 `SESSION_FORMAT_VERSION`（v0）**：更改压缩需要独立/全新根，或选择遗留原始 mode；预发布格式没有迁移。
 - **平铺文件存储布局不加载**：加载前使用独立根，或将预发布产物移入项目/会话目录布局。
 - **压缩文件不能直接按行读取**：使用后端加载；或在写入新根前选择 `compression: 'none'`，以便外部行 reader 使用。
+- **解码与解析仍在主线程**——切片限制了每个回合的时长，但工作本身没有移到 worker 线程。大于一个切片的单条 JSON 记录（超大工具输出）在一个回合内解析；`compression: 'none'` 日志、`decodeZstdArtifact` 与末帧截断恢复仍是一次同步解析。worker 线程解码器需要独立的构建入口，且主线程要付出结构化克隆反序列化的代价；可结合 governor 事件循环监测的实测再评估。
 - **每会话一个活动 writer**：写入按会话目录由内核仲裁。第二个后端实例或进程写入同一会话时，会以 `SessionAlreadyOwnedError` 拒绝，直到持有者 retire、删除或进程死亡（见 [跨进程写租约](#cross-process-write-lease)）。卡死但存活的持有者会保留租约直到进程退出；在 POSIX 上手动移除 `session.lock` 会使其排他失效。
 - **POSIX 实体化需要硬链接支持**：第一次 append 使用 `link()`，使同 id 竞态失败，而不覆盖已提交日志；Windows 使用无替换 write-through rename。

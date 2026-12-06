@@ -11,7 +11,8 @@ import { MessageId, freezeMessage } from '@deepseek-ai/dsh-llm'
 import JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { logPath, scanLog, sessionDir, toHeaderLine, type JsonlCompression } from '../src/format.ts'
 import {
-  compressZstdFrame, createZstdFrameDecoder, decodeZstdFramePrefix, decompressZstdFrame, scanZstdFrames,
+  compressZstdFrame, createZstdFrameDecoder, decodeZstdArtifact, decodeZstdFramePrefix, decompressZstdFrame,
+  scanZstdFrames, ZSTD_DECODE_SLICE_BYTES,
   type ZstdFrameDecoder,
 } from '../src/zstd.ts'
 import { NodePrivateZstdFrameDecoder, NodePrivateZstdPrefixDecoder } from '../src/zstd-private-decoder.ts'
@@ -24,7 +25,17 @@ const roots: string[] = []
 const contexts: Context[] = []
 
 interface ZstdReaderInternals {
-  readZstdPrefix(buffer: Buffer, signal?: AbortSignal): Promise<{ events: SessionEvent[] }>
+  readZstdPrefix(buffer: Buffer, signal?: AbortSignal): Promise<{ meta: { id: string }; events: SessionEvent[] }>
+}
+
+/** Replace every private decoder's output buffer with an 8-byte one, so frames span several slices. */
+function shrinkPrivateDecoderOutput(bytes: number): void {
+  const create = NodePrivateZstdFrameDecoder.create.bind(NodePrivateZstdFrameDecoder)
+  vi.spyOn(NodePrivateZstdFrameDecoder, 'create').mockImplementation(() => {
+    const decoder = create()!
+    ;(decoder as unknown as { output: Buffer }).output = Buffer.allocUnsafe(bytes)
+    return decoder
+  })
 }
 
 interface PrefixDecoderInternals {
@@ -249,6 +260,46 @@ describe('Zstandard frame structure', () => {
         chunk => Buffer.from(chunk),
       )
       expect(decoded).toEqual(plaintext)
+    }
+  })
+
+  it('hands plaintext over in bounded slices, including an empty frame, through both decoders', async () => {
+    const wide = `${JSON.stringify({ text: 'x'.repeat(ZSTD_DECODE_SLICE_BYTES * 2 + 16) })}\n`
+    const frames = [await compressZstdFrame(''), await compressZstdFrame('small\n'), await compressZstdFrame(wide)]
+    const stream = Buffer.concat(frames)
+    const ranges = scanZstdFrames(stream).frames
+    const privateDecoder = NodePrivateZstdFrameDecoder.create()
+    expect(privateDecoder).toBeDefined()
+
+    for (const decoder of [new PublicZstdFrameDecoder(), privateDecoder!]) {
+      const slices = Array.from(decoder.decodeSlices(stream, ranges), ({ plaintext, endOfFrame }) => (
+        { plaintext: Buffer.from(plaintext), endOfFrame }
+      ))
+      expect(slices.filter(slice => slice.endOfFrame)).toHaveLength(3)
+      // The empty and the small frame take one slice each; the wide frame takes three.
+      expect(slices.map(slice => slice.plaintext.length)).toEqual([
+        0, 6, ZSTD_DECODE_SLICE_BYTES, ZSTD_DECODE_SLICE_BYTES, wide.length - ZSTD_DECODE_SLICE_BYTES * 2,
+      ])
+      expect(slices.every(slice => slice.plaintext.length <= ZSTD_DECODE_SLICE_BYTES)).toBe(true)
+      const perFrame: string[][] = []
+      let parts: string[] | undefined
+      for (const slice of slices) {
+        parts ??= []
+        parts.push(slice.plaintext.toString())
+        if (slice.endOfFrame) {
+          perFrame.push(parts)
+          parts = undefined
+        }
+      }
+      expect(perFrame.map(frameParts => frameParts.join(''))).toEqual(['', 'small\n', wide])
+    }
+
+    // The private decoder keeps checksum validation at the frame's last slice:
+    // earlier slices come out, then the failure surfaces.
+    const corrupt = Buffer.from(stream)
+    corrupt[corrupt.length - 1] = corrupt[corrupt.length - 1]! ^ 0xFF
+    for (const factory of [() => new PublicZstdFrameDecoder(), () => NodePrivateZstdFrameDecoder.create()!]) {
+      expect(() => Array.from(factory().decodeSlices(corrupt, ranges))).toThrow(/frame at byte \d+ failed validation/)
     }
   })
 
@@ -673,6 +724,55 @@ describe('JsonlSessionPersistence: default Zstandard encoding', () => {
     const prefix = await reader.readZstdPrefix(stream)
 
     expect(prefix.events).toEqual(events)
+  })
+
+  it('reassembles a header frame that spans several decode slices', async () => {
+    const root = await freshRoot()
+    const ctx = await mount(root)
+    const header = meta('sliced-header-zstd')
+    const events = oneTurnLog().slice(0, 2)
+    const headerFrame = await compressZstdFrame(`${JSON.stringify(toHeaderLine(header))}\n`)
+    const eventFrames = await Promise.all(events.map(async event => (
+      compressZstdFrame(`${JSON.stringify(event)}\n`)
+    )))
+    const stream = Buffer.concat([headerFrame, ...eventFrames])
+    const reader = ctx.sessionPersistence as unknown as ZstdReaderInternals
+    shrinkPrivateDecoderOutput(8)
+
+    const prefix = await reader.readZstdPrefix(stream)
+
+    expect(prefix.meta.id).toBe(header.id)
+    expect(prefix.events).toEqual(events)
+  })
+
+  it('decodes a raw export slice by slice across a multi-byte character boundary', async () => {
+    const root = await freshRoot()
+    const ctx = await mount(root)
+    const header = meta('sliced-raw-zstd', '/work')
+    await ctx.sessionPersistence.create(header)
+    const events = [{
+      type: 'user/message',
+      seq: 0,
+      time: 1,
+      data: freezeMessage({
+        id: MessageId('sliced-raw-user'),
+        role: 'user',
+        content: [{ type: 'text', text: `€${'x'.repeat(40)}€` }],
+        source: { kind: 'user' },
+      }),
+      surfaceOp: 'append',
+    }] as SessionEvent[]
+    await ctx.sessionPersistence.append(header.id, events)
+    const path = logPath(root, header.cwd, header.id, 'zstd')
+    const plaintext = decodeZstdArtifact(await readFile(path))
+    const bodyStart = plaintext.indexOf(0x0A) + 1
+    // One slice ends after the first byte of the leading `€` (three bytes in UTF-8).
+    shrinkPrivateDecoderOutput(plaintext.indexOf(0xE2) - bodyStart + 1)
+
+    const raw = await ctx.sessionPersistence.readRaw(header.id)
+
+    expect(raw?.content).toBe(plaintext.toString('utf8'))
+    expect(raw?.meta.id).toBe(header.id)
   })
 
   it.each(['none', 'zstd'] as const)(

@@ -5,9 +5,31 @@
 
 import { constants as bufferConstants } from 'node:buffer'
 import { createZstdDecompress } from 'node:zlib'
+import { ZSTD_DECODE_SLICE_BYTES, type ZstdDecodeSlice } from './zstd-slice.ts'
 import type { ZstdFrameDecoder, ZstdFrameRange } from './zstd.ts'
 
-const DECODE_CHUNK_SIZE = 1024 * 1024
+/**
+ * Join decode slices back into one plaintext per frame. A frame decoded in
+ * one slice keeps the decoder's own view; a longer frame is copied slice by
+ * slice because the decoder reuses its output buffer.
+ */
+function* joinSlices(slices: Iterable<ZstdDecodeSlice>): Generator<Buffer, void, void> {
+  let parts: Buffer[] = []
+  let bytes = 0
+  for (const { plaintext, endOfFrame } of slices) {
+    if (endOfFrame && parts.length === 0) {
+      yield plaintext
+      continue
+    }
+    parts.push(Buffer.from(plaintext))
+    bytes += plaintext.length
+    if (endOfFrame) {
+      yield Buffer.concat(parts, bytes)
+      parts = []
+      bytes = 0
+    }
+  }
+}
 
 interface NodeZstdPrivateHandle {
   writeSync(
@@ -79,10 +101,10 @@ class DecoderErrorLatch {
  * Synchronous multi-frame decoder backed by one Node Zstd stream handle. Node
  * exposes synchronous decoding only as a one-shot API, so this adapter uses
  * the stream's private handle contract to reuse its native context and output
- * chunks across frames.
+ * chunks across frames, and hands plaintext over one output chunk at a time.
  */
 export class NodePrivateZstdFrameDecoder implements ZstdFrameDecoder {
-  private readonly output = Buffer.allocUnsafe(DECODE_CHUNK_SIZE)
+  private readonly output = Buffer.allocUnsafe(ZSTD_DECODE_SLICE_BYTES)
   private readonly errorLatch = new DecoderErrorLatch()
   private started = false
   private closed = false
@@ -100,7 +122,7 @@ export class NodePrivateZstdFrameDecoder implements ZstdFrameDecoder {
    * @returns a shared decoder, or `undefined` when callers must use the public fallback.
    */
   static create(): NodePrivateZstdFrameDecoder | undefined {
-    const stream = createZstdDecompress({ chunkSize: DECODE_CHUNK_SIZE })
+    const stream = createZstdDecompress({ chunkSize: ZSTD_DECODE_SLICE_BYTES })
     const privateAccess = privateZstdStream(stream)
     /* v8 ignore next -- reached only when a supported Node release changes its private stream shape. */
     if (privateAccess !== undefined) {
@@ -114,13 +136,18 @@ export class NodePrivateZstdFrameDecoder implements ZstdFrameDecoder {
 
   /** @inheritdoc */
   public *decode(source: Buffer, frames: readonly ZstdFrameRange[]): Generator<Buffer, void, void> {
+    yield* joinSlices(this.decodeSlices(source, frames))
+  }
+
+  /** @inheritdoc */
+  public *decodeSlices(source: Buffer, frames: readonly ZstdFrameRange[]): Generator<ZstdDecodeSlice, void, void> {
     if (this.started) throw new Error('Zstandard frame decoder was already started')
     if (this.closed) throw new Error('cannot start a closed Zstandard frame decoder')
     this.started = true
     try {
       for (const frame of frames) {
         try {
-          yield this.decodeFrame(source.subarray(frame.start, frame.end))
+          yield* this.decodeFrameSlices(source.subarray(frame.start, frame.end))
         } catch (error) {
           throw new Error(`corrupt Zstandard session log: frame at byte ${frame.start} failed validation`, {
             cause: error,
@@ -132,16 +159,18 @@ export class NodePrivateZstdFrameDecoder implements ZstdFrameDecoder {
     }
   }
 
-  /** Decode one frame; its returned scratch view remains valid until the next call. */
-  private decodeFrame(input: Buffer): Buffer {
+  /**
+   * Decode one frame into output-sized slices; each yielded view remains valid
+   * until the generator resumes.
+   */
+  private *decodeFrameSlices(input: Buffer): Generator<ZstdDecodeSlice, void, void> {
     const handle = this.stream._handle
-    /* v8 ignore next -- decode() rejects closed instances before entering this private frame operation. */
+    /* v8 ignore next -- decodeSlices() rejects closed instances before entering this private frame operation. */
     if (this.closed || handle === null) throw new Error('cannot decode with a closed Zstandard frame decoder')
 
     let inputOffset = 0
     let inputRemaining = input.length
     let outputBytes = 0
-    const fullChunks: Buffer[] = []
     for (;;) {
       handle.writeSync(
         this.stream._defaultFlushFlag,
@@ -161,29 +190,20 @@ export class NodePrivateZstdFrameDecoder implements ZstdFrameDecoder {
 
       const outputAfter = this.stream._writeState[0]
       const inputAfter = this.stream._writeState[1]
-      const consumed = inputRemaining - inputAfter
       const produced = this.output.length - outputAfter
-      if (produced > 0) {
-        outputBytes += produced
-        /* v8 ignore next -- Buffer cannot materialize a frame beyond its own process-wide maximum length. */
-        if (outputBytes > bufferConstants.MAX_LENGTH) {
-          throw new Error(`Zstandard frame output exceeds ${bufferConstants.MAX_LENGTH} bytes`)
-        }
+      const frameEnded = outputAfter !== 0
+      outputBytes += produced
+      /* v8 ignore next -- Buffer cannot materialize a frame beyond its own process-wide maximum length. */
+      if (outputBytes > bufferConstants.MAX_LENGTH) {
+        throw new Error(`Zstandard frame output exceeds ${bufferConstants.MAX_LENGTH} bytes`)
       }
-
-      if (outputAfter !== 0) {
+      if (frameEnded) {
         /* v8 ignore next -- structurally scanned ranges contain exactly one complete frame and no trailing bytes. */
         if (inputAfter !== 0) throw new Error('Zstandard frame decoder left trailing input')
-        const finalChunk = this.output.subarray(0, produced)
-        if (fullChunks.length === 0) return finalChunk
-        if (produced > 0) fullChunks.push(Buffer.from(finalChunk))
-        const onlyChunk = fullChunks[0] as Buffer
-        return fullChunks.length === 1
-          ? onlyChunk
-          : Buffer.concat(fullChunks, outputBytes)
       }
-      fullChunks.push(Buffer.from(this.output))
-      inputOffset += consumed
+      yield { plaintext: this.output.subarray(0, produced), endOfFrame: frameEnded }
+      if (frameEnded) return
+      inputOffset += inputRemaining - inputAfter
       inputRemaining = inputAfter
     }
   }
@@ -226,7 +246,7 @@ export class NodePrivateZstdPrefixDecoder {
    * @returns an independent decoder, or `undefined` when prefix decoding is unavailable.
    */
   static create(): NodePrivateZstdPrefixDecoder | undefined {
-    const stream = createZstdDecompress({ chunkSize: DECODE_CHUNK_SIZE })
+    const stream = createZstdDecompress({ chunkSize: ZSTD_DECODE_SLICE_BYTES })
     const privateAccess = privateZstdStream(stream)
     /* v8 ignore next -- the active Node runtime passed the private-shape probe above. */
     if (privateAccess !== undefined) {
