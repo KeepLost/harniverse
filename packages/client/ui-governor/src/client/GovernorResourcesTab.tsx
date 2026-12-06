@@ -3,6 +3,7 @@ import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { GovernorOverview, SessionResourceRow } from '@deepseek-ai/dsh-governor/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { formatBytes } from './bytes.ts'
+import { formatDuration } from './duration.ts'
 import { NS } from './locales.ts'
 import css from './GovernorResourcesTab.module.css'
 
@@ -21,6 +22,9 @@ export type GovernorResourcesTabProps =
 
 type LoadState = 'loading' | 'ready' | 'error'
 
+/** Stall rows the board lists under the host sentinels, newest first. */
+const STALL_ROWS = 5
+
 /** Label the explicit quota cell; non-shared rows always carry a quota. */
 function quotaLabel(row: SessionResourceRow, t: PropsLocale<typeof NS>['t']): string {
   /* v8 ignore next 1 -- the builder sets quotaBytes exactly when an override
@@ -31,7 +35,8 @@ function quotaLabel(row: SessionResourceRow, t: PropsLocale<typeof NS>['t']): st
 /**
  * The resources tab: one row per session with live metering, quota state,
  * breach badges, and inline quota negotiation, under the enforcement tier and
- * the global budget bar with host sentinels.
+ * the global budget bar with host sentinels, including how long the Host main
+ * thread was blocked over the last minute.
  * @param props - tab slot currency, the Remote verbs, and the translator.
  * @returns the resources surface.
  */
@@ -91,6 +96,7 @@ export function GovernorResourcesTab({ overview: fetchOverview, adjustQuota, pol
             {overview.hostNetRxBytes !== undefined && overview.hostNetTxBytes !== undefined
               ? <span>{t('host.net', { rx: formatBytes(overview.hostNetRxBytes, t), tx: formatBytes(overview.hostNetTxBytes, t) })}</span>
               : null}
+            <span>{t('host.loop', { max: formatDuration(overview.hostLoop.maxStallMs, t), stalled: formatDuration(overview.hostLoop.stalledMs, t) })}</span>
           </div>
         ) : (
           <div className={css.global}>
@@ -99,8 +105,16 @@ export function GovernorResourcesTab({ overview: fetchOverview, adjustQuota, pol
             {overview.hostNetRxBytes !== undefined && overview.hostNetTxBytes !== undefined
               ? <span>{t('host.net', { rx: formatBytes(overview.hostNetRxBytes, t), tx: formatBytes(overview.hostNetTxBytes, t) })}</span>
               : null}
+            <span>{t('host.loop', { max: formatDuration(overview.hostLoop.maxStallMs, t), stalled: formatDuration(overview.hostLoop.stalledMs, t) })}</span>
           </div>
         )
+      ) : null}
+      {overview !== undefined && overview.hostLoop.stalls.length > 0 ? (
+        <ul className={css.stalls} aria-label={t('host.stalls')}>
+          {overview.hostLoop.stalls.slice(0, STALL_ROWS).map((stall, index) => (
+            <li key={index}>{t('host.stall', { time: new Date(stall.at).toLocaleTimeString(), blocked: formatDuration(stall.blockedMs, t) })}</li>
+          ))}
+        </ul>
       ) : null}
       {state === 'loading' ? <p className={css.note}>{t('view.loading')}</p> : null}
       {state === 'error' ? (

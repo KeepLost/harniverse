@@ -8,6 +8,8 @@ The governor meters correlated shell/terminal spawns and enforces the shared-poo
 
 `ResourceSample` is one per-command tick: CPU ticks since the previous sample, whole-tree RSS/PSS, kernel disk byte deltas, the open-descriptor count, and TCP byte deltas when attributable. `CommandView` is the frozen per-command record the Remote serves — live commands first, then settled ones, each with its bounded sample ring and cumulative totals.
 
+The board overview also carries `hostLoop`, the Host main thread's responsiveness over the last minute. An unref'd 250 ms timer measures how late each of its ticks fires; a block of at least 50 ms is a stall. The view reports the longest stall, the total time lost, and the stalls of at least 100 ms (newest first), and a stall of at least 1 s is logged as it happens. The monitor only observes: nothing is restarted, killed, or reconfigured.
+
 ```ts type-equiv
 /** One per-command sample produced by a metering tick. */
 interface ResourceSample {
@@ -147,7 +149,7 @@ async adjustQuota(sessionId: string, memoryBytes: number | null, reason: 'board'
 
 /**
  * Board overview (`harniverse.observe`).
- * @returns tier, global budget usage, per-session rows, and host sentinels.
+ * @returns tier, global budget usage, per-session rows, host sentinels, and Host main-thread stalls over the last minute.
  */
 @Remote({ exportName: 'overview', requiredCapability: 'harniverse.observe' }) overview(): GovernorOverview
 
@@ -189,7 +191,7 @@ async adjustQuota(sessionId: string, memoryBytes: number | null, reason: 'board'
 @Remote({ exportName: 'reload', requiredCapability: 'harniverse.administer' }) async reload(): Promise<void>
 ```
 
-Source: [`packages/monitor/governor/src/index.ts:119`](../../packages/monitor/governor/src/index.ts)
+Source: [`packages/monitor/governor/src/index.ts:122`](../../packages/monitor/governor/src/index.ts)
 
 <a id="governor-events"></a>
 
@@ -211,5 +213,5 @@ One metered command was killed by enforcement. Consumers surface the breach on h
 'governor/breach'(event: GovernorBreachRecord): void
 ```
 
-Source: [`packages/monitor/governor/src/index.ts:49`](../../packages/monitor/governor/src/index.ts)
+Source: [`packages/monitor/governor/src/index.ts:51`](../../packages/monitor/governor/src/index.ts)
 <!-- END GENERATED cordis-surface -->

@@ -22,6 +22,8 @@ import type { SettingsNamespace } from '@deepseek-ai/dsh-settings'
 import type { SubprocessCorrelation, SubprocessHandle, SubprocessTerminalHandle } from '@deepseek-ai/dsh-subprocess'
 import { CgroupRoot } from './cgroup.ts'
 import type { CgroupInternals } from './cgroup.ts'
+import { EventLoopMonitor } from './loop.ts'
+import type { LoopInternals } from './loop.ts'
 import type { GovernorConfig } from './types.ts'
 import { Config, DEFAULT_CONFIG, resolveGlobalLimitBytes } from './config.ts'
 import { MeteringEngine } from './sampler.ts'
@@ -96,6 +98,7 @@ export const governorDomainSpec = defineDomain({
 export interface GovernorInternals {
   readonly cgroup?: CgroupInternals
   readonly sampler?: Partial<SamplerOptions>
+  readonly loop?: LoopInternals
 }
 
 /** Persistence is best-effort: storage failures surface through the backends. */
@@ -128,6 +131,7 @@ export class GovernorService extends TypertRemoteService {
   private engine: MeteringEngine | undefined
   private readonly cgroup: CgroupRoot
   private readonly samplerOptions: Partial<SamplerOptions>
+  private readonly loop: EventLoopMonitor
   private tier: 'cgroup' | 'rlimit' | 'observe' = 'observe'
   private overrides: KvTable<string, QuotaOverrideRecord> | undefined
   private history: KvTable<string, HistoryRow> | undefined
@@ -143,6 +147,9 @@ export class GovernorService extends TypertRemoteService {
     this.configSource = () => config
     this.cgroup = new CgroupRoot('/sys/fs/cgroup', internals.cgroup)
     this.samplerOptions = internals.sampler ?? {}
+    this.loop = new EventLoopMonitor((stall) => {
+      this.ctx.logger.warn(`governor: the Host event loop was blocked for ${String(Math.round(stall.blockedMs))} ms`)
+    }, internals.loop)
     installSettingsSection(this.ctx, GOVERNOR_SETTINGS_NAMESPACE, Config, config, {
       setSource: (current) => {
         this.configSource = current
@@ -168,8 +175,10 @@ export class GovernorService extends TypertRemoteService {
     this.ownerCtx.effect(() => async () => {
       this.closed = true
       this.disarm()
+      this.loop.stop()
       await domain.close()
     }, 'governor lifecycle')
+    this.loop.start()
 
     await this.applyGlobalLimit()
     this.requireBook().load()
@@ -476,6 +485,7 @@ export class GovernorService extends TypertRemoteService {
         hostNetTxBytes: this.lastTick.hostNet.txBytes,
       } : {},
       t: this.lastTick?.t ?? Date.now(),
+      hostLoop: this.loop.view(),
     }
   }
 
@@ -509,7 +519,7 @@ export class GovernorService extends TypertRemoteService {
 
   /**
    * Board overview (`harniverse.observe`).
-   * @returns tier, global budget usage, per-session rows, and host sentinels.
+   * @returns tier, global budget usage, per-session rows, host sentinels, and Host main-thread stalls over the last minute.
    */
   @Remote({ exportName: 'overview', requiredCapability: 'harniverse.observe' })
   overview(): GovernorOverview {

@@ -58,6 +58,14 @@
   background: var(--dsw-alias-state-error-primary);
 }
 
+.stalls {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+
 .note {
   margin: 0;
   font-size: 13px;

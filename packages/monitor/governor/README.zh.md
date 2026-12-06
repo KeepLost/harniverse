@@ -26,7 +26,7 @@
 
 ## Remote 面
 
-`governor` Typert Remote 命名空间（带能力门控）是脚本与 Web UI 的同一扇门：`overview`、`sessionSamples`、`sessionQuotaGet`、`breaches`、`configGet`（`harniverse.observe`），`sessionQuotaAdjust`（`harniverse.operate`），`reload`（`harniverse.administer`）。看板按采样节奏轮询 `overview`；有意不使用会话投影缝（运行态样本不是会话事件——转发事件白名单保留为推送升级路径）。
+`governor` Typert Remote 命名空间（带能力门控）是脚本与 Web UI 的同一扇门：`overview`、`sessionSamples`、`sessionQuotaGet`、`breaches`、`configGet`（`harniverse.observe`），`sessionQuotaAdjust`（`harniverse.operate`），`reload`（`harniverse.administer`）。看板按采样节奏轮询 `overview`；`overview.hostLoop` 报告最近一分钟 Host 主线程被阻塞的时长（最长卡顿、累计损失时长以及 100 ms 及以上的卡顿），由一个不阻止进程退出的 250 ms 定时器测量，达到 1 s 的卡顿会即时写入日志——仅观测；有意不使用会话投影缝（运行态样本不是会话事件——转发事件白名单保留为推送升级路径）。
 
 ## 配置
 
@@ -68,4 +68,5 @@ governor:
 - RLIMIT_AS 约束虚拟地址空间而非驻留内存——过度预留地址空间的运行时可能提前触发 R 档前缀，聚合由看门狗兜底。Chromium 系浏览器是典型场景（VAS 远超 RSS）；无限制会话完全绕过该前缀，但被显式设限的会话内可能起不来浏览器实例——可调高该会话配额或清除限制。未来档位可为配额会话优先 cgroup `memory.max`（RSS 语义），该手术暂缓。
 - 网络归因仅覆盖 TCP（UDP、QUIC 与采样间隔内关闭的连接不可见）；网络看门狗默认只告警绝不击杀。
 - 磁盘哨兵只观测一个文件系统路径（宿主工作目录），不按命令工作目录区分。
+- 事件循环监测只看 Host 主线程：worker 线程、配置子进程或模型进程内的卡顿不可见，短于 50 ms 的阻塞视为调度噪声。
 - 沙箱执行域接入是契约性的：未来的 VM provider 尊重 spawn spec 中的 correlation 并按共享样本 schema 上报；宿主侧计量不跨执行域。

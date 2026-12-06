@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import type { GovernorOverview } from '@deepseek-ai/dsh-governor/client'
 import { GovernorResourcesTab, type GovernorResourcesTabProps } from '../src/client/GovernorResourcesTab.tsx'
@@ -39,6 +39,7 @@ const OVERVIEW: GovernorOverview = {
   hostNetRxBytes: 1_024,
   hostNetTxBytes: 2_048,
   t: 1,
+  hostLoop: { maxStallMs: 0, stalledMs: 0, stalls: [] },
 }
 
 /** Mount the tab with a stubbed Remote face. */
@@ -72,6 +73,27 @@ describe('GovernorResourcesTab', () => {
     expect(screen.getByText((content, element) => element?.tagName === 'SPAN' && content.includes('7.5 GiB') && content.includes('1.9 GiB'))).toBeDefined()
     expect(screen.getByText((content, element) => element?.tagName === 'SPAN' && content.includes('93.1 GiB'))).toBeDefined()
     expect(screen.getByText((content, element) => element?.tagName === 'SPAN' && content.includes('2.0 KiB'))).toBeDefined()
+    expect(screen.getByText((content, element) => element?.tagName === 'SPAN' && content.includes('最长卡顿 0 毫秒') && content.includes('累计 0 毫秒'))).toBeDefined()
+    expect(screen.queryByRole('list', { name: zh['host.stalls'] })).toBeNull()
+  })
+
+  it('reports main-thread stalls from the last minute under either budget', async () => {
+    const hostLoop = {
+      maxStallMs: 2_400,
+      stalledMs: 2_520,
+      stalls: [{ at: Date.UTC(2026, 0, 2, 3, 4, 5), blockedMs: 2_400 }, { at: 2, blockedMs: 120 }],
+    }
+    mount({ ...OVERVIEW, hostLoop })
+    await waitFor(() => { expect(screen.getByText('session-alpha')).toBeDefined() })
+    const stalls = within(screen.getByRole('list', { name: zh['host.stalls'] })).getAllByRole('listitem')
+    expect(stalls.map(stall => stall.textContent)).toEqual([expect.stringMatching(/卡顿 2\.4 秒$/), expect.stringMatching(/卡顿 120 毫秒$/)])
+    expect(screen.getByText((content, element) => element?.tagName === 'SPAN' && content.includes('最长卡顿 2.4 秒') && content.includes('累计 2.5 秒'))).toBeDefined()
+
+    cleanup()
+    mount({ ...OVERVIEW, globalLimitBytes: null, hostLoop })
+    await waitFor(() => { expect(screen.getByText(zh['global.disabled'])).toBeDefined() })
+    expect(screen.getByText((content, element) => element?.tagName === 'SPAN' && content.includes('最长卡顿 2.4 秒'))).toBeDefined()
+    expect(within(screen.getByRole('list', { name: zh['host.stalls'] })).getAllByRole('listitem')).toHaveLength(2)
   })
 
   it('renders one row per session with quota state and breach badges', async () => {

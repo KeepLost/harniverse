@@ -12,6 +12,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import GovernorService from '../src/index.ts'
 import type { GovernorInternals } from '../src/index.ts'
 import { DEFAULT_CONFIG } from '../src/config.ts'
+import { LOOP_TICK_MS } from '../src/loop.ts'
 
 /** Governor with test knobs: fast sampling, injectable cgroup/sampler. */
 class TestGovernor extends GovernorService {
@@ -161,6 +162,22 @@ describe('GovernorService', () => {
     expect(overview.sessions.some(row => row.sessionId === 's1')).toBe(true)
     expect(h.service.sessionSamples('s1')).toHaveLength(1)
     expect(h.service.breaches()).toEqual([])
+    await h.ctx.fiber.dispose()
+  })
+
+  it('reports a long Host event-loop stall in the log and keeps it on the board', async () => {
+    let now = 10_000
+    let tick: (() => void) | undefined
+    const h = await mounted({
+      cgroup: deadCgroup,
+      loop: { now: () => now, setTimer: (callback) => { tick = callback; return () => {} } },
+    })
+    const warn = vi.spyOn((h.service as unknown as { ctx: Context }).ctx.logger, 'warn').mockImplementation(() => {})
+    tick?.()
+    now += LOOP_TICK_MS + 1_200
+    tick?.()
+    expect(warn).toHaveBeenCalledWith('governor: the Host event loop was blocked for 1200 ms')
+    expect(h.service.overview().hostLoop).toMatchObject({ maxStallMs: 1_200, stalledMs: 1_200, stalls: [{ blockedMs: 1_200 }] })
     await h.ctx.fiber.dispose()
   })
 
