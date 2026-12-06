@@ -373,6 +373,17 @@ export class FakeApiClient implements IApiClient {
     for (const fire of held) fire()
   }
 
+  /** When true, onAuthenticated callbacks are parked instead of fired; releaseStreamAuthentications()
+   *  fires them. Lets a case hold the readiness handshake past the ordinary deadline (a slow host). */
+  holdStreamAuthentication = false
+  private heldAuthentications: (() => void)[] = []
+
+  releaseStreamAuthentications(): void {
+    const held = this.heldAuthentications
+    this.heldAuthentications = []
+    for (const authenticate of held) authenticate()
+  }
+
   readonly events: IApiClient['events'] = {
     adopt: async (payload: { page: string; sessionIds: import('@deepseek-ai/dsh-session/types').SessionId[] }) => {
       this.calls.push({ method: 'events.adopt', payload })
@@ -445,7 +456,11 @@ export class FakeApiClient implements IApiClient {
     registry.push(conn)
     if (this.holdStreamOpen && onOpen !== undefined) this.heldOpens.push(onOpen)
     else if (!this.suppressStreamOpen) onOpen?.()
-    onAuthenticated?.(identity)
+    if (this.holdStreamAuthentication && onAuthenticated !== undefined) {
+      this.heldAuthentications.push(() => { onAuthenticated(identity) })
+    } else {
+      onAuthenticated?.(identity)
+    }
     try {
       while (!signal.aborted) {
         while (inbox.length > 0) {

@@ -1,6 +1,7 @@
 /** Connection health copy shared by the icon's accessible name and tooltip. */
 export const en = {
   connecting: 'Connecting to the server',
+  slow: 'The server is slow to answer; still connecting',
   connected: 'Connected; authentication is valid',
   renewing: 'Connected; renewing authentication',
   recovering: 'Restoring authentication; requests are waiting',
@@ -11,6 +12,7 @@ export const en = {
 /** Simplified Chinese connection health copy. */
 export const zh: Record<keyof typeof en, string> = {
   connecting: '正在连接服务器',
+  slow: '服务器响应缓慢，仍在连接',
   connected: '连接正常，认证有效',
   renewing: '连接正常，正在更新认证',
   recovering: '正在恢复认证，发送请求将等待恢复完成',

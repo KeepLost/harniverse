@@ -10,11 +10,18 @@ export interface ConnectionConfig {
   backoffFactor?: number
   /** Upper bound for the backoff cap in ms. */
   backoffMaxMs?: number
-  /** Cap on waiting for both streams' onOpen before onConnected, in ms. The strict handshake
-   *  waits for mux+host stream establishment plus describe; a carrier that never
-   *  fires onOpen (misbehaving proxy) must not wedge the connection forever — on timeout the
-   *  generation proceeds as connected and the live-gap repair path covers stragglers. */
+  /** Cap on waiting for both streams' onOpen and authentication before onConnected, in ms, once the
+   *  slow-host attempts are spent. The strict handshake waits for mux+host stream establishment plus
+   *  describe; a carrier that never fires onOpen (misbehaving proxy) must not wedge the connection
+   *  forever — on timeout the generation proceeds as connected and the live-gap repair path covers
+   *  stragglers. */
   streamOpenTimeoutMs?: number
+  /** Leading attempts of a connect sequence that allow a slow host. */
+  slowHostAttempts?: number
+  /** Open and authentication deadline of the slow-host attempts, in ms. A host whose event loop is
+   *  busy for seconds still connects on its first attempt; a transport that fails outright still
+   *  fails at once, so only a carrier that never answers pays the full wait. */
+  slowHostOpenTimeoutMs?: number
   /** Maximum business frames retained per stream before readiness; overflow reconnects. */
   preReadyBufferMaxFrames?: number
 }
@@ -27,6 +34,8 @@ const CONNECTION_DEFAULTS: Required<ConnectionConfig> = {
   backoffFactor: 2,
   backoffMaxMs: 10_000,
   streamOpenTimeoutMs: 3_000,
+  slowHostAttempts: 3,
+  slowHostOpenTimeoutMs: 30_000,
   preReadyBufferMaxFrames: 1024,
 }
 
@@ -43,8 +52,9 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /** Coarse connection state for the UI: 'connected' after each generation's handshake,
+ *  'slow' while an attempt has outlived the ordinary deadline but not the slow-host one,
  *  'reconnecting' the moment the generation fails (covers the whole backoff+retry span). */
-export type ConnectionState = 'connected' | 'reconnecting'
+export type ConnectionState = 'connected' | 'slow' | 'reconnecting'
 
 /** Frame sink callbacks: the Controller owns the physical streams; business dispatch belongs to
  *  SessionManager. */
@@ -118,9 +128,17 @@ export class ConnectionController {
   }
 
   private backoffDelay(attempt: number): number {
-    const { backoffBaseMs, backoffFactor, backoffMaxMs } = this.config
-    const cap = Math.min(backoffMaxMs, backoffBaseMs * backoffFactor ** Math.max(0, attempt - 1))
+    const { backoffBaseMs, backoffFactor, backoffMaxMs, slowHostAttempts } = this.config
+    // The slow-host attempts retry at one fixed cap: a busy host gains nothing from a tighter loop.
+    const exponent = Math.max(slowHostAttempts - 1, Math.max(0, attempt - 1))
+    const cap = Math.min(backoffMaxMs, backoffBaseMs * backoffFactor ** exponent)
     return cap / 2 + Math.random() * (cap / 2)
+  }
+
+  /** The open and authentication deadline of the current attempt. */
+  private openDeadline(): number {
+    const { streamOpenTimeoutMs, slowHostOpenTimeoutMs, slowHostAttempts } = this.config
+    return this.attempt < slowHostAttempts ? Math.max(streamOpenTimeoutMs, slowHostOpenTimeoutMs) : streamOpenTimeoutMs
   }
 
   /** Read through a method: stop() flips the flag across awaits, so narrowing from the loop condition must not stick. */
@@ -176,22 +194,27 @@ export class ConnectionController {
       })
 
       const timeout = new AbortController()
+      const deadline = this.openDeadline()
+      // A slow host is reported once the ordinary deadline has passed, not abandoned.
+      const slowNotice = deadline > this.config.streamOpenTimeoutMs
+        ? setTimeout(() => { this.emitState('slow') }, this.config.streamOpenTimeoutMs)
+        : undefined
       try {
         // Strict readiness handshake: describe proves unary reachability, onOpen
         // proves each physical stream is established before any frame —
         // only then may onConnected fire, so the resync it triggers cannot outrun the
-        // subscribed baseline. The timeout guards against a carrier that never fires onOpen
+        // subscribed baseline. The deadline guards against a carrier that never fires onOpen
         // (see ConnectionConfig.streamOpenTimeoutMs).
         const authenticated = Promise.race([
           streamAuthentication,
-          sleep(this.config.streamOpenTimeoutMs, timeout.signal).then(() => {
+          sleep(deadline, timeout.signal).then(() => {
             throw new Error('stream authentication handshake timed out')
           }),
         ])
         const readiness = Promise.all([
           this.api.host.describe({}, ac.signal),
           authenticated,
-          Promise.race([streamsOpen, sleep(this.config.streamOpenTimeoutMs, timeout.signal)]),
+          Promise.race([streamsOpen, sleep(deadline, timeout.signal)]),
         ] as const)
         const [description, [muxIdentity, hostIdentity]] = await Promise.race([
           readiness,
@@ -228,6 +251,7 @@ export class ConnectionController {
         if (!ac.signal.aborted) ac.abort()
       } finally {
         timeout.abort()
+        if (slowNotice !== undefined) clearTimeout(slowNotice)
       }
 
       await failed

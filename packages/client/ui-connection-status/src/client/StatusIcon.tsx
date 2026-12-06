@@ -12,7 +12,7 @@ type Props = PropsRuntime<'sidebar.header.status'> & PropsLocale<'connectionStat
 export function StatusIcon({ useHealth, t, wide }: Props) {
   const state = useHealth(state => state)
   const label = t(state)
-  const busy = state === 'connecting' || state === 'renewing' || state === 'recovering'
+  const busy = state === 'connecting' || state === 'slow' || state === 'renewing' || state === 'recovering'
   const path = state === 'required' ? 'M8 4v5m0 2v1'
     : state === 'reconnecting' ? 'M4 4l8 8'
       : busy ? 'M8 2a6 6 0 0 1 6 6'
