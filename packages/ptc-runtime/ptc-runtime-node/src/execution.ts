@@ -159,7 +159,7 @@ function resolveMode(config: ResolvedConfig): ExecutionMode {
       const lifetime = config.scriptPersistence
         ? 'Variables, functions, and imported modules remain in memory for this Agent across calls.'
         : 'Each call runs in a fresh Node process.'
-      const asynchronousFailure = 'Await asynchronous work: an uncaught callback exception or unhandled rejection terminates the process'
+      const asynchronousFailure = 'Await asynchronous work: uncaught callback exceptions and unhandled rejections fail the active evaluation or are reported on the next call while preserving retained state'
         + (config.scriptPersistence ? ' and clears its variables.' : '.')
       const recovery = config.scriptPersistence
         ? ' ' + RETAINED_STATE_INSTRUCTIONS + ' If a native top-level let, const, or class initializer throws, its name may remain permanently uninitialized; use a new name or restart the environment.'
