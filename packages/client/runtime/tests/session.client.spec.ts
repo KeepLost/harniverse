@@ -816,8 +816,7 @@ describe('prompt and cancel errors', () => {
     Object.defineProperty(Uint8Array, 'fromBase64', { value: decode, configurable: true, writable: true })
     try {
       const result = await session.readAttachment('attachment-1' as never)
-      expect(result.ok).toBe(true)
-      expect(result.value?.data).toEqual(Uint8Array.of(0, 1))
+      expect(result).toMatchObject({ ok: true, value: { data: Uint8Array.of(0, 1) } })
       expect(decode).toHaveBeenCalledExactlyOnceWith('AAE=')
     } finally {
       if (original === undefined) delete (Uint8Array as { fromBase64?: unknown }).fromBase64

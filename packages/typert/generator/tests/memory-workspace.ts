@@ -3,7 +3,7 @@
  *
  * The analyzer reads a workspace through `existsSync`, `readFileSync`, `realpathSync`, and `writeFileSync` from
  * `node:fs`, and through `ts.sys`. A spec mocks `node:fs` with {@link memoryFileSystem} and calls
- * {@link useMemoryWorkspaces}; paths under {@link MEMORY_ROOT} then live in this module's maps, and every other path
+ * {@link useMemoryWorkspaces}; paths under the memory root then live in this module's maps, and every other path
  * reaches the real file system. Fixture writes, tsconfig expansion, and TypeScript module resolution inside a
  * workspace never touch the disk.
  *
@@ -39,7 +39,7 @@ type MatchFiles = (
 const { matchFiles } = ts as typeof ts & { readonly matchFiles: MatchFiles | undefined }
 
 /** Absolute directory that holds every in-memory workspace; it does not exist on disk. */
-export const MEMORY_ROOT = resolve('/dsh-typert-memory')
+const MEMORY_ROOT = resolve('/dsh-typert-memory')
 
 const memoryRootKey = key(MEMORY_ROOT)
 const files = new Map<string, string>()
@@ -124,7 +124,14 @@ export function memoryFileSystem(real: FileSystem): Record<string, unknown> {
       path: NodeFileSystem.PathOrFileDescriptor,
       options?: BufferEncoding | { readonly encoding?: BufferEncoding | null; readonly flag?: string } | null,
     ): string | Buffer {
-      if (!isMemoryPath(path)) return real.readFileSync(path, options)
+      if (!isMemoryPath(path)) {
+        // The real overloads split on the option shape; the mock keeps the caller's union intact.
+        const read = real.readFileSync as (
+          path: NodeFileSystem.PathOrFileDescriptor,
+          options?: BufferEncoding | { readonly encoding?: BufferEncoding | null; readonly flag?: string } | null,
+        ) => string | Buffer
+        return read(path, options)
+      }
       const content = files.get(key(path))
       if (content === undefined) throw fileSystemError(directories.has(key(path)) ? 'EISDIR' : 'ENOENT', 'open', path)
       const encoding = typeof options === 'string' ? options : options?.encoding

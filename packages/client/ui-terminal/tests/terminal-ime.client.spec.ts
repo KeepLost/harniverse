@@ -173,6 +173,7 @@ describe('observeImeCommits', () => {
     insert(textarea)
     await flushTimers()
     expect(terminal.input).not.toHaveBeenCalled()
-    expect(terminal.onData.mock.results[0]?.value.dispose).toHaveBeenCalledOnce()
+    const dataSubscription = terminal.onData.mock.results[0]?.value as { dispose: () => void }
+    expect(dataSubscription.dispose).toHaveBeenCalledOnce()
   })
 })
