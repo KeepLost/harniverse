@@ -172,7 +172,7 @@ profile 的 `models` 列表是*替换*该路由已安装 catalog，而不是扩�
 ## 词汇差异
 
 - pi-ai 工具调用参数是已解析对象；harness 存储原始 JSON 字符串。适配器会解析输入，并将输出重新字符串化。
-- pi-ai 将失败报告为流内错误事件；它们会映射到 `finish {kind:'error'|'aborted', failure}` 分片。提供方特定错误文本会区分终止型 `QUOTA` 与暂时型 `RATE_LIMIT`，针对已解析模型上下文窗口评估的文本与 usage 信号则将溢出规范化为 `CONTEXT_WINDOW_EXCEEDED`。终止时的 `stop` 若消息不含内容块，则会映射为 `finish {kind:'error'}`，code 为 `EMPTY_RESPONSE`（默认策略会重试），而非成功空消息。帧无法按 JSON 解析的响应——SSE 分帧损坏、网关页面顶替了流——映射为 `TRANSPORT`，默认策略会重试。
+- pi-ai 将失败报告为流内错误事件；它们会映射到 `finish {kind:'error'|'aborted', failure}` 分片。提供方特定错误文本会区分终止型 `QUOTA` 与暂时型 `RATE_LIMIT`，针对已解析模型上下文窗口评估的文本与 usage 信号则将溢出规范化为 `CONTEXT_WINDOW_EXCEEDED`。终止时的 `stop` 若消息不含内容块，则会映射为 `finish {kind:'error'}`，code 为 `EMPTY_RESPONSE`（默认策略会重试），而非成功空消息。帧无法按 JSON 解析的响应——SSE 分帧损坏、网关页面顶替了流——映射为 `TRANSPORT`，默认策略会重试。Gemini 原生的 `MALFORMED_RESPONSE` 停止原因映射为 `SERVER`，网关的 `upstream SSE stream failed` 措辞映射为 `TRANSPORT`，默认策略对二者都会重试；Gemini 的 `MALFORMED_FUNCTION_CALL` 停止原因仍为 `PI_AI_ERROR`。
 - pi-ai 将推理 token 折叠到输出 usage 中；没有可映射的独立推理计数。
 - pi-ai 的 `off` 思考级别会原样穿过 Harness 能力 seam。在走 `streamSimple()` 的协议上，它在分派时变为被省略的通用 `reasoning` 选项；在两个被翻译的协议上，它变为该协议自身的显式关闭（Anthropic Messages 上的 `thinking: {type: "disabled"}`），提供方因此无法把它误读为自己的默认。
 - 同时携带文本与工具作答的用户轮次，转换时结果先行、文本随后：当任何用户消息插在工具调用与其结果之间时，pi-ai 的历史转换会用一条合成的「No result provided」作答该调用。
