@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-07-wave10-dispatch-runtime-ci-batch.md
-2026-12-07-wave10-dispatch-runtime-ci-batch.md: 94d976b118741b0dfe28aebf48851e15b3b05ab3
-2026-12-07-wave10-dispatch-runtime-ci-batch.zh.md: 447435afe8abd6b4a7def4222ee242e37dcfd452
+2026-12-07-wave10-dispatch-runtime-ci-batch.md: e37604c3cee547794815056936966f5e99e56dc0
+2026-12-07-wave10-dispatch-runtime-ci-batch.zh.md: 77e38c9bc000cc34c220a6be0e641f0f8d8f3d22

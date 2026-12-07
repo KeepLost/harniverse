@@ -20,7 +20,7 @@ Owner 选了 wave-10 菜单里的四项小移植（第 14 行与第 5b 行，以
 
 - **分发契约**（`vendor/cordis`，V32）：`emit()` 会执行轮到时尚未注销的每个监听器，把同步失败合并为一个带事件名的 `AggregateError` 抛出，并通过该监听器的 logger 记录被拒绝的 Promise；`parallel()` 抛出同样的聚合错误；已移除的监听器在每种模式下都被跳过，在 waterfall 中则调用 `next()`；链中途被移除的 `internal/update` 钩子调用 `next()`。为让处置方仍能认出否决，Harniverse 加了两条：`internal/dispatch` 的观察者保持普通循环，因此该通道上校验器的首个失败就是这次分发自身的失败；携带 `symbols.veto` 的错误——`InvariantError` 会设置它——以其本身终结 `emit()`。
 - **为何加这两条**：`dsh-invariants` 与它旁边的校验器通过 `internal/dispatch` 或直接在事件上否决，调用点与 57 个 companion spec 读取的都是这次违规的 code 与 message。在纯粹的上游契约下，246 条 companion 断言与每一处 `code === 'INVARIANT'` 检查都得拆开一个聚合错误才能认出否决。
-- **消费方**（`core/agent`、`core/session`、`core/tools`、`commands`、`llm`、`llm-retry`、`storage-domain`、`permission-presets`）：本就逐监听器兜底的枚举调用点保持原样；两处兜底日志点名聚合错误里的成员；`/permission` 返回各监听器的消息而不是抛出；重试 waterfall 去掉了对过期回调的守卫，分发快照已经提供了它。`try` 里的三处 `emit()` 调用读过并保持原样：`authentication-local` 与 `tool-fs` 原样重抛或记录聚合错误，`workspace-file-write` 在保存已提交后以聚合错误的文本报告观察者失败。
+- **消费方**（`core/agent`、`core/session`、`core/tools`、`commands`、`llm`、`llm-retry`、`storage-domain`、`permission-presets`）：本就逐监听器兜底的枚举调用点保持原样；两处兜底日志点名聚合错误里的成员；`/permission` 返回各监听器的消息而不是抛出；重试 waterfall 去掉了对过期回调的守卫，分发快照已经提供了它；`tool-subagent-report` 把回滚抛出的监听器聚合错误的成员计为该回滚的失败。`try` 里的三处 `emit()` 调用读过并保持原样：`authentication-local` 与 `tool-fs` 原样重抛或记录聚合错误，`workspace-file-write` 在保存已提交后以聚合错误的文本报告观察者失败。
 - **延迟捕获访问栈**（`vendor/cordis`，V31）：访问先创建一个无栈的占位错误，只在访问失败时才构造带调用方栈的抛出错误。
 - **调用方拥有的中止**（`util/http-proxy`）：`policyFetch` 把发出的请求、从而响应体的拆除，绑定到调用方传入的信号上——`init.signal`，否则是 `Request` 入参自身的信号，再否则是解析所得 `Request` 那个永不中止的信号。
 - **发布与沙箱的预算**：打包安装检查把 `npm install` 限定在十分钟、已安装入口的 `--version` 限定在一分钟，由发布进程辅助函数通过 `timeout` 交给 `spawnSync`；pack job 三十分钟结束；除自身证明外还要跑完整单元套件的 Seatbelt leg 有六十分钟。
@@ -52,6 +52,7 @@ Owner 选了 wave-10 菜单里的四项小移植（第 14 行与第 5b 行，以
 - `scripts/cordis-access-error.spec.ts`（移植）：成功的访问不捕获栈；失败的访问抛出栈起于调用方的原生错误。它在急切取栈的文件上失败。
 - `packages/runtime-diagnostics/invariants/tests/service.spec.ts`：违规以其本身让发出它的分发失败。
 - 每个 `tests/invariant.spec.ts` companion（84 个文件）与上面点名的消费方套件全部通过；读取监听器自身错误的 spec 改为读取聚合错误的成员（`agent-loop` 作用域生命周期、`tools`、`system-prompt`、`tool-cordis`、`subagent`、invariants 注册表）。
+- `tool-subagent-report`：回滚背后的失败监听器与注册失败聚合在一起；没有聚合包裹的回滚失败保持原样。
 - `permission-presets`：`/permission` 命名每个失败的监听器、审批写入方抛出的 `Error` 或字符串，并在无失败时照常切换。
 - `util/http-proxy`：`gc()` 之后停滞的响应体仍绑定在调用方的信号上——在旧绑定下它挂起——另有 `Request` 入参的信号与为 null 的 `init.signal`。
 - `scripts/release/process.spec.ts`：超过 timeout 的命令经 `attempt` 与 `capture` 以 `ETIMEDOUT` 失败。

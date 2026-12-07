@@ -378,6 +378,37 @@ describe('dsh-tool-subagent-report', () => {
     disposeConflict()
   })
 
+  it('keeps a rollback failure that no listener aggregate wraps as it is', async () => {
+    const { ctx, parent } = await setup({ load: false })
+    const { child } = await startChild(ctx, parent)
+    const plain = new Error('plain disposal failure')
+    const section = vi.spyOn(ctx.systemPrompt, 'section').mockReturnValue(() => { throw plain })
+    const dispose = tool.installReportTool(child.ctx, ctx, 'quiet')
+    let failure: unknown
+    try {
+      dispose()
+    } catch (error: unknown) {
+      failure = error
+    }
+    expect(failure).toBeInstanceOf(AggregateError)
+    if (!(failure instanceof AggregateError)) throw new Error('expected aggregate revocation failure')
+    expect(failure.errors).toEqual([plain])
+
+    const disposeConflict = registerReportConflict(child)
+    let installFailure: unknown
+    try {
+      tool.installReportTool(child.ctx, ctx, 'quiet')
+    } catch (error: unknown) {
+      installFailure = error
+    }
+    expect(installFailure).toBeInstanceOf(AggregateError)
+    if (!(installFailure instanceof AggregateError)) throw new Error('expected aggregate installation failure')
+    expect(String(installFailure.errors[0])).toContain('already registered in this scope')
+    expect(installFailure.errors[1]).toBe(plain)
+    section.mockRestore()
+    disposeConflict()
+  })
+
   it('attempts both revocations and aggregates change-listener failures', async () => {
     const { ctx, parent } = await setup({ load: false })
     const { child } = await startChild(ctx, parent)

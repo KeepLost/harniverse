@@ -14,6 +14,11 @@ import type { SubagentReportDelivery } from '@deepseek-ai/dsh-subagent'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 
+/** The failures a failed rollback raised: `emit()` wraps listener failures in one AggregateError, so its members are the failures. */
+function rollbackFailures(error: unknown): unknown[] {
+  return error instanceof AggregateError ? error.errors : [error]
+}
+
 export const name = 'tool-subagent-report'
 // The contribution registers only through childCtx.tools and
 // childCtx.systemPrompt, but declaring both services makes Loader ordering fail
@@ -107,7 +112,7 @@ export function installReportTool(
       disposeSection()
     } catch (rollbackError: unknown) {
       throw new AggregateError(
-        [error, rollbackError],
+        [error, ...rollbackFailures(rollbackError)],
         'failed to register the report tool and roll back its prompt guidance',
       )
     }
@@ -119,7 +124,7 @@ export function installReportTool(
       try {
         dispose()
       } catch (error: unknown) {
-        failures.push(error)
+        failures.push(...rollbackFailures(error))
       }
     }
     if (failures.length > 0) {
