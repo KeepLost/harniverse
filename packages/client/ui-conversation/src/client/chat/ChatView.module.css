@@ -118,6 +118,8 @@
   flex: none;
   display: inline-flex;
   align-items: center;
+  -webkit-user-select: none;
+  user-select: none;
   height: calc(26px + var(--dsw-content-font-delta, 0px));
   font: var(--dsw-font-s-strong-14);
   /* The status line reads one tier under the body but follows the Settings
