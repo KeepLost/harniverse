@@ -9,12 +9,21 @@
 
 import z from '@deepseek-ai/schemastery'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
-import { EMPTY_RESPONSE_CODE, INVALID_TOOL_ARGUMENTS_CODE } from './error.ts'
+import { EMPTY_RESPONSE_CODE } from './error.ts'
 
 const DEFAULT_MAX_RETRIES = 2
 const DEFAULT_INITIAL_DELAY_MS = 500
 const DEFAULT_MAX_DELAY_MS = 10_000
 const DEFAULT_JITTER_RATIO = 0.1
+/**
+ * Canonical provider-neutral code for a response whose protocol was intact but
+ * whose completed tool-call arguments the model produced as invalid JSON or as
+ * a non-object value. The attempt fails before any of its tools run and adds
+ * nothing to model history; a new request samples fresh output, so retry
+ * policy repeats it by default. Protocol violations keep `MALFORMED_RESPONSE`.
+ */
+const INVALID_TOOL_ARGUMENTS_CODE = 'INVALID_TOOL_ARGUMENTS'
+
 const DEFAULT_RETRYABLE_CODES = Object.freeze([
   EMPTY_RESPONSE_CODE,
   INVALID_TOOL_ARGUMENTS_CODE,

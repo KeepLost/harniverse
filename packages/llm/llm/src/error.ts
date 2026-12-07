@@ -57,15 +57,6 @@ export const QUOTA_EXCEEDED_CODE = 'QUOTA'
 export const EMPTY_RESPONSE_CODE = 'EMPTY_RESPONSE'
 
 /**
- * Canonical provider-neutral code for a response whose protocol was intact but
- * whose completed tool-call arguments the model produced as invalid JSON or as
- * a non-object value. The attempt fails before any of its tools run and adds
- * nothing to model history; a new request samples fresh output, so retry
- * policy repeats it by default. Protocol violations keep `MALFORMED_RESPONSE`.
- */
-export const INVALID_TOOL_ARGUMENTS_CODE = 'INVALID_TOOL_ARGUMENTS'
-
-/**
  * Canonical provider-neutral code for a credential that was supplied but
  * cannot be used — malformed rather than absent. Distinct from
  * `MISSING_CREDENTIAL` because the fix differs: correct the stored value
