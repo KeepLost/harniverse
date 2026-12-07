@@ -25,6 +25,12 @@ import { releaseFamily } from './families.ts'
 import { capture, isEntry } from './process.ts'
 import { packedIdentity } from './tarball.ts'
 
+/** How long the consumer install may take. It resolves only external dependencies, so a stall past it is a registry fault. */
+const INSTALL_TIMEOUT_MS = 10 * 60_000
+
+/** How long the installed entry may take to answer `--version`. */
+const VERSION_TIMEOUT_MS = 60_000
+
 /**
  * Environment for the installed artifact: no host Node hooks, no host DeepSeek
  * Harness home, and no ambient npm user agent that would confuse npm.
@@ -104,10 +110,10 @@ function main(): void {
     // here. Their entry package is a plain dependency of dsh-sandbox-local, so
     // its tarball is supplied through --from.
     capture('npm', ['install', '--no-audit', '--no-fund', '--package-lock=false', '--omit=optional'],
-      { cwd: consumerRoot, env: environment })
+      { cwd: consumerRoot, env: environment, timeout: INSTALL_TIMEOUT_MS })
 
     const bin = join(consumerRoot, 'node_modules', ...entry.packageName.split('/'), entry.binPath)
-    const version = capture(process.execPath, [bin, '--version'], { cwd: consumerRoot, env: environment })
+    const version = capture(process.execPath, [bin, '--version'], { cwd: consumerRoot, env: environment, timeout: VERSION_TIMEOUT_MS })
     if (version !== expected.version) {
       throw new Error(`installed ${entry.packageName} --version reported ${JSON.stringify(version)}, expected ${expected.version}`)
     }
