@@ -54,6 +54,18 @@ async function registerProbe(
 }
 
 describe('InvariantRegistry selection', () => {
+  it('fails the emitting dispatch with the violation itself, not an aggregate around it', async () => {
+    const { ctx } = await setup()
+    const registration = runtimeRegistration(ctx.invariants.register('invariants-test/veto', (child) => {
+      child.on('invariants-test/ping', () => { throw new InvariantError('invariants-test/veto', 'ping while closed') }, { global: true })
+    }))
+    await registration
+    let thrown: unknown
+    try { ctx.emit('invariants-test/ping') } catch (error) { thrown = error }
+    expect(thrown).toBeInstanceOf(InvariantError)
+    expect(thrown).toMatchObject({ code: 'INVARIANT', message: 'invariant violated by "invariants-test/veto": ping while closed' })
+  })
+
   it('applies defaults when constructed directly without schema normalization', async () => {
     const ctx = new Context()
     const service = new InvariantRegistry(ctx)
@@ -273,7 +285,8 @@ describe('InvariantRegistry lifecycle', () => {
     })
 
     const failed = runtimeRegistration(ctx.invariants.register('@deepseek-ai/dsh-publication-probe', () => {}))
-    await expect(Promise.resolve(failed)).rejects.toThrow('publication failed')
+    // `emit()` aggregates the observer failures of the plugin event; the publication error rides inside.
+    await expect(Promise.resolve(failed)).rejects.toMatchObject({ errors: [expect.objectContaining({ message: 'publication failed' })] })
     ctx.emit('invariants-test/ping')
     expect(leaked).not.toHaveBeenCalled()
     stopRejecting()

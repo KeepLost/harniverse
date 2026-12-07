@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/cordis-api/events.md
-events.md: 1916532331f51e8314f9bab00a88e79be56f5049
-events.zh.md: 16a5186cc77c631c0c5c6f8a8d07b98cdf0d03ec
+events.md: 658b48d69ad10ab2400c56029e853524622a3960
+events.zh.md: 0b207fbfc00602d8ad3e62c60ad2bfb1a6439d0f

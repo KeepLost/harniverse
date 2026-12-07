@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import AgentRegistry, { Inbox } from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentStatus } from '@deepseek-ai/dsh-agent'
+import CommandRuntime from '@deepseek-ai/dsh-commands'
 import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import type { ApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
@@ -189,6 +192,96 @@ describe('PermissionPresetService', () => {
     ctx.permissionPresets.set(session, 'workspace-write')
     expect(session.events).toHaveLength(0)
     expect(ctx.permissionPresets.current(session.events)).toBe('workspace-write')
+  })
+})
+
+/** A live idle agent over a store-owned session, as the command registry's caller needs. */
+function stubAgent(ctx: Context, id: string): Agent {
+  const session = ctx.sessions.create(SessionId(id))
+  const inbox = new Inbox(session, { inserted: () => {}, discarded: () => {}, claimed: () => {} })
+  let status: AgentStatus = 'idle'
+  const agent: Agent = {
+    id: session.id,
+    options: {},
+    session,
+    inbox,
+    ctx: new Context(),
+    get status() { return status },
+    send: () => {},
+    followup: () => {},
+    steer: () => {},
+    inject: () => {},
+    cancel() { status = 'idle' },
+    runMaintenance: task => task(new AbortController().signal),
+    whenIdle() { return Promise.resolve() },
+  }
+  ctx.agents.register(agent)
+  return agent
+}
+
+/** The approval service as the switch needs it: its policy, and a writer the case reshapes. */
+interface ApprovalDouble {
+  config: { policy: ApprovalPolicy }
+  setPolicy(agent: Agent, policy: ApprovalPolicy): void
+}
+
+/** Mount the preset service under the real command registry. */
+async function mountedCommands(): Promise<{ ctx: Context; agent: Agent; approval: ApprovalDouble }> {
+  const ctx = new Context()
+  await ctx.plugin(CommandRuntime)
+  await ctx.plugin(AgentRegistry)
+  await ctx.plugin(SessionStore)
+  ctx.provide('shell', {
+    sandboxMode: 'workspace-write',
+    resolve() { throw new Error('permission tests do not execute bash') },
+    run() { throw new Error('permission tests do not execute bash') },
+    start() { throw new Error('permission tests do not execute bash') },
+  })
+  const approval: ApprovalDouble = { config: { policy: 'ask' }, setPolicy: () => {} }
+  ctx.provide('approval', approval)
+  await ctx.plugin(PermissionPresetService, {})
+  const agent = stubAgent(ctx, `permission-switch-${Math.random()}`)
+  approval.setPolicy = (target, policy) => { target.session.append('approval/policy', { policy }) }
+  return { ctx, agent, approval }
+}
+
+async function switchPreset(ctx: Context, agent: Agent, name: string): Promise<{ kind: string; text?: string }> {
+  const settled = await ctx.commands.execute(agent, `/permission ${name}`, [], new AbortController().signal)
+  if (settled === undefined) throw new Error('the permission command was not registered')
+  return settled.result
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    'permission-test/policy'(): void
+  }
+}
+
+describe('/permission switch failures', () => {
+  it.each([
+    ['an Error', new Error('close the terminal first'), 'close the terminal first; second refusal'],
+    ['a string', 'close the terminal first', 'close the terminal first; second refusal'],
+  ])('names every listener that failed when the approval write notifies against one throwing %s', async (_label, thrown, text) => {
+    const { ctx, agent, approval } = await mountedCommands()
+    approval.setPolicy = () => { ctx.emit('permission-test/policy') }
+    ctx.on('permission-test/policy', () => { throw thrown })
+    ctx.on('permission-test/policy', () => { throw new Error('second refusal') })
+    await expect(switchPreset(ctx, agent, 'danger-full-access')).resolves.toEqual({ kind: 'error', text })
+  })
+
+  it.each([
+    ['an Error', new Error('policy rejected'), 'policy rejected'],
+    ['a string', 'policy rejected', 'policy rejected'],
+  ])('names the approval writer failure when it throws %s', async (_label, thrown, text) => {
+    const { ctx, agent, approval } = await mountedCommands()
+    approval.setPolicy = () => { throw thrown }
+    await expect(switchPreset(ctx, agent, 'danger-full-access')).resolves.toEqual({ kind: 'error', text })
+  })
+
+  it('switches to the requested preset when nothing fails', async () => {
+    const { ctx, agent } = await mountedCommands()
+    await expect(switchPreset(ctx, agent, 'danger-full-access')).resolves.toEqual({ kind: 'success', text: 'preset danger-full-access' })
+    expect(ctx.permissionPresets.current(agent.session.events)).toBe('danger-full-access')
   })
 })
 
