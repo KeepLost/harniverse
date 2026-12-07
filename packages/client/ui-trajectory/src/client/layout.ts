@@ -135,7 +135,10 @@ type OrderedLayoutEntry =
     request: AssistantRequestView
   }
 
-function isInitialPrompt(entry: OrderedLayoutEntry): boolean {
+/** The system-prompt record entry, which names the turn that receives it. */
+type SystemLayoutEntry = Extract<OrderedLayoutEntry, { kind: 'system' }>
+
+function isInitialPrompt(entry: OrderedLayoutEntry): entry is SystemLayoutEntry {
   return entry.kind === 'system' && entry.change.kind === 'initial'
 }
 
@@ -161,9 +164,10 @@ function orderLayoutEntries(entries: OrderedLayoutEntry[]): OrderedLayoutEntry[]
     if (turn === null) continue
     turnStartSeq.set(turn, Math.min(turnStartSeq.get(turn) ?? entry.seq, entry.seq))
   }
-  const order = (entry: OrderedLayoutEntry): number => isInitialPrompt(entry)
-    ? turnStartSeq.get(entry.turn) ?? entry.seq
-    : entry.seq
+  const order = (entry: OrderedLayoutEntry): number => {
+    if (!isInitialPrompt(entry)) return entry.seq
+    return turnStartSeq.get(entry.turn) ?? entry.seq
+  }
   return entries.sort((left, right) =>
     order(left) - order(right)
     || Number(isInitialPrompt(right)) - Number(isInitialPrompt(left)))
