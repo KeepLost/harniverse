@@ -4,6 +4,8 @@ import { Agent as HttpsAgent } from 'node:https'
 import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { brotliCompressSync, deflateSync, gzipSync, zstdCompressSync } from 'node:zlib'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   createPolicyFetch,
@@ -546,6 +548,44 @@ describe('policyFetch', () => {
       const reason = new Error('caller stopped reading')
       controller.abort(reason)
       await expect(chunks.next()).rejects.toBe(reason)
+    })
+
+    it('keeps a streaming body bound to the caller\'s signal once the request it was parsed from is collected', async () => {
+      answer = (_record, reply) => {
+        reply.writeHead(200, { 'content-type': 'text/event-stream' })
+        reply.flushHeaders()
+      }
+      const controller = new AbortController()
+      const response = await policyFetch(`${originUrl}/slow`, { signal: controller.signal })
+      const pending = chunksOf(response.body).next()
+      await new Promise<void>((resolve) => { setImmediate(resolve) })
+      setFlagsFromString('--expose-gc')
+      const collect = runInNewContext('gc') as () => void
+      collect()
+      const reason = new Error('caller stopped reading')
+      controller.abort(reason)
+      await expect(pending).rejects.toBe(reason)
+    })
+
+    it('follows the signal of a Request input and reads a null signal as none', async () => {
+      answer = (record, reply) => {
+        if (record.url === '/echo') {
+          reply.writeHead(200, { 'content-type': 'application/json' })
+          reply.end(JSON.stringify(record))
+          return
+        }
+        reply.writeHead(200, { 'content-type': 'text/event-stream' })
+        reply.flushHeaders()
+      }
+      const controller = new AbortController()
+      const response = await policyFetch(new Request(`${originUrl}/slow`, { signal: controller.signal }))
+      const pending = chunksOf(response.body).next()
+      const reason = new Error('caller stopped reading a Request input')
+      controller.abort(reason)
+      await expect(pending).rejects.toBe(reason)
+      const unbound = await policyFetch(`${originUrl}/echo`, { signal: null })
+      expect(unbound.status).toBe(200)
+      expect(await unbound.json()).toEqual(seen[1])
     })
   })
 

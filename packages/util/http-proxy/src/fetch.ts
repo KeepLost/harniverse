@@ -121,7 +121,7 @@ export function createPolicyFetch(timeouts: FetchTimeouts = DEFAULT_TIMEOUTS): t
     // Read the route before the first await, as the request `fetch` dispatches in the caller's own
     // tick does: an install disposed while a body is still being read cannot reroute this hop.
     let route = proxyRouteFor(url)
-    let outgoing = await parse(request, init)
+    let outgoing = await parse(request, init, callerSignal(input, init))
     let redirected = false
     for (let count = 0; ; count++) {
       const answer = await exchange(outgoing, url, timeouts, route)
@@ -154,14 +154,28 @@ export function installPolicyFetch(): () => void {
   return () => { globalThis.fetch = previous }
 }
 
-/** Read the caller's request once, into a form that can be sent again after a redirect. */
-async function parse(request: Request, init: PolicyFetchInit | undefined): Promise<Outgoing> {
-  request.signal.throwIfAborted()
+/**
+ * The signal the caller bound the request to: `init.signal` when it names one (null meaning none),
+ * else the signal a `Request` input carries, else none.
+ */
+function callerSignal(input: RequestInfo | URL, init: RequestInit | undefined): AbortSignal | undefined {
+  if (init?.signal !== undefined) return init.signal ?? undefined
+  return input instanceof Request ? input.signal : undefined
+}
+
+/**
+ * Read the caller's request once, into a form that can be sent again after a redirect.
+ * The body stays bound to the caller's own signal: a `Request`'s signal follows its source only
+ * while that `Request` is alive, and the `Request` is not kept past the answer.
+ */
+async function parse(request: Request, init: PolicyFetchInit | undefined, signal: AbortSignal | undefined): Promise<Outgoing> {
+  const bound = signal ?? request.signal
+  bound.throwIfAborted()
   const headers = new Headers(request.headers)
   for (const [name, value] of DEFAULT_HEADERS) {
     if (!headers.has(name)) headers.set(name, value)
   }
-  const common = { method: request.method, headers, signal: request.signal, agent: init?.agent }
+  const common = { method: request.method, headers, signal: bound, agent: init?.agent }
   if (request.body === null) {
     if (METHODS_EXPECTING_BODY.has(request.method)) headers.set('content-length', '0')
     return { ...common, body: undefined }
