@@ -42,6 +42,10 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
+  /* The transcript reads no part of the composer height; resetting it keeps a
+     growing composer from restyling every message for the one control that
+     clears it. */
+  --dsh-composer-height: initial;
   --dsh-chat-process-gap: 4px;
   --dsh-chat-response-gap: 12px;
 }

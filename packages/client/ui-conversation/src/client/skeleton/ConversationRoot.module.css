@@ -3,6 +3,16 @@
    this fills its cell. Figma: Header 39:27730 (83px two-row), tabs 13px with
    a 2px active bar. */
 
+/* The composer seat's live height, published on the scroll body for the
+   floating controls that must clear it. Registered as an inheriting length so
+   that a change restyles only its readers: the composer seat below and the
+   transcript (ChatView) read none of it and reset it to the initial value. */
+@property --dsh-composer-height {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 152px;
+}
+
 .root {
   display: flex;
   flex-direction: column;
@@ -222,6 +232,8 @@
   display: flex;
   flex: none;
   flex-direction: column;
+  /* Reads no part of its own published height. */
+  --dsh-composer-height: initial;
   /* One cap for every scrolling text region a composer seat can hold: the
      InputBar draft (figma Input 75:8208 max 14 lines × 24px line) and the
      takeover panels' bodies top out at the same height, so electing a
