@@ -8,7 +8,7 @@ declare module '@deepseek-ai/cordis' {
     'probe/emit'(): void
     'probe/async'(): Promise<void> | void
     'probe/bail'(): string | undefined
-    'probe/serial'(): string | undefined
+    'probe/serial'(): Promise<string | undefined> | string | undefined
     'probe/parallel'(): Promise<void> | void
     'probe/waterfall'(next: () => string): string
   }
@@ -95,9 +95,9 @@ describe('Cordis event dispatch', () => {
   it('passes to next an internal/update hook disposed before the update', async () => {
     const ctx = root()
     const ran: string[] = []
-    const fiber = await ctx.plugin({ inject: [], apply(owner: Context) {
-      owner.on('internal/update', function (this: Fiber, _config: unknown, next: () => unknown) { ran.push('disposed'); return next() })()
-      owner.on('internal/update', function (this: Fiber, _config: unknown, next: () => unknown) { ran.push('live'); return next() })
+    const fiber = await ctx.plugin({ inject: [], apply(owner: Context, _config: { value: number }) {
+      owner.on('internal/update', function (this: Fiber, _config: unknown, next: () => Promise<void>): Promise<void> { ran.push('disposed'); return next() })()
+      owner.on('internal/update', function (this: Fiber, _config: unknown, next: () => Promise<void>): Promise<void> { ran.push('live'); return next() })
     } }, { value: 0 })
     await fiber.update({ value: 1 })
     expect(ran).toEqual(['live'])
