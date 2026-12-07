@@ -54,7 +54,7 @@ export interface ISession {
   readAttachment(
     attachmentId: AttachmentIdType,
     options?: { variant?: 'original' | 'model' },
-  ): Promise<RpcResult<{ attachment: ImageAttachmentRef; data: Uint8Array; projected?: boolean }>>
+  ): Promise<RpcResult<{ attachment: ImageAttachmentRef; data: Uint8Array<ArrayBuffer>; projected?: boolean }>>
   /**
    * Apply one edit, remove, or strict steer action to a still-pending queue occurrence.
    * @param itemId - agent-owned inbox occurrence identity.

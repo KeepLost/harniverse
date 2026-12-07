@@ -805,6 +805,26 @@ describe('prompt and cancel errors', () => {
     }])
   })
 
+  it('decodes attachment bytes through the native base64 decoder when the runtime provides one', async () => {
+    const { api, session } = makeSession()
+    api.onAttachment = () => Promise.resolve(ok({
+      attachment: { attachmentId: 'a' as never, mediaType: 'image/png', bytes: 2, width: 1, height: 1 },
+      data: 'AAE=',
+    }))
+    const decode = vi.fn((text: string) => Uint8Array.from(atob(text), char => char.charCodeAt(0)))
+    const original = Object.getOwnPropertyDescriptor(Uint8Array, 'fromBase64')
+    Object.defineProperty(Uint8Array, 'fromBase64', { value: decode, configurable: true, writable: true })
+    try {
+      const result = await session.readAttachment('attachment-1' as never)
+      expect(result.ok).toBe(true)
+      expect(result.value?.data).toEqual(Uint8Array.of(0, 1))
+      expect(decode).toHaveBeenCalledExactlyOnceWith('AAE=')
+    } finally {
+      if (original === undefined) delete (Uint8Array as { fromBase64?: unknown }).fromBase64
+      else Object.defineProperty(Uint8Array, 'fromBase64', original)
+    }
+  })
+
   it('asks the model-side view by variant and keeps the projected flag', async () => {
     const { api, session } = makeSession()
     api.onAttachment = () => Promise.resolve(ok({
