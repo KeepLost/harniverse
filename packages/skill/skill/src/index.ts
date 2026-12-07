@@ -12,6 +12,7 @@
 
 import { Context, Service } from '@deepseek-ai/cordis'
 import { assertNever } from '@deepseek-ai/dsh-llm'
+import { errorMessage } from '@deepseek-ai/dsh-error'
 import { AnonymousEntries, NamedEntries, ScopedLayers, scopeChainOf, scopeOf } from '@deepseek-ai/dsh-scope'
 import type { ScopeKey, ScopeLayer } from '@deepseek-ai/dsh-scope'
 import z from '@deepseek-ai/schemastery'
@@ -849,15 +850,6 @@ function toError(error: unknown): Error {
     // A hostile proxy may throw during instanceof; fall through to the total renderer.
   }
   return new Error(errorMessage(error))
-}
-
-/** Render an arbitrary provider failure without letting coercion escape containment. */
-function errorMessage(error: unknown): string {
-  try {
-    return String(error)
-  } catch {
-    return '[unrenderable thrown value]'
-  }
 }
 
 export default SkillRegistry

@@ -20,6 +20,20 @@ throw new ArchiveError('archive entry is missing', 'ARCHIVE_ENTRY_NOT_FOUND')
 
 工具注册表只对 `instanceof HarnessError` 的失败在 `tool/result` 上记录 `{ name, code }`,因此子类只要继承此基类即加入该契约。
 
+## 渲染抛出的值
+
+用 `errorMessage` 渲染捕获到的值，而不是 `String(value)` 或本地的 `error instanceof Error ? … : …` 辅助函数，使抛出的对象、`AbortSignal.reason` 或被拒绝的 promise 值显示为它的字段，而不是 `[object Object]`:
+
+```ts
+import { errorMessage } from '@deepseek-ai/dsh-error'
+
+export function skipReason(error: unknown): string {
+  return `provider skipped: ${errorMessage(error)}`
+}
+```
+
+`Error` 取其 `message`,其他带字符串 `message` 的对象取该 message,其余值在 `JSON.stringify` 可表示时渲染为 JSON。该辅助函数始终是完备的:捕获强制转换或属性读取的值渲染为 `<unprintable thrown value>`,没有 JSON 文本的对象渲染为 `<unrepresentable thrown value>`,而不是 `[object Object]`。判断为取消的工具仍使用自己的中止消息,因为 signal reason 仍然携带取消身份。
+
 ## 为什么零依赖
 
 基类此前位于 `@deepseek-ai/dsh-llm`,而它在依赖图中高于 `dsh-attachment` 等包 —— 这些包为避免引用环只能重实现该形状。基类落入零依赖包后,任何包都可以继承它;`dsh-llm` re-export 同一个类,两个导入路径命名同一个类,`instanceof` 判定一致。
