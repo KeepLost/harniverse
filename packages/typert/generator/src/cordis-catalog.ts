@@ -381,26 +381,26 @@ export class CordisCatalogProjector {
   /**
    * Map each type name written at a Typert graph reference that the runtime
    * signatures reach, directly or through reached declarations, to what its
-   * references resolve to. A reference to a graph declaration counts as that
-   * declaration. A reference that may denote an indexed declaration without
-   * the graph resolving it counts as `undefined`: a type query, an external
-   * reference into a package that owns a same-named indexed declaration, and a
-   * mention of a shared name in a signature without a graph root. References
-   * to declarations the catalog never indexes (other external packages, the
-   * standard library, the other face) do not count.
+   * references resolve to. A reference to a graph declaration counts as the
+   * source files of that declaration. A reference that may denote an indexed
+   * declaration without the graph resolving it counts as `undefined`: a type
+   * query, an external reference into a package that owns a same-named indexed
+   * declaration, and a mention of a shared name in a signature without a graph
+   * root. References to declarations the catalog never indexes (other external
+   * packages, the standard library, the other face) do not count.
    * @param methods - runtime service methods; policy-supplied methods have no graph member.
    * @param events - runtime events; events built without a Typert face have no graph signature type.
    * @param candidates - indexed declarations the catalog can show, by name.
-   * @returns per written name, the counted resolutions of its references.
+   * @returns per written name, the counted resolutions of its references, each the source-file key of one declaration.
    */
   private referenceTargets(
     methods: readonly ServiceMethodEntry[],
     events: readonly EventEntry[],
     candidates: ReadonlyMap<string, readonly SourceDeclarationModel[]>,
-  ): Map<string, Set<SymbolId | undefined>> {
-    const targets = new Map<string, Set<SymbolId | undefined>>()
-    const count = (name: string, symbol: SymbolId | undefined): void => {
-      targets.set(name, (targets.get(name) ?? new Set()).add(symbol))
+  ): Map<string, Set<string | undefined>> {
+    const targets = new Map<string, Set<string | undefined>>()
+    const count = (name: string, declaration: string | undefined): void => {
+      targets.set(name, (targets.get(name) ?? new Set()).add(declaration))
     }
     this.renderer.visitDeclarationClosure(
       methods.flatMap(method => method.member ?? []),
@@ -410,7 +410,7 @@ export class CordisCatalogProjector {
         if (reference === undefined) return
         const name = reference.name.slice(reference.name.lastIndexOf('.') + 1)
         const { target } = reference
-        if (target?.kind === 'declaration') count(name, target.symbol)
+        if (target?.kind === 'declaration') count(name, this.declarationFiles(target.symbol))
         else if (target === undefined
           || (target.kind === 'external' && candidates.get(name)?.some(source => source.package === target.module))) {
           count(name, undefined)
@@ -433,22 +433,33 @@ export class CordisCatalogProjector {
    * declarations stands for: the single declaration that every counted
    * reference written with that name resolves to. Nothing is selected when no
    * reference counts, when the counted references resolve to two or more
-   * declarations or include one the graph does not resolve, or when no single
-   * indexed declaration sits at the resolved declaration or its merged parts.
+   * declarations or include one the graph does not resolve, or when the source
+   * files of the resolved declaration and its merged parts hold no single
+   * indexed declaration.
    * @param sources - the indexed declarations with that name.
    * @param targets - the counted resolutions of the references written with that name.
    * @returns the selected indexed declaration, or `undefined` when nothing is selected.
    */
   private sharedTypeSource(
     sources: readonly SourceDeclarationModel[],
-    targets: ReadonlySet<SymbolId | undefined> | undefined,
+    targets: ReadonlySet<string | undefined> | undefined,
   ): SourceDeclarationModel | undefined {
-    const [symbol, ...others] = targets ?? []
-    if (symbol === undefined || others.length > 0) return undefined
-    const declaration = this.renderer.declaration(symbol)
-    const locations = new Set([declaration, ...(declaration.parts ?? [])].map(part => pointer(part.location)))
-    const matches = sources.filter(source => locations.has(pointer(source.location)))
+    const [files, ...others] = targets ?? []
+    if (files === undefined || others.length > 0) return undefined
+    const declared = new Set(files.split('\0'))
+    const matches = sources.filter(source => declared.has(sourceFile(source.location)))
     return matches.length === 1 ? matches[0] : undefined
+  }
+
+  /**
+   * Source files of a graph declaration and its merged parts, as one key. A
+   * declaration met through its package's emitted `lib/types` mirror names the
+   * source file it was emitted from, so a tree with build outputs counts the
+   * same declaration as a clean one.
+   */
+  private declarationFiles(symbol: SymbolId): string {
+    const declaration = this.renderer.declaration(symbol)
+    return [...new Set([declaration, ...(declaration.parts ?? [])].map(part => sourceFile(part.location)))].sort().join('\0')
   }
 }
 
@@ -674,6 +685,17 @@ function reportViolations(gate: string, violations: readonly string[]): void {
 
 function pointer(location: SourceLocation): string {
   return `${location.file}:${String(location.line)}`
+}
+
+/**
+ * Source file of a declaration location. A declaration met through its
+ * package's emitted `lib/types` mirror (`rootDir: src`, `outDir: lib/types` by
+ * the package convention) names the source file it was emitted from, so a tree
+ * with build outputs resolves the same declaration as a clean one.
+ */
+function sourceFile(location: SourceLocation): string {
+  const emitted = /^(.*)\/lib\/types\/(.+)\.d\.ts$/.exec(location.file)
+  return emitted === null ? location.file : `${emitted[1]}/src/${emitted[2]}.ts`
 }
 
 function isMode(mode: string | undefined): mode is Mode {

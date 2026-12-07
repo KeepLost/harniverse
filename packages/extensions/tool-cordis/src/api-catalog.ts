@@ -6934,6 +6934,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ModelRouteSnapshot {\n    readonly id: string;\n    readonly name?: string;\n    readonly targets: readonly ModelSelection[];\n}',
   },
   {
+    name: 'ModelTarget',
+    declaration: 'export type ModelTarget = {\n    readonly kind: \'model\';\n    readonly selection: ModelSelection;\n} | {\n    readonly kind: \'route\';\n    readonly route: string;\n};',
+  },
+  {
     name: 'MuxDelivery',
     declaration: 'export interface MuxDelivery {\n    rpcId: string;\n    frame: MuxFrame;\n    remoteHost?: string;\n}',
   },

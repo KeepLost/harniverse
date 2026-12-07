@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { CordisCatalogProjector, projectCordisCatalog } from '../src/cordis-catalog.ts'
 import type { CordisCatalogModel, CordisCatalogPolicy, EventEntry, ServiceMethodEntry } from '../src/cordis-catalog.ts'
-import type { SourceDeclarationModel } from '../src/model.ts'
+import type { FaceModel, SourceDeclarationModel } from '../src/model.ts'
 import { emptyWorkspace, useMemoryWorkspaces } from './memory-workspace.ts'
 
 vi.mock('node:fs', async (importOriginal) => {
@@ -264,6 +264,28 @@ describe('Cordis runtime types that several indexed declarations share', { timeo
     expect(types.get('Holder')).toBe('export interface Holder {\n    readonly nested: Nested;\n}')
     expect(types.get('Nested')).toBe('export interface Nested {\n    readonly depth: number;\n}')
     expect(types.get('Labeled')).toBe('export interface Labeled {\n    readonly alpha: string;\n}')
+  })
+
+  it('resolves a declaration met through its package emitted lib/types mirror to the source it was emitted from', () => {
+    // A tree with build outputs resolves cross-package imports through the emitted declarations; the same clean
+    // tree leaves them unresolved. The shown declaration must not depend on which tree ran the projector.
+    const face = (projector as unknown as { face: FaceModel }).face
+    const mirrored = new CordisCatalogProjector({
+      ...face,
+      graph: {
+        declarations: face.graph.declarations.map(declaration => declaration.package === '@fixture/beta' && declaration.name === 'Shared'
+          ? { ...declaration, location: { file: 'packages/core/beta/lib/types/index.d.ts', line: 400, column: 1 } }
+          : declaration),
+        nodes: face.graph.nodes,
+      },
+    }, (projector as unknown as { sourceDeclarations: readonly SourceDeclarationModel[] }).sourceDeclarations, POLICY)
+    const qualified = model.services.find(service => service.key === 'gamma')?.methods.find(entry => entry.signature.startsWith('qualified'))
+    const types = typeEntries(mirrored.renderRuntimeApi({
+      services: [{ ...model.services.find(service => service.key === 'gamma')!, methods: [qualified!] }],
+      events: [],
+    }))
+
+    expect(types.get('Shared')).toBe('export interface Shared {\n    readonly beta: number;\n}')
   })
 
   it('resolves qualified names and import types to the declaration they name', () => {
