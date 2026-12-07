@@ -26,7 +26,7 @@ Status: implemented
 
 - 输入面只存在于 Chat（与 hero）；要输入就切换标签页。接管交互（待审批）在任何标签页都可回答——seat 钉在当前视图上，在全高全宽视图上浮动。
 - Trajectory 上被钉住的接管会暂时遮住上下文方块条与记录表下部；这与旧浮动 composer 的瞬态姿态相同，只是现在仅限于交互存续期间。
-- `--dsh-composer-height` 发布机制不变（Chat 的浮动控件消费它）；Trajectory 不再从它派生任何几何。
+- `--dsh-composer-height` 发布机制不变（Chat 的浮动控件消费它）；Trajectory 不再从它派生任何几何。自 [wave-10 修复批次](../bug-fix/2026-12-07-wave10-upstream-fix-batch.md)起，该高度是已注册的继承长度，transcript 与 seat 会重置它，并且只在测量值变化时写入。
 - 2026-07-27 账本决策的 composer-overlay 段落与 2026-09-16 上下文方块条 note 的让位机制被本 note 取代；其历史记录保持原样。
 
 ## 验证

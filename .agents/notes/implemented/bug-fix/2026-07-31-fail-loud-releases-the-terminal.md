@@ -26,6 +26,7 @@ The `/exit` path was never affected, because it disposes the tree and reaches th
 `installFailLoud` takes an optional `release` teardown, awaited between the diagnostic and the exit:
 
 - The diagnostic is written **before** the release, so a hanging or failing disposer cannot swallow the reason.
+- The `inspect` rendering is followed by each reachable stack it does not show verbatim — the reason, the items of an array reason, each `cause`, and each `AggregateError.errors` member — and by a line for each failure without frames, at most 50 entries or 16 KiB, so a crash report keeps the frames of nested failures (the [wave-10 fix batch](../bug-fix/2026-12-07-wave10-upstream-fix-batch.md)).
 - A latch, not an uninstall, keeps the first rejection the reported one. Removing the listener during teardown would let a second concurrent rejection become uncaught, and Node would kill the process mid-teardown — stranding exactly the terminal state this restores. Later rejections, including the release's own, fall through to the pending exit.
 - The release is bounded by `FAIL_LOUD_RELEASE_TIMEOUT_MS` (2s) and its rejection is swallowed. A wedged or failing disposer delays the fatal exit; it never cancels it. That timer stays **referenced**: an `unref()`ed one lets Node reach an empty event loop and exit 0 on the very failure being reported, because an `unhandledRejection` listener suppresses the default fatal exit.
 - Omitting `release` keeps the previous behavior exactly, so the ACP, JSON-RPC, and demo bins are unchanged.

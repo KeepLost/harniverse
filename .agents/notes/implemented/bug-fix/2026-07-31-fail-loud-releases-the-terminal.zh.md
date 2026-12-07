@@ -26,6 +26,7 @@ Loader 并发挂载各个条目，因此条目失败的顺序并不等于启动�
 `installFailLoud` 新增可选的 `release` 拆卸回调，在诊断信息与退出之间被等待：
 
 - 诊断信息在 release **之前**写出，因此卡住或失败的 disposer 无法吞掉失败原因。
+- `inspect` 渲染之后附上它未逐字展示的每个可达栈——reason 本身、数组 reason 的各项、每个 `cause` 以及每个 `AggregateError.errors` 成员——并为每个没有栈帧的失败单独写一行，最多 50 条或 16 KiB，使崩溃报告保留嵌套失败的栈帧（见 [wave-10 修复批次](../bug-fix/2026-12-07-wave10-upstream-fix-batch.md)）。
 - 使用闩锁（latch）而非卸载监听器，来保证被报告的始终是第一个 rejection。若在拆卸期间移除监听器，第二个并发 rejection 就会变成未捕获错误，Node 会在拆卸中途杀死进程——恰好残留下本次要恢复的终端状态。后续 rejection（包括 release 自身的）都会落入已挂起的退出流程。
 - release 以 `FAIL_LOUD_RELEASE_TIMEOUT_MS`（2 秒）为上限，且其 rejection 被吞掉。卡住或失败的 disposer 只会延迟致命退出，绝不会取消它。该定时器保持 **referenced**：一旦 `unref()`，Node 就会在事件循环清空后、恰恰在报告这次失败时以 0 退出，因为 `unhandledRejection` 监听器抑制了默认的致命退出。
 - 不传 `release` 时行为与此前完全一致，因此 ACP（Agent Client Protocol）、JSON-RPC 和各 demo bin 均无变化。

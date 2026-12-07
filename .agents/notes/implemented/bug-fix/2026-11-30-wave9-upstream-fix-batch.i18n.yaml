@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-11-30-wave9-upstream-fix-batch.md
-2026-11-30-wave9-upstream-fix-batch.md: 19c41c2bee162bbef528ce4474f34efcd6523257
-2026-11-30-wave9-upstream-fix-batch.zh.md: d2726ecc14170cca6ded30e1166c063695127693
+2026-11-30-wave9-upstream-fix-batch.md: 19cdd496c17160e4db9f6d723220674fa66afaf9
+2026-11-30-wave9-upstream-fix-batch.zh.md: 5e5579702072fb58469672ae292365db02b8597f
