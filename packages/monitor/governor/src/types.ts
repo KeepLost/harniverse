@@ -104,6 +104,26 @@ export interface GovernorOverview {
   readonly hostNetTxBytes?: number
   /** Metered sample tick, epoch milliseconds. */
   readonly t: number
+  /** Host main-thread responsiveness over the last minute. */
+  readonly hostLoop: HostLoopView
+}
+
+/** One recorded stall of the Host main thread. */
+export interface HostStallRecord {
+  /** When the event loop came back, epoch milliseconds. */
+  readonly at: number
+  /** How long the event loop was blocked, in milliseconds. */
+  readonly blockedMs: number
+}
+
+/** What the board shows about the Host main thread over the last minute. */
+export interface HostLoopView {
+  /** Longest stall in the window, in milliseconds. */
+  readonly maxStallMs: number
+  /** Time lost to stalls in the window, in milliseconds. */
+  readonly stalledMs: number
+  /** Stalls of at least 100 ms in the window, newest first, bounded. */
+  readonly stalls: readonly HostStallRecord[]
 }
 
 /** Durable quota override row (the authoritative copy of one decided quota). */

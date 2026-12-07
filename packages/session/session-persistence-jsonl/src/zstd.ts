@@ -5,10 +5,14 @@
  * @module dsh-session-persistence-jsonl/zstd
  */
 
+export { ZSTD_DECODE_SLICE_BYTES } from './zstd-slice.ts'
+export type { ZstdDecodeSlice } from './zstd-slice.ts'
+
 import {
   constants, zstdCompress, zstdDecompress, type ZstdOptions,
 } from 'node:zlib'
 import { promisify } from 'node:util'
+import type { ZstdDecodeSlice } from './zstd-slice.ts'
 import { NodePrivateZstdFrameDecoder, NodePrivateZstdPrefixDecoder } from './zstd-private-decoder.ts'
 import { PublicZstdFrameDecoder } from './zstd-public-decoder.ts'
 
@@ -128,6 +132,18 @@ export interface ZstdFrameDecoder {
    * @returns one plaintext buffer per frame.
    */
   decode(source: Buffer, frames: readonly ZstdFrameRange[]): Generator<Buffer, void, void>
+  /**
+   * Decode and checksum complete frames in source order, handing plaintext
+   * over in slices of at most {@link ZSTD_DECODE_SLICE_BYTES} so a reader can
+   * parse one slice, yield to the event loop, and continue. Each yielded slice
+   * remains valid only until the iterator advances. A frame that ends within
+   * its first slice yields exactly one slice; an empty frame yields one empty
+   * slice. A checksum failure surfaces at the frame's last slice.
+   * @param source - concatenated Zstandard frame bytes.
+   * @param frames - structurally complete ranges within `source`.
+   * @returns the frame's plaintext slices in source order.
+   */
+  decodeSlices(source: Buffer, frames: readonly ZstdFrameRange[]): Generator<ZstdDecodeSlice, void, void>
   /** Release decoder-owned resources; repeated calls are harmless. */
   close(): void
 }

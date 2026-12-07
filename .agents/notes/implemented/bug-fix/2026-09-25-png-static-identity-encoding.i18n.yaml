@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-09-25-png-static-identity-encoding.md
-2026-09-25-png-static-identity-encoding.md: 52f0ac4239159f2e0c888d72d4c07449baee0b6b
-2026-09-25-png-static-identity-encoding.zh.md: 61e5e6de4217dc13597d79baddd43a6695d9cf19
+2026-09-25-png-static-identity-encoding.md: 95d6a0aee24c3bd092fe4112baab9f870a45c79e
+2026-09-25-png-static-identity-encoding.zh.md: 3e8c737d699e947ee555c66ffd5a75e1bca3db97

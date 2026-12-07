@@ -1205,6 +1205,27 @@ describe('JsonlSessionPersistence: edge cases', () => {
     expect(ids).toEqual(['p1', 'p2', 'p3'])
   })
 
+  it('list starts the root encoding check once and reuses its traversal', async () => {
+    const persistence = ctx.sessionPersistence as JsonlSessionPersistence
+    const walks = vi.spyOn(persistence as unknown as { selectLogs: () => Promise<string[]> }, 'selectLogs')
+    expect(await persistence.list()).toEqual([])
+    expect(walks).toHaveBeenCalledTimes(1)
+    await persistence.create(meta('walk-late', '/projB'))
+    await persistence.append(SessionId('walk-late'), oneTurnLog())
+    expect((await persistence.list()).map(header => header.id)).toEqual([SessionId('walk-late')])
+    expect(walks).toHaveBeenCalledTimes(2) // a later listing traverses again and sees the new Session
+  })
+
+  it('list traverses again when an earlier operation already started the root encoding check', async () => {
+    const persistence = ctx.sessionPersistence as JsonlSessionPersistence
+    const walks = vi.spyOn(persistence as unknown as { selectLogs: () => Promise<string[]> }, 'selectLogs')
+    await persistence.create(meta('walk-first', '/projA'))
+    await persistence.append(SessionId('walk-first'), oneTurnLog())
+    expect(walks).toHaveBeenCalledTimes(1) // create started the check
+    expect((await persistence.list()).map(header => header.id)).toEqual([SessionId('walk-first')])
+    expect(walks).toHaveBeenCalledTimes(2)
+  })
+
   it('groups sessions whose cwd paths normalize to the same project directory', async () => {
     const first = meta('normalized-first', '/a/b-c')
     const second = meta('normalized-second', '/a-b/c')

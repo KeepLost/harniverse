@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/governor.md
-governor.md: c0c92fcfc85919a6e5465d5883e5655cdad59358
-governor.zh.md: 20f17a053c2b0f0532565e98f45daba8a492d649
+governor.md: bd9ee08d4847db98c0fa16fa6c4cf90101d887d0
+governor.zh.md: eef6b285a43bae9aee2690da3be16db642048de9

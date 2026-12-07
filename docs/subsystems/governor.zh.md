@@ -8,6 +8,8 @@
 
 `ResourceSample` 是单命令单 tick：自上一采样以来的 CPU tick、整树 RSS/PSS、内核磁盘字节增量、打开描述符计数，以及可归因时的 TCP 字节增量。`CommandView` 是 Remote 服务的冻结单命令记录——先活动命令后已结算命令，各带其有界样本环与累计总量。
 
+看板总览还携带 `hostLoop`，即最近一分钟 Host 主线程的响应情况。一个不阻止进程退出的 250 ms 定时器测量自身每次 tick 的迟到量；50 ms 及以上的阻塞记为一次卡顿。视图给出最长卡顿、累计损失时长以及 100 ms 及以上的卡顿记录（最新在前），达到 1 s 的卡顿会即时写入日志。监测只观测：不重启、不击杀、不改配置。
+
 ```ts type-equiv
 /** One per-command sample produced by a metering tick. */
 interface ResourceSample {
@@ -147,7 +149,7 @@ async adjustQuota(sessionId: string, memoryBytes: number | null, reason: 'board'
 
 /**
  * Board overview (`harniverse.observe`).
- * @returns tier, global budget usage, per-session rows, and host sentinels.
+ * @returns tier, global budget usage, per-session rows, host sentinels, and Host main-thread stalls over the last minute.
  */
 @Remote({ exportName: 'overview', requiredCapability: 'harniverse.observe' }) overview(): GovernorOverview
 
@@ -189,7 +191,7 @@ async adjustQuota(sessionId: string, memoryBytes: number | null, reason: 'board'
 @Remote({ exportName: 'reload', requiredCapability: 'harniverse.administer' }) async reload(): Promise<void>
 ```
 
-Source: [`packages/monitor/governor/src/index.ts:119`](../../packages/monitor/governor/src/index.ts)
+Source: [`packages/monitor/governor/src/index.ts:122`](../../packages/monitor/governor/src/index.ts)
 
 <a id="governor-events"></a>
 
@@ -211,5 +213,5 @@ One metered command was killed by enforcement. Consumers surface the breach on h
 'governor/breach'(event: GovernorBreachRecord): void
 ```
 
-Source: [`packages/monitor/governor/src/index.ts:49`](../../packages/monitor/governor/src/index.ts)
+Source: [`packages/monitor/governor/src/index.ts:51`](../../packages/monitor/governor/src/index.ts)
 <!-- END GENERATED cordis-surface -->

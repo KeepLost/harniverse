@@ -11,9 +11,10 @@
  */
 
 import type { ServerResponse } from 'node:http'
+import { promisify } from 'node:util'
 import { readFile } from 'node:fs/promises'
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path'
-import { brotliCompressSync, gzipSync } from 'node:zlib'
+import { brotliCompress, gzip } from 'node:zlib'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-host-webserver'
@@ -55,6 +56,8 @@ interface CachedAsset {
 }
 
 const IMMUTABLE_ASSET = /^\/assets\/(?:[^/]+\/)*[^/]+-[A-Za-z0-9_-]{8,}\.[^/]+$/
+const compressBrotli = promisify(brotliCompress)
+const compressGzip = promisify(gzip)
 const STATIC_MISS_CODES: ReadonlySet<string | undefined> = new Set(['ENOENT', 'EISDIR', 'ENOTDIR'])
 
 function staticMiss(error: unknown): boolean {
@@ -62,7 +65,22 @@ function staticMiss(error: unknown): boolean {
 }
 
 /**
- * Serve one GET/HEAD static request from the dist root; PNG bytes bypass transport compression.
+ * One transport encoding of a built asset: the file the build wrote beside it
+ * (`<asset>.br` or `<asset>.gz`) when there is one, else a compression that
+ * runs off the main thread. A sibling that cannot be read is no sibling.
+ */
+async function encoded(target: string, raw: Buffer, encoding: 'br' | 'gzip'): Promise<Buffer> {
+  try {
+    return await readFile(`${target}.${encoding === 'br' ? 'br' : 'gz'}`)
+  } catch {
+    // Fall through to compressing the bytes just read.
+  }
+  return encoding === 'br' ? compressBrotli(raw) : compressGzip(raw)
+}
+
+/**
+ * Serve one GET/HEAD static request from the dist root; PNG bytes bypass transport compression and
+ * a build-time encoding beside an asset is served without compressing at request time.
  * @param pathname - decoded URL pathname of the request.
  * @param res - the node:http response to write.
  * @param distRoot - absolute dist root directory (resolved by the caller).
@@ -115,7 +133,7 @@ export async function serveStatic(
       const raw = await readFile(target)
       asset = extname(target) === '.png'
         ? { raw }
-        : { raw, gzip: gzipSync(raw), br: brotliCompressSync(raw) }
+        : { raw, gzip: await encoded(target, raw, 'gzip'), br: await encoded(target, raw, 'br') }
       if (immutable) assetCache.set(target, asset)
     }
     const encodings = acceptEncoding.split(',').map(item => item.trim().split(';')[0])

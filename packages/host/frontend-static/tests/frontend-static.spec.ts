@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { brotliCompressSync } from 'node:zlib'
+import { brotliCompressSync, constants, gzipSync } from 'node:zlib'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
@@ -296,5 +296,54 @@ describe('fallback request encoding', () => {
     })
     expect(written[1]?.headers).not.toHaveProperty('content-encoding')
     expect(written[1]?.headers).not.toHaveProperty('vary')
+  })
+
+  it('serves the build-time encodings beside an immutable asset instead of compressing it', async () => {
+    root = await mkdtemp(join(tmpdir(), 'dsh-frontend-static-precompressed-'))
+    const distIndex = join(root, 'index.html')
+    await writeFile(distIndex, '<body>shell</body>')
+    await mkdir(join(root, 'assets'))
+    const asset = join(root, 'assets', 'app-12345678.js')
+    const assetBody = 'export const precompressed = true'
+    await writeFile(asset, assetBody)
+    // Encodings a request-time compression would not produce (quality 2, level 1).
+    const br = brotliCompressSync(assetBody, { params: { [constants.BROTLI_PARAM_QUALITY]: 2 } })
+    const gz = gzipSync(assetBody, { level: 1 })
+    await writeFile(`${asset}.br`, br)
+    await writeFile(`${asset}.gz`, gz)
+
+    const fallbacks: Array<(req: unknown, res: unknown) => Promise<void>> = []
+    const fakeContext = {
+      effect: (register: () => () => void) => {
+        const dispose = register()
+        return () => { dispose() }
+      },
+      webServer: {
+        applyIndexTaps: (html: string) => html,
+        registerFallback: (handler: (req: unknown, res: unknown) => Promise<void>) => {
+          fallbacks.push(handler)
+          return () => { fallbacks.splice(fallbacks.indexOf(handler), 1) }
+        },
+      },
+    }
+    FrontendStatic.apply(fakeContext as unknown as Context, { distIndex, indexPaths: [] })
+    const written: { status: number; headers: Record<string, string>; body: Buffer | undefined }[] = []
+    const res = {
+      writeHead(status: number, headers: Record<string, string>) {
+        written.push({ status, headers, body: undefined })
+      },
+      end(body?: Buffer) {
+        const last = written[written.length - 1]
+        if (last) last.body = body
+      },
+    }
+    for (const [acceptEncoding, body, encoding] of [['br', br, 'br'], ['gzip', gz, 'gzip']] as const) {
+      await fallbacks[0]?.({ method: 'GET', url: '/assets/app-12345678.js', headers: { 'accept-encoding': acceptEncoding } }, res)
+      expect(written.at(-1)).toMatchObject({
+        status: 200,
+        headers: { 'content-encoding': encoding, 'content-length': String(body.byteLength) },
+        body,
+      })
+    }
   })
 })

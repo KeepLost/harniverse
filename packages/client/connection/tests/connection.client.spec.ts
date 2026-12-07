@@ -14,7 +14,7 @@ import { ConnectionController } from '../src/client/connection.ts'
 import { FakeApiClient, deferred, ok } from './fake-api.client.ts'
 
 const SID = 'fk-c1' as SessionId
-const FAST = { backoffBaseMs: 10, backoffFactor: 1, backoffMaxMs: 10, streamOpenTimeoutMs: 500 }
+const FAST = { backoffBaseMs: 10, backoffFactor: 1, backoffMaxMs: 10, streamOpenTimeoutMs: 500, slowHostOpenTimeoutMs: 500 }
 
 function subscribedFrame(lastSeq = 0) {
   return { type: 'session/subscribed', sessionId: SID, lastSeq } as const
@@ -369,6 +369,57 @@ describe('connection lifecycle', () => {
     }
   })
 
+  it('waits for a slow host on the leading attempts instead of failing the handshake', async () => {
+    const api = new FakeApiClient()
+    api.holdStreamAuthentication = true // the host accepts the streams but authenticates them seconds later
+    const states: ConnectionState[] = []
+    let connected = 0
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const controller = new ConnectionController(api, {
+      onConnected: () => { connected++ },
+      onStateChange: state => states.push(state),
+    }, { ...FAST, streamOpenTimeoutMs: 20, slowHostOpenTimeoutMs: 5_000 })
+    controller.start()
+    try {
+      await vi.waitFor(() => { expect(api.callsOf('host.describe')).toHaveLength(1) })
+      await new Promise(resolve => setTimeout(resolve, 150)) // well past the ordinary deadline
+      expect(connected).toBe(0)
+      api.releaseStreamAuthentications()
+      await vi.waitFor(() => { expect(connected).toBe(1) })
+      expect(states).toEqual(['slow', 'connected'])
+      expect(api.callsOf('host.describe')).toHaveLength(1) // the first attempt was never abandoned
+    } finally {
+      controller.stop()
+      warnSpy.mockRestore()
+    }
+  })
+
+  it('retries at one fixed cap while the host stays slow, then resumes the ordinary deadline and backoff', async () => {
+    vi.useFakeTimers()
+    const random = vi.spyOn(Math, 'random').mockReturnValue(1) // jitterless: every delay equals its cap
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const api = new FakeApiClient()
+    api.holdStreamAuthentication = true // the authentication never arrives
+    const controller = new ConnectionController(api, {}, {
+      backoffBaseMs: 10, backoffFactor: 2, backoffMaxMs: 10_000,
+      streamOpenTimeoutMs: 10, slowHostOpenTimeoutMs: 1_000, slowHostAttempts: 2,
+    })
+    try {
+      controller.start()
+      // Two slow-host attempts one second apart, separated by the fixed 20 ms cap.
+      await vi.advanceTimersByTimeAsync(1_030)
+      expect(api.callsOf('host.describe')).toHaveLength(2)
+      // The ordinary 10 ms deadline and the growing caps (40, 80, 160, 320 ms) resume from the third attempt.
+      await vi.advanceTimersByTimeAsync(2_070)
+      expect(api.callsOf('host.describe')).toHaveLength(7)
+    } finally {
+      controller.stop()
+      warnSpy.mockRestore()
+      random.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
   it('rejects a generation whose streams end during readiness and retries', async () => {
     const api = new FakeApiClient()
     const firstDescribe = deferred<Awaited<ReturnType<FakeApiClient['onDescribe']>>>()
@@ -405,7 +456,11 @@ describe('connection lifecycle', () => {
     const api = new FakeApiClient()
     api.suppressStreamOpen = true // misbehaving carrier: streams open but onOpen never fires
     let connected = 0
-    const controller = new ConnectionController(api, { onConnected: () => { connected++ } }, { ...FAST, streamOpenTimeoutMs: 20 })
+    const controller = new ConnectionController(
+      api,
+      { onConnected: () => { connected++ } },
+      { ...FAST, streamOpenTimeoutMs: 20, slowHostOpenTimeoutMs: 20 },
+    )
     controller.start()
     try {
       await vi.waitFor(() => { expect(connected).toBe(1) }) // handshake resolved by the guard, not wedged

@@ -671,7 +671,7 @@ describe('connection client apply', () => {
           })
         }
       },
-    }, { backoffBaseMs: 10, backoffFactor: 1, backoffMaxMs: 10, streamOpenTimeoutMs: 500 })
+    }, { backoffBaseMs: 10, backoffFactor: 1, backoffMaxMs: 10, streamOpenTimeoutMs: 500, slowHostOpenTimeoutMs: 500 })
     try {
       await vi.waitFor(() => {
         expect(handle.hostDescription.getSnapshot()?.canOpenPath).toBe(true)
@@ -703,7 +703,7 @@ describe('connection client apply', () => {
     const states: string[] = []
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const loop = handle.start({ onStateChange: state => states.push(state) }, {
-      backoffBaseMs: 10, backoffFactor: 1, backoffMaxMs: 10, streamOpenTimeoutMs: 500,
+      backoffBaseMs: 10, backoffFactor: 1, backoffMaxMs: 10, streamOpenTimeoutMs: 500, slowHostOpenTimeoutMs: 500,
     })
     try {
       await vi.waitFor(() => { expect(kinds).toEqual(['bypass']) })
@@ -1014,7 +1014,8 @@ describe('connection handle authentication source', () => {
   it('retracts the identity and description when validate() sees a foreign identity', async () => {
     ;(globalThis as Win).location = { hostname: 'localhost', search: '?fixture' }
     const handle = await mount()
-    const loop = handle.start({})
+    // The default first retry waits one to two seconds for a slow host; this case only needs the loop to run again.
+    const loop = handle.start({}, { backoffBaseMs: 10, backoffFactor: 1, backoffMaxMs: 10, slowHostOpenTimeoutMs: 500 })
     await vi.waitFor(() => { expect(handle.authentication.getSnapshot()?.kind).toBe('bypass') })
 
     // A Host-verified identity the page did not expect invalidates the

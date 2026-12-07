@@ -141,9 +141,11 @@ SRC 只解决 Host 源码进程的分发问题。Client 不会从运行中的 Ho
 Web 开发先使用 `pnpm run build` 准备当前 Host、Client 与 Web 产物，然后在两个终端中分别运行源码 Host 和 Client plugin watcher：
 
 ```sh
-pnpm dsh web
+DSH_CLIENT_HMR=1 pnpm dsh web
 pnpm run dev:web
 ```
+
+`DSH_CLIENT_HMR=1` 会挂载客户端插件重载链；不加时 Host 不会为变更轮询客户端 bundle。
 
 `dsh` 通过 tsx 启动 Host 源码，所以 Host 可以使用 SRC 回退；`dev:web` 只监听带 `dsh.client` 声明的 Client 插件并重写其 `lib/client.js`，它不会分析 Host decorator，也不会生成 Remote Client DTS。
 

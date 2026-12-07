@@ -4,6 +4,7 @@
  */
 
 import { zstdDecompressSync } from 'node:zlib'
+import { ZSTD_DECODE_SLICE_BYTES, type ZstdDecodeSlice } from './zstd-slice.ts'
 import type { ZstdFrameDecoder, ZstdFrameRange } from './zstd.ts'
 
 /** Multi-frame adapter built exclusively from Node's supported one-shot API. */
@@ -30,6 +31,18 @@ export class PublicZstdFrameDecoder implements ZstdFrameDecoder {
       }
     } finally {
       this.close()
+    }
+  }
+
+  /** @inheritdoc */
+  public *decodeSlices(source: Buffer, frames: readonly ZstdFrameRange[]): Generator<ZstdDecodeSlice, void, void> {
+    for (const plaintext of this.decode(source, frames)) {
+      let offset = 0
+      do {
+        const end = Math.min(plaintext.length, offset + ZSTD_DECODE_SLICE_BYTES)
+        yield { plaintext: plaintext.subarray(offset, end), endOfFrame: end === plaintext.length }
+        offset = end
+      } while (offset < plaintext.length)
     }
   }
 

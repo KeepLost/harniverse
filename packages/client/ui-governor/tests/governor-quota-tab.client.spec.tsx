@@ -36,6 +36,7 @@ const OVERVIEW: GovernorOverview = {
     },
   ],
   t: 1,
+  hostLoop: { maxStallMs: 0, stalledMs: 0, stalls: [] },
 }
 
 /** One sessions-feed row stand-in shaped like SessionSummary. */

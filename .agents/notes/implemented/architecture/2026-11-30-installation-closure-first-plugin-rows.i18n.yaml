@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-11-30-installation-closure-first-plugin-rows.md
-2026-11-30-installation-closure-first-plugin-rows.md: 0329dcea5f13035fca7f5ee06e4833e00c04615f
-2026-11-30-installation-closure-first-plugin-rows.zh.md: 5c14629edead8e9fbf3e4431c29ae0b2469480d3
+2026-11-30-installation-closure-first-plugin-rows.md: dda438ddcb96c8a43539b4b39b57959301f8c707
+2026-11-30-installation-closure-first-plugin-rows.zh.md: ab37b8debbf0e3270fcf01a8de03122c82b6136d

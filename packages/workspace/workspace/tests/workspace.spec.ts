@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { scheduler } from 'node:timers/promises'
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -26,8 +27,9 @@ declare module '@deepseek-ai/dsh-workspace' {
     probe: 'probe'
   }
 }
-import type { WorkspaceDeletionDomainState, WorkspaceDomainState, WorkspaceRecord } from '../src/index.ts'
+import type { Config, WorkspaceDeletionDomainState, WorkspaceDomainState, WorkspaceRecord } from '../src/index.ts'
 import { defaultWorkspaceTitle, fullyQualifiedWorkspacePath } from '../src/paths.ts'
+import * as workspacePaths from '../src/paths.ts'
 
 const DOMAIN_VERSION = 2
 const DELETION_DOMAIN_VERSION = 1
@@ -45,6 +47,7 @@ interface HarnessOptions {
   liveSessions?: SessionHeader[]
   sessionStore?: boolean
   backend?: StorageBackend
+  config?: Config
 }
 
 /** Boot the real storage/domain/registry composition over controllable header-only peers. */
@@ -75,7 +78,7 @@ async function harness(options: HarnessOptions = {}) {
 
   const changes: DomainChanged[] = []
   ctx.on('domain/changed', (change) => { changes.push(change) })
-  const fiber = await ctx.plugin(WorkspaceRegistry)
+  const fiber = await ctx.plugin(WorkspaceRegistry, options.config)
   const initChanges = [...changes]
   changes.length = 0
   return {
@@ -202,6 +205,51 @@ afterEach(async () => {
 })
 
 describe('WorkspaceRegistry lifecycle and bootstrap', () => {
+  it('validates indexConcurrency as a positive integer that defaults to 4', () => {
+    expect(WorkspaceRegistry.Config({}).indexConcurrency).toBe(4)
+    expect(WorkspaceRegistry.Config({ indexConcurrency: 1 }).indexConcurrency).toBe(1)
+    expect(() => WorkspaceRegistry.Config({ indexConcurrency: 0 })).toThrow()
+    expect(() => WorkspaceRegistry.Config({ indexConcurrency: 1.5 })).toThrow()
+  })
+
+  it('resolves each distinct cwd once per index pass within indexConcurrency', async () => {
+    const dirs = [await makeDir('distinct-a'), await makeDir('distinct-b'), await makeDir('distinct-c')]
+    const missing = join(base, 'distinct-missing')
+    const sessions = [...dirs, missing].flatMap((dir, index) => [
+      header(`distinct-${index}-older`, dir, index * 10),
+      header(`distinct-${index}-newer`, dir, index * 10 + 1),
+    ])
+    const normalize = workspacePaths.realpathNormalize
+    const resolutions: string[] = []
+    let inFlight = 0
+    let maxInFlight = 0
+    const spy = vi.spyOn(workspacePaths, 'realpathNormalize').mockImplementation(async (path) => {
+      resolutions.push(path)
+      inFlight += 1
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      try {
+        await scheduler.wait(5)
+        return await normalize(path)
+      } finally {
+        inFlight -= 1
+      }
+    })
+    onTestFinished(() => { spy.mockRestore() })
+
+    const result = await harness({ sessions, config: { indexConcurrency: 2 } })
+    onTestFinished(() => { void result.ctx.fiber.dispose() })
+    expect([...resolutions].sort()).toEqual([...dirs, missing].sort())
+    expect(maxInFlight).toBe(2)
+    expect(result.registry.list().map(workspace => [workspace.path, workspace.sessionIds])).toEqual(
+      dirs.map((dir, index) => [dir, [`distinct-${index}-newer`, `distinct-${index}-older`]]).reverse(),
+    )
+
+    // A later pass observes the filesystem again instead of reusing the startup resolutions.
+    resolutions.length = 0
+    await expect(result.registry.pinSession(SessionId('distinct-unknown'))).rejects.toThrow(/no such session/)
+    expect([...resolutions].sort()).toEqual([...dirs, missing].sort())
+  })
+
   it('closes the primary domain when the deletion domain cannot open', async () => {
     const backend = new MemoryStorageBackend()
     const failingBackend: StorageBackend = {

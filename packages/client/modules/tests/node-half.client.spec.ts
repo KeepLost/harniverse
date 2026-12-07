@@ -1,15 +1,17 @@
 /** Node-half composition diagnostics for package metadata and built client bundles. */
 
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { brotliDecompressSync, gunzipSync } from 'node:zlib'
 import { Context } from '@deepseek-ai/cordis'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WebServer, WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { ClientModuleRegistry } from '../src/index.ts'
+import * as encodingCache from '../src/encoding-cache.ts'
 
 // Compression controls: by default the real async zlib runs; a test can hold
 // every encoding back behind a gate or fail the calls outright.
@@ -17,14 +19,21 @@ const { compression } = vi.hoisted(() => {
   const compression = {
     gate: undefined as undefined | Promise<void>,
     fail: undefined as undefined | Error,
+    calls: 0,
+    empty: false,
   }
   return { compression }
 })
 vi.mock('node:zlib', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:zlib')>()
   const run = (call: () => void, cb: (error: Error | null, body?: Buffer) => void): void => {
+    compression.calls += 1
     if (compression.fail !== undefined) {
       setImmediate(() => { cb(compression.fail as Error) })
+      return
+    }
+    if (compression.empty) {
+      setImmediate(() => { cb(null) })
       return
     }
     if (compression.gate === undefined) { call(); return }
@@ -42,12 +51,24 @@ vi.mock('node:zlib', async (importOriginal) => {
 })
 
 let root: string | undefined
+/** A private encoding store per case, so no case reads another case's stored encodings. */
+let store: string
+const originalStoreDirectory = encodingCache.encodingStore.directory
+
+beforeEach(() => {
+  store = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-client-encodings-')))
+  encodingCache.encodingStore.directory = () => store
+})
 
 afterEach(() => {
+  encodingCache.encodingStore.directory = originalStoreDirectory
   if (root !== undefined) rmSync(root, { recursive: true, force: true })
+  rmSync(store, { recursive: true, force: true })
   root = undefined
   compression.gate = undefined
   compression.fail = undefined
+  compression.calls = 0
+  compression.empty = false
 })
 
 /** Create a resolvable package whose client export points at the returned path. */
@@ -494,5 +515,60 @@ describe('client bundle activation', () => {
 
     expect(authorizeHttpRequest).toHaveBeenCalledWith(expect.anything(), response, 'harniverse.observe')
     expect(writeHead).not.toHaveBeenCalled()
+  })
+
+  it('stores fresh encodings and reuses them for unchanged bytes instead of compressing again', async () => {
+    const packageName = '@fixture/stored-bundle'
+    const clientPath = writePackage(packageName)
+    mkdirSync(dirname(clientPath), { recursive: true })
+    writeFileSync(clientPath, 'window.__ModuleLoader__.load({id:"stored",factory:()=>({})})\n')
+    // The empty critical aggregate and the deferred aggregate each compress twice and are stored.
+    constructWithRoute([packageName])
+    await vi.waitFor(() => { expect(readdirSync(store)).toHaveLength(4) })
+
+    // A compression that never runs proves the reuse: an encoding that still
+    // needed compressing could not land behind this gate.
+    compression.gate = new Promise<void>(() => {})
+    const second = constructWithRoute([packageName])
+    await vi.waitFor(async () => {
+      let headers: Record<string, string> | undefined
+      const response = {
+        writeHead(_status: number, nextHeaders?: Record<string, string>) {
+          headers = nextHeaders
+          return response
+        },
+        end() {
+          return response
+        },
+      } as unknown as ServerResponse
+      await second.route.handler({
+        method: 'GET',
+        url: `/plugins/bootstrap-deferred.js?rev=${second.service.graph().rev}`,
+        headers: { 'accept-encoding': 'br' },
+      } as IncomingMessage, response)
+      expect(headers?.['content-encoding']).toBe('br')
+    })
+  })
+
+  it('compresses again when the stored entry is unreadable, and reports a store that cannot be written', async () => {
+    expect(originalStoreDirectory()).toBe(join(tmpdir(), 'dsh-client-encodings'))
+    const plain = Buffer.from('window.__ModuleLoader__.load({id:"unreadable",factory:()=>({})})\n')
+    const digest = createHash('sha1').update(plain).digest('hex')
+    // A directory where the entry would be: unreadable as a file, and impossible to rename over.
+    mkdirSync(join(store, `${digest}.br`), { recursive: true })
+    const storeFailure = vi.fn()
+    const compressionsBefore = compression.calls
+    const body = await encodingCache.encoded(plain, 'br', storeFailure)
+    expect(brotliDecompressSync(body).equals(plain)).toBe(true)
+    expect(compression.calls).toBe(compressionsBefore + 1)
+    expect(storeFailure).toHaveBeenCalledOnce()
+    // POSIX reports a rename over a directory as EISDIR; Windows reports EPERM.
+    expect(String(storeFailure.mock.calls[0]?.[0])).toMatch(/\b(?:EISDIR|EPERM)\b/)
+  })
+
+  it('treats a compression that returns no body as a failed encoding', async () => {
+    compression.empty = true
+    await expect(encodingCache.encoded(Buffer.from('no body'), 'gzip', vi.fn()))
+      .rejects.toThrow('the compression returned no body')
   })
 })

@@ -1386,7 +1386,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: '@Remote({ exportName: \'overview\', requiredCapability: \'harniverse.observe\' }) overview(): GovernorOverview',
         description: 'Board overview (`harniverse.observe`).',
         parameters: [],
-        returns: 'tier, global budget usage, per-session rows, and host sentinels.',
+        returns: 'tier, global budget usage, per-session rows, host sentinels, and Host main-thread stalls over the last minute.',
       },
       {
         signature: '@Remote({ exportName: \'sessionSamples\', requiredCapability: \'harniverse.observe\' }) sessionSamples(sessionId: string): CommandView[]',
@@ -6311,7 +6311,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GovernorOverview',
-    declaration: 'export interface GovernorOverview {\n    readonly tier: GovernorTier;\n    readonly globalLimitBytes: number | null;\n    readonly liveRssBytes: number;\n    readonly sessions: readonly SessionResourceRow[];\n    readonly hostFreeBytes?: number;\n    readonly hostNetRxBytes?: number;\n    readonly hostNetTxBytes?: number;\n    readonly t: number;\n}',
+    declaration: 'export interface GovernorOverview {\n    readonly tier: GovernorTier;\n    readonly globalLimitBytes: number | null;\n    readonly liveRssBytes: number;\n    readonly sessions: readonly SessionResourceRow[];\n    readonly hostFreeBytes?: number;\n    readonly hostNetRxBytes?: number;\n    readonly hostNetTxBytes?: number;\n    readonly t: number;\n    readonly hostLoop: HostLoopView;\n}',
   },
   {
     name: 'GovernorTier',
@@ -6350,8 +6350,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface HostDescription {\n    bootId: string;\n    version?: string;\n    cwd?: string;\n}',
   },
   {
+    name: 'HostLoopView',
+    declaration: 'export interface HostLoopView {\n    readonly maxStallMs: number;\n    readonly stalledMs: number;\n    readonly stalls: readonly HostStallRecord[];\n}',
+  },
+  {
     name: 'HostRecord',
     declaration: 'export interface HostRecord extends HostConfig {\n    id: RemoteHostId;\n}',
+  },
+  {
+    name: 'HostStallRecord',
+    declaration: 'export interface HostStallRecord {\n    readonly at: number;\n    readonly blockedMs: number;\n}',
   },
   {
     name: 'ImageAttachmentLimits',

@@ -96,7 +96,7 @@ export interface ConnectionCarrierOverride {
 }
 
 /** Transport/authentication projection consumed by the read-only status seat. */
-export type ConnectionHealthState = 'connecting' | 'connected' | 'reconnecting' | 'renewing' | 'recovering' | 'required' | 'bypass'
+export type ConnectionHealthState = 'connecting' | 'slow' | 'connected' | 'reconnecting' | 'renewing' | 'recovering' | 'required' | 'bypass'
 
 /** Stable primitive snapshots avoid a second mutable copy of authentication state. */
 export interface ConnectionHealthSource {

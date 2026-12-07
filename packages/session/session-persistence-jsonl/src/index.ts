@@ -13,6 +13,7 @@ import { open, mkdir, readFile, readdir, realpath, link, rm, stat, truncate, unl
 import { dirname, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { scheduler } from 'node:timers/promises'
+import { StringDecoder } from 'node:string_decoder'
 import { randomBytes } from 'node:crypto'
 import {
   DEFAULT_PREPARED_SESSION_CACHE_SIZE, DEFAULT_WRITE_BATCH_MAX_DELAY_MS, MAX_WRITE_BATCH_DELAY_MS,
@@ -34,6 +35,7 @@ import {
 import {
   compressZstdFrame, createZstdFrameDecoder, decodeZstdFramePrefix, decompressZstdFrame, scanZstdFrames,
 } from './zstd.ts'
+import type { ZstdDecodeSlice } from './zstd.ts'
 import { SessionWriteLease } from './lease.ts'
 import { ensureDurableDirectoryWin32, publishNewFileWin32 } from './win32.ts'
 
@@ -150,11 +152,17 @@ async function rawEventPageFromReverseRecords(
   return { events: selected.reverse(), hasMore: false }
 }
 /**
- * Internal scheduling constant, not deployment configuration: balance
- * frame-boundary event-loop yields against `setImmediate` overhead. One frame
- * remains an indivisible synchronous decode.
+ * Internal scheduling constant, not deployment configuration: the main-thread
+ * time budget for decoding and parsing session-log slices. A slice holds at
+ * most 1 MiB of plaintext, so a budget overrun costs at most one more slice
+ * before the reader yields the event loop.
  */
-const ZSTD_DECODE_YIELD_INTERVAL_MS = 500
+const LOG_SLICE_BUDGET_MS = 16
+
+/** The plaintext of each decode slice after the header frame, in log order. */
+function* slicePlaintexts(slices: Iterable<ZstdDecodeSlice>): Generator<Buffer, void, void> {
+  for (const slice of slices) yield slice.plaintext
+}
 
 /** Assert that the independently decodable first frame contains only the header record. */
 function assertZstdHeaderFrame(plaintext: Buffer): void {
@@ -498,17 +506,7 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     const { buffer } = await this.readStableFile(path, signal)
     let content: string
     if (this.compression === 'zstd') {
-      const { frames } = scanZstdFrames(buffer)
-      if (frames.length === 0) throw new Error('empty or header-less Zstandard session log')
-      const decoder = createZstdFrameDecoder()
-      const plaintexts: Buffer[] = []
-      // The decoder yields views into a reused buffer; copy each frame's
-      // plaintext immediately so a later concat cannot read overwritten memory.
-      for (const plaintext of decoder.decode(buffer, frames)) {
-        signal?.throwIfAborted()
-        plaintexts.push(Buffer.from(plaintext))
-      }
-      content = Buffer.concat(plaintexts).toString('utf8')
+      content = await this.readZstdText(buffer, signal)
     } else {
       content = buffer.toString('utf8')
     }
@@ -519,6 +517,55 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     // The logical artifact name is `session.jsonl` regardless of the physical
     // encoding suffix (`.jsonl.zstd` marks compression only).
     return { meta, filename: 'session.jsonl', content }
+  }
+
+  /**
+   * Decode the complete frames of a Zstandard log to text, yielding to the
+   * event loop between slices. A UTF-8 sequence may straddle two slices, so
+   * one decoder carries the partial bytes across.
+   * @param buffer - the stable bytes of the log.
+   * @param signal - optional cancellation observed between slices.
+   * @returns the concatenated plaintext of every complete frame.
+   */
+  private async readZstdText(buffer: Buffer, signal?: AbortSignal): Promise<string> {
+    const { frames } = scanZstdFrames(buffer)
+    if (frames.length === 0) throw new Error('empty or header-less Zstandard session log')
+    const decoder = createZstdFrameDecoder()
+    const text = new StringDecoder('utf8')
+    const parts: string[] = []
+    try {
+      await this.consumeSlices(slicePlaintexts(decoder.decodeSlices(buffer, frames)), (slice) => {
+        parts.push(text.write(slice))
+      }, signal)
+    } finally {
+      decoder.close()
+    }
+    parts.push(text.end())
+    return parts.join('')
+  }
+
+  /**
+   * Consume log slices on the main thread while keeping the event loop
+   * responsive: once a slice ends past the time budget, yield once and observe
+   * cancellation before the next slice.
+   * @param slices - plaintext slices in log order.
+   * @param consume - synchronous consumer of one slice, called before the next one is produced.
+   * @param signal - optional cancellation observed before the first slice and after each yield.
+   */
+  private async consumeSlices(
+    slices: Iterable<Buffer>,
+    consume: (slice: Buffer) => void,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    signal?.throwIfAborted()
+    let deadline = performance.now() + LOG_SLICE_BUDGET_MS
+    for (const slice of slices) {
+      consume(slice)
+      if (performance.now() < deadline) continue
+      await scheduler.yield()
+      signal?.throwIfAborted()
+      deadline = performance.now() + LOG_SLICE_BUDGET_MS
+    }
   }
 
   /**
@@ -595,29 +642,27 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     if (frames.length === 0) throw new Error('empty or header-less Zstandard session log')
 
     const decoder = createZstdFrameDecoder()
-    let yieldDeadline = performance.now() + ZSTD_DECODE_YIELD_INTERVAL_MS
     try {
-      const decodedFrames = decoder.decode(buffer, frames)
-      signal?.throwIfAborted()
-      const headerFrame = decodedFrames.next()
-      signal?.throwIfAborted()
-      /* v8 ignore next -- a non-empty structural frame list makes the decoder yield its first frame or throw. */
-      if (headerFrame.done) throw new Error('empty or header-less Zstandard session log')
-      assertZstdHeaderFrame(headerFrame.value)
-      const scanner = new SessionLogScanner(headerFrame.value)
-
-      let remainingFrames = frames.length - 1
-      for (const plaintext of decodedFrames) {
-        signal?.throwIfAborted()
-        scanner.write(plaintext)
-        remainingFrames -= 1
-        if (remainingFrames > 0 && performance.now() >= yieldDeadline) {
-          await scheduler.yield()
-          signal?.throwIfAborted()
-          yieldDeadline = performance.now() + ZSTD_DECODE_YIELD_INTERVAL_MS
-        }
+      const slices = decoder.decodeSlices(buffer, frames)
+      // The header record outlives the decoder's reused output buffer, so its
+      // slices are copied; a header larger than one slice arrives in several.
+      const headerParts: Buffer[] = []
+      for (;;) {
+        // A `break` out of for-of would close the slice iterator, so the
+        // header frame is pulled by hand to leave the event frames in place.
+        const next = slices.next()
+        /* v8 ignore next -- a non-empty structural frame list makes the decoder yield its first frame or throw. */
+        if (next.done) throw new Error('empty or header-less Zstandard session log')
+        headerParts.push(Buffer.from(next.value.plaintext))
+        if (next.value.endOfFrame) break
       }
-      signal?.throwIfAborted()
+      const headerRecord = Buffer.concat(headerParts)
+      assertZstdHeaderFrame(headerRecord)
+      const scanner = new SessionLogScanner(headerRecord)
+      await this.consumeSlices(slicePlaintexts(slices), (slice) => {
+        scanner.write(slice)
+      }, signal)
+
       const complete = scanner.checkpoint()
       if (complete.committedBytes !== complete.inputBytes) {
         throw new Error('corrupt Zstandard session log: complete frame contains a torn JSONL record')
@@ -785,46 +830,33 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
 
   private async listArtifacts(signal?: AbortSignal): Promise<Array<{ header: SessionHeader; path: string }>> {
     signal?.throwIfAborted()
-    await this.ensureRootEncoding()
-    signal?.throwIfAborted()
+    const paths = await this.listCheckedLogs(signal)
+    // Read only headers so listing scales with session count, not log size.
+    // A corrupt compressed header frame isolates to its Session: omit it
+    // from discovery while header I/O errors and cancellation propagate.
+    const firsts = await Promise.all(paths.map(async (path) => {
+      try {
+        return this.compression === 'zstd'
+          ? await this.readFirstZstdLine(path, signal)
+          : await this.readFirstLine(path, signal)
+      } catch (error: unknown) {
+        if (error instanceof SessionPersistenceCorruptionError) return undefined
+        throw error
+      }
+    }))
     const artifacts: Array<{ header: SessionHeader; path: string }> = []
     const ids = new Set<SessionId>()
-    for (const project of await this.listProjectDirs(signal)) {
-      signal?.throwIfAborted()
-      for (const dir of await this.listSessionDirs(project, signal)) {
-        signal?.throwIfAborted()
-        const opposite = join(dir, `session${logSuffix(this.oppositeCompression())}`)
-        const oppositeExists = await this.exists(opposite)
-        signal?.throwIfAborted()
-        if (oppositeExists) throw this.encodingMismatch(opposite)
-        const path = join(dir, `session${logSuffix(this.compression)}`)
-        const pathExists = await this.exists(path)
-        signal?.throwIfAborted()
-        if (!pathExists) continue
-        // Read only headers so listing scales with session count, not log size.
-        // A corrupt compressed header frame isolates to this Session: omit it
-        // from discovery while header I/O errors and cancellation propagate.
-        let first: string | undefined
-        try {
-          first = this.compression === 'zstd'
-            ? await this.readFirstZstdLine(path, signal)
-            : await this.readFirstLine(path, signal)
-        } catch (error: unknown) {
-          if (error instanceof SessionPersistenceCorruptionError) continue
-          throw error
-        }
-        signal?.throwIfAborted()
-        if (first === undefined) continue // empty/half-written file
-        const meta = parseHeaderMeta(first)
-        if (meta === undefined) continue // not a session header
-        await this.assertStoredIdentity(path, meta, undefined, signal)
-        signal?.throwIfAborted()
-        if (ids.has(meta.id)) {
-          throw new Error(`duplicate JSONL session id "${meta.id}" appears in multiple project directories`)
-        }
-        ids.add(meta.id)
-        artifacts.push({ header: meta, path })
+    for (const [index, path] of paths.entries()) {
+      const first = firsts[index]
+      if (first === undefined) continue // empty, half-written, or corrupt-headed file
+      const meta = parseHeaderMeta(first)
+      if (meta === undefined) continue // not a session header
+      await this.assertStoredIdentity(path, meta, undefined, signal)
+      if (ids.has(meta.id)) {
+        throw new Error(`duplicate JSONL session id "${meta.id}" appears in multiple project directories`)
       }
+      ids.add(meta.id)
+      artifacts.push({ header: meta, path })
     }
     signal?.throwIfAborted()
     return artifacts
@@ -1196,17 +1228,65 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
 
   /** Reject a root that already belongs to the other physical encoding. */
   private ensureRootEncoding(): Promise<void> {
-    this.rootEncodingCheck ??= this.checkRootEncoding()
-    return this.rootEncodingCheck
+    return this.rootEncodingCheck ?? this.checkRootEncoding().checked
   }
 
-  private async checkRootEncoding(): Promise<void> {
+  /**
+   * Start the one root encoding check. Its traversal is a complete log
+   * selection, which the listing that starts the check reuses.
+   * @returns the check and the selection it traversed.
+   */
+  private checkRootEncoding(): { readonly checked: Promise<void>; readonly logs: Promise<string[]> } {
+    const logs = this.selectLogs()
+    this.rootEncodingCheck = logs.then(() => {})
+    return { checked: this.rootEncodingCheck, logs }
+  }
+
+  /**
+   * Select every Session directory's configured log once the root encoding
+   * check passes. A listing that starts the check returns the check's
+   * traversal, which ignores `signal`; later listings traverse again, so no
+   * result predates its listing's pending-Session snapshot.
+   * @param signal - optional cancellation.
+   * @returns the selected logs in traversal order.
+   */
+  private async listCheckedLogs(signal?: AbortSignal): Promise<string[]> {
+    if (this.rootEncodingCheck !== undefined) {
+      await this.rootEncodingCheck
+      signal?.throwIfAborted()
+      return await this.selectLogs()
+    }
+    const { checked, logs } = this.checkRootEncoding()
+    await checked
+    signal?.throwIfAborted()
+    return await logs
+  }
+
+  /**
+   * One root traversal: every Session directory is probed once for the
+   * opposite encoding's log and once for its own, both probes of a project in
+   * flight together. An opposite-encoding log fails the whole traversal.
+   * @returns the configured logs, in traversal order.
+   */
+  private async selectLogs(): Promise<string[]> {
+    const logs: string[] = []
     for (const project of await this.listProjectDirs()) {
-      for (const dir of await this.listSessionDirs(project)) {
-        const incompatible = join(dir, `session${logSuffix(this.oppositeCompression())}`)
-        if (await this.exists(incompatible)) throw this.encodingMismatch(incompatible)
+      const dirs = await this.listSessionDirs(project)
+      const probes = await Promise.all(dirs.map(dir => this.probeSessionDir(dir)))
+      for (const { opposite, path } of probes) {
+        if (opposite !== undefined) throw this.encodingMismatch(opposite)
+        if (path !== undefined) logs.push(path)
       }
     }
+    return logs
+  }
+
+  /** Probe one Session directory for both encodings' logs; neither read ever rejects. */
+  private async probeSessionDir(dir: string): Promise<{ opposite?: string; path?: string }> {
+    const opposite = join(dir, `session${logSuffix(this.oppositeCompression())}`)
+    const path = join(dir, `session${logSuffix(this.compression)}`)
+    const [oppositeExists, pathExists] = await Promise.all([this.exists(opposite), this.exists(path)])
+    return { ...(oppositeExists ? { opposite } : {}), ...(pathExists ? { path } : {}) }
   }
 
   private async rejectLegacyFlatArtifact(

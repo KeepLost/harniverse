@@ -1318,7 +1318,7 @@ export interface GovernorHistoryConfig {
 }
 ```
 
-Source: [`packages/monitor/governor/src/types.ts:189`](../packages/monitor/governor/src/types.ts)
+Source: [`packages/monitor/governor/src/types.ts:209`](../packages/monitor/governor/src/types.ts)
 
 <a id="deepseek-aidsh-headless"></a>
 
@@ -1523,7 +1523,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/host/frontend-static/src/index.ts:28`](../packages/host/frontend-static/src/index.ts)
+Source: [`packages/host/frontend-static/src/index.ts:29`](../packages/host/frontend-static/src/index.ts)
 
 <a id="deepseek-aidsh-host-official-session-import"></a>
 
@@ -3077,7 +3077,7 @@ export interface Config {
 export type JsonlCompression = 'zstd' | 'none'
 ```
 
-Source: [`packages/session/session-persistence-jsonl/src/index.ts:173`](../packages/session/session-persistence-jsonl/src/index.ts)
+Source: [`packages/session/session-persistence-jsonl/src/index.ts:181`](../packages/session/session-persistence-jsonl/src/index.ts)
 
 <a id="deepseek-aidsh-session-persistence-sqlite"></a>
 
@@ -5118,6 +5118,25 @@ export interface Config {
 
 Source: [`packages/session/working-directory/src/types.ts:18`](../packages/session/working-directory/src/types.ts)
 
+<a id="deepseek-aidsh-workspace"></a>
+
+## `@deepseek-ai/dsh-workspace`
+
+Requires: `storageDomain` · `sessionPersistence`
+
+```ts config-catalog
+/** Workspace registry deployment policy. */
+export interface Config {
+  /**
+   * Maximum Session cwd resolutions (`realpath` and `stat`) in flight while the
+   * registry indexes Session headers. Defaults to 4.
+   */
+  readonly indexConcurrency?: number
+}
+```
+
+Source: [`packages/workspace/workspace/src/index.ts:160`](../packages/workspace/workspace/src/index.ts)
+
 <a id="deepseek-aidsh-worktree"></a>
 
 ## `@deepseek-ai/dsh-worktree`
@@ -5269,7 +5288,6 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@deepseek-ai/dsh-tool-subagent-control` — requires `tools` · `subagents` ([`packages/subagent/tool-subagent-control/src/index.ts`](../packages/subagent/tool-subagent-control/src/index.ts))
 - `@deepseek-ai/dsh-tool-worktree` — requires `tools` · `worktrees` ([`packages/workspace/tool-worktree/src/index.ts`](../packages/workspace/tool-worktree/src/index.ts))
 - `@deepseek-ai/dsh-user-questions` ([`packages/interaction/user-questions/src/index.ts`](../packages/interaction/user-questions/src/index.ts))
-- `@deepseek-ai/dsh-workspace` — requires `storageDomain` · `sessionPersistence` ([`packages/workspace/workspace/src/index.ts`](../packages/workspace/workspace/src/index.ts))
 - `@deepseek-ai/dsh-workspace-file-write` — requires `workspaceRegistry` · `fs` ([`packages/host/workspace-file-write/src/index.ts`](../packages/host/workspace-file-write/src/index.ts))
 
 ## Seam packages (not directly loadable)

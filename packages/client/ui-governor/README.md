@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-Resource governor surfaces, browser half: the dashboard 本机资源 tab (`dashboard.center.tab`) renders the sessions-as-processes overview — per-session CPU ticks, memory against effective limits with hot bars, live command counts, breach badges, inline memory quota negotiation (MiB), the enforcement tier badge, the global budget bar, and host disk/network sentinels. Data arrives through the generated `governor` Remote (`ctx.remote.governor`) polled at the sampling cadence, so the page is by construction the same HTTP API surface scripts use. The node half registers no host behavior; the host service lives in `@deepseek-ai/dsh-governor`.
+Resource governor surfaces, browser half: the dashboard 本机资源 tab (`dashboard.center.tab`) renders the sessions-as-processes overview — per-session CPU ticks, memory against effective limits with hot bars, live command counts, breach badges, inline memory quota negotiation (MiB), the enforcement tier badge, the global budget bar, host disk/network sentinels, and Host main-thread stalls over the last minute (longest stall, total time lost, and the recent stall list). Data arrives through the generated `governor` Remote (`ctx.remote.governor`) polled at the sampling cadence, so the page is by construction the same HTTP API surface scripts use. The node half registers no host behavior; the host service lives in `@deepseek-ai/dsh-governor`.
 
 ## Composition
 

@@ -141,9 +141,11 @@ SRC solves only dispatch for a Host process running from source. The Client does
 Web development prepares current Host, Client, and Web artifacts with `pnpm run build`, then runs the source Host and the Client plugin watcher in separate terminals:
 
 ```sh
-pnpm dsh web
+DSH_CLIENT_HMR=1 pnpm dsh web
 pnpm run dev:web
 ```
+
+`DSH_CLIENT_HMR=1` mounts the client-plugin reload chain; without it the Host never polls client bundles for changes.
 
 `dsh` starts the Host source through tsx, so the Host can use the SRC fallback; `dev:web` watches only Client plugins with a `dsh.client` declaration and rewrites their `lib/client.js`. It does not analyze Host decorators or generate Remote Client DTS.
 
