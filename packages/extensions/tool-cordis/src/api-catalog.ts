@@ -5254,6 +5254,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ApiMethodDescription {\n    method: string;\n    requiredCapability: AuthenticationCapability;\n    effect: \'read\' | \'mutate\';\n    stability: RpcMethodStability;\n    replacement?: string;\n}',
   },
   {
+    name: 'ApprovalChoice',
+    declaration: 'export interface ApprovalChoice {\n    readonly id: string;\n    readonly label: string;\n    readonly kind?: string;\n}',
+  },
+  {
     name: 'ApprovalDecidedData',
     declaration: 'export interface ApprovalDecidedData {\n    approvalId: ApprovalRequestId;\n    outcome: ApprovalOutcome;\n    turn: number;\n    seq: number;\n}',
   },
@@ -5492,6 +5496,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'BrowserNavigationAction',
     declaration: 'export type BrowserNavigationAction = \'back\' | \'forward\' | \'reload\' | \'stop\';',
+  },
+  {
+    name: 'CallId',
+    declaration: 'export type CallId = Branded<\'CallId\'>;',
+  },
+  {
+    name: 'CallOptions',
+    declaration: 'export interface CallOptions {\n    remoteHost?: string | undefined;\n    idempotencyKey?: string | undefined;\n    signal?: AbortSignal | undefined;\n    rpcId?: string | undefined;\n}',
   },
   {
     name: 'CancelOptions',
@@ -5766,6 +5778,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface CommandInvocation {\n    readonly commandId: CommandId;\n    readonly agent: Agent;\n    readonly rawInput: string;\n    readonly attachments: readonly ImageBlock[];\n    readonly signal: AbortSignal;\n}',
   },
   {
+    name: 'CommandResult',
+    declaration: 'export type CommandResult = {\n    readonly kind: \'success\';\n    readonly text?: string;\n    readonly sourceEventSeq?: number;\n} | {\n    readonly kind: \'error\';\n    readonly text: string;\n};',
+  },
+  {
     name: 'CommandView',
     declaration: 'export interface CommandView {\n    readonly sessionId: string;\n    readonly commandId: string;\n    readonly kind: \'shell\' | \'terminal\' | \'other\';\n    readonly startedAt: number;\n    readonly exitedAt?: number;\n    readonly samples: readonly ResourceSample[];\n    readonly peakRssBytes: number;\n    readonly totalCpuTicks: number;\n    readonly totalReadBytes: number;\n    readonly totalWriteBytes: number;\n    readonly breach?: GovernorBreachRecord;\n}',
   },
@@ -5848,6 +5864,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CompactionTrigger',
     declaration: 'export type CompactionTrigger = \'pressure\' | \'context-overflow\' | \'agent-request\';',
+  },
+  {
+    name: 'Config',
+    declaration: 'export interface Config {\n    maxParallelToolCalls?: number;\n    agents: (AgentOptions & {\n        id: string;\n        sessionId?: SessionId;\n        cwd?: string;\n        resumeSessionId?: SessionId;\n    })[];\n}',
   },
   {
     name: 'ConfinedArgv',
@@ -5986,12 +6006,24 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type CredentialRef = Branded<\'CredentialRef\'>;',
   },
   {
+    name: 'DeepseekChatImportLimits',
+    declaration: 'export interface DeepseekChatImportLimits {\n    maxUploadBytes: number;\n}',
+  },
+  {
     name: 'DiffCallView',
     declaration: 'export interface DiffCallView {\n    card: \'diff\';\n    title: string;\n    diffs: FileDiff[];\n    locations?: FileLocation[];\n}',
   },
   {
     name: 'DiffResultView',
     declaration: 'export interface DiffResultView {\n    card: \'diff\';\n    title?: string;\n    diffs: FileDiff[];\n}',
+  },
+  {
+    name: 'DirectoryEntry',
+    declaration: 'export interface DirectoryEntry {\n    name: string;\n    path: string;\n    hidden: boolean;\n}',
+  },
+  {
+    name: 'DirectoryListing',
+    declaration: 'export interface DirectoryListing {\n    path: string;\n    home: string;\n    crumbs: DirectoryEntry[];\n    entries: DirectoryEntry[];\n    truncated: boolean;\n}',
   },
   {
     name: 'DirectoryPickerBrowseCapability',
@@ -6282,12 +6314,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface GoalChanged {\n    readonly operation: GoalOperation;\n    readonly ref: GoalRef;\n    readonly goal?: GoalView;\n}',
   },
   {
+    name: 'GoalId',
+    declaration: 'export type GoalId = Branded<\'GoalId\'>;',
+  },
+  {
     name: 'GoalOperation',
     declaration: 'export type GoalOperation = \'create\' | \'edit\' | \'pause\' | \'resume\' | \'complete\' | \'block\' | \'clear\';',
   },
   {
     name: 'GoalPhase',
     declaration: 'export type GoalPhase = \'active\' | \'paused\' | \'blocked\' | \'complete\';',
+  },
+  {
+    name: 'GoalRef',
+    declaration: 'export interface GoalRef {\n    readonly id: GoalId;\n    readonly revision: number;\n}',
   },
   {
     name: 'GoalSnapshot',
@@ -6310,8 +6350,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface GovernorConfig {\n    memory: GovernorMemoryConfig;\n    sampling: GovernorSamplingConfig;\n    history: GovernorHistoryConfig;\n}',
   },
   {
+    name: 'GovernorHistoryConfig',
+    declaration: 'export interface GovernorHistoryConfig {\n    persist: boolean;\n    resolutionMs: number;\n    retentionMs: number;\n}',
+  },
+  {
+    name: 'GovernorMemoryConfig',
+    declaration: 'export interface GovernorMemoryConfig {\n    limit: \'none\' | \'auto\' | number;\n}',
+  },
+  {
     name: 'GovernorOverview',
     declaration: 'export interface GovernorOverview {\n    readonly tier: GovernorTier;\n    readonly globalLimitBytes: number | null;\n    readonly liveRssBytes: number;\n    readonly sessions: readonly SessionResourceRow[];\n    readonly hostFreeBytes?: number;\n    readonly hostNetRxBytes?: number;\n    readonly hostNetTxBytes?: number;\n    readonly t: number;\n    readonly hostLoop: HostLoopView;\n}',
+  },
+  {
+    name: 'GovernorSamplingConfig',
+    declaration: 'export interface GovernorSamplingConfig {\n    baseMs: number;\n    hotMs: number;\n}',
   },
   {
     name: 'GovernorTier',
@@ -6682,6 +6734,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ManualCompactAgentContext extends CompactionAgentContext {\n    runMaintenance<T>(task: (signal: AbortSignal) => Promise<T>): Promise<T>;\n}',
   },
   {
+    name: 'McpAuthorizationReason',
+    declaration: 'export type McpAuthorizationReason = \'missing\' | \'expired\' | \'binding\' | \'rejected\' | \'scope\';',
+  },
+  {
     name: 'McpConnectionOAuth',
     declaration: 'export interface McpConnectionOAuth {\n    readonly authorizationTimeoutMs: number;\n    status(): McpOAuthAuthorizationState | undefined;\n    createFlow(): McpOAuthFlow;\n    signOut(): Promise<void>;\n    resume(): void;\n}',
   },
@@ -6858,12 +6914,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ModelProfile {\n    readonly name?: string;\n    readonly description?: string;\n    readonly models: readonly ModelSelection[];\n    readonly routes: readonly string[];\n    readonly defaultTarget: ModelTarget;\n}',
   },
   {
+    name: 'ModelProfileDescriptor',
+    declaration: 'export interface ModelProfileDescriptor {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n    readonly unrestricted: boolean;\n    readonly defaultTarget?: ModelTarget;\n}',
+  },
+  {
     name: 'ModelProfileSnapshot',
     declaration: 'export interface ModelProfileSnapshot {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n    readonly unrestricted: boolean;\n    readonly models: readonly ModelSelection[];\n    readonly routes: readonly string[];\n    readonly routeSnapshots: Readonly<Record<string, ModelRouteSnapshot>>;\n    readonly defaultTarget?: ModelTarget;\n    readonly revision: string;\n}',
   },
   {
     name: 'ModelRoute',
     declaration: 'export interface ModelRoute {\n    readonly name?: string;\n    readonly targets: readonly ModelSelection[];\n}',
+  },
+  {
+    name: 'ModelRouteDescriptor',
+    declaration: 'export interface ModelRouteDescriptor extends ModelRouteSnapshot {\n    readonly configured: boolean;\n}',
   },
   {
     name: 'ModelRouteSnapshot',
@@ -6874,12 +6938,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface MuxDelivery {\n    rpcId: string;\n    frame: MuxFrame;\n    remoteHost?: string;\n}',
   },
   {
+    name: 'MuxFrame',
+    declaration: 'export type MuxFrame = {\n    type: \'session/event\';\n    sessionId: string;\n    event: MuxSessionEvent;\n} | {\n    type: \'approval/requested\';\n    sessionId: string;\n    approvalId: string;\n    toolName: string;\n    callId?: string;\n    reason?: string;\n} | {\n    type: \'approval/resolved\';\n    sessionId: string;\n    approvalId: string;\n    outcome: \'allowed-once\' | \'rejected\' | \'cancelled\' | \'unavailable\';\n} | {\n    type: \'question/requested\';\n    sessionId: string;\n    questions: QuestionItem[];\n} | {\n    type: \'question/resolved\';\n    sessionId: string;\n    questionRpcId: string;\n    outcome: \'answered\' | \'cancelled\';\n};',
+  },
+  {
     name: 'MuxHost',
     declaration: 'export interface MuxHost {\n    readonly config: MuxTiming;\n    authorization(): Promise<string>;\n    muxUrl(cursors: Readonly<Record<string, number>>, remoteHost: string | undefined): URL;\n    learnIdentity(principal: WirePrincipal): void;\n    describeHost(options?: CallOptions): Promise<HostDescription>;\n    warn(message: string, error?: unknown): void;\n}',
   },
   {
     name: 'MuxOptions',
     declaration: 'export interface MuxOptions {\n    remoteHost?: string | undefined;\n    cursors?: Record<string, number> | undefined;\n    onFrame(delivery: MuxDelivery): void | Promise<void>;\n    onCursor?(sessionId: string, seq: number): void;\n    onHostRestart?(previousBootId: string, bootId: string): void;\n    onState?(state: MuxState): void;\n}',
+  },
+  {
+    name: 'MuxSessionEvent',
+    declaration: 'export interface MuxSessionEvent {\n    type: string;\n    seq: number;\n    time: number;\n    data: unknown;\n}',
   },
   {
     name: 'MuxState',
@@ -7130,6 +7202,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface PresetCompositionRecipe {\n    readonly rowId: string;\n    readonly canonical: EntryOptions;\n    readonly canonicalBaseUrl: string;\n    readonly source?: EntryOptions;\n    readonly sourceBaseUrl?: string;\n}',
   },
   {
+    name: 'PresetOption',
+    declaration: 'export interface PresetOption {\n    value: string;\n    name: string;\n    description?: string;\n}',
+  },
+  {
     name: 'PresetSpec',
     declaration: 'export interface PresetSpec {\n    sandbox: SandboxMode;\n    approval: ApprovalPolicy;\n    name?: string;\n    description?: string;\n}',
   },
@@ -7228,6 +7304,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PtcRunSpec',
     declaration: 'export interface PtcRunSpec extends PtcRunRequest {\n    cwd: string;\n    timeoutMs: number | null;\n}',
+  },
+  {
+    name: 'QuestionItem',
+    declaration: 'export interface QuestionItem {\n    id: string;\n    question: string;\n    header?: string;\n    detail?: string;\n    options?: Array<{\n        label: string;\n        description?: string;\n    }>;\n    multiSelect?: boolean;\n    intent?: {\n        kind: \'plan-review\';\n        approve: string;\n    };\n}',
   },
   {
     name: 'QueueMessageInfo',
@@ -7626,6 +7706,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ServerResponse {\n    type: \'server-response\';\n    rpcId: RpcId;\n    result: RpcResult<unknown>;\n    authentication?: AuthenticationPrincipalIdentity;\n    requestId?: RequestId;\n}',
   },
   {
+    name: 'Session',
+    declaration: 'export class Session {\n    get surface(): SessionSurface;\n    readonly header: SessionHeader;\n    get id(): SessionId;\n    readonly firstLiveSeq: number;\n    get firstResidentSeq(): number;\n    static create(id: SessionId, seed?: readonly SessionEvent[], header?: SessionHeader, projections?: readonly SessionMessageProjection[]): Session;\n    static fromRestore(id: SessionId, seed: readonly SessionEvent[], header: SessionHeader, history?: SessionHistorySource, surface?: {\n        readonly nodes: readonly number[];\n        readonly replaceGeneration: number;\n    }, projections?: readonly SessionMessageProjection[]): Session;\n    get events(): readonly SessionEvent[];\n    eventAt(seq: number): SessionEvent | undefined;\n    eventsFrom(fromSeq: number): readonly SessionEvent[];\n    get seq(): number;\n    get currentBatchPublication(): SessionEvent | undefined;\n    append<T extends SessionEventType>(type: T, data: SessionEventMap[T], ...opts: T extends SurfaceEventType ? [\n        opts: SurfaceIntent\n    ] : [\n    ]): SessionEvent<T>;\n    append(inputs: readonly SessionEventInput[]): readonly SessionEvent[];\n    append(type: SessionEventType | readonly SessionEventInput[], data?: SessionEventMap[SessionEventType], ...opts: [\n        opts?: SurfaceIntent\n    ]): SessionEvent | readonly SessionEvent[];\n    #appendEvents(inputs: readonly SessionEventInput[]): readonly SessionEvent[];\n    #snapshotAppend(type: SessionEventType, data: unknown, surfaceOpts: SessionEventSurfaceOptions | u /* …truncated — full shape in source */',
+  },
+  {
     name: 'SessionActivity',
     declaration: 'export interface SessionActivity {\n    readonly kind: SessionActivityKind;\n    readonly items?: readonly SessionActivityItem[];\n}',
   },
@@ -7682,6 +7766,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type SessionEvent<T extends SessionEventType = SessionEventType> = {\n    [K in SessionEventType]: {\n        type: K;\n        seq: number;\n        time: number;\n        data: SessionEventMap[K];\n        ignorable?: true;\n    } & (K extends SurfaceEventType ? {\n        sourceEventSeqs?: number[];\n        surfaceOp?: SurfaceOp;\n    } : object);\n}[T];',
   },
   {
+    name: 'SessionEventInput',
+    declaration: 'export type SessionEventInput = {\n    [K in SessionEventType]: readonly [\n        type: K,\n        data: SessionEventMap[K],\n        ...opts: K extends SurfaceEventType ? [\n            opts: SurfaceIntent | SessionEventSurfaceOptions\n        ] : [\n        ]\n    ];\n}[SessionEventType];',
+  },
+  {
     name: 'SessionEventMap',
     declaration: 'export interface SessionEventMap {\n    \'turn/start\': {\n        turn: number;\n    };\n    \'turn/end\': {\n        turn: number;\n        reason: TurnEndReason;\n    };\n    \'step/start\': {\n        turn: number;\n        step: number;\n    };\n    \'step/end\': {\n        turn: number;\n        step: number;\n    };\n    \'user/message\': UserMessage;\n    \'user/file\': {\n        files: readonly FileAttachmentRef[];\n    };\n    \'assistant/chunk\': {\n        turn: number;\n        step: number;\n        chunk: StreamChunk;\n    };\n    \'assistant/message\': {\n        turn: number;\n        step: number;\n        message: AssistantMessage;\n        usage?: TokenUsage;\n        interrupted?: true;\n    };\n    \'tool/call\': {\n        turn: number;\n        step: number;\n        callId: CallId;\n        name: string;\n        arguments: string;\n    };\n    \'tool/result\': {\n        turn: number;\n        step: number;\n        message: ToolResultMessage;\n        error?: {\n            name: string;\n            code: string;\n        };\n        originalError?: {\n            name: string;\n            code: string;\n        };\n        meta?: JsonValue;\n        artifact?: ToolResultArtifact;\n    };\n    \'todo/write\': {\n        todos: TodoItem[];\n    };\n    \'request/header\': {\n        header: EpochHeader;\n        reason: RequestHeaderReason;\n    };\n    \'request/context\': RequestContext;\n    \'llm/wire-attempt\': LlmWireAttemptEventData;\n    \'session/end-seed\': Record<string, never>;\n}',
   },
@@ -7720,6 +7808,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionEventSurface',
     declaration: 'export type SessionEventSurface = \'current\' | \'shadowed\' | \'log-only\';',
+  },
+  {
+    name: 'SessionEventSurfaceOptions',
+    declaration: 'export type SessionEventSurfaceOptions = {\n    sourceEventSeqs?: number[];\n    surfaceOp?: SurfaceOp;\n};',
   },
   {
     name: 'SessionEventTrace',
@@ -7926,6 +8018,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type SessionStartSource = \'startup\' | \'resume\' | \'clear\' | \'compact\';',
   },
   {
+    name: 'SessionSurface',
+    declaration: 'export interface SessionSurface {\n    readonly nodes: readonly number[];\n    readonly replaceGeneration: number;\n}',
+  },
+  {
     name: 'SessionSurfaceSnapshot',
     declaration: 'export interface SessionSurfaceSnapshot {\n    session: SessionHeader;\n    capturedThroughSeq: number | null;\n    events: SurfaceEvent[];\n}',
   },
@@ -8012,6 +8108,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SettingsRegisterOptions',
     declaration: 'export interface SettingsRegisterOptions<T> {\n    base?: Partial<T>;\n    applies?: SettingsApplies;\n    validate?: (value: T) => void;\n    materialize?: (value: T) => T | Promise<T>;\n}',
+  },
+  {
+    name: 'SettingsScope',
+    declaration: 'export interface SettingsScope<T> {\n    get(): T;\n    watch(callback: (next: T, prev: T) => void | Promise<void>): () => void;\n    update(patch: object): Promise<void>;\n    replace(section: object): Promise<void>;\n}',
   },
   {
     name: 'SettingsUpdateSource',
@@ -8178,6 +8278,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SshConfigHost {\n    alias: string;\n    host: string;\n    port: number;\n    username: string;\n    identityFiles: string[];\n    proxyJump?: string;\n}',
   },
   {
+    name: 'SshTransport',
+    declaration: 'export type SshTransport = \'ssh2\' | \'openssh\';',
+  },
+  {
     name: 'StepDriver',
     declaration: 'export interface StepDriver<TPrep = unknown> {\n    prepare(position: StepPosition): Promise<TPrep>;\n    run(position: StepPosition, prep: TPrep, messages: readonly UserMessage[]): Promise<StepEndReason | null>;\n}',
   },
@@ -8248,6 +8352,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SubagentInvocationMode',
     declaration: 'export type SubagentInvocationMode = \'sync\' | \'async\';',
+  },
+  {
+    name: 'SubagentListEntry',
+    declaration: 'export type SubagentListEntry = {\n    readonly kind: \'child\';\n    readonly id: SessionId;\n    readonly activity: \'running\' | \'inactive\';\n    readonly hasChildren: boolean;\n} & ({\n    readonly mode: \'one-shot\';\n    readonly label?: string;\n} | {\n    readonly mode: \'continuable\';\n    readonly label: string;\n}) | {\n    readonly kind: \'diagnostic\';\n    readonly id: SessionId;\n    readonly reason: \'corrupt\' | \'unsupported\' | \'unavailable\';\n};',
   },
   {
     name: 'SubagentProvider',
@@ -8392,6 +8500,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SurfaceEventType',
     declaration: 'export type SurfaceEventType = \'user/message\' | \'assistant/message\' | \'tool/result\';',
+  },
+  {
+    name: 'SurfaceIntent',
+    declaration: 'export interface SurfaceIntent {\n    surfaceOp: SurfaceOp;\n    sourceEventSeqs?: number[];\n}',
   },
   {
     name: 'SurfaceOp',
@@ -8574,6 +8686,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface TokenUsage {\n    inputTokens: number;\n    outputTokens: number;\n    cacheReadTokens?: number;\n    cacheWriteTokens?: number;\n    reasoningTokens?: number;\n}',
   },
   {
+    name: 'ToolCallBlock',
+    declaration: 'export interface ToolCallBlock {\n    type: \'tool-call\';\n    id: CallId;\n    name: string;\n    arguments: string;\n}',
+  },
+  {
     name: 'ToolCalledData',
     declaration: 'export interface ToolCalledData {\n    callId: CallId;\n    toolName: string;\n    turn: number;\n    step: number;\n    seq: number;\n}',
   },
@@ -8736,6 +8852,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'TypertEventModel',
     declaration: 'export interface TypertEventModel extends TypertDocumentation {\n    readonly name: string;\n    readonly mode?: string;\n    readonly signature: string;\n}',
+  },
+  {
+    name: 'TypertFace',
+    declaration: 'export type TypertFace = \'host\' | \'client\';',
   },
   {
     name: 'TypertMemberModel',
@@ -8958,12 +9078,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type WorkflowStopReason = \'completed\' | \'cancelled\' | \'error\';',
   },
   {
+    name: 'Workspace',
+    declaration: 'export interface Workspace {\n    readonly id: WorkspaceId;\n    readonly path: string;\n    readonly title: string;\n    readonly createdAt: string;\n    readonly updatedAt: string;\n    readonly sessionIds: readonly SessionId[];\n    setTitle(title: string): Promise<void>;\n    attachSession(sessionId: SessionId): Promise<void>;\n    insertSessionBefore(sessionId: SessionId, beforeSessionId?: SessionId): Promise<void>;\n    detachSession(sessionId: SessionId): Promise<void>;\n    status(): Promise<\'ok\' | \'missing-dir\'>;\n}',
+  },
+  {
     name: 'WorkspaceFileCreateResult',
     declaration: 'export interface WorkspaceFileCreateResult {\n    readonly created: true;\n}',
   },
   {
     name: 'WorkspaceFileEncodingSource',
     declaration: 'export type WorkspaceFileEncodingSource = \'explicit\' | \'sticky\' | \'bom\' | \'utf8\' | \'host\' | \'locale\' | \'fallback\';',
+  },
+  {
+    name: 'WorkspaceFileEntry',
+    declaration: 'export interface WorkspaceFileEntry {\n    name: string;\n    path: string;\n    kind: \'file\' | \'directory\' | \'symlink\' | \'other\';\n}',
   },
   {
     name: 'WorkspaceFileOpenResult',
@@ -8996,6 +9124,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkspaceGitApi',
     declaration: 'export interface WorkspaceGitApi {\n    status(request: RpcRequest<{\n        workspaceId: WorkspaceId;\n    }>, signal: AbortSignal): Promise<RpcResponse<{\n        branch: string | null;\n        upstream: string | null;\n        ahead: number | null;\n        behind: number | null;\n        entries: WorkspaceGitStatusEntry[];\n        truncated: boolean;\n    }>>;\n    commits(request: RpcRequest<{\n        workspaceId: WorkspaceId;\n        limit?: number;\n    }>, signal: AbortSignal): Promise<RpcResponse<{\n        commits: WorkspaceGitCommit[];\n        truncated: boolean;\n    }>>;\n    diff(request: RpcRequest<{\n        workspaceId: WorkspaceId;\n        path?: string;\n        staged?: boolean;\n    }>, signal: AbortSignal): Promise<RpcResponse<{\n        diff: string;\n        truncated: boolean;\n    }>>;\n    commitFiles(request: RpcRequest<{\n        workspaceId: WorkspaceId;\n        hash: string;\n    }>, signal: AbortSignal): Promise<RpcResponse<{\n        files: WorkspaceGitCommitFile[];\n        truncated: boolean;\n    }>>;\n    commitDiff(request: RpcRequest<{\n        workspaceId: WorkspaceId;\n        hash: string;\n        path: string;\n    }>, signal: AbortSignal): Promise<RpcResponse<{\n        diff: string;\n        truncated: boolean;\n    }>>;\n}',
+  },
+  {
+    name: 'WorkspaceGitCommit',
+    declaration: 'export interface WorkspaceGitCommit {\n    hash: string;\n    shortHash: string;\n    authorName: string;\n    authorEmail: string;\n    authoredAt: string;\n    subject: string;\n    parents: string[];\n    refs: WorkspaceGitCommitRef[];\n}',
+  },
+  {
+    name: 'WorkspaceGitCommitFile',
+    declaration: 'export interface WorkspaceGitCommitFile {\n    path: string;\n    previousPath?: string;\n    status: \'A\' | \'C\' | \'D\' | \'M\' | \'R\' | \'T\';\n}',
+  },
+  {
+    name: 'WorkspaceGitCommitRef',
+    declaration: 'export interface WorkspaceGitCommitRef {\n    kind: \'head\' | \'local\' | \'remote\' | \'tag\' | \'other\';\n    name: string;\n    current: boolean;\n}',
+  },
+  {
+    name: 'WorkspaceGitStatusEntry',
+    declaration: 'export interface WorkspaceGitStatusEntry {\n    path: string;\n    indexStatus: string;\n    worktreeStatus: string;\n    originalPath?: string;\n}',
   },
   {
     name: 'WorldDescription',
