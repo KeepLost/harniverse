@@ -27,6 +27,23 @@ describe('PassiveReplies', () => {
     expect(book.claim(DIRECT)).toBeUndefined()
   })
 
+  it('names the case a refused active send was in', () => {
+    const { book, clock } = replies()
+    expect(book.explain(GROUP)).toBe('this reply answers no inbound event')
+    // An open window whose budget is spent says so, and closing the window changes the sentence, not the fact.
+    book.remember(GROUP, 'g')
+    for (let index = 0; index < GROUP_REPLIES; index++) book.claim(GROUP)
+    expect(book.explain(GROUP)).toBe('the five-minute / five-reply budget of the event being answered is spent')
+    clock(5 * 60_000)
+    expect(book.explain(GROUP)).toBe('the five-minute / five-reply window of the event being answered is spent')
+    // A direct chat keeps its own budget, and a message this chat never saw answers no event.
+    book.remember(DIRECT, 'd')
+    for (let index = 0; index < DIRECT_REPLIES; index++) book.claim(DIRECT)
+    expect(book.explain(DIRECT)).toBe('the 60-minute / four-reply budget of the event being answered is spent')
+    expect(book.explain(GROUP, 'from-another-chat')).toBe('the five-minute / five-reply window of the event being answered is spent')
+    expect(book.explain({ kind: 'direct', chatId: 'nobody' })).toBe('this reply answers no inbound event')
+  })
+
   it('prefers the message the reply names and falls back to the latest message of the chat', () => {
     const { book } = replies()
     expect(book.claim(GROUP, 'unknown')).toBeUndefined()

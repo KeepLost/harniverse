@@ -194,15 +194,53 @@ describe('QqAdapter.send', () => {
     await running
   })
 
+  it('names the spent passive window behind a refused active message', async () => {
+    // 40034105 reads like a permission the chat was thought to grant; what the operator needs is why the reply could
+    // not answer an event the chat already holds.
+    const fake = new FakeQq()
+    const { adapter, events, controller, running } = await online(fake)
+    fake.script(`POST ${GROUP_MESSAGES}`, { status: 400, body: { code: 40034105, message: '主动消息失败, 无权限' } })
+    const cold = await failure(adapter.send(GROUP, { text: 'notice' }))
+    expect(cold).toMatchObject({ code: 'send-failed', published: 'no' })
+    expect(cold.message).toBe('chat-adapter(qq): this reply answers no inbound event, and this chat does not allow active messages')
+    expect(cold.cause).toMatchObject({ code: 40034105 })
+    expect((cold.cause as Error).message).toContain('主动消息失败, 无权限')
+    fake.script(`POST ${GROUP_MESSAGES}`, { body: { id: 'answered' } })
+    fake.socket.receive(groupAt('ROBOT1.0_b', 'five answers please'))
+    await vi.waitFor(() => { expect(events).toHaveLength(1) })
+    for (let index = 0; index < 5; index++) await adapter.send(GROUP, { text: `answer ${String(index)}` })
+    fake.script(`POST ${GROUP_MESSAGES}`, { status: 400, body: { code: 40034105, message: '主动消息失败, 无权限' } })
+    const spent = await failure(adapter.send(GROUP, { text: 'a sixth answer' }))
+    expect(spent.message).toBe('chat-adapter(qq): the five-minute / five-reply budget of the event being answered is spent, and this chat does not allow active messages')
+    // A refusal of a reply that carried a passive ticket keeps the platform's own answer: no explanation applies there.
+    fake.socket.receive(groupAt('ROBOT1.0_c', 'one more'))
+    await vi.waitFor(() => { expect(events).toHaveLength(2) })
+    fake.script(`POST ${GROUP_MESSAGES}`, { status: 400, body: { code: 40034105, message: '主动消息失败, 无权限' } })
+    expect((await failure(adapter.send(GROUP, { text: 'passive' }))).message).toContain('主动消息失败, 无权限')
+    controller.abort()
+    await running
+  })
+
+  it('names the absent inbound event behind a refused active file send', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-qq-adapter-'))
+    roots.push(root)
+    const path = join(root, 'a.txt')
+    await writeFile(path, 'hello')
+    const fake = new FakeQq()
+    const { adapter } = connect(fake)
+    fake.script(`POST ${GROUP_MESSAGES}`, { status: 400, body: { code: 40034105, message: '主动消息失败, 无权限' } })
+    const refused = await failure(adapter.sendFile(GROUP, { filePath: path, fileName: 'a.txt', mediaType: 'text/plain', bytes: 5 }))
+    expect(refused.message).toBe('chat-adapter(qq): this reply answers no inbound event, and this chat does not allow active messages')
+    expect(refused).toMatchObject({ code: 'send-failed', published: 'no' })
+  })
+
   it('reports a lost answer as unknown, a refusal as unpublished, a rate limit with its hint, and a lost request as unknown', async () => {
     const fake = new FakeQq()
     const { adapter } = connect(fake)
     fake.script(`POST ${GROUP_MESSAGES}`, { body: { timestamp: 'no id' } })
     expect(await failure(adapter.send(GROUP, { text: 'a' }))).toMatchObject({ code: 'send-failed', published: 'unknown' })
-    fake.script(`POST ${GROUP_MESSAGES}`, { status: 400, body: { code: 40034105, message: '主动消息失败, 无权限' } })
-    const refused = await failure(adapter.send(GROUP, { text: 'b' }))
-    expect(refused).toMatchObject({ code: 'send-failed', published: 'no' })
-    expect(refused.message).toContain('主动消息失败, 无权限')
+    fake.script(`POST ${GROUP_MESSAGES}`, { status: 400, body: { code: 40034102, message: 'refused' } })
+    expect(await failure(adapter.send(GROUP, { text: 'b' }))).toMatchObject({ code: 'send-failed', published: 'no' })
     fake.script(`POST ${GROUP_MESSAGES}`, { status: 429, headers: { 'retry-after': '7' } })
     expect(await failure(adapter.send(GROUP, { text: 'c' }))).toMatchObject({ code: 'rate-limited', retryAfterMs: 7_000 })
     fake.script(`POST ${GROUP_MESSAGES}`, { throws: new TypeError('fetch failed') })
