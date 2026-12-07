@@ -13,6 +13,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { TextDecoder } from 'node:util'
 import { FsError, FsTargetKey, FsVersion, fsErrorFromErrno } from '@deepseek-ai/dsh-fs'
 import type { FsTextEncoding } from '@deepseek-ai/dsh-fs'
+import { errorMessage } from '@deepseek-ai/dsh-error'
 import {
   displayEncoding,
   encodeForWrite,
@@ -47,12 +48,6 @@ function isENOTDIR(error: unknown): boolean {
 function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError'
 }
-
-/* v8 ignore start -- composes secondary cleanup-failure messages, which require a filesystem/kernel fault after the primary failure. */
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-/* v8 ignore stop */
 
 function isPermissionError(error: unknown): boolean {
   return error instanceof Error && 'code' in error && (error.code === 'EACCES' || error.code === 'EPERM')

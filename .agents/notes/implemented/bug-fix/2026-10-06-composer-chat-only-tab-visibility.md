@@ -26,7 +26,7 @@ The session body now marks the resolved active view (`data-active-view`) on `.vi
 
 - The input surface exists on Chat (and the hero) only; a user who wants to type switches tabs. Takeover interactions (pending approvals) remain answerable from any tab — the seat pins over the active view, floating over full-bleed views.
 - A pinned takeover over Trajectory temporarily covers the context strip and the ledger's lower rows; that is the same transient posture the overlay composer had, now limited to the duration of the raised interaction.
-- The `--dsh-composer-height` publication survives unchanged (Chat's floating controls consume it); Trajectory no longer derives any geometry from it.
+- The `--dsh-composer-height` publication survives unchanged (Chat's floating controls consume it); Trajectory no longer derives any geometry from it. Since the [wave-10 fix batch](../bug-fix/2026-12-07-wave10-upstream-fix-batch.md) the height is a registered inheriting length that the transcript and the seat reset, written only when its measurement changes.
 - The 2026-07-27 ledger decision's composer-overlay paragraph and the 2026-09-16 context-strip note's clearance mechanism are superseded by this note; their historical records stay as written.
 
 ## Testing

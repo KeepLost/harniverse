@@ -37,9 +37,9 @@ const NOTHING_EXPANDED: ExpandedCopy['copies'] = new Set()
 type Feedback = { key: 'error.incomplete' | 'error.unanswered' } | { text: string }
 
 /**
- * Split the conventional recommendation suffix without changing the answer value.
- * @param label - Original option label returned if selected.
- * @returns Display label plus recommendation state.
+ * Split the conventional recommendation suffix from an option label.
+ * @param label - Original option label.
+ * @returns Label without the suffix, which is also the submitted answer value, plus recommendation state.
  */
 export function parseRecommendedLabel(label: string): { label: string; recommended: boolean } {
   const suffix = /\s*(?:\((?:recommended|推荐)\)|（(?:recommended|推荐)）)\s*$/i
@@ -164,7 +164,9 @@ function QuestionFlow({ pending, t }: { pending: PendingQuestion } & Pick<Questi
         const custom = value.custom.trim()
         return {
           id: item.id,
-          selected: custom === '' || item.multiSelect === true ? value.selected : [],
+          selected: custom === '' || item.multiSelect === true
+            ? value.selected.map(label => parseRecommendedLabel(label).label)
+            : [],
           ...(custom === '' ? {} : { custom }),
         }
       }),

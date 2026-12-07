@@ -302,7 +302,7 @@ export class Session implements SessionFace {
   async readAttachment(
     attachmentId: AttachmentIdType,
     options: { variant?: 'original' | 'model' } = {},
-  ): Promise<RpcResult<{ attachment: ImageAttachmentRef; data: Uint8Array; projected?: boolean }>> {
+  ): Promise<RpcResult<{ attachment: ImageAttachmentRef; data: Uint8Array<ArrayBuffer>; projected?: boolean }>> {
     try {
       const result = (await this.api.sessions.attachment({
         sessionId: this.sessionId,
@@ -310,12 +310,10 @@ export class Session implements SessionFace {
         ...(options.variant === undefined ? {} : { variant: options.variant }),
       })).result
       if (!result.ok) return result
-      const binary = atob(result.value.data)
-      const data = Uint8Array.from(binary, char => char.charCodeAt(0))
       const { attachment, projected } = result.value
       return {
         ok: true,
-        value: { attachment, data, ...(projected === undefined ? {} : { projected }) },
+        value: { attachment, data: base64ToBytes(result.value.data), ...(projected === undefined ? {} : { projected }) },
       }
     } catch (error) {
       return transportError(error)
@@ -1097,4 +1095,31 @@ function hasVisibleConversationContent(chat: ChatSnapshot): boolean {
 function derivePhase(hasContent: boolean, promptAttempted: boolean): ComposerPhase {
   if (hasContent) return 'active'
   return promptAttempted ? 'engaging' : 'blank'
+}
+
+/** ES2026 `Uint8Array.fromBase64`, which the ES2024 compiler library does not declare. */
+interface NativeBase64Decoder {
+  fromBase64(text: string): Uint8Array<ArrayBuffer>
+}
+
+function hasNativeBase64Decoder(
+  constructor: Uint8ArrayConstructor,
+): constructor is Uint8ArrayConstructor & NativeBase64Decoder {
+  return 'fromBase64' in constructor
+}
+
+/**
+ * Decode base64 text into a new byte array. Uses `Uint8Array.fromBase64` when
+ * the runtime provides it and `atob` otherwise; both accept the same
+ * forgiving base64 syntax and produce the same bytes.
+ * @param text - base64 text.
+ * @returns decoded bytes backed by their own `ArrayBuffer`.
+ * @throws When `text` is not valid base64.
+ */
+function base64ToBytes(text: string): Uint8Array<ArrayBuffer> {
+  if (hasNativeBase64Decoder(Uint8Array)) return Uint8Array.fromBase64(text)
+  const binary = atob(text)
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+  return bytes
 }

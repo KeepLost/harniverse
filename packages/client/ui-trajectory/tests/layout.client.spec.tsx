@@ -239,6 +239,50 @@ describe('deriveTrajectoryLayout', () => {
     ])
   })
 
+  it.each([
+    ['logged inside the requesting turn', 12],
+    ['logged before the earlier turns', 1],
+  ])('keeps earlier turns before the turn that issues the first request: initial prompt %s', (_label, promptSeq) => {
+    // Turn 1 was written without a model request, as an imported conversation is.
+    const nodes = [
+      { kind: 'user', seq: 3, time: 1_000, content: [{ type: 'text', text: 'imported question' }], source: null },
+      {
+        kind: 'assistant', seq: 4, time: 2_000, turn: 1, step: 1,
+        blocks: [{ kind: 'text', text: 'imported answer' }],
+      },
+      { kind: 'user', seq: 9, time: 5_000, content: [{ type: 'text', text: 'follow-up' }], source: null },
+      { kind: 'context', seq: 10, time: 5_100, content: [{ type: 'text', text: 'environment' }], source: null },
+      {
+        kind: 'assistant', seq: 13, time: 6_000, turn: 2, step: 1,
+        blocks: [{ kind: 'text', text: 'continued' }],
+      },
+    ] as unknown as ConversationSnapshot['nodes']
+
+    const turns = deriveTrajectoryLayout({
+      nodes,
+      partial: null,
+      runningCalls: [],
+      requests: [{
+        purpose: 'assistant', turn: 2, step: 1, startSeq: 11, startedAt: 5_200, completedAt: 6_000,
+        status: 'complete',
+        prompt: { config: { provider: 'test', model: 'test' }, system: 'Be helpful.', tools: [] },
+        promptChange: { seq: promptSeq, time: 5_300, kind: 'initial' },
+      }] as unknown as RequestView[],
+    })
+
+    expect(turns.map(turn => turn.turn)).toEqual([1, 2])
+    expect(turns.map(turn => turn.groups.flatMap(group =>
+      group.cells.map(cell => [cell.index, cell.kind, cell.previewMarkdown ?? cell.text])))).toEqual([
+      [[1, 'user', 'imported question'], [2, 'message', 'imported answer']],
+      [
+        [3, 'system', 'Initial System Prompt'],
+        [4, 'user', 'follow-up'],
+        [5, 'context', 'environment'],
+        [6, 'message', 'continued'],
+      ],
+    ])
+  })
+
   it('places steering in its resolved step instead of the turn-opening Message group', () => {
     const nodes = [
       { kind: 'user', seq: 1, time: 1_000, content: [{ type: 'text', text: 'start' }], source: null },

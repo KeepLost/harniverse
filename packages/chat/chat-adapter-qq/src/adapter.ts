@@ -14,7 +14,7 @@ import {
   type ChatAdapter, type ChatAdapterCapabilities, type ChatAttachmentRef, type ChatInboundSink, type ChatRoute,
   type OutboundFile, type OutboundMessage, type SentRef,
 } from '@deepseek-ai/dsh-chat-adapter'
-import { QqApi, type QqFileType } from './api.ts'
+import { QqApi, type QqFileType, type QqMessageBody } from './api.ts'
 import { QqApiError } from './error.ts'
 import { QqGateway, type GatewaySession, type SocketLike } from './gateway.ts'
 import { isAdmittedAttachmentUrl, normalizeDispatch } from './normalize.ts'
@@ -29,6 +29,8 @@ export const MAX_FILE_BYTES = 10 * 1024 * 1024
 const DOWNLOAD_TIMEOUT_MS = 60_000
 /** Platform codes of the active-message quota and frequency limit. */
 const RATE_LIMIT_CODES: ReadonlySet<number> = new Set([22009, 40034100])
+/** Platform code of an active message the chat does not allow: the reply answered no event inside a passive window. */
+const ACTIVE_MESSAGE_REFUSED_CODE = 40034105
 /** Platform codes of the `304…` quota family. */
 const QUOTA_RANGE: readonly [number, number] = [304_000, 304_999]
 
@@ -162,11 +164,7 @@ export class QqAdapter implements ChatAdapter {
 
   /** @inheritdoc */
   send(route: ChatRoute, message: OutboundMessage): Promise<SentRef> {
-    return this.operate('send', async () => {
-      const ticket = this.passive.claim(route, message.replyToMessageId)
-      const id = await this.options.api.sendMessage(route, { msg_type: 0, content: message.text, ...(ticket ?? {}) })
-      return { messageId: id, route }
-    })
+    return this.operate('send', async () => ({ messageId: await this.publish(route, { msg_type: 0, content: message.text }, message.replyToMessageId), route }))
   }
 
   /** @inheritdoc */
@@ -179,10 +177,29 @@ export class QqAdapter implements ChatAdapter {
       }
       const fileData = (await readFile(file.filePath)).toString('base64')
       const file_info = await this.options.api.uploadFile(route, uploadType(file.mediaType), fileData)
-      const ticket = this.passive.claim(route)
-      const id = await this.options.api.sendMessage(route, { msg_type: 7, media: { file_info }, ...(ticket ?? {}) })
-      return { messageId: id, route }
+      return { messageId: await this.publish(route, { msg_type: 7, media: { file_info } }), route }
     })
+  }
+
+  /**
+   * Publish one body, as a passive reply when the chat holds a message to answer and actively otherwise. An active
+   * send the platform refuses names why it had to be active: the platform's own answer says only "no permission",
+   * which reads like a permission the chat was thought to grant. A refusal of a send that carried a passive ticket
+   * keeps the platform's answer, because no explanation applies there.
+   */
+  private async publish(route: ChatRoute, body: QqMessageBody, replyTo?: string): Promise<string> {
+    const ticket = this.passive.claim(route, replyTo)
+    try {
+      return await this.options.api.sendMessage(route, { ...body, ...(ticket ?? {}) })
+    } catch (error) {
+      if (ticket === undefined && error instanceof QqApiError && error.code === ACTIVE_MESSAGE_REFUSED_CODE) {
+        throw new ChatAdapterError('send-failed', 'qq', `${this.passive.explain(route, replyTo)}, and this chat does not allow active messages`, {
+          published: 'no',
+          cause: error,
+        })
+      }
+      throw error
+    }
   }
 
   /** @inheritdoc */

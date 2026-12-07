@@ -8,6 +8,9 @@
     "src"
   ],
   "references": [
+    {
+      "path": "../../util/error"
+    },
     { "path": "../../util/identity" },
     {
       "path": "../../../vendor/cosmokit"

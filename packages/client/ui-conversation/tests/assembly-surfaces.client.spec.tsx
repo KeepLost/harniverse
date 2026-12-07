@@ -23,6 +23,7 @@ class ResizeObserverStub {
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 beforeEach(() => {
   localStorage.clear()
@@ -74,6 +75,34 @@ async function bench(opts?: { blank?: boolean }) {
   await runtime.mount({ inject: [...inject], apply })
   return runtime
 }
+
+describe('composer height publication', () => {
+  it('rewrites the composer height only when the measured height changes', async () => {
+    const reports: (() => void)[] = []
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: () => void) { reports.push(callback) }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    })
+    let height = 100
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(() => height)
+    const writes = vi.spyOn(CSSStyleDeclaration.prototype, 'setProperty')
+    const runtime = await bench()
+    runtime.renderRoot()
+    const composerWrites = (): unknown[][] => writes.mock.calls.filter(([name]) => name === '--dsh-composer-height')
+
+    // The observer reports on every box change; a repeated measurement must not be written again.
+    for (const report of reports) report()
+    expect(composerWrites()).toEqual([['--dsh-composer-height', '100px']])
+    for (const report of reports) report()
+    expect(composerWrites()).toEqual([['--dsh-composer-height', '100px']])
+    height = 140
+    for (const report of reports) report()
+    expect(composerWrites()).toEqual([['--dsh-composer-height', '100px'], ['--dsh-composer-height', '140px']])
+    await runtime.dispose()
+  })
+})
 
 describe('resident composer', () => {
   it('opens the existing workbench from the resolved blank-session workspace name', async () => {

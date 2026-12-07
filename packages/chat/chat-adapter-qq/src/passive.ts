@@ -12,7 +12,9 @@
  * bookkeeping also remembers the latest inbound message of every chat: a send that names a
  * remembered message answers that one, and any other send answers the latest one. When
  * neither is inside its window or budget, {@link PassiveReplies.claim} answers undefined and
- * the adapter sends actively, under the platform's active-message quota instead.
+ * the adapter sends actively, under the platform's active-message quota instead; a chat that
+ * grants no such quota refuses the send with `40034105`, which {@link PassiveReplies.explain}
+ * names the case for.
  *
  * The window is closed {@link WINDOW_MARGIN_MS} early: the platform counts from the message's
  * own timestamp, this process from the moment it saw the message.
@@ -124,6 +126,33 @@ export class PassiveReplies {
       return { msg_id: id, msg_seq: entry.used }
     }
     return undefined
+  }
+
+  /**
+   * Why a send had to be active for one destination, in the words a refusal of that send is reported with.
+   *
+   * A publication without a passive ticket is an active message, which the platform accepts only where the chat
+   * grants that permission. What an operator needs from the refusal is the reason the reply had to be active at all:
+   * it answers no inbound event this chat saw, or the event's window or reply budget is spent. It reads the
+   * bookkeeping as {@link PassiveReplies.claim} left it.
+   *
+   * @param route - destination of the send.
+   * @param replyTo - the message the send names, when the caller knows it.
+   * @returns the sentence naming that reason.
+   */
+  explain(route: ChatRoute, replyTo?: string): string {
+    const chat = this.chats.get(chatKey(route))
+    const candidates = replyTo === undefined || replyTo === chat?.latest ? [chat?.latest] : [replyTo, chat?.latest]
+    const window = route.kind === 'group' ? 'five-minute / five-reply' : '60-minute / four-reply'
+    for (const id of candidates) {
+      const entry = id === undefined ? undefined : chat?.messages.get(id)
+      if (entry === undefined) continue
+      const span = (route.kind === 'group' ? GROUP_WINDOW_MS : DIRECT_WINDOW_MS) - WINDOW_MARGIN_MS
+      return this.now() >= entry.receivedAt + span
+        ? `the ${window} window of the event being answered is spent`
+        : `the ${window} budget of the event being answered is spent`
+    }
+    return 'this reply answers no inbound event'
   }
 
   /** Drop messages whose window passed, and chats left without any. */

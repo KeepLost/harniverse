@@ -320,8 +320,7 @@ export class ConversationController extends Service implements IConversation {
         if (typeof URL.createObjectURL !== 'function') {
           return `data:${result.value.attachment.mediaType};base64,${bytesToBase64(result.value.data)}`
         }
-        const bytes = Uint8Array.from(result.value.data)
-        const url = URL.createObjectURL(new Blob([bytes.buffer], { type: result.value.attachment.mediaType }))
+        const url = URL.createObjectURL(new Blob([result.value.data], { type: result.value.attachment.mediaType }))
         this.createdImageUrls.add(url)
         return url
       })

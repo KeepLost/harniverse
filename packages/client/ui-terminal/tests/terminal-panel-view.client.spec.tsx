@@ -249,6 +249,17 @@ describe('TerminalPanelView', () => {
     expect(write).toHaveBeenCalledWith('\r')
   })
 
+  it('delivers an input-method commit the emulator leaves unsent', async () => {
+    const { container, write } = mount({ session: 's1' as SessionId, panel: ONE_TERMINAL })
+    await xtermSurface(container)
+    const textarea = container.querySelector('.xterm-helper-textarea') as HTMLTextAreaElement
+    // xterm.js leaves this commit to a deferred textarea diff: the key reports the composition key and the text
+    // reaches the textarea afterwards without changing its value, so the emulator itself delivers nothing.
+    fireEvent.keyDown(textarea, { key: ' ', code: 'Space', keyCode: 229 })
+    textarea.dispatchEvent(new InputEvent('input', { data: ' ', inputType: 'insertText', bubbles: true }))
+    await waitFor(() => { expect(write.mock.calls.filter(([data]) => data === ' ')).toEqual([[' ']]) })
+  })
+
   it('reports fitted dimensions through the resize verb', async () => {
     const propose = vi.spyOn(FitAddon.prototype, 'proposeDimensions')
       .mockReturnValue({ cols: 90, rows: 30 })

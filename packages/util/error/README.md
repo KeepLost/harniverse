@@ -20,6 +20,20 @@ throw new ArchiveError('archive entry is missing', 'ARCHIVE_ENTRY_NOT_FOUND')
 
 The tool registry records `{ name, code }` on `tool/result` only for `instanceof HarnessError` failures, so a subclass joins that contract by extending this base.
 
+## Rendering a thrown value
+
+Render a caught value with `errorMessage` instead of `String(value)` or a local `error instanceof Error ? … : …` helper, so a thrown object, an `AbortSignal.reason`, or a rejected promise value reads as its fields rather than `[object Object]`:
+
+```ts
+import { errorMessage } from '@deepseek-ai/dsh-error'
+
+export function skipReason(error: unknown): string {
+  return `provider skipped: ${errorMessage(error)}`
+}
+```
+
+An `Error` contributes its `message`, another object with a string `message` contributes that message, and every other value renders as JSON when `JSON.stringify` can represent it. The helper stays total: a value that traps coercion or property reads renders as `<unprintable thrown value>`, and an object with no JSON text renders as `<unrepresentable thrown value>` instead of `[object Object]`. A tool that classifies cancellation keeps its own abort message, because the signal reason still carries the cancellation identity.
+
 ## Why it is dependency-free
 
 The base previously lived in `@deepseek-ai/dsh-llm`, which sits above packages such as `dsh-attachment` in the dependency graph — those packages re-implemented the shape (or would have created reference cycles) to avoid the edge. With the base in a zero-dependency package, any package can extend it; `dsh-llm` re-exports the same class, so both import paths name one class and `instanceof` checks agree.
