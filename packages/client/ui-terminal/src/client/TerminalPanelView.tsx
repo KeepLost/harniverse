@@ -27,6 +27,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { TerminalAppearance, TerminalPanelState, TerminalSurface } from './controller.ts'
 import { NS } from './locales.ts'
+import { observeImeCommits } from './terminal-ime.ts'
 import css from './TerminalPanelView.module.css'
 import './xterm-base.module.css'
 
@@ -224,6 +225,7 @@ function TerminalPanelBody({
     terminal.loadAddon(fit)
     terminal.open(container)
     terminal.onData((data) => { verbs.current.write(data) })
+    const ime = observeImeCommits(terminal, container)
     const applyFit = () => {
       fit.fit()
       const dims = fit.proposeDimensions()
@@ -253,6 +255,7 @@ function TerminalPanelBody({
     verbs.current.bindSurface(surface)
     return () => {
       live = false
+      ime.dispose()
       observer?.disconnect()
       viewport?.removeEventListener('resize', applyFit)
       viewport?.removeEventListener('scroll', applyFit)
