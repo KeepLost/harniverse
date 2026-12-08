@@ -2802,6 +2802,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the exact disposer that unregisters this unit.',
       },
       {
+        signature: 'registerHost<S>(definition: HostProjectionDefinition<S>): HostProjection<S>',
+        description: 'Register one host-only unit. It is driven, folded and checkpointed like any unit, its state is read through the returned face, and no snapshot, summary row or change feed carries it. The registration is an effect on the calling context\'s fiber, shared and counted like any unit\'s.',
+        parameters: [{ name: 'definition', description: 'key, pure unit functions, and stateVersion.' }],
+        returns: 'the read face of the unit.',
+      },
+      {
         signature: 'summaryKeys(): ReadonlySet<string>',
         description: 'Keys a summary row may carry: every registered key whose definition does not opt out with `summary: false` (the heavy list-shaped values stay off the `session.list` / `subagent.history` wire; every open face keeps serving them). Rebuilt per call — equivalent to being stable between registration changes.',
         parameters: [],
@@ -2815,9 +2821,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'snapshot(session: Session): ProjectionSnapshot',
-        description: 'One consistent cut over every registered unit for one session, read from the watermark cache (missing cells fold lazily over the in-memory log). Fully synchronous — every value and `asOfSeq` reflect the same log position. Each value passes its unit\'s schema before leaving.',
+        description: 'One consistent cut over every registered client unit for one session, read from the watermark cache (missing cells fold lazily over the in-memory log). Fully synchronous — every value and `asOfSeq` reflect the same log position. Each value passes its unit\'s schema before leaving. A host-only unit contributes no value and is not folded by this read.',
         parameters: [{ name: 'session', description: 'the session whose projection values are read.' }],
-        returns: 'the snapshot; `values` is empty when no unit is registered.',
+        returns: 'the snapshot; `values` is empty when no client unit is registered.',
       },
       {
         signature: 'checkpoint(session: Session): ProjectionCheckpoint',
@@ -2833,13 +2839,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'viewCheckpoint(checkpoint: ProjectionCheckpoint): Partial<SessionProjectionMap>',
-        description: 'View a checkpoint\'s rows without any log read: for every registered unit whose row\'s `ver` matches, serve the schema-validated `view` of the stored state; mismatched or absent rows leave their key absent (a cold or listing consumer treats it as not-yet-available and a fuller read path refolds it). The zero-I/O rung of the read ladder — values are as stale as their rows, never wrong.',
+        description: 'View a checkpoint\'s rows without any log read: for every registered client unit whose row\'s `ver` matches, serve the schema-validated `view` of the stored state; a host-only unit, a mismatched row or an absent row leaves its key absent (a cold or listing consumer treats it as not-yet-available and a fuller read path refolds it). The zero-I/O rung of the read ladder — values are as stale as their rows, never wrong.',
         parameters: [{ name: 'checkpoint', description: 'persisted rows for one session (possibly stale or empty).' }],
         returns: 'whole values per key with a usable row; empty when none.',
       },
       {
         signature: 'restore(checkpoint: ProjectionCheckpoint, events: readonly SessionEvent[], baseSeq: number): { snapshot: ProjectionSnapshot; checkpoint: ProjectionCheckpoint }',
-        description: 'Cold read: fold every registered unit over a stored log suffix, seeding each from its checkpoint row when usable — the one read recipe (cached state + forward tail replay + `view`) applied without a live `Session`. Call with the events returned by a persistence `readFrom(id, restoreFloor(checkpoint))` and that same floor as `baseSeq`; the floor\'s one-below anchor makes the supplied end honest, so a shrunk log is detected here. A row is usable iff its `ver` matches the live unit\'s `stateVersion`, it does not predate `baseSeq` (`seq >= baseSeq - 1`), and it does not claim events past the supplied end (`seq <= endSeq`); an unusable row is discarded and its key refolds from `init` — which is only sound over the full log, so a discarded row with `baseSeq > 0` throws (the caller re-reads from seq 0, e.g. after a crash-repair truncation shrank the log below a row\'s watermark).',
+        description: 'Cold read: fold every registered unit over a stored log suffix, seeding each from its checkpoint row when usable — the one read recipe (cached state + forward tail replay + `view`) applied without a live `Session`. Call with the events returned by a persistence `readFrom(id, restoreFloor(checkpoint))` and that same floor as `baseSeq`; the floor\'s one-below anchor makes the supplied end honest, so a shrunk log is detected here. A host-only unit folds and refreshes its row but contributes no value. A row is usable iff its `ver` matches the live unit\'s `stateVersion`, it does not predate `baseSeq` (`seq >= baseSeq - 1`), and it does not claim events past the supplied end (`seq <= endSeq`); an unusable row is discarded and its key refolds from `init` — which is only sound over the full log, so a discarded row with `baseSeq > 0` throws (the caller re-reads from seq 0, e.g. after a crash-repair truncation shrank the log below a row\'s watermark).',
         parameters: [{ name: 'checkpoint', description: 'persisted rows for one session (possibly stale or empty).' }, { name: 'events', description: 'the stored events with `seq >= baseSeq`, in seq order.' }, { name: 'baseSeq', description: 'the seq `events` starts at (its first event\'s seq when non-empty).' }],
         returns: 'the snapshot cut at the supplied log end (`asOfSeq` is the last supplied event\'s seq, `baseSeq - 1` for an empty tail) plus the refreshed checkpoint rows at that cut, ready for a durable write-back.',
       },
@@ -6412,6 +6418,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'HostLoopView',
     declaration: 'export interface HostLoopView {\n    readonly maxStallMs: number;\n    readonly stalledMs: number;\n    readonly stalls: readonly HostStallRecord[];\n}',
+  },
+  {
+    name: 'HostProjection',
+    declaration: 'export interface HostProjection<S> {\n    stateOf(session: Session): S;\n    dispose(): void;\n}',
+  },
+  {
+    name: 'HostProjectionDefinition',
+    declaration: 'export interface HostProjectionDefinition<S> {\n    key: string;\n    init(): S;\n    apply(state: S, event: SessionEvent): S;\n    stateVersion: number;\n}',
   },
   {
     name: 'HostRecord',

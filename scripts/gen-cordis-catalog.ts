@@ -754,6 +754,8 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   WorkflowRunInfo: 'workflow.md',
   WorkflowStartRequest: 'workflow.md',
   ProjectionDefinition: 'session-projection.md',
+  HostProjection: 'session-projection.md',
+  HostProjectionDefinition: 'session-projection.md',
   SessionProjectionMap: 'session-projection.md',
   SessionMessageProjection: 'session.md',
   ProjectionChangeListener: 'session-projection.md',

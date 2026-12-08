@@ -66,11 +66,57 @@ interface ProjectionDefinition<K extends keyof SessionProjectionMap, S> {
 
 The whole-value event rule is load-bearing: a state-carrying log event carries the complete post-change state, never a bare delta — it keeps every transition trivially cheap and every served value self-describing (last-wins for consumers).
 
+A unit without a client view is host-only: a `HostProjectionDefinition` registered with `registerHost()`, read through the `HostProjection` it returns. The registry drives, folds lazily and checkpoints it like any unit, and nothing of it reaches a snapshot, a summary row, the change feed or a restored client value. Its state is read at the session's current cursor: events the eager drive never delivered — a Session appended outside a SessionStore — are folded before the read.
+
+```ts type-equiv
+/**
+ * One host-only unit: the same eager drive, lazy fold and checkpoint rows as
+ * any unit, for state only host plugins read. Nothing of it reaches a
+ * snapshot, a summary row or the change feed.
+ */
+interface HostProjectionDefinition<S> {
+  /** Names the unit's checkpoint rows and its host reads; no client sees it. */
+  key: string
+  /**
+   * State for the empty log.
+   * @returns the initial state.
+   */
+  init(): S
+  /**
+   * Pure transition: previous state + one committed event → next state. A
+   * unit uninterested in an event MUST return the same state reference.
+   * @param state - the state covering all prior events.
+   * @param event - the next committed session event.
+   * @returns the next state (same reference when the event is not the unit's).
+   */
+  apply(state: S, event: SessionEvent): S
+  /** Persisted-cache invalidation version; see {@link ProjectionDefinition.stateVersion}. */
+  stateVersion: number
+}
+```
+
+```ts type-equiv
+/** Read face of one registered host-only unit. */
+interface HostProjection<S> {
+  /**
+   * The unit's state covering every event the session has committed so far,
+   * folded from `init` over the in-memory log on first read. The value is
+   * live: treat it as immutable.
+   * @param session - the session whose state is read.
+   * @returns the state at the session's current cursor.
+   * @throws when the unit is no longer registered.
+   */
+  stateOf(session: Session): S
+  /** Unregister this registration; the read stops working once the last registrant leaves. */
+  dispose(): void
+}
+```
+
 ## The snapshot and the change feed
 
 ```ts type-equiv
 /**
- * One consistent read cut over every registered unit for one session.
+ * One consistent read cut over every registered client unit for one session.
  * `asOfSeq` is the shared watermark — the seq of the last event every value
  * reflects (`-1` for an empty log, mirroring `session/subscribed.lastSeq`).
  */
@@ -97,11 +143,11 @@ type ProjectionChangeListener = (
 ) => void
 ```
 
-`snapshot(session)` is fully synchronous: a carrier reads it in the same tick as its page slice, so `asOfSeq` covers both reads at one sequence number. Every value passes its unit's schema before return; an accidentally async `view` returns a Promise, which schema validation rejects. The change feed fires once per unit whose state *reference* changed for each committed event; `apply` must return the same reference when its state did not change.
+`snapshot(session)` is fully synchronous: a carrier reads it in the same tick as its page slice, so `asOfSeq` covers both reads at one sequence number. Every value passes its unit's schema before return; an accidentally async `view` returns a Promise, which schema validation rejects. The change feed fires once per unit whose state *reference* changed for each committed event; `apply` must return the same reference when its state did not change. A host-only unit contributes no value to a snapshot and is not folded by the read.
 
 ## The registry: `ctx.sessionProjections`
 
-`SessionProjectionRegistry` ([signatures](#ctxsessionprojections--sessionprojectionregistry)) owns the drive: one `session/event` subscription, eager `apply` over every registered unit, and per-session per-unit watermark cells. Cells build lazily — a unit registered after events flowed, or a session older than the registry, folds `init` over the in-memory log on first touch (event or read). Registration is an effect whose disposer rides the calling fiber: an unloaded domain plugin's key (with its cached cells) disappears from subsequent drives and snapshots, and clients read that as capability absence; duplicate keys throw. Domain plugins register under `ctx.inject(['sessionProjections'], …)` so headless assemblies without the registry stay unaffected.
+`SessionProjectionRegistry` ([signatures](#ctxsessionprojections--sessionprojectionregistry)) owns the drive: one `session/event` subscription, eager `apply` over every registered unit, and per-session per-unit watermark cells. Cells build lazily — a unit registered after events flowed, or a session older than the registry, folds `init` over the in-memory log on first touch (event or read). Registration is an effect whose disposer rides the calling fiber: an unloaded domain plugin's key (with its cached cells) disappears from subsequent drives and snapshots, and clients read that as capability absence; duplicate keys throw. `registerHost()` registers a host-only unit the same way and returns its read face. Domain plugins register under `ctx.inject(['sessionProjections'], …)` so headless assemblies without the registry stay unaffected.
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -188,6 +234,16 @@ Source: [`packages/session/session-projection-cache/src/index.ts:72`](../../pack
 register<K extends keyof SessionProjectionMap, S>(definition: ProjectionDefinition<K, S>): () => void
 
 /**
+ * Register one host-only unit. It is driven, folded and checkpointed like
+ * any unit, its state is read through the returned face, and no snapshot,
+ * summary row or change feed carries it. The registration is an effect on
+ * the calling context's fiber, shared and counted like any unit's.
+ * @param definition - key, pure unit functions, and stateVersion.
+ * @returns the read face of the unit.
+ */
+registerHost<S>(definition: HostProjectionDefinition<S>): HostProjection<S>
+
+/**
  * Keys a summary row may carry: every registered key whose definition does
  * not opt out with `summary: false` (the heavy list-shaped values stay off
  * the `session.list` / `subagent.history` wire; every open face keeps
@@ -206,12 +262,13 @@ summaryKeys(): ReadonlySet<string>
 onChanged(listener: ProjectionChangeListener): () => void
 
 /**
- * One consistent cut over every registered unit for one session, read from
- * the watermark cache (missing cells fold lazily over the in-memory log).
- * Fully synchronous — every value and `asOfSeq` reflect the same log
- * position. Each value passes its unit's schema before leaving.
+ * One consistent cut over every registered client unit for one session,
+ * read from the watermark cache (missing cells fold lazily over the
+ * in-memory log). Fully synchronous — every value and `asOfSeq` reflect the
+ * same log position. Each value passes its unit's schema before leaving.
+ * A host-only unit contributes no value and is not folded by this read.
  * @param session - the session whose projection values are read.
- * @returns the snapshot; `values` is empty when no unit is registered.
+ * @returns the snapshot; `values` is empty when no client unit is registered.
  */
 snapshot(session: Session): ProjectionSnapshot
 
@@ -251,9 +308,9 @@ restoreFloor(checkpoint: ProjectionCheckpoint): number | undefined
 
 /**
  * View a checkpoint's rows without any log read: for every registered
- * unit whose row's `ver` matches, serve the schema-validated
- * `view` of the stored state; mismatched or absent rows leave their key
- * absent (a cold or listing consumer treats it as not-yet-available and a
+ * client unit whose row's `ver` matches, serve the schema-validated
+ * `view` of the stored state; a host-only unit, a mismatched row or an
+ * absent row leaves its key absent (a cold or listing consumer treats it as not-yet-available and a
  * fuller read path refolds it). The zero-I/O rung of the read ladder —
  * values are as stale as their rows, never wrong.
  * @param checkpoint - persisted rows for one session (possibly stale or empty).
@@ -268,7 +325,8 @@ viewCheckpoint(checkpoint: ProjectionCheckpoint): Partial<SessionProjectionMap>
  * Call with the events returned by a persistence
  * `readFrom(id, restoreFloor(checkpoint))` and that same floor as
  * `baseSeq`; the floor's one-below anchor makes the supplied end honest,
- * so a shrunk log is detected here. A row is usable iff its
+ * so a shrunk log is detected here. A host-only unit folds and refreshes
+ * its row but contributes no value. A row is usable iff its
  * `ver` matches the live unit's `stateVersion`, it does not predate `baseSeq`
  * (`seq >= baseSeq - 1`), and it does not claim events past the
  * supplied end (`seq <= endSeq`); an unusable row is discarded
@@ -303,5 +361,5 @@ hydrate( session: Session, checkpoint: ProjectionCheckpoint, events: readonly Se
 
 Types: [Session](session.md) · [SessionEvent](session.md)
 
-Source: [`packages/session/session-projection/src/index.ts:186`](../../packages/session/session-projection/src/index.ts)
+Source: [`packages/session/session-projection/src/index.ts:232`](../../packages/session/session-projection/src/index.ts)
 <!-- END GENERATED cordis-surface -->
