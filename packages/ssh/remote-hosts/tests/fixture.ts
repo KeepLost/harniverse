@@ -86,6 +86,8 @@ export async function fixture(options: FixtureOptions = {}) {
     opens: [] as Array<{ config: RemoteHostSshConfig; auth: RemoteHostSshAuthentication }>,
     commands: [] as string[], stdin: [] as string[], uploads: 0, starts: 0, disposals: 0, forwards: 0,
     reverses: [] as Array<{ localHost: string; localPort: number }>, pinFail: false, holdOpen: false,
+    /** Ends a held `open` without an abort; a test sets it before relying on it. */
+    releaseOpen: undefined as (() => void) | undefined,
     verifyFail: false, verifyOutput: undefined as string | undefined,
     pickAnswer: undefined as string | null | undefined, pickRequests: [] as Array<{ title?: string; defaultDirectory?: string }>,
     pickerKind: 'native' as 'native' | 'browse',
@@ -128,9 +130,14 @@ export async function fixture(options: FixtureOptions = {}) {
         if (observations.pinFail) throw new Error('secret upstream password rejection')
         if (observations.transportUnavailable) throw Object.assign(new Error('secret client absence'), { name: 'RemoteHostSshError', code: 'TRANSPORT_UNAVAILABLE' })
         if (observations.holdOpen) {
-          await new Promise<void>((_resolve, reject) => {
-            if (signal?.aborted) reject(new Error('cancelled'))
-            else signal?.addEventListener('abort', () => { reject(new Error('cancelled')) }, { once: true })
+          await new Promise<void>((resolve, reject) => {
+            const cancel = (): void => { reject(new Error('cancelled')) }
+            observations.releaseOpen = (): void => {
+              signal?.removeEventListener('abort', cancel)
+              resolve()
+            }
+            if (signal?.aborted) cancel()
+            else signal?.addEventListener('abort', cancel, { once: true })
           })
         }
         const controller = new AbortController()

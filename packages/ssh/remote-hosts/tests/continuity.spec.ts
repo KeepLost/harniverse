@@ -46,6 +46,28 @@ it('retries a failed attempt with the stored login until the host answers again'
   } finally { await f.cleanup() }
 }, 30_000)
 
+it('keeps retrying a connection that is lost again as the reconnect loop resumes from an explicit connect', async () => {
+  const f = await fixture({ reconnectDelaysMs: [20, 20] })
+  try {
+    const host = await f.ctx.remoteHosts.upsert({ ...hostInput, dshHome: f.remote,
+      secrets: { kind: 'password', password: 'ssh-secret' }, storeCredentials: true })
+    await f.ctx.remoteHosts.connect({ id: host.id })
+    f.controllers[0]!.abort()
+    // The explicit connect dials slowly: the loop's first delay ends while it is in flight, and the loop joins it.
+    f.observations.holdOpen = true
+    const explicit = f.ctx.remoteHosts.connect({ id: host.id })
+    // The recovered connection is lost in the turn it answered, before the loop that joined it resumes.
+    void explicit.then(() => { f.controllers[1]!.abort() })
+    await new Promise(resolve => setTimeout(resolve, 100))
+    f.observations.holdOpen = false
+    f.observations.releaseOpen?.()
+    await explicit
+    expect((await view(f)).state).toBe('reconnecting')
+    await expect.poll(async () => (await view(f)).state, { timeout: 8_000 }).toBe('connected')
+    expect(f.observations.opens).toHaveLength(3)
+  } finally { await f.cleanup() }
+}, 30_000)
+
 it('keeps management blocked while reconnecting and ends the reconnect on disconnect', async () => {
   const f = await fixture({ reconnectDelaysMs: [20, 60_000] })
   try {
@@ -254,9 +276,8 @@ it('reuses a running reconnect loop when the recovered connection is lost again'
     await f.ctx.remoteHosts.connect({ id: host.id })
     f.controllers[1]!.abort()
     expect((await view(f)).state).toBe('reconnecting')
-    // No second loop starts: the waiting one reconnects the second loss as well. The second delay and dial
-    // take longer than the first on a slow runner.
-    await expect.poll(async () => (await view(f)).state, { timeout: 20_000 }).toBe('connected')
+    // No second loop starts: the waiting one reconnects the second loss as well.
+    await expect.poll(async () => (await view(f)).state, { timeout: 8_000 }).toBe('connected')
     expect(f.observations.opens).toHaveLength(3)
     expect((f.ctx.remoteHosts as unknown as { reconnects: Map<string, unknown> }).reconnects.size).toBe(0)
     // A proxied request during a reconnect without a configured request timeout waits for the default.
