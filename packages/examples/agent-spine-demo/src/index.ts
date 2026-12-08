@@ -20,6 +20,7 @@ import SkillRegistry, { type Config as SkillRegistryConfig } from '@deepseek-ai/
 import * as SkillFileSystem from '@deepseek-ai/dsh-skill-filesystem'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import GoalService, { type Config as GoalDomainConfig } from '@deepseek-ai/dsh-goal'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import * as goalSession from '@deepseek-ai/dsh-goal-round-driver'
 import * as toolGoal from '@deepseek-ai/dsh-tool-goal'
 import LocalJobRegistry, { type Config as JobsConfig } from '@deepseek-ai/dsh-jobs-local'
@@ -241,6 +242,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.plugin(AgentRegistry)
   ctx.plugin(llmRetry)
   if (config.goals !== undefined && config.goals !== false) {
+    ctx.plugin(SessionProjectionRegistry)
     ctx.plugin(GoalService, config.goals.domain ?? {})
     ctx.plugin(toolGoal, config.goals.tool ?? {})
     ctx.plugin(goalSession)

@@ -23,6 +23,7 @@
 @deepseek-ai/dsh-goal             optional persisted same-session goal domain
 @deepseek-ai/dsh-tool-goal        optional model-facing goal controls
 @deepseek-ai/dsh-goal-round-driver     optional same-session goal-round driver
+@deepseek-ai/dsh-session-projection   projection registry the goal tools read (mounted with the goal domain)
 @deepseek-ai/dsh-llm-retry        provider-routed request retry policy
 @deepseek-ai/dsh-jobs-local      generic background-job registry
 @deepseek-ai/dsh-invariants       configurable invariant registry service
