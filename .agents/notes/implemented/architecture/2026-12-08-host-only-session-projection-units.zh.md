@@ -20,7 +20,7 @@ Status: implemented
 - [`compaction-basic`](../../../../packages/compaction/compaction-basic/README.md) 注册 `compactionAnsweredRoute`——最新 `assistant/message` 的提供方与模型——并在原先反向扫描之处读取它。摘要路由的次序不变。
 - [`tool-todo`](../../../../packages/todo/tool-todo/README.md) 通过 `registerHost()` 注册 `todoReminder` 并通过读取面读取调度；调度在使用前仍会校验，因此损坏的检查点行照旧解除提醒。
 
-**一个已发布的组合随引擎的新注入而变。** `compaction-basic` 注入 `sessionProjections`；`examples/jsonrpc-agent/cordis.yml` 原先挂载引擎而不挂载注册表，现在两者都挂载。
+**两个组合随引擎的新注入而变。** `compaction-basic` 注入 `sessionProjections`；`examples/jsonrpc-agent/cordis.yml` 原先挂载引擎而不挂载注册表，现在两者都挂载。[`compaction-lossless`](../../../../packages/compaction/compaction-lossless/README.md) 在自己的 `inject` 列表下挂载该引擎的一个子类，该列表同样点名了这个服务。
 
 ## Alternatives considered
 

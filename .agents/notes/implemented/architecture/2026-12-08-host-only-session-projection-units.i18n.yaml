@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-08-host-only-session-projection-units.md
-2026-12-08-host-only-session-projection-units.md: c0735b54857c2221c3f6d7fdd55af3362648cc1b
-2026-12-08-host-only-session-projection-units.zh.md: 86975fa3b8cfe18e6dc349f80e99c35a77931744
+2026-12-08-host-only-session-projection-units.md: 827d5b302a991d157cfdf47fe06383396d0f5ec7
+2026-12-08-host-only-session-projection-units.zh.md: 20c3be10246bed4d9ca862b39b3107778b8b55ac

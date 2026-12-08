@@ -1015,7 +1015,7 @@ Source: [`packages/compaction/compaction-basic/src/types.ts:38`](../packages/com
 
 ## `@deepseek-ai/dsh-compaction-lossless`
 
-Requires: `llm` · `tokenMeter` · `sessions`
+Requires: `llm` · `tokenMeter` · `sessions` · `sessionProjections`
 
 ```ts config-catalog
 /** Full provider configuration, including inherited BasicCompaction policy. */

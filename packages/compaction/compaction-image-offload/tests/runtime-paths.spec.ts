@@ -8,6 +8,7 @@ import { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import LlmRuntime, { CallId, createMessage, createToolResultMessage, createUserMessage, type ContentBlock, type GenerateOptions } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import ToolResultPruner from '@deepseek-ai/dsh-compaction-tool-result-pruner'
 import BasicCompactionEngine from '@deepseek-ai/dsh-compaction-basic'
 import { OFFLOADED_IMAGE_STUB_TEXT, resolveImageOffloadDecisions } from '@deepseek-ai/dsh-image-offload-policy'
@@ -28,6 +29,7 @@ async function setup(setting: number | 'unlimited' = 'unlimited') {
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(SessionStore)
   await ctx.plugin(TokenMeter)
+  await ctx.plugin(SessionProjectionRegistry)
   ctx.provide('settings', { get: () => ({ imageOffloadAfterUserTurns: setting }) })
   await ctx.plugin(imageOffload)
   const session = ctx.sessions.create(SessionId('runtime-paths'))

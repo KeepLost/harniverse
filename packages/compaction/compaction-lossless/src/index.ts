@@ -505,7 +505,7 @@ declare module '@deepseek-ai/cordis' {
 
 /** Lossless provider that keeps BasicCompaction's proven transaction policy. */
 export class LosslessCompactionEngine extends BasicCompactionEngine {
-  static override inject = ['llm', 'tokenMeter', 'sessions', 'compactionHistory']
+  static override inject = ['llm', 'tokenMeter', 'sessions', 'compactionHistory', 'sessionProjections']
 }
 
 /** Load the history projection and the alternate compaction provider together. */
@@ -525,4 +525,4 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
 }
 
 export const name = 'compaction-lossless'
-export const inject = ['llm', 'tokenMeter', 'sessions']
+export const inject = ['llm', 'tokenMeter', 'sessions', 'sessionProjections']

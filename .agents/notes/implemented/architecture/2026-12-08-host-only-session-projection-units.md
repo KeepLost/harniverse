@@ -20,7 +20,7 @@ The [`SessionProjectionRegistry`](../../../../packages/session/session-projectio
 - [`compaction-basic`](../../../../packages/compaction/compaction-basic/README.md) registers `compactionAnsweredRoute`, the provider and model of the latest `assistant/message`, and reads it where the reverse scan stood. The chain of summary routes is unchanged.
 - [`tool-todo`](../../../../packages/todo/tool-todo/README.md) registers `todoReminder` through `registerHost()` and reads the schedule through the face; the schedule is still validated before use, so a corrupt checkpoint row disarms reminders as before.
 
-**One shipped composition follows the engine's new injection.** `compaction-basic` injects `sessionProjections`; `examples/jsonrpc-agent/cordis.yml` mounted the engine without the registry and now mounts both.
+**Two compositions follow the engine's new injection.** `compaction-basic` injects `sessionProjections`; `examples/jsonrpc-agent/cordis.yml` mounted the engine without the registry and now mounts both. [`compaction-lossless`](../../../../packages/compaction/compaction-lossless/README.md) mounts a subclass of the engine under its own `inject` list, which names the service as well.
 
 ## Alternatives considered
 
