@@ -54,9 +54,16 @@ function loadProjectGraph(projectRoot: string, face: CompilerFace): ProjectGraph
   }
 }
 
-/** Parse one config file and fail loud on any config diagnostic. */
-function parseConfig(configPath: string): ts.ParsedCommandLine {
-  const parsed = ts.getParsedCommandLineOfConfigFile(configPath, {}, repositoryConfigHost)
+/**
+ * Parse one config file and fail loud on any config diagnostic.
+ * @param configPath - absolute path of the tsconfig.
+ * @param extended - a shared cache of extended configurations, for callers that
+ *   parse many configurations.
+ * @returns the parsed project.
+ * @throws when the file cannot be read or reports a diagnostic.
+ */
+export function parseConfig(configPath: string, extended?: Map<string, ts.ExtendedConfigCacheEntry>): ts.ParsedCommandLine {
+  const parsed = ts.getParsedCommandLineOfConfigFile(configPath, {}, repositoryConfigHost, extended)
   if (!parsed) throw new Error(`cannot parse TypeScript config ${configPath}`)
   if (parsed.errors.length > 0) {
     throw new Error(parsed.errors.map(error => ts.flattenDiagnosticMessageText(error.messageText, '\n')).join('\n'))
