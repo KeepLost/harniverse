@@ -127,8 +127,8 @@ overrides:
   # include stops needing the class.
   js-yaml: '4.3.2'
   # CVE-2026-103923 (GHSA-238p-pmpm-9mq7): every katex before 0.18.2 is
-  # affected, and the 0.16 line pulled in by mermaid and
-  # micromark-extension-math has no patch release — collapse to one version.
+  # affected, and the 0.16 line pulled in by mermaid has no patch release —
+  # collapse to one version.
   katex: '0.18.2'
   # GHSA-r4xh-jqrq-34v2: quadratic parse() in smol-toml <= 1.8.0. The pin
   # follows the root manifest's compatible bump: 1.9.1 (dependabot #317).

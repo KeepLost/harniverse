@@ -235,7 +235,7 @@ const CORPUS: Record<string, string> = {
   'math-edge-cases': [
     'Trusted commands stay off: $\\href{javascript:alert(1)}{unsafe}$.',
     '',
-    'Unbalanced errors render the error arm: $\\frac{$',
+    'A formula KaTeX cannot parse stays text: $\\frac{$',
     '',
     '| Symbol | Value |',
     '| --- | --- |',
