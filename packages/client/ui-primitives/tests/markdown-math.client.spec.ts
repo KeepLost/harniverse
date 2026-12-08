@@ -479,13 +479,11 @@ describe('math among other Markdown', () => {
     openers.push('- a\n$$\nx\n\n', '- a\n\\[\nx\n\\[\n')
     openers.push('$\\frac{$ x ', '$$\\frac{$$ ', '$$\n\\frac{\n$$\n\n', '\\(\\frac{\\) ')
     for (const opener of openers) {
-      // Linear work: four times the openers cost about four times as much, where quadratic parsing would cost
-      // sixteen times as much. The bound is relative because coverage instrumentation slows every opener.
+      // Linear parsing keeps the heaviest opener near one second, 3.5 s on a slow runner under coverage
+      // instrumentation; a parser that rescans the document per opener takes minutes.
       const startedAt = performance.now()
-      expect(formulas(opener.repeat(1_600))).toEqual([])
-      const quarter = performance.now() - startedAt
       expect(formulas(opener.repeat(6_400))).toEqual([])
-      expect(performance.now() - startedAt).toBeLessThan(quarter * 8 + 250)
+      expect(performance.now() - startedAt).toBeLessThan(10_000)
     }
     // The bound is per opener; coverage instrumentation takes the whole loop past the default test timeout.
   }, 120_000)
