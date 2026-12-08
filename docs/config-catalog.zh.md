@@ -971,7 +971,7 @@ Source: [`packages/client/hmr/src/index.ts:32`](../packages/client/hmr/src/index
 
 ## `@deepseek-ai/dsh-compaction-basic`
 
-Requires: `llm` · `tokenMeter` · `sessions`
+Requires: `llm` · `tokenMeter` · `sessions` · `sessionProjections`
 
 ```ts config-catalog
 /** Basic compaction configuration with an optional exact-target policy table. */
@@ -4188,7 +4188,7 @@ Source: [`packages/fs/tool-fs-search/src/index.ts:73`](../packages/fs/tool-fs-se
 
 ## `@deepseek-ai/dsh-tool-goal`
 
-Requires: `agents` · `goals` · `tools` · `systemPrompt`
+Requires: `agents` · `goals` · `tools` · `systemPrompt` · `sessionProjections`
 
 ```ts config-catalog
 /** Model policy and hard lower bounds for goal-state updates. */
@@ -4198,7 +4198,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/goal/tool-goal/src/index.ts:26`](../packages/goal/tool-goal/src/index.ts)
+Source: [`packages/goal/tool-goal/src/index.ts:30`](../packages/goal/tool-goal/src/index.ts)
 
 <a id="deepseek-aidsh-tool-hooks"></a>
 
