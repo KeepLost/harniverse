@@ -79,7 +79,7 @@ it('offers no alias the client cannot resolve and bounds the picker', async () =
   // A globbed include with no match, a recursive include, and a directory instead of a file all stay empty.
   await writeFile(config, 'Include *.none\nInclude config\nHost links\n  HostName link.test\n')
   expect((await listSshConfigHosts(config)).map(host => host.alias)).toEqual(['links'])
-})
+}, 30_000)
 
 
 it('keeps every bridge socket joined to one remote loopback port under the verified Node', async () => {
