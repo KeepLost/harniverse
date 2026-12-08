@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { AttachmentId, ImageVariantId } from '@deepseek-ai/dsh-attachment'
 import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
-import { createUserMessage, CallId, CONTEXT_WINDOW_EXCEEDED_CODE, EMPTY_RESPONSE_CODE, createMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, CallId, CONTEXT_WINDOW_EXCEEDED_CODE, EMPTY_RESPONSE_CODE, createMessage, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { AssistantMessage, AssistantMessageEvent, Usage } from '@earendil-works/pi-ai'
 import { toPiContext } from '../src/context.ts'
@@ -833,6 +833,26 @@ describe('mapStopReason / mapUsage', () => {
       stopReason: 'error',
       errorMessage: 'HTTP 400: invalid input: temperature exceeds maximum allowed value',
     }))).toMatchObject({ kind: 'error', failure: { code: 'INVALID_REQUEST' } })
+  })
+
+  it.each([
+    ['Provider stopped with: MALFORMED_RESPONSE', 'MALFORMED_RESPONSE', 'SERVER'],
+    ['Provider stopped with: MALFORMED_FUNCTION_CALL', 'MALFORMED_FUNCTION_CALL', 'PI_AI_ERROR'],
+    // A Responses `response.failed` event, a Responses `error` event, and a Chat Completions SSE error.
+    ['upstream_error: upstream SSE stream failed', undefined, 'TRANSPORT'],
+    ['Error Code upstream_error: upstream SSE stream failed', undefined, 'TRANSPORT'],
+    ['upstream SSE stream failed', undefined, 'TRANSPORT'],
+  ] as const)('maps the provider failure %s', (errorMessage, rawStopReason, code) => {
+    expect(mapStopReason(assistant({ stopReason: 'error', errorMessage, ...rawStopReason === undefined ? {} : { rawStopReason } })))
+      .toMatchObject({ kind: 'error', failure: { code } })
+  })
+
+  it('retries a Gemini MALFORMED_RESPONSE stop under the default policy', () => {
+    const policy = resolveRetryPolicy(undefined, 'llm-pi-ai')
+    const reason = mapStopReason(assistant({
+      stopReason: 'error', errorMessage: 'Provider stopped with: MALFORMED_RESPONSE', rawStopReason: 'MALFORMED_RESPONSE',
+    }))
+    expect(policy.mode === 'normal' && reason.kind === 'error' && policy.retryableCodes.includes(reason.failure.code)).toBe(true)
   })
 
   it('classifies by the leading HTTP status when one is present', () => {

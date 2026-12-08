@@ -6,7 +6,7 @@
  * @module @deepseek-ai/dsh-invariants
  */
 
-import { Context, Service } from '@deepseek-ai/cordis'
+import { Context, Service, symbols } from '@deepseek-ai/cordis'
 import type { Inject } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type Schema from '@deepseek-ai/schemastery'
@@ -52,6 +52,8 @@ export class InvariantError extends Error {
   readonly code = 'INVARIANT' as const
   /** Full npm package name that owns the violated invariant. */
   readonly packageName: string
+  /** A dispatch whose listener throws this error fails with it as is; Cordis `emit()` aggregates no other failure around a veto. */
+  readonly [symbols.veto] = true
 
   /**
    * Construct a package-attributed invariant failure.

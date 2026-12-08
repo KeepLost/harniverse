@@ -50,7 +50,9 @@ jobs:
             runner: seatbelt
     name: sandbox e2e (${{ matrix.runner }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    # The Seatbelt leg also runs the whole unit suite. That takes about twenty
+    # minutes on a usual macOS runner and about twice that on a slow one.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 

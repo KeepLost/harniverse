@@ -704,7 +704,7 @@ async execute(exec: ToolExecutionInput): Promise<ToolExecutionResult>
 
 Types: [ScopeKey](scope.md)
 
-Source: [`packages/core/tools/src/index.ts:849`](../../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:850`](../../packages/core/tools/src/index.ts)
 
 <a id="mcpmanagement-events"></a>
 
@@ -738,7 +738,7 @@ Source: [`packages/mcp/mcp-user-config/src/types.ts:121`](../../packages/mcp/mcp
 
 #### `tools/change` — emit
 
-A tool was registered or unregistered, or a scoped restriction changed (the available tool set changed — possibly for one scope only). An UNFILTERED registry-subject notification, deliberately not scope-filtered dispatch: a global change concerns every agent's next assembly, so a scoped listener subscribing here sees every change, not just its own scope's.
+A tool was registered or unregistered, or a scoped restriction changed (the available tool set changed — possibly for one scope only). An UNFILTERED registry-subject notification, deliberately not scope-filtered dispatch: a global change concerns every agent's next assembly, so a scoped listener subscribing here sees every change, not just its own scope's. Every listener runs; their failures are rethrown together as an `AggregateError`.
 
 ```ts cordis-catalog
 /**
@@ -747,13 +747,14 @@ A tool was registered or unregistered, or a scoped restriction changed (the avai
  * UNFILTERED registry-subject notification, deliberately not scope-filtered
  * dispatch: a global change concerns every agent's next assembly, so a
  * scoped listener subscribing here sees every change, not just its own
- * scope's.
+ * scope's. Every listener runs; their failures are rethrown together as
+ * an `AggregateError`.
  * @mode emit
  */
 'tools/change'(): void
 ```
 
-Source: [`packages/core/tools/src/index.ts:222`](../../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:223`](../../packages/core/tools/src/index.ts)
 
 <a id="toolscode-dispatch-log--waterfall"></a>
 

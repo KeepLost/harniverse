@@ -43,7 +43,7 @@ export function mapUsage(usage: PiUsage): TokenUsage {
 // read only that status; wording rules still scan the whole message.
 const LEADING_HTTP_STATUS = /^[45]\d\d\b/
 
-function classifyPiAiError(message: string): string {
+function classifyPiAiError(message: string, rawStopReason?: string): string {
   const statusSource = LEADING_HTTP_STATUS.exec(message)?.[0] ?? message
   if (/\b(?:401|403)\b/.test(statusSource)) return 'AUTH'
   if (isQuotaExceededError(message)) return QUOTA_EXCEEDED_CODE
@@ -51,6 +51,11 @@ function classifyPiAiError(message: string): string {
   if (/\b413\b/.test(statusSource) || isRequestBodyTooLargeWording(message)) return REQUEST_BODY_TOO_LARGE_CODE
   if (/\b400\b/.test(statusSource) || /invalid.?request/i.test(message)) return 'INVALID_REQUEST'
   if (/\b5\d\d\b/.test(statusSource)) return 'SERVER'
+  // pi-ai renders this gateway wording with or without its error code, depending on the stream event that carried it.
+  if (/upstream.?sse.?stream.?failed/i.test(message)) return 'TRANSPORT'
+  // Gemini ends a generation with this stop for a transient failure on its side, which pi-ai
+  // retries. `MALFORMED_FUNCTION_CALL` reports invalid model output and keeps `PI_AI_ERROR`.
+  if (rawStopReason === 'MALFORMED_RESPONSE') return 'SERVER'
   if (/\btime(?:d)?\s*out\b|timeout/i.test(message)) return 'TIMEOUT'
   // A stream truncated before the provider's terminal event: each pi-ai provider
   // throws its own wording when the wire closes mid-response without a terminal
@@ -128,7 +133,7 @@ export function mapStopReason(message: AssistantMessage, contextWindow?: number)
     }
     case 'error': {
       const text = message.errorMessage ?? 'pi-ai stream error'
-      return { kind: 'error', failure: { message: text, code: classifyPiAiError(text) } }
+      return { kind: 'error', failure: { message: text, code: classifyPiAiError(text, message.rawStopReason) } }
     }
   }
 }

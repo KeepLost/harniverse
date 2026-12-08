@@ -152,6 +152,19 @@ export interface Config {
 }
 
 /**
+ * Render a failed switch for the command caller. `emit()` aggregates listener
+ * failures, so name each of them instead of the wrapper text.
+ * @param error - the thrown value from the preset application.
+ * @returns the message, joined when several listeners failed.
+ */
+function failureMessage(error: unknown): string {
+  if (error instanceof AggregateError) {
+    return error.errors.map(member => member instanceof Error ? member.message : String(member)).join('; ')
+  }
+  return error instanceof Error ? error.message : String(error)
+}
+
+/**
  * Owns the deployment's permission presets and their write path. Requires a
  * confining `ctx.shell` executor and `ctx.approval`; unmatched knob values are
  * reported as {@link CUSTOM_PRESET}, not an error.
@@ -270,8 +283,13 @@ export class PermissionPresetService extends Service {
           if (!this.names.includes(name)) {
             return { kind: 'error', text: `unknown preset "${name}" (available: ${this.names.join(', ')})` }
           }
-          this.apply(agent.session, name, (policy) =>{  this.ctx.approval.setPolicy(agent, policy) })
-          return { kind: 'success', text: `preset ${name}` }
+          try {
+            this.apply(agent.session, name, (policy) =>{  this.ctx.approval.setPolicy(agent, policy) })
+            return { kind: 'success', text: `preset ${name}` }
+          } catch (error: unknown) {
+            // The switch appends session events, so a listener veto arrives as an AggregateError.
+            return { kind: 'error', text: failureMessage(error) }
+          }
         },
       })
     })

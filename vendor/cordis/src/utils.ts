@@ -46,6 +46,12 @@ export interface Tracker {
   noShadow?: boolean
 }
 
+/**
+ * DSH: marks a thrown error as a dispatch veto. `emit()` throws such an error
+ * as is instead of aggregating it with the other listener failures.
+ */
+const veto = Symbol.for('cordis.veto')
+
 /** Shared symbols used to avoid public property-name collisions. */
 export const symbols = {
   // internal symbols
@@ -56,6 +62,7 @@ export const symbols = {
   metadata: Symbol.for('cordis.metadata'),
   initHooks: Symbol.for('cordis.initHooks'),
   checkProto: Symbol.for('cordis.checkProto'),
+  veto,
 
   // context symbols
   effect: Symbol.for('cordis.effect') as typeof Context.effect,

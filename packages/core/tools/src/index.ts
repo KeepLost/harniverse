@@ -216,7 +216,8 @@ declare module '@deepseek-ai/cordis' {
      * UNFILTERED registry-subject notification, deliberately not scope-filtered
      * dispatch: a global change concerns every agent's next assembly, so a
      * scoped listener subscribing here sees every change, not just its own
-     * scope's.
+     * scope's. Every listener runs; their failures are rethrown together as
+     * an `AggregateError`.
      * @mode emit
      */
     'tools/change'(): void
