@@ -84,9 +84,6 @@ const todoReminderStateSchema = zod.object({
   assistantMessagesSinceAnchor: zod.number().int().nonnegative(),
 })
 
-/** Wire schema of the host-only unit: its view is the constant `undefined`, so the key never reaches a client. */
-const todoReminderWireSchema = zod.undefined()
-
 /** Resolved reminder configuration consumed when reminders are enabled. */
 interface ResolvedReminderConfig {
   intervalSteps: number
@@ -131,18 +128,18 @@ function renderReminder(todos: readonly TodoItem[], maxChars: number): string {
 
 /**
  * Register the host-only `todoReminder` projection unit and the pre-step reminder listener.
- * Both ride `ctx`: the unit folds every committed session event through the registry, and
- * the listener reads the folded schedule back from the registry's checkpoint face, so an
- * unreadable (persisted) schedule disarms reminders until the next `todo/write` replaces it.
+ * Both ride `ctx`: the unit folds every committed session event through the registry and
+ * never reaches a client, and the listener reads the folded schedule back through the
+ * unit's read face, so an unreadable (persisted) schedule disarms reminders until the next
+ * `todo/write` replaces it.
  * @param ctx - context injecting `sessionProjections` and `tools`.
  * @param config - resolved interval and character-limit settings.
  */
 export function installTodoReminder(ctx: Context, config: ResolvedReminderConfig): void {
   const { intervalSteps: interval, maxReminderChars } = config
 
-  ctx.sessionProjections.register<'todoReminder', TodoReminderState>({
+  const schedule = ctx.sessionProjections.registerHost<TodoReminderState>({
     key: 'todoReminder',
-    schema: todoReminderWireSchema,
     init: () => ({
       unfinishedTodos: null,
       assistantMessagesSinceAnchor: 0,
@@ -169,8 +166,6 @@ export function installTodoReminder(ctx: Context, config: ResolvedReminderConfig
       }
       return state
     },
-    view: () => undefined,
-    summary: false,
     stateVersion: 1,
   })
 
@@ -184,11 +179,9 @@ export function installTodoReminder(ctx: Context, config: ResolvedReminderConfig
       || signal.aborted
       || ctx.tools.get(TODO_WRITE_TOOL_NAME, agent) === undefined) return decision
 
-    const schedule = todoReminderStateSchema.safeParse(
-      ctx.sessionProjections.checkpoint(agent.session)['todoReminder']?.val,
-    )
-    if (!schedule.success) return decision
-    const { unfinishedTodos, assistantMessagesSinceAnchor } = schedule.data
+    const folded = todoReminderStateSchema.safeParse(schedule.stateOf(agent.session))
+    if (!folded.success) return decision
+    const { unfinishedTodos, assistantMessagesSinceAnchor } = folded.data
     if (unfinishedTodos === null || assistantMessagesSinceAnchor < interval) return decision
 
     const text = renderReminder(unfinishedTodos, maxReminderChars)

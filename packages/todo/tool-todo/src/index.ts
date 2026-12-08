@@ -24,8 +24,8 @@ import {
   TODO_WRITE_TOOL_NAME,
   todoItemSchema,
 } from './reminder.ts'
-// The `todos` and `todoReminder` projection-key declarations live in src/types.ts
-// (their one home); this re-export projects the type face onto the package root AND
+// The `todos` projection-key declaration lives in src/types.ts
+// (its one home); this re-export projects the type face onto the package root AND
 // keeps the module edge in the emitted index.d.ts, so aggregate programs consuming
 // the declarations still receive the SessionProjectionMap merge. The reminder source
 // is re-exported for the same reason: loading the package root must also load the
