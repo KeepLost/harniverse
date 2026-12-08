@@ -10,6 +10,7 @@ import LlmRuntime from '@deepseek-ai/dsh-llm'
 import SessionStore from '@deepseek-ai/dsh-session'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import BasicCompactionEngine from '@deepseek-ai/dsh-compaction-basic'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import ToolResultPruner from '@deepseek-ai/dsh-compaction-tool-result-pruner'
 
 let root: string | undefined
@@ -34,6 +35,7 @@ async function loadYaml(lines: readonly string[]): Promise<Context> {
   const modules = new Map<string, unknown>([
     ['@deepseek-ai/dsh-llm', LlmRuntime],
     ['@deepseek-ai/dsh-session', SessionStore],
+    ['@deepseek-ai/dsh-session-projection', SessionProjectionRegistry],
     ['@deepseek-ai/dsh-token-meter', TokenMeter],
     ['@deepseek-ai/dsh-compaction-tool-result-pruner', ToolResultPruner],
     ['@deepseek-ai/dsh-compaction-basic', BasicCompactionEngine],
@@ -65,6 +67,7 @@ describe('real Loader composition', () => {
       '    thresholdChars: 100',
       '    headChars: 20',
       '    tailChars: 10',
+      "- name: '@deepseek-ai/dsh-session-projection'",
       "- name: '@deepseek-ai/dsh-compaction-basic'",
       '  config:',
       '    thresholdRatio: 0.5',
@@ -95,6 +98,7 @@ describe('real Loader composition', () => {
       '    thresholdChars: 100',
       '    headChars: 20',
       '    tailChars: 10',
+      "- name: '@deepseek-ai/dsh-session-projection'",
       "- name: '@deepseek-ai/dsh-compaction-basic'",
       '  config:',
       '    auto: false',
@@ -120,6 +124,7 @@ describe('real Loader composition', () => {
     await context.plugin(LlmRuntime)
     await context.plugin(SessionStore)
     await context.plugin(TokenMeter)
+    await context.plugin(SessionProjectionRegistry)
     await expect(context.plugin(BasicCompactionEngine, {
       models: { legacy: { thresholdRatio: 0.5 } },
     } as never)).rejects.toThrow(/BasicCompactionConfig: unknown key "models"/)
@@ -130,6 +135,7 @@ describe('real Loader composition', () => {
     await context.plugin(LlmRuntime)
     await context.plugin(SessionStore)
     await context.plugin(TokenMeter)
+    await context.plugin(SessionProjectionRegistry)
     await expect(context.plugin(BasicCompactionEngine, {
       retainRatio: 0.2,
       modelPolicies: [{
@@ -145,6 +151,7 @@ describe('real Loader composition', () => {
     await context.plugin(LlmRuntime)
     await context.plugin(SessionStore)
     await context.plugin(TokenMeter)
+    await context.plugin(SessionProjectionRegistry)
     await expect(context.plugin(BasicCompactionEngine, {
       summarizationProvider: 'default-provider',
       summarizationModel: 'default-model',

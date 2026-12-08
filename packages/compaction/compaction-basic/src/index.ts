@@ -10,6 +10,7 @@ import { CompactionEngine, ManualCompactionError } from '@deepseek-ai/dsh-compac
 import type { CompactionProgressPhase, CompactionResult, CompactionTrigger } from '@deepseek-ai/dsh-compaction'
 import type { CompactionId } from '@deepseek-ai/dsh-compaction'
 import type { Session } from '@deepseek-ai/dsh-session'
+import type { HostProjection } from '@deepseek-ai/dsh-session-projection'
 import type { TokenMeasurement } from '@deepseek-ai/dsh-token-meter'
 import { CONTEXT_WINDOW_EXCEEDED_CODE, assertNever } from '@deepseek-ai/dsh-llm'
 import type { LlmCallConfig } from '@deepseek-ai/dsh-llm'
@@ -21,6 +22,8 @@ import type { CommandId } from '@deepseek-ai/dsh-commands/brand'
 import type { SettingsNamespace } from '@deepseek-ai/dsh-settings'
 // Type-only: makes the optional sibling service available to `ctx.get()`.
 import type {} from '@deepseek-ai/dsh-compaction-tool-result-pruner'
+import { answeredRouteProjectionDefinition } from './answered-route.ts'
+import type { AnsweredRoute } from './answered-route.ts'
 import {
   resolveCompactSpec,
   resolveConfig,
@@ -80,37 +83,24 @@ function routedTarget(session: Session): SummaryRoute | undefined {
 }
 
 /**
- * Resolve the route recorded on the latest `assistant/message`. That route
- * has held this history; the latest header may name a route whose only
- * request overflowed.
- * @param session - session whose log is read back from its newest assistant message.
- * @returns the answering route, or `undefined` before the first assistant message.
- */
-function answeredTarget(session: Session): SummaryRoute | undefined {
-  const events = session.events
-  for (let index = events.length - 1; index >= 0; index -= 1) {
-    const event = events[index]
-    if (event?.type === 'assistant/message') return completeRoute(event.data.message.source)
-  }
-  return undefined
-}
-
-/**
  * Resolve the route that summarizes the conversation and selects its policy
  * override: the route that last answered, then the composed model-policy
  * concrete target for the durable `model/target`, then the latest request
- * header, then the agent options.
+ * header, then the agent options. The route that last answered already
+ * accepted this history; the latest header may name a route whose only
+ * request overflowed.
  * @param ctx - context whose optional `modelPolicy` service resolves the durable target.
  * @param agent - supplies the session history, fallback model, and session id.
+ * @param answered - route recorded on the latest assistant message; `null` before the first one.
  * @returns the first complete route in that order.
  */
-function conversationTarget(ctx: Context, agent: Agent): SummaryRoute | undefined {
+function conversationTarget(ctx: Context, agent: Agent, answered: AnsweredRoute): SummaryRoute | undefined {
   const policy = ctx.get('modelPolicy')
   const logicalTarget = effectiveModelTarget(agent.session.events)
   const policyTarget = policy === undefined || logicalTarget === undefined
     ? undefined
     : policy.concreteTarget(agent.session, logicalTarget)
-  return answeredTarget(agent.session) ?? completeRoute(policyTarget)
+  return completeRoute(answered ?? undefined) ?? completeRoute(policyTarget)
     ?? routedTarget(agent.session) ?? completeRoute(agent.options)
 }
 
@@ -159,7 +149,7 @@ const modelPolicy: z<ModelCompactPolicyConfig> = z.object({
  * token meter.
  */
 export class BasicCompactionEngine extends CompactionEngine {
-  static inject = ['llm', 'tokenMeter', 'sessions']
+  static inject = ['llm', 'tokenMeter', 'sessions', 'sessionProjections']
 
   static Config: z<BasicCompactionConfig> = z.object({
     thresholdRatio: thresholdRatioSchema,
@@ -177,6 +167,9 @@ export class BasicCompactionEngine extends CompactionEngine {
   /** Resolved and validated compaction configuration. */
   readonly config: ResolvedConfig
 
+  /** The route that last answered, read per summarization from the host-only unit registered at construction. */
+  private readonly answeredRoute: HostProjection<AnsweredRoute>
+
   private readonly warnedPressureConfigTargets = new Set<string>()
   private readonly overflowRetries = new WeakMap<Agent, number>()
   private readonly overflowAgents = new WeakMap<Session, Agent>()
@@ -185,6 +178,7 @@ export class BasicCompactionEngine extends CompactionEngine {
   constructor(ctx: Context, config: BasicCompactionConfig = {}) {
     super(ctx)
     this.config = resolveConfig(config)
+    this.answeredRoute = ctx.sessionProjections.registerHost(answeredRouteProjectionDefinition)
     if (this.config.auto) this._registerAutomaticCompaction()
   }
 
@@ -426,7 +420,7 @@ export class BasicCompactionEngine extends CompactionEngine {
     signal?: AbortSignal,
     onProgress?: (phase: CompactionProgressPhase, text: string) => void,
   ): Promise<SummaryResult> {
-    const target = conversationTarget(this.ctx, agent)
+    const target = conversationTarget(this.ctx, agent, this.answeredRoute.stateOf(agent.session))
     const config = target === undefined
       ? this.config
       : this.targetPolicy(target)
