@@ -22,7 +22,7 @@ import type {} from '@deepseek-ai/dsh-user-approval'
 import type { ToolCallView, ToolResultView } from './presentation.ts'
 import { assertSupportedJsonSchema, validateJsonSchemaValue } from './json-schema.ts'
 import type { JsonSchemaNode } from './json-schema.ts'
-import { createRunCodeTool, RUN_CODE_NAME, SDK_SECTION_ORDER } from './ptc.ts'
+import { createRunCodeTool, retainedEnvironmentReminder, RUN_CODE_NAME, SDK_SECTION_ORDER } from './ptc.ts'
 import { PtcImage } from '@deepseek-ai/dsh-ptc-runtime'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
 import { resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm/content'
@@ -897,6 +897,7 @@ export class ToolRuntime extends Service {
       ctx.systemPrompt.section(this.collapseSection())
       ctx.systemPrompt.section(this.sdkSection())
     }
+    ctx.on('agent/pre-step', retainedEnvironmentReminder(this, () => this.ctx.get('ptcRuntime')))
   }
 
   /**

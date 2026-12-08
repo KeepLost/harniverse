@@ -272,5 +272,26 @@ abstract resolve(request: PtcRunRequest): PtcRunSpec
 abstract run(spec: PtcRunSpec): Promise<PtcRunResult>
 ```
 
-Source: [`packages/ptc-runtime/ptc-runtime/src/index.ts:110`](../../packages/ptc-runtime/ptc-runtime/src/index.ts)
+Source: [`packages/ptc-runtime/ptc-runtime/src/index.ts:118`](../../packages/ptc-runtime/ptc-runtime/src/index.ts)
+
+<a id="ptc-runtime-events"></a>
+
+### `ptc-runtime/*` events
+
+<a id="ptc-runtimestate-lost--emit"></a>
+
+#### `ptc-runtime/state-lost` — emit
+
+A previously usable retained environment is permanently closed to further runs. Emitted once per environment.
+
+```ts cordis-catalog
+/**
+ * A previously usable retained environment is permanently closed to further runs. Emitted once per environment.
+ * @mode emit
+ * @param loss - Provider instance and the exact state owner of the closed environment.
+ */
+'ptc-runtime/state-lost'(loss: { runtime: PtcRuntime; owner: object }): void
+```
+
+Source: [`packages/ptc-runtime/ptc-runtime/src/index.ts:107`](../../packages/ptc-runtime/ptc-runtime/src/index.ts)
 <!-- END GENERATED cordis-surface -->

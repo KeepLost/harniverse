@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { Context } from '@deepseek-ai/cordis'
+import { Context, symbols } from '@deepseek-ai/cordis'
 import { PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
 import type { PtcRunRequest, PtcRunResult } from '@deepseek-ai/dsh-ptc-runtime'
 
@@ -15,6 +15,7 @@ class StubRuntime extends PtcRuntime {
   readonly language = 'typescript'
   readonly isolation = 'in-process-stub'
   requests: PtcRunRequest[] = []
+  loseState(owner: object): void { this.reportStateLoss(owner) }
   nextResult: PtcRunResult = { output: [] }
 
   async run(request: PtcRunRequest): Promise<PtcRunResult> {
@@ -93,4 +94,14 @@ describe('PtcRuntime service seam', () => {
     await expect(ctx.plugin(StubRuntime)).rejects.toThrow(/registered/)
   })
 
+  it('reports state loss with the provider instance and the exact owner, also through the service proxy', async () => {
+    const { ctx, runtime } = await setup()
+    const losses: { runtime: PtcRuntime; owner: unknown }[] = []
+    ctx.on('ptc-runtime/state-lost', (loss) => { losses.push(loss) })
+    const owner = {}
+    runtime.loseState(owner)
+    const proxy: PtcRuntime = runtime
+    const provider = (proxy as PtcRuntime & { [symbols.original]?: PtcRuntime })[symbols.original] ?? runtime
+    expect(losses).toEqual([{ runtime: provider, owner }])
+  })
 })

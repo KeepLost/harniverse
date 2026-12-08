@@ -1,7 +1,7 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { resolve } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import { createUserMessage, CallId  } from '@deepseek-ai/dsh-llm'
+import { createAssistantMessage, createUserMessage, CallId } from '@deepseek-ai/dsh-llm'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import type { Scope } from '@deepseek-ai/dsh-scope'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -11,9 +11,10 @@ import type { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import type { PtcRunRequest, PtcRunResult, PtcRunSpec } from '@deepseek-ai/dsh-ptc-runtime'
 import ToolRuntime, { CodeRunFailedError, RUN_CODE_NAME, TOOL_ABORTED_BEFORE_DISPATCH, defineContentToolFixture, defineTool } from '@deepseek-ai/dsh-tools'
 import type { Config, JsonSchemaNode, PostToolDecision, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
+import { agentEvents } from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
-import type { JsonValue, SessionEventMap } from '@deepseek-ai/dsh-session'
+import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { JsonValue, SessionEvent, SessionEventMap } from '@deepseek-ai/dsh-session'
 
 const testToolSignal = new AbortController().signal
 
@@ -44,6 +45,8 @@ class FakeRuntime extends PtcRuntime {
     this.lastRequest = request
     return this.behavior(request)
   }
+
+  loseState(owner: object): void { this.reportStateLoss(owner) }
 }
 
 interface SetupOptions {
@@ -109,9 +112,10 @@ function fakeAgent(): { agent: Agent; events: { type: string; data: unknown }[] 
 function retainedAgent(): { agent: Agent; releases: (() => void)[] } {
   const releases: (() => void)[] = []
   const { agent } = fakeAgent()
-  ;(agent as unknown as { ctx: { effect: CallableFunction } }).ctx = {
+  ;(agent as unknown as { ctx: { effect: CallableFunction; on: CallableFunction } }).ctx = {
     // Cordis effects run the body immediately; the returned callback is the disposer.
     effect: (execute: () => (() => void)) => { releases.push(execute()); return () => {} },
+    on: () => () => {},
   }
   return { agent, releases }
 }
@@ -2075,6 +2079,140 @@ describe('run_code retained environments', () => {
     expect(released).toEqual([agent])
 
     await ctx.fiber.dispose()
+  })
+})
+
+
+describe('run_code retained environment loss', () => {
+  const REMINDER = 'This session has a fresh persistent PTC environment for `run_code`. Recreate variables and object'
+    + ' handles before using them. Check files and completed external actions before repeating work.'
+  const wrap = (text: string): string => `<system-reminder>\n${text}\n</system-reminder>`
+  const proposal = { kind: 'enter', messages: [{ source: { kind: 'ptc-mode' } }] }
+
+  /** A live state-owning agent: a real session, a disposable scope context, and a presentation scope of its own. */
+  async function liveAgent(
+    ctx: Context, name: string, options: { seed?: readonly SessionEvent[]; parentSession?: SessionId } = {},
+  ): Promise<{ scope: Scope; agent: Agent }> {
+    const session = ctx.sessions.create(SessionId(name), {
+      ...options.seed === undefined ? {} : { seed: options.seed },
+      ...options.parentSession === undefined ? {} : { meta: { parentSession: options.parentSession } },
+    })
+    const agent = { id: session.id, session } as Agent
+    let scope!: Scope
+    await ctx.plugin(Object.assign((inner: Context) => { scope = createScope(inner, agent) },
+      { inject: ['tools', 'systemPrompt'] }))
+    Object.assign(agent, { ctx: scope.ctx })
+    return { scope, agent }
+  }
+
+  /** Drive `agent/pre-step` for one agent as the machine does, through the agent's own carrier. */
+  function stepper(ctx: Context, agent: Agent) {
+    return (enter = true) => agentEvents(ctx, agent).waterfall('agent/pre-step',
+      { messages: [], turn: 1, step: 1, signal: testToolSignal },
+      async () => enter ? { kind: 'enter' as const, messages: [] } : { kind: 'reject' as const })
+  }
+
+  async function retainedSetup() {
+    const { ctx, runtime } = await setup()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    await ctx.plugin(SessionStore)
+    vi.spyOn(runtime, 'retainsState', 'get').mockReturnValue(true)
+    const owner = await liveAgent(ctx, 'retained')
+    return { ctx, runtime, ...owner, step: stepper(ctx, owner.agent) }
+  }
+
+  /** A session holding one earlier assistant message: history a resumed or forked Agent starts with. */
+  function history(ctx: Context, name: string): Session {
+    const earlier = ctx.sessions.create(SessionId(name))
+    earlier.append('assistant/message', {
+      turn: 1, step: 1,
+      message: createAssistantMessage({ content: [{ type: 'text', text: 'earlier' }], source: { provider: 'mock', model: 'mock' } }),
+    }, { surfaceOp: 'append' })
+    return earlier
+  }
+
+  it('delivers a loss once for the runtime and Agent that owned the environment', async () => {
+    const { ctx, runtime, agent, step } = await retainedSetup()
+    const other = ctx.isolate('ptcRuntime')
+    await other.plugin(FakeRuntime, {})
+    expect((await runCode(ctx, 'let value = 1', { agent })).isError).toBe(false)
+    // Another provider's loss and another owner's loss are not this environment's.
+    ;(other.ptcRuntime as FakeRuntime).loseState(agent)
+    runtime.loseState({})
+    expect(await step(true)).toEqual({ kind: 'enter', messages: [] })
+    runtime.loseState(agent)
+    // A rejected step keeps the reminder pending for the next entered step.
+    expect(await step(false)).toEqual({ kind: 'reject' })
+    const first = await step(true)
+    expect(first).toMatchObject(proposal)
+    if (first.kind !== 'enter') throw new Error('Expected a model step')
+    expect(first.messages).toHaveLength(1)
+    expect(first.messages[0]!.content).toEqual([{ type: 'text', text: wrap(REMINDER) }])
+    // Another Session's message, another event type, and another user message leave the reminder pending.
+    const unrelated = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+    ctx.sessions.create(SessionId('bystander')).append('user/message', unrelated('elsewhere'), { surfaceOp: 'append' })
+    agent.session.append('assistant/message', {
+      turn: 1, step: 1,
+      message: createAssistantMessage({ content: [{ type: 'text', text: 'working' }], source: { provider: 'mock', model: 'mock' } }),
+    }, { surfaceOp: 'append' })
+    agent.session.append('user/message', unrelated('unrelated'), { surfaceOp: 'append' })
+    // Only the reminder the latest step proposed is the one the machine writes; an earlier proposal does not count.
+    const renewed = await step(true)
+    expect(renewed).toMatchObject(proposal)
+    if (renewed.kind !== 'enter') throw new Error('Expected a model step')
+    agent.session.append('user/message', first.messages[0]!, { surfaceOp: 'append' })
+    const latest = await step(true)
+    expect(latest).toMatchObject(proposal)
+    if (latest.kind !== 'enter') throw new Error('Expected a model step')
+    agent.session.append('user/message', latest.messages[0]!, { surfaceOp: 'append' })
+    expect(await step(true)).toEqual({ kind: 'enter', messages: [] })
+    // A later loss is delivered again, once.
+    runtime.loseState(agent)
+    expect(await step(true)).toMatchObject(proposal)
+    expect(await step(true)).toMatchObject(proposal)
+  })
+
+  it.each([
+    ['resumed', false],
+    ['forked', true],
+  ] as const)('reminds a %s Agent on the first step that offers the program, because its new state owner starts empty', async (_name, forked) => {
+    const { ctx, runtime } = await setup()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    await ctx.plugin(SessionStore)
+    vi.spyOn(runtime, 'retainsState', 'get').mockReturnValue(true)
+    const parent = history(ctx, 'parent')
+    const owner = await liveAgent(ctx, 'child', { seed: parent.events, ...forked ? { parentSession: parent.id } : {} })
+    expect(owner.agent.session.firstLiveSeq).toBeGreaterThan(0)
+    const step = stepper(ctx, owner.agent)
+    const decision = await step()
+    expect(decision).toMatchObject(proposal)
+    if (decision.kind !== 'enter') throw new Error('Expected a model step')
+    expect(decision.messages[0]!.content).toEqual([{ type: 'text', text: wrap(forked ? `${REMINDER} The parent session has its own environment.` : REMINDER) }])
+    owner.agent.session.append('user/message', decision.messages[0]!, { surfaceOp: 'append' })
+    expect(await step()).toEqual({ kind: 'enter', messages: [] })
+  })
+
+  it('defers a lost environment reminder while the agent cannot see the program', async () => {
+    const { ctx, runtime, scope, agent, step } = await retainedSetup()
+    expect((await runCode(ctx, 'let value = 1', { agent })).isError).toBe(false)
+    runtime.loseState(agent)
+    const restorePresentation = scope.ctx.tools.presentAs('native')
+    expect(ctx.tools.get(RUN_CODE_NAME, agent)).toBeUndefined()
+    expect(await step()).toEqual({ kind: 'enter', messages: [] })
+    restorePresentation()
+    expect(ctx.tools.get(RUN_CODE_NAME, agent)).toBeDefined()
+    expect(await step()).toMatchObject(proposal)
+  })
+
+  it('keeps a fresh Agent without history unreminded, and proposes nothing while the runtime retains no state', async () => {
+    const { ctx, runtime, agent, step } = await retainedSetup()
+    expect((await runCode(ctx, 'let value = 1', { agent })).isError).toBe(false)
+    expect(await step()).toEqual({ kind: 'enter', messages: [] })
+    vi.spyOn(runtime, 'retainsState', 'get').mockReturnValue(false)
+    runtime.loseState(agent)
+    expect(await step()).toEqual({ kind: 'enter', messages: [] })
+    vi.spyOn(runtime, 'retainsState', 'get').mockReturnValue(true)
+    expect(await step()).toMatchObject(proposal)
   })
 })
 
