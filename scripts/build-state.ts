@@ -159,7 +159,8 @@ function parseProject(
   for (const reference of references) parseProject(reference, cache, extended)
   const project: Project = {
     configPath,
-    roots: new Set(parsed.fileNames),
+    // The compiler names files with `/`; `resolve` gives each the platform's own separators.
+    roots: new Set(parsed.fileNames.map(name => resolve(name))),
     references,
     buildInfoPath: buildInfoPath(parsed, configPath),
   }
