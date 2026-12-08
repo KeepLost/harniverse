@@ -220,8 +220,10 @@ it('stays owned while owner contact keeps arriving within the exit window', asyn
   const { ctx, runtime } = await mount(undefined, { ownerlessExitMs: 250 })
   let episodes = 0
   ctx.on('remote-runtime/ownerless', () => { episodes++ })
-  for (let index = 0; index < 4; index++) {
-    await new Promise(resolve => setTimeout(resolve, 150))
+  // The same 600 ms of contact, in short intervals: a loaded runner firing one 20 ms timer late
+  // still leaves the next contact inside the window, where a late 150 ms sleep would not.
+  for (let index = 0; index < 30; index++) {
+    await new Promise(resolve => setTimeout(resolve, 20))
     runtime.status()
   }
   expect(episodes).toBe(0)

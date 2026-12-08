@@ -19,11 +19,11 @@
 import { Fragment, createElement } from 'react'
 import type { Key, MouseEvent, ReactNode } from 'react'
 import type * as Md from 'mdast'
-import type {} from 'mdast-util-math'
 import { normalizeUri } from 'micromark-util-sanitize-uri'
 import { CodeBlock } from './CodeBlock.tsx'
 import { LinkIcon, classifyLinkPath } from '../LinkIcon.tsx'
 import { renderTexToReact } from './katex.tsx'
+import type {} from './math.ts'
 import type { PositionedBlock } from './incremental.ts'
 import css from './MarkdownText.module.css'
 

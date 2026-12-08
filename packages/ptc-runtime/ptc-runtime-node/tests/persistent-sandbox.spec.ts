@@ -8,14 +8,15 @@ import { Context } from '@deepseek-ai/cordis'
 import { SandboxUnavailableError } from '@deepseek-ai/dsh-sandbox'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { mountRuntime } from './setup.ts'
+import type { Config } from '../src/index.ts'
 
-async function setup(mode: 'read-only' | 'workspace-write' = 'read-only', executionMode: 'per-call' | 'persistent-in-memory' = 'persistent-in-memory') {
+async function setup(mode: 'read-only' | 'workspace-write' = 'read-only', config: Config = { executionMode: 'persistent-in-memory' }) {
   const root = await mkdtemp(join(homedir(), '.dsh-persistent-sandbox-'))
   const cwd = join(root, 'workspace')
   await mkdir(cwd)
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose(); await rm(root, { recursive: true, force: true }) })
-  const { runtime } = await mountRuntime(ctx, { executionMode }, { mode, workspaceRoot: cwd })
+  const { runtime } = await mountRuntime(ctx, config, { mode, workspaceRoot: cwd })
   const owner = {}
   const run = (program: string) => runtime.run(runtime.resolve({ program, bindings: [], stateOwner: owner }))
   return { root, cwd, ctx, runtime, owner, run }
@@ -40,13 +41,45 @@ it('retains workspace write access while refusing a sibling path', async () => {
   await expect(readFile(join(root, 'outside.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
-it('refuses reuse under another policy until the owner has been released', async () => {
+it('refuses reuse under another Session until the owner has been released', async () => {
   const { cwd, runtime, owner, run } = await setup()
   expect((await run('var retained = 42;')).error).toBeUndefined()
-  const spec = runtime.resolve({ program: 'typeof retained', bindings: [], stateOwner: owner, sandboxPolicy: { mode: 'workspace-write', workspaceRoot: cwd } })
+  const spec = runtime.resolve({ program: 'typeof retained', bindings: [], stateOwner: owner, sandboxPolicy: { mode: 'workspace-write', workspaceRoot: cwd, sessionId: SessionId('other-session') } })
   await expect(runtime.run(spec)).rejects.toThrow('release the retained environment')
   await runtime.release(owner)
   expect((await runtime.run(spec)).value).toBe('undefined')
+})
+
+it('retires the retained worker and starts a fresh environment when mode or workspace root changes', async () => {
+  const retainedScript = { executionMode: 'vm-script', scriptPersistence: true } as const satisfies Config
+  const { ctx, cwd, runtime, owner } = await setup('workspace-write', retainedScript)
+  const lost: object[] = []
+  ctx.on('ptc-runtime/state-lost', ({ owner: stateOwner }) => { lost.push(stateOwner) })
+  const checkout = join(cwd, 'checkout')
+  await mkdir(checkout)
+  const runAt = (mode: 'read-only' | 'workspace-write', workspaceRoot: string, program: string) => runtime.run(runtime.resolve({
+    program, bindings: [], stateOwner: owner, sandboxPolicy: { mode, workspaceRoot },
+  }))
+
+  expect((await runAt('workspace-write', cwd, 'var counter = 7')).error).toBeUndefined()
+  expect((await runAt('workspace-write', cwd, 'counter')).value).toBe(7)
+  expect(lost).toHaveLength(0)
+
+  const afterMode = await runAt('read-only', cwd, 'typeof counter')
+  expect(afterMode.value).toBe('undefined')
+  expect(lost).toHaveLength(1)
+  expect(lost[0]).toBe(owner)
+
+  expect((await runAt('read-only', cwd, 'var counter = 9')).error).toBeUndefined()
+  const afterRoot = await runAt('workspace-write', checkout, 'typeof counter')
+  expect(afterRoot.value).toBe('undefined')
+  expect(lost).toHaveLength(2)
+  expect(lost[1]).toBe(owner)
+
+  const denied = await runAt('workspace-write', checkout, `await (await import("node:fs/promises")).writeFile(${JSON.stringify(join(cwd, 'old.txt'))}, "old")`)
+  expect(denied.sandbox?.denied).toBe(true)
+  await expect(readFile(join(cwd, 'old.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect((await runAt('workspace-write', checkout, 'process.cwd()')).value).toBe(checkout)
 })
 
 // Windows ACL rejects additional roots; its refusal is covered by sandbox-local's runner tests.
@@ -100,8 +133,10 @@ it('cancels a pending confinement operation before spawning', async () => {
   }
 })
 
-it('clears a registered live REPL through the file-policy setter before starting under the new mode', async () => {
+it('clears a registered live REPL through the file-policy setter before starting under the new mode and reports the loss', async () => {
   const { ctx, cwd, runtime, owner } = await setup('workspace-write')
+  const lost = vi.fn()
+  ctx.on('ptc-runtime/state-lost', ({ owner: stateOwner }) => { lost(stateOwner) })
   const session = ctx.sessions.create(SessionId('retained-policy-change'), { meta: { cwd } })
   const run = (program: string) => runtime.run(runtime.resolve({
     program, bindings: [], stateOwner: owner, sandboxPolicy: ctx.sandboxPolicy.resolve({ session }),
@@ -112,6 +147,7 @@ it('clears a registered live REPL through the file-policy setter before starting
   const started = spawn.mock.results[0]
   if (started?.type !== 'return') throw new Error('the retained process did not start')
   setSandboxMode(session, 'read-only')
+  expect(lost).toHaveBeenCalledExactlyOnceWith(owner)
   await started.value.done
   expect((await run('typeof retained')).value).toBe('undefined')
   const denied = await run('await (await import("node:fs/promises")).writeFile("denied-after-switch.txt", "denied")')
@@ -121,6 +157,8 @@ it('clears a registered live REPL through the file-policy setter before starting
 
 it('keeps a one-shot wider policy separate from standing variables and subsequent writes', async () => {
   const { ctx, cwd, runtime, owner } = await setup()
+  const lost = vi.fn()
+  ctx.on('ptc-runtime/state-lost', ({ owner: stateOwner }) => { lost(stateOwner) })
   const session = ctx.sessions.create(SessionId('temporary-policy'), { meta: { cwd } })
   const standing = ctx.sandboxPolicy.resolve({ session })
   const run = (program: string) => runtime.run(runtime.resolve({ program, bindings: [], stateOwner: owner, sandboxPolicy: standing }))
@@ -135,6 +173,7 @@ it('keeps a one-shot wider policy separate from standing variables and subsequen
   expect((await run('await (await import("node:fs/promises")).writeFile("denied.txt", "denied")')).sandbox?.denied).toBe(true)
   await expect(readFile(join(cwd, 'denied.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
   expect(ctx.sandboxPolicy.resolve({ session }).mode).toBe('read-only')
+  expect(lost).not.toHaveBeenCalled()
 })
 
 it('preserves the current execution context for bindings in a reused REPL', async () => {
@@ -150,7 +189,7 @@ it('preserves the current execution context for bindings in a reused REPL', asyn
 })
 
 it.each(['per-call', 'persistent-in-memory'] as const)('cancels active %s execution after a synchronous policy change', async (executionMode) => {
-  const { ctx, cwd, runtime, owner } = await setup('workspace-write', executionMode)
+  const { ctx, cwd, runtime, owner } = await setup('workspace-write', { executionMode })
   const session = ctx.sessions.create(SessionId(`active-${executionMode}`), { meta: { cwd } })
   const entered = Promise.withResolvers<undefined>()
   const pending = runtime.run(runtime.resolve({ program: 'await tools.ready({}); await new Promise(() => {})',

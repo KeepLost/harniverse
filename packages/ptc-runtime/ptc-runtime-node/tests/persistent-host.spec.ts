@@ -515,8 +515,10 @@ it('ignores late output-stream errors after owner release', async () => {
   } finally { warn.mockRestore() }
 })
 
-it('logs an idle process failure with its bounded stderr tail', async () => {
+it('reports the lost owner and logs the bounded stderr tail after an idle process failure', async () => {
   const h = await setup({ maxOutputBytes: 100 })
+  const lost = vi.fn()
+  h.ctx.on('ptc-runtime/state-lost', ({ owner }) => { lost(owner) })
   const reported = vi.spyOn(h.fiber.ctx.logger, 'warn').mockImplementation(() => {})
   try {
     h.onBoot(() => { h.complete({}) })
@@ -527,11 +529,14 @@ it('logs an idle process failure with its bounded stderr tail', async () => {
     await vi.waitFor(() => { expect(reported).toHaveBeenCalledOnce() })
     expect(reported).toHaveBeenCalledWith(`Node process exited (9, signal null): ${'x'.repeat(79)}idle fatal diagnostic`)
     await h.runtime.release(request.stateOwner!)
+    expect(lost).toHaveBeenCalledExactlyOnceWith(request.stateOwner)
   } finally { reported.mockRestore() }
 })
 
-it('retries process observation before releasing an owner after cleanup fails', async () => {
+it('retries process observation before releasing an owner after cleanup fails and reports the loss once', async () => {
   const h = await setup()
+  const lost = vi.fn()
+  h.ctx.on('ptc-runtime/state-lost', ({ owner }) => { lost(owner) })
   h.onBoot(() => { h.complete({}) })
   await h.start()
   const failure = new Error('release cleanup failed')
@@ -544,6 +549,7 @@ it('retries process observation before releasing an owner after cleanup fails', 
     await h.runtime.release(request.stateOwner!)
     await h.fiber.dispose()
     expect(reported).not.toHaveBeenCalled()
+    expect(lost).toHaveBeenCalledExactlyOnceWith(request.stateOwner)
     expect(h.waitForExit).toHaveBeenCalledTimes(2)
   } finally { reported.mockRestore() }
 })

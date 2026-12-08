@@ -7,8 +7,9 @@
  */
 
 import { symbols } from '@deepseek-ai/cordis'
-import { CallId, HarnessError } from '@deepseek-ai/dsh-llm'
-import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import { CallId, createUserMessage, HarnessError } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
+import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { PtcImage, PtcInspectableValue } from '@deepseek-ai/dsh-ptc-runtime'
 import type { PtcJsonValue, PtcOutput, PtcBindingFunction, PtcRunResult, PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
 import { isDeepStrictEqual } from 'node:util'
@@ -21,6 +22,13 @@ import type {} from './types.ts'
 
 /** The model-facing name of the PTC tool. */
 export const RUN_CODE_NAME = 'run_code'
+
+declare module '@deepseek-ai/dsh-llm' {
+  interface MessageSourceMap {
+    /** A model-visible notice about the PTC program environment. */
+    'ptc-mode': { readonly kind: 'ptc-mode' }
+  }
+}
 
 /** The `tools:sdk` section order: inside the 100–199 tool-guidance band, after per-tool guidance sections. */
 export const SDK_SECTION_ORDER = 150
@@ -212,6 +220,29 @@ function renderRunOutput(value: RunCodeOutput, output: PtcOutput[], toolName: st
 }
 
 /**
+ * The `agent/pre-step` listener that tells a model when its retained `run_code` environment is fresh: after
+ * the runtime reported losing it, or when an Agent with history starts, because its new state owner starts
+ * empty. The reminder stays pending until its message enters Session history.
+ * @param registry - The owning registry.
+ * @param peekRuntime - Reads `ctx.ptcRuntime` without throwing: `undefined` when none is mounted.
+ * @returns The listener for the registry's context to register.
+ */
+export function retainedEnvironmentReminder(
+  registry: ToolRuntime, peekRuntime: () => PtcRuntime | undefined,
+): (payload: { agent: Agent }, next: () => Promise<PreStepDecision>) => Promise<PreStepDecision> {
+  return async ({ agent }, next) => {
+    const decision = await next()
+    if (decision.kind !== 'enter') return decision
+    const state = (agent as ProgramOwner)[retainedPrograms]?.get(RUN_CODE_NAME)
+    const pending = state?.pending ?? agent.session.firstLiveSeq > 0
+    if (!pending || registry.get(RUN_CODE_NAME, agent) === undefined || peekRuntime()?.retainsState !== true) return decision
+    const message = stateResetMessage(agent, RUN_CODE_NAME)
+    retainedProgram(agent, RUN_CODE_NAME, true).proposed = message.id
+    return { ...decision, messages: [...decision.messages, message] }
+  }
+}
+
+/**
  * Registry-private capabilities the bridge receives at construction — the
  * `requireRuntime` idiom: operations only the owning registry can mint stay
  * off its public service API and flow here as closures instead.
@@ -238,35 +269,65 @@ export interface RunCodeBridgeOptions {
 }
 
 /**
- * Agents whose retained environment this registry has already registered a
- * release effect for, per original provider instance: retained state is
- * best-effort process memory tied to one provider, so cleanup registers once
- * per agent-provider pair.
+ * One Agent's retained `run_code` environment, as the registry tracks it:
+ * retained state is best-effort process memory tied to one provider.
  */
-const stateOwners = new WeakMap<object, WeakSet<PtcRuntime>>()
+interface RetainedProgram {
+  /** The original provider instances whose environments this Agent may reference. */
+  readonly runtimes: WeakSet<PtcRuntime>
+  /** Whether the next entered model step is told that the environment is fresh. */
+  pending: boolean
+  /** The reminder proposed for the next step; its entry into Session history clears `pending`. */
+  proposed?: MessageId
+}
+
+// A program can be unregistered and replaced while its Agent is still alive.
+const retainedPrograms = Symbol('PTC retained programs')
+type ProgramOwner = Agent & { [retainedPrograms]?: Map<string, RetainedProgram> }
 
 /**
- * Register the agent-scoped release effect for one provider's retained
- * environment: when the agent's scope disposes, the owner's environment is
- * released through the provider's `release`.
- * @param runtime - the retaining provider (unwrapped to its original instance).
- * @param agent - the exact object supplied as the run's state owner.
+ * Track one Agent's retained environment for one program entry, registering its listeners once.
+ * @param agent - Agent that owns the environment.
+ * @param name - Model-facing program entry.
+ * @param initiallyPending - Whether the environment is known to start fresh.
+ * @returns The tracked state.
  */
-type StateOwningAgent = object & { ctx: { effect: (execute: () => () => void, label: string) => unknown } }
-
-function registerStateOwner(runtime: PtcRuntime, agent: StateOwningAgent): void {
-  let runtimes = stateOwners.get(agent)
-  if (runtimes === undefined) stateOwners.set(agent, runtimes = new WeakSet())
-  // Cordis can wrap service returns repeatedly; cleanup belongs to the original provider.
-  let provider: PtcRuntime = runtime
-  for (;;) {
-    const original = (provider as PtcRuntime & { [symbols.original]?: PtcRuntime })[symbols.original]
-    if (original === undefined) break
-    provider = original
+function retainedProgram(agent: ProgramOwner, name: string, initiallyPending: boolean): RetainedProgram {
+  let programs = agent[retainedPrograms]
+  if (programs === undefined) {
+    programs = new Map()
+    agent[retainedPrograms] = programs
   }
-  if (runtimes.has(provider)) return
-  agent.ctx.effect(() => () => { void runtime.release(agent) }, 'PTC retained environment')
-  runtimes.add(provider)
+  const existing = programs.get(name)
+  if (existing !== undefined) return existing
+  const state: RetainedProgram = { runtimes: new WeakSet(), pending: initiallyPending }
+  programs.set(name, state)
+  agent.ctx.on('ptc-runtime/state-lost', ({ runtime, owner }) => {
+    if (owner === agent && state.runtimes.has(runtime)) state.pending = true
+  })
+  // The session store dispatches `session/event` through the session's carrier, which admits untagged
+  // listeners only; a Session resumed into this Agent was not created under its scope.
+  agent.ctx.on('session/event', (session, event) => {
+    if (session !== agent.session || event.type !== 'user/message' || event.data.id !== state.proposed) return
+    state.pending = false
+    delete state.proposed
+  }, { global: true })
+  return state
+}
+
+/**
+ * Recovery instructions for an Agent whose retained environment is empty.
+ * @param agent - Agent whose environment is fresh.
+ * @param name - Model-facing program entry.
+ * @returns A model-visible message for the owning Agent.
+ */
+function stateResetMessage(agent: Agent, name: string): UserMessage {
+  const text = `This session has a fresh persistent PTC environment for \`${name}\`. Recreate variables and object handles before using them. Check files and completed external actions before repeating work.`
+    + (agent.session.header.parentSession !== undefined ? ' The parent session has its own environment.' : '')
+  return createUserMessage({
+    content: [{ type: 'text', text: `<system-reminder>\n${text}\n</system-reminder>` }],
+    source: { kind: 'ptc-mode' },
+  })
 }
 
 /**
@@ -624,7 +685,19 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
         let result: PtcRunResult
         try {
           if (runtime.retainsState && exec.agent !== undefined) {
-            registerStateOwner(runtime, exec.agent)
+            const agent = exec.agent
+            const state = retainedProgram(agent, RUN_CODE_NAME, false)
+            // Cordis can wrap service returns repeatedly; cleanup belongs to the original provider.
+            let provider: PtcRuntime = runtime
+            for (;;) {
+              const original = (provider as PtcRuntime & { [symbols.original]?: PtcRuntime })[symbols.original]
+              if (original === undefined) break
+              provider = original
+            }
+            if (!state.runtimes.has(provider)) {
+              agent.ctx.effect(() => () => { void runtime.release(agent) }, 'PTC retained environment')
+              state.runtimes.add(provider)
+            }
           }
           result = await runtime.run(runtime.resolve({
             program: args.code,

@@ -32,10 +32,13 @@ export interface ExecutionMode {
  * @param ctx - Provider lifecycle and execution services.
  * @param config - Validated configuration with loader defaults.
  * @param processes - Policy invalidation and process cleanup coordination.
+ * @param stateLost - Report an invalidated retained environment to its consumer.
  * @returns Mode selection and temporary or retained execution through one process implementation.
  */
-export function createExecution(ctx: Context, config: ResolvedConfig, processes: PolicyProcesses): NodeExecution {
-  return new NodeExecution(ctx, config, processes, resolveMode(config))
+export function createExecution(
+  ctx: Context, config: ResolvedConfig, processes: PolicyProcesses, stateLost: (owner: object) => void,
+): NodeExecution {
+  return new NodeExecution(ctx, config, processes, resolveMode(config), stateLost)
 }
 
 /** Temporary processes and optional object-owned reuse share one process implementation. */
@@ -49,10 +52,12 @@ class NodeExecution {
    * @param config - Validated limits and selected executable.
    * @param processes - Provider-owned policy invalidation and cleanup.
    * @param mode - Program syntax and TypeScript erasure.
+   * @param stateLost - Report an invalidated retained environment to its consumer.
    */
   constructor(
     private readonly ctx: Context, private readonly config: ResolvedConfig,
     private readonly processes: PolicyProcesses, readonly mode: ExecutionMode,
+    private readonly stateLost: (owner: object) => void,
   ) {
     if (mode.retainsState && this.config.launch.kind === 'embedded') throw new Error('Persistent PTC requires a node-script launch')
   }
@@ -91,10 +96,14 @@ class NodeExecution {
     const owner = this.mode.retainsState ? spec.stateOwner : undefined
     let worker = owner === undefined ? undefined : this.owners.get(owner)
     worker?.assertIdle()
-    if (worker && !worker.closed && (worker.policy.mode !== spec.sandboxPolicy.mode
-      || worker.policy.workspaceRoot !== spec.sandboxPolicy.workspaceRoot
-      || worker.policy.sessionId !== spec.sandboxPolicy.sessionId)) {
-      throw new Error('persistent PTC: release the retained environment before changing its sandbox policy')
+    if (worker && !worker.closed) {
+      if (worker.policy.sessionId !== spec.sandboxPolicy.sessionId) {
+        throw new Error('persistent PTC: release the retained environment before reusing it from another Session')
+      }
+      // A mode or workspace root change retires the retained worker and starts a fresh environment.
+      if (worker.policy.mode !== spec.sandboxPolicy.mode || worker.policy.workspaceRoot !== spec.sandboxPolicy.workspaceRoot) {
+        await worker.dispose()
+      }
     }
     // Retained processes keep their launch-time directory grants until release.
     if (!worker || worker.closed) {
@@ -105,7 +114,7 @@ class NodeExecution {
         ...spec.sandboxPolicy.additionalWritableRoots === undefined
           ? {}
           : { additionalWritableRoots: [...spec.sandboxPolicy.additionalWritableRoots] },
-      }, this.processes, this.mode, owner !== undefined)
+      }, this.processes, this.mode, owner === undefined ? undefined : () => { this.stateLost(owner) })
       this.workers.add(worker)
       if (owner !== undefined) this.owners.set(owner, worker)
     }

@@ -19,9 +19,7 @@
               #text "\\href"
     #text "."
   <p>
-    #text "Unbalanced errors render the error arm: "
-    <span class="katex-error" style="color: rgb(204, 0, 0);" title="ParseError: KaTeX parse error: Unexpected end of input in a macro argument, expected '}' at end of input: \\frac{">
-      #text "\\frac{"
+    #text "A formula KaTeX cannot parse stays text: $\\frac{$"
   <div class="_tableScroll_404681">
     <table>
       <thead>
