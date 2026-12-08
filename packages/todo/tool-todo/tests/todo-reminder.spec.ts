@@ -487,8 +487,7 @@ describe('Todo update reminder scheduling', () => {
     expect(changed).toContain('todos')
     expect(changed).not.toContain('todoReminder')
     const values = ctx.sessionProjections.snapshot(session).values
-    expect(values.todoReminder).toBeUndefined()
-    expect(JSON.parse(JSON.stringify(values))).not.toHaveProperty('todoReminder')
+    expect(values).not.toHaveProperty('todoReminder')
     expect(ctx.sessionProjections.summaryKeys()).not.toContain('todoReminder')
   })
 
