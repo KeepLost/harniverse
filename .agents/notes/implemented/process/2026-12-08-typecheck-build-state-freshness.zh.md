@@ -16,6 +16,8 @@ Status: implemented
 
 **`typecheck` 在首次构建之前与每次构建之后读取状态。** [`runTypecheck`](../../../../scripts/typecheck.ts) 在 host 与 Typert 步骤之前询问一次构建状态接缝，随后在每轮 host 与 client 之后询问；有过期项目就让两个聚合再构建一次，不重新生成 Typert。再过三轮之后仍过期的树按冷构建处理，之后仍过期则失败。
 
+**`build:lib` 读取它所构建的那一个聚合的状态。** [`scripts/build-lib.ts`](../../../../scripts/build-lib.ts) 从同一组命令取出该聚合的构建命令及其冷构建回退，在构建之前与之后通过共享的 [`rebuildWhileStale`](../../../../scripts/typecheck.ts) 轮次读取构建状态，并把打包留给 `tsdown` 步骤。根 `build` 与 `lint` 都经由它构建。
+
 ## Alternatives considered
 
 **每次运行都用 `--force`。** 否决：为一个只波及少数项目的漏洞，每次推送都要冷构建。
@@ -30,11 +32,11 @@ Status: implemented
 
 - 一轮读取在本树上约两秒内读完 384 个构建状态；未变化的树仍只构建一次，与之前相同。
 - 读取器复现了编译器对文件的版本计算。改变这一计算的编译器会让每个项目在每轮运行中失效一次，表现为一次冷 `typecheck`；无法读取的构建状态会让检查停止并点名该文件。
-- `build:lib:host` 与 `build:lib:client` 仍运行普通的 `tsc -b`；未先运行 `typecheck` 的树保留它们留下的任何状态。
+- `build:lib:host` 与 `build:lib:client` 各构建一个聚合，只读取该聚合的构建状态；Typert 生成仍留在 `typecheck`。
 
 ## Testing
 
-[`build-state.spec.ts`](../../../../scripts/build-state.spec.ts) 用本仓库的编译器在一个临时工作区上运行：传递漏洞与直接引用漏洞各自以构建模式退出 `0` 的方式展示，随后由失效处理收口并报出错误；最新的树、没有构建状态的项目与无法读取的状态不被触碰；无法读取的配置显式失败；没有文件列表的构建状态被拒绝。[`typecheck.spec.ts`](../../../../scripts/typecheck.spec.ts) 固定编排：接缝在首次构建之前与每轮之后被读取，过期的树让聚合再构建而不带 Typert，重复的 host 构建失败会停止后续轮次，持续过期的树按冷构建处理随后失败，冷构建使树恢复最新则通过。
+[`build-state.spec.ts`](../../../../scripts/build-state.spec.ts) 用本仓库的编译器在一个临时工作区上运行：传递漏洞与直接引用漏洞各自以构建模式退出 `0` 的方式展示，随后由失效处理收口并报出错误；最新的树、没有构建状态的项目与无法读取的状态不被触碰；无法读取的配置显式失败；没有文件列表的构建状态被拒绝。[`typecheck.spec.ts`](../../../../scripts/typecheck.spec.ts) 固定编排：接缝在首次构建之前与每轮之后被读取，过期的树让聚合再构建而不带 Typert，重复的 host 构建失败会停止后续轮次，持续过期的树按冷构建处理随后失败，冷构建使树恢复最新则通过。[`build-lib.spec.ts`](../../../../scripts/build-lib.spec.ts) 固定单聚合构建：最新的树只构建一次，首次构建失败时返回其退出码，过期时重复构建并在最后一轮冷构建，重复构建失败时停止。
 
 ## Related
 

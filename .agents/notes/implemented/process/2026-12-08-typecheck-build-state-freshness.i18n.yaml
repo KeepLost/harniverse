@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/process/2026-12-08-typecheck-build-state-freshness.md
-2026-12-08-typecheck-build-state-freshness.md: 7c2adf1cb59a27b7003b54451865160bd6e734f6
-2026-12-08-typecheck-build-state-freshness.zh.md: bca9023ba09a418231d17fe4f22bd5c8246181d6
+2026-12-08-typecheck-build-state-freshness.md: 257dbbd60a9654a7e49fcfc951b4fdfe05edbdef
+2026-12-08-typecheck-build-state-freshness.zh.md: b1d1dc759e8602d573baf88b99c7bd6a3b04e04e
