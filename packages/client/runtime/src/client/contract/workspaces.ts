@@ -242,6 +242,16 @@ export interface IWorkspaces {
    * @param options - whether running work is stopped instead of refusing.
    */
   archiveSession(sessionId: SessionId, options?: { stopActivity?: boolean }): Promise<void>
+  /**
+   * Archive every unarchived session of one Workspace into the set and drop
+   * their pins; the Workspace and the accounting slots remain. Archiving the
+   * current session clears the selection. While any member has running work
+   * nothing is archived and the call rejects with the workspace service's
+   * `WorkspaceSessionsActiveError` naming every active member.
+   * @param workspaceId - Workspace whose sessions are archived.
+   * @returns the sessions this call archived, in Workspace order.
+   */
+  archiveAllSessions(workspaceId: WorkspaceId): Promise<readonly SessionId[]>
   /** Remove one Session from the archive set without resuming it. */
   unarchiveSession(sessionId: SessionId): Promise<void>
   /** Prepend one session to the registry-global pin set (most recently pinned first). */

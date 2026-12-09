@@ -3069,6 +3069,23 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
         emitHost({ type: 'host/archived-sessions-changed', archivedSessionIds: [...archivedSessionIds] })
         return ok(request, { archivedSessionIds: [...archivedSessionIds] })
       },
+      archiveAllSessions: (request) => {
+        const { workspaceId } = request.payload
+        const workspace = workspaces.find(candidate => candidate.workspaceId === workspaceId)
+        if (workspace === undefined) {
+          return err(request, {
+            code: 'workspace-not-found',
+            message: `no workspace ${workspaceId}`,
+            details: { workspaceId },
+          })
+        }
+        const newlyArchivedSessionIds = workspace.sessionIds.filter(id => !archivedSessionIds.includes(id))
+        if (newlyArchivedSessionIds.length > 0) {
+          archivedSessionIds.push(...newlyArchivedSessionIds)
+          emitHost({ type: 'host/archived-sessions-changed', archivedSessionIds: [...archivedSessionIds] })
+        }
+        return ok(request, { archivedSessionIds: [...archivedSessionIds], newlyArchivedSessionIds })
+      },
       pinSession: (request) => {
         const { sessionId } = request.payload
         if (archivedSessionIds.includes(sessionId)) {
@@ -3735,6 +3752,7 @@ export class FixtureApiClient extends AbstractApiClient {
       case 'workspace.insertSessionBefore': return this.fixtureApi.workspace.insertSessionBefore(request)
       case 'workspace.archiveSession': return this.fixtureApi.workspace.archiveSession(request)
       case 'workspace.unarchiveSession': return this.fixtureApi.workspace.unarchiveSession(request)
+      case 'workspace.archiveAllSessions': return this.fixtureApi.workspace.archiveAllSessions(request)
       case 'workspace.pinSession': return this.fixtureApi.workspace.pinSession(request)
       case 'workspace.unpinSession': return this.fixtureApi.workspace.unpinSession(request)
       case 'workspace.files.list': return this.fixtureApi.workspaceFiles?.list(request, signal)

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-web-react'
-import { SessionArchiveActiveError } from '@deepseek-ai/dsh-client-runtime/client'
+import { SessionArchiveActiveError, WorkspaceSessionsActiveError } from '@deepseek-ai/dsh-client-runtime/client'
 import type {
   SessionId, SessionListState, SessionSummary, WorkspaceId, WorkspaceListState, WorkspaceView,
 } from '@deepseek-ai/dsh-client-runtime/client'
@@ -83,6 +83,7 @@ function mount(overrides: Partial<WorkspaceBrowserProps> = {}) {
     renameWorkspace: vi.fn(async () => {}),
     deleteWorkspace: vi.fn(async () => {}),
     archiveSession: vi.fn(async () => {}),
+    archiveAllSessions: vi.fn(async () => []),
     unarchiveSession: vi.fn(async () => {}),
     pinSession: vi.fn(async () => {}),
     unpinSession: vi.fn(async () => {}),
@@ -427,6 +428,46 @@ describe('WorkspaceBrowser', () => {
     await act(async () => { await Promise.resolve() })
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('archives every session of a Workspace from its row menu; a running member surfaces as a counted alert', async () => {
+    const archiveAllSessions = vi.fn(async () => {
+      throw new WorkspaceSessionsActiveError([{ sessionId: sid('alpha-s'), activity: [{ kind: 'turn' }] }])
+    })
+    mount({
+      useSessions: hook(sessionState([summary('alpha-s', 1)])),
+      useWorkspaces: hook(workspaceState([workspace('alpha', ['alpha-s'])])),
+      archiveAllSessions,
+    })
+    fireEvent.click(screen.getByRole('button', { name: '工作区“alpha”的操作' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '归档所有会话' }))
+    expect(archiveAllSessions).toHaveBeenCalledExactlyOnceWith(wid('alpha'))
+    await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe('1 个会话仍有进行中的工作，未归档') })
+    // Nothing was archived: the row stays, and no stop dialog opens.
+    fireEvent.click(screen.getByText('alpha'))
+    expect(screen.getByText('alpha-s')).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('disables the Workspace archive-all row once every member is archived and surfaces other rejections verbatim', async () => {
+    const archiveAllSessions = vi.fn(async () => { throw new Error('archive all exploded') })
+    const b = mount({
+      useSessions: hook(sessionState([summary('alpha-s', 1)])),
+      useWorkspaces: hook(workspaceState([workspace('alpha', ['alpha-s'])])),
+      archiveAllSessions,
+    })
+    fireEvent.click(screen.getByRole('button', { name: '工作区“alpha”的操作' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '归档所有会话' }))
+    await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe('archive all exploded') })
+
+    // The archive-set echo leaves the Workspace row in place with its row disabled.
+    rerender(b, { useWorkspaces: hook(workspaceState([workspace('alpha', ['alpha-s'])], [sid('alpha-s')])) })
+    expect(screen.queryByText('alpha-s')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '工作区“alpha”的操作' }))
+    const disabled = screen.getByRole('menuitem', { name: '归档所有会话' })
+    expect((disabled as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(disabled)
+    expect(archiveAllSessions).toHaveBeenCalledOnce()
   })
 
   it('opens the stop-and-archive dialog listing the host-reported activities on an active refusal', async () => {

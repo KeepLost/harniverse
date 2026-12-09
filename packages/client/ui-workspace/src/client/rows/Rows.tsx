@@ -2,7 +2,8 @@
  * Workspace browser tree row components (figma Cell set 14:3080): pure presentational —
  * all data and callbacks arrive via props. Hover swaps (folder->chevron,
  * time->ellipsis, action buttons) are CSS-only. Row ... menus are visual-only
- * except workspace Rename/Delete and session Rename/Fork/reading mark/Archive;
+ * except workspace Rename/Archive all sessions/Delete and session
+ * Rename/Fork/reading mark/Archive;
  * the session and workspace hover cards are suppressed while a menu is open.
  */
 import { useState } from 'react'
@@ -111,8 +112,17 @@ export function ProjectRowItem({ group, onToggle, onCreate, actions, drag, t }: 
   group: GroupNode
   onToggle: () => void
   onCreate: () => void
-  /** Real-Workspace actions; absent for the ungrouped bucket (no menu shown). */
-  actions?: { rename: () => void; delete: () => void } | undefined
+  /**
+   * Real-Workspace actions; absent for the ungrouped bucket (no menu shown).
+   * `archiveAllSessions` archives every member in one Host write, and
+   * `archiveAllDisabled` is true once every member is archived.
+   */
+  actions?: {
+    rename: () => void
+    delete: () => void
+    archiveAllSessions: () => void
+    archiveAllDisabled: boolean
+  } | undefined
   /** Present only for real Workspace rows in the grouped view. */
   drag?: WorkspaceRowDragProps | undefined
   t: RowTranslate
@@ -124,6 +134,10 @@ export function ProjectRowItem({ group, onToggle, onCreate, actions, drag, t }: 
   const [menuOpen, setMenuOpen] = useState(false)
   const workspaceMenuItems = [
     { id: 'rename', label: t('rename'), icon: <IconEditOutline16 /> },
+    {
+      id: 'archiveAllSessions', label: t('menu.archiveAllSessions'), icon: <IconArchiveOutline20 size={16} />,
+      disabled: actions?.archiveAllDisabled === true,
+    },
     { id: 'delete', label: t('delete.workspace'), icon: <IconTrashOutline16 />, danger: true },
   ]
   const ownRow = (
@@ -161,9 +175,10 @@ export function ProjectRowItem({ group, onToggle, onCreate, actions, drag, t }: 
               setMenuOpen(false)
               // Unknown ids leave before the dispatch: a future menu row must
               // not inherit the destructive branch as an else fallback.
-              /* v8 ignore next -- workspaceMenuItems carries exactly these two rows today. */
-              if (id !== 'rename' && id !== 'delete') return
+              /* v8 ignore next -- workspaceMenuItems carries exactly these rows today. */
+              if (id !== 'rename' && id !== 'delete' && id !== 'archiveAllSessions') return
               if (id === 'rename') actions.rename()
+              else if (id === 'archiveAllSessions') actions.archiveAllSessions()
               else actions.delete()
             }}
             portal

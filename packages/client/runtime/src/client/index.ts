@@ -48,7 +48,7 @@ export type { SessionProvideChannelHost } from './sessions/provide.ts'
 export { createScope, scopeOf } from './agent-scope.ts'
 export type { AgentScopeHandle } from './agent-scope.ts'
 export {
-  DirectoryBrowseError, SessionArchiveActiveError, WorkspaceCreateError, WorkspaceRuntime,
+  DirectoryBrowseError, SessionArchiveActiveError, WorkspaceCreateError, WorkspaceRuntime, WorkspaceSessionsActiveError,
 } from './workspaces/service.ts'
 export { resolveWorkspacePath } from './workspaces/path.ts'
 export { ChangeFeed, WorkspaceFileWatchError } from './workspaces/change-feed.ts'

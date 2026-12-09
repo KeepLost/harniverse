@@ -278,7 +278,7 @@ describe('workspace browser rows', () => {
     }
     render(<ProjectRowItem
       group={group} onToggle={onToggle} onCreate={vi.fn()}
-      actions={{ rename: onRename, delete: onDelete }} t={t}
+      actions={{ rename: onRename, delete: onDelete, archiveAllSessions: vi.fn(), archiveAllDisabled: false }} t={t}
     />)
     fireEvent.click(screen.getByRole('button', { name: '工作区“Project”的操作' }))
     // Opening the menu neither toggles the group nor renames yet.
@@ -296,6 +296,36 @@ describe('workspace browser rows', () => {
     fireEvent.click(screen.getByRole('button', { name: '工作区“Project”的操作' }))
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('workspace row menu archives every session and disables the row once all are archived', () => {
+    const onArchiveAll = vi.fn()
+    const group: GroupNode = {
+      key: 'project', workspaceId: wid('project'), cwd: '/projects/project', createdAt: 0, label: 'Project',
+      sessionCount: 0, expanded: false, containsCurrent: false, sessions: [],
+    }
+    const actions = { rename: vi.fn(), delete: vi.fn(), archiveAllSessions: onArchiveAll, archiveAllDisabled: false }
+    const { rerender } = render(<ProjectRowItem
+      group={group} onToggle={vi.fn()} onCreate={vi.fn()} actions={actions} t={t}
+    />)
+    fireEvent.click(screen.getByRole('button', { name: '工作区“Project”的操作' }))
+    // The row sits between rename and the destructive delete.
+    expect(screen.getAllByRole('menuitem').map(item => item.textContent))
+      .toEqual(['重命名', '归档所有会话', '删除工作区'])
+    fireEvent.click(screen.getByRole('menuitem', { name: '归档所有会话' }))
+    expect(onArchiveAll).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('menu')).toBeNull()
+
+    // Once every member is archived the row stays visible but cannot run.
+    rerender(<ProjectRowItem
+      group={group} onToggle={vi.fn()} onCreate={vi.fn()}
+      actions={{ ...actions, archiveAllDisabled: true }} t={t}
+    />)
+    fireEvent.click(screen.getByRole('button', { name: '工作区“Project”的操作' }))
+    const disabled = screen.getByRole('menuitem', { name: '归档所有会话' })
+    expect((disabled as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(disabled)
+    expect(onArchiveAll).toHaveBeenCalledOnce()
   })
 
   it('workspace hover card shows its details and copies the full directory path', async () => {
