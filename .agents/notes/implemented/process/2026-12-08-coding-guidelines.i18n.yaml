@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/process/2026-12-08-coding-guidelines.md
-2026-12-08-coding-guidelines.md: 479dadfe2c1143387e85845bc3ff4fa0640e92cd
-2026-12-08-coding-guidelines.zh.md: 6e5c9252775ca372b5c07fda4f5a474856ccb08c
+2026-12-08-coding-guidelines.md: 3e1f9bd05c27b3753ad327ddaff688c6575011c3
+2026-12-08-coding-guidelines.zh.md: 70476abdf360b527f2a5465268145fdd26312e13

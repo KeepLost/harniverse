@@ -77,6 +77,7 @@ Real-API tests and demos read provider credentials and root `.env`; never commit
 - Brand opaque cross-boundary ids. Trust typed same-process values; validate parser/config, queued, model/tool JSON, durable/file, worker, process, and wire inputs.
 - Source and artifact planes never mix: static checks resolve `src`; built consumers declare their `lib/` dependency. Each package uses one compiler aggregate except `api/remotes`; repo-wide programs seed a Host or Client face.
 - An empty `catch` names what it swallows and why; keep its `try` to one statement. Do not comment on facts obvious from code. Prefer symmetry for parallel values.
+- Follow the [coding guidelines](docs/coding-guidelines.md) for rules that hold across features; review says whether each applies.
 - Tests describe behavior; change obsolete behavior with its tests. Non-trivial changes include an Agent Note; archives are frozen ([scope](.agents/notes/README.md#when-to-write-one)).
 - Non-trivial model-, protocol-, or user-visible changes update a keyless snapshot through a real composition; package/mock tests do not replace assembled behavior ([testing policy](docs/testing.md)).
 - Decide a tool's UI render intent with its design ([tool cookbook](docs/cookbook/adding-a-tool.md)). Plan unit, e2e, and snapshot evidence for capability seams and lifecycle/output changes.
