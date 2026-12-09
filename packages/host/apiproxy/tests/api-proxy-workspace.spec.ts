@@ -934,3 +934,101 @@ describe('workspace.pinSession / workspace.unpinSession', () => {
     })
   })
 })
+
+describe('workspace.archiveAllSessions', () => {
+  it('archives every unarchived member in one write, drops their pins, closes the idle Agents, and streams the set once', async () => {
+    const { api, ctx, root } = await harness()
+    const workspace = expectOk(await api.workspace.create(request({ path: stageDir(root, 'archive-all-home') }))).workspace
+    const first = SessionId('session-archive-all-first')
+    const second = SessionId('session-archive-all-second')
+    const earlier = SessionId('session-archive-all-earlier')
+    for (const sessionId of [first, second, earlier]) {
+      expectOk(await api.sessions.create(request({ workspaceId: workspace.workspaceId, sessionId })))
+    }
+    expectOk(await api.workspace.pinSession(request({ sessionId: first })))
+    expectOk(await api.workspace.archiveSession(request({ sessionId: earlier })))
+
+    const abort = new AbortController()
+    const stream: AsyncIterator<RpcRequest<HostFrame>> =
+      api.events.host(request({}), abort.signal)[Symbol.asyncIterator]()
+    const changed = nextHostFrame(stream)
+
+    // Workspace order is newest member first; the already archived member is
+    // not archived again and the pinned member loses its pin.
+    expect(expectOk(await api.workspace.archiveAllSessions(request({ workspaceId: workspace.workspaceId }))))
+      .toEqual({ archivedSessionIds: [earlier, second, first], newlyArchivedSessionIds: [second, first] })
+    expect(await changed).toMatchObject({
+      payload: { type: 'host/archived-sessions-changed', archivedSessionIds: [earlier, second, first] },
+    })
+
+    const listed = expectOk(await api.workspace.list(request({})))
+    expect(listed.archivedSessionIds).toEqual([earlier, second, first])
+    expect(listed.pinnedSessionIds).toEqual([])
+    // Accounting stays intact; the idle Agents are closed so the archive is cold.
+    expect(listed.items[0]?.sessionIds).toEqual([earlier, second, first])
+    expect(ctx.agents.get(first)).toBeUndefined()
+    expect(ctx.agents.get(second)).toBeUndefined()
+
+    // Every member is archived: the repeat archives nothing.
+    expect(expectOk(await api.workspace.archiveAllSessions(request({ workspaceId: workspace.workspaceId }))))
+      .toEqual({ archivedSessionIds: [earlier, second, first], newlyArchivedSessionIds: [] })
+
+    const missing = await api.workspace.archiveAllSessions(request({ workspaceId: 'workspace-ghost' as WorkspaceId }))
+    expect(missing.result).toMatchObject({
+      ok: false,
+      error: { code: 'workspace-not-found', details: { workspaceId: 'workspace-ghost' } },
+    })
+    abort.abort()
+  })
+
+  it('refuses without writing while any member runs, naming every active member', async () => {
+    const { api, ctx, root } = await harness()
+    const workspace = expectOk(await api.workspace.create(request({ path: stageDir(root, 'archive-all-active') }))).workspace
+    const quiet = SessionId('session-archive-all-quiet')
+    const busy = SessionId('session-archive-all-busy')
+    for (const sessionId of [quiet, busy]) {
+      expectOk(await api.sessions.create(request({ workspaceId: workspace.workspaceId, sessionId })))
+    }
+    const agent = ctx.agents.get(busy)
+    if (agent === undefined) throw new Error('test session did not publish an Agent')
+    ;(agent as unknown as { status: 'idle' | 'running' }).status = 'running'
+
+    const response = await api.workspace.archiveAllSessions(request({ workspaceId: workspace.workspaceId }))
+
+    // The turn-family provider reports the running turn as the activity that
+    // keeps the whole Workspace out of the archive; the quiet member is not named.
+    expect(response.result).toMatchObject({
+      ok: false,
+      error: {
+        code: 'workspace/sessions-active',
+        details: { workspaceId: workspace.workspaceId, sessions: [{ sessionId: busy, activity: [{ kind: 'turn' }] }] },
+      },
+    })
+    const listed = expectOk(await api.workspace.list(request({})))
+    expect(listed.archivedSessionIds).toEqual([])
+    expect(listed.items[0]?.sessionIds).toEqual([busy, quiet])
+    expect(ctx.agents.get(quiet)).toBeDefined()
+  })
+
+  it('reports a storage failure without archiving anything', async () => {
+    const { api, ctx, storageDomain, root } = await harness()
+    const workspace = expectOk(await api.workspace.create(request({ path: stageDir(root, 'archive-all-storage') }))).workspace
+    const sessionId = SessionId('session-archive-all-storage')
+    expectOk(await api.sessions.create(request({ workspaceId: workspace.workspaceId, sessionId })))
+    const domain = storageDomain.get('workspace')
+    if (domain === undefined) throw new Error('workspace domain is not open')
+    vi.spyOn(domain.global, 'set').mockRejectedValueOnce(new Error('simulated archive set failure'))
+
+    const failed = await api.workspace.archiveAllSessions(request({ workspaceId: workspace.workspaceId }))
+
+    expect(failed.result).toMatchObject({
+      ok: false,
+      error: {
+        code: 'internal',
+        message: `failed to archive the sessions of workspace "${workspace.workspaceId}": Error: simulated archive set failure`,
+      },
+    })
+
+    expect(ctx.workspaceRegistry.archivedSessionIds).toEqual([])
+  })
+})

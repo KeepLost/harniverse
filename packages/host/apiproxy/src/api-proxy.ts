@@ -47,7 +47,7 @@ import type { SubagentListEntry as CatalogSubagentListEntry } from '@deepseek-ai
 import type { SessionActivity, Workspace, WorkspaceRecord } from '@deepseek-ai/dsh-workspace'
 import {
   workspaceDomainState, workspaceRecord, WorkspaceId as brandWorkspaceId,
-  WorkspaceActiveSessionError, WorkspaceArchivedSessionPinError, WorkspaceMoveInvalidError,
+  WorkspaceActiveSessionError, WorkspaceActiveSessionsError, WorkspaceArchivedSessionPinError, WorkspaceMoveInvalidError,
   WorkspaceOrderInvalidError, WorkspaceUnknownSessionError,
 } from '@deepseek-ai/dsh-workspace'
 
@@ -5416,6 +5416,43 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           })
         }
         return ok(request, { archivedSessionIds: [...ctx.workspaceRegistry.archivedSessionIds] })
+      },
+
+      async archiveAllSessions(request) {
+        const { workspaceId } = request.payload
+        let archived: readonly SessionId[]
+        try {
+          const result = await ctx.workspaceRegistry.archiveAllSessions(brandWorkspaceId(workspaceId))
+          if (result === undefined) return workspaceNotFound(request, workspaceId)
+          archived = result
+        } catch (error: unknown) {
+          if (error instanceof WorkspaceActiveSessionsError) {
+            return err(request, {
+              code: 'workspace/sessions-active',
+              message: error.message,
+              details: {
+                workspaceId,
+                sessions: error.sessions.map(session => ({
+                  sessionId: session.sessionId,
+                  activity: session.activity.map(sessionActivityView),
+                })),
+              },
+            })
+          }
+          return err(request, {
+            code: 'internal',
+            message: `failed to archive the sessions of workspace "${workspaceId}": ${String(error)}`,
+            details: {},
+          })
+        }
+        // The registry wrote every member in one durable write; the idle
+        // Agents of the archived sessions close through the same sweep
+        // workspace.list runs, so the rows go cold together.
+        await closeArchivedAgents()
+        return ok(request, {
+          archivedSessionIds: [...ctx.workspaceRegistry.archivedSessionIds],
+          newlyArchivedSessionIds: [...archived],
+        })
       },
 
       async pinSession(request) {

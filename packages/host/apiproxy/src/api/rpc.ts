@@ -58,6 +58,11 @@ export interface RpcErrorDetailsMap {
   'workspace-invalid-path': { path: string }
   'workspace-name-conflict': { name: string }
   'workspace-move-invalid': { workspaceId: string; sessionId: SessionId; beforeSessionId?: SessionId }
+  /** At least one of the Workspace's unarchived sessions still runs work; nothing was archived. */
+  'workspace/sessions-active': {
+    workspaceId: string
+    sessions: { sessionId: SessionId; activity: import('./workspace.ts').SessionActivityView[] }[]
+  }
   'workspace-path-invalid': { workspaceId: string; path: string }
   'workspace-entry-not-found': { workspaceId: string; path: string }
   'workspace-entry-not-readable': { workspaceId: string; path: string }
@@ -250,6 +255,7 @@ export type RpcErrorCode = keyof RpcErrorDetailsMap
  * and {@link rpcErrorSchema} branch parity at runtime.
  */
 export const RPC_ERROR_CODES = [
+  'workspace/sessions-active',
   'workspace-search-failed',
   'workspace-entry-stalled',
   'workspace-root-stalled',

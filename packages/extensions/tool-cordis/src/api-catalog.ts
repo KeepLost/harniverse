@@ -4388,6 +4388,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'resolution after durability and, with `stopActivity`, after every stop request was issued.',
       },
       {
+        signature: 'archiveAllSessions(workspaceId: WorkspaceId): Promise<readonly SessionId[] | undefined>',
+        description: 'Archive every unarchived session the Workspace accounts, in one durable write that also drops those sessions\' pins. Archived members, the Workspace itself, and every accounting slot stay as they are, so each session can be unarchived individually back to its position. The `workspace/session-activity` waterfall is asked once per candidate; when any candidate is active the call rejects with WorkspaceActiveSessionsError and writes nothing. A later Workspace deletion leaves the archive set unchanged.',
+        parameters: [{ name: 'workspaceId', description: 'The Workspace whose sessions are archived.' }],
+        returns: 'the newly archived session ids in Workspace order (empty when none remained), or `undefined` when no Workspace has that id.',
+      },
+      {
         signature: 'unarchiveSession(sessionId: SessionId): Promise<void>',
         description: 'Remove one Session from the registry-global archive set. The operation is idempotent so a stale browser can safely repair its archive projection.',
         parameters: [{ name: 'sessionId', description: 'The Session to make visible again.' }],
@@ -7577,7 +7583,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'RpcErrorDetailsMap',
-    declaration: 'export interface RpcErrorDetailsMap {\n    \'authentication-principal-mismatch\': {};\n    \'bad-request\': {\n        issues: ZodIssue[];\n    };\n    \'cancelled\': {};\n    \'session-not-found\': {\n        sessionId: SessionId;\n    };\n    \'model-unavailable\': {\n        provider: string;\n        model: string;\n    };\n    \'model-not-allowed\': {\n        profileId: string;\n    };\n    \'session-conflict\': {\n        sessionId: SessionId;\n        requestedCwd: string;\n        existingCwd?: string;\n    };\n    \'session-has-children\': {\n        sessionId: SessionId;\n        childSessionIds: SessionId[];\n    };\n    \'invalid-time-zone\': {\n        value: string;\n    };\n    \'workspace-attach-failed\': {\n        sessionId: SessionId;\n        workspaceId: string;\n    };\n    \'workspace-not-found\': {\n        workspaceId: string;\n    };\n    \'workspace-invalid-path\': {\n        path: string;\n    };\n    \'workspace-name-conflict\': {\n        name: string;\n    };\n    \'workspace-move-invalid\': {\n        workspaceId: string;\n        sessionId: SessionId;\n        beforeSessionId?: SessionId;\n    };\n    \'workspace-path-invalid\': {\n        workspaceId: string;\n        path: string;\n    };\n    \'workspace-entry-not-found\': {\n        workspaceId: string;\n        path: string;\n    };\n    \'workspace-entry-not-readable\': {\n        workspaceId: string;\n        path: string;\n    };\n    \'workspace-entry-type-invalid\': {\n        workspaceId: string;\n        path: string;\n    };\n    \'workspace-file-binary\': {\n        workspaceId /* …truncated — full shape in source */',
+    declaration: 'export interface RpcErrorDetailsMap {\n    \'authentication-principal-mismatch\': {};\n    \'bad-request\': {\n        issues: ZodIssue[];\n    };\n    \'cancelled\': {};\n    \'session-not-found\': {\n        sessionId: SessionId;\n    };\n    \'model-unavailable\': {\n        provider: string;\n        model: string;\n    };\n    \'model-not-allowed\': {\n        profileId: string;\n    };\n    \'session-conflict\': {\n        sessionId: SessionId;\n        requestedCwd: string;\n        existingCwd?: string;\n    };\n    \'session-has-children\': {\n        sessionId: SessionId;\n        childSessionIds: SessionId[];\n    };\n    \'invalid-time-zone\': {\n        value: string;\n    };\n    \'workspace-attach-failed\': {\n        sessionId: SessionId;\n        workspaceId: string;\n    };\n    \'workspace-not-found\': {\n        workspaceId: string;\n    };\n    \'workspace-invalid-path\': {\n        path: string;\n    };\n    \'workspace-name-conflict\': {\n        name: string;\n    };\n    \'workspace-move-invalid\': {\n        workspaceId: string;\n        sessionId: SessionId;\n        beforeSessionId?: SessionId;\n    };\n    \'workspace/sessions-active\': {\n        workspaceId: string;\n        sessions: {\n            sessionId: SessionId;\n            activity: import(\'./workspace.ts\').SessionActivityView[];\n        }[];\n    };\n    \'workspace-path-invalid\': {\n        workspaceId: string;\n        path: string;\n    };\n    \'workspace-entry-not-found\': {\n        workspaceId: string;\n        path: string;\n    };\n    \'workspace-entry-not-readable\' /* …truncated — full shape in source */',
   },
   {
     name: 'RpcId',
@@ -7762,6 +7768,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionActivityRequest',
     declaration: 'export interface SessionActivityRequest {\n    readonly sessionId: SessionId;\n}',
+  },
+  {
+    name: 'SessionActivityView',
+    declaration: 'export interface SessionActivityView {\n    kind: string;\n    items?: {\n        id: string;\n        label?: string;\n    }[];\n}',
   },
   {
     name: 'SessionAvailability',
