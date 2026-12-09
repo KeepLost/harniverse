@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import type { Duplex } from 'node:stream'
+import type { Duplex, Readable, Writable } from 'node:stream'
 import { it } from 'vitest'
 
 type Variant = 'hot' | 'idle' | 'yield' | 'blocking' | 'marker' | 'sync'
@@ -36,13 +36,16 @@ async function round(variant: Variant): Promise<string> {
   const child = spawn(process.execPath, ['--input-type=module', '--eval', source(variant)], {
     stdio: ['ignore', 'ignore', 'pipe', 'ignore', 'ignore', 'ignore', 'ignore', 'overlapped'], env: {},
   })
-  const control = child.stdio[7] as Duplex
+  // Node's type declaration names only the first five descriptor slots.
+  const streams = child.stdio as ReadonlyArray<Readable | Writable | null | undefined>
+  const control = streams[7] as Duplex | undefined
+  if (!control) throw new Error('expected the overlapped control pipe')
   control.setEncoding('utf8')
   let text = ''
   let sent = false
   let marker = false
   const errors: string[] = []
-  child.stderr.on('data', (chunk: Buffer) => {
+  child.stderr?.on('data', (chunk: Buffer) => {
     if (chunk.includes('passed')) marker = true
   })
   const done = Promise.withResolvers<string>()
