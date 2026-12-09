@@ -10,7 +10,10 @@ import { describe, expect, it } from 'vitest'
 const repositoryRoot = fileURLToPath(new URL('..', import.meta.url))
 const oxlintCli = fileURLToPath(new URL('../node_modules/oxlint/bin/oxlint', import.meta.url))
 const tsxCli = fileURLToPath(new URL('../node_modules/tsx/dist/cli.mjs', import.meta.url))
-const subprocessTestTimeoutMs = process.platform === 'win32' ? 600_000 : 20_000
+// Type-aware Oxlint loads the repository aggregates. On a hosted macOS runner the slowest of
+// these probes takes about ten seconds while the lane is quiet, and the Sandbox workflow runs the
+// whole unit suite on that platform under load.
+const subprocessTestTimeoutMs = process.platform === 'darwin' ? 60_000 : process.platform === 'win32' ? 600_000 : 20_000
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
