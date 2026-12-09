@@ -27,6 +27,7 @@ import type {
 import SessionStore, { Session, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {
   SummarizationInput,
@@ -107,6 +108,7 @@ async function loopHarness(): Promise<LoopHarness> {
   await ctx.plugin(CompactionBasicInvariant)
   await ctx.plugin(AgentLoop, { agents: [] })
   await ctx.plugin(TokenMeter)
+  await ctx.plugin(SessionProjectionRegistry)
   const adapter = new TextAdapter()
   ctx.llm.registerAdapter([MODEL], adapter)
   const compact = new GatedCompactionEngine(ctx, { auto: false })
@@ -222,6 +224,7 @@ function detachedService(): { ctx: Context; compact: GatedCompactionEngine; flus
   void new LlmRuntime(ctx)
   void new SessionStore(ctx)
   void new TokenMeter(ctx)
+  void new SessionProjectionRegistry(ctx)
   ctx.llm.registerAdapter([MODEL], new TextAdapter())
   let flushes = 0
   vi.spyOn(ctx.sessions, 'flush').mockImplementation(() => {

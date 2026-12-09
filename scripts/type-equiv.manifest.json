@@ -1101,6 +1101,16 @@
     },
     {
       "doc": "docs/subsystems/session-projection.md",
+      "symbol": "HostProjection",
+      "source": "packages/session/session-projection/src/index.ts"
+    },
+    {
+      "doc": "docs/subsystems/session-projection.md",
+      "symbol": "HostProjectionDefinition",
+      "source": "packages/session/session-projection/src/index.ts"
+    },
+    {
+      "doc": "docs/subsystems/session-projection.md",
       "symbol": "ProjectionChangeListener",
       "source": "packages/session/session-projection/src/index.ts"
     },

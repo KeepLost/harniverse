@@ -9,8 +9,9 @@ Session-projection Service Definition and drive registry. It owns `ctx.sessionPr
 ### Public API
 
 - `ctx.sessionProjections.register(definition): () => void` Register one domain's unit. Duplicate keys and invalid `stateVersion` throw; the registration is an effect on the calling fiber, so an unloaded domain plugin's key (with its cached cells) disappears from subsequent drives and snapshots — clients read that as capability absence.
+- `ctx.sessionProjections.registerHost(definition): HostProjection<S>` Register one host-only unit: the same drive, lazy fold and checkpoint rows, for state only host plugins read. Nothing of it reaches a snapshot, a summary row, the change feed or a restored client value. The returned face reads the state at a Session's current cursor — events no drive delivered are folded first — and stops working once the registration is released. A key is never shared between a client unit and a host-only unit; that attempt throws.
 - `ctx.sessionProjections.onChanged(listener): () => void` Subscribe to the change feed: one call per unit whose raw view changed by `Object.is`, per committed event, carrying the schema-validated view and the causing seq. Effect-tied like `register`.
-- `ctx.sessionProjections.snapshot(session): ProjectionSnapshot` One consistent synchronous cut over every registered unit — `{ asOfSeq, values }` with `asOfSeq` = the seq of the last event every value reflects (`-1` for an empty log).
+- `ctx.sessionProjections.snapshot(session): ProjectionSnapshot` One consistent synchronous cut over every registered client unit — a host-only unit contributes no value — `{ asOfSeq, values }` with `asOfSeq` = the seq of the last event every value reflects (`-1` for an empty log).
 - `ctx.sessionProjections.hydrate(session, checkpoint, events, baseSeq): ProjectionSnapshot` Validate a persisted checkpoint and fold only its forward tail into a live Session. Invalid nonzero-base rows are rejected as a cache miss, never silently initialized from an incomplete window.
 
 ### Key Types
@@ -25,7 +26,7 @@ Session-projection Service Definition and drive registry. It owns `ctx.sessionPr
 - **Whole-value event rule (load-bearing).** A state-carrying log event MUST carry the complete post-change state, never a bare delta — it keeps every transition trivially cheap and every served value self-describing (last-wins for consumers).
 - **Synchronous unit discipline.** `init`/`apply`/`view` MUST be synchronous; carriers read `snapshot()` in the same tick as their page slice, which is what makes `asOfSeq` one consistent cut. An accidentally-async `view` returns a Promise, which fails the boundary `schema.parse` loudly.
 - **State is plain JSON, `stateVersion` is its invalidation anchor.** The persisted projection cache stores `(sessionId, key, ver, seq, val)` rows; bump `stateVersion` whenever the state shape or the fold semantics change so stale rows are discarded instead of forward-applied into garbage.
-- **No wire vocabulary here.** The registry exposes only the change feed and the snapshot read face; carriers (api-proxy) mint their own frames (`session/projection`) and blocks from them.
+- **No wire vocabulary here.** The registry exposes only the change feed, the snapshot read face and the host-only read face; carriers (api-proxy) mint their own frames (`session/projection`) and blocks from them.
 - **Optional capability.** Domain plugins register under `ctx.inject(['sessionProjections'], …)` so headless assemblies without the registry stay unaffected; carriers use `ctx.get('sessionProjections')` and omit their block/frames entirely when the registry is absent.
 
 ## Role

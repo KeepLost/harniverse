@@ -14,6 +14,7 @@ import * as AgentInvariant from '@deepseek-ai/dsh-agent/invariant'
 import * as AgentLoopInvariant from '@deepseek-ai/dsh-agent-loop/invariant'
 import { BasicCompactionEngine } from '@deepseek-ai/dsh-compaction-basic'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import * as LlmRetry from '@deepseek-ai/dsh-llm-retry'
 import { Session, SessionId, type SessionEvent, type SurfaceEvent } from '@deepseek-ai/dsh-session'
 
@@ -163,6 +164,7 @@ async function harness(toolSteps: number): Promise<{ ctx: Context; compact: Repr
   await mountInvariants(ctx)
   await ctx.plugin(AgentLoop, { agents: [] })
   await ctx.plugin(TokenMeter)
+  await ctx.plugin(SessionProjectionRegistry)
   ctx.llm.registerAdapter(['mock'], new StepwiseToolAdapter(toolSteps))
   ctx.tools.register(defineContentToolFixture({
     name: 'work',
@@ -238,6 +240,7 @@ describe('CBR-001: a real-loop checkpoint is a valid boundary on both sides', ()
     await mountInvariants(ctx)
     await ctx.plugin(AgentLoop, { agents: [] })
     await ctx.plugin(TokenMeter)
+    await ctx.plugin(SessionProjectionRegistry)
     ctx.llm.registerAdapter(['mock'], new StepwiseToolAdapter(0))
     const compact = new BlockingCompactionEngine(ctx, {
       auto: true,
@@ -371,6 +374,7 @@ describe('context-overflow recovery across the real loop and compaction-basic', 
       await mountInvariants(ctx)
       await ctx.plugin(AgentLoop, { agents: [] })
       await ctx.plugin(TokenMeter)
+      await ctx.plugin(SessionProjectionRegistry)
       ctx.llm.registerAdapter(['mock'], adapter)
       ctx.on('agent/request', async (_payload, next) => ({
         ...await next(), provider: 'mock', model: 'mock',
@@ -450,6 +454,7 @@ describe('context-overflow recovery across the real loop and compaction-basic', 
     await ctx.plugin(LlmRetry)
     await ctx.plugin(AgentLoop, { agents: [] })
     await ctx.plugin(TokenMeter)
+    await ctx.plugin(SessionProjectionRegistry)
     ctx.llm.registerAdapter(['mock'], adapter)
     await ctx.plugin(BasicCompactionEngine, {
       thresholdRatio: 1,

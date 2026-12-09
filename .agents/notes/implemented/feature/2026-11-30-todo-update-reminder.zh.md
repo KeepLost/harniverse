@@ -34,7 +34,7 @@ Status: implemented
 
 每一项偏差都源于本树持有而上游没有的约定，或是对本树没有对应机制的上游产物的省略。
 
-- **经恒定视图实现的仅限宿主单元。** 本树的 [`SessionProjectionRegistry`](../../../../packages/session/session-projection/src/index.ts) 没有仅限宿主的单元种类：每个单元都声明一个 `SessionProjectionMap` 键和一个 `view`，注册表把每个变化的视图发布到 `session/projection` 推送帧。因此该单元在 [types.ts](../../../../packages/todo/tool-todo/src/types.ts) 中声明 `todoReminder: undefined`，让 `view` 返回常量 `undefined`（注册表针对仅内部状态变化的稳定引用规则），并退出摘要行。没有任何帧携带该键，序列化后的投影块省略它，客户端把它读作能力缺席。listener 通过注册表的 `checkpoint` 面读回折叠后的状态。当注册表获得上游的仅限宿主单元与 `handle.stateOf` 时，该键、wire schema 与 checkpoint 读取都收敛为那一形态。
+- **host-only 单元。** 调度以注册表的 `registerHost()` 注册，并通过它返回的读取面读回（[host-only 单元](../architecture/2026-12-08-host-only-session-projection-units.md)）：没有 `SessionProjectionMap` 键，也没有 wire schema，不进入任何快照或摘要行，并以读取实时状态取代会克隆的 `checkpoint` 面。
 - **经校验的持久化调度。** 本树的注册表在恢复持久化检查点行时不做校验，而上游在恢复时用 `stateSchema` 校验。listener 在使用前按调度 schema 校验该行；不可读的行会解除提醒，直到下一次 `todo/write` 替换它，因为提醒只是建议，绝不能让步骤失败。
 - **可选 seam。** 上游把 `sessionProjections` 作为必需注入；本树保持 `inject = ['tools']`，并像 `todos` 单元已经做的那样，在 `ctx.inject(['sessionProjections', 'tools'])` 下挂载提醒，因此没有注册表的组合即使启用提醒也不会为它注册任何内容。
 - **显式的 source 类型。** 上游把该 source 类型定为 `{ kind: 'todo-reminder' } & ContextFormed`；本树用独立接口及其具体形式为每个 source 命名，因此 `TodoReminderSource` 声明 `form: 'snapshot'` 与 `sections`。

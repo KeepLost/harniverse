@@ -84,6 +84,46 @@ export interface ProjectionDefinition<K extends keyof SessionProjectionMap, S> {
 }
 
 /**
+ * One host-only unit: the same eager drive, lazy fold and checkpoint rows as
+ * any unit, for state only host plugins read. Nothing of it reaches a
+ * snapshot, a summary row or the change feed.
+ */
+export interface HostProjectionDefinition<S> {
+  /** Names the unit's checkpoint rows and its host reads; no client sees it. */
+  key: string
+  /**
+   * State for the empty log.
+   * @returns the initial state.
+   */
+  init(): S
+  /**
+   * Pure transition: previous state + one committed event → next state. A
+   * unit uninterested in an event MUST return the same state reference.
+   * @param state - the state covering all prior events.
+   * @param event - the next committed session event.
+   * @returns the next state (same reference when the event is not the unit's).
+   */
+  apply(state: S, event: SessionEvent): S
+  /** Persisted-cache invalidation version; see {@link ProjectionDefinition.stateVersion}. */
+  stateVersion: number
+}
+
+/** Read face of one registered host-only unit. */
+export interface HostProjection<S> {
+  /**
+   * The unit's state covering every event the session has committed so far,
+   * folded from `init` over the in-memory log on first read. The value is
+   * live: treat it as immutable.
+   * @param session - the session whose state is read.
+   * @returns the state at the session's current cursor.
+   * @throws when the unit is no longer registered.
+   */
+  stateOf(session: Session): S
+  /** Unregister this registration; the read stops working once the last registrant leaves. */
+  dispose(): void
+}
+
+/**
  * Change-feed listener: one unit's raw `view` result changed by `Object.is`
  * for one session. `value` is the schema-validated output; `seq` is the
  * unit's watermark at emission (the seq of the event that caused the
@@ -97,7 +137,7 @@ export type ProjectionChangeListener = (
 ) => void
 
 /**
- * One consistent read cut over every registered unit for one session.
+ * One consistent read cut over every registered client unit for one session.
  * `asOfSeq` is the shared watermark — the seq of the last event every value
  * reflects (`-1` for an empty log, mirroring `session/subscribed.lastSeq`).
  */
@@ -128,15 +168,21 @@ export interface ProjectionCheckpointRow {
 /** Checkpoint rows keyed by projection key (one session's persisted cache value). */
 export type ProjectionCheckpoint = Record<string, ProjectionCheckpointRow>
 
-/** Type-erased unit view the drive machinery works with (the registration contract already proved the typed form). */
+/** Type-erased client view: what the drive validates, publishes and feeds (the registration contract already proved the typed form). */
+interface ErasedWire {
+  schema: { parse(value: unknown): unknown }
+  view(state: unknown): unknown
+  summary: boolean
+}
+
+/** Type-erased unit the drive machinery works with. */
 interface ErasedDefinition {
   key: string
-  schema: { parse(value: unknown): unknown }
+  /** `undefined` for a host-only unit: driven and checkpointed, never published. */
+  wire: ErasedWire | undefined
   init(): unknown
   apply(state: unknown, event: SessionEvent): unknown
-  view(state: unknown): unknown
   stateVersion: number
-  summary?: boolean
 }
 
 /** Per-session per-unit watermark and fixed live-drive view buffer. */
@@ -207,11 +253,50 @@ export class SessionProjectionRegistry extends Service {
    * @returns the exact disposer that unregisters this unit.
    */
   register<K extends keyof SessionProjectionMap, S>(definition: ProjectionDefinition<K, S>): () => void {
+    return this.install({
+      key: definition.key,
+      wire: {
+        schema: definition.schema,
+        view: (state): unknown => definition.view(state as S),
+        summary: definition.summary !== false,
+      },
+      init: (): S => definition.init(),
+      apply: (state, event): S => definition.apply(state as S, event),
+      stateVersion: definition.stateVersion,
+    })
+  }
+
+  /**
+   * Register one host-only unit. It is driven, folded and checkpointed like
+   * any unit, its state is read through the returned face, and no snapshot,
+   * summary row or change feed carries it. The registration is an effect on
+   * the calling context's fiber, shared and counted like any unit's.
+   * @param definition - key, pure unit functions, and stateVersion.
+   * @returns the read face of the unit.
+   */
+  registerHost<S>(definition: HostProjectionDefinition<S>): HostProjection<S> {
+    const dispose = this.install({
+      key: definition.key,
+      wire: undefined,
+      init: (): S => definition.init(),
+      apply: (state, event): S => definition.apply(state as S, event),
+      stateVersion: definition.stateVersion,
+    })
+    return {
+      stateOf: session => this.stateOf(definition.key, session) as S,
+      dispose: () => {
+        dispose()
+      },
+    }
+  }
+
+  /** Share or add one unit's registration; the disposer rides the calling fiber. */
+  private install(definition: ErasedDefinition): () => void {
     if (!Number.isSafeInteger(definition.stateVersion) || definition.stateVersion < 0) {
       throw new Error(`session projection ${JSON.stringify(definition.key)} stateVersion must be a non-negative integer, got ${String(definition.stateVersion)}`)
     }
     const dispose = this.ctx.effect(function* (this: SessionProjectionRegistry) {
-      const key = definition.key as string
+      const key = definition.key
       const existing = this.registrations.get(key)
       if (existing === undefined) {
         this.registrations.set(key, { def: definition, cells: new WeakMap(), refs: 1 })
@@ -222,6 +307,9 @@ export class SessionProjectionRegistry extends Service {
         // is functions, which no runtime comparison can tell apart.
         if (existing.def.stateVersion !== definition.stateVersion) {
           throw new Error(`session projection key ${JSON.stringify(key)} is already registered at stateVersion ${String(existing.def.stateVersion)}; refusing to share it with stateVersion ${String(definition.stateVersion)}`)
+        }
+        if ((existing.def.wire === undefined) !== (definition.wire === undefined)) {
+          throw new Error(`session projection key ${JSON.stringify(key)} is already registered as a ${existing.def.wire === undefined ? 'host-only' : 'client'} unit; refusing to share it with a ${definition.wire === undefined ? 'host-only' : 'client'} unit`)
         }
         existing.refs += 1
       }
@@ -237,6 +325,26 @@ export class SessionProjectionRegistry extends Service {
   }
 
   /**
+   * The live state of one registered unit at a session's current cursor; a
+   * released key has nothing to read. Events the eager drive never delivered —
+   * a Session appended outside a SessionStore — are folded before the read.
+   */
+  private stateOf(key: string, session: Session): unknown {
+    const registration = this.registrations.get(key)
+    if (registration === undefined) {
+      throw new Error(`session projection ${JSON.stringify(key)} is no longer registered`)
+    }
+    const cell = this.cellFor(registration, session)
+    if (session.seq - 1 > cell.observedSeq) {
+      for (const event of session.events) {
+        if (event.seq > cell.observedSeq) cell.state = registration.def.apply(cell.state, event)
+      }
+      cell.observedSeq = session.seq - 1
+    }
+    return cell.state
+  }
+
+  /**
    * Keys a summary row may carry: every registered key whose definition does
    * not opt out with `summary: false` (the heavy list-shaped values stay off
    * the `session.list` / `subagent.history` wire; every open face keeps
@@ -247,7 +355,7 @@ export class SessionProjectionRegistry extends Service {
   summaryKeys(): ReadonlySet<string> {
     const keys = new Set<string>()
     for (const registration of this.registrations.values()) {
-      if (registration.def.summary !== false) keys.add(registration.def.key)
+      if (registration.def.wire?.summary === true) keys.add(registration.def.key)
     }
     return keys
   }
@@ -269,18 +377,21 @@ export class SessionProjectionRegistry extends Service {
   }
 
   /**
-   * One consistent cut over every registered unit for one session, read from
-   * the watermark cache (missing cells fold lazily over the in-memory log).
-   * Fully synchronous — every value and `asOfSeq` reflect the same log
-   * position. Each value passes its unit's schema before leaving.
+   * One consistent cut over every registered client unit for one session,
+   * read from the watermark cache (missing cells fold lazily over the
+   * in-memory log). Fully synchronous — every value and `asOfSeq` reflect the
+   * same log position. Each value passes its unit's schema before leaving.
+   * A host-only unit contributes no value and is not folded by this read.
    * @param session - the session whose projection values are read.
-   * @returns the snapshot; `values` is empty when no unit is registered.
+   * @returns the snapshot; `values` is empty when no client unit is registered.
    */
   snapshot(session: Session): ProjectionSnapshot {
     const values: Record<string, unknown> = {}
     for (const registration of this.registrations.values()) {
+      const wire = registration.def.wire
+      if (wire === undefined) continue
       const cell = this.cellFor(registration, session)
-      values[registration.def.key] = registration.def.schema.parse(registration.def.view(cell.state))
+      values[registration.def.key] = wire.schema.parse(wire.view(cell.state))
     }
     return { asOfSeq: session.seq - 1, values: values }
   }
@@ -342,9 +453,9 @@ export class SessionProjectionRegistry extends Service {
 
   /**
    * View a checkpoint's rows without any log read: for every registered
-   * unit whose row's `ver` matches, serve the schema-validated
-   * `view` of the stored state; mismatched or absent rows leave their key
-   * absent (a cold or listing consumer treats it as not-yet-available and a
+   * client unit whose row's `ver` matches, serve the schema-validated
+   * `view` of the stored state; a host-only unit, a mismatched row or an
+   * absent row leaves its key absent (a cold or listing consumer treats it as not-yet-available and a
    * fuller read path refolds it). The zero-I/O rung of the read ladder —
    * values are as stale as their rows, never wrong.
    * @param checkpoint - persisted rows for one session (possibly stale or empty).
@@ -354,9 +465,10 @@ export class SessionProjectionRegistry extends Service {
     const values: Record<string, unknown> = {}
     for (const registration of this.registrations.values()) {
       const def = registration.def
+      const wire = def.wire
       const row = checkpoint[def.key]
-      if (row === undefined || row.ver !== def.stateVersion) continue
-      values[def.key] = def.schema.parse(def.view(row.val))
+      if (wire === undefined || row === undefined || row.ver !== def.stateVersion) continue
+      values[def.key] = wire.schema.parse(wire.view(row.val))
     }
     return values
   }
@@ -368,7 +480,8 @@ export class SessionProjectionRegistry extends Service {
    * Call with the events returned by a persistence
    * `readFrom(id, restoreFloor(checkpoint))` and that same floor as
    * `baseSeq`; the floor's one-below anchor makes the supplied end honest,
-   * so a shrunk log is detected here. A row is usable iff its
+   * so a shrunk log is detected here. A host-only unit folds and refreshes
+   * its row but contributes no value. A row is usable iff its
    * `ver` matches the live unit's `stateVersion`, it does not predate `baseSeq`
    * (`seq >= baseSeq - 1`), and it does not claim events past the
    * supplied end (`seq <= endSeq`); an unusable row is discarded
@@ -406,7 +519,7 @@ export class SessionProjectionRegistry extends Service {
       for (const event of events) {
         if (event.seq > from) state = def.apply(state, event)
       }
-      values[def.key] = def.schema.parse(def.view(state))
+      if (def.wire !== undefined) values[def.key] = def.wire.schema.parse(def.wire.view(state))
       refreshed[def.key] = { ver: def.stateVersion, seq: endSeq, val: state }
     }
     return {
@@ -482,13 +595,14 @@ export class SessionProjectionRegistry extends Service {
       const changed = !Object.is(next, previousState)
       cell.state = next
       cell.observedSeq = event.seq
-      if (changed) {
+      const wire = registration.def.wire
+      if (changed && wire !== undefined) {
         const views = cell.views
         views[0] = views[1]
         if (this.listeners.size > 0) {
-          views[1] = registration.def.view(next)
+          views[1] = wire.view(next)
           if (!Object.is(views[0], views[1])) {
-            const value = registration.def.schema.parse(views[1])
+            const value = wire.schema.parse(views[1])
             for (const listener of this.listeners) {
               listener(session, registration.def.key as Extract<keyof SessionProjectionMap, string>, value, event.seq)
             }

@@ -20,13 +20,5 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
      * carries the complete replacement list, so the fold is last-wins.
      */
     todos: TodoItem[] | null
-    /**
-     * Host-only reminder schedule (the unfinished list plus the assistant
-     * messages counted since the last write or reminder). The key exists so the
-     * unit can fold on the registry; its wire value is always `undefined`, so no
-     * `session/projection` frame or summary row carries it, serialized projection
-     * blocks omit it, and clients read it as capability absence.
-     */
-    todoReminder: undefined
   }
 }

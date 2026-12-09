@@ -7,7 +7,7 @@ Harniverse welcomes issue reports, documentation corrections, plugin experiments
 ## Before proposing a change
 
 - Search [Harniverse Issues](https://github.com/KeepLost/harniverse/issues) before opening a duplicate. Use an issue to align on substantial product, security, distribution, or architecture changes before implementation.
-- Read [AGENTS.md](AGENTS.md) for repository workflow and invariants, the [architecture](docs/architecture.md) for composition and extension points, and the owning [package references](packages/README.md) and [subsystem references](docs/subsystems/README.md) for current contracts.
+- Read [AGENTS.md](AGENTS.md) for repository workflow and invariants, the [coding guidelines](docs/coding-guidelines.md) for rules that hold across features, the [architecture](docs/architecture.md) for composition and extension points, and the owning [package references](packages/README.md) and [subsystem references](docs/subsystems/README.md) for current contracts.
 - Preserve **everything is a plugin**. Extend documented plugin services and complete Definition, Provider, and Consumer roles instead of adding launcher, loop, or bundle special cases.
 - Keep inherited `@deepseek-ai/dsh-*` names and upstream attribution unless an approved distribution decision changes them.
 

@@ -9,8 +9,9 @@
 ### 公开 API
 
 - `ctx.sessionProjections.register(definition): () => void` 注册一个领域的单元。key 重复或 `stateVersion` 非法都会 throw；注册是挂在调用方 fiber 上的 effect，领域插件卸载后其 key（连同缓存的 cell）从后续驱动与快照中消失——客户端将其读作能力缺失。
+- `ctx.sessionProjections.registerHost(definition): HostProjection<S>` 注册一个 host-only 单元：与任何单元相同的驱动、惰性折叠与检查点行，只为 host 插件读取的状态而存在。它的任何内容都不会进入快照、摘要行、变更流或恢复出的客户端值。返回的读取面在 Session 的当前游标处读取状态——没有驱动送达过的事件会先被折叠——注册释放后即停止工作。客户端单元与 host-only 单元绝不共享 key，这种尝试会 throw。
 - `ctx.sessionProjections.onChanged(listener): () => void` 订阅变更流：每个已提交事件、每个原始 `view` 结果按 `Object.is` 发生变化的单元各回调一次，携带经 schema 校验的 view 与致因 seq。与 `register` 一样绑定 effect。
-- `ctx.sessionProjections.snapshot(session): ProjectionSnapshot` 对全部已注册单元做一次一致的同步切面——`{ asOfSeq, values }`，其中 `asOfSeq` = 所有值共同反映到的最后一个事件的 seq（空日志为 `-1`）。
+- `ctx.sessionProjections.snapshot(session): ProjectionSnapshot` 对全部已注册的客户端单元做一次一致的同步切面（host-only 单元不贡献值）——`{ asOfSeq, values }`，其中 `asOfSeq` = 所有值共同反映到的最后一个事件的 seq（空日志为 `-1`）。
 - `ctx.sessionProjections.hydrate(session, checkpoint, events, baseSeq): ProjectionSnapshot` 验证持久化检查点，只把前向尾部折叠进活动 Session。非零 base 的无效行会被拒绝为缓存未命中，绝不会从不完整窗口静默初始化。
 
 ### 关键类型
@@ -25,7 +26,7 @@
 - **全量值事件规则（承重）。** 携带状态的日志事件必须携带变更后的完整状态，绝不携带裸增量——这让每次状态转移始终足够廉价，也让每个被供给的值自描述（对消费方即 last-wins）。
 - **单元的同步纪律。**`init`/`apply`/`view` 必须是同步的；载体在切出页面切片的同一 tick 内读取 `snapshot()`，`asOfSeq` 之所以是一个一致切面正系于此。误写成异步的 `view` 会返回 Promise，让边界的 `schema.parse` 当场大声失败。
 - **状态是纯 JSON，`stateVersion` 是其失效锚点。** 持久投影缓存（persisted projection cache）存储 `(sessionId, key, ver, seq, val)` 行；状态形状或折叠语义一旦变化就递增 `stateVersion`，使陈旧行被丢弃，而不是被正向 apply 成垃圾。
-- **本层没有协议词汇。** 注册表只暴露变更流与快照读取面；载体（api-proxy）据此自铸各自的帧（`session/projection`）与块。
+- **本层没有协议词汇。** 注册表只暴露变更流、快照读取面与 host-only 读取面；载体（api-proxy）据此自铸各自的帧（`session/projection`）与块。
 - **可选能力。** 领域插件在 `ctx.inject(['sessionProjections'], …)` 下注册，因此不带注册表的 headless 组装完全不受影响；载体使用 `ctx.get('sessionProjections')`，注册表缺席时完全省略自己的块与帧。
 
 ## 职责

@@ -7,6 +7,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { GoalId } from '@deepseek-ai/dsh-goal'
+// Type-only: names the `sessionProjections` service the tools' authority reads.
+import type {} from '@deepseek-ai/dsh-session-projection'
 import type { GoalRef, GoalView } from '@deepseek-ai/dsh-goal'
 import { boundContextSummary, createUserMessage, HarnessError } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -17,10 +19,12 @@ import {
   goalToolExecution,
   requireDirectHuman,
 } from './authority.ts'
+import type { GoalToolTurnReader } from './authority.ts'
+import { goalToolTurnProjectionDefinition } from './projection.ts'
 import { renderWrapupContext } from './wrapup.ts'
 
 export const name = 'tool-goal'
-export const inject = ['agents', 'goals', 'tools', 'systemPrompt']
+export const inject = ['agents', 'goals', 'tools', 'systemPrompt', 'sessionProjections']
 
 /** Model policy and hard lower bounds for goal-state updates. */
 export interface Config {
@@ -183,9 +187,17 @@ function present(title: string, kind: 'read' | 'other', rawInput?: unknown): Gen
   return { card: 'generic', title, kind, ...rawInput === undefined ? {} : { rawInput } }
 }
 
-/** Register the three Codex-shaped goal tools and their shared policy section. */
+/**
+ * Register the open-turn projection, then the three Codex-shaped goal tools
+ * that read it and their shared policy section. Invalid config rejects before
+ * anything registers.
+ * @param ctx - Plugin context carrying every {@link inject} service.
+ * @param config - Goal-tool policy.
+ */
 export function apply(ctx: Context, config: Config): void {
   const resolved = resolveConfig(config)
+  const turnProjection = ctx.sessionProjections.registerHost(goalToolTurnProjectionDefinition)
+  const turnOf: GoalToolTurnReader = session => turnProjection.stateOf(session)
   ctx.systemPrompt.section({
     name: 'tool:goal',
     order: 114,
@@ -198,7 +210,7 @@ export function apply(ctx: Context, config: Config): void {
     parameters: {},
     output: GOAL_OUTPUT,
     execute(_args, exec) {
-      const execution = goalToolExecution(ctx, exec)
+      const execution = goalToolExecution(ctx, exec, turnOf)
       return Promise.resolve(goalValue(ctx.goals.get(execution.agent)))
     },
     presentCall: () => present('Read current goal', 'read'),
@@ -220,7 +232,7 @@ export function apply(ctx: Context, config: Config): void {
     },
     output: GOAL_OUTPUT,
     execute(args, exec) {
-      const execution = goalToolExecution(ctx, exec)
+      const execution = goalToolExecution(ctx, exec, turnOf)
       requireDirectHuman(ctx, execution)
       const goal = ctx.goals.create(execution.agent, {
         objective: args.objective,
@@ -255,7 +267,7 @@ export function apply(ctx: Context, config: Config): void {
     },
     output: GOAL_OUTPUT,
     execute(args, exec) {
-      const execution = goalToolExecution(ctx, exec)
+      const execution = goalToolExecution(ctx, exec, turnOf)
       const ref = goalRef(args.goal_id, args.revision)
       // Known fields unused by the selected action are ignored, not rejected:
       // models echo optional fields, and the unused value cannot alter the

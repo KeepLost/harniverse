@@ -12,6 +12,7 @@ import SessionStore from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { CompactionId, compactCheckpointSource } from '@deepseek-ai/dsh-compaction'
 import * as lossless from '@deepseek-ai/dsh-compaction-lossless'
 import * as historyTools from '@deepseek-ai/dsh-tool-compaction-history'
@@ -36,6 +37,7 @@ describe('lossless compaction tools real Loader composition', () => {
       "- name: '@deepseek-ai/dsh-system-prompt'",
       "- name: '@deepseek-ai/dsh-tools'",
       "- name: '@deepseek-ai/dsh-token-meter'",
+      "- name: '@deepseek-ai/dsh-session-projection'",
       "- name: '@deepseek-ai/dsh-compaction-lossless'",
       '  config:',
       '    maxSearchResults: 5',
@@ -55,6 +57,7 @@ describe('lossless compaction tools real Loader composition', () => {
       ['@deepseek-ai/dsh-system-prompt', SystemPrompt],
       ['@deepseek-ai/dsh-tools', ToolRuntime],
       ['@deepseek-ai/dsh-token-meter', TokenMeter],
+      ['@deepseek-ai/dsh-session-projection', SessionProjectionRegistry],
       ['@deepseek-ai/dsh-compaction-lossless', lossless],
       ['@deepseek-ai/dsh-tool-compaction-history', historyTools],
     ])

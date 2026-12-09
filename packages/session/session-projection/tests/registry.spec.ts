@@ -5,16 +5,18 @@
  * change-feed work), snapshot consistency (asOfSeq = last event seq; values
  * from the watermark cache), duplicate-key rejection, stateVersion
  * validation, and effect-tied removal of registrations and change listeners
- * (HMR safety).
+ * (HMR safety). Host-only units: read through their face, folded and
+ * checkpointed like any unit, absent from snapshots, summary rows, the change
+ * feed and restored client values.
  */
 
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
-import SessionStore from '@deepseek-ai/dsh-session'
-import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
+import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
+import type { HostProjection, HostProjectionDefinition, ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 
 declare module '@deepseek-ai/dsh-session-projection/types' {
   interface SessionProjectionMap {
@@ -48,6 +50,14 @@ const countUnit = (): ProjectionDefinition<'test/count', number> => ({
   init: () => 0,
   apply: state => state + 1,
   view: state => state,
+  stateVersion: 1,
+})
+
+/** Host-only unit counting the test marks; it has no client view. */
+const hostCountUnit = (): HostProjectionDefinition<number> => ({
+  key: 'test/host-count',
+  init: () => 0,
+  apply: (state, event) => (event.type === 'test/mark' ? state + 1 : state),
   stateVersion: 1,
 })
 
@@ -528,5 +538,109 @@ describe('SessionProjectionRegistry drive', () => {
       stateVersion: 1,
     })
     expect(() => ctx.sessionProjections.snapshot(session)).toThrow()
+  })
+})
+
+describe('SessionProjectionRegistry host-only units', () => {
+  it('reads a host-only unit through its face and keeps it off snapshots, summary rows and the change feed', async () => {
+    const { ctx, session } = await harness()
+    ctx.sessionProjections.register(marksUnit())
+    const host = ctx.sessionProjections.registerHost(hostCountUnit())
+    const fed: string[] = []
+    ctx.sessionProjections.onChanged((_session, key) => {
+      fed.push(key)
+    })
+    mark(session, ['a'])
+    mark(session, ['b'])
+    expect(host.stateOf(session)).toBe(2)
+    expect(ctx.sessionProjections.snapshot(session).values).toEqual({ 'test/marks': { marks: ['b'] } })
+    expect(ctx.sessionProjections.summaryKeys()).toEqual(new Set(['test/marks']))
+    expect(fed).toEqual(['test/marks', 'test/marks'])
+  })
+
+  it('folds a host-only unit on its first read and folds nothing on a client read', async () => {
+    const { ctx, session } = await harness()
+    mark(session, ['before'])
+    const apply = vi.fn((state: number, event: SessionEvent): number => (event.type === 'test/mark' ? state + 1 : state))
+    const host = ctx.sessionProjections.registerHost({ ...hostCountUnit(), apply })
+    ctx.sessionProjections.register(marksUnit())
+    ctx.sessionProjections.snapshot(session)
+    expect(apply).not.toHaveBeenCalled()
+    expect(host.stateOf(session)).toBe(1)
+    expect(apply).toHaveBeenCalledTimes(1)
+    mark(session, ['after'])
+    expect(host.stateOf(session)).toBe(2)
+    expect(apply).toHaveBeenCalledTimes(2)
+  })
+
+  it('reads a host-only unit at the current cursor of a Session no drive observes', async () => {
+    const { ctx } = await harness()
+    const host = ctx.sessionProjections.registerHost(hostCountUnit())
+    // A Session appended outside a SessionStore publishes no `session/event`.
+    const detached = Session.create(SessionId('detached'))
+    mark(detached, ['a'])
+    expect(host.stateOf(detached)).toBe(1)
+    mark(detached, ['b'])
+    mark(detached, ['c'])
+    expect(host.stateOf(detached)).toBe(3)
+  })
+
+  it('checkpoints and restores a host-only unit like any unit, without a client value', async () => {
+    const { ctx, session } = await harness()
+    const host = ctx.sessionProjections.registerHost(hostCountUnit())
+    mark(session, ['a'])
+    const second = mark(session, ['b'])
+    const rows = ctx.sessionProjections.checkpoint(session)
+    expect(rows['test/host-count']).toEqual({ ver: 1, seq: second.seq, val: 2 })
+    expect(ctx.sessionProjections.restoreFloor(rows)).toBe(1)
+    const tail = session.append('test/mark', { marks: ['c'] })
+    const restored = ctx.sessionProjections.restore(rows, [second, tail], 1)
+    expect(restored.snapshot).toEqual({ asOfSeq: tail.seq, values: {} })
+    expect(restored.checkpoint).toEqual({ 'test/host-count': { ver: 1, seq: tail.seq, val: 3 } })
+    expect(ctx.sessionProjections.viewCheckpoint(restored.checkpoint)).toEqual({})
+    ctx.sessionProjections.hydrate(session, restored.checkpoint, [], tail.seq + 1)
+    expect(host.stateOf(session)).toBe(3)
+  })
+
+  it('shares a host-only unit between registrants and ends its read with the last one', async () => {
+    const { ctx, session } = await harness()
+    const first = ctx.sessionProjections.registerHost(hostCountUnit())
+    const second = ctx.sessionProjections.registerHost(hostCountUnit())
+    mark(session, ['a'])
+    expect([first.stateOf(session), second.stateOf(session)]).toEqual([1, 1])
+    first.dispose()
+    expect(second.stateOf(session)).toBe(1)
+    second.dispose()
+    expect(() => second.stateOf(session)).toThrow('session projection "test/host-count" is no longer registered')
+  })
+
+  it('refuses to share a key between a client unit and a host-only unit', async () => {
+    const clientFirst = await harness()
+    clientFirst.ctx.sessionProjections.register(marksUnit())
+    expect(() => clientFirst.ctx.sessionProjections.registerHost({ ...hostCountUnit(), key: 'test/marks' }))
+      .toThrow('is already registered as a client unit; refusing to share it with a host-only unit')
+    const hostFirst = await harness()
+    hostFirst.ctx.sessionProjections.registerHost({ ...hostCountUnit(), key: 'test/count' })
+    expect(() => hostFirst.ctx.sessionProjections.register(countUnit()))
+      .toThrow('is already registered as a host-only unit; refusing to share it with a client unit')
+  })
+
+  it('rejects an invalid stateVersion for a host-only unit', async () => {
+    const { ctx } = await harness()
+    expect(() => ctx.sessionProjections.registerHost({ ...hostCountUnit(), stateVersion: -1 }))
+      .toThrow('stateVersion must be a non-negative integer')
+  })
+
+  it('removes a host-only unit when its owning fiber unloads', async () => {
+    const { ctx } = await harness()
+    let host: HostProjection<number> | undefined
+    const fiber = await ctx.plugin(Object.assign((inner: Context) => {
+      host = inner.sessionProjections.registerHost(hostCountUnit())
+    }, { inject: ['sessionProjections'] }))
+    const session = ctx.sessions.create()
+    mark(session, ['a'])
+    expect(host?.stateOf(session)).toBe(1)
+    await fiber.dispose()
+    expect(() => host?.stateOf(session)).toThrow('no longer registered')
   })
 })

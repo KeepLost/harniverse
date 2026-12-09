@@ -418,7 +418,12 @@ export class RemoteHosts extends TypertRemoteService implements RemoteHostsProvi
           this.states.set(id, { state: 'reconnecting' })
           await delay(delayMs, undefined,
             { signal: AbortSignal.any([controller.signal, this.lifetime.signal]) })
-          try { await this.connect({ id }); return } catch (error) {
+          try {
+            await this.connect({ id })
+            // The connection that answered may be lost again before this loop resumes: an explicit connect
+            // it joined, or a session dropped in the turn it answered. Only a live session ends the loop.
+            if (!this.sessions.get(id)?.connection.signal.aborted) return
+          } catch (error) {
             // A host that answers with a deployment or login problem will not answer differently next time.
             if (error instanceof RemoteHostsError && !RETRYABLE.has(error.reason)) throw error
           }

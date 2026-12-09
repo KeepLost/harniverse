@@ -42,7 +42,7 @@
 
 每次 `todo/write` 都会重置计数；只含 `completed` 项（或为空）的替换会解除提醒，直到后来写入未完成的列表。已交付的提醒会再次重置计数，因此未变化的列表只能在一个完整间隔之后再产生一条提醒。
 
-会话日志是调度权威。启用提醒且挂载注册表时，本包注册一个仅限宿主的 `todoReminder` 投影单元，折叠 `todo/write`、它自己的 `todo-reminder` 消息以及 `assistant/message` 事件。因此，重新打开或从检查点恢复的 Session 会从日志重建当前的写入方列表与节奏，不会形成第二份权威 todo 副本，也不新增会话事件。该单元不发布任何内容：它的 wire 值始终为 `undefined`，因此没有 `session/projection` 帧或摘要行携带它，客户端把该键读作能力缺席。不可读的持久化调度（损坏的检查点行）会解除提醒，直到下一次 `todo/write` 替换它。未挂载 `ctx.sessionProjections` 的组合即使启用提醒也不会为它注册任何内容。
+会话日志是调度权威。启用提醒且挂载注册表时，本包注册一个仅限宿主的 `todoReminder` 投影单元，折叠 `todo/write`、它自己的 `todo-reminder` 消息以及 `assistant/message` 事件。因此，重新打开或从检查点恢复的 Session 会从日志重建当前的写入方列表与节奏，不会形成第二份权威 todo 副本，也不新增会话事件。该单元是 host-only 的——以 `registerHost()` 注册并通过该读取面读取——因此没有 `session/projection` 帧、摘要行或快照携带它。不可读的持久化调度（损坏的检查点行）会解除提醒，直到下一次 `todo/write` 替换它。未挂载 `ctx.sessionProjections` 的组合即使启用提醒也不会为它注册任何内容。
 
 ## 导出形状
 

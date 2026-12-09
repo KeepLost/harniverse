@@ -26,7 +26,7 @@ An autonomous goal round that successfully reports completion or blocking defers
 
 ### Execution authority
 
-Every call requires an `exec.agent` that is the exact running object in `AgentRegistry`, is the current inherited driver initiator, and has an open turn. These are execution-time checks and cannot be bypassed by prompt injection or hand-authored tool arguments.
+Every call requires an `exec.agent` that is the exact running object in `AgentRegistry`, is the current inherited driver initiator, and has an open turn. The open turn's authority inputs — direct human input and the goal rounds — are read from the host-only `goalToolTurn` session projection ([host-only units](../architecture/2026-12-08-host-only-session-projection-units.md)). These are execution-time checks and cannot be bypassed by prompt injection or hand-authored tool arguments.
 
 Create, edit, pause, and resume additionally require an accepted user message or user steering event in the current turn of a runtime-root agent. Root ownership is derived from the live agent graph rather than durable fork ancestry: a resumed fork can receive direct human authority, while a live child remains a subagent and cannot mutate these states. User source is a host attestation: every `Agent.followup()` or `steer()` input requires an explicit source, so the host labels direct human content `{ kind: 'user' }` and non-human producers identify themselves in their source fields. The runtime proves that the current turn contains a direct human message, not whether the human's wording semantically warrants creation or resumption; that interpretation remains with the model.
 

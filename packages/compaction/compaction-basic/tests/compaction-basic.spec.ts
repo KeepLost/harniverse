@@ -25,6 +25,7 @@ import type {
 } from '@deepseek-ai/dsh-llm'
 import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { agentEvents, type Agent, type RequestErrorAction } from '@deepseek-ai/dsh-agent'
 import ToolResultPruner from '@deepseek-ai/dsh-compaction-tool-result-pruner'
 import type { SettingsProvider } from '@deepseek-ai/dsh-settings'
@@ -75,6 +76,7 @@ function createContext(contextWindow = 1_000): Context {
   const ctx = new Context()
   void new LlmRuntime(ctx)
   void new TokenMeter(ctx)
+  void new SessionProjectionRegistry(ctx)
   ctx.llm.registerAdapter([MODEL, 'actual', 'unlisted-provider'], new ContextAdapter(contextWindow))
   return ctx
 }
@@ -550,6 +552,7 @@ describe('pressure measurement and retention', () => {
     const ctx = new Context()
     void new LlmRuntime(ctx)
     void new TokenMeter(ctx)
+    void new SessionProjectionRegistry(ctx)
     ctx.llm.registerAdapter(['large', 'small'], new RoutedContextAdapter({
       large: 10_000,
       small: 1_000,
@@ -577,6 +580,7 @@ describe('pressure measurement and retention', () => {
     const ctx = new Context()
     void new LlmRuntime(ctx)
     void new TokenMeter(ctx)
+    void new SessionProjectionRegistry(ctx)
     ctx.llm.registerAdapter(['unknown-context'], new ContextAdapter(1_000))
     vi.spyOn(ctx.llm, 'resolveModelInfo').mockImplementation((provider, model) => Promise.resolve({
       provider,
@@ -1403,6 +1407,7 @@ async function summarizerHarness(
   const ctx = new Context()
   await ctx.plugin(LlmRuntime)
   void new TokenMeter(ctx)
+  void new SessionProjectionRegistry(ctx)
   const adapter = new ScriptedAdapter(blocks, finish)
   ctx.llm.registerAdapter([model], adapter)
   const compact = new ExposedCompactionEngine(ctx, config)
@@ -1846,6 +1851,7 @@ describe('default one-shot summarizer', () => {
     const ctx = new Context()
     await ctx.plugin(LlmRuntime)
     void new TokenMeter(ctx)
+    void new SessionProjectionRegistry(ctx)
     const compact = new ExposedCompactionEngine(ctx, { auto: false })
     await expect(compact.runSummarize(promptInput('history'), agent(Session.create(SessionId('model-less')))))
       .rejects.toThrow(/no provider\/model available for summarization/)
@@ -2594,6 +2600,7 @@ describe('automatic listener and loader composition', () => {
     await ctx.plugin(LlmRuntime)
     await ctx.plugin(SessionStore)
     const meterFiber = await ctx.plugin(TokenMeter)
+    await ctx.plugin(SessionProjectionRegistry)
     const compactFiber = await ctx.plugin(BasicCompactionEngine, { auto: false })
 
     expect(ctx.get('compaction')).toBeInstanceOf(BasicCompactionEngine)
@@ -2607,6 +2614,7 @@ describe('automatic listener and loader composition', () => {
     const ctx = new Context()
     await ctx.plugin(LlmRuntime)
     await ctx.plugin(TokenMeter)
+    await ctx.plugin(SessionProjectionRegistry)
     const fiber = await ctx.plugin(TestCompactionEngine, {
       thresholdRatio: 0.5,
       retainTokens: 180,
@@ -2625,6 +2633,7 @@ describe('route-fit pre-flight compaction', () => {
     const ctx = new Context()
     void new LlmRuntime(ctx)
     void new TokenMeter(ctx)
+    void new SessionProjectionRegistry(ctx)
     ctx.llm.registerAdapter(Object.keys(windows), new RoutedContextAdapter(windows))
     return ctx
   }
@@ -2647,6 +2656,7 @@ describe('route-fit pre-flight compaction', () => {
     const probeCtx = new Context()
     void new LlmRuntime(probeCtx)
     void new TokenMeter(probeCtx)
+    void new SessionProjectionRegistry(probeCtx)
     const probeSession = conversation(24)
     const total = probeCtx.tokenMeter.measure(probeSession).totalTokens
     // The history fits the route it was written under, but not the new one.
@@ -2681,6 +2691,7 @@ describe('route-fit pre-flight compaction', () => {
     const probeCtx = new Context()
     void new LlmRuntime(probeCtx)
     void new TokenMeter(probeCtx)
+    void new SessionProjectionRegistry(probeCtx)
     const probeSession = conversation(24)
     const total = probeCtx.tokenMeter.measure(probeSession).totalTokens
     const small = 4_000
@@ -2705,6 +2716,7 @@ describe('route-fit pre-flight compaction', () => {
     const probeCtx = new Context()
     void new LlmRuntime(probeCtx)
     void new TokenMeter(probeCtx)
+    void new SessionProjectionRegistry(probeCtx)
     const probeSession = conversation(24)
     const total = probeCtx.tokenMeter.measure(probeSession).totalTokens
     const small = 4_000
@@ -2732,6 +2744,7 @@ describe('route-fit pre-flight compaction', () => {
     const probeCtx = new Context()
     void new LlmRuntime(probeCtx)
     void new TokenMeter(probeCtx)
+    void new SessionProjectionRegistry(probeCtx)
     const total = probeCtx.tokenMeter.measure(session).totalTokens
 
     const ctx = routedContext({ tiny: Math.max(64, Math.floor(total / 4)) })

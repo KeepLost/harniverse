@@ -3,6 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime, { createUserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { type Session } from '@deepseek-ai/dsh-session'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import {
   CompactionId,
   compactCheckpointSource,
@@ -478,6 +479,7 @@ describe('lossless compaction summary DAG', () => {
     await ctx.plugin(LlmRuntime)
     await ctx.plugin(SessionStore)
     await ctx.plugin(TokenMeter)
+    await ctx.plugin(SessionProjectionRegistry)
 
     await applyLossless(ctx, {})
 

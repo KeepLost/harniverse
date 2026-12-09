@@ -7,7 +7,7 @@ Harniverse 欢迎问题报告、文档修正、插件实验和 PR（Pull Request
 ## 提出改动前
 
 - 开 issue 前先搜索 [Harniverse Issues](https://github.com/KeepLost/harniverse/issues)，避免重复。重大产品、安全、分发或架构变更应先通过 issue 对齐方向，再开始实现。
-- 阅读 [AGENTS.md](AGENTS.md) 了解仓库工作流与不变量，通过[架构文档](docs/architecture.md)了解组合与扩展点，并通过所属[包参考](packages/README.md)与[子系统参考](docs/subsystems/README.md)了解当前约定。
+- 阅读 [AGENTS.md](AGENTS.md) 了解仓库工作流与不变量，通过[编码守则](docs/coding-guidelines.md)了解跨功能适用的规则，通过[架构文档](docs/architecture.md)了解组合与扩展点，并通过所属[包参考](packages/README.md)与[子系统参考](docs/subsystems/README.md)了解当前约定。
 - 保持**一切皆插件**。扩展已记录的插件服务并补全 Definition（定义）、Provider（提供方）与 Consumer（消费方）角色，不要向 launcher、loop 或 bundle 添加特殊分支。
 - 保留继承的 `@deepseek-ai/dsh-*` 名称与上游归属，除非经过批准的分发决策明确改变它们。
 
