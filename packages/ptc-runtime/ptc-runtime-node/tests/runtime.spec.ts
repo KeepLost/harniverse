@@ -8,7 +8,7 @@ import { SandboxUnavailableError } from '@deepseek-ai/dsh-sandbox'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { PtcBindingFunction, PtcBindingNamespace, PtcRunRequest } from '@deepseek-ai/dsh-ptc-runtime'
 import type { Config } from '../src/index.ts'
-import { mountRuntime } from './setup.ts'
+import { mountRuntime, programEntered } from './setup.ts'
 
 /** Probe the sandbox independently so Node-runtime launch failures cannot skip enforcement tests. */
 const sandboxUsable = await (async () => {
@@ -215,8 +215,9 @@ describe('Node program process', () => {
     const { run } = await setup()
     const entered = Promise.withResolvers<undefined>()
     const controller = new AbortController()
-    const active = run({ ...timing, program: 'void tools.enter({}); for (;;) {}', signal: controller.signal, bindings: bindings({ enter: async () => { entered.resolve(undefined); return null } }) })
-    await entered.promise
+    // The binding is awaited: a call left unawaited before a blocking loop can be lost on Windows.
+    const active = run({ ...timing, program: 'await tools.enter({}); for (;;) {}', signal: controller.signal, bindings: bindings({ enter: async () => { entered.resolve(undefined); return null } }) })
+    await programEntered(active, entered.promise)
     controller.abort('stop')
     expect((await active).error).toEqual({ kind: 'abort', message: 'stop' })
   })
@@ -272,7 +273,7 @@ describe('Node program process', () => {
     const spec = runtime.resolve({ program: '', bindings: [] })
     const entered = Promise.withResolvers<undefined>()
     const active = run({ ...timing, program: 'await tools.enter({}); await new Promise(() => {})', bindings: bindings({ enter: async () => { entered.resolve(undefined); return null } }) })
-    await entered.promise
+    await programEntered(active, entered.promise)
     await ctx.fiber.dispose()
     expect((await active).error?.kind).toBe('abort')
     await expect(runtime.run(spec)).rejects.toThrow('disposal')

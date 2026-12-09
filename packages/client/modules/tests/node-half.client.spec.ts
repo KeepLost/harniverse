@@ -522,9 +522,10 @@ describe('client bundle activation', () => {
     const clientPath = writePackage(packageName)
     mkdirSync(dirname(clientPath), { recursive: true })
     writeFileSync(clientPath, 'window.__ModuleLoader__.load({id:"stored",factory:()=>({})})\n')
-    // The empty critical aggregate and the deferred aggregate each compress twice and are stored.
+    // The empty critical aggregate and the deferred aggregate each compress twice; an entry is
+    // stored once its partial file has been renamed, so partials do not count.
     constructWithRoute([packageName])
-    await vi.waitFor(() => { expect(readdirSync(store)).toHaveLength(4) })
+    await vi.waitFor(() => { expect(readdirSync(store).filter(name => !name.endsWith('.partial'))).toHaveLength(4) })
 
     // A compression that never runs proves the reuse: an encoding that still
     // needed compressing could not land behind this gate.

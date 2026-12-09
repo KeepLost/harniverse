@@ -227,6 +227,7 @@ These limits qualify the execution guarantees and retained output.
 - **Bindings are bounded at transport admission** — control limits do not bound the memory a host binding allocates while producing its result.
 - **Preinstalled bootstraps require a compatible protocol revision** — readiness rejects a missing or mismatched revision before dispatching code. Upgrade `launch.bootstrapPath` with the host; the runtime does not install remote bootstrap updates.
 - **The complete native console is available** — its stdout and stderr writes enter the captured output; model instructions direct output selection through `inspect`.
+- **A control message can be lost on Windows when a program blocks its loop right after writing it** — a binding call left unawaited, or output written immediately before a synchronous loop or wait, may never reach the Host; the call then never runs and the output is absent. Await binding calls before such work. Awaited calls, and a program that yields after writing, are delivered.
 
 <a id="dev-note"></a>
 ### Dev Note
