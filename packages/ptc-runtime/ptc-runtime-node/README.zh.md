@@ -227,6 +227,7 @@ AsyncFunction 和 Node REPL 共用同步 `registerHooks` 和以 symbol 为键的
 - **绑定在传输接纳时受限**——控制限制不约束 Host 绑定生成结果期间分配的内存。
 - **预装 bootstrap 需要兼容的协议版本**——就绪握手会在派发代码前拒绝缺失或不匹配的版本。请将 `launch.bootstrapPath` 与宿主一同升级；运行时不会安装远端 bootstrap 更新。
 - **console shim 有五个方法**——`log`、`info`、`warn`、`error` 与 `debug`。
+- **Windows 上程序写完控制消息后立即阻塞事件循环时，该消息可能丢失**——未 await 的绑定调用，或紧接在同步循环、同步等待之前写出的输出，可能永远到不了 Host；那次调用不会执行，输出也不会出现。在这类工作之前先 await 绑定调用。已 await 的调用，以及写入后让出事件循环的程序，都能送达。
 
 <a id="dev-note"></a>
 ### 开发备注

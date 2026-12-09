@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/ptc-runtime/ptc-runtime-node/README.md
-README.md: 173fdf4ec24f4e71e17ac09f465513eee00b4e17
-README.zh.md: f360862ca856ef1191b9b877fdea4ddb63cce70d
+README.md: 0824e9af1a42f874ea4b011a4f1e709709ff8056
+README.zh.md: e3adab7c51086f7efe301829c56812a9e3a7e3c7
