@@ -21,7 +21,7 @@ Archiving was a per-row gesture only: each session needed its own row-menu round
 
 **Client-side pre-filter of active sessions.** The client's `running` flag is a display projection; the host's `SESSION_ACTIVE` answer is the authority (schedules and queued work included). Pre-filtering would silently disagree with the host and hide the explicit refusal the flow promises — the row instead shows a 进行中 hint while the host's refusal decides.
 
-**One batch RPC.** A host-side `sessions/archiveMany` would add wire surface, host accounting, and replay semantics for no behavioral gain over N sequential calls of the already-contracted method; N is sidebar-scale, not server-scale.
+**One batch RPC.** A host-side `sessions/archiveMany` would add wire surface, host accounting, and replay semantics for no behavioral gain over N sequential calls of the already-contracted method; N is sidebar-scale, not server-scale. A Workspace-scoped one-write call exists separately ([archive every Session of one Workspace](2026-12-10-archive-all-workspace-sessions.md)); it refuses the whole Workspace while any member runs, where this picker reports each active Session and archives the rest.
 
 ## Consequences
 

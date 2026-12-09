@@ -12,6 +12,8 @@ The Web workspace archive set hides Sessions from ordinary grouping surfaces, bu
 
 `workspace.archiveSession` accepts only an idle Session with no pending inbox item or answerable interaction. It reserves the Session id, rechecks activity, commits the archive set while the live identity is still known, and atomically closes an idle factory-owned Agent through `closeIfIdle`; a close failure rolls the archive marker back. The Host also watches legacy archived Agents and closes them once their work reaches quiescence.
 
+`workspace.archiveAllSessions({ workspaceId })` extends the same archive set to every unarchived Session of one Workspace in a single durable write, refused as a whole while any member has running work ([archive every Session of one Workspace](../feature/2026-12-10-archive-all-workspace-sessions.md)).
+
 The Host treats an archived Session as read-only at model-facing mutation boundaries. History, status, attachment reads, deletion, and unarchive remain available; prompt, queue mutation, cancellation, rename, fork, model selection, command execution, and other Agent mutations are refused with the existing `agent-busy` error vocabulary and a `SESSION_ARCHIVED` reason.
 
 `workspace.unarchiveSession` removes the durable archive marker without resuming or selecting the Session. The browser's Archive panel derives rows by joining `workspace.archivedSessionIds` with the Session list, opens a non-selecting read-only preview through the client Session object layer, and loads older pages through the existing history window. Single and multi-selection deletion reuse the existing journaled `session.delete` RPC; selected descendants run before selected parents, and partial failures remain visible per row.

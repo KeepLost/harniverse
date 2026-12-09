@@ -12,6 +12,8 @@ Web 工作区归档集合会把 Session 从普通分组界面隐藏，但隐藏�
 
 `workspace.archiveSession` 只接受没有运行、队列消息和待回答交互的空闲 Session。Host 先为 Session 身份加锁并重新检查活动状态，在 live 身份仍可确认时提交归档集合，然后通过 `closeIfIdle` 关闭空闲的工厂所有 Agent；关闭失败会回滚归档标记。Host 同时观察旧版本遗留的归档 Agent，并在其工作进入静止状态后关闭它们。
 
+`workspace.archiveAllSessions({ workspaceId })` 以一次持久写入把同一归档集合扩展到某个工作区的全部未归档 Session，只要有成员在运行就整体拒绝（[一次操作归档某个工作区的全部 Session](../feature/2026-12-10-archive-all-workspace-sessions.md)）。
+
 Host 在所有面向模型的修改边界把已归档 Session 视为只读。历史、状态、附件读取、删除和取消归档仍然可用；提示词、队列修改、取消、重命名、分叉、模型选择、命令执行及其他 Agent 修改使用现有 `agent-busy` 错误词汇拒绝，并携带 `SESSION_ARCHIVED` 原因。
 
 `workspace.unarchiveSession` 只移除持久化归档标记，不恢复 Agent，也不改变当前选择。浏览器归档面板把 `workspace.archivedSessionIds` 与 Session 列表连接成归档行，通过客户端 Session 对象层打开不改变当前选择的只读预览，并沿用历史窗口加载更早页面。单个和多选删除都复用带 journal 的 `session.delete` RPC；多选时先删除选中的后代，再删除选中的父级，部分失败按行保留并展示。
