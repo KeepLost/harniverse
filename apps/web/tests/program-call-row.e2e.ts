@@ -87,11 +87,16 @@ describe.skipIf(MODE === 'record')('web e2e: program call header over a long sub
 
   it('matches the conversation aria golden with stable anchors', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-program-call-aria'))
-    await compareGoldenWhenSettled(
-      UI_EXPECTED,
-      () => captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd),
-      MODE,
-    )
+    // The tree row's title and the composer's mode rows and cache figure land
+    // on independent reads; a refresh records one frame, so wait for them.
+    await page.getByRole('button', { name: /^Using ONE run_code program/ }).first().waitFor({ timeout: 15_000 })
+    await page.getByRole('button', { name: 'Access mode, current: Workspace Write' }).waitFor({ timeout: 15_000 })
+    await page.getByText('Cache hit', { exact: false }).waitFor({ timeout: 15_000 })
+    // The seed was recorded at 16:13 UTC, which is already the next day east
+    // of UTC+8: the golden must not depend on the runner timezone.
+    const capture = async () => (await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd))
+      .replace(/\b\d{1,2}\/\d{1,2}(?= \{\{clock\}\})/g, '{{date}}')
+    await compareGoldenWhenSettled(UI_EXPECTED, capture, MODE)
   }, 60_000)
 
   it('stayed clean: no page errors, no reconnect churn', () => {

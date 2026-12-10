@@ -12,7 +12,7 @@
     - tab "Trajectory"
     - tab "Statistics"
     - tab "Capabilities"
-- text: "Using ONE run_code program: run bash `echo CODE_ROUND_OK`, then read the file missing.txt catching its error in the program. Return an object with both outcomes. Then reply DONE and stop. 7/26 {{clock}}"
+- text: "Using ONE run_code program: run bash `echo CODE_ROUND_OK`, then read the file missing.txt catching its error in the program. Return an object with both outcomes. Then reply DONE and stop. {{date}} {{clock}}"
 - button "Copy":
   - img
 - 'button "Think The user wants me to write a single `run_code` program that:"':
