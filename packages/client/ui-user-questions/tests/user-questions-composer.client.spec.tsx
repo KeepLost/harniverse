@@ -252,6 +252,26 @@ describe('QuestionComposer', () => {
     expect(await screen.findByText('字符串错误')).toBeTruthy()
   })
 
+  it('submits the full label when another option already uses the text without the marker', () => {
+    const respond = vi.fn(() => Promise.resolve<RpcReceipt>({ accepted: true }))
+    const carrier = new PendingWait('question', RpcId('shared-text'), SID, { questions: [
+      {
+        id: 'speed', question: '选择速度', multiSelect: true,
+        options: [{ label: '快速 (Recommended)' }, { label: '快速' }],
+      },
+    ] }, respond)
+    render(<QuestionComposer matched={carrier} interactions={[carrier]} {...kit} />)
+
+    // Both options that read alike are selected, the marked one first.
+    screen.getAllByRole('checkbox', { name: '快速' }).forEach(option => fireEvent.click(option))
+    fireEvent.click(screen.getByRole('button', { name: '提交' }))
+
+    // They stay two different answer values.
+    expect(respond).toHaveBeenCalledWith(answeredEnvelope('shared-text', [
+      { id: 'speed', selected: ['快速 (Recommended)', '快速'] },
+    ]))
+  })
+
   it('renders chrome copy through the English dictionary', () => {
     const respond = vi.fn(() => Promise.resolve<RpcReceipt>({ accepted: true }))
     const carrier = new PendingWait(

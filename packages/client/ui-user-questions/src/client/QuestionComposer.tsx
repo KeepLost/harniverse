@@ -48,6 +48,18 @@ export function parseRecommendedLabel(label: string): { label: string; recommend
     : { label, recommended: false }
 }
 
+/**
+ * Answer value of one selected option: its label without the recommendation
+ * suffix, unless another option of the question already uses that text.
+ * @param question - The question the option belongs to.
+ * @param label - Option label the user selected.
+ * @returns The value that names exactly that option in the submitted answer.
+ */
+function submittedLabel(question: QuestionComposerProps['matched']['payload']['questions'][number], label: string): string {
+  const stripped = parseRecommendedLabel(label).label
+  return (question.options ?? []).some(option => option.label === stripped) ? label : stripped
+}
+
 /** Return whether a text-field key event belongs to an active IME composition. */
 function isComposing(event: KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>): boolean {
   // keyCode 229 is the legacy IME-composition signal engines emit without isComposing.
@@ -165,7 +177,7 @@ function QuestionFlow({ pending, t }: { pending: PendingQuestion } & Pick<Questi
         return {
           id: item.id,
           selected: custom === '' || item.multiSelect === true
-            ? value.selected.map(label => parseRecommendedLabel(label).label)
+            ? value.selected.map(label => submittedLabel(item, label))
             : [],
           ...(custom === '' ? {} : { custom }),
         }
