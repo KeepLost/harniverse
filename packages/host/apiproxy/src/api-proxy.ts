@@ -142,6 +142,7 @@ import type { ApprovalChoice, ApprovalDecision, ApprovalRequestId } from '@deeps
 import type {} from '@deepseek-ai/dsh-user-approval'
 import { approvalResponsePayloadSchema } from './api/approvals.schema.ts'
 import { imageLimitsProjectionSchema, sessionListMetadataProjectionSchema } from './api/sessions.schema.ts'
+import { answerableOptionLabels } from './api/questions.ts'
 import { questionResponsePayloadSchema } from './api/questions.schema.ts'
 import type { ClientResponse, RpcError, RpcReceipt, RpcRequest, RpcResponse } from './api/rpc.ts'
 import { RpcId } from './api/rpc.ts'
@@ -1164,7 +1165,7 @@ function matchesQuestions(payload: QuestionResponsePayload, pending: PendingQues
       if (custom !== undefined && answer.selected.length > 0) return false
       if (answer.selected.length > 1) return false
     }
-    const labels = new Set(question.options?.map(option => option.label) ?? [])
+    const labels = new Set((question.options ?? []).flatMap(option => answerableOptionLabels(option.label)))
     return answer.selected.every(label => labels.has(label))
   })
 }

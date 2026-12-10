@@ -86,14 +86,18 @@ interface AskUserQuestionRequest {
 
 ## 回答
 
-提供方为每个问题 id 返回一个回答项。`selected` 包含选中的选项标签，`custom` 在用户输入自由文本时携带「其他」回答。对于单选题，`custom` 会覆盖选中的选项，且 `selected` 为空。对于多选题，`custom` 可以补充 `selected` 中的标签。UI 也可以使用 `selected` 为空且不含 `custom` 的回答项，在其余问题均已完成的批次中保留被跳过的问题。
+提供方为每个问题 id 返回一个回答项。每个所选标签都用选项自身的标签或去掉推荐标记（`(Recommended)`、`(推荐)`）后的标签来指代该选项；`custom` 在用户输入自由文本时携带「其他」回答。对于单选题，`custom` 会覆盖选中的选项，且 `selected` 为空。对于多选题，`custom` 可以补充 `selected` 中的标签。UI 也可以使用 `selected` 为空且不含 `custom` 的回答项，在其余问题均已完成的批次中保留被跳过的问题。
 
 ```ts type-equiv
 /** Answer to one question. */
 interface AskUserQuestionAnswerItem {
   /** The answered question id. */
   id: string
-  /** Selected option labels. May accompany custom text for a multi-select question. */
+  /**
+   * Selected option labels, each naming an option by its own label or by that
+   * label without its recommendation marker (`(Recommended)`, `(推荐)`). May
+   * accompany custom text for a multi-select question.
+   */
   selected: string[]
   /** Optional free-text "Other" answer. */
   custom?: string

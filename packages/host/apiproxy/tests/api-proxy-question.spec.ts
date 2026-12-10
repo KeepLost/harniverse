@@ -94,6 +94,78 @@ describe('question response validation', () => {
     abort.abort()
   })
 
+  it('admits an option named without its recommendation marker, as the Web card submits it', async () => {
+    const { ctx, api } = await harness()
+    const abort = new AbortController()
+    const mux = openMux(api, abort)
+    const asked = ctx.userQuestions.ask({
+      agent: agent(ctx),
+      questions: [{
+        id: 'approach',
+        question: 'Choose one approach',
+        options: [{ label: 'Recursive descent (Recommended)' }, { label: 'Parser generator' }],
+      }],
+    })
+    const envelope = await mux.waitForQuestion()
+
+    expect(await api.respond(answer(envelope, ['Recursive descent'])))
+      .toEqual({ accepted: true })
+    await expect(asked).resolves.toEqual({
+      answers: [{ id: 'approach', selected: ['Recursive descent'] }],
+    })
+    abort.abort()
+  })
+
+  it('admits every marker form the Web card strips', async () => {
+    const { ctx, api } = await harness()
+    const abort = new AbortController()
+    const mux = openMux(api, abort)
+    const asked = ctx.userQuestions.ask({
+      agent: agent(ctx),
+      questions: [{
+        id: 'style',
+        question: 'Choose styles',
+        multiSelect: true,
+        options: [{ label: 'Fast (Recommended)' }, { label: 'Safe (推荐)' }, { label: 'Steady（recommended）' }],
+      }],
+    })
+    const envelope = await mux.waitForQuestion()
+
+    expect(await api.respond(answer(envelope, ['Fast', 'Safe', 'Steady'])))
+      .toEqual({ accepted: true })
+    await expect(asked).resolves.toEqual({
+      answers: [{ id: 'style', selected: ['Fast', 'Safe', 'Steady'] }],
+    })
+    abort.abort()
+  })
+
+  it('still admits the full label of a marked option and rejects a label no option names', async () => {
+    const { ctx, api } = await harness()
+    const abort = new AbortController()
+    const mux = openMux(api, abort)
+    const asked = ctx.userQuestions.ask({
+      agent: agent(ctx),
+      questions: [{
+        id: 'plan',
+        question: 'Continue with the plan?',
+        options: [{ label: 'Plan (Recommended)' }, { label: 'Skip' }],
+      }],
+    })
+    const envelope = await mux.waitForQuestion()
+
+    // A marker the asker never offered, a fragment of a label, and an unknown
+    // word each name no option.
+    for (const selected of [['Skip (Recommended)'], ['Plan (Rec'], ['Other']]) {
+      expect(await api.respond(answer(envelope, selected))).toEqual({ accepted: false, reason: 'bad-response' })
+    }
+    expect(await api.respond(answer(envelope, ['Plan (Recommended)'])))
+      .toEqual({ accepted: true })
+    await expect(asked).resolves.toEqual({
+      answers: [{ id: 'plan', selected: ['Plan (Recommended)'] }],
+    })
+    abort.abort()
+  })
+
   it('keeps selected options and custom text mutually exclusive for single-select questions', async () => {
     const { ctx, api } = await harness()
     const abort = new AbortController()

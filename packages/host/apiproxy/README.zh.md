@@ -28,7 +28,7 @@ Settings 分节中的 `reasoningEffort` 在 agent-default-model 插件配置中�
 
 `api.describe` 返回带版本的静态公共 API 名录，包括每个 method 所需的 capability、读／写效果和稳定性元数据。`goal.*` 是 canonical Goal 接口。`settings.update` 暂时作为兼容接口保留，并在名录中标记为弃用，替代接口是 `settings.mutate`；是否移除留待后续兼容性决策。
 
-首个回答认领待处理请求之前，系统会对照该请求校验问题响应。多选题的回答项可以同时携带 `selected` 中的请求选项标签与非空 `custom` 文本；单选题的回答项必须二选一。标签重复、标签未知、id 不匹配、批次不完整以及自定义文本为空都会以 `bad-response` 拒绝。
+首个回答认领待处理请求之前，系统会对照该请求校验问题响应。多选题的回答项可以同时携带 `selected` 中的请求选项标签与非空 `custom` 文本；单选题的回答项必须二选一。所选标签可以用选项自身的标签来指代该选项，也可以用去掉推荐标记（`(Recommended)`、`(推荐)`）后的标签，后者正是 Web 问题卡片提交的形式。标签重复、标签未指代任何选项、id 不匹配、批次不完整以及自定义文本为空都会以 `bad-response` 拒绝。
 
 `session.history` 会读取已附加 Session 的内存状态，或通过 `SessionPersistence.readHistoryPage()` 读取冷会话页面，而不会恢复或发布 agent；没有原生 seam 的提供方会回退到检查。其后向模式按追加来源的消息边界分页：`maxMessages` 统计以追加方式进入 surface 的 `user/message` 和 `assistant/message` 事件，因此仅供模型使用的替换副本不占用配额。前向模式要求排他的 `afterSeq` 加正整数 `maxEvents`，返回下一段连续的原始事件区间且不携带投影。前向与后向字段不能混用。
 
