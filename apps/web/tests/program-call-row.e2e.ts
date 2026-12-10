@@ -87,6 +87,14 @@ describe.skipIf(MODE === 'record')('web e2e: program call header over a long sub
 
   it('matches the conversation aria golden with stable anchors', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-program-call-aria'))
+    // Reopening the program row can leave the list short of its bottom, where
+    // the conversation offers its jump-to-bottom button: settle at the bottom
+    // so the golden records one state.
+    const toBottom = page.getByRole('button', { name: 'Back to bottom', exact: true })
+    if (await toBottom.count() > 0) {
+      await toBottom.click()
+      await expect.poll(() => toBottom.count()).toBe(0)
+    }
     // The tree row's title and the composer's mode rows and cache figure land
     // on independent reads; a refresh records one frame, so wait for them.
     await page.getByRole('button', { name: /^Using ONE run_code program/ }).first().waitFor({ timeout: 15_000 })
