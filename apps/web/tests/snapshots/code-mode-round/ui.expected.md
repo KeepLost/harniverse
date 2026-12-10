@@ -26,10 +26,13 @@
   - img
   - text: "Think The user wants me to write a single `run_code` program that:"
 - text: deepseek-official · deepseek-v4-flash
-- button "Code Run bash echo and catch missing file read":
+- button "Tool call ×2 Run bash echo and catch missing file read" [expanded]:
+  - img
+  - text: Tool call ×2 Run bash echo and catch missing file read
+- button "Code":
   - img
   - img
-  - text: Code Run bash echo and catch missing file read
+  - text: Code
 - img
 - text: Bash Echo CODE_ROUND_OK Failed
 - 'button "Read Error: cannot read \"{{cwd}}/workspace/missing.txt\": not found"':
