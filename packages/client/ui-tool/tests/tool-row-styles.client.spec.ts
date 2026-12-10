@@ -1,24 +1,30 @@
 /**
- * The one-line contract of the ToolRow summary line as CSS text. jsdom has no
- * layout, so the rendering specs (chat-tool-row.spec.tsx) can pin which spans
- * exist but not whether a narrow row still fits on one line; these read the
- * declarations the layout depends on.
+ * The one-line contract of the ToolRow summary line, and of the description a
+ * program call header takes as its title, as CSS text. jsdom has no layout, so
+ * the rendering specs can pin which spans exist but not whether a narrow row
+ * still fits on one line; these read the declarations the layout depends on.
  */
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
-const css = readFileSync(fileURLToPath(new URL('../src/client/tool/components/ToolRow.module.css', import.meta.url)), 'utf8')
-/** Declarations only: the sheet's prose names the properties it explains. */
-const declarationText = css.replace(/\/\*[\s\S]*?\*\//g, ' ')
+const sheet = (file: string): string =>
+  // Declarations only: the sheet's prose names the properties it explains.
+  readFileSync(fileURLToPath(new URL(`../src/client/tool/components/${file}`, import.meta.url)), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+const declarationText = sheet('ToolRow.module.css')
 
-function declarations(selector: string): string[] {
+function declarationsIn(declarationText: string, file: string, selector: string): string[] {
   // Anchored at a rule boundary: an unanchored match would silently read a
   // compound rule that merely contains the selector (`.root:hover .summarySuffix`)
   // if one ever lands above the base rule.
   const rule = new RegExp(`(?:^|\\})\\s*\\${selector}\\s*\\{([^{}]*)\\}`).exec(declarationText)
-  if (rule === null) throw new Error(`ToolRow.module.css has no \`${selector}\` rule`)
+  if (rule === null) throw new Error(`${file} has no \`${selector}\` rule`)
   return (rule[1] ?? '').split(';').map(part => part.trim()).filter(Boolean)
+}
+
+function declarations(selector: string): string[] {
+  return declarationsIn(declarationText, 'ToolRow.module.css', selector)
 }
 
 describe('ToolRow.module.css summary line', () => {
@@ -41,5 +47,20 @@ describe('ToolRow.module.css summary line', () => {
       'white-space: nowrap',
     ]))
     expect(declarations('.summarySuffix')).not.toEqual(expect.arrayContaining(['text-overflow: ellipsis']))
+  })
+})
+
+describe('ProgramCallRow.module.css description title', () => {
+  it('lets the description shrink and truncate inside the one-line row', () => {
+    // Before a program's first sub-call its description is the header's title,
+    // and the DisclosureRow title never shrinks: without the shrink and the
+    // clip a long description pushes past the row instead of ending in an ellipsis.
+    expect(declarationsIn(sheet('ProgramCallRow.module.css'), 'ProgramCallRow.module.css', '.root .description')).toEqual(expect.arrayContaining([
+      'flex: 0 1 auto',
+      'min-width: 0',
+      'overflow: hidden',
+      'text-overflow: ellipsis',
+      'white-space: nowrap',
+    ]))
   })
 })

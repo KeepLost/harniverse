@@ -7,7 +7,7 @@ import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import { resolveWorkspacePath } from '@deepseek-ai/dsh-client-runtime/client'
 import { AttachmentId } from '@deepseek-ai/dsh-attachment'
-import { classifyTool, resultImages, resultText, toolRowModel } from '../src/client/tool/models/tool-call-model.ts'
+import { classifyTool, programDescription, resultImages, resultText, toolRowModel } from '../src/client/tool/models/tool-call-model.ts'
 import { ToolRow } from '../src/client/tool/components/ToolRow.tsx'
 import { GenericToolCard, type GenericToolCardProps } from '../src/client/tool/toolviews/GenericToolCard.tsx'
 import { zh } from '@deepseek-ai/dsh-client-ui-conversation/src/client/locales.ts'
@@ -150,6 +150,23 @@ describe('tool-call-model', () => {
   it('a code row with an empty program falls back to the args JSON envelope', () => {
     expect(toolRowModel('run_code', running({ name: 'run_code', argsRaw: '{"code":""}' })).body)
       .toBe('{\n  "code": ""\n}')
+  })
+
+  it('programDescription takes the description argument alone', () => {
+    const argsRaw = JSON.stringify({ code: 'return 1', description: 'List the notes\ndirectory' })
+    expect(programDescription(running({ name: 'run_code', argsRaw }))).toBe('List the notes')
+    expect(programDescription(result({ call: { name: 'run_code', argsRaw } }))).toBe('List the notes')
+    // The program is not a description: without one a call has none, however
+    // much the row summary falls back to the code's first line.
+    expect(programDescription(running({ name: 'run_code', argsRaw: '{"code":"return 1"}' }))).toBe('')
+    expect(programDescription(running({ phase: 'preparing', name: 'run_code', argsRaw: '' }))).toBe('')
+    expect(programDescription(result({ call: null }))).toBe('')
+    expect(programDescription(running({ name: 'run_code', argsRaw: 'not json' }))).toBe('')
+  })
+
+  it('programDescription draws through the mask', () => {
+    const code = running({ name: 'run_code', argsRaw: '{"code":"return 1","description":"sk-live-123"}' })
+    expect(programDescription(code, () => '••••')).toBe('••••')
   })
 
   it('resultText flattens text blocks verbatim, skips images (rendered as the model view), empty error content to name: code', () => {
@@ -453,6 +470,18 @@ describe('GenericToolCard', () => {
     fireEvent.click(view.getByRole('button', { name: /Bash/ }))
     fireEvent.click(view.getByText('Inspect'))
     expect(inspect).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops the summary of a program source row whose header names the description', () => {
+    const code = props('run_code', running({ name: 'run_code', argsRaw: '{"code":"return 1","description":"List the notes"}' }))
+    const plain = render(<GenericToolCard {...code} />)
+    expect(plain.getByText('List the notes')).toBeTruthy()
+    plain.unmount()
+    const source = render(<GenericToolCard {...code} withoutSummary />)
+    expect(source.getByText('Code')).toBeTruthy()
+    expect(source.queryByText('List the notes')).toBeNull()
+    // The program itself still opens from the row.
+    expect(source.container.querySelector('[data-variant="code"] [data-expandable]')).not.toBeNull()
   })
 
   it('file-path summary click reaches openFile; bash summary does not', () => {

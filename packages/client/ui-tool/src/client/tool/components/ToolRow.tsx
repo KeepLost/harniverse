@@ -116,8 +116,12 @@ export interface ToolRowProps {
 
 /** Leading-slot state substitution: the tool icon yields to the terminal state
  *  semantic (error = red, interrupted = amber halo). Running keeps the icon —
- *  the row sweep (CSS on data-state) carries the in-flight signal. */
-function leadingFor(state: ToolRowState, icon: ReactNode): ReactNode {
+ *  the row sweep (CSS on data-state) carries the in-flight signal. A program
+ *  call's header row draws its leading slot through the same rule.
+ *  @param state - the call's row state.
+ *  @param icon - the tool icon a settled or running row shows.
+ *  @returns the state dot for a failed or interrupted call, the icon otherwise. */
+export function leadingFor(state: ToolRowState, icon: ReactNode): ReactNode {
   switch (state) {
     case 'error': return <StateDot state="error" />
     case 'stopped': return <StateDot state="warning" />
@@ -128,8 +132,16 @@ function leadingFor(state: ToolRowState, icon: ReactNode): ReactNode {
 /** Visually hidden run-state label: the StateDot and the CSS sweep are both
  *  aria-hidden / colour-only, so assistive technology needs this text to know a
  *  row is running, failed, or interrupted. null in the ok state (the icon and
- *  summary already describe a settled row). */
-function stateStatus(state: ToolRowState, t: TranslateNS<'conversation'>, preparingLabel: string | undefined): string | null {
+ *  summary already describe a settled row).
+ *  @param state - the call's row state.
+ *  @param t - the conversation locale seat (the settled and running state labels).
+ *  @param preparingLabel - localized `row.preparing` text from the tool dictionary.
+ *  @returns the label a non-settled or failed row announces, or null for a successful call. */
+export function stateStatus(
+  state: ToolRowState,
+  t: TranslateNS<'conversation'>,
+  preparingLabel: string | undefined,
+): string | null {
   switch (state) {
     case 'preparing': return preparingLabel ?? null
     case 'running': return t('row.running')

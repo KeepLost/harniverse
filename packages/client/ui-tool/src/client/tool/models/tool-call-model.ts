@@ -189,6 +189,19 @@ function deriveSummary(variant: ToolRowVariant, argsRaw: string): string {
 /** Path keys only — never `url` (web_fetch lands on the read variant). */
 const FILE_PATH_KEYS = ['path', 'file_path'] as const
 
+/**
+ * The description a program call's arguments name.
+ * @param block - running or settled program call.
+ * @param mask - the display text mask; it conceals a recognized credential in the description.
+ * @returns the description's first line; '' before the arguments arrive and when they name none.
+ */
+export function programDescription(block: ToolCallBlock, mask: SentTextMask = unmaskedText): string {
+  const argsRaw = 'kind' in block ? block.call?.argsRaw ?? '' : block.phase === 'preparing' ? '' : block.argsRaw
+  const parsed = parseArgs(argsRaw)
+  if (typeof parsed !== 'object' || parsed === null) return ''
+  return mask(firstLine(pickString(parsed as Record<string, unknown>, ['description']) ?? ''))
+}
+
 /** File-tool variants whose summary may be an openable workspace path. */
 const FILE_PATH_VARIANTS: ReadonlySet<ToolRowVariant> = new Set(['read', 'write', 'edit'])
 

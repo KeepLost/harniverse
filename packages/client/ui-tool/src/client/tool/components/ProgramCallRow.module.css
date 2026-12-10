@@ -1,0 +1,14 @@
+/* Program call header (the row chrome is ToolRow's):
+   [16 leading] gap6 [title] [×count] gap8 [2x2 dot] gap8 [description FILL truncate].
+   The count appears from the second sub-call. Before the first sub-call the
+   description is the title and takes the truncating role itself; a narrow row
+   clips the description and keeps the title and the count whole. */
+
+/* Scoped under the root so the shrink overrides the DisclosureRow title's `flex: none`. */
+.root .description {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -31,9 +31,16 @@ const VARIANT_ICONS: Record<ToolRowVariant, ReactNode> = {
 /** Card props: the owner payload plus the render site's locale seat (plain prop). */
 export interface GenericToolCardProps extends ToolCallOwnerProps {
   t: ToolTreeProps['t']
+  /**
+   * A header row above this one already shows the call's summary (a program
+   * call's source row under its program header), so the row carries none.
+   */
+  withoutSummary?: boolean | undefined
 }
 
-export function GenericToolCard({ toolName, block, cwd, openFile, inspect, loadModelImage, t, tTool, maskText }: GenericToolCardProps) {
+export function GenericToolCard({
+  toolName, block, cwd, openFile, inspect, loadModelImage, t, tTool, maskText, withoutSummary,
+}: GenericToolCardProps) {
   const model = toolRowModel(toolName, block, cwd, maskText)
   const terminal = terminalCardModel(block, cwd, maskText)
   const read = readCardModel(block, cwd, maskText)
@@ -56,7 +63,7 @@ export function GenericToolCard({ toolName, block, cwd, openFile, inspect, loadM
       // A terminal presenter's description is the contract's above-card text, so
       // it outranks the args-derived summary here exactly as it does in BashRow;
       // a search result view's replacement title outranks it the same way.
-      summary={terminal?.description ?? search?.title ?? model.summary}
+      summary={withoutSummary ? '' : terminal?.description ?? search?.title ?? model.summary}
       // Single-file tools never expose an args body — the path link is the only
       // args interaction. A card is not an args body: a read/write/edit row is
       // single-file AND carries a card, so the card expands under the path link.
