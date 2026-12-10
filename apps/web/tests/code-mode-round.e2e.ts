@@ -1,9 +1,10 @@
 // Web e2e scenario: a PTC round trip. The scaffold boots the SAME
 // shipped tree with the tools row patched to mode: code (the run_code-only
 // wire), a real chromium sends a prompt engineered to elicit one run_code
-// program with several sub-calls, and the UI must render the code-variant
-// parent row with its always-visible nested sub-rows — each sub-row the same
-// component a native call renders through — plus details-panel resolution for
+// program with several sub-calls, and the UI must render the program as one
+// header row — titled by what its sub-calls do, open by default — above the
+// program's source row and the nested sub-rows, each sub-row the same
+// component a native call renders through, plus details-panel resolution for
 // a clicked sub-row. Drive steps wait only on generic completion
 // (whenTurnSettled); assertion steps run in replay/refresh only.
 // Record: DSH_SNAPSHOT=record rewrites session.jsonl, then a keyless
@@ -30,7 +31,7 @@ const MODE = webSnapshotMode()
 const PROMPT = 'Using ONE run_code program: run bash `echo CODE_ROUND_OK`, then read the file missing.txt '
   + 'catching its error in the program. Return an object with both outcomes. Then reply DONE and stop.'
 
-describe('web e2e: PTC round renders nested sub-calls', () => {
+describe('web e2e: PTC round renders the program row and its nested sub-calls', () => {
   let scaffold: WebScaffold
   let browser: Browser
   let page: Page
@@ -100,13 +101,21 @@ describe('web e2e: PTC round renders nested sub-calls', () => {
     expect(bashContent.filter(block => block.type === 'text').map(block => block.text).join('')).toContain('CODE_ROUND_OK')
   })
 
-  it.skipIf(MODE === 'record')('renders the code parent row with always-visible nested sub-rows', async () => {
+  it.skipIf(MODE === 'record')('renders the program row open, titled by its sub-calls, with the nested sub-rows visible', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-code-mode-rows'))
     await expect.poll(() => page.getByText('DONE', { exact: true }).count(), { timeout: 15_000 }).toBeGreaterThanOrEqual(1)
-    // The parent run_code row wears the code variant with the model-authored
-    // description as its summary (the presentCall contract).
-    const codeRow = page.locator('[data-variant="code"]').first()
-    await codeRow.waitFor({ timeout: 10_000 })
+    // One header row names the program. Its sub-calls (bash and a read) share
+    // no activity, so the row carries the generic title and their count, then
+    // the model-authored description.
+    const header = page.locator('[data-program-call="run_code"] [data-disclosure-row]').first()
+    await header.waitFor({ timeout: 10_000 })
+    await expect.poll(() => header.textContent()).toBe('Tool call×2Run bash echo and catch missing file read')
+    await expect.poll(() => header.getAttribute('aria-expanded')).toBe('true')
+    // The program's own source row sits under the header without repeating
+    // the description.
+    const source = page.locator('[data-program-call="run_code"] [data-variant="code"]').first()
+    await source.waitFor({ timeout: 10_000 })
+    expect(await source.textContent()).toBe('Code')
     // Nested rows are visible WITHOUT any expand interaction, inside the
     // sub-call nest, each rendered by the same components as native rows:
     // the bash sub-call landed in the bash sample registration.
@@ -137,6 +146,20 @@ describe('web e2e: PTC round renders nested sub-calls', () => {
       MODE,
     )
   })
+
+  it.skipIf(MODE === 'record')('closes from its header and opens again with the same rows', async () => {
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-code-mode-toggle'))
+    const header = page.locator('[data-program-call="run_code"] [data-disclosure-row]').first()
+    await header.click()
+    await expect.poll(() => header.getAttribute('aria-expanded')).toBe('false')
+    await expect.poll(() => page.locator('[data-subcalls]').count()).toBe(0)
+    await expect.poll(() => page.locator('[data-program-call="run_code"] [data-variant="code"]').count()).toBe(0)
+    // The header stays in place, so the keyboard reaches it too.
+    await header.press('Enter')
+    await expect.poll(() => header.getAttribute('aria-expanded')).toBe('true')
+    await expect.poll(() => page.locator('[data-subcalls] [data-sample="bash"]').count()).toBe(1)
+    await expect.poll(() => page.locator('[data-subcalls] [data-state="error"]').count()).toBeGreaterThanOrEqual(1)
+  }, 60_000)
 
   it.skipIf(MODE === 'record')('stayed clean: no page errors, no reconnect churn', () => {
     expect(tripwire.pageErrors).toEqual([])

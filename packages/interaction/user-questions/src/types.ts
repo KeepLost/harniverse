@@ -53,7 +53,11 @@ export interface AskUserQuestionItem {
 export interface AskUserQuestionAnswerItem {
   /** The answered question id. */
   id: string
-  /** Selected option labels. May accompany custom text for a multi-select question. */
+  /**
+   * Selected option labels, each naming an option by its own label or by that
+   * label without its recommendation marker (`(Recommended)`, `(推荐)`). May
+   * accompany custom text for a multi-select question.
+   */
   selected: string[]
   /** Optional free-text "Other" answer. */
   custom?: string

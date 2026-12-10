@@ -1,0 +1,85 @@
+- banner:
+  - navigation "Session hierarchy":
+    - 'button "Using ONE run_code program: run" [disabled]'
+  - button "Session log":
+    - text: Session log
+    - img
+  - button "Open workspace workbench":
+    - text: Workspace
+    - img
+  - tablist:
+    - tab "Chat" [selected]
+    - tab "Trajectory"
+    - tab "Statistics"
+    - tab "Capabilities"
+- text: "Using ONE run_code program: run bash `echo CODE_ROUND_OK`, then read the file missing.txt catching its error in the program. Return an object with both outcomes. Then reply DONE and stop. {{date}} {{clock}}"
+- button "Copy":
+  - img
+- 'button "Think The user wants me to write a single `run_code` program that:"':
+  - img
+  - img
+  - text: "Think The user wants me to write a single `run_code` program that:"
+- text: deepseek-official · deepseek-v4-flash
+- button "Run command ×26 Run bash echo and catch missing file read" [expanded]:
+  - img
+  - text: Run command ×26 Run bash echo and catch missing file read
+- button "Code":
+  - img
+  - img
+  - text: Code
+- img
+- text: Bash Echo CODE_ROUND_OK
+- img
+- text: Bash Echo CODE_ROUND_OK
+- img
+- text: Bash Echo CODE_ROUND_OK
+- img
+- text: Bash Echo CODE_ROUND_OK
+- img
+- text: Bash Echo CODE_ROUND_OK
+- img
+- text: Bash Echo CODE_ROUND_OK
+- img
+- text: Bash Echo CODE_ROUND_OK
+- img
+- text: Bash Echo CODE_ROUND_OK
+- img
+- text: Bash Echo CODE_ROUND_OK
+- img
+- text: Bash Echo CODE_ROUND_OK
+- img
+- text: Bash Echo CODE_ROUND_OK
+- img
+- text: Bash Echo CODE_ROUND_OK
+- img
+- text: Bash Echo CODE_ROUND_OK
+- img
+- text: Bash Echo CODE_ROUND_OK
+- img
+- text: Bash Echo CODE_ROUND_OK
+- img
+- text: Bash Echo CODE_ROUND_OK
+- img
+- text: Bash Echo CODE_ROUND_OK
+- img
+- text: Bash Echo CODE_ROUND_OK
+- img
+- text: Bash Echo CODE_ROUND_OK
+- img
+- text: Bash Echo CODE_ROUND_OK
+- button "Show more (6 hidden)":
+  - img
+  - text: Show more (6 hidden)
+- textbox "Message the agent"
+- button "Commands":
+  - img
+- button "Add files":
+  - img
+- 'button "Access mode, current: Workspace Write"': Workspace Write
+- 'button "Supervision mode: Supervised"': Supervised
+- button "Start voice input"
+- button "Select model, current DeepSeek-V4-Flash":
+  - text: DeepSeek-V4-Flash
+  - img
+- button "Send message" [disabled]
+- text: 1 turns · 1 steps LLM {{duration}} · Tool call {{duration}} TTFT avg {{duration}} · {{throughput}} tok/s Cache hit 5% Input 8.5K tok · Output 235 tok

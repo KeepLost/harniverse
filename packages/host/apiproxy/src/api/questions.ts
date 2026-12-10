@@ -17,3 +17,23 @@ export interface QuestionResponsePayload {
   sessionId: SessionId
   answer: AskUserQuestionAnswer
 }
+
+/**
+ * Marker an option label may end with to recommend that option: `tool-ask-user`
+ * tells the model to append it to the label of the choice it recommends, and
+ * the Web question card (`parseRecommendedLabel` in `ui-user-questions`) shows
+ * it as a badge rather than as label text.
+ */
+const RECOMMENDATION_MARKER = /\s*(?:\((?:recommended|推荐)\)|（(?:recommended|推荐)）)\s*$/i
+
+/**
+ * Labels an answer may name for one offered option: the option's own label
+ * and, when that label ends with the recommendation marker, the label without
+ * it, which is the form the Web question card submits.
+ * @param label - Option label of the pending request.
+ * @returns The label, followed by its shorter form when it has one.
+ */
+export function answerableOptionLabels(label: string): readonly string[] {
+  const plain = label.replace(RECOMMENDATION_MARKER, '')
+  return plain === label ? [label] : [label, plain]
+}

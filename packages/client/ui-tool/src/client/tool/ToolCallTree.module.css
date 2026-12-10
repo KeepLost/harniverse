@@ -2,11 +2,25 @@
   border-radius: 6px;
 }
 
-.subCalls {
+/* Rows under a call's first row: indented past its icon, with a guide on its
+   title edge. Under a program header they are the program's own source row and
+   its sub-call rows. */
+.nested {
   display: flex;
   flex-direction: column;
   gap: 4px;
   margin: 4px 0 2px 22px;
   padding-left: 8px;
   border-left: 1px solid var(--dsw-alias-border-l2);
+}
+
+.subCalls {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.omission {
+  cursor: pointer;
+  border-radius: 6px;
 }
