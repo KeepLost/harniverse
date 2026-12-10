@@ -22,7 +22,7 @@ import type { SessionReadingFace, WorkspaceBrowserProps } from './contract/slots
 import type { SessionNode, SessionOrderBy } from './tree.ts'
 import { deriveFlat, deriveGroups, deriveSearchResults, UNGROUPED_KEY } from './tree.ts'
 import { ProjectRowItem, SearchResultItem, SessionNodeItem } from './rows/Rows.tsx'
-import { SessionArchiveActiveError } from '@deepseek-ai/dsh-client-runtime/client'
+import { SessionArchiveActiveError, WorkspaceSessionsActiveError } from '@deepseek-ai/dsh-client-runtime/client'
 import { FLAT_SESSION_ORDER_KEY } from './stores.ts'
 import { WorkspacePickFlow } from './WorkspacePicker.tsx'
 import { ArchiveIcon, ArchivePanel } from './ArchivePanel.tsx'
@@ -244,6 +244,8 @@ type SessionTreeProps = Pick<
   onSessionRename: (sessionId: SessionNode['id'], currentTitle: string) => void
   /** Archive a session (row menu action; the row disappears on the state echo). */
   onSessionArchive: (sessionId: SessionNode['id']) => void
+  /** Archive every session of one Workspace (workspace menu action). */
+  onArchiveAllSessions: (workspaceId: WorkspaceId) => void
   /** Pin or unpin a session (row menu action; pinned rows lead their section). */
   onSessionPinToggle: (sessionId: SessionNode['id'], pinned: boolean) => void
   /** Registry-global pin set (leading rows). */
@@ -259,8 +261,8 @@ type SessionTreeProps = Pick<
 /** The scrolling session tree; unmounting drops the sessions subscription and expand-all state. */
 function SessionTree({
   useSessions, startSession, open, forkSession, workspaces, archivedSessionIds,
-  onRenameRequest, onDeleteRequest, onSessionRename, onSessionArchive, onSessionPinToggle, pinnedSessionIds,
-  insertWorkspaceBefore, insertSessionBefore, orderBy, reading, onRowsRendered,
+  onRenameRequest, onDeleteRequest, onSessionRename, onSessionArchive, onArchiveAllSessions, onSessionPinToggle,
+  pinnedSessionIds, insertWorkspaceBefore, insertSessionBefore, orderBy, reading, onRowsRendered,
   groupExpansion, setGroupExpanded,
   sessionOrderByAccount, sessionUpdatedAtByAccount, syncSessionOrderAccount, setSessionOrder, t,
 }: SessionTreeProps) {
@@ -329,6 +331,14 @@ function SessionTree({
     () => reconciledSessionOrder(ungroupedSessionIds, sessionOrderByAccount[UNGROUPED_KEY]),
     [sessionOrderByAccount, ungroupedSessionIds],
   )
+  // A Workspace's archive-all row disables once every member it accounts is archived.
+  const archiveAllDisabled = useMemo(() => {
+    const archived = new Set(archivedSessionIds)
+    return new Map(orderedWorkspaces.map(workspace => [
+      workspace.workspaceId as string,
+      workspace.sessionIds.every(id => archived.has(id)),
+    ]))
+  }, [orderedWorkspaces, archivedSessionIds])
   const groups = useMemo(
     () => deriveGroups(list, orderedWorkspaces, archivedSessionIds, pinnedSessionIds, {
       expandedGroups,
@@ -498,6 +508,11 @@ function SessionTree({
                     /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
                       if (group.workspaceId !== undefined) onDeleteRequest(group.workspaceId, group.label)
                     },
+                    archiveAllSessions: () => {
+                      /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
+                      if (group.workspaceId !== undefined) onArchiveAllSessions(group.workspaceId)
+                    },
+                    archiveAllDisabled: archiveAllDisabled.get(group.workspaceId) ?? true,
                   }}
               />
               {(expandedSessionGroups.includes(group.key)
@@ -818,6 +833,7 @@ function WorkspaceBrowserBody({
   deleteWorkspace,
   insertWorkspaceBefore,
   archiveSession,
+  archiveAllSessions,
   unarchiveSession,
   pinSession,
   unpinSession,
@@ -1050,6 +1066,20 @@ function WorkspaceBrowserBody({
     archiveSession(sessionId).catch((reason: unknown) => {
       if (reason instanceof SessionArchiveActiveError) {
         setArchiveActiveTarget({ sessionId: reason.sessionId, activities: reason.activities })
+        return
+      }
+      setSessionArchiveError(reason instanceof Error ? reason.message : String(reason))
+    })
+  }
+  // Archive-all is the Workspace menu's counterpart of the row archive:
+  // every member goes in one Host write, so a refusal reports how many
+  // members still run and leaves every row in place. Like the batch picker,
+  // it never stops work for a Workspace: stopping stays a per-session choice.
+  const onArchiveAllSessions = (workspaceId: WorkspaceId) => {
+    setSessionArchiveError(null)
+    archiveAllSessions(workspaceId).catch((reason: unknown) => {
+      if (reason instanceof WorkspaceSessionsActiveError) {
+        setSessionArchiveError(t('menu.archiveAllSessionsActive', { n: reason.sessions.length }))
         return
       }
       setSessionArchiveError(reason instanceof Error ? reason.message : String(reason))
@@ -1354,6 +1384,7 @@ function WorkspaceBrowserBody({
                     useSessions={useSessions}
                     onSessionRename={onSessionRename}
                     onSessionArchive={onSessionArchive}
+                    onArchiveAllSessions={onArchiveAllSessions}
                     onSessionPinToggle={onSessionPinToggle}
                     forkSession={forkSession}
                     workspaces={workspaces}

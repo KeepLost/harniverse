@@ -131,6 +131,7 @@ function scriptedApi(overrides: {
       insertSessionBefore: r => ok(r, { workspace: { workspaceId: 'w1' as never, path: '/t', title: 't', sessionIds: [], createdAt: '0', updatedAt: '0' } }),
       archiveSession: r => ok(r, { archivedSessionIds: [r.payload.sessionId] }),
       unarchiveSession: r => ok(r, { archivedSessionIds: [] }),
+      archiveAllSessions: r => ok(r, { archivedSessionIds: [], newlyArchivedSessionIds: [] }),
       pinSession: r => ok(r, { pinnedSessionIds: [r.payload.sessionId] }),
       unpinSession: r => ok(r, { pinnedSessionIds: [] }),
     },
@@ -730,6 +731,8 @@ describe('workspace domain round trip', () => {
     if (created.result.ok) expect(created.result.value.created).toBe(true)
     const archivedResponse = await c.workspace.archiveSession({ sessionId: 's-arch' as never })
     expect(archivedResponse.result).toEqual({ ok: true, value: { archivedSessionIds: ['s-arch'] } })
+    const archiveAllResponse = await c.workspace.archiveAllSessions({ workspaceId: 'w1' as never })
+    expect(archiveAllResponse.result).toEqual({ ok: true, value: { archivedSessionIds: [], newlyArchivedSessionIds: [] } })
     const pinnedResponse = await c.workspace.pinSession({ sessionId: 's-pin' as never })
     expect(pinnedResponse.result).toEqual({ ok: true, value: { pinnedSessionIds: ['s-pin'] } })
     const unpinnedResponse = await c.workspace.unpinSession({ sessionId: 's-pin' as never })

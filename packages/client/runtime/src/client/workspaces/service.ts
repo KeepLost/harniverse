@@ -32,6 +32,25 @@ export class SessionArchiveActiveError extends Error {
   }
 }
 
+/**
+ * A Workspace-wide archive refused because the Host reported running work in
+ * at least one of its sessions: nothing was archived, and `sessions` names
+ * every active member with the host-reported activities.
+ */
+export class WorkspaceSessionsActiveError extends Error {
+  /**
+   * @param sessions - the active members and what the host reported as running.
+   */
+  constructor(
+    readonly sessions: readonly {
+      sessionId: SessionId
+      activity: readonly { kind: string; items?: { id: string; label?: string }[] }[]
+    }[],
+  ) {
+    super(`${String(sessions.length)} of the Workspace's sessions are active and cannot be archived`)
+    this.name = 'WorkspaceSessionsActiveError'
+  }
+}
 
 /** Structured create failure for UI flows that distinguish Host business errors. */
 export class WorkspaceCreateError extends Error {
@@ -571,6 +590,23 @@ export class WorkspaceRuntime implements IWorkspaces {
       }
       throw new Error(`session archive failed: ${result.error.code}: ${result.error.message}`)
     }
+  }
+
+  /**
+   * Archive every unarchived session of one Workspace. Clearing an archived
+   * current selection is the projection sweep's job, as for one session.
+   * @param workspaceId - Workspace whose sessions are archived.
+   * @returns the sessions this call archived, in Workspace order.
+   */
+  async archiveAllSessions(workspaceId: WorkspaceId): Promise<readonly SessionId[]> {
+    const result = await this.manager.archiveAllSessions(workspaceId)
+    if (!result.ok) {
+      if (result.error.code === 'workspace/sessions-active') {
+        throw new WorkspaceSessionsActiveError(result.error.details.sessions)
+      }
+      throw new Error(`workspace sessions archive failed: ${result.error.code}: ${result.error.message}`)
+    }
+    return result.value.newlyArchivedSessionIds
   }
 
   /** Remove one Session from the archive set without resuming it. */

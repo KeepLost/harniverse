@@ -359,6 +359,21 @@ completeSessionDeletion(sessionId: SessionId): Promise<void>
 archiveSession(sessionId: SessionId, options: ArchiveSessionOptions = {}): Promise<void>
 
 /**
+ * Archive every unarchived session the Workspace accounts, in one durable
+ * write that also drops those sessions' pins. Archived members, the
+ * Workspace itself, and every accounting slot stay as they are, so each
+ * session can be unarchived individually back to its position. The
+ * `workspace/session-activity` waterfall is asked once per candidate; when
+ * any candidate is active the call rejects with
+ * {@link WorkspaceActiveSessionsError} and writes nothing. A later
+ * Workspace deletion leaves the archive set unchanged.
+ * @param workspaceId - The Workspace whose sessions are archived.
+ * @returns the newly archived session ids in Workspace order (empty when none
+ *   remained), or `undefined` when no Workspace has that id.
+ */
+archiveAllSessions(workspaceId: WorkspaceId): Promise<readonly SessionId[] | undefined>
+
+/**
  * Remove one Session from the registry-global archive set. The operation is
  * idempotent so a stale browser can safely repair its archive projection.
  * @param sessionId - The Session to make visible again.
@@ -403,7 +418,7 @@ async resolveByPath(path: string): Promise<Workspace | undefined>
 
 Types: [SessionId](core.md)
 
-Source: [`packages/workspace/workspace/src/index.ts:202`](../../packages/workspace/workspace/src/index.ts)
+Source: [`packages/workspace/workspace/src/index.ts:229`](../../packages/workspace/workspace/src/index.ts)
 
 <a id="ctxworktrees--worktreeservice"></a>
 
@@ -455,7 +470,7 @@ Ask the composed providers what still runs for a session before it is archived. 
 'workspace/session-activity'( request: SessionActivityRequest, next: () => Promise<readonly SessionActivity[]>, ): Promise<readonly SessionActivity[]>
 ```
 
-Source: [`packages/workspace/workspace/src/index.ts:127`](../../packages/workspace/workspace/src/index.ts)
+Source: [`packages/workspace/workspace/src/index.ts:154`](../../packages/workspace/workspace/src/index.ts)
 
 <a id="workspacesession-stop--parallel"></a>
 
@@ -482,7 +497,7 @@ Stop a session's running work because the caller archived it with `stopActivity`
 'workspace/session-stop'(request: SessionActivityRequest): Promise<void> | void
 ```
 
-Source: [`packages/workspace/workspace/src/index.ts:146`](../../packages/workspace/workspace/src/index.ts)
+Source: [`packages/workspace/workspace/src/index.ts:173`](../../packages/workspace/workspace/src/index.ts)
 
 <a id="workspace-file-events"></a>
 

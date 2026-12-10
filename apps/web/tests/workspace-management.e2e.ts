@@ -8,8 +8,10 @@
 // hover card and row action menu, and the session archive round trip (row
 // menu → workspace.archiveSession RPC → durable global set → row hidden
 // across reload), and the archive panel that reads it back (header toggle →
-// listed row → preview resolving the logged messages).
-// Zero model calls: workspace.create/rename/archiveSession
+// listed row → preview resolving the logged messages), plus the
+// Workspace-wide archive (row menu → workspace.archiveAllSessions RPC → every
+// member in the durable set → the item disabled).
+// Zero model calls: workspace.create/rename/archiveSession/archiveAllSessions
 // are host RPCs with no model involvement, and the one session row the
 // flat/hover/menu/archive scenarios need comes from a seeded fixture (the
 // seeded-history seed reused verbatim — no new recording).
@@ -22,7 +24,7 @@ import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import {
   acknowledgeReloadConnectionLoss, assertFixtureInventory, captureStableAria, compareGoldenWhenSettled,
-  launchWebScaffold, seedSession, watchConsole, webSnapshotMode, type WebScaffold,
+  launchWebScaffold, seedBlankSession, seedSession, watchConsole, webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
 import { newEnglishPage, saveFailureShot } from './support.ts'
 
@@ -688,6 +690,42 @@ describe('web e2e: workspace management (create / rename / flat view / hover aff
       () => page.locator('button[aria-label="Workspace actions for xx"]').count(),
       { timeout: 10_000 },
     ).toBe(2)
+    expect(tripwire.pageErrors).toEqual([])
+  }, 90_000)
+
+  it('archives every session of one Workspace from its row menu and disables the item once all are archived', async () => {
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-ws-archive-all'))
+    const path = join(scaffold.workspaceCwd, 'archive-all-ws')
+    await mkdir(path, { recursive: true })
+    // Adoption births a live blank Session; a cold one joins the same account.
+    const cold = await seedBlankSession(scaffold, 'archive-all-cold', path)
+    await adoptDirectory(path, { waitForAgent: true })
+    const workspace = await scaffold.ctx.workspaceRegistry.resolveByPath(path)
+    if (workspace === undefined) throw new Error('workspace was not registered')
+    await workspace.attachSession(cold)
+    const members = [...workspace.sessionIds].sort()
+    expect(members).toHaveLength(2)
+
+    const row = page.locator('[role="treeitem"]').filter({ hasText: 'archive-all-ws' }).first()
+    // Both members are idle: one live, one cold.
+    await clickHoverAction(row, 'Workspace actions for archive-all-ws')
+    await page.getByRole('menuitem', { name: 'Archive all sessions' }).click()
+
+    // One wire call archives both members; the Workspace keeps its accounting
+    // slots, so each Session can be restored to its position individually.
+    await expect.poll(async () => {
+      const archived = scaffold.ctx.workspaceRegistry.archivedSessionIds
+      return members.filter(id => archived.includes(id)).length
+    }, { timeout: 10_000 }).toBe(2)
+    const after = await scaffold.ctx.workspaceRegistry.resolveByPath(path)
+    expect([...after?.sessionIds ?? []].sort()).toEqual(members)
+
+    // The Workspace row stays, and its item disables only once the browser's
+    // archive-set mirror carries every member.
+    await clickHoverAction(row, 'Workspace actions for archive-all-ws')
+    await expect.poll(() => page.getByRole('menuitem', { name: 'Archive all sessions' }).isDisabled(), { timeout: 10_000 })
+      .toBe(true)
+    await page.keyboard.press('Escape')
     expect(tripwire.pageErrors).toEqual([])
   }, 90_000)
 

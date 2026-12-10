@@ -5137,7 +5137,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/workspace/workspace/src/index.ts:160`](../packages/workspace/workspace/src/index.ts)
+Source: [`packages/workspace/workspace/src/index.ts:187`](../packages/workspace/workspace/src/index.ts)
 
 <a id="deepseek-aidsh-worktree"></a>
 

@@ -608,6 +608,33 @@ describe('workspaces action face', () => {
   })
 })
 
+describe('TestWorkspaces workspace-wide archive', () => {
+  it('archives every unarchived session of one Workspace in one update and drops their pins', async () => {
+    const runtime = await SlotTestRuntime.create()
+    const ws = runtime.workspaces
+    await ws.update((draft) => {
+      draft.items = [{
+        workspaceId: 'w1' as WorkspaceId, path: '/w1', title: 'w1', createdAt: '', updatedAt: '',
+        sessionIds: ['s1' as SessionId, 's2' as SessionId, 's3' as SessionId],
+      }]
+      draft.archivedSessionIds = ['s1' as SessionId]
+      draft.pinnedSessionIds = ['s2' as SessionId, 's9' as SessionId]
+    })
+
+    await expect(ws.archiveAllSessions('w1' as WorkspaceId)).resolves.toEqual(['s2', 's3'])
+    const snapshot = ws.list.getSnapshot()
+    expect(snapshot.archivedSessionIds).toEqual(['s1', 's2', 's3'])
+    expect(snapshot.pinnedSessionIds).toEqual(['s9'])
+    // An unknown Workspace archives nothing.
+    await expect(ws.archiveAllSessions('ghost' as WorkspaceId)).resolves.toEqual([])
+
+    ws.stub('archiveAllSessions', () => Promise.resolve(['s-stub']))
+    await expect(ws.archiveAllSessions('w1' as WorkspaceId)).resolves.toEqual(['s-stub'])
+    expect(ws.calls.filter(c => c.method === 'archiveAllSessions').map(c => c.args)).toEqual([['w1'], ['ghost'], ['w1']])
+    await runtime.dispose()
+  })
+})
+
 describe('single-slot mounting edge arms', () => {
   it('renderSlot fails loud after dispose and after an external unmount', async () => {
     const runtime = await SlotTestRuntime.create()

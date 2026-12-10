@@ -13,7 +13,13 @@ const tsxCli = fileURLToPath(new URL('../node_modules/tsx/dist/cli.mjs', import.
 // Type-aware Oxlint loads the repository aggregates. On a hosted macOS runner the slowest of
 // these probes takes about ten seconds while the lane is quiet, and the Sandbox workflow runs the
 // whole unit suite on that platform under load.
-const subprocessTestTimeoutMs = process.platform === 'darwin' ? 60_000 : process.platform === 'win32' ? 600_000 : 20_000
+function subprocessTestTimeout(): number {
+  if (process.platform === 'win32') return 600_000
+  if (process.platform === 'darwin') return 60_000
+  return 20_000
+}
+
+const subprocessTestTimeoutMs = subprocessTestTimeout()
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -41,6 +47,20 @@ function runOxlint(args: readonly string[], env: NodeJS.ProcessEnv = {}) {
 
 function normalizedOutput(result: ReturnType<typeof runOxlint>): string {
   return `${result.stdout}${result.stderr}`.replaceAll('\\', '/')
+}
+
+/** The repository Oxlint configuration, read with the compiler's JSON reader. */
+async function readOxlintConfig(): Promise<{ ignorePatterns: unknown; overrides: unknown[] }> {
+  const oxlintPath = join(repositoryRoot, '.oxlintrc.json')
+  const result = parseConfigFileTextToJson(oxlintPath, await readFile(oxlintPath, 'utf8'))
+  if (result.error !== undefined) {
+    throw new Error(flattenDiagnosticMessageText(result.error.messageText, '\n'))
+  }
+  const parsed = result.config as unknown
+  if (!isRecord(parsed) || !isUnknownArray(parsed.overrides)) {
+    throw new Error('.oxlintrc.json must contain an overrides array')
+  }
+  return { ignorePatterns: parsed.ignorePatterns, overrides: parsed.overrides }
 }
 
 async function writeContractConfig(suffix: string): Promise<string> {
@@ -187,19 +207,11 @@ export const longProbe = 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 +
   }, subprocessTestTimeoutMs)
 
   it('keeps the complete stylistic contract in Oxlint', async () => {
-    const oxlintPath = join(repositoryRoot, '.oxlintrc.json')
-    const result = parseConfigFileTextToJson(oxlintPath, await readFile(oxlintPath, 'utf8'))
-    if (result.error !== undefined) {
-      throw new Error(flattenDiagnosticMessageText(result.error.messageText, '\n'))
-    }
-    const parsed = result.config as unknown
-    if (!isRecord(parsed) || !isUnknownArray(parsed.overrides)) {
-      throw new Error('.oxlintrc.json must contain an overrides array')
-    }
-    expect(parsed.ignorePatterns).toEqual(expect.arrayContaining([
+    const { ignorePatterns, overrides } = await readOxlintConfig()
+    expect(ignorePatterns).toEqual(expect.arrayContaining([
       'packages/typert/generator/tests/fixtures/type-model/**',
     ]))
-    const stylisticOverride = parsed.overrides.find((value: unknown) =>
+    const stylisticOverride = overrides.find((value: unknown) =>
       isRecord(value) && isRecord(value.rules) && '@stylistic/max-len' in value.rules)
     if (!isRecord(stylisticOverride) || !isRecord(stylisticOverride.rules)) {
       throw new Error('.oxlintrc.json must contain the @stylistic validator override')
@@ -219,7 +231,7 @@ export const longProbe = 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 +
       }],
       '@stylistic/max-len': ['error', { code: 140, ignoreUrls: true, ignoreStrings: true, ignoreTemplateLiterals: true }],
     })
-    const typeGraphOverride = parsed.overrides.find((value: unknown) =>
+    const typeGraphOverride = overrides.find((value: unknown) =>
       isRecord(value)
       && isUnknownArray(value.files)
       && value.files.includes('packages/typert/generator/tests/fixtures/type-model/packages/host/src/models.ts'))
@@ -227,6 +239,52 @@ export const longProbe = 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 +
       rules: { '@stylistic/quotes': 'off' },
     })
   })
+
+  it('enforces the React correctness rules of the official tree', async () => {
+    const { overrides } = await readOxlintConfig()
+    const reactOverride = overrides.find((value: unknown) =>
+      isRecord(value) && isRecord(value.rules) && 'react/jsx-key' in value.rules)
+    expect(reactOverride).toMatchObject({
+      files: ['packages/**/*.{ts,tsx}', 'apps/**/*.{ts,tsx}'],
+      plugins: ['react'],
+      rules: {
+        'react/forward-ref-uses-ref': 'error',
+        'react/jsx-key': 'error',
+        'react/jsx-no-comment-textnodes': 'error',
+        'react/jsx-no-script-url': 'error',
+        'react/jsx-no-target-blank': 'error',
+        'react/jsx-props-no-spread-multi': 'error',
+        'react/no-danger-with-children': 'error',
+        'react/no-did-mount-set-state': 'error',
+        'react/no-did-update-set-state': 'error',
+        'react/no-direct-mutation-state': 'error',
+        'react/no-namespace': 'error',
+        'react/no-this-in-sfc': 'error',
+        'react/no-unsafe': 'error',
+        'react/no-will-update-set-state': 'error',
+        'react/style-prop-object': 'error',
+        'react/void-dom-elements-no-children': 'error',
+      },
+    })
+
+    const suffix = randomUUID()
+    const configPath = await writeContractConfig(suffix)
+    const path = join(repositoryRoot, 'packages/client/ui-primitives/src', `oxlint-contract-${suffix}.tsx`)
+
+    try {
+      const { output, result } = await runOxlintProbe(configPath, path,
+        'export function probe() {\n  return <div>{[1].map(item => <span>{item}</span>)}</div>\n}\n')
+
+      expect(result.error).toBeUndefined()
+      expect(result.status, output).toBe(1)
+      expect(output).toContain('react(jsx-key)')
+    } finally {
+      await Promise.all([
+        rm(path, { force: true }),
+        rm(configPath, { force: true }),
+      ])
+    }
+  }, subprocessTestTimeoutMs)
 
   it('checks preserved TypeGraph syntax without type-aware analysis', () => {
     const result = runOxlint([

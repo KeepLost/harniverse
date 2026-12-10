@@ -264,6 +264,7 @@ function* machineSurfaces(
       await ctx.workspaces.insertBefore(workspaceId, beforeWorkspaceId)
     },
     archiveSession: async (sessionId, options) => { current(); await ctx.workspaces.archiveSession(sessionId, options) },
+    archiveAllSessions: async (workspaceId) => { current(); return ctx.workspaces.archiveAllSessions(workspaceId) },
     unarchiveSession: async (sessionId) => { current(); await ctx.workspaces.unarchiveSession(sessionId) },
     pinSession: async (sessionId) => { current(); await ctx.workspaces.pinSession(sessionId) },
     unpinSession: async (sessionId) => { current(); await ctx.workspaces.unpinSession(sessionId) },

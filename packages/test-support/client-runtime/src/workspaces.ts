@@ -434,6 +434,29 @@ export class TestWorkspaces implements IWorkspaces {
     })
   }
 
+  /**
+   * Archive every unarchived session of one Workspace in one list update,
+   * mirroring the Host's single write (their pins drop too).
+   * @param workspaceId - Workspace whose sessions are archived.
+   * @returns the sessions archived, in Workspace order.
+   */
+  async archiveAllSessions(workspaceId: WorkspaceId): Promise<readonly SessionId[]> {
+    this.calls.push({ method: 'archiveAllSessions', args: [workspaceId] })
+    const stub = this.stubs.get('archiveAllSessions')
+    if (stub !== undefined) {
+      return await (stub(workspaceId) as Promise<readonly SessionId[]>)
+    }
+    let archived: SessionId[] = []
+    await this.update((draft) => {
+      const members = draft.items.find(workspace => workspace.workspaceId === workspaceId)?.sessionIds ?? []
+      archived = members.filter(id => !draft.archivedSessionIds.includes(id))
+      draft.archivedSessionIds = [...draft.archivedSessionIds, ...archived]
+      const added = new Set<SessionId>(archived)
+      draft.pinnedSessionIds = draft.pinnedSessionIds.filter(id => !added.has(id))
+    })
+    return archived
+  }
+
   /** Remove a session from the recorded archive set. */
   async unarchiveSession(sessionId: SessionId): Promise<void> {
     this.calls.push({ method: 'unarchiveSession', args: [sessionId] })

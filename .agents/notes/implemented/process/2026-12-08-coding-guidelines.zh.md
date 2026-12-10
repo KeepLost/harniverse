@@ -17,13 +17,13 @@ Status: implemented
 - **G.6** 不把特定消费方的需要放进基础设施。该规则在能力 seam 上的具体形式——为所有当前消费方设计 Service Definition——仍留在 [`packages/AGENTS.md`](../../../../packages/AGENTS.md)，页面指向那里。
 - **F.1** 先用 CSS 完成布局与动画，再用 JavaScript 测量，且只在值变化时写入测得的样式。[`ConversationRoot.tsx`](../../../../packages/client/ui-conversation/src/client/skeleton/ConversationRoot.tsx) 是页面点名的本地案例。
 
-**由评审执行，没有脚本检查。** 页面在引言里如此说明。代码评审 skill 把该页面列入其事实来源，[贡献指南](../../../../CONTRIBUTING.md)在列举动手前该读什么时点名了它。
+**由评审执行，没有脚本检查。** 页面在引言里如此说明。代码评审 skill 把该页面列入其事实来源，[贡献指南](../../../../CONTRIBUTING.md)在列举动手前该读什么时点名了它。根 [`AGENTS.md`](../../../../AGENTS.md) 带有指向该页面的常设规则：跨功能适用的规则遵循它，由评审判断每条是否适用。
 
 ## Alternatives considered
 
 **把规则加进 `docs/defensive-patterns.md`。** 否决：该页是本项目实际发布过的缺陷类别，且已有 619 词，预算 640。
 
-**把规则写进根 `AGENTS.md`。** 未做：其编辑规则要求 owner 批准过目的草稿，而文档标准把示例与理由放在被链接的归宿里，每条常设规则只占一到三行。指向该页面的一行即是这条规则。
+**把规则本身写进根 `AGENTS.md`。** 否决：文档标准把示例与理由放在被链接的归宿里，每条常设规则只占一到三行。根文件带有指针，经 owner 批准所示草稿。
 
 **用 lint 规则强制 G.5。** 暂不：`no-nested-ternary` 在 `packages/`、`apps/`、`scripts/` 与 `examples/` 报出 524 处既有代码；强制它本身就是一次迁移。
 
@@ -33,11 +33,11 @@ Status: implemented
 
 - 新的跨功能规则进入该页面；关于某个功能的规则留在其所有者那里。
 - 页面的代码块经 `doc-typecheck` 编译，中英两页是一对有记录的配对。
-- 根 `AGENTS.md` 没有指向该页面。其编辑规则要求 owner 批准过目的草稿；获批后指针是一行改动。
+- 根 `AGENTS.md` 以一条常设规则指向该页面，因此每个会话都加载根文件的 agent 无需先读贡献指南就会遇见该页面。
 
 ## Testing
 
-`doc-typecheck` 编译了页面的十个代码块；`verify-md-links`、`verify-md-wrap` 与 `verify-translation-pairing` 在页面、贡献指南与 skill 上通过。每条规则的官方文本在冻结的 pin `da0d984253` 处只读了被移植的文件——`docs/core-guidelines/general.md` 与 `frontend.md`——别无其他。
+`doc-typecheck` 编译了页面的十个代码块；`verify-md-links`、`verify-md-wrap` 与 `verify-translation-pairing` 在页面、贡献指南、skill 与根 `AGENTS.md` 上通过。每条规则的官方文本在冻结的 pin `da0d984253` 处只读了被移植的文件——`docs/core-guidelines/general.md` 与 `frontend.md`——别无其他。
 
 ## Related
 

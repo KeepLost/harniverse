@@ -136,6 +136,18 @@ export interface WorkspaceApi {
   Promise<RpcResponse<{ archivedSessionIds: SessionId[] }>>
 
   /**
+   * Archives every unarchived session of one Workspace in one durable write
+   * and drops their pins; the Workspace, its accounting, and already archived
+   * members stay as they are. An unknown Workspace fails with
+   * `workspace-not-found`. While any member has running work nothing is
+   * written and the call fails with `workspace/sessions-active`, carrying
+   * every active member with its host-reported activities. Returns the full
+   * updated set and the sessions this call archived, in Workspace order.
+   */
+  archiveAllSessions(request: RpcRequest<{ workspaceId: WorkspaceId }>):
+  Promise<RpcResponse<{ archivedSessionIds: SessionId[]; newlyArchivedSessionIds: SessionId[] }>>
+
+  /**
    * Prepends one session to the registry-global pin set (most recently pinned
    * first); grouping surfaces surface pinned sessions ahead of unpinned ones.
    * An archived session fails with `agent-busy` reason `SESSION_ARCHIVED`; an

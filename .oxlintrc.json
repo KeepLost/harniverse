@@ -328,6 +328,34 @@
       "rules": {
         "@stylistic/quotes": "off"
       }
+    },
+    {
+      // React correctness rules from the official tree's set; the rest of that set needs a newer Oxlint.
+      "files": [
+        "packages/**/*.{ts,tsx}",
+        "apps/**/*.{ts,tsx}"
+      ],
+      "rules": {
+        "react/forward-ref-uses-ref": "error",
+        "react/jsx-key": "error",
+        "react/jsx-no-comment-textnodes": "error",
+        "react/jsx-no-script-url": "error",
+        "react/jsx-no-target-blank": "error",
+        "react/jsx-props-no-spread-multi": "error",
+        "react/no-danger-with-children": "error",
+        "react/no-did-mount-set-state": "error",
+        "react/no-did-update-set-state": "error",
+        "react/no-direct-mutation-state": "error",
+        "react/no-namespace": "error",
+        "react/no-this-in-sfc": "error",
+        "react/no-unsafe": "error",
+        "react/no-will-update-set-state": "error",
+        "react/style-prop-object": "error",
+        "react/void-dom-elements-no-children": "error"
+      },
+      "plugins": [
+        "react"
+      ]
     }
   ]
 }

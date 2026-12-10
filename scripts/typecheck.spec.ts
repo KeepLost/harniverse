@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { MAX_RECHECK_PASSES, runTypecheck, typecheckPlan } from './typecheck.ts'
+import { invalidateReporting, MAX_RECHECK_PASSES, runTypecheck, typecheckPlan } from './typecheck.ts'
 
 /** Recording fake for the spawn boundary; commands run only when released. */
 class PlannedRuns {
@@ -171,5 +171,30 @@ describe('runTypecheck', () => {
     expect(code).toBe(0)
     expect(runs.started.filter(label => label.endsWith(', cold'))).toEqual(['host tsc, cold', 'client tsc, cold'])
     expect(runs.started.filter(label => label === 'typert generation')).toHaveLength(1)
+  })
+})
+
+describe('invalidateReporting', () => {
+  const reported = (): unknown[] => vi.mocked(console.log).mock.calls.map(call => String(call[0]).replaceAll('\\', '/'))
+
+  beforeEach(() => { vi.spyOn(console, 'log').mockImplementation(() => {}) })
+  afterEach(() => { vi.restoreAllMocks() })
+
+  it('names up to three stale projects under the command that asked', () => {
+    const configs = ['/repo/tsconfig.json']
+    const stale = ['a', 'b', 'c', 'd'].map(name => `/repo/packages/${name}/tsconfig.json`)
+    const deleted = invalidateReporting({ configs, root: '/repo', subject: 'build:lib', invalidate: asked => asked === configs ? stale : [] })
+
+    expect(deleted).toEqual(stale)
+    expect(reported()).toEqual([
+      'build:lib: 4 project(s) hold build state older than a file they read; rebuilding packages/a/tsconfig.json, packages/b/tsconfig.json, packages/c/tsconfig.json, …',
+    ])
+  })
+
+  it('stays silent over a current tree', () => {
+    const deleted = invalidateReporting({ configs: ['/repo/tsconfig.json'], root: '/repo', subject: 'typecheck', invalidate: () => [] })
+
+    expect(deleted).toEqual([])
+    expect(reported()).toEqual([])
   })
 })

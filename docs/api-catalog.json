@@ -284,6 +284,12 @@
       "stability": "stable"
     },
     {
+      "method": "workspace.archiveAllSessions",
+      "requiredCapability": "harniverse.operate",
+      "effect": "mutate",
+      "stability": "stable"
+    },
+    {
       "method": "workspace.pinSession",
       "requiredCapability": "harniverse.operate",
       "effect": "mutate",
@@ -600,6 +606,7 @@
     }
   ],
   "errorCodes": [
+    "workspace/sessions-active",
     "workspace-search-failed",
     "workspace-entry-stalled",
     "workspace-root-stalled",

@@ -63,6 +63,20 @@ export const rpcErrorSchema: z.ZodType<RpcError> = z.discriminatedUnion('code', 
   z.object({ code: z.literal('workspace-invalid-path'), message: z.string(), details: z.object({ path: z.string() }) }),
   z.object({ code: z.literal('workspace-name-conflict'), message: z.string(), details: z.object({ name: z.string() }) }),
   z.object({ code: z.literal('workspace-move-invalid'), message: z.string(), details: z.object({ workspaceId: z.string(), sessionId: z.string(), beforeSessionId: z.string().optional() }) }),
+  z.object({
+    code: z.literal('workspace/sessions-active'),
+    message: z.string(),
+    details: z.object({
+      workspaceId: z.string(),
+      sessions: z.array(z.object({
+        sessionId: z.string(),
+        activity: z.array(z.object({
+          kind: z.string(),
+          items: z.array(z.object({ id: z.string(), label: z.string().optional() })).optional(),
+        })),
+      })),
+    }),
+  }),
   z.object({ code: z.literal('workspace-path-invalid'), message: z.string(), details: z.object({ workspaceId: z.string(), path: z.string() }) }),
   z.object({ code: z.literal('workspace-entry-not-found'), message: z.string(), details: z.object({ workspaceId: z.string(), path: z.string() }) }),
   z.object({ code: z.literal('workspace-entry-not-readable'), message: z.string(), details: z.object({ workspaceId: z.string(), path: z.string() }) }),

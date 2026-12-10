@@ -3,7 +3,9 @@ import { describe, expect, it, vi } from 'vitest'
 import type { SessionId, WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-remotes/client'
 import { SessionRuntime } from '../src/client/sessions/service.ts'
 import { WorkspaceManager } from '../src/client/workspaces/manager.ts'
-import { DirectoryBrowseError, WorkspaceCreateError, WorkspaceRuntime } from '../src/client/workspaces/service.ts'
+import {
+  DirectoryBrowseError, WorkspaceCreateError, WorkspaceRuntime, WorkspaceSessionsActiveError,
+} from '../src/client/workspaces/service.ts'
 import { FakeApiClient, deferred, err, fakeRemote, ok } from './fake-api.client.ts'
 
 const sid = (id: string): SessionId => id as SessionId
@@ -779,6 +781,63 @@ describe('WorkspaceRuntime', () => {
     await expect(workspaces.unarchiveSession(sid('s-open'))).resolves.toBeUndefined()
     expect(api.callsOf('workspace.unarchiveSession')).toEqual([{ sessionId: 's-open' }])
     expect(workspaces.list.getSnapshot().archivedSessionIds).toEqual([])
+  })
+
+  it('archives every session of one Workspace from one call, dropping their pins and clearing a current member', async () => {
+    const ctx = new Context()
+    const api = new FakeApiClient()
+    const sessions = new SessionRuntime(ctx, api, fakeRemote())
+    const workspaces = new WorkspaceRuntime(ctx, api, sessions)
+    api.onList = () => Promise.resolve(ok({
+      items: [
+        { sessionId: sid('s-open'), updatedAt: 2, running: false, blank: false },
+        { sessionId: sid('s-idle'), updatedAt: 1, running: false, blank: false },
+      ],
+    }) as never)
+    api.onWorkspaceList = () => Promise.resolve(ok({
+      items: [workspace('alpha', [sid('s-open'), sid('s-idle')])] as never[],
+      pinnedSessionIds: [sid('s-idle'), sid('s-open')] as never[],
+    }))
+    await sessions.refresh()
+    await workspaces.refresh()
+    sessions.open(sid('s-open'))
+
+    api.onWorkspaceArchiveAllSessions = () => Promise.resolve(ok({
+      archivedSessionIds: [sid('s-open'), sid('s-idle')],
+      newlyArchivedSessionIds: [sid('s-open'), sid('s-idle')],
+    }))
+    await expect(workspaces.archiveAllSessions(wid('alpha'))).resolves.toEqual(['s-open', 's-idle'])
+    expect(api.callsOf('workspace.archiveAllSessions')).toEqual([{ workspaceId: 'alpha' }])
+    expect(workspaces.list.getSnapshot().archivedSessionIds).toEqual(['s-open', 's-idle'])
+    // The Host drops the archived sessions' pins in the same write; the unary
+    // echo repairs the mirror before the pin frame lands.
+    expect(workspaces.list.getSnapshot().pinnedSessionIds).toEqual([])
+    expect(sessions.list.getSnapshot().current).toBeUndefined()
+
+    // A later call that archives nothing leaves an unrelated pin in place.
+    await workspaces.pinSession(sid('s-kept'))
+    api.onWorkspaceArchiveAllSessions = () => Promise.resolve(ok({
+      archivedSessionIds: [sid('s-open'), sid('s-idle')],
+      newlyArchivedSessionIds: [],
+    }))
+    await expect(workspaces.archiveAllSessions(wid('alpha'))).resolves.toEqual([])
+    expect(workspaces.list.getSnapshot().pinnedSessionIds).toEqual(['s-kept'])
+
+    // A sessions-active refusal names every active member and touches nothing.
+    api.onWorkspaceArchiveAllSessions = () => Promise.resolve(err({
+      code: 'workspace/sessions-active',
+      message: 'busy',
+      details: { workspaceId: wid('alpha'), sessions: [{ sessionId: sid('s-open'), activity: [{ kind: 'turn' }] }] },
+    }))
+    const refusal = workspaces.archiveAllSessions(wid('alpha'))
+    await expect(refusal).rejects.toBeInstanceOf(WorkspaceSessionsActiveError)
+    await expect(refusal).rejects.toMatchObject({ sessions: [{ sessionId: 's-open', activity: [{ kind: 'turn' }] }] })
+    expect(workspaces.list.getSnapshot().archivedSessionIds).toEqual(['s-open', 's-idle'])
+    expect(workspaces.list.getSnapshot().pinnedSessionIds).toEqual(['s-kept'])
+
+    // Any other Host failure surfaces as the generic error.
+    api.onWorkspaceArchiveAllSessions = () => Promise.resolve(err({ code: 'internal', message: 'boom', details: {} }))
+    await expect(workspaces.archiveAllSessions(wid('alpha'))).rejects.toThrow(/workspace sessions archive failed: internal: boom/)
   })
 
   it('clears a current archived by a remote frame and shields the set from a stale in-flight baseline', async () => {

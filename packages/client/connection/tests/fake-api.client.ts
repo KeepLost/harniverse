@@ -289,6 +289,9 @@ export class FakeApiClient implements IApiClient {
     unarchiveSession: (payload: unknown) => this.record('workspace.unarchiveSession', payload, Promise.resolve(ok({
       archivedSessionIds: [],
     }))),
+    archiveAllSessions: (payload: unknown) => this.record('workspace.archiveAllSessions', payload, Promise.resolve(ok({
+      archivedSessionIds: [], newlyArchivedSessionIds: [],
+    }))),
     pinSession: (payload: unknown) => this.record('workspace.pinSession', payload, Promise.resolve(ok({
       pinnedSessionIds: [(payload as { sessionId: SessionId }).sessionId],
     }))),

@@ -271,6 +271,30 @@ export class WorkspaceManager {
   }
 
   /**
+   * Archive every unarchived session of one Workspace in the registry-global
+   * set, then install the returned full set and the surviving pins without
+   * waiting for the changed frames.
+   * @param workspaceId - Workspace whose sessions are archived.
+   * @returns the wire result.
+   */
+  async archiveAllSessions(
+    workspaceId: WorkspaceId,
+  ): Promise<RpcResult<{ archivedSessionIds: SessionId[]; newlyArchivedSessionIds: SessionId[] }>> {
+    this.assertActive()
+    const { result } = await this.api.workspace.archiveAllSessions({ workspaceId })
+    this.assertActive()
+    if (result.ok) {
+      this.installArchived(result.value.archivedSessionIds)
+      // The Host drops the archived sessions' pins in the same durable write;
+      // the pin frame may lag the unary echo, so the echo repairs the mirror.
+      const archived = new Set(result.value.newlyArchivedSessionIds)
+      const kept = this.pinnedSessionIds.filter(id => !archived.has(id))
+      if (kept.length !== this.pinnedSessionIds.length) this.installPinned(kept)
+    }
+    return result
+  }
+
+  /**
    * Remove one session from the archive set and install the full returned snapshot.
    * @param sessionId - session to restore.
    * @returns the updated archive set or an RPC error.

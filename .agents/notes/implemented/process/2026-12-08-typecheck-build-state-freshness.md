@@ -16,6 +16,8 @@ Both holes were reproduced with the repository's compiler on a three-project wor
 
 **`typecheck` reads the state before the first build and after every build.** [`runTypecheck`](../../../../scripts/typecheck.ts) asks the build-state seam once before the host and Typert steps, then after each host-and-client pass; a stale project makes both aggregates build once more, without regenerating Typert. A tree that is still stale after three more passes is built cold, and a tree still stale after that fails.
 
+**`build:lib` reads the state of the one aggregate it builds.** [`scripts/build-lib.ts`](../../../../scripts/build-lib.ts) takes the aggregate's command and its cold fallback from the same commands, reads the build state before the build and after it through the shared [`rebuildWhileStale`](../../../../scripts/typecheck.ts) pass, and leaves bundling to the `tsdown` step. The root `build` and `lint` build through it.
+
 ## Alternatives considered
 
 **`--force` on every run.** Rejected: a cold build on every push for a hole that reaches few projects.
@@ -30,11 +32,11 @@ Both holes were reproduced with the repository's compiler on a three-project wor
 
 - One pass reads 384 build states in about two seconds on this tree; an unchanged tree builds once, as before.
 - The reader reproduces the compiler's versioning of a file. A compiler that changes it invalidates every project once per run, visible as a cold `typecheck`, and a build state it cannot read stops the check with the file named.
-- `build:lib:host` and `build:lib:client` still run plain `tsc -b`; a tree built without a `typecheck` first keeps whatever state they leave.
+- `build:lib:host` and `build:lib:client` build one aggregate each and read only that aggregate's build state; Typert generation stays with `typecheck`.
 
 ## Testing
 
-[`build-state.spec.ts`](../../../../scripts/build-state.spec.ts) runs the repository's compiler on a temporary workspace: the transitive hole and the direct-reference hole are each shown with build mode exiting `0`, then closed by the invalidation with the error reported; a current tree, a project without build state and an unreadable state are left alone; a configuration that cannot be read fails loud; a build state without a file list is rejected. [`typecheck.spec.ts`](../../../../scripts/typecheck.spec.ts) pins the orchestration: the seam is read before the first build and after each pass, a stale tree builds the aggregates again without Typert, a failing repeated host build stops the passes, a tree that stays stale is built cold and then fails, and a cold build that makes the tree current passes.
+[`build-state.spec.ts`](../../../../scripts/build-state.spec.ts) runs the repository's compiler on a temporary workspace: the transitive hole and the direct-reference hole are each shown with build mode exiting `0`, then closed by the invalidation with the error reported; a current tree, a project without build state and an unreadable state are left alone; a configuration that cannot be read fails loud; a build state without a file list is rejected. [`typecheck.spec.ts`](../../../../scripts/typecheck.spec.ts) pins the orchestration: the seam is read before the first build and after each pass, a stale tree builds the aggregates again without Typert, a failing repeated host build stops the passes, a tree that stays stale is built cold and then fails, and a cold build that makes the tree current passes. [`build-lib.spec.ts`](../../../../scripts/build-lib.spec.ts) pins the single-aggregate build: one build over a current tree, a failed first build's exit code, the repeated and cold passes, and a failing repeated build.
 
 ## Related
 

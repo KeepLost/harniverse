@@ -130,3 +130,14 @@ export const workspaceUnpinSessionValueSchema = z.object({
 export const workspaceUnarchiveSessionValueSchema = z.object({
   archivedSessionIds: z.array(sessionIdSchema),
 }) satisfies z.ZodType<Wire<ResponseValue<'workspace.unarchiveSession'>>>
+
+/** workspace.archiveAllSessions request payload. */
+export const workspaceArchiveAllSessionsRequestSchema = z.object({
+  workspaceId: workspaceIdSchema,
+}) satisfies z.ZodType<Wire<RequestPayload<'workspace.archiveAllSessions'>>>
+
+/** workspace.archiveAllSessions response value: the full archive set and what this call added. */
+export const workspaceArchiveAllSessionsValueSchema = z.object({
+  archivedSessionIds: z.array(sessionIdSchema),
+  newlyArchivedSessionIds: z.array(sessionIdSchema),
+}) satisfies z.ZodType<Wire<ResponseValue<'workspace.archiveAllSessions'>>>

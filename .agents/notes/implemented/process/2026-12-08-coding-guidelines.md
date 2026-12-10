@@ -17,13 +17,13 @@ This repository stated its rules for code in three places with three scopes: sta
 - **G.6** keeps a specific consumer's need out of infrastructure. The seam-specific form of the rule — a Service Definition designed for all current consumers — stays in [`packages/AGENTS.md`](../../../../packages/AGENTS.md), and the page points there.
 - **F.1** lets CSS lay out and animate before JavaScript measures, and writes a measured style only on change. [`ConversationRoot.tsx`](../../../../packages/client/ui-conversation/src/client/skeleton/ConversationRoot.tsx) is the local case the page names.
 
-**Review applies them; no script does.** The page says so in its introduction. The code-review skill lists the page among its sources of truth, and the [contributor guide](../../../../CONTRIBUTING.md) names it where it lists what to read before a change.
+**Review applies them; no script does.** The page says so in its introduction. The code-review skill lists the page among its sources of truth, and the [contributor guide](../../../../CONTRIBUTING.md) names it where it lists what to read before a change. The root [`AGENTS.md`](../../../../AGENTS.md) carries the standing order that points at the page: follow it for rules that hold across features, and review says whether each applies.
 
 ## Alternatives considered
 
 **Add the rules to `docs/defensive-patterns.md`.** Rejected: that page is bug classes that shipped here, and it stands at 619 of its 640 words.
 
-**State the rules in the root `AGENTS.md`.** Not done: its edit rule requires the owner's approval of a shown draft, and the documentation standard puts examples and reasons in a linked home, with one to three lines per standing order. A pointer to the page is that line.
+**State the rules themselves in the root `AGENTS.md`.** Rejected: the documentation standard puts examples and reasons in a linked home, with one to three lines per standing order. The root file carries the pointer, on the owner's approval of the shown draft.
 
 **Enforce G.5 with a lint rule.** Not now: `no-nested-ternary` reports 524 existing lines in `packages/`, `apps/`, `scripts/` and `examples/`; enforcing it is a migration of its own.
 
@@ -33,11 +33,11 @@ This repository stated its rules for code in three places with three scopes: sta
 
 - A new rule that holds across features goes on the page; a rule about one feature stays with its owner.
 - The page's code blocks compile under `doc-typecheck`, and the English and Chinese pages are a recorded pair.
-- The root `AGENTS.md` does not point at the page. Its edit rule requires the owner's approval of a shown draft; the pointer is a one-line change once approved.
+- The root `AGENTS.md` points at the page with one standing order, so an agent that loads the root file meets the page without reading the contributor guide first.
 
 ## Testing
 
-`doc-typecheck` compiles the page's ten blocks; `verify-md-links`, `verify-md-wrap` and `verify-translation-pairing` pass over the page, the contributor guide and the skill. The official text of each rule was read at the frozen pin `da0d984253` for the files ported — `docs/core-guidelines/general.md` and `frontend.md` — and nothing else.
+`doc-typecheck` compiles the page's ten blocks; `verify-md-links`, `verify-md-wrap` and `verify-translation-pairing` pass over the page, the contributor guide, the skill and the root `AGENTS.md`. The official text of each rule was read at the frozen pin `da0d984253` for the files ported — `docs/core-guidelines/general.md` and `frontend.md` — and nothing else.
 
 ## Related
 

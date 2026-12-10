@@ -333,6 +333,10 @@ export class FakeApiClient implements IApiClient {
     payload => Promise.resolve(ok({ archivedSessionIds: [(payload as { sessionId: SessionId }).sessionId] }))
   onWorkspaceUnarchiveSession: (payload: unknown) => Promise<RpcResponse<{ archivedSessionIds: SessionId[] }>> =
     () => Promise.resolve(ok({ archivedSessionIds: [] }))
+  onWorkspaceArchiveAllSessions: (
+    payload: unknown,
+  ) => Promise<RpcResponse<{ archivedSessionIds: SessionId[]; newlyArchivedSessionIds: SessionId[] }>> =
+    () => Promise.resolve(ok({ archivedSessionIds: [], newlyArchivedSessionIds: [] }))
 
   readonly workspace: IApiClient['workspace'] = {
     list: (payload: unknown) => this.record('workspace.list', payload, this.onWorkspaceList(payload).then(response => (
@@ -351,6 +355,8 @@ export class FakeApiClient implements IApiClient {
       this.record('workspace.archiveSession', payload, this.onWorkspaceArchiveSession(payload)),
     unarchiveSession: (payload: unknown) =>
       this.record('workspace.unarchiveSession', payload, this.onWorkspaceUnarchiveSession(payload)),
+    archiveAllSessions: (payload: unknown) =>
+      this.record('workspace.archiveAllSessions', payload, this.onWorkspaceArchiveAllSessions(payload)),
     pinSession: (payload: unknown) =>
       this.record('workspace.pinSession', payload,
         Promise.resolve(ok({ pinnedSessionIds: [(payload as { sessionId: SessionId }).sessionId] }))),

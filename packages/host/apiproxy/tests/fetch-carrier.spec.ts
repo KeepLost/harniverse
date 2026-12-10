@@ -262,6 +262,9 @@ function fakeApi(overrides: Partial<{ muxFrames: MuxFrame[]; hostFrames: HostFra
       async unarchiveSession(request) {
         return { rpcId: request.rpcId, result: { ok: true, value: { archivedSessionIds: [] } } }
       },
+      async archiveAllSessions(request) {
+        return { rpcId: request.rpcId, result: { ok: true, value: { archivedSessionIds: [], newlyArchivedSessionIds: [] } } }
+      },
       async pinSession(request) {
         return { rpcId: request.rpcId, result: { ok: true, value: { pinnedSessionIds: [request.payload.sessionId] } } }
       },

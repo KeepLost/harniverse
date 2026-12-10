@@ -202,6 +202,17 @@ export type WorkspaceBrowserInjected = DirectoryPickingInjected & {
    * afterwards. Archiving drops the session's pin.
    */
   archiveSession: (sessionId: SessionId, options?: { stopActivity?: boolean }) => Promise<void>
+  /**
+   * Archive every unarchived Session of one Workspace in one Host write,
+   * dropping their pins; the Workspace and its rows' accounting slots remain.
+   * While any member has running work nothing is archived and the call
+   * rejects with the workspace service's `WorkspaceSessionsActiveError`
+   * naming every active member. Archiving the current session clears the
+   * selection into the New Session view state.
+   * @param workspaceId - Workspace whose sessions are archived.
+   * @returns the Sessions this call archived, in Workspace order.
+   */
+  archiveAllSessions: (workspaceId: WorkspaceId) => Promise<readonly SessionId[]>
   /** Remove a Session from the archive set without resuming it. */
   unarchiveSession: (sessionId: SessionId) => Promise<void>
   /** Prepend one session to the registry-global pin set (pinned rows lead their section). */
