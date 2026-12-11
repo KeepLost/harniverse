@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-08-19-cross-session-query-delivery.md
-2026-08-19-cross-session-query-delivery.md: 6fae6fcd086658429deb6edbd586206ebeb03951
-2026-08-19-cross-session-query-delivery.zh.md: 13cf826d8ae24b8d5b0b8b0ec15ab0c58517e678
+2026-08-19-cross-session-query-delivery.md: 451476e1d49ee5d8852acec8250b5477a2e30e64
+2026-08-19-cross-session-query-delivery.zh.md: f1aad1518250403e4ebac04372ecb66c2ccfa3dd

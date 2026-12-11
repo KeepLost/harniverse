@@ -32,6 +32,7 @@ The compaction-history Consumer shipped two text-centric tools: `compaction_hist
 
 - The model-facing catalog shrinks by one tool; every consumer of the old names (preset capability map, session-query guidance, exact-catalog e2e lists, generated catalogs) was updated in the same change, so no stale reference remains.
 - Source-message text becomes reachable through this tool under term matching; the untrusted-history framing covers it, and workspace FTS stays single-owned by `dsh-session-query`.
+- No Agent preset mounts the tool: the [tool diet](../simplification/2026-12-11-tool-diet-session-search-and-compaction-outline.md) moves listing a session's rounds into `session_search` and reading one summary into `session_inspect`. The base and standalone headless compositions still load it.
 
 ## Verification
 

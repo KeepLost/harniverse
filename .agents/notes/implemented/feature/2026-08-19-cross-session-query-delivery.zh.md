@@ -12,7 +12,7 @@ session-query 工具把 cwd 过滤与访问权限混为一谈，也缺少直接�
 
 可选的 session-query Consumer 不再把精确 `cwd` 相等视为授权。精确操作解析不透明 session id，并拒绝 id 发生变化的提供方观察。`session_search` 改为接受可选 `cwd: string | null`：省略时不限制部署可见语料，字符串执行精确匹配，`null` 选择没有 cwd 的会话。跨会话搜索仍排除调用方会话。因此，挂载该 Consumer 会授予语料发现能力，session id 仍是安全敏感的不透明引用。
 
-`ctx.sessionQuery.findSessions()` 与内容搜索相互独立：它按最新折叠标题、会话元数据和“至少一个完整原始事件落在区间内”的活动范围发现会话，并返回不含匹配事件、seq 或摘录的当前标题/活动元数据。SQLite Provider 自有专用当前标题 FTS 和原始事件活动表，因此旧标题会消失，结构、shadowed 和 log-only 活动都会计入。模型 Consumer 将该操作公开为 `session_find`；`session_search` 保持为内容搜索，并返回匹配事件 seq 和摘录。
+`ctx.sessionQuery.findSessions()` 与内容搜索相互独立：它按最新折叠标题、会话元数据和“至少一个完整原始事件落在区间内”的活动范围发现会话，并返回不含匹配事件、seq 或摘录的当前标题/活动元数据。SQLite Provider 自有专用当前标题 FTS 和原始事件活动表，因此旧标题会消失，结构、shadowed 和 log-only 活动都会计入。模型 Consumer 将该操作公开为带 `title` 的 `session_search`，它列出会话而不带内容命中；带 `query` 的 `session_search` 保持为内容搜索，并返回匹配事件 seq 和摘录。
 
 `ctx.sessionQuery` 还暴露不会恢复会话的运行状态、最终模型可见消息的有界尾部，以及完整原始日志的有界读取。状态在可用时采样精确的 live Agent/Session 身份；消息读取使用规范 surface fold 和 `deriveEventMessage()`，而非 Host 展示历史投影。模型 Consumer 通过 `session_inspect` 统一公开状态、折叠消息、原始历史、精确事件窗口以及会话或事件 lineage；带 `seq` 的 `view: lineage` 选择事件关系。
 
@@ -34,7 +34,7 @@ session-query 工具把 cwd 过滤与访问权限混为一谈，也缺少直接�
 
 - Cwd 只缩小搜索范围，不授予权限，也不会在结果中渲染。
 - Cold 检查绝不恢复 Agent；cold 普通或直属子会话投递会有意恢复。
-- `session_find` 结果绝不暗示内容命中；`session_search` 结果始终标识一个内容命中。
+- 不带 `query` 的 `session_search` 列出绝不暗示内容命中；带 `query` 的 `session_search` 结果始终标识一个内容命中。
 - `session_inspect` 的 history 和 event 视图保留 shadowed 与 log-only 轨迹；messages 仍是折叠后的当前模型消息视图。
 - 投递确认表示进程内 inbox 接受，不表示崩溃持久性或完成。
 - 每条原生 Invocation 确认都包含后续投递和检查 Consumer 所需的 child Session id。

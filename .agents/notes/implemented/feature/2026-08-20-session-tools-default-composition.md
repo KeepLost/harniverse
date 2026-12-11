@@ -22,7 +22,7 @@ The shipped SQLite provider uses `openAt: first-search` with its existing in-mem
 
 ## Consequences
 
-- Standard, Code, Cordis, and Minimal shipped Profiles expose `session_create`, `session_message`, `session_unload`, `session_find`, `session_search`, `session_event_search`, and `session_inspect`.
+- Standard, Code, Cordis, and Orchestrator shipped presets expose `session_create`, `session_message`, `session_unload`, `session_search`, and `session_inspect`; the [tool diet](../simplification/2026-12-11-tool-diet-session-search-and-compaction-outline.md) states the current shape of `session_search`.
 - TUI and headless compositions receive the same tools from the shared base rows.
 - Search remains lazy at startup and uses a disposable in-memory index; deployments that need a durable derived index can override the existing path.
 - The capability exposes deployment-visible session discovery and process-local delivery, so the existing opaque-id and ordinary-session authorization rules remain in force.
