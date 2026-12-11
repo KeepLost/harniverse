@@ -330,77 +330,8 @@
       }
     },
     {
-      "name": "session_find",
-      "description": "Find prior sessions by current title, creation time, or raw-event activity time. Returns session metadata only — no matched content or snippets. Start here when you know when a session happened or what it is titled, not the words inside it.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "title": {
-            "type": "string",
-            "description": "Optional literal full-text query over current session titles only."
-          },
-          "cwd": {
-            "oneOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Optional exact cwd filter. Omit to find sessions from every cwd; use null for sessions without a cwd."
-          },
-          "session_ids": {
-            "type": "array",
-            "description": "Optional session ids to include.",
-            "items": {
-              "type": "string"
-            }
-          },
-          "created_at_from": {
-            "type": "string",
-            "description": "Inclusive timezone-qualified ISO 8601 creation-time lower bound."
-          },
-          "created_at_to": {
-            "type": "string",
-            "description": "Inclusive timezone-qualified ISO 8601 creation-time upper bound."
-          },
-          "active_at_from": {
-            "type": "string",
-            "description": "Inclusive lower bound requiring at least one raw event at or after this time."
-          },
-          "active_at_to": {
-            "type": "string",
-            "description": "Inclusive upper bound requiring at least one raw event at or before this time."
-          },
-          "parent_session_ids": {
-            "type": "array",
-            "description": "Optional direct parent session ids.",
-            "items": {
-              "type": "string"
-            }
-          },
-          "include_root_sessions": {
-            "type": "boolean",
-            "description": "Include sessions with no parent in the parent filter."
-          },
-          "availability": {
-            "type": "array",
-            "description": "Require at least one selected source availability.",
-            "items": {
-              "type": "string",
-              "enum": [
-                "live",
-                "persisted"
-              ]
-            }
-          }
-        }
-      }
-    },
-    {
       "name": "session_inspect",
-      "description": "Read one authorized session through a unified view: summary status, folded messages, raw history, one event, or lineage. Compacted turns are absent from the messages view — read history or lineage for them. Never resumes a cold session.",
+      "description": "Read one authorized session through a unified view: summary status, folded messages, raw history, one event, or lineage. Compacted turns are absent from the messages view — read history or lineage for them. A compaction summary read on its own renders as its text and the span it covers. Never resumes a cold session.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -410,7 +341,7 @@
           },
           "view": {
             "type": "string",
-            "description": "View to inspect: summary status, folded messages, raw history, one event, or lineage.",
+            "description": "View to inspect: summary status, folded messages, raw history, one event, or lineage (which round replaced an event).",
             "enum": [
               "summary",
               "messages",
@@ -425,7 +356,7 @@
           },
           "seq": {
             "type": "integer",
-            "description": "Required for event; optional for lineage to select one event's replacement and source relationships. Omit for Session lineage."
+            "description": "Required for event; optional for lineage to name the round that replaced this event and the sources it cites. Omit for Session lineage."
           },
           "before": {
             "type": "integer",
@@ -464,13 +395,24 @@
     },
     {
       "name": "session_search",
-      "description": "Search session content and return each session's strongest matching event with seq and snippet. Pass exactly one session_id to return every matching event in that session instead, including the current session up to the previous step. Compacted turns stay searchable; CJK sub-words match.",
+      "description": "Search session content and return each session's strongest matching event with seq and snippet. Pass exactly one session_ids entry (\"current\" names this session) to return every matching event in that session instead, the current session up to the previous step; with that one session, omit query to list events by type, sequence, or time. Pass title, or neither, to list sessions by current title, creation time, or activity window instead. Compacted turns stay searchable; CJK sub-words and camel-case identifier parts match.",
       "parameters": {
         "type": "object",
         "properties": {
           "query": {
             "type": "string",
-            "description": "Full-text query over session content; matches sub-word CJK terms and unordered term combinations."
+            "description": "Full-text terms over session content; every term must appear in one event, in any order. Omit to list by the filters instead."
+          },
+          "title": {
+            "type": "string",
+            "description": "Full-text terms over current session titles. Lists session metadata only; not combinable with query or with exactly one session_ids entry."
+          },
+          "session_ids": {
+            "type": "array",
+            "description": "Optional session ids to restrict the search; the literal \"current\" names this session. Exactly one id lists every matching event of that session (the current session stops before the active step); several ids or none return each session's strongest match.",
+            "items": {
+              "type": "string"
+            }
           },
           "cwd": {
             "oneOf": [
@@ -483,13 +425,6 @@
             ],
             "description": "Optional exact cwd filter. Omit to search all sessions; use null for sessions without a cwd."
           },
-          "session_ids": {
-            "type": "array",
-            "description": "Optional session ids to restrict the search. Exactly one id returns every matching event in that session (the current session is allowed and stops before the active step); several ids or none return each session's strongest match.",
-            "items": {
-              "type": "string"
-            }
-          },
           "created_at_from": {
             "type": "string",
             "description": "Inclusive timezone-qualified ISO 8601 creation-time lower bound."
@@ -497,6 +432,14 @@
           "created_at_to": {
             "type": "string",
             "description": "Inclusive timezone-qualified ISO 8601 creation-time upper bound."
+          },
+          "active_at_from": {
+            "type": "string",
+            "description": "Inclusive lower bound requiring at least one raw event of the session at or after this time."
+          },
+          "active_at_to": {
+            "type": "string",
+            "description": "Inclusive upper bound requiring at least one raw event of the session at or before this time."
           },
           "parent_session_ids": {
             "type": "array",
@@ -555,10 +498,7 @@
               ]
             }
           }
-        },
-        "required": [
-          "query"
-        ]
+        }
       }
     },
     {

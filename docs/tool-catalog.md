@@ -37,7 +37,7 @@ This table connects model-visible tool names to the plugin package and service s
 | `@deepseek-ai/dsh-tool-skill` | `skill` | `ctx.tools`, `ctx.agents`, `ctx.skills` | `tool/call`, `tool/result`, `user/message replacement catalogs via agent.inject()` | - | - |
 | `@deepseek-ai/dsh-tool-hooks` | `hook_add`, `hook_list`, `hook_remove` | `ctx.tools`, `a calling Agent for the session workspace` | `tool/call`, `tool/result` | - | The workspace hook tools manage the Claude-Code-dialect project file the hooks bridge re-reads at every event, so installs and removals apply mid-session from the next matching event while the model sees only plain names, events, matchers, and a simple JSON action contract. |
 | `@deepseek-ai/dsh-tool-session-delivery` | `session_create`, `session_message`, `session_unload` | `ctx.tools`, `ctx.sessionDelivery`, `a calling Agent` | `tool/call`, `tool/result`, `target user/message through the selected Provider` | - | The tool confirms inbox acceptance only and never waits for target completion or a reply. |
-| `@deepseek-ai/dsh-tool-session-query` | `session_find`, `session_inspect`, `session_search` | `ctx.tools`, `ctx.systemPrompt`, `ctx.sessionQuery`, `a calling Agent for caller identity` | `tool/call`, `tool/result` | - | The read-only tools separate title/time discovery, content matches, unified session inspection, current-message tails, and complete raw-log reads while hiding provider cursors and binding exact observations to opaque session ids. |
+| `@deepseek-ai/dsh-tool-session-query` | `session_inspect`, `session_search` | `ctx.tools`, `ctx.systemPrompt`, `ctx.sessionQuery`, `a calling Agent for caller identity` | `tool/call`, `tool/result` | - | The read-only tools separate title/time discovery, content matches, unified session inspection, current-message tails, and complete raw-log reads while hiding provider cursors and binding exact observations to opaque session ids. |
 | `@deepseek-ai/dsh-tool-subagent` | `child_profile_define`, `child_profile_list`, `subagent` | `ctx.tools`, `ctx.subagents`, `ctx.systemPrompt` | `tool/call`, `tool/result`, `child session events through the chosen provider` | `subagent` | This harvest matches the shipped continuable spawn-backed `subagent` plus its Standard, Code, and Cordis Child Profile management tools. Base omits the profile tools, Minimal omits delegation, and custom compositions may load provider-bound instances under distinct names. |
 | `@deepseek-ai/dsh-tool-subagent-oar` | `subagent_oar` | `ctx.tools`, `ctx.subagents` | `tool/call`, `tool/result`, `child session events through the chosen one-shot provider` | `subagent_oar` | The opt-in external-delegation tool: the runtime enum is the deployment-configured alias table over one-shot providers (typically dsh-subagent-oar instances), and the run settles inside the call through the legacy one-shot seam. |
 | `@deepseek-ai/dsh-tool-subagent-control` | `interrupt_agent`, `list_agents`, `send_message`, `subagent_history` | `ctx.tools`, `ctx.subagents`, `ctx.agents and ctx.sessionProjections (list_agents only)` | `tool/call`, `tool/result`, `child session events through ctx.subagents` | - | The globally named control tools over continuable background subagents: provider-bound `tool-subagent` instances register distinct delegation tools, while this package registers `send_message` and `interrupt_agent` once, plus `list_agents` from its separately loaded `/list-agents` plugin (whose catalog rows use the sessionProjections and live Agent registries). |
@@ -1309,7 +1309,7 @@ A fixed foreground workflow starts one fresh structured child per round; the mod
 
 ### `context_compact`
 
-Compact older conversation history while retaining recent context. Use after detailed prior context is no longer needed.
+Compact older conversation history while retaining recent context, replacing the compacted messages with a summary. Use after detailed prior context is no longer needed. Without from and to, policy keeps a recent tail and compacts everything before it; pass outline: true first to choose a span yourself.
 
 ```json
 {
@@ -1317,20 +1317,21 @@ Compact older conversation history while retaining recent context. Use after det
   "properties": {
     "reason": {
       "type": "string",
-      "description": "Briefly explain why older context can be condensed now."
+      "description": "Briefly explain why older context can be condensed now. Required unless outline is true."
     },
     "from": {
       "type": "number",
-      "description": "First message to compact, as a 1-based position from the oldest retained message. Omit both positions to let policy choose the span."
+      "description": "First position to compact, as an outline lists them: 1-based from the oldest retained message. Provide from and to together; omit both to let policy choose the span."
     },
     "to": {
       "type": "number",
-      "description": "Last message to compact, inclusive, in the same positioning. The span must end before the current turn; boundaries snap to keep tool calls paired."
+      "description": "Last position to compact, inclusive. The span must end before the current turn; boundaries snap to keep tool calls paired."
+    },
+    "outline": {
+      "type": "boolean",
+      "description": "Set to list the compactable positions by their opening messages instead of compacting. Read it before choosing from and to; positions shift after every compaction."
     }
-  },
-  "required": [
-    "reason"
-  ]
+  }
 }
 ```
 
@@ -1647,83 +1648,9 @@ The tool confirms inbox acceptance only and never waits for target completion or
 
 ## `@deepseek-ai/dsh-tool-session-query`
 
-### `session_find`
-
-Find prior sessions by current title, creation time, or raw-event activity time. Returns session metadata only — no matched content or snippets. Start here when you know when a session happened or what it is titled, not the words inside it.
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "title": {
-      "type": "string",
-      "description": "Optional literal full-text query over current session titles only."
-    },
-    "cwd": {
-      "oneOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "Optional exact cwd filter. Omit to find sessions from every cwd; use null for sessions without a cwd."
-    },
-    "session_ids": {
-      "type": "array",
-      "description": "Optional session ids to include.",
-      "items": {
-        "type": "string"
-      }
-    },
-    "created_at_from": {
-      "type": "string",
-      "description": "Inclusive timezone-qualified ISO 8601 creation-time lower bound."
-    },
-    "created_at_to": {
-      "type": "string",
-      "description": "Inclusive timezone-qualified ISO 8601 creation-time upper bound."
-    },
-    "active_at_from": {
-      "type": "string",
-      "description": "Inclusive lower bound requiring at least one raw event at or after this time."
-    },
-    "active_at_to": {
-      "type": "string",
-      "description": "Inclusive upper bound requiring at least one raw event at or before this time."
-    },
-    "parent_session_ids": {
-      "type": "array",
-      "description": "Optional direct parent session ids.",
-      "items": {
-        "type": "string"
-      }
-    },
-    "include_root_sessions": {
-      "type": "boolean",
-      "description": "Include sessions with no parent in the parent filter."
-    },
-    "availability": {
-      "type": "array",
-      "description": "Require at least one selected source availability.",
-      "items": {
-        "type": "string",
-        "enum": [
-          "live",
-          "persisted"
-        ]
-      }
-    }
-  }
-}
-```
-
-Source: [`packages/session-query/tool-session-query/src/index.ts`](../packages/session-query/tool-session-query/src/index.ts)
-
 ### `session_inspect`
 
-Read one authorized session through a unified view: summary status, folded messages, raw history, one event, or lineage. Compacted turns are absent from the messages view — read history or lineage for them. Never resumes a cold session.
+Read one authorized session through a unified view: summary status, folded messages, raw history, one event, or lineage. Compacted turns are absent from the messages view — read history or lineage for them. A compaction summary read on its own renders as its text and the span it covers. Never resumes a cold session.
 
 ```json
 {
@@ -1735,7 +1662,7 @@ Read one authorized session through a unified view: summary status, folded messa
     },
     "view": {
       "type": "string",
-      "description": "View to inspect: summary status, folded messages, raw history, one event, or lineage.",
+      "description": "View to inspect: summary status, folded messages, raw history, one event, or lineage (which round replaced an event).",
       "enum": [
         "summary",
         "messages",
@@ -1750,7 +1677,7 @@ Read one authorized session through a unified view: summary status, folded messa
     },
     "seq": {
       "type": "integer",
-      "description": "Required for event; optional for lineage to select one event's replacement and source relationships. Omit for Session lineage."
+      "description": "Required for event; optional for lineage to name the round that replaced this event and the sources it cites. Omit for Session lineage."
     },
     "before": {
       "type": "integer",
@@ -1771,7 +1698,7 @@ Source: [`packages/session-query/tool-session-query/src/index.ts`](../packages/s
 
 ### `session_search`
 
-Search session content and return each session's strongest matching event with seq and snippet. Pass exactly one session_id to return every matching event in that session instead, including the current session up to the previous step. Compacted turns stay searchable; CJK sub-words match.
+Search session content and return each session's strongest matching event with seq and snippet. Pass exactly one session_ids entry ("current" names this session) to return every matching event in that session instead, the current session up to the previous step; with that one session, omit query to list events by type, sequence, or time. Pass title, or neither, to list sessions by current title, creation time, or activity window instead. Compacted turns stay searchable; CJK sub-words and camel-case identifier parts match.
 
 ```json
 {
@@ -1779,7 +1706,18 @@ Search session content and return each session's strongest matching event with s
   "properties": {
     "query": {
       "type": "string",
-      "description": "Full-text query over session content; matches sub-word CJK terms and unordered term combinations."
+      "description": "Full-text terms over session content; every term must appear in one event, in any order. Omit to list by the filters instead."
+    },
+    "title": {
+      "type": "string",
+      "description": "Full-text terms over current session titles. Lists session metadata only; not combinable with query or with exactly one session_ids entry."
+    },
+    "session_ids": {
+      "type": "array",
+      "description": "Optional session ids to restrict the search; the literal \"current\" names this session. Exactly one id lists every matching event of that session (the current session stops before the active step); several ids or none return each session's strongest match.",
+      "items": {
+        "type": "string"
+      }
     },
     "cwd": {
       "oneOf": [
@@ -1792,13 +1730,6 @@ Search session content and return each session's strongest matching event with s
       ],
       "description": "Optional exact cwd filter. Omit to search all sessions; use null for sessions without a cwd."
     },
-    "session_ids": {
-      "type": "array",
-      "description": "Optional session ids to restrict the search. Exactly one id returns every matching event in that session (the current session is allowed and stops before the active step); several ids or none return each session's strongest match.",
-      "items": {
-        "type": "string"
-      }
-    },
     "created_at_from": {
       "type": "string",
       "description": "Inclusive timezone-qualified ISO 8601 creation-time lower bound."
@@ -1806,6 +1737,14 @@ Search session content and return each session's strongest matching event with s
     "created_at_to": {
       "type": "string",
       "description": "Inclusive timezone-qualified ISO 8601 creation-time upper bound."
+    },
+    "active_at_from": {
+      "type": "string",
+      "description": "Inclusive lower bound requiring at least one raw event of the session at or after this time."
+    },
+    "active_at_to": {
+      "type": "string",
+      "description": "Inclusive upper bound requiring at least one raw event of the session at or before this time."
     },
     "parent_session_ids": {
       "type": "array",
@@ -1864,10 +1803,7 @@ Search session content and return each session's strongest matching event with s
         ]
       }
     }
-  },
-  "required": [
-    "query"
-  ]
+  }
 }
 ```
 

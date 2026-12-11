@@ -39,7 +39,7 @@
 | `@deepseek-ai/dsh-tool-skill` | `skill` | `ctx.tools`、`ctx.agents`、`ctx.skills` | `tool/call`、`tool/result`、`user/message replacement catalogs via agent.inject()` | - | - |
 | `@deepseek-ai/dsh-tool-hooks` | `hook_add`、`hook_list`、`hook_remove` | `ctx.tools`、`a calling Agent for the session workspace` | `tool/call`、`tool/result` | - | hook 工具管理三个作用域——session（桥在每个事件前折的 `hook/config`，仅限 supervised 模式，由子代理继承）、workspace（项目文件）与 global（home 文件）——因此安装与移除在会话中途自下一个匹配事件起生效，而模型只看到平实的名称、事件、匹配器和简单的 JSON 动作契约。 |
 | `@deepseek-ai/dsh-tool-session-delivery` | `session_create`、`session_message`、`session_unload` | `ctx.tools`、`ctx.sessionDelivery`、`a calling Agent` | `tool/call`、`tool/result`、`target user/message through the selected Provider` | - | 该工具只确认 inbox 接受，绝不等待目标完成或回复。 |
-| `@deepseek-ai/dsh-tool-session-query` | `session_find`、`session_inspect`、`session_search` | `ctx.tools`、`ctx.systemPrompt`、`ctx.sessionQuery`、`a calling Agent for caller identity` | `tool/call`、`tool/result` | - | 这些只读工具区分标题/时间发现、内容命中、统一会话检查、当前消息尾部和完整原始日志读取，同时隐藏提供方游标，并把精确观察绑定到不透明 session id。 |
+| `@deepseek-ai/dsh-tool-session-query` | `session_inspect`、`session_search` | `ctx.tools`、`ctx.systemPrompt`、`ctx.sessionQuery`、`a calling Agent for caller identity` | `tool/call`、`tool/result` | - | 这些只读工具区分标题/时间发现、内容命中、统一会话检查、当前消息尾部和完整原始日志读取，同时隐藏提供方游标，并把精确观察绑定到不透明 session id。 |
 | `@deepseek-ai/dsh-tool-subagent` | `child_profile_define`、`child_profile_list`、`subagent` | `ctx.tools`、`ctx.subagents`、`ctx.systemPrompt` | `tool/call`、`tool/result`、`child session events through the chosen provider` | `subagent` | 本次采集对应交付的 continuable spawn-backed `subagent`，以及 Standard、Code 和 Cordis 的 Child Profile 管理工具。Base 不包含 Profile 工具，Minimal 不包含委派；自定义组合可以用不同名称和后台策略加载绑定提供方的实例。 |
 | `@deepseek-ai/dsh-tool-subagent-oar` | `subagent_oar` | `ctx.tools`、`ctx.subagents` | `tool/call`、`tool/result`、`child session events through the chosen one-shot provider` | `subagent_oar` | 可选启用的外部委派工具：`runtime` 枚举是部署配置的一次性 provider 别名表（通常是 `dsh-subagent-oar` 实例），运行经保留的旧有一次性缝隙在调用内结算。 |
 | `@deepseek-ai/dsh-tool-subagent-control` | `interrupt_agent`、`list_agents`、`send_message`、`subagent_history` | `ctx.tools`、`ctx.subagents`、`ctx.agents and ctx.sessionProjections (list_agents only)` | `tool/call`、`tool/result`、`child session events through ctx.subagents` | - | 这些是控制可继续后台 subagent 的全局命名工具：绑定提供方的 `tool-subagent` 实例注册不同的委派工具；本包注册一次 `send_message` 和 `interrupt_agent`，另由 `list_agents` 通过单独加载的 `/list-agents` 插件提供，其目录行使用 sessionProjections 和实时 Agent 注册表。 |
@@ -1313,7 +1313,7 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
 
 ### `context_compact`
 
-在保留近期上下文的同时压缩较早会话历史。在不再需要先前上下文细节后使用。
+在保留近期上下文的同时压缩较早会话历史，把被压缩的消息替换为一份摘要。在不再需要先前上下文细节后使用。不带 from 和 to 时由策略保留最近的尾部并压缩其前的全部内容；先传 outline: true 可自行选择跨度。
 
 ```json
 {
@@ -1321,26 +1321,27 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
   "properties": {
     "reason": {
       "type": "string",
-      "description": "Briefly explain why older context can be condensed now."
+      "description": "Briefly explain why older context can be condensed now. Required unless outline is true."
     },
     "from": {
       "type": "number",
-      "description": "First message to compact, as a 1-based position from the oldest retained message. Omit both positions to let policy choose the span."
+      "description": "First position to compact, as an outline lists them: 1-based from the oldest retained message. Provide from and to together; omit both to let policy choose the span."
     },
     "to": {
       "type": "number",
-      "description": "Last message to compact, inclusive, in the same positioning. The span must end before the current turn; boundaries snap to keep tool calls paired."
+      "description": "Last position to compact, inclusive. The span must end before the current turn; boundaries snap to keep tool calls paired."
+    },
+    "outline": {
+      "type": "boolean",
+      "description": "Set to list the compactable positions by their opening messages instead of compacting. Read it before choosing from and to; positions shift after every compaction."
     }
-  },
-  "required": [
-    "reason"
-  ]
+  }
 }
 ```
 
 来源：[`packages/compaction/tool-compaction/src/index.ts`](../packages/compaction/tool-compaction/src/index.ts)
 
-direct 模型调用要求已配置的压缩 provider 在保留近期上下文的同时压缩一个安全的较早前缀。nested transport dispatch 会被拒绝。显式 `from`/`to` 跨度以 1 起算位置指名要压缩的消息，边界吸附保持工具调用配对，结果回报保留上下文规模。
+direct 模型调用要求已配置的压缩 provider 在保留近期上下文的同时压缩一个安全的较早前缀。nested transport dispatch 会被拒绝。显式 `from`/`to` 跨度以 1 起算位置指名要压缩的消息，边界吸附保持工具调用配对，结果回报保留上下文规模。 `outline: true` 不压缩任何内容：它按开头消息列出可压缩位置，结果回报实际压缩的位置区间。
 
 <a id="deepseek-aidsh-tool-compaction-history"></a>
 
@@ -1652,83 +1653,9 @@ hook 工具管理三个作用域——session(桥在每个事件前折的 `hook/
 
 ## `@deepseek-ai/dsh-tool-session-query`
 
-### `session_find`
-
-按当前标题、创建时间或原始事件活动时间查找先前会话。只返回会话元数据——不含匹配内容或摘录。当你知道会话发生的时间或标题、而非其中的措辞时，从这里开始。
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "title": {
-      "type": "string",
-      "description": "Optional literal full-text query over current session titles only."
-    },
-    "cwd": {
-      "oneOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "Optional exact cwd filter. Omit to find sessions from every cwd; use null for sessions without a cwd."
-    },
-    "session_ids": {
-      "type": "array",
-      "description": "Optional session ids to include.",
-      "items": {
-        "type": "string"
-      }
-    },
-    "created_at_from": {
-      "type": "string",
-      "description": "Inclusive timezone-qualified ISO 8601 creation-time lower bound."
-    },
-    "created_at_to": {
-      "type": "string",
-      "description": "Inclusive timezone-qualified ISO 8601 creation-time upper bound."
-    },
-    "active_at_from": {
-      "type": "string",
-      "description": "Inclusive lower bound requiring at least one raw event at or after this time."
-    },
-    "active_at_to": {
-      "type": "string",
-      "description": "Inclusive upper bound requiring at least one raw event at or before this time."
-    },
-    "parent_session_ids": {
-      "type": "array",
-      "description": "Optional direct parent session ids.",
-      "items": {
-        "type": "string"
-      }
-    },
-    "include_root_sessions": {
-      "type": "boolean",
-      "description": "Include sessions with no parent in the parent filter."
-    },
-    "availability": {
-      "type": "array",
-      "description": "Require at least one selected source availability.",
-      "items": {
-        "type": "string",
-        "enum": [
-          "live",
-          "persisted"
-        ]
-      }
-    }
-  }
-}
-```
-
-来源：[`packages/session-query/tool-session-query/src/index.ts`](../packages/session-query/tool-session-query/src/index.ts)
-
 ### `session_inspect`
 
-通过统一视图检查一个已授权会话的摘要状态、折叠消息、原始历史、单个事件或 lineage。绝不恢复 cold 会话。
+通过统一视图检查一个已授权会话：摘要状态、折叠消息、原始历史、单个事件或 lineage。被压缩的轮次不会出现在 messages 视图中——请改读 history 或 lineage。单独读取的压缩摘要渲染为摘要文本及其覆盖的跨度。绝不恢复 cold 会话。
 
 ```json
 {
@@ -1740,7 +1667,7 @@ hook 工具管理三个作用域——session(桥在每个事件前折的 `hook/
     },
     "view": {
       "type": "string",
-      "description": "View to inspect: summary status, folded messages, raw history, one event, or lineage.",
+      "description": "View to inspect: summary status, folded messages, raw history, one event, or lineage (which round replaced an event).",
       "enum": [
         "summary",
         "messages",
@@ -1755,7 +1682,7 @@ hook 工具管理三个作用域——session(桥在每个事件前折的 `hook/
     },
     "seq": {
       "type": "integer",
-      "description": "Required for event; optional for lineage to select one event's replacement and source relationships. Omit for Session lineage."
+      "description": "Required for event; optional for lineage to name the round that replaced this event and the sources it cites. Omit for Session lineage."
     },
     "before": {
       "type": "integer",
@@ -1776,7 +1703,7 @@ hook 工具管理三个作用域——session(桥在每个事件前折的 `hook/
 
 ### `session_search`
 
-搜索会话内容，返回每个会话匹配度最高的事件（含 seq 与片段）。传入恰好一个 session_id 时改为返回该会话的全部匹配事件，当前会话亦可作为目标且止于上一个步骤。被压缩的轮次仍可搜索；中日韩子词可命中。
+搜索会话内容，返回每个会话匹配度最高的事件（含 seq 与片段）。传入恰好一个 session_ids 条目（`current` 指当前会话）时改为返回该会话的全部匹配事件，当前会话止于上一个步骤；对单个会话省略 query 时按类型、序列或时间列出事件。传入 title 或两者都不传时，改为按当前标题、创建时间或活动时间窗口列出会话。被压缩的轮次仍可搜索；中日韩子词和驼峰标识符的各部分可命中。
 
 ```json
 {
@@ -1784,7 +1711,18 @@ hook 工具管理三个作用域——session(桥在每个事件前折的 `hook/
   "properties": {
     "query": {
       "type": "string",
-      "description": "Full-text query over session content; matches sub-word CJK terms and unordered term combinations."
+      "description": "Full-text terms over session content; every term must appear in one event, in any order. Omit to list by the filters instead."
+    },
+    "title": {
+      "type": "string",
+      "description": "Full-text terms over current session titles. Lists session metadata only; not combinable with query or with exactly one session_ids entry."
+    },
+    "session_ids": {
+      "type": "array",
+      "description": "Optional session ids to restrict the search; the literal \"current\" names this session. Exactly one id lists every matching event of that session (the current session stops before the active step); several ids or none return each session's strongest match.",
+      "items": {
+        "type": "string"
+      }
     },
     "cwd": {
       "oneOf": [
@@ -1797,13 +1735,6 @@ hook 工具管理三个作用域——session(桥在每个事件前折的 `hook/
       ],
       "description": "Optional exact cwd filter. Omit to search all sessions; use null for sessions without a cwd."
     },
-    "session_ids": {
-      "type": "array",
-      "description": "Optional session ids to restrict the search. Exactly one id returns every matching event in that session (the current session is allowed and stops before the active step); several ids or none return each session's strongest match.",
-      "items": {
-        "type": "string"
-      }
-    },
     "created_at_from": {
       "type": "string",
       "description": "Inclusive timezone-qualified ISO 8601 creation-time lower bound."
@@ -1811,6 +1742,14 @@ hook 工具管理三个作用域——session(桥在每个事件前折的 `hook/
     "created_at_to": {
       "type": "string",
       "description": "Inclusive timezone-qualified ISO 8601 creation-time upper bound."
+    },
+    "active_at_from": {
+      "type": "string",
+      "description": "Inclusive lower bound requiring at least one raw event of the session at or after this time."
+    },
+    "active_at_to": {
+      "type": "string",
+      "description": "Inclusive upper bound requiring at least one raw event of the session at or before this time."
     },
     "parent_session_ids": {
       "type": "array",
@@ -1869,10 +1808,7 @@ hook 工具管理三个作用域——session(桥在每个事件前折的 `hook/
         ]
       }
     }
-  },
-  "required": [
-    "query"
-  ]
+  }
 }
 ```
 
