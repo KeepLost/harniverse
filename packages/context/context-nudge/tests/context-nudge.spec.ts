@@ -248,6 +248,32 @@ describe('context-nudge', () => {
     expect(source.thresholdTokens).toBe(64)
   })
 
+  it('names the context window the route advertised and says it is a system notice', async () => {
+    const { agent, notices } = await harness({
+      config: { thresholdTokens: 64, refireDeltaTokens: 32 },
+    })
+    agent.session.append('request/context', { provider: 'mock', model: 'mock', contextWindow: 128_000 })
+    appendUser(agent, 'well above the threshold '.repeat(64))
+    await waitForNotices(notices, 1)
+
+    const text = notices[0]?.content[0]?.type === 'text' ? notices[0].content[0].text : ''
+    expect(text).toContain('not a user message')
+    expect(text).toContain("this model's context window holds at most 128000 tokens")
+    expect(text).toContain('there is no need to compact right away')
+  })
+
+  it('says the context window limit is unknown when the route advertised none', async () => {
+    const { agent, notices } = await harness({
+      config: { thresholdTokens: 64, refireDeltaTokens: 32 },
+    })
+    agent.session.append('request/context', { provider: 'mock', model: 'mock' })
+    appendUser(agent, 'well above the threshold '.repeat(64))
+    await waitForNotices(notices, 1)
+
+    const text = notices[0]?.content[0]?.type === 'text' ? notices[0].content[0].text : ''
+    expect(text).toContain('the context window limit of this model is not known here')
+  })
+
   it('ignores its own pending notices when measuring', async () => {
     const { agent, notices } = await harness({
       config: { thresholdTokens: 64, refireDeltaTokens: 32 },
