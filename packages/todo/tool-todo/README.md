@@ -8,7 +8,7 @@ The model-facing `todo_write` tool: the agent's whole task list, replaced wholes
 
 Registers one tool, `todo_write(todos: [{ content, status }])`, on `ctx.tools`. The model sends the ENTIRE list every call — there are no partial updates or per-item edits. Each call appends a `todo/write` event (the full list snapshot) to the calling agent's session log via `agent.session.append('todo/write', { todos })`; the current list is the most recent such event (last-write-wins on replay).
 
-`status` is one of `pending`, `in_progress`, or `completed`.
+`status` is one of `pending`, `in_progress`, `completed`, or `blocked`; `blocked` marks a task that cannot proceed now, and a list whose every item is `completed` or `blocked` holds no open work.
 
 ## Single owner
 
@@ -20,7 +20,7 @@ The list belongs to the ONE agent session that called the tool. There is no suba
 
 The flag moves the model-facing instruction and the accepted input together — `true` asks the model to mark every actively worked task and accepts any number, `false` asks for exactly one and rejects a call marking more with `Error: invalid todos: at most one task may be in_progress (got <n>)`. The durable-log invariant does NOT follow it: a log written while parallel work was allowed must still replay after a deployment tightens the policy, so the invariant stays silent on the active count.
 
-`autoContinueIncomplete` optionally queues a system-injected continuation at the awaited `agent/turn-stopping` boundary when the latest list still contains `pending` or `in_progress` items. It is represented as a `user/message` on the current Session surface for wire compatibility, but its source carries `form: 'system-injection'` and it is not a human user request. The default is `false`; shipped coding compositions enable it with the default message “This is an automatic system-injected continuation, not a user request. Continue working on incomplete TODO items. If all TODO items are complete, mark every item `completed` before stopping.” and an eight-turn consecutive cap. `autoContinueMessage` changes that message, and `maxAutoContinueTurns` changes the cap. A pending next-turn message suppresses the automatic enqueue, while a changed todo list or non-continuation user-role message resets the consecutive count.
+`autoContinueIncomplete` optionally queues a system-injected continuation at the awaited `agent/turn-stopping` boundary when the latest list still contains `pending` or `in_progress` items. It is represented as a `user/message` on the current Session surface for wire compatibility, but its source carries `form: 'system-injection'` and it is not a human user request. The default is `false`; shipped coding compositions enable it with the default message “System reminder, not a user message: the todo list still has `pending` or `in_progress` items, so a continuation was injected automatically. Continue with them, or stop by updating the list first: mark an item `completed` once it is done and `blocked` when it cannot proceed now. The automatic continuation ends once no item is pending or in_progress.” and an eight-turn consecutive cap. `autoContinueMessage` changes that message, and `maxAutoContinueTurns` changes the cap. While the flag is on, the tool description states the injection, its cap, and its end condition. A pending next-turn message suppresses the automatic enqueue, while a changed todo list or non-continuation user-role message resets the consecutive count.
 
 `reminder` optionally advises the model to reconcile a stale list. It is disabled by default (`enabled: false`), and a composition that leaves it there registers nothing for it: no projection unit, no listener, no tokens. When `reminder.enabled` is `true`, `intervalSteps` (default `64`) is the number of `assistant/message` events that must follow the latest unfinished `todo/write` or delivered reminder before the next accepted step receives one, and `maxReminderChars` (default `16384`) caps the complete model-visible reminder text by JavaScript string length. The Loader rejects a non-integer interval, an interval below one or beyond the safe-integer range, and a cap too small to retain the fixed guidance and the truncation notice (§ Stale-list reminder).
 
@@ -30,7 +30,7 @@ Beyond the schema's type/required/enum checks, `execute` rejects an empty or dup
 
 ## Rendering
 
-The canonical result is `{ todos, counts: { pending, inProgress, completed } }`; its Native renderer returns the compact update acknowledgement. The tool also writes the full `todo/write` session event. UIs subscribe to the event stream and render that durable list themselves: the [web client](../../client/ui-conversation) shows a plan strip plus a dedicated tool row off the standing plan — the latest `todo/write` remains visible until a later write replaces it ([display](../../../.agents/notes/implemented/feature/2026-07-23-web-todo-display.md)).
+The canonical result is `{ todos, counts: { pending, inProgress, completed, blocked } }`; its Native renderer returns the compact update acknowledgement. The tool also writes the full `todo/write` session event. UIs subscribe to the event stream and render that durable list themselves: the [web client](../../client/ui-conversation) shows a plan strip plus a dedicated tool row off the standing plan — the latest `todo/write` remains visible until a later write replaces it ([display](../../../.agents/notes/implemented/feature/2026-07-23-web-todo-display.md)).
 
 ## Session projection
 
@@ -40,7 +40,7 @@ When the composition mounts `ctx.sessionProjections` ([`@deepseek-ai/dsh-session
 
 With `reminder.enabled: true`, a reminder becomes due only when the latest `todo/write` holds at least one `pending` or `in_progress` item, at least `reminder.intervalSteps` later `assistant/message` events exist, and the calling agent's tool view still exposes `todo_write`. The plugin evaluates this after the downstream `agent/pre-step` listeners accept the step: a rejected step or an aborted signal adds nothing. The reminder never creates a list, changes todo state, blocks a step, or rejects a final answer.
 
-Every `todo/write` resets the count, and a replacement holding only `completed` items (or an empty one) disarms reminders until a later unfinished list is written. A delivered reminder resets the count again, so an unchanged list can produce another reminder only after a full interval.
+Every `todo/write` resets the count, and a replacement holding only `completed` or `blocked` items (or an empty one) disarms reminders until a later unfinished list is written. A delivered reminder resets the count again, so an unchanged list can produce another reminder only after a full interval.
 
 The session log is the scheduling authority. When reminders are enabled and the registry is composed, the package registers a host-only `todoReminder` projection unit that folds `todo/write`, its own `todo-reminder` messages, and `assistant/message` events. A reopened or checkpoint-restored Session therefore rebuilds the current writer-authored list and the cadence from the log without a second authoritative todo copy or a new session event. The unit is host-only — registered with `registerHost()` and read through that face — so no `session/projection` frame, summary row or snapshot carries it. An unreadable persisted schedule (a corrupt checkpoint row) disarms reminders until the next `todo/write` replaces it. A composition without `ctx.sessionProjections` registers nothing for reminders even when they are enabled.
 
@@ -68,7 +68,7 @@ Prefix-stable while the definition and visibility are unchanged. Plugin lifecycl
 
 #### What the model sees
 
-Each assistant tool call retains the entire replacement list in its arguments. Success returns exactly `Updated todo list: <pending> pending, <inProgress> in progress, <completed> completed.` Stable failures are ``Error: invalid todo: `content` must be a non-empty string``, `Error: invalid todos: duplicate content "<content>"`, `Error: todo_write requires an owning agent session`, and — only where the deployment set `allowParallelInProgress: false` — `Error: invalid todos: at most one task may be in_progress (got <n>)`. The full `todo/write` session event is UI and replay state, not a second model message.
+Each assistant tool call retains the entire replacement list in its arguments. Success returns exactly `Updated todo list: <pending> pending, <inProgress> in progress, <completed> completed, <blocked> blocked.` Stable failures are ``Error: invalid todo: `content` must be a non-empty string``, `Error: invalid todos: duplicate content "<content>"`, `Error: todo_write requires an owning agent session`, and — only where the deployment set `allowParallelInProgress: false` — `Error: invalid todos: at most one task may be in_progress (got <n>)`. The full `todo/write` session event is UI and replay state, not a second model message.
 
 #### Token effect
 
@@ -82,7 +82,7 @@ Append-only; newly visible content follows the reusable request prefix and does 
 
 #### What the model sees
 
-When enabled, an unfinished list causes a system-injected continuation at the natural turn-stopping boundary. The durable message remains user-role for protocol compatibility, but its source distinguishes it from a human request. It is queued for the next turn rather than steering another step in the current turn, and stops after the configured consecutive-turn cap.
+When enabled, an unfinished list causes a system-injected continuation at the natural turn-stopping boundary. The durable message remains user-role for protocol compatibility, but its source distinguishes it from a human request. It is queued for the next turn rather than steering another step in the current turn, and stops after the configured consecutive-turn cap. The message names itself a system reminder and says how to end the continuation: every item `completed` or `blocked`. A list already in that state receives none.
 
 #### Token effect
 
@@ -102,7 +102,7 @@ Only when `reminder.enabled` is `true` and the interval has elapsed: the next ac
 
 ```markdown
 <system-reminder>
-An open task list has remained unchanged while the work continued. Reconcile it with actual progress before proceeding when the list is still useful. Invoke `todo_write` with `todos` set to the entire replacement array: move finished work to `completed` as soon as it finishes, mark work currently underway `in_progress`, and leave later work `pending`. Rebuild the array when its items no longer match the task. If tracking adds no value, clear the recorded list with `todos: []`. Keep this maintenance note out of the response to the user.
+A system reminder, not a user message: an open task list has remained unchanged while the work continued. Reconcile it with actual progress before proceeding when the list is still useful. Invoke `todo_write` with `todos` set to the entire replacement array: move finished work to `completed` as soon as it finishes, mark work currently underway `in_progress`, mark work that cannot proceed now `blocked`, and leave later work `pending`. Rebuild the array when its items no longer match the task. If tracking adds no value, clear the recorded list with `todos: []`. Keep this maintenance note out of the response to the user.
 
 Current todo list:
 <items>
@@ -120,7 +120,7 @@ Append-only; the reminder follows the reusable request prefix. A later reminder 
 ## Known Limitations and Deferred Work
 
 - **Single-owner scope only** — the list belongs to the one calling agent session; subagent/shared/swarm scopes are a deliberate cut (see § Single owner), and a non-agent caller is rejected.
-- **The item shape is deliberately minimal** — `content` plus three-state `status`; whole-list replacement needs no stable id, priority, or active-form fields.
+- **The item shape is deliberately minimal** — `content` plus four-state `status`; whole-list replacement needs no stable id, priority, or active-form fields.
 - **Whole-list replacement is the only operation** — no partial updates, no read-back tool; the model must resend the entire list each call.
-- **Automatic continuation is bounded and opt-in** — it does not run after an aborted or errored turn, suppresses itself when another next-turn message is queued, and stops after `maxAutoContinueTurns` consecutive turns.
+- **Automatic continuation is bounded and opt-in** — it does not run after an aborted or errored turn, suppresses itself when another next-turn message is queued, and stops after `maxAutoContinueTurns` consecutive turns or once every item is `completed` or `blocked`.
 - **Reminders are advisory and opt-in** — disabled by default; when enabled, they only suggest an update after an unfinished `todo/write` and `intervalSteps` assistant messages, never force a first list, block a final answer, or certify completion, may omit items outside the active excerpt, and stay inert in a composition without `ctx.sessionProjections`.

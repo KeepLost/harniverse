@@ -5,7 +5,7 @@ import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { InvariantFailure, InvariantInstaller } from '@deepseek-ai/dsh-invariants'
 
 const PACKAGE_NAME = '@deepseek-ai/dsh-tool-todo'
-const TODO_STATUSES = new Set(['pending', 'in_progress', 'completed'])
+const TODO_STATUSES = new Set(['pending', 'in_progress', 'completed', 'blocked'])
 
 /** Cordis companion plugin name. */
 export const name = 'tool-todo-invariant'

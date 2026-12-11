@@ -95,6 +95,19 @@ describe('TodoPanel', () => {
     expect(screen.getByText('1 已完成 · 3 进行中 · 1 待处理')).toBeTruthy()
   })
 
+  it('shows a blocked item with its own glyph and counts it apart from pending work', () => {
+    render(<TodoPanel todos={[
+      { content: '搭骨架', status: 'completed' },
+      { content: '等凭据', status: 'blocked' },
+      { content: '写组件', status: 'in_progress' },
+    ]} t={t} />)
+    expect(screen.getByText('1 已完成 · 1 进行中 · 1 已阻塞')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
+    const items = screen.getAllByRole('listitem')
+    expect(items.map(li => li.getAttribute('data-status'))).toEqual(['completed', 'blocked', 'in_progress'])
+    expect(items[1]?.querySelector('svg')).not.toBeNull()
+  })
+
   it('an all-completed list collapses the summary to the done count alone', () => {
     render(<TodoPanel todos={[{ content: '都完了', status: 'completed' }]} t={t} />)
     expect(screen.getByRole('button', { expanded: false })).toBeTruthy()

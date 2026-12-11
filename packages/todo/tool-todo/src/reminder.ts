@@ -22,12 +22,14 @@ export const DEFAULT_MAX_REMINDER_CHARS = 16 * 1024
 const REMINDER_SOURCE_NAME = 'todo-reminder'
 
 const REMINDER_GUIDANCE =
-  'An open task list has remained unchanged while the work continued. Reconcile it with actual '
+  'A system reminder, not a user message: an open task list has remained unchanged while the '
+  + 'work continued. Reconcile it with actual '
   + 'progress before proceeding when the list is still useful. Invoke `'
   + TODO_WRITE_TOOL_NAME
   + '` with `todos` set '
   + 'to the entire replacement array: move finished work to `completed` as soon as it finishes, '
-  + 'mark work currently underway `in_progress`, and leave later work `pending`. Rebuild the array '
+  + 'mark work currently underway `in_progress`, mark work that cannot proceed now `blocked`, '
+  + 'and leave later work `pending`. Rebuild the array '
   + 'when its items no longer match the task. If tracking adds no value, clear the recorded list '
   + 'with `todos: []`. Keep this maintenance note out of the response to the user.'
 
@@ -51,8 +53,28 @@ export const MIN_REMINDER_CHARS = [
 /** Runtime zod schema for one {@link TodoItem} projection entry. */
 export const todoItemSchema = zod.object({
   content: zod.string(),
-  status: zod.union([zod.literal('pending'), zod.literal('in_progress'), zod.literal('completed')]),
+  status: zod.union([
+    zod.literal('pending'),
+    zod.literal('in_progress'),
+    zod.literal('completed'),
+    zod.literal('blocked'),
+  ]),
 })
+
+/** Whether one item still asks for work: it is neither finished nor declared blocked. */
+function isOpen(todo: TodoItem): boolean {
+  return todo.status === 'pending' || todo.status === 'in_progress'
+}
+
+/**
+ * Whether a list still holds open work. Every automatic message about the list — the turn
+ * continuation and the stale-list reminder — fires only while it does.
+ * @param todos - the latest whole-list snapshot.
+ * @returns `true` when at least one item is `pending` or `in_progress`.
+ */
+export function hasOpenWork(todos: readonly TodoItem[]): boolean {
+  return todos.some(isOpen)
+}
 
 /**
  * Durable source of one delivered reminder: a `snapshot`-form context whose single
@@ -97,7 +119,7 @@ function renderReminder(todos: readonly TodoItem[], maxChars: number): string {
   const complete = [REMINDER_PREFIX, ...lines, REMINDER_SUFFIX].join('\n')
   if (complete.length <= maxChars) return complete
 
-  const firstUnfinished = todos.findIndex(todo => todo.status !== 'completed')
+  const firstUnfinished = todos.findIndex(isOpen)
   const before = lines.slice(0, firstUnfinished)
   const [anchor, ...after] = lines.slice(firstUnfinished) as [string, ...string[]]
   const kept: string[] = []
@@ -147,7 +169,7 @@ export function installTodoReminder(ctx: Context, config: ResolvedReminderConfig
     apply: (state, event) => {
       if (event.type === 'todo/write') {
         const todos = event.data.todos
-        const unfinishedTodos = todos.some(todo => todo.status !== 'completed') ? todos : null
+        const unfinishedTodos = hasOpenWork(todos) ? todos : null
         return {
           unfinishedTodos,
           assistantMessagesSinceAnchor: 0,

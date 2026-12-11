@@ -145,6 +145,10 @@
   color: var(--dsw-alias-label-caption);
 }
 
+.glyphBlocked {
+  color: var(--dsw-alias-state-warn-primary);
+}
+
 .glyphProgress {
   color: var(--dsw-alias-state-business-primary);
   animation: todo-progress-spin 1s linear infinite;

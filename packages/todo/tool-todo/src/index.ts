@@ -19,6 +19,7 @@ import type {} from '@deepseek-ai/dsh-session-projection'
 import {
   DEFAULT_MAX_REMINDER_CHARS,
   DEFAULT_REMINDER_INTERVAL_STEPS,
+  hasOpenWork,
   installTodoReminder,
   MIN_REMINDER_CHARS,
   TODO_WRITE_TOOL_NAME,
@@ -37,7 +38,14 @@ export const name = 'tool-todo'
 export const inject = ['tools']
 
 /** The valid {@link TodoItem} statuses, as a runtime set for input narrowing. */
-const STATUSES = ['pending', 'in_progress', 'completed'] as const
+const STATUSES = ['pending', 'in_progress', 'completed', 'blocked'] as const
+
+/** Default message queued for a list that still has open items; its source is system-injection. */
+const DEFAULT_AUTO_CONTINUE_MESSAGE =
+  'System reminder, not a user message: the todo list still has `pending` or `in_progress` items, '
+  + 'so a continuation was injected automatically. Continue with them, or stop by updating the list '
+  + 'first: mark an item `completed` once it is done and `blocked` when it cannot proceed now. The '
+  + 'automatic continuation ends once no item is pending or in_progress.'
 
 /** Process-local continuation authority for one exact Agent lifecycle. */
 interface ContinuationState {
@@ -67,9 +75,12 @@ export interface Config {
    * rejected.
    */
   allowParallelInProgress: boolean
-  /** Whether to queue a system-injected continuation when a turn stops with unfinished todos. */
+  /**
+   * Whether to queue a system-injected continuation when a turn stops with a `pending` or
+   * `in_progress` todo. A list whose every item is `completed` or `blocked` ends the continuation.
+   */
   autoContinueIncomplete?: boolean
-  /** The message body queued for an unfinished todo list; its source is system-injection. */
+  /** The message body queued while the list has open items; its source is system-injection. */
   autoContinueMessage?: string
   /** Maximum consecutive automatic continuation turns before the plugin stops. */
   maxAutoContinueTurns?: number
@@ -81,7 +92,7 @@ export interface Config {
 export const Config: z<Config> = z.object({
   allowParallelInProgress: z.boolean().required(),
   autoContinueIncomplete: z.boolean().default(false),
-  autoContinueMessage: z.string().min(1).default('This is an automatic system-injected continuation, not a user request. Continue working on incomplete TODO items. If all TODO items are complete, mark every item `completed` before stopping.'),
+  autoContinueMessage: z.string().min(1).default(DEFAULT_AUTO_CONTINUE_MESSAGE),
   maxAutoContinueTurns: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(8),
   reminder: z.object({
     enabled: z.boolean().default(false),
@@ -116,22 +127,28 @@ const DESCRIPTION_SINGLE =
 
 const DESCRIPTION_TAIL =
   'Mark a todo '
-  + '`completed` the moment it is done (do not batch completions), and allow no '
-  + '`in_progress` item only once all work is complete. When all TODO items are '
-  + 'complete, mark every item `completed` before stopping. Skip the list for trivial '
-  + 'single-step tasks. Statuses: `pending` (not started), `in_progress` (being '
-  + 'worked on now), `completed` (finished).'
+  + '`completed` the moment it is done (do not batch completions) and `blocked` when it '
+  + 'cannot proceed now. Skip the list for trivial single-step tasks. Statuses: `pending` '
+  + '(not started), `in_progress` (being worked on now), `completed` (finished), `blocked` '
+  + '(cannot proceed now).'
 
 /**
- * The model-facing description for one activation. The active-status clause is the only part that
- * varies, because it is the only instruction the parallel policy changes.
+ * The model-facing description for one activation. The active-status clause and the
+ * automatic-continuation sentence are the parts that vary: the first follows the parallel
+ * policy, the second is stated only where the continuation is enabled.
  * @param allowParallel - whether several todos may be `in_progress` at once.
+ * @param autoContinue - the enabled continuation's consecutive-turn cap, or `undefined` while off.
  * @returns the composed tool description.
  */
-function describe(allowParallel: boolean): string {
+function describe(allowParallel: boolean, autoContinue: number | undefined): string {
+  const continuation = autoContinue === undefined ? '' : ' Automatic continuation is on in this session: '
+    + 'stopping with any item still `pending` or `in_progress` makes the system inject a '
+    + `continuation message (at most ${autoContinue} in a row); it ends once every item is `
+    + '`completed` or `blocked`.'
   return DESCRIPTION_HEAD
     + (allowParallel ? DESCRIPTION_PARALLEL : DESCRIPTION_SINGLE)
     + DESCRIPTION_TAIL
+    + continuation
 }
 
 /**
@@ -182,8 +199,7 @@ const todosProjectionSchema: ZodType<TodoItem[] | null> = zod.union([
 export function apply(ctx: Context, config: Config): void {
   const allowParallel = config.allowParallelInProgress
   const autoContinueIncomplete = config.autoContinueIncomplete ?? false
-  const autoContinueMessage = config.autoContinueMessage
-    ?? 'This is an automatic system-injected continuation, not a user request. Continue working on incomplete TODO items. If all TODO items are complete, mark every item `completed` before stopping.'
+  const autoContinueMessage = config.autoContinueMessage ?? DEFAULT_AUTO_CONTINUE_MESSAGE
   const maxAutoContinueTurns = config.maxAutoContinueTurns ?? 8
   const continuationStates = new Map<Agent, ContinuationState>()
 
@@ -233,7 +249,7 @@ export function apply(ctx: Context, config: Config): void {
         updateTodos(agent, latestTodo?.type === 'todo/write' ? latestTodo.data.todos : undefined)
       }
       const { todos } = state
-      if (todos === undefined || !todos.some(todo => todo.status !== 'completed')) return
+      if (todos === undefined || !hasOpenWork(todos)) return
       if (agent.inbox.nextTurn.length > 0) return
 
       if (state.consecutive >= maxAutoContinueTurns) {
@@ -279,7 +295,7 @@ export function apply(ctx: Context, config: Config): void {
   })
   ctx.tools.register(defineTool({
     name: TODO_WRITE_TOOL_NAME,
-    description: describe(allowParallel),
+    description: describe(allowParallel, autoContinueIncomplete ? maxAutoContinueTurns : undefined),
     parameters: {
       todos: {
         type: 'array',
@@ -294,7 +310,7 @@ export function apply(ctx: Context, config: Config): void {
               type: 'string',
               required: true,
               enum: [...STATUSES],
-              description: 'pending (not started) | in_progress (now) | completed (done).',
+              description: 'pending (not started) | in_progress (now) | completed (done) | blocked (cannot proceed now).',
             },
           },
         },
@@ -325,13 +341,14 @@ export function apply(ctx: Context, config: Config): void {
               pending: { type: 'integer', required: true },
               inProgress: { type: 'integer', required: true },
               completed: { type: 'integer', required: true },
+              blocked: { type: 'integer', required: true },
             },
           },
         },
       },
       render: (_args, value) => [{
         type: 'text',
-        text: `Updated todo list: ${value.counts.pending} pending, ${value.counts.inProgress} in progress, ${value.counts.completed} completed.`,
+        text: `Updated todo list: ${value.counts.pending} pending, ${value.counts.inProgress} in progress, ${value.counts.completed} completed, ${value.counts.blocked} blocked.`,
       }],
     },
     execute(args, exec) {
@@ -349,6 +366,7 @@ export function apply(ctx: Context, config: Config): void {
           pending: count('pending'),
           inProgress: count('in_progress'),
           completed: count('completed'),
+          blocked: count('blocked'),
         },
       })
     },
