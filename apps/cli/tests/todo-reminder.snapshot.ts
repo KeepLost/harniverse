@@ -42,7 +42,7 @@ describe('todo update-reminder assembled snapshot', () => {
           "content": [
             {
               "text": "<system-reminder>
-      An open task list has remained unchanged while the work continued. Reconcile it with actual progress before proceeding when the list is still useful. Invoke \`todo_write\` with \`todos\` set to the entire replacement array: move finished work to \`completed\` as soon as it finishes, mark work currently underway \`in_progress\`, and leave later work \`pending\`. Rebuild the array when its items no longer match the task. If tracking adds no value, clear the recorded list with \`todos: []\`. Keep this maintenance note out of the response to the user.
+      A system reminder, not a user message: an open task list has remained unchanged while the work continued. Reconcile it with actual progress before proceeding when the list is still useful. Invoke \`todo_write\` with \`todos\` set to the entire replacement array: move finished work to \`completed\` as soon as it finishes, mark work currently underway \`in_progress\`, mark work that cannot proceed now \`blocked\`, and leave later work \`pending\`. Rebuild the array when its items no longer match the task. If tracking adds no value, clear the recorded list with \`todos: []\`. Keep this maintenance note out of the response to the user.
 
       Current todo list:
       1. [completed] "Reconcile the task list"
@@ -59,7 +59,7 @@ describe('todo update-reminder assembled snapshot', () => {
               {
                 "name": "todo-reminder",
                 "text": "<system-reminder>
-      An open task list has remained unchanged while the work continued. Reconcile it with actual progress before proceeding when the list is still useful. Invoke \`todo_write\` with \`todos\` set to the entire replacement array: move finished work to \`completed\` as soon as it finishes, mark work currently underway \`in_progress\`, and leave later work \`pending\`. Rebuild the array when its items no longer match the task. If tracking adds no value, clear the recorded list with \`todos: []\`. Keep this maintenance note out of the response to the user.
+      A system reminder, not a user message: an open task list has remained unchanged while the work continued. Reconcile it with actual progress before proceeding when the list is still useful. Invoke \`todo_write\` with \`todos\` set to the entire replacement array: move finished work to \`completed\` as soon as it finishes, mark work currently underway \`in_progress\`, mark work that cannot proceed now \`blocked\`, and leave later work \`pending\`. Rebuild the array when its items no longer match the task. If tracking adds no value, clear the recorded list with \`todos: []\`. Keep this maintenance note out of the response to the user.
 
       Current todo list:
       1. [completed] "Reconcile the task list"
