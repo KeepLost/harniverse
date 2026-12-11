@@ -308,11 +308,11 @@ describe('the shipped Web composition', () => {
       // depend on ripgrep being present on the machine.
       expect(toolNames(ctx, handle.agent).filter(name => name !== 'glob' && name !== 'grep')).toEqual([
         'apply_patch', 'artifact_read', 'ask_user_question', 'bash', 'child_profile_define', 'child_profile_list',
-        'compaction_history_inspect', 'context_compact', 'create_goal', 'create_worktree', 'edit', 'exit_plan_mode',
+        'context_compact', 'create_goal', 'create_worktree', 'edit', 'exit_plan_mode',
         'get_goal', 'hook_add', 'hook_list', 'hook_remove', 'job_kill', 'job_list', 'job_output', 'peer', 'present',
-        'queue-history', 'queue-publish', 'queue-subscription', 'queue-topic', 'ralph', 'read', 'read_image',
+        'queue-history', 'queue-publish', 'queue-subscription', 'queue-topic', 'read', 'read_image',
         'resource-quota', 'schedule_create', 'schedule_delete', 'schedule_list', 'schedule_update',
-        'session_create', 'session_find', 'session_inspect', 'session_message', 'session_search', 'session_unload',
+        'session_create', 'session_inspect', 'session_message', 'session_search', 'session_unload',
         'skill', 'subagent', 'todo_write', 'update_goal', 'web_fetch', 'web_search', 'workflow', 'write',
       ])
       const compaction = ctx.agentPresets.serviceFor(handle.agent, 'compaction')
@@ -835,7 +835,6 @@ describe('the orchestrator preset', () => {
         [
           "artifact_read",
           "ask_user_question",
-          "compaction_history_inspect",
           "context_compact",
           "exit_plan_mode",
           "glob",
@@ -844,7 +843,6 @@ describe('the orchestrator preset', () => {
           "read",
           "read_image",
           "session_create",
-          "session_find",
           "session_inspect",
           "session_message",
           "session_search",

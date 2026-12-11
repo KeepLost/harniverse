@@ -172,9 +172,6 @@
       config:
         maxTokens: 32768
 
-    - id: tool-compaction-history
-      name: '@deepseek-ai/dsh-tool-compaction-history'
-
     - id: tool-compaction
       name: '@deepseek-ai/dsh-tool-compaction'
 
@@ -239,12 +236,6 @@
 
     - id: tool-workflow
       name: '@deepseek-ai/dsh-tool-workflow'
-
-    - id: tool-ralph
-      name: '@deepseek-ai/dsh-tool-ralph'
-      config:
-        subagentProvider: spawn
-        maxRounds: 64
 
 # ── remaining model-facing rows ─────────────────────────────────────────────
 

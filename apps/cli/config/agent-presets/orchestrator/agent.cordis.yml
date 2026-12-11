@@ -122,9 +122,6 @@
       config:
         maxTokens: 32768
 
-    - id: tool-compaction-history
-      name: '@deepseek-ai/dsh-tool-compaction-history'
-
     - id: tool-compaction
       name: '@deepseek-ai/dsh-tool-compaction'
 
