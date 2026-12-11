@@ -15,9 +15,9 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import {
-  completionAuthority,
   goalToolExecution,
   requireDirectHuman,
+  roundEndingAuthority,
 } from './authority.ts'
 import type { GoalToolTurnReader } from './authority.ts'
 import { goalToolTurnProjectionDefinition } from './projection.ts'
@@ -50,7 +50,9 @@ const CREATE_DESCRIPTION =
   'Create one persisted same-session completion goal when the current direct human request '
   + 'is a long-running objective that should continue across autonomous goal rounds. You may '
   + 'infer that intent without requiring the user to say "create a goal". Do not use this for '
-  + 'trivial single-turn work. Execution rejects non-human and subagent authority.'
+  + 'trivial single-turn work. Execution rejects non-human and subagent authority. While the '
+  + 'goal is active, each time you stop the system injects another round automatically, up to '
+  + 'max_goal_rounds; the rounds end when the goal is completed, paused, or blocked.'
 
 const GET_DESCRIPTION =
   'Read the current same-session goal, including its exact id/revision, objective, phase, completed '
@@ -120,8 +122,9 @@ function guidance(blockedAfter: number): string {
     + 'create a goal for routine single-turn work. Call get_goal before update_goal and copy its '
     + 'exact goal_id and revision. After session resume or fork, an active goal is disarmed: when '
     + 'a human asks to continue or resume in any wording or language, use update_goal action '
-    + 'resume to rearm it. Mark complete only when the objective is actually achieved. Mark '
-    + `blocked only after the same blocking condition persists for at least ${blockedAfter} `
+    + 'resume to rearm it. Mark complete only when the objective is actually achieved, and '
+    + 'mark it paused when you stop an active goal by your own judgment; only a human request '
+    + `resumes it. Mark blocked only after the same blocking condition persists for at least ${blockedAfter} `
     + 'consecutive goal rounds, and report that concrete condition in blocked_reason; difficulty, uncertainty, '
     + 'or useful remaining work is not blocked.'
 }
@@ -245,9 +248,9 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'update_goal',
-    description: 'Update the exact current goal revision. edit, pause, and resume require a direct '
-      + 'top-level human request. During an automatic continuation of the current goal, complete '
-      + 'and blocked are also allowed. blocked is rejected before the configured minimum round count; the model remains '
+    description: 'Update the exact current goal revision. edit and resume require a direct '
+      + 'top-level human request. pause, complete, and blocked also work during an automatic '
+      + 'continuation of the current goal. blocked is rejected before the configured minimum round count; the model remains '
       + 'responsible for judging that the same condition persisted across those rounds and must explain it in blocked_reason.',
     parameters: {
       goal_id: { type: 'string', required: true, description: 'Exact id returned by get_goal.' },
@@ -281,14 +284,13 @@ export function apply(ctx: Context, config: Config): void {
         const goal = ctx.goals.edit(execution.agent, ref, replacements)
         return Promise.resolve(goalValue(goal))
       }
-      if (args.action === 'pause' || args.action === 'resume') {
+      if (args.action === 'resume') {
         requireDirectHuman(ctx, execution)
-        const goal = args.action === 'pause'
-          ? ctx.goals.pause(execution.agent, ref)
-          : ctx.goals.resume(execution.agent, ref)
-        return Promise.resolve(goalValue(goal))
+        return Promise.resolve(goalValue(ctx.goals.resume(execution.agent, ref)))
       }
-      const authority = completionAuthority(ctx, execution)
+      // `complete`, `blocked`, and `pause` each end the rounds, so an admitted goal
+      // round may perform them; edit and resume stay human-only.
+      const authority = roundEndingAuthority(ctx, execution, args.action)
       if (args.action === 'blocked'
         && (args.blocked_reason === undefined || args.blocked_reason.trim().length === 0)) {
         throw new HarnessError('blocked_reason is required with action blocked', 'GOAL_TOOL_INVALID_UPDATE')
@@ -301,17 +303,22 @@ export function apply(ctx: Context, config: Config): void {
           'GOAL_TOOL_BLOCK_THRESHOLD',
         )
       }
-      const goal = args.action === 'complete'
-        ? ctx.goals.complete(execution.agent, ref)
-        : ctx.goals.block(execution.agent, ref, {
+      let goal: GoalView
+      if (args.action === 'complete') goal = ctx.goals.complete(execution.agent, ref)
+      else if (args.action === 'pause') goal = ctx.goals.pause(execution.agent, ref)
+      else {
+        goal = ctx.goals.block(execution.agent, ref, {
           code: 'model-reported',
           message: args.blocked_reason as string,
         })
+      }
       if (authority.kind === 'goal-round') {
         exec.deferContext(createUserMessage({
-          content: args.action === 'complete'
-            ? renderWrapupContext(goal.objective)
-            : renderWrapupContext(goal.objective, args.blocked_reason as string),
+          content: renderWrapupContext(
+            args.action === 'pause' ? 'paused' : args.action,
+            goal.objective,
+            args.blocked_reason,
+          ),
           source: {
             kind: 'plugin',
             plugin: 'tool-goal',

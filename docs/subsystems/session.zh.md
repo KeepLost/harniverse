@@ -149,24 +149,27 @@ interface SessionEventMap {
 
 ### `TodoItem`：一条待办项
 
-这是 `todo/write` 事件全量列表快照中的单元。它有意保持精简：一行 `content` 加一个三态 `status`（没有 id、优先级或 `activeForm`）；列表在每次写入时整体替换，因此条目无需稳定标识。见 [todo_write Agent Note](../../.agents/notes/implemented/feature/2026-06-29-todo-write-tool.md)。
+这是 `todo/write` 事件全量列表快照中的单元。它有意保持精简：一行 `content` 加一个四态 `status`（`pending`、`in_progress`、`completed`、`blocked`；没有 id、优先级或 `activeForm`）；列表在每次写入时整体替换，因此条目无需稳定标识。`blocked` 是模型为当前无法推进的任务设置的状态；当列表中每一项都是 `completed` 或 `blocked` 时，列表不再有待办工作。见 [todo_write Agent Note](../../.agents/notes/implemented/feature/2026-06-29-todo-write-tool.md)。
 
 ```ts type-equiv
 /**
  * One entry in an agent's todo list — the unit of the `todo/write`
  * {@link SessionEventMap} event's whole-list snapshot.
  *
- * Deliberately minimal: a human-readable `content` line and a three-state
+ * Deliberately minimal: a human-readable `content` line and a four-state
  * `status`. No id, priority, or `activeForm` — the list is replaced wholesale
  * on every write (last-write-wins), so entries need no stable identity. The
- * three statuses describe the complete portable lifecycle needed by model and
+ * statuses describe the complete portable lifecycle needed by model and
  * UI consumers.
  */
 interface TodoItem {
   /** What this task is — a short imperative line shown in the UI. */
   content: string
-  /** Lifecycle state. `in_progress` marks a task being worked now; parallel work may mark several. */
-  status: 'pending' | 'in_progress' | 'completed'
+  /**
+   * Lifecycle state. `in_progress` marks a task being worked now (parallel work
+   * may mark several); `blocked` marks one that cannot proceed now.
+   */
+  status: 'pending' | 'in_progress' | 'completed' | 'blocked'
 }
 ```
 

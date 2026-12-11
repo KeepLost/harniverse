@@ -12,6 +12,7 @@ The trigger is deliberately token-only. Huge-window models get proactive reclaim
 - **Spacing** requires growth of at least `refireDeltaTokens` since the last delivered notice.
 - **Hysteresis** re-arms the first-notice rule once occupancy falls to `lastFireTokens − refireDeltaTokens` or below (typically through compaction).
 - Measurement rides the shared token meter at durable surface boundaries (`user/message`, `assistant/message`, `tool/result`, committed `compaction/end`); the plugin's own pending notices are excluded so a delivery cannot re-trigger itself.
+- **Window capacity** is read from the latest `request/context` event: a notice names the `contextWindow` the route advertised, and a route that advertised none yields an explicit unknown instead of a silent omission.
 - Every notice records `measuredTokens` and `thresholdTokens` on its message source; the package invariant rejects any owned notice whose recorded measurement fell below its threshold.
 
 Configuration comes from the plugin's composition config with live overrides through the `compaction` settings namespace (`nudgeEnabled`, `nudgeThresholdTokens`, `nudgeRefireDeltaTokens`, exposed on the Web settings compaction card). An invalid override — a delta not smaller than the threshold, or a non-positive value — is reported once and ignored in favor of the composition defaults.
@@ -33,7 +34,13 @@ Mount beside a composition that registers `context_compact` (the base compositio
 
 #### What the model sees
 
-A user-role system injection naming the current occupancy and pointing at `context_compact`. It arrives inside the next request that naturally follows — after the user's next prompt on an idle session, or at the next step boundary of a running one.
+A user-role system injection that names itself a system notice rather than a user message, states the current occupancy beside the maximum context the route advertised so the remaining room is plain, and offers `context_compact` as an option — there is no need to compact right away. Without an advertised capacity the middle clause reads `; the context window limit of this model is not known here` instead. It arrives inside the next request that naturally follows — after the user's next prompt on an idle session, or at the next step boundary of a running one.
+
+##### Notice template
+
+```markdown
+Context notice from the system, not a user message: the conversation is ~<measuredTokens> tokens and this model's context window holds at most <contextWindow> tokens. When older spans are no longer needed verbatim, you can call context_compact on them to reclaim context; there is no need to compact right away.
+```
 
 #### Token effect
 

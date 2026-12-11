@@ -25,6 +25,7 @@ describe('todo snapshot invariants', () => {
       { content: 'Apply fix', status: 'in_progress' },
       { content: 'Watch background build', status: 'in_progress' },
       { content: 'Run checks', status: 'pending' },
+      { content: 'Await credentials', status: 'blocked' },
     ] as const
     const ctx = new Context()
     await ctx.plugin(SessionStore)

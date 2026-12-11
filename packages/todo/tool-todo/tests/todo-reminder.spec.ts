@@ -27,10 +27,11 @@ import {
 
 const REMINDER_PREFIX = [
   '<system-reminder>',
-  'An open task list has remained unchanged while the work continued. Reconcile it with actual '
-    + 'progress before proceeding when the list is still useful. Invoke `todo_write` with `todos` set '
+  'A system reminder, not a user message: an open task list has remained unchanged while the '
+    + 'work continued. Reconcile it with actual progress before proceeding when the list is still useful. Invoke `todo_write` with `todos` set '
     + 'to the entire replacement array: move finished work to `completed` as soon as it finishes, '
-    + 'mark work currently underway `in_progress`, and leave later work `pending`. Rebuild the array '
+    + 'mark work currently underway `in_progress`, mark work that cannot proceed now `blocked`, '
+    + 'and leave later work `pending`. Rebuild the array '
     + 'when its items no longer match the task. If tracking adds no value, clear the recorded list '
     + 'with `todos: []`. Keep this maintenance note out of the response to the user.',
   '',
@@ -237,8 +238,9 @@ describe('Todo update reminder scheduling', () => {
       sections: [{ name: 'todo-reminder', text: REMINDER_TEXT }],
     })
     expect(adapter.requests.slice(0, 3).every(request =>
-      !requestText(request).includes('An open task list has remained unchanged'))).toBe(true)
+      !requestText(request).includes('open task list has remained unchanged'))).toBe(true)
     expect(requestText(adapter.requests[3] as GenerateOptions)).toContain(REMINDER_TEXT)
+    expect(requestText(adapter.requests[3] as GenerateOptions)).toContain('A system reminder, not a user message')
   })
 
   it('uses each injected reminder as the next cadence anchor', async () => {
@@ -255,9 +257,9 @@ describe('Todo update reminder scheduling', () => {
 
     expect(reminders(agent)).toHaveLength(2)
     expect(adapter.requests.slice(0, 2).every(request =>
-      !requestText(request).includes('An open task list has remained unchanged'))).toBe(true)
+      !requestText(request).includes('open task list has remained unchanged'))).toBe(true)
     expect(adapter.requests.slice(2).every(request =>
-      requestText(request).includes('An open task list has remained unchanged'))).toBe(true)
+      requestText(request).includes('open task list has remained unchanged'))).toBe(true)
   })
 
   it('resets on a Todo write and stops once the replacement list is complete', async () => {
@@ -276,6 +278,37 @@ describe('Todo update reminder scheduling', () => {
     const agent = await run(ctx, adapter, 'write-reset', 'Update the task list as work changes.')
 
     expect(reminders(agent)).toEqual([])
+  })
+
+  it('stays silent once every item is completed or blocked', async () => {
+    const ctx = await directHarness({ enabled: true })
+    const session = ctx.sessions.create(SessionId('completed-or-blocked'))
+    session.append('todo/write', { todos: [
+      { content: 'Applied fix', status: 'completed' },
+      { content: 'Deploy', status: 'blocked' },
+    ] })
+    for (let step = 1; step <= 64; step += 1) appendAssistant(session, step)
+
+    expect(await propose(ctx, sessionAgent(session))).toEqual({ kind: 'enter', messages: [] })
+  })
+
+  it('lists a blocked item beside the work still open', async () => {
+    const ctx = await directHarness({ enabled: true })
+    const session = ctx.sessions.create(SessionId('blocked-among-open'))
+    session.append('todo/write', { todos: [
+      { content: 'Applied fix', status: 'completed' },
+      { content: 'Deploy', status: 'blocked' },
+      { content: 'Write report', status: 'in_progress' },
+    ] })
+    for (let step = 1; step <= 64; step += 1) appendAssistant(session, step)
+
+    expect(entered(await propose(ctx, sessionAgent(session))).messages[0]?.content).toEqual([
+      { type: 'text', text: reminderText(
+        '1. [completed] "Applied fix"',
+        '2. [blocked] "Deploy"',
+        '3. [in_progress] "Write report"',
+      ) },
+    ])
   })
 
   it('reconstructs the default 64-message cadence from the durable log', async () => {

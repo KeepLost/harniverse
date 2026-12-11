@@ -16,7 +16,7 @@ import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent
  * warn-once behavior, and a queued next-turn message or failing followup.
  */
 
-const DEFAULT_MESSAGE = 'This is an automatic system-injected continuation, not a user request. Continue working on incomplete TODO items. If all TODO items are complete, mark every item `completed` before stopping.'
+const DEFAULT_MESSAGE = 'System reminder, not a user message: the todo list still has `pending` or `in_progress` items, so a continuation was injected automatically. Continue with them, or stop by updating the list first: mark an item `completed` once it is done and `blocked` when it cannot proceed now. The automatic continuation ends once no item is pending or in_progress.'
 
 async function harness(
   adapter: MockAdapter,
@@ -177,6 +177,27 @@ describe('tool-todo automatic continuation edges', () => {
     expect(followup).not.toHaveBeenCalled()
 
     nextTurn.splice(0, nextTurn.length)
+    emitTurnStopping(ctx, agent)
+    expect(followup).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      content: [{ type: 'text', text: DEFAULT_MESSAGE }],
+    }))
+  })
+
+  it('does not continue a list whose every item is completed or blocked', async () => {
+    const ctx = await harness(new MockAdapter([]), { autoContinueIncomplete: true })
+    const session = Session.create(SessionId('completed-or-blocked'))
+    const followup = vi.fn()
+    const agent = fakeAgent(session, [], followup)
+    ctx.agents.register(agent)
+
+    emitTodoWrite(ctx, session, [{ content: 'done', status: 'completed' }])
+    emitTurnStopping(ctx, agent)
+    emitTodoWrite(ctx, session, [{ content: 'done', status: 'completed' }, { content: 'stuck', status: 'blocked' }])
+    emitTurnStopping(ctx, agent)
+    expect(followup).not.toHaveBeenCalled()
+
+    // A blocked item that goes back to work reopens the continuation.
+    emitTodoWrite(ctx, session, [{ content: 'stuck', status: 'in_progress' }])
     emitTurnStopping(ctx, agent)
     expect(followup).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       content: [{ type: 'text', text: DEFAULT_MESSAGE }],

@@ -8,7 +8,7 @@
 
 注册一个工具 `todo_write(todos: [{ content, status }])` 到 `ctx.tools`。模型每次调用都会发送完整列表，不存在部分更新或单项编辑。每次调用都会向调用 agent 的会话日志追加 `todo/write` 事件（完整列表快照），具体调用 `agent.session.append('todo/write', { todos })`；当前列表是最新的该类事件（回放时后写覆盖先写）。
 
-`status` 是 `pending`、`in_progress` 或 `completed` 之一。
+`status` 是 `pending`、`in_progress`、`completed` 或 `blocked` 之一；`blocked` 表示当前无法推进的任务，当列表中每一项都是 `completed` 或 `blocked` 时，列表不再有待办工作。
 
 ## 单一所有者
 
@@ -20,7 +20,7 @@
 
 该开关会同时改变面向模型的指令与接受的输入——`true` 要求模型标记每个正在推进的任务并接受任意数量；`false` 要求恰好一个，并以 `Error: invalid todos: at most one task may be in_progress (got <n>)` 拒绝标记更多的调用。持久日志不变式**不**跟随它：在允许并行时写下的日志，在部署收紧策略之后仍必须可回放，因此不变式对活跃数量保持沉默。
 
-`autoContinueIncomplete` 可选地在已等待的 `agent/turn-stopping` 边界检查最近列表；如果仍有 `pending` 或 `in_progress` 项，就向下一轮排入一条系统注入的续作消息。为了兼容当前 wire，它在 Session surface 上仍表示为 `user/message`，但 source 携带 `form: 'system-injection'`，不是人工用户请求。默认值为 `false`；随附的 coding 组合使用默认消息 “This is an automatic system-injected continuation, not a user request. Continue working on incomplete TODO items. If all TODO items are complete, mark every item `completed` before stopping.” 并限制连续自动续轮为八轮。`autoContinueMessage` 可修改消息，`maxAutoContinueTurns` 可修改上限。若下一轮已有待处理消息，则不会自动排入；todo 列表发生变化或收到非续轮的用户角色消息时会重置连续计数。
+`autoContinueIncomplete` 可选地在已等待的 `agent/turn-stopping` 边界检查最近列表；如果仍有 `pending` 或 `in_progress` 项，就向下一轮排入一条系统注入的续作消息。为了兼容当前 wire，它在 Session surface 上仍表示为 `user/message`，但 source 携带 `form: 'system-injection'`，不是人工用户请求。默认值为 `false`；随附的 coding 组合使用默认消息 “System reminder, not a user message: the todo list still has `pending` or `in_progress` items, so a continuation was injected automatically. Continue with them, or stop by updating the list first: mark an item `completed` once it is done and `blocked` when it cannot proceed now. The automatic continuation ends once no item is pending or in_progress.” 并限制连续自动续轮为八轮。`autoContinueMessage` 可修改消息，`maxAutoContinueTurns` 可修改上限。开启该开关时，工具描述会说明这一注入、它的上限以及终止条件。若下一轮已有待处理消息，则不会自动排入；todo 列表发生变化或收到非续轮的用户角色消息时会重置连续计数。
 
 `reminder` 可选地提示模型校准过时的列表。它默认关闭（`enabled: false`），保持默认的组合不会为它注册任何内容：没有投影单元、没有 listener、没有 token。当 `reminder.enabled` 为 `true` 时，`intervalSteps`（默认 `64`）是在最新一次未完成的 `todo/write` 或已交付提醒之后、下一个获准步骤收到提醒之前，必须出现的 `assistant/message` 事件数；`maxReminderChars`（默认 `16384`）按 JavaScript 字符串长度限制完整的模型可见提醒文本。Loader 会拒绝非整数间隔、小于一或超出安全整数范围的间隔，以及无法保留固定指引与截断提示的过小上限（§ 过时列表提醒）。
 
@@ -30,7 +30,7 @@
 
 ## 渲染
 
-规范结果为 `{ todos, counts: { pending, inProgress, completed } }`；其 Native 渲染器返回精简的更新确认。工具还会写入完整 `todo/write` 会话事件。UI 订阅事件流，并自行渲染该持久化列表：[web 客户端](../../client/ui-conversation)显示最近一次 `todo/write` 的计划条，直到新的写入替换它（[展示](../../../.agents/notes/implemented/feature/2026-07-23-web-todo-display.md)）。
+规范结果为 `{ todos, counts: { pending, inProgress, completed, blocked } }`；其 Native 渲染器返回精简的更新确认。工具还会写入完整 `todo/write` 会话事件。UI 订阅事件流，并自行渲染该持久化列表：[web 客户端](../../client/ui-conversation)显示最近一次 `todo/write` 的计划条，直到新的写入替换它（[展示](../../../.agents/notes/implemented/feature/2026-07-23-web-todo-display.md)）。
 
 ## 会话投影
 
@@ -40,7 +40,7 @@
 
 当 `reminder.enabled: true` 时，只有在最新的 `todo/write` 至少含有一个 `pending` 或 `in_progress` 项、其后至少存在 `reminder.intervalSteps` 条 `assistant/message` 事件、且调用 agent 的工具视图仍暴露 `todo_write` 时，提醒才会到期。插件会在下游 `agent/pre-step` listener 接受该步骤之后评估这些条件：被拒绝的步骤或已中止的信号不会加入任何内容。提醒从不创建列表、更改 todo 状态、阻止步骤或拒绝最终回答。
 
-每次 `todo/write` 都会重置计数；只含 `completed` 项（或为空）的替换会解除提醒，直到后来写入未完成的列表。已交付的提醒会再次重置计数，因此未变化的列表只能在一个完整间隔之后再产生一条提醒。
+每次 `todo/write` 都会重置计数；只含 `completed` 或 `blocked` 项（或为空）的替换会解除提醒，直到后来写入未完成的列表。已交付的提醒会再次重置计数，因此未变化的列表只能在一个完整间隔之后再产生一条提醒。
 
 会话日志是调度权威。启用提醒且挂载注册表时，本包注册一个仅限宿主的 `todoReminder` 投影单元，折叠 `todo/write`、它自己的 `todo-reminder` 消息以及 `assistant/message` 事件。因此，重新打开或从检查点恢复的 Session 会从日志重建当前的写入方列表与节奏，不会形成第二份权威 todo 副本，也不新增会话事件。该单元是 host-only 的——以 `registerHost()` 注册并通过该读取面读取——因此没有 `session/projection` 帧、摘要行或快照携带它。不可读的持久化调度（损坏的检查点行）会解除提醒，直到下一次 `todo/write` 替换它。未挂载 `ctx.sessionProjections` 的组合即使启用提醒也不会为它注册任何内容。
 
@@ -68,7 +68,7 @@
 
 #### 模型看到的内容
 
-每个 assistant 工具调用都会在参数中保留整个替换列表。成功时原样返回 `Updated todo list: <pending> pending, <inProgress> in progress, <completed> completed.`。稳定失败文本为 ``Error: invalid todo: `content` must be a non-empty string``、`Error: invalid todos: duplicate content "<content>"`、`Error: todo_write requires an owning agent session`，以及——仅在部署设置了 `allowParallelInProgress: false` 时——`Error: invalid todos: at most one task may be in_progress (got <n>)`。完整 `todo/write` 会话事件是 UI 与回放状态，而非第二条模型消息。
+每个 assistant 工具调用都会在参数中保留整个替换列表。成功时原样返回 `Updated todo list: <pending> pending, <inProgress> in progress, <completed> completed, <blocked> blocked.`。稳定失败文本为 ``Error: invalid todo: `content` must be a non-empty string``、`Error: invalid todos: duplicate content "<content>"`、`Error: todo_write requires an owning agent session`，以及——仅在部署设置了 `allowParallelInProgress: false` 时——`Error: invalid todos: at most one task may be in_progress (got <n>)`。完整 `todo/write` 会话事件是 UI 与回放状态，而非第二条模型消息。
 
 #### Token 影响
 
@@ -82,7 +82,7 @@ token 用量会随模型每次提交的完整列表增长，且这些调用参�
 
 #### 模型看到的内容
 
-启用后，未完成的列表会在自然的轮次停止边界触发一条系统注入的续作消息。为了兼容协议，持久消息仍是 user 角色，但 source 会把它与人工请求区分开来。该消息排入下一轮，而不是在当前轮 steering 出下一步，并在达到配置的连续轮次上限后停止。
+启用后，未完成的列表会在自然的轮次停止边界触发一条系统注入的续作消息。为了兼容协议，持久消息仍是 user 角色，但 source 会把它与人工请求区分开来。该消息排入下一轮，而不是在当前轮 steering 出下一步，并在达到配置的连续轮次上限后停止。消息会表明自己是系统提醒，并说明如何终止续轮：把每一项标为 `completed` 或 `blocked`。已处于该状态的列表不会再收到续轮消息。
 
 #### Token 影响
 
@@ -102,7 +102,7 @@ token 用量会随模型每次提交的完整列表增长，且这些调用参�
 
 ```markdown
 <system-reminder>
-An open task list has remained unchanged while the work continued. Reconcile it with actual progress before proceeding when the list is still useful. Invoke `todo_write` with `todos` set to the entire replacement array: move finished work to `completed` as soon as it finishes, mark work currently underway `in_progress`, and leave later work `pending`. Rebuild the array when its items no longer match the task. If tracking adds no value, clear the recorded list with `todos: []`. Keep this maintenance note out of the response to the user.
+A system reminder, not a user message: an open task list has remained unchanged while the work continued. Reconcile it with actual progress before proceeding when the list is still useful. Invoke `todo_write` with `todos` set to the entire replacement array: move finished work to `completed` as soon as it finishes, mark work currently underway `in_progress`, mark work that cannot proceed now `blocked`, and leave later work `pending`. Rebuild the array when its items no longer match the task. If tracking adds no value, clear the recorded list with `todos: []`. Keep this maintenance note out of the response to the user.
 
 Current todo list:
 <items>
@@ -120,7 +120,7 @@ Current todo list:
 ## 已知限制与暂缓事项
 
 - **仅单一所有者 scope**：列表属于唯一调用 agent 会话；subagent／共享／swarm scope 是有意设置的限制（参见「单一所有者」一节），非 agent 调用方会被拒绝。
-- **条目形状有意保持最小**：`content` 加三态 `status`；整表替换不需要稳定 id、优先级或 active-form 字段。
+- **条目形状有意保持最小**：`content` 加四态 `status`；整表替换不需要稳定 id、优先级或 active-form 字段。
 - **整表替换是唯一操作**：没有部分更新，也没有回读工具；模型每次调用都必须重新发送完整列表。
-- **自动续轮有上限且默认关闭**：中断或错误轮次不会触发；已有下一轮消息时会抑制；达到 `maxAutoContinueTurns` 连续轮次后停止。
+- **自动续轮有上限且默认关闭**：中断或错误轮次不会触发；已有下一轮消息时会抑制；达到 `maxAutoContinueTurns` 连续轮次后停止，或在每一项都是 `completed` 或 `blocked` 时停止。
 - **提醒仅提供建议且默认关闭**：启用后，也只是在未完成的 `todo/write` 之后经过 `intervalSteps` 条 assistant 消息才建议更新，从不强制建立首个列表、阻止最终回答或判定任务已完成，可能省略活跃片段之外的条目，并且在未挂载 `ctx.sessionProjections` 的组合中保持沉默。

@@ -130,7 +130,7 @@ describe('todo_write tool through the agent loop', () => {
     expect(continuation.data.content).toEqual([
       {
         type: 'text',
-        text: 'This is an automatic system-injected continuation, not a user request. Continue working on incomplete TODO items. If all TODO items are complete, mark every item `completed` before stopping.',
+        text: 'System reminder, not a user message: the todo list still has `pending` or `in_progress` items, so a continuation was injected automatically. Continue with them, or stop by updating the list first: mark an item `completed` once it is done and `blocked` when it cannot proceed now. The automatic continuation ends once no item is pending or in_progress.',
       },
     ])
     expect(agent.session.events.filter(event => event.type === 'turn/start')).toHaveLength(2)
@@ -146,6 +146,24 @@ describe('todo_write tool through the agent loop', () => {
     const agent = ctx.agentLoop.create(SessionId('it-todo-complete'), { provider: 'mock', model: 'mock' })
 
     agent.session.append('todo/write', { todos: [{ content: 'already done', status: 'completed' }] })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'check the list' }], source: { kind: 'user' } }))
+    await waitForIdle(ctx, agent)
+
+    expect(agent.session.events.filter(event => event.type === 'user/message'
+      && event.data.source.kind === 'plugin'
+      && event.data.source.plugin === 'tool-todo')).toHaveLength(0)
+  })
+
+  it('does not queue a continuation when every todo is completed or blocked', async () => {
+    const ctx = await harness(new MockAdapter([textResponse('done')]), {
+      autoContinueIncomplete: true,
+    })
+    const agent = ctx.agentLoop.create(SessionId('it-todo-blocked'), { provider: 'mock', model: 'mock' })
+
+    agent.session.append('todo/write', { todos: [
+      { content: 'already done', status: 'completed' },
+      { content: 'waiting on access', status: 'blocked' },
+    ] })
     agent.followup(createUserMessage({ content: [{ type: 'text', text: 'check the list' }], source: { kind: 'user' } }))
     await waitForIdle(ctx, agent)
 

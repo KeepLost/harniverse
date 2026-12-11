@@ -12,6 +12,7 @@
 - **间隔**要求距上次投递至少增长 `refireDeltaTokens`。
 - **迟滞**在占用落回 `lastFireTokens − refireDeltaTokens` 及以下(通常因压缩)时重新武装首次规则。
 - 测量在持久 surface 边界(`user/message`、`assistant/message`、`tool/result`、已提交的 `compaction/end`)搭乘共享 token meter;插件自身待定提醒被排除,投递不会自我再触发。
+- **窗口容量**读自最新的 `request/context` 事件：提醒会写明路由通告的 `contextWindow`；路由未通告容量时，明确写出“未知”，而不是静默省略。
 - 每条提醒在其消息 source 上记录 `measuredTokens` 与 `thresholdTokens`;包不变量拒绝任何记录测量低于阈值的自有提醒。
 
 配置来自插件组合 config,运行时覆盖走 `compaction` 设置命名空间(`nudgeEnabled`、`nudgeThresholdTokens`、`nudgeRefireDeltaTokens`,在 Web 设置压缩卡上暴露)。非法覆盖——增量不小于阈值或非正数值——上报一次后被忽略,回退组合默认值。
@@ -33,7 +34,13 @@
 
 #### 模型所见
 
-一条指明当前占用并指向 `context_compact` 的 user 角色 system 注入。它随其后自然到来的请求进入——空闲会话在用户下一条提示之后,运行中会话在下一 步边界。
+一条 user 角色 system 注入：它声明自己是系统通知而非用户消息，把当前占用与路由通告的上下文上限并列写出，使剩余余裕一目了然，并把 `context_compact` 作为可选项提出——不必立刻压缩。路由未通告容量时，中间的分句改为 `; the context window limit of this model is not known here`。它随其后自然到来的请求进入——空闲会话在用户下一条提示之后,运行中会话在下一步边界。
+
+##### 通知模板
+
+```markdown
+Context notice from the system, not a user message: the conversation is ~<measuredTokens> tokens and this model's context window holds at most <contextWindow> tokens. When older spans are no longer needed verbatim, you can call context_compact on them to reclaim context; there is no need to compact right away.
+```
 
 #### Token 效应
 

@@ -4595,9 +4595,12 @@ export interface Config {
    * rejected.
    */
   allowParallelInProgress: boolean
-  /** Whether to queue a system-injected continuation when a turn stops with unfinished todos. */
+  /**
+   * Whether to queue a system-injected continuation when a turn stops with a `pending` or
+   * `in_progress` todo. A list whose every item is `completed` or `blocked` ends the continuation.
+   */
   autoContinueIncomplete?: boolean
-  /** The message body queued for an unfinished todo list; its source is system-injection. */
+  /** The message body queued while the list has open items; its source is system-injection. */
   autoContinueMessage?: string
   /** Maximum consecutive automatic continuation turns before the plugin stops. */
   maxAutoContinueTurns?: number
@@ -4616,7 +4619,7 @@ export interface ReminderConfig {
 }
 ```
 
-Source: [`packages/todo/tool-todo/src/index.ts:61`](../packages/todo/tool-todo/src/index.ts)
+Source: [`packages/todo/tool-todo/src/index.ts:69`](../packages/todo/tool-todo/src/index.ts)
 
 <a id="deepseek-aidsh-tool-web"></a>
 

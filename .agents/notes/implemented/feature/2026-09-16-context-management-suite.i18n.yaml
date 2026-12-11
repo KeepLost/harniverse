@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-09-16-context-management-suite.md
-2026-09-16-context-management-suite.md: ea6adc1b3c8e7dd29d2ed943442f94fbd088b8a8
-2026-09-16-context-management-suite.zh.md: 713f6df389095e01d8bdca188febeeba83764e07
+2026-09-16-context-management-suite.md: fc8f4ad5eb424e8c5654d74ba971358d5bba448c
+2026-09-16-context-management-suite.zh.md: 7ad962d4298768c6d8490c26aa3737b46067cf78

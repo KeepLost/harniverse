@@ -26,11 +26,14 @@ function agentWithSession(id = 'parent-1'): Agent & { session: Session } {
   return { id: SessionId(id), session } as unknown as Agent & { session: Session }
 }
 
-async function setup(allowParallelInProgress: boolean): Promise<Context> {
+async function setup(
+  allowParallelInProgress: boolean,
+  config: Partial<tool.Config> = {},
+): Promise<Context> {
   const ctx = new Context()
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(tool, { allowParallelInProgress })
+  await ctx.plugin(tool, { allowParallelInProgress, ...config })
   return ctx
 }
 
@@ -61,8 +64,34 @@ describe('dsh-tool-todo', () => {
     expect(todos.type).toBe('array')
     const itemProps = todos.items?.properties ?? {}
     expect(Object.keys(itemProps).sort()).toEqual(['content', 'status'])
-    expect(itemProps.status?.enum).toEqual(['pending', 'in_progress', 'completed'])
-    expect(schema!.description).toContain('When all TODO items are complete, mark every item `completed` before stopping.')
+    expect(itemProps.status?.enum).toEqual(['pending', 'in_progress', 'completed', 'blocked'])
+    expect(schema!.description).toContain('`completed` (finished), `blocked` (cannot proceed now)')
+    expect(schema!.description).not.toContain('Automatic continuation is on')
+  })
+
+  it('names the automatic continuation, its cap, and its end condition only while it is enabled', async () => {
+    const ctx = await setup(true, { autoContinueIncomplete: true, maxAutoContinueTurns: 3 })
+    const description = ctx.tools.schemas().find(s => s.name === 'todo_write')!.description
+    expect(description).toContain('Automatic continuation is on in this session: stopping with any item still `pending` or `in_progress` makes the system inject a continuation message (at most 3 in a row)')
+    expect(description).toContain('it ends once every item is `completed` or `blocked`')
+  })
+
+  it('records a blocked item and reports its count', async () => {
+    const ctx = await setup(true)
+    const agent = agentWithSession('blocked')
+    const todos: TodoItem[] = [
+      { content: 'deploy', status: 'completed' },
+      { content: 'wait for credentials', status: 'blocked' },
+    ]
+    const result = await callTodo(ctx, { todos }, { agent })
+    expect(result.isError).toBe(false)
+    if (result.isError) throw new Error('expected todo_write success')
+    expect(result.value).toEqual({
+      todos,
+      counts: { pending: 0, inProgress: 0, completed: 1, blocked: 1 },
+    })
+    expect(text(result)).toContain('0 pending, 0 in progress, 1 completed, 1 blocked')
+    expect(agent.session.events.findLast(e => e.type === 'todo/write')!.data.todos).toEqual(todos)
   })
 
   it('appends a todo/write event carrying the whole list to the calling session', async () => {
@@ -77,9 +106,9 @@ describe('dsh-tool-todo', () => {
     if (result.isError) throw new Error('expected todo_write success')
     expect(result.value).toEqual({
       todos,
-      counts: { pending: 1, inProgress: 1, completed: 0 },
+      counts: { pending: 1, inProgress: 1, completed: 0, blocked: 0 },
     })
-    expect(text(result)).toContain('1 pending, 1 in progress, 0 completed')
+    expect(text(result)).toContain('1 pending, 1 in progress, 0 completed, 0 blocked')
 
     const event = agent.session.events.findLast(e => e.type === 'todo/write')!
     expect(event.data.todos).toEqual(todos)
@@ -136,7 +165,7 @@ describe('dsh-tool-todo', () => {
     if (result.isError) throw new Error('expected todo_write success')
     expect(result.value).toEqual({
       todos,
-      counts: { pending: 1, inProgress: 2, completed: 0 },
+      counts: { pending: 1, inProgress: 2, completed: 0, blocked: 0 },
     })
     expect(agent.session.events.findLast(e => e.type === 'todo/write')!.data.todos).toEqual(todos)
   })

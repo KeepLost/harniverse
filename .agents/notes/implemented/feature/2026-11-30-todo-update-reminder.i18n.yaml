@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-11-30-todo-update-reminder.md
-2026-11-30-todo-update-reminder.md: f1d0c061ddde6c7707c1536f2ea53b96d89cf7ef
-2026-11-30-todo-update-reminder.zh.md: 7e7d61b66e168e67c89ad6bdd08715b99e5aab0b
+2026-11-30-todo-update-reminder.md: 33f05e089f61719a3fa4c60731300a888140cbb7
+2026-11-30-todo-update-reminder.zh.md: 6d8461b812bf5bc03a028803a6bad596bda0e315

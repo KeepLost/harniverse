@@ -465,7 +465,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
       await ctx.plugin(ToolGoal)
     },
     note:
-      'create, edit, pause, and resume require direct-human root authority; complete and blocked also accept the exact current goal round. The default blocked lower bound is three admitted rounds.',
+      'create, edit, and resume require direct-human root authority; complete, blocked, and pause also accept the exact current goal round. The default blocked lower bound is three admitted rounds.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-scheduler',

@@ -143,7 +143,7 @@ async function waitForRequests(adapter: ScriptedAdapter, count: number): Promise
 }
 
 describe('goal-round outcome policy', () => {
-  it('renders the objective, round budget, authority boundary, and completion protocol', () => {
+  it('renders the objective, round budget, the ways to stop, and the completion protocol', () => {
     const goal: GoalView = {
       id: GoalId('goal-prompt'),
       revision: 4,
@@ -159,9 +159,16 @@ describe('goal-round outcome policy', () => {
     expect(prompt).toHaveLength(1)
     const block = prompt[0]
     if (block?.type !== 'text') throw new Error('expected a text goal-round prompt')
-    expect(block.text).toMatch(
-      /<goal_round>\nObjective: "Ship verified support"\nRound: 3\/9[\s\S]*current workspace[\s\S]*verify[\s\S]*mark it complete/,
-    )
+    expect(block.text).toMatch(/<goal_round>\nObjective: "Ship verified support"\nRound: 3\/9\n\n/)
+    expect(block.text).toContain('injected automatically by the system')
+    expect(block.text).toContain('it is not a message from the user')
+    expect(block.text).toContain('current workspace')
+    expect(block.text).toContain('verify')
+    expect(block.text).toContain('Another round follows each time you stop while the goal stays active, up to the round limit above')
+    expect(block.text).toContain('`complete` once the whole objective is achieved')
+    expect(block.text).toContain('`pause` when you are stopping by your own judgment')
+    expect(block.text).toContain('`blocked` with `blocked_reason`')
+    expect(block.text.match(/\n<\/goal_round>/g)).toHaveLength(1)
   })
 
   it('quotes multiline or tag-like objective text as one unambiguous data value', () => {

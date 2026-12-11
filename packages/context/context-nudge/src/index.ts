@@ -71,10 +71,22 @@ function notice(text: string, measuredTokens: number, thresholdTokens: number): 
   })
 }
 
-function noticeText(measuredTokens: number): string {
-  return 'Context pressure notice: the retained conversation is '
-    + `~${measuredTokens} tokens. When older spans are no longer needed verbatim, `
-    + 'call context_compact on them to reclaim context before the window fills.'
+/**
+ * Render the notice: the measured occupancy beside the capacity the current route
+ * advertised, so the model can judge the remaining room itself. An adapter that
+ * advertised no capacity yields an explicit unknown rather than a silent omission.
+ * @param measuredTokens - estimated tokens of the current conversation.
+ * @param contextWindow - advertised maximum combined request and response tokens.
+ * @returns the one-paragraph, non-waking notice.
+ */
+function noticeText(measuredTokens: number, contextWindow: number | undefined): string {
+  const size = contextWindow === undefined
+    ? '; the context window limit of this model is not known here'
+    : ` and this model's context window holds at most ${contextWindow} tokens`
+  return 'Context notice from the system, not a user message: the conversation is '
+    + `~${measuredTokens} tokens${size}. When older spans are no longer needed verbatim, `
+    + 'you can call context_compact on them to reclaim context; there is no need to compact '
+    + 'right away.'
 }
 
 /**
@@ -135,7 +147,11 @@ async function toolPresent(ctx: Context, agent: Agent, state: AgentState): Promi
  */
 function deliver(agent: Agent, ctx: Context, measuredTokens: number, thresholdTokens: number): void {
   try {
-    agent.inject(notice(noticeText(measuredTokens), measuredTokens, thresholdTokens))
+    agent.inject(notice(
+      noticeText(measuredTokens, agent.session.requestContext()?.contextWindow),
+      measuredTokens,
+      thresholdTokens,
+    ))
   } catch (error: unknown) {
     ctx.logger.warn(`context-nudge: could not queue a notice: ${String(error)}`)
   }

@@ -68,11 +68,22 @@ function PendingGlyph() {
   )
 }
 
+/** Blocked: a ring with a pause bar (figma 14×14 artboard), in the warning tone. */
+function BlockedGlyph() {
+  return (
+    <svg width={14} height={14} viewBox="0 0 14 14" fill="none" aria-hidden="true" className={css.glyphBlocked}>
+      <circle cx="7" cy="7" r="6.4" stroke="currentColor" strokeWidth="1.2" />
+      <path d="M4.6 7H9.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  )
+}
+
 function StatusGlyph({ status }: { status: TodoItem['status'] }) {
   switch (status) {
     case 'completed': return <CompletedGlyph />
     case 'in_progress': return <ProgressGlyph />
     case 'pending': return <PendingGlyph />
+    case 'blocked': return <BlockedGlyph />
     /* v8 ignore next -- closed TodoItem status union */
     default: return assertNever(status)
   }
@@ -82,12 +93,14 @@ function StatusGlyph({ status }: { status: TodoItem['status'] }) {
 function progressLabel(todos: readonly TodoItem[], t: TodoPanelProps['t']): string {
   const done = todos.filter(item => item.status === 'completed').length
   const active = todos.filter(item => item.status === 'in_progress').length
-  const pending = todos.length - done - active
+  const blocked = todos.filter(item => item.status === 'blocked').length
+  const pending = todos.length - done - active - blocked
   // En spaces (U+2002): HTML collapses runs of ASCII spaces, so widening the
   // separator breathing room needs a literal wide space.
   return [
     ...done > 0 ? [t('todo.progress.done', { done })] : [],
     ...active > 0 ? [t('todo.progress.active', { active })] : [],
+    ...blocked > 0 ? [t('todo.progress.blocked', { blocked })] : [],
     ...pending > 0 ? [t('todo.progress.pending', { pending })] : [],
   ].join('\u2002·\u2002')
 }

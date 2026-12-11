@@ -131,10 +131,21 @@ describe('goal tool registration and presentation', () => {
     const section = (await ctx.systemPrompt.assemble()).sections.find(item => item.name === 'tool:goal')
     expect(section?.text).toContain('infer goal intent')
     expect(section?.text).toContain('at least 5 consecutive goal rounds')
+    expect(section?.text).toContain('mark it paused')
 
     await fiber.dispose()
     expect(ctx.tools.get('get_goal')).toBeUndefined()
     expect((await ctx.systemPrompt.assemble()).sections.some(item => item.name === 'tool:goal')).toBe(false)
+  })
+
+  it('tells the model about the automatic rounds and when they end', async () => {
+    const { ctx } = await harness()
+    const create = ctx.tools.schemas().find(s => s.name === 'create_goal')!.description
+    expect(create).toContain('While the goal is active, each time you stop the system injects another round automatically, up to max_goal_rounds')
+    expect(create).toContain('the rounds end when the goal is completed, paused, or blocked')
+    const update = ctx.tools.schemas().find(s => s.name === 'update_goal')!.description
+    expect(update).toContain('pause, complete, and blocked also work during an automatic continuation of the current goal')
+    expect(update).not.toContain('edit, pause, and resume require')
   })
 
   it('uses args-only generic render intent and soft-fails malformed replay args', async () => {
@@ -387,6 +398,7 @@ describe('goal tool state transitions', () => {
     if (block?.type !== 'text') throw new Error('expected one text wrap-up block')
     expect(block.text).toContain('<goal_complete>')
     expect(block.text).toContain('"pause cleanly"')
+    expect(block.text).toContain('not a user message')
     expect(block.text).toContain("Do not call any more tools in this run; further work waits for the user's next instruction.")
   })
 
@@ -509,7 +521,19 @@ describe('goal tool state transitions', () => {
     expect(resultGoal(complete)).toMatchObject({ phase: 'complete', objective: 'edited', maxGoalRounds: 8 })
   })
 
-  it('allows exact goal rounds to complete but not edit or pause', async () => {
+  it('allows an exact goal round to complete the goal', async () => {
+    const { ctx, root } = await harness()
+    const humanTurn = openTurn(root, { kind: 'user' })
+    const created = ctx.goals.create(root.agent, { objective: 'round-owned' })
+    closeTurn(root, humanTurn)
+    openTurn(root, { kind: 'goal', goalId: created.id, revision: created.revision, round: 1 })
+    const complete = await execute(ctx, 'update_goal', {
+      goal_id: created.id, revision: created.revision, action: 'complete',
+    }, root.agent)
+    expect(resultGoal(complete)).toMatchObject({ phase: 'complete', revision: 2, roundsStarted: 1 })
+  })
+
+  it('lets an exact goal round pause the goal with a wrap-up notice, but not edit or resume it', async () => {
     const { ctx, root } = await harness()
     const humanTurn = openTurn(root, { kind: 'user' })
     const created = ctx.goals.create(root.agent, { objective: 'round-owned' })
@@ -519,10 +543,29 @@ describe('goal tool state transitions', () => {
       goal_id: created.id, revision: created.revision, action: 'edit', objective: 'forbidden',
     }, root.agent)
     expect(edit.error?.info?.code).toBe('GOAL_TOOL_AUTHORITY_REQUIRED')
-    const complete = await execute(ctx, 'update_goal', {
-      goal_id: created.id, revision: created.revision, action: 'complete',
+    const resumed = await execute(ctx, 'update_goal', {
+      goal_id: created.id, revision: created.revision, action: 'resume',
     }, root.agent)
-    expect(resultGoal(complete)).toMatchObject({ phase: 'complete', revision: 2, roundsStarted: 1 })
+    expect(resumed.error?.info?.code).toBe('GOAL_TOOL_AUTHORITY_REQUIRED')
+    const paused = await execute(ctx, 'update_goal', {
+      goal_id: created.id, revision: created.revision, action: 'pause',
+    }, root.agent)
+    expect(resultGoal(paused)).toMatchObject({ phase: 'paused', revision: 2, roundsStarted: 1 })
+    expect(paused.concludesTurn).toBeUndefined()
+    const contexts = paused.additionalContexts ?? []
+    expect(contexts).toHaveLength(1)
+    expect(contexts[0]?.source).toEqual({
+      kind: 'plugin',
+      plugin: 'tool-goal',
+      form: 'notice',
+      summary: 'pause: round-owned',
+    })
+    const block = contexts[0]?.content[0]
+    if (block?.type !== 'text') throw new Error('expected one text wrap-up block')
+    expect(block.text).toContain('<goal_paused>')
+    expect(block.text).toContain('"round-owned"')
+    expect(block.text).toContain('not a user message')
+    expect(block.text).toContain("Do not call any more tools in this run; further work waits for the user's next instruction.")
   })
 
   it('enforces the configured model self-block lower bound across admitted rounds', async () => {
@@ -562,6 +605,7 @@ describe('goal tool state transitions', () => {
     if (block?.type !== 'text') throw new Error('expected one text wrap-up block')
     expect(block.text).toContain('<goal_blocked>')
     expect(block.text).toContain('The required credential is still unavailable.')
+    expect(block.text).toContain('not a user message')
     expect(block.text).toContain("Do not call any more tools in this run; further work waits for the user's next instruction.")
   })
 
