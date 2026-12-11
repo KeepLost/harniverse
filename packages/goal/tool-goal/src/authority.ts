@@ -83,17 +83,26 @@ export function requireDirectHuman(ctx: Context, execution: GoalToolExecution): 
   reject('this goal operation requires a direct human turn on a top-level agent')
 }
 
+/** Updates an admitted goal round may perform on its own: the three that end the rounds. */
+type RoundAdmittedAction = 'complete' | 'blocked' | 'pause'
+
 /**
- * Resolve completion authority from either direct human input or the exact goal round.
+ * Resolve the authority of an update that ends the rounds, from either direct
+ * human input or the exact goal round. Edit and resume stay human-only.
  * @param ctx - Context carrying live agents and goal state.
  * @param execution - Authenticated current tool execution.
+ * @param action - The update; it names itself in the rejection.
  * @returns The direct-human or exact-goal-round authority grant.
  */
-export function completionAuthority(ctx: Context, execution: GoalToolExecution): GoalToolAuthority {
+export function roundEndingAuthority(
+  ctx: Context,
+  execution: GoalToolExecution,
+  action: RoundAdmittedAction,
+): GoalToolAuthority {
   if (hasDirectHumanInput(ctx, execution)) return { kind: 'direct-human' }
   const goal = ctx.goals.get(execution.agent)
   if (goal !== undefined && isMatchingGoalRound(execution, goal)) {
     return { kind: 'goal-round', goal }
   }
-  return reject('complete and blocked require a direct human turn or the current goal round')
+  return reject(`${action} requires a direct human turn or the current goal round`)
 }
