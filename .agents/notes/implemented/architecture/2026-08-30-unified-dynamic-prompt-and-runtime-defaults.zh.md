@@ -20,7 +20,7 @@ Claude Code 与 Codex 兼容桥保留显式启用能力，但在所有已提交�
 
 工作区指令 loader 的内置项目文件名为 `AGENTS.md` 与 `AGENTS.local.md`。即使显式列出，`CLAUDE.md` 与 `CLAUDE.local.md` 也会被拒绝；无关的同目录自定义候选名仍可配置。固定用户全局文件仍是 `$DSH_HOME/AGENTS.md`，不修改仓库中的 `CLAUDE.md` 符号链接。
 
-TODO 自动续作为了兼容当前 Session surface 与协议，仍表示为 user-role 消息，但其插件 source 增加 `form: 'system-injection'`。默认续作会说明这是系统自动注入而非用户请求，并要求模型在所有工作完成后把每个 TODO 标为 `completed` 再停止。显式的 `autoContinueMessage` 仍由调用方拥有其文本。UI 与 Trajectory 的 source 展示会显示专用 form，而未知 form 继续降级为不透明内容。
+TODO 自动续作为了兼容当前 Session surface 与协议，仍表示为 user-role 消息，但其插件 source 增加 `form: 'system-injection'`。默认续作会说明自己是系统提醒而非用户消息，并写明终止方式：把每个 TODO 标为 `completed` 或 `blocked`（`blocked` 状态与该措辞自 2026-12-10 起，见 [Note](../feature/2026-12-10-stop-friendly-automatic-reminders.md)）。显式的 `autoContinueMessage` 仍由调用方拥有其文本。UI 与 Trajectory 的 source 展示会显示专用 form，而未知 form 继续降级为不透明内容。
 
 ## Verification
 

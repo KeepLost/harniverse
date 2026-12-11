@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-07-19-model-facing-goal-tools.md
-2026-07-19-model-facing-goal-tools.md: 1b4adeb702af2db9169063eaceb8174cdbe1d593
-2026-07-19-model-facing-goal-tools.zh.md: 96189140e5ffd5860ca16e5b3a40692f42f34593
+2026-07-19-model-facing-goal-tools.md: 35aba2745df8abd83ca5d90022d9b315bda5d9c5
+2026-07-19-model-facing-goal-tools.zh.md: b753ba27fda424586cfdd805ff4e939a0c224b4d

@@ -26,7 +26,7 @@ Status: implemented
 
 ### 模型上下文
 
-每条提醒作为一条持久的 user 角色 `<system-reminder>` 进入获准的当前步骤消息批次，点名 `todo_write`，说明整表替换与三种状态，允许重建或清除过时的跟踪，并要求模型不要向用户提及这条维护消息。source 为 `{ kind: 'todo-reminder', form: 'snapshot', sections: [{ name: 'todo-reminder', text }] }`，在 [reminder.ts](../../../../packages/todo/tool-todo/src/reminder.ts) 中声明为 `TodoReminderSource` 并在此合并进 `MessageSourceMap`；包根重导出该类型，因此加载包根即加载该合并。
+每条提醒作为一条持久的 user 角色 `<system-reminder>` 进入获准的当前步骤消息批次，点名 `todo_write`，说明整表替换与各项状态，允许重建或清除过时的跟踪，并要求模型不要向用户提及这条维护消息。source 为 `{ kind: 'todo-reminder', form: 'snapshot', sections: [{ name: 'todo-reminder', text }] }`，在 [reminder.ts](../../../../packages/todo/tool-todo/src/reminder.ts) 中声明为 `TodoReminderSource` 并在此合并进 `MessageSourceMap`；包根重导出该类型，因此加载包根即加载该合并。
 
 `maxReminderChars` 覆盖完整的模型可见文本。需要截断时，渲染器保留一段以已完成工作与首个未完成项的交界为中心的连续片段——先是该项，再是紧邻其前的已完成项，然后是其后的工作，最后用剩余字符容纳更早的已完成项——并用一条精确的省略标记替换其余部分。schema 拒绝低于固定指引加该标记长度的上限。
 

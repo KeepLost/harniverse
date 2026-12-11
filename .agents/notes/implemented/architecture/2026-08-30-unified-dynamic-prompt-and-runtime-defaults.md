@@ -20,7 +20,7 @@ The Claude Code and Codex compatibility bridge rows remain available for explici
 
 The workspace instruction loader recognizes `AGENTS.md` and `AGENTS.local.md` as its built-in project names. `CLAUDE.md` and `CLAUDE.local.md` are rejected even when listed explicitly; unrelated same-directory custom candidate names remain configurable. The fixed user-global file remains `$DSH_HOME/AGENTS.md`, and repository `CLAUDE.md` symlinks are not changed.
 
-Automatic TODO continuation remains a user-role message on the current Session surface for protocol compatibility, but its plugin source carries `form: 'system-injection'`. The default continuation identifies itself as an automatic system injection rather than a user request and instructs the model to mark every TODO `completed` before stopping once all work is done. An explicit `autoContinueMessage` remains caller-owned text. The UI and trajectory source presentation expose the dedicated form while unknown forms continue to degrade to opaque content.
+Automatic TODO continuation remains a user-role message on the current Session surface for protocol compatibility, but its plugin source carries `form: 'system-injection'`. The default continuation identifies itself as a system reminder rather than a user message and states how to end it: every TODO `completed` or `blocked` (the `blocked` state and the wording date from 2026-12-10, see the [note](../feature/2026-12-10-stop-friendly-automatic-reminders.md)). An explicit `autoContinueMessage` remains caller-owned text. The UI and trajectory source presentation expose the dedicated form while unknown forms continue to degrade to opaque content.
 
 ## Verification
 
