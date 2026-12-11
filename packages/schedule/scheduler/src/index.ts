@@ -333,7 +333,7 @@ export class SchedulerService extends TypertRemoteService {
       },
       nextDue: due,
     }
-    await this.requireTable().put(record.id, record)
+    await this.commit(this.requireTable().put(record.id, record))
     this.rearmAfterMutation()
     return record
   }
@@ -398,7 +398,7 @@ export class SchedulerService extends TypertRemoteService {
     const current = this.records().find(record => record.id === id)
     if (current === undefined) return false
     if (by !== undefined && !this.owns(current, by)) return false
-    await this.requireTable().delete(id)
+    await this.commit(this.requireTable().delete(id))
     this.rearmAfterMutation()
     return true
   }
@@ -435,7 +435,7 @@ export class SchedulerService extends TypertRemoteService {
     if (current === undefined) return undefined
     if (by !== undefined && !this.owns(current, by)) return undefined
     const updated = apply(current)
-    await table.put(id, updated)
+    await this.commit(table.put(id, updated))
     this.rearmAfterMutation()
     return updated
   }
@@ -468,6 +468,26 @@ export class SchedulerService extends TypertRemoteService {
 
   private rearmAfterMutation(): void {
     this.rearm()
+  }
+
+  /** Await one durable write, then announce it: the announcement follows the commit. */
+  private async commit<T>(write: Promise<T>): Promise<T> {
+    const result = await write
+    this.announce()
+    return result
+  }
+
+  /** Announce one committed write, containing a failing observer. */
+  private announce(): void {
+    try {
+      this.ctx.emit('scheduler/change')
+    } catch (error) {
+      // Swallows synchronous observer exceptions only: emit dispatches
+      // listeners inline and nothing else runs in the try. The write is
+      // already committed, so the listener failure is logged rather than
+      // rejecting the mutation that announced it.
+      this.ctx.logger.warn(`scheduler/change listener failed: ${String(error)}`)
+    }
   }
 
   /** Dispatch every due record once, then re-arm. */
@@ -563,7 +583,7 @@ export class SchedulerService extends TypertRemoteService {
     skipped = false,
   ): Promise<void> {
     const id = randomUUID()
-    await this.requireRuns().put(id, {
+    await this.commit(this.requireRuns().put(id, {
       id,
       scheduleId: record.id,
       ownerSessionId: record.createdBy.sessionId,
@@ -573,7 +593,7 @@ export class SchedulerService extends TypertRemoteService {
       ...(record.promptRevision === undefined ? {} : { promptRevision: record.promptRevision }),
       status: skipped ? 'skipped' : error === undefined ? 'succeeded' : 'failed',
       ...(error === undefined ? {} : { error }),
-    })
+    }))
   }
 
   /** Advance durable dispatch state after one attempt. */
@@ -595,14 +615,14 @@ export class SchedulerService extends TypertRemoteService {
     const { nextDue: _priorDue, lastError: _priorError, ...rest } = current
     void _priorDue
     void _priorError
-    await this.requireTable().put(record.id, {
+    await this.commit(this.requireTable().put(record.id, {
       ...rest,
       status,
       lastDue: outcome.lastDue,
       lastRunAt: outcome.lastRunAt,
       ...(nextDue === undefined ? {} : { nextDue }),
       ...outcome.lastError === undefined ? {} : { lastError: outcome.lastError },
-    })
+    }))
   }
 
   /** Whether the record's delivery target session is currently archived. */
@@ -620,7 +640,7 @@ export class SchedulerService extends TypertRemoteService {
         const stored = this.records().find(current => current.id === record.id)
         /* v8 ignore next 2 -- a record deleted mid-creation settles through its remover's write */
         if (stored !== undefined) {
-          await this.requireTable().put(record.id, { ...stored, jobSessionId: agent.id })
+          await this.commit(this.requireTable().put(record.id, { ...stored, jobSessionId: agent.id }))
         }
         return { agent, sessionId: agent.id, resumedHere: false }
       }

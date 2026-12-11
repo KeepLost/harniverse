@@ -75,6 +75,7 @@
     "apps/web/tests/shipped-composition.e2e.ts",
     "apps/web/tests/goal-bar.e2e.ts",
     "apps/web/tests/schedule-after.e2e.ts",
+    "apps/web/tests/schedule-list-live.e2e.ts",
     "apps/web/tests/schedule-management.e2e.ts",
     "apps/web/tests/phone-form.e2e.ts",
     "apps/web/tests/feedback-command.e2e.ts",

@@ -8,6 +8,8 @@ Host-level durable scheduler (`ctx.scheduler`). Scheduled prompts live in one ce
 
 Session-scoped Typert Remote methods (capability-gated) expose the same store to the browser: `list` and `runs` (`harniverse.observe`) plus `create` / `update` / `delete` (`harniverse.operate`). The global management surface adds `listAll` / `runsOf` (`harniverse.observe`) and `updateAny` / `deleteAny` (`harniverse.operate`) for the schedule management view: reads carry every record, and edits trade the session-ownership check for the capability-authenticated human. Prompt revisions through the global surface attribute to the record origin. The generated `@deepseek-ai/dsh-scheduler/remote` client mounts through `dsh-api-remotes`, so the Web UI composes the identical methods the tools use.
 
+Every durable write to the store announces itself: a creation, an owner edit, a removal, a dispatch advancing its record, the job-session binding, and a recorded run each emit the payload-free host event `scheduler/change` once the new state is readable. The Host forwards it to the browser as a `host/remote-event` frame, and the Web schedule surfaces re-read through these Remotes on every announcement; a listener that throws is logged and cannot fail the committed write.
+
 ## Service contract
 
 | Operation | Result |

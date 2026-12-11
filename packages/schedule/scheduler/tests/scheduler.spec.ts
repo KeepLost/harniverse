@@ -9,7 +9,7 @@ import * as StorageJson from '@deepseek-ai/dsh-storage-json'
 import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import SchedulerService, { ScheduleRuleError } from '../src/index.ts'
+import SchedulerService, { ScheduleRuleError, type ScheduleRecord, type ScheduleRun } from '../src/index.ts'
 
 /**
  * Await one delivery-path assertion. Dispatch crosses durability barriers and
@@ -1364,6 +1364,159 @@ describe('scheduler archive admission', () => {
         kind: 'schedule',
         items: [{ id: shortRecord.id, label: 'short one' }],
       }])
+    } finally {
+      await cleanup()
+    }
+  })
+})
+
+describe('scheduler/change announcements', () => {
+  /** One store snapshot an observer read at emission time. */
+  interface Observed {
+    records: ScheduleRecord[]
+    runs: ScheduleRun[]
+  }
+
+  /** The service under test, bound after the harness starts so a listener registered earlier can read it. */
+  interface LateService {
+    service: SchedulerService | undefined
+  }
+
+  /** The creation input every announcement test stores. */
+  function input(sessionId: SessionId, prompt: string): Parameters<SchedulerService['create']>[0] {
+    return {
+      prompt,
+      rule: { kind: 'after', delayMs: 60_000 },
+      target: { kind: 'current' },
+      contextMode: 'continue',
+      createdBy: { kind: 'model', sessionId },
+    }
+  }
+
+  it('announces create, update, and remove once the new state is readable, and nothing for a no-op', async () => {
+    const late: LateService = { service: undefined }
+    let tracked = ''
+    const observed: Observed[] = []
+    const { test, cleanup } = await harness((ctx) => {
+      ctx.on('scheduler/change', () => {
+        const { service } = late
+        observed.push({ records: service?.list() ?? [], runs: service?.listRuns(tracked) ?? [] })
+      })
+    })
+    late.service = test.service
+    try {
+      const script = liveScript(test, 'announce-owner')
+      const record = await test.service.create(input(script.session.id, 'tracked'))
+      tracked = record.id
+      expect(observed).toHaveLength(1)
+      expect(observed[0]?.records.map(row => [row.id, row.status])).toEqual([[record.id, 'active']])
+
+      await test.service.update(record.id, { status: 'paused' })
+      expect(observed).toHaveLength(2)
+      expect(observed[1]?.records.map(row => row.status)).toEqual(['paused'])
+
+      // Nothing was written, so nothing was announced.
+      await test.service.update('missing', { status: 'active' })
+      await test.service.remove('missing')
+      await test.service.update(record.id, { status: 'active' }, SessionId('stranger'))
+      expect(observed).toHaveLength(2)
+
+      await test.service.remove(record.id)
+      expect(observed).toHaveLength(3)
+      expect(observed[2]?.records).toEqual([])
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('announces the dispatch advance, the recorded run, and the job-session binding', async () => {
+    const late: LateService = { service: undefined }
+    let ids: string[] = []
+    const observed: Observed[] = []
+    const { test, cleanup } = await harness((ctx) => {
+      ctx.on('scheduler/change', () => {
+        const { service } = late
+        observed.push({
+          records: service?.list() ?? [],
+          runs: ids.flatMap(id => service?.listRuns(id) ?? []),
+        })
+      })
+    })
+    late.service = test.service
+    vi.useFakeTimers()
+    try {
+      test.provideReset()
+      test.ctx.provide('agentDefaultModel', { currentSelection: () => ({ provider: 'test', model: 'test' }) } as never)
+      const owner = liveScript(test, 'announce-owner')
+      const jobScripts: AgentScript[] = []
+      test.agentsState.createAgent = (sessionId: SessionId) => {
+        const session = test.ctx.sessions.create(sessionId)
+        const script: AgentScript = { session, followups: [] }
+        jobScripts.push(script)
+        const agent = fakeAgent(script)
+        test.agentsState.live.set(sessionId, agent)
+        return agent
+      }
+      vi.spyOn(test.ctx.sessions, 'flush').mockResolvedValue(true)
+      const oneShot = await test.service.create(input(owner.session.id, 'once'))
+      const job = await test.service.create({
+        prompt: 'nightly build',
+        rule: { kind: 'every', intervalMs: 300_000, anchor: new Date(Date.now() + 300_000).toISOString() },
+        target: { kind: 'job' },
+        contextMode: 'fresh',
+        createdBy: { kind: 'model', sessionId: owner.session.id },
+      })
+      ids = [oneShot.id, job.id]
+      const before = observed.length
+      await vi.advanceTimersByTimeAsync(300_000)
+      await waitForDelivery(() => {
+        expect(owner.followups).toHaveLength(1)
+        expect(jobScripts[0]?.followups).toHaveLength(1)
+      })
+      await waitForDelivery(() => {
+        const last = observed.at(-1)
+        expect(last?.records.find(row => row.id === oneShot.id)?.status).toBe('done')
+        expect(last?.records.find(row => row.id === job.id)?.jobSessionId).toBe(jobScripts[0]?.session.id)
+        expect(last?.runs.filter(run => run.scheduleId === oneShot.id)).toHaveLength(1)
+        expect(last?.runs.filter(run => run.scheduleId === job.id)).toHaveLength(1)
+      })
+      // One-shot: the advance and the recorded run. Job: the binding, the advance, and the run.
+      expect(observed.length).toBeGreaterThanOrEqual(before + 5)
+      const during = observed.slice(before)
+      // The one-shot's advance is announced before its run exists.
+      expect(during.some(snapshot => snapshot.records.find(row => row.id === oneShot.id)?.status === 'done'
+        && snapshot.runs.every(run => run.scheduleId !== oneShot.id))).toBe(true)
+    } finally {
+      await cleanup()
+    }
+  }, 15_000)
+
+  it('keeps every committed write and its delivery when an observer throws', async () => {
+    const { test, cleanup } = await harness((ctx) => {
+      ctx.on('scheduler/change', () => { throw new Error('observer broke') })
+    })
+    vi.useFakeTimers()
+    try {
+      const script = liveScript(test, 'announce-resilient')
+      vi.spyOn(test.ctx.sessions, 'flush').mockResolvedValue(true)
+      const paused = await test.service.create(input(script.session.id, 'paused one'))
+      expect(test.service.list().map(row => row.id)).toEqual([paused.id])
+      await expect(test.service.update(paused.id, { status: 'paused' })).resolves.toMatchObject({ status: 'paused' })
+
+      const fired = await test.service.create(input(script.session.id, 'fired one'))
+      await vi.advanceTimersByTimeAsync(60_000)
+      await waitForDelivery(() => { expect(script.followups).toHaveLength(1) })
+      await waitForDelivery(() => {
+        const stored = test.service.list().find(row => row.id === fired.id)
+        expect(stored?.status).toBe('done')
+        expect(stored?.lastError).toBeUndefined()
+      })
+      await waitForDelivery(() => {
+        expect(test.service.listRuns(fired.id).map(run => run.status)).toEqual(['succeeded'])
+      })
+
+      await expect(test.service.remove(paused.id)).resolves.toBe(true)
+      expect(test.service.list().map(row => row.id)).toEqual([fired.id])
     } finally {
       await cleanup()
     }

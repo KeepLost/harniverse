@@ -124,3 +124,16 @@ export interface ScheduleCreateRemoteInput {
   readonly target: ScheduleTarget
   readonly contextMode: 'fresh' | 'continue'
 }
+
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Emitted after one schedule or run record was durably written: creation,
+     * an owner edit, a removal, a dispatch advancing its record, the job
+     * session binding, and a recorded run. Carries no payload; a reader
+     * re-reads the store for the committed state.
+     * @mode emit
+     */
+    'scheduler/change'(): void
+  }
+}

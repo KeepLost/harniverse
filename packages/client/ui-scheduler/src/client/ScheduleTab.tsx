@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ScheduleRecord, ScheduleRun, SchedulerRule } from '@deepseek-ai/dsh-scheduler/client'
 import type { SessionId, SessionListState } from '@deepseek-ai/dsh-client-runtime/client'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
@@ -6,6 +6,7 @@ import type { InjectFace, PropsLocale, PropsRuntime, TranslateNS } from '@deepse
 import type {} from '@deepseek-ai/dsh-client-ui-dashboard/client'
 import type { ScheduleEditorVerbs } from './ScheduleEditorDrawer.tsx'
 import { ScheduleEditorDrawer } from './ScheduleEditorDrawer.tsx'
+import type { ScheduleTickSource } from './ScheduleListAction.tsx'
 import { NS } from './locales.ts'
 import css from './ScheduleTab.module.css'
 
@@ -17,10 +18,13 @@ export interface ScheduleTabActions extends ScheduleEditorVerbs {
   runsOf: (id: string) => Promise<RemoteResult<readonly ScheduleRun[]>>
 }
 
+/** The tab's inject face: the global Remote verbs plus the shared change tick. */
+export type ScheduleTabFace = ScheduleTabActions & { hooks: { scheduleTick: ScheduleTickSource } }
+
 /** Full props composed by the dashboard.center.tab slot. */
 export type ScheduleTabProps =
   PropsRuntime<'dashboard.center.tab'>
-  & InjectFace<ScheduleTabActions>
+  & InjectFace<ScheduleTabFace>
   & PropsLocale<typeof NS>
 
 /** Drawer target: creation, or one record under edit. */
@@ -59,12 +63,16 @@ function moment(value: number | undefined): string {
  * The schedules management tab of the dashboard: every stored schedule in
  * one table (id, prompt, bound session, rule, due moments, status, latest
  * delivery), a create/edit drawer, and the pause/resume and delete verbs
- * over the global Remote surface.
- * @param props - dashboard tab currency, the Remote verbs, and the translator.
+ * over the global Remote surface. The table re-reads on mount, on request,
+ * after every mutation, and on every scheduler change the Host forwards, so
+ * a schedule stored, edited, dispatched, or removed elsewhere shows up
+ * unaided; a finished reconnect re-reads too, since the events of a
+ * disconnected gap are not replayed.
+ * @param props - dashboard tab currency, the Remote verbs, the change tick, and the translator.
  * @returns the management tab surface.
  */
 export function ScheduleTab({
-  useSessions, listAll, runsOf, create, update, remove, t,
+  useSessions, listAll, runsOf, create, update, remove, useScheduleTick, t,
 }: ScheduleTabProps) {
   const current = useSessions(state => state.current)
   const sessionIds = useSessions(state => state.ids)
@@ -76,28 +84,40 @@ export function ScheduleTab({
   const [error, setError] = useState(false)
   const [busy, setBusy] = useState(false)
   const [editor, setEditor] = useState<Editor>(undefined)
+  const tick = useScheduleTick(value => value)
+  const refreshGeneration = useRef(0)
 
-  const refresh = useCallback(async (): Promise<void> => {
-    setLoading(true)
+  /**
+   * Read the table and each row's newest runs.
+   * @param background - whether a change tick prompted the read; a background read leaves the rendered table in place.
+   */
+  const refresh = useCallback(async (background = false): Promise<void> => {
+    if (!background) setLoading(true)
     setError(false)
+    const generation = ++refreshGeneration.current
     try {
       const result = await listAll()
       if (!result.ok) throw new Error(result.error.message)
       const records = [...result.value].sort((a, b) => (a.nextDue ?? Infinity) - (b.nextDue ?? Infinity))
-      setRows(records)
       const histories = await Promise.all(records.map(async (record) => {
         const runs = await runsOf(record.id)
         return [record.id, runs.ok ? runs.value.slice(0, 5) : []] as const
       }))
+      // A later read superseded this one while it was in flight; only the newest lands.
+      if (generation !== refreshGeneration.current) return
+      setRows(records)
       setRunsById(Object.fromEntries(histories))
     } catch {
-      setError(true)
+      if (generation === refreshGeneration.current) setError(true)
     } finally {
-      setLoading(false)
+      if (generation === refreshGeneration.current) setLoading(false)
     }
   }, [listAll, runsOf])
 
-  useEffect(() => { void refresh() }, [refresh])
+  useEffect(() => {
+    void refresh(true)
+    return () => { refreshGeneration.current++ }
+  }, [refresh, tick])
 
   const mutate = async (run: () => Promise<unknown>): Promise<void> => {
     setBusy(true)
@@ -157,7 +177,7 @@ export function ScheduleTab({
                     <td className={css.promptCell} data-label={t('table.prompt')} title={record.prompt}>{record.prompt}</td>
                     <td data-label={t('table.target')} title={targetSummary(record, sessionLabel, t)}>{targetSummary(record, sessionLabel, t)}</td>
                     <td data-label={t('table.rule')}>{ruleSummary(record.rule, t)}</td>
-                    <td data-label={t('table.next')}>{moment(record.nextDue)}</td>
+                    <td data-label={t('table.next')}>{record.status === 'done' ? '—' : moment(record.nextDue)}</td>
                     <td data-label={t('table.lastRun')}>
                       {lastRun === undefined ? t('run.none') : (
                         <span title={sessionLabel(lastRun.targetSessionId)}>

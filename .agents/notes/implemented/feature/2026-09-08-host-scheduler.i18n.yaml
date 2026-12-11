@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-09-08-host-scheduler.md
-2026-09-08-host-scheduler.md: ddc0511b172f6f953ad6ce18b20e535e53de67ad
-2026-09-08-host-scheduler.zh.md: d06d1f7facef8ace7aaaa97296b8a7b9b43a77de
+2026-09-08-host-scheduler.md: 83a064bbbb88def9e851f4c6be02419f742599b4
+2026-09-08-host-scheduler.zh.md: 322e8843edabd575b091681ece0cfd8dc960a604

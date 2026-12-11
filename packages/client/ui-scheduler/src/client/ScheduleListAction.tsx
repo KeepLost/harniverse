@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 're
 import type { ScheduleRecord } from '@deepseek-ai/dsh-scheduler/client'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { IconChevronDownOutline14, StateDot, type StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale, PropsRuntime, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRuntime, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { NS } from './locales.ts'
 import css from './ScheduleListAction.module.css'
@@ -26,9 +26,18 @@ export interface ScheduleListActions {
   onRemove: (id: string) => Promise<RemoteResult<boolean>>
 }
 
+/** The observable tick shared through the hooks compartment: every forwarded scheduler change and a finished reconnect bump it. */
+export interface ScheduleTickSource {
+  getSnapshot(): number
+  subscribe(listener: () => void): () => void
+}
+
+/** The header entry's inject face: the session-bound Remote verbs plus the shared change tick. */
+export type ScheduleListFace = ScheduleListActions & { hooks: { scheduleTick: ScheduleTickSource } }
+
 /** Full props for the session-header schedule action. */
 export type ScheduleListActionProps =
-  PropsRuntime<'conversation.session.header.actions'> & PropsLocale<typeof NS> & ScheduleListActions
+  PropsRuntime<'conversation.session.header.actions'> & PropsLocale<typeof NS> & InjectFace<ScheduleListFace>
 
 /** Status marker semantics for one schedule row. */
 function dotState(status: ScheduleRecord['status']): StateDotState {
@@ -39,9 +48,9 @@ function dotState(status: ScheduleRecord['status']): StateDotState {
   }
 }
 
-/** Next-due caption; exhausted projections carry no due moment. */
+/** Next-due caption; a finished schedule has none even when its stored due moment was kept. */
 function dueLabel(record: ScheduleRecord, t: TranslateNS<typeof NS>): string {
-  if (record.nextDue === undefined) return t('due.none')
+  if (record.status === 'done' || record.nextDue === undefined) return t('due.none')
   return new Date(record.nextDue).toLocaleString()
 }
 
@@ -49,21 +58,28 @@ function dueLabel(record: ScheduleRecord, t: TranslateNS<typeof NS>): string {
  * Session-header entry point for this session's durable schedules. It renders
  * nothing until the scheduler Remote reports at least one owned record, so an
  * ordinary conversation never grows a control for a capability it is not
- * using. The list refreshes on open and after every mutation; live dispatch
- * updates arrive the next time the popover opens.
- * @param props - runtime slot currency, the namespace translator, and the session-bound Remote verbs.
+ * using. The list re-reads on mount, on open, after every mutation, and on
+ * every scheduler change the Host forwards, so a schedule stored, paused,
+ * finished, or removed elsewhere shows up unaided; a finished reconnect
+ * re-reads too, since the events of a disconnected gap are not replayed.
+ * @param props - runtime slot currency, the namespace translator, the session-bound Remote verbs, and the change tick.
  * @returns the trigger and its popover list, or null when there is nothing to show.
  */
-export function ScheduleListAction({ onRefresh, onUpdate, onRemove, t }: ScheduleListActionProps) {
+export function ScheduleListAction({ onRefresh, onUpdate, onRemove, useScheduleTick, t }: ScheduleListActionProps) {
   const [rows, setRows] = useState<readonly ScheduleRecord[]>([])
   const [ready, setReady] = useState(false)
   const [busyId, setBusyId] = useState<string | undefined>(undefined)
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
+  const tick = useScheduleTick(value => value)
+  const refreshGeneration = useRef(0)
 
   const refresh = useCallback(async () => {
+    const generation = ++refreshGeneration.current
     const result = await onRefresh()
+    // A later read superseded this one while it was in flight; only the newest lands.
+    if (generation !== refreshGeneration.current) return
     if (result.ok) {
       setRows(result.value)
       setReady(true)
@@ -72,7 +88,8 @@ export function ScheduleListAction({ onRefresh, onUpdate, onRemove, t }: Schedul
 
   useEffect(() => {
     void refresh()
-  }, [refresh])
+    return () => { refreshGeneration.current++ }
+  }, [refresh, tick])
 
   useEffect(() => {
     if (!open) return
@@ -94,10 +111,13 @@ export function ScheduleListAction({ onRefresh, onUpdate, onRemove, t }: Schedul
   if (!ready || rows.length === 0) return null
 
   const activeCount = rows.filter(row => row.status === 'active').length
-  const pausedCount = rows.length - activeCount
+  const pausedCount = rows.filter(row => row.status === 'paused').length
+  // Running schedules lead; otherwise paused ones; a finished-only list says so.
   const countLabel = activeCount > 0
     ? t(activeCount === 1 ? 'count.active.one' : 'count.active.other', { count: activeCount })
-    : t(pausedCount === 1 ? 'count.paused.one' : 'count.paused.other', { count: pausedCount })
+    : pausedCount > 0
+      ? t(pausedCount === 1 ? 'count.paused.one' : 'count.paused.other', { count: pausedCount })
+      : t(rows.length === 1 ? 'count.done.one' : 'count.done.other', { count: rows.length })
 
   const mutate = async (id: string, run: () => Promise<unknown>): Promise<void> => {
     setBusyId(id)

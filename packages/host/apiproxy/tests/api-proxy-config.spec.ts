@@ -282,6 +282,18 @@ describe('settings domain', () => {
     expect(revisions).toEqual([])
   })
 
+  it('forwards a scheduler change to the host stream as-is', async () => {
+    // A stored, edited, dispatched, or removed schedule reaches an open
+    // schedule list through this frame, not through a later poll.
+    const ctx = await harness()
+    const api = createApiProxy(ctx, DEFAULTS)
+    const frames = await collectHost(api, ['host/remote-event'], 1, () => {
+      ctx.emit('scheduler/change')
+      return Promise.resolve()
+    })
+    expect(frames).toEqual([{ type: 'host/remote-event', event: 'scheduler/change', args: [] }])
+  })
+
   it('reports an actionable error when no settings provider is mounted', async () => {
     const ctx = await harness({ settings: false })
     const api = createApiProxy(ctx, DEFAULTS)

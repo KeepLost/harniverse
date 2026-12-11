@@ -75,7 +75,7 @@ interface ScheduleDispatchEventData {
 
 ## 管理面
 
-会话作用域的 Remote 方法（`list`、`runs`、`create`、`update`、`delete`）在会话所有权之下把存储暴露给浏览器 UI；能力门控的宿主权威面（`listAll`、`runsOf`、`updateAny`、`deleteAny`）为全局定时任务中心视图提供数据。
+会话作用域的 Remote 方法（`list`、`runs`、`create`、`update`、`delete`）在会话所有权之下把存储暴露给浏览器 UI；能力门控的宿主权威面（`listAll`、`runsOf`、`updateAny`、`deleteAny`）为全局定时任务中心视图提供数据。每一次持久的调度器写入都会发出无载荷的 `scheduler/change` 事件；api-proxy 将其转发给浏览器，两个界面随之重新读取存储，因此由模型工具、其他页面或一次投递做出的变更无需刷新即可出现。重连完成后同样重新读取，因为断连间隙里的事件不会被重放。
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -217,4 +217,27 @@ async remove(id: string, by?: SessionId): Promise<boolean>
 Types: [SessionId](core.md)
 
 Source: [`packages/schedule/scheduler/src/index.ts:117`](../../packages/schedule/scheduler/src/index.ts)
+
+<a id="scheduler-events"></a>
+
+### `scheduler/*` events
+
+<a id="schedulerchange--emit"></a>
+
+#### `scheduler/change` — emit
+
+Emitted after one schedule or run record was durably written: creation, an owner edit, a removal, a dispatch advancing its record, the job session binding, and a recorded run. Carries no payload; a reader re-reads the store for the committed state.
+
+```ts cordis-catalog
+/**
+ * Emitted after one schedule or run record was durably written: creation,
+ * an owner edit, a removal, a dispatch advancing its record, the job
+ * session binding, and a recorded run. Carries no payload; a reader
+ * re-reads the store for the committed state.
+ * @mode emit
+ */
+'scheduler/change'(): void
+```
+
+Source: [`packages/schedule/scheduler/src/types.ts:137`](../../packages/schedule/scheduler/src/types.ts)
 <!-- END GENERATED cordis-surface -->
