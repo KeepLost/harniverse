@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-11-schedule-surfaces-follow-host-changes.md
+2026-12-11-schedule-surfaces-follow-host-changes.md: 0ef0383c4a325227090ec2da478316b6d48eee6d
+2026-12-11-schedule-surfaces-follow-host-changes.zh.md: ef8b7dc224aae0d7d0409b739eec22bf0fac403c
