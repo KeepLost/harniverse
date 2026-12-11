@@ -66,14 +66,15 @@ const TEXT_OUTPUT = {
 }
 
 const PROMPT_TEXT =
-  'Session research: find prior sessions by title, creation time, or activity window with session_find, which returns session metadata only. '
-  + 'Find sessions by content wording with session_search, which returns each session\'s strongest matching event with seq and snippet; any language matches, including sub-word CJK terms, and compacted turns remain searchable. '
-  + 'Pass exactly one session_id to session_search to list every matching event in that one session instead; the current session is an allowed target and stops before the active step. '
-  + 'Read one session with session_inspect: summary status; messages (the current folded view — compacted turns are absent); history (complete raw events, compacted originals included); one event; or lineage. '
-  + 'Inspect the current session\'s compacted history with compaction_history_inspect: overview lists each round and its covered span, search matches summary or cited source text with DAG coordinates, node expands one summary, locate maps one log event to its layer. '
-  + 'Use session_message to continue a known ordinary session or direct subagent session; inbox acceptance does not mean completion. Search and find results are cursor-free.'
+  'Session research: session_search finds prior sessions and their events. '
+  + 'With query it searches content and returns each session\'s strongest matching event with seq and snippet; any language matches, including sub-word CJK terms and camel-case identifier parts, and compacted turns remain searchable. '
+  + 'Pass exactly one session_ids entry — the literal "current" names this session — to list every matching event of that one session instead; the current session stops before the active step. '
+  + 'With that one session, omit query to list its events by event_types, sequence, or time: event_types ["compaction/summary"] lists each compaction round with the span it covers. '
+  + 'Pass title instead of query, or neither, to list sessions by current title, creation time, or activity window; that listing returns session metadata only. '
+  + 'Read one session with session_inspect: summary status; messages (the current folded view — compacted turns are absent); history (complete raw events, compacted originals included); one event, where a compaction summary renders as its text and round; or lineage, which names the round that replaced an event. '
+  + 'Use session_message to continue a known ordinary session or direct subagent session; inbox acceptance does not mean completion. Results are cursor-free.'
 
-/** Register discovery, search, and unified inspection tools with shared guidance. */
+/** Register search and unified inspection tools with shared guidance. */
 export function apply(ctx: Context, config: Config): void {
   const resolved = resolveConfig(config)
   ctx.systemPrompt.section({
@@ -83,18 +84,8 @@ export function apply(ctx: Context, config: Config): void {
   })
 
   ctx.tools.register(defineTool({
-    name: 'session_find',
-    description: 'Find prior sessions by current title, creation time, or raw-event activity time. Returns session metadata only — no matched content or snippets. Start here when you know when a session happened or what it is titled, not the words inside it.',
-    parameters: toolInput.sessionFindParameters,
-    output: TEXT_OUTPUT,
-    timeoutMs: resolved.searchTimeoutMs,
-    execute: (args, exec) => operations.executeSessionFind(ctx, args, exec, resolved.maxSearchResults),
-    presentCall: presentation.presentSessionFindCall,
-  }))
-
-  ctx.tools.register(defineTool({
     name: 'session_search',
-    description: 'Search session content and return each session\'s strongest matching event with seq and snippet. Pass exactly one session_id to return every matching event in that session instead, including the current session up to the previous step. Compacted turns stay searchable; CJK sub-words match.',
+    description: 'Search session content and return each session\'s strongest matching event with seq and snippet. Pass exactly one session_ids entry ("current" names this session) to return every matching event in that session instead, the current session up to the previous step; with that one session, omit query to list events by type, sequence, or time. Pass title, or neither, to list sessions by current title, creation time, or activity window instead. Compacted turns stay searchable; CJK sub-words and camel-case identifier parts match.',
     parameters: toolInput.sessionSearchParameters,
     output: TEXT_OUTPUT,
     timeoutMs: resolved.searchTimeoutMs,
@@ -104,7 +95,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'session_inspect',
-    description: 'Read one authorized session through a unified view: summary status, folded messages, raw history, one event, or lineage. Compacted turns are absent from the messages view — read history or lineage for them. Never resumes a cold session.',
+    description: 'Read one authorized session through a unified view: summary status, folded messages, raw history, one event, or lineage. Compacted turns are absent from the messages view — read history or lineage for them. A compaction summary read on its own renders as its text and the span it covers. Never resumes a cold session.',
     parameters: toolInput.sessionInspectParameters,
     output: TEXT_OUTPUT,
     isConcurrencySafe: () => true,

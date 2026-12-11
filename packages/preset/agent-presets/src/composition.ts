@@ -38,7 +38,7 @@ const TOOLS_BY_PACKAGE: Readonly<Record<string, readonly string[]>> = {
   '@deepseek-ai/dsh-tool-ralph': ['ralph'],
   '@deepseek-ai/dsh-tool-result-artifacts': ['artifact_read'],
   '@deepseek-ai/dsh-tool-session-delivery': ['session_create', 'session_message', 'session_unload'],
-  '@deepseek-ai/dsh-tool-session-query': ['session_event_search', 'session_find', 'session_inspect', 'session_search'],
+  '@deepseek-ai/dsh-tool-session-query': ['session_inspect', 'session_search'],
   '@deepseek-ai/dsh-tool-skill': ['skill'],
   '@deepseek-ai/dsh-tool-str-replace-editor': ['str_replace_editor'],
   '@deepseek-ai/dsh-tool-subagent-control': ['interrupt_agent', 'send_message'],

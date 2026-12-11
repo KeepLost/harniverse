@@ -8,6 +8,7 @@ import SessionStore, {
   SESSION_FORMAT_VERSION,
   SessionId,
   type Session,
+  type SessionEvent,
   type SessionHeader,
   type SessionId as SessionIdValue,
 } from '@deepseek-ai/dsh-session'
@@ -265,11 +266,10 @@ function errorCode(result: ToolExecutionResult): string | undefined {
 }
 
 describe('registration and schemas', () => {
-  it('registers discovery, content-search, and unified inspection tools with their prompt guidance, then disposes them', async () => {
+  it('registers search and unified inspection tools with their prompt guidance, then disposes them', async () => {
     const mounted = await mount({ maxSearchResults: 7, searchTimeoutMs: 1234 })
     const names = mounted.ctx.tools.schemas().map(schema => schema.name)
     expect(names).toEqual([
-      'session_find',
       'session_search',
       'session_inspect',
     ])
@@ -277,6 +277,11 @@ describe('registration and schemas', () => {
     expect(sessionSchema?.parameters).not.toHaveProperty('properties.cursor')
     expect(sessionSchema?.parameters).not.toHaveProperty('properties.limit')
     expect(sessionSchema?.parameters).toHaveProperty('properties.cwd')
+    // Discovery moved in: both term kinds are optional and no property is required.
+    expect(sessionSchema?.parameters).toHaveProperty('properties.title.description', expect.stringContaining('current session titles'))
+    expect(sessionSchema?.parameters).toHaveProperty('properties.query.description', expect.stringContaining('Omit to list by the filters'))
+    expect(sessionSchema?.parameters).toHaveProperty('properties.active_at_from')
+    expect(sessionSchema?.parameters).not.toHaveProperty('required')
     expect(mounted.ctx.tools.get('session_search')?.timeoutMs).toBe(1234)
     expect(mounted.ctx.tools.get('session_inspect')?.timeoutMs).toBeUndefined()
     expect(mounted.ctx.tools.get('session_inspect')?.isConcurrencySafe?.({ view: 'summary' })).toBe(true)
@@ -291,8 +296,12 @@ describe('registration and schemas', () => {
         title: 'Search every event in session other',
         rawInput: 'needle',
       })
-    expect(mounted.ctx.tools.get('session_find')?.presentCall?.({ cwd: '/work' }))
-      .toEqual({ card: 'generic', kind: 'search', title: 'Find prior sessions', rawInput: { cwd: '/work' } })
+    expect(mounted.ctx.tools.get('session_search')?.presentCall?.({ session_ids: ['current'] }))
+      .toEqual({ card: 'generic', kind: 'search', title: 'List events in session current', rawInput: '' })
+    expect(mounted.ctx.tools.get('session_search')?.presentCall?.({ title: 'needle' }))
+      .toEqual({ card: 'generic', kind: 'search', title: 'Find prior sessions', rawInput: 'needle' })
+    expect(mounted.ctx.tools.get('session_search')?.presentCall?.({ cwd: '/work' }))
+      .toEqual({ card: 'generic', kind: 'search', title: 'Find prior sessions', rawInput: '' })
     expect(mounted.ctx.tools.get('session_inspect')?.presentCall?.({ session_id: 'other', view: 'messages' }))
       .toEqual({
         card: 'generic',
@@ -314,7 +323,11 @@ describe('registration and schemas', () => {
     expect(assembly.sections.find(section => section.name === 'tool:session-query')?.text)
       .toContain('history (complete raw events, compacted originals included)')
     expect(assembly.sections.find(section => section.name === 'tool:session-query')?.text)
-      .toContain('compaction_history_inspect')
+      .toContain('event_types ["compaction/summary"] lists each compaction round')
+    expect(assembly.sections.find(section => section.name === 'tool:session-query')?.text)
+      .not.toContain('compaction_history_inspect')
+    expect(assembly.sections.find(section => section.name === 'tool:session-query')?.text)
+      .toContain('the literal "current" names this session')
     const inspect = mounted.ctx.tools.schemas().find(schema => schema.name === 'session_inspect')
     expect(inspect?.parameters).toHaveProperty('properties.limit.description', expect.stringContaining('Defaults to 10 for messages and 20 for history; maximum 50'))
     expect(inspect?.parameters).toHaveProperty('properties.seq.description', expect.stringContaining('Required for event'))
@@ -328,7 +341,7 @@ describe('registration and schemas', () => {
   it('keeps generation-bound searches exclusive while exact observations remain parallel', async () => {
     const mounted = await mount()
     const classifications = [
-      ['session_find', {}, 'exclusive'],
+      ['session_search', { title: 'q' }, 'exclusive'],
       ['session_search', { query: 'q' }, 'exclusive'],
       ['session_search', { query: 'q', session_ids: ['caller'] }, 'exclusive'],
       ['session_inspect', { view: 'lineage' }, 'parallel'],
@@ -388,7 +401,7 @@ describe('input validation and translation', () => {
       items: [findHit('found-by-metadata', 'Current title')],
     })
 
-    const result = await mounted.call('session_find', {
+    const result = await mounted.call('session_search', {
       title: '  Current   title ',
       cwd: '/work',
       created_at_from: '2026-08-19T00:00:00Z',
@@ -423,7 +436,7 @@ describe('input validation and translation', () => {
 
   it('rejects a blank session title query before calling the provider', async () => {
     const mounted = await mount()
-    const result = await mounted.call('session_find', { title: '   ' })
+    const result = await mounted.call('session_search', { title: '   ' })
     expect(errorCode(result)).toBe('SESSION_QUERY_INVALID_QUERY')
     expect(FakeQuery.findRequests).toEqual([])
   })
@@ -437,7 +450,7 @@ describe('input validation and translation', () => {
 
     // No requested parent resolves, so no parent filter survives and discovery
     // is never asked: the caller learns nothing about the ids it guessed.
-    const result = await mounted.call('session_find', {
+    const result = await mounted.call('session_search', {
       parent_session_ids: ['guessed-parent', 'another-guess'],
     })
 
@@ -462,7 +475,7 @@ describe('input validation and translation', () => {
       ],
     })
 
-    const output = text(await mounted.call('session_find', { cwd: '/work' }))
+    const output = text(await mounted.call('session_search', { cwd: '/work' }))
 
     // Absent metadata is stated as absent rather than rendered as a blank, and
     // the cap tells the model how to narrow rather than silently truncating.
@@ -503,7 +516,7 @@ describe('input validation and translation', () => {
     ]
     FakeQuery.sessionFind = () => Promise.resolve(pages.shift() ?? { items: [] })
 
-    const result = await mounted.call('session_find', { cwd: '/work' })
+    const result = await mounted.call('session_search', { cwd: '/work' })
 
     // The first page reports a cursor, so the second request carries it; the
     // first request has none to carry.
@@ -741,6 +754,8 @@ describe('input validation and translation', () => {
   it('normalizes the query and compiles inclusive session/event filters with one parent OR clause', async () => {
     const mounted = await mount()
     createSession(mounted.ctx, 'parent', '/work')
+    // One hit keeps the strict pass decisive, so no partial-match pass follows.
+    FakeQuery.sessionSearch = () => Promise.resolve({ items: [sessionHit('a', '/work')] })
     await mounted.call('session_search', {
       query: '  alpha   beta ',
       cwd: '/work',
@@ -2451,5 +2466,261 @@ describe('trace and exact read rendering', () => {
   ])('rejects invalid exact-read integers for session_inspect', async (args, expected = 'SESSION_QUERY_INVALID_FILTER') => {
     const mounted = await mount()
     expect(errorCode(await mounted.call('session_inspect', args))).toBe(expected)
+  })
+})
+/** Append one event the test file's type scope does not declare; returns the event. */
+function appendRaw(session: Session, type: string, data: unknown): SessionEvent {
+  const append = session.append.bind(session) as (...args: unknown[]) => SessionEvent
+  return append(type, data, undefined)
+}
+
+function appendUser(session: Session, text: string): number {
+  return session.append(
+    'user/message',
+    createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }),
+    { surfaceOp: 'append' },
+  ).seq
+}
+
+/** Append one `compaction/summary` and the checkpoint that commits it over `replaced`. */
+function appendRound(
+  session: Session,
+  text: string,
+  replaced: readonly number[],
+  start: number,
+  end: number,
+): { summarySeq: number; checkpointSeq: number } {
+  const compactionId = `round-${session.seq}` as never
+  appendRaw(session, 'compaction/start', { compactionId, turn: null })
+  const summary = appendRaw(session, 'compaction/summary', {
+    compactionId,
+    summary: [{ type: 'text', text }],
+    shadowedRange: { start, end },
+    shadowedSeqs: [...replaced],
+    shadowedTokenCount: 8,
+    provider: 'test',
+    model: 'summary',
+  })
+  const checkpoint = session.append(
+    'user/message',
+    createUserMessage({
+      content: [{ type: 'text', text }],
+      source: { kind: 'plugin', plugin: 'compact', compactionId } as never,
+    }),
+    {
+      surfaceOp: { op: 'replace', start, end },
+      sourceEventSeqs: [start, summary.seq, ...replaced.filter(seq => seq !== start)],
+    },
+  )
+  return { summarySeq: summary.seq, checkpointSeq: checkpoint.seq }
+}
+
+describe('merged search', () => {
+  it('lists the events of one session by filters instead of terms, oldest first, with each compaction round', async () => {
+    const mounted = await mount()
+    const target = createSession(mounted.ctx, 'listed', '/work')
+    const first = appendUser(target, 'first question')
+    const roundA = appendRound(target, 'round a summary', [first], first, first)
+    const followUp = appendUser(target, 'follow-up')
+    const roundB = appendRound(target, 'round b summary', [followUp], followUp, followUp)
+    // The third round replaces both earlier checkpoints, so it folds in two rounds.
+    const roundC = appendRound(
+      target,
+      'round c summary',
+      [roundA.checkpointSeq, roundB.checkpointSeq],
+      roundA.checkpointSeq,
+      roundB.checkpointSeq,
+    )
+    const long = 'x'.repeat(300)
+    appendUser(target, long)
+    appendRaw(target, 'compaction/start', { compactionId: 'pending' as never, turn: null })
+    appendRaw(target, 'compaction/summary', {
+      compactionId: 'pending',
+      summary: [{ type: 'text', text: 'pending summary' }],
+      shadowedRange: { start: roundC.checkpointSeq, end: roundC.checkpointSeq },
+      shadowedSeqs: [roundC.checkpointSeq],
+      shadowedTokenCount: 8,
+      provider: 'test',
+      model: 'summary',
+    })
+
+    const rounds = text(await mounted.call('session_search', {
+      session_ids: ['listed'],
+      event_types: ['compaction/summary'],
+    }))
+    expect(rounds).toContain('Listed events (4):')
+    expect(rounds).toContain(`1. seq ${roundA.summarySeq} | compaction/summary | log-only | `)
+    expect(rounds).toContain('   Compaction round: covers seq 0–0 (~8 tokens)')
+    expect(rounds).toContain('   Text: round a summary')
+    expect(rounds).toContain(
+      `   Compaction round: covers seq ${roundA.checkpointSeq}–${roundB.checkpointSeq} (~8 tokens); `
+      + `folds in earlier rounds at seq ${roundA.summarySeq}, ${roundB.summarySeq}`,
+    )
+    expect(rounds).toContain('   Text: round c summary')
+    expect(rounds).toContain(
+      `   Compaction round: covers seq ${roundC.checkpointSeq}–${roundC.checkpointSeq} (~8 tokens); `
+      + `folds in earlier round at seq ${roundC.summarySeq}; not committed yet`,
+    )
+    expect(FakeQuery.eventRequests).toEqual([])
+
+    // Without a type filter the listing keeps every searchable event, oldest
+    // first, and quotes a long one to its first 240 code points.
+    const all = text(await mounted.call('session_search', { session_ids: ['listed'] }))
+    expect(all).toContain('Listed events (10):')
+    expect(all.indexOf(`seq ${roundA.summarySeq} |`)).toBeLessThan(all.indexOf(`seq ${roundB.summarySeq} |`))
+    expect(all).toContain(`   Text: ${'x'.repeat(240)}…`)
+
+    expect(text(await mounted.call('session_search', {
+      session_ids: ['listed'],
+      event_types: ['turn/end'],
+    }))).toContain('No events matched the filters.')
+    expect(FakeQuery.eventRequests).toEqual([])
+  })
+
+  it('stops an event listing at the result cap and says so', async () => {
+    const mounted = await mount({ maxSearchResults: 2 })
+    const target = createSession(mounted.ctx, 'capped', '/work')
+    appendUser(target, 'first question')
+    appendRound(target, 'round a summary', [0], 0, 0)
+    appendUser(target, 'later   question')
+
+    const listing = text(await mounted.call('session_search', { session_ids: ['capped'] }))
+    expect(listing).toContain('Listed events (2):')
+    expect(listing).toContain('1. seq 0 | user/message | shadowed | ')
+    expect(listing).toContain('   Text: first question')
+    expect(listing).toContain('2. seq 2 | compaction/summary | log-only | ')
+    expect(listing).not.toContain('later question')
+    expect(listing).toContain('Result cap reached. Narrow the query or add filters to find additional matches.')
+  })
+
+  it('names the calling session through "current" and lists its events before the active step', async () => {
+    const mounted = await mount()
+
+    const own = text(await mounted.call('session_search', { session_ids: ['current', 'current'] }))
+    expect(own).toContain('Listed events (1):')
+    expect(own).toContain('1. seq 1 | user/message | current | ')
+    expect(FakeQuery.eventRequests).toEqual([])
+
+    // Beside another id the literal still resolves, and the search stays a
+    // cross-session one scoped to both sessions.
+    await mounted.call('session_search', { query: 'needle', session_ids: ['current', 'other'] })
+    expect(FakeQuery.sessionRequests[0]?.sessionFilters).toEqual([{ kind: 'id', values: ['caller', 'other'] }])
+    await mounted.call('session_search', { query: 'needle', session_ids: ['current'] })
+    expect(FakeQuery.eventRequests[0]?.sessionId).toBe('caller')
+  })
+
+  it('ranks partial matches when no event holds every term, in one session and across sessions', async () => {
+    const mounted = await mount()
+    const other = createSession(mounted.ctx, 'partial', '/work')
+    FakeQuery.eventSearch = request => Promise.resolve({
+      session: header(request.sessionId, '/work'),
+      items: request.match === 'any' ? [eventHit(request.sessionId, 4)] : [],
+    })
+    FakeQuery.sessionSearch = request => Promise.resolve({
+      items: request.match === 'any' ? [sessionHit('partial-hit', '/work')] : [],
+    })
+
+    const within = text(await mounted.call('session_search', { session_ids: ['partial'], query: 'alpha beta' }))
+    expect(within).toContain('Event search results (1):')
+    expect(within).toContain('No event contains every term of the query; these partial matches rank by how many terms each event holds.')
+    expect(within).toContain('1. seq 4 | user/message | current | ')
+    expect(FakeQuery.eventRequests).toEqual([
+      { sessionId: other.id, query: 'alpha beta', filters: [] },
+      { sessionId: other.id, query: 'alpha beta', filters: [], match: 'any' },
+    ])
+
+    const across = text(await mounted.call('session_search', { query: 'alpha beta' }))
+    expect(across).toContain('Session search results (1):')
+    expect(across).toContain('these partial matches rank by how many terms each event holds')
+    expect(FakeQuery.sessionRequests[1]).toMatchObject({ query: 'alpha beta', match: 'any' })
+
+    // One term has nothing to relax into, and a relaxed search can stay empty.
+    FakeQuery.eventSearch = () => Promise.resolve({ session: header(other.id, '/work'), items: [] })
+    const before = FakeQuery.eventRequests.length
+    expect(text(await mounted.call('session_search', { session_ids: ['partial'], query: 'alpha' })))
+      .toContain('No prior event matches found.')
+    expect(FakeQuery.eventRequests).toHaveLength(before + 1)
+    expect(text(await mounted.call('session_search', { session_ids: ['partial'], query: 'alpha beta' })))
+      .toContain('No prior event matches found.')
+    expect(FakeQuery.eventRequests).toHaveLength(before + 3)
+    expect(FakeQuery.eventRequests.at(-1)).toMatchObject({ match: 'any' })
+  })
+
+  it('points back to the current session when it holds the only matches', async () => {
+    const mounted = await mount()
+    FakeQuery.sessionSearch = () => Promise.resolve({ items: [sessionHit('caller', '/work')] })
+    expect(text(await mounted.call('session_search', { query: 'needle' })))
+      .toBe('Matches were found only in the current session. Pass session_ids: ["current"] to list its matching events.')
+    // A relaxed second pass does not run: the caller already holds the matches.
+    expect(FakeQuery.sessionRequests).toHaveLength(1)
+  })
+
+  it('refuses query with title, and title with one session id, before any provider call', async () => {
+    const mounted = await mount()
+    for (const args of [{ query: 'a', title: 'b' }, { title: 'b', session_ids: ['current'] }, { title: 'b', session_ids: ['other'] }]) {
+      const result = await mounted.call('session_search', args)
+      expect(errorCode(result)).toBe('SESSION_QUERY_INVALID_FILTER')
+    }
+    expect(FakeQuery.sessionRequests).toEqual([])
+    expect(FakeQuery.findRequests).toEqual([])
+    expect(FakeQuery.eventRequests).toEqual([])
+    const listed = await mounted.call('session_search', { title: 'b', session_ids: ['other', 'third'] })
+    expect(listed.isError).toBe(false)
+    expect(FakeQuery.findRequests).toHaveLength(1)
+  })
+
+  it('renders a compaction summary read on its own as text and round facts, and a window as raw JSON', async () => {
+    const mounted = await mount()
+    const target = createSession(mounted.ctx, 'summarized', '/work')
+    const source = appendUser(target, 'exact source')
+    const first = appendRound(target, 'first summary', [source], source, source)
+    const followUp = appendUser(target, 'follow-up source')
+    const second = appendRound(target, 'second summary', [followUp], followUp, followUp)
+    const third = appendRound(
+      target,
+      'third summary',
+      [first.checkpointSeq, second.checkpointSeq],
+      first.checkpointSeq,
+      second.checkpointSeq,
+    )
+    appendRaw(target, 'compaction/start', { compactionId: 'pending' as never, turn: null })
+    const pending = appendRaw(target, 'compaction/summary', {
+      compactionId: 'pending',
+      summary: [],
+      shadowedRange: { start: third.checkpointSeq, end: third.checkpointSeq },
+      shadowedSeqs: [third.checkpointSeq],
+      shadowedTokenCount: 3,
+      provider: 'test',
+      model: 'summary',
+    }).seq
+    const read = async (seq: number, extra: Record<string, unknown> = {}): Promise<string> =>
+      text(await mounted.call('session_inspect', { session_id: 'summarized', view: 'event', seq, ...extra }))
+
+    // A round that replaced raw messages only folds in nothing.
+    expect(await read(first.summarySeq)).toBe([
+      'Session summarized — untitled',
+      `Compaction summary at seq ${first.summarySeq} (test/summary).`,
+      `It covers seq ${source}–${source}: 1 events, ~8 tokens. It folds in no earlier round.`,
+      `session_inspect view=lineage seq=${first.checkpointSeq} lists every event it covers.`,
+      '',
+      'first summary',
+    ].join('\n'))
+
+    // A round that replaced two checkpoints names both of them.
+    expect(await read(third.summarySeq)).toContain(
+      `It folds in earlier rounds at seq ${first.summarySeq}, ${second.summarySeq}.`,
+    )
+
+    // A pending round with no summary text still reports its span and parent.
+    const uncommitted = await read(pending)
+    expect(uncommitted).toContain(`It folds in earlier round at seq ${third.summarySeq}.`)
+    expect(uncommitted).toContain('This round has not committed yet.')
+    expect(uncommitted.endsWith('\n\n(empty summary)')).toBe(true)
+
+    // A window keeps every event raw, the summary included.
+    const window = await read(third.summarySeq, { after: 1 })
+    expect(window).toContain('```json')
+    expect(window).toContain('"shadowedTokenCount": 8')
+    expect(window).not.toContain('Compaction summary at seq')
   })
 })
