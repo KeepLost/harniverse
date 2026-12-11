@@ -17,6 +17,7 @@
 - `readMessageTail(sessionId, limit, signal?)` 从一次当前表层观察投影规范最终消息，并返回带来源 seq/time 与截断元数据的有界时间顺序尾部。
 - `readLogTail(sessionId, limit, signal?)` 从一次实时优先观察返回完整原始事件的有界时间顺序尾部，其中包括 shadowed 和 log-only 记录。
 - `readEvent(request, signal?)` 返回一个克隆 header、完整目标事件和有界的原始 seq 窗口。`before` 和 `after` 默认为 0，且不得超过 `readWindowMax`。
+- `readCompactionRounds(sessionId, signal?)` 按 seq 顺序读取一份原始日志中的每个 `compaction/summary` 事件，给出每轮替换的跨度、token 数、写入路由、摘要文本、提交它的检查点，以及它并入的更早轮次。
 - `traceSession(sessionId, signal?)` 只读取一次语料库，返回从直接父级向外的祖先，以及确定性的递归后代树。`complete: false` 标识第一个缺失父级；与目标相连的循环会以 `SESSION_QUERY_INVALID_LINEAGE` 失败。
 - `traceEvent(request, signal?)` 只加载一次逻辑日志，返回其克隆源 header、直接位置替换和直接引用的源事件链接。`replacementChain` 沿位置替换者跟踪到最终替换；源事件链接仍不传递。
 

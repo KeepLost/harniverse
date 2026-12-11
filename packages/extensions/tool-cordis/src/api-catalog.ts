@@ -2969,6 +2969,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['when source resolution fails, the target is absent, or surface/source-event validation fails.'],
       },
       {
+        signature: 'async readCompactionRounds(sessionId: SessionId, signal?: AbortSignal): Promise<SessionCompactionRound[]>',
+        description: 'Read the compaction rounds one raw log records, oldest first.',
+        parameters: [{ name: 'sessionId', description: 'live-preferred session id to read.' }, { name: 'signal', description: 'optional cancellation for persisted source resolution.' }],
+        returns: 'each round\'s summary, the span it replaced, and the rounds it folded in.',
+      },
+      {
         signature: 'async readEvent(request: SessionEventReadRequest, signal?: AbortSignal): Promise<SessionEventWindow>',
         description: 'Read one full event plus a bounded raw-log context window.',
         parameters: [{ name: 'request', description: 'target session/seq and context sizes.' }, { name: 'signal', description: 'optional cancellation for persisted source resolution.' }],
@@ -7794,6 +7800,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SessionClosedEvent {\n    readonly sessionId: SessionId;\n    readonly parentSessionId?: SessionId;\n}',
   },
   {
+    name: 'SessionCompactionRound',
+    declaration: 'export interface SessionCompactionRound {\n    seq: number;\n    checkpointSeq?: number;\n    start: number;\n    end: number;\n    replacedEventSeqs: readonly number[];\n    tokenCount: number;\n    provider: string;\n    model: string;\n    text: string;\n    parentSeqs: readonly number[];\n}',
+  },
+  {
     name: 'SessionCreateReceipt',
     declaration: 'export interface SessionCreateReceipt {\n    sessionId: SessionId;\n    agentProfile?: string;\n}',
   },
@@ -7855,7 +7865,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionEventSearchRequest',
-    declaration: 'export interface SessionEventSearchRequest {\n    sessionId: SessionId;\n    query: string;\n    filters?: readonly SessionEventMetadataFilter[];\n    limit?: number;\n    cursor?: SessionSearchCursor;\n}',
+    declaration: 'export interface SessionEventSearchRequest {\n    sessionId: SessionId;\n    query: string;\n    match?: SessionMatchMode;\n    filters?: readonly SessionEventMetadataFilter[];\n    limit?: number;\n    cursor?: SessionSearchCursor;\n}',
   },
   {
     name: 'SessionEventSurface',
@@ -7940,6 +7950,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionLogTail',
     declaration: 'export interface SessionLogTail {\n    session: SessionHeader;\n    capturedThroughSeq: number | null;\n    events: SessionEvent[];\n    truncated: boolean;\n}',
+  },
+  {
+    name: 'SessionMatchMode',
+    declaration: 'export type SessionMatchMode = \'all\' | \'any\';',
   },
   {
     name: 'SessionMessageProjection',
@@ -8063,7 +8077,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionSearchRequest',
-    declaration: 'export interface SessionSearchRequest {\n    query: string;\n    sessionFilters?: readonly SessionResultFilter[];\n    eventFilters?: readonly SessionEventMetadataFilter[];\n    limit?: number;\n    cursor?: SessionSearchCursor;\n}',
+    declaration: 'export interface SessionSearchRequest {\n    query: string;\n    match?: SessionMatchMode;\n    sessionFilters?: readonly SessionResultFilter[];\n    eventFilters?: readonly SessionEventMetadataFilter[];\n    limit?: number;\n    cursor?: SessionSearchCursor;\n}',
   },
   {
     name: 'SessionStartSource',

@@ -9,6 +9,7 @@ import { deriveEventMessage, Session, snapshotSessionEvent, type SessionId } fro
 import { foldSessionTitle } from '@deepseek-ai/dsh-session-title'
 import type { SessionTitleSnapshot } from '@deepseek-ai/dsh-session-title'
 import type {
+  SessionCompactionRound,
   SessionEventResultFilter,
   SessionEventSearchPage,
   SessionEventReadRequest,
@@ -41,6 +42,7 @@ import {
   SessionQueryError,
   type Config,
 } from './config.ts'
+import { readSessionCompactionRounds } from './compaction.ts'
 import { SessionCorpus } from './corpus.ts'
 import { buildSessionEventSearchDocuments } from './documents.ts'
 import {
@@ -60,6 +62,7 @@ export {
   SessionQueryError,
 } from './config.ts'
 export { extractSessionEventText } from './extraction.ts'
+export { isCompactionSummaryEvent, isCompactionSummaryType, readSessionCompactionRounds } from './compaction.ts'
 export { buildSessionEventRecords, buildSessionEventSearchDocuments } from './documents.ts'
 export {
   compileSessionTextFilter,
@@ -405,6 +408,18 @@ export abstract class SessionQueryEngine extends Service {
       session: loaded.header,
       ...tracing.traceEvent(request.sessionId, loaded.events, request.seq),
     }
+  }
+
+  /**
+   * Read the compaction rounds one raw log records, oldest first.
+   * @param sessionId - live-preferred session id to read.
+   * @param signal - optional cancellation for persisted source resolution.
+   * @returns each round's summary, the span it replaced, and the rounds it folded in.
+   */
+  async readCompactionRounds(sessionId: SessionId, signal?: AbortSignal): Promise<SessionCompactionRound[]> {
+    const loaded = await this._corpus.load(sessionId, signal)
+    signal?.throwIfAborted()
+    return readSessionCompactionRounds(loaded.events)
   }
 
   /**

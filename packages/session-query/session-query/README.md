@@ -17,6 +17,7 @@ English | [中文](README.zh.md)
 - `readMessageTail(sessionId, limit, signal?)` projects canonical finalized messages from one current-surface observation and returns a bounded chronological tail with source seq/time and truncation metadata.
 - `readLogTail(sessionId, limit, signal?)` returns a bounded chronological tail of complete raw events from one live-preferred observation, including shadowed and log-only records.
 - `readEvent(request, signal?)` returns a cloned header, the full target event, and a bounded raw-seq window. `before` and `after` default to zero and may not exceed `readWindowMax`.
+- `readCompactionRounds(sessionId, signal?)` reads every `compaction/summary` event of one raw log in seq order with the span each round replaced, its token count, writer route, summary text, the checkpoint that committed it, and the earlier rounds it folded in.
 - `traceSession(sessionId, signal?)` reads the corpus once and returns immediate-to-outward ancestors plus deterministic recursive descendant trees. `complete: false` identifies the first missing parent; a target-connected cycle fails with `SESSION_QUERY_INVALID_LINEAGE`.
 - `traceEvent(request, signal?)` loads the logical log once and returns its cloned source header with direct positional replacements and direct cited source-event links. `replacementChain` follows positional replacers to the final replacement; source-event links remain non-transitive.
 
