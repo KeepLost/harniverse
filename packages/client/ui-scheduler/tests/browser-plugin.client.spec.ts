@@ -5,7 +5,7 @@
  * the invariant companion's ownership reservation.
  */
 import { Context } from '@deepseek-ai/cordis'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import InvariantRegistry from '@deepseek-ai/dsh-invariants'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-runtime/client'
 import { stubSettingsScope } from '@deepseek-ai/dsh-client-test-runtime'
@@ -13,6 +13,7 @@ import { apply as applyLocale, inject as localeInject } from '@deepseek-ai/dsh-c
 import { apply, inject } from '../src/client/index.ts'
 import { apply as applyNode } from '../src/index.ts'
 import * as ScheduleInvariant from '../src/invariant.ts'
+import type { ScheduleTickSource } from '../src/client/ScheduleListAction.tsx'
 import { en, NS, zh } from '../src/client/locales.ts'
 
 /** Slot ledger reader: entry ids currently registered in the header list. */
@@ -30,6 +31,14 @@ async function bench(): Promise<{
   ctx: Context
   fiber: ReturnType<Context['plugin']>
   captured: CapturedRegistration[]
+  /** Event names the plugin subscribed to through the Remote face. */
+  subscriptions: string[]
+  /** The subscribed listeners, aligned with `subscriptions`. */
+  forwarded: Array<() => void>
+  /** Connection-health observers the plugin registered. */
+  healthListeners: Set<() => void>
+  /** Move the connection health the observers read next. */
+  setHealth: (state: string) => void
 }> {
   const ctx = new Context()
   await ctx.plugin(SlotRegistry).await()
@@ -41,10 +50,22 @@ async function bench(): Promise<{
     },
   } as never, () => null)
   ctx.provide('sessions', {})
-  // The locale plugin binds a settings scope, which reads the connection handle.
-  ctx.provide('connection', { api: { settings: {} }, isLoopback: false } as never)
+  // The locale plugin binds a settings scope, which reads the connection
+  // handle; the scheduler half also observes its health for reconnects.
+  const healthListeners = new Set<() => void>()
+  let healthState = 'connected'
+  ctx.provide('connection', {
+    api: { settings: {} },
+    isLoopback: false,
+    health: {
+      getSnapshot: () => healthState,
+      subscribe: (listener: () => void) => { healthListeners.add(listener); return () => { healthListeners.delete(listener) } },
+    },
+  } as never)
+  const subscriptions: string[] = []
+  const forwarded: Array<() => void> = []
   ctx.provide('remote', {
-    $on: () => () => {},
+    $on: (name: string, listener: () => void) => { subscriptions.push(name); forwarded.push(listener); return () => {} },
     scheduler: {
       list: async () => ({ ok: true, value: [] }),
       create: async () => ({ ok: true, value: undefined }),
@@ -80,12 +101,12 @@ async function bench(): Promise<{
     },
   })
   await fiber.await()
-  return { ctx, fiber, captured }
+  return { ctx, fiber, captured, subscriptions, forwarded, healthListeners, setHealth: (state: string) => { healthState = state } }
 }
 
 describe('ui-scheduler browser half', () => {
   it('declares the services it binds', () => {
-    expect(inject).toEqual(['sessions', 'slots', 'locale', 'remote', 'remote.scheduler'])
+    expect(inject).toEqual(['sessions', 'slots', 'locale', 'remote', 'remote.scheduler', 'connection'])
   })
 
   it('registers both slots, and fiber teardown removes them (HMR safety)', async () => {
@@ -178,6 +199,35 @@ describe('ui-scheduler browser half', () => {
       ['updateAny', 'sched-9', { status: 'paused' }],
       ['deleteAny', 'sched-9'],
     ])
+  })
+
+  it('shares one tick between both surfaces, moved by forwarded scheduler changes and by a finished reconnect', async () => {
+    const { captured, subscriptions, forwarded, healthListeners, setHealth } = await bench()
+    expect(subscriptions).toEqual(['scheduler/change'])
+    expect(healthListeners.size).toBe(1)
+    type TickFace = { hooks: { scheduleTick: ScheduleTickSource } }
+    const header = captured.find(({ options }) => options['id'] === 'schedule-list')!.options['inject'] as (sessionId: string) => TickFace
+    const tab = captured.find(({ options }) => options['id'] === 'schedules')!.options['inject'] as () => TickFace
+    const tick = header('session-z').hooks.scheduleTick
+    expect(tab().hooks.scheduleTick).toBe(tick)
+    expect(tick.getSnapshot()).toBe(0)
+    const heard: number[] = []
+    tick.subscribe(() => { heard.push(tick.getSnapshot()) })
+    const stopped = vi.fn()
+    const stop = tick.subscribe(stopped)
+    forwarded[0]!()
+    expect(heard).toEqual([1])
+    expect(stopped).toHaveBeenCalledTimes(1)
+    // An unsubscribed observer hears nothing of a later bump.
+    stop()
+    // A connection drop publishes nothing to re-read; the recovered connection does.
+    setHealth('reconnecting')
+    for (const listener of healthListeners) listener()
+    expect(tick.getSnapshot()).toBe(1)
+    setHealth('connected')
+    for (const listener of healthListeners) listener()
+    expect(heard).toEqual([1, 2])
+    expect(stopped).toHaveBeenCalledTimes(1)
   })
 })
 

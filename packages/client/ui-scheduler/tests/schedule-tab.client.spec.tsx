@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useEffect, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
@@ -9,6 +10,7 @@ import {
   type ScheduleTabActions,
   type ScheduleTabProps,
 } from '../src/client/ScheduleTab.tsx'
+import type { ScheduleTickSource } from '../src/client/ScheduleListAction.tsx'
 import { zh } from '../src/client/locales.ts'
 
 afterEach(() => {
@@ -48,11 +50,25 @@ function run(over: Partial<ScheduleRun> = {}): ScheduleRun {
   } as ScheduleRun
 }
 
+/** One successful table read. */
+interface Listing {
+  ok: true
+  value: ScheduleRecord[]
+}
+
+/** One refused read, as the carrier reports a failure. */
+interface Refusal {
+  ok: false
+  error: { code: string; message: string; details: object }
+}
+
 /** Verbs over an in-memory table: the fixture the assertions read back. */
 function verbs(rows: readonly ScheduleRecord[], runs: readonly ScheduleRun[] = []) {
   const table = new Map(rows.map(row => [row.id, { ...row }]))
   return {
-    listAll: vi.fn(async () => ({ ok: true as const, value: [...table.values()] })),
+    listAll: vi.fn(async (): Promise<Listing | Refusal> => (
+      { ok: true as const, value: [...table.values()] }
+    )),
     runsOf: vi.fn(async (id: string) => ({ ok: true as const, value: runs.filter(item => item.scheduleId === id) })),
     create: vi.fn(async (owner: SessionId, input: Parameters<ScheduleTabActions['create']>[1]) => {
       const created = record({ ...input, id: 'sched-new', createdBy: { kind: 'user', sessionId: owner } })
@@ -71,6 +87,11 @@ function verbs(rows: readonly ScheduleRecord[], runs: readonly ScheduleRun[] = [
 }
 
 const sid = (value: string): SessionId => value as SessionId
+
+/** Literal text as a regular expression. */
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
 const sessionsState = (): SessionListState => ({
   ids: [sid('session-a'), sid('session-b')],
   byId: {
@@ -86,10 +107,31 @@ function sessionsSeat(state: SessionListState) {
   return ((selector: (snapshot: SessionListState) => unknown) => selector(state)) as never
 }
 
-function mount(face: ReturnType<typeof verbs>, sessions = sessionsState()) {
+/** One tick source stub; `bump` moves the snapshot the tab subscribes to. */
+function tickSource(): { source: ScheduleTickSource; bump(): void } {
+  const listeners = new Set<() => void>()
+  let value = 0
+  return {
+    source: {
+      getSnapshot: () => value,
+      subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+    },
+    bump: () => { value += 1; for (const listener of listeners) listener() },
+  }
+}
+
+function mount(face: ReturnType<typeof verbs>, sessions = sessionsState(), tick = tickSource()) {
+  // A minimal stand-in for the renderer-bound selector hook: it subscribes to
+  // the bare source and re-renders on every published change.
+  function useScheduleTick<S>(selector: (snapshot: number) => S): S {
+    const [snapshot, setSnapshot] = useState(tick.source.getSnapshot())
+    useEffect(() => tick.source.subscribe(() => { setSnapshot(tick.source.getSnapshot()) }), [tick.source])
+    return selector(snapshot)
+  }
   const props = {
     useSessions: sessionsSeat(sessions),
     useWorkspaces: ((selector: (snapshot: unknown) => unknown) => selector({})) as never,
+    useScheduleTick,
     ...face,
     t,
   } as unknown as ScheduleTabProps
@@ -174,11 +216,10 @@ describe('ScheduleTab', () => {
 
   it('shows the loading note first, then the error state with retry', async () => {
     const base = verbs([])
-    type ListOutcome = { ok: true; value: ScheduleRecord[] } | { ok: false; error: { code: string; message: string; details: object } }
-    const listAll = vi.fn(async (): Promise<ListOutcome> =>
+    const listAll = vi.fn(async (): Promise<Listing | Refusal> =>
       ({ ok: false, error: { code: 'denied', message: 'no capability', details: {} } }))
     const face = { ...base, listAll }
-    mount(face as unknown as ReturnType<typeof verbs>)
+    mount(face)
     expect(screen.getByText(zh['view.loading'])).toBeTruthy()
     await waitFor(() => { expect(screen.getByRole('alert')).toBeTruthy() })
     expect(screen.getByText(zh['view.error'])).toBeTruthy()
@@ -264,5 +305,84 @@ describe('ScheduleTab', () => {
     fireEvent.change(within(dialog).getByLabelText(zh['editor.prompt']), { target: { value: 'fallback owner' } })
     fireEvent.click(within(dialog).getByRole('button', { name: zh['editor.save'] }))
     await waitFor(() => { expect(face.create).toHaveBeenCalledWith('session-a', expect.anything()) })
+  })
+
+  it('adds a row the Host stored elsewhere while the tab stays open, keeping the table in place', async () => {
+    const tick = tickSource()
+    const face = verbs([record()])
+    mount(face, sessionsState(), tick)
+    await waitFor(() => { expect(screen.getByText('nightly digest')).toBeTruthy() })
+    type Listing = { ok: true; value: ScheduleRecord[] }
+    let release: ((listing: Listing) => void) | undefined
+    face.listAll.mockImplementationOnce(() => new Promise<Listing>((resolve) => { release = resolve }))
+    tick.bump()
+    await waitFor(() => { expect(face.listAll).toHaveBeenCalledTimes(2) })
+    // A background read keeps the rendered rows and never shows the loading note.
+    expect(screen.getByText('nightly digest')).toBeTruthy()
+    expect(screen.queryByText(zh['view.loading'])).toBeNull()
+    release?.({ ok: true as const, value: [record(), record({ id: 'sched-2', prompt: 'later addition' })] })
+    await waitFor(() => { expect(screen.getByText('later addition')).toBeTruthy() })
+  })
+
+  it('marks a schedule the Host finished as done, with its latest run', async () => {
+    const tick = tickSource()
+    const face = verbs([record()])
+    mount(face, sessionsState(), tick)
+    await waitFor(() => { expect(screen.getByText(zh['run.none'])).toBeTruthy() })
+    face.listAll.mockResolvedValue({ ok: true as const, value: [record({ status: 'done', nextDue: undefined })] })
+    face.runsOf.mockResolvedValue({ ok: true as const, value: [run()] })
+    tick.bump()
+    await waitFor(() => { expect(screen.getByText(zh['status.done'])).toBeTruthy() })
+    expect(screen.getByText(new RegExp(`^${escapeRegExp(new Date(2).toLocaleString())} 成功`))).toBeTruthy()
+    expect(screen.queryByRole('button', { name: zh['action.pause'] })).toBeNull()
+  })
+
+  it('shows no next run for a schedule marked done by hand, which keeps its stored due moment', async () => {
+    mount(verbs([record({ id: 'sched-done', status: 'done', nextDue: 5 })]))
+    await waitFor(() => { expect(screen.getByText(zh['status.done'])).toBeTruthy() })
+    const row = screen.getByTitle('sched-done').closest('tr')
+    expect(row).not.toBeNull()
+    expect(within(row as HTMLElement).getByText('—')).toBeTruthy()
+  })
+
+  it('drops a row the Host removed elsewhere', async () => {
+    const tick = tickSource()
+    const face = verbs([record(), record({ id: 'sched-2', prompt: 'removed elsewhere' })])
+    mount(face, sessionsState(), tick)
+    await waitFor(() => { expect(screen.getByText('removed elsewhere')).toBeTruthy() })
+    face.listAll.mockResolvedValue({ ok: true as const, value: [record()] })
+    tick.bump()
+    await waitFor(() => { expect(screen.queryByText('removed elsewhere')).toBeNull() })
+    expect(screen.getByText('nightly digest')).toBeTruthy()
+  })
+
+  it('ignores a stale read that succeeds after a newer one answered', async () => {
+    const tick = tickSource()
+    const face = verbs([record()])
+    let releaseStale: ((listing: Listing | Refusal) => void) | undefined
+    face.listAll.mockImplementationOnce(() => new Promise<Listing | Refusal>((resolve) => { releaseStale = resolve }))
+    mount(face, sessionsState(), tick)
+    tick.bump()
+    await waitFor(() => { expect(screen.getByText('nightly digest')).toBeTruthy() })
+    // The older read answers last with the table it saw; it must not replace the newer rows.
+    releaseStale?.({ ok: true as const, value: [record({ id: 'sched-stale', prompt: 'stale row' })] })
+    await waitFor(() => { expect(face.runsOf).toHaveBeenCalledWith('sched-stale') })
+    expect(screen.queryByText('stale row')).toBeNull()
+    expect(screen.getByText('nightly digest')).toBeTruthy()
+  })
+
+  it('ignores a stale read that fails after a newer one answered', async () => {
+    const tick = tickSource()
+    const face = verbs([record()])
+    let failStale: ((outcome: Listing | Refusal) => void) | undefined
+    face.listAll.mockImplementationOnce(() => new Promise<Listing | Refusal>((resolve) => { failStale = resolve }))
+    mount(face, sessionsState(), tick)
+    tick.bump()
+    await waitFor(() => { expect(screen.getByText('nightly digest')).toBeTruthy() })
+    // The older read answers last with a failure; neither its error nor its loading state lands.
+    failStale?.({ ok: false, error: { code: 'denied', message: 'stale refusal', details: {} } })
+    await waitFor(() => { expect(face.listAll).toHaveBeenCalledTimes(2) })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByText('nightly digest')).toBeTruthy()
   })
 })

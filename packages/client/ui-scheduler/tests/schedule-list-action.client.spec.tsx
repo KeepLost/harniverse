@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
+import { useEffect, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import type { ScheduleRecord } from '@deepseek-ai/dsh-scheduler/client'
-import { ScheduleListAction, type ScheduleListActionProps } from '../src/client/ScheduleListAction.tsx'
+import { ScheduleListAction, type ScheduleListActionProps, type ScheduleTickSource } from '../src/client/ScheduleListAction.tsx'
 import { zh } from '../src/client/locales.ts'
 
 afterEach(() => {
@@ -12,6 +13,36 @@ afterEach(() => {
 })
 
 const t: ScheduleListActionProps['t'] = makeTranslate(zh)
+
+/** One finished record: no due moment is left. */
+function finished(id = 'done-1'): ScheduleRecord {
+  const row = record({ id, status: 'done' })
+  delete (row as { nextDue?: number }).nextDue
+  return row
+}
+
+/** One tick source stub; `bump` moves the snapshot the action subscribes to. */
+function tickSource(): { source: ScheduleTickSource; bump(): void } {
+  const listeners = new Set<() => void>()
+  let value = 0
+  return {
+    source: {
+      getSnapshot: () => value,
+      subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+    },
+    bump: () => { value += 1; for (const listener of listeners) listener() },
+  }
+}
+
+/** Mirror of the renderer-bound selector hook: it subscribes to the bare source and re-renders on every bump. */
+function tickSeat(tick: ReturnType<typeof tickSource>): NonNullable<ScheduleListActionProps['useScheduleTick']> {
+  function useScheduleTick<S>(selector: (snapshot: number) => S): S {
+    const [snapshot, setSnapshot] = useState(tick.source.getSnapshot())
+    useEffect(() => tick.source.subscribe(() => { setSnapshot(tick.source.getSnapshot()) }), [tick.source])
+    return selector(snapshot)
+  }
+  return useScheduleTick
+}
 
 function record(over: Partial<ScheduleRecord> = {}): ScheduleRecord {
   return {
@@ -34,7 +65,7 @@ interface Face {
   remove?: (id: string) => Promise<{ ok: true; value: boolean }>
 }
 
-function props(face: Face): ScheduleListActionProps {
+function props(face: Face, tick = tickSource()): ScheduleListActionProps {
   const update = face.update ?? vi.fn(async (id: string, patch: { status?: 'active' | 'paused' }) => ({
     ok: true as const,
     value: face.rows.find(row => row.id === id) !== undefined
@@ -47,8 +78,14 @@ function props(face: Face): ScheduleListActionProps {
     onUpdate: update,
     onRemove: remove,
     sessionId: 'session',
+    useScheduleTick: tickSeat(tick),
     t,
   } as unknown as ScheduleListActionProps
+}
+
+/** The trigger's accessible name for one count under the active label. */
+function activeName(count: number): string {
+  return zh[count === 1 ? 'count.active.one' : 'count.active.other'].replace('{count}', String(count))
 }
 
 describe('ScheduleListAction', () => {
@@ -60,13 +97,8 @@ describe('ScheduleListAction', () => {
   })
 
   it('stays hidden when the refresh fails', async () => {
-    const rendered = {
-      onRefresh: vi.fn(async () => ({ ok: false as const, error: 'unreachable' })),
-      onUpdate: vi.fn(async () => ({ ok: true as const, value: undefined })),
-      onRemove: vi.fn(async () => ({ ok: true as const, value: true })),
-      sessionId: 'session',
-      t,
-    } as unknown as ScheduleListActionProps
+    const rendered = props({ rows: [] })
+    vi.mocked(rendered.onRefresh).mockResolvedValue({ ok: false, error: { code: 'internal', message: 'unreachable', details: {} } })
     const { container } = render(<ScheduleListAction {...rendered} />)
     await waitFor(() => { expect(rendered.onRefresh).toHaveBeenCalled() })
     expect(container.firstChild).toBeNull()
@@ -151,7 +183,7 @@ describe('ScheduleListAction', () => {
   })
 
   it('settled rows render without action buttons', async () => {
-    const face: Face = { rows: [(() => { const row = record({ id: 'done-1', status: 'done' }); delete (row as { nextDue?: number }).nextDue; return row })()] }
+    const face: Face = { rows: [finished()] }
     render(<ScheduleListAction {...props(face)} />)
     const trigger = await screen.findByRole('button')
     fireEvent.click(trigger)
@@ -159,5 +191,67 @@ describe('ScheduleListAction', () => {
     expect(within(list).queryByRole('button', { name: zh['action.pause'] })).toBeNull()
     expect(within(list).queryByRole('button', { name: zh['action.delete'] })).toBeNull()
     expect(within(list).getByText(zh['due.none'])).toBeDefined()
+  })
+
+  it('appears once a schedule is stored for the session after mount, without a reload', async () => {
+    const tick = tickSource()
+    const face: Face = { rows: [] }
+    const rendered = props(face, tick)
+    const { container } = render(<ScheduleListAction {...rendered} />)
+    await waitFor(() => { expect(rendered.onRefresh).toHaveBeenCalledTimes(1) })
+    expect(container.firstChild).toBeNull()
+    // The Host stored a schedule for this session from elsewhere.
+    vi.mocked(rendered.onRefresh).mockImplementation(async () => ({ ok: true as const, value: [record()] }))
+    tick.bump()
+    await screen.findByRole('button', { name: activeName(1) })
+    expect(rendered.onRefresh).toHaveBeenCalledTimes(2)
+  })
+
+  it('names a finished schedule as finished instead of running or paused', async () => {
+    const tick = tickSource()
+    const rendered = props({ rows: [record()] }, tick)
+    render(<ScheduleListAction {...rendered} />)
+    await screen.findByRole('button', { name: activeName(1) })
+    // Marked finished without a dispatch, the stored due moment is kept.
+    vi.mocked(rendered.onRefresh).mockImplementation(async () => ({ ok: true as const, value: [record({ status: 'done' })] }))
+    tick.bump()
+    const trigger = await screen.findByRole('button', { name: zh['count.done.one'].replace('{count}', '1') })
+    fireEvent.click(trigger)
+    const list = await screen.findByRole('list', { name: zh['list.aria'] })
+    expect(within(list).queryByRole('button')).toBeNull()
+    expect(within(list).getByText(zh['due.none'])).toBeDefined()
+  })
+
+  it('counts paused schedules ahead of finished ones when none is running', async () => {
+    const face: Face = { rows: [record({ id: 'p1', status: 'paused' }), finished()] }
+    render(<ScheduleListAction {...props(face)} />)
+    await screen.findByRole('button', { name: zh['count.paused.one'].replace('{count}', '1') })
+    render(<ScheduleListAction {...props({ rows: [finished('done-1'), finished('done-2')] })} />)
+    await screen.findAllByRole('button', { name: zh['count.done.other'].replace('{count}', '2') })
+  })
+
+  it('drops the entry once the Host removes the last schedule', async () => {
+    const tick = tickSource()
+    const rendered = props({ rows: [record()] }, tick)
+    render(<ScheduleListAction {...rendered} />)
+    await screen.findByRole('button', { name: activeName(1) })
+    vi.mocked(rendered.onRefresh).mockImplementation(async () => ({ ok: true as const, value: [] }))
+    tick.bump()
+    await waitFor(() => { expect(screen.queryByRole('button')).toBeNull() })
+  })
+
+  it('keeps the newest listing when two refreshes overlap', async () => {
+    const tick = tickSource()
+    let releaseStale: ((value: { ok: true; value: ScheduleRecord[] }) => void) | undefined
+    const rendered = props({ rows: [] }, tick)
+    vi.mocked(rendered.onRefresh).mockImplementationOnce(() => new Promise((resolve) => { releaseStale = resolve }))
+      .mockImplementation(async () => ({ ok: true as const, value: [record()] }))
+    render(<ScheduleListAction {...rendered} />)
+    tick.bump()
+    await screen.findByRole('button', { name: activeName(1) })
+    // The older read answers last with the empty set it saw; it must not land.
+    releaseStale?.({ ok: true as const, value: [] })
+    await waitFor(() => { expect(rendered.onRefresh).toHaveBeenCalledTimes(2) })
+    expect(screen.getByRole('button', { name: activeName(1) })).toBeDefined()
   })
 })
