@@ -4850,6 +4850,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [],
   },
   {
+    name: 'scheduler/change',
+    mode: 'emit',
+    signature: '\'scheduler/change\'(): void',
+    summary: 'Emitted after one schedule or run record was durably written: creation, an owner edit, a removal, a dispatch advancing its record, the job session binding, and a recorded run.',
+    description: 'Emitted after one schedule or run record was durably written: creation, an owner edit, a removal, a dispatch advancing its record, the job session binding, and a recorded run. Carries no payload; a reader re-reads the store for the committed state.',
+    parameters: [],
+  },
+  {
     name: 'session/closed',
     mode: 'emit',
     signature: '\'session/closed\'(event: SessionClosedEvent): void',

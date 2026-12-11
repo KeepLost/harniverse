@@ -8,6 +8,8 @@
 
 会话作用域的 Typert Remote 方法（带能力门控）把同一存储暴露给浏览器：`list` 与 `runs`（`harniverse.observe`），以及 `create` / `update` / `delete`（`harniverse.operate`）。全局管理面为定时任务管理视图补充 `listAll` / `runsOf`（`harniverse.observe`）与 `updateAny` / `deleteAny`（`harniverse.operate`）：读取覆盖全部记录，编辑以能力认证的人工取代会话所有权检查；全局面上的 prompt 修订归属记录来源。生成的 `@deepseek-ai/dsh-scheduler/remote` 客户端经 `dsh-api-remotes` 装配，Web UI 组合的正是工具所用的同一组方法。
 
+每一次对存储的持久写入都会自我通告：创建、属主编辑、删除、投递推进其记录、作业会话绑定以及记录一次运行，都会在新状态可读后发出无载荷的宿主事件 `scheduler/change`。宿主将其作为 `host/remote-event` 帧转发给浏览器，Web 定时任务面在每次通告后经这些 Remote 重新读取；抛错的监听器只会被记入日志，不会让已提交的写入失败。
+
 ## 服务契约
 
 | 操作 | 结果 |

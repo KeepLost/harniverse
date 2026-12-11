@@ -237,6 +237,7 @@ export const EVENT_SCOPE_PAGE: Record<string, string> = {
   'mcpManagement': 'tools.md',
   'ptc-runtime': 'ptc-runtime.md',
   'remote-runtime': 'ssh.md',
+  scheduler: 'schedule.md',
   'session': 'session.md',
   sessionReading: 'session.md',
   'settings': 'settings.md',

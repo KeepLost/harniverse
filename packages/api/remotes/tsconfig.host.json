@@ -50,6 +50,9 @@
       "path": "../../runtime-diagnostics/invariants"
     },
     {
+      "path": "../../schedule/scheduler"
+    },
+    {
       "path": "../../session/session-persistence"
     },
     {

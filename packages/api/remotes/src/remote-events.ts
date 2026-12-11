@@ -28,6 +28,7 @@ export const API_REMOTE_FORWARDED_EVENTS = [
   'mcpManagement/fleet-changed',
   'peer/paired',
   'peer/removed',
+  'scheduler/change',
   'sessionReading/changed',
   'settings/document-updated',
   'settings/exposure-changed',

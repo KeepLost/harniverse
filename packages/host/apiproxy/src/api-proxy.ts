@@ -14,11 +14,12 @@ import type SessionShellService from '@deepseek-ai/dsh-session-shell'
 import type { Agent, ModelSelection, ModelSelectionRef, AgentOptions, AgentStatus } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-presets/types'
 // The forwarded-Events allowlist handler registers `ctx.on(name, ...)` for
-// every allowlisted event; this merge pulls the web registry and MCP fleet
-// event shapes into this compilation face.
+// every allowlisted event; this merge pulls the web registry, the MCP fleet,
+// the peer store, and the scheduler event shapes into this compilation face.
 import type {} from '@deepseek-ai/dsh-mcp-user-config/types'
 import type {} from '@deepseek-ai/dsh-web/types'
 import type {} from '@deepseek-ai/dsh-peer-host/types'
+import type {} from '@deepseek-ai/dsh-scheduler/types'
 import {
   effectiveModelProfile, effectiveModelTarget, ModelTargetNotAllowedError, MODEL_POLICY_SETTINGS_NAMESPACE,
   UNRESTRICTED_MODEL_PROFILE_ID,

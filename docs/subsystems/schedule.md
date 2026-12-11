@@ -75,7 +75,7 @@ The preset-scoped [`@deepseek-ai/dsh-tool-scheduler`](../../packages/schedule/to
 
 ## Management surface
 
-Session-scoped Remote methods (`list`, `runs`, `create`, `update`, `delete`) expose the store to the browser UI under session ownership, while the capability-gated host-authority surface (`listAll`, `runsOf`, `updateAny`, `deleteAny`) feeds the global scheduled-task center view.
+Session-scoped Remote methods (`list`, `runs`, `create`, `update`, `delete`) expose the store to the browser UI under session ownership, while the capability-gated host-authority surface (`listAll`, `runsOf`, `updateAny`, `deleteAny`) feeds the global scheduled-task center view. Every durable scheduler write emits the payload-free `scheduler/change` event; the api-proxy forwards it to the browser, where both surfaces re-read the store, so a change made by the model tools, by another page, or by a dispatch appears without a reload. A finished reconnect re-reads the same way, since the events of a disconnected gap are not replayed.
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -217,4 +217,27 @@ async remove(id: string, by?: SessionId): Promise<boolean>
 Types: [SessionId](core.md)
 
 Source: [`packages/schedule/scheduler/src/index.ts:117`](../../packages/schedule/scheduler/src/index.ts)
+
+<a id="scheduler-events"></a>
+
+### `scheduler/*` events
+
+<a id="schedulerchange--emit"></a>
+
+#### `scheduler/change` — emit
+
+Emitted after one schedule or run record was durably written: creation, an owner edit, a removal, a dispatch advancing its record, the job session binding, and a recorded run. Carries no payload; a reader re-reads the store for the committed state.
+
+```ts cordis-catalog
+/**
+ * Emitted after one schedule or run record was durably written: creation,
+ * an owner edit, a removal, a dispatch advancing its record, the job
+ * session binding, and a recorded run. Carries no payload; a reader
+ * re-reads the store for the committed state.
+ * @mode emit
+ */
+'scheduler/change'(): void
+```
+
+Source: [`packages/schedule/scheduler/src/types.ts:137`](../../packages/schedule/scheduler/src/types.ts)
 <!-- END GENERATED cordis-surface -->
