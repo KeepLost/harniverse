@@ -247,7 +247,19 @@ interface ShellProcessRead {
 
 ## 服务
 
-`ShellExecutor` 拥有 `resolve`、前台 `run`、后台进程 `start` 以及 `sandboxMode` 能力事实。收集输出解码跟随子进程 locale：`dsh-bash-local` 从合并后环境的 `LC_ALL > LC_CTYPE > LANG` 派生规格（遗留字符集对非法行按自身解码；UTF-8、C 与未设置 locale 保持纯 UTF-8，且绝不改写 `LANG`），`dsh-pwsh-local` 保留 UTF-8 preamble 并回退到主机 OEM、ANSI 代码页——见 [subprocess.md](subprocess.md)。`dsh-bash-local` 拥有命令默认值补全、超时/中止分类、终端环境以及后台读取合并；进程组、有界收集器、spill 文件、凭据清除与 dispose（资源释放）后完全停稳归[子进程服务](subprocess.md)所有。`dsh-tool-bash` 拥有面向模型的渲染，并将后台句柄适配到[通用任务运行时](jobs.md)。`dsh-shell` 拥有 shell 工具共享的退出状态约定：导出的 `parseExitStatus`/`ParsedExitStatus` 是 `dsh-tool-bash` 的 `renderResult` 与 `dsh-tool-pwsh` 的 `renderPwshResult` 所追加的 `[exit code: N]` / `[killed by signal: X]` 标记的逆解析，两个工具的 `presentResult` 都用它把渲染文本拆分为 terminal 卡的输出正文与退出状态 pill。
+`ShellExecutor` 拥有 `resolve`、前台 `run`、后台进程 `start`、`sandboxMode` 能力事实以及可选的 `timeoutLimits` 能力读取。报告实时前台超时限制的实现返回 `ShellTimeoutLimits`（未报告时基类返回 `undefined`；多家族路由器按请求家族的执行器转发，未指定家族时从生效默认执行器转发）。
+
+```ts type-equiv
+/** Live foreground timeout limits reported by an executor. */
+interface ShellTimeoutLimits {
+  /** Default foreground timeout in milliseconds applied when a request omits `timeoutMs`. */
+  defaultMs: number
+  /** Maximum foreground timeout in milliseconds; larger per-call requests are capped here. */
+  maxMs: number
+}
+```
+
+收集输出解码跟随子进程 locale：`dsh-bash-local` 从合并后环境的 `LC_ALL > LC_CTYPE > LANG` 派生规格（遗留字符集对非法行按自身解码；UTF-8、C 与未设置 locale 保持纯 UTF-8，且绝不改写 `LANG`），`dsh-pwsh-local` 保留 UTF-8 preamble 并回退到主机 OEM、ANSI 代码页——见 [subprocess.md](subprocess.md)。`dsh-bash-local` 拥有命令默认值补全、超时/中止分类、终端环境以及后台读取合并；进程组、有界收集器、spill 文件、凭据清除与 dispose（资源释放）后完全停稳归[子进程服务](subprocess.md)所有。`dsh-tool-bash` 拥有面向模型的渲染，并将后台句柄适配到[通用任务运行时](jobs.md)。`dsh-shell` 拥有 shell 工具共享的退出状态约定：导出的 `parseExitStatus`/`ParsedExitStatus` 是 `dsh-tool-bash` 的 `renderResult` 与 `dsh-tool-pwsh` 的 `renderPwshResult` 所追加的 `[exit code: N]` / `[killed by signal: X]` 标记的逆解析，两个工具的 `presentResult` 都用它把渲染文本拆分为 terminal 卡的输出正文与退出状态 pill。
 
 ## 持久 terminal 工具
 
@@ -334,6 +346,14 @@ Implementations must honor these semantics:
 
 ```ts cordis-catalog
 /**
+ * Live foreground timeout limits this executor applies, or `undefined` when
+ * the executor does not report them.
+ * @param _family - optional shell family for multi-family routers; single-family executors ignore it.
+ * @returns the live default and maximum timeout in milliseconds, when reported.
+ */
+timeoutLimits(_family?: ShellBackendSelection): ShellTimeoutLimits | undefined
+
+/**
  * Apply implementation-owned defaults and caps to a request before execution.
  * @param request - the caller's request; omitted fields get this
  *   implementation's defaults, capped fields are clamped.
@@ -357,7 +377,7 @@ abstract run(spec: ShellExecSpec): Promise<ShellRunResult>
 abstract start(spec: ShellExecSpec): ShellProcess | Promise<ShellProcess>
 ```
 
-Source: [`packages/shell/shell/src/index.ts:97`](../../packages/shell/shell/src/index.ts)
+Source: [`packages/shell/shell/src/index.ts:99`](../../packages/shell/shell/src/index.ts)
 
 <a id="ctxshellenv--shellenvregistry"></a>
 

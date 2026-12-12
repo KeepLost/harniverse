@@ -6,7 +6,7 @@
 
 需要已加载的执行器实现与 `shell-env` 插件；两者都存在前工具保持 pending（`inject: ['tools', 'bash', 'systemPrompt', 'bashEnv']`）。
 
-包根只导出 Cordis 插件约定（`name`、`inject`、`Config`、`apply`）；结果渲染（`src/render.ts`）与后台任务适配（`src/background.ts`）镜像 bash 工具的结构，并可通过包的 `./src/*` 导出访问。
+包根只导出 Cordis 插件约定（`name`、`inject`、`Config`、`apply`）；结果渲染（`src/render.ts`）、后台任务适配（`src/background.ts`）与可晋升前台执行（`src/promotable.ts`）镜像 bash 工具的结构，并可通过包的 `./src/*` 导出访问。
 
 插件还贡献 `tool:pwsh` 提示词段落（order 105）：非零退出以 `[exit code: N]` marker 报告，Windows 上的中断以无 signal 的 exit 1 结算。
 
@@ -18,7 +18,7 @@
 |---|---|---|
 | `command` | string (required) | 通过 `pwsh -Command` 运行。调用之间不保留状态——用 `workdir`，不要用 `cd`。 |
 | `description` | string (required) | 命令的一行主动语态摘要（5-10 词），仅用于 UI/日志展示——不影响执行。 |
-| `timeoutMs` | number | 超时覆盖值（毫秒）。执行器应用其配置的默认值与上限。 |
+| `timeoutMs` | number | 前台超时时间（毫秒）。省略 `timeoutMs` 时命令在执行器默认上限处被终止；传入显式 `timeoutMs`（上限按执行器最大值钳位）且启用 `promoteOnTimeout`（默认 `true`）并挂载 `ctx.jobs` 时，超时不会终止命令，而是转为后台 `pwsh` 任务并返回 job id，否则终止命令。 |
 | `workdir` | string | 本次调用的工作目录。默认取调用 agent（智能体）的会话 cwd（`session.header.cwd`），使每个会话在自己的工作区运行；相对 `workdir` 基于同一身份解析。 |
 | `run_in_background` | boolean | 立即返回 job id；不适用超时。 |
 | `sandbox_permissions` | string enum | 仅当已挂载沙箱执行器时公开（`ctx.shell.sandboxMode` 已定义）。普通调用省略；被拒后以足够且严格更宽的最窄模式重试同一命令。同模式或更窄模式的声明被丢弃，按常驻策略执行且不审批，因为沙箱从不收窄调用。 |
@@ -32,9 +32,9 @@
 
 结果文本包含 stdout、可选的 `[stderr]` 段，然后是适用的截断、sandbox 拒绝（组合公开升级能力时带同轮次升级提示）、超时、signal 与退出 marker。干净退出（0、无 signal）不产生 marker；空体渲染为 `(no output)`。截断会链接一个安全的完整 spill 文件，或报告其不可用。超时独立于最终退出状态报告；非零退出仍是模型解读的结果而非 `isError`。Windows 上强制终止以无 signal 的 exit 1 结算，因此 `[killed by signal: …]` 仅适用于 POSIX。只有基础设施失败——spawn 错误与中止（`tool call aborted`）——产生 `isError`。
 
-规范成功形态是已完成前台进程的 `{ kind: 'foreground', ...ShellRunResult }`（存在时投影执行器的 `sandbox` 事实——`mode`/`denied`、可选的 `enforcement`/`runnerFailed`）或已发布任务的 `{ kind: 'background', jobId }`。渲染器对后台 ack 精确保留 `started background job <id>`；编程消费者使用类型化字段而不解析渲染文本。
+规范成功形态是已完成前台进程的 `{ kind: 'foreground', ...ShellRunResult }`（存在时投影执行器的 `sandbox` 事实——`mode`/`denied`、可选的 `enforcement`/`runnerFailed`）、显式 `timeoutMs` 到期并转为后台 `pwsh` 任务时的 `{ kind: 'timeout-background', jobId, timeoutMs }`，或已发布任务的 `{ kind: 'background', jobId }`。渲染器对后台 ack 精确保留 `started background job <id>`，对超时晋升精确保留 `timed out after <timeoutMs>ms; the command keeps running as background job <jobId>`；编程消费者使用类型化字段而不解析渲染文本。
 
-当 `run_in_background` 为 true 时，本插件在 spawn 前预检 `ctx.jobs.start()`，把调用 agent 注册为 owner，并将返回的 `ShellProcess` 句柄适配为通用的 cancel/done/增量输出钩子。任务运行时负责 job id、跨会话隔离、完成通知、等待和 dispose（资源释放）清理；本插件只把 pwsh 退出事实映射进任务输出与结果明细。`enableRunInBackground: false` 会移除参数并在执行时拒绝强制的后台调用。
+当 `run_in_background` 为 true 时，本插件在 spawn 前预检 `ctx.jobs.start()`，把调用 agent 注册为 owner，并将返回的 `ShellProcess` 句柄适配为通用的 cancel/done/增量输出钩子。当前台调用携带显式 `timeoutMs` 且 `promoteOnTimeout !== false`（默认值）并挂载 `ctx.jobs` 时，超时会将活动进程接管为后台 `pwsh` 任务而不终止它；省略 `timeoutMs`、设置 `promoteOnTimeout: false` 或未挂载 `ctx.jobs` 时均保持超时终止行为。任务运行时负责 job id、跨会话隔离、完成通知、等待和 dispose（资源释放）清理；本插件只把 pwsh 退出事实映射进任务输出与结果明细。`enableRunInBackground: false` 会移除参数并在执行时拒绝强制的后台调用。
 
 ## UI presentation
 
@@ -72,7 +72,7 @@ On ordinary calls, omit both sandbox_permissions and justification; include them
 
 #### 模型看到的内容
 
-模型看到生成的 [`pwsh` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-pwsh)。描述要求发送最小合法参数对象，因此 `workdir`、`run_in_background` 和 `timeoutMs` 只在与默认值不同时才发送。按 agent 作用域的工具限制可以移除该 agent 的定义。
+模型看到生成的 [`pwsh` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-pwsh)。工具在注册时读取 `ctx.shell.timeoutLimits('pwsh')`，在描述中写明精确的默认与最大超时毫秒数、超时行为（省略时按默认上限终止；显式传入时除非 `promoteOnTimeout: false` 否则转为后台任务）以及单次调用控制方式（`timeoutMs` 或 `run_in_background: true`）；当执行器未报告上限时，描述回退为不含具体数字的如实表述。描述要求发送最小合法参数对象，因此 `workdir`、`run_in_background` 和 `timeoutMs` 只在改变本次调用时才发送（且仅对预期在默认上限内完成的命令省略 `timeoutMs`）。按 agent 作用域的工具限制可以移除该 agent 的定义。
 
 #### Token 影响
 
@@ -100,7 +100,7 @@ On ordinary calls, omit both sandbox_permissions and justification; include them
 
 #### 模型看到的内容
 
-后台启动精确渲染为 `started background job <id>`；随后的读取与状态通过通用 `job_output`/`job_kill` 工具流转，包括内存截断丢弃未读字节时的 lossy 读取 spill 通知。
+后台启动精确渲染为 `started background job <id>`，显式超时晋升精确渲染为 `timed out after <timeoutMs>ms; the command keeps running as background job <jobId>`；随后的读取与状态通过通用 `job_output`/`job_kill` 工具流转，包括内存截断丢弃未读字节时的 lossy 读取 spill 通知。
 
 #### Token 影响
 
@@ -126,6 +126,7 @@ ack 是固定短行；任务输出按读取有界。
 
 ## 已知限制与暂缓事项
 
+- **工具描述中的超时数字在注册时读取** — 工具仅在 `apply()` 注册 schema 时查询一次 `ctx.shell.timeoutLimits('pwsh')`，因此之后通过实时设置修改的默认或最大超时只会在工具重新注册后反映到描述中。
 - **Windows 沙箱下的语言模式与 named-pipe 捕获** — 在 [Windows ACL 沙箱](../../sandbox/sandbox-windows-acl/README.md) 下，read-only pwsh 会以 ConstrainedLanguage 启动，因为临时目录写入被拒绝，导致 PowerShell 的 AppLocker 探针失败并按 fail-closed 处理：`Add-Type`、非核心 .NET 静态调用（`[System.IO.*]::`、`[math]::`）、COM 对象与反射都会以“only core types”错误失败，且该模式无法从内部解除。workspace-write 的私有临时目录使探针得以完成，因此除非主机策略另有规定，否则它保持 FullLanguage。两种受限模式都拒绝 named-pipe 打开，因此受限命令内的管道 stdio spawn 以 EPERM 失败。工具描述把这两个约定教给模型；后端 README 负责完整的限制说明。
 - **本工具不提供持久 shell** — 每次调用都启动全新的 `pwsh -Command`；显式 opt-in 的 [`dsh-tool-pwsh-persistent`](../tool-pwsh-persistent/README.md) 对应物会跨调用保留一个 owner 作用域的 PowerShell PTY，但不会替换随发布提供的默认组合。
 - **PowerShell 方言约定** — 模型必须写 PowerShell（原生路径、`$env:` 变量），而不是 bash；没有方言翻译。

@@ -1496,6 +1496,11 @@
       "source": "packages/shell/shell/src/types.ts"
     },
     {
+      "doc": "docs/subsystems/shell.md",
+      "symbol": "ShellTimeoutLimits",
+      "source": "packages/shell/shell/src/types.ts"
+    },
+    {
       "doc": "docs/subsystems/skills.md",
       "symbol": "Config",
       "source": "packages/skill/skill/src/index.ts"

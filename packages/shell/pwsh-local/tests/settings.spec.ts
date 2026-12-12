@@ -46,10 +46,12 @@ describe('pwsh executor over the bash settings section', () => {
   it('resolves the user layer over the composition entry', async () => {
     const bench = await boot()
     expect(bench.pwsh.config.timeoutMs).toBe(60_000)
+    expect(bench.pwsh.timeoutLimits()).toEqual({ defaultMs: 60_000, maxMs: 600_000 })
 
-    await bench.ctx.settings.update(SHELL_SETTINGS_NAMESPACE, { timeoutMs: 5_000 })
+    await bench.ctx.settings.update(SHELL_SETTINGS_NAMESPACE, { timeoutMs: 5_000, maxTimeoutMs: 120_000 })
 
     expect(bench.pwsh.config.timeoutMs).toBe(5_000)
+    expect(bench.pwsh.timeoutLimits()).toEqual({ defaultMs: 5_000, maxMs: 120_000 })
     await bench.ctx.fiber.dispose()
   })
 

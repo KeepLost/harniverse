@@ -436,6 +436,7 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   ShellEntryStatus: 'shell.md',
   ShellRegistryDocument: 'shell.md',
   ShellRunResult: 'shell.md',
+  ShellTimeoutLimits: 'shell.md',
   DshEnvironment: 'subprocess.md',
   SubprocessHandle: 'subprocess.md',
   EgressPolicy: 'vm.md',

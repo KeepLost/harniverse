@@ -8,7 +8,8 @@
 import { Context, Service } from '@deepseek-ai/cordis'
 import { settingsNamespace } from '@deepseek-ai/dsh-settings'
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
-import type { ShellExecRequest, ShellExecSpec, ShellProcess, ShellRunResult } from './types.ts'
+import type { ShellBackendSelection } from './backend.ts'
+import type { ShellExecRequest, ShellExecSpec, ShellProcess, ShellRunResult, ShellTimeoutLimits } from './types.ts'
 
 /**
  * Settings namespace of this capability, owned here rather than by either
@@ -30,6 +31,7 @@ export type {
   ShellProcessStatus,
   ShellRunResult,
   ShellSandboxInfo,
+  ShellTimeoutLimits,
   CollectedOutput,
   DshEnvironment,
   DshEnvironmentKey,
@@ -105,6 +107,16 @@ export abstract class ShellExecutor extends Service {
    * @returns the configured default sandbox mode, when supported.
    */
   get sandboxMode(): SandboxMode | undefined {
+    return undefined
+  }
+
+  /**
+   * Live foreground timeout limits this executor applies, or `undefined` when
+   * the executor does not report them.
+   * @param _family - optional shell family for multi-family routers; single-family executors ignore it.
+   * @returns the live default and maximum timeout in milliseconds, when reported.
+   */
+  timeoutLimits(_family?: ShellBackendSelection): ShellTimeoutLimits | undefined {
     return undefined
   }
 

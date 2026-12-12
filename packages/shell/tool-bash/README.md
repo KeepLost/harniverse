@@ -18,7 +18,7 @@ The plugin also contributes the `tool:bash` prompt section (order 105): check th
 |---|---|---|
 | `command` | string (required) | Run via the platform default POSIX shell (`zsh -c` on macOS, `bash -c` elsewhere). No state persists between calls — use `workdir`, not `cd`. |
 | `description` | string (required) | One-line, active-voice summary of the command (5-10 words), for UI/log display only — no effect on execution. |
-| `timeoutMs` | number | Timeout override in milliseconds. The executor applies its configured default and cap. |
+| `timeoutMs` | number | Foreground timeout in milliseconds. Without `timeoutMs`, the command is killed at the executor's default limit; with an explicit `timeoutMs` (capped at the executor's maximum), expiry keeps the command running as a background `bash` job and returns its job id when `promoteOnTimeout` is enabled (default `true`) and `ctx.jobs` is mounted, otherwise kills the command. |
 | `workdir` | string | Working directory for this call. Defaults to the filesystem identity of the calling agent's session cwd (`session.header.cwd`) so each session runs in its own workspace; a relative `workdir` is resolved against that same identity. |
 | `run_in_background` | boolean | Return a job id immediately; no timeout applies. |
 | `sandbox_permissions` | string enum | ADVERTISED ONLY when the mounted executor sandboxes (`ctx.shell.sandboxMode` reports a confining default): omit for ordinary calls; after a denial, retry with the narrowest strictly wider mode from `workspace-write`/`danger-full-access`. The enum is registry-global, while the effective mode is per-call. A same-mode or weaker declaration is redundant and executes under the standing policy without prompting, because the sandbox never narrows a call. |
@@ -32,7 +32,7 @@ Every foreground and background model bash call receives a freshly collected tru
 
 Result text contains stdout, an optional `[stderr]` section, then applicable sandbox-denial, timeout, signal, exit-code, and truncation markers. Timeout is reported independently of final exit status; nonzero exit remains a model-interpreted result rather than `isError`. Truncation links a safe complete spill file or reports it unavailable. Only infrastructure failures such as spawn errors and aborts produce `isError`.
 
-The canonical success is `{ kind: 'foreground', ...ShellRunResult }` for a completed foreground process or `{ kind: 'background', jobId }` for a published task. The Native renderer preserves the text above, including exactly `started background job <id>`; programmatic consumers use the typed fields without parsing those strings. Executor stream caps remain acquisition limits on `ShellRunResult` and carry their spill paths.
+The canonical success is `{ kind: 'foreground', ...ShellRunResult }` for a completed foreground process, `{ kind: 'timeout-background', jobId, timeoutMs }` when an explicit `timeoutMs` promotes an expired foreground command to a background job, or `{ kind: 'background', jobId }` for a published task. The Native renderer preserves the text above, including exactly `started background job <id>` and `timed out after <timeoutMs>ms; the command keeps running as background job <jobId>`; programmatic consumers use the typed fields without parsing those strings. Executor stream caps remain acquisition limits on `ShellRunResult` and carry their spill paths.
 
 When `run_in_background` is true, this plugin preflights `ctx.jobs.start()` before spawning, registers the calling agent as owner, and adapts the returned `ShellProcess` handle into generic cancel/done/incremental-output hooks. The job runtime owns ids, cross-session isolation, completion notices, waiting, and disposal cleanup; this plugin only maps bash exit/sandbox facts into job output and outcome detail. `enableRunInBackground: false` removes the parameter and rejects a forced background call at execution time.
 
@@ -88,7 +88,7 @@ Prefix-stable while the registration scope and prompt text are unchanged. Plugin
 
 #### What the model sees
 
-The model sees the generated [`bash` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-bash). `run_in_background` appears only when this producer enables it; `sandbox_permissions` and `justification` appear only when the mounted executor advertises sandboxing. Agent-scoped tool restrictions can remove the definition for that agent.
+The model sees the generated [`bash` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-bash). At registration time the tool reads `ctx.shell.timeoutLimits('bash')` to state the exact default and maximum timeout in milliseconds, expiry behavior (omitted kills at the default limit; explicit promotes to a background job unless `promoteOnTimeout: false`), and per-call control (`timeoutMs` or `run_in_background: true`); when the executor reports no limits, the descriptions fall back to truthful wording without numbers. `run_in_background` appears only when this producer enables it; `sandbox_permissions` and `justification` appear only when the mounted executor advertises sandboxing. Agent-scoped tool restrictions can remove the definition for that agent.
 
 #### Token effect
 
@@ -142,6 +142,7 @@ Append-only; newly visible content follows the reusable request prefix and does 
 
 ## Known Limitations and Deferred Work
 
+- **Timeout numbers in tool descriptions are read at registration** — the tool queries `ctx.shell.timeoutLimits('bash')` once when `apply()` registers the schema, so a timeout default or maximum changed later through live settings updates the description only after the tool re-registers.
 - **Replay exit pills parse from result text** — output whose final line happens to be exactly `[exit code: N]` / `[killed by signal: …]` shows a wrong pill on session replay and loses that line from the card body, because the parse treats it as the marker it consumes; a display-only known residual.
 - **The `bash` tool opts out of `timeout-policy` budgets** — it keeps the executor-owned `BASH_TIMEOUT` path, per [the tool-call timeout-policy Agent Note](../../../.agents/notes/implemented/architecture/2026-07-07-tool-call-timeout-policy.md).
 - **Background processes have no executor timeout** — callers must use `job_kill`, or rely on owner/service disposal, when work no longer matters.
