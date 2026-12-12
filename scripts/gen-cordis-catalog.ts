@@ -112,7 +112,6 @@ export const SERVICE_PAGE: Record<string, string> = {
   sessionProjectionCache: 'session-projection.md',
   sessionProjections: 'session-projection.md',
   workingDirectory: 'session.md',
-  worktrees: 'workspace.md',
   sessions: 'session.md',
   sessionReading: 'session.md',
   deepseekChatImport: 'persistence.md',
@@ -801,8 +800,6 @@ export const FOUNDATION_TYPE_NAMES: ReadonlySet<string> = new Set([
 export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   DeepseekChatImportLimits: 'the export upload limits are owned by packages/host/deepseek-chat-import/README.md',
   SettleConvertedEventsOptions: 'the converted-events settle contract is owned by packages/session/session-import/README.md',
-  CreatedWorktree: 'the worktree creation contract is owned by packages/workspace/worktree/README.md',
-  CreateWorktreeRequest: 'the worktree creation contract is owned by packages/workspace/worktree/README.md',
   HarniverseMux: 'the chat client event stream is owned by packages/chat/chat-harniverse-client/README.md',
   MuxOptions: 'the chat client event stream handlers are owned by packages/chat/chat-harniverse-client/README.md',
   TypertEndpoint: 'the chat client endpoint tables are owned by packages/chat/chat-harniverse-client/README.md',

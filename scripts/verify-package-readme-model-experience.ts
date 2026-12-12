@@ -58,8 +58,6 @@ const SENTENCE_MODEL_EXPERIENCE: Readonly<Record<string, SentenceContract>> = {
   'packages/attachment/attachment-local': { kind: 'indirect', reason: 'The local backend delegates model request rendering to provider adapters.' },
   'packages/context/global-rules': { kind: 'indirect', reason: 'The service only edits the harness-home AGENTS.md; the agent-instructions baseline chain renders that file into model context.' },
   'packages/session/working-directory': { kind: 'indirect', reason: 'The service publishes the standing current-directory context and one notice per committed change; the working_directory tool owns direct model interaction.' },
-  'packages/workspace/worktree': { kind: 'indirect', reason: 'The service only creates checkouts; the entered-directory notice owns the model-visible announcement.' },
-  'packages/workspace/tool-worktree': { kind: 'indirect', reason: 'The tool returns the created worktree facts; the entered-directory notice owns the model-visible announcement.' },
   'packages/auth/authentication': { kind: 'none', reason: 'The admission seam runs before external callers can reach model-facing operations and registers no model context.' },
   'packages/peer/peer-protocol': { kind: 'none', reason: 'The vocabulary library registers nothing model-facing; pairing surfaces belong to the host and client packages.' },
   'packages/peer/peer-client': { kind: 'none', reason: 'The pairing library orchestrates enrollment and readback without assembling any model request.' },

@@ -308,7 +308,7 @@ describe('the shipped Web composition', () => {
       // depend on ripgrep being present on the machine.
       expect(toolNames(ctx, handle.agent).filter(name => name !== 'glob' && name !== 'grep')).toEqual([
         'apply_patch', 'artifact_read', 'ask_user_question', 'bash', 'child_profile_define', 'child_profile_list',
-        'context_compact', 'create_goal', 'create_worktree', 'edit', 'exit_plan_mode',
+        'context_compact', 'create_goal', 'edit', 'exit_plan_mode',
         'get_goal', 'hook_add', 'hook_list', 'hook_remove', 'job_kill', 'job_list', 'job_output', 'peer', 'present',
         'queue-history', 'queue-publish', 'queue-subscription', 'queue-topic', 'read', 'read_image',
         'resource-quota', 'schedule_create', 'schedule_delete', 'schedule_list', 'schedule_update',
@@ -816,7 +816,7 @@ describe('a delegated child', () => {
 describe('the orchestrator preset', () => {
   /** Tools that run a command, change a file, or redefine the agent's own runtime. */
   const DEVELOPMENT_TOOLS = [
-    'apply_patch', 'bash', 'cordis_run', 'create_worktree', 'edit', 'hook_add', 'job_output', 'pwsh', 'write',
+    'apply_patch', 'bash', 'cordis_run', 'edit', 'hook_add', 'job_output', 'pwsh', 'write',
   ]
   // The route only resolves the persona's `{{provider}}/{{model}}`; no request is sent.
   const mountOrchestrator = (label: string) => ctx.agents.create({

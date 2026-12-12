@@ -40,7 +40,6 @@ const EXPECTED_TOOLS = [
   'child_profile_list',
   'context_compact',
   'create_goal',
-  'create_worktree',
   'edit',
   'exit_plan_mode',
   'get_goal',

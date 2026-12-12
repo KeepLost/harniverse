@@ -284,18 +284,15 @@
       config:
         sampleOverCapGlobResults: false
 
-    # One logged effective directory per session; consumers and the
-    # working_directory tool read it instead of the immutable header cwd.
+    # One logged effective directory per session; its consumers read it
+    # instead of the immutable header cwd.
     - id: working-directory
       name: '@deepseek-ai/dsh-working-directory'
 
-    # Retained Git worktrees created under the session's file policy and
-    # entered through the working-directory owner.
-    - id: worktree
-      name: '@deepseek-ai/dsh-worktree'
-
-    - id: tool-worktree
-      name: '@deepseek-ai/dsh-tool-worktree'
+    # Write access, under the session's file policy, to the Git directory a
+    # session opened in a linked worktree shares with its repository.
+    - id: sandbox-policy-git
+      name: '@deepseek-ai/dsh-sandbox-policy-git'
 
     - id: agent-instructions
       name: '@deepseek-ai/dsh-agent-instructions'

@@ -11,8 +11,8 @@ Status: implemented
 ## 决策
 
 - 删除 `packages/session/tool-working-directory` 及所有组合行：base bundle、web-app 禁用行、四个 CLI agent preset、agent-presets 包映射、工具目录与模块图。模型不再拥有 `working_directory` 工具。
-- `working-directory` **服务原样保留**：`header.cwd` 仍是不变的身份与沙箱根；`working-directory/change` 事件、折叠投影、`working-directory:current` 上下文与每次变更通知，继续为其真实属主（`create_worktree`、沙箱升格、未来的程序化进入）工作。
-- `create_worktree` 的描述——唯一引用该工具的模型可见文本——改为用模型自己的 shell 把目录切回；worktree、检出与分支语义不变。
+- `working-directory` **服务原样保留**：`header.cwd` 仍是不变的身份与沙箱根；`working-directory/change` 事件、折叠投影、`working-directory:current` 上下文与每次变更通知，继续为其真实属主（沙箱升格、未来的程序化进入）工作；自 [`create_worktree` 被移除](../simplification/2026-12-12-remove-create-worktree.md)起，`set()` 没有生产调用方。
+- `create_worktree` 是唯一引用该工具的模型可见文本，它让模型用 shell 把目录切回；这条建议从未成立，该工具现已被[移除](../simplification/2026-12-12-remove-create-worktree.md)。
 
 ## 备选方案
 

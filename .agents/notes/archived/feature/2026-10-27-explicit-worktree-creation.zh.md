@@ -1,8 +1,9 @@
 # Agent Note: 显式 worktree 创建
 
 Status: implemented
+Archived: 2026-12-12
 
-中文 | [English](2026-10-27-explicit-worktree-creation.md)
+[English](2026-10-27-explicit-worktree-creation.md) | 中文
 
 ## Problem
 

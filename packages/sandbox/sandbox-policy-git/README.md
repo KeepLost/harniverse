@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-Grants a Session whose directory is a linked Git worktree write access to the Git directory the worktree shares with its repository. A linked worktree keeps its index, its `HEAD`, and the repository's objects and refs in that directory, usually `<repository>/.git`, which lies outside the worktree; under `workspace-write` the [sandbox policy](../sandbox-policy/README.md) bounds a Session by its immutable header directory, so without the grant `git add` and `git commit` are denied there. The [worktree service](../../workspace/worktree/README.md) mounts the plugin, and the grant is runtime-only: it is never stored with the Session.
+Grants a Session whose directory is a linked Git worktree write access to the Git directory the worktree shares with its repository. A linked worktree keeps its index, its `HEAD`, and the repository's objects and refs in that directory, usually `<repository>/.git`, which lies outside the worktree; under `workspace-write` the [sandbox policy](../sandbox-policy/README.md) bounds a Session by its immutable header directory, so without the grant `git add` and `git commit` are denied there. The grant is runtime-only: it is never stored with the Session.
 
 ## Behavior
 
@@ -33,7 +33,7 @@ A layout that cannot be read grants nothing, and neither does a pointer file lar
 
 ## Composition
 
-A composition that mounts the worktree service already has this plugin. Another composition mounts it beside `fs` and `sandboxPolicy` providers; it has no configuration.
+Mount this plugin beside `fs` and `sandboxPolicy` providers; it has no configuration. The base bundle mounts it as the `sandbox-policy-git` row, so every shipped composition that keeps that row grants write access to the shared Git directory of a session opened in a linked worktree.
 
 ```yaml
 - name: '@deepseek-ai/dsh-sandbox-policy-git'

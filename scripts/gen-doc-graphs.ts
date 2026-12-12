@@ -551,16 +551,8 @@ const SERVICE_ROLES: ServiceRole[] = [
     pkg: 'working-directory',
     title: 'Session working directory',
     mode: 'core',
-    consumers: ['tool-bash', 'tool-fs', 'tool-lsp', 'tool-bash-persistent', 'agent-instructions', 'worktree'],
+    consumers: ['tool-bash', 'tool-fs', 'tool-lsp', 'tool-bash-persistent', 'agent-instructions'],
     note: 'Owns one logged effective directory per session: an additive whole-value change event, a folded projection, filesystem-validated set/ensure with recovery to the original project, and one injected notice per committed change; the header cwd stays the identity and sandbox root.',
-  },
-  {
-    key: 'worktrees',
-    pkg: 'worktree',
-    title: 'Retained Git worktree creation',
-    mode: 'core',
-    consumers: ['tool-worktree'],
-    note: 'Creates one retained branch-plus-checkout from a local revision under the calling session policy, disables checkout filters through command-local overrides, and enters the checkout through the working-directory owner.',
   },
   {
     key: 'sessionProjectionCache',

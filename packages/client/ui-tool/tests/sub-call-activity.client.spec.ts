@@ -35,7 +35,7 @@ describe('sharedSubCallActivity', () => {
   })
 
   it('leaves a program untitled when a sub-call is a tool without an activity, or when there is none', () => {
-    // A plugin or MCP server can add a Tool, and the compaction, hook, worktree,
+    // A plugin or MCP server can add a Tool, and the compaction, hook,
     // and artifact Tools carry no activity.
     expect(sharedSubCallActivity(names('read', 'mystery'))).toBeUndefined()
     expect(sharedSubCallActivity(names('read', 'read_mcp_resource'))).toBeUndefined()
