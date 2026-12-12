@@ -112,10 +112,8 @@ flowchart LR
   cfg --> plugin_dsh_base_tool_fs_search
   plugin_dsh_base_working_directory["working-directory<br/>@deepseek-ai/dsh-working-directory"]
   cfg --> plugin_dsh_base_working_directory
-  plugin_dsh_base_worktree["worktree<br/>@deepseek-ai/dsh-worktree"]
-  cfg --> plugin_dsh_base_worktree
-  plugin_dsh_base_tool_worktree["tool-worktree<br/>@deepseek-ai/dsh-tool-worktree"]
-  cfg --> plugin_dsh_base_tool_worktree
+  plugin_dsh_base_sandbox_policy_git["sandbox-policy-git<br/>@deepseek-ai/dsh-sandbox-policy-git"]
+  cfg --> plugin_dsh_base_sandbox_policy_git
   plugin_dsh_base_agent_instructions["agent-instructions<br/>@deepseek-ai/dsh-agent-instructions"]
   cfg --> plugin_dsh_base_agent_instructions
   plugin_dsh_base_skill["skill<br/>@deepseek-ai/dsh-skill"]
@@ -298,8 +296,7 @@ flowchart LR
 | `tool-fs` | `@deepseek-ai/dsh-tool-fs` |
 | `tool-fs-search` | `@deepseek-ai/dsh-tool-fs-search` |
 | `working-directory` | `@deepseek-ai/dsh-working-directory` |
-| `worktree` | `@deepseek-ai/dsh-worktree` |
-| `tool-worktree` | `@deepseek-ai/dsh-tool-worktree` |
+| `sandbox-policy-git` | `@deepseek-ai/dsh-sandbox-policy-git` |
 | `agent-instructions` | `@deepseek-ai/dsh-agent-instructions` |
 | `skill` | `@deepseek-ai/dsh-skill` |
 | `capabilities` | `@deepseek-ai/dsh-capabilities` |

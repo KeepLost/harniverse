@@ -177,6 +177,9 @@ flowchart LR
   svc_supervision["ctx.supervision<br/>Per-session human-supervision policy"]
   pkg_user_approval["user-approval"]
   pkg_subagent["subagent"]
+  pkg_hook_protocol["hook-protocol"]
+  svc_hookExecutor["ctx.hookExecutor<br/>Hook executor presence"]
+  pkg_tool_hooks["tool-hooks"]
   svc_agentPresets["ctx.agentPresets<br/>Per-session agent composition"]
   pkg_commands["commands"]
   svc_commands["ctx.commands<br/>Human command registry"]
@@ -187,9 +190,6 @@ flowchart LR
   pkg_tool_lsp["tool-lsp"]
   pkg_tool_bash_persistent["tool-bash-persistent"]
   pkg_agent_instructions["agent-instructions"]
-  pkg_worktree["worktree"]
-  svc_worktrees["ctx.worktrees<br/>Retained Git worktree creation"]
-  pkg_tool_worktree["tool-worktree"]
   pkg_session_projection_cache["session-projection-cache"]
   svc_sessionProjectionCache["ctx.sessionProjectionCache<br/>Persisted projection cache"]
   pkg_skill["skill"]
@@ -380,6 +380,8 @@ flowchart LR
   pkg_goal --> svc_goals
   pkg_governor --> svc_governor
   pkg_hmr_coordination --> svc_hmrCoordination
+  pkg_hook_protocol --> svc_hookExecutor
+  pkg_hooks_claude_code --> svc_hookExecutor
   pkg_host_capability_management --> svc_capabilities
   pkg_invariants --> svc_invariants
   pkg_jobs --> svc_jobs
@@ -490,7 +492,6 @@ flowchart LR
   pkg_working_directory --> svc_workingDirectory
   pkg_workspace --> svc_workspaceRegistry
   pkg_workspace_file_write --> svc_workspaceFileWrite
-  pkg_worktree --> svc_worktrees
   svc_agentDefaultModel --> pkg_headless
   svc_agentDefaultModel --> pkg_host_apiproxy
   svc_agentLoop --> pkg_agent_spine_demo
@@ -529,6 +530,7 @@ flowchart LR
   svc_governor --> pkg_tool_bash
   svc_harniverseClient --> pkg_chat_bridge
   svc_hmrCoordination --> pkg_app_boot
+  svc_hookExecutor --> pkg_tool_hooks
   svc_invariants --> pkg_agent
   svc_invariants --> pkg_agent_loop
   svc_invariants --> pkg_scope
@@ -634,11 +636,13 @@ flowchart LR
   svc_subprocess --> pkg_subagent_codex
   svc_subprocess --> pkg_terminal_bash
   svc_supervision --> pkg_apiproxy
+  svc_supervision --> pkg_hooks_claude_code
   svc_supervision --> pkg_plan_mode
   svc_supervision --> pkg_subagent
   svc_supervision --> pkg_user_approval
   svc_supervision --> pkg_user_questions
   svc_systemPrompt --> pkg_agent_loop
+  svc_systemPrompt --> pkg_hooks_claude_code
   svc_systemPrompt --> pkg_tool_fs
   svc_systemPrompt --> pkg_tool_terminal
   svc_systemPrompt --> pkg_tool_web
@@ -676,10 +680,8 @@ flowchart LR
   svc_workingDirectory --> pkg_tool_bash_persistent
   svc_workingDirectory --> pkg_tool_fs
   svc_workingDirectory --> pkg_tool_lsp
-  svc_workingDirectory --> pkg_worktree
   svc_workspaceFileWrite --> pkg_client_ui_workspace_editor
   svc_workspaceRegistry --> pkg_apiproxy
-  svc_worktrees --> pkg_tool_worktree
   svc_fs -. event gate .-> pkg_fs_observation_policy
 ```
 
@@ -731,16 +733,16 @@ flowchart LR
 | `ctx.sessionReferenceResolver` | `core` | [`session-reference`](../packages/context/session-reference) | - | - | - | Projects bounded current-surface conversation snapshots into durable untrusted message context; host adapters own mention syntax. |
 | `ctx.pluginReferenceResolver` | `core` | [`plugin-reference`](../packages/context/plugin-reference) | - | [`client-ui-reference`](../packages/client/ui-reference) | - | Owns the `@` menu roster of loaded packages and the pre-step expansion of `dsh-plugin:` citations into untrusted read-only context; the client reference source owns the menu. |
 | `ctx.sessionTitle` | `seam` | [`session-title`](../packages/session/session-title) | [`session-title-first-prompt-llm`](../packages/session/session-title-first-prompt-llm), [`session-title-all-prompts-llm`](../packages/session/session-title-all-prompts-llm) | - | - | Owns the deterministic fallback, latest-title fold, and sole optional asynchronous provider registration. |
-| `ctx.systemPrompt` | `core` | [`system-prompt`](../packages/core/system-prompt) | - | [`agent-loop`](../packages/core/agent-loop), [`tools`](../packages/core/tools), [`tool-fs`](../packages/fs/tool-fs), [`tool-terminal`](../packages/terminal/tool-terminal), [`tool-web`](../packages/web/tool-web) | - | Collects prompt sections and model-facing tool schemas for each step. |
+| `ctx.systemPrompt` | `core` | [`system-prompt`](../packages/core/system-prompt) | - | [`agent-loop`](../packages/core/agent-loop), [`tools`](../packages/core/tools), [`tool-fs`](../packages/fs/tool-fs), [`tool-terminal`](../packages/terminal/tool-terminal), [`tool-web`](../packages/web/tool-web), [`hooks-claude-code`](../packages/hooks/hooks-claude-code) | - | Collects prompt sections and model-facing tool schemas for each step. |
 | `ctx.tools` | `core` | [`tools`](../packages/core/tools) | - | [`agent-loop`](../packages/core/agent-loop), [`tool-ask-user`](../packages/interaction/tool-ask-user), [`tool-bash`](../packages/shell/tool-bash), [`tool-cordis`](../packages/extensions/tool-cordis), [`tool-fs`](../packages/fs/tool-fs), [`tool-terminal`](../packages/terminal/tool-terminal), [`tool-skill`](../packages/skill/tool-skill), [`tool-subagent`](../packages/subagent/tool-subagent), [`tool-todo`](../packages/todo/tool-todo), [`tool-web`](../packages/web/tool-web) | - | Registers capabilities, owns PTC transport, and routes calls through pre-policy, monotonic guards, around dispatch, post-policy, and final-result observation. |
 | `ctx.userQuestions` | `seam` | [`user-questions`](../packages/interaction/user-questions) | - | [`tool-ask-user`](../packages/interaction/tool-ask-user) | - | UI front ends provide the active human-answer provider; tool-ask-user pauses a tool call on the provider-neutral ask() promise. |
 | `ctx.planMode` | `core` | [`plan-mode`](../packages/plan/plan-mode) | - | - | - | Folds logged plan/mode state, flushes user selections at turn boundaries, renders deployment-owned guidance, registers /plan, and keeps the plan-exit schema stable across transitions. |
-| `ctx.supervision` | `core` | [`supervision`](../packages/interaction/supervision) | - | [`user-questions`](../packages/interaction/user-questions), [`user-approval`](../packages/interaction/user-approval), [`plan-mode`](../packages/plan/plan-mode), [`subagent`](../packages/subagent/subagent), `apiproxy` | - | Owns the durable supervised/unsupervised mode and model-facing policy context; human-dependent consumers reject new waits in unsupervised sessions, while delegation captures the effective mode for each child. |
+| `ctx.supervision` | `core` | [`supervision`](../packages/interaction/supervision) | - | [`user-questions`](../packages/interaction/user-questions), [`user-approval`](../packages/interaction/user-approval), [`plan-mode`](../packages/plan/plan-mode), [`subagent`](../packages/subagent/subagent), `apiproxy`, [`hooks-claude-code`](../packages/hooks/hooks-claude-code) | - | Owns the durable supervised/unsupervised mode and model-facing policy context; human-dependent consumers reject new waits in unsupervised sessions, while delegation captures the effective mode for each child. |
+| `ctx.hookExecutor` | `seam` | [`hook-protocol`](../packages/hooks/hook-protocol) | [`hooks-claude-code`](../packages/hooks/hooks-claude-code) | [`tool-hooks`](../packages/hooks/tool-hooks) | - | The Claude-Code bridge publishes ctx.hookExecutor and the hook tools wait for it, so hooks the model can install always have a runner; the bridge runs a workspace hook file only while the user approved its bytes and blocks an unsupervised session whose hooks are not in that state. |
 | `ctx.agentPresets` | `core` | [`agent-presets`](../packages/preset/agent-presets) | - | - | - | Discovers preset directories over trusted and user-authored roots and mounts one preset cordis.yml under an agent scope during creation, rejecting a row that never activates or that publishes into the root service realm. |
 | `ctx.commands` | `core` | [`commands`](../packages/interaction/commands) | - | - | - | Plugins register direct human commands without sending invocations to the model. |
 | `ctx.sessionProjections` | `core` | [`session-projection`](../packages/session/session-projection) | - | [`tool-todo`](../packages/todo/tool-todo), [`session-title`](../packages/session/session-title), [`host-apiproxy`](../packages/host/apiproxy) | - | Domains register state-driven fold units; the eager drive keeps per-session watermark states and api-proxy serves baselines and pushes changed values. |
-| `ctx.workingDirectory` | `core` | [`working-directory`](../packages/session/working-directory) | - | [`tool-bash`](../packages/shell/tool-bash), [`tool-fs`](../packages/fs/tool-fs), [`tool-lsp`](../packages/lsp/tool-lsp), [`tool-bash-persistent`](../packages/shell/tool-bash-persistent), [`agent-instructions`](../packages/context/agent-instructions), [`worktree`](../packages/workspace/worktree) | - | Owns one logged effective directory per session: an additive whole-value change event, a folded projection, filesystem-validated set/ensure with recovery to the original project, and one injected notice per committed change; the header cwd stays the identity and sandbox root. |
-| `ctx.worktrees` | `core` | [`worktree`](../packages/workspace/worktree) | - | [`tool-worktree`](../packages/workspace/tool-worktree) | - | Creates one retained branch-plus-checkout from a local revision under the calling session policy, disables checkout filters through command-local overrides, and enters the checkout through the working-directory owner. |
+| `ctx.workingDirectory` | `core` | [`working-directory`](../packages/session/working-directory) | - | [`tool-bash`](../packages/shell/tool-bash), [`tool-fs`](../packages/fs/tool-fs), [`tool-lsp`](../packages/lsp/tool-lsp), [`tool-bash-persistent`](../packages/shell/tool-bash-persistent), [`agent-instructions`](../packages/context/agent-instructions) | - | Owns one logged effective directory per session: an additive whole-value change event, a folded projection, filesystem-validated set/ensure with recovery to the original project, and one injected notice per committed change; the header cwd stays the identity and sandbox root. |
 | `ctx.sessionProjectionCache` | `core` | [`session-projection-cache`](../packages/session/session-projection-cache) | - | [`host-apiproxy`](../packages/host/apiproxy) | - | Durably checkpoints projection unit states per session (throttled + turn/end/detach mandatory points) and serves the cold-read ladder: cache row + persistence tail replay, so listings never load full logs. |
 | `ctx.skills` | `seam` | [`skill`](../packages/skill/skill) | [`skill-badge`](../packages/skill/skill-badge), [`skill-filesystem`](../packages/skill/skill-filesystem) | [`tool-skill`](../packages/skill/tool-skill) | - | Merges provider skill catalogs; tool-skill renders the session-prefix catalog and loads complete skill bodies. |
 | `ctx.agents` | `core` | [`agent`](../packages/core/agent) | - | [`agent-loop`](../packages/core/agent-loop), [`acp`](../packages/acp/acp), `subagent-inprocess` | - | Owns live Agent handles, the create/resume factory seam, and process-local initiator propagation. |
