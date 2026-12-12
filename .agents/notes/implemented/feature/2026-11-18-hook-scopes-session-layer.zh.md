@@ -10,11 +10,11 @@ Status: implemented
 
 ## 决策
 
-- **三个作用域,一个工具面。** `hook_add`/`hook_remove` 接受 `scope: 'session' | 'workspace' | 'global'`(默认 `session`);`hook_list` 分组报告三者,会话组附带 `changeable` 门控状态。workspace 沿用项目文件;global 新增 home 文件(`$DSH_HOME/hooks/claude-code.json`,保留外来键,`maxHooks` 按存储分别计数);session 存于会话日志。
+- **三个作用域,一个工具面。** `hook_add`/`hook_remove` 接受 `scope: 'session' | 'workspace' | 'global'`(默认 `session`);`hook_list` 分组报告三者,会话组附带 `changeable` 门控状态。workspace 沿用项目文件,取从会话目录向上到仓库根的最近一份;global 新增 home 文件(`$DSH_HOME/hooks/claude-code.json`,保留外来键,`maxHooks` 按存储分别计数);session 存于会话日志。
 - **会话层是 log-only 持久状态**(`hook/config`,与 `hook/invoked`/`hook/result` 同族,声明于 `dsh-hook-protocol`):每次变更追加完整快照——`todo/write` 先例——因此折叠是末事件胜、压缩安全、重放可恢复。`foldSessionHooks(events)` 是唯一读取;工具用它做校验与列举,与 `sandbox/mode` 的折叠完全一致。
 - **桥优先运行会话层。** `dsh-hooks-claude-code` 在每个挂点折叠会话并把所得 matcher 组前插到一切文件源之前——特异性序 `session → user → project → plugin → policy`。权限结果本就与顺序无关(`mergeHookOutputs` 取最严决策);顺序只决定上下文注入顺序、stop 理由叙述与审计顺序。显式 `configPath` 只覆盖文件发现,从不覆盖会话本身。
-- **子代理下种式一次性继承。** 在 `subagent/start` 时,把父级折叠集作为一条带 `source: 'delegation'` 的 `hook/config` 追加到全新子级日志(`sandbox/mode` 的下种先例;父级经作用域事件载体由 `carrierKeyOf` 取回)。已携带任意 `hook/config` 事件的子级永不再下种;父级后续变更不传播到运行中的子级。孙代自然继承,因为父级自身的折叠已包含其继承集。
-- **会话级改动仅限 supervised,失败即关闭。** 会话作用域的 `hook_add`/`hook_remove` 要求有效监督模式(有服务用 `ctx.get('supervision')`,否则事件折叠,再否则 `unsupervised`)为 `supervised`;拒绝信息点名救济途径(请用户切换监督,或改用文件作用域)。规则写进工具 schema,让模型从工具面本身习得。文件作用域刻意不加限制——它们是用户可审查的磁盘工件,限制它们会改变无关行为。
+- **子代理下种式一次性继承。** 自 [hook 审批决定](../architecture/2026-12-12-hook-approval-and-unsupervised-gate.md)起由 Claude-Code 桥下种:在 `subagent/start` 时,把父级折叠集作为一条带 `source: 'delegation'` 的 `hook/config` 追加到全新子级日志(`sandbox/mode` 的下种先例;父级经作用域事件载体由 `carrierKeyOf` 取回)。已携带任意 `hook/config` 事件的子级永不再下种;父级后续变更不传播到运行中的子级。孙代自然继承,因为父级自身的折叠已包含其继承集。
+- **会话级改动仅限 supervised,失败即关闭。** 会话作用域的 `hook_add`/`hook_remove` 要求有效监督模式(有服务用 `ctx.get('supervision')`,否则事件折叠,再否则 `unsupervised`)为 `supervised`;拒绝信息点名救济途径(请用户切换监督,或改用文件作用域)。规则写进工具 schema,让模型从工具面本身习得。自 [hook 审批决定](../architecture/2026-12-12-hook-approval-and-unsupervised-gate.md)起所有作用域都仅限 supervised:在 unsupervised 会话中 hook 用来约束智能体,因此工具拒绝全部三个作用域,拒绝信息也不再指向文件作用域。
 - **唯一适配器,置于 harness home。** 生成的适配器从各 hook 文件旁迁移到 `$DSH_HOME/hooks/tool-hooks-adapter.mjs`(仍按内容守护)。文件条目保留 `<configPath> <hookName>` argv 查找;会话条目经 `--run` 内联真实命令,因此会话 hook 完全不需要文件。指向旧的同目录适配器的既有条目在那些文件存在时继续工作。
 
 ## 会话格式影响(v0 增量)
@@ -33,7 +33,7 @@ Status: implemented
 - 同工作区两个会话看不到彼此的会话 hook;workspace 与 global 文件仍是显式共享机制,`hook_list` 展示全部三层及来源提示(`managed`、位置名、`changeable`)。
 - 会话级 hook 靠重放渡过重启,靠"仅最后一个 `hook/config` 快照有义"渡过压缩;文件被删或损坏绝不会丢失会话的 hook。
 - 每次受管调用仍付出一个 `node` 适配器进程;手写方言条目不受影响。
-- 监督门控意味着 unsupervised 会话无法用会话 hook 重新武装自己;它必须开口请求——这正是设计意图。
+- 监督门控意味着 unsupervised 会话无法在任何作用域增删 hook;拒绝信息点名系统规则,而不是任何用户的决定。
 - 可移植词汇(`pre_tool` …)与 CC 挂点映射现在位于 `dsh-hook-protocol` 的会话层,未来 Codex 方言的会话层有了自己的映射之家。
 
 ## 验证

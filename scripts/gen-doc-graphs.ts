@@ -490,7 +490,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     pkg: 'system-prompt',
     title: 'System prompt assembly registry',
     mode: 'core',
-    consumers: ['agent-loop', 'tools', 'tool-fs', 'tool-terminal', 'tool-web'],
+    consumers: ['agent-loop', 'tools', 'tool-fs', 'tool-terminal', 'tool-web', 'hooks-claude-code'],
     note: 'Collects prompt sections and model-facing tool schemas for each step.',
   },
   {
@@ -521,8 +521,17 @@ const SERVICE_ROLES: ServiceRole[] = [
     pkg: 'supervision',
     title: 'Per-session human-supervision policy',
     mode: 'core',
-    consumers: ['user-questions', 'user-approval', 'plan-mode', 'subagent', 'apiproxy'],
+    consumers: ['user-questions', 'user-approval', 'plan-mode', 'subagent', 'apiproxy', 'hooks-claude-code'],
     note: 'Owns the durable supervised/unsupervised mode and model-facing policy context; human-dependent consumers reject new waits in unsupervised sessions, while delegation captures the effective mode for each child.',
+  },
+  {
+    key: 'hookExecutor',
+    pkg: 'hook-protocol',
+    title: 'Hook executor presence',
+    mode: 'seam',
+    implementations: ['hooks-claude-code'],
+    consumers: ['tool-hooks'],
+    note: 'The Claude-Code bridge publishes ctx.hookExecutor and the hook tools wait for it, so hooks the model can install always have a runner; the bridge runs a workspace hook file only while the user approved its bytes and blocks an unsupervised session whose hooks are not in that state.',
   },
   {
     key: 'agentPresets',

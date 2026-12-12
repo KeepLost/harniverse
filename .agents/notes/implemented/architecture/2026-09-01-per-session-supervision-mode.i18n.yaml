@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-09-01-per-session-supervision-mode.md
-2026-09-01-per-session-supervision-mode.md: d1afdfe70457143206429b45a358063f78545d63
-2026-09-01-per-session-supervision-mode.zh.md: 2bb9d7dbf3f46d3caf12da890434f70f7a90ebec
+2026-09-01-per-session-supervision-mode.md: 8059939ff325d3ba9d24d526435e1bf036216556
+2026-09-01-per-session-supervision-mode.zh.md: 7c0257cf768b7c18474e18d092bf05e2914974e4

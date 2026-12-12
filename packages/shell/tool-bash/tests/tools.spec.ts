@@ -838,7 +838,7 @@ describe('sandbox escalation through the generic task producer', () => {
 
     const withService = await setupSandboxed(true)
     expect(text(await call(withService.ctx, 'bash', escalate))).toContain('no agent to route')
-    expect(text(await call(withService.ctx, 'bash', escalate, sandboxAgent()))).toContain('no approval channel')
+    expect(text(await call(withService.ctx, 'bash', escalate, sandboxAgent()))).toContain('was blocked by the system')
   })
 
   it.each([

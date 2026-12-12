@@ -85,6 +85,7 @@ export const SERVICE_PAGE: Record<string, string> = {
   fs: 'filesystem.md',
   fileReferences: 'filesystem.md',
   goals: 'goal.md',
+  hookExecutor: 'hooks.md',
   hmrCoordination: 'extensions.md',
   webServer: 'web-server.md',
   invariants: 'invariants.md',

@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-Claude Code／Codex hook 协议格式（wire format）的**共享核心**。它不是 Cordis 插件：不注册也不注入任何内容。它是一个**库**，提供两个桥接插件（`@deepseek-ai/dsh-hooks-claude-code`、`@deepseek-ai/dsh-hooks-codex`）导入的方言无关原语，使两者都无需重复实现协议中相同的部分。
+Claude Code／Codex hook 协议格式（wire format）的**共享核心**。它不是 Cordis 插件：自身不注册也不注入任何内容。它是一个**库**，提供两个桥接插件（`@deepseek-ai/dsh-hooks-claude-code`、`@deepseek-ai/dsh-hooks-codex`）导入的方言无关原语，使两者都无需重复实现协议中相同的部分。
 
 Codex 有意重新实现了 Claude Code hook 协议的一个*子集*，包括相同的 `hooks.json` matcher group 结构、相同的退出码／stdout 输出约定以及相同的 command hook 执行模式。真正共享的部分位于此处；每个桥接只负责不同的部分。
 
@@ -17,6 +17,9 @@ Codex 有意重新实现了 Claude Code hook 协议的一个*子集*，包括相
 | 持久记录 | `appendHookInvoked` / `appendHookResult`（`hook/*` 会话事件；结果的 `decision`／`stderrSummary` 从此处的 `HookOutput` 派生） | 在每次调用前后调用它们 |
 | 脱离运行的完全停稳 | `createDetachedRuns()`：跟踪触发后不等待的运行链；`drain()` 先 abort，再等待它们 | 将 `signal` 传给每个脱离的 `runHook`，并将 `drain` 注册为 effect disposer |
 | 配置发现 | `discoverHookConfigSources()` 解析通用分层路径；`readHookConfigSnapshot()` 读取并冻结每个来源，同时隔离失败 | 选择方言解析器，并合并健康来源的结果 |
+| 仓库链 | `projectHookDirs(cwd)`——会话目录及其向上直到仓库根的每一级祖先，最近的在前 | 沿该链展开每个相对 project 条目 |
+| 工作区文件审批 | `readHookApprovals(home)`、`approveHookFile(home, path, bytes)`、`isHookFileApproved(approvals, path, bytes)`——`<home>/hooks/hook-approvals.json` 之下按 sha256 记录的已审批 hook 文件 | 仅当工作区 hook 文件的字节与记录一致时才运行它 |
+| 执行器存在性 | `HookExecutor`——执行器发布的 `ctx.hookExecutor` 服务 | hook 工具注入它，没有执行器就不注册 |
 
 ## 原语
 
@@ -25,6 +28,9 @@ Codex 有意重新实现了 Claude Code hook 协议的一个*子集*，包括相
 - **`parseHookOutput(exitCode, stdout, stderr, expectedEventName?)`** 解码退出状态与结构化 stdout。退出码为 2 时，会以 stderr 内容阻止执行；其他失败不阻塞。匹配的 hook 特定权限决策会覆盖遗留顶层决策；事件判别字段不匹配或缺失只会抑制事件特定字段。顶层字段仍与事件无关，成功但非 JSON 的输出会留给桥接处理。
 - **`mergeHookOutputs(outputs)`**：折叠在一个点上匹配的每个 hook 结果：权限优先级为 **deny > ask > allow**，从首个 `continue:false` 起，halt 状态保持不变，阻塞原因用 `\n\n` 连接，`additionalContext`／`systemMessages` 按顺序累积。
 - **`createDetachedRuns()`**：跟踪以 emit 形式脱离运行的点是否完全停稳（没有扩展点等待它们）。桥接会跟踪每条运行链，包括 hook 运行及其 continuation，并将 `drain()` 注册为 effect disposer。drain 会触发 tracker 的 abort `signal`（因此仍在运行的 hook 进程会通过 `runHook` 终止，而不是等待到超时），随后在所有已跟踪链结算后 resolve。因此 `fiber.dispose()` resolve 时，不会遗留任何可能作用于已 dispose（资源释放）的上下文的脱离 hook 工作（见 [防御模式](../../../docs/defensive-patterns.md)：dispose 必须达到完全停稳）。
+- **`projectHookDirs(cwd)`**——project 层 hook 文件所管辖的目录：`cwd` 本身及其向上直到最近仓库根（最近的含有 `.git` 条目的目录）的每一级祖先。在这些祖先里没有仓库根的目录只由它自己管辖，因此无关父目录的 hook 永远到不了它。
+- **`readHookApprovals(home)`／`approveHookFile(home, path, bytes)`／`isHookFileApproved(approvals, path, bytes)`**——让仓库内发现的 hook 文件得以运行的记录：绝对路径到已审批字节的 sha256，保存在 `<home>/hooks/hook-approvals.json`，位于任何会话沙箱之外。审批绑定精确字节，因此被修改的文件在再次审批前处于未审批状态；缺失或格式错误的记录不审批任何文件。
+- **`HookExecutor`**——执行器以 `ctx.hookExecutor` 发布的标记 `Service`，携带其方言；`@deepseek-ai/dsh-tool-hooks` 要求它，因此 hook 工具与执行它们的运行器总是同进同出。
 
 ## 自动来源发现
 
@@ -32,7 +38,7 @@ Codex 有意重新实现了 Claude Code hook 协议的一个*子集*，包括相
 
 相对的 user、plugin、policy 路径必须配置 `discovery.root`，并根据该 root 解析；没有 root 时可以使用绝对路径。相对的 project 路径相对于会话 cwd 解析；事件没有会话 cwd 时会省略这些来源，绝不会改用 `process.cwd()`。相对的 `discovery.root` 自身遵循进程启动 cwd，这是配置解析规则，不是项目来源回退。
 
-返回的来源描述符、解析后的 JSON 值以及快照集合都会被冻结。不存在的可选文件会被忽略；其他读取或解析失败会按来源保留。桥接会在运行任何命令前先解析并合并一个完整快照，因此串行事件执行期间的文件修改会在下一个事件生效。此 helper 不创建 watcher，也不执行信任、哈希或审批；所以自动发现要求部署方信任配置的 root 以及其中的每个命令。
+返回的来源描述符、解析后的 JSON 值以及快照集合都会被冻结。不存在的可选文件会被忽略；其他读取或解析失败会按来源保留。桥接会在运行任何命令前先解析并合并一个完整快照，因此串行事件执行期间的文件修改会在下一个事件生效。此 helper 不创建 watcher，也不执行信任、哈希或审批；所以自动发现要求部署方信任配置的 root 以及其中的每个命令。沿仓库链找到的工作区文件，其审批是另一份独立记录：Claude-Code 桥只在该文件的字节满足 `isHookFileApproved` 时才接纳它。
 
 ## `hook/*` 会话事件
 

@@ -770,7 +770,7 @@ describe('ToolRuntime', () => {
 
     const result = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('c1'), name: 'echo', arguments: { text: 'hi' } })
     expect(result.isError).toBe(true)
-    expect(result.content[0]).toMatchObject({ text: 'Error: tool "echo" requires approval (not yet supported)' })
+    expect(result.content[0]).toMatchObject({ text: 'Error: tool "echo" was blocked by the system: it requires approval, but no approval service is composed' })
   })
 
   describe('ask routing through ctx.approval', () => {
@@ -875,7 +875,7 @@ describe('ToolRuntime', () => {
 
       const result = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('c1'), name: 'echo', arguments: {}, agent: fakeAgent() })
       expect(result.isError).toBe(true)
-      expect(result.content[0]).toMatchObject({ text: 'Error: tool "echo" requires approval, but no approval channel is available' })
+      expect(result.content[0]).toMatchObject({ text: 'Error: tool "echo" was blocked by the system: it requires approval, and this session cannot obtain one (an unsupervised session, the "never" approval policy, or a missing approval channel each refuse without asking a user)' })
     })
 
     it('denies an agent-less execution without asking — nothing to route or audit through', async () => {
@@ -890,7 +890,7 @@ describe('ToolRuntime', () => {
       const result = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('c1'), name: 'echo', arguments: {} })
       expect(asked).toBe(false)
       expect(result.isError).toBe(true)
-      expect(result.content[0]).toMatchObject({ text: 'Error: tool "echo" requires approval, but the call has no agent to route it through' })
+      expect(result.content[0]).toMatchObject({ text: 'Error: tool "echo" was blocked by the system: it requires approval, but the call has no agent to route it through' })
     })
 
     it('turns a rogue outcome from a NON-conforming approval stand-in into an isError result', async () => {

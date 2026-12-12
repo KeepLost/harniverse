@@ -670,7 +670,7 @@ describe('sandbox escalation through ctx.approval', () => {
 
     const withService = await setupSandboxed(true)
     expect(text(await call(withService.ctx, 'pwsh', escalate))).toContain('no agent to route')
-    expect(text(await call(withService.ctx, 'pwsh', escalate, sandboxAgent()))).toContain('no approval channel')
+    expect(text(await call(withService.ctx, 'pwsh', escalate, sandboxAgent()))).toContain('was blocked by the system')
   })
 
   it.each([

@@ -37,12 +37,8 @@
   config:
     maxBytes: 65536
 
-# Standard-family profiles keep these compatibility bridges available for
-# explicit opt-in, but do not load them by default.
-- id: hooks-claude-code
-  name: '@deepseek-ai/dsh-hooks-claude-code'
-  disabled: true
-
+# The Codex compatibility bridge stays available for explicit opt-in. The
+# Claude-Code bridge that runs the hook tools mounts in the `hooks` group.
 - id: hooks-codex
   name: '@deepseek-ai/dsh-hooks-codex'
   disabled: true
@@ -279,12 +275,24 @@
     autoContinueIncomplete: true
     maxAutoContinueTurns: 8
 
-
 - id: tool-session-query
   name: '@deepseek-ai/dsh-tool-session-query'
 
-- id: tool-hooks
-  name: '@deepseek-ai/dsh-tool-hooks'
+# The hook executor and the hook tools mount together in one realm: the
+# tools wait for the executor the bridge publishes, so a preset never offers
+# hooks that would not run. A workspace hook file runs only after the user
+# approves it with `/hooks approve`.
+- id: hooks
+  name: cordis:group
+  group: true
+  isolate:
+    hookExecutor: true
+  config:
+    - id: hooks-claude-code
+      name: '@deepseek-ai/dsh-hooks-claude-code'
+
+    - id: tool-hooks
+      name: '@deepseek-ai/dsh-tool-hooks'
 
 - id: tool-session-delivery
   name: '@deepseek-ai/dsh-tool-session-delivery'

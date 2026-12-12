@@ -57,6 +57,7 @@ One page per subsystem of the DeepSeek Harness: what it is, the data structures 
 | [permission-presets.md](permission-presets.md) | the permission-preset layer: `PresetSpec`/`PresetOption`, the derived `custom` state, the log-only `permission/preset` event |
 | [plan.md](plan.md) | plan mode: the log-only `plan/mode` state, pending-selection flush, `PlanModeConfig`, the `exit_plan_mode` review arc |
 | [supervision.md](supervision.md) | per-session human-supervision modes, durable `supervision/mode`, policy inheritance, and the `ctx.supervision` service |
+| [hooks.md](hooks.md) | the hook executor and tools: `ctx.hookExecutor`, workspace hook-file approval, and the unsupervised hook gate |
 | [invariants.md](invariants.md) | the runtime-invariant registry: selection `Config`, `InvariantInstaller`/`InvariantFailure`, the empty-companion contract |
 | [plugin-diagnostics.md](plugin-diagnostics.md) | structured read-only plugin findings, effect-scoped checks, failure isolation, and the three shipped Cordis lifecycle domains |
 | [capabilities.md](capabilities.md) | scoped Agent capability descriptors, inherited allow/deny policy, dependency plans, and Profile generation behavior |

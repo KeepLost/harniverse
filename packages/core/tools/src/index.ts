@@ -1867,13 +1867,13 @@ export class ToolRuntime extends Service {
     const approval = this.ctx.get('approval')
     if (approval === undefined) {
       return {
-        decision: { kind: 'deny', reason: ask.reason ?? `tool "${exec.name}" requires approval (not yet supported)` },
+        decision: { kind: 'deny', reason: ask.reason ?? `tool "${exec.name}" was blocked by the system: it requires approval, but no approval service is composed` },
         approvalCancelled: false,
       }
     }
     if (exec.agent === undefined) {
       return {
-        decision: { kind: 'deny', reason: `tool "${exec.name}" requires approval, but the call has no agent to route it through` },
+        decision: { kind: 'deny', reason: `tool "${exec.name}" was blocked by the system: it requires approval, but the call has no agent to route it through` },
         approvalCancelled: false,
       }
     }
@@ -1894,8 +1894,9 @@ export class ToolRuntime extends Service {
         decision: { kind: 'deny', reason: `approval for tool "${exec.name}" was cancelled` },
         approvalCancelled: true,
       }
+      // No person decided this: an unsupervised session, the "never" policy, or a missing channel refused.
       case 'unavailable': return {
-        decision: { kind: 'deny', reason: `tool "${exec.name}" requires approval, but no approval channel is available` },
+        decision: { kind: 'deny', reason: `tool "${exec.name}" was blocked by the system: it requires approval, and this session cannot obtain one (an unsupervised session, the "never" approval policy, or a missing approval channel each refuse without asking a user)` },
         approvalCancelled: false,
       }
       default: return assertNever(outcome, 'ApprovalOutcome')

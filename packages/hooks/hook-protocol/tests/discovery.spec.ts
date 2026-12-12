@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
   discoverHookConfigSources,
+  projectHookDirs,
   readHookConfigSnapshot,
 } from '@deepseek-ai/dsh-hook-protocol/src/discovery.ts'
 
@@ -15,6 +16,27 @@ function tempDir(prefix: string): string {
   roots.push(root)
   return root
 }
+
+describe('project hook directories', () => {
+  it('stops at the nearest repository root, nearest directory first', () => {
+    const root = tempDir('dsh-hook-repo-')
+    mkdirSync(join(root, '.git'))
+    const child = join(root, 'packages', 'a')
+    mkdirSync(child, { recursive: true })
+    expect(projectHookDirs(child)).toEqual([child, join(root, 'packages'), root])
+  })
+
+  it('treats a directory without a repository root above it as governing itself alone', () => {
+    const root = tempDir('dsh-hook-plain-')
+    const child = join(root, 'a', 'b')
+    mkdirSync(child, { recursive: true })
+    expect(projectHookDirs(child)).toEqual([child])
+    let deep = tempDir('dsh-hook-deep-')
+    for (let index = 0; index < 70; index++) deep = join(deep, 'd')
+    mkdirSync(deep, { recursive: true })
+    expect(projectHookDirs(deep)).toEqual([deep])
+  })
+})
 
 describe('hook config discovery', () => {
   it('resolves configured layers in deterministic order and deduplicates paths', () => {

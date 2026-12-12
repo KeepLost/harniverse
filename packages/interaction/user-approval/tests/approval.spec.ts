@@ -56,14 +56,14 @@ describe('ApprovalService.request', () => {
     expect(appended).toHaveLength(0)
   })
 
-  it('rejects unsupervised requests before creating an audit pair or dispatching answerers', async () => {
+  it('refuses unsupervised requests as the system, not a user, before creating an audit pair or dispatching answerers', async () => {
     const ctx = await mounted()
     const { agent, appended } = fakeAgent()
     const listener = vi.fn(async () => 'allowed-once' as const)
     ctx.provide('supervision', { allowsHumanInteraction: () => false })
     ctx.on('approval/request', listener)
 
-    await expect(ctx.approval.request(requestOf(agent))).resolves.toBe('rejected')
+    await expect(ctx.approval.request(requestOf(agent))).resolves.toBe('unavailable')
     expect(appended).toHaveLength(0)
     expect(listener).not.toHaveBeenCalled()
   })
@@ -412,13 +412,13 @@ describe('approval policy (the approval/policy fold)', () => {
     await expect(ctx.approval.request({ agent, toolName: 'echo' })).resolves.toBe('unavailable')
   })
 
-  it('a never config rejects deterministically without consulting any answerer', async () => {
+  it('a never config refuses deterministically, as the system and not a user, without consulting any answerer', async () => {
     const ctx = new Context()
     await ctx.plugin(ApprovalService, { policy: 'never' })
     const consulted = vi.fn()
     ctx.on('approval/request', (_req, next) => { consulted(); return next() })
     const { agent, session } = sessionAgent('sess-gate-1')
-    await expect(ctx.approval.request({ agent, toolName: 'bash' })).resolves.toBe('rejected')
+    await expect(ctx.approval.request({ agent, toolName: 'bash' })).resolves.toBe('unavailable')
     expect(consulted).not.toHaveBeenCalled()
     // The audit pair still lands on the session log.
     expect(session.events.filter(e => e.type === 'approval/asked')).toHaveLength(1)
@@ -430,7 +430,7 @@ describe('approval policy (the approval/policy fold)', () => {
     ctx.on('approval/request', () => Promise.resolve<ApprovalOutcome>('allowed-once'))
     await ctx.plugin(ApprovalService, { policy: 'never' })
     const { agent } = sessionAgent('sess-gate-2')
-    await expect(ctx.approval.request({ agent, toolName: 'bash' })).resolves.toBe('rejected')
+    await expect(ctx.approval.request({ agent, toolName: 'bash' })).resolves.toBe('unavailable')
   })
 
   it('never is unbypassable even by an answerer PREPENDED after the service mounts', async () => {
@@ -442,7 +442,7 @@ describe('approval policy (the approval/policy fold)', () => {
     const consulted = vi.fn()
     ctx.on('approval/request', () => { consulted(); return Promise.resolve<ApprovalOutcome>('allowed-once') }, { prepend: true })
     const { agent, appended } = fakeAgent()
-    await expect(ctx.approval.request(requestOf(agent))).resolves.toBe('rejected')
+    await expect(ctx.approval.request(requestOf(agent))).resolves.toBe('unavailable')
     expect(consulted).not.toHaveBeenCalled()
     expect(appended.map(e => e.type)).toEqual(['approval/asked', 'approval/decided'])
   })
@@ -457,7 +457,7 @@ describe('approval policy (the approval/policy fold)', () => {
     expect(ctx.approval.overrideOf(session)).toBe('ask')
     await expect(ctx.approval.request({ agent, toolName: 'bash' })).resolves.toBe('allowed-once')
     setApprovalPolicy(session, 'never')
-    await expect(ctx.approval.request({ agent, toolName: 'bash' })).resolves.toBe('rejected')
+    await expect(ctx.approval.request({ agent, toolName: 'bash' })).resolves.toBe('unavailable')
   })
 
   it('queues a live policy switch for the next model step', async () => {
@@ -580,7 +580,7 @@ describe('ApprovalService.choose (a request that offers the requester’s own ch
     expect(appended[0]?.data).not.toHaveProperty('choices')
   })
 
-  it('rejects under the never policy without consulting an answerer', async () => {
+  it('refuses as the system under the never policy without consulting an answerer', async () => {
     const ctx = new Context()
     await ctx.plugin(ApprovalService, { policy: 'never' })
     const listener = vi.fn(async () => ({ outcome: 'allowed-once' as const, choice: 'always' }))
@@ -589,7 +589,7 @@ describe('ApprovalService.choose (a request that offers the requester’s own ch
     session.append('turn/start', { turn: 1 })
     const agent = { id: 'sess-choose-never', session } as unknown as Agent
 
-    await expect(ctx.approval.choose(requestOf(agent), CHOICES)).resolves.toBe('rejected')
+    await expect(ctx.approval.choose(requestOf(agent), CHOICES)).resolves.toBe('unavailable')
     expect(listener).not.toHaveBeenCalled()
     expect(session.events.find(event => event.type === 'approval/asked')?.data).toMatchObject({ choices: CHOICES })
   })

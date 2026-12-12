@@ -10,10 +10,10 @@ Status: implemented
 
 ## 决策
 
-- **由工具包持有方言**(`@deepseek-ai/dsh-tool-hooks`,挂载于 `standard`、`cordis`、`code` 预设——与已挂载 Claude-Code 桥的预设相同;`minimal` 两者皆无)。`hook_add` / `hook_remove` / `hook_list` 以命名 hook 管理,使用平实事件名(`pre_tool` … `subagent_stop`)、可选正则匹配器(写入时校验,坏模式永远不会毒化桥的逐事件解析)、命令与超时。模型永远看不到路径或方言词。
-- **由生成的适配器持有输出信封。** 受管条目把模型的命令存于 `run` 字段;桥可见的命令调用 `tool-hooks-adapter.mjs`(写在 hook 文件旁、按内容守护、绝对带引号路径,子代理工作区也能解析)。适配器把事件载荷管道给命令,并把简单 stdout 契约——`{"action":"deny"|"ask"|"allow","reason"}`、`{"context":"…"}`——翻译成方言的 `hookSpecificOutput` 信封,并从刚读到的载荷打上 `hookEventName`。纯文本、非 JSON stdout 与非零退出原样透传,退出码语义与仅观察型 hook 照旧可用。
-- **文件保持权威且共享。** 工具原地重写方言文件(原子临时文件 + 改名),保留外来根键、外来事件与手写组;手写组以位置名(`pre_tool#1`)列出,亦可移除。每个受管组嵌入的 `name` 字段被桥解析器忽略(未知字段被跳过),但正是工具赖以工作的稳定标识。因为执行者始终是桥而非工具,"中途生效"性质被完整继承:下一个匹配事件读到新文件,无需重载,`hook/invoked` + `hook/result` 审计每次运行,`ask` 决策走既有审批缝。
-- **边界**:`maxHooks`(默认 256)限制单文件总组数;超时上限取方言默认(600 秒);无匹配主体的事件组合(`prompt_submit`、`stop`)传入 matcher 会被拒绝而非静默丢弃。
+- **由工具包持有方言**(`@deepseek-ai/dsh-tool-hooks`,与 Claude-Code 桥同在 `hooks` 组内挂载于 `standard`、`cordis`、`code` 预设;`minimal` 两者皆无)。`hook_add` / `hook_remove` / `hook_list` 以命名 hook 管理,使用平实事件名(`pre_tool` … `subagent_stop`)、可选正则匹配器(写入时校验,坏模式永远不会毒化桥的逐事件解析)、命令与超时。模型永远看不到路径或方言词。
+- **由生成的适配器持有输出信封。** 受管条目把模型的命令存于 `run` 字段;桥可见的命令调用 `tool-hooks-adapter.mjs`(写在 hook 文件旁、按内容守护、绝对带引号路径,子代理工作区也能解析)。适配器把事件载荷管道给命令,并把简单 stdout 契约——`{"action":"deny"|"ask"|"allow","reason"}`、`{"context":"…"}`——翻译成方言的 `hookSpecificOutput` 信封,并从刚读到的载荷打上 `hookEventName`。适配器还会在 stdin 上把平实事件名交给命令,因此 hook 读到的 `hook_event_name` 是 `"pre_tool"`,绝不是方言的 `PreToolUse`。纯文本、非 JSON stdout 与非零退出原样透传,退出码语义与仅观察型 hook 照旧可用。
+- **文件保持权威且共享。** 工具原地重写方言文件(原子临时文件 + 改名),保留外来根键、外来事件与手写组;手写组以位置名(`pre_tool#1`)列出,亦可移除。每个受管组嵌入的 `name` 字段被桥解析器忽略(未知字段被跳过),但正是工具赖以工作的稳定标识。因为执行者始终是桥而非工具,"中途生效"性质被完整继承:下一个匹配事件读到新文件,无需重载,回合内的运行以 `hook/invoked` + `hook/result` 审计,`ask` 决策走既有审批缝。
+- **边界**:`maxHooks`(默认 256)限制单文件总组数;超时上限取方言默认(600 秒);在 `pre_tool`、`post_tool`、`session_start` 之外的事件上传入 matcher 会被拒绝而非静默丢弃。
 
 ## 备选方案
 
@@ -23,7 +23,7 @@ Status: implemented
 
 ## 后果
 
-- 三个主流预设上的任意智能体都能会话中途装 hook("每次 bash 前先问"是一次工具调用的事),用户可在会话日志审计;移除对称。
+- 三个预设上的任意智能体都能在会话处于 supervised 时中途装 hook("每次 bash 前先问"是一次工具调用的事),用户可在会话日志审计;移除对称,而在 unsupervised 会话中两者都被系统拒绝(见 [hook 审批决定](../architecture/2026-12-12-hook-approval-and-unsupervised-gate.md))。
 - 适配器为每次受管 hook 调用增加一个 `node` 进程;手写 hook 与桥的全部行为不变。
 - Windows 注意:hook 命令经 shell 服务的引号规则执行;内嵌双引号的路径仍是病态情形(手写 hook 本就如此)。
 - `name`/`run` 字段是方言文件中一个稳定的附加约定;未来若桥长出自己的原生命名,应将二者视为保留字段。

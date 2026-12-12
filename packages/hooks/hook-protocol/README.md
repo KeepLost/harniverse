@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-The **shared core** of the Claude Code / Codex hook wire protocol. NOT a cordis plugin — it registers nothing and injects nothing. It is a **library** of dialect-neutral primitives the two bridge plugins (`@deepseek-ai/dsh-hooks-claude-code`, `@deepseek-ai/dsh-hooks-codex`) import so neither re-implements the identical halves of the protocol.
+The **shared core** of the Claude Code / Codex hook wire protocol. NOT a cordis plugin — it registers nothing and injects nothing on its own. It is a **library** of dialect-neutral primitives the two bridge plugins (`@deepseek-ai/dsh-hooks-claude-code`, `@deepseek-ai/dsh-hooks-codex`) import so neither re-implements the identical halves of the protocol.
 
 Codex deliberately reimplements a *subset* of the Claude Code hook protocol — the same `hooks.json` matcher-group shape, the same exit-code/stdout output contract, the same command-hook execution model. The genuinely-shared parts live here; each bridge owns only what differs.
 
@@ -17,6 +17,9 @@ Codex deliberately reimplements a *subset* of the Claude Code hook protocol — 
 | Durable record | `appendHookInvoked` / `appendHookResult` (`hook/*` session events; the result's `decision`/`stderrSummary` derive from the `HookOutput` here) | calls them around each invocation |
 | Detached-run quiescence | `createDetachedRuns()` — track fire-and-forget run chains; `drain()` aborts, then awaits them | passes `signal` to each detached `runHook`, registers `drain` as its effect disposer |
 | Config discovery | `discoverHookConfigSources()` resolves generic layer paths; `readHookConfigSnapshot()` reads and freezes each source with isolated failures | chooses the dialect parser and merges healthy source results |
+| Repository chain | `projectHookDirs(cwd)` — the session directory and each ancestor up to the repository root, nearest first | expands each relative project entry along that chain |
+| Workspace-file approval | `readHookApprovals(home)`, `approveHookFile(home, path, bytes)`, `isHookFileApproved(approvals, path, bytes)` — the sha256 record of approved hook files under `<home>/hooks/hook-approvals.json` | runs a workspace hook file only while its bytes match the record |
+| Executor presence | `HookExecutor` — the `ctx.hookExecutor` service an executor publishes | the hook tools inject it and never register without an executor |
 
 ## Primitives
 
@@ -25,6 +28,9 @@ Codex deliberately reimplements a *subset* of the Claude Code hook protocol — 
 - **`parseHookOutput(exitCode, stdout, stderr, expectedEventName?)`** decodes exit status and structured stdout. Exit 2 blocks with stderr; other failures are non-blocking. A matching hook-specific permission decision overrides the legacy top-level decision; mismatched or missing event discriminators suppress only event-specific fields. Top-level fields remain event-agnostic, and successful non-JSON output is left to the bridge.
 - **`mergeHookOutputs(outputs)`** — fold the results of every hook that matched one point: permission precedence **deny > ask > allow**, halt sticky on the first `continue:false`, block reasons joined with `\n\n`, `additionalContext`/`systemMessages` accumulated in order.
 - **`createDetachedRuns()`** — quiescence tracking for the emit-shaped points, which run detached (no extension point awaits them). The bridge tracks each run chain — the hook run PLUS its continuation — and registers `drain()` as its effect disposer: drain fires the tracker's abort `signal` (so a still-running hook process is killed via `runHook`, not awaited out to its timeout), then resolves once every tracked chain has settled. `fiber.dispose()` resolving therefore means no detached hook work is left to fire into a disposed context ([defensive patterns](../../../docs/defensive-patterns.md): dispose must reach quiescence).
+- **`projectHookDirs(cwd)`** — the directories whose project-layer hook files govern a session: `cwd` itself and each ancestor up to and including the nearest repository root (the closest directory holding a `.git` entry). A directory with no repository root among those ancestors is governed by itself alone, so hooks of unrelated parent directories never reach it.
+- **`readHookApprovals(home)` / `approveHookFile(home, path, bytes)` / `isHookFileApproved(approvals, path, bytes)`** — the record that lets a hook file found inside a repository run: absolute path to the sha256 of the approved bytes, kept under `<home>/hooks/hook-approvals.json`, outside any session sandbox. Approval binds exact bytes, so an edited file is unapproved until it is approved again, and an absent or malformed record approves nothing.
+- **`HookExecutor`** — a marker `Service` an executor publishes as `ctx.hookExecutor` with its dialect; `@deepseek-ai/dsh-tool-hooks` requires it, so hook tools and the runner that executes them always mount together.
 
 ## Automatic Source Discovery
 
@@ -32,7 +38,7 @@ When a bridge omits `configPath`, it calls `discoverHookConfigSources()` at the 
 
 Relative user, plugin, and policy paths require `discovery.root` and resolve against that configured root; absolute paths may be used without a root. Relative project paths resolve against the session cwd and are omitted when the event has no session cwd, never against `process.cwd()`. A relative `discovery.root` itself follows the process launch cwd, which is configuration resolution rather than a project-source fallback.
 
-The returned source descriptors, parsed JSON values, and snapshot collections are frozen. Absent optional files are ignored; other read or parse failures are retained per source. Bridges parse and merge one snapshot before running any command, so edits made while a serial event is executing apply to the next event. This helper performs no watcher, trust, hash, or approval operation; automatic discovery therefore requires the deployment to trust the configured roots and every command they contain.
+The returned source descriptors, parsed JSON values, and snapshot collections are frozen. Absent optional files are ignored; other read or parse failures are retained per source. Bridges parse and merge one snapshot before running any command, so edits made while a serial event is executing apply to the next event. This helper performs no watcher, trust, hash, or approval operation; automatic discovery therefore requires the deployment to trust the configured roots and every command they contain. Approval of the workspace files found along a repository chain is a separate record: the Claude-Code bridge admits such a source only while `isHookFileApproved` holds for its bytes.
 
 ## `hook/*` session events
 

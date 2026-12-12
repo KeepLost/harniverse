@@ -65,7 +65,7 @@ type ApprovalDecision = ApprovalOutcome | AllowedChoice
 
 ## Per-session policy
 
-`ApprovalPolicy` determines what happens before interactive answerers run. `ask` delegates to the composed answerer chain, whose no-answer default is `unavailable`; `never` deterministically returns `rejected` without dispatching any answerer. The effective value is the last `approval/policy` event in the session log, falling back to the service config. `setApprovalPolicy(session, policy)` is the single write path, so replay reconstructs the override.
+`ApprovalPolicy` determines what happens before interactive answerers run. `ask` delegates to the composed answerer chain, whose no-answer default is `unavailable`; `never` deterministically returns `unavailable` without dispatching any answerer, as does a request from an unsupervised session; both are system refusals, and `rejected` stays reserved for a person's decision. The effective value is the last `approval/policy` event in the session log, falling back to the service config. `setApprovalPolicy(session, policy)` is the single write path, so replay reconstructs the override.
 
 ```ts type-equiv
 /**
@@ -74,9 +74,10 @@ type ApprovalDecision = ApprovalOutcome | AllowedChoice
  *
  * - `'ask'` (the default) — delegate to the composed answerers; with none
  *   composed the chain falls through to the fail-closed `'unavailable'`.
- * - `'never'` — never prompt anyone: every ask resolves `'rejected'`
- *   deterministically. The strict headless stance (CI, unattended runs) and
- *   the policy whose outcome is knowable without asking.
+ * - `'never'` — never prompt anyone: every ask resolves the fail-closed
+ *   `'unavailable'` deterministically. The strict headless stance (CI,
+ *   unattended runs) and the policy whose outcome is knowable without asking.
+ *   `'rejected'` stays reserved for a person's decision, which this is not.
  */
 type ApprovalPolicy = 'ask' | 'never'
 ```
@@ -207,7 +208,7 @@ overrideOf(session: Session): ApprovalPolicy | undefined
 
 Types: [Agent](core.md) · [Session](session.md)
 
-Source: [`packages/interaction/user-approval/src/index.ts:211`](../../packages/interaction/user-approval/src/index.ts)
+Source: [`packages/interaction/user-approval/src/index.ts:212`](../../packages/interaction/user-approval/src/index.ts)
 
 <a id="approval-events"></a>
 

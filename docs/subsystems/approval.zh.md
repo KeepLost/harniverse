@@ -65,7 +65,7 @@ type ApprovalDecision = ApprovalOutcome | AllowedChoice
 
 ## 按会话策略
 
-`ApprovalPolicy` 决定在交互式应答者运行之前发生什么。`ask` 委托给组合的应答者链，链的无应答默认值为 `unavailable`；`never` 确定性地返回 `rejected`，不分发任何应答者。生效值为会话日志中最后一条 `approval/policy` 事件，回退到服务配置。`setApprovalPolicy(session, policy)` 是唯一的写入路径，因此回放能重建覆盖值。
+`ApprovalPolicy` 决定在交互式应答者运行之前发生什么。`ask` 委托给组合的应答者链，链的无应答默认值为 `unavailable`；`never` 确定性地返回 `unavailable`，不分发任何应答者，unsupervised 会话发起的请求也一样；两者都是系统拒绝，`rejected` 只留给人的决定。生效值为会话日志中最后一条 `approval/policy` 事件，回退到服务配置。`setApprovalPolicy(session, policy)` 是唯一的写入路径，因此回放能重建覆盖值。
 
 ```ts type-equiv
 /**
@@ -74,9 +74,10 @@ type ApprovalDecision = ApprovalOutcome | AllowedChoice
  *
  * - `'ask'` (the default) — delegate to the composed answerers; with none
  *   composed the chain falls through to the fail-closed `'unavailable'`.
- * - `'never'` — never prompt anyone: every ask resolves `'rejected'`
- *   deterministically. The strict headless stance (CI, unattended runs) and
- *   the policy whose outcome is knowable without asking.
+ * - `'never'` — never prompt anyone: every ask resolves the fail-closed
+ *   `'unavailable'` deterministically. The strict headless stance (CI,
+ *   unattended runs) and the policy whose outcome is knowable without asking.
+ *   `'rejected'` stays reserved for a person's decision, which this is not.
  */
 type ApprovalPolicy = 'ask' | 'never'
 ```
@@ -207,7 +208,7 @@ overrideOf(session: Session): ApprovalPolicy | undefined
 
 Types: [Agent](core.md) · [Session](session.md)
 
-Source: [`packages/interaction/user-approval/src/index.ts:211`](../../packages/interaction/user-approval/src/index.ts)
+Source: [`packages/interaction/user-approval/src/index.ts:212`](../../packages/interaction/user-approval/src/index.ts)
 
 <a id="approval-events"></a>
 
