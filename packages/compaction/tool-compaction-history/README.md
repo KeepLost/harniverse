@@ -4,7 +4,7 @@ English | [中文](README.zh.md)
 
 Model-facing Consumer for `@deepseek-ai/dsh-compaction-lossless`. It registers `compaction_history_inspect` through `ctx.tools`, scoped to the calling live Session: one tool with four views over the session's committed summary DAG.
 
-The shipped base, standard, code, Cordis, and standalone headless compositions load the tool beside the lossless provider. Custom compositions may omit this Consumer while retaining automatic compression.
+The shipped base and standalone headless compositions load the tool beside the lossless provider. No Agent preset mounts it: `session_search` lists a session's compaction rounds with `event_types: ["compaction/summary"]` and `session_inspect` renders one summary, so the presets carry that reading without a third schema. Custom compositions may omit this Consumer while retaining automatic compression.
 
 ## Configuration
 

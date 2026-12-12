@@ -35,16 +35,15 @@ This table connects model-visible tool names to the plugin package and service s
 | `@deepseek-ai/dsh-tool-compaction-history` | `compaction_history_inspect` | `ctx.tools`, `ctx.systemPrompt`, `ctx.compactionHistory`, `a calling Agent for Session identity` | `tool/call`, `tool/result` | - | The shipped tools search only committed summary checkpoints in the calling live Session. Expansion output treats recovered history as untrusted and applies configured depth and deterministic token-estimate caps. |
 | `@deepseek-ai/dsh-tool-result-artifacts` | `artifact_read` | `ctx.tools`, `ctx.spillStore` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-tool-skill` | `skill` | `ctx.tools`, `ctx.agents`, `ctx.skills` | `tool/call`, `tool/result`, `user/message replacement catalogs via agent.inject()` | - | - |
-| `@deepseek-ai/dsh-tool-hooks` | `hook_add`, `hook_list`, `hook_remove` | `ctx.tools`, `a calling Agent for the session workspace` | `tool/call`, `tool/result` | - | The workspace hook tools manage the Claude-Code-dialect project file the hooks bridge re-reads at every event, so installs and removals apply mid-session from the next matching event while the model sees only plain names, events, matchers, and a simple JSON action contract. |
+| `@deepseek-ai/dsh-tool-hooks` | `hook_add`, `hook_list`, `hook_remove` | `ctx.tools`, `ctx.hookExecutor (published by @deepseek-ai/dsh-hooks-claude-code)`, `a calling Agent for the session workspace` | `tool/call`, `tool/result` | - | The hook tools wait for `ctx.hookExecutor`, which the Claude-Code bridge publishes, so a composition never offers hooks that would not run. Hooks can be added or removed only in a supervised session, and a file the tools rewrite keeps running only when it was already approved by the user or absent. |
 | `@deepseek-ai/dsh-tool-session-delivery` | `session_create`, `session_message`, `session_unload` | `ctx.tools`, `ctx.sessionDelivery`, `a calling Agent` | `tool/call`, `tool/result`, `target user/message through the selected Provider` | - | The tool confirms inbox acceptance only and never waits for target completion or a reply. |
-| `@deepseek-ai/dsh-tool-session-query` | `session_find`, `session_inspect`, `session_search` | `ctx.tools`, `ctx.systemPrompt`, `ctx.sessionQuery`, `a calling Agent for caller identity` | `tool/call`, `tool/result` | - | The read-only tools separate title/time discovery, content matches, unified session inspection, current-message tails, and complete raw-log reads while hiding provider cursors and binding exact observations to opaque session ids. |
+| `@deepseek-ai/dsh-tool-session-query` | `session_inspect`, `session_search` | `ctx.tools`, `ctx.systemPrompt`, `ctx.sessionQuery`, `a calling Agent for caller identity` | `tool/call`, `tool/result` | - | The two read-only tools list sessions by title and time, search session content, and read one session through a unified view while hiding provider cursors and binding exact observations to opaque session ids. |
 | `@deepseek-ai/dsh-tool-subagent` | `child_profile_define`, `child_profile_list`, `subagent` | `ctx.tools`, `ctx.subagents`, `ctx.systemPrompt` | `tool/call`, `tool/result`, `child session events through the chosen provider` | `subagent` | This harvest matches the shipped continuable spawn-backed `subagent` plus its Standard, Code, and Cordis Child Profile management tools. Base omits the profile tools, Minimal omits delegation, and custom compositions may load provider-bound instances under distinct names. |
 | `@deepseek-ai/dsh-tool-subagent-oar` | `subagent_oar` | `ctx.tools`, `ctx.subagents` | `tool/call`, `tool/result`, `child session events through the chosen one-shot provider` | `subagent_oar` | The opt-in external-delegation tool: the runtime enum is the deployment-configured alias table over one-shot providers (typically dsh-subagent-oar instances), and the run settles inside the call through the legacy one-shot seam. |
 | `@deepseek-ai/dsh-tool-subagent-control` | `interrupt_agent`, `list_agents`, `send_message`, `subagent_history` | `ctx.tools`, `ctx.subagents`, `ctx.agents and ctx.sessionProjections (list_agents only)` | `tool/call`, `tool/result`, `child session events through ctx.subagents` | - | The globally named control tools over continuable background subagents: provider-bound `tool-subagent` instances register distinct delegation tools, while this package registers `send_message` and `interrupt_agent` once, plus `list_agents` from its separately loaded `/list-agents` plugin (whose catalog rows use the sessionProjections and live Agent registries). |
 | `@deepseek-ai/dsh-tool-subagent-report` | `report` | `ctx.subagents`, `ctx.systemPrompt`, `a live continuable in-process child Agent` | `tool/call`, `tool/result`, `a user-role message in the direct parent session` | - | Registered per continuable in-process child rather than globally, so this schema is visible only inside such a child and survives its global `toolFilter`. The same contribution installs the child-scoped `tool:report` prompt section, which this catalog does not render. The parent-facing `send_message` tool is installed independently. |
 | `@deepseek-ai/dsh-tool-jobs` | `job_kill`, `job_list`, `job_output` | `ctx.tools`, `ctx.jobs`, `ctx.systemPrompt` | `tool/call`, `tool/result`, `user/message via agent.inject() for background completion notices` | - | The kind-agnostic shell/terminal background-job controller: background bash commands, PowerShell commands, and PTY sends are read, listed, and killed through the same three tools. Subagent Sessions use the separate Session/Invocation controls and never enter this registry. Loading the plugin attaches the controller that arms producers' `ctx.jobs.start()`. |
 | `@deepseek-ai/dsh-tool-todo` | `todo_write` | `ctx.tools`, `owning Agent session` | `tool/call`, `todo/write`, `tool/result` | - | todo_write is session-owned state; UIs render the latest todo/write event as a checklist. `allowParallelInProgress` is required with no default, so the catalog states its choice: `true`, whose description invites several `in_progress` items. A deployment choosing `false` receives the same tool with a description asking for exactly one active task. |
-| `@deepseek-ai/dsh-tool-worktree` | `create_worktree` | `ctx.tools`, `ctx.worktrees`, `a calling Agent session` | `tool/call`, `working-directory/change through the entered checkout`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-tool-peer` | `peer` | `ctx.tools`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | peer is the model-facing consumer of the pairing channel: it resolves a target the home paired, delivers the prompt through peer/delegate or peer/followup within a bounded settlement budget, and renders the settled reply naming the session id; a turn still running reports continuation guidance, and reachability stays the pairing boundary itself. |
 | `@deepseek-ai/dsh-tool-workflow` | `workflow` | `ctx.tools`, `ctx.workflowEngine`, `ctx.systemPrompt`, `a calling Agent (exec.agent parents the script children)` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-tool-present` | `present` | `ctx.tools`, `ctx.fs`, `ctx.sessionProjections`, `a calling Agent (exec.agent) with an open turn and a workspace` | `tool/call`, `deliverables/presented`, `tool/result` | - | present is the deliverable declaration seam: a successful call appends deliverables/presented to the owning session, which UIs fold per turn. The schema stays fixed regardless of maxFiles; the bound only moves the execute-time acceptance range. |
@@ -189,7 +188,7 @@ exit_plan_mode stays in the model-facing schema while planning is inactive so tr
 
 ### `bash`
 
-Execute a bash command (`bash -c`) and return its stdout/stderr. Each call runs in a fresh shell: no state (cwd, variables, functions) persists between calls — pass `workdir` instead of using `cd`. Use the smallest valid argument object: send required fields and only optional fields that change this call; omit `workdir` for the session workspace, `run_in_background` for foreground calls, and `timeoutMs` when the default is sufficient; never send empty-string placeholders. Non-zero exits are reported as `[exit code: N]`. Current harness environment facts are exposed through managed `$DSH_*` variables; inspect them when needed. Commands may run under a file sandbox; a blocked file operation is reported as `[sandbox: file access denied under <mode> mode]` — a policy denial, not a bug in the command; do not retry another way. Long output is truncated to its tail; the full output is saved to a file whose path is reported when available. Before any delete or move, verify that the resolved absolute target path is the intended one; never run it against a computed path you have not checked. An unset variable expands to an empty string, so guard variables in such paths with `${VAR:?}`. Set `run_in_background: true` for long-running commands: the call returns a job id immediately; read its output with `job_output` and stop it with `job_kill`.
+Execute a bash command (`bash -c`) and return its stdout/stderr. Each call runs in a fresh shell: no state (cwd, variables, functions) persists between calls — pass `workdir` instead of using `cd`. Use the smallest valid argument object: send required fields and only optional fields that change this call; omit `workdir` for the session workspace, `run_in_background` for foreground calls, and `timeoutMs` only for commands expected to finish within the 60000 ms default; never send empty-string placeholders. Non-zero exits are reported as `[exit code: N]`. Current harness environment facts are exposed through managed `$DSH_*` variables; inspect them when needed. Commands may run under a file sandbox; a blocked file operation is reported as `[sandbox: file access denied under <mode> mode]` — a policy denial, not a bug in the command; do not retry another way. Long output is truncated to its tail; the full output is saved to a file whose path is reported when available. Before any delete or move, verify that the resolved absolute target path is the intended one; never run it against a computed path you have not checked. An unset variable expands to an empty string, so guard variables in such paths with `${VAR:?}`. Foreground calls default to 60000 ms and accept any positive `timeoutMs` up to 600000 ms (higher values are capped). Without `timeoutMs`, a command that exceeds the default limit is killed and the result reports a timeout; with an explicit `timeoutMs`, an expired command is not killed — it keeps running as a background job and the call returns its job id (collect with `job_output`, stop with `job_kill`). Set `run_in_background: true` for long-running commands with no timeout limit: the call returns a job id immediately; read its output with `job_output` and stop it with `job_kill`.
 
 ```json
 {
@@ -205,7 +204,7 @@ Execute a bash command (`bash -c`) and return its stdout/stderr. Each call runs 
     },
     "timeoutMs": {
       "type": "number",
-      "description": "Timeout in milliseconds. The executor applies its configured default and cap; on expiry the command keeps running as a background job and this call returns its job id (unless promoteOnTimeout is disabled, which kills it)."
+      "description": "Foreground timeout in milliseconds (defaults to 60000 ms; at most 600000 ms; higher values are capped). Without timeoutMs, the command is killed at the default limit and the result reports a timeout; with an explicit timeoutMs, the command is not killed on expiry — it keeps running as a background job and the call returns its job id (collect with job_output, stop with job_kill). Pass any positive number up to 600000 ms for a custom limit, or set run_in_background: true for no limit."
     },
     "workdir": {
       "type": "string",
@@ -233,7 +232,7 @@ The bash tool is the model-facing consumer of the bash executor seam. A `run_in_
 
 ### `pwsh`
 
-Execute a PowerShell command (`pwsh -Command`) and return its stdout/stderr. Each call runs in a fresh pwsh process: no state (cwd, variables, functions) persists between calls — pass `workdir` instead of using `cd`. Use the smallest valid argument object: send required fields and only optional fields that change this call; omit `workdir` for the session workspace, `run_in_background` for foreground calls, and `timeoutMs` when the default is sufficient; never send empty-string placeholders. Paths use native Windows form (`C:\...`); read environment variables with `$env:NAME`. Non-zero exits are reported as `[exit code: N]`. Current harness environment facts are exposed through managed `$env:DSH_*` variables; inspect them when needed. Commands may run under a file sandbox; a blocked file operation is reported as `[sandbox: file access denied under <mode> mode]` — a policy denial, not a bug in the command; do not retry another way. Long output is truncated to its tail; the full output is saved to a file whose path is reported when available. Before any delete or move, verify that the resolved absolute target path is the intended one; never run it against a computed path you have not checked. Do not assign to automatic variables such as `$HOME`; variable names are case-insensitive, so `$home` is the same read-only variable. On Windows a force-killed command settles as `[exit code: 1]` without a signal marker — treat it as an interruption, not a command failure. Set `run_in_background: true` for long-running commands: the call returns a job id immediately; read its output with `job_output` and stop it with `job_kill`.
+Execute a PowerShell command (`pwsh -Command`) and return its stdout/stderr. Each call runs in a fresh pwsh process: no state (cwd, variables, functions) persists between calls — pass `workdir` instead of using `cd`. Use the smallest valid argument object: send required fields and only optional fields that change this call; omit `workdir` for the session workspace, `run_in_background` for foreground calls, and `timeoutMs` only for commands expected to finish within the 60000 ms default; never send empty-string placeholders. Paths use native Windows form (`C:\...`); read environment variables with `$env:NAME`. Non-zero exits are reported as `[exit code: N]`. Current harness environment facts are exposed through managed `$env:DSH_*` variables; inspect them when needed. Commands may run under a file sandbox; a blocked file operation is reported as `[sandbox: file access denied under <mode> mode]` — a policy denial, not a bug in the command; do not retry another way. Long output is truncated to its tail; the full output is saved to a file whose path is reported when available. Before any delete or move, verify that the resolved absolute target path is the intended one; never run it against a computed path you have not checked. Do not assign to automatic variables such as `$HOME`; variable names are case-insensitive, so `$home` is the same read-only variable. On Windows a force-killed command settles as `[exit code: 1]` without a signal marker — treat it as an interruption, not a command failure. Foreground calls default to 60000 ms and accept any positive `timeoutMs` up to 600000 ms (higher values are capped). Without `timeoutMs`, a command that exceeds the default limit is killed and the result reports a timeout; with an explicit `timeoutMs`, an expired command is not killed — it keeps running as a background job and the call returns its job id (collect with `job_output`, stop with `job_kill`). Set `run_in_background: true` for long-running commands with no timeout limit: the call returns a job id immediately; read its output with `job_output` and stop it with `job_kill`.
 
 ```json
 {
@@ -249,7 +248,7 @@ Execute a PowerShell command (`pwsh -Command`) and return its stdout/stderr. Eac
     },
     "timeoutMs": {
       "type": "number",
-      "description": "Timeout in milliseconds. The executor applies its configured default and cap, and kills the command on expiry."
+      "description": "Foreground timeout in milliseconds (defaults to 60000 ms; at most 600000 ms; higher values are capped). Without timeoutMs, the command is killed at the default limit and the result reports a timeout; with an explicit timeoutMs, the command is not killed on expiry — it keeps running as a background job and the call returns its job id (collect with job_output, stop with job_kill). Pass any positive number up to 600000 ms for a custom limit, or set run_in_background: true for no limit."
     },
     "workdir": {
       "type": "string",
@@ -1309,7 +1308,7 @@ A fixed foreground workflow starts one fresh structured child per round; the mod
 
 ### `context_compact`
 
-Compact older conversation history while retaining recent context. Use after detailed prior context is no longer needed.
+Compact older conversation history while retaining recent context, replacing the compacted messages with a summary. Use after detailed prior context is no longer needed. Without from and to, policy keeps a recent tail and compacts everything before it; pass outline: true first to choose a span yourself.
 
 ```json
 {
@@ -1317,20 +1316,21 @@ Compact older conversation history while retaining recent context. Use after det
   "properties": {
     "reason": {
       "type": "string",
-      "description": "Briefly explain why older context can be condensed now."
+      "description": "Briefly explain why older context can be condensed now. Required unless outline is true."
     },
     "from": {
       "type": "number",
-      "description": "First message to compact, as a 1-based position from the oldest retained message. Omit both positions to let policy choose the span."
+      "description": "First position to compact, as an outline lists them: 1-based from the oldest retained message. Provide from and to together; omit both to let policy choose the span."
     },
     "to": {
       "type": "number",
-      "description": "Last message to compact, inclusive, in the same positioning. The span must end before the current turn; boundaries snap to keep tool calls paired."
+      "description": "Last position to compact, inclusive. The span must end before the current turn; boundaries snap to keep tool calls paired."
+    },
+    "outline": {
+      "type": "boolean",
+      "description": "Set to list the compactable positions by their opening messages instead of compacting. Read it before choosing from and to; positions shift after every compaction."
     }
-  },
-  "required": [
-    "reason"
-  ]
+  }
 }
 ```
 
@@ -1472,7 +1472,7 @@ Source: [`packages/skill/tool-skill/src/index.ts`](../packages/skill/tool-skill/
 
 ### `hook_add`
 
-Install a hook: a shell command that runs automatically at a lifecycle point and can gate, enrich, or observe the agent — for example, ask the user before every bash call, or log each web fetch. Scope selects where it lives: session (this conversation, inherited by subagents, supervised mode required), workspace (every session in this directory), or global (every session for this user); the default is session. Takes effect from the next matching event; every run is recorded in the session log. List with hook_list, remove with hook_remove.
+Install a hook: a shell command that runs automatically at a lifecycle point and can gate, enrich, or observe the agent — for example, ask the user before every bash call, or log each web fetch. Scope selects where it lives: session (this conversation, inherited by subagents), workspace (every session in this repository), or global (every session for this user); the default is session. Takes effect from the next matching event. Runs at pre_tool, post_tool, prompt_submit, and stop are recorded in the session log. Hooks can be changed only while the session is supervised: in an unsupervised session the system refuses, because there the hooks constrain the agent. List with hook_list, remove with hook_remove.
 
 ```json
 {
@@ -1497,7 +1497,7 @@ Install a hook: a shell command that runs automatically at a lifecycle point and
     },
     "scope": {
       "type": "string",
-      "description": "Where the hook lives: \"session\" follows only this conversation (inherited by its subagents; changing session hooks requires supervised mode); \"workspace\" is shared by every session opened in this workspace directory; \"global\" is shared by every session for this user. Defaults to \"session\".",
+      "description": "Where the hook lives: \"session\" follows only this conversation and is inherited by its subagents; \"workspace\" is shared by every session in this repository; \"global\" is shared by every session for this user. Defaults to \"session\".",
       "enum": [
         "session",
         "workspace",
@@ -1506,11 +1506,11 @@ Install a hook: a shell command that runs automatically at a lifecycle point and
     },
     "matcher": {
       "type": "string",
-      "description": "Unanchored regex tested against the subject: the tool name (pre_tool/post_tool), the session-start source (\"startup\" or \"resume\"), or the subagent type. Omit to run on everything. Not valid for prompt_submit or stop."
+      "description": "Which calls the hook applies to: the tool name (pre_tool/post_tool) or the session-start source (\"startup\" or \"resume\"). Omit to run on every call. A plain name such as bash, or bash|pwsh, matches that subject exactly; anything else is an unanchored regular expression, such as ^read or ^(bash|pwsh)$. Not valid for prompt_submit, stop, subagent_start, or subagent_stop."
     },
     "command": {
       "type": "string",
-      "description": "Shell command, run in the session workspace with the event details as JSON on stdin: session_id, cwd, hook_event_name, plus tool_name/tool_input/tool_use_id (tool events), prompt (prompt_submit), tool_response (post_tool), or source (session_start). To only observe and log, print nothing or plain text. To act, exit 0 and print one JSON object: {\"action\":\"deny\",\"reason\":\"why\"} blocks the call or prompt; {\"action\":\"ask\",\"reason\":\"why\"} asks the user to approve first (pre_tool only); {\"action\":\"allow\"} permits it (pre_tool only); {\"context\":\"text\"} injects text into the conversation (session_start, prompt_submit, post_tool). A non-zero exit also blocks, with stderr as the reason."
+      "description": "Shell command, run in the session workspace with the event details as JSON on stdin: session_id, cwd, hook_event_name (the event name you passed, such as pre_tool), plus tool_name/tool_input/tool_use_id (tool events), prompt (prompt_submit), tool_response (post_tool), or source (session_start). To only observe and log, print nothing or plain text. To act, exit 0 and print one JSON object: {\"action\":\"deny\",\"reason\":\"why\"} blocks the call or prompt; {\"action\":\"ask\",\"reason\":\"why\"} asks the user to approve first (pre_tool only); {\"action\":\"allow\"} permits it (pre_tool only); {\"context\":\"text\"} injects text into the conversation (session_start, prompt_submit, post_tool). Exiting with code 2 also blocks, with stderr as the reason; any other non-zero exit is a non-blocking error."
     },
     "timeout_seconds": {
       "type": "number",
@@ -1529,7 +1529,7 @@ Source: [`packages/hooks/tool-hooks/src/index.ts`](../packages/hooks/tool-hooks/
 
 ### `hook_list`
 
-List every hook by scope — session (this conversation; 'changeable' reports whether supervised mode allows changes), workspace, and global. Names shaped like 'pre_tool#1' are hand-written file entries the tools did not install; remove and reinstall them to manage them through the tools.
+List every hook by scope — session (this conversation; 'changeable' reports whether the session is supervised), workspace, and global. Names shaped like 'pre_tool#1' are hand-written file entries the tools did not install. A workspace scope whose 'approved' is false does not run until the user approves it with /hooks approve.
 
 ```json
 {
@@ -1542,7 +1542,7 @@ Source: [`packages/hooks/tool-hooks/src/index.ts`](../packages/hooks/tool-hooks/
 
 ### `hook_remove`
 
-Remove one hook by the name hook_list shows, within one scope (default session; session removal requires supervised mode). Takes effect from the next matching event; an already-running invocation is unaffected.
+Remove one hook by the name hook_list shows, within one scope (default session). Takes effect from the next matching event; an already-running invocation is unaffected. Hooks can be removed only while the session is supervised.
 
 ```json
 {
@@ -1570,7 +1570,7 @@ Remove one hook by the name hook_list shows, within one scope (default session; 
 
 Source: [`packages/hooks/tool-hooks/src/index.ts`](../packages/hooks/tool-hooks/src/index.ts)
 
-The workspace hook tools manage the Claude-Code-dialect project file the hooks bridge re-reads at every event, so installs and removals apply mid-session from the next matching event while the model sees only plain names, events, matchers, and a simple JSON action contract.
+The hook tools wait for `ctx.hookExecutor`, which the Claude-Code bridge publishes, so a composition never offers hooks that would not run. Hooks can be added or removed only in a supervised session, and a file the tools rewrite keeps running only when it was already approved by the user or absent.
 
 <a id="deepseek-aidsh-tool-session-delivery"></a>
 
@@ -1647,83 +1647,9 @@ The tool confirms inbox acceptance only and never waits for target completion or
 
 ## `@deepseek-ai/dsh-tool-session-query`
 
-### `session_find`
-
-Find prior sessions by current title, creation time, or raw-event activity time. Returns session metadata only — no matched content or snippets. Start here when you know when a session happened or what it is titled, not the words inside it.
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "title": {
-      "type": "string",
-      "description": "Optional literal full-text query over current session titles only."
-    },
-    "cwd": {
-      "oneOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "Optional exact cwd filter. Omit to find sessions from every cwd; use null for sessions without a cwd."
-    },
-    "session_ids": {
-      "type": "array",
-      "description": "Optional session ids to include.",
-      "items": {
-        "type": "string"
-      }
-    },
-    "created_at_from": {
-      "type": "string",
-      "description": "Inclusive timezone-qualified ISO 8601 creation-time lower bound."
-    },
-    "created_at_to": {
-      "type": "string",
-      "description": "Inclusive timezone-qualified ISO 8601 creation-time upper bound."
-    },
-    "active_at_from": {
-      "type": "string",
-      "description": "Inclusive lower bound requiring at least one raw event at or after this time."
-    },
-    "active_at_to": {
-      "type": "string",
-      "description": "Inclusive upper bound requiring at least one raw event at or before this time."
-    },
-    "parent_session_ids": {
-      "type": "array",
-      "description": "Optional direct parent session ids.",
-      "items": {
-        "type": "string"
-      }
-    },
-    "include_root_sessions": {
-      "type": "boolean",
-      "description": "Include sessions with no parent in the parent filter."
-    },
-    "availability": {
-      "type": "array",
-      "description": "Require at least one selected source availability.",
-      "items": {
-        "type": "string",
-        "enum": [
-          "live",
-          "persisted"
-        ]
-      }
-    }
-  }
-}
-```
-
-Source: [`packages/session-query/tool-session-query/src/index.ts`](../packages/session-query/tool-session-query/src/index.ts)
-
 ### `session_inspect`
 
-Read one authorized session through a unified view: summary status, folded messages, raw history, one event, or lineage. Compacted turns are absent from the messages view — read history or lineage for them. Never resumes a cold session.
+Read one authorized session through a unified view: summary status, folded messages, raw history, one event, or lineage. Compacted turns are absent from the messages view — read history or lineage for them. A compaction summary read on its own renders as its text and the span it covers. Never resumes a cold session.
 
 ```json
 {
@@ -1735,7 +1661,7 @@ Read one authorized session through a unified view: summary status, folded messa
     },
     "view": {
       "type": "string",
-      "description": "View to inspect: summary status, folded messages, raw history, one event, or lineage.",
+      "description": "View to inspect: summary status, folded messages, raw history, one event, or lineage (which round replaced an event).",
       "enum": [
         "summary",
         "messages",
@@ -1750,7 +1676,7 @@ Read one authorized session through a unified view: summary status, folded messa
     },
     "seq": {
       "type": "integer",
-      "description": "Required for event; optional for lineage to select one event's replacement and source relationships. Omit for Session lineage."
+      "description": "Required for event; optional for lineage to name the round that replaced this event and the sources it cites. Omit for Session lineage."
     },
     "before": {
       "type": "integer",
@@ -1771,7 +1697,7 @@ Source: [`packages/session-query/tool-session-query/src/index.ts`](../packages/s
 
 ### `session_search`
 
-Search session content and return each session's strongest matching event with seq and snippet. Pass exactly one session_id to return every matching event in that session instead, including the current session up to the previous step. Compacted turns stay searchable; CJK sub-words match.
+Search session content and return each session's strongest matching event with seq and snippet. Pass exactly one session_ids entry ("current" names this session) to return every matching event in that session instead, the current session up to the previous step; with that one session, omit query to list events by type, sequence, or time. Pass title, or neither, to list sessions by current title, creation time, or activity window instead. Compacted turns stay searchable; CJK sub-words and camel-case identifier parts match.
 
 ```json
 {
@@ -1779,7 +1705,18 @@ Search session content and return each session's strongest matching event with s
   "properties": {
     "query": {
       "type": "string",
-      "description": "Full-text query over session content; matches sub-word CJK terms and unordered term combinations."
+      "description": "Full-text terms over session content; every term must appear in one event, in any order. Omit to list by the filters instead."
+    },
+    "title": {
+      "type": "string",
+      "description": "Full-text terms over current session titles. Lists session metadata only; not combinable with query or with exactly one session_ids entry."
+    },
+    "session_ids": {
+      "type": "array",
+      "description": "Optional session ids to restrict the search; the literal \"current\" names this session. Exactly one id lists every matching event of that session (the current session stops before the active step); several ids or none return each session's strongest match.",
+      "items": {
+        "type": "string"
+      }
     },
     "cwd": {
       "oneOf": [
@@ -1792,13 +1729,6 @@ Search session content and return each session's strongest matching event with s
       ],
       "description": "Optional exact cwd filter. Omit to search all sessions; use null for sessions without a cwd."
     },
-    "session_ids": {
-      "type": "array",
-      "description": "Optional session ids to restrict the search. Exactly one id returns every matching event in that session (the current session is allowed and stops before the active step); several ids or none return each session's strongest match.",
-      "items": {
-        "type": "string"
-      }
-    },
     "created_at_from": {
       "type": "string",
       "description": "Inclusive timezone-qualified ISO 8601 creation-time lower bound."
@@ -1806,6 +1736,14 @@ Search session content and return each session's strongest matching event with s
     "created_at_to": {
       "type": "string",
       "description": "Inclusive timezone-qualified ISO 8601 creation-time upper bound."
+    },
+    "active_at_from": {
+      "type": "string",
+      "description": "Inclusive lower bound requiring at least one raw event of the session at or after this time."
+    },
+    "active_at_to": {
+      "type": "string",
+      "description": "Inclusive upper bound requiring at least one raw event of the session at or before this time."
     },
     "parent_session_ids": {
       "type": "array",
@@ -1864,16 +1802,13 @@ Search session content and return each session's strongest matching event with s
         ]
       }
     }
-  },
-  "required": [
-    "query"
-  ]
+  }
 }
 ```
 
 Source: [`packages/session-query/tool-session-query/src/index.ts`](../packages/session-query/tool-session-query/src/index.ts)
 
-The read-only tools separate title/time discovery, content matches, unified session inspection, current-message tails, and complete raw-log reads while hiding provider cursors and binding exact observations to opaque session ids.
+The two read-only tools list sessions by title and time, search session content, and read one session through a unified view while hiding provider cursors and binding exact observations to opaque session ids.
 
 <a id="deepseek-aidsh-tool-subagent"></a>
 
@@ -2307,32 +2242,6 @@ Record and update a structured task list for the current work. Send the ENTIRE l
 Source: [`packages/todo/tool-todo/src/index.ts`](../packages/todo/tool-todo/src/index.ts)
 
 todo_write is session-owned state; UIs render the latest todo/write event as a checklist. `allowParallelInProgress` is required with no default, so the catalog states its choice: `true`, whose description invites several `in_progress` items. A deployment choosing `false` receives the same tool with a description asking for exactly one active task.
-
-<a id="deepseek-aidsh-tool-worktree"></a>
-
-## `@deepseek-ai/dsh-tool-worktree`
-
-### `create_worktree`
-
-Create a new Git branch and worktree from a local commit, branch, or tag, then change this session's working directory to it. Defaults to HEAD and a generated name. Uncommitted files stay in the source checkout. Existing names fail. To leave, change the directory back with your shell; the checkout and branch remain.
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "name": {
-      "type": "string",
-      "description": "New branch name, also used as the checkout directory. Omit to generate a unique name."
-    },
-    "from": {
-      "type": "string",
-      "description": "Local commit, branch, or tag to start from. Defaults to HEAD; no fetch is performed."
-    }
-  }
-}
-```
-
-Source: [`packages/workspace/tool-worktree/src/index.ts`](../packages/workspace/tool-worktree/src/index.ts)
 
 <a id="deepseek-aidsh-tool-peer"></a>
 

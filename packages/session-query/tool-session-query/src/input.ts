@@ -37,22 +37,25 @@ export interface SessionInspectArgs {
   after?: number
 }
 
-/** Model arguments for full-text search over session event content. */
+/** Literal `session_ids` entry that names the calling session. */
+const CURRENT_SESSION = 'current'
+
+/**
+ * Model arguments for one search over sessions and their events. `query`
+ * searches event content, `title` searches current session titles, and
+ * neither lists sessions by their metadata.
+ */
 export interface SessionSearchArgs extends SessionFilterArgs {
-  query: string
+  query?: string
+  title?: string
+  active_at_from?: string
+  active_at_to?: string
   event_seq_from?: number
   event_seq_to?: number
   event_time_from?: string
   event_time_to?: string
   event_types?: string[]
   event_surfaces?: SessionEventSurface[]
-}
-
-/** Model arguments for current-title, metadata, and activity discovery. */
-export interface SessionFindArgs extends SessionFilterArgs {
-  title?: string
-  active_at_from?: string
-  active_at_to?: string
 }
 
 interface EventFilterInput {
@@ -65,18 +68,27 @@ interface EventFilterInput {
 }
 
 const sessionSearchParameters = {
-  query: { type: 'string', required: true, description: 'Full-text query over session content; matches sub-word CJK terms and unordered term combinations.' },
-  cwd: {
-    oneOf: [{ type: 'string' }, { type: 'null' }],
-    description: 'Optional exact cwd filter. Omit to search all sessions; use null for sessions without a cwd.',
+  query: {
+    type: 'string',
+    description: 'Full-text terms over session content; every term must appear in one event, in any order. Omit to list by the filters instead.',
+  },
+  title: {
+    type: 'string',
+    description: 'Full-text terms over current session titles. Lists session metadata only; not combinable with query or with exactly one session_ids entry.',
   },
   session_ids: {
     type: 'array',
     items: { type: 'string' },
-    description: 'Optional session ids to restrict the search. Exactly one id returns every matching event in that session (the current session is allowed and stops before the active step); several ids or none return each session\'s strongest match.',
+    description: 'Optional session ids to restrict the search; the literal "current" names this session. Exactly one id lists every matching event of that session (the current session stops before the active step); several ids or none return each session\'s strongest match.',
+  },
+  cwd: {
+    oneOf: [{ type: 'string' }, { type: 'null' }],
+    description: 'Optional exact cwd filter. Omit to search all sessions; use null for sessions without a cwd.',
   },
   created_at_from: { type: 'string', description: 'Inclusive timezone-qualified ISO 8601 creation-time lower bound.' },
   created_at_to: { type: 'string', description: 'Inclusive timezone-qualified ISO 8601 creation-time upper bound.' },
+  active_at_from: { type: 'string', description: 'Inclusive lower bound requiring at least one raw event of the session at or after this time.' },
+  active_at_to: { type: 'string', description: 'Inclusive upper bound requiring at least one raw event of the session at or before this time.' },
   parent_session_ids: { type: 'array', items: { type: 'string' }, description: 'Optional direct parent session ids.' },
   include_root_sessions: { type: 'boolean', description: 'Include sessions with no parent in the parent filter.' },
   availability: {
@@ -93,26 +105,6 @@ const sessionSearchParameters = {
     type: 'array',
     items: { type: 'string', enum: ['current', 'shadowed', 'log-only'] },
     description: 'Event surfaces to include.',
-  },
-} as const
-
-const sessionFindParameters = {
-  title: { type: 'string', description: 'Optional literal full-text query over current session titles only.' },
-  cwd: {
-    oneOf: [{ type: 'string' }, { type: 'null' }],
-    description: 'Optional exact cwd filter. Omit to find sessions from every cwd; use null for sessions without a cwd.',
-  },
-  session_ids: { type: 'array', items: { type: 'string' }, description: 'Optional session ids to include.' },
-  created_at_from: { type: 'string', description: 'Inclusive timezone-qualified ISO 8601 creation-time lower bound.' },
-  created_at_to: { type: 'string', description: 'Inclusive timezone-qualified ISO 8601 creation-time upper bound.' },
-  active_at_from: { type: 'string', description: 'Inclusive lower bound requiring at least one raw event at or after this time.' },
-  active_at_to: { type: 'string', description: 'Inclusive upper bound requiring at least one raw event at or before this time.' },
-  parent_session_ids: { type: 'array', items: { type: 'string' }, description: 'Optional direct parent session ids.' },
-  include_root_sessions: { type: 'boolean', description: 'Include sessions with no parent in the parent filter.' },
-  availability: {
-    type: 'array',
-    items: { type: 'string', enum: ['live', 'persisted'] },
-    description: 'Require at least one selected source availability.',
   },
 } as const
 
@@ -136,10 +128,10 @@ const sessionInspectParameters = {
     type: 'string',
     required: true,
     enum: ['summary', 'messages', 'history', 'event', 'lineage'],
-    description: 'View to inspect: summary status, folded messages, raw history, one event, or lineage.',
+    description: 'View to inspect: summary status, folded messages, raw history, one event, or lineage (which round replaced an event).',
   },
   limit: { type: 'integer', description: 'Maximum items for messages/history only. Defaults to 10 for messages and 20 for history; maximum 50.' },
-  seq: { type: 'integer', description: 'Required for event; optional for lineage to select one event\'s replacement and source relationships. Omit for Session lineage.' },
+  seq: { type: 'integer', description: 'Required for event; optional for lineage to name the round that replaced this event and the sources it cites. Omit for Session lineage.' },
   before: { type: 'integer', description: 'For event only, complete raw events before seq; maximum 50.' },
   after: { type: 'integer', description: 'For event only, complete raw events after seq; maximum 50.' },
 } as const
@@ -160,7 +152,9 @@ function buildSessionFilters(args: SessionFilterArgs): SessionResultFilter[] {
   return filters
 }
 
-function buildActivityRange(args: SessionFindArgs): { from?: number; to?: number } | undefined {
+function buildActivityRange(
+  args: Pick<SessionSearchArgs, 'active_at_from' | 'active_at_to'>,
+): { from?: number; to?: number } | undefined {
   return timestampRange('active_at', args.active_at_from, args.active_at_to)
 }
 
@@ -185,6 +179,38 @@ function buildEventFilters(input: EventFilterInput): SessionEventMetadataFilter[
     filters.push({ kind: 'surface', values: input.surfaces })
   }
   return filters
+}
+
+/**
+ * Resolve the calling-session literal and drop duplicate ids.
+ * @param ids - model-supplied session ids, if any.
+ * @param callerId - the calling session's id.
+ * @returns unique ids in first-appearance order, or undefined when none were supplied.
+ */
+function materializeSessionIds(ids: readonly string[] | undefined, callerId: string): string[] | undefined {
+  if (ids === undefined) return undefined
+  assertNonEmptyArray('session_ids', ids)
+  return [...new Set(ids.map(id => id === CURRENT_SESSION ? callerId : id))]
+}
+
+/**
+ * Refuse the term combinations that would make one search mean two things.
+ * @param args - model-supplied search arguments.
+ * @param sessionIds - resolved session ids, if any were supplied.
+ */
+function assertSearchCombination(
+  args: Pick<SessionSearchArgs, 'query' | 'title'>,
+  sessionIds: readonly string[] | undefined,
+): void {
+  if (args.query !== undefined && args.title !== undefined) {
+    throw new SessionQueryError('session_search accepts query or title, not both', 'SESSION_QUERY_INVALID_FILTER')
+  }
+  if (args.title !== undefined && sessionIds?.length === 1) {
+    throw new SessionQueryError(
+      'session_search title lists sessions and cannot be combined with exactly one session_ids entry',
+      'SESSION_QUERY_INVALID_FILTER',
+    )
+  }
 }
 
 function normalizeQuery(value: string): string {
@@ -360,12 +386,13 @@ function assertNonEmptyArray(name: string, values: readonly unknown[]): void {
 /** Model schemas and model-owned value normalization shared by tool operations. */
 export const toolInput = {
   sessionSearchParameters,
-  sessionFindParameters,
   targetSessionParameter,
   messageTailParameters,
   logTailParameters,
   sessionInspectParameters,
   buildSessionFilters,
+  materializeSessionIds,
+  assertSearchCombination,
   buildActivityRange,
   materializeParentSessionIds,
   buildEventFilters,

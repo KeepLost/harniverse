@@ -670,7 +670,7 @@ describe('sandbox escalation through ctx.approval', () => {
 
     const withService = await setupSandboxed(true)
     expect(text(await call(withService.ctx, 'pwsh', escalate))).toContain('no agent to route')
-    expect(text(await call(withService.ctx, 'pwsh', escalate, sandboxAgent()))).toContain('no approval channel')
+    expect(text(await call(withService.ctx, 'pwsh', escalate, sandboxAgent()))).toContain('was blocked by the system')
   })
 
   it.each([
@@ -804,6 +804,69 @@ describe('background execution through the job runtime', () => {
     await call(ctx, 'job_output', { job_id: 'pwsh-1', wait: true }, agent) // await settlement — no orphan
   })
 
+  it('promotes an expired explicit timeout to a background pwsh job instead of killing it', async () => {
+    const { ctx, bash } = await setupWithTasks()
+    bash.backgroundHandler = () => killableProcess()
+    const started = await call(ctx, 'pwsh', { command: 'Start-Sleep -Seconds 60', description: 'test command', timeoutMs: 20 })
+    expect(started.isError).toBe(false)
+    if (started.isError) throw new Error('expected promotable success')
+    expect(started.value).toEqual({ kind: 'timeout-background', jobId: 'pwsh-1', timeoutMs: 20 })
+    expect(text(started)).toBe('timed out after 20ms; the command keeps running as background job pwsh-1')
+
+    const killed = await call(ctx, 'job_kill', { job_id: 'pwsh-1' })
+    expect(killed.isError).toBe(false)
+    const final = await call(ctx, 'job_output', { job_id: 'pwsh-1', wait: true })
+    expect(text(final)).toContain('[status: killed, signal: SIGTERM]')
+  })
+
+  it('kills on timeout when promoteOnTimeout is disabled', async () => {
+    const { ctx, bash } = await setupWithTasks({ promoteOnTimeout: false })
+    bash.handler = spec => runResult('', { timedOut: true, exitCode: 1, timeoutMs: spec.timeoutMs })
+    const result = await call(ctx, 'pwsh', { command: 'Start-Sleep -Seconds 60', description: 'test command', timeoutMs: 100 })
+    expect(result.isError).toBe(false)
+    expect(text(result)).toContain('[timed out after 100ms]')
+    expect(bash.startCalls).toBe(0)
+  })
+
+  it('kills on timeout when timeoutMs is omitted or when no job runtime is mounted', async () => {
+    const withTasks = await setupWithTasks()
+    withTasks.bash.handler = spec => runResult('', { timedOut: true, exitCode: 1, timeoutMs: spec.timeoutMs })
+    const omitted = await call(withTasks.ctx, 'pwsh', { command: 'Start-Sleep -Seconds 60', description: 'test command' })
+    expect(omitted.isError).toBe(false)
+    expect(text(omitted)).toContain('[timed out after 60000ms]')
+    expect(withTasks.bash.startCalls).toBe(0)
+
+    const noJobs = await setup()
+    noJobs.bash.handler = spec => runResult('', { timedOut: true, exitCode: 1, timeoutMs: spec.timeoutMs })
+    const unpromoted = await call(noJobs.ctx, 'pwsh', { command: 'Start-Sleep -Seconds 60', description: 'test command', timeoutMs: 100 })
+    expect(unpromoted.isError).toBe(false)
+    expect(text(unpromoted)).toContain('[timed out after 100ms]')
+    expect(noJobs.bash.startCalls).toBe(0)
+  })
+
+  it('surfaces caller aborts of a promotable run as the structured TOOL_ABORTED error', async () => {
+    const { ctx, bash } = await setupWithTasks()
+    bash.backgroundHandler = (spec) => {
+      const proc = killableProcess()
+      spec.signal?.addEventListener('abort', () => { proc.kill() }, { once: true })
+      return proc
+    }
+    const controller = new AbortController()
+    const pending = ctx.tools.execute({
+      callId: CallId('call-pwsh-promotable-abort'),
+      name: 'pwsh',
+      arguments: { command: 'Start-Sleep -Seconds 60', description: 'test command', timeoutMs: 10_000 },
+      signal: controller.signal,
+    })
+    setTimeout(() => { controller.abort() }, 20)
+    const result = await pending
+    expect(result.isError).toBe(true)
+    expect(result.error).toMatchObject({
+      message: 'tool call aborted',
+      info: { name: 'AbortError', code: TOOL_ABORTED },
+    })
+  })
+
   it('fails loud when the job runtime is not loaded', async () => {
     const { ctx } = await setup() // no LocalJobRegistry / ToolTasks
     const result = await call(ctx, 'pwsh', { command: 'Start-Sleep -Seconds 60', description: 'test command', run_in_background: true })
@@ -854,6 +917,8 @@ describe('background execution through the job runtime', () => {
       .toEqual(['command', 'description', 'timeoutMs', 'workdir'])
     expect(schema.description).toContain('Background execution is not available')
     expect(schema.description).not.toContain('run_in_background')
+    const timeoutDesc = (schema.parameters.properties as Record<string, { description?: string }>)['timeoutMs']?.description ?? ''
+    expect(timeoutDesc).not.toContain('run_in_background')
 
     // Schema omission is advertising; execution must also enforce the opt-out.
     const forced = await call(ctx, 'pwsh', { command: 'Write-Output hi', description: 'test command', run_in_background: true })
@@ -875,6 +940,92 @@ describe('background execution through the job runtime', () => {
     const schema = ctx.tools.schemas()[0]!
     expect(schema.parameters.properties).toHaveProperty('run_in_background')
     expect(schema.description).toContain('job_output')
+  })
+
+  it('states live timeout limits, expiry behavior, and per-call control without naming promoteOnTimeout', async () => {
+    class LimitedFakeBash extends FakeBash {
+      override timeoutLimits() {
+        return { defaultMs: 60_000, maxMs: 600_000 }
+      }
+    }
+    const ctx = new Context()
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(ToolRuntime)
+    await ctx.plugin(BashEnvPlugin)
+    await ctx.plugin(LimitedFakeBash)
+    await ctx.plugin(ToolPwsh)
+
+    const schema = ctx.tools.schemas().find(s => s.name === 'pwsh')!
+    const timeoutDesc = (schema.parameters.properties as Record<string, { description?: string }>)['timeoutMs']?.description ?? ''
+    for (const textBlock of [schema.description, timeoutDesc]) {
+      expect(textBlock).toContain('60000 ms')
+      expect(textBlock).toContain('600000 ms')
+      expect(textBlock).toContain('capped')
+      expect(textBlock).toContain('killed')
+      expect(textBlock).toContain('keeps running as a background job')
+      expect(textBlock).toContain('job_output')
+      expect(textBlock).toContain('job_kill')
+      expect(textBlock).toContain('run_in_background: true')
+      expect(textBlock).not.toContain('promoteOnTimeout')
+    }
+    expect(schema.description).toContain('only for commands expected to finish within the 60000 ms default')
+    expect(schema.description).not.toContain('when the default is sufficient')
+    await ctx.fiber.dispose()
+  })
+
+  it('switches expiry wording to kill when promoteOnTimeout is false and falls back cleanly when executor reports no limits', async () => {
+    class CustomLimitedFakeBash extends FakeBash {
+      override timeoutLimits() {
+        return { defaultMs: 30_000, maxMs: 120_000 }
+      }
+    }
+    const killCtx = new Context()
+    await killCtx.plugin(SystemPrompt)
+    await killCtx.plugin(ToolRuntime)
+    await killCtx.plugin(BashEnvPlugin)
+    await killCtx.plugin(CustomLimitedFakeBash)
+    await killCtx.plugin(ToolPwsh, { promoteOnTimeout: false })
+    const killSchema = killCtx.tools.schemas().find(s => s.name === 'pwsh')!
+    const killTimeoutDesc = (killSchema.parameters.properties as Record<string, { description?: string }>)['timeoutMs']?.description ?? ''
+    for (const textBlock of [killSchema.description, killTimeoutDesc]) {
+      expect(textBlock).toContain('30000 ms')
+      expect(textBlock).toContain('120000 ms')
+      expect(textBlock).toContain('is killed and the result reports a timeout')
+      expect(textBlock).not.toContain('keeps running as a background job')
+      expect(textBlock).not.toContain('promoteOnTimeout')
+    }
+    await killCtx.fiber.dispose()
+
+    const { ctx: genericCtx } = await setup()
+    const genericSchema = genericCtx.tools.schemas().find(s => s.name === 'pwsh')!
+    const genericTimeoutDesc = (genericSchema.parameters.properties as Record<string, { description?: string }>)['timeoutMs']?.description ?? ''
+    for (const textBlock of [genericSchema.description, genericTimeoutDesc]) {
+      expect(textBlock).toContain('configured')
+      expect(textBlock).toContain('capped')
+      expect(textBlock).toContain('keeps running as a background job')
+      expect(textBlock).not.toMatch(/\d+ ms/)
+      expect(textBlock).not.toContain('promoteOnTimeout')
+    }
+    expect(genericSchema.description).toContain('within the executor\'s configured default timeout')
+    await genericCtx.fiber.dispose()
+  })
+
+  it('registers with the number-free wording over a stand-in executor that carries no timeoutLimits member', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(ToolRuntime)
+    ctx.provide('shell', {
+      sandboxMode: undefined,
+      resolve() { throw new Error('not executed') },
+      run() { throw new Error('not executed') },
+      start() { throw new Error('not executed') },
+    })
+    await ctx.plugin(BashEnvPlugin)
+    await ctx.plugin(ToolPwsh)
+    const schema = ctx.tools.schemas().find(s => s.name === 'pwsh')!
+    expect(schema.description).toContain("within the executor's configured default timeout")
+    expect(schema.description).not.toMatch(/\d+ ms/)
+    await ctx.fiber.dispose()
   })
 })
 

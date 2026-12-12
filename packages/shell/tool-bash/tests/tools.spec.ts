@@ -404,6 +404,89 @@ describe('bash tool', () => {
     expect(bashSchema.description).toContain('job_output')
   })
 
+  it('states live timeout limits, expiry behavior, and per-call control without naming promoteOnTimeout', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(ToolRuntime)
+    await ctx.plugin(LocalSubprocessRuntime)
+    await ctx.plugin(BashEnvPlugin)
+    await ctx.plugin(LocalBashExecutor, {})
+    await ctx.plugin(ToolBash)
+
+    const schema = ctx.tools.schemas().find(s => s.name === 'bash')!
+    const timeoutDesc = (schema.parameters.properties as Record<string, { description?: string }>)['timeoutMs']?.description ?? ''
+    for (const textBlock of [schema.description, timeoutDesc]) {
+      expect(textBlock).toContain('60000 ms')
+      expect(textBlock).toContain('600000 ms')
+      expect(textBlock).toContain('capped')
+      expect(textBlock).toContain('killed')
+      expect(textBlock).toContain('keeps running as a background job')
+      expect(textBlock).toContain('job_output')
+      expect(textBlock).toContain('job_kill')
+      expect(textBlock).toContain('run_in_background: true')
+      expect(textBlock).not.toContain('promoteOnTimeout')
+    }
+    expect(schema.description).toContain('only for commands expected to finish within the 60000 ms default')
+    expect(schema.description).not.toContain('when the default is sufficient')
+    await ctx.fiber.dispose()
+  })
+
+  it('switches expiry wording to kill when promoteOnTimeout is false and falls back cleanly when executor reports no limits', async () => {
+    const killCtx = new Context()
+    await killCtx.plugin(SystemPrompt)
+    await killCtx.plugin(ToolRuntime)
+    await killCtx.plugin(LocalSubprocessRuntime)
+    await killCtx.plugin(BashEnvPlugin)
+    await killCtx.plugin(LocalBashExecutor, { timeoutMs: 30_000, maxTimeoutMs: 120_000 })
+    await killCtx.plugin(ToolBash, { promoteOnTimeout: false })
+    const killSchema = killCtx.tools.schemas().find(s => s.name === 'bash')!
+    const killTimeoutDesc = (killSchema.parameters.properties as Record<string, { description?: string }>)['timeoutMs']?.description ?? ''
+    for (const textBlock of [killSchema.description, killTimeoutDesc]) {
+      expect(textBlock).toContain('30000 ms')
+      expect(textBlock).toContain('120000 ms')
+      expect(textBlock).toContain('is killed and the result reports a timeout')
+      expect(textBlock).not.toContain('keeps running as a background job')
+      expect(textBlock).not.toContain('promoteOnTimeout')
+    }
+    await killCtx.fiber.dispose()
+
+    const genericCtx = new Context()
+    await genericCtx.plugin(SystemPrompt)
+    await genericCtx.plugin(ToolRuntime)
+    await genericCtx.plugin(CountingStartExecutor)
+    await genericCtx.plugin(BashEnvPlugin)
+    await genericCtx.plugin(ToolBash)
+    const genericSchema = genericCtx.tools.schemas().find(s => s.name === 'bash')!
+    const genericTimeoutDesc = (genericSchema.parameters.properties as Record<string, { description?: string }>)['timeoutMs']?.description ?? ''
+    for (const textBlock of [genericSchema.description, genericTimeoutDesc]) {
+      expect(textBlock).toContain('configured')
+      expect(textBlock).toContain('capped')
+      expect(textBlock).toContain('keeps running as a background job')
+      expect(textBlock).not.toMatch(/\d+ ms/)
+      expect(textBlock).not.toContain('promoteOnTimeout')
+    }
+    expect(genericSchema.description).toContain('within the executor\'s configured default timeout')
+    await genericCtx.fiber.dispose()
+  })
+
+  it('registers with the number-free wording over a stand-in executor that carries no timeoutLimits member', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(ToolRuntime)
+    ctx.provide('shell', {
+      sandboxMode: undefined,
+      resolve() { throw new Error('not executed') },
+      run() { throw new Error('not executed') },
+      start() { throw new Error('not executed') },
+    })
+    await ctx.plugin(BashEnvPlugin)
+    await ctx.plugin(ToolBash)
+    const schema = ctx.tools.schemas().find(s => s.name === 'bash')!
+    expect(schema.description).toContain("within the executor's configured default timeout")
+    expect(schema.description).not.toMatch(/\d+ ms/)
+    await ctx.fiber.dispose()
+  })
+
   it('contributes the exit-code habit as its prompt section (guidance the descriptions cannot carry)', async () => {
     const ctx = await setup()
     ctx.systemPrompt.section({ name: 'test:before-bash', order: 104, text: 'before' })
@@ -633,6 +716,8 @@ describe('background execution through the job runtime', () => {
       .toEqual(['command', 'description', 'timeoutMs', 'workdir'])
     expect(schema.description).toContain('Background execution is not available')
     expect(schema.description).not.toContain('run_in_background')
+    const timeoutDesc = (schema.parameters.properties as Record<string, { description?: string }>)['timeoutMs']?.description ?? ''
+    expect(timeoutDesc).not.toContain('run_in_background')
     // The registry-held definition agrees (schema and capability never disagree).
     const parameters = ctx.tools.get('bash')!.parameters as { properties: Record<string, unknown> }
     expect('run_in_background' in parameters.properties).toBe(false)
@@ -771,7 +856,7 @@ describe('sandbox escalation through the generic task producer', () => {
 
     const withService = await setupSandboxed(true)
     expect(text(await call(withService.ctx, 'bash', escalate))).toContain('no agent to route')
-    expect(text(await call(withService.ctx, 'bash', escalate, sandboxAgent()))).toContain('no approval channel')
+    expect(text(await call(withService.ctx, 'bash', escalate, sandboxAgent()))).toContain('was blocked by the system')
   })
 
   it.each([

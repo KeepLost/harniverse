@@ -21,6 +21,9 @@
       "path": "../bash-sandbox"
     },
     {
+      "path": "../pwsh-local"
+    },
+    {
       "path": "../pwsh-sandbox"
     },
     {

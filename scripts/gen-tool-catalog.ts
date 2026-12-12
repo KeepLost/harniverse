@@ -62,6 +62,7 @@ import * as ToolScheduler from '@deepseek-ai/dsh-tool-scheduler'
 import Lsp from '@deepseek-ai/dsh-lsp'
 import * as ToolLsp from '@deepseek-ai/dsh-tool-lsp'
 import * as ToolSkill from '@deepseek-ai/dsh-tool-skill'
+import { HookExecutor } from '@deepseek-ai/dsh-hook-protocol'
 import * as ToolHooks from '@deepseek-ai/dsh-tool-hooks'
 import * as ToolSessionQuery from '@deepseek-ai/dsh-tool-session-query'
 import SessionDelivery, {
@@ -74,9 +75,8 @@ import SessionDelivery, {
 } from '@deepseek-ai/dsh-session-delivery'
 import * as ToolSessionDelivery from '@deepseek-ai/dsh-tool-session-delivery'
 import * as ToolTasks from '@deepseek-ai/dsh-tool-jobs'
-import { Context, Service } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import * as ToolTodo from '@deepseek-ai/dsh-tool-todo'
-import * as ToolWorktree from '@deepseek-ai/dsh-tool-worktree'
 import * as ToolPresent from '@deepseek-ai/dsh-tool-present'
 import * as ToolResultArtifacts from '@deepseek-ai/dsh-tool-result-artifacts'
 import CompactionEngine from '@deepseek-ai/dsh-compaction'
@@ -265,17 +265,6 @@ export interface ToolPackage {
  * `packages/`). Ordered by package name (the render order); the completeness
  * guard proves it is exhaustive against the on-disk glob.
  */
-
-/** Schema-mount stub: satisfies the worktree seam without executing git. */
-class CatalogWorktrees extends Service {
-  constructor(ctx: Context) {
-    super(ctx, 'worktrees')
-  }
-
-  create(): Promise<{ path: string; branch: string; baseCommit: string; repositoryRoot: string }> {
-    return Promise.resolve({ path: '', branch: '', baseCommit: '', repositoryRoot: '' })
-  }
-}
 
 const TOOL_PACKAGES: ToolPackage[] = [
   {
@@ -586,13 +575,14 @@ const TOOL_PACKAGES: ToolPackage[] = [
     pkg: '@deepseek-ai/dsh-tool-hooks',
     dir: 'tool-hooks',
     source: 'packages/hooks/tool-hooks/src/index.ts',
-    requires: ['ctx.tools', 'a calling Agent for the session workspace'],
+    requires: ['ctx.tools', 'ctx.hookExecutor (published by @deepseek-ai/dsh-hooks-claude-code)', 'a calling Agent for the session workspace'],
     writes: ['tool/call', 'tool/result'],
     async mount(ctx) {
+      await ctx.plugin(HookExecutor, 'claude-code')
       await ctx.plugin(ToolHooks)
     },
     note:
-      'The workspace hook tools manage the Claude-Code-dialect project file the hooks bridge re-reads at every event, so installs and removals apply mid-session from the next matching event while the model sees only plain names, events, matchers, and a simple JSON action contract.',
+      'The hook tools wait for `ctx.hookExecutor`, which the Claude-Code bridge publishes, so a composition never offers hooks that would not run. Hooks can be added or removed only in a supervised session, and a file the tools rewrite keeps running only when it was already approved by the user or absent.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-session-delivery',
@@ -618,7 +608,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
       await ctx.plugin(ToolSessionQuery)
     },
     note:
-       'The read-only tools separate title/time discovery, content matches, unified session inspection, current-message tails, and complete raw-log reads while hiding provider cursors and binding exact observations to opaque session ids.',
+       'The two read-only tools list sessions by title and time, search session content, and read one session through a unified view while hiding provider cursors and binding exact observations to opaque session ids.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-subagent',
@@ -722,17 +712,6 @@ const TOOL_PACKAGES: ToolPackage[] = [
     },
     note:
       'todo_write is session-owned state; UIs render the latest todo/write event as a checklist. `allowParallelInProgress` is required with no default, so the catalog states its choice: `true`, whose description invites several `in_progress` items. A deployment choosing `false` receives the same tool with a description asking for exactly one active task.',
-  },
-  {
-    pkg: '@deepseek-ai/dsh-tool-worktree',
-    dir: 'tool-worktree',
-    source: 'packages/workspace/tool-worktree/src/index.ts',
-    requires: ['ctx.tools', 'ctx.worktrees', 'a calling Agent session'],
-    writes: ['tool/call', 'working-directory/change through the entered checkout', 'tool/result'],
-    async mount(ctx) {
-      await ctx.plugin(CatalogWorktrees)
-      await ctx.plugin(ToolWorktree)
-    },
   },
   {
     pkg: '@deepseek-ai/dsh-tool-peer',

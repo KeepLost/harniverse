@@ -85,8 +85,8 @@ function noticeText(measuredTokens: number, contextWindow: number | undefined): 
     : ` and this model's context window holds at most ${contextWindow} tokens`
   return 'Context notice from the system, not a user message: the conversation is '
     + `~${measuredTokens} tokens${size}. When older spans are no longer needed verbatim, `
-    + 'you can call context_compact on them to reclaim context; there is no need to compact '
-    + 'right away.'
+    + 'you can call context_compact to reclaim context: outline: true lists the positions '
+    + 'and from/to compacts one span; there is no need to compact right away.'
 }
 
 /**

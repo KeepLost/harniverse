@@ -1,6 +1,7 @@
 # Agent Note: Explicit worktree creation
 
 Status: implemented
+Archived: 2026-12-12
 
 English | [中文](2026-10-27-explicit-worktree-creation.zh.md)
 

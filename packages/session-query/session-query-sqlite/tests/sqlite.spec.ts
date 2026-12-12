@@ -797,6 +797,63 @@ describe('SQLite session search', () => {
       sessionFilters: [{ kind: 'id', values: ids }],
     })).rejects.toThrow(expectCode('SESSION_QUERY_INVALID_FILTER'))
   })
+
+  it('matches the parts of a camel-case identifier from either side of the index', async () => {
+    const ctx = await liveContext()
+    const session = ctx.sessions.create(SessionId('camel'))
+    session.append(
+      'user/message',
+      createUserMessage({
+        content: [{
+          type: 'text',
+          text: 'Fixed in renderLoginPage; XMLHttpRequest now calls schedule_create with timeoutMs.',
+        }],
+        source: { kind: 'user' },
+      }),
+      { surfaceOp: 'append' },
+    )
+
+    for (const query of ['render', 'LoginPage', 'renderLoginPage', 'XML', 'Http', 'Request', 'XMLHttpRequest', 'timeout', 'Ms', 'timeoutMs']) {
+      await expect(ctx.sessionQuery.searchEvents({ sessionId: session.id, query }))
+        .resolves.toMatchObject({ items: [{ seq: 0 }] })
+    }
+    // A lower-cased identifier is one token; its parts only exist where the
+    // source carries the humps that split it.
+    await expect(ctx.sessionQuery.searchEvents({ sessionId: session.id, query: 'renderloginpage' }))
+      .resolves.toMatchObject({ items: [] })
+  })
+
+  it('requires every term by default and ranks partial matches under match any', async () => {
+    const ctx = await liveContext()
+    const target = ctx.sessions.create(SessionId('any'), {
+      seed: [
+        ...messageEvents('needle thread', 10),
+        { ...messageEvents('needle only', 11)[0]!, seq: 1 },
+        { ...messageEvents('thread only', 12)[0]!, seq: 2 },
+        { ...messageEvents('neither word', 13)[0]!, seq: 3 },
+      ],
+    })
+
+    ctx.sessions.create(SessionId('partial'), {
+      seed: [
+        ...messageEvents('needle only', 10),
+        { ...messageEvents('thread only', 11)[0]!, seq: 1 },
+      ],
+    })
+    await expect(ctx.sessionQuery.searchEvents({ sessionId: target.id, query: 'needle thread' }))
+      .resolves.toMatchObject({ items: [{ seq: 0 }] })
+    await expect(ctx.sessionQuery.searchEvents({ sessionId: target.id, query: 'needle thread', match: 'any' }))
+      .resolves.toMatchObject({ items: [{ seq: 0 }, { seq: 2 }, { seq: 1 }] })
+    await expect(ctx.sessionQuery.searchSessions({ query: 'needle thread' }))
+      .resolves.toMatchObject({ items: [{ header: { id: target.id } }] })
+    await expect(ctx.sessionQuery.searchSessions({ query: 'needle thread', match: 'any' }))
+      .resolves.toMatchObject({ items: [{ header: { id: target.id } }, { header: { id: SessionId('partial') } }] })
+    await expect(ctx.sessionQuery.searchEvents({
+      sessionId: target.id, query: 'needle', match: 'sometimes' as never,
+    })).rejects.toThrow(expectCode('SESSION_QUERY_INVALID_FILTER'))
+    await expect(ctx.sessionQuery.searchSessions({ query: 'needle', match: 'sometimes' as never }))
+      .rejects.toThrow(expectCode('SESSION_QUERY_INVALID_FILTER'))
+  })
 })
 
 describe('SQLite reconciliation and source lifecycle', () => {

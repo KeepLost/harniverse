@@ -63,6 +63,7 @@ Ralph 插件的 `subagentProvider` 默认为 `spawn`。每次调用前，它要�
 - 工作区成为权威跨 Round 记忆，因此工作者必须检查和验证工作区，而不能信任叙事性交接。
 - 宽裕的 Round 上限允许大量自治工作，而部署配置仍会限制子 agent 数量，并且每次交接始终受大小约束。
 - 提供方路由与可降低的每次运行子 agent 上限成为显式的工作流启动关注点，但不扩展脚本或普通工作流工具集。
+- Agent 预设不再挂载该工具：[工具瘦身](../simplification/2026-12-11-tool-diet-session-search-and-compaction-outline.md) 记录了这次调整，以及覆盖用户点名 Ralph 循环的 `workflow` 指引。base 与 standalone headless 组合仍然加载它。
 
 ## 已知限制与暂缓事项
 

@@ -252,6 +252,32 @@ describe('SQLite query identity and presentation', () => {
     expect(quoteFtsData('say "needle" OR *')).toBe('"say" """needle""" "OR" "*"')
   })
 
+  it('combines terms with OR only under match any and binds the mode into request identity', () => {
+    expect(quoteFtsData('alpha beta', 'any')).toBe('"alpha" OR "beta"')
+    expect(normalizeSessionRequest({ query: 'needle', match: 'any' }, limits)).toMatchObject({ match: 'any' })
+    expect(normalizeEventRequest({ sessionId: SessionId('s'), query: 'needle', match: 'any' }, limits))
+      .toMatchObject({ match: 'any' })
+    expect(normalizeSessionRequest({ query: 'needle' }, limits)).not.toHaveProperty('match')
+    expect(() => normalizeSessionRequest({ query: 'needle', match: 'sometimes' as never }, limits))
+      .toThrow(expectCode('SESSION_QUERY_INVALID_FILTER'))
+    expect(() => normalizeEventRequest({ sessionId: SessionId('s'), query: 'needle', match: 'sometimes' as never }, limits))
+      .toThrow(expectCode('SESSION_QUERY_INVALID_FILTER'))
+
+    const events: NormalizedEventRequest = {
+      kind: 'events', sessionId: SessionId('s'), query: 'needle', limit: 2, filters: [],
+    }
+    expect(requestFingerprint(events)).not.toBe(requestFingerprint({ ...events, match: 'any' }))
+    const sessions: NormalizedSessionRequest = {
+      kind: 'sessions', query: 'needle', limit: 2, sessionFilters: [], eventFilters: [],
+    }
+    expect(requestFingerprint(sessions)).not.toBe(requestFingerprint({ ...sessions, match: 'any' }))
+  })
+
+  it('splits camel-case identifiers into their parts on both sides of the index', () => {
+    expect(ngramFtsText('renderLoginPage XMLHttpRequest v4Pro iOS TODO 登录页面')).toBe('render Login Page XML Http Request v4 Pro i OS TODO 登录 录页 页面')
+    expect(ftsTermList(ngramFtsText('renderLoginPage'))).toEqual(['render', 'Login', 'Page'])
+  })
+
   it('canonicalizes request and filter ordering in both scopes', () => {
     const sessionA: NormalizedSessionRequest = {
       kind: 'sessions',

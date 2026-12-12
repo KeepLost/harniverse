@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { createUserMessage, CallId  } from '@deepseek-ai/dsh-llm'
+import { createAssistantMessage, createUserMessage, CallId } from '@deepseek-ai/dsh-llm'
 import SessionStore, {
   SESSION_FORMAT_VERSION,
   SessionId,
@@ -113,7 +113,7 @@ describe('tool-session-query with the real SQLite provider', () => {
     expect(sessions.content.map(block => block.type === 'text' ? block.text : '').join('\n'))
       .toContain('Best match: seq 0')
 
-    const byTitle = await execute('session_find', {
+    const byTitle = await execute('session_search', {
       title: 'Current persisted discovery title',
     })
     expect(byTitle.isError).toBe(false)
@@ -123,12 +123,12 @@ describe('tool-session-query with the real SQLite provider', () => {
     expect(byTitleText).not.toContain('Best match:')
     expect(byTitleText).not.toContain('Snippet:')
 
-    const staleTitle = await execute('session_find', { title: 'Earlier integration title' })
+    const staleTitle = await execute('session_search', { title: 'Earlier integration title' })
     expect(staleTitle.isError).toBe(false)
     expect(staleTitle.content.map(block => block.type === 'text' ? block.text : '').join('\n'))
       .toBe('No sessions found for the requested discovery filters.')
 
-    const byCreation = await execute('session_find', {
+    const byCreation = await execute('session_search', {
       created_at_from: '1970-01-01T00:00:00.001Z',
       created_at_to: '1970-01-01T00:00:00.001Z',
     })
@@ -136,7 +136,7 @@ describe('tool-session-query with the real SQLite provider', () => {
     expect(byCreation.content.map(block => block.type === 'text' ? block.text : '').join('\n'))
       .toContain('Session persisted')
 
-    const byRawActivity = await execute('session_find', {
+    const byRawActivity = await execute('session_search', {
       active_at_from: '1970-01-01T00:00:00.050Z',
       active_at_to: '1970-01-01T00:00:00.050Z',
     })
@@ -437,4 +437,98 @@ describe('tool-session-query with the real SQLite provider', () => {
     // never reach the model: no duplicated characters, no eaten author spaces.
     expect(text).toContain(`Snippet: ${prose}`)
   })
+  it('folds identifier humps, lists rounds, falls back to partial matches, and names the calling session', { timeout: 20_000 }, async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-tool-session-query-merged-'))
+    temporaryDirectories.push(root)
+    const ctx = new Context()
+    contexts.push(ctx)
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(ToolRuntime)
+    await ctx.plugin(JsonlSessionPersistence, { root, compression: 'none' })
+    await ctx.plugin(SqliteSessionQueryEngine, { path: join(root, 'session-query.db') })
+    await ctx.plugin(ToolSessionQuery)
+
+    const caller = ctx.sessions.create(SessionId('merged'), { meta: { createdAt: 10, cwd: '/work' } })
+    caller.append('turn/start', { turn: 1 })
+    const needle = caller.append(
+      'user/message',
+      createUserMessage({ content: [{ type: 'text', text: 'needle only' }], source: { kind: 'user' } }),
+      { surfaceOp: 'append' },
+    )
+    const reply = caller.append('assistant/message', {
+      turn: 1,
+      step: 1,
+      message: createAssistantMessage({
+        content: [{ type: 'text', text: 'Fixed in renderLoginPage' }],
+        source: { provider: 'p', model: 'm' },
+      }),
+    }, { surfaceOp: 'append' })
+    // One committed round replaces both messages.
+    const compactionId = 'merged-round' as never
+    caller.append('compaction/start', { compactionId, turn: 1 })
+    const summary = caller.append('compaction/summary', {
+      compactionId,
+      summary: [{ type: 'text', text: 'integration summary' }],
+      shadowedRange: { start: needle.seq, end: reply.seq },
+      shadowedSeqs: [needle.seq, reply.seq],
+      shadowedTokenCount: 12,
+      provider: 'p',
+      model: 'm',
+    } as never)
+    caller.append(
+      'user/message',
+      createUserMessage({
+        content: [{ type: 'text', text: 'integration summary' }],
+        source: { kind: 'plugin', plugin: 'compact', compactionId } as never,
+      }),
+      { surfaceOp: { op: 'replace', start: needle.seq, end: reply.seq }, sourceEventSeqs: [needle.seq, summary.seq, reply.seq] },
+    )
+    caller.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    caller.append('turn/start', { turn: 2 })
+    const thread = caller.append(
+      'user/message',
+      createUserMessage({ content: [{ type: 'text', text: 'thread only' }], source: { kind: 'user' } }),
+      { surfaceOp: 'append' },
+    )
+    caller.append('step/start', { turn: 2, step: 1 })
+
+    let call = 0
+    const text = async (name: string, args: unknown): Promise<string> => {
+      const result = await ctx.tools.execute({
+        name,
+        arguments: args,
+        callId: CallId(`merged-${++call}`),
+        signal: new AbortController().signal,
+        agent: fakeAgent(caller),
+      })
+      expect(result.isError).toBe(false)
+      return result.content.map(block => block.type === 'text' ? block.text : '').join('\n')
+    }
+
+    // One hump of the identifier reaches it through the real index.
+    expect(await text('session_search', { session_ids: ['current'], query: 'LoginPage' })).toContain(`1. seq ${reply.seq}`)
+    expect(await text('session_search', { session_ids: ['current'], query: 'renderloginpage' }))
+      .toContain('No prior event matches found.')
+
+    // The calling session lists its round through the literal `current`.
+    const rounds = await text('session_search', { session_ids: ['current'], event_types: ['compaction/summary'] })
+    expect(rounds).toContain(`1. seq ${summary.seq} | compaction/summary | log-only | `)
+    expect(rounds).toContain(`Compaction round: covers seq ${needle.seq}–${reply.seq} (~12 tokens)`)
+    expect(await text('session_inspect', { view: 'event', seq: summary.seq })).toContain(
+      `It covers seq ${needle.seq}–${reply.seq}: 2 events, ~12 tokens. It folds in no earlier round.`,
+    )
+
+    // No event holds both terms: the second pass ranks what holds one of them.
+    const partial = await text('session_search', { session_ids: ['current'], query: 'needle thread' })
+    expect(partial).toContain('No event contains every term of the query')
+    // Ties fall back to the newest event first.
+    expect(partial).toContain(`1. seq ${thread.seq} | `)
+    expect(partial).toContain(`2. seq ${needle.seq} | `)
+
+    // Across sessions the caller is omitted, so its exclusive matches are named.
+    expect(await text('session_search', { query: 'needle thread' }))
+      .toContain('Matches were found only in the current session. Pass session_ids: ["current"] to list its matching events.')
+  })
+
 })

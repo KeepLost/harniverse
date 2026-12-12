@@ -1,45 +1,25 @@
 /**
  * REAL-composition proof: a test-only cordis.yml booted through the vendored Loader mounts the function plugin,
- * directly and through the worktree service that depends on it, and a Session whose header directory is a linked
- * worktree resolves a policy that carries the repository Git directory.
+ * and a Session whose header directory is a linked worktree resolves a policy that carries the repository Git
+ * directory.
  */
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Context, Service } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
-import type { ConfinedArgv, SandboxPolicy, SandboxProvider } from '@deepseek-ai/dsh-sandbox'
 import SandboxPolicyService from '@deepseek-ai/dsh-sandbox-policy'
 import * as SandboxPolicyGit from '@deepseek-ai/dsh-sandbox-policy-git'
 import SessionStore from '@deepseek-ai/dsh-session'
-import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import SystemPrompt, { renderContextSnapshot } from '@deepseek-ai/dsh-system-prompt'
-import WorkingDirectoryService from '@deepseek-ai/dsh-working-directory'
-import WorktreeService from '@deepseek-ai/dsh-worktree'
 import { agentIn, cleanup, scratch, settled, trackReads, worktree } from './harness.ts'
 
 const PLUGIN = '@deepseek-ai/dsh-sandbox-policy-git'
-
-/** Identity sandbox: process confinement depends on the host, so the composition records nothing and runs argv unchanged. */
-class UnconfinedSandbox extends Service implements SandboxProvider {
-  constructor(ctx: Context) {
-    super(ctx, 'sandbox')
-  }
-
-  get sandboxMode(): undefined {
-    return undefined
-  }
-
-  confine(argv: readonly string[], _policy: SandboxPolicy): Promise<ConfinedArgv> {
-    return Promise.resolve({ argv: [...argv], enforcement: 'full', denialSignatures: [], runnerFailureRules: [] })
-  }
-}
 
 let root: string | undefined
 let context: Context | undefined
@@ -53,19 +33,14 @@ afterEach(async () => {
 })
 afterEach(() => { vi.restoreAllMocks() })
 
-/** Modules the two compositions name, keyed by the plugin specifier the Loader imports. */
+/** Modules the composition names, keyed by the plugin specifier the Loader imports. */
 const modules = new Map<string, unknown>([
-  ['sandbox-stub', UnconfinedSandbox],
   [PLUGIN, SandboxPolicyGit],
   ['@deepseek-ai/dsh-agent', AgentRegistry],
   ['@deepseek-ai/dsh-fs-local', LocalFileSystem],
   ['@deepseek-ai/dsh-sandbox-policy', SandboxPolicyService],
   ['@deepseek-ai/dsh-session', SessionStore],
-  ['@deepseek-ai/dsh-session-projection', SessionProjectionRegistry],
-  ['@deepseek-ai/dsh-subprocess-local', LocalSubprocessRuntime],
   ['@deepseek-ai/dsh-system-prompt', SystemPrompt],
-  ['@deepseek-ai/dsh-working-directory', WorkingDirectoryService],
-  ['@deepseek-ai/dsh-worktree', WorktreeService],
 ])
 
 /** Boot a test-only cordis.yml through the real Loader. */
@@ -132,37 +107,6 @@ describe('Loader composition', () => {
     })
     const context = renderContextSnapshot(await ctx.systemPrompt.assemble({ agent, scope: agent }))
     expect(context).toContain(`Additional writable directories: ${JSON.stringify([join(repo, '.git')])}.`)
-  })
-
-  it('is mounted by the worktree service, which a composition names without the plugin', async () => {
-    const { base, repo } = await scratch()
-    const linked = await worktree(repo, base, 'linked')
-    const ctx = await boot([
-      "- name: '@deepseek-ai/dsh-fs-local'",
-      '  config:',
-      `    cwd: ${JSON.stringify(base)}`,
-      "- name: '@deepseek-ai/dsh-session'",
-      "- name: '@deepseek-ai/dsh-session-projection'",
-      "- name: '@deepseek-ai/dsh-subprocess-local'",
-      "- name: 'sandbox-stub'",
-      "- name: '@deepseek-ai/dsh-sandbox-policy'",
-      '  config:',
-      '    mode: workspace-write',
-      `    workspaceRoot: ${JSON.stringify(base)}`,
-      "- name: '@deepseek-ai/dsh-agent'",
-      "- name: '@deepseek-ai/dsh-working-directory'",
-      '  config:',
-      `    defaultDirectory: ${JSON.stringify(base)}`,
-      "- name: '@deepseek-ai/dsh-worktree'",
-    ])
-    trackReads(ctx.fs)
-
-    expect(listed(ctx)).not.toContain(PLUGIN)
-    const agent = await openedIn(ctx, linked, 'through-worktree')
-    const main = await openedIn(ctx, repo, 'main-checkout')
-
-    expect(ctx.sandboxPolicy.resolve({ session: agent.session }).additionalWritableRoots).toEqual([join(repo, '.git')])
-    expect(ctx.sandboxPolicy.resolve({ session: main.session }).additionalWritableRoots).toBeUndefined()
   })
 
   it('keeps the function-plugin namespace free of a default export', () => {

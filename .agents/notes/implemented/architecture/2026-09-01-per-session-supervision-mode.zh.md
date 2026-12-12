@@ -10,7 +10,7 @@ English | [English](2026-09-01-per-session-supervision-mode.md)
 
 ## 决策
 
-Harniverse 通过独立的 `supervision/mode` Session 事件拥有两种值：`supervised` 和 `unsupervised`。`dsh-supervision` Service 负责 fold、运行时上下文指导、命令和 Session 投影。`unsupervised` 下新的用户提问和审批请求会在调用 Provider 之前拒绝；已经进行中的请求不会被追溯取消。面向模型的指导要求不要重试被阻止的交互，继续独立工作，并在最终报告中列出尚需用户决定的事项。
+Harniverse 通过独立的 `supervision/mode` Session 事件拥有两种值：`supervised` 和 `unsupervised`。`dsh-supervision` Service 负责 fold、运行时上下文指导、命令和 Session 投影。`unsupervised` 下新的用户提问和审批请求会在调用 Provider 之前被系统（而非用户）拒绝：审批请求结算为 `unavailable`，绝不是 `rejected`（见 [hook 审批决定](2026-12-12-hook-approval-and-unsupervised-gate.md)）；已经进行中的请求不会被追溯取消。面向模型的指导要求不要重试被阻止的交互，继续独立工作，并在最终报告中列出尚需用户决定的事项。
 
 Agent Profile 元数据可以为新建的普通 Session 设置 `supervisionMode`。Web composer 在 Access Mode 旁提供同一个当前 Session 切换器。新建 Child Profile 时可以设置固定模式；未设置时，子级在委派边界捕获父级模式。`unsupervised` 父级不能定义 `supervised` 子级。
 

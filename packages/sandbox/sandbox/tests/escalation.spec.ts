@@ -140,7 +140,7 @@ describe('approveEscalation', () => {
     await expect(approveEscalation(req(), ingredients({ approver: approver('cancelled') })))
       .rejects.toThrow('approval for escalating to "workspace-write" was cancelled')
     await expect(approveEscalation(req(), ingredients({ approver: approver('unavailable') })))
-      .rejects.toThrow('no approval channel is available')
+      .rejects.toThrow('was blocked by the system: no approval could be obtained in this session')
   })
 
   it('an outcome outside the closed union trips the exhaustiveness guard (defensive)', async () => {

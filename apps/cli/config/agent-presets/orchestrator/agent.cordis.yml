@@ -2,7 +2,7 @@
 #
 # This is the `standard` preset with its development tools left out. The
 # roster mounts it ONCE under a standing scope like every other preset; what
-# differs is the catalog: no shell, no editor, no patch, no worktree, no MCP
+# differs is the catalog: no shell, no editor, no patch, no MCP
 # server. A model on this preset cannot run a command or change a file, so
 # the only way work gets done is through the `subagent` tool, whose children
 # run on the preset named by `childPreset` rather than on this one.
@@ -121,9 +121,6 @@
       name: '@deepseek-ai/dsh-compaction-lossless'
       config:
         maxTokens: 32768
-
-    - id: tool-compaction-history
-      name: '@deepseek-ai/dsh-tool-compaction-history'
 
     - id: tool-compaction
       name: '@deepseek-ai/dsh-tool-compaction'

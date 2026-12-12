@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-09-15-session-search-cjk-and-merged-scopes.md
-2026-09-15-session-search-cjk-and-merged-scopes.md: fceb56b7148f2d17fced17dc4e79fae03edf01f3
-2026-09-15-session-search-cjk-and-merged-scopes.zh.md: 17bad673c52692073fb2099c3db5140f26cb1098
+2026-09-15-session-search-cjk-and-merged-scopes.md: dc27dac15dc55e37357556d51d3560a9f1d3c4fa
+2026-09-15-session-search-cjk-and-merged-scopes.zh.md: 4549b13e4c129b1c112283d475ff2d4e4fd806f5

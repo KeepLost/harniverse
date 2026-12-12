@@ -8,15 +8,21 @@ import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import {
+  isCompactionSummaryEvent,
+  isCompactionSummaryType,
   SessionQueryError,
+  type SessionCompactionRound,
+  type SessionEventSearchHit,
   type SessionEventSearchPage,
   type SessionRecord,
   type SessionResultFilter,
   type SessionSearchCursor,
+  type SessionSearchHit,
+  type SessionSearchPage,
 } from '@deepseek-ai/dsh-session-query'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { toolInput } from './input.ts'
-import type { SessionFindArgs, SessionInspectArgs, SessionSearchArgs } from './input.ts'
+import type { SessionInspectArgs, SessionSearchArgs } from './input.ts'
 import { presentation } from './presentation.ts'
 import { serviceBoundary } from './service-boundary.ts'
 import { workspaceAccess } from './workspace-access.ts'
@@ -45,6 +51,34 @@ interface SearchCollection<T> {
   readonly capped: boolean
 }
 
+/** Inline facts about the compaction rounds one result mentions, keyed by summary seq. */
+type RoundIndex = ReadonlyMap<number, SessionCompactionRound>
+
+function hasSeveralTerms(query: string): boolean {
+  return query.trim().split(/\s+/u).filter(Boolean).length > 1
+}
+
+/**
+ * Collect the rounds behind the `compaction/summary` hits of one result. A
+ * result that mentions no summary never reads the log for rounds.
+ * @param ctx - context carrying the session-query service.
+ * @param signal - caller cancellation.
+ * @param sessionId - session whose rounds are read.
+ * @param hits - hits about to be rendered.
+ * @returns committed and pending rounds keyed by their summary seq.
+ */
+async function roundsFor(
+  ctx: Context,
+  signal: AbortSignal,
+  sessionId: SessionId,
+  hits: readonly Pick<SessionEventSearchHit, 'type'>[],
+): Promise<RoundIndex> {
+  if (!hits.some(hit => isCompactionSummaryType(hit.type))) return new Map()
+  const rounds = await serviceBoundary.call(ctx, signal, 'compaction rounds', () =>
+    ctx.sessionQuery.readCompactionRounds(sessionId, signal))
+  return new Map(rounds.map(round => [round.seq, round]))
+}
+
 async function executeSessionSearch(
   ctx: Context,
   args: SessionSearchArgs,
@@ -52,14 +86,18 @@ async function executeSessionSearch(
   maxResults: number,
 ): Promise<string> {
   const caller = workspaceAccess.callerOf(exec)
-  // One explicit target narrows the call to that session's every matching
-  // event; absent or multiple ids keep the per-session best-match reading.
-  const onlyTarget = args.session_ids?.length === 1 ? args.session_ids[0] : undefined
+  const sessionIds = toolInput.materializeSessionIds(args.session_ids, caller.id)
+  toolInput.assertSearchCombination(args, sessionIds)
+  const scoped: SessionSearchArgs = { ...args, ...sessionIds === undefined ? {} : { session_ids: sessionIds } }
+  // One explicit target narrows the call to that session's matching events;
+  // several ids, a title, or no terms keep the per-session reading.
+  const onlyTarget = sessionIds?.length === 1 ? sessionIds[0] : undefined
   if (onlyTarget !== undefined) {
     return executeOneSessionContentSearch(ctx, args, exec, maxResults, caller, SessionId(onlyTarget))
   }
+  if (args.query === undefined) return executeSessionDiscovery(ctx, scoped, exec, maxResults)
   const query = toolInput.normalizeQuery(args.query)
-  const sessionFilters = toolInput.buildSessionFilters(args)
+  const sessionFilters = toolInput.buildSessionFilters(scoped)
   const eventFilters = toolInput.buildEventFilters({
     seqFrom: args.event_seq_from,
     seqTo: args.event_seq_to,
@@ -68,21 +106,35 @@ async function executeSessionSearch(
     eventTypes: args.event_types,
     surfaces: args.event_surfaces,
   })
-  if (!await appendParentFilter(ctx, caller, args, sessionFilters, exec.signal)) {
+  if (!await appendParentFilter(ctx, caller, scoped, sessionFilters, exec.signal)) {
     return presentation.formatEmptySessionSearch()
   }
-  const collected = await collectPages(
-    maxResults,
-    exec.signal,
-    cursor => serviceBoundary.call(ctx, exec.signal, 'session search', () =>
+  const search = (match: 'all' | 'any', cursor: SessionSearchCursor | undefined): Promise<SessionSearchPage<SessionSearchHit>> =>
+    serviceBoundary.call(ctx, exec.signal, 'session search', () =>
       ctx.sessionQuery.searchSessions({
         query,
         sessionFilters,
         eventFilters,
         ...cursor === undefined ? {} : { cursor },
-      }, { signal: exec.signal })),
-    hit => hit.header.id !== caller.id,
-  )
+        ...match === 'any' ? { match } : {},
+      }, { signal: exec.signal }))
+  let callerMatches = 0
+  const outsideCaller = (hit: SessionSearchHit): boolean => {
+    if (hit.header.id !== caller.id) return true
+    callerMatches += 1
+    return false
+  }
+  let partial = false
+  let collected = await collectPages(maxResults, exec.signal, cursor => search('all', cursor), outsideCaller)
+  if (collected.items.length === 0 && callerMatches === 0 && hasSeveralTerms(query)) {
+    // No event outside this session holds every term: rank the events that
+    // hold some of them rather than answer nothing.
+    collected = await collectPages(maxResults, exec.signal, cursor => search('any', cursor), outsideCaller)
+    partial = collected.items.length > 0
+  }
+  if (collected.items.length === 0) {
+    return callerMatches > 0 ? presentation.formatCurrentSessionOnly() : presentation.formatEmptySessionSearch()
+  }
 
   const parentIds = collected.items
     .map(hit => hit.header.parentSession)
@@ -94,12 +146,13 @@ async function executeSessionSearch(
     collected.items.map(hit => hit.header.id),
     exec.signal,
   )
-  return presentation.formatSessionSearch(collected, titles, authorizedParents)
+  return presentation.formatSessionSearch(collected, titles, authorizedParents, { partial })
 }
 
-async function executeSessionFind(
+/** List sessions by current title, creation time, or activity window without a content match. */
+async function executeSessionDiscovery(
   ctx: Context,
-  args: SessionFindArgs,
+  args: SessionSearchArgs,
   exec: ToolRunContext,
   maxResults: number,
 ): Promise<string> {
@@ -120,7 +173,7 @@ async function executeSessionFind(
         ...activity === undefined ? {} : { activity },
         ...cursor === undefined ? {} : { cursor },
       }, { signal: exec.signal })),
-    hit => hit.header.id !== caller.id,
+    () => true,
   )
   return presentation.formatSessionFind(collected)
 }
@@ -134,7 +187,7 @@ async function executeOneSessionContentSearch(
   sessionId: SessionId,
 ): Promise<string> {
   await workspaceAccess.authorizeTarget(ctx, caller, sessionId, exec.signal)
-  const query = toolInput.normalizeQuery(args.query)
+  const query = args.query === undefined ? undefined : toolInput.normalizeQuery(args.query)
   const range = toolInput.sequenceRange(args.event_seq_from, args.event_seq_to)
   if (sessionId === caller.id) {
     const stepStart = caller.events.findLast(event => event.type === 'step/start')
@@ -158,23 +211,37 @@ async function executeOneSessionContentSearch(
     eventTypes: args.event_types,
     surfaces: args.event_surfaces,
   })
-  const collected = await collectPages(
-    maxResults,
-    exec.signal,
-    async (cursor): Promise<SessionEventSearchPage> => {
-      const page = await serviceBoundary.call(ctx, exec.signal, 'event search', () =>
-        ctx.sessionQuery.searchEvents({
-          sessionId,
-          query,
-          filters,
-          ...cursor === undefined ? {} : { cursor },
-        }, { signal: exec.signal }))
-      workspaceAccess.assertObservedTargetAuthorized(caller, sessionId, page.session)
-      return page
-    },
-    () => true,
-  )
-  return presentation.formatEventSearch(sessionId, title, collected)
+  if (query === undefined) {
+    // No terms: list the session's events that pass the filters, oldest first.
+    const documents = await serviceBoundary.call(ctx, exec.signal, 'event listing', () =>
+      ctx.sessionQuery.filterEvents(sessionId, filters))
+    const hits = documents.slice(0, maxResults).map(document => ({
+      sessionId,
+      seq: document.seq,
+      type: document.type,
+      time: document.time,
+      surface: document.surface,
+      snippet: document.text,
+    }))
+    const rounds = await roundsFor(ctx, exec.signal, sessionId, hits)
+    return presentation.formatEventSearch(sessionId, title,
+      { items: hits, capped: documents.length > maxResults }, { listing: true, rounds })
+  }
+  const search = (match: 'all' | 'any', cursor: SessionSearchCursor | undefined): Promise<SessionEventSearchPage> =>
+    serviceBoundary.call(ctx, exec.signal, 'event search', () =>
+      ctx.sessionQuery.searchEvents({ sessionId, query, filters, ...cursor === undefined ? {} : { cursor }, ...match === 'any' ? { match } : {} }, { signal: exec.signal }))
+  const observe = (page: SessionEventSearchPage): SessionEventSearchPage => {
+    workspaceAccess.assertObservedTargetAuthorized(caller, sessionId, page.session)
+    return page
+  }
+  let partial = false
+  let collected = await collectPages(maxResults, exec.signal, async cursor => observe(await search('all', cursor)), () => true)
+  if (collected.items.length === 0 && hasSeveralTerms(query)) {
+    collected = await collectPages(maxResults, exec.signal, async cursor => observe(await search('any', cursor)), () => true)
+    partial = collected.items.length > 0
+  }
+  const rounds = await roundsFor(ctx, exec.signal, sessionId, collected.items)
+  return presentation.formatEventSearch(sessionId, title, collected, { partial, rounds })
 }
 
 async function executeSessionTrace(
@@ -239,7 +306,13 @@ async function executeEventRead(
     }, exec.signal))
   workspaceAccess.assertObservedTargetAuthorized(caller, sessionId, window.session)
   const title = await workspaceAccess.readTitle(ctx, caller, sessionId, exec.signal)
-  return presentation.formatEventRead(sessionId, title, window)
+  // A summary read alone renders as text and round facts; a window keeps
+  // every event raw so the window reads as one shape.
+  const rounds: SessionCompactionRound[] = isCompactionSummaryEvent(window.target) && window.events.length === 1
+    ? [...await serviceBoundary.call(ctx, exec.signal, 'compaction rounds', () =>
+      ctx.sessionQuery.readCompactionRounds(sessionId, exec.signal))]
+    : []
+  return presentation.formatEventRead(sessionId, title, window, rounds)
 }
 
 async function executeSessionStatus(
@@ -347,7 +420,7 @@ async function executeLogTail(
 async function appendParentFilter(
   ctx: Context,
   caller: ReturnType<typeof workspaceAccess.callerOf>,
-  args: Pick<SessionFindArgs, 'parent_session_ids' | 'include_root_sessions'>,
+  args: Pick<SessionSearchArgs, 'parent_session_ids' | 'include_root_sessions'>,
   sessionFilters: SessionResultFilter[],
   signal: AbortSignal,
 ): Promise<boolean> {
@@ -401,7 +474,6 @@ async function collectPages<T>(
 
 /** Public session-query operations and the exact-read helpers used by unified inspection. */
 export const operations = {
-  executeSessionFind,
   executeSessionSearch,
 
   executeSessionTrace,

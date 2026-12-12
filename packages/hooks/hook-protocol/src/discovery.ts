@@ -6,8 +6,8 @@
  * @module @deepseek-ai/dsh-hook-protocol/discovery
  */
 
-import { readFileSync } from 'node:fs'
-import { isAbsolute, resolve } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import type {
   HookConfigDiscovery,
   HookConfigLayer,
@@ -16,6 +16,9 @@ import type {
 } from './types.ts'
 
 const DISCOVERY_LAYERS: readonly HookConfigLayer[] = ['user', 'project', 'plugin', 'policy']
+
+/** Upper bound on ancestors examined above a session directory while locating its repository root. */
+const MAX_PROJECT_DEPTH = 64
 
 /** Freeze a parsed JSON value and all of its descendants. */
 function freezeValue(value: unknown): void {
@@ -73,6 +76,27 @@ export function discoverHookConfigSources(
     }
   }
   return Object.freeze(sources)
+}
+
+/**
+ * Directories whose project-layer hook files govern `cwd`, nearest first: `cwd` itself and each ancestor
+ * up to and including the nearest repository root, the closest directory holding a `.git` entry. A
+ * directory with no repository root among those ancestors is governed by itself alone, so hooks of
+ * unrelated parent directories never reach it.
+ * @param cwd - the session's working directory.
+ * @returns absolute directories, `cwd` first.
+ */
+export function projectHookDirs(cwd: string): readonly string[] {
+  const dirs: string[] = []
+  let current = resolve(cwd)
+  for (let depth = 0; depth < MAX_PROJECT_DEPTH; depth++) {
+    dirs.push(current)
+    if (existsSync(join(current, '.git'))) return dirs
+    const parent = dirname(current)
+    if (parent === current) break
+    current = parent
+  }
+  return dirs.slice(0, 1)
 }
 
 /**

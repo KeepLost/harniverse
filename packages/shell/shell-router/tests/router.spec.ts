@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { ShellExecutor, defaultCommandShellPath } from '@deepseek-ai/dsh-shell'
-import type { ShellExecRequest, ShellExecSpec, ShellProcess, ShellRunResult } from '@deepseek-ai/dsh-shell'
+import type { ShellExecRequest, ShellExecSpec, ShellProcess, ShellRunResult, ShellTimeoutLimits } from '@deepseek-ai/dsh-shell'
 import type { ConfinedArgv, SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import { SandboxProvider } from '@deepseek-ai/dsh-sandbox'
 import { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
@@ -66,6 +66,13 @@ class FakeFamilyExecutor extends ShellExecutor {
       readOutput: () => ({ delta: `${this.family}-started`, lossy: false }),
       kill: () => true,
     }
+  }
+
+  /** Optional limits returned by timeoutLimits(); undefined exercises the base seam fallback. */
+  limits?: ShellTimeoutLimits
+
+  override timeoutLimits(): ShellTimeoutLimits | undefined {
+    return this.limits
   }
 
   /** Family label stamped by the plugin wrapper; distinguishes the two fakes. */
@@ -134,6 +141,7 @@ async function setupRouter(
   }
   class TestRouter extends ShellRouter {
     protected override readonly familyPlugins = table
+    protected override readonly pwshResolver = () => 'pwsh'
   }
   await ctx.plugin(TestRouter, config)
   return { ctx, router: ctx.shell as ShellRouter, fake: family => instances.get(family) }
@@ -241,6 +249,7 @@ async function setupRegistryRouter(
       bash: plugins.bash ?? labeledFake('bash', new Map()),
       pwsh: plugins.pwsh ?? labeledFake('pwsh', new Map()),
     }
+    protected override readonly pwshResolver = () => 'pwsh'
   }
   await ctx.plugin(TestRouter)
   return { ctx, router: ctx.shell as ShellRouter }
@@ -457,11 +466,118 @@ describe('the real bash family end to end', () => {
     expect(result.sandbox?.denied).toBe(false)
   })
   it('forwards the family composition entry to its mounted executor', async () => {
-    const { router } = await setupRouter({ bash: SandboxBashExecutor }, ['bash'], { defaultFamily: 'bash', families: { bash: { timeoutMs: 45000 } } })
+    const { router } = await setupRouter({ bash: SandboxBashExecutor }, ['bash'], { defaultFamily: 'bash', families: { bash: { timeoutMs: 45000, maxTimeoutMs: 180000 } } })
     const spec = router.resolve({ command: 'printf "%s" routed' })
     // The composed entry reaches the real executor's resolve: its timeout
-    // overrides the class default (120s), proving the router forwarded it.
+    // overrides the class default (60s), proving the router forwarded it.
     expect(spec.timeoutMs).toBe(45000)
+    expect(router.timeoutLimits('bash')).toEqual({ defaultMs: 45000, maxMs: 180000 })
+    expect(router.timeoutLimits()).toEqual({ defaultMs: 45000, maxMs: 180000 })
+    expect(router.timeoutLimits('pwsh')).toBeUndefined()
+  })
+})
+
+describe('timeoutLimits forwarding', () => {
+  it('forwards per-family limits and falls back to the effective default when family is omitted', async () => {
+    const { router, fake } = await setupRouter({}, ['bash', 'pwsh'], { defaultFamily: 'pwsh' })
+    fake('bash')!.limits = { defaultMs: 30_000, maxMs: 300_000 }
+    fake('pwsh')!.limits = { defaultMs: 90_000, maxMs: 900_000 }
+    expect(router.timeoutLimits('bash')).toEqual({ defaultMs: 30_000, maxMs: 300_000 })
+    expect(router.timeoutLimits('pwsh')).toEqual({ defaultMs: 90_000, maxMs: 900_000 })
+    expect(router.timeoutLimits()).toEqual({ defaultMs: 90_000, maxMs: 900_000 })
   })
 
+  it('returns undefined when no executor is mounted yet', () => {
+    const ctx = new Context()
+    const router = new ShellRouter(ctx, { defaultFamily: 'bash' })
+    expect(router.timeoutLimits()).toBeUndefined()
+    expect(router.timeoutLimits('bash')).toBeUndefined()
+  })
+})
+
+describe('executor-aligned builtin probing', () => {
+  it('treats pwsh as available when only the pwsh resolver finds it (e.g. Program Files or Store alias)', async () => {
+    const ctx = new Context()
+    await ctx.plugin(PassthroughSandbox)
+    await ctx.plugin(SandboxPolicyService, { mode: 'read-only' })
+    await ctx.plugin(LocalSubprocessRuntime)
+    ;(ctx.subprocess as LocalSubprocessRuntime).internals = { spillDir }
+    // PATH lookup (stat-based) rejects both bare `pwsh` and the Store/Program Files path.
+    vi.spyOn(ctx.subprocess, 'resolveExecutable').mockImplementation(async (command: string) => {
+      if (command === posixBuiltin) return command
+      throw new Error(`${command} failed stat/PATH lookup`)
+    })
+    const instances = new Map<'bash' | 'pwsh', FakeFamilyExecutor>()
+    class ResolverProbedRouter extends ShellRouter {
+      protected override readonly familyPlugins = {
+        bash: labeledFake('bash', instances),
+        pwsh: labeledFake('pwsh', instances),
+      }
+      protected override readonly pwshResolver = () => 'C:\\Program Files\\PowerShell\\7\\pwsh.exe'
+    }
+    await ctx.plugin(ResolverProbedRouter, { defaultFamily: 'bash' })
+    const router = ctx.shell as ShellRouter
+    const availability = router.availability()
+    expect(availability.families).toEqual({ bash: true, pwsh: true })
+    expect(availability.entries.find(entry => entry.id === 'pwsh')).toMatchObject({
+      available: true,
+      resolvedPath: 'C:\\Program Files\\PowerShell\\7\\pwsh.exe',
+    })
+    await ctx.fiber.dispose()
+  })
+
+  it('probes configured family executable paths and keeps custom registry entries on resolveExecutable', async () => {
+    const ctx = new Context()
+    await ctx.plugin(PassthroughSandbox)
+    await ctx.plugin(SandboxPolicyService, { mode: 'read-only' })
+    await ctx.plugin(LocalSubprocessRuntime)
+    ;(ctx.subprocess as LocalSubprocessRuntime).internals = { spillDir }
+    const probed: string[] = []
+    vi.spyOn(ctx.subprocess, 'resolveExecutable').mockImplementation(async (command: string) => {
+      probed.push(command)
+      if (['/opt/bin/bash', '/opt/bin/pwsh', '/custom/zsh'].includes(command)) return command
+      throw new Error(`${command} not found`)
+    })
+    await ctx.plugin(FakeRegistryService, {
+      default: 'platform-default',
+      entries: [{ id: 'custom-zsh', path: '/custom/zsh' }],
+    })
+    const resolverCalls: Array<string | undefined> = []
+    class ConfiguredRouter extends ShellRouter {
+      protected override readonly familyPlugins = {
+        bash: labeledFake('bash', new Map()),
+        pwsh: labeledFake('pwsh', new Map()),
+      }
+      protected override readonly pwshResolver = (configured?: string) => {
+        resolverCalls.push(configured)
+        return configured ?? 'pwsh'
+      }
+    }
+    await ctx.plugin(ConfiguredRouter, {
+      families: {
+        bash: { commandShellPath: '/opt/bin/bash' },
+        pwsh: { pwshPath: '/opt/bin/pwsh' },
+      },
+    })
+    const router = ctx.shell as ShellRouter
+    expect(resolverCalls).toEqual(['/opt/bin/pwsh'])
+    expect(probed).toEqual(expect.arrayContaining(['/opt/bin/bash', '/opt/bin/pwsh', '/custom/zsh']))
+    expect(router.availability().entries.find(entry => entry.id === 'posix')).toMatchObject({
+      available: true,
+      resolvedPath: '/opt/bin/bash',
+    })
+    expect(router.availability().entries.find(entry => entry.id === 'pwsh')).toMatchObject({
+      available: true,
+      resolvedPath: '/opt/bin/pwsh',
+    })
+    await ctx.fiber.dispose()
+
+    // Non-object / blank configured paths fall back to the builtin defaults.
+    const fallback = await setupRouter({}, ['bash'], { families: { bash: { commandShellPath: '' }, pwsh: null } })
+    expect(fallback.router.availability().entries.find(entry => entry.id === 'posix')).toMatchObject({
+      available: true,
+      resolvedPath: posixBuiltin,
+    })
+    await fallback.ctx.fiber.dispose()
+  })
 })

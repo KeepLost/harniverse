@@ -1353,9 +1353,11 @@ export interface Config {
   configPath?: string
   /**
    * Optional generic source lists used when `configPath` is omitted. Relative
-   * project paths resolve against each session cwd; other relative paths resolve
-    * against `root`. With no options, the bridge discovers its dialect-specific
-    * user file and `.dsh/hooks/claude-code.json` in the session cwd.
+   * project paths resolve against the session directory and each of its
+   * ancestors up to its repository root, and run only while approved by the
+   * user; other relative paths resolve against `root`. With no options, the
+   * bridge discovers its dialect-specific user file and
+   * `.dsh/hooks/claude-code.json` along that chain.
    */
   discovery?: HookConfigDiscovery | undefined
   /**
@@ -1379,7 +1381,7 @@ export interface Config {
 
 Depends on: [`HookConfigDiscovery`](../packages/hooks/hook-protocol/src/index.ts)
 
-Source: [`packages/hooks/hooks-claude-code/src/index.ts:54`](../packages/hooks/hooks-claude-code/src/index.ts)
+Source: [`packages/hooks/hooks-claude-code/src/index.ts:69`](../packages/hooks/hooks-claude-code/src/index.ts)
 
 <a id="deepseek-aidsh-hooks-codex"></a>
 
@@ -3191,7 +3193,7 @@ export type JournalMode = 'wal' | 'delete' | 'truncate' | 'persist'
 
 Depends on: [`SessionQueryConfig`](../packages/session-query/session-query/src/index.ts)
 
-Source: [`packages/session-query/session-query-sqlite/src/index.ts:97`](../packages/session-query/session-query-sqlite/src/index.ts)
+Source: [`packages/session-query/session-query-sqlite/src/index.ts:98`](../packages/session-query/session-query-sqlite/src/index.ts)
 
 <a id="deepseek-aidsh-session-reference"></a>
 
@@ -3352,7 +3354,7 @@ export interface Config {
 
 Depends on: [`ShellBackendSelection`](subsystems/shell.md)
 
-Source: [`packages/shell/shell-router/src/index.ts:50`](../packages/shell/shell-router/src/index.ts)
+Source: [`packages/shell/shell-router/src/index.ts:52`](../packages/shell/shell-router/src/index.ts)
 
 <a id="deepseek-aidsh-skill"></a>
 
@@ -4202,7 +4204,7 @@ Source: [`packages/goal/tool-goal/src/index.ts:30`](../packages/goal/tool-goal/s
 
 ## `@deepseek-ai/dsh-tool-hooks`
 
-Requires: `tools`
+Requires: `tools` · `hookExecutor`
 
 ```ts config-catalog
 /** Deployment-owned bounds on how many hooks each scope's store may carry. */
@@ -4212,7 +4214,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/hooks/tool-hooks/src/index.ts:62`](../packages/hooks/tool-hooks/src/index.ts)
+Source: [`packages/hooks/tool-hooks/src/index.ts:68`](../packages/hooks/tool-hooks/src/index.ts)
 
 <a id="deepseek-aidsh-tool-jobs"></a>
 
@@ -4318,10 +4320,16 @@ Requires: `tools` · `shell` · `systemPrompt` · `shellEnv`
 export interface Config {
   /** Expose `run_in_background` (default true); disabled calls are also rejected. */
   enableRunInBackground?: boolean
+  /**
+   * Keep an explicitly timed-out foreground command running as a background
+   * job and return its id instead of killing it (default true). The command
+   * then settles through the ordinary job completion notice.
+   */
+  promoteOnTimeout?: boolean
 }
 ```
 
-Source: [`packages/shell/tool-pwsh/src/index.ts:57`](../packages/shell/tool-pwsh/src/index.ts)
+Source: [`packages/shell/tool-pwsh/src/index.ts:58`](../packages/shell/tool-pwsh/src/index.ts)
 
 <a id="deepseek-aidsh-tool-pwsh-persistent"></a>
 
@@ -4741,14 +4749,15 @@ export interface Config {
  *
  * - `'ask'` (the default) — delegate to the composed answerers; with none
  *   composed the chain falls through to the fail-closed `'unavailable'`.
- * - `'never'` — never prompt anyone: every ask resolves `'rejected'`
- *   deterministically. The strict headless stance (CI, unattended runs) and
- *   the policy whose outcome is knowable without asking.
+ * - `'never'` — never prompt anyone: every ask resolves the fail-closed
+ *   `'unavailable'` deterministically. The strict headless stance (CI,
+ *   unattended runs) and the policy whose outcome is knowable without asking.
+ *   `'rejected'` stays reserved for a person's decision, which this is not.
  */
 export type ApprovalPolicy = 'ask' | 'never'
 ```
 
-Source: [`packages/interaction/user-approval/src/index.ts:196`](../packages/interaction/user-approval/src/index.ts)
+Source: [`packages/interaction/user-approval/src/index.ts:197`](../packages/interaction/user-approval/src/index.ts)
 
 <a id="deepseek-aidsh-vm-qemu-local"></a>
 
@@ -5140,34 +5149,6 @@ export interface Config {
 
 Source: [`packages/workspace/workspace/src/index.ts:187`](../packages/workspace/workspace/src/index.ts)
 
-<a id="deepseek-aidsh-worktree"></a>
-
-## `@deepseek-ai/dsh-worktree`
-
-Requires: `workingDirectory` · `fs` · `subprocess` · `sandbox` · `sandboxPolicy`
-
-```ts config-catalog
-/** Worktree location, generated names, executables, and subprocess resource limits. */
-export interface Config {
-  /** Relative checkout pool inside the source repository. */
-  directory?: string
-  /** Prefix for automatically generated branch and checkout names. */
-  namePrefix?: string
-  /** Executable name or absolute execution-world path of a Git release that honors `GIT_NO_LAZY_FETCH`. */
-  gitCommand?: string
-  /** Node executable used for sandboxed directory allocation. */
-  nodeCommand?: string
-  /** Deadline in milliseconds for one command. */
-  timeoutMs?: number
-  /** Subprocess termination grace in milliseconds. */
-  graceMs?: number
-  /** Maximum captured bytes per subprocess output stream. */
-  maxOutputBytes?: number
-}
-```
-
-Source: [`packages/workspace/worktree/src/index.ts:24`](../packages/workspace/worktree/src/index.ts)
-
 ## Loadable plugins with no config
 
 These load from a `cordis.yml` entry with no `config:` block; they declare no configuration API.
@@ -5289,7 +5270,6 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@deepseek-ai/dsh-tool-scheduler` — requires `scheduler` · `tools` ([`packages/schedule/tool-scheduler/src/index.ts`](../packages/schedule/tool-scheduler/src/index.ts))
 - `@deepseek-ai/dsh-tool-session-delivery` — requires `tools` · `sessionDelivery` ([`packages/session-query/tool-session-delivery/src/index.ts`](../packages/session-query/tool-session-delivery/src/index.ts))
 - `@deepseek-ai/dsh-tool-subagent-control` — requires `tools` · `subagents` ([`packages/subagent/tool-subagent-control/src/index.ts`](../packages/subagent/tool-subagent-control/src/index.ts))
-- `@deepseek-ai/dsh-tool-worktree` — requires `tools` · `worktrees` ([`packages/workspace/tool-worktree/src/index.ts`](../packages/workspace/tool-worktree/src/index.ts))
 - `@deepseek-ai/dsh-user-questions` ([`packages/interaction/user-questions/src/index.ts`](../packages/interaction/user-questions/src/index.ts))
 - `@deepseek-ai/dsh-workspace-file-write` — requires `workspaceRegistry` · `fs` ([`packages/host/workspace-file-write/src/index.ts`](../packages/host/workspace-file-write/src/index.ts))
 

@@ -53,3 +53,4 @@ Status: implemented
 ## 后果
 
 模型无需获得存储权限或提供方继续状态，即可通过提供方无关的方式访问既往 Session 工作。索引操作具有有限的单次调用工作边界，若要命中前 100 条以后的结果，可能需要缩小过滤范围；这些调用不能与兄弟工具重叠执行，而精确检查仍可并行调度。完整 lineage 与 event 载荷可能表现为 spill 引用而不是行内文本。`cwd` 是精确的可选语料过滤器，不是权限边界。自定义组合可以在不挂载 spill 的情况下使用该工具，但这表示它们明确接受完整 history 与 event 结果直接出现在行内。
+- 该包现在只注册 `session_search` 和 `session_inspect`：[合并作用域](2026-09-15-session-search-cjk-and-merged-scopes.md) 把会话内搜索并入了 `session_search`，[工具瘦身](../simplification/2026-12-11-tool-diet-session-search-and-compaction-outline.md) 又把标题发现也并入其中。

@@ -188,6 +188,24 @@ describe('spawn construction (pure, every platform)', () => {
     }
   }
 
+  it('defaults foreground timeout to 60_000 ms and reports live timeoutLimits', async () => {
+    const ctx = new Context()
+    new CapturingSubprocessRuntime(ctx)
+    await ctx.plugin(PwshLocalExecutor)
+    const pwsh = ctx.shell as PwshLocalExecutor
+    expect(pwsh.config.timeoutMs).toBe(60_000)
+    expect(pwsh.config.maxTimeoutMs).toBe(600_000)
+    expect(pwsh.resolve({ command: '$true' }).timeoutMs).toBe(60_000)
+    expect(pwsh.timeoutLimits()).toEqual({ defaultMs: 60_000, maxMs: 600_000 })
+    await ctx.fiber.dispose()
+
+    const customCtx = new Context()
+    new CapturingSubprocessRuntime(customCtx)
+    await customCtx.plugin(PwshLocalExecutor, { timeoutMs: 15_000, maxTimeoutMs: 90_000 })
+    expect((customCtx.shell as PwshLocalExecutor).timeoutLimits()).toEqual({ defaultMs: 15_000, maxMs: 90_000 })
+    await customCtx.fiber.dispose()
+  })
+
   it('runs every command as ONE argv element under the UTF-8 encoding preamble', async () => {
     const ctx = new Context()
     const subprocess = new CapturingSubprocessRuntime(ctx)

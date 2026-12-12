@@ -308,11 +308,11 @@ describe('the shipped Web composition', () => {
       // depend on ripgrep being present on the machine.
       expect(toolNames(ctx, handle.agent).filter(name => name !== 'glob' && name !== 'grep')).toEqual([
         'apply_patch', 'artifact_read', 'ask_user_question', 'bash', 'child_profile_define', 'child_profile_list',
-        'compaction_history_inspect', 'context_compact', 'create_goal', 'create_worktree', 'edit', 'exit_plan_mode',
+        'context_compact', 'create_goal', 'edit', 'exit_plan_mode',
         'get_goal', 'hook_add', 'hook_list', 'hook_remove', 'job_kill', 'job_list', 'job_output', 'peer', 'present',
-        'queue-history', 'queue-publish', 'queue-subscription', 'queue-topic', 'ralph', 'read', 'read_image',
+        'queue-history', 'queue-publish', 'queue-subscription', 'queue-topic', 'read', 'read_image',
         'resource-quota', 'schedule_create', 'schedule_delete', 'schedule_list', 'schedule_update',
-        'session_create', 'session_find', 'session_inspect', 'session_message', 'session_search', 'session_unload',
+        'session_create', 'session_inspect', 'session_message', 'session_search', 'session_unload',
         'skill', 'subagent', 'todo_write', 'update_goal', 'web_fetch', 'web_search', 'workflow', 'write',
       ])
       const compaction = ctx.agentPresets.serviceFor(handle.agent, 'compaction')
@@ -413,7 +413,7 @@ describe('the shipped Web composition', () => {
     }
   }, 120_000)
 
-  it('keeps project Hook bridges disabled by default in Standard and Minimal', async () => {
+  it('runs only user-approved project hooks in `standard`, none in `minimal`, and keeps them fixed in an unsupervised session', async () => {
     const project = await mkdtemp(join(tmpdir(), 'dsh-preset-hooks-project-'))
     const hookPath = join(project, '.dsh', 'hooks', 'claude-code.json')
     await mkdir(dirname(hookPath), { recursive: true })
@@ -422,25 +422,60 @@ describe('the shipped Web composition', () => {
         type: 'command',
         command: `printf '%s\\n' '${JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: 'standard project hook' } }).replaceAll("'", "'\\\"'\\\"'")}'`,
       }] }],
+      PreToolUse: [{ matcher: 'hook_list', hooks: [{ type: 'command', command: 'echo "preset gate" >&2; exit 2' }] }],
     } }))
-
-    const standard = await ctx.agents.create({
-      sessionId: SessionId(`preset-hooks-standard-${randomUUID()}`),
+    // Approvals and the adapter live under the harness home: keep them out of the developer's own.
+    const previousHome = process.env.DSH_HOME
+    process.env.DSH_HOME = await mkdtemp(join(tmpdir(), 'dsh-preset-hooks-home-'))
+    const open = (preset: string) => ctx.agents.create({
+      sessionId: SessionId(`preset-hooks-${preset}-${randomUUID()}`),
       meta: { cwd: project },
-      setup: agentCtx => ctx.agentPresets.mount(agentCtx, 'standard').then(() => undefined),
+      setup: agentCtx => ctx.agentPresets.mount(agentCtx, preset).then(() => undefined),
     })
-    const minimal = await ctx.agents.create({
-      sessionId: SessionId(`preset-hooks-minimal-${randomUUID()}`),
-      meta: { cwd: project },
-      setup: agentCtx => ctx.agentPresets.mount(agentCtx, 'minimal').then(() => undefined),
+    const call = (agent: Agent, name: string, args: unknown) => ctx.tools.execute({
+      signal: new AbortController().signal,
+      callId: CallId(`preset-hooks-${randomUUID()}`),
+      name,
+      arguments: args,
+      agent,
     })
+    const textOf = (result: { content: { type: string; text?: string }[] }) =>
+      result.content.filter(block => block.type === 'text').map(block => block.text ?? '').join('')
     try {
-      expect(JSON.stringify(standard.agent.inbox.nextStep)).not.toContain('standard project hook')
-      expect(JSON.stringify(minimal.agent.inbox.nextStep)).not.toContain('standard project hook')
-      expect(toolNames(ctx, minimal.agent)).toEqual(MINIMAL_TOOL_NAMES)
+      const unapproved = await open('standard')
+      try {
+        // A project hook file arrives with the checkout: nothing in it runs before the user approves it.
+        expect(JSON.stringify(unapproved.agent.inbox.nextStep)).not.toContain('standard project hook')
+        expect(textOf(await call(unapproved.agent, 'hook_list', {}))).toContain('"approved": false')
+        const approve = ctx.commands.find(unapproved.agent, 'hooks')
+        expect(await approve?.handler({ agent: unapproved.agent, rawInput: 'approve' } as never))
+          .toEqual({ kind: 'success', text: 'approved 1 workspace hook file(s) holding 2 hook(s); they run from the next matching event' })
+      } finally {
+        await unapproved.dispose()
+      }
+
+      const standard = await open('standard')
+      const minimal = await open('minimal')
+      try {
+        await vi.waitFor(() => { expect(JSON.stringify(standard.agent.inbox.nextStep)).toContain('standard project hook') })
+        expect(JSON.stringify(minimal.agent.inbox.nextStep)).not.toContain('standard project hook')
+        expect(toolNames(ctx, minimal.agent)).toEqual(MINIMAL_TOOL_NAMES)
+        // The sandboxed shell may prefix the hook's stderr with its own enforcement notice.
+        expect(textOf(await call(standard.agent, 'hook_list', {}))).toContain('preset gate')
+
+        standard.agent.session.append('supervision/mode', { mode: 'unsupervised' })
+        const refused = await call(standard.agent, 'hook_add', { name: 'x', event: 'stop', command: 'true' })
+        expect(textOf(refused)).toContain('blocked by the system: hooks can be added or removed only in a supervised session')
+        await writeFile(hookPath, JSON.stringify({ hooks: {} }))
+        expect(textOf(await call(standard.agent, 'hook_add', { name: 'x', event: 'stop', command: 'true' })))
+          .toContain('blocked by the system: a workspace hook file changed or disappeared')
+      } finally {
+        await minimal.dispose()
+        await standard.dispose()
+      }
     } finally {
-      await minimal.dispose()
-      await standard.dispose()
+      if (previousHome === undefined) delete process.env.DSH_HOME
+      else process.env.DSH_HOME = previousHome
     }
   }, 120_000)
 
@@ -816,7 +851,7 @@ describe('a delegated child', () => {
 describe('the orchestrator preset', () => {
   /** Tools that run a command, change a file, or redefine the agent's own runtime. */
   const DEVELOPMENT_TOOLS = [
-    'apply_patch', 'bash', 'cordis_run', 'create_worktree', 'edit', 'hook_add', 'job_output', 'pwsh', 'write',
+    'apply_patch', 'bash', 'cordis_run', 'edit', 'hook_add', 'job_output', 'pwsh', 'write',
   ]
   // The route only resolves the persona's `{{provider}}/{{model}}`; no request is sent.
   const mountOrchestrator = (label: string) => ctx.agents.create({
@@ -835,7 +870,6 @@ describe('the orchestrator preset', () => {
         [
           "artifact_read",
           "ask_user_question",
-          "compaction_history_inspect",
           "context_compact",
           "exit_plan_mode",
           "glob",
@@ -844,7 +878,6 @@ describe('the orchestrator preset', () => {
           "read",
           "read_image",
           "session_create",
-          "session_find",
           "session_inspect",
           "session_message",
           "session_search",

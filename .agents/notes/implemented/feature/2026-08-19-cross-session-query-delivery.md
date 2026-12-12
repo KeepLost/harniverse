@@ -12,7 +12,7 @@ The session-query tools conflated cwd filtering with access authority and lacked
 
 The opt-in session-query Consumer no longer treats exact `cwd` equality as authorization. Exact operations resolve an opaque session id and reject any provider observation whose id changes. `session_search` instead accepts optional `cwd: string | null`: omission leaves the deployment-visible corpus unconstrained, a string matches exactly, and `null` selects sessions without cwd. The caller session remains excluded from cross-session search. Mounting the Consumer therefore grants corpus discovery, and session ids remain security-sensitive opaque references.
 
-`ctx.sessionQuery.findSessions()` is distinct from content search: it discovers sessions by the latest folded title, session metadata, and an activity interval requiring at least one complete raw event, and returns current title/activity metadata without a matching event, seq, or snippet. The SQLite Provider owns dedicated current-title FTS and raw-event activity tables, so retired titles disappear and structural, shadowed, and log-only activity counts. The model Consumer exposes this operation as `session_find`; `session_search` remains content search and returns matching event seqs and snippets.
+`ctx.sessionQuery.findSessions()` is distinct from content search: it discovers sessions by the latest folded title, session metadata, and an activity interval requiring at least one complete raw event, and returns current title/activity metadata without a matching event, seq, or snippet. The SQLite Provider owns dedicated current-title FTS and raw-event activity tables, so retired titles disappear and structural, shadowed, and log-only activity counts. The model Consumer exposes this operation as `session_search` with `title`, which lists sessions without a content match; `session_search` with `query` remains content search and returns matching event seqs and snippets.
 
 `ctx.sessionQuery` additionally exposes non-resuming runtime status, a bounded tail of finalized model-visible messages, and bounded complete raw-log reads. Status samples exact live Agent/Session identity when available; message reads use the canonical folded surface and `deriveEventMessage()` rather than Host display-history projections. The model Consumer consolidates status, folded messages, raw history, exact event windows, and session or event lineage behind `session_inspect`; `view: lineage` with `seq` selects event relationships.
 
@@ -34,7 +34,7 @@ The model contract joins delegation to these Session operations by identity. Nat
 
 - Cwd narrows search but grants no authority and is not rendered in results.
 - Cold inspection never resumes an Agent; cold ordinary or direct-child delivery intentionally does.
-- `session_find` results never imply a content match; `session_search` results always identify one.
+- A `session_search` listing without `query` never implies a content match; a `session_search` result with `query` always identifies one.
 - `session_inspect` history and event views preserve shadowed and log-only trajectory, while messages remains the folded current model-message view.
 - Delivery acknowledgement is process-local inbox acceptance, not crash durability or completion.
 - Every native Invocation acknowledgement includes the child Session id required by the follow-up and inspection Consumers.

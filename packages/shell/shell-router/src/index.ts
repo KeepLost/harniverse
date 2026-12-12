@@ -28,6 +28,7 @@ import z from '@deepseek-ai/schemastery'
 import { ShellExecutor } from '@deepseek-ai/dsh-shell'
 import {
   BUILTIN_POSIX_ID,
+  BUILTIN_PWSH_ID,
   LEGACY_BASH_FAMILY_ID,
   PLATFORM_DEFAULT_ID,
   SHELL_BACKEND_ENV,
@@ -41,9 +42,10 @@ import type {
   ShellRegistryDocument,
   ShellRegistryEntry,
 } from '@deepseek-ai/dsh-shell'
-import type { ShellExecRequest, ShellExecSpec, ShellProcess, ShellRunResult } from '@deepseek-ai/dsh-shell'
+import type { ShellExecRequest, ShellExecSpec, ShellProcess, ShellRunResult, ShellTimeoutLimits } from '@deepseek-ai/dsh-shell'
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import SandboxBashExecutor from '@deepseek-ai/dsh-bash-sandbox'
+import { resolvePwshPath } from '@deepseek-ai/dsh-pwsh-local'
 import SandboxPwshExecutor from '@deepseek-ai/dsh-pwsh-sandbox'
 
 /** Router configuration; `defaultFamily` mirrors the boot flag when omitted. */
@@ -112,6 +114,13 @@ function registryDocument(ctx: Context): ShellRegistryDocument {
   return service === undefined ? { default: PLATFORM_DEFAULT_ID, entries: [] } : service.document()
 }
 
+/** Extract a non-empty configured executable path from a raw family composition entry. */
+function configuredPath(entry: unknown, key: string): string | undefined {
+  if (typeof entry !== 'object' || entry === null) return undefined
+  const value = (entry as Record<string, unknown>)[key]
+  return typeof value === 'string' && value.length > 0 ? value : undefined
+}
+
 /** One probe outcome before availability shape is applied. */
 interface ProbedEntry {
   status: ShellEntryStatus
@@ -141,6 +150,9 @@ export class ShellRouter extends ShellExecutor {
     bash: SandboxBashExecutor,
     pwsh: SandboxPwshExecutor,
   }
+
+  /** PowerShell executable resolver; protected so tests substitute a stubbed resolver. */
+  protected readonly pwshResolver: (configured?: string) => string = resolvePwshPath
 
   /** The mounted family executors; protected so specialized hosts and tests seed stubs. */
   protected readonly mounted = new Map<ShellBackendSelection, ShellExecutor>()
@@ -175,6 +187,17 @@ export class ShellRouter extends ShellExecutor {
   }
 
   /**
+   * Forward live timeout limits from the executor serving `family`, or from
+   * the effective default executor when no family is given.
+   * @param family - optional shell family whose executor limits are queried.
+   * @returns the live default and maximum timeout in milliseconds, when reported.
+   */
+  override timeoutLimits(family?: ShellBackendSelection): ShellTimeoutLimits | undefined {
+    const target = family ?? this.effectiveDefault()
+    return this.mounted.get(target)?.timeoutLimits(target)
+  }
+
+  /**
    * Probe every addressable shell (platform builtins and registry entries),
    * then mount each family a probe serves. The effective default family
    * mounts in a settings-visible scope and its executor installs the shared
@@ -201,7 +224,7 @@ export class ShellRouter extends ShellExecutor {
     const probeTargets: readonly ProbeTarget[] = [builtins.bash, builtins.pwsh, ...customTargets]
     await Promise.all(probeTargets.map(async (target) => {
       try {
-        const resolvedPath = await this.ctx.subprocess.resolveExecutable(target.path)
+        const resolvedPath = await this.probeTarget(target)
         this.probed.set(target.id, { status: { ...target, available: true, resolvedPath }, resolvedPath })
       } catch (error: unknown) {
         this.probed.set(target.id, { status: { ...target, available: false, reason: String(error) }, resolvedPath: undefined })
@@ -235,6 +258,21 @@ export class ShellRouter extends ShellExecutor {
       this.ctx.logger.warn(`shell-router: default family "${this.defaultFamily}" is unavailable; unstamped requests address "${this.effectiveDefault()}"`)
     }
     this.defaultEntryId = this.resolveDefaultEntryId(registry)
+  }
+
+  /** Probe one target using the owning executor's resolution for builtins and resolveExecutable for custom entries. */
+  private async probeTarget(target: { id: string; path: string }): Promise<string> {
+    if (target.id === BUILTIN_PWSH_ID) {
+      const configured = configuredPath(this.executorConfig?.pwsh, 'pwshPath')
+      const candidate = this.pwshResolver(configured)
+      if (configured === undefined && candidate !== target.path) return candidate
+      return await this.ctx.subprocess.resolveExecutable(candidate)
+    }
+    if (target.id === BUILTIN_POSIX_ID) {
+      const configured = configuredPath(this.executorConfig?.bash, 'commandShellPath')
+      return await this.ctx.subprocess.resolveExecutable(configured ?? target.path)
+    }
+    return await this.ctx.subprocess.resolveExecutable(target.path)
   }
 
   /** The default entry per the single precedence: pin, registry default, builtin. */
