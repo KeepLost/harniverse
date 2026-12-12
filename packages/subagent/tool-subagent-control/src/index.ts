@@ -91,12 +91,13 @@ export function apply(ctx: Context): void {
       + 'becomes the subagent\'s next turn: if it is still working, the message waits until its current turn '
       + 'finishes, so it cannot redirect work already underway. This call returns no answer from the '
       + 'subagent — only confirmation that the message was delivered — so use it to give it more work. A '
-      + 'failure means the message was NOT delivered.',
+      + 'failure means the message was NOT delivered. Only a direct child of the calling agent can be addressed; '
+      + 'a nested descendant is refused.',
     parameters: {
       subagent_id: {
         type: 'string',
         required: true,
-        description: 'The subagent id returned when the background subagent was started.',
+        description: 'The id of a background subagent this agent started; a nested descendant is refused.',
       },
       message: {
         type: 'string',
@@ -142,8 +143,8 @@ export function apply(ctx: Context): void {
     description:
       'Read a bounded raw event history from one of your direct or nested subagents without resuming it. '
       + 'The result includes user/assistant messages, tool calls and results, lifecycle records, and sequence '
-      + 'numbers. Use before_seq from a prior page to walk older history; only descendants of the calling agent '
-      + 'are authorized.',
+      + 'numbers. Pass the `next_before_seq` of a prior page as `before_seq` to walk older history; a page without '
+      + 'it has nothing older. Only descendants of the calling agent are authorized.',
     parameters: {
       subagent_id: {
         type: 'string',
@@ -152,7 +153,7 @@ export function apply(ctx: Context): void {
       },
       before_seq: {
         type: 'integer',
-        description: 'Read events before this sequence number for older-page traversal.',
+        description: 'Read events before this sequence number: the `next_before_seq` of the prior page.',
       },
       max_events: {
         type: 'integer',

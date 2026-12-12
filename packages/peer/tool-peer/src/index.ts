@@ -93,9 +93,9 @@ interface PeerToolValue {
 /** The model-facing contract, embedded in the tool description. */
 const DESCRIPTION = `Run a prompt on a paired Harniverse instance — another machine this deployment is paired with — and return its settled reply. Use this when the user asks to delegate work to a paired instance by name, or to continue a delegated conversation started earlier.
 
-Pass \`target\` as the instance's display name or its instance id; an exact instance id always wins. The first call starts a fresh delegated session and returns its \`sessionId\`; continue that conversation by passing \`session\` with the next prompt. Each turn waits up to \`timeoutMs\` (default 120000, max 900000) for settlement — a turn still running past the budget reports \`running\` with the \`sessionId\`; when the deployment composes the initiator outbox, its settled reply later arrives as a queued message in this session, and otherwise you can re-check by continuing that session with a short status prompt.
+Pass \`target\` as the instance's display name or its instance id; an exact instance id always wins. The first call starts a fresh delegated session and returns its \`sessionId\`; continue that conversation by passing \`session\` with the next prompt. Each turn waits up to \`timeoutMs\` (default 120000, max 900000) for settlement — a turn still running past the budget reports \`running\` with the \`sessionId\`, and the result says whether its settled reply will arrive later as a queued message in this session or whether to re-check by continuing that session with a short status prompt.
 
-Pass \`attachFiles\` as absolute or home-relative paths of files on this machine to deliver with the prompt; the peer's model reads them through its own attachment pipeline. Pass \`fetchFiles\` as paths inside the peer's delegated workspace to copy back after the turn; each lands under this home's \`peer-downloads/<target>\` and the reply names the local copy.
+Pass \`attachFiles\` as absolute paths of readable files on this machine to deliver with the prompt (at most 4; a longer list fails the call); the peer's model reads them through its own attachment pipeline. Pass \`fetchFiles\` as paths inside the peer's delegated workspace to copy back after the turn; each lands under this home's \`peer-downloads/<target>\` and the reply names the local copy.
 
 The reply mirrors what the delegated instance's model produced. Failures name the closed peer reason (for example SESSION_NOT_FOUND for unknown sessions, TRANSPORT_FAILED when the instance is unreachable).`
 
@@ -145,7 +145,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.systemPrompt.section({
     name: `tool:${toolName}`,
     order: 117,
-    text: `Use the ${toolName} tool ONLY when the user explicitly asks to delegate work to a paired instance: it runs a prompt on another paired machine and returns that machine's reply. Do not use it for local work, and do not pick a target the user did not name.`,
+    text: `Use the ${toolName} tool ONLY when the user explicitly asks to delegate work to a paired instance. Do not use it for local work, and do not pick a target the user did not name.`,
   })
   ctx.tools.register(defineTool({
     name: toolName,
@@ -172,7 +172,7 @@ export function apply(ctx: Context, config: Config): void {
       attachFiles: {
         type: 'array',
         items: { type: 'string' },
-        description: 'Paths of files on this machine to deliver with the prompt (at most 4).',
+        description: 'Absolute paths of readable files on this machine to deliver with the prompt (at most 4; a longer list fails the call).',
       },
       fetchFiles: {
         type: 'array',
@@ -208,9 +208,12 @@ export function apply(ctx: Context, config: Config): void {
       const budget = Math.min(Math.max(args.timeoutMs ?? defaultTimeoutMs, 1_000), SETTLE_MAX_MS)
       const callTimeout = Math.min(Math.max(budget, 1_000), CALL_MAX_MS)
       const call = { instanceId: identity.instanceId, key }
+      if (args.attachFiles !== undefined && args.attachFiles.length > 4) {
+        throw new Error('peer: attach at most 4 files')
+      }
       const attachments = args.attachFiles === undefined || args.attachFiles.length === 0
         ? undefined
-        : await Promise.all(args.attachFiles.slice(0, 4).map(async (path) => {
+        : await Promise.all(args.attachFiles.map(async (path) => {
           let data: Uint8Array
           try {
             data = new Uint8Array(await readFile(path))

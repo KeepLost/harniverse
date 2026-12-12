@@ -329,7 +329,7 @@ function profileParameters() {
     max_tokens: { type: 'number' as const, description: 'Non-negative child token ceiling; cannot exceed the parent grant.' },
     model_route_priority: { type: 'number' as const, description: 'Model route priority.' },
     scheduler_priority: { type: 'number' as const, description: 'Scheduler priority.' },
-    supervision_mode: { type: 'string' as const, description: 'Human-supervision mode fixed for this Child Profile: supervised or unsupervised.' },
+    supervision_mode: { type: 'string' as const, enum: ['supervised', 'unsupervised'] as const, description: 'Human-supervision mode fixed for this Child Profile.' },
   }
 }
 
@@ -346,16 +346,13 @@ type ProfileToolArgs = {
   max_tokens?: number
   model_route_priority?: number
   scheduler_priority?: number
-  supervision_mode?: string
+  supervision_mode?: 'supervised' | 'unsupervised'
 }
 
 function profileSpecFromArgs(
   args: ProfileToolArgs,
   defaults: Pick<ChildProfileGrant, 'harnessIds' | 'modelRouteIds'>,
 ): ChildProfileSpec {
-  if (args.supervision_mode !== undefined && args.supervision_mode !== 'supervised' && args.supervision_mode !== 'unsupervised') {
-    throw new Error('supervision_mode must be "supervised" or "unsupervised"')
-  }
   return {
     profileId: args.child_profile_id,
     harnessId: args.harness_id ?? defaults.harnessIds[0] as string,
@@ -426,9 +423,6 @@ function resolveDelegationMode(
   backgroundEnabled: boolean,
   legacyOneShot: boolean,
 ): 'sync' | 'async' {
-  if (request.mode === 'async' && !backgroundEnabled) {
-    throw new Error('mode: async is disabled for this tool instance (enableRunInBackground: false)')
-  }
   return request.mode ?? (legacyOneShot ? 'sync' : backgroundEnabled ? 'async' : 'sync')
 }
 
@@ -494,8 +488,10 @@ export function apply(ctx: Context, config: Config): void {
         },
         mode: {
           type: 'string' as const,
-          enum: ['sync', 'async'] as const,
-          description: 'Whether to wait for the child result (`sync`) or return after accepting its initial turn (`async`). Async returns a durable child Session, not a generic job id; use session controls rather than job tools. Omit to use this tool instance\'s advertised default.',
+          enum: backgroundEnabled ? ['sync', 'async'] as const : ['sync'] as const,
+          description: backgroundEnabled
+            ? 'Whether to wait for the child result (`sync`) or return after accepting its initial turn (`async`). Async returns a durable child Session, not a generic job id; use session controls rather than job tools. Omit to use this tool instance\'s advertised default.'
+            : 'This tool instance only waits for the child result (`sync`); asynchronous delegation is disabled for it.',
         },
         ...config.enableChildProfileDefine === true || config.enableChildProfileList === true ? {
           child_profile_id: {

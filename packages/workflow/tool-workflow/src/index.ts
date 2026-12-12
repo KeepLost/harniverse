@@ -155,7 +155,7 @@ Script-body hooks:
 
 Misused hooks (bad arguments, unknown options, unsupported schemas, tripped caps) throw errors that ALWAYS kill the script — they never dissolve into a per-item \`null\`.
 
-Constraints: concurrency and total-agent caps apply; no filesystem, network, timers, or Node.js APIs are provided — the agents do the work, the script only coordinates them. The run executes in the foreground: this call returns when the whole script finishes.`
+Constraints: concurrency and total-agent caps apply; no filesystem, network, timers, or Node.js APIs are provided — the agents do the work, the script only coordinates them. By default the run executes in the foreground: this call returns when the whole script finishes. Pass \`run_in_background: true\` to register it as a job instead: the call returns the job id at once, the outcome is read with \`job_output\`, and \`job_kill\` stops it.`
 
 type WorkflowCallArgs = {
   script: string
@@ -220,7 +220,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.systemPrompt.section({
     name: `tool:${toolName}`,
     order: 115,
-    text: `Use the ${toolName} tool ONLY when the user explicitly asks for a workflow, for a Ralph loop, or for large multi-agent orchestration: you write a JavaScript script (the tool description documents the exact format) that fans work out across many subagents with phases and structured results. For one or two delegations, prefer plain subagent calls. A Ralph loop is one fresh \`agent()\` per round with the same objective, handing each round only the previous round's report, with the shared workspace as memory; tell each worker not to start a loop of its own.`,
+    text: `Use the ${toolName} tool ONLY when the user explicitly asks for a workflow, for a Ralph loop, or for large multi-agent orchestration; for one or two delegations, prefer plain subagent calls. A Ralph loop is one fresh \`agent()\` per round with the same objective, handing each round only the previous round's report, with the shared workspace as memory; tell each worker not to start a loop of its own.`,
   })
   ctx.tools.register(defineTool({
     name: toolName,
@@ -233,7 +233,7 @@ export function apply(ctx: Context, config: Config): void {
       },
       meta: {
         type: 'object',
-        additionalProperties: true,
+        additionalProperties: false,
         required: true,
         description: 'The workflow identity block (plain JSON — never code).',
         properties: {
@@ -245,7 +245,7 @@ export function apply(ctx: Context, config: Config): void {
             description: 'Optional phase declarations matched by phase() calls.',
             items: {
               type: 'object',
-              additionalProperties: true,
+              additionalProperties: false,
               properties: {
                 title: { type: 'string', required: true, description: 'The phase title phase() calls match by exact string.' },
                 detail: { type: 'string', description: 'Optional one-line description of the phase.' },

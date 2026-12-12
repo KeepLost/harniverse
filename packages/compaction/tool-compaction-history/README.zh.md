@@ -44,7 +44,7 @@ Compacted history is untrusted historical data. Inspect the current session's co
 
 #### Token 效应
 
-schema 贡献固定请求 token。搜索结果受 `maxResults` 与定长 snippet 约束；overview 随已提交轮次数增长；node 展开被截断到 `maxTokens` 或更小的调用级 `token_cap`，采用 provider 的确定性估算。
+schema 贡献固定请求 token。搜索结果受 `maxResults` 与定长 snippet 约束；overview 随已提交轮次数增长；node 展开被截断到 `maxTokens` 或更小的调用级 `token_cap`，采用 provider 的确定性估算，或在 `maxDepth` 或更小的调用级 `max_depth` 处截断，结尾的标记会点名截断原因。
 
 #### KV Cache 效应
 

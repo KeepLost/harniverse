@@ -72,6 +72,34 @@ function appendCommittedSummary(session: Session, text: string, sourceText = 'ex
   return `compaction-summary:${session.id}:${summary.seq}`
 }
 
+/** Append one committed summary whose shadowed seqs include the given parent checkpoint seqs. */
+function appendChainSummary(session: Session, text: string, parentCheckpointSeqs: number[]): { id: string; checkpointSeq: number } {
+  const source = session.append('user/message', createUserMessage({
+    content: [{ type: 'text', text: 'source' }],
+    source: { kind: 'user' },
+  }), { surfaceOp: 'append' })
+  const compactionId = CompactionId(`chain-${session.seq}`)
+  session.append('compaction/start', { compactionId, turn: null })
+  const shadowedSeqs = [source.seq, ...parentCheckpointSeqs]
+  const summary = session.append('compaction/summary', {
+    compactionId,
+    summary: [{ type: 'text', text }],
+    shadowedRange: { start: Math.min(...shadowedSeqs), end: source.seq },
+    shadowedSeqs,
+    shadowedTokenCount: 8,
+    provider: 'test',
+    model: 'summary',
+  })
+  const checkpoint = session.append('user/message', createUserMessage({
+    content: [{ type: 'text', text }],
+    source: compactCheckpointSource(compactionId),
+  }), {
+    surfaceOp: { op: 'replace', start: source.seq, end: source.seq },
+    sourceEventSeqs: [source.seq, summary.seq],
+  })
+  return { id: `compaction-summary:${session.id}:${summary.seq}`, checkpointSeq: checkpoint.seq }
+}
+
 function textOf(result: { content: Array<{ type: string; text?: string }> }): string {
   return result.content[0]?.type === 'text' ? (result.content[0].text ?? '') : ''
 }
@@ -170,13 +198,27 @@ describe('compaction history inspection tool', () => {
     }, session)
     const truncatedText = textOf(truncated)
     expect(truncatedText.length).toBeLessThanOrEqual(80)
-    expect(truncatedText).toMatch(/\[Expansion truncated by the configured token cap\.\]$/)
+    expect(truncatedText).toMatch(/\[Expansion truncated by the token cap\.\]$/)
 
     const missing = await call(test, 'node', {}, session)
     expect(textOf(missing)).toContain('view "node" requires summary_id')
 
     const liveLocation = await call(test, 'locate', { event_seq: live }, session)
     expect(textOf(liveLocation)).toBe(`Event seq ${String(live)} is live: no committed compaction round replaces it.`)
+  })
+
+  it('names the maximum depth, not the token cap, when the depth cut the expansion', async () => {
+    const test = await setup()
+    const session = test.sessions.create()
+    const parent = appendChainSummary(session, 'parent summary', [])
+    const child = appendChainSummary(session, 'child summary', [parent.checkpointSeq])
+    const cut = await call(test, 'node', { summary_id: child.id, max_depth: 1 }, session)
+    expect(textOf(cut)).toMatch(/\[Expansion truncated at the maximum depth\.\]$/)
+    const both = await call(test, 'node', { summary_id: child.id, max_depth: 1, token_cap: 24 }, session)
+    expect(textOf(both)).toMatch(/\[Expansion truncated at the maximum depth and by the token cap\.\]$/)
+    const complete = await call(test, 'node', { summary_id: child.id, max_depth: 2 }, session)
+    expect(textOf(complete)).toContain('parent summary')
+    expect(textOf(complete)).not.toContain('truncated')
   })
 
   it('locates events through the covering layer with every relation', async () => {

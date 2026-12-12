@@ -6,7 +6,7 @@ The model-facing controller for `ctx.jobs`: three kind-independent tools for she
 
 ## Tools
 
-- `job_output(job_id, wait?, timeout_ms?)` reads a shell or terminal job without blocking by default. Stream jobs return only the next delta; final-output jobs return their result after settlement. Every response ends with `[status: ...]`. `wait: true` waits up to the configured cap and leaves a still-running job alive on timeout. A subagent Session id is not valid here.
+- `job_output(job_id, wait?, timeout_ms?)` reads a shell or terminal job without blocking by default. Stream jobs return only the next delta; final-output jobs return their result after settlement. Every response ends with `[status: ...]`. `wait: true` waits up to `waitTimeoutMs` by default and never longer than `maxWaitTimeoutMs`; the tool description and the `timeout_ms` text state both numbers as read at registration, and a still-running job stays alive on timeout. A subagent Session id is not valid here.
 - `job_list()` returns caller-visible shell and terminal jobs as `<id> [<kind>] <status> — <label>`; subagent Sessions do not appear here.
 - `job_kill(job_id, reason?)` requests cancellation of a shell or terminal job immediately and forwards the logged reason. Subagent Sessions are managed separately. Terminal jobs return a non-consuming snapshot.
 

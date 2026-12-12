@@ -306,13 +306,13 @@ export function apply(ctx: Context, config: Config): void {
     name: 'job_output',
     description: 'Read a shell or terminal background job. Subagent Session ids are not valid here. Stream jobs return only output since the previous read; '
       + 'final-output jobs return their result after settlement. Every response ends with '
-      + '`[status: ...]`. Reads are non-blocking unless `wait: true`, which waits up to the configured cap.',
+      + `\`[status: ...]\`. Reads are non-blocking unless \`wait: true\`, which waits up to ${waitDefault} ms by default and at most ${waitCap} ms.`,
     // A timed-out wait returns job state rather than a TOOL_TIMEOUT error, so
     // this tool owns its deadline instead of using ToolDefinition.timeoutMs.
     parameters: {
       job_id: { type: 'string', required: true, description: 'Job id returned by bash, pwsh, terminal_send, or another job-producing tool; do not use a subagent Session id.' },
       wait: { type: 'boolean', description: 'Block until the job reaches a terminal status or the timeout expires. A timed-out wait returns [status: running] and leaves the job alive.' },
-      timeout_ms: { type: 'number', description: 'Max wait in milliseconds (only meaningful with wait: true). Defaults to the configured wait timeout; capped by the configured maximum.' },
+      timeout_ms: { type: 'number', description: `Max wait in milliseconds (only meaningful with wait: true). Defaults to ${waitDefault} ms; at most ${waitCap} ms, a higher value is capped.` },
     },
     finalizeContent: finalizeTaskContent,
     output: {

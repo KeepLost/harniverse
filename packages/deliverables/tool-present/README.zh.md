@@ -36,7 +36,7 @@
 
 #### 模型看到的内容
 
-模型会看到生成的 [`present` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-present)。描述把交付义务与固定的批量指引合并——用户要求的文件必须通过 present 声明，通常 1-2 个文件、每次调用至多 4 个，最重要的文件排在最前——而实际执行的上限跟随 `maxFiles`。
+模型会看到生成的 [`present` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-present)。描述把交付义务与取自 `maxFiles` 的批量指引合并——用户要求的文件必须通过 present 声明，通常 1-2 个文件、每次调用至多 `maxFiles` 个（默认 4），最重要的文件排在最前——而实际执行的上限跟随 `maxFiles`。
 
 #### Token 影响
 

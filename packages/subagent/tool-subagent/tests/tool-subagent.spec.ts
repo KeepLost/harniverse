@@ -112,15 +112,17 @@ describe('dsh-tool-subagent', () => {
     expect(schema!.description).toContain('job_output')
   })
 
-  it('refuses async mode at execution time when the instance disables it', async () => {
-    // Schema omission is advertising, not enforcement: the arg validator
-    // allows undeclared keys, so the opt-out must also hold in execute().
+  it('offers sync only and refuses async mode before execution when the instance disables it', async () => {
+    // With background runs disabled, the schema offers `sync` only and the
+    // argument validator stops `async` before any provider is asked.
     const ctx = await setup({ provider: 'mock', enableRunInBackground: false })
     const parent = { id: SessionId('sess-off'), inject: () => {}, options: {}, session: { header: { version: 0, id: 'sess-off', createdAt: 0 } } } as unknown as Agent
 
+    const mode = (ctx.tools.get('subagent')!.parameters as { properties: Record<string, { enum?: string[] }> }).properties.mode
+    expect(mode?.enum).toEqual(['sync'])
     const forced = await callSubagent(ctx, { description: 'd', prompt: 'p', mode: 'async' }, { agent: parent })
     expect(forced.isError).toBe(true)
-    expect(text(forced)).toContain('mode: async is disabled for this tool instance')
+    expect(forced.error?.info?.code).toBe('INVALID_ARGS')
     // The provider was never asked to start a child.
     expect(ctx.subagents.getProvider('mock')).toBeDefined()
     const foreground = await callSubagent(ctx, { description: 'd', prompt: 'p' }, { agent: parent })

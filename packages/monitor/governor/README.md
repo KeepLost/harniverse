@@ -52,7 +52,7 @@ Mounted through the separately loadable `@deepseek-ai/dsh-governor/tool` Consume
 
 #### What the model sees
 
-`resource-quota` with `action: get` returns the session's effective limit, the global budget, and current usage (`effectiveLimitBytes`/`globalLimitBytes` are omitted while unlimited); `action: set` with `memoryBytes` requests a different explicit quota (raises must exceed 64MiB and may require user approval), and `set` without `memoryBytes` rejoins the shared pool. Breach kills surface in bash results as `[killed by memory-limit (peak 6.5GiB > limit 6.4GiB)]`.
+`resource-quota` with `action: get` returns the session's effective limit, the global budget, and current usage (`effectiveLimitBytes`/`globalLimitBytes` are omitted while unlimited); `action: set` with `memoryBytes` requests a different explicit quota (a raise is admitted only at or above 64MiB, may be clamped by the remaining global budget, and may require user approval), and `set` without `memoryBytes` rejoins the shared pool. Breach kills surface in bash results as `[killed by memory-limit (peak 6.5GiB > limit 6.4GiB)]`.
 
 #### Token effect
 

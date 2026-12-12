@@ -33,7 +33,7 @@ export function applyApplyPatchTool(ctx: Context, sandbox: FsSandboxController):
           + 'Use *** Add File: path with + lines; *** Update File: path, optionally followed by *** Move to: path, '
           + 'with @@ or @@ context and space-prefixed context, + added, or - removed lines; '
           + '*** End of File anchors the last hunk to the file end. Use *** Delete File: path to delete. '
-          + 'Paths are relative to the Session working directory.',
+          + 'Paths are relative to the Session working directory; an absolute path is used as is.',
       },
       ...sandbox.escalationModes.length > 0 ? sandbox.schemaFields() : {},
     },

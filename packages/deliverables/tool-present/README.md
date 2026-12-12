@@ -36,7 +36,7 @@ A function/namespace plugin: it exports `name` / `inject` / `apply` and NO defau
 
 #### What the model sees
 
-The model sees the generated [`present` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-present). The description merges the delivery obligation with fixed batching guidance — requested files must be presented, usually 1-2 files and at most 4 per call, with the most important files first — while the enforced bound follows `maxFiles`.
+The model sees the generated [`present` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-present). The description merges the delivery obligation with batching guidance read from `maxFiles` — requested files must be presented, usually 1-2 files and at most `maxFiles` (4 by default) per call, with the most important files first — while the enforced bound follows `maxFiles`.
 
 #### Token effect
 

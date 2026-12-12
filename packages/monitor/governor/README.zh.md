@@ -52,7 +52,7 @@ governor:
 
 #### 模型看到什么
 
-`resource-quota` 的 `action: get` 返回会话的有效限额、全局预算与当前用量（无限制时 `effectiveLimitBytes`/`globalLimitBytes` 省略）；`action: set` 带 `memoryBytes` 请求新的显式配额（提升须超过 64MiB 且可能需要用户批准），不带 `memoryBytes` 的 `set` 重回共享池。违约击杀在 bash 结果中以 `[killed by memory-limit (peak 6.5GiB > limit 6.4GiB)]` 呈现。
+`resource-quota` 的 `action: get` 返回会话的有效限额、全局预算与当前用量（无限制时 `effectiveLimitBytes`/`globalLimitBytes` 省略）；`action: set` 带 `memoryBytes` 请求新的显式配额（提升仅在达到 64MiB 及以上时才被接受，可能被剩余全局预算截断，且可能需要用户批准），不带 `memoryBytes` 的 `set` 重回共享池。违约击杀在 bash 结果中以 `[killed by memory-limit (peak 6.5GiB > limit 6.4GiB)]` 呈现。
 
 #### Token 影响
 

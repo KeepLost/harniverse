@@ -477,6 +477,29 @@ describe('dsh-tool-workflow', () => {
     expect((result.content[0] as { text: string }).text).toContain('meta.name must be a non-empty string')
   })
 
+  it('closes meta and its phases to unknown fields before any run starts', async () => {
+    const { ctx, engine, parent } = await setup()
+    type Node = { additionalProperties?: boolean; properties?: Record<string, Node | undefined>; items?: Node }
+    const parameters = ctx.tools.get('workflow')!.parameters as { properties: Record<string, Node | undefined> }
+    const meta = parameters.properties.meta!
+    expect(meta.additionalProperties).toBe(false)
+    expect(meta.properties?.phases?.items?.additionalProperties).toBe(false)
+    for (const meta of [{ ...META, extra: true }, { ...META, phases: [{ title: 'p', extra: 1 }] }]) {
+      const result = await execute(ctx, { script: SCRIPT, meta }, { agent: parent })
+      expect(result.isError).toBe(true)
+      expect(result.error?.info?.code).toBe('INVALID_ARGS')
+    }
+    expect(engine.requests.length).toBe(0)
+  })
+
+  it('states the background option in its description', async () => {
+    const { ctx } = await setup()
+    const description = ctx.tools.get('workflow')!.description
+    expect(description).toContain('`run_in_background: true`')
+    expect(description).toContain('`job_output`')
+    expect(description).not.toMatch(/\bThe run executes in the foreground/)
+  })
+
   it('requires a calling agent (fails loud without exec.agent)', async () => {
     const { ctx, engine } = await setup()
     const result = await execute(ctx, { script: SCRIPT, meta: META })

@@ -118,6 +118,14 @@ describe('resource-quota tool', () => {
     await ctx.fiber.dispose()
   })
 
+  it('states the current usage in the rendered get result', async () => {
+    const { ctx, agent } = await harness('never')
+    const result = await call(ctx, agent, { action: 'get' })
+    const live = (result.meta as { liveRssBytes: number }).liveRssBytes
+    expect(JSON.stringify(result.content)).toContain(`current usage ${String(live)} bytes`)
+    await ctx.fiber.dispose()
+  })
+
   it('lowers and clears without approval', async () => {
     const { ctx, agent, approval } = await harness('ask')
     const result = await call(ctx, agent, { action: 'set', memoryBytes: 4_000_000 })

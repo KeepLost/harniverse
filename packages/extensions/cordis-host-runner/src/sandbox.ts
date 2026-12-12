@@ -96,7 +96,7 @@ const TIMER_REDIRECT
 const NODE_API_REDIRECTS: Record<string, string> = {
   require:
     'Node modules are unavailable. Use the cordis services on ctx instead — e.g. inject: [\'fs\'] for files, '
-    + '[\'web\'] for HTTP, [\'bash\'] for processes; query Service.listService with cordis_inspect_query first.',
+    + '[\'web\'] for HTTP, [\'shell\'] for processes; query Service.listService with cordis_inspect_query first.',
   setTimeout: TIMER_REDIRECT,
   setInterval: TIMER_REDIRECT,
   setImmediate: TIMER_REDIRECT,

@@ -71,11 +71,11 @@ const INSPECT_PARAMETERS = {
     enum: SCOPE_VALUES,
     description: 'Corpus view=search scans: summary text, the source messages those summaries cite, or both. Defaults to summaries.',
   },
-  limit: { type: 'integer' as const, description: 'Maximum search hits; capped by plugin configuration.' },
+  limit: { type: 'integer' as const, description: 'Maximum search hits. Defaults to the plugin configuration; the history service applies its own ceiling.' },
   summary_id: { type: 'string' as const, description: 'Summary id from overview or search; required for view=node.' },
   include_sources: { type: 'boolean' as const, description: 'With view=node: include raw source messages cited by the expanded summaries.' },
-  max_depth: { type: 'integer' as const, description: 'With view=node: maximum parent DAG depth to traverse.' },
-  token_cap: { type: 'integer' as const, description: 'With view=node: maximum estimated tokens in the expansion.' },
+  max_depth: { type: 'integer' as const, description: 'With view=node: maximum parent DAG depth to traverse. Defaults to the plugin configuration; the history service applies its own ceiling.' },
+  token_cap: { type: 'integer' as const, description: 'With view=node: maximum estimated tokens in the expansion. Defaults to the plugin configuration; the history service applies its own ceiling.' },
   event_seq: { type: 'integer' as const, description: 'Log event seq to locate; required for view=locate.' },
 } as const
 
@@ -190,7 +190,11 @@ function formatExpansion(expansion: CompactionSummaryExpansion): string {
   const bounded = truncateHistoryText(full, expansion.tokenCap)
   if (!expansion.truncated && !bounded.truncated) return full
 
-  const marker = '\n[Expansion truncated by the configured token cap.]'
+  const marker = expansion.truncated
+    ? bounded.truncated
+      ? '\n[Expansion truncated at the maximum depth and by the token cap.]'
+      : '\n[Expansion truncated at the maximum depth.]'
+    : '\n[Expansion truncated by the token cap.]'
   const markerTokens = truncateHistoryText(marker, marker.length).tokens
   if (markerTokens >= expansion.tokenCap) return truncateHistoryText(marker.slice(1), expansion.tokenCap).text
   return truncateHistoryText(full, expansion.tokenCap - markerTokens).text + marker

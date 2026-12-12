@@ -6,7 +6,7 @@
 
 ## 工具
 
-- `job_output(job_id, wait?, timeout_ms?)` 默认以非阻塞方式读取 shell 或终端 job。流任务只返回下一个增量；最终输出任务在终止后返回结果。每个响应都以 `[status: ...]` 结尾。`wait: true` 最多等待到配置上限，超时时仍让运行中的 job 保持存活。Subagent Session id 在此无效。
+- `job_output(job_id, wait?, timeout_ms?)` 默认以非阻塞方式读取 shell 或终端 job。流任务只返回下一个增量；最终输出任务在终止后返回结果。每个响应都以 `[status: ...]` 结尾。`wait: true` 默认最多等待 `waitTimeoutMs`，且绝不超过 `maxWaitTimeoutMs`；工具描述与 `timeout_ms` 的说明写明注册时读到的这两个数字。超时时仍让运行中的 job 保持存活。Subagent Session id 在此无效。
 - `job_list()` 以 `<id> [<kind>] <status> — <label>` 返回调用方可见的 shell 和终端 job；Subagent Session 不会出现在这里。
 - `job_kill(job_id, reason?)` 立即请求取消 shell 或终端 job 并转发已记录的原因。Subagent Session 通过独立的 subagent/session 控制工具管理。终止 job 返回非消费式快照。
 

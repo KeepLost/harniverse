@@ -22,7 +22,7 @@ describe('sharedSubCallActivity', () => {
     expect(sharedSubCallActivity(names('todo_write', 'exit_plan_mode', 'update_goal'))).toBe('plan')
     expect(sharedSubCallActivity(names('ask_user_question'))).toBe('questions')
     expect(sharedSubCallActivity(names('schedule_create', 'job_kill'))).toBe('tasks')
-    expect(sharedSubCallActivity(names('session_create', 'session_message', 'session_find'))).toBe('sessions')
+    expect(sharedSubCallActivity(names('session_create', 'session_message', 'session_search'))).toBe('sessions')
     expect(sharedSubCallActivity(names('skill'))).toBe('skills')
     expect(sharedSubCallActivity(names('present'))).toBe('deliverables')
     expect(sharedSubCallActivity(names('cordis_define', 'cordis_run', 'cordis_undefine'))).toBe('plugins')

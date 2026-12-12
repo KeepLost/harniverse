@@ -404,6 +404,16 @@ it('skips the fetch loop for an explicitly empty fetch list', async () => {
   expect(scene.target.requests.some(call => call.url.endsWith('/api/peer/download'))).toBe(false)
 })
 
+it('refuses more than four attach files before any wire call', async () => {
+  const scene = await setup([{}])
+  const files = ['a', 'b', 'c', 'd', 'e'].map(name => join(scene.home, `${name}.txt`))
+  await Promise.all(files.map(path => writeFile(path, 'payload')))
+  const result = await scene.execute({ target: 'Build workstation', prompt: 'read', attachFiles: files })
+  expect(result.isError).toBe(true)
+  expect(result.text).toContain('attach at most 4 files')
+  expect(scene.target.requests.filter(call => call.url.endsWith('/api/peer/upload'))).toHaveLength(0)
+})
+
 it('reports unreadable attach files as tool errors before any wire call', async () => {
   const scene = await setup([{}])
   const result = await scene.execute({ target: 'Build workstation', prompt: 'read', attachFiles: [join(scene.home, 'missing.bin')] })

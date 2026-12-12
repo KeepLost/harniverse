@@ -36,7 +36,7 @@ export async function startHostHalf(
     if (message.includes('already registered')) {
       throw new Error(
         `${message} — to REPLACE something an earlier dynamic package registered, first cordis_stop that package's id `
-        + '(find it with cordis_runtime_inspect what:"temporary"), then run the new version.',
+        + '(list the current Plugins with cordis_inspect_self to find that id), then run the new version.',
       )
     }
     throw error instanceof Error ? error : new Error(message)

@@ -24,7 +24,7 @@
 |---|---|
 | `provider`（必填） | 提供方名称（`spawn`、`fork`、`acp` 等）。 |
 | `toolName` | 面向模型的名称，默认 `subagent`；每个已加载实例必须不同。 |
-| `enableRunInBackground` | 允许 `mode: async`，默认 `true`；禁用时拒绝异步调用。 |
+| `enableRunInBackground` | 允许 `mode: async`，默认 `true`；禁用时 `mode` 的枚举里不再有 `async`，这样的调用会在执行前因参数校验失败。 |
 | `backgroundMode` | **已弃用。** 显式 `one-shot` 会让省略的 mode 默认为 `sync`，并把同步调用路由到旧的一次性提供方路径；显式 `async` 仍可继续。当前 Session 生命周期应省略该键。 |
 | `agentOptions` | 传给具体提供方的子 agent `provider`、`model` 和正整数 `maxTokens`；进程内提供方会用显式值覆盖继承的父级选项。 |
 | `persona` | 每个子 agent 独立的 persona；要求提供方具备 `persona` 能力。 |

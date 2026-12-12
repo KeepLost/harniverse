@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-可选的全局具名 `subagent_history` 工具不会恢复 child，而是读取已授权直接或嵌套 child 的原始事件，每次最多 50 条，并通过 `before_seq` 翻页；第一方持久化后端使用原生 raw-event 分页，第三方后端可能回退到完整检查；可选的会话存储与持久化服务在调用时解析。
+可选的全局具名 `subagent_history` 工具不会恢复 child，而是读取已授权直接或嵌套 child 的原始事件，每次最多 50 条，并通过 `before_seq` 翻页，还有更早历史的一页会用 `next_before_seq` 给出下一个取值；第一方持久化后端使用原生 raw-event 分页，第三方后端可能回退到完整检查；可选的会话存储与持久化服务在调用时解析。
 
 可选的全局具名 `send_message`、`interrupt_agent`、`subagent_history` 与 `list_agents` 工具是 `ctx.subagents` 之上的轻量适配器。绑定提供方的 `@deepseek-ai/dsh-tool-subagent` 实例会为每种传输注册不同的委派工具；这个单独加载的包只注册一次共享控制工具，因此多个委派工具绝不会重复注册全局控制工具。根插件注册 `send_message`、`subagent_history` 与 `interrupt_agent`，且只要求 `subagents`；可单独加载的 `./list-agents` 插件注册 `list_agents`，并将 `subagents` 与 `agents` 声明为加载时依赖。其目录读取在调用时还要求会话存储与投影注册表，但不要求任何查询服务。部署可保留根插件工具并省略列表工具。是否加载这些工具不会决定委派工具是否启动可继续工作。这些工具只负责父到子的方向；单独安装的 [`@deepseek-ai/dsh-tool-subagent-report`](../tool-subagent-report/README.md) 负责子到父的方向。
 
@@ -32,7 +32,7 @@
 
 #### 模型看到的内容
 
-已生成的 [schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-subagent-control)：`send_message` 包含 `subagent_id` 和 `message`，说明消息会成为 subagent 的下一个轮次、本次调用不会返回 subagent 的回答，以及失败即表示消息未送达；`interrupt_agent` 包含 `agent_id`，说明只有当前轮次会停止、已排队消息保持暂停、后代继续运行，以及接受先于实际停止；`list_agents` 包含可选的 `scope` 枚举。
+已生成的 [schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-subagent-control)：`send_message` 包含 `subagent_id` 和 `message`，说明消息会成为 subagent 的下一个轮次、本次调用不会返回 subagent 的回答、只能发给调用方 agent 的直接 child，以及失败即表示消息未送达；`interrupt_agent` 包含 `agent_id`，说明只有当前轮次会停止、已排队消息保持暂停、后代继续运行，以及接受先于实际停止；`list_agents` 包含可选的 `scope` 枚举。
 
 #### Token 影响
 

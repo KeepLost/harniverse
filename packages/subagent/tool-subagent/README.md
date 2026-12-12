@@ -24,7 +24,7 @@ When the optional profile-management surface is enabled, `child_profile_define` 
 |---|---|
 | `provider` (required) | Provider name (`spawn`, `fork`, `acp`, ...). |
 | `toolName` | Model-facing name, default `subagent`; distinct for every loaded instance. |
-| `enableRunInBackground` | Allows `mode: async`, default `true`; disabling rejects asynchronous calls. |
+| `enableRunInBackground` | Allows `mode: async`, default `true`; disabling removes `async` from the `mode` enum, so such a call fails argument validation before execution. |
 | `backgroundMode` | **Deprecated.** Explicit `one-shot` makes omitted mode default to `sync` and routes synchronous calls through the legacy one-shot provider path; explicit `async` remains continuable. Omit this key for the current Session lifecycle. |
 | `agentOptions` | Provider-specific child `provider`, `model`, and positive `maxTokens`; the in-process provider treats explicit values as overrides of inherited parent options. |
 | `persona` | Per-child persona; requires provider `persona` capability. |

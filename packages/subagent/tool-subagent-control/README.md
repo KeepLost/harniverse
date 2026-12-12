@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-The optional, globally named `subagent_history` tool reads at most 50 raw events from an authorized direct or nested child without resuming it. It accepts `before_seq` for older pages; first-party persistence backends use a native raw-event page, while third-party backends may fall back to a complete inspection. Its optional SessionStore and persistence dependencies are resolved at call time.
+The optional, globally named `subagent_history` tool reads at most 50 raw events from an authorized direct or nested child without resuming it. It accepts `before_seq` for older pages, and a page that has older history names the next value as `next_before_seq`; first-party persistence backends use a native raw-event page, while third-party backends may fall back to a complete inspection. Its optional SessionStore and persistence dependencies are resolved at call time.
 
 The optional, globally named `send_message`, `interrupt_agent`, `subagent_history`, and `list_agents` tools are thin adapters over `ctx.subagents`. Provider-bound `@deepseek-ai/dsh-tool-subagent` instances register distinct delegation tools per transport; this separately loaded package registers shared control tools once, so multiple delegation tools never register duplicate global controls. The root plugin registers `send_message`, `subagent_history`, and `interrupt_agent` and requires only `subagents`; the separately loadable `./list-agents` plugin registers `list_agents` and declares `subagents` plus `agents` as load-time dependencies. Its catalog reads additionally require the session store and projection registry at call time, but no query service. A deployment can keep the root tools while omitting the list tool. No tool's presence determines whether a delegation tool starts continuable work. These tools own only the parent-to-child direction; the independently installed [`@deepseek-ai/dsh-tool-subagent-report`](../tool-subagent-report/README.md) owns the child-to-parent direction.
 
@@ -32,7 +32,7 @@ Append-only; each page follows the reusable request prefix.
 
 #### What the model sees
 
-The generated [schemas](../../../docs/tool-catalog.md#deepseek-aidsh-tool-subagent-control): `send_message` takes `subagent_id` and `message`, describing that the message becomes the subagent's next turn, that this call returns no answer from the subagent, and that a failure means the message was not delivered; `interrupt_agent` takes `agent_id`, describing that only the current turn stops, queued messages park, descendants keep running, and acceptance precedes the actual stop; `list_agents` takes the optional `scope` enum.
+The generated [schemas](../../../docs/tool-catalog.md#deepseek-aidsh-tool-subagent-control): `send_message` takes `subagent_id` and `message`, describing that the message becomes the subagent's next turn, that this call returns no answer from the subagent, that only a direct child of the calling agent can be addressed, and that a failure means the message was not delivered; `interrupt_agent` takes `agent_id`, describing that only the current turn stops, queued messages park, descendants keep running, and acceptance precedes the actual stop; `list_agents` takes the optional `scope` enum.
 
 #### Token effect
 

@@ -101,8 +101,8 @@ export function apply(ctx: Context): void {
     name: 'cordis_inspect_self',
     description:
       'Inspect dynamic Cordis objects owned by the current Session at increasing levels of detail. With no IDs, '
-      + 'list only Plugin summaries. With pluginId alone, return version pointers, the latest Run, and every Package '
-      + 'summary. Only pluginId plus packageId returns that immutable Package\'s Host/Client source and runtime '
+      + 'list only Plugin summaries. With pluginId alone, return version pointers, the state derived from the latest '
+      + 'Run, and every Package summary. Only pluginId plus packageId returns that immutable Package\'s Host/Client source and runtime '
       + 'diagnostics. packageId cannot be supplied alone. Query an exact Package before handling @pluginId, repairing '
       + 'an asynchronous failure, or defining an updated version. This Tool is read-only: it neither executes code '
       + 'nor changes version pointers.',
@@ -244,11 +244,12 @@ export function apply(ctx: Context): void {
   ctx.tools.register(defineTool({
     name: 'cordis_run',
     description:
-      'Activate one exact Package of a dynamic Plugin. Use mode:"run" for the first activation, restarting '
-      + 'currentPackageId, or rollback. When current exists, use mode:"update" to switch to a different Package, '
-      + 'even if the Plugin is currently stopped. An unauthorized Client Package creates an approval request and '
-      + 'returns awaiting-approval; an authorized Package returns starting and continues asynchronously in the '
-      + 'browser. Neither result waits for the final outcome inside the Tool. currentPackageId changes only after '
+      'Activate one exact Package of a dynamic Plugin. Use mode:"run" for the first activation or to restart '
+      + 'currentPackageId. Any other Package while a current one exists, newer or earlier, takes mode:"update", '
+      + 'even if the Plugin is currently stopped. A Package without a Client half activates at once and returns '
+      + 'running. A Client Package that is not authorized yet creates an approval request and returns '
+      + 'awaiting-approval; an authorized one returns starting and continues asynchronously in the browser. Those '
+      + 'two results do not wait for the final outcome inside the Tool. currentPackageId changes only after '
       + 'complete success; on failure, the old current and target next remain. Asynchronous success, rejection, or '
       + 'technical failure is reported through state and steering. After a technical failure, read diagnostics with '
       + 'cordis_inspect_self, correct the same Plugin, and retry autonomously. Do not request approval again after '
@@ -260,7 +261,7 @@ export function apply(ctx: Context): void {
         type: 'string',
         required: true,
         enum: ['run', 'update'],
-        description: 'Use run for the first activation, restarting current, or rollback; use update to switch from current to a different Package.',
+        description: 'Use run for the first activation or to restart current; use update to switch from current to any other Package, newer or earlier.',
       },
     },
     output: {

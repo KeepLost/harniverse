@@ -24,10 +24,10 @@ export function apply(ctx: Context, _config: Config = {}): void {
   const governor: GovernorService = ctx.governor
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'resource-quota',
-    description: 'Read or negotiate the memory quota of YOUR current session. Get returns the effective limit, the global budget, and current usage. Set with memoryBytes to request a different explicit quota (must exceed 64MiB to be meaningful); omit memoryBytes to drop the explicit quota and rejoin the shared pool. Raises may require user approval and are clamped by the remaining global budget when one is configured. This tool cannot touch other sessions or the global budget.',
+    description: 'Read or negotiate the memory quota of YOUR current session. Get returns the effective limit, the global budget, and current usage. Set with memoryBytes to request a different explicit quota (a raise is admitted only at or above 64MiB; a lower quota has no minimum); omit memoryBytes to drop the explicit quota and rejoin the shared pool. Raises may require user approval and are clamped by the remaining global budget when one is configured. This tool cannot touch other sessions or the global budget.',
     parameters: {
       action: { type: 'string', required: true, enum: ['get', 'set'], description: 'get reads the quota state; set negotiates a change.' },
-      memoryBytes: { type: 'number', description: 'With action=set: the explicit memory quota in bytes. Omit to clear the explicit quota and rejoin the shared pool.' },
+      memoryBytes: { type: 'number', description: 'With action=set: the explicit memory quota in bytes; a raise below 67108864 bytes (64MiB) is rejected. Omit to clear the explicit quota and rejoin the shared pool.' },
     },
     output: {
       schema: {
@@ -62,6 +62,7 @@ export function apply(ctx: Context, _config: Config = {}): void {
           ? `quota request rejected: ${value.reason}`
           : `session ${value.sessionId} memory quota: ${value.shared ? 'shared pool' : `${String(value.quotaBytes)} bytes`}`
             + `, effective limit ${limitText(value.effectiveLimitBytes)}, global budget ${limitText(value.globalLimitBytes)}`
+            + `, current usage ${String(value.liveRssBytes)} bytes`
             + (value.clamped === true ? ' (clamped to the remaining budget)' : ''),
       }],
       presentationMeta: (_args, value) => value,

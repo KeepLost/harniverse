@@ -28,8 +28,8 @@ export function apply(ctx: Context): void {
       run_at: { type: 'string', description: 'RFC 3339 datetime (or naive local datetime) of the first run.' },
       after_minutes: { type: 'number', description: 'Delay before the first run, in minutes.' },
       every_minutes: { type: 'number', description: 'Repeat interval in minutes (minimum 5), anchored at the first run.' },
-      target: { type: 'string', enum: ['current', 'job'], description: 'Deliver into this session (current) or a dedicated job session (job).' },
-      context: { type: 'string', enum: ['continue', 'fresh'], description: 'Continue the existing context (continue) or reset it before each run (fresh).' },
+      target: { type: 'string', enum: ['current', 'job'], description: 'Deliver into this session (current, the default) or a dedicated job session (job).' },
+      context: { type: 'string', enum: ['continue', 'fresh'], description: 'Continue the existing context (continue, the default) or reset it before each run (fresh).' },
     },
     output: {
       schema: {

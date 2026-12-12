@@ -46,7 +46,7 @@ describe('ProgramCallRow', () => {
   it('names each activity with its title and an icon of its own', () => {
     const TOOL_OF: Record<SubCallActivity, string> = {
       read: 'read', search: 'grep', edit: 'write', commands: 'bash', web: 'web_search', agents: 'subagent', plan: 'todo_write',
-      questions: 'ask_user_question', tasks: 'job_list', sessions: 'session_find', skills: 'skill', deliverables: 'present',
+      questions: 'ask_user_question', tasks: 'job_list', sessions: 'session_search', skills: 'skill', deliverables: 'present',
       plugins: 'cordis_run', workflows: 'ralph',
     }
     const leading = new Set<string>()

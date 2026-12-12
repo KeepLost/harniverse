@@ -130,8 +130,10 @@ describe('child_profile_define', () => {
     expect(digest.digest).toMatch(/^[0-9a-f]{64}$/)
   })
 
-  it('rejects a supervision mode outside the fixed vocabulary', async () => {
+  it('declares the two supervision modes in its schema and rejects any other value before execution', async () => {
     const { ctx } = await profileSetup()
+    const parameters = ctx.tools.get('child_profile_define')!.parameters as { properties: Record<string, { enum?: string[] }> }
+    expect(parameters.properties.supervision_mode?.enum).toEqual(['supervised', 'unsupervised'])
     const parent = parentAgent('supervision-parent', { options: { provider: 'mock', model: 'm' }, cwd: '/repo' })
 
     const result = await callTool(ctx, 'child_profile_define', {
@@ -140,7 +142,8 @@ describe('child_profile_define', () => {
     }, parent)
 
     expect(result.isError).toBe(true)
-    expect(text(result)).toContain('supervision_mode must be')
+    expect(result.error?.info?.code).toBe('INVALID_ARGS')
+    expect(text(result)).toContain('supervision_mode')
   })
 
   it('falls back to the configured agent options when the parent route is unresolved', async () => {

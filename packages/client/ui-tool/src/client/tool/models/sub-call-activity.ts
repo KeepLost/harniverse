@@ -59,7 +59,6 @@ const TOOL_ACTIVITIES: Record<string, SubCallActivity> = {
   session_create: 'sessions',
   session_message: 'sessions',
   session_unload: 'sessions',
-  session_find: 'sessions',
   session_inspect: 'sessions',
   session_search: 'sessions',
   session_event_search: 'sessions',

@@ -411,7 +411,7 @@ pwsh 工具是 Windows 组合中 bash 执行器 seam 的 PowerShell 方言消费
 
 ### `cordis_inspect_self`
 
-按逐层增加的详细程度检查当前 Session 拥有的动态 Cordis 对象。不传 ID 时只列 Plugin 摘要；只传 pluginId 时返回版本指针、最新 Run 和全部 Package 摘要；只有同时传 pluginId 与 packageId 才返回该不可变 Package 的 Host/Client 源码和运行诊断。packageId 不能单独传入。处理 @pluginId、修复异步失败或定义更新版本前，先查询精确 Package。本 Tool 只读，不执行代码，也不改变版本指针。
+按逐层增加的详细程度检查当前 Session 拥有的动态 Cordis 对象。不传 ID 时只列 Plugin 摘要；只传 pluginId 时返回版本指针、由最新 Run 推导出的状态和全部 Package 摘要；只有同时传 pluginId 与 packageId 才返回该不可变 Package 的 Host/Client 源码和运行诊断。packageId 不能单独传入。处理 @pluginId、修复异步失败或定义更新版本前，先查询精确 Package。本 Tool 只读，不执行代码，也不改变版本指针。
 
 ```json
 {
@@ -433,7 +433,7 @@ pwsh 工具是 Windows 组合中 bash 执行器 seam 的 PowerShell 方言消费
 
 ### `cordis_run`
 
-激活动态 Plugin 的一个精确 Package。首次激活、重启 currentPackageId 或回退使用 mode:"run"；已有 current 时，即使 Plugin 当前已停止，切换到其他 Package 也使用 mode:"update"。未授权的 Client Package 创建审批请求并返回 awaiting-approval；已授权的 Package 返回 starting，并在浏览器中异步继续。两种结果都不会在 Tool 内等待最终结局。currentPackageId 只在完整成功后改变；失败时保留旧 current 和目标 next。异步成功、拒绝或技术失败通过状态与 steering 报告。技术失败后，用 cordis_inspect_self 读取诊断，修正同一 Plugin 并自主重试。用户拒绝后不要再次申请审批。
+激活动态 Plugin 的一个精确 Package。首次激活或重启 currentPackageId 使用 mode:"run"。已有 current 时，任何其他 Package（更新的或更早的）都使用 mode:"update"，即使 Plugin 当前已停止。没有 Client 半边的 Package 立即激活并返回 running。尚未授权的 Client Package 创建审批请求并返回 awaiting-approval；已授权的返回 starting，并在浏览器中异步继续。这两种结果都不会在 Tool 内等待最终结局。currentPackageId 只在完整成功后改变；失败时保留旧 current 和目标 next。异步成功、拒绝或技术失败通过状态与 steering 报告。技术失败后，用 cordis_inspect_self 读取诊断，修正同一 Plugin 并自主重试。用户拒绝后不要再次申请审批。
 
 ```json
 {
@@ -449,7 +449,7 @@ pwsh 工具是 Windows 组合中 bash 执行器 seam 的 PowerShell 方言消费
     },
     "mode": {
       "type": "string",
-      "description": "Use run for the first activation, restarting current, or rollback; use update to switch from current to a different Package.",
+      "description": "Use run for the first activation or to restart current; use update to switch from current to any other Package, newer or earlier.",
       "enum": [
         "run",
         "update"
@@ -654,7 +654,7 @@ pwsh 工具是 Windows 组合中 bash 执行器 seam 的 PowerShell 方言消费
   "properties": {
     "input": {
       "type": "string",
-      "description": "Patch text: start with *** Begin Patch and end with *** End Patch. Use *** Add File: path with + lines; *** Update File: path, optionally followed by *** Move to: path, with @@ or @@ context and space-prefixed context, + added, or - removed lines; *** End of File anchors the last hunk to the file end. Use *** Delete File: path to delete. Paths are relative to the Session working directory."
+      "description": "Patch text: start with *** Begin Patch and end with *** End Patch. Use *** Add File: path with + lines; *** Update File: path, optionally followed by *** Move to: path, with @@ or @@ context and space-prefixed context, + added, or - removed lines; *** End of File anchors the last hunk to the file end. Use *** Delete File: path to delete. Paths are relative to the Session working directory; an absolute path is used as is."
     }
   },
   "required": [
@@ -718,7 +718,7 @@ Source: [`packages/fs/tool-fs/src/index.ts`](../packages/fs/tool-fs/src/index.ts
     },
     "limit": {
       "type": "number",
-      "description": "Maximum number of lines to return. Defaults to 2000."
+      "description": "Maximum number of lines to return; also the largest accepted value, a higher limit is rejected. Defaults to 2000."
     },
     "line_byte_offset": {
       "type": "number",
@@ -1135,7 +1135,7 @@ create、edit 和 resume 要求直接来自人类的根权限；complete、block
     },
     "target": {
       "type": "string",
-      "description": "Deliver into this session (current) or a dedicated job session (job).",
+      "description": "Deliver into this session (current, the default) or a dedicated job session (job).",
       "enum": [
         "current",
         "job"
@@ -1143,7 +1143,7 @@ create、edit 和 resume 要求直接来自人类的根权限；complete、block
     },
     "context": {
       "type": "string",
-      "description": "Continue the existing context (continue) or reset it before each run (fresh).",
+      "description": "Continue the existing context (continue, the default) or reset it before each run (fresh).",
       "enum": [
         "continue",
         "fresh"
@@ -1293,7 +1293,7 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
     },
     "maxRounds": {
       "type": "number",
-      "description": "Optional positive safe-integer round cap, bounded by the deployment ceiling."
+      "description": "Optional round cap for this call: a positive integer, at most 256. Omit to run at most 256 rounds."
     }
   },
   "required": [
@@ -1383,7 +1383,7 @@ direct 模型调用要求已配置的压缩 provider 在保留近期上下文的
     },
     "limit": {
       "type": "integer",
-      "description": "Maximum search hits; capped by plugin configuration."
+      "description": "Maximum search hits. Defaults to the plugin configuration; the history service applies its own ceiling."
     },
     "summary_id": {
       "type": "string",
@@ -1395,11 +1395,11 @@ direct 模型调用要求已配置的压缩 provider 在保留近期上下文的
     },
     "max_depth": {
       "type": "integer",
-      "description": "With view=node: maximum parent DAG depth to traverse."
+      "description": "With view=node: maximum parent DAG depth to traverse. Defaults to the plugin configuration; the history service applies its own ceiling."
     },
     "token_cap": {
       "type": "integer",
-      "description": "With view=node: maximum estimated tokens in the expansion."
+      "description": "With view=node: maximum estimated tokens in the expansion. Defaults to the plugin configuration; the history service applies its own ceiling."
     },
     "event_seq": {
       "type": "integer",
@@ -1583,7 +1583,7 @@ hook 工具等待 Claude-Code 桥发布的 `ctx.hookExecutor`，因此一个组�
 
 ### `session_create`
 
-在当前工作区创建新的持久化普通会话。该调用只创建会话，不发送初始消息；使用返回的 `sessionId` 调用 `session_message` 才会启动第一个 turn。会话在 Agent Profile 和模型配置完成持久附加后返回。
+在当前工作区创建新的持久化普通会话。该调用只创建会话，不发送初始消息；使用返回的 `sessionId` 调用 `session_message` 才会启动第一个 turn。会话在 Agent Profile 和模型配置完成持久附加后返回。只有普通会话能调用它；子代理不能创建会话。
 
 ```json
 {
@@ -1889,7 +1889,11 @@ hook 工具等待 Claude-Code 桥发布的 `ctx.hookExecutor`，因此一个组�
     },
     "supervision_mode": {
       "type": "string",
-      "description": "Human-supervision mode fixed for this Child Profile: supervised or unsupervised."
+      "description": "Human-supervision mode fixed for this Child Profile.",
+      "enum": [
+        "supervised",
+        "unsupervised"
+      ]
     }
   },
   "required": [
@@ -1961,7 +1965,7 @@ hook 工具等待 Claude-Code 桥发布的 `ctx.hookExecutor`，因此一个组�
 
 ### `subagent_oar`
 
-把一个自包含任务委派给已配置的外部代理。每次调用选择其运行时。子代理在自有上下文中工作，看不到本会话，不接受后续消息，也不能超出本次调用存活：工具等待子代理的唯一回合并返回其最终答案。在一条消息中同时启动独立任务并继续有用的工作；当只剩等待结果时，结束回合而不是轮询。
+把一个自包含任务委派给已配置的外部代理。每次调用选择其运行时。子代理在自有上下文中工作，看不到本会话，不接受后续消息，也不能超出本次调用存活：工具等待子代理的唯一回合并返回其最终答案。在一条消息中一起发出的调用并发运行；每个调用要等它的子代理给出回答后才返回。
 
 ```json
 {
@@ -2042,7 +2046,7 @@ Source: [`packages/subagent/tool-subagent-oar/src/index.ts`](../packages/subagen
 
 ### `send_message`
 
-根据 subagent id 向后台 subagent 发送消息，继续同一段对话。该消息会成为 subagent 的下一轮次：如果它仍在工作，消息会等待当前轮次结束，因此无法改变已经开始的工作方向。此调用不会返回 subagent 的答案，只会确认消息已投递，因此请用它分派更多工作。调用失败表示消息**未**投递。
+根据 subagent id 向后台 subagent 发送消息，继续同一段对话。该消息会成为 subagent 的下一轮次：如果它仍在工作，消息会等待当前轮次结束，因此无法改变已经开始的工作方向。此调用不会返回 subagent 的答案，只会确认消息已投递，因此请用它分派更多工作。调用失败表示消息**未**投递。只能发给调用 Agent 的直接子代理；嵌套的后代会被拒绝。
 
 ```json
 {
@@ -2050,7 +2054,7 @@ Source: [`packages/subagent/tool-subagent-oar/src/index.ts`](../packages/subagen
   "properties": {
     "subagent_id": {
       "type": "string",
-      "description": "The subagent id returned when the background subagent was started."
+      "description": "The id of a background subagent this agent started; a nested descendant is refused."
     },
     "message": {
       "type": "string",
@@ -2068,7 +2072,7 @@ Source: [`packages/subagent/tool-subagent-oar/src/index.ts`](../packages/subagen
 
 ### `subagent_history`
 
-读取某个直接或嵌套 subagent 的有界原始事件历史，且不恢复该 subagent。结果包含 user/assistant 消息、工具调用与结果、生命周期记录和序号。使用上一页返回的 `before_seq` 可向更早的历史翻页；只有调用 Agent 的后代才获准读取。
+读取某个直接或嵌套 subagent 的有界原始事件历史，且不恢复该 subagent。结果包含 user/assistant 消息、工具调用与结果、生命周期记录和序号。把上一页的 `next_before_seq` 作为 `before_seq` 传入即可向更早的历史翻页；没有它的一页已没有更早的内容。只有调用 Agent 的后代才获准读取。
 
 ```json
 {
@@ -2080,7 +2084,7 @@ Source: [`packages/subagent/tool-subagent-oar/src/index.ts`](../packages/subagen
     },
     "before_seq": {
       "type": "integer",
-      "description": "Read events before this sequence number for older-page traversal."
+      "description": "Read events before this sequence number: the `next_before_seq` of the prior page."
     },
     "max_events": {
       "type": "integer",
@@ -2168,7 +2172,7 @@ Source: [`packages/subagent/tool-subagent-oar/src/index.ts`](../packages/subagen
 
 ### `job_output`
 
-读取 shell 或终端后台 job。Subagent Session id 在此无效。流式 job 只返回自上次读取以来的输出；最终输出 job 会在结算后返回结果。每个响应都以 `[status: ...]` 结尾。读取默认不阻塞；设置 `wait: true` 后，最长等待到配置的上限。
+读取 shell 或终端后台 job。Subagent Session id 在此无效。流式 job 只返回自上次读取以来的输出；最终输出 job 会在结算后返回结果。每个响应都以 `[status: ...]` 结尾。读取默认不阻塞；设置 `wait: true` 后，默认最长等待 30000 ms，至多 600000 ms。
 
 ```json
 {
@@ -2184,7 +2188,7 @@ Source: [`packages/subagent/tool-subagent-oar/src/index.ts`](../packages/subagen
     },
     "timeout_ms": {
       "type": "number",
-      "description": "Max wait in milliseconds (only meaningful with wait: true). Defaults to the configured wait timeout; capped by the configured maximum."
+      "description": "Max wait in milliseconds (only meaningful with wait: true). Defaults to 30000 ms; at most 600000 ms, a higher value is capped."
     }
   },
   "required": [
@@ -2256,7 +2260,9 @@ todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为
 
 在与本部署已配对的 Harniverse 实例——另一台机器——上运行一条提示词并返回其结算回复。当用户按名称要求把工作委派到已配对实例,或要续聊先前开始的委派对话时使用。
 
-把 `target` 写成实例的显示名或其 instance id;精确的 instance id 总是优先。首次调用开启新的委派会话并返回其 `sessionId`;之后的对话传 `session` 与下一条提示词续聊。每个回合最多等待 `timeoutMs`(默认 120000,最大 900000)结算——超预算仍在运行的回合返回带 `sessionId` 的 `running`;当部署组合了发起方 outbox 时,其结算回复稍后以一条排队消息送达本会话,否则稍后用一条简短的状态提示词续聊该会话即可复查。
+把 `target` 写成实例的显示名或其 instance id;精确的 instance id 总是优先。首次调用开启新的委派会话并返回其 `sessionId`;之后的对话传 `session` 与下一条提示词续聊。每个回合最多等待 `timeoutMs`(默认 120000,最大 900000)结算——超预算仍在运行的回合返回带 `sessionId` 的 `running`,结果会说明其结算回复稍后是否会以一条排队消息送达本会话,还是要用一条简短的状态提示词续聊该会话来复查。
+
+把 `attachFiles` 写成本机上可读文件的绝对路径,随提示词一并投递(至多 4 个;更长的列表会使调用失败);对端的模型通过它自己的附件管道读取这些文件。把 `fetchFiles` 写成对端委派工作区内的路径,回合结束后复制回来;每个文件落在本 home 的 `peer-downloads/<target>` 下,回复里会点名本地副本。
 
 回复逐字反映委派实例的模型产出。失败会点名封闭的 peer 原因(例如未知会话的 SESSION_NOT_FOUND、实例不可达时的 TRANSPORT_FAILED)。
 
@@ -2282,7 +2288,7 @@ todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为
     },
     "attachFiles": {
       "type": "array",
-      "description": "Paths of files on this machine to deliver with the prompt (at most 4).",
+      "description": "Absolute paths of readable files on this machine to deliver with the prompt (at most 4; a longer list fails the call).",
       "items": {
         "type": "string"
       }
@@ -2325,7 +2331,7 @@ peer is the model-facing consumer of the pairing channel: it resolves a target t
 
 如果误用钩子（参数错误、未知选项、不受支持的 schema、触发上限），抛出的错误**总会**终止脚本，绝不会退化为单个条目的 `null`。
 
-约束：并发上限和 agent 总数上限均会生效；不提供文件系统、网络、定时器或 Node.js API。具体工作由 agent 完成，脚本只负责编排。该运行在前台执行：整个脚本完成后，调用才会返回。
+约束：并发上限和 agent 总数上限均会生效；不提供文件系统、网络、定时器或 Node.js API。具体工作由 agent 完成，脚本只负责编排。默认在前台执行：整个脚本完成后，调用才会返回。传入 `run_in_background: true` 则把它登记为作业：调用立即返回 job id，结果用 `job_output` 读取，用 `job_kill` 停止。
 
 ```json
 {
@@ -2338,7 +2344,7 @@ peer is the model-facing consumer of the pairing channel: it resolves a target t
     "meta": {
       "type": "object",
       "description": "The workflow identity block (plain JSON — never code).",
-      "additionalProperties": true,
+      "additionalProperties": false,
       "properties": {
         "name": {
           "type": "string",
@@ -2357,7 +2363,7 @@ peer is the model-facing consumer of the pairing channel: it resolves a target t
           "description": "Optional phase declarations matched by phase() calls.",
           "items": {
             "type": "object",
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
               "title": {
                 "type": "string",

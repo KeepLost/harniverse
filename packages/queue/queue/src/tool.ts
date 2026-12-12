@@ -27,7 +27,7 @@ export function apply(ctx: Context, _config: Config = {}): void {
   const queue: QueueService = ctx.queue
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'queue-topic',
-    description: 'Manage and inspect message-queue topics. action=list returns every topic with live/archived counts, subscriber counts, and offset bounds. action=inspect takes either topic (all subscribers of one topic, with their cursors) or session (all topics one session subscribes to; "current" selects YOUR session). action=delete silently removes a topic with all its messages and subscriptions — subscribers are NOT notified; publish a sentinel message first if they must learn of it.',
+    description: 'Manage and inspect message-queue topics. action=list returns every topic with live/archived counts, subscriber counts, and offset bounds. action=inspect takes either topic (all subscribers of one topic, with their cursors) or session (all topics one session subscribes to; "current" selects YOUR session). With both given, topic wins; with neither, YOUR session is inspected. action=delete silently removes a topic with all its messages and subscriptions — subscribers are NOT notified; publish a sentinel message first if they must learn of it.',
     parameters: {
       action: { type: 'string', required: true, enum: ['list', 'inspect', 'delete'], description: 'list topics, inspect the subscription relation (by topic or by session), or delete a topic.' },
       topic: { type: 'string', description: 'Topic name; required for inspect-by-topic and delete.' },
@@ -125,10 +125,10 @@ export function apply(ctx: Context, _config: Config = {}): void {
 
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'queue-publish',
-    description: 'Append one JSON message to a topic (created with defaults when absent) and fan it out to every subscriber. Returns the assigned offset. The payload reaches subscribed sessions as injected context; keep it within 256 KiB.',
+    description: 'Append one JSON object to a topic (created with defaults when absent) and fan it out to every subscriber. Returns the assigned offset. The payload reaches subscribed sessions as injected context; keep it within 256 KiB.',
     parameters: {
       topic: { type: 'string', required: true, description: 'Topic name.' },
-      payload: { type: 'object', required: true, additionalProperties: true, description: 'The JSON payload to append.' },
+      payload: { type: 'object', required: true, additionalProperties: true, description: 'The JSON object to append; an array, string, number, or null is rejected.' },
       ttlMs: { type: 'number', description: 'Optional per-message lifecycle override in ms; after it elapses the message is force-archived and never delivered.' },
     },
     output: {

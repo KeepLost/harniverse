@@ -409,7 +409,7 @@ Source: [`packages/extensions/tool-cordis/src/index.ts`](../packages/extensions/
 
 ### `cordis_inspect_self`
 
-Inspect dynamic Cordis objects owned by the current Session at increasing levels of detail. With no IDs, list only Plugin summaries. With pluginId alone, return version pointers, the latest Run, and every Package summary. Only pluginId plus packageId returns that immutable Package's Host/Client source and runtime diagnostics. packageId cannot be supplied alone. Query an exact Package before handling @pluginId, repairing an asynchronous failure, or defining an updated version. This Tool is read-only: it neither executes code nor changes version pointers.
+Inspect dynamic Cordis objects owned by the current Session at increasing levels of detail. With no IDs, list only Plugin summaries. With pluginId alone, return version pointers, the state derived from the latest Run, and every Package summary. Only pluginId plus packageId returns that immutable Package's Host/Client source and runtime diagnostics. packageId cannot be supplied alone. Query an exact Package before handling @pluginId, repairing an asynchronous failure, or defining an updated version. This Tool is read-only: it neither executes code nor changes version pointers.
 
 ```json
 {
@@ -431,7 +431,7 @@ Source: [`packages/extensions/tool-cordis/src/index.ts`](../packages/extensions/
 
 ### `cordis_run`
 
-Activate one exact Package of a dynamic Plugin. Use mode:"run" for the first activation, restarting currentPackageId, or rollback. When current exists, use mode:"update" to switch to a different Package, even if the Plugin is currently stopped. An unauthorized Client Package creates an approval request and returns awaiting-approval; an authorized Package returns starting and continues asynchronously in the browser. Neither result waits for the final outcome inside the Tool. currentPackageId changes only after complete success; on failure, the old current and target next remain. Asynchronous success, rejection, or technical failure is reported through state and steering. After a technical failure, read diagnostics with cordis_inspect_self, correct the same Plugin, and retry autonomously. Do not request approval again after the user rejects it.
+Activate one exact Package of a dynamic Plugin. Use mode:"run" for the first activation or to restart currentPackageId. Any other Package while a current one exists, newer or earlier, takes mode:"update", even if the Plugin is currently stopped. A Package without a Client half activates at once and returns running. A Client Package that is not authorized yet creates an approval request and returns awaiting-approval; an authorized one returns starting and continues asynchronously in the browser. Those two results do not wait for the final outcome inside the Tool. currentPackageId changes only after complete success; on failure, the old current and target next remain. Asynchronous success, rejection, or technical failure is reported through state and steering. After a technical failure, read diagnostics with cordis_inspect_self, correct the same Plugin, and retry autonomously. Do not request approval again after the user rejects it.
 
 ```json
 {
@@ -447,7 +447,7 @@ Activate one exact Package of a dynamic Plugin. Use mode:"run" for the first act
     },
     "mode": {
       "type": "string",
-      "description": "Use run for the first activation, restarting current, or rollback; use update to switch from current to a different Package.",
+      "description": "Use run for the first activation or to restart current; use update to switch from current to any other Package, newer or earlier.",
       "enum": [
         "run",
         "update"
@@ -650,7 +650,7 @@ Create, update, delete, or move UTF-8 text files with one patch; prefer it over 
   "properties": {
     "input": {
       "type": "string",
-      "description": "Patch text: start with *** Begin Patch and end with *** End Patch. Use *** Add File: path with + lines; *** Update File: path, optionally followed by *** Move to: path, with @@ or @@ context and space-prefixed context, + added, or - removed lines; *** End of File anchors the last hunk to the file end. Use *** Delete File: path to delete. Paths are relative to the Session working directory."
+      "description": "Patch text: start with *** Begin Patch and end with *** End Patch. Use *** Add File: path with + lines; *** Update File: path, optionally followed by *** Move to: path, with @@ or @@ context and space-prefixed context, + added, or - removed lines; *** End of File anchors the last hunk to the file end. Use *** Delete File: path to delete. Paths are relative to the Session working directory; an absolute path is used as is."
     }
   },
   "required": [
@@ -714,7 +714,7 @@ Read a text file and return line-numbered content. Files decode as UTF-8 by defa
     },
     "limit": {
       "type": "number",
-      "description": "Maximum number of lines to return. Defaults to 2000."
+      "description": "Maximum number of lines to return; also the largest accepted value, a higher limit is rejected. Defaults to 2000."
     },
     "line_byte_offset": {
       "type": "number",
@@ -1131,7 +1131,7 @@ Schedule one prompt to run later in this session or in a dedicated job session, 
     },
     "target": {
       "type": "string",
-      "description": "Deliver into this session (current) or a dedicated job session (job).",
+      "description": "Deliver into this session (current, the default) or a dedicated job session (job).",
       "enum": [
         "current",
         "job"
@@ -1139,7 +1139,7 @@ Schedule one prompt to run later in this session or in a dedicated job session, 
     },
     "context": {
       "type": "string",
-      "description": "Continue the existing context (continue) or reset it before each run (fresh).",
+      "description": "Continue the existing context (continue, the default) or reset it before each run (fresh).",
       "enum": [
         "continue",
         "fresh"
@@ -1289,7 +1289,7 @@ Run a foreground fresh-agent Ralph loop toward one immutable objective. Use only
     },
     "maxRounds": {
       "type": "number",
-      "description": "Optional positive safe-integer round cap, bounded by the deployment ceiling."
+      "description": "Optional round cap for this call: a positive integer, at most 256. Omit to run at most 256 rounds."
     }
   },
   "required": [
@@ -1379,7 +1379,7 @@ Inspect the current session's compaction summary DAG: list committed rounds with
     },
     "limit": {
       "type": "integer",
-      "description": "Maximum search hits; capped by plugin configuration."
+      "description": "Maximum search hits. Defaults to the plugin configuration; the history service applies its own ceiling."
     },
     "summary_id": {
       "type": "string",
@@ -1391,11 +1391,11 @@ Inspect the current session's compaction summary DAG: list committed rounds with
     },
     "max_depth": {
       "type": "integer",
-      "description": "With view=node: maximum parent DAG depth to traverse."
+      "description": "With view=node: maximum parent DAG depth to traverse. Defaults to the plugin configuration; the history service applies its own ceiling."
     },
     "token_cap": {
       "type": "integer",
-      "description": "With view=node: maximum estimated tokens in the expansion."
+      "description": "With view=node: maximum estimated tokens in the expansion. Defaults to the plugin configuration; the history service applies its own ceiling."
     },
     "event_seq": {
       "type": "integer",
@@ -1578,7 +1578,7 @@ The hook tools wait for `ctx.hookExecutor`, which the Claude-Code bridge publish
 
 ### `session_create`
 
-Create a new persistent ordinary session in the current workspace. This only creates the session and does not send an initial message; use session_message with the returned sessionId to start its first turn. The session is returned after its Agent Profile and model configuration are durably attached.
+Create a new persistent ordinary session in the current workspace. This only creates the session and does not send an initial message; use session_message with the returned sessionId to start its first turn. The session is returned after its Agent Profile and model configuration are durably attached. Only an ordinary session can call it; a subagent cannot create a session.
 
 ```json
 {
@@ -1884,7 +1884,11 @@ Define or replace one complete Child Profile in the current parent Agent's priva
     },
     "supervision_mode": {
       "type": "string",
-      "description": "Human-supervision mode fixed for this Child Profile: supervised or unsupervised."
+      "description": "Human-supervision mode fixed for this Child Profile.",
+      "enum": [
+        "supervised",
+        "unsupervised"
+      ]
     }
   },
   "required": [
@@ -1954,7 +1958,7 @@ This harvest matches the shipped continuable spawn-backed `subagent` plus its St
 
 ### `subagent_oar`
 
-Delegate a self-contained task to a configured external agent. Choose its runtime for each call. The child works in its own context and does not see this conversation, does not accept follow-up messages, and cannot outlive this call: the tool waits for the child's single turn and returns its final answer. Start independent tasks together in one message and keep working while they run. When only waiting for their results remains, end your turn instead of polling.
+Delegate a self-contained task to a configured external agent. Choose its runtime for each call. The child works in its own context and does not see this conversation, does not accept follow-up messages, and cannot outlive this call: the tool waits for the child's single turn and returns its final answer. Calls issued together in one message run concurrently; each call returns only once its child has answered.
 
 ```json
 {
@@ -2037,7 +2041,7 @@ Source: [`packages/subagent/tool-subagent-control/src/list-agents.ts`](../packag
 
 ### `send_message`
 
-Send a message to a background subagent by its subagent id, continuing the same conversation. It becomes the subagent's next turn: if it is still working, the message waits until its current turn finishes, so it cannot redirect work already underway. This call returns no answer from the subagent — only confirmation that the message was delivered — so use it to give it more work. A failure means the message was NOT delivered.
+Send a message to a background subagent by its subagent id, continuing the same conversation. It becomes the subagent's next turn: if it is still working, the message waits until its current turn finishes, so it cannot redirect work already underway. This call returns no answer from the subagent — only confirmation that the message was delivered — so use it to give it more work. A failure means the message was NOT delivered. Only a direct child of the calling agent can be addressed; a nested descendant is refused.
 
 ```json
 {
@@ -2045,7 +2049,7 @@ Send a message to a background subagent by its subagent id, continuing the same 
   "properties": {
     "subagent_id": {
       "type": "string",
-      "description": "The subagent id returned when the background subagent was started."
+      "description": "The id of a background subagent this agent started; a nested descendant is refused."
     },
     "message": {
       "type": "string",
@@ -2063,7 +2067,7 @@ Source: [`packages/subagent/tool-subagent-control/src/index.ts`](../packages/sub
 
 ### `subagent_history`
 
-Read a bounded raw event history from one of your direct or nested subagents without resuming it. The result includes user/assistant messages, tool calls and results, lifecycle records, and sequence numbers. Use before_seq from a prior page to walk older history; only descendants of the calling agent are authorized.
+Read a bounded raw event history from one of your direct or nested subagents without resuming it. The result includes user/assistant messages, tool calls and results, lifecycle records, and sequence numbers. Pass the `next_before_seq` of a prior page as `before_seq` to walk older history; a page without it has nothing older. Only descendants of the calling agent are authorized.
 
 ```json
 {
@@ -2075,7 +2079,7 @@ Read a bounded raw event history from one of your direct or nested subagents wit
     },
     "before_seq": {
       "type": "integer",
-      "description": "Read events before this sequence number for older-page traversal."
+      "description": "Read events before this sequence number: the `next_before_seq` of the prior page."
     },
     "max_events": {
       "type": "integer",
@@ -2163,7 +2167,7 @@ Source: [`packages/jobs/tool-jobs/src/index.ts`](../packages/jobs/tool-jobs/src/
 
 ### `job_output`
 
-Read a shell or terminal background job. Subagent Session ids are not valid here. Stream jobs return only output since the previous read; final-output jobs return their result after settlement. Every response ends with `[status: ...]`. Reads are non-blocking unless `wait: true`, which waits up to the configured cap.
+Read a shell or terminal background job. Subagent Session ids are not valid here. Stream jobs return only output since the previous read; final-output jobs return their result after settlement. Every response ends with `[status: ...]`. Reads are non-blocking unless `wait: true`, which waits up to 30000 ms by default and at most 600000 ms.
 
 ```json
 {
@@ -2179,7 +2183,7 @@ Read a shell or terminal background job. Subagent Session ids are not valid here
     },
     "timeout_ms": {
       "type": "number",
-      "description": "Max wait in milliseconds (only meaningful with wait: true). Defaults to the configured wait timeout; capped by the configured maximum."
+      "description": "Max wait in milliseconds (only meaningful with wait: true). Defaults to 30000 ms; at most 600000 ms, a higher value is capped."
     }
   },
   "required": [
@@ -2251,9 +2255,9 @@ todo_write is session-owned state; UIs render the latest todo/write event as a c
 
 Run a prompt on a paired Harniverse instance — another machine this deployment is paired with — and return its settled reply. Use this when the user asks to delegate work to a paired instance by name, or to continue a delegated conversation started earlier.
 
-Pass `target` as the instance's display name or its instance id; an exact instance id always wins. The first call starts a fresh delegated session and returns its `sessionId`; continue that conversation by passing `session` with the next prompt. Each turn waits up to `timeoutMs` (default 120000, max 900000) for settlement — a turn still running past the budget reports `running` with the `sessionId`; when the deployment composes the initiator outbox, its settled reply later arrives as a queued message in this session, and otherwise you can re-check by continuing that session with a short status prompt.
+Pass `target` as the instance's display name or its instance id; an exact instance id always wins. The first call starts a fresh delegated session and returns its `sessionId`; continue that conversation by passing `session` with the next prompt. Each turn waits up to `timeoutMs` (default 120000, max 900000) for settlement — a turn still running past the budget reports `running` with the `sessionId`, and the result says whether its settled reply will arrive later as a queued message in this session or whether to re-check by continuing that session with a short status prompt.
 
-Pass `attachFiles` as absolute or home-relative paths of files on this machine to deliver with the prompt; the peer's model reads them through its own attachment pipeline. Pass `fetchFiles` as paths inside the peer's delegated workspace to copy back after the turn; each lands under this home's `peer-downloads/<target>` and the reply names the local copy.
+Pass `attachFiles` as absolute paths of readable files on this machine to deliver with the prompt (at most 4; a longer list fails the call); the peer's model reads them through its own attachment pipeline. Pass `fetchFiles` as paths inside the peer's delegated workspace to copy back after the turn; each lands under this home's `peer-downloads/<target>` and the reply names the local copy.
 
 The reply mirrors what the delegated instance's model produced. Failures name the closed peer reason (for example SESSION_NOT_FOUND for unknown sessions, TRANSPORT_FAILED when the instance is unreachable).
 
@@ -2279,7 +2283,7 @@ The reply mirrors what the delegated instance's model produced. Failures name th
     },
     "attachFiles": {
       "type": "array",
-      "description": "Paths of files on this machine to deliver with the prompt (at most 4).",
+      "description": "Absolute paths of readable files on this machine to deliver with the prompt (at most 4; a longer list fails the call).",
       "items": {
         "type": "string"
       }
@@ -2321,7 +2325,7 @@ Script-body hooks:
 
 Misused hooks (bad arguments, unknown options, unsupported schemas, tripped caps) throw errors that ALWAYS kill the script — they never dissolve into a per-item `null`.
 
-Constraints: concurrency and total-agent caps apply; no filesystem, network, timers, or Node.js APIs are provided — the agents do the work, the script only coordinates them. The run executes in the foreground: this call returns when the whole script finishes.
+Constraints: concurrency and total-agent caps apply; no filesystem, network, timers, or Node.js APIs are provided — the agents do the work, the script only coordinates them. By default the run executes in the foreground: this call returns when the whole script finishes. Pass `run_in_background: true` to register it as a job instead: the call returns the job id at once, the outcome is read with `job_output`, and `job_kill` stops it.
 
 ```json
 {
@@ -2334,7 +2338,7 @@ Constraints: concurrency and total-agent caps apply; no filesystem, network, tim
     "meta": {
       "type": "object",
       "description": "The workflow identity block (plain JSON — never code).",
-      "additionalProperties": true,
+      "additionalProperties": false,
       "properties": {
         "name": {
           "type": "string",
@@ -2353,7 +2357,7 @@ Constraints: concurrency and total-agent caps apply; no filesystem, network, tim
           "description": "Optional phase declarations matched by phase() calls.",
           "items": {
             "type": "object",
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
               "title": {
                 "type": "string",

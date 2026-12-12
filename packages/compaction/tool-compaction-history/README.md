@@ -44,7 +44,7 @@ The [generated schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-compact
 
 #### Token effect
 
-The schema contributes fixed request tokens. Search results are bounded by `maxResults` and fixed-size snippets; overview grows with the committed round count; node expansion is truncated to `maxTokens` or the smaller call-level `token_cap` under the provider's deterministic estimate.
+The schema contributes fixed request tokens. Search results are bounded by `maxResults` and fixed-size snippets; overview grows with the committed round count; node expansion is truncated to `maxTokens` or the smaller call-level `token_cap` under the provider's deterministic estimate, or at `maxDepth` or the smaller call-level `max_depth`, and a closing marker names what cut it.
 
 #### KV Cache effect
 
