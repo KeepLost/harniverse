@@ -3243,7 +3243,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     methods: [
       {
         signature: 'timeoutLimits(_family?: ShellBackendSelection): ShellTimeoutLimits | undefined',
-        description: 'Live foreground timeout limits this executor applies, or `undefined` when the executor does not report them.',
+        description: 'Live foreground timeout limits this executor applies, or `undefined` when the executor does not report them. A stand-in executor that does not extend this class may lack the member altogether.',
         parameters: [{ name: '_family', description: 'optional shell family for multi-family routers; single-family executors ignore it.' }],
         returns: 'the live default and maximum timeout in milliseconds, when reported.',
       },

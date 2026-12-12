@@ -1009,6 +1009,24 @@ describe('background execution through the job runtime', () => {
     expect(genericSchema.description).toContain('within the executor\'s configured default timeout')
     await genericCtx.fiber.dispose()
   })
+
+  it('registers with the number-free wording over a stand-in executor that carries no timeoutLimits member', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(ToolRuntime)
+    ctx.provide('shell', {
+      sandboxMode: undefined,
+      resolve() { throw new Error('not executed') },
+      run() { throw new Error('not executed') },
+      start() { throw new Error('not executed') },
+    })
+    await ctx.plugin(BashEnvPlugin)
+    await ctx.plugin(ToolPwsh)
+    const schema = ctx.tools.schemas().find(s => s.name === 'pwsh')!
+    expect(schema.description).toContain("within the executor's configured default timeout")
+    expect(schema.description).not.toMatch(/\d+ ms/)
+    await ctx.fiber.dispose()
+  })
 })
 
 describe('UI presentation', () => {

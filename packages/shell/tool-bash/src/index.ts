@@ -23,7 +23,7 @@ import type { SandboxExecutionPolicy, SandboxMode } from '@deepseek-ai/dsh-sandb
 import { ESCALATION_TARGETS, approveEscalation, canonicalPath, normalizeRedundantEscalation, validateEscalationArgs } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import { DSH_ENV_PREFIX, defaultShellName } from '@deepseek-ai/dsh-shell'
-import type { ShellRunResult, ShellTimeoutLimits } from '@deepseek-ai/dsh-shell'
+import type { ShellBackendSelection, ShellExecutor, ShellRunResult, ShellTimeoutLimits } from '@deepseek-ai/dsh-shell'
 import { effectiveCwd } from '@deepseek-ai/dsh-working-directory'
 import { processJob } from './background.ts'
 import { runPromotableForeground } from './promotable.ts'
@@ -111,6 +111,16 @@ function validateBashArgs(args: BashToolArgs, advertised: AdvertisedArgs): void 
     ? undefined
     : args.justification
   validateEscalationArgs(args.sandbox_permissions, justification)
+}
+
+/**
+ * The live timeout limits an executor reports, or `undefined` for a stand-in executor that carries no such member.
+ * @param executor - the executor serving this tool's requests.
+ * @param family - the shell family this tool drives.
+ * @returns the live default and maximum timeout in milliseconds, when reported.
+ */
+function reportedLimits(executor: ShellExecutor, family: ShellBackendSelection): ShellTimeoutLimits | undefined {
+  return (executor as Partial<ShellExecutor>).timeoutLimits?.(family)
 }
 
 function timeoutMsDescription(
@@ -292,7 +302,7 @@ interface GovernorCollaborator {
 export function apply(ctx: Context, config: Config = {}): void {
   const backgroundEnabled = config.enableRunInBackground ?? true
   const promoteOnTimeout = config.promoteOnTimeout !== false
-  const timeoutLimits = ctx.shell.timeoutLimits('bash')
+  const timeoutLimits = reportedLimits(ctx.shell, 'bash')
   const defaultMode = ctx.shell.sandboxMode
   const escalationModes: readonly SandboxMode[] = defaultMode === undefined ? [] : ESCALATION_TARGETS
   const sandboxPolicy: SandboxPolicyService | undefined = defaultMode === undefined ? undefined : ctx.get('sandboxPolicy')

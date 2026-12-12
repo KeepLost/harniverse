@@ -469,6 +469,24 @@ describe('bash tool', () => {
     await genericCtx.fiber.dispose()
   })
 
+  it('registers with the number-free wording over a stand-in executor that carries no timeoutLimits member', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(ToolRuntime)
+    ctx.provide('shell', {
+      sandboxMode: undefined,
+      resolve() { throw new Error('not executed') },
+      run() { throw new Error('not executed') },
+      start() { throw new Error('not executed') },
+    })
+    await ctx.plugin(BashEnvPlugin)
+    await ctx.plugin(ToolBash)
+    const schema = ctx.tools.schemas().find(s => s.name === 'bash')!
+    expect(schema.description).toContain("within the executor's configured default timeout")
+    expect(schema.description).not.toMatch(/\d+ ms/)
+    await ctx.fiber.dispose()
+  })
+
   it('contributes the exit-code habit as its prompt section (guidance the descriptions cannot carry)', async () => {
     const ctx = await setup()
     ctx.systemPrompt.section({ name: 'test:before-bash', order: 104, text: 'before' })

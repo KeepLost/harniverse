@@ -347,7 +347,8 @@ Implementations must honor these semantics:
 ```ts cordis-catalog
 /**
  * Live foreground timeout limits this executor applies, or `undefined` when
- * the executor does not report them.
+ * the executor does not report them. A stand-in executor that does not
+ * extend this class may lack the member altogether.
  * @param _family - optional shell family for multi-family routers; single-family executors ignore it.
  * @returns the live default and maximum timeout in milliseconds, when reported.
  */
