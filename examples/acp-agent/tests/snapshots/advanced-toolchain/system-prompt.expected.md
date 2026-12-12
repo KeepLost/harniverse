@@ -14,7 +14,7 @@ Track every background job id returned by bash, pwsh, or terminal_send. These id
 
 Use goal tools for one long-running completion objective in the current session. create_goal may infer goal intent from a direct human request in any language; do not create a goal for routine single-turn work. Call get_goal before update_goal and copy its exact goal_id and revision. After session resume or fork, an active goal is disarmed: when a human asks to continue or resume in any wording or language, use update_goal action resume to rearm it. Mark complete only when the objective is actually achieved, and mark it paused when you stop an active goal by your own judgment; only a human request resumes it. Mark blocked only after the same blocking condition persists for at least 3 consecutive goal rounds, and report that concrete condition in blocked_reason; difficulty, uncertainty, or useful remaining work is not blocked.
 
-Use the workflow tool ONLY when the user explicitly asks for a workflow, for a Ralph loop, or for large multi-agent orchestration: you write a JavaScript script (the tool description documents the exact format) that fans work out across many subagents with phases and structured results. For one or two delegations, prefer plain subagent calls. A Ralph loop is one fresh `agent()` per round with the same objective, handing each round only the previous round's report, with the shared workspace as memory; tell each worker not to start a loop of its own.
+Use the workflow tool ONLY when the user explicitly asks for a workflow, for a Ralph loop, or for large multi-agent orchestration; for one or two delegations, prefer plain subagent calls. A Ralph loop is one fresh `agent()` per round with the same objective, handing each round only the previous round's report, with the shared workspace as memory; tell each worker not to start a loop of its own.
 
 # Dynamic Cordis Plugins
 
@@ -43,7 +43,7 @@ Before creating, modifying, or repairing a Plugin, load the cordis-plugin-develo
 2. cordis_inspect_query: use the returned platform, provider, method, and schema to query exact Service, Event, Builtin, Slot, Theme token, or Tool information.
 3. cordis_inspect_self: inspect the current Session's Plugins, Packages, version pointers, source, and diagnostics. Source is returned only when both pluginId and packageId are specified.
 4. cordis_define: create the first Package for a new Plugin or append an immutable Package to an existing Plugin. It defines code but does not run it.
-5. cordis_run: activate an exact Package. Use run for the first activation, restarting current, or rollback; use update to switch versions.
+5. cordis_run: activate an exact Package. Use run for the first activation or to restart current; use update to switch to any other Package, newer or earlier.
 6. cordis_stop: remove the current Run and pending approval request while retaining definitions, grants, and version pointers.
 7. cordis_undefine: permanently stop and delete a Plugin and all of its Packages. Use it only after confirming that the user no longer needs them.
 
@@ -126,7 +126,7 @@ Use the ralph tool ONLY when the direct human explicitly asks for a Ralph loop o
 
 Use subagent asynchronously by default. Start independent delegations together in one assistant message and continue useful work while they run. This subagent lifecycle is not a generic background job; never pass its Session id to job_output, job_list, or job_kill. The result identifies the durable child Session; use session_message with that session_id for later turns and session_inspect to read its state or transcript. Set `mode: sync` only when the next action depends on that subagent's initial result. When an asynchronous run settles, the runtime sends you a notice containing its outcome and any final assistant message.
 
-Use the peer tool ONLY when the user explicitly asks to delegate work to a paired instance: it runs a prompt on another paired machine and returns that machine's reply. Do not use it for local work, and do not pick a target the user did not name.
+Use the peer tool ONLY when the user explicitly asks to delegate work to a paired instance. Do not use it for local work, and do not pick a target the user did not name.
 
 ## Writing code for run_code
 
@@ -199,20 +199,20 @@ interface ToolArgsMap {
     /** Optional query input; it must satisfy the method input schema. */
     input?: JsonValue;
   } & Record<string, JsonValue>;
-  /** Inspect dynamic Cordis objects owned by the current Session at increasing levels of detail. With no IDs, list only Plugin summaries. With pluginId alone, return version pointers, the latest Run, and every Package summary. Only pluginId plus packageId returns that immutable Package's Host/Client source and runtime diagnostics. packageId cannot be supplied alone. Query an exact Package before handling @pluginId, repairing an asynchronous failure, or defining an updated version. This Tool is read-only: it neither executes code nor changes version pointers. */
+  /** Inspect dynamic Cordis objects owned by the current Session at increasing levels of detail. With no IDs, list only Plugin summaries. With pluginId alone, return version pointers, the state derived from the latest Run, and every Package summary. Only pluginId plus packageId returns that immutable Package's Host/Client source and runtime diagnostics. packageId cannot be supplied alone. Query an exact Package before handling @pluginId, repairing an asynchronous failure, or defining an updated version. This Tool is read-only: it neither executes code nor changes version pointers. */
   cordis_inspect_self: {
     /** Stable Plugin ID returned by cordis_define or injected by @pluginId; omit it to list every current Plugin. */
     pluginId?: string;
     /** Exact immutable Package ID owned by pluginId; when specified, source and diagnostics are returned. */
     packageId?: string;
   } & Record<string, JsonValue>;
-  /** Activate one exact Package of a dynamic Plugin. Use mode:"run" for the first activation, restarting currentPackageId, or rollback. When current exists, use mode:"update" to switch to a different Package, even if the Plugin is currently stopped. An unauthorized Client Package creates an approval request and returns awaiting-approval; an authorized Package returns starting and continues asynchronously in the browser. Neither result waits for the final outcome inside the Tool. currentPackageId changes only after complete success; on failure, the old current and target next remain. Asynchronous success, rejection, or technical failure is reported through state and steering. After a technical failure, read diagnostics with cordis_inspect_self, correct the same Plugin, and retry autonomously. Do not request approval again after the user rejects it. */
+  /** Activate one exact Package of a dynamic Plugin. Use mode:"run" for the first activation or to restart currentPackageId. Any other Package while a current one exists, newer or earlier, takes mode:"update", even if the Plugin is currently stopped. A Package without a Client half activates at once and returns running. A Client Package that is not authorized yet creates an approval request and returns awaiting-approval; an authorized one returns starting and continues asynchronously in the browser. Those two results do not wait for the final outcome inside the Tool. currentPackageId changes only after complete success; on failure, the old current and target next remain. Asynchronous success, rejection, or technical failure is reported through state and steering. After a technical failure, read diagnostics with cordis_inspect_self, correct the same Plugin, and retry autonomously. Do not request approval again after the user rejects it. */
   cordis_run: {
     /** Stable Plugin ID returned by cordis_define. */
     pluginId: string;
     /** Exact immutable Package ID to activate under that Plugin. */
     packageId: string;
-    /** Use run for the first activation, restarting current, or rollback; use update to switch from current to a different Package. */
+    /** Use run for the first activation or to restart current; use update to switch from current to any other Package, newer or earlier. */
     mode: "run" | "update";
   } & Record<string, JsonValue>;
   /** Stop the current Run of a dynamic Plugin and cancel unfinished approval or activation requests. Retain the Plugin, every immutable Package, grants, currentPackageId, and nextPackageId so it can later run or update directly. Stopping an already stopped Plugin succeeds idempotently. Use this Tool to disable effects temporarily; use cordis_undefine for permanent removal. */
@@ -263,13 +263,13 @@ interface ToolArgsMap {
   } & Record<string, JsonValue>;
   /** List your shell and terminal background jobs (running and finished) with their ids, kinds, and statuses. Subagent Sessions are managed separately and do not appear here. */
   job_list: Record<string, JsonValue>;
-  /** Read a shell or terminal background job. Subagent Session ids are not valid here. Stream jobs return only output since the previous read; final-output jobs return their result after settlement. Every response ends with `[status: ...]`. Reads are non-blocking unless `wait: true`, which waits up to the configured cap. */
+  /** Read a shell or terminal background job. Subagent Session ids are not valid here. Stream jobs return only output since the previous read; final-output jobs return their result after settlement. Every response ends with `[status: ...]`. Reads are non-blocking unless `wait: true`, which waits up to 30000 ms by default and at most 600000 ms. */
   job_output: {
     /** Job id returned by bash, pwsh, terminal_send, or another job-producing tool; do not use a subagent Session id. */
     job_id: string;
     /** Block until the job reaches a terminal status or the timeout expires. A timed-out wait returns [status: running] and leaves the job alive. */
     wait?: boolean;
-    /** Max wait in milliseconds (only meaningful with wait: true). Defaults to the configured wait timeout; capped by the configured maximum. */
+    /** Max wait in milliseconds (only meaningful with wait: true). Defaults to 30000 ms; at most 600000 ms, a higher value is capped. */
     timeout_ms?: number;
   } & Record<string, JsonValue>;
   /** List your continuable background subagents by durable id and label. Use it to recall which ones you started, not to poll for completion — you are told when one finishes. Status comes from the live registry: running means the agent is working right now, idle means it is loaded but between turns (it may be waiting on agents it started), and ready means it exists only in storage — resumable, not terminal, and not a result waiting to be collected; a `send_message` starts a new turn on the same conversation, and a direct child remains a `send_message` candidate in every status. The snapshot is not a delivery promise — `send_message` performs the authoritative check and may still fail. Children that could not be read are reported as diagnostics instead of being silently dropped. Scope `descendants` walks the whole tree below you in stable pre-order, annotating each entry with its durable direct-parent session id and depth. You may use `send_message` only for depth-1 entries; deeper entries are candidates for `interrupt_agent` only. */
@@ -277,7 +277,7 @@ interface ToolArgsMap {
     /** children (default) lists direct children only; descendants walks the complete tree below you. */
     scope?: "children" | "descendants";
   } & Record<string, JsonValue>;
-  /** Run a prompt on a paired Harniverse instance — another machine this deployment is paired with — and return its settled reply. Use this when the user asks to delegate work to a paired instance by name, or to continue a delegated conversation started earlier. Pass `target` as the instance's display name or its instance id; an exact instance id always wins. The first call starts a fresh delegated session and returns its `sessionId`; continue that conversation by passing `session` with the next prompt. Each turn waits up to `timeoutMs` (default 120000, max 900000) for settlement — a turn still running past the budget reports `running` with the `sessionId`; when the deployment composes the initiator outbox, its settled reply later arrives as a queued message in this session, and otherwise you can re-check by continuing that session with a short status prompt. Pass `attachFiles` as absolute or home-relative paths of files on this machine to deliver with the prompt; the peer's model reads them through its own attachment pipeline. Pass `fetchFiles` as paths inside the peer's delegated workspace to copy back after the turn; each lands under this home's `peer-downloads/<target>` and the reply names the local copy. The reply mirrors what the delegated instance's model produced. Failures name the closed peer reason (for example SESSION_NOT_FOUND for unknown sessions, TRANSPORT_FAILED when the instance is unreachable). */
+  /** Run a prompt on a paired Harniverse instance — another machine this deployment is paired with — and return its settled reply. Use this when the user asks to delegate work to a paired instance by name, or to continue a delegated conversation started earlier. Pass `target` as the instance's display name or its instance id; an exact instance id always wins. The first call starts a fresh delegated session and returns its `sessionId`; continue that conversation by passing `session` with the next prompt. Each turn waits up to `timeoutMs` (default 120000, max 900000) for settlement — a turn still running past the budget reports `running` with the `sessionId`, and the result says whether its settled reply will arrive later as a queued message in this session or whether to re-check by continuing that session with a short status prompt. Pass `attachFiles` as absolute paths of readable files on this machine to deliver with the prompt (at most 4; a longer list fails the call); the peer's model reads them through its own attachment pipeline. Pass `fetchFiles` as paths inside the peer's delegated workspace to copy back after the turn; each lands under this home's `peer-downloads/<target>` and the reply names the local copy. The reply mirrors what the delegated instance's model produced. Failures name the closed peer reason (for example SESSION_NOT_FOUND for unknown sessions, TRANSPORT_FAILED when the instance is unreachable). */
   peer: {
     /** The paired instance to address: its display name or exact instance id. */
     target: string;
@@ -287,7 +287,7 @@ interface ToolArgsMap {
     session?: string;
     /** Settlement budget for this turn in milliseconds (default 120000, max 900000). */
     timeoutMs?: number;
-    /** Paths of files on this machine to deliver with the prompt (at most 4). */
+    /** Absolute paths of readable files on this machine to deliver with the prompt (at most 4; a longer list fails the call). */
     attachFiles?: string[];
     /** Workspace-relative paths on the paired instance to copy back after the turn. */
     fetchFiles?: string[];
@@ -296,7 +296,7 @@ interface ToolArgsMap {
   ralph: {
     /** The immutable completion objective for every fresh Ralph round. */
     objective: string;
-    /** Optional positive safe-integer round cap, bounded by the deployment ceiling. */
+    /** Optional round cap for this call: a positive integer, at most 256. Omit to run at most 256 rounds. */
     maxRounds?: number;
   } & Record<string, JsonValue>;
   /** Read a text file and return line-numbered content. Files decode as UTF-8 by default; legacy encodings are detected from the machine locale, or name one with encoding. */
@@ -305,21 +305,21 @@ interface ToolArgsMap {
     file_path: string;
     /** 1-based first line to return. Defaults to 1. */
     offset?: number;
-    /** Maximum number of lines to return. Defaults to 2000. */
+    /** Maximum number of lines to return; also the largest accepted value, a higher limit is rejected. Defaults to 2000. */
     limit?: number;
     /** 0-based UTF-8 byte cursor within the first selected line. Use only a cursor returned by read; it counts UTF-8 bytes of the decoded text regardless of the file's encoding. */
     line_byte_offset?: number;
     /** Optional encoding name (iconv-lite spelling, e.g. gbk, big5, shiftjis, utf-16le). Omit to auto-detect; an FS_NOT_TEXT result lists encodings that can decode the file. */
     encoding?: string;
   } & Record<string, JsonValue>;
-  /** Send a message to a background subagent by its subagent id, continuing the same conversation. It becomes the subagent's next turn: if it is still working, the message waits until its current turn finishes, so it cannot redirect work already underway. This call returns no answer from the subagent — only confirmation that the message was delivered — so use it to give it more work. A failure means the message was NOT delivered. */
+  /** Send a message to a background subagent by its subagent id, continuing the same conversation. It becomes the subagent's next turn: if it is still working, the message waits until its current turn finishes, so it cannot redirect work already underway. This call returns no answer from the subagent — only confirmation that the message was delivered — so use it to give it more work. A failure means the message was NOT delivered. Only a direct child of the calling agent can be addressed; a nested descendant is refused. */
   send_message: {
-    /** The subagent id returned when the background subagent was started. */
+    /** The id of a background subagent this agent started; a nested descendant is refused. */
     subagent_id: string;
     /** The message to deliver to the subagent. */
     message: string;
   } & Record<string, JsonValue>;
-  /** Create a new persistent ordinary session in the current workspace. This only creates the session and does not send an initial message; use session_message with the returned sessionId to start its first turn. The session is returned after its Agent Profile and model configuration are durably attached. */
+  /** Create a new persistent ordinary session in the current workspace. This only creates the session and does not send an initial message; use session_message with the returned sessionId to start its first turn. The session is returned after its Agent Profile and model configuration are durably attached. Only an ordinary session can call it; a subagent cannot create a session. */
   session_create: {
     /** Optional ordinary Agent Profile id. This is not a Child Profile id. The host resolves and validates it before publication. */
     agent_profile_id?: string;
@@ -356,14 +356,14 @@ interface ToolArgsMap {
     description: string;
     /** The task for the subagent. It already sees this conversation's completed turns, so build on them freely and state only what is new. */
     prompt: string;
-    /** Whether to wait for the child result (`sync`) or return after accepting its initial turn (`async`). Async returns a durable child Session, not a generic job id; use session controls rather than job tools. Omit to use this tool instance's advertised default. */
-    mode?: "sync" | "async";
+    /** This tool instance only waits for the child result (`sync`); asynchronous delegation is disabled for it. */
+    mode?: "sync";
   } & Record<string, JsonValue>;
-  /** Read a bounded raw event history from one of your direct or nested subagents without resuming it. The result includes user/assistant messages, tool calls and results, lifecycle records, and sequence numbers. Use before_seq from a prior page to walk older history; only descendants of the calling agent are authorized. */
+  /** Read a bounded raw event history from one of your direct or nested subagents without resuming it. The result includes user/assistant messages, tool calls and results, lifecycle records, and sequence numbers. Pass the `next_before_seq` of a prior page as `before_seq` to walk older history; a page without it has nothing older. Only descendants of the calling agent are authorized. */
   subagent_history: {
     /** The direct or nested subagent id returned by delegation or list_agents. */
     subagent_id: string;
-    /** Read events before this sequence number for older-page traversal. */
+    /** Read events before this sequence number: the `next_before_seq` of the prior page. */
     before_seq?: number;
     /** Maximum complete raw events to return, from 1 through 50. Defaults to 50. */
     max_events?: number;
@@ -393,7 +393,7 @@ interface ToolArgsMap {
     /** Concrete blocking condition; required with action blocked and ignored by other actions. */
     blocked_reason?: string;
   } & Record<string, JsonValue>;
-  /** Run a JavaScript workflow script that orchestrates subagents at scale. Use this for work that fans out across many independent pieces — an audit over many files, a migration, multi-angle research, adversarial verification of findings — where you write the orchestration as a script instead of delegating turn by turn. The workflow's identity rides the `meta` parameter as JSON: required `name` (short kebab-case) and `description` strings, optional `whenToUse` string and `phases` array (`{title, detail?, provider?, model?}`). The `script` parameter is the plain JavaScript body ONLY (NOT TypeScript, and NO `export const meta` statement — meta is a parameter, not code), running with top-level await; end with `return <value>` — the value must be JSON-serializable and is this tool's result. Script-body hooks: - `agent(prompt, opts?): Promise<any>` — run one subagent to completion. Without `opts.schema` it resolves to the child's final text; with `opts.schema` (an object-rooted JSON Schema using ONLY type/properties/required/additionalProperties/items/enum/const/oneOf — no pattern/format/numeric bounds) it resolves to the validated object. Resolves `null` when the child fails (filter with `.filter(Boolean)`). Other opts: `label` (display), `phase` (progress group), and independent `provider`/`model` LLM target overrides (either may be provided alone). Anything else (`effort`/`isolation`/`agentType`) is rejected loudly. - `pipeline(items, ...stages): Promise<any[]>` — run each item through the stages independently with NO barrier between stages (prefer this for multi-stage work). Each stage receives `(prev, item, index)`. An ordinary stage throw drops that ITEM to `null` and skips its remaining stages. - `parallel(thunks): Promise<any[]>` — run zero-argument functions concurrently and await ALL of them (a barrier; use only when a stage genuinely needs every prior result together). A throwing thunk resolves to `null`. - `phase(title)` — start a progress phase; `log(message)` — narrate progress; `args` — the tool call's `args` input, verbatim. Misused hooks (bad arguments, unknown options, unsupported schemas, tripped caps) throw errors that ALWAYS kill the script — they never dissolve into a per-item `null`. Constraints: concurrency and total-agent caps apply; no filesystem, network, timers, or Node.js APIs are provided — the agents do the work, the script only coordinates them. The run executes in the foreground: this call returns when the whole script finishes. */
+  /** Run a JavaScript workflow script that orchestrates subagents at scale. Use this for work that fans out across many independent pieces — an audit over many files, a migration, multi-angle research, adversarial verification of findings — where you write the orchestration as a script instead of delegating turn by turn. The workflow's identity rides the `meta` parameter as JSON: required `name` (short kebab-case) and `description` strings, optional `whenToUse` string and `phases` array (`{title, detail?, provider?, model?}`). The `script` parameter is the plain JavaScript body ONLY (NOT TypeScript, and NO `export const meta` statement — meta is a parameter, not code), running with top-level await; end with `return <value>` — the value must be JSON-serializable and is this tool's result. Script-body hooks: - `agent(prompt, opts?): Promise<any>` — run one subagent to completion. Without `opts.schema` it resolves to the child's final text; with `opts.schema` (an object-rooted JSON Schema using ONLY type/properties/required/additionalProperties/items/enum/const/oneOf — no pattern/format/numeric bounds) it resolves to the validated object. Resolves `null` when the child fails (filter with `.filter(Boolean)`). Other opts: `label` (display), `phase` (progress group), and independent `provider`/`model` LLM target overrides (either may be provided alone). Anything else (`effort`/`isolation`/`agentType`) is rejected loudly. - `pipeline(items, ...stages): Promise<any[]>` — run each item through the stages independently with NO barrier between stages (prefer this for multi-stage work). Each stage receives `(prev, item, index)`. An ordinary stage throw drops that ITEM to `null` and skips its remaining stages. - `parallel(thunks): Promise<any[]>` — run zero-argument functions concurrently and await ALL of them (a barrier; use only when a stage genuinely needs every prior result together). A throwing thunk resolves to `null`. - `phase(title)` — start a progress phase; `log(message)` — narrate progress; `args` — the tool call's `args` input, verbatim. Misused hooks (bad arguments, unknown options, unsupported schemas, tripped caps) throw errors that ALWAYS kill the script — they never dissolve into a per-item `null`. Constraints: concurrency and total-agent caps apply; no filesystem, network, timers, or Node.js APIs are provided — the agents do the work, the script only coordinates them. By default the run executes in the foreground: this call returns when the whole script finishes. Pass `run_in_background: true` to register it as a job instead: the call returns the job id at once, the outcome is read with `job_output`, and `job_kill` stops it. */
   workflow: {
     /** The plain-JS workflow script body (top-level await allowed; NO `export const meta` statement; end with `return <json-value>`). */
     script: string;
@@ -406,7 +406,7 @@ interface ToolArgsMap {
       /** Optional guidance on when this workflow applies. */
       whenToUse?: string;
       /** Optional phase declarations matched by phase() calls. */
-      phases?: ({
+      phases?: {
         /** The phase title phase() calls match by exact string. */
         title: string;
         /** Optional one-line description of the phase. */
@@ -415,8 +415,8 @@ interface ToolArgsMap {
         provider?: string;
         /** Optional model override this phase is expected to use. */
         model?: string;
-      } & Record<string, JsonValue>)[];
-    } & Record<string, JsonValue>;
+      }[];
+    };
     /** Optional JSON input exposed to the script as the `args` global (wrap a bare list as a field, e.g. {"files": [...]}). */
     args?: Record<string, JsonValue>;
     /** Register the run as a workflow job and return its ids immediately; collect output with job_output and stop with job_kill. The parent turn does not wait for the script. */

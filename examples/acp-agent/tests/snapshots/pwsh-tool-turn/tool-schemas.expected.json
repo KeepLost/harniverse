@@ -30,7 +30,7 @@
     },
     {
       "name": "job_output",
-      "description": "Read a shell or terminal background job. Subagent Session ids are not valid here. Stream jobs return only output since the previous read; final-output jobs return their result after settlement. Every response ends with `[status: ...]`. Reads are non-blocking unless `wait: true`, which waits up to the configured cap.",
+      "description": "Read a shell or terminal background job. Subagent Session ids are not valid here. Stream jobs return only output since the previous read; final-output jobs return their result after settlement. Every response ends with `[status: ...]`. Reads are non-blocking unless `wait: true`, which waits up to 30000 ms by default and at most 600000 ms.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -44,7 +44,7 @@
           },
           "timeout_ms": {
             "type": "number",
-            "description": "Max wait in milliseconds (only meaningful with wait: true). Defaults to the configured wait timeout; capped by the configured maximum."
+            "description": "Max wait in milliseconds (only meaningful with wait: true). Defaults to 30000 ms; at most 600000 ms, a higher value is capped."
           }
         },
         "required": [

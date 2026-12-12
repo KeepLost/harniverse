@@ -161,7 +161,7 @@
     },
     {
       "name": "job_output",
-      "description": "Read a shell or terminal background job. Subagent Session ids are not valid here. Stream jobs return only output since the previous read; final-output jobs return their result after settlement. Every response ends with `[status: ...]`. Reads are non-blocking unless `wait: true`, which waits up to the configured cap.",
+      "description": "Read a shell or terminal background job. Subagent Session ids are not valid here. Stream jobs return only output since the previous read; final-output jobs return their result after settlement. Every response ends with `[status: ...]`. Reads are non-blocking unless `wait: true`, which waits up to 30000 ms by default and at most 600000 ms.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -175,7 +175,7 @@
           },
           "timeout_ms": {
             "type": "number",
-            "description": "Max wait in milliseconds (only meaningful with wait: true). Defaults to the configured wait timeout; capped by the configured maximum."
+            "description": "Max wait in milliseconds (only meaningful with wait: true). Defaults to 30000 ms; at most 600000 ms, a higher value is capped."
           }
         },
         "required": [
@@ -202,7 +202,7 @@
     },
     {
       "name": "peer",
-      "description": "Run a prompt on a paired Harniverse instance — another machine this deployment is paired with — and return its settled reply. Use this when the user asks to delegate work to a paired instance by name, or to continue a delegated conversation started earlier.\n\nPass `target` as the instance's display name or its instance id; an exact instance id always wins. The first call starts a fresh delegated session and returns its `sessionId`; continue that conversation by passing `session` with the next prompt. Each turn waits up to `timeoutMs` (default 120000, max 900000) for settlement — a turn still running past the budget reports `running` with the `sessionId`; when the deployment composes the initiator outbox, its settled reply later arrives as a queued message in this session, and otherwise you can re-check by continuing that session with a short status prompt.\n\nPass `attachFiles` as absolute or home-relative paths of files on this machine to deliver with the prompt; the peer's model reads them through its own attachment pipeline. Pass `fetchFiles` as paths inside the peer's delegated workspace to copy back after the turn; each lands under this home's `peer-downloads/<target>` and the reply names the local copy.\n\nThe reply mirrors what the delegated instance's model produced. Failures name the closed peer reason (for example SESSION_NOT_FOUND for unknown sessions, TRANSPORT_FAILED when the instance is unreachable).",
+      "description": "Run a prompt on a paired Harniverse instance — another machine this deployment is paired with — and return its settled reply. Use this when the user asks to delegate work to a paired instance by name, or to continue a delegated conversation started earlier.\n\nPass `target` as the instance's display name or its instance id; an exact instance id always wins. The first call starts a fresh delegated session and returns its `sessionId`; continue that conversation by passing `session` with the next prompt. Each turn waits up to `timeoutMs` (default 120000, max 900000) for settlement — a turn still running past the budget reports `running` with the `sessionId`, and the result says whether its settled reply will arrive later as a queued message in this session or whether to re-check by continuing that session with a short status prompt.\n\nPass `attachFiles` as absolute paths of readable files on this machine to deliver with the prompt (at most 4; a longer list fails the call); the peer's model reads them through its own attachment pipeline. Pass `fetchFiles` as paths inside the peer's delegated workspace to copy back after the turn; each lands under this home's `peer-downloads/<target>` and the reply names the local copy.\n\nThe reply mirrors what the delegated instance's model produced. Failures name the closed peer reason (for example SESSION_NOT_FOUND for unknown sessions, TRANSPORT_FAILED when the instance is unreachable).",
       "parameters": {
         "type": "object",
         "properties": {
@@ -224,7 +224,7 @@
           },
           "attachFiles": {
             "type": "array",
-            "description": "Paths of files on this machine to deliver with the prompt (at most 4).",
+            "description": "Absolute paths of readable files on this machine to deliver with the prompt (at most 4; a longer list fails the call).",
             "items": {
               "type": "string"
             }
@@ -255,7 +255,7 @@
           },
           "maxRounds": {
             "type": "number",
-            "description": "Optional positive safe-integer round cap, bounded by the deployment ceiling."
+            "description": "Optional round cap for this call: a positive integer, at most 256. Omit to run at most 256 rounds."
           }
         },
         "required": [
@@ -279,7 +279,7 @@
           },
           "limit": {
             "type": "number",
-            "description": "Maximum number of lines to return. Defaults to 2000."
+            "description": "Maximum number of lines to return; also the largest accepted value, a higher limit is rejected. Defaults to 2000."
           },
           "line_byte_offset": {
             "type": "number",
@@ -297,13 +297,13 @@
     },
     {
       "name": "send_message",
-      "description": "Send a message to a background subagent by its subagent id, continuing the same conversation. It becomes the subagent's next turn: if it is still working, the message waits until its current turn finishes, so it cannot redirect work already underway. This call returns no answer from the subagent — only confirmation that the message was delivered — so use it to give it more work. A failure means the message was NOT delivered.",
+      "description": "Send a message to a background subagent by its subagent id, continuing the same conversation. It becomes the subagent's next turn: if it is still working, the message waits until its current turn finishes, so it cannot redirect work already underway. This call returns no answer from the subagent — only confirmation that the message was delivered — so use it to give it more work. A failure means the message was NOT delivered. Only a direct child of the calling agent can be addressed; a nested descendant is refused.",
       "parameters": {
         "type": "object",
         "properties": {
           "subagent_id": {
             "type": "string",
-            "description": "The subagent id returned when the background subagent was started."
+            "description": "The id of a background subagent this agent started; a nested descendant is refused."
           },
           "message": {
             "type": "string",
@@ -318,7 +318,7 @@
     },
     {
       "name": "session_create",
-      "description": "Create a new persistent ordinary session in the current workspace. This only creates the session and does not send an initial message; use session_message with the returned sessionId to start its first turn. The session is returned after its Agent Profile and model configuration are durably attached.",
+      "description": "Create a new persistent ordinary session in the current workspace. This only creates the session and does not send an initial message; use session_message with the returned sessionId to start its first turn. The session is returned after its Agent Profile and model configuration are durably attached. Only an ordinary session can call it; a subagent cannot create a session.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -427,10 +427,9 @@
           },
           "mode": {
             "type": "string",
-            "description": "Whether to wait for the child result (`sync`) or return after accepting its initial turn (`async`). Async returns a durable child Session, not a generic job id; use session controls rather than job tools. Omit to use this tool instance's advertised default.",
+            "description": "This tool instance only waits for the child result (`sync`); asynchronous delegation is disabled for it.",
             "enum": [
-              "sync",
-              "async"
+              "sync"
             ]
           }
         },
@@ -456,10 +455,9 @@
           },
           "mode": {
             "type": "string",
-            "description": "Whether to wait for the child result (`sync`) or return after accepting its initial turn (`async`). Async returns a durable child Session, not a generic job id; use session controls rather than job tools. Omit to use this tool instance's advertised default.",
+            "description": "This tool instance only waits for the child result (`sync`); asynchronous delegation is disabled for it.",
             "enum": [
-              "sync",
-              "async"
+              "sync"
             ]
           }
         },
@@ -471,7 +469,7 @@
     },
     {
       "name": "subagent_history",
-      "description": "Read a bounded raw event history from one of your direct or nested subagents without resuming it. The result includes user/assistant messages, tool calls and results, lifecycle records, and sequence numbers. Use before_seq from a prior page to walk older history; only descendants of the calling agent are authorized.",
+      "description": "Read a bounded raw event history from one of your direct or nested subagents without resuming it. The result includes user/assistant messages, tool calls and results, lifecycle records, and sequence numbers. Pass the `next_before_seq` of a prior page as `before_seq` to walk older history; a page without it has nothing older. Only descendants of the calling agent are authorized.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -481,7 +479,7 @@
           },
           "before_seq": {
             "type": "integer",
-            "description": "Read events before this sequence number for older-page traversal."
+            "description": "Read events before this sequence number: the `next_before_seq` of the prior page."
           },
           "max_events": {
             "type": "integer",
@@ -580,7 +578,7 @@
     },
     {
       "name": "workflow",
-      "description": "Run a JavaScript workflow script that orchestrates subagents at scale. Use this for work that fans out across many independent pieces — an audit over many files, a migration, multi-angle research, adversarial verification of findings — where you write the orchestration as a script instead of delegating turn by turn.\n\nThe workflow's identity rides the `meta` parameter as JSON: required `name` (short kebab-case) and `description` strings, optional `whenToUse` string and `phases` array (`{title, detail?, provider?, model?}`). The `script` parameter is the plain JavaScript body ONLY (NOT TypeScript, and NO `export const meta` statement — meta is a parameter, not code), running with top-level await; end with `return <value>` — the value must be JSON-serializable and is this tool's result.\n\nScript-body hooks:\n- `agent(prompt, opts?): Promise<any>` — run one subagent to completion. Without `opts.schema` it resolves to the child's final text; with `opts.schema` (an object-rooted JSON Schema using ONLY type/properties/required/additionalProperties/items/enum/const/oneOf — no pattern/format/numeric bounds) it resolves to the validated object. Resolves `null` when the child fails (filter with `.filter(Boolean)`). Other opts: `label` (display), `phase` (progress group), and independent `provider`/`model` LLM target overrides (either may be provided alone). Anything else (`effort`/`isolation`/`agentType`) is rejected loudly.\n- `pipeline(items, ...stages): Promise<any[]>` — run each item through the stages independently with NO barrier between stages (prefer this for multi-stage work). Each stage receives `(prev, item, index)`. An ordinary stage throw drops that ITEM to `null` and skips its remaining stages.\n- `parallel(thunks): Promise<any[]>` — run zero-argument functions concurrently and await ALL of them (a barrier; use only when a stage genuinely needs every prior result together). A throwing thunk resolves to `null`.\n- `phase(title)` — start a progress phase; `log(message)` — narrate progress; `args` — the tool call's `args` input, verbatim.\n\nMisused hooks (bad arguments, unknown options, unsupported schemas, tripped caps) throw errors that ALWAYS kill the script — they never dissolve into a per-item `null`.\n\nConstraints: concurrency and total-agent caps apply; no filesystem, network, timers, or Node.js APIs are provided — the agents do the work, the script only coordinates them. The run executes in the foreground: this call returns when the whole script finishes.",
+      "description": "Run a JavaScript workflow script that orchestrates subagents at scale. Use this for work that fans out across many independent pieces — an audit over many files, a migration, multi-angle research, adversarial verification of findings — where you write the orchestration as a script instead of delegating turn by turn.\n\nThe workflow's identity rides the `meta` parameter as JSON: required `name` (short kebab-case) and `description` strings, optional `whenToUse` string and `phases` array (`{title, detail?, provider?, model?}`). The `script` parameter is the plain JavaScript body ONLY (NOT TypeScript, and NO `export const meta` statement — meta is a parameter, not code), running with top-level await; end with `return <value>` — the value must be JSON-serializable and is this tool's result.\n\nScript-body hooks:\n- `agent(prompt, opts?): Promise<any>` — run one subagent to completion. Without `opts.schema` it resolves to the child's final text; with `opts.schema` (an object-rooted JSON Schema using ONLY type/properties/required/additionalProperties/items/enum/const/oneOf — no pattern/format/numeric bounds) it resolves to the validated object. Resolves `null` when the child fails (filter with `.filter(Boolean)`). Other opts: `label` (display), `phase` (progress group), and independent `provider`/`model` LLM target overrides (either may be provided alone). Anything else (`effort`/`isolation`/`agentType`) is rejected loudly.\n- `pipeline(items, ...stages): Promise<any[]>` — run each item through the stages independently with NO barrier between stages (prefer this for multi-stage work). Each stage receives `(prev, item, index)`. An ordinary stage throw drops that ITEM to `null` and skips its remaining stages.\n- `parallel(thunks): Promise<any[]>` — run zero-argument functions concurrently and await ALL of them (a barrier; use only when a stage genuinely needs every prior result together). A throwing thunk resolves to `null`.\n- `phase(title)` — start a progress phase; `log(message)` — narrate progress; `args` — the tool call's `args` input, verbatim.\n\nMisused hooks (bad arguments, unknown options, unsupported schemas, tripped caps) throw errors that ALWAYS kill the script — they never dissolve into a per-item `null`.\n\nConstraints: concurrency and total-agent caps apply; no filesystem, network, timers, or Node.js APIs are provided — the agents do the work, the script only coordinates them. By default the run executes in the foreground: this call returns when the whole script finishes. Pass `run_in_background: true` to register it as a job instead: the call returns the job id at once, the outcome is read with `job_output`, and `job_kill` stops it.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -591,7 +589,7 @@
           "meta": {
             "type": "object",
             "description": "The workflow identity block (plain JSON — never code).",
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
               "name": {
                 "type": "string",
@@ -610,7 +608,7 @@
                 "description": "Optional phase declarations matched by phase() calls.",
                 "items": {
                   "type": "object",
-                  "additionalProperties": true,
+                  "additionalProperties": false,
                   "properties": {
                     "title": {
                       "type": "string",
