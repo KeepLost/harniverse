@@ -253,7 +253,7 @@
         "url": "{{modelUrl}}/chat/completions",
         "method": "POST",
         "request": {
-          "bytes": 47044,
+          "bytes": 47405,
           "fingerprint": "{{fingerprint}}",
           "parameters": {
             "model": "smoke-model",
@@ -484,7 +484,7 @@
         "url": "{{modelUrl}}/chat/completions",
         "method": "POST",
         "request": {
-          "bytes": 48041,
+          "bytes": 48402,
           "fingerprint": "{{fingerprint}}",
           "parameters": {
             "model": "smoke-model",
@@ -753,7 +753,7 @@
         "url": "{{modelUrl}}/chat/completions",
         "method": "POST",
         "request": {
-          "bytes": 48729,
+          "bytes": 49090,
           "fingerprint": "{{fingerprint}}",
           "parameters": {
             "model": "smoke-model",
@@ -1015,7 +1015,7 @@
         "url": "{{modelUrl}}/chat/completions",
         "method": "POST",
         "request": {
-          "bytes": 49048,
+          "bytes": 49409,
           "fingerprint": "{{fingerprint}}",
           "parameters": {
             "model": "smoke-model",
@@ -1151,7 +1151,7 @@
               "content": [
                 {
                   "type": "text",
-                  "text": "Subagent session {{child-1}} completed invocation {{invocation-1}}. Use session_message with session_id \"{{child-1}}\" for a later turn and session_inspect with the same session_id to read its state or transcript.\n\nFinal output:\nDIRECT_CHILD_OK"
+                  "text": "Subagent session {{child-1}} completed invocation {{invocation-1}}. Use subagent_message with subagent_id \"{{child-1}}\" to send it a message, subagent_interrupt with the same subagent_id to stop its current turn, and session_inspect with session_id \"{{child-1}}\" to read its state or transcript.\n\nFinal output:\nDIRECT_CHILD_OK"
                 }
               ],
               "isError": false
@@ -1324,7 +1324,7 @@
         "url": "{{modelUrl}}/chat/completions",
         "method": "POST",
         "request": {
-          "bytes": 49891,
+          "bytes": 50362,
           "fingerprint": "{{fingerprint}}",
           "parameters": {
             "model": "smoke-model",
@@ -1591,7 +1591,7 @@
         "url": "{{modelUrl}}/chat/completions",
         "method": "POST",
         "request": {
-          "bytes": 50484,
+          "bytes": 50955,
           "fingerprint": "{{fingerprint}}",
           "parameters": {
             "model": "smoke-model",
@@ -1850,7 +1850,7 @@
         "url": "{{modelUrl}}/chat/completions",
         "method": "POST",
         "request": {
-          "bytes": 50386,
+          "bytes": 50857,
           "fingerprint": "{{fingerprint}}",
           "parameters": {
             "model": "smoke-model",
@@ -2286,7 +2286,7 @@
             "url": "{{modelUrl}}/chat/completions",
             "method": "POST",
             "request": {
-              "bytes": 47044,
+              "bytes": 47405,
               "fingerprint": "{{fingerprint}}",
               "parameters": {
                 "model": "smoke-model",
@@ -2583,7 +2583,7 @@
             "url": "{{modelUrl}}/chat/completions",
             "method": "POST",
             "request": {
-              "bytes": 48041,
+              "bytes": 48402,
               "fingerprint": "{{fingerprint}}",
               "parameters": {
                 "model": "smoke-model",
@@ -2924,7 +2924,7 @@
             "url": "{{modelUrl}}/chat/completions",
             "method": "POST",
             "request": {
-              "bytes": 48729,
+              "bytes": 49090,
               "fingerprint": "{{fingerprint}}",
               "parameters": {
                 "model": "smoke-model",
@@ -3264,7 +3264,7 @@
             "url": "{{modelUrl}}/chat/completions",
             "method": "POST",
             "request": {
-              "bytes": 49048,
+              "bytes": 49409,
               "fingerprint": "{{fingerprint}}",
               "parameters": {
                 "model": "smoke-model",
@@ -3714,7 +3714,7 @@
             "url": "{{modelUrl}}/chat/completions",
             "method": "POST",
             "request": {
-              "bytes": 47787,
+              "bytes": 48148,
               "fingerprint": "{{fingerprint}}",
               "parameters": {
                 "model": "smoke-model",
@@ -3910,7 +3910,7 @@
                   "content": [
                     {
                       "type": "text",
-                      "text": "Subagent session {{child-1}} completed invocation {{invocation-1}}. Use session_message with session_id \"{{child-1}}\" for a later turn and session_inspect with the same session_id to read its state or transcript.\n\nFinal output:\nDIRECT_CHILD_OK"
+                      "text": "Subagent session {{child-1}} completed invocation {{invocation-1}}. Use subagent_message with subagent_id \"{{child-1}}\" to send it a message, subagent_interrupt with the same subagent_id to stop its current turn, and session_inspect with session_id \"{{child-1}}\" to read its state or transcript.\n\nFinal output:\nDIRECT_CHILD_OK"
                     }
                   ],
                   "isError": false
@@ -4143,7 +4143,7 @@
             "url": "{{modelUrl}}/chat/completions",
             "method": "POST",
             "request": {
-              "bytes": 49891,
+              "bytes": 50362,
               "fingerprint": "{{fingerprint}}",
               "parameters": {
                 "model": "smoke-model",
@@ -4642,7 +4642,7 @@
             "url": "{{modelUrl}}/chat/completions",
             "method": "POST",
             "request": {
-              "bytes": 47789,
+              "bytes": 48150,
               "fingerprint": "{{fingerprint}}",
               "parameters": {
                 "model": "smoke-model",
@@ -5002,7 +5002,7 @@
             "url": "{{modelUrl}}/chat/completions",
             "method": "POST",
             "request": {
-              "bytes": 50484,
+              "bytes": 50955,
               "fingerprint": "{{fingerprint}}",
               "parameters": {
                 "model": "smoke-model",
@@ -5333,7 +5333,7 @@
             "url": "{{modelUrl}}/chat/completions",
             "method": "POST",
             "request": {
-              "bytes": 50386,
+              "bytes": 50857,
               "fingerprint": "{{fingerprint}}",
               "parameters": {
                 "model": "smoke-model",
