@@ -15,7 +15,7 @@
 - **投递**:publish 落盘后扇出,给每个订阅者追加一条插件源 `user/message`(`plugin: 'queue'`,携带 `topic`/`offset`)——空闲会话经 `agent.followup` 唤醒,运行中会话作为注入上下文在下一 step 边界接收。at-most-once:订阅 cursor 与投递同批推进。投递时刻已过Deadline的消息永不投递,但水位照常推进(错过即错过)。
 - **会话三态**:活跃、空闲未归档正常投递(空闲即唤醒);已归档保留订阅但不生效——不投递、不唤醒、水位照常推进;恢复未归档后仅新消息恢复投递。对已归档会话 `subscribe` 拒绝。
 - **关系模型**:删除 topic 或会话,其订阅行静默解除(会话侧在一个清扫周期内完成——删除路径暂无宿主事件可挂)。
-- **工具**(`dsh-queue/tool`,按 preset 装配):`queue-topic`(list / 按 topic 或按 session 双向 inspect / delete)、`queue-history`(过去时、不动位点)、`queue-subscription`(订阅/退订——仅限调用方会话)、`queue-publish`。
+- **工具**(`dsh-queue/tool`,按 preset 装配):`queue_topic`(list / 按 topic 或按 session 双向 inspect / delete)、`queue_history`(过去时、不动位点)、`queue_subscription`(订阅/退订——仅限调用方会话)、`queue_publish`。
 
 ## Model Experience
 
@@ -27,7 +27,7 @@
 
 #### Token 影响
 
-一条投递 = 信封(约 30 token)+ 载荷。没有轮询动词——需要历史的 agent 显式调用 `queue-history`。
+一条投递 = 信封(约 30 token)+ 载荷。没有轮询动词——需要历史的 agent 显式调用 `queue_history`。
 
 #### KV Cache 影响
 

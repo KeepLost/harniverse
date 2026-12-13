@@ -41,12 +41,12 @@ const TOOLS_BY_PACKAGE: Readonly<Record<string, readonly string[]>> = {
   '@deepseek-ai/dsh-tool-session-query': ['session_inspect', 'session_search'],
   '@deepseek-ai/dsh-tool-skill': ['skill'],
   '@deepseek-ai/dsh-tool-str-replace-editor': ['str_replace_editor'],
-  '@deepseek-ai/dsh-tool-subagent-control': ['interrupt_agent', 'send_message'],
-  '@deepseek-ai/dsh-tool-subagent-control/list-agents': ['list_agents'],
+  '@deepseek-ai/dsh-tool-subagent-control': ['subagent_interrupt', 'subagent_message'],
   '@deepseek-ai/dsh-tool-todo': ['todo_write'],
   '@deepseek-ai/dsh-tool-web': ['web_fetch', 'web_search'],
   '@deepseek-ai/dsh-tool-workflow': ['workflow'],
-  '@deepseek-ai/dsh-governor/tool': ['resource-quota'],
+  '@deepseek-ai/dsh-governor/tool': ['resource_quota'],
+  '@deepseek-ai/dsh-queue/tool': ['queue_history', 'queue_publish', 'queue_subscription', 'queue_topic'],
 }
 
 /** Native Loader recipe retained only for Host-side generation compilation. */
@@ -175,8 +175,8 @@ function toolsOf(row: EntryOptions): RecipeToolMember[] {
     const visible = row.disabled !== true
     return [
       { name: typeof config?.toolName === 'string' ? config.toolName : 'subagent', visible },
-      ...config?.enableChildProfileDefine === true ? [{ name: 'child_profile_define', visible }] : [],
-      ...config?.enableChildProfileList === true ? [{ name: 'child_profile_list', visible }] : [],
+      ...config?.enableChildProfileDefine === true ? [{ name: 'subagent_profile_define', visible }] : [],
+      ...config?.enableChildProfileList === true ? [{ name: 'subagent_profile_list', visible }] : [],
     ]
   }
   return [...TOOLS_BY_PACKAGE[row.name] ?? []].map(name => ({ name, visible: visibleTool(row, name) }))
@@ -236,8 +236,8 @@ function rowWithMemberSelection(
   if (configured.name === '@deepseek-ai/dsh-tool-subagent') {
     configured.config = {
       ...(configured.config as Record<string, unknown> | undefined),
-      enableChildProfileDefine: visible.has('child_profile_define'),
-      enableChildProfileList: visible.has('child_profile_list'),
+      enableChildProfileDefine: visible.has('subagent_profile_define'),
+      enableChildProfileList: visible.has('subagent_profile_list'),
     }
   }
   if (configured.name === '@deepseek-ai/dsh-tool-fs') {

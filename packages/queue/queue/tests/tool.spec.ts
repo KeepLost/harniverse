@@ -33,7 +33,7 @@ async function mounted(queue: Partial<QueueService>): Promise<Captured[]> {
 const agent = { session: { id: 'session-self' } }
 
 describe('queue tools', () => {
-  it('queue-topic lists, inspects in both directions, and deletes', async () => {
+  it('queue_topic lists, inspects in both directions, and deletes', async () => {
     const deleted: string[] = []
     const tools = await mounted({
       topicList: () => [],
@@ -41,7 +41,7 @@ describe('queue tools', () => {
       subscriptions: (topic: string | null, sessionId: string | null) => [{ sessionId: sessionId ?? 'x', topicId: 1, cursor: 1, subscribedAt: 0, lastDeliveredAt: null, topic: topic ?? '' } as never],
       topicDelete: async (name: string) => { deleted.push(name) },
     })
-    const topicTool = tools.find(tool => tool.name === 'queue-topic')!
+    const topicTool = tools.find(tool => tool.name === 'queue_topic')!
     const listed = await topicTool.execute({ action: 'list' }, { agent }) as { kind: string }
     expect(listed.kind).toBe('topics')
     const byTopic = await topicTool.execute({ action: 'inspect', topic: 'ops' }, { agent }) as { kind: string }
@@ -58,17 +58,17 @@ describe('queue tools', () => {
     await expect(topicTool.execute({ action: 'delete' }, { agent })).rejects.toThrow(/requires topic/)
   })
 
-  it('queue-history reads through the cursor-free view', async () => {
+  it('queue_history reads through the cursor-free view', async () => {
     const tools = await mounted({
       messages: (() => [{ offset: 0, state: 'live' as const }]) as unknown as QueueService['messages'],
     })
-    const history = tools.find(tool => tool.name === 'queue-history')!
+    const history = tools.find(tool => tool.name === 'queue_history')!
     const result = await history.execute({ topic: 'ops' }, { agent }) as { kind: string; detail: string }
     expect(result.kind).toBe('history')
     expect(result.detail).toContain('ops')
   })
 
-  it('queue-subscription binds only the calling session', async () => {
+  it('queue_subscription binds only the calling session', async () => {
     const subscribed: [string, string][] = []
     const unsubscribed: [string, string][] = []
     const tools = await mounted({
@@ -78,7 +78,7 @@ describe('queue tools', () => {
       },
       unsubscribe: async (sessionId: string, topic: string) => { unsubscribed.push([sessionId, topic]) },
     })
-    const sub = tools.find(tool => tool.name === 'queue-subscription')!
+    const sub = tools.find(tool => tool.name === 'queue_subscription')!
     const on = await sub.execute({ action: 'subscribe', topic: 'ops' }, { agent }) as { kind: string; cursor: number }
     expect(on.kind).toBe('subscribed')
     expect(on.cursor).toBe(4)
@@ -89,7 +89,7 @@ describe('queue tools', () => {
     await expect(sub.execute({ action: 'subscribe', topic: 'ops' }, {})).rejects.toThrow(/session context/)
   })
 
-  it('queue-publish stamps the calling session as publisher', async () => {
+  it('queue_publish stamps the calling session as publisher', async () => {
     const published: [string, unknown, string][] = []
     const tools = await mounted({
       publish: async (topic: string, payload: JsonValue, _headers: unknown, ttlMs: number | null, publisher: string) => {
@@ -97,7 +97,7 @@ describe('queue tools', () => {
         return { topicId: 1, offset: 7, payload, headers: {}, publisher, publishedAt: 0, expiresAt: ttlMs ?? 0, state: 'live' as const }
       },
     })
-    const publish = tools.find(tool => tool.name === 'queue-publish')!
+    const publish = tools.find(tool => tool.name === 'queue_publish')!
     const result = await publish.execute({ topic: 'ops', payload: { n: 1 } }, { agent }) as { kind: string; offset: number }
     expect(result.kind).toBe('published')
     expect(result.offset).toBe(7)
@@ -116,31 +116,31 @@ describe('queue tools', () => {
     })
     // The registry receives the rendered tool; pull render from the captured raw shape.
     const byName = new Map(tools.map(tool => [tool.name, tool]))
-    const topic = byName.get('queue-topic')!
+    const topic = byName.get('queue_topic')!
     expect(topic.render({}, { kind: 'topics', detail: 'x' })[0]!.text).toBe('topics: x')
     expect(topic.render({}, { kind: 'deleted' })[0]!.text).toBe('deleted')
-    const history = byName.get('queue-history')!
+    const history = byName.get('queue_history')!
     expect(history.render({}, { kind: 'history', detail: 'd' })[0]!.text).toContain('history')
     expect(history.render({}, { kind: 'history' })[0]!.text).toBe('history')
-    const sub = byName.get('queue-subscription')!
+    const sub = byName.get('queue_subscription')!
     expect(sub.render({}, { kind: 'subscribed', topic: 'ops', cursor: 2 })[0]!.text).toContain('subscribed')
     expect(sub.render({}, { kind: 'unsubscribed', topic: 'ops' })[0]!.text).toContain('unsubscribed')
     // Fallback arms: absent topic/cursor/expiry render the neutral blanks.
     expect(sub.render({}, { kind: 'subscribed' })[0]!.text).toContain('cursor 0')
     expect(sub.render({}, { kind: 'unsubscribed' })[0]!.text).toContain('unsubscribed from')
-    const publish = byName.get('queue-publish')!
+    const publish = byName.get('queue_publish')!
     expect(publish.render({}, { kind: 'published', topic: 'ops', offset: 3, expiresAt: 9 })[0]!.text).toContain('#3')
     expect(publish.render({}, { kind: 'published' })[0]!.text).toContain('#0')
   })
 
-  it('queue-topic inspect without a topic resolves the calling session (requireSelf cover)', async () => {
+  it('queue_topic inspect without a topic resolves the calling session (requireSelf cover)', async () => {
     const tools = await mounted({
       subscriptions: () => [] as never,
       stats: () => ({}) as never,
       topicList: () => [],
       topicDelete: async () => {},
     })
-    const topicTool = tools.find(tool => tool.name === 'queue-topic')!
+    const topicTool = tools.find(tool => tool.name === 'queue_topic')!
     await expect(topicTool.execute({ action: 'inspect' }, {})).rejects.toThrow(/session context/)
     const viFn = vi.fn()
     expect(viFn).not.toHaveBeenCalled()

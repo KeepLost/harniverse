@@ -22,7 +22,7 @@
 
 ## 配额
 
-全局内存预算默认为 `none`：会话不共享内存预算，未显式设限即无限制。运维可在 `settings.yaml` 的 `governor:` 节恢复共享预算（`auto` = min(MemTotal, 宿主自身 cgroup 上限) 的 80%，或显式字节数）。显式配额是隔离叶：有限预算下其已承诺之和必须保持在预算内（准入钳制或拒绝提升），无预算则永不钳制——各会话配额自由组合。`resource-quota` 模型工具只能协商自己会话的配额——提升需过准入闸，且在 `ask` 审批策略下需一次批准；`never`（danger-full-access）姿态直接放行。覆盖值是持久的决定：权威副本在 governor 的 `quota_overrides` storage-domain 表中，每次变更追加 log-only 的 `governor/quota` 审计事件，重启按先到顺序重放过准入闸（被钳制会告知 agent），会话显式关闭删行，TTL 清扫回收遗弃行。
+全局内存预算默认为 `none`：会话不共享内存预算，未显式设限即无限制。运维可在 `settings.yaml` 的 `governor:` 节恢复共享预算（`auto` = min(MemTotal, 宿主自身 cgroup 上限) 的 80%，或显式字节数）。显式配额是隔离叶：有限预算下其已承诺之和必须保持在预算内（准入钳制或拒绝提升），无预算则永不钳制——各会话配额自由组合。`resource_quota` 模型工具只能协商自己会话的配额——提升需过准入闸，且在 `ask` 审批策略下需一次批准；`never`（danger-full-access）姿态直接放行。覆盖值是持久的决定：权威副本在 governor 的 `quota_overrides` storage-domain 表中，每次变更追加 log-only 的 `governor/quota` 审计事件，重启按先到顺序重放过准入闸（被钳制会告知 agent），会话显式关闭删行，TTL 清扫回收遗弃行。
 
 ## Remote 面
 
@@ -48,11 +48,11 @@ governor:
 
 ## Model Experience
 
-### resource-quota 工具
+### resource_quota 工具
 
 #### 模型看到什么
 
-`resource-quota` 的 `action: get` 返回会话的有效限额、全局预算与当前用量（无限制时 `effectiveLimitBytes`/`globalLimitBytes` 省略）；`action: set` 带 `memoryBytes` 请求新的显式配额（提升仅在达到 64MiB 及以上时才被接受，可能被剩余全局预算截断，且可能需要用户批准），不带 `memoryBytes` 的 `set` 重回共享池。违约击杀在 bash 结果中以 `[killed by memory-limit (peak 6.5GiB > limit 6.4GiB)]` 呈现。
+`resource_quota` 的 `action: get` 返回会话的有效限额、全局预算与当前用量（无限制时 `effectiveLimitBytes`/`globalLimitBytes` 省略）；`action: set` 带 `memoryBytes` 请求新的显式配额（提升仅在达到 64MiB 及以上时才被接受，可能被剩余全局预算截断，且可能需要用户批准），不带 `memoryBytes` 的 `set` 重回共享池。违约击杀在 bash 结果中以 `[killed by memory-limit (peak 6.5GiB > limit 6.4GiB)]` 呈现。
 
 #### Token 影响
 

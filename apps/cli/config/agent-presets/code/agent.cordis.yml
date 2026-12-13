@@ -131,6 +131,20 @@
 - id: tool-scheduler
   name: '@deepseek-ai/dsh-tool-scheduler'
 
+# The resource governor stays on the host plane like the scheduler above: the
+# service meters every session's subprocesses, so it cannot live inside a
+# per-preset realm. This row chooses whether an agent can read and negotiate
+# its own session's memory quota through the `resource_quota` tool; the row
+# stays pending on compositions without the governor service.
+- id: tool-governor
+  name: '@deepseek-ai/dsh-governor/tool'
+
+# Session message-queue tools: topic management with dual-direction
+# inspection, cursor-free history, calling-session-only subscriptions, and
+# publishing with per-message TTL overrides.
+- id: tool-queue
+  name: '@deepseek-ai/dsh-queue/tool'
+
 # ── plan mode ───────────────────────────────────────────────────────────────
 
 # Plan state is per-agent by nature, so an entry-local realm is not a
@@ -248,6 +262,15 @@
 
     - id: tool-workflow
       name: '@deepseek-ai/dsh-tool-workflow'
+
+    - id: tool-peer
+      name: '@deepseek-ai/dsh-tool-peer'
+
+    # The control tools over the continuable children `tool-subagent` starts:
+    # `subagent_message` and `subagent_interrupt`. Reading a child stays with
+    # `session_inspect` and `session_search`.
+    - id: tool-subagent-control
+      name: '@deepseek-ai/dsh-tool-subagent-control'
 
 # ── remaining model-facing rows ─────────────────────────────────────────────
 

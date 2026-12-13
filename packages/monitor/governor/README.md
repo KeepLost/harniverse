@@ -22,7 +22,7 @@ A killed command reports the reason in the bash tool's result meta (`governor: {
 
 ## Quotas
 
-The global memory budget defaults to `none`: sessions carry no shared-pool budget and run unlimited unless given an explicit quota. Operators can restore a shared budget in `settings.yaml` under `governor:` (`auto` = 80% of min(MemTotal, the host's own cgroup ceiling), or an explicit byte count). Explicit quotas are isolation leaves; under a finite budget their committed sum must stay within it (admission clamps or rejects raises), while an unlimited budget never clamps — per-session quotas then compose freely. The `resource-quota` model tool negotiates only the calling session's quota — a raise passes admission and, under an `ask` approval policy, one approval; the `never` (danger-full-access) posture proceeds. Overrides are durable decisions: the authoritative copy is the governor's `quota_overrides` storage-domain table, every change appends a log-only `governor/quota` audit event, restart replays overrides first-come through admission (clamping notifies the agent), explicit session closes drop rows, and a TTL sweep collects abandoned ones.
+The global memory budget defaults to `none`: sessions carry no shared-pool budget and run unlimited unless given an explicit quota. Operators can restore a shared budget in `settings.yaml` under `governor:` (`auto` = 80% of min(MemTotal, the host's own cgroup ceiling), or an explicit byte count). Explicit quotas are isolation leaves; under a finite budget their committed sum must stay within it (admission clamps or rejects raises), while an unlimited budget never clamps — per-session quotas then compose freely. The `resource_quota` model tool negotiates only the calling session's quota — a raise passes admission and, under an `ask` approval policy, one approval; the `never` (danger-full-access) posture proceeds. Overrides are durable decisions: the authoritative copy is the governor's `quota_overrides` storage-domain table, every change appends a log-only `governor/quota` audit event, restart replays overrides first-come through admission (clamping notifies the agent), explicit session closes drop rows, and a TTL sweep collects abandoned ones.
 
 ## Remote surface
 
@@ -48,11 +48,11 @@ Mounted through the separately loadable `@deepseek-ai/dsh-governor/tool` Consume
 
 ## Model Experience
 
-### resource-quota tool
+### resource_quota tool
 
 #### What the model sees
 
-`resource-quota` with `action: get` returns the session's effective limit, the global budget, and current usage (`effectiveLimitBytes`/`globalLimitBytes` are omitted while unlimited); `action: set` with `memoryBytes` requests a different explicit quota (a raise is admitted only at or above 64MiB, may be clamped by the remaining global budget, and may require user approval), and `set` without `memoryBytes` rejoins the shared pool. Breach kills surface in bash results as `[killed by memory-limit (peak 6.5GiB > limit 6.4GiB)]`.
+`resource_quota` with `action: get` returns the session's effective limit, the global budget, and current usage (`effectiveLimitBytes`/`globalLimitBytes` are omitted while unlimited); `action: set` with `memoryBytes` requests a different explicit quota (a raise is admitted only at or above 64MiB, may be clamped by the remaining global budget, and may require user approval), and `set` without `memoryBytes` rejoins the shared pool. Breach kills surface in bash results as `[killed by memory-limit (peak 6.5GiB > limit 6.4GiB)]`.
 
 #### Token effect
 

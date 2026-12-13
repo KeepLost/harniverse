@@ -690,7 +690,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     mode: 'seam',
     implementations: ['queue'],
     consumers: ['client-ui-queue'],
-    note: 'The queue owns Kafka-style durable topics with forced archival and wake-on-deliver fan-out; the four model tools (queue-topic/history/subscription/publish) mount through the separately loadable queue/tool Consumer, and the panel tab polls the queue Remote.',
+    note: 'The queue owns Kafka-style durable topics with forced archival and wake-on-deliver fan-out; the four model tools (queue_topic/history/subscription/publish) mount through the separately loadable queue/tool Consumer, and the panel tab polls the queue Remote.',
   },
   {
     key: 'terminalController',

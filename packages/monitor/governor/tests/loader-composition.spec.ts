@@ -123,7 +123,7 @@ describe('governor real Loader composition', () => {
     state.session = session
 
     expect(context.governor).toBeDefined()
-    expect(context.tools.get('resource-quota')).toBeDefined()
+    expect(context.tools.get('resource_quota')).toBeDefined()
 
     // The overview answers with the resolved tier; the default budget is 'none'
     // (no shared-pool cap), so the wire reports null rather than a byte count.
@@ -158,7 +158,7 @@ describe('governor real Loader composition', () => {
     const resumed = second.sessions.create(SessionId('governor-loader'))
     reborn.session = resumed
     expect(second.governor.quotaStateOf(resumed.id).quotaBytes).toBe(512_000_000)
-    // The resource-quota tool rides the composed ToolRuntime.
-    expect(second.tools.get('resource-quota')).toBeDefined()
+    // The resource_quota tool rides the composed ToolRuntime.
+    expect(second.tools.get('resource_quota')).toBeDefined()
   })
 })

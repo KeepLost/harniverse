@@ -4,7 +4,7 @@
  * enforcement (cgroup v2 when writable; prlimit prefix plus a sampler
  * watchdog otherwise; observe-only as the floor), and shared-pool session
  * memory quotas with admission control, durable overrides, and a
- * model-facing `resource-quota` tool. Exposes the `governor` Typert Remote
+ * model-facing `resource_quota` tool. Exposes the `governor` Typert Remote
  * namespace (observe/operate/administer capabilities).
  * @module @deepseek-ai/dsh-governor
  */
