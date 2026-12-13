@@ -7,7 +7,7 @@ Every model-facing tool a shipped plugin contributes to `ctx.tools`: the `name`,
 
 This file is GENERATED and verified fresh by `pnpm run verify-tool-catalog` (part of `doc-sync`) — do not edit it by hand. Unlike the cordis catalog (a pure source-AST pass), this generator BOOTS each tool plugin on a real context and reads `ctx.tools.schemas()`, because a tool schema is not statically knowable (runtime-spread enums, concatenated descriptions, config-driven names, raw-JSON-Schema MCP tools). A completeness guard globs `packages/*/tool-*` and fails if any package is missing from the generator's boot manifest, so a new tool cannot be silently undocumented. See [the tool-schema-catalog Agent Note](../.agents/notes/implemented/process/2026-07-02-tool-schema-catalog.md).
 
-Scope: product tool packages under `packages/*/tool-*`, each booted with its default config unless a required field or a shipped configuration materially changes the model schema; each package note records the harvested branch. A registered tool name can be load-time config, so a deployment may expose a package under a different or additional name. The `examples/` demo tools are excluded, matching the Cordis catalog's packages-only scope.
+Scope: product tool packages under `packages/*/tool-*` plus the `/tool` Consumer entries of `dsh-queue` and `dsh-governor`, each booted with its default config unless a required field or a shipped configuration materially changes the model schema; each package note records the harvested branch. A registered tool name can be load-time config, so a deployment may expose a package under a different or additional name. The `examples/` demo tools are excluded, matching the Cordis catalog's packages-only scope.
 
 ## Tool Package Map
 
@@ -29,6 +29,8 @@ This table connects model-visible tool names to the plugin package and service s
 | `@deepseek-ai/dsh-tool-terminal` | `terminal_close`, `terminal_list`, `terminal_open`, `terminal_read`, `terminal_send`, `terminal_signal` | `ctx.tools`, `ctx.terminals`, `ctx.systemPrompt`, `ctx.jobs at call time for run_in_background` | `tool/call`, `tool/result` | - | The six terminal tools are opt-in and complement one-shot shell/filesystem tools. `terminal_send(run_in_background: true)` registers with `ctx.jobs`; TUI, named key sequences, BEL, resize, auto-start, and cross-agent sharing are absent from the schema. |
 | `@deepseek-ai/dsh-tool-goal` | `create_goal`, `get_goal`, `update_goal` | `ctx.tools`, `ctx.agents`, `ctx.goals`, `ctx.systemPrompt`, `ctx.sessionProjections`, `a calling Agent in an authorized open turn` | `tool/call`, `goal/change for mutations`, `tool/result` | - | create, edit, and resume require direct-human root authority; complete, blocked, and pause also accept the exact current goal round. The default blocked lower bound is three admitted rounds. |
 | `@deepseek-ai/dsh-tool-scheduler` | `schedule_create`, `schedule_delete`, `schedule_list`, `schedule_update` | `ctx.tools`, `ctx.scheduler (web-app bundle)`, `a calling Agent in an open turn` | `tool/call`, `schedule store create or delete`, `tool/result` | - | Preset-scoped like dsh-tool-goal: the host scheduler service stays on the host plane and this row decides agent visibility, so the minimal profile keeps its two-tool contract. create takes exactly one of run_at/after_minutes with an optional every_minutes recurrence (minimum 5 minutes); list, update, and delete filter by the calling session's ownership; update edits prompt and pause/resume status only (rule and target rebinding stay human-only in the management view). |
+| `@deepseek-ai/dsh-governor/tool` | `resource_quota` | `ctx.tools`, `ctx.governor (web-app bundle)`, `a calling Agent` | `tool/call`, `tool/result`, `the calling session's memory quota` | - | Preset-scoped like dsh-tool-scheduler: the governor service stays on the host plane and this row decides agent visibility, so a composition without the governor leaves the row pending. `resource_quota` reads or negotiates the memory quota of the calling session only. |
+| `@deepseek-ai/dsh-queue/tool` | `queue_history`, `queue_publish`, `queue_subscription`, `queue_topic` | `ctx.tools`, `ctx.queue (web-app bundle)` | `tool/call`, `tool/result`, `queue topics, messages, and the calling session's subscriptions` | - | Preset-scoped like dsh-tool-scheduler: the queue service stays on the host plane and this row decides agent visibility. A subscription belongs to the calling session only. |
 | `@deepseek-ai/dsh-tool-lsp` | `lsp` | `ctx.tools`, `ctx.lsp`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | The lsp tool keeps provider selection and language-server subprocesses behind ctx.lsp, so its model-visible schema stays stable across providers. Requires a registered provider (e.g. `@deepseek-ai/dsh-lsp-stdio`) at runtime; without one, a query returns the structured `LSP_UNAVAILABLE` error rather than changing the schema. |
 | `@deepseek-ai/dsh-tool-ralph` | `ralph` | `ctx.tools`, `ctx.workflowEngine`, `ctx.subagents`, `ctx.systemPrompt`, `a calling Agent (exec.agent parents every fresh round)` | `tool/call`, `tool/result`, `workflow and child session events during execution` | - | A fixed foreground workflow starts one fresh structured child per round; the model selects only the immutable objective and an optional round cap. |
 | `@deepseek-ai/dsh-tool-compaction` | `context_compact` | `ctx.tools`, `ctx.compaction`, `ctx.tokenMeter`, `a direct calling Agent` | `tool/call`, `compaction/* on success`, `tool/result` | - | The direct model call asks the configured compaction provider to condense one safe older prefix while retaining recent context. Nested transport dispatches are rejected. |
@@ -38,10 +40,10 @@ This table connects model-visible tool names to the plugin package and service s
 | `@deepseek-ai/dsh-tool-hooks` | `hook_add`, `hook_list`, `hook_remove` | `ctx.tools`, `ctx.hookExecutor (published by @deepseek-ai/dsh-hooks-claude-code)`, `a calling Agent for the session workspace` | `tool/call`, `tool/result` | - | The hook tools wait for `ctx.hookExecutor`, which the Claude-Code bridge publishes, so a composition never offers hooks that would not run. Hooks can be added or removed only in a supervised session, and a file the tools rewrite keeps running only when it was already approved by the user or absent. |
 | `@deepseek-ai/dsh-tool-session-delivery` | `session_create`, `session_message`, `session_unload` | `ctx.tools`, `ctx.sessionDelivery`, `a calling Agent` | `tool/call`, `tool/result`, `target user/message through the selected Provider` | - | The tool confirms inbox acceptance only and never waits for target completion or a reply. |
 | `@deepseek-ai/dsh-tool-session-query` | `session_inspect`, `session_search` | `ctx.tools`, `ctx.systemPrompt`, `ctx.sessionQuery`, `a calling Agent for caller identity` | `tool/call`, `tool/result` | - | The two read-only tools list sessions by title and time, search session content, and read one session through a unified view while hiding provider cursors and binding exact observations to opaque session ids. |
-| `@deepseek-ai/dsh-tool-subagent` | `child_profile_define`, `child_profile_list`, `subagent` | `ctx.tools`, `ctx.subagents`, `ctx.systemPrompt` | `tool/call`, `tool/result`, `child session events through the chosen provider` | `subagent` | This harvest matches the shipped continuable spawn-backed `subagent` plus its Standard, Code, and Cordis Child Profile management tools. Base omits the profile tools, Minimal omits delegation, and custom compositions may load provider-bound instances under distinct names. |
+| `@deepseek-ai/dsh-tool-subagent` | `subagent`, `subagent_profile_define`, `subagent_profile_list` | `ctx.tools`, `ctx.subagents`, `ctx.systemPrompt` | `tool/call`, `tool/result`, `child session events through the chosen provider` | `subagent` | This harvest matches the shipped continuable spawn-backed `subagent` plus its Standard, Code, and Cordis Child Profile management tools. Base omits the profile tools, Minimal omits delegation, and custom compositions may load provider-bound instances under distinct names. |
 | `@deepseek-ai/dsh-tool-subagent-oar` | `subagent_oar` | `ctx.tools`, `ctx.subagents` | `tool/call`, `tool/result`, `child session events through the chosen one-shot provider` | `subagent_oar` | The opt-in external-delegation tool: the runtime enum is the deployment-configured alias table over one-shot providers (typically dsh-subagent-oar instances), and the run settles inside the call through the legacy one-shot seam. |
-| `@deepseek-ai/dsh-tool-subagent-control` | `interrupt_agent`, `list_agents`, `send_message`, `subagent_history` | `ctx.tools`, `ctx.subagents`, `ctx.agents and ctx.sessionProjections (list_agents only)` | `tool/call`, `tool/result`, `child session events through ctx.subagents` | - | The globally named control tools over continuable background subagents: provider-bound `tool-subagent` instances register distinct delegation tools, while this package registers `send_message` and `interrupt_agent` once, plus `list_agents` from its separately loaded `/list-agents` plugin (whose catalog rows use the sessionProjections and live Agent registries). |
-| `@deepseek-ai/dsh-tool-subagent-report` | `report` | `ctx.subagents`, `ctx.systemPrompt`, `a live continuable in-process child Agent` | `tool/call`, `tool/result`, `a user-role message in the direct parent session` | - | Registered per continuable in-process child rather than globally, so this schema is visible only inside such a child and survives its global `toolFilter`. The same contribution installs the child-scoped `tool:report` prompt section, which this catalog does not render. The parent-facing `send_message` tool is installed independently. |
+| `@deepseek-ai/dsh-tool-subagent-control` | `subagent_interrupt`, `subagent_message` | `ctx.tools`, `ctx.subagents` | `tool/call`, `tool/result`, `child session events through ctx.subagents` | - | The two globally named control tools over continuable background subagents: provider-bound `tool-subagent` instances register distinct delegation tools, while this package registers `subagent_message` and `subagent_interrupt` once. The shipped standard, code, cordis, and orchestrator presets mount it; reading a child stays with `session_inspect` and `session_search`. |
+| `@deepseek-ai/dsh-tool-subagent-report` | `report` | `ctx.subagents`, `ctx.systemPrompt`, `a live continuable in-process child Agent` | `tool/call`, `tool/result`, `a user-role message in the direct parent session` | - | Registered per continuable in-process child rather than globally, so this schema is visible only inside such a child and survives its global `toolFilter`. The same contribution installs the child-scoped `tool:report` prompt section, which this catalog does not render. The parent-facing `subagent_message` tool is installed independently. |
 | `@deepseek-ai/dsh-tool-jobs` | `job_kill`, `job_list`, `job_output` | `ctx.tools`, `ctx.jobs`, `ctx.systemPrompt` | `tool/call`, `tool/result`, `user/message via agent.inject() for background completion notices` | - | The kind-agnostic shell/terminal background-job controller: background bash commands, PowerShell commands, and PTY sends are read, listed, and killed through the same three tools. Subagent Sessions use the separate Session/Invocation controls and never enter this registry. Loading the plugin attaches the controller that arms producers' `ctx.jobs.start()`. |
 | `@deepseek-ai/dsh-tool-todo` | `todo_write` | `ctx.tools`, `owning Agent session` | `tool/call`, `todo/write`, `tool/result` | - | todo_write is session-owned state; UIs render the latest todo/write event as a checklist. `allowParallelInProgress` is required with no default, so the catalog states its choice: `true`, whose description invites several `in_progress` items. A deployment choosing `false` receives the same tool with a description asking for exactly one active task. |
 | `@deepseek-ai/dsh-tool-peer` | `peer` | `ctx.tools`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | peer is the model-facing consumer of the pairing channel: it resolves a target the home paired, delivers the prompt through peer/delegate or peer/followup within a bounded settlement budget, and renders the settled reply naming the session id; a turn still running reports continuation guidance, and reachability stays the pairing boundary itself. |
@@ -371,7 +373,7 @@ Source: [`packages/extensions/tool-cordis/src/index.ts`](../packages/extensions/
 
 ### `cordis_inspect_query`
 
-Run a read-only query explicitly declared by an Inspect Provider. platform, provider, and method must come from cordis_inspect_list, and input must satisfy that method's schema. Use this Tool before cordis_define to read exact Service methods, Event modes, Builtin signatures, Tool schemas, theme tokens, or live Slot trees and props. Host queries run locally. A Client query waits for the first valid page response and remains pending until a page answers or the Tool is cancelled. This Tool cannot invoke business Service methods or modify the runtime. For Service.listService and Event.listEvents, query without input to navigate the compact signature directory, then query the exact service or event for its structured contract and referenced types. For Slots.listSubTree, query without root to navigate the compact tree, then query the exact root for its complete registration contract and props.
+Run a read-only query explicitly declared by an Inspect Provider. platform, provider, and method must come from cordis_inspect_list, and input must satisfy that method's schema. Use this Tool before cordis_define to read exact Service methods, Event modes, Builtin signatures, Tool schemas, theme tokens, or live Slot trees and props. Host queries run locally. A Client query waits for the first valid page response and remains pending until a page answers or the Tool is cancelled. This Tool cannot invoke business Service methods or modify the runtime. For Service.listService and Event.listEvents, query without input to navigate the compact signature directory, then query the exact service or event for its structured contract and referenced types; an exact contract carries at most 16384 bytes of referenced types and names the rest in omittedTypes, each read with Service.getType. For Slots.listSubTree, query without root to navigate the compact tree, then query the exact root for its complete registration contract and props.
 
 ```json
 {
@@ -1223,6 +1225,175 @@ Source: [`packages/schedule/tool-scheduler/src/index.ts`](../packages/schedule/t
 
 Preset-scoped like dsh-tool-goal: the host scheduler service stays on the host plane and this row decides agent visibility, so the minimal profile keeps its two-tool contract. create takes exactly one of run_at/after_minutes with an optional every_minutes recurrence (minimum 5 minutes); list, update, and delete filter by the calling session's ownership; update edits prompt and pause/resume status only (rule and target rebinding stay human-only in the management view).
 
+<a id="deepseek-aidsh-governortool"></a>
+
+## `@deepseek-ai/dsh-governor/tool`
+
+### `resource_quota`
+
+Read or negotiate the memory quota of YOUR current session. Get returns the effective limit, the global budget, and current usage. Set with memoryBytes to request a different explicit quota (a raise is admitted only at or above 64MiB; a lower quota has no minimum); omit memoryBytes to drop the explicit quota and rejoin the shared pool. Raises may require user approval and are clamped by the remaining global budget when one is configured. This tool cannot touch other sessions or the global budget.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "description": "get reads the quota state; set negotiates a change.",
+      "enum": [
+        "get",
+        "set"
+      ]
+    },
+    "memoryBytes": {
+      "type": "number",
+      "description": "With action=set: the explicit memory quota in bytes; a raise below 67108864 bytes (64MiB) is rejected. Omit to clear the explicit quota and rejoin the shared pool."
+    }
+  },
+  "required": [
+    "action"
+  ]
+}
+```
+
+Source: [`packages/monitor/governor/src/tool.ts`](../packages/monitor/governor/src/tool.ts)
+
+Preset-scoped like dsh-tool-scheduler: the governor service stays on the host plane and this row decides agent visibility, so a composition without the governor leaves the row pending. `resource_quota` reads or negotiates the memory quota of the calling session only.
+
+<a id="deepseek-aidsh-queuetool"></a>
+
+## `@deepseek-ai/dsh-queue/tool`
+
+### `queue_history`
+
+Read one message-queue topic's message history — the past-tense, cursor-free view. Covers live messages by default and forced-archived ones with includeArchived; it never touches any subscription cursor and needs no subscription.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "topic": {
+      "type": "string",
+      "description": "Topic name."
+    },
+    "fromOffset": {
+      "type": "number",
+      "description": "First offset to include (default 0, the beginning)."
+    },
+    "limit": {
+      "type": "number",
+      "description": "Maximum messages to return (default 100)."
+    },
+    "includeArchived": {
+      "type": "boolean",
+      "description": "Include messages past their lifecycle deadline (default false)."
+    }
+  },
+  "required": [
+    "topic"
+  ]
+}
+```
+
+Source: [`packages/queue/queue/src/tool.ts`](../packages/queue/queue/src/tool.ts)
+
+### `queue_publish`
+
+Append one JSON object to a topic (created with defaults when absent) and fan it out to every subscriber. Returns the assigned offset. The payload reaches subscribed sessions as injected context; keep it within 256 KiB.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "topic": {
+      "type": "string",
+      "description": "Topic name."
+    },
+    "payload": {
+      "type": "object",
+      "description": "The JSON object to append; an array, string, number, or null is rejected.",
+      "additionalProperties": true
+    },
+    "ttlMs": {
+      "type": "number",
+      "description": "Optional per-message lifecycle override in ms; after it elapses the message is force-archived and never delivered."
+    }
+  },
+  "required": [
+    "topic",
+    "payload"
+  ]
+}
+```
+
+Source: [`packages/queue/queue/src/tool.ts`](../packages/queue/queue/src/tool.ts)
+
+### `queue_subscription`
+
+Subscribe or unsubscribe YOUR session to/from an existing topic. Subscribing means every NEW message on that topic is injected into your context automatically (idle sessions wake to process it; archived messages are never delivered and missed messages stay missed). History before your subscription is NOT replayed — use queue_history for the past. This tool only ever changes YOUR session's relation; to view others' subscriptions use queue_topic inspect.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "description": "Bind or dissolve YOUR session's subscription.",
+      "enum": [
+        "subscribe",
+        "unsubscribe"
+      ]
+    },
+    "topic": {
+      "type": "string",
+      "description": "Existing topic name."
+    }
+  },
+  "required": [
+    "action",
+    "topic"
+  ]
+}
+```
+
+Source: [`packages/queue/queue/src/tool.ts`](../packages/queue/queue/src/tool.ts)
+
+### `queue_topic`
+
+Manage and inspect message-queue topics. action=list returns every topic with live/archived counts, subscriber counts, and offset bounds. action=inspect takes either topic (all subscribers of one topic, with their cursors) or session (all topics one session subscribes to; "current" selects YOUR session). With both given, topic wins; with neither, YOUR session is inspected. action=delete silently removes a topic with all its messages and subscriptions — subscribers are NOT notified; publish a sentinel message first if they must learn of it.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "description": "list topics, inspect the subscription relation (by topic or by session), or delete a topic.",
+      "enum": [
+        "list",
+        "inspect",
+        "delete"
+      ]
+    },
+    "topic": {
+      "type": "string",
+      "description": "Topic name; required for inspect-by-topic and delete."
+    },
+    "session": {
+      "type": "string",
+      "description": "Session id for inspect-by-session; the literal \"current\" resolves to YOUR session."
+    }
+  },
+  "required": [
+    "action"
+  ]
+}
+```
+
+Source: [`packages/queue/queue/src/tool.ts`](../packages/queue/queue/src/tool.ts)
+
+Preset-scoped like dsh-tool-scheduler: the queue service stays on the host plane and this row decides agent visibility. A subscription belongs to the calling session only.
+
 <a id="deepseek-aidsh-tool-lsp"></a>
 
 ## `@deepseek-ai/dsh-tool-lsp`
@@ -1596,7 +1767,7 @@ Source: [`packages/session-query/tool-session-delivery/src/index.ts`](../package
 
 ### `session_message`
 
-Send a message to another ordinary session or a direct subagent session as its next FIFO turn. Returns after inbox acceptance and does not wait for a reply or turn completion.
+Send a message to another ordinary session as its next FIFO turn. Subagent sessions are refused: message a subagent with subagent_message. Returns after inbox acceptance and does not wait for a reply or turn completion.
 
 ```json
 {
@@ -1604,7 +1775,7 @@ Send a message to another ordinary session or a direct subagent session as its n
   "properties": {
     "session_id": {
       "type": "string",
-      "description": "Target ordinary session or direct subagent session id."
+      "description": "Target ordinary session id."
     },
     "message": {
       "type": "string",
@@ -1697,7 +1868,7 @@ Source: [`packages/session-query/tool-session-query/src/index.ts`](../packages/s
 
 ### `session_search`
 
-Search session content and return each session's strongest matching event with seq and snippet. Pass exactly one session_ids entry ("current" names this session) to return every matching event in that session instead, the current session up to the previous step; with that one session, omit query to list events by type, sequence, or time. Pass title, or neither, to list sessions by current title, creation time, or activity window instead. Compacted turns stay searchable; CJK sub-words and camel-case identifier parts match.
+Search session content and return each session's strongest matching event with seq and snippet. Pass exactly one session_ids entry ("current" names this session) to return every matching event in that session instead, the current session up to the previous step; with that one session, omit query to list events by type, sequence, or time. Pass title, or neither, to list sessions by current title, creation time, or activity window instead; parent_session_ids ["current"] lists the sessions whose direct parent is this one. Compacted turns stay searchable; CJK sub-words and camel-case identifier parts match.
 
 ```json
 {
@@ -1747,7 +1918,7 @@ Search session content and return each session's strongest matching event with s
     },
     "parent_session_ids": {
       "type": "array",
-      "description": "Optional direct parent session ids.",
+      "description": "Optional direct parent session ids; the literal \"current\" names this session, so [\"current\"] lists the sessions whose direct parent is this one.",
       "items": {
         "type": "string"
       }
@@ -1814,25 +1985,63 @@ The two read-only tools list sessions by title and time, search session content,
 
 ## `@deepseek-ai/dsh-tool-subagent`
 
-### `child_profile_define`
+### `subagent`
 
-Define or replace one complete Child Profile in the current parent Agent's private in-memory namespace. Omitted capability arrays inherit the full grant shown by child_profile_list; [] grants none. The host rejects capabilities outside that grant. Pass the returned profileId to subagent.child_profile_id.
+Delegate a self-contained task to a subagent (a separate agent that works in its own context) to offload focused, independent work — research, a scoped implementation, an analysis — so it does not consume this conversation's context. The subagent returns its result, not its intermediate steps. Give it a complete, standalone prompt: it does not see this conversation. This tool starts a durable continuable child Session asynchronously by default. This subagent lifecycle is not a generic background job: never pass its Session id to `job_output`, `job_list`, or `job_kill`. When the initial turn settles, the runtime sends the parent a notice containing its outcome and any final assistant message. Use `subagent_message` with that Session id to message the child and `subagent_interrupt` to stop its current turn; read its state or transcript with `session_inspect`. Set `mode: sync` only when your next action depends on receiving the initial result.
 
 ```json
 {
   "type": "object",
   "properties": {
-    "child_profile_id": {
+    "description": {
       "type": "string",
-      "description": "Id in this parent Agent's private Child Profile namespace. Defining an existing id replaces its complete specification with a new revision."
+      "description": "A short (3-5 word) description of the delegated task, for display."
+    },
+    "prompt": {
+      "type": "string",
+      "description": "The complete, self-contained task for the subagent. It does not share this conversation's context, so include everything it needs."
+    },
+    "mode": {
+      "type": "string",
+      "description": "Whether to wait for the child result (`sync`) or return after accepting its initial turn (`async`). Async returns a durable child Session, not a generic job id; use the subagent tools rather than job tools. Omit to use this tool instance's advertised default.",
+      "enum": [
+        "sync",
+        "async"
+      ]
+    },
+    "subagent_profile_id": {
+      "type": "string",
+      "description": "Optional id from subagent_profile_list in this parent Agent's private subagent profile namespace. This is not an ordinary Agent Profile id."
+    }
+  },
+  "required": [
+    "description",
+    "prompt"
+  ]
+}
+```
+
+Source: [`packages/subagent/tool-subagent/src/index.ts`](../packages/subagent/tool-subagent/src/index.ts)
+
+### `subagent_profile_define`
+
+Define or replace one complete subagent profile in the current parent Agent's private in-memory namespace. Omitted capability arrays inherit the full grant shown by subagent_profile_list; [] grants none. The host rejects capabilities outside that grant. Pass the returned profileId to subagent.subagent_profile_id.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "subagent_profile_id": {
+      "type": "string",
+      "description": "Id in this parent Agent's private subagent profile namespace. Defining an existing id replaces its complete specification with a new revision."
     },
     "harness_id": {
       "type": "string",
-      "description": "Granted child harness id. Omit to use the configured delegation provider shown by child_profile_list."
+      "description": "Granted child harness id. Omit to use the configured delegation provider shown by subagent_profile_list."
     },
     "model_route_id": {
       "type": "string",
-      "description": "Granted model route id. Omit to use the parent current route shown by child_profile_list."
+      "description": "Granted model route id. Omit to use the parent current route shown by subagent_profile_list."
     },
     "tools": {
       "type": "array",
@@ -1855,9 +2064,9 @@ Define or replace one complete Child Profile in the current parent Agent's priva
         "type": "string"
       }
     },
-    "child_profile_ids": {
+    "subagent_profile_ids": {
       "type": "array",
-      "description": "Granted Child Profile ids this child may use for its own delegation. Omit to inherit all granted ids; use [] for none.",
+      "description": "Granted subagent profile ids this child may use for its own delegation. Omit to inherit all granted ids; use [] for none.",
       "items": {
         "type": "string"
       }
@@ -1884,7 +2093,7 @@ Define or replace one complete Child Profile in the current parent Agent's priva
     },
     "supervision_mode": {
       "type": "string",
-      "description": "Human-supervision mode fixed for this Child Profile.",
+      "description": "Human-supervision mode fixed for this subagent profile.",
       "enum": [
         "supervised",
         "unsupervised"
@@ -1892,59 +2101,21 @@ Define or replace one complete Child Profile in the current parent Agent's priva
     }
   },
   "required": [
-    "child_profile_id"
+    "subagent_profile_id"
   ]
 }
 ```
 
 Source: [`packages/subagent/tool-subagent/src/index.ts`](../packages/subagent/tool-subagent/src/index.ts)
 
-### `child_profile_list`
+### `subagent_profile_list`
 
-Show the current parent Agent's available Child Profile grant and defined profile revisions. Profile definitions last for this live parent Agent; each started child durably retains its resolved immutable snapshot.
+Show the current parent Agent's available subagent profile grant and defined profile revisions. Profile definitions last for this live parent Agent; each started child durably retains its resolved immutable snapshot.
 
 ```json
 {
   "type": "object",
   "properties": {}
-}
-```
-
-Source: [`packages/subagent/tool-subagent/src/index.ts`](../packages/subagent/tool-subagent/src/index.ts)
-
-### `subagent`
-
-Delegate a self-contained task to a subagent (a separate agent that works in its own context) to offload focused, independent work — research, a scoped implementation, an analysis — so it does not consume this conversation's context. The subagent returns its result, not its intermediate steps. Give it a complete, standalone prompt: it does not see this conversation. This tool starts a durable continuable child Session asynchronously by default. This subagent lifecycle is not a generic background job: never pass its Session id to `job_output`, `job_list`, or `job_kill`. When the initial turn settles, the runtime sends the parent a notice containing its outcome and any final assistant message. Use `session_message` with that Session id for later turns and `session_inspect` to read the child state or transcript. Set `mode: sync` only when your next action depends on receiving the initial result.
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "description": {
-      "type": "string",
-      "description": "A short (3-5 word) description of the delegated task, for display."
-    },
-    "prompt": {
-      "type": "string",
-      "description": "The complete, self-contained task for the subagent. It does not share this conversation's context, so include everything it needs."
-    },
-    "mode": {
-      "type": "string",
-      "description": "Whether to wait for the child result (`sync`) or return after accepting its initial turn (`async`). Async returns a durable child Session, not a generic job id; use session controls rather than job tools. Omit to use this tool instance's advertised default.",
-      "enum": [
-        "sync",
-        "async"
-      ]
-    },
-    "child_profile_id": {
-      "type": "string",
-      "description": "Optional id from child_profile_list in this parent Agent's private Child Profile namespace. This is not an ordinary Agent Profile id."
-    }
-  },
-  "required": [
-    "description",
-    "prompt"
-  ]
 }
 ```
 
@@ -1996,52 +2167,9 @@ The opt-in external-delegation tool: the runtime enum is the deployment-configur
 
 ## `@deepseek-ai/dsh-tool-subagent-control`
 
-### `interrupt_agent`
+### `subagent_interrupt`
 
-Request cancellation of a background agent's current turn by its agent id. The target may be your direct child or a deeper agent created under you. Only the current turn stops: messages already queued for the agent stay parked until a later send_message, agents it started keep running, and the agent itself stays available for follow-ups. This call returns as soon as the stop request is accepted, so the target may keep running briefly; interrupting an agent that already finished is an accepted no-op.
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "agent_id": {
-      "type": "string",
-      "description": "The agent id of the running agent to interrupt."
-    }
-  },
-  "required": [
-    "agent_id"
-  ]
-}
-```
-
-Source: [`packages/subagent/tool-subagent-control/src/index.ts`](../packages/subagent/tool-subagent-control/src/index.ts)
-
-### `list_agents`
-
-List your continuable background subagents by durable id and label. Use it to recall which ones you started, not to poll for completion — you are told when one finishes. Status comes from the live registry: running means the agent is working right now, idle means it is loaded but between turns (it may be waiting on agents it started), and ready means it exists only in storage — resumable, not terminal, and not a result waiting to be collected; a `send_message` starts a new turn on the same conversation, and a direct child remains a `send_message` candidate in every status. The snapshot is not a delivery promise — `send_message` performs the authoritative check and may still fail. Children that could not be read are reported as diagnostics instead of being silently dropped. Scope `descendants` walks the whole tree below you in stable pre-order, annotating each entry with its durable direct-parent session id and depth. You may use `send_message` only for depth-1 entries; deeper entries are candidates for `interrupt_agent` only.
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "scope": {
-      "type": "string",
-      "description": "children (default) lists direct children only; descendants walks the complete tree below you.",
-      "enum": [
-        "children",
-        "descendants"
-      ]
-    }
-  }
-}
-```
-
-Source: [`packages/subagent/tool-subagent-control/src/list-agents.ts`](../packages/subagent/tool-subagent-control/src/list-agents.ts)
-
-### `send_message`
-
-Send a message to a background subagent by its subagent id, continuing the same conversation. It becomes the subagent's next turn: if it is still working, the message waits until its current turn finishes, so it cannot redirect work already underway. This call returns no answer from the subagent — only confirmation that the message was delivered — so use it to give it more work. A failure means the message was NOT delivered. Only a direct child of the calling agent can be addressed; a nested descendant is refused.
+Request cancellation of a background subagent's current turn by its session id. The target may be your direct child or a deeper agent created under you. Only the current turn stops: messages already queued for it stay parked until a later subagent_message, agents it started keep running, and the subagent itself stays available for follow-ups. This call returns as soon as the stop request is accepted, so the target may keep running briefly; interrupting a subagent that already finished is an accepted no-op.
 
 ```json
 {
@@ -2049,7 +2177,28 @@ Send a message to a background subagent by its subagent id, continuing the same 
   "properties": {
     "subagent_id": {
       "type": "string",
-      "description": "The id of a background subagent this agent started; a nested descendant is refused."
+      "description": "The session id of the running subagent to interrupt."
+    }
+  },
+  "required": [
+    "subagent_id"
+  ]
+}
+```
+
+Source: [`packages/subagent/tool-subagent-control/src/index.ts`](../packages/subagent/tool-subagent-control/src/index.ts)
+
+### `subagent_message`
+
+Send a message to a background subagent you started, by its session id. A working subagent reads it at its next step, so the message can redirect the turn already running; an idle one starts a new turn with it. This call returns no answer from the subagent — only confirmation that the message was delivered; its reply arrives later as a notice. A failure means the message was NOT delivered. Only a direct child of the calling agent can be addressed; a nested descendant is refused.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "subagent_id": {
+      "type": "string",
+      "description": "The session id of a background subagent this agent started, as the delegation returned it; a nested descendant is refused."
     },
     "message": {
       "type": "string",
@@ -2065,36 +2214,7 @@ Send a message to a background subagent by its subagent id, continuing the same 
 
 Source: [`packages/subagent/tool-subagent-control/src/index.ts`](../packages/subagent/tool-subagent-control/src/index.ts)
 
-### `subagent_history`
-
-Read a bounded raw event history from one of your direct or nested subagents without resuming it. The result includes user/assistant messages, tool calls and results, lifecycle records, and sequence numbers. Pass the `next_before_seq` of a prior page as `before_seq` to walk older history; a page without it has nothing older. Only descendants of the calling agent are authorized.
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "subagent_id": {
-      "type": "string",
-      "description": "The direct or nested subagent id returned by delegation or list_agents."
-    },
-    "before_seq": {
-      "type": "integer",
-      "description": "Read events before this sequence number: the `next_before_seq` of the prior page."
-    },
-    "max_events": {
-      "type": "integer",
-      "description": "Maximum complete raw events to return, from 1 through 50. Defaults to 50."
-    }
-  },
-  "required": [
-    "subagent_id"
-  ]
-}
-```
-
-Source: [`packages/subagent/tool-subagent-control/src/index.ts`](../packages/subagent/tool-subagent-control/src/index.ts)
-
-The globally named control tools over continuable background subagents: provider-bound `tool-subagent` instances register distinct delegation tools, while this package registers `send_message` and `interrupt_agent` once, plus `list_agents` from its separately loaded `/list-agents` plugin (whose catalog rows use the sessionProjections and live Agent registries).
+The two globally named control tools over continuable background subagents: provider-bound `tool-subagent` instances register distinct delegation tools, while this package registers `subagent_message` and `subagent_interrupt` once. The shipped standard, code, cordis, and orchestrator presets mount it; reading a child stays with `session_inspect` and `session_search`.
 
 <a id="deepseek-aidsh-tool-subagent-report"></a>
 
@@ -2121,7 +2241,7 @@ Report selected content to the agent that started you. Call this once before you
 
 Source: [`packages/subagent/tool-subagent-report/src/index.ts`](../packages/subagent/tool-subagent-report/src/index.ts)
 
-Registered per continuable in-process child rather than globally, so this schema is visible only inside such a child and survives its global `toolFilter`. The same contribution installs the child-scoped `tool:report` prompt section, which this catalog does not render. The parent-facing `send_message` tool is installed independently.
+Registered per continuable in-process child rather than globally, so this schema is visible only inside such a child and survives its global `toolFilter`. The same contribution installs the child-scoped `tool:report` prompt section, which this catalog does not render. The parent-facing `subagent_message` tool is installed independently.
 
 <a id="deepseek-aidsh-tool-jobs"></a>
 
@@ -2255,7 +2375,7 @@ todo_write is session-owned state; UIs render the latest todo/write event as a c
 
 Run a prompt on a paired Harniverse instance — another machine this deployment is paired with — and return its settled reply. Use this when the user asks to delegate work to a paired instance by name, or to continue a delegated conversation started earlier.
 
-Pass `target` as the instance's display name or its instance id; an exact instance id always wins. The first call starts a fresh delegated session and returns its `sessionId`; continue that conversation by passing `session` with the next prompt. Each turn waits up to `timeoutMs` (default 120000, max 900000) for settlement — a turn still running past the budget reports `running` with the `sessionId`, and the result says whether its settled reply will arrive later as a queued message in this session or whether to re-check by continuing that session with a short status prompt.
+Pass `target` as the instance's display name or its instance id; an exact instance id always wins. The first call starts a fresh delegated session and returns its `sessionId`; continue that conversation by passing `session` with the next prompt. Each turn waits up to `timeoutMs` (default and maximum 120000) for settlement — a turn still running past the budget reports `running` with the `sessionId`, and the result says whether its settled reply will arrive later as a queued message in this session or whether to re-check by continuing that session with a short status prompt.
 
 Pass `attachFiles` as absolute paths of readable files on this machine to deliver with the prompt (at most 4; a longer list fails the call); the peer's model reads them through its own attachment pipeline. Pass `fetchFiles` as paths inside the peer's delegated workspace to copy back after the turn; each lands under this home's `peer-downloads/<target>` and the reply names the local copy.
 
@@ -2279,7 +2399,7 @@ The reply mirrors what the delegated instance's model produced. Failures name th
     },
     "timeoutMs": {
       "type": "integer",
-      "description": "Settlement budget for this turn in milliseconds (default 120000, max 900000)."
+      "description": "Settlement budget for this turn in milliseconds (default and maximum 120000)."
     },
     "attachFiles": {
       "type": "array",

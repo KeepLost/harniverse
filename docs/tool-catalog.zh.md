@@ -9,7 +9,7 @@
 
 英文源文件由系统**生成**，并通过 `pnpm run verify-tool-catalog`（`doc-sync`（文档同步门禁）的一部分）验证新鲜度；本中文文件作为经评审对侧通过双语配对维护。与 Cordis 目录（纯源码 AST 处理）不同，英文生成器会在真实上下文中**启动**每个工具插件并读取 `ctx.tools.schemas()`，因为工具 schema 无法通过静态分析完全确定，例如运行时展开的枚举、拼接的描述、由配置决定的名称以及使用原始 JSON Schema 的 MCP 工具。完整性守卫会 glob 匹配 `packages/*/tool-*`；如果生成器的启动 manifest（元数据清单）遗漏任何包，检查就会失败，因此新工具不会在无人察觉的情况下缺少文档。参见[工具 schema 目录 Agent Note](../.agents/notes/implemented/process/2026-07-02-tool-schema-catalog.md)。
 
-范围：`packages/*/tool-*` 下的产品工具包。除非必填字段或交付配置会实质改变模型 schema，否则每个包都使用默认配置启动；对应包的说明会记录本页采集的分支。注册的工具名称可以由加载时配置决定，因此部署可能以不同名称或额外名称提供某个包。`examples/` 中的演示工具不在范围内，这与 Cordis 目录仅涵盖包的范围一致。
+范围：`packages/*/tool-*` 下的产品工具包，外加 `dsh-queue` 与 `dsh-governor` 的 `/tool` Consumer 条目。除非必填字段或交付配置会实质改变模型 schema，否则每个包都使用默认配置启动；对应包的说明会记录本页采集的分支。注册的工具名称可以由加载时配置决定，因此部署可能以不同名称或额外名称提供某个包。`examples/` 中的演示工具不在范围内，这与 Cordis 目录仅涵盖包的范围一致。
 
 ## 工具包映射
 
@@ -31,6 +31,8 @@
 | `@deepseek-ai/dsh-tool-terminal` | `terminal_close`、`terminal_list`、`terminal_open`、`terminal_read`、`terminal_send`、`terminal_signal` | `ctx.tools`、`ctx.terminals`、`ctx.systemPrompt`、`ctx.jobs at call time for run_in_background` | `tool/call`、`tool/result` | - | 这 6 个终端工具需要选择启用，用于补充一次性 bash／文件系统工具。`terminal_send(run_in_background: true)` 会注册到 `ctx.jobs`；schema 不包含 TUI、具名按键序列、BEL、调整尺寸、自动启动和跨 agent 共享。 |
 | `@deepseek-ai/dsh-tool-goal` | `create_goal`、`get_goal`、`update_goal` | `ctx.tools`、`ctx.agents`、`ctx.goals`、`ctx.systemPrompt`、`ctx.sessionProjections`、`a calling Agent in an authorized open turn` | `tool/call`、`goal/change for mutations`、`tool/result` | - | create、edit 和 resume 要求直接来自人类的根权限；complete、blocked 和 pause 也接受确切的当前 Goal Round。blocked 的默认下限是 3 个获准的 Round。 |
 | `@deepseek-ai/dsh-tool-scheduler` | `schedule_create`、`schedule_delete`、`schedule_list`、`schedule_update` | `ctx.tools`、`ctx.scheduler`（web-app bundle）、开放回合中的调用 Agent | `tool/call`、`schedule store create or delete`、`tool/result` | - | 与 dsh-tool-goal 一样按预设选配：宿主调度服务保持在宿主平面，本行决定 agent 可见性，minimal Profile 因此保持两工具契约。create 恰好接受 run_at/after_minutes 之一，可选 every_minutes 周期（最小 5 分钟）；list、update 与 delete 按调用会话的归属过滤；update 仅编辑 prompt 与暂停/恢复状态（规则与目标改绑只在管理界面中由人类完成）。 |
+| `@deepseek-ai/dsh-governor/tool` | `resource_quota` | `ctx.tools`、`ctx.governor (web-app bundle)`、`a calling Agent` | `tool/call`、`tool/result`、`the calling session's memory quota` | - | 与 dsh-tool-scheduler 一样按 preset 装配：governor 服务留在 host 平面，由这一行决定 agent 是否可见，没有 governor 的组合里该行保持 pending。`resource_quota` 只读取或协商调用会话自己的内存配额。 |
+| `@deepseek-ai/dsh-queue/tool` | `queue_history`、`queue_publish`、`queue_subscription`、`queue_topic` | `ctx.tools`、`ctx.queue (web-app bundle)` | `tool/call`、`tool/result`、`queue topics, messages, and the calling session's subscriptions` | - | 与 dsh-tool-scheduler 一样按 preset 装配：queue 服务留在 host 平面，由这一行决定 agent 是否可见。订阅只属于调用会话。 |
 | `@deepseek-ai/dsh-tool-lsp` | `lsp` | `ctx.tools`、`ctx.lsp`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，因此其模型可见 schema 在更换提供方时保持稳定。运行时要求已注册提供方，例如 `@deepseek-ai/dsh-lsp-stdio`；如果没有提供方，查询会返回结构化 `LSP_UNAVAILABLE` 错误，而不会改变 schema。 |
 | `@deepseek-ai/dsh-tool-ralph` | `ralph` | `ctx.tools`、`ctx.workflowEngine`、`ctx.subagents`、`ctx.systemPrompt`、`a calling Agent (exec.agent parents every fresh round)` | `tool/call`、`tool/result`、`workflow and child session events during execution` | - | 固定的前台工作流会在每个 Round 启动一个全新的结构化子级；模型只能选择不可变目标和可选的 Round 上限。 |
 | `@deepseek-ai/dsh-tool-compaction` | `context_compact` | `ctx.tools`、`ctx.compaction`、`a direct calling Agent` | `tool/call`、`compaction/* on success`、`tool/result` | - | direct 模型调用要求已配置的压缩 provider 在保留近期上下文的同时压缩一个安全的较早前缀。nested transport dispatch 会被拒绝。显式 `from`/`to` 跨度以 1 起算位置指名要压缩的消息，边界吸附保持工具调用配对，结果回报保留上下文规模。 |
@@ -40,10 +42,10 @@
 | `@deepseek-ai/dsh-tool-hooks` | `hook_add`、`hook_list`、`hook_remove` | `ctx.tools`、`ctx.hookExecutor (published by @deepseek-ai/dsh-hooks-claude-code)`、`a calling Agent for the session workspace` | `tool/call`、`tool/result` | - | hook 工具等待 Claude-Code 桥发布的 `ctx.hookExecutor`，因此一个组合绝不会提供不会运行的 hook。hook 只能在 supervised 会话中增删；工具重写的文件只有在此前已被用户审批或不存在时才继续运行。 |
 | `@deepseek-ai/dsh-tool-session-delivery` | `session_create`、`session_message`、`session_unload` | `ctx.tools`、`ctx.sessionDelivery`、`a calling Agent` | `tool/call`、`tool/result`、`target user/message through the selected Provider` | - | 该工具只确认 inbox 接受，绝不等待目标完成或回复。 |
 | `@deepseek-ai/dsh-tool-session-query` | `session_inspect`、`session_search` | `ctx.tools`、`ctx.systemPrompt`、`ctx.sessionQuery`、`a calling Agent for caller identity` | `tool/call`、`tool/result` | - | 两个只读工具按标题和时间列出会话、搜索会话内容，并通过统一视图读取单个会话，同时隐藏提供方游标并把精确观测绑定到不透明的会话 id。 |
-| `@deepseek-ai/dsh-tool-subagent` | `child_profile_define`、`child_profile_list`、`subagent` | `ctx.tools`、`ctx.subagents`、`ctx.systemPrompt` | `tool/call`、`tool/result`、`child session events through the chosen provider` | `subagent` | 本次采集对应交付的 continuable spawn-backed `subagent`，以及 Standard、Code 和 Cordis 的 Child Profile 管理工具。Base 不包含 Profile 工具，Minimal 不包含委派；自定义组合可以用不同名称和后台策略加载绑定提供方的实例。 |
+| `@deepseek-ai/dsh-tool-subagent` | `subagent`、`subagent_profile_define`、`subagent_profile_list` | `ctx.tools`、`ctx.subagents`、`ctx.systemPrompt` | `tool/call`、`tool/result`、`child session events through the chosen provider` | `subagent` | 本次采集对应交付的 continuable spawn-backed `subagent`，以及 Standard、Code 和 Cordis 的子代理 Profile 管理工具。Base 不包含 Profile 工具，Minimal 不包含委派；自定义组合可以用不同名称加载绑定提供方的实例。 |
 | `@deepseek-ai/dsh-tool-subagent-oar` | `subagent_oar` | `ctx.tools`、`ctx.subagents` | `tool/call`、`tool/result`、`child session events through the chosen one-shot provider` | `subagent_oar` | 可选启用的外部委派工具：`runtime` 枚举是部署配置的一次性 provider 别名表（通常是 `dsh-subagent-oar` 实例），运行经保留的旧有一次性缝隙在调用内结算。 |
-| `@deepseek-ai/dsh-tool-subagent-control` | `interrupt_agent`、`list_agents`、`send_message`、`subagent_history` | `ctx.tools`、`ctx.subagents`、`ctx.agents and ctx.sessionProjections (list_agents only)` | `tool/call`、`tool/result`、`child session events through ctx.subagents` | - | 这些是控制可继续后台 subagent 的全局命名工具：绑定提供方的 `tool-subagent` 实例注册不同的委派工具；本包注册一次 `send_message` 和 `interrupt_agent`，另由 `list_agents` 通过单独加载的 `/list-agents` 插件提供，其目录行使用 sessionProjections 和实时 Agent 注册表。 |
-| `@deepseek-ai/dsh-tool-subagent-report` | `report` | `ctx.subagents`、`ctx.systemPrompt`、`a live continuable in-process child Agent` | `tool/call`、`tool/result`、`a user-role message in the direct parent session` | - | 按可继续的进程内子级注册，而非全局注册，因此该 schema 仅在这种子级内部可见，并且不受其全局 `toolFilter` 影响。同一份贡献还会安装子级作用域的 `tool:report` 系统提示词 section，本目录不渲染该 section。面向父级的 `send_message` 工具单独安装。 |
+| `@deepseek-ai/dsh-tool-subagent-control` | `subagent_interrupt`、`subagent_message` | `ctx.tools`、`ctx.subagents` | `tool/call`、`tool/result`、`child session events through ctx.subagents` | - | 两个控制可继续后台 subagent 的全局命名工具：绑定提供方的 `tool-subagent` 实例注册各自的委派工具，本包只注册一次 `subagent_message` 与 `subagent_interrupt`。出厂的 standard、code、cordis 和 orchestrator 预设都挂载它；读取子代理仍用 `session_inspect` 和 `session_search`。 |
+| `@deepseek-ai/dsh-tool-subagent-report` | `report` | `ctx.subagents`、`ctx.systemPrompt`、`a live continuable in-process child Agent` | `tool/call`、`tool/result`、`a user-role message in the direct parent session` | - | 按可继续的进程内子级注册，而非全局注册，因此该 schema 仅在这种子级内部可见，并且不受其全局 `toolFilter` 影响。同一份贡献还会安装子级作用域的 `tool:report` 系统提示词 section，本目录不渲染该 section。面向父级的 `subagent_message` 工具单独安装。 |
 | `@deepseek-ai/dsh-tool-jobs` | `job_kill`、`job_list`、`job_output` | `ctx.tools`、`ctx.jobs`、`ctx.systemPrompt` | `tool/call`、`tool/result`、`user/message via agent.inject() for background completion notices` | - | 与任务种类无关的 shell/终端后台 job 控制器：后台 bash 命令、PowerShell 命令和 PTY 发送通过相同的 3 个工具读取、列出和终止。Subagent Session 使用独立的 Session/Invocation 控制，不进入此注册表。加载该插件会挂接控制器，从而启用生产方的 `ctx.jobs.start()`。 |
 | `@deepseek-ai/dsh-tool-todo` | `todo_write` | `ctx.tools`、`owning Agent session` | `tool/call`、`todo/write`、`tool/result` | - | todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为检查清单。`allowParallelInProgress` 是没有默认值的必填项，因此本目录明确选择 `true`，对应描述允许同时存在多个 `in_progress` 项。选择 `false` 的部署会获得同一工具，但描述会要求只能有 1 个活动任务。 |
 | `@deepseek-ai/dsh-tool-peer` | `peer` | `ctx.tools`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | peer 是配对通道面向模型的消费方：它解析 home 已配对的目标，在有界结算预算内经 peer/delegate 或 peer/followup 投递提示词，并渲染点名 session id 的结算回复；仍在运行的回合返回续查引导，可达性始终以配对边界本身为准。 |
@@ -373,7 +375,7 @@ pwsh 工具是 Windows 组合中 bash 执行器 seam 的 PowerShell 方言消费
 
 ### `cordis_inspect_query`
 
-执行 Inspect Provider 显式声明的只读查询。platform、provider 和 method 必须来自 cordis_inspect_list，input 必须符合该方法的 schema。在 cordis_define 前用本 Tool 读取精确 Service 方法、Event mode、Builtin 签名、Tool schema、主题 token，或实时 Slot 树及 props。Host 查询在本地执行；Client 查询等待首个有效页面响应，在页面回答或 Tool 被取消前保持 pending。本 Tool 不能调用业务 Service 方法或修改运行时。查询 Service.listService 和 Event.listEvents 时，先不传 input 浏览紧凑签名目录，再查询精确 service 或 event 获取结构化约定和引用类型。查询 Slots.listSubTree 时，先不传 root 浏览紧凑树，再查询精确 root 获取完整注册约定和 props。
+执行 Inspect Provider 显式声明的只读查询。platform、provider 和 method 必须来自 cordis_inspect_list，input 必须符合该方法的 schema。在 cordis_define 前用本 Tool 读取精确 Service 方法、Event mode、Builtin 签名、Tool schema、主题 token，或实时 Slot 树及 props。Host 查询在本地执行；Client 查询等待首个有效页面响应，在页面回答或 Tool 被取消前保持 pending。本 Tool 不能调用业务 Service 方法或修改运行时。查询 Service.listService 和 Event.listEvents 时，先不传 input 浏览紧凑签名目录，再查询精确 service 或 event 获取结构化约定和引用类型；一份精确约定最多带 16384 字节的引用类型，其余在 omittedTypes 里点名，每个用 Service.getType 读取。查询 Slots.listSubTree 时，先不传 root 浏览紧凑树，再查询精确 root 获取完整注册约定和 props。
 
 ```json
 {
@@ -1227,6 +1229,175 @@ Source: [`packages/schedule/tool-scheduler/src/index.ts`](../packages/schedule/t
 
 与 dsh-tool-goal 一样按预设选配：宿主调度服务保持在宿主平面，本行决定 agent 可见性，minimal Profile 因此保持两工具契约。create 恰好接受 run_at/after_minutes 之一，可选 every_minutes 周期（最小 5 分钟）；list、update 与 delete 按调用会话的归属过滤；update 仅编辑 prompt 与暂停/恢复状态（规则与目标改绑只在管理界面中由人类完成）。
 
+<a id="deepseek-aidsh-governortool"></a>
+
+## `@deepseek-ai/dsh-governor/tool`
+
+### `resource_quota`
+
+读取或协商**当前**会话的内存配额。get 返回有效限额、全局预算和当前用量。set 配合 memoryBytes 请求另一个显式配额（提高时只接受不低于 64MiB 的值；降低没有下限）；省略 memoryBytes 则去掉显式配额，回到共享池。提高可能需要用户批准，配置了全局预算时还会被其剩余额度钳制。本工具不能改动其他会话或全局预算。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "description": "get reads the quota state; set negotiates a change.",
+      "enum": [
+        "get",
+        "set"
+      ]
+    },
+    "memoryBytes": {
+      "type": "number",
+      "description": "With action=set: the explicit memory quota in bytes; a raise below 67108864 bytes (64MiB) is rejected. Omit to clear the explicit quota and rejoin the shared pool."
+    }
+  },
+  "required": [
+    "action"
+  ]
+}
+```
+
+来源：[`packages/monitor/governor/src/tool.ts`](../packages/monitor/governor/src/tool.ts)
+
+与 dsh-tool-scheduler 一样按 preset 装配：governor 服务留在 host 平面，由这一行决定 agent 是否可见，没有 governor 的组合里该行保持 pending。`resource_quota` 只读取或协商调用会话的内存配额。
+
+<a id="deepseek-aidsh-queuetool"></a>
+
+## `@deepseek-ai/dsh-queue/tool`
+
+### `queue_history`
+
+读取一个消息队列 topic 的消息历史——过去时、无游标的视图。默认涵盖实时消息，includeArchived 可加入强制归档的消息；它从不触碰任何订阅游标，也不需要订阅。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "topic": {
+      "type": "string",
+      "description": "Topic name."
+    },
+    "fromOffset": {
+      "type": "number",
+      "description": "First offset to include (default 0, the beginning)."
+    },
+    "limit": {
+      "type": "number",
+      "description": "Maximum messages to return (default 100)."
+    },
+    "includeArchived": {
+      "type": "boolean",
+      "description": "Include messages past their lifecycle deadline (default false)."
+    }
+  },
+  "required": [
+    "topic"
+  ]
+}
+```
+
+来源：[`packages/queue/queue/src/tool.ts`](../packages/queue/queue/src/tool.ts)
+
+### `queue_publish`
+
+向一个 topic 追加一个 JSON 对象（topic 不存在时按默认值创建），并扇出给每个订阅者。返回分配到的 offset。载荷以注入上下文的形式到达已订阅的会话；请保持在 256 KiB 以内。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "topic": {
+      "type": "string",
+      "description": "Topic name."
+    },
+    "payload": {
+      "type": "object",
+      "description": "The JSON object to append; an array, string, number, or null is rejected.",
+      "additionalProperties": true
+    },
+    "ttlMs": {
+      "type": "number",
+      "description": "Optional per-message lifecycle override in ms; after it elapses the message is force-archived and never delivered."
+    }
+  },
+  "required": [
+    "topic",
+    "payload"
+  ]
+}
+```
+
+来源：[`packages/queue/queue/src/tool.ts`](../packages/queue/queue/src/tool.ts)
+
+### `queue_subscription`
+
+让**当前**会话订阅或退订一个已有 topic。订阅后，该 topic 的每条**新**消息都会自动注入你的上下文（空闲会话会被唤醒处理；已归档的消息从不投递，错过的消息就是错过了）。订阅之前的历史**不会**重放——过去请用 queue_history。本工具只改变**当前**会话的关系；要查看别人的订阅，用 queue_topic 的 inspect。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "description": "Bind or dissolve YOUR session's subscription.",
+      "enum": [
+        "subscribe",
+        "unsubscribe"
+      ]
+    },
+    "topic": {
+      "type": "string",
+      "description": "Existing topic name."
+    }
+  },
+  "required": [
+    "action",
+    "topic"
+  ]
+}
+```
+
+来源：[`packages/queue/queue/src/tool.ts`](../packages/queue/queue/src/tool.ts)
+
+### `queue_topic`
+
+管理并查看消息队列 topic。action=list 返回每个 topic 的实时/归档计数、订阅者计数和 offset 范围。action=inspect 接受 topic（某个 topic 的全部订阅者及其游标）或 session（某个会话订阅的全部 topic；"current" 指**当前**会话）。两者都给时以 topic 为准；都不给时查看**当前**会话。action=delete 静默移除一个 topic 及其全部消息和订阅——订阅者**不会**收到通知；如果必须让他们知道，请先发布一条哨兵消息。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "description": "list topics, inspect the subscription relation (by topic or by session), or delete a topic.",
+      "enum": [
+        "list",
+        "inspect",
+        "delete"
+      ]
+    },
+    "topic": {
+      "type": "string",
+      "description": "Topic name; required for inspect-by-topic and delete."
+    },
+    "session": {
+      "type": "string",
+      "description": "Session id for inspect-by-session; the literal \"current\" resolves to YOUR session."
+    }
+  },
+  "required": [
+    "action"
+  ]
+}
+```
+
+来源：[`packages/queue/queue/src/tool.ts`](../packages/queue/queue/src/tool.ts)
+
+与 dsh-tool-scheduler 一样按 preset 装配：queue 服务留在 host 平面，由这一行决定 agent 是否可见。订阅只属于调用会话。
+
 <a id="deepseek-aidsh-tool-lsp"></a>
 
 ## `@deepseek-ai/dsh-tool-lsp`
@@ -1601,7 +1772,7 @@ hook 工具等待 Claude-Code 桥发布的 `ctx.hookExecutor`，因此一个组�
 
 ### `session_message`
 
-把消息作为下一个 FIFO turn 发送到另一个普通会话或直属 subagent 会话。inbox 接受后返回，不等待回复或 turn 完成。
+把消息作为下一个 FIFO turn 发送到另一个普通会话。subagent 会话会被拒绝：给 subagent 发消息请用 subagent_message。inbox 接受后返回，不等待回复或 turn 完成。
 
 ```json
 {
@@ -1609,7 +1780,7 @@ hook 工具等待 Claude-Code 桥发布的 `ctx.hookExecutor`，因此一个组�
   "properties": {
     "session_id": {
       "type": "string",
-      "description": "Target ordinary session or direct subagent session id."
+      "description": "Target ordinary session id."
     },
     "message": {
       "type": "string",
@@ -1702,7 +1873,7 @@ hook 工具等待 Claude-Code 桥发布的 `ctx.hookExecutor`，因此一个组�
 
 ### `session_search`
 
-搜索会话内容，返回每个会话匹配度最高的事件（含 seq 与片段）。传入恰好一个 session_ids 条目（`current` 指当前会话）时改为返回该会话的全部匹配事件，当前会话止于上一个步骤；对单个会话省略 query 时按类型、序列或时间列出事件。传入 title 或两者都不传时，改为按当前标题、创建时间或活动时间窗口列出会话。被压缩的轮次仍可搜索；中日韩子词和驼峰标识符的各部分可命中。
+搜索会话内容，返回每个会话匹配度最高的事件（含 seq 与片段）。传入恰好一个 session_ids 条目（"current" 指当前会话）时改为返回该会话的全部匹配事件，当前会话止于上一个步骤；对单个会话省略 query 时按类型、序列或时间列出事件。传入 title 或两者都不传时，改为按当前标题、创建时间或活动时间窗口列出会话；parent_session_ids ["current"] 列出以本会话为直接父级的那些会话。被压缩的轮次仍可搜索；中日韩子词和驼峰标识符的各部分可命中。
 
 ```json
 {
@@ -1752,7 +1923,7 @@ hook 工具等待 Claude-Code 桥发布的 `ctx.hookExecutor`，因此一个组�
     },
     "parent_session_ids": {
       "type": "array",
-      "description": "Optional direct parent session ids.",
+      "description": "Optional direct parent session ids; the literal \"current\" names this session, so [\"current\"] lists the sessions whose direct parent is this one.",
       "items": {
         "type": "string"
       }
@@ -1819,25 +1990,63 @@ hook 工具等待 Claude-Code 桥发布的 `ctx.hookExecutor`，因此一个组�
 
 ## `@deepseek-ai/dsh-tool-subagent`
 
-### `child_profile_define`
+### `subagent`
 
-在当前 parent Agent 的私有内存命名空间中定义或替换一份完整 Child Profile。省略能力数组表示继承 `child_profile_list` 显示的完整 grant，`[]` 表示不授予该类能力。Host 会拒绝 grant 之外的能力。把返回的 `profileId` 传给 `subagent.child_profile_id`。
+把自包含任务委派给 subagent，也就是在自身上下文中工作的独立 agent，以卸载研究、限定范围的实现或分析等聚焦且独立的工作，避免消耗当前对话的上下文。subagent 返回结果，不返回中间步骤。请提供完整且独立的提示词，因为它看不到当前对话。该工具默认异步启动一个持久、可继续的 child Session。这条 subagent 生命周期不是通用后台 job：绝不能把它的 Session id 传给 `job_output`、`job_list` 或 `job_kill`。初始那一轮结算后，runtime 会向 parent 发送包含结局和最终 assistant 消息的通知。使用该 Session id 调用 `subagent_message` 可给 child 发消息，调用 `subagent_interrupt` 可停止它当前这一轮；用 `session_inspect` 读取它的状态或 transcript。仅当下一步动作依赖初始结果时才设置 `mode: sync`。
 
 ```json
 {
   "type": "object",
   "properties": {
-    "child_profile_id": {
+    "description": {
       "type": "string",
-      "description": "Id in this parent Agent's private Child Profile namespace. Defining an existing id replaces its complete specification with a new revision."
+      "description": "A short (3-5 word) description of the delegated task, for display."
+    },
+    "prompt": {
+      "type": "string",
+      "description": "The complete, self-contained task for the subagent. It does not share this conversation's context, so include everything it needs."
+    },
+    "mode": {
+      "type": "string",
+      "description": "Whether to wait for the child result (`sync`) or return after accepting its initial turn (`async`). Async returns a durable child Session, not a generic job id; use the subagent tools rather than job tools. Omit to use this tool instance's advertised default.",
+      "enum": [
+        "sync",
+        "async"
+      ]
+    },
+    "subagent_profile_id": {
+      "type": "string",
+      "description": "Optional id from subagent_profile_list in this parent Agent's private subagent profile namespace. This is not an ordinary Agent Profile id."
+    }
+  },
+  "required": [
+    "description",
+    "prompt"
+  ]
+}
+```
+
+来源：[`packages/subagent/tool-subagent/src/index.ts`](../packages/subagent/tool-subagent/src/index.ts)
+
+### `subagent_profile_define`
+
+在当前 parent Agent 的私有内存命名空间中定义或替换一份完整的 subagent profile。省略能力数组表示继承 `subagent_profile_list` 显示的完整 grant，`[]` 表示不授予该类能力。Host 会拒绝 grant 之外的能力。把返回的 `profileId` 传给 `subagent.subagent_profile_id`。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "subagent_profile_id": {
+      "type": "string",
+      "description": "Id in this parent Agent's private subagent profile namespace. Defining an existing id replaces its complete specification with a new revision."
     },
     "harness_id": {
       "type": "string",
-      "description": "Granted child harness id. Omit to use the configured delegation provider shown by child_profile_list."
+      "description": "Granted child harness id. Omit to use the configured delegation provider shown by subagent_profile_list."
     },
     "model_route_id": {
       "type": "string",
-      "description": "Granted model route id. Omit to use the parent current route shown by child_profile_list."
+      "description": "Granted model route id. Omit to use the parent current route shown by subagent_profile_list."
     },
     "tools": {
       "type": "array",
@@ -1860,9 +2069,9 @@ hook 工具等待 Claude-Code 桥发布的 `ctx.hookExecutor`，因此一个组�
         "type": "string"
       }
     },
-    "child_profile_ids": {
+    "subagent_profile_ids": {
       "type": "array",
-      "description": "Granted Child Profile ids this child may use for its own delegation. Omit to inherit all granted ids; use [] for none.",
+      "description": "Granted subagent profile ids this child may use for its own delegation. Omit to inherit all granted ids; use [] for none.",
       "items": {
         "type": "string"
       }
@@ -1889,7 +2098,7 @@ hook 工具等待 Claude-Code 桥发布的 `ctx.hookExecutor`，因此一个组�
     },
     "supervision_mode": {
       "type": "string",
-      "description": "Human-supervision mode fixed for this Child Profile.",
+      "description": "Human-supervision mode fixed for this subagent profile.",
       "enum": [
         "supervised",
         "unsupervised"
@@ -1897,59 +2106,21 @@ hook 工具等待 Claude-Code 桥发布的 `ctx.hookExecutor`，因此一个组�
     }
   },
   "required": [
-    "child_profile_id"
+    "subagent_profile_id"
   ]
 }
 ```
 
 来源：[`packages/subagent/tool-subagent/src/index.ts`](../packages/subagent/tool-subagent/src/index.ts)
 
-### `child_profile_list`
+### `subagent_profile_list`
 
-显示当前 parent Agent 可用的 Child Profile grant 和已定义的 Profile revision。Profile 定义只在该 live parent Agent 存续期间存在；每个已启动 child 都会持久保留其 resolved immutable snapshot。
+显示当前 parent Agent 可用的 subagent profile grant 和已定义的 profile revision。Profile 定义只在该 live parent Agent 存续期间存在；每个已启动 child 都会持久保留其 resolved immutable snapshot。
 
 ```json
 {
   "type": "object",
   "properties": {}
-}
-```
-
-来源：[`packages/subagent/tool-subagent/src/index.ts`](../packages/subagent/tool-subagent/src/index.ts)
-
-### `subagent`
-
-把自包含任务委派给 subagent，也就是在自身上下文中工作的独立 agent，以卸载研究、限定范围的实现或分析等聚焦且独立的工作，避免消耗当前对话的上下文。subagent 返回结果，不返回中间步骤。请提供完整且独立的提示词，因为它看不到当前对话。该工具默认异步运行，立即返回持久化 child Session id，并让 child 对话可供后续 turn 使用。这条 subagent 生命周期不是通用后台 job：绝不能把它的 Session id 传给 `job_output`、`job_list` 或 `job_kill`。该次运行结算后，runtime 会向 parent 发送包含结局和最终 assistant 消息的通知。使用该 Session id 调用 `session_message` 可开始后续 turn，调用 `session_inspect` 可读取 child 状态或 transcript。仅当下一步动作依赖结果时才设置 `mode: sync`。
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "description": {
-      "type": "string",
-      "description": "A short (3-5 word) description of the delegated task, for display."
-    },
-    "prompt": {
-      "type": "string",
-      "description": "The complete, self-contained task for the subagent. It does not share this conversation's context, so include everything it needs."
-    },
-    "mode": {
-      "type": "string",
-      "description": "Whether to wait for the child result (`sync`) or return after accepting its initial turn (`async`). Async returns a durable child Session, not a generic job id; use session controls rather than job tools. Omit to use this tool instance's advertised default.",
-      "enum": [
-        "sync",
-        "async"
-      ]
-    },
-    "child_profile_id": {
-      "type": "string",
-      "description": "Optional id from child_profile_list in this parent Agent's private Child Profile namespace. This is not an ordinary Agent Profile id."
-    }
-  },
-  "required": [
-    "description",
-    "prompt"
-  ]
 }
 ```
 
@@ -2001,52 +2172,9 @@ Source: [`packages/subagent/tool-subagent-oar/src/index.ts`](../packages/subagen
 
 ## `@deepseek-ai/dsh-tool-subagent-control`
 
-### `interrupt_agent`
+### `subagent_interrupt`
 
-根据 agent id 请求取消后台 agent 的当前轮次。目标可以是你的直接子级，也可以是在你下方创建的更深层 agent。只有当前轮次会停止：已经排队发给该 agent 的消息会一直搁置到后续的 send_message；它启动的 agent 会继续运行；该 agent 本身仍可接受后续操作。停止请求被接受后，此调用立即返回，因此目标可能还会短暂运行；中断一个已经完成的 agent 是可接受的空操作。
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "agent_id": {
-      "type": "string",
-      "description": "The agent id of the running agent to interrupt."
-    }
-  },
-  "required": [
-    "agent_id"
-  ]
-}
-```
-
-来源：[`packages/subagent/tool-subagent-control/src/index.ts`](../packages/subagent/tool-subagent-control/src/index.ts)
-
-### `list_agents`
-
-按持久 id 和标签列出你的可继续后台 subagent。用它回忆你启动过哪些 subagent，而不是轮询完成情况——subagent 完成时你会被告知。状态来自实时注册表：running 表示 agent 此刻正在工作；idle 表示已加载但处于轮次之间，可能正在等待它启动的 agent；ready 表示它只存在于存储中——可恢复而非终态，也不表示有结果等待收集；`send_message` 会在同一对话上开启新的轮次，且无论处于哪种状态，直接子级都仍可作为 `send_message` 的目标。该快照并非投递承诺；`send_message` 会执行权威检查，仍可能失败。无法读取的子级会作为诊断信息报告，而不会被静默丢弃。`descendants` 作用域会按稳定的前序顺序遍历你下方的整棵树，并为每个条目标注其持久的直接父会话 id 和深度。只有深度为 1 的条目可以使用 `send_message`；更深的条目只能作为 `interrupt_agent` 的候选目标。
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "scope": {
-      "type": "string",
-      "description": "children (default) lists direct children only; descendants walks the complete tree below you.",
-      "enum": [
-        "children",
-        "descendants"
-      ]
-    }
-  }
-}
-```
-
-来源：[`packages/subagent/tool-subagent-control/src/list-agents.ts`](../packages/subagent/tool-subagent-control/src/list-agents.ts)
-
-### `send_message`
-
-根据 subagent id 向后台 subagent 发送消息，继续同一段对话。该消息会成为 subagent 的下一轮次：如果它仍在工作，消息会等待当前轮次结束，因此无法改变已经开始的工作方向。此调用不会返回 subagent 的答案，只会确认消息已投递，因此请用它分派更多工作。调用失败表示消息**未**投递。只能发给调用 Agent 的直接子代理；嵌套的后代会被拒绝。
+按 session id 请求取消一个后台 subagent 当前这一轮。目标可以是你的直接子代理，也可以是在你之下创建的更深的 agent。只有当前这一轮停止：已为它排队的消息保持停泊，直到之后的一次 subagent_message；它启动的 agent 继续运行；这个 subagent 本身仍可用于后续消息。停止请求一经接受本调用就返回，所以目标可能还会短暂运行；打断一个已经结束的 subagent 视为一次被接受的空操作。
 
 ```json
 {
@@ -2054,7 +2182,28 @@ Source: [`packages/subagent/tool-subagent-oar/src/index.ts`](../packages/subagen
   "properties": {
     "subagent_id": {
       "type": "string",
-      "description": "The id of a background subagent this agent started; a nested descendant is refused."
+      "description": "The session id of the running subagent to interrupt."
+    }
+  },
+  "required": [
+    "subagent_id"
+  ]
+}
+```
+
+来源：[`packages/subagent/tool-subagent-control/src/index.ts`](../packages/subagent/tool-subagent-control/src/index.ts)
+
+### `subagent_message`
+
+按 session id 给你启动的一个后台 subagent 发消息。正在干活的 subagent 会在下一步读到它，因此消息可以改变它正在进行的那一轮；空闲的 subagent 则以它开始新的一轮。本调用不返回 subagent 的回答——只确认消息已投递；它的回复稍后作为通知到达。失败意味着消息**没有**被投递。只能发给调用方的直接子代理；嵌套的后代会被拒绝。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "subagent_id": {
+      "type": "string",
+      "description": "The session id of a background subagent this agent started, as the delegation returned it; a nested descendant is refused."
     },
     "message": {
       "type": "string",
@@ -2070,36 +2219,7 @@ Source: [`packages/subagent/tool-subagent-oar/src/index.ts`](../packages/subagen
 
 来源：[`packages/subagent/tool-subagent-control/src/index.ts`](../packages/subagent/tool-subagent-control/src/index.ts)
 
-### `subagent_history`
-
-读取某个直接或嵌套 subagent 的有界原始事件历史，且不恢复该 subagent。结果包含 user/assistant 消息、工具调用与结果、生命周期记录和序号。把上一页的 `next_before_seq` 作为 `before_seq` 传入即可向更早的历史翻页；没有它的一页已没有更早的内容。只有调用 Agent 的后代才获准读取。
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "subagent_id": {
-      "type": "string",
-      "description": "The direct or nested subagent id returned by delegation or list_agents."
-    },
-    "before_seq": {
-      "type": "integer",
-      "description": "Read events before this sequence number: the `next_before_seq` of the prior page."
-    },
-    "max_events": {
-      "type": "integer",
-      "description": "Maximum complete raw events to return, from 1 through 50. Defaults to 50."
-    }
-  },
-  "required": [
-    "subagent_id"
-  ]
-}
-```
-
-来源：[`packages/subagent/tool-subagent-control/src/index.ts`](../packages/subagent/tool-subagent-control/src/index.ts)
-
-这些是控制可继续后台 subagent 的全局命名工具：绑定提供方的 `tool-subagent` 实例注册不同的委派工具；本包注册一次 `send_message` 和 `interrupt_agent`，另由 `list_agents` 通过单独加载的 `/list-agents` 插件提供，其目录行使用 sessionProjections 和实时 Agent 注册表。
+两个控制可继续后台 subagent 的全局命名工具：绑定提供方的 `tool-subagent` 实例注册各自的委派工具，本包只注册一次 `subagent_message` 与 `subagent_interrupt`。出厂的 standard、code、cordis 和 orchestrator 预设都挂载它；读取子代理仍用 `session_inspect` 和 `session_search`。
 
 <a id="deepseek-aidsh-tool-subagent-report"></a>
 
@@ -2126,7 +2246,7 @@ Source: [`packages/subagent/tool-subagent-oar/src/index.ts`](../packages/subagen
 
 来源：[`packages/subagent/tool-subagent-report/src/index.ts`](../packages/subagent/tool-subagent-report/src/index.ts)
 
-按可继续的进程内子级注册，而非全局注册，因此该 schema 仅在这种子级内部可见，并且不受其全局 `toolFilter` 影响。同一份贡献还会安装子级作用域的 `tool:report` 系统提示词 section，本目录不渲染该 section。面向父级的 `send_message` 工具单独安装。
+按可继续的进程内子级注册，而非全局注册，因此该 schema 仅在这种子级内部可见，并且不受其全局 `toolFilter` 影响。同一份贡献还会安装子级作用域的 `tool:report` 系统提示词 section，本目录不渲染该 section。面向父级的 `subagent_message` 工具单独安装。
 
 <a id="deepseek-aidsh-tool-jobs"></a>
 
@@ -2260,7 +2380,7 @@ todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为
 
 在与本部署已配对的 Harniverse 实例——另一台机器——上运行一条提示词并返回其结算回复。当用户按名称要求把工作委派到已配对实例,或要续聊先前开始的委派对话时使用。
 
-把 `target` 写成实例的显示名或其 instance id;精确的 instance id 总是优先。首次调用开启新的委派会话并返回其 `sessionId`;之后的对话传 `session` 与下一条提示词续聊。每个回合最多等待 `timeoutMs`(默认 120000,最大 900000)结算——超预算仍在运行的回合返回带 `sessionId` 的 `running`,结果会说明其结算回复稍后是否会以一条排队消息送达本会话,还是要用一条简短的状态提示词续聊该会话来复查。
+把 `target` 作为实例的显示名或精确 instance id 传入；精确 instance id 优先于歧义名。首次调用会开启一个新的委派会话并返回其 `sessionId`；之后传 `session` 和下一条提示词即可继续那段对话。每一轮最多等待 `timeoutMs`（默认值与上限都是 120000）以等待结算——超过预算仍在运行的回合会返回 `running` 和 `sessionId`，并说明它的结算回复稍后会作为排队消息到达本会话，还是需要用一条简短的状态提示词续聊该会话来重新查看。
 
 把 `attachFiles` 写成本机上可读文件的绝对路径,随提示词一并投递(至多 4 个;更长的列表会使调用失败);对端的模型通过它自己的附件管道读取这些文件。把 `fetchFiles` 写成对端委派工作区内的路径,回合结束后复制回来;每个文件落在本 home 的 `peer-downloads/<target>` 下,回复里会点名本地副本。
 
@@ -2284,7 +2404,7 @@ todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为
     },
     "timeoutMs": {
       "type": "integer",
-      "description": "Settlement budget for this turn in milliseconds (default 120000, max 900000)."
+      "description": "Settlement budget for this turn in milliseconds (default and maximum 120000)."
     },
     "attachFiles": {
       "type": "array",

@@ -2524,7 +2524,7 @@ export interface PeerStartupValues {
 export type PeerOperation = 'invite' | 'add' | 'list' | 'remove' | 'targets' | 'forget' | 'cancel' | 'run' | 'send' | 'sessions' | 'result' | 'surface' | 'fetch' | 'outbox'
 ```
 
-Source: [`packages/bundle/peer-app/src/index.ts:56`](../packages/bundle/peer-app/src/index.ts)
+Source: [`packages/bundle/peer-app/src/index.ts:58`](../packages/bundle/peer-app/src/index.ts)
 
 <a id="deepseek-aidsh-peer-host"></a>
 
@@ -4293,7 +4293,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/peer/tool-peer/src/index.ts:51`](../packages/peer/tool-peer/src/index.ts)
+Source: [`packages/peer/tool-peer/src/index.ts:54`](../packages/peer/tool-peer/src/index.ts)
 
 <a id="deepseek-aidsh-tool-present"></a>
 
@@ -4519,9 +4519,9 @@ export interface Config {
    * context. An id the roster does not supply fails the first delegation.
    */
   childPreset?: string
-  /** Expose parent-private `child_profile_define`. */
+  /** Expose parent-private `subagent_profile_define`. */
   enableChildProfileDefine?: boolean
-  /** Expose parent-private `child_profile_list`. */
+  /** Expose parent-private `subagent_profile_list`. */
   enableChildProfileList?: boolean
 }
 ```

@@ -20,6 +20,8 @@ Message mutation is a separate capability seam: `dsh-session-delivery` defines c
 
 The model contract joins delegation to these Session operations by identity. Native synchronous and asynchronous `subagent` results render the durable child Session id. `session_inspect` reads either result Session; an asynchronous continuable child also names `session_message` as its later-turn path, while a completed synchronous one-shot child rejects later turns. `session_create.agent_profile_id` names an ordinary Agent Profile, while `subagent.child_profile_id` and `child_profile_define.child_profile_id` name a private Child Profile. `child_profile_list` returns both the current live parent's available grant and its defined revisions, so the model can request only discoverable opaque capability ids; each started child persists its resolved immutable snapshot even though the parent-private definition registry is in memory.
 
+Pared back on 2026-12-13 by [Subagent control tools and the session split](../architecture/2026-12-13-subagent-control-tools-and-the-session-split.md): the session tools still read subagent sessions, but `session_message` no longer continues one, and acting on a subagent goes through the `subagent_*` tools.
+
 ## Alternatives considered
 
 **Retain cwd as authority.** Rejected because the requested contract deliberately makes cwd an optional corpus filter and permits exact cross-cwd reads by opaque id.

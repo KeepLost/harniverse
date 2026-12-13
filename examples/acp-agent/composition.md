@@ -45,8 +45,6 @@ flowchart LR
   cfg --> plugin_acp_subagent_fork_in_process
   plugin_acp_tool_subagent_control["tool-subagent-control<br/>@deepseek-ai/dsh-tool-subagent-control"]
   cfg --> plugin_acp_tool_subagent_control
-  plugin_acp_tool_subagent_list_agents["tool-subagent-list-agents<br/>@deepseek-ai/dsh-tool-subagent-control/list-agents"]
-  cfg --> plugin_acp_tool_subagent_list_agents
   plugin_acp_tool_subagent_report["tool-subagent-report<br/>@deepseek-ai/dsh-tool-subagent-report"]
   cfg --> plugin_acp_tool_subagent_report
   plugin_acp_session_delivery["session-delivery<br/>@deepseek-ai/dsh-session-delivery-local"]
@@ -98,7 +96,6 @@ flowchart LR
 | `subagent-spawn-in-process` | `@deepseek-ai/dsh-subagent-spawn-in-process` |
 | `subagent-fork-in-process` | `@deepseek-ai/dsh-subagent-fork-in-process` |
 | `tool-subagent-control` | `@deepseek-ai/dsh-tool-subagent-control` |
-| `tool-subagent-list-agents` | `@deepseek-ai/dsh-tool-subagent-control/list-agents` |
 | `tool-subagent-report` | `@deepseek-ai/dsh-tool-subagent-report` |
 | `session-delivery` | `@deepseek-ai/dsh-session-delivery-local` |
 | `tool-session-delivery` | `@deepseek-ai/dsh-tool-session-delivery` |

@@ -20,6 +20,8 @@ session-query 工具把 cwd 过滤与访问权限混为一谈，也缺少直接�
 
 模型约定通过身份把委派接入这些 Session 操作。原生同步和异步 `subagent` 结果都会渲染持久化 child Session id。`session_inspect` 可以读取两类结果 Session；异步可继续 child 还会把 `session_message` 指定为后续轮次入口，而已完成的同步一次性 child 会拒绝后续轮次。`session_create.agent_profile_id` 命名普通 Agent Profile，而 `subagent.child_profile_id` 与 `child_profile_define.child_profile_id` 命名私有 Child Profile。`child_profile_list` 同时返回当前 live parent 的可用 grant 和已定义 revision，使模型只请求可发现的不透明能力 id；即使父级私有定义注册表位于内存中，每个已启动 child 也会持久保存其 resolved immutable snapshot。
 
+2026-12-13 由[子代理控制工具与会话工具的分工](../architecture/2026-12-13-subagent-control-tools-and-the-session-split.md)收窄：会话工具仍然读取子代理会话，但 `session_message` 不再续写它，干预子代理一律走 `subagent_*` 工具。
+
 ## 考虑过的替代方案
 
 **保留 cwd 作为权限。** 否决，因为所需契约明确把 cwd 变为可选语料过滤器，并允许通过不透明 id 执行精确跨 cwd 读取。
