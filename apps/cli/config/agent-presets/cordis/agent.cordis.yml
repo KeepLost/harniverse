@@ -28,8 +28,8 @@
 
       Load the `editing-cordis-compositions` skill before writing or changing a composition.
 
-# Where the agent works: OS, shell, working machine, and the session-fixed
-# working directory, computed once from process-stable platform facts.
+# Where the agent works: OS, userland, and working machine, computed once from
+# process-stable platform facts.
 - id: environment
   name: '@deepseek-ai/dsh-environment'
 

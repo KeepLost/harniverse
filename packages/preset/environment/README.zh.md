@@ -2,21 +2,19 @@
 
 [English](README.md) | 中文
 
-以可组合 row 的形式提供工作环境事实：一个静态 system-prompt section，说明操作系统、harness 执行命令所用的 shell、工作机器，以及会话内固定的工作目录。
+以可组合 row 的形式提供工作环境事实：一个静态 system-prompt section，说明操作系统和工作机器。
 
-[agent preset](../agent-presets/README.md) 挂载本 row，使其覆盖的每个 agent 在发出第一条命令之前就知道自己运行在哪里。section 文本在挂载时根据进程稳定的平台事实计算一次；只有 `{{cwd}}` 保持为 prompt 变量，按 agent 从会话头解析——会话生命周期内固定，不随轮次刷新。
+[agent preset](../agent-presets/README.md) 挂载本 row，使其覆盖的每个 agent 知道自己运行在哪台机器上。section 文本在挂载时根据进程稳定的平台事实计算一次，不引用任何 prompt 变量。
 
 ## 事实及其来源
 
 | 事实 | 来源 |
 |---|---|
 | 操作系统 | 粗粒度平台标签：`Linux`、`macOS`、`Windows`；其他平台原样透出 |
-| Shell | harness 的执行选择：macOS 上 `zsh`，Windows 上 PowerShell，其余为 `bash` |
 | 用户空间 | Linux 上为 `GNU`，存在 `/etc/alpine-release` 时为 `BusyBox`，macOS 上为 `BSD`；Windows 上省略 |
 | 工作机器 | 主机名 |
-| 工作目录 | 由 `dsh-agent-loop` 从会话头绑定的 `{{cwd}}` prompt 变量 |
 
-本 row 不接受配置：所有事实都是检测到的运行时真相，不是部署选择。
+本 row 不接受配置：所有事实都是检测到的运行时真相，不是部署选择。工作目录和 shell 方言会在会话中变化，因此它们走 runtime-context 平面（[`dsh-working-directory`](../../session/working-directory/README.md)、[`dsh-session-shell`](../../shell/session-shell/README.md)），不在本 section 中重复。
 
 ## Model Experience
 
@@ -24,12 +22,12 @@
 
 #### 模型看到什么
 
-一个位于 order −90 的静态 system-prompt section，处于 harness identity 与工具指引之间，由上述事实计算而来。文本模板以检测事实为占位值；`{{cwd}}` 在渲染时按 agent 解析，其余值在挂载时固化：
+一个位于 order −90 的静态 system-prompt section，处于 harness identity 与工具指引之间，由上述事实计算而来。文本模板以检测事实为占位值，全部在挂载时固化：
 
 ##### section 文本
 
 ```markdown
-You are working on the machine <machine> (<os>, <shell> shell[ with a <userland> userland]). This session started in {{cwd}}; the working directory can change during the session.
+You are working on the machine <machine> (<os>[ with a <userland> userland]).
 ```
 
 #### Token effect
@@ -38,7 +36,7 @@ You are working on the machine <machine> (<os>, <shell> shell[ with a <userland>
 
 #### KV Cache effect
 
-该 section 位于静态请求前缀中，在会话生命周期内前缀稳定；只有在另一台机器或平台上重启进程才可能改变它，而那本身就会开启新的部署前缀。按 agent 解析的 `{{cwd}}` 是同一前缀的一部分，不会在会话内使复用失效。
+该 section 位于静态请求前缀中，在会话生命周期内前缀稳定；只有在另一台机器或平台上重启进程才可能改变它，而那本身就会开启新的部署前缀。
 
 ## Known Limitations and Deferred Work
 
