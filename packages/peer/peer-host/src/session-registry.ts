@@ -1,9 +1,10 @@
 /** Durable delegated-session registry: `peer-sessions.json` under the accepting instance's home. */
 
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { PeerError } from '@deepseek-ai/dsh-peer-protocol'
 import type { PeerInstanceId } from '@deepseek-ai/dsh-peer-protocol'
+import { writeFileAtomic, writeFailureName } from './atomic-file.ts'
 
 /** One delegated session owned by a paired peer. */
 export interface PeerSessionEntry {
@@ -98,14 +99,6 @@ export function parsePeerSessionEntry(value: unknown): PeerSessionEntry {
   return record as unknown as PeerSessionEntry
 }
 
-/** Non-secret failure classification for a storage write error.
- * @param error - the thrown failure.
- * @returns the error's constructor name, or a fixed label for non-Error throws.
- */
-function failureName(error: unknown): string {
-  return error instanceof Error ? error.name : /* v8 ignore next -- every filesystem failure is an Error; the label names the impossible */ 'write failed'
-}
-
 /**
  * Atomically persist the complete registry with owner-only permissions.
  * @param home - absolute Harness home directory.
@@ -113,14 +106,10 @@ function failureName(error: unknown): string {
  */
 export async function writePeerSessions(home: string, sessions: readonly PeerSessionEntry[]): Promise<void> {
   const document: PeerSessionFile = { version: 1, sessions: [...sessions] }
-  const target = peerSessionsPath(home)
-  const staging = join(dirname(target), `.peer-sessions.json.${process.pid.toString(36)}`)
   try {
-    await mkdir(dirname(target), { recursive: true, mode: 0o700 })
-    await writeFile(staging, `${JSON.stringify(document)}\n`, { mode: 0o600 })
-    await rename(staging, target)
+    await writeFileAtomic(peerSessionsPath(home), `${JSON.stringify(document)}\n`)
   } catch (error) {
-    throw new PeerError('STORE_FAILED', failureName(error))
+    throw new PeerError('STORE_FAILED', writeFailureName(error))
   }
 }
 
