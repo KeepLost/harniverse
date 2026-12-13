@@ -1,5 +1,12 @@
 /** Shared peer vocabulary: invite codec, home-anchored identity, proofs, closed errors, and naming conventions. */
 export type * from './types.ts'
+export {
+  PEER_SETTLE_DEFAULT_MS,
+  PEER_SETTLE_MAX_MS,
+  PEER_TRANSPORT_GRACE_MS,
+  peerCallTimeoutMs,
+  peerSettleBudget,
+} from './budget.ts'
 export { PeerError, type PeerErrorReason } from './errors.ts'
 export {
   PEER_CHALLENGE_TTL_MS,

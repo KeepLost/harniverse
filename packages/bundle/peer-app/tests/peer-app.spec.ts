@@ -365,6 +365,10 @@ it('runs delegated sessions with options, budgets, and continued turns', async (
   expect(running.code).toBe(0)
   expect(running.out).toContain('running')
   expect(running.out).not.toContain('echo:')
+  // A one-second budget on both ends: the target's own `running` answer must arrive before the transport deadline.
+  const equalBudget = await invoke(['run', targetId, 'hold', 'still', 'working', '--timeout', '1000'], initiator)
+  expect(equalBudget.code, `equal budget stderr: ${equalBudget.err}`).toBe(0)
+  expect(equalBudget.out).toContain('running')
   const sessionId = running.out.split('\n')[0]!.split('\t')[1]!
   const resumed = await invoke(['send', targetId, sessionId, 'thanks', '--timeout', '10000'], initiator)
   expect(resumed.code).toBe(0)

@@ -3,6 +3,7 @@
 import { Command } from 'commander'
 import type { Context } from '@deepseek-ai/cordis'
 import { parseCmdline } from '@deepseek-ai/dsh-cmdline'
+import { PEER_SETTLE_DEFAULT_MS } from '@deepseek-ai/dsh-peer-protocol'
 
 /** Stable Cordis plugin name. */
 export const name = 'peer-startup'
@@ -135,7 +136,7 @@ function peerCommand(ctx: Context): Command {
     .argument('<prompt...>', 'initial prompt words')
     .option('--cwd <path>', 'working directory relative to the peer root')
     .option('--profile <id>', 'agent profile id to compose the session with')
-    .option('--timeout <ms>', 'settlement-wait budget in milliseconds', (value: string) => Number(value), 600000)
+    .option('--timeout <ms>', 'settlement-wait budget in milliseconds', (value: string) => Number(value), PEER_SETTLE_DEFAULT_MS)
     .option('--async', 'submit and print the receipt without waiting for settlement')
     .option(
       '--attach <path>',
@@ -159,7 +160,7 @@ function peerCommand(ctx: Context): Command {
     .argument('<instance-id>', 'paired target instance id')
     .argument('<session-id>', 'delegated session id')
     .argument('<prompt...>', 'follow-up prompt words')
-    .option('--timeout <ms>', 'settlement-wait budget in milliseconds', (value: string) => Number(value), 600000)
+    .option('--timeout <ms>', 'settlement-wait budget in milliseconds', (value: string) => Number(value), PEER_SETTLE_DEFAULT_MS)
     .option('--async', 'submit and print the receipt without waiting for settlement')
     .option(
       '--attach <path>',

@@ -19,8 +19,10 @@ import {
   decodePeerInvite,
   ensureInstanceIdentity,
   encodePeerInvite,
+  peerCallTimeoutMs,
   peerGrantName,
   peerInstanceId,
+  peerSettleBudget,
   validateOrigin,
 } from '@deepseek-ai/dsh-peer-protocol'
 import type { PeerTarget } from '@deepseek-ai/dsh-peer-protocol'
@@ -203,10 +205,10 @@ async function run(config: Config, ctx: Context, exit: (code: number) => void): 
       const target = await resolveTarget(config)
       const identity = await ensureInstanceIdentity(home)
       const key = await ensurePeerIdentityKey(home)
-      const budget = config.async === true ? 1 : settleBudget(config.timeoutMs ?? 600_000)
+      const budget = config.async === true ? 1 : peerSettleBudget(config.timeoutMs)
       const files = await readAttachFiles(config)
       const result = await withPeerTransport(ctx, home, target, origin => runPeerDelegate(
-        { target, home, origin, ...(config.timeoutMs !== undefined && { timeoutMs: boundCallTimeout(config.timeoutMs) }) },
+        { target, home, origin, timeoutMs: peerCallTimeoutMs(budget) },
         { instanceId: identity.instanceId, key },
         required(config.prompt, config.operation, 'a prompt'),
         { ...(config.cwd !== undefined && { cwd: config.cwd }), ...(config.profile !== undefined && { profile: config.profile }),
@@ -221,10 +223,10 @@ async function run(config: Config, ctx: Context, exit: (code: number) => void): 
       const identity = await ensureInstanceIdentity(home)
       const key = await ensurePeerIdentityKey(home)
       const sessionId = required(config.sessionId, config.operation, 'a session id')
-      const budget = config.async === true ? 1 : settleBudget(config.timeoutMs ?? 600_000)
+      const budget = config.async === true ? 1 : peerSettleBudget(config.timeoutMs)
       const files = await readAttachFiles(config)
       const result = await withPeerTransport(ctx, home, target, origin => runPeerFollowup(
-        { target, home, origin, ...(config.timeoutMs !== undefined && { timeoutMs: boundCallTimeout(config.timeoutMs) }) },
+        { target, home, origin, timeoutMs: peerCallTimeoutMs(budget) },
         { instanceId: identity.instanceId, key },
         sessionId,
         required(config.prompt, config.operation, 'a prompt'),
@@ -354,22 +356,6 @@ function writeRunResult(result: Awaited<ReturnType<typeof runPeerDelegate>>): vo
 function writeReceiptHint(config: Config, result: Awaited<ReturnType<typeof runPeerDelegate>>): void {
   if (config.async !== true) return
   internals.stdout.write(`receipt\t${result.sessionId}\t${result.messageId}\tread with: dsh peer result <instance-id> ${result.sessionId} ${result.messageId}\n`)
-}
-
-/** Bound one per-call transport timeout so long settlement budgets stay usable.
- * @param value - CLI-provided timeout in milliseconds.
- * @returns the per-call timeout.
- */
-function boundCallTimeout(value: number): number {
-  return Math.min(Math.max(value, 1_000), 120_000)
-}
-
-/** Derive the settlement-wait budget from the CLI timeout.
- * @param value - CLI-provided timeout in milliseconds.
- * @returns the delegation settlement budget.
- */
-function settleBudget(value: number): number {
-  return Math.min(value, 900_000)
 }
 
 /**
