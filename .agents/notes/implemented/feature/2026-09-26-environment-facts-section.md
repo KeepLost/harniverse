@@ -30,7 +30,7 @@ Every shipped agent preset mounts the row next to `dsh-persona`, and every stand
 
 Every preset-mounted agent knows its OS, userland family, and machine label before its first command; its working directory and shell arrive in the runtime context. The section sits in the static request prefix, so it is KV-cache-stable for the session. Deployments that consider the host name sensitive remove the row from their preset copy. Remote sessions still report host facts until the descriptor extension lands; the environment README states this. The `skill-filesystem` `providerName` JSDoc was also corrected to match its actual `filesystem` default.
 
-Pared back on 2026-12-14 by [Session-mutable facts ride the runtime context]((../architecture/2026-12-14-session-mutable-facts-ride-the-runtime-context.md)): the working directory is stated once, by the `working-directory:current` runtime context, and the shell dialect rides `session-shell:current`; the section states the machine only.
+Pared back on 2026-12-14 by [Session-mutable facts ride the runtime context](../architecture/2026-12-14-session-mutable-facts-ride-the-runtime-context.md): the working directory is stated once, by the `working-directory:current` runtime context, and the shell dialect rides `session-shell:current`; the section states the machine only.
 
 ## Testing
 

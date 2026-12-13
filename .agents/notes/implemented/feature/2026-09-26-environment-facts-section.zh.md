@@ -30,7 +30,7 @@ Agent 在不知道自己运行环境的情况下执行 shell 命令、选择命�
 
 每个挂载该 preset 的 agent 在发出第一条命令前就知道自己的 OS、用户空间族与机器标签；工作目录与 shell 由 runtime context 送达。该区块位于静态请求前缀，会话内 KV-cache 稳定。认为主机名敏感的部署从自己的 preset 副本中移除该行即可。在 descriptor 扩展落地之前，远程会话仍报告宿主机事实；environment README 写明了这一点。`skill-filesystem` 的 `providerName` JSDoc 也已修正为与实际的 `filesystem` 默认值一致。
 
-2026-12-14 由[会话中可变的事实走 runtime context]((../architecture/2026-12-14-session-mutable-facts-ride-the-runtime-context.md))收窄：工作目录只由 `working-directory:current` runtime context 说明一次，shell 方言走 `session-shell:current`；该区块只说明机器。
+2026-12-14 由[会话中可变的事实走 runtime context](../architecture/2026-12-14-session-mutable-facts-ride-the-runtime-context.md)收窄：工作目录只由 `working-directory:current` runtime context 说明一次，shell 方言走 `session-shell:current`；该区块只说明机器。
 
 ## 测试
 

@@ -21,7 +21,7 @@ Blueprint W07 required the MCP runtime half: protocol negotiation with resource-
 - **Private generation captures**: `mcp-user-config` captures settings through a generic capability-adapter hook before Profile consumers mount. Public signatures contain only provider revision identities, never credentials. Settings replacements select a new standing generation; retained clients reconnect with their original configuration and grants. Excluded servers are omitted before child activation. Catalog discovery retries concurrent settings changes so signatures and captured clients agree.
 - **Keyless verification scenarios**: the real SDK protocol test exercises supported and rejected versions plus resource-only startup. The Loader/Profile test uses shipped MCP rows and a real local SDK server to cover Minimal exclusion, template grants, settings replacement, and retained generations. Unit tests assert zero wire calls on denial and complete byte limits; these complement the existing request-header and tool-result Session logging contracts.
 
-Pared back on 2026-12-14 by [Session-mutable facts ride the runtime context]((../architecture/2026-12-14-session-mutable-facts-ride-the-runtime-context.md)): the instructions and the server-name list are runtime-context contributions, with `interpolate: false` provided on `PromptContext`; they are no longer prompt sections.
+Pared back on 2026-12-14 by [Session-mutable facts ride the runtime context](../architecture/2026-12-14-session-mutable-facts-ride-the-runtime-context.md): the instructions and the server-name list are runtime-context contributions, with `interpolate: false` provided on `PromptContext`; they are no longer prompt sections.
 
 ## Alternatives considered
 

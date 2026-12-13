@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-09-26-environment-facts-section.md
-2026-09-26-environment-facts-section.md: 605dac2dc507b2e76deb7ad4b0eb32bde8ca13bf
-2026-09-26-environment-facts-section.zh.md: 86dbd71870d26da5589988c0f98021626bd186f8
+2026-09-26-environment-facts-section.md: a60a8ed1001c7644d91977a13df47cfd2b9532b1
+2026-09-26-environment-facts-section.zh.md: b54e86657b94c886cb89fce2921250ccbe873afe

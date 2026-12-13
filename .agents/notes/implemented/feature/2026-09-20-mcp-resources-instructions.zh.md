@@ -21,7 +21,7 @@ Scope: `packages/mcp`, `packages/core/system-prompt`, `packages/capability/capab
 - **私有世代捕获**：`mcp-user-config` 通过通用 capability adapter 钩子在 Profile consumer 挂载前捕获设置。公开签名只包含提供者 revision，不包含凭据。设置替换选择新的常驻世代；保留的客户端使用原有配置和授权重连。被排除服务器在子插件激活前省略；目录发现会重试并发设置变更，确保签名与捕获客户端一致。
 - **无密钥验证场景**：真实 SDK 协议测试覆盖可接受与不支持版本，以及仅资源服务器启动。Loader/Profile 测试使用内置 MCP 行与真实本地 SDK 服务器，覆盖 Minimal 排除、模板授权、设置替换和保留世代。单元测试断言拒绝时零网络调用与完整字节上限，补充既有 request-header 和 tool-result 的 Session 日志契约。
 
-2026-12-14 由[会话中可变的事实走 runtime context]((../architecture/2026-12-14-session-mutable-facts-ride-the-runtime-context.md))收窄：instructions 与服务器名称列表是 runtime-context 贡献，`PromptContext` 提供了 `interpolate: false`；它们不再是提示词小节。
+2026-12-14 由[会话中可变的事实走 runtime context](../architecture/2026-12-14-session-mutable-facts-ride-the-runtime-context.md)收窄：instructions 与服务器名称列表是 runtime-context 贡献，`PromptContext` 提供了 `interpolate: false`；它们不再是提示词小节。
 
 ## 备选方案
 
