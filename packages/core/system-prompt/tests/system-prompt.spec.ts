@@ -374,6 +374,22 @@ describe('SystemPrompt', () => {
     expect(renderPrompt(assembly)).toBe('Server says: {{not a variable}}\n\nMode: read-only.')
   })
 
+  it('keeps interpolate:false contexts verbatim while others interpolate', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SystemPrompt, { includeHarnessIdentity: false })
+    ctx.systemPrompt.variable('mode', () => 'read-only')
+    ctx.systemPrompt.context({ name: 'external', order: 1, interpolate: false, text: 'Server says: {{not a variable}}' })
+    ctx.systemPrompt.context({ name: 'policy', order: 2, text: 'Mode: {{mode}}.' })
+    const assembly = await ctx.systemPrompt.assemble()
+    expect(assembly.contexts).toEqual([
+      { name: 'deployment:persona', text: '' },
+      { name: 'external', text: 'Server says: {{not a variable}}', interpolate: false },
+      { name: 'policy', text: 'Mode: {{mode}}.' },
+    ])
+    expect(renderContextSnapshot(assembly))
+      .toBe('Current runtime context. This snapshot supersedes earlier runtime-context snapshots.\n\nServer says: {{not a variable}}\n\nMode: read-only.')
+  })
+
   it('filters empty context, interpolates variables, and returns empty without active context', async () => {
     const ctx = new Context()
     await ctx.plugin(SystemPrompt)

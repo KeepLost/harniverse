@@ -9,7 +9,7 @@
 | 键 | 默认值 | 含义 |
 |---|---|---|
 | `includeHarnessIdentity` | `true` | 是否包含顺序为 −100 的固定开场白 `HARNESS_IDENTITY` —— `You are an AI agent powered by Harniverse, which is a downstream of DeepSeek Harness (DSH).` 及第三方声明，全文见下方「模型体验」的 harness 身份一节。设为 false 会移除整个开场白（含声明）；仅当兼容性部署拥有完整系统提示词时才设为 false。 |
-| `includeRuntimeContext` | `true` | 是否在组装中包含有序动态上下文。设为 false 时不会求值上下文提供方，并会在 waterfall 后丢弃 `system-prompt/assemble` 监听器添加的上下文；其他服务及其强制机制仍然生效。 |
+| `includeRuntimeContext` | `true` | 是否在组装中包含有序动态上下文。设为 false 时不会求值上下文提供方，并会在 waterfall 后丢弃 `system-prompt/assemble` 监听器添加的上下文；其他服务及其强制机制仍然生效。MCP 服务器 instructions 与服务器名称也是上下文，因此设为 false 时模型同样看不到它们。 |
 | `persona` | `''` | 全局部署 persona 默认值：唯一由配置提供的提示词片段，渲染为顺序为 0 的 `deployment:persona` 动态上下文，除非 agent 作用域的贡献将其遮蔽。它是模板，完整的 `{{…}}` 组会严格按已注册变量解释（随附循环注册 `{{model}}`/`{{cwd}}`），目前没有表达字面量花括号的转义语法。为空 ⇒ 从 runtime 快照中省略该上下文。 |
 | `toolOrder` | 无 | 显式指定面向模型的工具顺序。该列表由 `ToolSchema.name` 组成，并且必须恰好包含一个 `'<unlisted-tools>'` 其余项标记（`TOOL_ORDER_REST`）：已列工具按列表位置排列，未列工具则按名称字典序插入该标记所在的位置。缺席 ⇒ 直接按名称字典序排列。该顺序会在 `system-prompt/assemble` waterfall（瀑布式事件）之前应用于已收集的工具。与段的 `order` 排序一样，它会规范化注册表贡献的内容；注册顺序只是插件加载时序的产物。修改列表的 waterfall 监听器对其输出的确定性负责。配置错误会明确失败：列表没有恰好一个其余项或存在重复项，会在加载时抛出；已列名称没有对应已注册工具，会使每次 `assemble()` 被拒绝；工具提供方返回保留的其余项名称也会被拒绝。在随附循环下，轮次会在任何模型请求前失败。为何采用中心列表而非每插件权重，见[显式面向模型工具顺序](../../../.agents/notes/implemented/feature/2026-07-06-explicit-tool-order.md)。 |
 
@@ -33,8 +33,9 @@
 ### 关键类型
 
 - `AssembleContext`：说明一次 `assemble()` 调用的用途。它可通过合并扩展；此处声明 `scope?: ScopeKey`（层选择器）与 `signal?: AbortSignal`（显式请求控制能力），而 `dsh-agent` 声明 `agent?: Agent`（类型化 DX 字段；绝不能在没有 `scope` 时设置，应使用 `assembleContextFor(agent, signal)`）。提供方必须容忍字段缺席，因为裸 `assemble()` 携带的是无作用域、无信号的空上下文。`signal` 是请求值，不是环境 Agent 执行 frame 的一部分。
-- `PromptSection`：`{ name, order, text, complete?, interpolate? }`。静态段按 `order` 升序拼接。顺序区间：`-100` 是 harness 身份，工具引导使用 `100–199`；顺序为 0 的部署 persona 是动态上下文。协作式组装完成后，一个有效的 `complete` 段会抑制其他所有段。`interpolate: false` 使解析后的文本逐字保留——适用于花括号是字面量而非变量引用的外部内容（例如 MCP 服务器 instructions）。
-- `PromptAssembly`：`{ sections: AssembledSection[], tools: ToolSchema[], variables: Record<string, string | undefined> }`。各段文本到达时已求值，但尚未插值；`variables` 保存所有已注册变量在当前上下文中求得的值。工具 schema 按设计属于组装结果：「模型获知自己能做什么」是一个连贯整体，尽管适配器把 schema 作为独立 wire 字段传输。
+- `PromptSection`：`{ name, order, text, complete?, interpolate? }`。静态段按 `order` 升序拼接。顺序区间：`-100` 是 harness 身份，工具引导使用 `100–199`；顺序为 0 的部署 persona 是动态上下文。协作式组装完成后，一个有效的 `complete` 段会抑制其他所有段。`interpolate: false` 使解析后的文本逐字保留——适用于花括号是字面量而非变量引用的外部内容。
+- `PromptContext`：`{ name, order, text, interpolate? }`。上下文按 `order` 升序拼接，由 `dsh-context-snapshot` 发布为持久化的 user 角色 runtime-context 快照：会话开始时以及贡献方名称集合变化时发布完整快照，文本原地变化时发布部分快照。`interpolate: false` 使解析后的文本逐字保留——适用于花括号是字面量而非变量引用的外部内容（MCP 服务器 instructions 与服务器名称）。会话中可能变化的事实应放在这里而不是段里，这样它变化时系统提示词仍保持前缀稳定。
+- `PromptAssembly`：`{ sections: AssembledSection[], contexts: AssembledContext[], tools: ToolSchema[], variables: Record<string, string | undefined> }`。各段与各上下文的文本到达时已求值，但尚未插值；`variables` 保存所有已注册变量在当前上下文中求得的值。工具 schema 按设计属于组装结果：「模型获知自己能做什么」是一个连贯整体，尽管适配器把 schema 作为独立 wire 字段传输。
 - `renderPrompt(assembly)`：插值每个段中的 `{{variable}}` 引用，删除空段，并用空行连接。严格规则：未知引用（使用 `Object.hasOwn` 查找，因此 `{{constructor}}` 等原型名称未知）、已注册但无值的引用、格式错误的完整 `{{…}}` 组，或出现 `{{` 却没有形成完整组、而后文仍有 `}}`（`{{{model}}}`），都会抛出异常；明确失败胜过交付格式错误的提示词。孤立的 `{{` 如果后面任何位置都没有 `}}`，会按字面量通过；替换值绝不再次扫描。标记为 `interpolate: false` 的段完全跳过插值，其解析后文本逐字保留。
 
 可通过合并扩展：插件可以借助声明合并，为 `PromptAssembly` 和 `AssembleContext` 声明额外字段。
@@ -88,6 +89,6 @@ schema token 在每次请求中重复。限制工具会为该 agent 移除其全
 ## 已知限制与暂缓事项
 
 - **部署方编写的提示词文本只来自配置／组合**：此插件拥有全局 persona 默认值；创建方插件可以注册 agent 作用域的遮蔽项；其他段来自拥有相应事实的插件。不存在终端用户提示词编辑 API。
-- **没有表示字面量 `{{…}}` 花括号的转义语法**：插值段中的每个完整组都会按已注册变量解释；必须逐字保留花括号的外部内容应改用 `interpolate: false` 注册，而非转义。
+- **没有表示字面量 `{{…}}` 花括号的转义语法**：插值段或插值上下文中的每个完整组都会按已注册变量解释；必须逐字保留花括号的外部内容应改用 `interpolate: false` 注册，而非转义。
 - **`toolOrder` 配置错误在提示词组装（首轮）时出现，而不是启动时**：只有形状违规会在配置加载时抛出。
 - **共享同一 `order` 值的段按注册顺序打破平局**：这是插件加载产物；确定性依赖在顺序分段内使用不同值的约定，与已规范化的工具顺序不同。
