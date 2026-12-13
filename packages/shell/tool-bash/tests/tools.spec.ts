@@ -1512,7 +1512,8 @@ describe('the model-facing bash tool builds its request from named args only (no
     // The call really went down the background path (the recorder sees the real
     // request the consumer built, so the absent env/stdin below is a real
     // negative, not a recorder that drops everything).
-    expect(text(result)).toBe('started background job bash-1')
+    // The model schema declares none of env, stdin, or stdoutMaxBytes, so the result notes them.
+    expect(text(result)).toBe('started background job bash-1Ignored unknown arguments: "env", "stdin", "stdoutMaxBytes"')
     expect(bash.requests).toHaveLength(1)
     const request = bash.requests[0]!
     expect(request.command).toBe('sleep 1')
