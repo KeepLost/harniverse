@@ -64,11 +64,23 @@ export interface ISessions {
 
   /** Clear the current selection into the no-session view state. */
   clear(): void
-  /** Read one archived Session without changing current navigation or resuming an Agent. */
+  /**
+   * Read one archived Session without changing current navigation or resuming an Agent.
+   * @param sessionId - the archived Session to read.
+   * @returns the read result: its snapshot, or the typed failure.
+   */
   openArchive(sessionId: SessionId): Promise<RpcResult<{ snapshot: import('./conversation-snapshot.ts').ConversationSnapshot }>>
-  /** Load one older page for an archived Session preview. */
+  /**
+   * Load one older page for an archived Session preview.
+   * @param sessionId - the archived Session being previewed.
+   * @returns the page result: the extended snapshot, or the typed failure.
+   */
   loadArchiveOlder(sessionId: SessionId): Promise<RpcResult<{ snapshot: import('./conversation-snapshot.ts').ConversationSnapshot }>>
-  /** Permanently delete one Session through the Host deletion transaction. */
+  /**
+   * Permanently delete one Session through the Host deletion transaction.
+   * @param sessionId - the Session to delete.
+   * @returns the deletion result, or the typed failure.
+   */
   deleteSession(sessionId: SessionId): Promise<RpcResult<{ deleted: true; attachmentsRetained: true }>>
   /**
    * Search the Host's visible message-content index. Results stay

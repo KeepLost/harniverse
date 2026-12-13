@@ -221,12 +221,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [],
       },
       {
-        signature: 'declare readonly registerFactory: RegisterFactory',
-        description: 'Register one reusable Component Factory under the caller\'s effect lifetime. A Store factory mints one handle per rendered occurrence rather than per definition. Like SlotRegistry.register, this remains a prototype method so the Cordis proxy binds `this.ctx` to the caller\'s Context.',
-        parameters: [{ name: 'options', description: 'runtime definition checked against `SlotFactoryMap`.' }, { name: 'component', description: 'reusable Factory Component.' }],
-        returns: 'the idempotent definition disposer.',
-      },
-      {
         signature: 'inject(key: keyof SlotMap & string, callback: () => SlotInjectionEffect): () => void',
         description: 'Install an effect for each declaration lifetime of a slot. The callback runs synchronously when the declaration already exists; otherwise it runs inside the declaring `register()` call after the declaration is committed. Collapse disposes the effect and a later declaration runs it again. Callback effects are synchronous disposers; iterable effects install transactionally and dispose in reverse order. The controller belongs to the caller\'s fiber, so plugin unload cancels a pending wait and removes any active contribution.',
         parameters: [{ name: 'key', description: 'declared SlotMap key to depend on.' }, { name: 'callback', description: 'creates one disposer or an iterable of disposers.' }],
@@ -248,14 +242,14 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'setTheme(id: string): void',
-        description: 'Switch the theme preference — the only user preference write entry. Built-in preferences are written through the settings scope and every accepted value emits `theme/change`.',
+        description: 'Switch the theme preference — the only user preference write entry. Ids matching isThemePreference (built-ins and namespaced theme ids) are written through the settings scope; every accepted value emits `theme/change`.',
         parameters: [{ name: 'id', description: 'a registered theme id or `system`; unknown ids throw.' }],
       },
       {
         signature: 'register(definition: ThemeDefinition): () => void',
         description: 'Register a theme. Duplicate id throws (single occupant per id; the built-in pair counts; `system` is a preference, not a registrable id).',
         parameters: [{ name: 'definition', description: 'theme id, colorScheme, and alias-token overrides.' }],
-        returns: 'disposer. Disposing the theme backing the active preference resets the preference to the default so the UI never keeps tokens of an unregistered theme.',
+        returns: 'disposer. Disposing the theme backing the active preference keeps the preference (the theme resumes when its owner registers it again) and renders the system palette meanwhile.',
       },
       {
         signature: 'overrideTokens(source: string, tokens: ThemeTokenOverrides): () => void',
@@ -308,15 +302,16 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'The workspaces-service face injected as `ctx.workspaces`.',
     methods: [
       {
-        signature: 'connectWorkspace(workspaceId: WorkspaceId): Promise<SessionId>',
+        signature: 'connectWorkspace( workspaceId: WorkspaceId, agentProfile?: string, modelProfile?: string, shell?: string, choices?: Readonly<Record<string, string>>, ): Promise<SessionId>',
         description: 'Connect a Workspace to its reusable or freshly created blank session.',
-        parameters: [{ name: 'workspaceId', description: 'target workspace.' }],
+        parameters: [{ name: 'workspaceId', description: 'target workspace.' }, { name: 'agentProfile', description: 'the immutable Agent Profile a new Session is composed from.' }, { name: 'modelProfile', description: 'the Model Profile a new Session starts on.' }, { name: 'shell', description: 'the shell registry entry a new Session runs from birth.' }, { name: 'choices', description: 'the person\'s picks for the choices the Profile\'s rows ask before a session starts, by choice id. A request carrying any always creates a distinct Session: a blank one may stand on other picks.' }],
         returns: 'the connected session id.',
       },
       {
-        signature: 'startSession(workspaceId?: WorkspaceId): void',
-        description: 'The New Session flow: connect the explicit, current-Session, or recent Workspace and open the resulting session; failures surface on the session list state.',
-        parameters: [{ name: 'workspaceId', description: 'explicit target; omitted inherits the current Session\'s Workspace before falling back to the recency projection.' }],
+        signature: 'startSession( workspaceId?: WorkspaceId, agentProfile?: string, modelProfile?: string, shell?: string, choices?: Readonly<Record<string, string>>, ): Promise<StartSessionOutcome | undefined>',
+        description: 'The New Session flow: connect the explicit, current-Session, or recent Workspace and open the resulting session.',
+        parameters: [{ name: 'workspaceId', description: 'explicit target; omitted inherits the current Session\'s Workspace before falling back to the recency projection.' }, { name: 'choices', description: 'the person\'s picks for the choices the Profile\'s rows ask before a session starts, by choice id.' }, { name: 'agentProfile', description: 'the Agent Profile the new session runs on; absent uses the deployment default.' }, { name: 'modelProfile', description: 'the model selection the new session starts with.' }, { name: 'shell', description: 'the shell backend the new session uses; absent uses the platform default.' }],
+        returns: 'how the attempt settled, or `undefined` at once when no Workspace is a target and the view cleared into its session-less state.',
       },
       {
         signature: 'create(input: { path: string }): Promise<WorkspaceView>',
@@ -365,14 +360,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the updated Workspace view.',
       },
       {
-        signature: 'archiveSession(sessionId: SessionId): Promise<void>',
-        description: 'Archive an idle session into the registry-global set (hidden from grouping surfaces; session log and accounting slot remain). The Host closes an idle Agent and archived sessions become read-only.',
-        parameters: [{ name: 'sessionId', description: 'session to archive.' }],
-      },
-      {
-        signature: 'unarchiveSession(sessionId: SessionId): Promise<void>',
-        description: 'Remove a session from the registry-global archive set without resuming it.',
-        parameters: [{ name: 'sessionId', description: 'session to make visible again.' }],
+        signature: 'archiveSession(sessionId: SessionId, options?: { stopActivity?: boolean }): Promise<void>',
+        description: 'Archive a session into the registry-global set (hidden from grouping surfaces; session log and accounting slot remain). Archiving the current session clears the selection into the New Session view state. Without options a session with running work rejects with the workspace service\'s `SessionArchiveActiveError` carrying the host-reported activities; `stopActivity` archives first and stops the reported work afterwards. Archiving drops the session\'s pin.',
+        parameters: [{ name: 'sessionId', description: 'session to archive.' }, { name: 'options', description: 'whether running work is stopped instead of refusing.' }],
       },
     ],
   },
@@ -400,8 +390,8 @@ export const EVENT_API: readonly EventApiEntry[] = [
     name: 'slots/changed',
     mode: 'emit',
     signature: '\'slots/changed\'(key: string): void',
-    summary: 'An ordinary Slot declaration or entry registration set changed.',
-    description: 'An ordinary Slot declaration or entry registration set changed. Factory definitions publish through `subscribeFactory()` instead.',
+    summary: 'A slot\'s definition or registration set changed.',
+    description: 'A slot\'s definition or registration set changed.',
     parameters: [{ name: 'key', description: 'the mutated SlotMap key.' }],
   },
   {
@@ -426,7 +416,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AssistantBlock',
-    declaration: 'export type AssistantBlock = {\n    kind: \'text\';\n    text: string;\n} | {\n    kind: \'reasoning\';\n    text: string;\n} | {\n    kind: \'image\';\n    attachment: ImageAttachmentRef;\n} | {\n    kind: \'tool-call\';\n    callId: string;\n    name: string;\n    argsRaw: string;\n} | {\n    kind: \'other\';\n    block: unknown;\n};',
+    declaration: 'export type AssistantBlock = {\n    kind: \'text\';\n    text: string;\n} | {\n    kind: \'reasoning\';\n    text: string;\n    summary?: boolean;\n} | {\n    kind: \'image\';\n    attachment: ImageAttachmentRef;\n} | {\n    kind: \'tool-call\';\n    callId: string;\n    name: string;\n    argsRaw: string;\n} | {\n    kind: \'other\';\n    block: unknown;\n};',
   },
   {
     name: 'AssistantMessageNode',
@@ -489,12 +479,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type CommonKeyOf = LocaleNamespaceMap extends {\n    common: infer C;\n} ? C & string : never;',
   },
   {
+    name: 'CompactionProgressSnapshot',
+    declaration: 'export interface CompactionProgressSnapshot {\n    compactionId: string;\n    phase: \'preparing\' | \'reasoning\' | \'summary\' | \'failed\';\n    reasoningText: string;\n    summaryText: string;\n    startedAt: number;\n    updatedAt: number;\n    error?: string;\n}',
+  },
+  {
     name: 'CompactionSummaryNode',
     declaration: 'export interface CompactionSummaryNode {\n    kind: \'compaction\';\n    seq: number;\n    time: number;\n    summary: string | null;\n    summaryEventSeq: number | null;\n    shadowedItemCount: number | null;\n    shadowedTokenCount: number | null;\n}',
   },
   {
     name: 'ComposedProps',
-    declaration: 'export type ComposedProps<K extends keyof SlotMap & string, EntryKey extends EntryKeyOf<K>, S extends keyof SlotMap & string, H, I extends object, M = never, N = undefined> = PropsRuntime<K, EntryKey> & PropsRenderSlots<S> & PropsStore<H> & InjectFace<I> & MatchedShare<SlotMap[K], M> & PropsLocale<N>;',
+    declaration: 'export type ComposedProps<K extends keyof SlotMap & string, EntryKey extends EntryKeyOf<K>, S extends keyof SlotMap & string, H, I extends object, M = never, N = undefined> = PropsRuntime<K, EntryKey> & PropsRenderSlots<S> & PropsRenderFactories & PropsStore<H> & InjectFace<I> & MatchedShare<SlotMap[K], M> & HocShare<SlotMap[K]> & PropsLocale<N>;',
   },
   {
     name: 'ComposerPhase',
@@ -526,7 +520,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ConversationSnapshot',
-    declaration: 'export interface ConversationSnapshot {\n    sessionId: SessionId;\n    views: ConversationViewSnapshotStore;\n    chat: ChatSnapshot;\n    nodes: readonly ConversationNode[];\n    turnTimings: ReadonlyMap<number, {\n        readonly startTime: number;\n        readonly endTime?: number;\n    }>;\n    turnEnds: ReadonlyMap<number, number>;\n    partial: PartialAssistant | null;\n    runningCalls: readonly RunningToolCall[];\n    pending: readonly PendingInteraction[];\n    queue: readonly QueuedMessage[];\n    running: boolean;\n    subagent: {\n        address: SubagentAddress;\n        parentAvailable: boolean;\n    } | null;\n    composerPhase: ComposerPhase;\n    removed: boolean;\n    openState: OpenState;\n    openError: RpcError | null;\n    hasMore: boolean;\n    loadingOlder: boolean;\n    promptError: PromptError | null;\n    blank: boolean;\n    lastAgentError: string | null;\n}',
+    declaration: 'export interface ConversationSnapshot {\n    sessionId: SessionId;\n    views: ConversationViewSnapshotStore;\n    chat: ChatSnapshot;\n    nodes: readonly ConversationNode[];\n    turnTimings: ReadonlyMap<number, {\n        readonly startTime: number;\n        readonly endTime?: number;\n    }>;\n    turnEnds: ReadonlyMap<number, number>;\n    partial: PartialAssistant | null;\n    compactionProgress?: CompactionProgressSnapshot | null;\n    runningCalls: readonly RunningToolCall[];\n    pending: readonly PendingInteraction[];\n    queue: readonly QueuedMessage[];\n    running: boolean;\n    subagent: {\n        address: SubagentAddress;\n        parentAvailable: boolean;\n    } | null;\n    composerPhase: ComposerPhase;\n    removed: boolean;\n    openState: OpenState;\n    openError: RpcError | null;\n    hasMore: boolean;\n    loadingOlder: boolean;\n    promptError: PromptError | null;\n    blank: boolean;\n    lastAgentError: string | null;\n}',
   },
   {
     name: 'ConversationStepDataMap',
@@ -594,11 +588,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'HostObservable',
-    declaration: 'export interface HostObservable<T> {\n    getSnapshot(): T;\n    subscribe(fn: () => void): () => void;\n}',
+    declaration: 'export type HostObservable<T> = ObservableSnapshot<T>;',
   },
   {
     name: 'InjectFace',
-    declaration: 'export type InjectFace<I extends object> = I extends {\n    hooks: infer HS extends HooksSources;\n} ? Omit<I, \'hooks\'> & PropsHooks<HS> : I;',
+    declaration: 'export type InjectFace<I extends object> = I extends {\n    hooks: infer HS extends HooksSources;\n} ? I extends {\n    keyedHooks: infer KS extends KeyedHooksSources;\n} ? Omit<I, \'hooks\' | \'keyedHooks\'> & PropsHooks<HS> & PropsKeyedHooks<KS> : Omit<I, \'hooks\'> & PropsHooks<HS> : I extends {\n    keyedHooks: infer KS extends KeyedHooksSources;\n} ? Omit<I, \'keyedHooks\'> & PropsKeyedHooks<KS> : I;',
   },
   {
     name: 'InjectParams',
@@ -606,11 +600,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ISession',
-    declaration: 'export interface ISession {\n    readonly sessionId: SessionId;\n    readonly projections: ProjectionsFace;\n    prompt(content: PromptContentPart[], mode: \'queue\' | \'steer\'): Promise<RpcResult<{\n        accepted: true;\n    }>>;\n    readAttachment(attachmentId: AttachmentIdType): Promise<RpcResult<{\n        attachment: ImageAttachmentRef;\n        data: Uint8Array;\n    }>>;\n    updateQueue(itemId: MessageId, action: QueueAction): Promise<RpcResult<{\n        accepted: true;\n        messageId: MessageId;\n        status: SessionWorkStatus;\n    }>>;\n    cancel(): Promise<RpcResult<{\n        accepted: true;\n    }>>;\n    rename(title: string): Promise<RpcResult<{\n        title: string;\n        seq: number;\n    }>>;\n    loadOlder(): Promise<void>;\n    command(line: string): Promise<RemoteResult<{\n        matched: boolean;\n    }>>;\n}',
-  },
-  {
-    name: 'KeyPropsOf',
-    declaration: 'export type KeyPropsOf<K extends keyof SlotMap & string, EntryKey extends EntryKeyOf<K>> = SlotMap[K] extends {\n    kind: \'keyed\';\n    keyProps: infer P extends object;\n} ? EntryKey extends keyof P ? P[EntryKey] extends object ? P[EntryKey] : never : never : object;',
+    declaration: 'export interface ISession {\n    readonly sessionId: SessionId;\n    readonly projections: ProjectionsFace;\n    prompt(content: PromptContentPart[], mode: \'queue\' | \'steer\', signal?: AbortSignal): Promise<RpcResult<{\n        accepted: true;\n    }>>;\n    readAttachment(attachmentId: AttachmentIdType, options?: {\n        variant?: \'original\' | \'model\';\n    }): Promise<RpcResult<{\n        attachment: ImageAttachmentRef;\n        data: Uint8Array<ArrayBuffer>;\n        projected?: boolean;\n    }>>;\n    updateQueue(itemId: MessageId, action: QueueAction): Promise<RpcResult<{\n        accepted: true;\n        messageId: MessageId;\n        status: SessionWorkStatus;\n    }>>;\n    cancel(): Promise<RpcResult<{\n        accepted: true;\n    }>>;\n    rename(title: string): Promise<RpcResult<{\n        title: string;\n        seq: number;\n    }>>;\n    loadOlder(): Promise<void>;\n    command(line: string): Promise<RemoteResult<{\n        matched: boolean;\n    }>>;\n}',
   },
   {
     name: 'KeyedHooksSources',
@@ -625,24 +615,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type KeyedStandardSource = (key: string, member?: string) => HostObservable<unknown> | undefined;',
   },
   {
+    name: 'KeyPropsOf',
+    declaration: 'export type KeyPropsOf<K extends keyof SlotMap & string, EntryKey extends EntryKeyOf<K>> = SlotMap[K] extends {\n    kind: \'keyed\';\n    keyProps: infer P extends object;\n} ? EntryKey extends keyof P ? P[EntryKey] extends object ? P[EntryKey] : never : never : object;',
+  },
+  {
     name: 'KnownContextForm',
     declaration: 'export type KnownContextForm = typeof KNOWN_FORMS[number];',
   },
   {
     name: 'LegacyConversationSlice',
     declaration: 'export interface LegacyConversationSlice {\n    readonly nodes: readonly ConversationNode[];\n    readonly turnTimings: ReadonlyMap<number, {\n        readonly startTime: number;\n        readonly endTime?: number;\n    }>;\n    readonly turnEnds: ReadonlyMap<number, number>;\n    readonly partial: PartialAssistant | null;\n    readonly runningCalls: readonly RunningToolCall[];\n}',
-  },
-  {
-    name: 'LiveCompositionNode',
-    declaration: 'export type LiveCompositionNode = LiveSlotNode | LiveFactoryNode;',
-  },
-  {
-    name: 'LiveFactoryNode',
-    declaration: 'export interface LiveFactoryNode {\n    type: \'factory\';\n    name: string;\n    scope: SlotScope;\n    registrant?: string;\n    children: LiveSlotNode[];\n}',
-  },
-  {
-    name: 'LiveSlotOccupant',
-    declaration: 'export interface LiveSlotOccupant {\n    registrant?: string;\n    key?: string;\n    id?: string;\n    order?: number;\n    priority: number;\n    active: boolean;\n}',
   },
   {
     name: 'LocaleDefinition',
@@ -738,11 +720,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PropsRenderSlots',
-    declaration: 'export type PropsRenderSlots<S extends keyof SlotMap & string> = {\n    renderSlot: RenderSlotFn<Exclude<S, ChainKeysOf<S>>>;\n    readonly __renders?: ((key: S) => void) | undefined;\n} & ([\n    ChainKeysOf<S>\n] extends [\n    never\n] ? object : {\n    renderSlotChain: <K extends ChainKeysOf<S>>(key: K, owner: OwnerOf<K>, opts?: ChainRenderOpts) => ReactNode;\n}) & (\'session\' extends ScopeOf<S> ? {\n    SessionProvider: SessionProviderComponent;\n} : object);',
+    declaration: 'export type PropsRenderSlots<S extends keyof SlotMap & string> = {\n    renderSlot: RenderSlotFn<Exclude<S, ChainKeysOf<S>>>;\n    readonly __renders?: ((key: S) => void) | undefined;\n} & ([\n    ChainKeysOf<S>\n] extends [\n    never\n] ? object : {\n    renderSlotChain: <K extends ChainKeysOf<S>>(key: K, owner: OwnerOf<K>, opts?: ChainRenderOpts) => ReactNode;\n}) & ([\n    Extract<ScopeOf<S>, \'session\' | \'session-maybe\'>\n] extends [\n    never\n] ? object : {\n    SessionProvider: SessionProviderComponent;\n});',
   },
   {
     name: 'PropsRuntime',
-    declaration: 'export type PropsRuntime<K extends keyof SlotMap & string, EntryKey extends EntryKeyOf<K> = EntryKeyOf<K>> = OwnerOf<K> & KeyPropsOf<K, EntryKey> & SlotInjectFace<SlotInjectOf<K>> & (ScopeOf<K> extends \'session\' ? SessionStandardProps : ScopeOf<K> extends \'session-maybe\' ? SessionMaybeStandardProps : object) & GlobalStandardProps;',
+    declaration: 'export type PropsRuntime<K extends keyof SlotMap & string, EntryKey extends EntryKeyOf<K> = EntryKeyOf<K>> = OwnerOf<K> & KeyPropsOf<K, EntryKey> & SlotInjectFace<SlotInjectOf<K>> & ScopeStandardProps<ScopeOf<K>>;',
   },
   {
     name: 'PropsSlotHooks',
@@ -770,7 +752,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'RunningToolCall',
-    declaration: 'export interface RunningToolCall {\n    callId: string;\n    name: string;\n    argsRaw: string;\n    turn: number;\n    step: number;\n    time: number;\n    callView: ToolCallView | null;\n    subCalls: readonly ToolCallBlock[];\n}',
+    declaration: 'export interface RunningToolCall {\n    readonly phase?: \'preparing\' | \'start\';\n    callId: string;\n    name: string;\n    argsRaw: string;\n    turn: number;\n    step: number;\n    time: number;\n    callView: ToolCallView | null;\n    subCalls: readonly ToolCallBlock[];\n}',
   },
   {
     name: 'ScopeOf',
@@ -782,7 +764,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionAreaProps',
-    declaration: 'export interface SessionAreaProps {\n    empty?: (() => ReactNode) | undefined;\n    children: (sessionId: SessionIdOf) => ReactNode;\n}',
+    declaration: 'export interface SessionAreaProps {\n    readonly session?: SlotScopeTargetMap[keyof SlotScopeTargetMap & \'session\'] | undefined;\n    empty?: (() => ReactNode) | undefined;\n    children: ReactNode;\n}',
   },
   {
     name: 'SessionBinding',
@@ -818,11 +800,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SlotCore',
-    declaration: 'export class SlotCore {\n    constructor();\n    register<K extends keyof SlotMap & string, const EntryKey extends EntryKeyOf<K> = EntryKeyOf<K>, const D extends ChildrenDecl = Record<never, never>, H extends StoreDecl | undefined = undefined, M = never, N extends (keyof LocaleNamespaceMap & string) | undefined = undefined, C extends SlotComponent<never> = SlotComponent<never>>(options: BaseOptions<K, EntryKey, D, H, M, N> & {\n        inject?: undefined;\n    }, component: C & SlotComponent<ComposedProps<K, NoInfer<EntryKey>, keyof NoInfer<D> & keyof SlotMap & string, HandleOf<NoInfer<H>>, object, NoInfer<M>, NoInfer<N>>> & RendersCheck<C, D>): () => void;\n    register<K extends keyof SlotMap & string, I extends object, const EntryKey extends EntryKeyOf<K> = EntryKeyOf<K>, const D extends ChildrenDecl = Record<never, never>, H extends StoreDecl | undefined = undefined, M = never, N extends (keyof LocaleNamespaceMap & string) | undefined = undefined, C extends SlotComponent<never> = SlotComponent<never>>(options: BaseOptions<K, EntryKey, D, H, M, N> & {\n        inject: (...args: InjectParams<K, H>) => I;\n    }, component: C & SlotComponent<ComposedProps<K, NoInfer<EntryKey>, keyof NoInfer<D> & keyof SlotMap & string, HandleOf<NoInfer<H>>, I, NoInfer<M>, NoInfer<N>>> & RendersCheck<C, D>): () => void;\n    register(options: ErasedOptions, component: unknown): () => void;\n    isLive(entry: StoredEntry): boolean;\n    entries(key: string): readonly StoredEntry[];\n    entriesOfSlot(key /* …truncated — full shape in source */',
+    declaration: 'export class SlotCore {\n    constructor();\n    readonly registerFactory: RegisterFactory;\n    factory(name: string): StoredFactory | undefined;\n    factoryVersion(name: string): number;\n    subscribeFactory(name: string, listener: () => void): () => void;\n    isFactoryLive(definition: StoredFactory): boolean;\n    register<K extends keyof SlotMap & string, const EntryKey extends EntryKeyOf<K> = EntryKeyOf<K>, const D extends ChildrenDecl = Record<never, never>, H extends StoreDecl | undefined = undefined, M = never, N extends (keyof LocaleNamespaceMap & string) | undefined = undefined, C extends SlotComponent<never> = SlotComponent<never>>(options: BaseOptions<K, EntryKey, D, H, M, N> & {\n        inject?: undefined;\n    }, component: C & SlotComponent<ComposedProps<K, NoInfer<EntryKey>, keyof NoInfer<D> & keyof SlotMap & string, HandleOf<NoInfer<H>>, object, NoInfer<M>, NoInfer<N>>> & RendersCheck<C, D>): () => void;\n    register<K extends keyof SlotMap & string, I extends object, const EntryKey extends EntryKeyOf<K> = EntryKeyOf<K>, const D extends ChildrenDecl = Record<never, never>, H extends StoreDecl | undefined = undefined, M = never, N extends (keyof LocaleNamespaceMap & string) | undefined = undefined, C extends SlotComponent<never> = SlotComponent<never>>(options: BaseOptions<K, EntryKey, D, H, M, N> & {\n        inject: (...args: InjectParams<K, H>) => I;\n    }, component: C & SlotComponent<ComposedProps<K, NoInfer<EntryKey>, keyof NoInfer<D> & keyof SlotMap & string, /* …truncated — full shape in source */',
   },
   {
     name: 'SlotEntryDef',
-    declaration: 'export interface SlotEntryDef {\n    kind: SlotKind;\n    scope: SlotScope;\n    owner?: object;\n    keyProps?: Record<string, object>;\n    hookContext?: unknown;\n    inject?: object;\n}',
+    declaration: 'export interface SlotEntryDef {\n    kind: SlotKind;\n    scope: SlotScope;\n    inline?: true;\n    owner?: object;\n    keyProps?: Record<string, object>;\n    hookContext?: unknown;\n    inject?: object;\n}',
   },
   {
     name: 'SlotFactoryMap',
@@ -838,11 +820,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SlotKind',
-    declaration: 'export type SlotKind = \'single\' | \'list\' | \'keyed\' | \'chain\';',
-  },
-  {
-    name: 'SlotLabel',
-    declaration: 'export type SlotLabel = string | (() => string);',
+    declaration: 'export type SlotKind = \'single\' | \'list\' | \'keyed\' | \'chain\' | \'hoc\';',
   },
   {
     name: 'SlotMap',
@@ -853,16 +831,24 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type SlotScope = \'root\' | \'session-maybe\' | \'session\';',
   },
   {
+    name: 'SlotScopeTargetMap',
+    declaration: 'export interface SlotScopeTargetMap {\n}',
+  },
+  {
     name: 'SlotSpec',
-    declaration: 'export type SlotSpec<E extends SlotEntryDef> = {\n    kind: E[\'kind\'];\n    scope: E[\'scope\'];\n} & (\'inject\' extends keyof E ? E extends {\n    inject: infer Injected extends object;\n} ? {\n    inject: Injected;\n} : {\n    inject?: object;\n} : {\n    inject?: never;\n});',
+    declaration: 'export type SlotSpec<E extends SlotEntryDef> = {\n    kind: E[\'kind\'];\n    scope: E[\'scope\'];\n    inline?: true;\n} & (\'inject\' extends keyof E ? E extends {\n    inject: infer Injected extends object;\n} ? {\n    inject: Injected;\n} : {\n    inject?: object;\n} : {\n    inject?: never;\n});',
   },
   {
     name: 'SnapshotSelectorHook',
     declaration: 'export type SnapshotSelectorHook<T> = <S>(sel: (s: T) => S, eq?: (a: S, b: S) => boolean) => S;',
   },
   {
+    name: 'StartSessionOutcome',
+    declaration: 'export type StartSessionOutcome = {\n    readonly opened: SessionId;\n} | {\n    readonly refused: unknown;\n};',
+  },
+  {
     name: 'SteeringMessageNode',
-    declaration: 'export interface SteeringMessageNode {\n    kind: \'steering\';\n    messageId: MessageId;\n    seq: number;\n    time: number;\n    content: readonly ContentBlock[];\n    source: unknown;\n}',
+    declaration: 'export interface SteeringMessageNode {\n    kind: \'steering\';\n    messageId: MessageId;\n    seq: number;\n    time: number;\n    content: readonly ContentBlock[];\n    source: unknown;\n    files?: readonly FileAttachmentRef[];\n}',
   },
   {
     name: 'StepLocation',
@@ -873,8 +859,8 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type StoreDecl = StoreHandle<any, any> | StoreFactory;',
   },
   {
-    name: 'StoredEntry',
-    declaration: 'export interface StoredEntry {\n    component: unknown;\n    options: {\n        key?: string;\n        id?: string;\n        order?: number;\n        label?: SlotLabel;\n        priority?: number;\n    };\n    select?: ((owner: never) => unknown) | undefined;\n    inject?: ((...args: never[]) => Record<string, unknown>) | undefined;\n    children?: Readonly<Record<string, SlotSpec<SlotEntryDef>>> | undefined;\n    store?: StoreDecl | undefined;\n    locale?: string | undefined;\n    registrant?: string | undefined;\n}',
+    name: 'StoredFactory',
+    declaration: 'export interface StoredFactory {\n    readonly name: string;\n    readonly component: unknown;\n    readonly scope: SlotScope;\n    readonly children?: Readonly<Record<string, SlotSpec<SlotEntryDef>>> | undefined;\n    readonly store?: StoreDecl | undefined;\n    readonly inject?: ((...args: never[]) => Record<string, unknown>) | undefined;\n    readonly locale?: string | undefined;\n    readonly slots?: Readonly<Record<string, {\n        scope: SlotScope;\n    }>> | undefined;\n    readonly registrant?: string | undefined;\n}',
   },
   {
     name: 'StoreFactory',
@@ -889,12 +875,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface StoreInstance<T, A extends ActionsDecl<T>> {\n    readonly actions: BakedActions<T, A>;\n    getSnapshot(): T;\n    subscribe(fn: () => void): () => void;\n    clearPersisted(): void;\n}',
   },
   {
-    name: 'StoreSpec',
-    declaration: 'export interface StoreSpec<T, A extends ActionsDecl<T>> {\n    init: () => T;\n    persist?: string;\n    actions: A;\n}',
+    name: 'StorePersistence',
+    declaration: 'export interface StorePersistence<T> {\n    name: string;\n    select: (state: T) => unknown;\n    restore: (stored: unknown, initial: T) => T;\n}',
   },
   {
-    name: 'StoredFactory',
-    declaration: 'export interface StoredFactory {\n    readonly name: string;\n    readonly component: unknown;\n    readonly scope: SlotScope;\n    readonly children?: Readonly<Record<string, SlotSpec<SlotEntryDef>>> | undefined;\n    readonly store?: StoreDecl | undefined;\n    readonly inject?: ((...args: never[]) => Record<string, unknown>) | undefined;\n    readonly locale?: string | undefined;\n    readonly slots?: Readonly<Record<string, {\n        scope: SlotScope;\n    }>> | undefined;\n    readonly registrant?: string | undefined;\n}',
+    name: 'StoreSpec',
+    declaration: 'export interface StoreSpec<T, A extends ActionsDecl<T>> {\n    init: () => T;\n    persist?: string | StorePersistence<T>;\n    actions: A;\n}',
   },
   {
     name: 'ThemeDefinition',
@@ -902,11 +888,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ThemePreference',
-    declaration: 'export type ThemePreference = typeof THEME_PREFERENCES[number];',
+    declaration: 'export type ThemePreference = string;',
   },
   {
     name: 'ThemeSnapshot',
-    declaration: 'export interface ThemeSnapshot {\n    preference: ThemePreference;\n    active: ThemeDefinition;\n    themes: readonly ThemeDefinition[];\n    revision: number;\n}',
+    declaration: 'export interface ThemeSnapshot {\n    preference: ThemePreference;\n    fontSize: number;\n    active: ThemeDefinition;\n    themes: readonly ThemeDefinition[];\n    revision: number;\n    pending?: true;\n}',
   },
   {
     name: 'ThemeTokenModes',
@@ -958,7 +944,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'UserMessageNode',
-    declaration: 'export interface UserMessageNode {\n    kind: \'user\';\n    seq: number;\n    time: number;\n    content: readonly ContentBlock[];\n    source: unknown;\n}',
+    declaration: 'export interface UserMessageNode {\n    kind: \'user\';\n    seq: number;\n    time: number;\n    content: readonly ContentBlock[];\n    source: unknown;\n    files?: readonly FileAttachmentRef[];\n}',
   },
 ]
 
@@ -978,19 +964,41 @@ export const INHERITED_CTX_API: readonly InheritedApiEntry[] = [
 
 function referencedTypeClosure(seeds: readonly string[]): TypeApiEntry[] {
   const included = new Set<string>()
+  const closure: TypeApiEntry[] = []
   let frontier = [...seeds]
   while (frontier.length > 0) {
     const next: string[] = []
     for (const entry of TYPE_API) {
       if (included.has(entry.name)) continue
-      const pattern = new RegExp(`\b${entry.name}\b`)
+      const pattern = new RegExp(`\\b${entry.name}\\b`)
       if (!frontier.some(text => pattern.test(text))) continue
       included.add(entry.name)
+      closure.push(entry)
       next.push(entry.declaration)
     }
     frontier = next
   }
-  return TYPE_API.filter(entry => included.has(entry.name))
+  return closure
+}
+
+/** Byte ceiling for the referenced types one exact contract carries. */
+const REFERENCED_TYPES_MAX_BYTES = 16384
+
+/**
+ * Bound one type closure at the byte ceiling, keeping inclusion order: direct references first.
+ * @param closure - referenced types in inclusion order.
+ * @returns the types that fit, and the names of those left out.
+ */
+function boundTypeClosure(closure: readonly TypeApiEntry[]): { referencedTypes: TypeApiEntry[]; omittedTypes: string[] } {
+  const referencedTypes: TypeApiEntry[] = []
+  const omittedTypes: string[] = []
+  let bytes = 0
+  for (const entry of closure) {
+    bytes += entry.name.length + entry.declaration.length
+    if (bytes > REFERENCED_TYPES_MAX_BYTES) omittedTypes.push(entry.name)
+    else referencedTypes.push(entry)
+  }
+  return { referencedTypes, omittedTypes }
 }
 
 function contextProperty(key: string): string {
@@ -1001,7 +1009,8 @@ function contextProperty(key: string): string {
  * Project the Service Catalog as a compact directory or one exact coding contract.
  * @param key - exact Service key; omit it to list all Services and method signatures.
  * @param services - platform-specific visible Service entries.
- * @returns compact navigation data or one detailed Service with its referenced type closure.
+ * @returns compact navigation data or one detailed Service with its referenced type closure,
+ *   bounded by REFERENCED_TYPES_MAX_BYTES; when that cut anything, `omittedTypes` names the types left out.
  */
 export function queryServiceApi(key?: string, services: readonly ServiceApiEntry[] = SERVICE_API): object {
   if (key === undefined) {
@@ -1016,6 +1025,7 @@ export function queryServiceApi(key?: string, services: readonly ServiceApiEntry
   }
   const service = services.find(candidate => candidate.key === key)
   if (service === undefined) throw new Error(`no catalogued Service named "${key}"`)
+  const types = boundTypeClosure(referencedTypeClosure(service.methods.map(method => method.signature)))
   return {
     mode: 'service',
     service: {
@@ -1027,7 +1037,8 @@ export function queryServiceApi(key?: string, services: readonly ServiceApiEntry
       },
       methods: service.methods,
     },
-    referencedTypes: referencedTypeClosure(service.methods.map(method => method.signature)),
+    referencedTypes: types.referencedTypes,
+    ...types.omittedTypes.length === 0 ? {} : { omittedTypes: types.omittedTypes },
   }
 }
 
@@ -1035,7 +1046,8 @@ export function queryServiceApi(key?: string, services: readonly ServiceApiEntry
  * Project the Event Catalog as a compact directory or one exact listener contract.
  * @param name - exact Event name; omit it to list all Events and listener signatures.
  * @param events - platform-specific visible Event entries.
- * @returns compact navigation data or one detailed Event with its referenced type closure.
+ * @returns compact navigation data or one detailed Event with its referenced type closure,
+ *   bounded by REFERENCED_TYPES_MAX_BYTES; when that cut anything, `omittedTypes` names the types left out.
  */
 export function queryEventApi(name?: string, events: readonly EventApiEntry[] = EVENT_API): object {
   if (name === undefined) {
@@ -1051,6 +1063,7 @@ export function queryEventApi(name?: string, events: readonly EventApiEntry[] = 
   }
   const event = events.find(candidate => candidate.name === name)
   if (event === undefined) throw new Error(`no catalogued Event named "${name}"`)
+  const types = boundTypeClosure(referencedTypeClosure([event.signature]))
   return {
     mode: 'event',
     event: {
@@ -1060,7 +1073,23 @@ export function queryEventApi(name?: string, events: readonly EventApiEntry[] = 
       signature: event.signature,
       parameters: event.parameters,
     },
-    referencedTypes: referencedTypeClosure([event.signature]),
+    referencedTypes: types.referencedTypes,
+    ...types.omittedTypes.length === 0 ? {} : { omittedTypes: types.omittedTypes },
+  }
+}
+
+/**
+ * Project one exact type declaration by name, for a type an exact contract left in `omittedTypes`.
+ * @param name - exact type name.
+ * @param types - platform-specific visible type entries.
+ * @returns the named type with its declaration.
+ */
+export function queryTypeApi(name: string, types: readonly TypeApiEntry[] = TYPE_API): object {
+  const type = types.find(candidate => candidate.name === name)
+  if (type === undefined) throw new Error(`no catalogued type named "${name}"`)
+  return {
+    mode: 'type',
+    type: { name: type.name, declaration: type.declaration },
   }
 }
 /* jscpd:ignore-end */

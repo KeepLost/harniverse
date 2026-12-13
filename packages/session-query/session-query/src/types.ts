@@ -232,6 +232,9 @@ export interface SessionResultRange {
 /** Source availability predicates understood by logical-session filters. */
 export type SessionAvailability = 'live' | 'persisted'
 
+/** How the terms of one full-text query must combine inside a matching event. */
+export type SessionMatchMode = 'all' | 'any'
+
 /**
  * One logical-session predicate. A filter array is ANDed; `values` within a
  * clause are ORed.
@@ -263,6 +266,30 @@ export interface SessionEventSearchDocument extends SessionEventRecord {
   text: string
 }
 
+/** One compaction round, read from its `compaction/summary` event in the raw log. */
+export interface SessionCompactionRound {
+  /** Seq of the round's `compaction/summary` event. */
+  seq: number
+  /** Seq of the checkpoint replacement that committed the round; absent while the round is still pending. */
+  checkpointSeq?: number
+  /** Seq of the first surface event the round replaced. */
+  start: number
+  /** Seq of the last surface event the round replaced. */
+  end: number
+  /** Every surface event the round replaced, in surface order. */
+  replacedEventSeqs: readonly number[]
+  /** Heuristic token count of the replaced content. */
+  tokenCount: number
+  /** Provider route that wrote the summary. */
+  provider: string
+  /** Model that wrote the summary. */
+  model: string
+  /** Text blocks of the summary, newline-joined. */
+  text: string
+  /** Summary seqs of the committed rounds this round folded in. */
+  parentSeqs: readonly number[]
+}
+
 /** One cursor-paginated result page. */
 export interface SessionSearchPage<T> {
   /** Results for this page in contract-defined order. */
@@ -287,6 +314,8 @@ export interface SessionSearchExecContext {
 export interface SessionSearchRequest {
   /** Full-text query interpreted as data, never executable FTS syntax. */
   query: string
+  /** Term combination; `any` ranks sessions by how many distinct terms their best event contains. Defaults to `all`. */
+  match?: SessionMatchMode
   /** Logical-session predicates applied before event ranking. */
   sessionFilters?: readonly SessionResultFilter[]
   /** Event predicates applied before event ranking. */
@@ -327,6 +356,8 @@ export interface SessionEventSearchRequest {
   sessionId: SessionId
   /** Full-text query interpreted as data, never executable FTS syntax. */
   query: string
+  /** Term combination; `any` ranks events by how many distinct terms they contain. Defaults to `all`. */
+  match?: SessionMatchMode
   /** Event predicates applied before ranking. */
   filters?: readonly SessionEventMetadataFilter[]
   /** Maximum events in this page. */

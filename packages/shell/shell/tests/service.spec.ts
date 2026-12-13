@@ -75,6 +75,13 @@ describe('ShellExecutor service seam', () => {
     expect(ctx.shell.sandboxMode).toBeUndefined()
   })
 
+  it('reports no timeout limits from the task-free base seam', async () => {
+    const ctx = new Context()
+    await ctx.plugin(StubExecutor)
+    expect(ctx.shell.timeoutLimits()).toBeUndefined()
+    expect(ctx.shell.timeoutLimits('bash')).toBeUndefined()
+  })
+
   it('loading a second implementation throws (one bash service per context — cordis standard)', async () => {
     const ctx = new Context()
     await ctx.plugin(StubExecutor)

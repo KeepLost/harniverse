@@ -55,7 +55,7 @@ const requestHeaderEvent = {
 }
 
 describe('LocalSessionDelivery cold-session resolution', () => {
-  it('routes an attached subagent session through the subagent service', async () => {
+  it('refuses an attached subagent session without calling the subagent service', async () => {
     const ctx = new Context()
     const sender = agent('parent', 'user')
     ctx.provide('agents', { get: (id: SessionId) => id === sender.id ? sender : undefined } as never)
@@ -64,10 +64,10 @@ describe('LocalSessionDelivery cold-session resolution', () => {
     ctx.provide('subagents', { followup } as never)
     const delivery = new LocalSessionDelivery(ctx)
 
-    await expect(delivery.deliver(request(sender, 'attached-sub'))).resolves.toEqual({
-      accepted: true,
-      messageId: 'sub-message',
-    })
+    await expect(delivery.deliver(request(sender, 'attached-sub'))).rejects.toThrow(
+      'target is a subagent session; message it with subagent_message',
+    )
+    expect(followup).not.toHaveBeenCalled()
   })
 
   it('rejects an attached ordinary session without a live Agent', async () => {
@@ -140,10 +140,11 @@ describe('LocalSessionDelivery cold-session resolution', () => {
     )
   })
 
-  it('routes a persisted subagent session through the subagent service', async () => {
+  it('refuses a persisted subagent session without resuming it', async () => {
     const ctx = new Context()
     const sender = agent('parent', 'user')
-    ctx.provide('agents', { get: (id: SessionId) => id === sender.id ? sender : undefined } as never)
+    const resume = vi.fn()
+    ctx.provide('agents', { get: (id: SessionId) => id === sender.id ? sender : undefined, resume } as never)
     ctx.provide('sessions', { get: () => undefined } as never)
     ctx.provide('sessionPersistence', {
       list: async () => [header('cold-sub', { origin: 'subagent' })],
@@ -153,10 +154,11 @@ describe('LocalSessionDelivery cold-session resolution', () => {
     ctx.provide('subagents', { followup } as never)
     const delivery = new LocalSessionDelivery(ctx)
 
-    await expect(delivery.deliver(request(sender, 'cold-sub'))).resolves.toEqual({
-      accepted: true,
-      messageId: 'cold-sub-message',
-    })
+    await expect(delivery.deliver(request(sender, 'cold-sub'))).rejects.toThrow(
+      'target is a subagent session; message it with subagent_message',
+    )
+    expect(resume).not.toHaveBeenCalled()
+    expect(followup).not.toHaveBeenCalled()
   })
 
   it('rejects a persisted session whose preset is unavailable', async () => {
@@ -321,21 +323,6 @@ describe('LocalSessionDelivery delivery guards', () => {
     )
   })
 
-  it('refuses subagent delivery when the subagent service is not configured', async () => {
-    const ctx = new Context()
-    const sender = agent('parent', 'user')
-    ctx.provide('agents', { get: (id: SessionId) => id === sender.id ? sender : undefined } as never)
-    ctx.provide('sessions', { get: () => undefined } as never)
-    ctx.provide('sessionPersistence', {
-      list: async () => [header('cold-sub', { origin: 'subagent' })],
-      inspect: async () => ({ meta: header('cold-sub', { origin: 'subagent' }), events: [] }),
-    } as never)
-    const delivery = new LocalSessionDelivery(ctx)
-
-    await expect(delivery.deliver(request(sender, 'cold-sub'))).rejects.toThrow(
-      'subagent delivery is not configured',
-    )
-  })
 })
 
 describe('LocalSessionDelivery unload guards', () => {
@@ -369,7 +356,7 @@ describe('LocalSessionDelivery unload guards', () => {
     )
   })
 
-  it('directs subagent targets to subagent lifecycle control', async () => {
+  it('refuses to unload a subagent target and names the subagent tools', async () => {
     const ctx = new Context()
     const sender = agent('parent', 'user')
     const target = agent('child', 'subagent')
@@ -378,7 +365,7 @@ describe('LocalSessionDelivery unload guards', () => {
     const delivery = new LocalSessionDelivery(ctx)
 
     await expect(delivery.unload(unloadRequest(sender, 'child'))).rejects.toThrow(
-      'target is a subagent session; use subagent lifecycle control',
+      'target is a subagent session; subagents are managed with subagent_message and subagent_interrupt',
     )
   })
 

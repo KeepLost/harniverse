@@ -4,7 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { JsonValue } from '@deepseek-ai/dsh-api-remotes/client'
 import type { SlotRegistry } from '@deepseek-ai/dsh-client-runtime/client'
 import type {} from '@deepseek-ai/dsh-client-ui-theme/client'
-import { queryEventApi, queryServiceApi } from './api-catalog.ts'
+import { queryEventApi, queryServiceApi, queryTypeApi } from './api-catalog.ts'
 import type { ClientCordisInspectProviderRegistration } from './inspect-registry.ts'
 import { CLIENT_SLOT_API } from './slot-catalog.ts'
 import type { ClientSlotEntry } from './slot-catalog.ts'
@@ -14,12 +14,14 @@ const EMPTY_INPUT = { type: 'object', properties: {}, additionalProperties: fals
 const ANY_OUTPUT = { description: 'JSON data owned by this inspect provider.' } as const
 const SERVICE_INPUT = exactInput('service', 'Exact Service key. Omit it for the compact Service and method-signature directory.')
 const EVENT_INPUT = exactInput('event', 'Exact Event name. Omit it for the compact Event and listener-signature directory.')
+const TYPE_INPUT = exactInput('type', 'Exact type name, as an exact Service or Event contract lists in omittedTypes.')
 const SERVICE_OUTPUT = {
-  description: 'Compact Service directory, or one exact Service contract with only its referenced type declarations.',
+  description: 'Compact Service directory, or one exact Service contract whose referenced types are bounded; omittedTypes names what was left out.',
 } as const
 const EVENT_OUTPUT = {
-  description: 'Compact Event directory, or one exact Event contract with only its referenced type declarations.',
+  description: 'Compact Event directory, or one exact Event contract whose referenced types are bounded; omittedTypes names what was left out.',
 } as const
+const TYPE_OUTPUT = { description: 'One exact type declaration.' } as const
 /* jscpd:ignore-end */
 const SUBTREE_OUTPUT = {
   description: 'Compact purpose/topology trees. With root, selected also contains that Slot\'s full contract and live occupants.',
@@ -83,6 +85,13 @@ export function clientInspectProviders(ctx: Context): ClientCordisInspectProvide
       input => queryServiceApi(readExact(input, 'service')) as unknown as JsonValue,
       SERVICE_INPUT,
       SERVICE_OUTPUT,
+      {
+        name: 'getType',
+        description: 'One exact type declaration by name, for a reference an exact contract left in omittedTypes.',
+        query: input => queryTypeApi(requireName(input)) as unknown as JsonValue,
+        inputSchema: TYPE_INPUT,
+        outputSchema: TYPE_OUTPUT,
+      },
     ),
     registration(
       'Event',
@@ -139,27 +148,38 @@ function registration(
   query: (input: JsonValue | undefined) => JsonValue | Promise<JsonValue>,
   inputSchema: JsonValue = EMPTY_INPUT,
   outputSchema: JsonValue = ANY_OUTPUT,
+  extra?: {
+    readonly name: string
+    readonly description: string
+    readonly query: (input: JsonValue | undefined) => JsonValue | Promise<JsonValue>
+    readonly inputSchema: JsonValue
+    readonly outputSchema: JsonValue
+  },
 ): ClientCordisInspectProviderRegistration {
+  const methods = [{ name: method, description, inputSchema, outputSchema }]
+  if (extra !== undefined) {
+    methods.push({ name: extra.name, description: extra.description, inputSchema: extra.inputSchema, outputSchema: extra.outputSchema })
+  }
   return {
-    manifest: {
-      id,
-      description,
-      methods: [{
-        name: method,
-        description,
-        inputSchema,
-        outputSchema,
-      }],
-    },
+    manifest: { id, description, methods },
     async query(requested, input) {
-      if (requested !== method) throw new Error(`unknown ${id} inspect method "${requested}"`)
-      return await query(input)
+      if (extra === undefined || requested !== extra.name) {
+        if (requested !== method) throw new Error(`unknown ${id} inspect method "${requested}"`)
+        return await query(input)
+      }
+      return await extra.query(input)
     },
   }
 }
 
 function exactInput(field: string, description: string): JsonValue {
   return { type: 'object', properties: { [field]: { type: 'string', description } }, additionalProperties: false }
+}
+
+function requireName(input: JsonValue | undefined): string {
+  const name = readExact(input, 'type')
+  if (name === undefined) throw new Error('getType requires input { type: "<type name>" }')
+  return name
 }
 
 function readExact(input: JsonValue | undefined, field: string): string | undefined {

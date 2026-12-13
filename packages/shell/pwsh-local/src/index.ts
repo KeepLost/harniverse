@@ -18,7 +18,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { SHELL_SETTINGS_NAMESPACE, ShellExecutor } from '@deepseek-ai/dsh-shell'
-import type { ShellExecRequest, ShellExecSpec, ShellProcess, ShellProcessRead, ShellRunResult, CollectedOutput } from '@deepseek-ai/dsh-shell'
+import type { ShellExecRequest, ShellExecSpec, ShellProcess, ShellProcessRead, ShellRunResult, ShellTimeoutLimits, CollectedOutput } from '@deepseek-ai/dsh-shell'
 import { dshEnvTombstones } from '@deepseek-ai/dsh-subprocess'
 import type { SubprocessCollect, SubprocessHandle, SubprocessOutputReader, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import { installSettingsSection } from '@deepseek-ai/dsh-settings'
@@ -147,7 +147,7 @@ export class PwshLocalExecutor extends ShellExecutor {
 
   static Config: z<Config> = z.object({
     cwd: z.string(),
-    timeoutMs: z.number().default(120_000),
+    timeoutMs: z.number().default(60_000),
     maxTimeoutMs: z.number().default(600_000),
     maxOutputBytes: z.number().default(64_000),
     maxSpillBytes: z.number().default(DEFAULT_MAX_SPILL_BYTES),
@@ -167,6 +167,14 @@ export class PwshLocalExecutor extends ShellExecutor {
   /** Validated config (schemastery applied the defaults before construction). */
   get config(): ResolvedConfig {
     return this.source()
+  }
+
+  /**
+   * Live foreground timeout limits from the active config or settings section.
+   * @returns the live default and maximum timeout in milliseconds.
+   */
+  override timeoutLimits(): ShellTimeoutLimits {
+    return { defaultMs: this.config.timeoutMs, maxMs: this.config.maxTimeoutMs }
   }
 
   /** The pwsh executable every command runs through. */

@@ -39,7 +39,7 @@
 ##### 通知模板
 
 ```markdown
-Context notice from the system, not a user message: the conversation is ~<measuredTokens> tokens and this model's context window holds at most <contextWindow> tokens. When older spans are no longer needed verbatim, you can call context_compact on them to reclaim context; there is no need to compact right away.
+Context notice from the system, not a user message: the conversation is ~<measuredTokens> tokens and this model's context window holds at most <contextWindow> tokens. When older spans are no longer needed verbatim, you can call context_compact to reclaim context: outline: true lists the positions and from/to compacts one span; there is no need to compact right away.
 ```
 
 #### Token 效应

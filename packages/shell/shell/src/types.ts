@@ -14,6 +14,14 @@ import type { ShellBackendSelection } from './backend.ts'
 export { DSH_ENV_PREFIX } from '@deepseek-ai/dsh-subprocess'
 export type { CollectedOutput, DshEnvironment, DshEnvironmentKey } from '@deepseek-ai/dsh-subprocess'
 
+/** Live foreground timeout limits reported by an executor. */
+export interface ShellTimeoutLimits {
+  /** Default foreground timeout in milliseconds applied when a request omits `timeoutMs`. */
+  defaultMs: number
+  /** Maximum foreground timeout in milliseconds; larger per-call requests are capped here. */
+  maxMs: number
+}
+
 /**
  * Sandbox facts for one run, present iff a sandboxing executor handled it.
  * Facts are reported independently of process exit status so callers can

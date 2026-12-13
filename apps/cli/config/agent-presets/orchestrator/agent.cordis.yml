@@ -2,7 +2,7 @@
 #
 # This is the `standard` preset with its development tools left out. The
 # roster mounts it ONCE under a standing scope like every other preset; what
-# differs is the catalog: no shell, no editor, no patch, no worktree, no MCP
+# differs is the catalog: no shell, no editor, no patch, no MCP
 # server. A model on this preset cannot run a command or change a file, so
 # the only way work gets done is through the `subagent` tool, whose children
 # run on the preset named by `childPreset` rather than on this one.
@@ -122,9 +122,6 @@
       config:
         maxTokens: 32768
 
-    - id: tool-compaction-history
-      name: '@deepseek-ai/dsh-tool-compaction-history'
-
     - id: tool-compaction
       name: '@deepseek-ai/dsh-tool-compaction'
 
@@ -141,15 +138,23 @@
 # The one row that turns a reader into a coordinator. The `subagents` registry
 # and its spawn backend live in the HOST composition; this row contributes the
 # tool. `childPreset` sends every child to the `standard` preset, so a child
-# has the shell and the editor this agent lacks. Child Profile management stays
-# off: a profile narrows what the parent's own composition grants, which for
-# this agent is only the reading tools.
+# has the shell and the editor this agent lacks. Subagent profile management
+# stays on: the default grant is what `standard` offers a child, and a profile
+# narrows that.
 - id: tool-subagent
   name: '@deepseek-ai/dsh-tool-subagent'
   config:
     provider: spawn
     toolName: subagent
     childPreset: standard
+    enableChildProfileDefine: true
+    enableChildProfileList: true
+
+# The control tools over the children `tool-subagent` starts: `subagent_message`
+# and `subagent_interrupt`. Reading a child stays with `session_inspect` and
+# `session_search`.
+- id: tool-subagent-control
+  name: '@deepseek-ai/dsh-tool-subagent-control'
 
 # ── remaining model-facing rows ─────────────────────────────────────────────
 

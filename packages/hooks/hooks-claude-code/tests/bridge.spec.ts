@@ -15,7 +15,7 @@ import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import { scopeTarget } from '@deepseek-ai/dsh-scope'
 import SubagentRuntime, { SubagentRunId } from '@deepseek-ai/dsh-subagent'
 import * as HooksClaude from '@deepseek-ai/dsh-hooks-claude-code'
-import { homeHookAdapterPath, type HookConfigDiscovery } from '@deepseek-ai/dsh-hook-protocol'
+import { approveHookFile, homeHookAdapterPath, type HookConfigDiscovery } from '@deepseek-ai/dsh-hook-protocol'
 import { installAdapter } from '../../tool-hooks/src/adapter.ts'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 
@@ -28,7 +28,26 @@ import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent
  */
 
 const dirs: string[] = []
-afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })
+const priorHome = process.env.DSH_HOME
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
+  if (priorHome === undefined) Reflect.deleteProperty(process.env, 'DSH_HOME')
+  else process.env.DSH_HOME = priorHome
+})
+
+/** A fresh harness home for the current test, so approvals never touch the real one. */
+function tempHome(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-hooks-claude-home-'))
+  dirs.push(dir)
+  process.env.DSH_HOME = dir
+  return dir
+}
+
+/** Approve the default workspace hook file of `dir` the way `/hooks approve` does. */
+function approveDefaultProjectHooks(home: string, dir: string): void {
+  const path = join(dir, '.dsh', 'hooks', 'claude-code.json')
+  approveHookFile(home, path, readFileSync(path))
+}
 
 function subagentCarrier(ctx: Context) {
   return scopeTarget(ctx as unknown as SubagentRuntime, undefined)
@@ -337,8 +356,11 @@ describe('hooks-claude-code bridge — automatic discovery', () => {
     const firstDir = mkdtempSync(join(tmpdir(), 'dsh-hooks-claude-project-'))
     const secondDir = mkdtempSync(join(tmpdir(), 'dsh-hooks-claude-project-'))
     dirs.push(firstDir, secondDir)
+    const home = tempHome()
     writeDefaultProjectHooks(firstDir, { UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'exit 2' }] }] })
     writeDefaultProjectHooks(secondDir, { UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'exit 0' }] }] })
+    approveDefaultProjectHooks(home, firstDir)
+    approveDefaultProjectHooks(home, secondDir)
 
     const adapter = new MockAdapter([textResponse('second session ran')])
     const { ctx, hooks } = await autoHarness(adapter)
@@ -391,6 +413,7 @@ describe('hooks-claude-code bridge — automatic discovery', () => {
   it('takes source changes on the next event while the current event keeps its immutable snapshot', async () => {
     const projectDir = mkdtempSync(join(tmpdir(), 'dsh-hooks-claude-project-'))
     dirs.push(projectDir)
+    const home = tempHome()
     const hooksPath = join(projectDir, '.dsh', 'hooks', 'claude-code.json')
     const replacementPath = join(projectDir, 'replacement.json')
     const markerPath = join(projectDir, 'same-event-ran')
@@ -403,6 +426,7 @@ describe('hooks-claude-code bridge — automatic discovery', () => {
         { type: 'command', command: `touch "${markerPath}"` },
       ] }],
     })
+    approveDefaultProjectHooks(home, projectDir)
 
     const adapter = new MockAdapter([textResponse('first event ran')])
     const { ctx, hooks } = await autoHarness(adapter)
@@ -414,6 +438,8 @@ describe('hooks-claude-code bridge — automatic discovery', () => {
     handle.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'first' }], source: { kind: 'user' } }))
     await waitForIdle(ctx, handle.agent)
     expect(existsSync(markerPath)).toBe(true)
+    // The first event replaced the file with content the user has not seen; it runs only after a user approves it.
+    approveDefaultProjectHooks(home, projectDir)
 
     handle.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'second' }], source: { kind: 'user' } }))
     await waitForIdle(ctx, handle.agent)

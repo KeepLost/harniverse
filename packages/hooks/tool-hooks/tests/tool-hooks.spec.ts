@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -10,9 +10,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import ToolRuntime, { type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Supervision from '@deepseek-ai/dsh-supervision'
-import { homeHookAdapterPath } from '@deepseek-ai/dsh-hook-protocol'
-import { scopeTarget } from '@deepseek-ai/dsh-scope'
-import { SubagentRunId, type SubagentRuntime } from '@deepseek-ai/dsh-subagent'
+import { approveHookFile, homeHookAdapterPath, readHookApprovals } from '@deepseek-ai/dsh-hook-protocol'
 import { parseClaudeCodeConfig } from '@deepseek-ai/dsh-hooks-claude-code/src/config.ts'
 import * as ToolHooks from '../src/index.ts'
 import { ADAPTER_SOURCE, bridgeCommand, installAdapter } from '../src/adapter.ts'
@@ -51,7 +49,24 @@ function fakeAgent(session: Session): Agent {
   return { id: session.id, session } as unknown as Agent
 }
 
-async function mount(cwd: string | undefined, config: ToolHooks.Config = {}, supervision?: 'supervised' | 'unsupervised'): Promise<{
+/** The executor marker the hook tools wait for. */
+class HookExecutorStub extends Service {
+  constructor(ctx: Context) {
+    super(ctx, 'hookExecutor')
+  }
+}
+
+/**
+ * Mount the hook tools over a real session. The session is pinned supervised
+ * unless a supervision service or `pinned = false` says otherwise, because
+ * every hook change needs a supervised session.
+ */
+async function mount(
+  cwd: string | undefined,
+  config: ToolHooks.Config = {},
+  supervision?: 'supervised' | 'unsupervised',
+  pinned = true,
+): Promise<{
   ctx: Context
   session: Session
   call: (tool: string, args: unknown, options?: { agent?: Agent }) => Promise<ToolExecutionResult>
@@ -62,11 +77,13 @@ async function mount(cwd: string | undefined, config: ToolHooks.Config = {}, sup
   await ctx.plugin(SystemPrompt)
   if (supervision !== undefined) await ctx.plugin(Supervision, { mode: supervision })
   await ctx.plugin(ToolRuntime)
+  await ctx.plugin(HookExecutorStub)
   await ctx.plugin(ToolHooks, config)
   let calls = 0
   const session = ctx.sessions.create(SessionId('caller'), {
     meta: { createdAt: 1, ...cwd === undefined ? {} : { cwd } },
   })
+  if (supervision === undefined && pinned) supervise(session)
   const agent = fakeAgent(session)
   return {
     ctx,
@@ -104,6 +121,7 @@ interface StoredGroup {
 
 interface StoredConfig {
   model?: string
+  hooks?: StoredConfig
   PreToolUse?: StoredGroup[]
   SessionStart?: StoredGroup[]
   Stop?: Array<{ hooks?: StoredHook[] }>
@@ -124,7 +142,7 @@ interface HookView {
 
 interface ListShape {
   session: { hooks: HookView[]; changeable: boolean }
-  workspace: { hooks: HookView[] }
+  workspace: { hooks: HookView[]; approved: boolean }
   global: { hooks: HookView[] }
 }
 
@@ -204,6 +222,7 @@ describe('hook_add at workspace scope', () => {
         managed: true,
       },
       effect: 'runs from the next matching event; an in-flight invocation is unaffected',
+      approved: true,
     })
     const raw = readConfig(cwd)
     const group = raw.PreToolUse?.[0]
@@ -307,18 +326,31 @@ describe('hook_add at session scope', () => {
     expect(readFileSync(homeHookAdapterPath(), 'utf8')).toBe(ADAPTER_SOURCE)
   })
 
-  it('rejects session changes without supervised mode, naming the alternatives', async () => {
+  it('rejects every scope without supervised mode, naming the system rule rather than a user decision', async () => {
     home()
-    const failClosed = await mount(workspace())
+    const failClosed = await mount(workspace(), {}, undefined, false)
     const closed = await failClosed.call('hook_add', ADD_ARGS)
-    expect(closed.isError).toBe(true)
-    expect(errorText(closed)).toContain('supervised')
-    const pinned = await mount(workspace())
+    expect(errorText(closed)).toBe('Error: blocked by the system: hooks can be added or removed only in a supervised session, and this one is unsupervised. This is a system rule, not a user decision: while no user is present, hooks stay fixed so they can constrain the agent. If the change matters, report it to the user in your final message')
+    const pinnedCwd = workspace()
+    const pinned = await mount(pinnedCwd)
     supervise(pinned.session, 'unsupervised')
-    const rejected = await pinned.call('hook_add', ADD_ARGS)
-    expect(rejected.isError).toBe(true)
-    const removeToo = await pinned.call('hook_remove', { name: 'ask-bash' })
-    expect(removeToo.isError).toBe(true)
+    for (const scope of ['session', 'workspace', 'global'] as const) {
+      const rejected = await pinned.call('hook_add', { ...WORKSPACE_ADD, scope })
+      expect(errorText(rejected), scope).toContain('blocked by the system')
+      const removed = await pinned.call('hook_remove', { name: 'ask-bash', scope })
+      expect(errorText(removed), scope).toContain('blocked by the system')
+    }
+    expect(existsSync(join(pinnedCwd, '.dsh/hooks/claude-code.json'))).toBe(false)
+    expect(existsSync(join(process.env.DSH_HOME as string, 'hooks/claude-code.json'))).toBe(false)
+  })
+
+  it('rejects a matcher on an event that no tool name or session source selects', async () => {
+    home()
+    const mounted = await mount(workspace())
+    for (const event of ['subagent_start', 'subagent_stop', 'prompt_submit', 'stop'] as const) {
+      const result = await mounted.call('hook_add', { ...ADD_ARGS, event, matcher: 'x' })
+      expect(errorText(result), event).toContain(`matcher applies only to pre_tool, post_tool, session_start — ${event}`)
+    }
   })
 
   it('allows session changes under a supervised supervision service and denies an unsupervised one', async () => {
@@ -387,18 +419,23 @@ describe('hook_list across scopes', () => {
     writeFileSync(join(cwd, '.dsh/hooks/claude-code.json'), JSON.stringify({
       hooks: { PreToolUse: [{ matcher: 'bash', hooks: [{ type: 'command', command: 'audit' }] }] },
     }), 'utf8')
-    const locked = await mount(cwd)
+    const locked = await mount(cwd, {}, 'unsupervised')
     const before = json(await locked.call('hook_list', {})) as ListShape
     expect(before).toEqual({
       session: { hooks: [], changeable: false },
-      workspace: { hooks: [{ name: 'pre_tool#1', event: 'pre_tool', matcher: 'bash', command: 'audit', managed: false }] },
+      workspace: { hooks: [{ name: 'pre_tool#1', event: 'pre_tool', matcher: 'bash', command: 'audit', managed: false }], approved: false },
       global: { hooks: [] },
     })
     supervise(locked.session)
+    const file = join(cwd, '.dsh/hooks/claude-code.json')
+    approveHookFile(process.env.DSH_HOME as string, file, readFileSync(file))
+    const approved = json(await locked.call('hook_list', {})) as ListShape
+    expect(approved.workspace.approved).toBe(true)
     await locked.call('hook_add', { name: 'ask-bash', event: 'pre_tool', command: ADD_ARGS.command })
     const after = json(await locked.call('hook_list', {})) as ListShape
     expect(after.session.changeable).toBe(true)
     expect(after.session.hooks).toEqual([{ name: 'ask-bash', event: 'pre_tool', command: ADD_ARGS.command, managed: true }])
+    expect(after.workspace.approved).toBe(true)
   })
 
   it('removes a workspace hook within its scope and reports unknown names per scope', async () => {
@@ -421,90 +458,56 @@ describe('hook_list across scopes', () => {
   })
 })
 
-describe('subagent inheritance', () => {
-  class FakeAgents extends Service {
-    private readonly entries = new Map<SessionId, Agent>()
-    constructor(ctx: Context) {
-      super(ctx, 'agents')
-    }
-    register(agent: Agent): void {
-      this.entries.set(agent.id, agent)
-    }
-    get(id: SessionId): Agent | undefined {
-      return this.entries.get(id)
-    }
-  }
+describe('file approval and the addressed workspace file', () => {
+  const NOTE = 'this hook file had changed since the user approved it, so none of its hooks run until the user approves the file with /hooks approve'
 
-  async function seeded(parent: Session, child: Session): Promise<void> {
-    const ctx = new Context()
-    activeContexts.push(ctx)
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(SystemPrompt)
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(ToolHooks)
-    await ctx.plugin(FakeAgents)
-    const parentAgent = fakeAgent(parent)
-    const childAgent = fakeAgent(child)
-    ;(ctx.get('agents') as unknown as FakeAgents).register(childAgent)
-    ctx.emit(scopeTarget(ctx as unknown as SubagentRuntime, parentAgent), 'subagent/start', {
-      runId: SubagentRunId('run-1'),
-      provider: 'inproc',
-      id: child.id,
-      local: false,
-    })
-  }
+  it('keeps a file the tools rewrote running only when it was approved or absent before the write', async () => {
+    const cwd = workspace()
+    const homeDir = home()
+    const mounted = await mount(cwd)
+    const file = join(cwd, '.dsh/hooks/claude-code.json')
+    const untouched = await mounted.call('hook_add', { name: 'first', event: 'pre_tool', command: ADD_ARGS.command, scope: 'workspace' })
+    expect((json(untouched) as { approved: boolean }).approved).toBe(true)
+    expect(readHookApprovals(homeDir).digests.has(file)).toBe(true)
 
-  function sessionWith(): Session {
-    home()
-    const session = Session.create(SessionId('parent'))
-    return session
-  }
+    // Content that reached the file by another path waits for the user, even after a later tool write.
+    writeFileSync(file, `${readFileSync(file, 'utf8').trimEnd().slice(0, -1)}, "x": 1}\n`)
+    const before = json(await mounted.call('hook_list', {})) as ListShape
+    expect(before.workspace.approved).toBe(false)
+    const added = json(await mounted.call('hook_add', { name: 'second', event: 'pre_tool', command: ADD_ARGS.command, scope: 'workspace' })) as { approved: boolean; note?: string }
+    expect(added).toEqual(expect.objectContaining({ scope: 'workspace', approved: false, note: NOTE }))
+    const removed = json(await mounted.call('hook_remove', { name: 'first', scope: 'workspace' })) as { approved: boolean; note?: string }
+    expect(removed).toEqual(expect.objectContaining({ approved: false, note: NOTE }))
+    const global = json(await mounted.call('hook_add', { name: 'g', event: 'pre_tool', command: ADD_ARGS.command, scope: 'global' })) as { approved: boolean }
+    expect(global.approved).toBe(true)
 
-  it('seeds a fresh child with the parent\'s folded session hooks once', async () => {
-    const parent = sessionWith()
-    parent.append('hook/config', { hooks: [{ name: 'ask-bash', event: 'pre_tool', command: 'ask' }] })
-    const child = Session.create(SessionId('child'))
-    await seeded(parent, child)
-    const last = child.events.at(-1)
-    expect(last?.type).toBe('hook/config')
-    if (last?.type === 'hook/config') {
-      expect(last.data.source).toBe('delegation')
-      expect(last.data.hooks).toEqual([{ name: 'ask-bash', event: 'pre_tool', command: 'ask' }])
-    }
+    approveHookFile(homeDir, file, readFileSync(file))
+    const after = json(await mounted.call('hook_add', { name: 'third', event: 'pre_tool', command: ADD_ARGS.command, scope: 'workspace' })) as { approved: boolean }
+    expect(after.approved).toBe(true)
+    expect(readHookApprovals(homeDir).digests.get(file)).toBeDefined()
   })
 
-  it('does not seed when the parent carries no session hooks, the child already has a set, or the child is unknown', async () => {
-    const emptyParent = sessionWith()
-    const freshChild = Session.create(SessionId('child'))
-    await seeded(emptyParent, freshChild)
-    expect(freshChild.events.some(event => event.type === 'hook/config')).toBe(false)
+  it('addresses the nearest existing workspace file up to the repository root', async () => {
+    const repo = workspace()
+    mkdirSync(join(repo, '.git'))
+    const nested = join(repo, 'packages', 'a')
+    mkdirSync(join(nested, '.dsh', 'hooks'), { recursive: true })
+    mkdirSync(join(repo, '.dsh', 'hooks'), { recursive: true })
+    const rootFile = join(repo, '.dsh/hooks/claude-code.json')
+    writeFileSync(rootFile, JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'root-foreign' }] }] } }), 'utf8')
+    home()
+    approveHookFile(process.env.DSH_HOME as string, rootFile, readFileSync(rootFile))
+    const mounted = await mount(nested)
 
-    const parent = sessionWith()
-    parent.append('hook/config', { hooks: [{ name: 'a', event: 'stop', command: 'c' }] })
-    const settled = Session.create(SessionId('child'))
-    settled.append('hook/config', { hooks: [] })
-    await seeded(parent, settled)
-    expect(settled.events.filter(event => event.type === 'hook/config')).toHaveLength(1)
-
-    const ctx = new Context()
-    activeContexts.push(ctx)
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(SystemPrompt)
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(ToolHooks)
-    ctx.emit(scopeTarget(ctx as unknown as SubagentRuntime, fakeAgent(parent)), 'subagent/start', {
-      runId: SubagentRunId('run-2'),
-      provider: 'inproc',
-      id: SessionId('ghost'),
-      local: false,
-    })
-    ctx.emit(scopeTarget(ctx as unknown as SubagentRuntime, undefined), 'subagent/start', {
-      runId: SubagentRunId('run-3'),
-      provider: 'inproc',
-      id: SessionId('ghost-2'),
-      local: false,
-    })
-    expect(parent.events.filter(event => event.type === 'hook/config')).toHaveLength(1)
+    const added = await mounted.call('hook_add', WORKSPACE_ADD)
+    expect((json(added) as { approved: boolean }).approved).toBe(true)
+    expect(readConfig(repo).hooks?.PreToolUse?.[0]?.name).toBe('ask-bash')
+    expect(existsSync(join(nested, '.dsh/hooks/claude-code.json'))).toBe(false)
+    const listed = json(await mounted.call('hook_list', {})) as ListShape
+    expect(listed.workspace.hooks.map(hook => hook.name)).toEqual(['ask-bash', 'stop#1'])
+    const removed = await mounted.call('hook_remove', { name: 'ask-bash', scope: 'workspace' })
+    expect((json(removed) as { approved: boolean }).approved).toBe(true)
+    expect(readConfig(repo).hooks?.PreToolUse).toBeUndefined()
   })
 })
 
@@ -669,6 +672,18 @@ describe('the adapter script', () => {
     expect(plain.stdout).toBe('session-observed')
     expect(runAdapter(['--run', ''], PAYLOAD).status).toBe(1)
     expect(runAdapter([], PAYLOAD).status).toBe(1)
+  })
+
+  it('hands the command the portable event name and passes other payloads through', () => {
+    const translated = runAdapter(['--run', 'cat'], PAYLOAD)
+    expect(translated.status).toBe(0)
+    expect(JSON.parse(translated.stdout)).toEqual({ hook_event_name: 'pre_tool', tool_name: 'bash', tool_input: { command: 'ls' } })
+    const sessionLayer = runAdapter(['--run', 'cat'], JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup' }))
+    expect((JSON.parse(sessionLayer.stdout) as { hook_event_name: string }).hook_event_name).toBe('session_start')
+    const dialectFree = runAdapter(['--run', 'cat'], JSON.stringify({ hook_event_name: 'Custom', x: 1 }))
+    expect(JSON.parse(dialectFree.stdout) as unknown).toEqual({ hook_event_name: 'Custom', x: 1 })
+    const plain = runAdapter(['--run', 'cat'], 'not json')
+    expect(plain.stdout).toBe('not json')
   })
 
   it('installs idempotently and quotes paths with spaces in the bridge command', () => {

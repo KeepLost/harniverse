@@ -100,9 +100,10 @@ function isAllowedChoice(value: unknown): value is AllowedChoice {
  *
  * - `'ask'` (the default) — delegate to the composed answerers; with none
  *   composed the chain falls through to the fail-closed `'unavailable'`.
- * - `'never'` — never prompt anyone: every ask resolves `'rejected'`
- *   deterministically. The strict headless stance (CI, unattended runs) and
- *   the policy whose outcome is knowable without asking.
+ * - `'never'` — never prompt anyone: every ask resolves the fail-closed
+ *   `'unavailable'` deterministically. The strict headless stance (CI,
+ *   unattended runs) and the policy whose outcome is knowable without asking.
+ *   `'rejected'` stays reserved for a person's decision, which this is not.
  */
 export type ApprovalPolicy = 'ask' | 'never'
 
@@ -298,7 +299,8 @@ export class ApprovalService extends Service {
   /** Append the audit pair of one request and settle on what the answerers decided. */
   private async settle(req: ApprovalRequest): Promise<ApprovalDecision> {
     const session = req.agent.session
-    if (this.ctx.get('supervision')?.allowsHumanInteraction(session) === false) return 'rejected'
+    // A system refusal, not a person's decision: `rejected` is reserved for a user's no.
+    if (this.ctx.get('supervision')?.allowsHumanInteraction(session) === false) return 'unavailable'
     if (!hasOpenTurn(session.events)) {
       throw new Error(
         'approval.request() outside an open turn: the approval/asked + approval/decided audit pair '
@@ -355,9 +357,10 @@ export class ApprovalService extends Service {
     // The 'never' policy is decided HERE, before any dispatch: a listener
     // registered with `prepend: true` after this service mounts would sit
     // ahead of any gate LISTENER, so a listener-shaped gate cannot keep the
-    // documented promise that 'never' rejects deterministically regardless
-    // of registration order — only the service's own request path can.
-    if (this.effectivePolicy(session) === 'never') return 'rejected'
+    // documented promise that 'never' refuses deterministically regardless
+    // of registration order — only the service's own request path can. It is
+    // a system refusal, so no user is reported as having decided it.
+    if (this.effectivePolicy(session) === 'never') return 'unavailable'
     // Enter the promise chain BEFORE dispatching: a listener that throws
     // SYNCHRONOUSLY (before its first await) must land in the same rejection
     // path as an async one — `Promise.resolve(call())` would let it escape

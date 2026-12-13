@@ -27,7 +27,7 @@ Do not wait in the same turn for user approval or asynchronous browser results. 
 | `cordis_inspect_query` | Confirm exact Service methods, Event modes, Builtins, Slots, tokens, or Tool schemas before writing code | Use it instead of calling a real Service from the Plugin; assume a Client query will finish without a responding page |
 | `cordis_inspect_self` | List current Plugins, inspect version pointers, or read exact Package source and runtime diagnostics | Fetch all source just to build a list; use it to modify or start a Plugin |
 | `cordis_define` | Create a Plugin's first version or append an immutable Package to an existing Plugin; let the user preview the code first | Expect define to execute `apply`, request approval, or update current |
-| `cordis_run` | Activate an exact Package; use `run` for first activation, restart, or rollback, and `update` to switch versions | Use `run` to switch versions implicitly; treat pending or starting as success |
+| `cordis_run` | Activate an exact Package; use `run` for the first activation or to restart the current Package, and `update` for any other Package | Use `run` to switch versions implicitly; treat pending or starting as success |
 | `cordis_stop` | Pause current effects while preserving Packages, grants, and version pointers for later use | Use stop to mean permanent deletion |
 | `cordis_undefine` | Permanently remove a Plugin and all of its Packages and clear historical business views | Call it while rollback, inspection, or restart is still needed |
 
@@ -383,7 +383,7 @@ Choose the `cordis_run` mode as follows:
 | Update failed | `nextPackageId` | `update` to retry |
 | Update failed | `currentPackageId` | `run` to roll back |
 
-An unauthorized Client Package returns `awaiting-approval`. A single check mark authorizes only the current Package; double check marks authorize future versions of the same Plugin. A grant remains after a technical runtime failure. An authorized Package returns `starting` and completes asynchronously in the browser.
+An unauthorized Client Package returns `awaiting-approval`. A single check mark authorizes only the current Package; double check marks authorize future versions of the same Plugin. A grant remains after a technical runtime failure. A Package without a Client half returns `running` at once. An authorized Client Package returns `starting` and completes asynchronously in the browser.
 
 After a technical failure:
 

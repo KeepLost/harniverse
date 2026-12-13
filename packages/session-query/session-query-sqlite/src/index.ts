@@ -31,6 +31,7 @@ import type {
   SessionEventSearchRequest,
   SessionFindHit,
   SessionFindRequest,
+  SessionMatchMode,
   SessionSearchExecContext,
   SessionSearchHit,
   SessionSearchCursor as SessionSearchCursorValue,
@@ -695,13 +696,14 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     persistenceBinding: PersistenceBinding,
   ): SearchRow[] {
     const terms = this._indexedQueryTerms(request.query)
-    const selected = selectedDocumentsSql(terms.length)
+    const match = request.match ?? 'all'
+    const selected = selectedDocumentsSql(terms.length, match)
     const sessionWhere = buildSessionWhere(request.sessionFilters)
     const eventWhere = buildEventWhere(request.eventFilters)
     assertFts5OuterPredicateCount(sessionWhere.predicateCount + eventWhere.predicateCount)
     const where = [sessionWhere.sql, eventWhere.sql].filter(Boolean).join(' AND ')
     const bindings = [
-      ...selectedDocumentsParams(request.query, terms, persistenceBinding.service !== undefined),
+      ...selectedDocumentsParams(request.query, terms, persistenceBinding.service !== undefined, match),
       ...sessionWhere.params,
       ...eventWhere.params,
       request.limit + 1,
@@ -710,6 +712,9 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     assertPortableBindingCount(bindings.length)
     // The browser fixture mirrors these rank keys in
     // `packages/client/connection/src/client/fixture.ts`; update both together.
+    // `match: any` leads with the distinct-term count, which is constant
+    // under the default and so leaves the mirrored ordering unchanged.
+    const distinct = match === 'any' ? 'term_count DESC, ' : ''
     return this._requireDb().prepare(`
       ${selected.sql},
       filtered AS (
@@ -718,13 +723,13 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
       ranked AS (
         SELECT *, ROW_NUMBER() OVER (
           PARTITION BY session_id
-          ORDER BY match_count DESC, document_length ASC, time DESC, seq DESC
+          ORDER BY ${distinct}match_count DESC, document_length ASC, time DESC, seq DESC
         ) AS event_rank
         FROM filtered
       )
       SELECT * FROM ranked
       WHERE event_rank = 1
-      ORDER BY match_count DESC, document_length ASC, time DESC, session_id ASC, seq DESC
+      ORDER BY ${distinct}match_count DESC, document_length ASC, time DESC, session_id ASC, seq DESC
       LIMIT ? OFFSET ?
     `).all(...bindings) as unknown as SearchRow[]
   }
@@ -782,12 +787,13 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     persistenceBinding: PersistenceBinding,
   ): SearchRow[] {
     const terms = this._indexedQueryTerms(request.query)
-    const selected = selectedDocumentsSql(terms.length)
+    const match = request.match ?? 'all'
+    const selected = selectedDocumentsSql(terms.length, match)
     const eventWhere = buildEventWhere(request.filters)
     assertFts5OuterPredicateCount(1 + eventWhere.predicateCount)
     const where = ['session_id = ?', eventWhere.sql].filter(Boolean).join(' AND ')
     const bindings = [
-      ...selectedDocumentsParams(request.query, terms, persistenceBinding.service !== undefined),
+      ...selectedDocumentsParams(request.query, terms, persistenceBinding.service !== undefined, match),
       request.sessionId,
       ...eventWhere.params,
       request.limit + 1,
@@ -798,7 +804,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
       ${selected.sql}
       SELECT * FROM matched
       WHERE ${where}
-      ORDER BY match_count DESC, document_length ASC, time DESC, seq DESC
+      ORDER BY ${match === 'any' ? 'term_count DESC, ' : ''}match_count DESC, document_length ASC, time DESC, seq DESC
       LIMIT ? OFFSET ?
     `).all(...bindings) as unknown as SearchRow[]
   }
@@ -1076,17 +1082,21 @@ function selectedFindSql(
  * two counts stay comparable because both come from the same raw measure.
  * Snippets project the stored source prose, never the folded index text.
  * @param termCount - indexed query terms bound to the instance counters.
+ * @param match - `any` also counts the distinct matched terms, the rank key that orders partial matches.
  * @returns SQL prelude ending in the `matched` selection.
  */
-function selectedDocumentsSql(termCount: number): { sql: string } {
+function selectedDocumentsSql(termCount: number, match: SessionMatchMode): { sql: string } {
   const terms = termCount === 0
     ? 'WHERE 0'
     : `WHERE term IN (${Array.from({ length: termCount }, () => '?').join(', ')})`
+  const distinct = match === 'any' ? ', COUNT(DISTINCT term) AS term_count' : ''
+  const persistedTerms = match === 'any' ? 'COALESCE(persisted_counts.term_count, 0) AS term_count,' : ''
+  const liveTerms = match === 'any' ? 'COALESCE(live_counts.term_count, 0) AS term_count,' : ''
   return {
     sql: `WITH persisted_counts AS (
-      SELECT doc AS rid, COUNT(*) AS match_count FROM persisted_docs_vocab ${terms} GROUP BY doc
+      SELECT doc AS rid, COUNT(*) AS match_count${distinct} FROM persisted_docs_vocab ${terms} GROUP BY doc
     ), live_counts AS (
-      SELECT doc AS rid, COUNT(*) AS match_count FROM temp.live_docs_vocab ${terms} GROUP BY doc
+      SELECT doc AS rid, COUNT(*) AS match_count${distinct} FROM temp.live_docs_vocab ${terms} GROUP BY doc
     ), matched AS (
       SELECT
         pd.session_id AS session_id,
@@ -1105,6 +1115,7 @@ function selectedDocumentsSql(termCount: number): { sql: string } {
         pd.surface AS surface,
         COALESCE(pd.raw_text, pd.text) AS body,
         persisted_counts.match_count AS match_count,
+        ${persistedTerms}
         CAST(pd.codepoint_length AS INTEGER) AS document_length
       FROM persisted_docs AS pd
       JOIN persisted_sessions AS ps ON ps.id = pd.session_id
@@ -1130,6 +1141,7 @@ function selectedDocumentsSql(termCount: number): { sql: string } {
         ld.surface AS surface,
         COALESCE(ld.raw_text, ld.text) AS body,
         live_counts.match_count AS match_count,
+        ${liveTerms}
         CAST(ld.codepoint_length AS INTEGER) AS document_length
       FROM temp.live_docs AS ld
       JOIN temp.live_sessions AS ls ON ls.id = ld.session_id
@@ -1143,8 +1155,9 @@ function selectedDocumentsParams(
   query: string,
   terms: readonly string[],
   persistenceVisible: boolean,
+  match: SessionMatchMode,
 ): Array<string | number> {
-  const expression = quoteFtsData(ngramFtsText(query))
+  const expression = quoteFtsData(ngramFtsText(query), match)
   const visible = persistenceVisible ? 1 : 0
   return [
     ...terms,

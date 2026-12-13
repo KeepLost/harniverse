@@ -5,6 +5,7 @@
   - option "export Download this Session log as a ZIP archive"
   - option "feedback record feedback about this session"
   - option "goal set or view the goal for a long-running task"
+  - option "hooks List hook files, or approve the workspace hooks with \"approve\""
   - option "permission Switch the permission preset (sandbox mode + approval policy)"
   - option "plan Enter or leave plan mode"
   - option "reset Start a fresh context; prior history stays searchable"

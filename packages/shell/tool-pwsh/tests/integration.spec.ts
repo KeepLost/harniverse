@@ -69,6 +69,7 @@ describe.skipIf(!hasPwsh)('pwsh tool over the real pwsh executor', () => {
   })
 
   afterEach(async () => {
+    await ctx.fiber.dispose()
     await rm(dir, { recursive: true, force: true })
   })
 
@@ -100,18 +101,85 @@ describe.skipIf(!hasPwsh)('pwsh tool over the real pwsh executor', () => {
     expect(lf(text(result))).toBe('hello pwsh\n')
   })
 
-  it('a per-call timeout kills the run and reports the timed-out marker, not an error', async () => {
-    const result = await call('pwsh', {
-      command: 'Start-Sleep -Seconds 60',
-      description: 'sleep forever',
-      timeoutMs: 100,
-    }, agent())
-    expect(result.isError).toBe(false)
-    if (result.isError) throw new Error('expected a timed-out foreground result')
-    expect(result.value).toMatchObject({ kind: 'foreground', timedOut: true, aborted: false })
-    // Windows reports the forced termination as exit 1 without a signal;
-    // POSIX reports SIGTERM — the timeout marker is the stable fact.
-    expect(lf(text(result))).toContain('[timed out after 100ms]')
+  it('an explicit per-call timeout promotes to a background pwsh job that settles through job_output', async () => {
+    const started = await call('pwsh', {
+      command: 'Start-Sleep -Milliseconds 300; Write-Output promoted-done',
+      description: 'sleep past the tool timeout',
+      timeoutMs: 80,
+    })
+    expect(started.isError).toBe(false)
+    if (started.isError) throw new Error('expected timeout-background pwsh result')
+    expect(started.value).toEqual({ kind: 'timeout-background', jobId: 'pwsh-1', timeoutMs: 80 })
+    expect(text(started)).toBe('timed out after 80ms; the command keeps running as background job pwsh-1')
+
+    const deadline = Date.now() + 10_000
+    let output = ''
+    while (Date.now() < deadline) {
+      const read = await call('job_output', { job_id: 'pwsh-1' })
+      output += lf(text(read))
+      if (output.includes('promoted-done') && output.includes('[status: completed, exit code: 0]')) break
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+    expect(output).toContain('promoted-done')
+    expect(output).toContain('[status: completed, exit code: 0]')
+  })
+
+  it('an omitted timeout kills at the executor default with the timed-out marker', async () => {
+    const localCtx = new Context()
+    try {
+      await localCtx.plugin(SystemPrompt)
+      await localCtx.plugin(ToolRuntime)
+      await localCtx.plugin(LocalJobRegistry)
+      await localCtx.plugin(ToolTasks)
+      await localCtx.plugin(LocalSubprocessRuntime)
+      await localCtx.plugin(BashEnvPlugin)
+      await localCtx.plugin(PwshLocalExecutor, { timeoutMs: 100, graceMs: 200 })
+      await localCtx.plugin(ToolPwsh)
+      const result = await localCtx.tools.execute({
+        signal: testToolSignal,
+        callId: CallId(`it-${++callCounter}`),
+        name: 'pwsh',
+        arguments: { command: 'Start-Sleep -Seconds 60', description: 'sleep past default' },
+        agent: agent() as never,
+      })
+      expect(result.isError).toBe(false)
+      if (result.isError) throw new Error('expected a timed-out foreground result')
+      expect(result.value).toMatchObject({ kind: 'foreground', timedOut: true, aborted: false })
+      expect(lf(text(result))).toContain('[timed out after 100ms]')
+    } finally {
+      await localCtx.fiber.dispose()
+    }
+  })
+
+  it('kills on explicit timeout when promoteOnTimeout is false or no job runtime is mounted', async () => {
+    for (const withJobs of [true, false]) {
+      const localCtx = new Context()
+      try {
+        await localCtx.plugin(SystemPrompt)
+        await localCtx.plugin(ToolRuntime)
+        if (withJobs) {
+          await localCtx.plugin(LocalJobRegistry)
+          await localCtx.plugin(ToolTasks)
+        }
+        await localCtx.plugin(LocalSubprocessRuntime)
+        await localCtx.plugin(BashEnvPlugin)
+        await localCtx.plugin(PwshLocalExecutor, { timeoutMs: 20_000, graceMs: 200 })
+        await localCtx.plugin(ToolPwsh, withJobs ? { promoteOnTimeout: false } : {})
+        const result = await localCtx.tools.execute({
+          signal: testToolSignal,
+          callId: CallId(`it-${++callCounter}`),
+          name: 'pwsh',
+          arguments: { command: 'Start-Sleep -Seconds 60', description: 'sleep forever', timeoutMs: 100 },
+          agent: agent() as never,
+        })
+        expect(result.isError).toBe(false)
+        if (result.isError) throw new Error('expected a timed-out foreground result')
+        expect(result.value).toMatchObject({ kind: 'foreground', timedOut: true, aborted: false })
+        expect(lf(text(result))).toContain('[timed out after 100ms]')
+      } finally {
+        await localCtx.fiber.dispose()
+      }
+    }
   })
 
   it('an upstream cancellation aborts the run', async () => {

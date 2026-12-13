@@ -141,7 +141,7 @@ describe('Agent Profile composition recipes', () => {
     expect(filesystem?.members?.every(member => member.defaultVisible)).toBe(true)
     const delegation = catalog.descriptors.find(entry => entry.id === 'plugin:delegation')
     expect(delegation?.members?.filter(member => member.defaultVisible).map(member => member.name)).toEqual(expect.arrayContaining([
-      'subagent', 'child_profile_define', 'child_profile_list',
+      'subagent', 'subagent_profile_define', 'subagent_profile_list',
     ]))
     const persona = catalog.descriptors.find(entry => entry.id === 'plugin:persona')
     expect(persona).toMatchObject({ manageable: true, selectionManageable: false })
@@ -276,7 +276,7 @@ describe('Agent Profile composition recipes', () => {
         memberSelection: 'custom',
         memberEntries: descriptor.members.map(member => ({
           ...member,
-          visible: member.name === 'subagent' || member.name === 'child_profile_list',
+          visible: member.name === 'subagent' || member.name === 'subagent_profile_list',
         })),
       }
     })
@@ -336,7 +336,7 @@ describe('Agent Profile composition recipes', () => {
     const delegation = catalog.descriptors.find(descriptor => descriptor.id === 'plugin:delegation')
     // The model-facing name is the configured one, not the plugin default.
     expect(delegation?.members?.map(member => member.name))
-      .toEqual(['handoff', 'child_profile_define', 'child_profile_list'])
+      .toEqual(['handoff', 'subagent_profile_define', 'subagent_profile_list'])
     expect(catalog.descriptors.find(descriptor => descriptor.id === 'plugin:skill-filesystem')?.defaultLoaded)
       .toBe(false)
   })
@@ -365,7 +365,7 @@ describe('Agent Profile composition recipes', () => {
     '- id: delegation',
     "  name: '@deepseek-ai/dsh-tool-subagent'",
     '  config:',
-    '    toolName: child_profile_define',
+    '    toolName: subagent_profile_define',
     '    enableChildProfileDefine: true',
     '',
   ].join('\n')

@@ -63,6 +63,7 @@ A keyless real-stack integration drives the fixed script through the actual work
 - The workspace becomes authoritative cross-round memory, so workers must inspect and verify it rather than trusting a narrative handoff.
 - A generous round ceiling permits substantial autonomous work, while deployment config still bounds child count and every handoff remains size-limited.
 - Provider routing and a lowerable per-run child ceiling become explicit workflow start concerns without expanding the script or ordinary workflow tool set.
+- No Agent preset mounts the tool: the [tool diet](../simplification/2026-12-11-tool-diet-session-search-and-compaction-outline.md) records the move and the `workflow` guidance that covers a requested Ralph loop. The base and standalone headless compositions still load it.
 
 ## Known limitations and deferred work
 

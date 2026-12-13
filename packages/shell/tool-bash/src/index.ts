@@ -23,7 +23,7 @@ import type { SandboxExecutionPolicy, SandboxMode } from '@deepseek-ai/dsh-sandb
 import { ESCALATION_TARGETS, approveEscalation, canonicalPath, normalizeRedundantEscalation, validateEscalationArgs } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import { DSH_ENV_PREFIX, defaultShellName } from '@deepseek-ai/dsh-shell'
-import type { ShellRunResult } from '@deepseek-ai/dsh-shell'
+import type { ShellBackendSelection, ShellExecutor, ShellRunResult, ShellTimeoutLimits } from '@deepseek-ai/dsh-shell'
 import { effectiveCwd } from '@deepseek-ai/dsh-working-directory'
 import { processJob } from './background.ts'
 import { runPromotableForeground } from './promotable.ts'
@@ -113,10 +113,60 @@ function validateBashArgs(args: BashToolArgs, advertised: AdvertisedArgs): void 
   validateEscalationArgs(args.sandbox_permissions, justification)
 }
 
-function bashDescription(backgroundEnabled: boolean, escalationModes: readonly SandboxMode[]): string {
+/**
+ * The live timeout limits an executor reports, or `undefined` for a stand-in executor that carries no such member.
+ * @param executor - the executor serving this tool's requests.
+ * @param family - the shell family this tool drives.
+ * @returns the live default and maximum timeout in milliseconds, when reported.
+ */
+function reportedLimits(executor: ShellExecutor, family: ShellBackendSelection): ShellTimeoutLimits | undefined {
+  return (executor as Partial<ShellExecutor>).timeoutLimits?.(family)
+}
+
+function timeoutMsDescription(
+  limits: ShellTimeoutLimits | undefined,
+  promoteOnTimeout: boolean,
+  backgroundEnabled: boolean,
+): string {
+  const bounds = limits !== undefined
+    ? `Foreground timeout in milliseconds (defaults to ${limits.defaultMs} ms; at most ${limits.maxMs} ms; higher values are capped).`
+    : 'Foreground timeout in milliseconds (uses the executor\'s configured default and maximum; higher values are capped).'
+  const expiry = promoteOnTimeout
+    ? ' Without timeoutMs, the command is killed at the default limit and the result reports a timeout; with an explicit timeoutMs, the command is not killed on expiry — it keeps running as a background job and the call returns its job id (collect with job_output, stop with job_kill).'
+    : ' On expiry, whether timeoutMs is omitted or explicit, the command is killed and the result reports a timeout.'
+  const maxRef = limits !== undefined ? `${limits.maxMs} ms` : 'the configured maximum'
+  const control = backgroundEnabled
+    ? ` Pass any positive number up to ${maxRef} for a custom limit, or set run_in_background: true for no limit.`
+    : ` Pass any positive number up to ${maxRef} for a custom limit.`
+  return bounds + expiry + control
+}
+
+function timeoutGuidance(
+  limits: ShellTimeoutLimits | undefined,
+  promoteOnTimeout: boolean,
+  backgroundEnabled: boolean,
+): string {
+  const bounds = limits !== undefined
+    ? `Foreground calls default to ${limits.defaultMs} ms and accept any positive \`timeoutMs\` up to ${limits.maxMs} ms (higher values are capped). `
+    : 'Foreground calls use the executor\'s configured default timeout and accept any positive `timeoutMs` up to its configured maximum (higher values are capped). '
+  const expiry = promoteOnTimeout
+    ? 'Without `timeoutMs`, a command that exceeds the default limit is killed and the result reports a timeout; with an explicit `timeoutMs`, an expired command is not killed — it keeps running as a background job and the call returns its job id (collect with `job_output`, stop with `job_kill`). '
+    : 'On expiry, whether `timeoutMs` is omitted or explicit, the command is killed and the result reports a timeout. '
   const background = backgroundEnabled
-    ? 'Set `run_in_background: true` for long-running commands: the call returns a job id immediately; read its output with `job_output` and stop it with `job_kill`.'
+    ? 'Set `run_in_background: true` for long-running commands with no timeout limit: the call returns a job id immediately; read its output with `job_output` and stop it with `job_kill`.'
     : 'Background execution is not available; long-running commands must finish within the timeout.'
+  return bounds + expiry + background
+}
+
+function bashDescription(
+  backgroundEnabled: boolean,
+  escalationModes: readonly SandboxMode[],
+  limits: ShellTimeoutLimits | undefined,
+  promoteOnTimeout: boolean,
+): string {
+  const omitTimeout = limits !== undefined
+    ? `\`timeoutMs\` only for commands expected to finish within the ${limits.defaultMs} ms default; never send empty-string placeholders. `
+    : '`timeoutMs` only for commands expected to finish within the executor\'s configured default timeout; never send empty-string placeholders. '
   // The executor runs the platform's default POSIX shell: zsh on macOS, bash elsewhere.
   const shellName = defaultShellName()
   const base = `Execute a ${shellName} command (\`${shellName} -c\`) and return its stdout/stderr. `
@@ -124,14 +174,14 @@ function bashDescription(backgroundEnabled: boolean, escalationModes: readonly S
     + 'pass `workdir` instead of using `cd`. Use the smallest valid argument object: send required fields and only optional fields that change this call; '
     + 'omit `workdir` for the session workspace, '
     + (backgroundEnabled ? '`run_in_background` for foreground calls, and ' : '')
-    + '`timeoutMs` when the default is sufficient; never send empty-string placeholders. '
+    + omitTimeout
     + 'Non-zero exits are reported as `[exit code: N]`. '
     + `Current harness environment facts are exposed through managed \`$${DSH_ENV_PREFIX}*\` variables; inspect them when needed. `
     + 'Commands may run under a file sandbox; a blocked file operation is reported as `[sandbox: file access denied under <mode> mode]` — a policy denial, not a bug in the command; do not retry another way. '
     + 'Long output is truncated to its tail; the full output is saved to a file whose path is reported when available. '
     + 'Before any delete or move, verify that the resolved absolute target path is the intended one; never run it against a computed path you have not checked. '
     + 'An unset variable expands to an empty string, so guard variables in such paths with `${VAR:?}`. '
-    + background
+    + timeoutGuidance(limits, promoteOnTimeout, backgroundEnabled)
   if (escalationModes.length === 0) return base
   return base + ' Attempting a command the sandbox may deny is safe and expected: run it and read the '
     + 'marker rather than assuming the denial. When a command is denied and a wider mode would let it '
@@ -251,6 +301,8 @@ interface GovernorCollaborator {
 
 export function apply(ctx: Context, config: Config = {}): void {
   const backgroundEnabled = config.enableRunInBackground ?? true
+  const promoteOnTimeout = config.promoteOnTimeout !== false
+  const timeoutLimits = reportedLimits(ctx.shell, 'bash')
   const defaultMode = ctx.shell.sandboxMode
   const escalationModes: readonly SandboxMode[] = defaultMode === undefined ? [] : ESCALATION_TARGETS
   const sandboxPolicy: SandboxPolicyService | undefined = defaultMode === undefined ? undefined : ctx.get('sandboxPolicy')
@@ -304,7 +356,7 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   ctx.tools.register(defineTool({
     name: 'bash',
-    description: bashDescription(backgroundEnabled, escalationModes),
+    description: bashDescription(backgroundEnabled, escalationModes, timeoutLimits, promoteOnTimeout),
     parameters: {
       command: { type: 'string', required: true, description: 'The bash command to execute.' },
       description: {
@@ -314,7 +366,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           + '5-10 words (shown in the UI). Examples: "ls" → "List files in current directory"; '
           + '"git status" → "Show working tree status"; "npm install" → "Install package dependencies".',
       },
-      timeoutMs: { type: 'number', description: 'Timeout in milliseconds. The executor applies its configured default and cap; on expiry the command keeps running as a background job and this call returns its job id (unless promoteOnTimeout is disabled, which kills it).' },
+      timeoutMs: { type: 'number', description: timeoutMsDescription(timeoutLimits, promoteOnTimeout, backgroundEnabled) },
       workdir: { type: 'string', description: 'Working directory for this command. Defaults to the session workspace; a relative path is resolved against it.' },
       ...backgroundEnabled ? {
         run_in_background: { type: 'boolean' as const, description: 'Run in the background and return a job id immediately (collect with job_output, stop with job_kill). No timeout applies.' },

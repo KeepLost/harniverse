@@ -62,6 +62,7 @@ English | [中文](2026-09-15-session-search-cjk-and-merged-scopes.zh.md)
 - One fewer tool; guidance reads as a selection path rather than a capability inventory; compacted-turn searchability is stated where the model looks.
 - Per-search latency for unchanged live sessions drops from full-log processing to milliseconds; changed sessions still pay one full observation per change, and FTS row rewrites remain proportional to the changed session.
 - Token cost: shared prompt section is comparable in length to the previous text; `session_search`'s description grew by one sentence.
+- `session_find` is no longer a tool: the [tool diet](../simplification/2026-12-11-tool-diet-session-search-and-compaction-outline.md) folds title discovery into `session_search`, adds a ranked partial-match pass for a multi-term query that nothing satisfies, and folds identifier humps on both sides of the index beside the CJK bigrams.
 
 ## Verification
 

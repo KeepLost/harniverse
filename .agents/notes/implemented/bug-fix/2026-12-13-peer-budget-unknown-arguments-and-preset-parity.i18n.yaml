@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-peer-budget-unknown-arguments-and-preset-parity.md
+2026-12-13-peer-budget-unknown-arguments-and-preset-parity.md: dfdb2932d040f1ee529b1bfd649a9c5110b1fb7b
+2026-12-13-peer-budget-unknown-arguments-and-preset-parity.zh.md: 088d8e184132cc0450baf82ab0abab27c8c83fca

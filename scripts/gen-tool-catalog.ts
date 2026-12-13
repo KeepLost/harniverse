@@ -23,6 +23,8 @@ import SchedulerService from '@deepseek-ai/dsh-scheduler'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SqliteSessionQueryEngine from '@deepseek-ai/dsh-session-query-sqlite'
 import GoalService from '@deepseek-ai/dsh-goal'
+import GovernorService from '@deepseek-ai/dsh-governor'
+import * as GovernorTool from '@deepseek-ai/dsh-governor/tool'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { type Config as ToolsConfig } from '@deepseek-ai/dsh-tools'
 import LocalBashExecutor from '@deepseek-ai/dsh-bash-local'
@@ -40,11 +42,12 @@ import * as WebFetchLocal from '@deepseek-ai/dsh-web-fetch-http'
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
 import type { SubagentProvider, SubagentReportDelivery } from '@deepseek-ai/dsh-subagent'
 import * as ToolSubagentControl from '@deepseek-ai/dsh-tool-subagent-control'
-import * as ToolSubagentListAgents from '@deepseek-ai/dsh-tool-subagent-control/list-agents'
 import * as ToolSubagentReport from '@deepseek-ai/dsh-tool-subagent-report'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
 import * as SkillFileSystem from '@deepseek-ai/dsh-skill-filesystem'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
+import QueueService from '@deepseek-ai/dsh-queue'
+import * as QueueTool from '@deepseek-ai/dsh-queue/tool'
 import * as ToolAskUser from '@deepseek-ai/dsh-tool-ask-user'
 import * as ToolBash from '@deepseek-ai/dsh-tool-bash'
 import * as ToolPwsh from '@deepseek-ai/dsh-tool-pwsh'
@@ -62,6 +65,7 @@ import * as ToolScheduler from '@deepseek-ai/dsh-tool-scheduler'
 import Lsp from '@deepseek-ai/dsh-lsp'
 import * as ToolLsp from '@deepseek-ai/dsh-tool-lsp'
 import * as ToolSkill from '@deepseek-ai/dsh-tool-skill'
+import { HookExecutor } from '@deepseek-ai/dsh-hook-protocol'
 import * as ToolHooks from '@deepseek-ai/dsh-tool-hooks'
 import * as ToolSessionQuery from '@deepseek-ai/dsh-tool-session-query'
 import SessionDelivery, {
@@ -74,9 +78,8 @@ import SessionDelivery, {
 } from '@deepseek-ai/dsh-session-delivery'
 import * as ToolSessionDelivery from '@deepseek-ai/dsh-tool-session-delivery'
 import * as ToolTasks from '@deepseek-ai/dsh-tool-jobs'
-import { Context, Service } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import * as ToolTodo from '@deepseek-ai/dsh-tool-todo'
-import * as ToolWorktree from '@deepseek-ai/dsh-tool-worktree'
 import * as ToolPresent from '@deepseek-ai/dsh-tool-present'
 import * as ToolResultArtifacts from '@deepseek-ai/dsh-tool-result-artifacts'
 import CompactionEngine from '@deepseek-ai/dsh-compaction'
@@ -193,6 +196,32 @@ function registerCatalogSubagentProvider(ctx: Context, name: string): void {
   ctx.subagents.registerProvider(provider)
 }
 
+/** Agent registry face the storage-backed host services inject at boot; never queried during schema harvest. */
+const catalogAgents = {
+  get: () => undefined,
+  roots: () => [],
+  list: () => [],
+  isOwnedBy: () => false,
+  create: () => Promise.reject(new Error('unused')),
+  resume: () => Promise.reject(new Error('unused')),
+  closeIfIdle: () => Promise.resolve('busy' as const),
+}
+
+/**
+ * Boot the JSON-backed storage domain the scheduler, governor, and queue
+ * services open at boot.
+ * @param ctx - catalog context owning the temporary store.
+ * @param label - temp-directory label.
+ */
+async function mountCatalogStorageDomain(ctx: Context, label: string): Promise<void> {
+  const root = await mkdtemp(join(tmpdir(), `dsh-tool-catalog-${label}-`))
+  ctx.effect(() => () => { void rm(root, { recursive: true, force: true }) })
+  await ctx.plugin(SessionStore)
+  await ctx.plugin(Storage)
+  await ctx.plugin(StorageJson, { root })
+  await ctx.plugin(StorageDomain, { backend: 'json' })
+}
+
 /** Minted child-scope keys for packages whose tools are never global. */
 const catalogChildScopes = new WeakMap<Context, Agent>()
 
@@ -265,17 +294,6 @@ export interface ToolPackage {
  * `packages/`). Ordered by package name (the render order); the completeness
  * guard proves it is exhaustive against the on-disk glob.
  */
-
-/** Schema-mount stub: satisfies the worktree seam without executing git. */
-class CatalogWorktrees extends Service {
-  constructor(ctx: Context) {
-    super(ctx, 'worktrees')
-  }
-
-  create(): Promise<{ path: string; branch: string; baseCommit: string; repositoryRoot: string }> {
-    return Promise.resolve({ path: '', branch: '', baseCommit: '', repositoryRoot: '' })
-  }
-}
 
 const TOOL_PACKAGES: ToolPackage[] = [
   {
@@ -474,21 +492,8 @@ const TOOL_PACKAGES: ToolPackage[] = [
     requires: ['ctx.tools', 'ctx.scheduler (web-app bundle)', 'a calling Agent in an open turn'],
     writes: ['tool/call', 'schedule store create or delete', 'tool/result'],
     async mount(ctx) {
-      const root = await mkdtemp(join(tmpdir(), 'dsh-tool-catalog-scheduler-'))
-      ctx.effect(() => () => { void rm(root, { recursive: true, force: true }) })
-      await ctx.plugin(SessionStore)
-      await ctx.plugin(Storage)
-      await ctx.plugin(StorageJson, { root })
-      await ctx.plugin(StorageDomain, { backend: 'json' })
-      ctx.provide('agents', {
-        get: () => undefined,
-        roots: () => [],
-        list: () => [],
-        isOwnedBy: () => false,
-        create: () => Promise.reject(new Error('unused')),
-        resume: () => Promise.reject(new Error('unused')),
-        closeIfIdle: () => Promise.resolve('busy' as const),
-      })
+      await mountCatalogStorageDomain(ctx, 'scheduler')
+      ctx.provide('agents', catalogAgents)
       await ctx.plugin(SchedulerService)
       await ctx.plugin(ToolScheduler)
     },
@@ -497,6 +502,39 @@ const TOOL_PACKAGES: ToolPackage[] = [
       + 'create takes exactly one of run_at/after_minutes with an optional every_minutes recurrence (minimum 5 minutes); '
       + 'list, update, and delete filter by the calling session\'s ownership; update edits prompt and pause/resume status only '
       + '(rule and target rebinding stay human-only in the management view).',
+  },
+  {
+    pkg: '@deepseek-ai/dsh-governor/tool',
+    dir: 'governor',
+    source: 'packages/monitor/governor/src/tool.ts',
+    requires: ['ctx.tools', 'ctx.governor (web-app bundle)', 'a calling Agent'],
+    writes: ['tool/call', 'tool/result', 'the calling session\'s memory quota'],
+    async mount(ctx) {
+      await mountCatalogStorageDomain(ctx, 'governor')
+      ctx.provide('agents', catalogAgents)
+      await ctx.plugin(GovernorService)
+      await ctx.plugin(GovernorTool)
+    },
+    note:
+      'Preset-scoped like dsh-tool-scheduler: the governor service stays on the host plane and this row decides agent visibility, '
+      + 'so a composition without the governor leaves the row pending. `resource_quota` reads or negotiates the memory quota of the calling session only.',
+  },
+  {
+    pkg: '@deepseek-ai/dsh-queue/tool',
+    dir: 'queue',
+    source: 'packages/queue/queue/src/tool.ts',
+    requires: ['ctx.tools', 'ctx.queue (web-app bundle)'],
+    writes: ['tool/call', 'tool/result', 'queue topics, messages, and the calling session\'s subscriptions'],
+    async mount(ctx) {
+      await mountCatalogStorageDomain(ctx, 'queue')
+      ctx.provide('agents', catalogAgents)
+      ctx.provide('workspaceRegistry', { archivedSessionIds: [], pendingSessionDeletionIds: [] })
+      await ctx.plugin(QueueService)
+      await ctx.plugin(QueueTool)
+    },
+    note:
+      'Preset-scoped like dsh-tool-scheduler: the queue service stays on the host plane and this row decides agent visibility. '
+      + 'A subscription belongs to the calling session only.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-lsp',
@@ -586,13 +624,14 @@ const TOOL_PACKAGES: ToolPackage[] = [
     pkg: '@deepseek-ai/dsh-tool-hooks',
     dir: 'tool-hooks',
     source: 'packages/hooks/tool-hooks/src/index.ts',
-    requires: ['ctx.tools', 'a calling Agent for the session workspace'],
+    requires: ['ctx.tools', 'ctx.hookExecutor (published by @deepseek-ai/dsh-hooks-claude-code)', 'a calling Agent for the session workspace'],
     writes: ['tool/call', 'tool/result'],
     async mount(ctx) {
+      await ctx.plugin(HookExecutor, 'claude-code')
       await ctx.plugin(ToolHooks)
     },
     note:
-      'The workspace hook tools manage the Claude-Code-dialect project file the hooks bridge re-reads at every event, so installs and removals apply mid-session from the next matching event while the model sees only plain names, events, matchers, and a simple JSON action contract.',
+      'The hook tools wait for `ctx.hookExecutor`, which the Claude-Code bridge publishes, so a composition never offers hooks that would not run. Hooks can be added or removed only in a supervised session, and a file the tools rewrite keeps running only when it was already approved by the user or absent.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-session-delivery',
@@ -618,7 +657,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
       await ctx.plugin(ToolSessionQuery)
     },
     note:
-       'The read-only tools separate title/time discovery, content matches, unified session inspection, current-message tails, and complete raw-log reads while hiding provider cursors and binding exact observations to opaque session ids.',
+       'The two read-only tools list sessions by title and time, search session content, and read one session through a unified view while hiding provider cursors and binding exact observations to opaque session ids.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-subagent',
@@ -657,25 +696,18 @@ const TOOL_PACKAGES: ToolPackage[] = [
   {
     pkg: '@deepseek-ai/dsh-tool-subagent-control',
     dir: 'tool-subagent-control',
-    source: {
-      interrupt_agent: 'packages/subagent/tool-subagent-control/src/index.ts',
-      list_agents: 'packages/subagent/tool-subagent-control/src/list-agents.ts',
-      send_message: 'packages/subagent/tool-subagent-control/src/index.ts',
-      subagent_history: 'packages/subagent/tool-subagent-control/src/index.ts',
-    },
-    requires: ['ctx.tools', 'ctx.subagents', 'ctx.agents and ctx.sessionProjections (list_agents only)'],
+    source: 'packages/subagent/tool-subagent-control/src/index.ts',
+    requires: ['ctx.tools', 'ctx.subagents'],
     writes: ['tool/call', 'tool/result', 'child session events through ctx.subagents'],
     async mount(ctx) {
       await ctx.plugin(SubagentRuntime)
       await ctx.plugin(LocalJobRegistry)
       await ctx.plugin(AgentRegistry)
       await ctx.plugin(SessionStore)
-      await ctx.plugin(SessionProjectionRegistry)
       await ctx.plugin(ToolSubagentControl)
-      await ctx.plugin(ToolSubagentListAgents)
     },
     note:
-      'The globally named control tools over continuable background subagents: provider-bound `tool-subagent` instances register distinct delegation tools, while this package registers `send_message` and `interrupt_agent` once, plus `list_agents` from its separately loaded `/list-agents` plugin (whose catalog rows use the sessionProjections and live Agent registries).',
+      'The two globally named control tools over continuable background subagents: provider-bound `tool-subagent` instances register distinct delegation tools, while this package registers `subagent_message` and `subagent_interrupt` once. The shipped standard, code, cordis, and orchestrator presets mount it; reading a child stays with `session_inspect` and `session_search`.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-subagent-report',
@@ -696,7 +728,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
       'Registered per continuable in-process child rather than globally, so this schema is visible only '
       + 'inside such a child and survives its global `toolFilter`. The same contribution installs the '
       + 'child-scoped `tool:report` prompt section, which this catalog does not render. The parent-facing '
-      + '`send_message` tool is installed independently.',
+      + '`subagent_message` tool is installed independently.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-jobs',
@@ -722,17 +754,6 @@ const TOOL_PACKAGES: ToolPackage[] = [
     },
     note:
       'todo_write is session-owned state; UIs render the latest todo/write event as a checklist. `allowParallelInProgress` is required with no default, so the catalog states its choice: `true`, whose description invites several `in_progress` items. A deployment choosing `false` receives the same tool with a description asking for exactly one active task.',
-  },
-  {
-    pkg: '@deepseek-ai/dsh-tool-worktree',
-    dir: 'tool-worktree',
-    source: 'packages/workspace/tool-worktree/src/index.ts',
-    requires: ['ctx.tools', 'ctx.worktrees', 'a calling Agent session'],
-    writes: ['tool/call', 'working-directory/change through the entered checkout', 'tool/result'],
-    async mount(ctx) {
-      await ctx.plugin(CatalogWorktrees)
-      await ctx.plugin(ToolWorktree)
-    },
   },
   {
     pkg: '@deepseek-ai/dsh-tool-peer',
@@ -936,7 +957,7 @@ export function render(catalog: ToolCatalog): string {
     '',
     'This file is GENERATED and verified fresh by `pnpm run verify-tool-catalog` (part of `doc-sync`) — do not edit it by hand. Unlike the cordis catalog (a pure source-AST pass), this generator BOOTS each tool plugin on a real context and reads `ctx.tools.schemas()`, because a tool schema is not statically knowable (runtime-spread enums, concatenated descriptions, config-driven names, raw-JSON-Schema MCP tools). A completeness guard globs `packages/*/tool-*` and fails if any package is missing from the generator\'s boot manifest, so a new tool cannot be silently undocumented. See [the tool-schema-catalog Agent Note](../.agents/notes/implemented/process/2026-07-02-tool-schema-catalog.md).',
     '',
-    'Scope: product tool packages under `packages/*/tool-*`, each booted with its default config unless a required field or a shipped configuration materially changes the model schema; each package note records the harvested branch. A registered tool name can be load-time config, so a deployment may expose a package under a different or additional name. The `examples/` demo tools are excluded, matching the Cordis catalog\'s packages-only scope.',
+    'Scope: product tool packages under `packages/*/tool-*` plus the `/tool` Consumer entries of `dsh-queue` and `dsh-governor`, each booted with its default config unless a required field or a shipped configuration materially changes the model schema; each package note records the harvested branch. A registered tool name can be load-time config, so a deployment may expose a package under a different or additional name. The `examples/` demo tools are excluded, matching the Cordis catalog\'s packages-only scope.',
     '',
     '## Tool Package Map',
     '',

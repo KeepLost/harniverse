@@ -186,10 +186,10 @@ export async function approveEscalation<A, C>(request: EscalationRequest, approv
     throw new Error(`unsupported sandbox escalation from "${effectiveMode}" to "${mode}"`)
   }
   if (approval.approver === undefined) {
-    throw new Error(`sandbox escalation to "${mode}" requires approval, but no approval service is composed`)
+    throw new Error(`sandbox escalation to "${mode}" was blocked by the system: no approval service is composed`)
   }
   if (approval.agent === undefined) {
-    throw new Error(`sandbox escalation to "${mode}" requires approval, but the call has no agent to route it through`)
+    throw new Error(`sandbox escalation to "${mode}" was blocked by the system: the call has no agent to route it through`)
   }
   // Self-contained for the audit trail: approval/asked stores this reason,
   // and the target mode is part of the grant's identity.
@@ -206,7 +206,8 @@ export async function approveEscalation<A, C>(request: EscalationRequest, approv
     case 'allowed-once': return mode as SandboxMode
     case 'rejected': throw new Error(`the user rejected escalating this ${subject} to "${mode}"`)
     case 'cancelled': throw new Error(`approval for escalating to "${mode}" was cancelled`)
-    case 'unavailable': throw new Error(`sandbox escalation to "${mode}" requires approval, but no approval channel is available`)
+    // No person decided this: an unsupervised session, the "never" policy, or a missing channel refused.
+    case 'unavailable': throw new Error(`sandbox escalation to "${mode}" was blocked by the system: no approval could be obtained in this session (an unsupervised session, the "never" approval policy, or a missing approval channel each refuse without asking a user)`)
     default: return assertNever(outcome, 'EscalationOutcome')
   }
 }

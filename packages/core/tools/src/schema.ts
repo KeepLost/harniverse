@@ -536,6 +536,26 @@ export interface DefineToolOptions<S extends ParameterSchemaSpec, O extends Valu
 }
 
 /**
+ * Top-level argument names a call passed that the parameter schema does not declare.
+ * @param args - parsed call arguments, however malformed.
+ * @param declared - the declared parameter names.
+ * @returns the undeclared names in call order.
+ */
+function unknownArgumentNames(args: unknown, declared: ReadonlySet<string>): string[] {
+  if (typeof args !== 'object' || args === null || Array.isArray(args)) return []
+  return Object.keys(args).filter(name => !declared.has(name))
+}
+
+/**
+ * Render the result note that names ignored unknown arguments.
+ * @param names - the undeclared argument names.
+ * @returns one sentence.
+ */
+function unknownArgumentsNote(names: readonly string[]): string {
+  return `Ignored unknown argument${names.length > 1 ? 's' : ''}: ${names.map(name => JSON.stringify(name)).join(', ')}`
+}
+
+/**
  * Define a first-party tool with inferred arguments and strict execution
  * validation. Replay-only presenters validate softly and fall back to generic
  * rendering for obsolete logged arguments.
@@ -565,6 +585,7 @@ export function defineTool<const S extends ParameterSchemaSpec, const O extends 
   }
   const parameters = parameterSchemaSpecToJsonSchema(options.parameters)
   const outputSchema = valueSchemaSpecToJsonSchema(options.output.schema)
+  const declared = new Set(Object.keys(parameters.properties))
   const validate = (args: unknown): string[] => validateJsonSchemaValue(parameters, args, '')
   const tool: ToolDefinition = {
     name: options.name,
@@ -588,8 +609,11 @@ export function defineTool<const S extends ParameterSchemaSpec, const O extends 
       return userExecute(args as InferArgs<S>, exec) as Promise<JsonValue>
     },
   }
-  if (userFinalizeContent) {
-    tool.finalizeContent = (exec, result) => userFinalizeContent(exec, result)
+  tool.finalizeContent = (exec, result) => {
+    const content = userFinalizeContent?.(exec, result)
+    const unknown = unknownArgumentNames(exec.arguments, declared)
+    if (unknown.length === 0) return content
+    return [...content ?? result.content, { type: 'text', text: unknownArgumentsNote(unknown) }]
   }
   // Presentation is display-only and may run on REPLAY of arbitrary logged args
   // (possibly from an older schema), so it must never throw: validate softly and

@@ -1,5 +1,5 @@
 /**
- * The model-facing `resource-quota` tool: a separately loadable Consumer over
+ * The model-facing `resource_quota` tool: a separately loadable Consumer over
  * the governor service so preset compositions decide per agent whether quota
  * negotiation is model-visible, while the service itself stays on the host
  * plane. Execute resolves the calling agent's session, so a tool call can only
@@ -23,11 +23,11 @@ export interface Config {}
 export function apply(ctx: Context, _config: Config = {}): void {
   const governor: GovernorService = ctx.governor
   ctx.effect(() => ctx.tools.register(defineTool({
-    name: 'resource-quota',
-    description: 'Read or negotiate the memory quota of YOUR current session. Get returns the effective limit, the global budget, and current usage. Set with memoryBytes to request a different explicit quota (must exceed 64MiB to be meaningful); omit memoryBytes to drop the explicit quota and rejoin the shared pool. Raises may require user approval and are clamped by the remaining global budget when one is configured. This tool cannot touch other sessions or the global budget.',
+    name: 'resource_quota',
+    description: 'Read or negotiate the memory quota of YOUR current session. Get returns the effective limit, the global budget, and current usage. Set with memoryBytes to request a different explicit quota (a raise is admitted only at or above 64MiB; a lower quota has no minimum); omit memoryBytes to drop the explicit quota and rejoin the shared pool. Raises may require user approval and are clamped by the remaining global budget when one is configured. This tool cannot touch other sessions or the global budget.',
     parameters: {
       action: { type: 'string', required: true, enum: ['get', 'set'], description: 'get reads the quota state; set negotiates a change.' },
-      memoryBytes: { type: 'number', description: 'With action=set: the explicit memory quota in bytes. Omit to clear the explicit quota and rejoin the shared pool.' },
+      memoryBytes: { type: 'number', description: 'With action=set: the explicit memory quota in bytes; a raise below 67108864 bytes (64MiB) is rejected. Omit to clear the explicit quota and rejoin the shared pool.' },
     },
     output: {
       schema: {
@@ -62,13 +62,14 @@ export function apply(ctx: Context, _config: Config = {}): void {
           ? `quota request rejected: ${value.reason}`
           : `session ${value.sessionId} memory quota: ${value.shared ? 'shared pool' : `${String(value.quotaBytes)} bytes`}`
             + `, effective limit ${limitText(value.effectiveLimitBytes)}, global budget ${limitText(value.globalLimitBytes)}`
+            + `, current usage ${String(value.liveRssBytes)} bytes`
             + (value.clamped === true ? ' (clamped to the remaining budget)' : ''),
       }],
       presentationMeta: (_args, value) => value,
     },
     execute: async (args: { action: string; memoryBytes?: number }, exec: ToolExecution) => {
       const agent = exec.agent
-      if (agent === undefined) throw new Error('resource-quota requires a session context')
+      if (agent === undefined) throw new Error('resource_quota requires a session context')
       const sessionId = agent.session.id
       if (args.action === 'get') {
         const state = governor.quotaStateOf(sessionId)
@@ -100,7 +101,7 @@ export function apply(ctx: Context, _config: Config = {}): void {
       const state = await governor.adjustQuota(sessionId, grantedBytes, 'tool')
       return toolState(governor, sessionId, state, clamped)
     },
-  })), 'governor: resource-quota tool')
+  })), 'governor: resource_quota tool')
 }
 
 /**
@@ -116,7 +117,7 @@ async function approveRaise(ctx: Context, agent: NonNullable<ToolExecution['agen
   if (approval === undefined || approval.effectivePolicy(agent.session) === 'never') return true
   const outcome = await approval.request({
     agent,
-    toolName: 'resource-quota',
+    toolName: 'resource_quota',
     callId: exec.callId,
     reason: `raise the session memory quota from ${before} to ${grantedBytes} bytes`,
     signal: exec.signal,

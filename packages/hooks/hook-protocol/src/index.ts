@@ -18,7 +18,7 @@ export type {
   HookConfigSource,
   HookConfigSourceFailure,
 } from './types.ts'
-export { discoverHookConfigSources, readHookConfigSnapshot } from './discovery.ts'
+export { discoverHookConfigSources, projectHookDirs, readHookConfigSnapshot } from './discovery.ts'
 export { matcherDiagnostic, matchesMatcher } from './matcher.ts'
 export { parseHookOutput } from './codec.ts'
 export { DEFAULT_HOOK_TIMEOUT_MS, runHook } from './runner.ts'
@@ -39,4 +39,7 @@ export {
 } from './session-layer.ts'
 export type { PortableHookEvent, SessionHookSpec } from './session-layer.ts'
 export { createDetachedRuns } from './detached.ts'
+export { approveHookFile, HOOK_APPROVALS_FILENAME, hookFileDigest, isHookFileApproved, readHookApprovals } from './approval.ts'
+export type { HookApprovals } from './approval.ts'
+export { HookExecutor } from './executor.ts'
 export type { DetachedRuns } from './detached.ts'

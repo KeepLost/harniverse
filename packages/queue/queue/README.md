@@ -15,7 +15,7 @@ The `queue` Typert Remote namespace mounts through `dsh-api-remotes`: `topicList
 - **Delivery**: publish commits, then fan-out appends a plugin-source `user/message` (`plugin: 'queue'`, carrying `topic`/`offset`) to every subscriber — idle sessions wake through `agent.followup`, running sessions take it as injected context at the next step boundary. At-most-once: the subscription cursor advances with the delivery in the same batch. A message already past its deadline at delivery time is never delivered, but the watermark still advances (missed stays missed).
 - **Session states**: active and idle-not-archived deliver (idle wakes); archived keeps the relation dormant — no delivery, no wake, watermark advances; unarchiving resumes delivery for new messages only. `subscribe` on an archived session rejects.
 - **Relation model**: deleting a topic or a session dissolves its subscription rows silently (session-side within one sweep interval — no host event exists on the deletion path).
-- **Tools** (`dsh-queue/tool`, preset-scoped): `queue-topic` (list / inspect by-topic-or-by-session / delete), `queue-history` (past-tense, cursor-free), `queue-subscription` (subscribe/unsubscribe — calling session only), `queue-publish`.
+- **Tools** (`dsh-queue/tool`, preset-scoped): `queue_topic` (list / inspect by-topic-or-by-session / delete), `queue_history` (past-tense, cursor-free), `queue_subscription` (subscribe/unsubscribe — calling session only), `queue_publish`.
 
 ## Model Experience
 
@@ -27,7 +27,7 @@ A delivered message arrives as a user-role context injection labelled `queue`: a
 
 #### Token effect
 
-One delivered message costs its envelope (about 30 tokens) plus the payload. There is no polling verb — an agent that needs history calls `queue-history` explicitly.
+One delivered message costs its envelope (about 30 tokens) plus the payload. There is no polling verb — an agent that needs history calls `queue_history` explicitly.
 
 #### KV Cache effect
 

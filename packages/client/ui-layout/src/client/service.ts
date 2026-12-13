@@ -38,7 +38,11 @@ export interface ILayout {
    * @param request - what the section should show, when the opener asks for something specific.
    */
   openWorkbenchSection(section: string, request?: string): void
-  /** Occupy the center column with one registered center view. */
+  /**
+   * Occupy the center column with one registered center view.
+   * @param id - the registered center view's id.
+   * @param request - what the view should show, when the opener asks for something specific.
+   */
   setCenterView(id: string, request?: string): void
   /** Return to the conversation in the center column. */
   clearCenterView(): void

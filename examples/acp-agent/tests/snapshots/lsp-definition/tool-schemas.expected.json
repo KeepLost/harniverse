@@ -2,7 +2,7 @@
   "initial": [
     {
       "name": "bash",
-      "description": "Execute a bash command (`bash -c`) and return its stdout/stderr. Each call runs in a fresh shell: no state (cwd, variables, functions) persists between calls — pass `workdir` instead of using `cd`. Use the smallest valid argument object: send required fields and only optional fields that change this call; omit `workdir` for the session workspace, `run_in_background` for foreground calls, and `timeoutMs` when the default is sufficient; never send empty-string placeholders. Non-zero exits are reported as `[exit code: N]`. Current harness environment facts are exposed through managed `$DSH_*` variables; inspect them when needed. Commands may run under a file sandbox; a blocked file operation is reported as `[sandbox: file access denied under <mode> mode]` — a policy denial, not a bug in the command; do not retry another way. Long output is truncated to its tail; the full output is saved to a file whose path is reported when available. Before any delete or move, verify that the resolved absolute target path is the intended one; never run it against a computed path you have not checked. An unset variable expands to an empty string, so guard variables in such paths with `${VAR:?}`. Set `run_in_background: true` for long-running commands: the call returns a job id immediately; read its output with `job_output` and stop it with `job_kill`. Attempting a command the sandbox may deny is safe and expected: run it and read the marker rather than assuming the denial. When a command is denied and a wider mode would let it succeed, escalate immediately in the same turn — the one sanctioned exception to a denial: retry the exact same command once with `sandbox_permissions` (the narrowest wider mode that suffices) plus a one-sentence `justification`. For ordinary calls, omit both escalation fields; the enum lists possible targets, not a default, so never send the current or a narrower mode. `justification` must be non-empty — never send `\"\"`. Do not detour through chat to ask permission first — the approval prompt raised by that retry is how the user consents. If the session states approval prompts are disabled, there is no exception: a denial is final — do not set `sandbox_permissions`. Never escalate speculatively: ground the request in a real denial — normally the one this command just hit; escalating up front is fine only when this session already denied the same access. A rejected escalation is final for that command — stop and explain, never work around it — but it does not forbid attempting or escalating other commands later.",
+      "description": "Execute a bash command (`bash -c`) and return its stdout/stderr. Each call runs in a fresh shell: no state (cwd, variables, functions) persists between calls — pass `workdir` instead of using `cd`. Use the smallest valid argument object: send required fields and only optional fields that change this call; omit `workdir` for the session workspace, `run_in_background` for foreground calls, and `timeoutMs` only for commands expected to finish within the 60000 ms default; never send empty-string placeholders. Non-zero exits are reported as `[exit code: N]`. Current harness environment facts are exposed through managed `$DSH_*` variables; inspect them when needed. Commands may run under a file sandbox; a blocked file operation is reported as `[sandbox: file access denied under <mode> mode]` — a policy denial, not a bug in the command; do not retry another way. Long output is truncated to its tail; the full output is saved to a file whose path is reported when available. Before any delete or move, verify that the resolved absolute target path is the intended one; never run it against a computed path you have not checked. An unset variable expands to an empty string, so guard variables in such paths with `${VAR:?}`. Foreground calls default to 60000 ms and accept any positive `timeoutMs` up to 600000 ms (higher values are capped). Without `timeoutMs`, a command that exceeds the default limit is killed and the result reports a timeout; with an explicit `timeoutMs`, an expired command is not killed — it keeps running as a background job and the call returns its job id (collect with `job_output`, stop with `job_kill`). Set `run_in_background: true` for long-running commands with no timeout limit: the call returns a job id immediately; read its output with `job_output` and stop it with `job_kill`. Attempting a command the sandbox may deny is safe and expected: run it and read the marker rather than assuming the denial. When a command is denied and a wider mode would let it succeed, escalate immediately in the same turn — the one sanctioned exception to a denial: retry the exact same command once with `sandbox_permissions` (the narrowest wider mode that suffices) plus a one-sentence `justification`. For ordinary calls, omit both escalation fields; the enum lists possible targets, not a default, so never send the current or a narrower mode. `justification` must be non-empty — never send `\"\"`. Do not detour through chat to ask permission first — the approval prompt raised by that retry is how the user consents. If the session states approval prompts are disabled, there is no exception: a denial is final — do not set `sandbox_permissions`. Never escalate speculatively: ground the request in a real denial — normally the one this command just hit; escalating up front is fine only when this session already denied the same access. A rejected escalation is final for that command — stop and explain, never work around it — but it does not forbid attempting or escalating other commands later.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -16,7 +16,7 @@
           },
           "timeoutMs": {
             "type": "number",
-            "description": "Timeout in milliseconds. The executor applies its configured default and cap; on expiry the command keeps running as a background job and this call returns its job id (unless promoteOnTimeout is disabled, which kills it)."
+            "description": "Foreground timeout in milliseconds (defaults to 60000 ms; at most 600000 ms; higher values are capped). Without timeoutMs, the command is killed at the default limit and the result reports a timeout; with an explicit timeoutMs, the command is not killed on expiry — it keeps running as a background job and the call returns its job id (collect with job_output, stop with job_kill). Pass any positive number up to 600000 ms for a custom limit, or set run_in_background: true for no limit."
           },
           "workdir": {
             "type": "string",
@@ -116,22 +116,6 @@
       }
     },
     {
-      "name": "interrupt_agent",
-      "description": "Request cancellation of a background agent's current turn by its agent id. The target may be your direct child or a deeper agent created under you. Only the current turn stops: messages already queued for the agent stay parked until a later send_message, agents it started keep running, and the agent itself stays available for follow-ups. This call returns as soon as the stop request is accepted, so the target may keep running briefly; interrupting an agent that already finished is an accepted no-op.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "agent_id": {
-            "type": "string",
-            "description": "The agent id of the running agent to interrupt."
-          }
-        },
-        "required": [
-          "agent_id"
-        ]
-      }
-    },
-    {
       "name": "job_kill",
       "description": "Request cancellation of a running shell or terminal background job by job id. Subagent Sessions are managed separately and must not be passed here. Returns immediately; the job settles as killed once its work actually stops.",
       "parameters": {
@@ -161,7 +145,7 @@
     },
     {
       "name": "job_output",
-      "description": "Read a shell or terminal background job. Subagent Session ids are not valid here. Stream jobs return only output since the previous read; final-output jobs return their result after settlement. Every response ends with `[status: ...]`. Reads are non-blocking unless `wait: true`, which waits up to the configured cap.",
+      "description": "Read a shell or terminal background job. Subagent Session ids are not valid here. Stream jobs return only output since the previous read; final-output jobs return their result after settlement. Every response ends with `[status: ...]`. Reads are non-blocking unless `wait: true`, which waits up to 30000 ms by default and at most 600000 ms.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -175,29 +159,12 @@
           },
           "timeout_ms": {
             "type": "number",
-            "description": "Max wait in milliseconds (only meaningful with wait: true). Defaults to the configured wait timeout; capped by the configured maximum."
+            "description": "Max wait in milliseconds (only meaningful with wait: true). Defaults to 30000 ms; at most 600000 ms, a higher value is capped."
           }
         },
         "required": [
           "job_id"
         ]
-      }
-    },
-    {
-      "name": "list_agents",
-      "description": "List your continuable background subagents by durable id and label. Use it to recall which ones you started, not to poll for completion — you are told when one finishes. Status comes from the live registry: running means the agent is working right now, idle means it is loaded but between turns (it may be waiting on agents it started), and ready means it exists only in storage — resumable, not terminal, and not a result waiting to be collected; a `send_message` starts a new turn on the same conversation, and a direct child remains a `send_message` candidate in every status. The snapshot is not a delivery promise — `send_message` performs the authoritative check and may still fail. Children that could not be read are reported as diagnostics instead of being silently dropped. Scope `descendants` walks the whole tree below you in stable pre-order, annotating each entry with its durable direct-parent session id and depth. You may use `send_message` only for depth-1 entries; deeper entries are candidates for `interrupt_agent` only.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "scope": {
-            "type": "string",
-            "description": "children (default) lists direct children only; descendants walks the complete tree below you.",
-            "enum": [
-              "children",
-              "descendants"
-            ]
-          }
-        }
       }
     },
     {
@@ -239,7 +206,7 @@
     },
     {
       "name": "peer",
-      "description": "Run a prompt on a paired Harniverse instance — another machine this deployment is paired with — and return its settled reply. Use this when the user asks to delegate work to a paired instance by name, or to continue a delegated conversation started earlier.\n\nPass `target` as the instance's display name or its instance id; an exact instance id always wins. The first call starts a fresh delegated session and returns its `sessionId`; continue that conversation by passing `session` with the next prompt. Each turn waits up to `timeoutMs` (default 120000, max 900000) for settlement — a turn still running past the budget reports `running` with the `sessionId`; when the deployment composes the initiator outbox, its settled reply later arrives as a queued message in this session, and otherwise you can re-check by continuing that session with a short status prompt.\n\nPass `attachFiles` as absolute or home-relative paths of files on this machine to deliver with the prompt; the peer's model reads them through its own attachment pipeline. Pass `fetchFiles` as paths inside the peer's delegated workspace to copy back after the turn; each lands under this home's `peer-downloads/<target>` and the reply names the local copy.\n\nThe reply mirrors what the delegated instance's model produced. Failures name the closed peer reason (for example SESSION_NOT_FOUND for unknown sessions, TRANSPORT_FAILED when the instance is unreachable).",
+      "description": "Run a prompt on a paired Harniverse instance — another machine this deployment is paired with — and return its settled reply. Use this when the user asks to delegate work to a paired instance by name, or to continue a delegated conversation started earlier.\n\nPass `target` as the instance's display name or its instance id; an exact instance id always wins. The first call starts a fresh delegated session and returns its `sessionId`; continue that conversation by passing `session` with the next prompt. Each turn waits up to `timeoutMs` (default and maximum 120000) for settlement — a turn still running past the budget reports `running` with the `sessionId`, and the result says whether its settled reply will arrive later as a queued message in this session or whether to re-check by continuing that session with a short status prompt.\n\nPass `attachFiles` as absolute paths of readable files on this machine to deliver with the prompt (at most 4; a longer list fails the call); the peer's model reads them through its own attachment pipeline. Pass `fetchFiles` as paths inside the peer's delegated workspace to copy back after the turn; each lands under this home's `peer-downloads/<target>` and the reply names the local copy.\n\nThe reply mirrors what the delegated instance's model produced. Failures name the closed peer reason (for example SESSION_NOT_FOUND for unknown sessions, TRANSPORT_FAILED when the instance is unreachable).",
       "parameters": {
         "type": "object",
         "properties": {
@@ -257,11 +224,11 @@
           },
           "timeoutMs": {
             "type": "integer",
-            "description": "Settlement budget for this turn in milliseconds (default 120000, max 900000)."
+            "description": "Settlement budget for this turn in milliseconds (default and maximum 120000)."
           },
           "attachFiles": {
             "type": "array",
-            "description": "Paths of files on this machine to deliver with the prompt (at most 4).",
+            "description": "Absolute paths of readable files on this machine to deliver with the prompt (at most 4; a longer list fails the call).",
             "items": {
               "type": "string"
             }
@@ -292,7 +259,7 @@
           },
           "maxRounds": {
             "type": "number",
-            "description": "Optional positive safe-integer round cap, bounded by the deployment ceiling."
+            "description": "Optional round cap for this call: a positive integer, at most 256. Omit to run at most 256 rounds."
           }
         },
         "required": [
@@ -316,7 +283,7 @@
           },
           "limit": {
             "type": "number",
-            "description": "Maximum number of lines to return. Defaults to 2000."
+            "description": "Maximum number of lines to return; also the largest accepted value, a higher limit is rejected. Defaults to 2000."
           },
           "line_byte_offset": {
             "type": "number",
@@ -333,29 +300,8 @@
       }
     },
     {
-      "name": "send_message",
-      "description": "Send a message to a background subagent by its subagent id, continuing the same conversation. It becomes the subagent's next turn: if it is still working, the message waits until its current turn finishes, so it cannot redirect work already underway. This call returns no answer from the subagent — only confirmation that the message was delivered — so use it to give it more work. A failure means the message was NOT delivered.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "subagent_id": {
-            "type": "string",
-            "description": "The subagent id returned when the background subagent was started."
-          },
-          "message": {
-            "type": "string",
-            "description": "The message to deliver to the subagent."
-          }
-        },
-        "required": [
-          "subagent_id",
-          "message"
-        ]
-      }
-    },
-    {
       "name": "session_create",
-      "description": "Create a new persistent ordinary session in the current workspace. This only creates the session and does not send an initial message; use session_message with the returned sessionId to start its first turn. The session is returned after its Agent Profile and model configuration are durably attached.",
+      "description": "Create a new persistent ordinary session in the current workspace. This only creates the session and does not send an initial message; use session_message with the returned sessionId to start its first turn. The session is returned after its Agent Profile and model configuration are durably attached. Only an ordinary session can call it; a subagent cannot create a session.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -368,13 +314,13 @@
     },
     {
       "name": "session_message",
-      "description": "Send a message to another ordinary session or a direct subagent session as its next FIFO turn. Returns after inbox acceptance and does not wait for a reply or turn completion.",
+      "description": "Send a message to another ordinary session as its next FIFO turn. Subagent sessions are refused: message a subagent with subagent_message. Returns after inbox acceptance and does not wait for a reply or turn completion.",
       "parameters": {
         "type": "object",
         "properties": {
           "session_id": {
             "type": "string",
-            "description": "Target ordinary session or direct subagent session id."
+            "description": "Target ordinary session id."
           },
           "message": {
             "type": "string",
@@ -421,7 +367,7 @@
     },
     {
       "name": "subagent",
-      "description": "Delegate a self-contained task to a subagent (a separate agent that works in its own context) to offload focused, independent work — research, a scoped implementation, an analysis — so it does not consume this conversation's context. The subagent returns its result, not its intermediate steps. Give it a complete, standalone prompt: it does not see this conversation. This tool starts a durable continuable child Session asynchronously by default. This subagent lifecycle is not a generic background job: never pass its Session id to `job_output`, `job_list`, or `job_kill`. When the initial turn settles, the runtime sends the parent a notice containing its outcome and any final assistant message. Use `session_message` with that Session id for later turns and `session_inspect` to read the child state or transcript. Set `mode: sync` only when your next action depends on receiving the initial result.",
+      "description": "Delegate a self-contained task to a subagent (a separate agent that works in its own context) to offload focused, independent work — research, a scoped implementation, an analysis — so it does not consume this conversation's context. The subagent returns its result, not its intermediate steps. Give it a complete, standalone prompt: it does not see this conversation. This tool starts a durable continuable child Session asynchronously by default. This subagent lifecycle is not a generic background job: never pass its Session id to `job_output`, `job_list`, or `job_kill`. When the initial turn settles, the runtime sends the parent a notice containing its outcome and any final assistant message. Use `subagent_message` with that Session id to message the child and `subagent_interrupt` to stop its current turn; read its state or transcript with `session_inspect`. Set `mode: sync` only when your next action depends on receiving the initial result.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -435,7 +381,7 @@
           },
           "mode": {
             "type": "string",
-            "description": "Whether to wait for the child result (`sync`) or return after accepting its initial turn (`async`). Async returns a durable child Session, not a generic job id; use session controls rather than job tools. Omit to use this tool instance's advertised default.",
+            "description": "Whether to wait for the child result (`sync`) or return after accepting its initial turn (`async`). Async returns a durable child Session, not a generic job id; use the subagent tools rather than job tools. Omit to use this tool instance's advertised default.",
             "enum": [
               "sync",
               "async"
@@ -450,7 +396,7 @@
     },
     {
       "name": "subagent_fork",
-      "description": "Delegate a task to a subagent that inherits this conversation: a child agent seeded with all completed turns so far (it does not see the current in-flight turn). Use this when the subtask builds on this conversation's context — a follow-up analysis, a review, a continuation — without consuming this conversation's context for the work itself. You receive its result, not its intermediate steps. This tool starts a durable continuable child Session and waits for its initial result. This subagent lifecycle is not a generic background job: never pass its Session id to `job_output`, `job_list`, or `job_kill`. Use `session_message` and `session_inspect` with that Session id.",
+      "description": "Delegate a task to a subagent that inherits this conversation: a child agent seeded with all completed turns so far (it does not see the current in-flight turn). Use this when the subtask builds on this conversation's context — a follow-up analysis, a review, a continuation — without consuming this conversation's context for the work itself. You receive its result, not its intermediate steps. This tool starts a durable continuable child Session and waits for its initial result. This subagent lifecycle is not a generic background job: never pass its Session id to `job_output`, `job_list`, or `job_kill`. Use `subagent_message` and `subagent_interrupt` with that Session id, and `session_inspect` to read it.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -464,10 +410,9 @@
           },
           "mode": {
             "type": "string",
-            "description": "Whether to wait for the child result (`sync`) or return after accepting its initial turn (`async`). Async returns a durable child Session, not a generic job id; use session controls rather than job tools. Omit to use this tool instance's advertised default.",
+            "description": "This tool instance only waits for the child result (`sync`); asynchronous delegation is disabled for it.",
             "enum": [
-              "sync",
-              "async"
+              "sync"
             ]
           }
         },
@@ -478,26 +423,39 @@
       }
     },
     {
-      "name": "subagent_history",
-      "description": "Read a bounded raw event history from one of your direct or nested subagents without resuming it. The result includes user/assistant messages, tool calls and results, lifecycle records, and sequence numbers. Use before_seq from a prior page to walk older history; only descendants of the calling agent are authorized.",
+      "name": "subagent_interrupt",
+      "description": "Request cancellation of a background subagent's current turn by its session id. The target may be your direct child or a deeper agent created under you. Only the current turn stops: messages already queued for it stay parked until a later subagent_message, agents it started keep running, and the subagent itself stays available for follow-ups. This call returns as soon as the stop request is accepted, so the target may keep running briefly; interrupting a subagent that already finished is an accepted no-op.",
       "parameters": {
         "type": "object",
         "properties": {
           "subagent_id": {
             "type": "string",
-            "description": "The direct or nested subagent id returned by delegation or list_agents."
-          },
-          "before_seq": {
-            "type": "integer",
-            "description": "Read events before this sequence number for older-page traversal."
-          },
-          "max_events": {
-            "type": "integer",
-            "description": "Maximum complete raw events to return, from 1 through 50. Defaults to 50."
+            "description": "The session id of the running subagent to interrupt."
           }
         },
         "required": [
           "subagent_id"
+        ]
+      }
+    },
+    {
+      "name": "subagent_message",
+      "description": "Send a message to a background subagent you started, by its session id. A working subagent reads it at its next step, so the message can redirect the turn already running; an idle one starts a new turn with it. This call returns no answer from the subagent — only confirmation that the message was delivered; its reply arrives later as a notice. A failure means the message was NOT delivered. Only a direct child of the calling agent can be addressed; a nested descendant is refused.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "subagent_id": {
+            "type": "string",
+            "description": "The session id of a background subagent this agent started, as the delegation returned it; a nested descendant is refused."
+          },
+          "message": {
+            "type": "string",
+            "description": "The message to deliver to the subagent."
+          }
+        },
+        "required": [
+          "subagent_id",
+          "message"
         ]
       }
     },
@@ -588,7 +546,7 @@
     },
     {
       "name": "workflow",
-      "description": "Run a JavaScript workflow script that orchestrates subagents at scale. Use this for work that fans out across many independent pieces — an audit over many files, a migration, multi-angle research, adversarial verification of findings — where you write the orchestration as a script instead of delegating turn by turn.\n\nThe workflow's identity rides the `meta` parameter as JSON: required `name` (short kebab-case) and `description` strings, optional `whenToUse` string and `phases` array (`{title, detail?, provider?, model?}`). The `script` parameter is the plain JavaScript body ONLY (NOT TypeScript, and NO `export const meta` statement — meta is a parameter, not code), running with top-level await; end with `return <value>` — the value must be JSON-serializable and is this tool's result.\n\nScript-body hooks:\n- `agent(prompt, opts?): Promise<any>` — run one subagent to completion. Without `opts.schema` it resolves to the child's final text; with `opts.schema` (an object-rooted JSON Schema using ONLY type/properties/required/additionalProperties/items/enum/const/oneOf — no pattern/format/numeric bounds) it resolves to the validated object. Resolves `null` when the child fails (filter with `.filter(Boolean)`). Other opts: `label` (display), `phase` (progress group), and independent `provider`/`model` LLM target overrides (either may be provided alone). Anything else (`effort`/`isolation`/`agentType`) is rejected loudly.\n- `pipeline(items, ...stages): Promise<any[]>` — run each item through the stages independently with NO barrier between stages (prefer this for multi-stage work). Each stage receives `(prev, item, index)`. An ordinary stage throw drops that ITEM to `null` and skips its remaining stages.\n- `parallel(thunks): Promise<any[]>` — run zero-argument functions concurrently and await ALL of them (a barrier; use only when a stage genuinely needs every prior result together). A throwing thunk resolves to `null`.\n- `phase(title)` — start a progress phase; `log(message)` — narrate progress; `args` — the tool call's `args` input, verbatim.\n\nMisused hooks (bad arguments, unknown options, unsupported schemas, tripped caps) throw errors that ALWAYS kill the script — they never dissolve into a per-item `null`.\n\nConstraints: concurrency and total-agent caps apply; no filesystem, network, timers, or Node.js APIs are provided — the agents do the work, the script only coordinates them. The run executes in the foreground: this call returns when the whole script finishes.",
+      "description": "Run a JavaScript workflow script that orchestrates subagents at scale. Use this for work that fans out across many independent pieces — an audit over many files, a migration, multi-angle research, adversarial verification of findings — where you write the orchestration as a script instead of delegating turn by turn.\n\nThe workflow's identity rides the `meta` parameter as JSON: required `name` (short kebab-case) and `description` strings, optional `whenToUse` string and `phases` array (`{title, detail?, provider?, model?}`). The `script` parameter is the plain JavaScript body ONLY (NOT TypeScript, and NO `export const meta` statement — meta is a parameter, not code), running with top-level await; end with `return <value>` — the value must be JSON-serializable and is this tool's result.\n\nScript-body hooks:\n- `agent(prompt, opts?): Promise<any>` — run one subagent to completion. Without `opts.schema` it resolves to the child's final text; with `opts.schema` (an object-rooted JSON Schema using ONLY type/properties/required/additionalProperties/items/enum/const/oneOf — no pattern/format/numeric bounds) it resolves to the validated object. Resolves `null` when the child fails (filter with `.filter(Boolean)`). Other opts: `label` (display), `phase` (progress group), and independent `provider`/`model` LLM target overrides (either may be provided alone). Anything else (`effort`/`isolation`/`agentType`) is rejected loudly.\n- `pipeline(items, ...stages): Promise<any[]>` — run each item through the stages independently with NO barrier between stages (prefer this for multi-stage work). Each stage receives `(prev, item, index)`. An ordinary stage throw drops that ITEM to `null` and skips its remaining stages.\n- `parallel(thunks): Promise<any[]>` — run zero-argument functions concurrently and await ALL of them (a barrier; use only when a stage genuinely needs every prior result together). A throwing thunk resolves to `null`.\n- `phase(title)` — start a progress phase; `log(message)` — narrate progress; `args` — the tool call's `args` input, verbatim.\n\nMisused hooks (bad arguments, unknown options, unsupported schemas, tripped caps) throw errors that ALWAYS kill the script — they never dissolve into a per-item `null`.\n\nConstraints: concurrency and total-agent caps apply; no filesystem, network, timers, or Node.js APIs are provided — the agents do the work, the script only coordinates them. By default the run executes in the foreground: this call returns when the whole script finishes. Pass `run_in_background: true` to register it as a job instead: the call returns the job id at once, the outcome is read with `job_output`, and `job_kill` stops it.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -599,7 +557,7 @@
           "meta": {
             "type": "object",
             "description": "The workflow identity block (plain JSON — never code).",
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
               "name": {
                 "type": "string",
@@ -618,7 +576,7 @@
                 "description": "Optional phase declarations matched by phase() calls.",
                 "items": {
                   "type": "object",
-                  "additionalProperties": true,
+                  "additionalProperties": false,
                   "properties": {
                     "title": {
                       "type": "string",

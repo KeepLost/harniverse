@@ -44,7 +44,7 @@ subagent 的子 agent 通过 `composeFrom()` 加入其父方的常驻组装，�
 
 子 agent 会把所加入的 id 记在自己的持久化 header 上（见 [`dsh-subagent`](../../subagent/subagent/README.md)），因此冷读子 agent 的历史时重建的是它实际运行过的组装，而不是部署默认值。
 
-委派也可以改为点名子代理要跑的 preset。继续执行管理器在子代理的创建窗口之前 await `standingKeyFor(id)`，并在窗口内调用 `joinStanding()`，于是子代理跑在该 preset 当前的代际上，而父方保持自己的组装——`orchestrator` preset 正是这样把工作交给由 `standard` 组装的子代理的。子代理的 header 与描述符记录被点名的 preset，冷恢复时重新加入它（见 [dsh-subagent](../../subagent/subagent/README.md#continuable-children-and-activations)）。
+委派也可以点名子代理要跑的 preset；同一次委派里点名的 Child Profile 在该 preset 的组合上收窄，而不是在父方自己的组合上。继续执行管理器在子代理的创建窗口之前 await `standingKeyFor(id)`，并在窗口内调用 `joinStanding()`，于是子代理跑在该 preset 当前的代际上，而父方保持自己的组装——`orchestrator` preset 正是这样把工作交给由 `standard` 组装的子代理的。子代理的 header 与描述符记录被点名的 preset，冷恢复时重新加入它（见 [dsh-subagent](../../subagent/subagent/README.md#continuable-children-and-activations)）。
 
 ### Session 实际运行的是哪个 Profile
 

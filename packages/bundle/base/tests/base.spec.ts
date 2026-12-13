@@ -105,7 +105,6 @@ describe('dsh-base bundle', () => {
     })
     for (const id of [
       'tool-subagent-control',
-      'tool-subagent-list-agents',
       'tool-subagent-fork',
       'tool-subagent-report',
     ]) {

@@ -1,9 +1,10 @@
 /** Durable paired-peer store: `peers.json` under the accepting instance's home. */
 
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { PeerError } from '@deepseek-ai/dsh-peer-protocol'
 import type { PeerInstanceId, PeerRecord, PeerStoreFile, PeerSurface } from '@deepseek-ai/dsh-peer-protocol'
+import { writeFileAtomic, writeFailureName } from './atomic-file.ts'
 
 /**
  * Resolve the store path inside one home.
@@ -121,13 +122,6 @@ export function parsePeerRecord(value: unknown): PeerRecord {
 }
 
 
-/** Non-secret failure classification for a storage write error.
- * @param error - the thrown failure.
- * @returns the error's constructor name, or a fixed label for non-Error throws.
- */
-function failureName(error: unknown): string {
-  return error instanceof Error ? error.name : /* v8 ignore next -- every filesystem failure is an Error; the label names the impossible */ 'write failed'
-}
 /**
  * Atomically persist the complete store with owner-only permissions.
  * @param home - absolute Harness home directory.
@@ -135,14 +129,10 @@ function failureName(error: unknown): string {
  */
 export async function writePeerStore(home: string, peers: readonly PeerRecord[]): Promise<void> {
   const document: PeerStoreFile = { version: 1, peers: [...peers] }
-  const target = peerStorePath(home)
-  const staging = join(dirname(target), `.peers.json.${process.pid.toString(36)}`)
   try {
-    await mkdir(dirname(target), { recursive: true, mode: 0o700 })
-    await writeFile(staging, `${JSON.stringify(document)}\n`, { mode: 0o600 })
-    await rename(staging, target)
+    await writeFileAtomic(peerStorePath(home), `${JSON.stringify(document)}\n`)
   } catch (error) {
-    throw new PeerError('STORE_FAILED', failureName(error))
+    throw new PeerError('STORE_FAILED', writeFailureName(error))
   }
 }
 

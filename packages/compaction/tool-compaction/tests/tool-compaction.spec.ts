@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import {
+  compactCheckpointSource,
   CompactionEngine,
   CompactionId,
   type CompactionAgentContext,
@@ -9,7 +10,13 @@ import {
   type CompactionTrigger,
   type ManualCompactAgentContext,
 } from '@deepseek-ai/dsh-compaction'
-import { CallId, createMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import {
+  CallId,
+  createAssistantMessage,
+  createMessage,
+  createToolResultMessage,
+  createUserMessage,
+} from '@deepseek-ai/dsh-llm'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
@@ -77,24 +84,27 @@ describe('context_compact', () => {
 
     expect(test.ctx.tools.schemas({ session: test.agent.session })).toContainEqual({
       name: 'context_compact',
-      description: 'Compact older conversation history while retaining recent context. Use after detailed prior context is no longer needed.',
+      description: 'Compact older conversation history while retaining recent context, replacing the compacted messages with a summary. Use after detailed prior context is no longer needed. Without from and to, policy keeps a recent tail and compacts everything before it; pass outline: true first to choose a span yourself.',
       parameters: {
         type: 'object',
         properties: {
           reason: {
             type: 'string',
-            description: 'Briefly explain why older context can be condensed now.',
+            description: 'Briefly explain why older context can be condensed now. Required unless outline is true.',
           },
           from: {
             type: 'number',
-            description: 'First message to compact, as a 1-based position from the oldest retained message. Omit both positions to let policy choose the span.',
+            description: 'First position to compact, as an outline lists them: 1-based from the oldest retained message. Provide from and to together; omit both to let policy choose the span.',
           },
           to: {
             type: 'number',
-            description: 'Last message to compact, inclusive, in the same positioning. The span must end before the current turn; boundaries snap to keep tool calls paired.',
+            description: 'Last position to compact, inclusive. The span must end before the current turn; boundaries snap to keep tool calls paired.',
+          },
+          outline: {
+            type: 'boolean',
+            description: 'Set to list the compactable positions by their opening messages instead of compacting. Read it before choosing from and to; positions shift after every compaction.',
           },
         },
-        required: ['reason'],
       },
     })
     expect(test.ctx.tools.executionMode({
@@ -149,7 +159,7 @@ describe('context_compact', () => {
   })
 
   it.each([
-    ['missing reason', {}, 'agent', 'required property "reason"'],
+    ['missing reason', {}, 'agent', 'reason must not be empty'],
     ['missing agent', { reason: 'phase complete' }, undefined, 'requires an active agent session'],
     ['empty reason', { reason: '   ' }, 'agent', 'reason must not be empty'],
     ['nested dispatch', { reason: 'phase complete' }, 'nested', 'cannot run inside another tool'],
@@ -203,9 +213,9 @@ describe('context_compact', () => {
     expect(test.compact.compactIfNeeded).not.toHaveBeenCalled()
     expect(test.agent.session.surface.nodes.length).toBe(before)
     const text = result.content[0]?.type === 'text' ? result.content[0].text : ''
-    expect(text).toContain('Compacted 4 history items')
+    expect(text).toContain('Compacted positions 2–3 (4 history items, ~321 tokens)')
     expect(text).toContain('retained context is ~')
-    expect(text).toContain('tokens')
+    expect(text).toContain('Positions shift after a compaction; read a new outline before the next explicit span.')
   })
 
   it('caps a span at the closed-turn boundary and reports the usable range', async () => {
@@ -434,5 +444,212 @@ describe('context_compact', () => {
     expect(test.compact.compactRegionMock).toHaveBeenCalledWith(nodes[0], nodes[0], test.agent, expect.anything())
     const text = result.content[0]?.type === 'text' ? result.content[0].text : ''
     expect(text).toContain('snapped')
+  })
+
+  it('lists the compactable positions by their opening messages instead of compacting', async () => {
+    const test = await setup()
+    const session = test.agent.session
+    session.append('turn/start', { turn: 1 })
+    session.append('step/start', { turn: 1, step: 1 })
+    // The first closed node opens a run: its text is quoted, its reasoning
+    // and tool call are not.
+    session.append('assistant/message', {
+      turn: 1,
+      step: 1,
+      message: createAssistantMessage({
+        content: [
+          { type: 'reasoning', text: 'private planning' },
+          { type: 'text', text: 'assistant   reply' },
+          { type: 'tool-call', id: CallId('outline-call'), name: 'read', arguments: '{}' },
+        ],
+        source: { provider: 'p', model: 'm' },
+      }),
+    }, { surfaceOp: 'append' })
+    session.append('tool/result', {
+      turn: 1,
+      step: 1,
+      message: createToolResultMessage({
+        callId: CallId('outline-call'),
+        content: [{ type: 'text', text: 'tool output' }],
+        isError: false,
+      }),
+    }, { surfaceOp: 'append' })
+    // An injected notice is a user-role message the model also sees as one.
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'injected   notice' }],
+      source: { kind: 'plugin', plugin: 'goal' } as never,
+    }), { surfaceOp: 'append' })
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    session.append('turn/start', { turn: 2 })
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'second request' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+    session.append('turn/start', { turn: 3 })
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'open turn' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+
+    const result = await test.ctx.tools.execute({
+      signal: new AbortController().signal,
+      callId: CallId('outline'),
+      name: 'context_compact',
+      arguments: { outline: true },
+      agent: test.agent,
+    })
+
+    // The tool result joins the run the assistant message opened; the
+    // injected notice opens its own; the open turn is excluded.
+    expect(result.isError).toBe(false)
+    expect(result.content[0]?.type === 'text' ? result.content[0].text : '').toBe([
+      'Compactable positions 1–4 in closed turns; the open turn is excluded. Pass a span as from and to.',
+      '1–2  assistant: "assistant reply"',
+      '  3  system message: "injected notice"',
+      '  4  user: "second request"',
+      'Positions stay valid until the next compaction or context reset.',
+    ].join('\n'))
+    expect(test.compact.compactIfNeeded).not.toHaveBeenCalled()
+    expect(test.compact.compactRegionMock).not.toHaveBeenCalled()
+  })
+
+  it('quotes a long opening message to its first eighty characters', async () => {
+    const test = await setup()
+    const session = test.agent.session
+    const long = 'Fix the login page and then check the redirect loop carefully before touching the settings screen'
+    session.append('turn/start', { turn: 1 })
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: long }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+    const result = await test.ctx.tools.execute({
+      signal: new AbortController().signal,
+      callId: CallId('long-outline'),
+      name: 'context_compact',
+      arguments: { outline: true },
+      agent: test.agent,
+    })
+
+    expect(result.content[0]?.type === 'text' ? result.content[0].text : '').toContain(
+      `  1  user: "${Array.from(long).slice(0, 80).join('')}…"`,
+    )
+  })
+
+  it('reads an assistant message that carries no content as an empty opening', async () => {
+    const test = await setup()
+    const session = test.agent.session
+    session.append('turn/start', { turn: 1 })
+    session.append('step/start', { turn: 1, step: 1 })
+    // An empty assistant message exists only to host a step's usage.
+    session.append('assistant/message', {
+      turn: 1,
+      step: 1,
+      message: createAssistantMessage({ content: [], source: { provider: 'p', model: 'm' } }),
+    }, { surfaceOp: 'append' })
+    session.append('assistant/message', {
+      turn: 1,
+      step: 1,
+      message: createAssistantMessage({
+        content: [{ type: 'text', text: 'the reply' }],
+        source: { provider: 'p', model: 'm' },
+      }),
+    }, { surfaceOp: 'append' })
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+    const result = await test.ctx.tools.execute({
+      signal: new AbortController().signal,
+      callId: CallId('empty-outline'),
+      name: 'context_compact',
+      arguments: { outline: true },
+      agent: test.agent,
+    })
+
+    expect(result.content[0]?.type === 'text' ? result.content[0].text : '').toContain('1–2  assistant: "(no text)"')
+  })
+
+  it('names a compaction checkpoint as its own position', async () => {
+    const test = await setup()
+    const session = test.agent.session
+    session.append('turn/start', { turn: 1 })
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'first request' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    const replaced = session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'second request' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    session.append('turn/start', { turn: 2 })
+    session.append('compaction/start', { compactionId: CompactionId('outline'), turn: 2 })
+    const summary = session.append('compaction/summary', {
+      compactionId: CompactionId('outline'),
+      summary: [{ type: 'text', text: 'second request summary' }],
+      shadowedRange: { start: replaced.seq, end: replaced.seq },
+      shadowedSeqs: [replaced.seq],
+      shadowedTokenCount: 4,
+      provider: 'p',
+      model: 'm',
+    })
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'second request summary' }],
+      source: compactCheckpointSource(CompactionId('outline')),
+    }), {
+      surfaceOp: { op: 'replace', start: replaced.seq, end: replaced.seq },
+      sourceEventSeqs: [replaced.seq, summary.seq],
+    })
+    session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+
+    const result = await test.ctx.tools.execute({
+      signal: new AbortController().signal,
+      callId: CallId('checkpoint-outline'),
+      name: 'context_compact',
+      arguments: { outline: true },
+      agent: test.agent,
+    })
+
+    expect(result.isError).toBe(false)
+    expect(result.content[0]?.type === 'text' ? result.content[0].text : '').toBe([
+      'Compactable positions 1–2 in closed turns; the open turn is excluded. Pass a span as from and to.',
+      '  1  user: "first request"',
+      '  2  compaction checkpoint: "second request summary"',
+      'Positions stay valid until the next compaction or context reset.',
+    ].join('\n'))
+  })
+
+  it('reports an outline without closed-turn history and refuses an outline that names a span', async () => {
+    const test = await setup()
+    test.agent.session.append('turn/start', { turn: 1 })
+    test.agent.session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'only an open turn' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+
+    const empty = await test.ctx.tools.execute({
+      signal: new AbortController().signal,
+      callId: CallId('empty-outline'),
+      name: 'context_compact',
+      arguments: { outline: true },
+      agent: test.agent,
+    })
+    expect(empty.isError).toBe(false)
+    expect(empty.content[0]?.type === 'text' ? empty.content[0].text : '')
+      .toBe('No closed-turn history is available to compact yet.')
+
+    const both = await test.ctx.tools.execute({
+      signal: new AbortController().signal,
+      callId: CallId('outline-with-span'),
+      name: 'context_compact',
+      arguments: { outline: true, from: 1 },
+      agent: test.agent,
+    })
+    expect(both.isError).toBe(true)
+    expect(both.content[0]?.type === 'text' ? both.content[0].text : '')
+      .toContain('outline lists positions and takes no from or to')
+    expect(test.compact.compactIfNeeded).not.toHaveBeenCalled()
+    expect(test.compact.compactRegionMock).not.toHaveBeenCalled()
   })
 })

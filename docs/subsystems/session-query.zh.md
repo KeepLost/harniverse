@@ -198,6 +198,8 @@ interface SessionFindHit extends SessionRecord {
 interface SessionSearchRequest {
   /** Full-text query interpreted as data, never executable FTS syntax. */
   query: string
+  /** Term combination; `any` ranks sessions by how many distinct terms their best event contains. Defaults to `all`. */
+  match?: SessionMatchMode
   /** Logical-session predicates applied before event ranking. */
   sessionFilters?: readonly SessionResultFilter[]
   /** Event predicates applied before event ranking. */
@@ -216,6 +218,8 @@ interface SessionEventSearchRequest {
   sessionId: SessionId
   /** Full-text query interpreted as data, never executable FTS syntax. */
   query: string
+  /** Term combination; `any` ranks events by how many distinct terms they contain. Defaults to `all`. */
+  match?: SessionMatchMode
   /** Event predicates applied before ranking. */
   filters?: readonly SessionEventMetadataFilter[]
   /** Maximum events in this page. */
@@ -331,6 +335,36 @@ interface SessionEventWindow {
   startSeq: number
   /** Last seq included in `events`. */
   endSeq: number
+}
+```
+
+## 压缩轮次
+
+每个压缩轮次读取自原始日志中的一个 `compaction/summary` 事件。当紧随其后的事件是按第二位来源引用该摘要的检查点替换时，该轮次即已提交；已提交轮次的检查点是后来替换它的轮次的父链接。
+
+```ts type-equiv
+/** One compaction round, read from its `compaction/summary` event in the raw log. */
+interface SessionCompactionRound {
+  /** Seq of the round's `compaction/summary` event. */
+  seq: number
+  /** Seq of the checkpoint replacement that committed the round; absent while the round is still pending. */
+  checkpointSeq?: number
+  /** Seq of the first surface event the round replaced. */
+  start: number
+  /** Seq of the last surface event the round replaced. */
+  end: number
+  /** Every surface event the round replaced, in surface order. */
+  replacedEventSeqs: readonly number[]
+  /** Heuristic token count of the replaced content. */
+  tokenCount: number
+  /** Provider route that wrote the summary. */
+  provider: string
+  /** Model that wrote the summary. */
+  model: string
+  /** Text blocks of the summary, newline-joined. */
+  text: string
+  /** Summary seqs of the committed rounds this round folded in. */
+  parentSeqs: readonly number[]
 }
 ```
 
@@ -591,6 +625,14 @@ async traceSession(sessionId: SessionId, signal?: AbortSignal): Promise<SessionL
 async traceEvent(request: SessionEventTraceRequest, signal?: AbortSignal): Promise<SessionEventTraceObservation>
 
 /**
+ * Read the compaction rounds one raw log records, oldest first.
+ * @param sessionId - live-preferred session id to read.
+ * @param signal - optional cancellation for persisted source resolution.
+ * @returns each round's summary, the span it replaced, and the rounds it folded in.
+ */
+async readCompactionRounds(sessionId: SessionId, signal?: AbortSignal): Promise<SessionCompactionRound[]>
+
+/**
  * Read one full event plus a bounded raw-log context window.
  * @param request - target session/seq and context sizes.
  * @param signal - optional cancellation for persisted source resolution.
@@ -601,5 +643,5 @@ async readEvent(request: SessionEventReadRequest, signal?: AbortSignal): Promise
 
 Types: [SessionId](core.md) · [SessionTitleSnapshot](session-title.md)
 
-Source: [`packages/session-query/session-query/src/index.ts:86`](../../packages/session-query/session-query/src/index.ts)
+Source: [`packages/session-query/session-query/src/index.ts:89`](../../packages/session-query/session-query/src/index.ts)
 <!-- END GENERATED cordis-surface -->

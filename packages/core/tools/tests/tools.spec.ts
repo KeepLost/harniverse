@@ -95,6 +95,62 @@ describe('ToolRuntime', () => {
     expect(observed).toEqual(result)
   })
 
+  it('notes ignored unknown top-level arguments instead of rejecting the call', async () => {
+    const ctx = await setup()
+    ctx.tools.register(defineTool({
+      name: 'lookup', description: 'lookup fixture',
+      parameters: { key: { type: 'string', required: true } },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      async execute(args) { return args.key },
+    }))
+    const noted = await ctx.tools.execute({
+      signal: testToolSignal, callId: CallId('c1'), name: 'lookup', arguments: { key: 'a', keys: 'b', other: 1 },
+    })
+    expect(noted.isError).toBe(false)
+    expect(noted.content).toEqual([
+      { type: 'text', text: 'a' },
+      { type: 'text', text: 'Ignored unknown arguments: "keys", "other"' },
+    ])
+    const plain = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('c2'), name: 'lookup', arguments: { key: 'a' } })
+    expect(plain.content).toEqual([{ type: 'text', text: 'a' }])
+  })
+
+  it('adds the unknown-argument note after the tool-owned final content and after an argument failure', async () => {
+    const ctx = await setup()
+    ctx.tools.register(defineTool({
+      name: 'tail', description: 'finalized fixture',
+      parameters: { key: { type: 'string', required: true } },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      finalizeContent: () => [{ type: 'text', text: 'final' }],
+      async execute(args) { return args.key },
+    }))
+    const finalized = await ctx.tools.execute({
+      signal: testToolSignal, callId: CallId('c1'), name: 'tail', arguments: { key: 'a', extra: true },
+    })
+    expect(finalized.content).toEqual([
+      { type: 'text', text: 'final' },
+      { type: 'text', text: 'Ignored unknown argument: "extra"' },
+    ])
+    const failed = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('c2'), name: 'tail', arguments: { extra: true } })
+    expect(failed.isError).toBe(true)
+    expect(failed.content.at(-1)).toEqual({ type: 'text', text: 'Ignored unknown argument: "extra"' })
+  })
+
+  it('adds no unknown-argument note when the call arguments are not an object', async () => {
+    const ctx = await setup()
+    ctx.tools.register(defineTool({
+      name: 'shaped', description: 'shaped fixture',
+      parameters: { key: { type: 'string', required: true } },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      async execute(args) { return args.key },
+    }))
+    for (const [index, args] of [null, 'nope', ['x']].entries()) {
+      const result = await ctx.tools.execute({ signal: testToolSignal, callId: CallId(`c${index}`), name: 'shaped', arguments: args })
+      expect(result.isError).toBe(true)
+      expect(result.content.some(block => block.type === 'text' && block.text.includes('Ignored unknown'))).toBe(false)
+    }
+  })
+
   it('runs asynchronous final-result policy after tool finalization and before notification', async () => {
     const ctx = await setup()
     const order: string[] = []
@@ -770,7 +826,7 @@ describe('ToolRuntime', () => {
 
     const result = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('c1'), name: 'echo', arguments: { text: 'hi' } })
     expect(result.isError).toBe(true)
-    expect(result.content[0]).toMatchObject({ text: 'Error: tool "echo" requires approval (not yet supported)' })
+    expect(result.content[0]).toMatchObject({ text: 'Error: tool "echo" was blocked by the system: it requires approval, but no approval service is composed' })
   })
 
   describe('ask routing through ctx.approval', () => {
@@ -875,7 +931,7 @@ describe('ToolRuntime', () => {
 
       const result = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('c1'), name: 'echo', arguments: {}, agent: fakeAgent() })
       expect(result.isError).toBe(true)
-      expect(result.content[0]).toMatchObject({ text: 'Error: tool "echo" requires approval, but no approval channel is available' })
+      expect(result.content[0]).toMatchObject({ text: 'Error: tool "echo" was blocked by the system: it requires approval, and this session cannot obtain one (an unsupervised session, the "never" approval policy, or a missing approval channel each refuse without asking a user)' })
     })
 
     it('denies an agent-less execution without asking — nothing to route or audit through', async () => {
@@ -890,7 +946,7 @@ describe('ToolRuntime', () => {
       const result = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('c1'), name: 'echo', arguments: {} })
       expect(asked).toBe(false)
       expect(result.isError).toBe(true)
-      expect(result.content[0]).toMatchObject({ text: 'Error: tool "echo" requires approval, but the call has no agent to route it through' })
+      expect(result.content[0]).toMatchObject({ text: 'Error: tool "echo" was blocked by the system: it requires approval, but the call has no agent to route it through' })
     })
 
     it('turns a rogue outcome from a NON-conforming approval stand-in into an isError result', async () => {
@@ -1808,11 +1864,13 @@ describe('ToolRuntime', () => {
     let observedToken: symbol | undefined
     let observedSignal: AbortSignal | undefined
     let observedResult: ToolExecutionResult | undefined
-    ctx.tools.register({
-      ...echoTool,
+    ctx.tools.register(defineTool({
       name: 'domain-abort',
-      async execute() { phases.body += 1; return [] },
-    })
+      description: 'aborts before dispatch',
+      parameters: { nested: { type: 'json' } },
+      output: { schema: { type: 'json' }, render: () => [] },
+      async execute() { phases.body += 1; return null },
+    }))
     ctx.on('tools/pre-execute', async (_exec, next) => { phases.pre += 1; return next() })
     ctx.on('tools/execute', async (_exec, next) => { phases.around += 1; return next() })
     ctx.on('tools/post-execute', async (_exec, _result, next) => { phases.post += 1; return next() })

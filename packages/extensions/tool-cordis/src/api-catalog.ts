@@ -1520,6 +1520,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'hookExecutor',
+    summary: 'Presence and dialect of the hook executor serving the hook tools.',
+    description: 'Presence and dialect of the hook executor serving the hook tools.',
+    methods: [
+      {
+        signature: 'readonly dialect: string',
+        description: 'The hook dialect this executor runs, such as `claude-code`.',
+        parameters: [],
+      },
+    ],
+  },
+  {
     key: 'invariants',
     summary: 'Package-owned invariant registry with global and regex-based selection.',
     description: 'Package-owned invariant registry with global and regex-based selection.',
@@ -2969,6 +2981,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['when source resolution fails, the target is absent, or surface/source-event validation fails.'],
       },
       {
+        signature: 'async readCompactionRounds(sessionId: SessionId, signal?: AbortSignal): Promise<SessionCompactionRound[]>',
+        description: 'Read the compaction rounds one raw log records, oldest first.',
+        parameters: [{ name: 'sessionId', description: 'live-preferred session id to read.' }, { name: 'signal', description: 'optional cancellation for persisted source resolution.' }],
+        returns: 'each round\'s summary, the span it replaced, and the rounds it folded in.',
+      },
+      {
         signature: 'async readEvent(request: SessionEventReadRequest, signal?: AbortSignal): Promise<SessionEventWindow>',
         description: 'Read one full event plus a bounded raw-log context window.',
         parameters: [{ name: 'request', description: 'target session/seq and context sizes.' }, { name: 'signal', description: 'optional cancellation for persisted source resolution.' }],
@@ -3223,6 +3241,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     summary: 'Abstract POSIX shell execution service.',
     description: 'Abstract POSIX shell execution service. Subclass, implement the abstract methods, and load the subclass as a plugin — it registers as `ctx.shell` (one implementation per context; loading a second throws, which is cordis\' standard duplicate-service behavior).\n\nImplementations must honor these semantics:\n\n- run rejects only for infrastructure failures. Nonzero exits, timeout kills, and abort kills resolve with a ShellRunResult.\n- start returns immediately; no timeout applies to background processes. `done` settles at process close and never rejects; spawn failures settle as `killed` with the error on stderr.\n- ShellProcess.readOutput is incremental: consecutive reads never repeat output. Lossy reads report truncation and available spill files.\n- A still-running background process is stopped and awaited when its owning composition tears down. With the subprocess seam that boundary is `ctx.subprocess` disposal, so a background process survives an executor-only reload.',
     methods: [
+      {
+        signature: 'timeoutLimits(_family?: ShellBackendSelection): ShellTimeoutLimits | undefined',
+        description: 'Live foreground timeout limits this executor applies, or `undefined` when the executor does not report them. A stand-in executor that does not extend this class may lack the member altogether.',
+        parameters: [{ name: '_family', description: 'optional shell family for multi-family routers; single-family executors ignore it.' }],
+        returns: 'the live default and maximum timeout in milliseconds, when reported.',
+      },
       {
         signature: 'abstract resolve(request: ShellExecRequest): ShellExecSpec',
         description: 'Apply implementation-owned defaults and caps to a request before execution.',
@@ -4421,19 +4445,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Resolve by canonical directory path without creating or mutating a workspace. A missing path rejects during `realpath`; an existing unowned directory returns `undefined`.',
         parameters: [{ name: 'path', description: 'Existing directory path in a fully qualified spelling.' }],
         returns: 'the workspace owning the canonical path, when one exists.',
-      },
-    ],
-  },
-  {
-    key: 'worktrees',
-    summary: 'Creates retained Git worktrees under the mounted filesystem and sandbox providers.',
-    description: 'Creates retained Git worktrees under the mounted filesystem and sandbox providers.',
-    methods: [
-      {
-        signature: 'async create(agent: Agent, request: CreateWorktreeRequest = {}, signal?: AbortSignal): Promise<CreatedWorktree>',
-        description: 'Create a fresh branch and checkout at a pinned local revision, then enter it. Existing branches or checkout paths fail. Uncommitted files stay in the source checkout. Checkout disables configured clean, smudge, and process filters without changing Git config. Repository-local replacement refs still apply; baseCommit reports the resolved object name. The new checkout becomes current only after Git setup succeeds. Failures may retain newly allocated Git/filesystem artifacts; no branch or checkout is removed automatically.',
-        parameters: [{ name: 'agent', description: 'caller whose current directory selects the source repository and file policy.' }, { name: 'request', description: 'optional new name and local revision; defaults are generated name and HEAD.' }, { name: 'signal', description: 'cancellation of lookup, creation, and working-directory publication.' }],
-        returns: 'canonical checkout path, branch name, pinned commit, and source repository root.',
       },
     ],
   },
@@ -6006,10 +6017,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface CreateAgentOptions {\n    readonly sessionId: SessionId;\n    readonly meta?: {\n        readonly cwd?: string;\n        readonly parentSession?: SessionId;\n        readonly seedLength?: number;\n        readonly origin?: \'subagent\' | \'peer\';\n        readonly delegationDepth?: number;\n        readonly agentProfile?: string;\n    };\n    readonly seed?: readonly SessionEvent[];\n    readonly agentOptions?: AgentOptions;\n    readonly signal?: AbortSignal;\n    readonly setup?: AgentSetup;\n}',
   },
   {
-    name: 'CreatedWorktree',
-    declaration: 'export interface CreatedWorktree {\n    path: string;\n    branch: string;\n    baseCommit: string;\n    repositoryRoot: string;\n}',
-  },
-  {
     name: 'CreateGoalRequest',
     declaration: 'export interface CreateGoalRequest {\n    readonly objective: string;\n    readonly maxGoalRounds?: number;\n}',
   },
@@ -6020,10 +6027,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CreateSessionOptions',
     declaration: 'export interface CreateSessionOptions {\n    readonly seed?: readonly SessionEvent[];\n    readonly meta?: {\n        readonly cwd?: string;\n        readonly parentSession?: SessionId;\n        readonly createdAt?: number;\n        readonly seedLength?: number;\n        readonly origin?: SessionOrigin;\n        readonly delegationDepth?: number;\n        readonly agentProfile?: string;\n    };\n}',
-  },
-  {
-    name: 'CreateWorktreeRequest',
-    declaration: 'export interface CreateWorktreeRequest {\n    name?: string;\n    from?: string;\n}',
   },
   {
     name: 'CredentialInfo',
@@ -7794,6 +7797,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SessionClosedEvent {\n    readonly sessionId: SessionId;\n    readonly parentSessionId?: SessionId;\n}',
   },
   {
+    name: 'SessionCompactionRound',
+    declaration: 'export interface SessionCompactionRound {\n    seq: number;\n    checkpointSeq?: number;\n    start: number;\n    end: number;\n    replacedEventSeqs: readonly number[];\n    tokenCount: number;\n    provider: string;\n    model: string;\n    text: string;\n    parentSeqs: readonly number[];\n}',
+  },
+  {
     name: 'SessionCreateReceipt',
     declaration: 'export interface SessionCreateReceipt {\n    sessionId: SessionId;\n    agentProfile?: string;\n}',
   },
@@ -7855,7 +7862,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionEventSearchRequest',
-    declaration: 'export interface SessionEventSearchRequest {\n    sessionId: SessionId;\n    query: string;\n    filters?: readonly SessionEventMetadataFilter[];\n    limit?: number;\n    cursor?: SessionSearchCursor;\n}',
+    declaration: 'export interface SessionEventSearchRequest {\n    sessionId: SessionId;\n    query: string;\n    match?: SessionMatchMode;\n    filters?: readonly SessionEventMetadataFilter[];\n    limit?: number;\n    cursor?: SessionSearchCursor;\n}',
   },
   {
     name: 'SessionEventSurface',
@@ -7940,6 +7947,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionLogTail',
     declaration: 'export interface SessionLogTail {\n    session: SessionHeader;\n    capturedThroughSeq: number | null;\n    events: SessionEvent[];\n    truncated: boolean;\n}',
+  },
+  {
+    name: 'SessionMatchMode',
+    declaration: 'export type SessionMatchMode = \'all\' | \'any\';',
   },
   {
     name: 'SessionMessageProjection',
@@ -8063,7 +8074,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionSearchRequest',
-    declaration: 'export interface SessionSearchRequest {\n    query: string;\n    sessionFilters?: readonly SessionResultFilter[];\n    eventFilters?: readonly SessionEventMetadataFilter[];\n    limit?: number;\n    cursor?: SessionSearchCursor;\n}',
+    declaration: 'export interface SessionSearchRequest {\n    query: string;\n    match?: SessionMatchMode;\n    sessionFilters?: readonly SessionResultFilter[];\n    eventFilters?: readonly SessionEventMetadataFilter[];\n    limit?: number;\n    cursor?: SessionSearchCursor;\n}',
   },
   {
     name: 'SessionStartSource',
@@ -8220,6 +8231,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ShellSandboxInfo',
     declaration: 'export interface ShellSandboxInfo {\n    mode: SandboxMode;\n    denied: boolean;\n    enforcement?: SandboxEnforcement;\n    runnerFailed?: boolean;\n}',
+  },
+  {
+    name: 'ShellTimeoutLimits',
+    declaration: 'export interface ShellTimeoutLimits {\n    defaultMs: number;\n    maxMs: number;\n}',
   },
   {
     name: 'SkillCandidate',
@@ -8387,7 +8402,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SubagentFollowupOptions',
-    declaration: 'export interface SubagentFollowupOptions {\n    readonly source: MessageSource;\n    readonly signal: AbortSignal;\n}',
+    declaration: 'export interface SubagentFollowupOptions {\n    readonly source: MessageSource;\n    readonly signal: AbortSignal;\n    readonly delivery?: \'next-step\' | \'next-turn\';\n}',
   },
   {
     name: 'SubagentInterruptAuthority',
@@ -9215,19 +9230,41 @@ export const INHERITED_CTX_API: readonly InheritedApiEntry[] = [
 
 function referencedTypeClosure(seeds: readonly string[]): TypeApiEntry[] {
   const included = new Set<string>()
+  const closure: TypeApiEntry[] = []
   let frontier = [...seeds]
   while (frontier.length > 0) {
     const next: string[] = []
     for (const entry of TYPE_API) {
       if (included.has(entry.name)) continue
-      const pattern = new RegExp(`\b${entry.name}\b`)
+      const pattern = new RegExp(`\\b${entry.name}\\b`)
       if (!frontier.some(text => pattern.test(text))) continue
       included.add(entry.name)
+      closure.push(entry)
       next.push(entry.declaration)
     }
     frontier = next
   }
-  return TYPE_API.filter(entry => included.has(entry.name))
+  return closure
+}
+
+/** Byte ceiling for the referenced types one exact contract carries. */
+const REFERENCED_TYPES_MAX_BYTES = 16384
+
+/**
+ * Bound one type closure at the byte ceiling, keeping inclusion order: direct references first.
+ * @param closure - referenced types in inclusion order.
+ * @returns the types that fit, and the names of those left out.
+ */
+function boundTypeClosure(closure: readonly TypeApiEntry[]): { referencedTypes: TypeApiEntry[]; omittedTypes: string[] } {
+  const referencedTypes: TypeApiEntry[] = []
+  const omittedTypes: string[] = []
+  let bytes = 0
+  for (const entry of closure) {
+    bytes += entry.name.length + entry.declaration.length
+    if (bytes > REFERENCED_TYPES_MAX_BYTES) omittedTypes.push(entry.name)
+    else referencedTypes.push(entry)
+  }
+  return { referencedTypes, omittedTypes }
 }
 
 function contextProperty(key: string): string {
@@ -9238,7 +9275,8 @@ function contextProperty(key: string): string {
  * Project the Service Catalog as a compact directory or one exact coding contract.
  * @param key - exact Service key; omit it to list all Services and method signatures.
  * @param services - platform-specific visible Service entries.
- * @returns compact navigation data or one detailed Service with its referenced type closure.
+ * @returns compact navigation data or one detailed Service with its referenced type closure,
+ *   bounded by REFERENCED_TYPES_MAX_BYTES; when that cut anything, `omittedTypes` names the types left out.
  */
 export function queryServiceApi(key?: string, services: readonly ServiceApiEntry[] = SERVICE_API): object {
   if (key === undefined) {
@@ -9253,6 +9291,7 @@ export function queryServiceApi(key?: string, services: readonly ServiceApiEntry
   }
   const service = services.find(candidate => candidate.key === key)
   if (service === undefined) throw new Error(`no catalogued Service named "${key}"`)
+  const types = boundTypeClosure(referencedTypeClosure(service.methods.map(method => method.signature)))
   return {
     mode: 'service',
     service: {
@@ -9264,7 +9303,8 @@ export function queryServiceApi(key?: string, services: readonly ServiceApiEntry
       },
       methods: service.methods,
     },
-    referencedTypes: referencedTypeClosure(service.methods.map(method => method.signature)),
+    referencedTypes: types.referencedTypes,
+    ...types.omittedTypes.length === 0 ? {} : { omittedTypes: types.omittedTypes },
   }
 }
 
@@ -9272,7 +9312,8 @@ export function queryServiceApi(key?: string, services: readonly ServiceApiEntry
  * Project the Event Catalog as a compact directory or one exact listener contract.
  * @param name - exact Event name; omit it to list all Events and listener signatures.
  * @param events - platform-specific visible Event entries.
- * @returns compact navigation data or one detailed Event with its referenced type closure.
+ * @returns compact navigation data or one detailed Event with its referenced type closure,
+ *   bounded by REFERENCED_TYPES_MAX_BYTES; when that cut anything, `omittedTypes` names the types left out.
  */
 export function queryEventApi(name?: string, events: readonly EventApiEntry[] = EVENT_API): object {
   if (name === undefined) {
@@ -9288,6 +9329,7 @@ export function queryEventApi(name?: string, events: readonly EventApiEntry[] = 
   }
   const event = events.find(candidate => candidate.name === name)
   if (event === undefined) throw new Error(`no catalogued Event named "${name}"`)
+  const types = boundTypeClosure(referencedTypeClosure([event.signature]))
   return {
     mode: 'event',
     event: {
@@ -9297,7 +9339,23 @@ export function queryEventApi(name?: string, events: readonly EventApiEntry[] = 
       signature: event.signature,
       parameters: event.parameters,
     },
-    referencedTypes: referencedTypeClosure([event.signature]),
+    referencedTypes: types.referencedTypes,
+    ...types.omittedTypes.length === 0 ? {} : { omittedTypes: types.omittedTypes },
+  }
+}
+
+/**
+ * Project one exact type declaration by name, for a type an exact contract left in `omittedTypes`.
+ * @param name - exact type name.
+ * @param types - platform-specific visible type entries.
+ * @returns the named type with its declaration.
+ */
+export function queryTypeApi(name: string, types: readonly TypeApiEntry[] = TYPE_API): object {
+  const type = types.find(candidate => candidate.name === name)
+  if (type === undefined) throw new Error(`no catalogued type named "${name}"`)
+  return {
+    mode: 'type',
+    type: { name: type.name, declaration: type.declaration },
   }
 }
 /* jscpd:ignore-end */

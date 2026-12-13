@@ -5,7 +5,13 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { toolPairingBalancedAfter, toolPairingBalancedBefore } from '@deepseek-ai/dsh-compaction'
+import {
+  isCompactCheckpointSource,
+  toolPairingBalancedAfter,
+  toolPairingBalancedBefore,
+} from '@deepseek-ai/dsh-compaction'
+import type { Message } from '@deepseek-ai/dsh-llm'
+import { deriveEventMessage, type Session } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-token-meter'
 import type {} from '@deepseek-ai/dsh-compaction'
 
@@ -22,25 +28,123 @@ const TEXT_OUTPUT = {
 const PARAMETERS = {
   reason: {
     type: 'string' as const,
-    required: true,
-    description: 'Briefly explain why older context can be condensed now.',
+    description: 'Briefly explain why older context can be condensed now. Required unless outline is true.',
   },
   from: {
     type: 'number' as const,
-    description: 'First message to compact, as a 1-based position from the oldest retained message. Omit both positions to let policy choose the span.',
+    description: 'First position to compact, as an outline lists them: 1-based from the oldest retained message. Provide from and to together; omit both to let policy choose the span.',
   },
   to: {
     type: 'number' as const,
-    description: 'Last message to compact, inclusive, in the same positioning. The span must end before the current turn; boundaries snap to keep tool calls paired.',
+    description: 'Last position to compact, inclusive. The span must end before the current turn; boundaries snap to keep tool calls paired.',
+  },
+  outline: {
+    type: 'boolean' as const,
+    description: 'Set to list the compactable positions by their opening messages instead of compacting. Read it before choosing from and to; positions shift after every compaction.',
   },
 } as const
 
-/** One resolved explicit span in surface-sequence terms. */
+/** One resolved explicit span in surface-sequence and position terms. */
 interface ResolvedSpan {
   readonly start: number
   readonly end: number
+  /** 1-based position of {@link start} among the closed-turn messages. */
+  readonly startPosition: number
+  /** 1-based position of {@link end} among the closed-turn messages. */
+  readonly endPosition: number
   /** Positions dropped from the span by boundary snapping. */
   readonly snapped: number
+}
+
+/** What one run of compactable positions starts with. */
+type OutlineKind = 'user' | 'compaction checkpoint' | 'system message' | 'assistant' | 'tool result'
+
+/** One run of compactable positions that ends before the next user-role message. */
+interface OutlineRow {
+  /** First position of the run, 1-based. */
+  readonly from: number
+  /** Last position of the run, inclusive. */
+  readonly to: number
+  /** What the run starts with. */
+  readonly kind: OutlineKind
+  /** Opening words of the run's first message, for the model to recognize it. */
+  readonly excerpt: string
+}
+
+/** The positions an explicit span can address, grouped by their opening messages. */
+interface CompactionOutline {
+  /** Number of compactable positions. */
+  readonly positions: number
+  /** Runs in position order. */
+  readonly rows: readonly OutlineRow[]
+}
+
+/** Opening characters one outline row quotes. */
+const OUTLINE_EXCERPT_CHARS = 80
+
+/** Surface nodes of the closed turns, in the order positions count them. */
+function closedTurnNodes(session: Session): number[] {
+  const closedEnd = session.events.findLast(event => event.type === 'turn/end')?.seq ?? -1
+  return session.surface.nodes.filter(seq => seq <= closedEnd)
+}
+
+function outlineKind(message: Message | null): OutlineKind {
+  // Only an assistant message derives to nothing: empty content that exists
+  // to host a step's usage.
+  if (message === null) return 'assistant'
+  if (message.role === 'assistant') return 'assistant'
+  // A tool result is a user-role message whose source is the call it answers.
+  if (message.source.kind === 'tool') return 'tool result'
+  if (message.source.kind === 'user') return 'user'
+  return isCompactCheckpointSource(message.source) ? 'compaction checkpoint' : 'system message'
+}
+
+function excerptOf(message: Message | null): string {
+  const text = message?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' ') ?? ''
+  const characters = Array.from(text.replaceAll(/\s+/gu, ' ').trim())
+  if (characters.length === 0) return '(no text)'
+  return characters.length <= OUTLINE_EXCERPT_CHARS ? characters.join('') : `${characters.slice(0, OUTLINE_EXCERPT_CHARS).join('')}…`
+}
+
+/**
+ * Group the closed-turn positions by the message each run starts with. Every
+ * user-role message starts a run; assistant and tool messages join the run
+ * before them, so one row reads as "this message and what followed it".
+ * @param session - session whose surface positions are outlined.
+ * @returns the runs in position order, or the reason no position is compactable.
+ */
+function compactionOutline(session: Session): CompactionOutline | { error: string } {
+  const closed = closedTurnNodes(session)
+  if (closed.length === 0) return { error: 'No closed-turn history is available to compact yet.' }
+  const rows: OutlineRow[] = []
+  closed.forEach((seq, index) => {
+    const event = session.events[seq]
+    /* v8 ignore next -- a surface node always names an appended event */
+    const message = event === undefined ? null : deriveEventMessage(event)
+    const kind = outlineKind(message)
+    const previous = rows.at(-1)
+    // A tool result or assistant message continues its turn's run; anything
+    // else opens the next one.
+    if (previous !== undefined && (kind === 'assistant' || kind === 'tool result')) {
+      rows[rows.length - 1] = { ...previous, to: index + 1 }
+      return
+    }
+    rows.push({ from: index + 1, to: index + 1, kind, excerpt: excerptOf(message) })
+  })
+  return { positions: closed.length, rows }
+}
+
+function renderOutline(outline: CompactionOutline): string {
+  const width = String(outline.positions).length
+  const line = (row: OutlineRow): string => {
+    const range = row.from === row.to ? String(row.from) : `${row.from}–${row.to}`
+    return `${range.padStart(width * 2 + 1)}  ${row.kind}: "${row.excerpt}"`
+  }
+  return [
+    `Compactable positions 1–${outline.positions} in closed turns; the open turn is excluded. Pass a span as from and to.`,
+    ...outline.rows.map(line),
+    'Positions stay valid until the next compaction or context reset.',
+  ].join('\n')
 }
 
 function isPositiveInteger(value: unknown): value is number {
@@ -57,14 +161,8 @@ function isPositiveInteger(value: unknown): value is number {
  * @returns the resolved span, or a human-readable rejection reason.
  * @internal
  */
-export function resolveSpan(
-  session: import('@deepseek-ai/dsh-session').Session,
-  from: number,
-  to: number,
-): ResolvedSpan | { error: string } {
-  const nodes = session.surface.nodes
-  const closedEnd = session.events.findLast(event => event.type === 'turn/end')?.seq ?? -1
-  const closed = nodes.filter(seq => seq <= closedEnd)
+export function resolveSpan(session: Session, from: number, to: number): ResolvedSpan | { error: string } {
+  const closed = closedTurnNodes(session)
   if (closed.length === 0) {
     return { error: 'No closed-turn history is available to compact yet.' }
   }
@@ -102,6 +200,8 @@ export function resolveSpan(
     start: closed[start]!,
     // oxlint-disable-next-line typescript/no-non-null-assertion -- start <= end bounds the index
     end: closed[end]!,
+    startPosition: start + 1,
+    endPosition: end + 1,
     snapped: requested - (end - start + 1),
   }
 }
@@ -110,13 +210,21 @@ export function resolveSpan(
 export function apply(ctx: Context): void {
   ctx.tools.register(defineTool({
     name: 'context_compact',
-    description: 'Compact older conversation history while retaining recent context. Use after detailed prior context is no longer needed.',
+    description: 'Compact older conversation history while retaining recent context, replacing the compacted messages with a summary. Use after detailed prior context is no longer needed. Without from and to, policy keeps a recent tail and compacts everything before it; pass outline: true first to choose a span yourself.',
     parameters: PARAMETERS,
     output: TEXT_OUTPUT,
     async execute(args, exec) {
       if (exec.agent === undefined) throw new Error('context_compact requires an active agent session')
       if (exec.parent !== undefined) throw new Error('context_compact cannot run inside another tool')
-      if (args.reason.trim().length === 0) throw new TypeError('context_compact reason must not be empty')
+      if (args.outline === true) {
+        if (args.from !== undefined || args.to !== undefined) {
+          throw new TypeError('context_compact outline lists positions and takes no from or to')
+        }
+        const outline = compactionOutline(exec.agent.session)
+        return 'error' in outline ? outline.error : renderOutline(outline)
+      }
+      const reason = args.reason?.trim() ?? ''
+      if (reason.length === 0) throw new TypeError('context_compact reason must not be empty')
 
       if (args.from === undefined && args.to === undefined) {
         const result = await ctx.compaction.compactIfNeeded(exec.agent, 'agent-request', exec.signal)
@@ -131,10 +239,11 @@ export function apply(ctx: Context): void {
       if ('error' in resolved) return resolved.error
       const result = await ctx.compaction.compactRegion(resolved.start, resolved.end, exec.agent, exec.signal)
       const retained = ctx.tokenMeter.measure(exec.agent.session).totalTokens
-      return `Compacted ${result.shadowedSeqs.length} history items `
-        + `(~${result.shadowedTokenCount} tokens); retained context is ~${retained} tokens`
+      return `Compacted positions ${resolved.startPosition}–${resolved.endPosition} `
+        + `(${result.shadowedSeqs.length} history items, ~${result.shadowedTokenCount} tokens); `
+        + `retained context is ~${retained} tokens`
         + (resolved.snapped > 0 ? ` (${resolved.snapped} snapped position(s); boundaries keep tool calls paired)` : '')
-        + '.'
+        + '. Positions shift after a compaction; read a new outline before the next explicit span.'
     },
   }))
 }

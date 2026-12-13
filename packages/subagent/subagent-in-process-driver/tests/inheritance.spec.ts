@@ -239,7 +239,7 @@ describe('in-process policy inheritance', () => {
       await expect(readFile(blocked, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
       expect(consulted).toBe(false)
       expect(toolResultTexts(child).join('\n'))
-        .toContain('the user rejected escalating this operation to "workspace-write"')
+        .toContain('was blocked by the system: no approval could be obtained in this session')
       const asked = child.session.events.find(
         (event): event is SessionEvent<'approval/asked'> => event.type === 'approval/asked',
       )
@@ -247,7 +247,7 @@ describe('in-process policy inheritance', () => {
         (event): event is SessionEvent<'approval/decided'> => event.type === 'approval/decided',
       )
       expect(asked?.data.toolName).toBe('write')
-      expect(decided?.data).toMatchObject({ id: asked?.data.id, outcome: 'rejected' })
+      expect(decided?.data).toMatchObject({ id: asked?.data.id, outcome: 'unavailable' })
     } finally {
       await run.dispose()
     }

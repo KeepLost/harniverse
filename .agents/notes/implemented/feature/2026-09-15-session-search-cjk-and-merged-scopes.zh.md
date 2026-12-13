@@ -62,6 +62,7 @@ Status: implemented
 - 工具减少一个；指引读作选择路径而非能力清单；压缩轮次可搜性写在模型查看的位置。
 - 未变化实时会话的每次搜索延迟从整日志处理降到毫秒级；变化会话仍按次支付一次完整观察，FTS 行重写与变化会话成正比。
 - Token 成本：共享提示段与先前长度相当；`session_search` 描述增加一句。
+- `session_find` 不再是一个工具：[工具瘦身](../simplification/2026-12-11-tool-diet-session-search-and-compaction-outline.md) 把标题发现并入 `session_search`，为一无所获的多词查询增加按排序的部分匹配，并在索引两侧于 CJK 二元词组之外同样折叠标识符的大小写转折。
 
 ## 验证
 

@@ -437,7 +437,11 @@ describe('fold onto the downstream decision', () => {
     // The block's feedback reached the tool result unchanged.
     const results = [...agent.session.events].filter((e): e is SessionEvent<'tool/result'> => e.type === 'tool/result')
     expect(results.every(r => r.data.message.content[0].isError)).toBe(true)
-    expect(results[1]!.data.message.content[0].content).toEqual([{ type: 'text', text: 'nope' }])
+    // The unknown-argument note follows the block's feedback.
+    expect(results[1]!.data.message.content[0].content).toEqual([
+      { type: 'text', text: 'nope' },
+      { type: 'text', text: 'Ignored unknown argument: "q"' },
+    ])
   })
 
   it('preserves a downstream canonical value replacement while folding', async () => {
@@ -460,7 +464,10 @@ describe('fold onto the downstream decision', () => {
     expect(found).toHaveLength(1)
     expect(found[0]!.text).toContain('repeating the exact same tool call')
     const results = [...agent.session.events].filter((e): e is SessionEvent<'tool/result'> => e.type === 'tool/result')
-    expect(results[1]!.data.message.content[0].content).toEqual([{ type: 'text', text: 'replaced' }])
+    expect(results[1]!.data.message.content[0].content).toEqual([
+      { type: 'text', text: 'replaced' },
+      { type: 'text', text: 'Ignored unknown argument: "q"' },
+    ])
   })
 })
 

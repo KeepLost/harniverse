@@ -40,7 +40,7 @@ describe('LocalSessionDelivery', () => {
     }))
   })
 
-  it('delegates subagent authorization and cold recovery to SubagentRuntime', async () => {
+  it('refuses a live subagent target without delivering anything', async () => {
     const ctx = new Context()
     const sender = agent('parent', 'user')
     const target = agent('child', 'subagent')
@@ -50,14 +50,9 @@ describe('LocalSessionDelivery', () => {
     ctx.provide('subagents', { followup } as never)
     const delivery = new LocalSessionDelivery(ctx)
 
-    const deliveryRequest = request(sender, 'child')
-    const receipt = await delivery.deliver(deliveryRequest)
-
-    expect(receipt).toEqual({ accepted: true, messageId: 'child-message' })
-    expect(followup).toHaveBeenCalledWith(sender, target.id, deliveryRequest.content, {
-      source: { kind: 'coordinator', form: 'relay', senderSessionId: sender.id },
-      signal: deliveryRequest.signal,
-    })
+    await expect(delivery.deliver(request(sender, 'child')))
+      .rejects.toThrow('target is a subagent session; message it with subagent_message')
+    expect(followup).not.toHaveBeenCalled()
     // oxlint-disable-next-line typescript/unbound-method -- Vitest inspects the mock without invoking it.
     expect(target.followup).not.toHaveBeenCalled()
   })

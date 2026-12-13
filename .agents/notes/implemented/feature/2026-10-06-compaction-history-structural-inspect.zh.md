@@ -32,6 +32,7 @@ Status: implemented
 
 - 模型可见目录减少一个工具;旧名称的每个消费方(preset 能力映射、session-query 指引、精确目录 e2e 列表、生成目录)已在同一变更中更新,不留陈旧引用。
 - 源消息文本自此可经本工具按词项匹配到达;不可信历史框架覆盖它,而全工作区 FTS 仍由 `dsh-session-query` 单一持有。
+- Agent 预设不再挂载该工具：[工具瘦身](../simplification/2026-12-11-tool-diet-session-search-and-compaction-outline.md) 把列出会话轮次并入 `session_search`、读取单份摘要并入 `session_inspect`。base 与 standalone headless 组合仍然加载它。
 
 ## 验证
 

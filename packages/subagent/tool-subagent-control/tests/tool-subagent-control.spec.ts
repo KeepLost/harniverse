@@ -7,6 +7,7 @@ import { CallId } from '@deepseek-ai/dsh-llm'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
@@ -99,92 +100,28 @@ async function waitNoActivation(ctx: Context, childId: SessionId): Promise<void>
   }, { timeout: 5_000 })
 }
 
+/** Caller-supplied user message texts in log order (runtime-context snapshots excluded). */
+function callerPrompts(events: readonly SessionEvent[]): string[] {
+  return events.flatMap(event => event.type === 'user/message' && event.data.source.kind !== 'plugin'
+    ? event.data.content.flatMap(block => block.type === 'text' ? [block.text] : [])
+    : [])
+}
+
 describe('dsh-tool-subagent-control', () => {
-  it('registers send_message once, globally, with the two required parameters', async () => {
+  it('registers exactly the two control tools, globally', async () => {
     const { ctx } = await setup([])
-    const schemas = ctx.tools.schemas().filter(schema => schema.name === 'send_message')
-    expect(schemas).toHaveLength(1)
-    const props = (schemas[0]!.parameters as { properties?: Record<string, unknown> }).properties ?? {}
+    expect(ctx.tools.schemas().map(schema => schema.name).filter(name => name.startsWith('subagent_') || ['send_message', 'interrupt_agent', 'list_agents'].includes(name))).toEqual([
+      'subagent_message',
+      'subagent_interrupt',
+    ])
+    const message = ctx.tools.schemas().find(schema => schema.name === 'subagent_message')!
+    const props = (message.parameters as { properties?: Record<string, unknown> }).properties ?? {}
     expect(Object.keys(props).sort()).toEqual(['message', 'subagent_id'])
     // The continuable path has no Task, so the schema must not promise one.
-    expect(schemas[0]!.description).not.toContain('job_output')
-    expect(schemas[0]!.description).not.toContain('job id')
-    // Follow-up ordering is model-visible: it cannot redirect the open turn.
-    expect(schemas[0]!.description).toContain('next turn')
-  })
-
-  it('registers bounded subagent history and reads a child without resuming it', async () => {
-    const { ctx, parent } = await setup([textResponse('child answer')])
-    const started = await ctx.subagents.startContinuable({
-      provider: 'spawn',
-      label: 'history child',
-      request: { prompt: [{ type: 'text', text: 'inspect this' }], parent },
-      signal: testToolSignal,
-    })
-    await waitNoActivation(ctx, started.childId)
-
-    const result = await callTool(ctx, 'subagent_history', {
-      subagent_id: started.childId,
-      max_events: 20,
-    }, parent)
-
-    expect(result.isError, text(result)).toBe(false)
-    expect(text(result)).toContain(`"subagent_id": "${started.childId}"`)
-    expect(text(result)).toContain('assistant/message')
-    expect(ctx.agents.get(started.childId)).toBeUndefined()
-  })
-
-  it('pages raw child history with an exclusive sequence cursor', async () => {
-    const { ctx, parent } = await setup([textResponse('child answer')])
-    const started = await ctx.subagents.startContinuable({
-      provider: 'spawn',
-      label: 'paged history child',
-      request: { prompt: [{ type: 'text', text: 'inspect this' }], parent },
-      signal: testToolSignal,
-    })
-    await waitNoActivation(ctx, started.childId)
-
-    const first = await callTool(ctx, 'subagent_history', {
-      subagent_id: started.childId,
-      max_events: 1,
-    }, parent)
-    const firstPage = JSON.parse(text(first)) as {
-      events: { seq: number }[]
-      has_more: boolean
-      next_before_seq?: number
-    }
-    expect(firstPage.events).toHaveLength(1)
-    expect(firstPage.has_more).toBe(true)
-    expect(firstPage.next_before_seq).toBe(firstPage.events[0]!.seq)
-
-    const second = await callTool(ctx, 'subagent_history', {
-      subagent_id: started.childId,
-      before_seq: firstPage.next_before_seq,
-      max_events: 1,
-    }, parent)
-    const secondPage = JSON.parse(text(second)) as { events: { seq: number }[] }
-    expect(secondPage.events).toHaveLength(1)
-    expect(secondPage.events[0]!.seq).toBeLessThan(firstPage.events[0]!.seq)
-  })
-
-  it('rejects history reads from an unrelated caller', async () => {
-    const { ctx, parent } = await setup([textResponse('child answer')])
-    const started = await ctx.subagents.startContinuable({
-      provider: 'spawn',
-      label: 'private history child',
-      request: { prompt: [{ type: 'text', text: 'private' }], parent },
-      signal: testToolSignal,
-    })
-    await waitNoActivation(ctx, started.childId)
-    const stranger = ctx.agentLoop.create(SessionId('history-stranger'), { provider: 'mock', model: 'mock' })
-
-    const result = await callTool(ctx, 'subagent_history', {
-      subagent_id: started.childId,
-      max_events: 1,
-    }, stranger)
-
-    expect(result.isError).toBe(true)
-    expect(text(result)).toContain('not a descendant')
+    expect(message.description).not.toContain('job_output')
+    expect(message.description).not.toContain('job id')
+    // Next-step delivery is model-visible: the message can redirect the open turn.
+    expect(message.description).toContain('next step')
   })
 
   it('cold-resumes a settled child and reports the queued next turn', async () => {
@@ -197,13 +134,13 @@ describe('dsh-tool-subagent-control', () => {
     })
     await waitNoActivation(ctx, started.childId)
 
-    const result = await callTool(ctx, 'send_message', {
+    const result = await callTool(ctx, 'subagent_message', {
       subagent_id: started.childId,
       message: 'and then?',
     }, parent)
 
     expect(result.isError).toBe(false)
-    expect(text(result)).toBe(`message queued as the next turn for subagent ${started.childId}`)
+    expect(text(result)).toBe(`message delivered to subagent ${started.childId}`)
     await waitNoActivation(ctx, started.childId)
 
     const loaded = await ctx.sessionPersistence.load(started.childId)
@@ -216,8 +153,13 @@ describe('dsh-tool-subagent-control', () => {
     })
   })
 
-  it('queues behind an open turn instead of joining it', async () => {
-    const { ctx, parent, adapter } = await setup([textResponse('first'), textResponse('second')])
+  it('joins an open turn at its next step instead of queueing behind it', async () => {
+    const releaseFirst = Promise.withResolvers<undefined>()
+    const adapter = new GatedAdapter([
+      { chunks: textResponse('first'), gate: releaseFirst.promise },
+      { chunks: textResponse('second') },
+    ])
+    const { ctx, parent } = await setupWith(adapter)
     const started = await ctx.subagents.startContinuable({
       provider: 'spawn',
       label: 'long work',
@@ -226,24 +168,24 @@ describe('dsh-tool-subagent-control', () => {
     })
     await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
 
-    const result = await callTool(ctx, 'send_message', {
+    const result = await callTool(ctx, 'subagent_message', {
       subagent_id: started.childId,
       message: 'also consider Y',
     }, parent)
     expect(result.isError).toBe(false)
+    releaseFirst.resolve(undefined)
 
     await waitNoActivation(ctx, started.childId)
     const loaded = await ctx.sessionPersistence.load(started.childId)
-    const prompts = loaded.events.flatMap(event => event.type === 'user/message' && event.data.source.kind !== 'plugin'
-      ? event.data.content.flatMap(block => block.type === 'text' ? [block.text] : [])
-      : [])
-    // A follow-up is its own later turn, never steering inside the first one.
-    expect(prompts).toEqual(['long work', 'also consider Y'])
+    // One turn: the message steered the open turn at its next step.
+    expect(loaded.events.filter(event => event.type === 'turn/start')).toHaveLength(1)
+    expect(callerPrompts(loaded.events)).toEqual(['long work', 'also consider Y'])
+    expect(JSON.stringify(adapter.requests[1])).toContain('also consider Y')
   })
 
   it('reports a delivery failure as an errored, not-delivered result', async () => {
     const { ctx, parent } = await setup([])
-    const result = await callTool(ctx, 'send_message', {
+    const result = await callTool(ctx, 'subagent_message', {
       subagent_id: 'no-such-child',
       message: 'hello?',
     }, parent)
@@ -262,7 +204,7 @@ describe('dsh-tool-subagent-control', () => {
     await waitNoActivation(ctx, started.childId)
     const stranger = ctx.agentLoop.create(SessionId('stranger'), { provider: 'mock', model: 'mock' })
 
-    const result = await callTool(ctx, 'send_message', {
+    const result = await callTool(ctx, 'subagent_message', {
       subagent_id: started.childId,
       message: 'mine now',
     }, stranger)
@@ -272,7 +214,7 @@ describe('dsh-tool-subagent-control', () => {
 
   it('fails loud when invoked without a calling agent', async () => {
     const { ctx } = await setup([])
-    const result = await callTool(ctx, 'send_message', { subagent_id: 'x', message: 'y' })
+    const result = await callTool(ctx, 'subagent_message', { subagent_id: 'x', message: 'y' })
     expect(result.isError).toBe(true)
     expect(text(result)).toContain('requires a calling agent')
   })
@@ -283,11 +225,11 @@ describe('dsh-tool-subagent-control', () => {
     await ctx.plugin(AgentLoop, { agents: [] })
     await ctx.plugin(SubagentRuntime)
     const fiber = await ctx.plugin(tool)
-    expect(ctx.tools.schemas().some(schema => schema.name === 'send_message')).toBe(true)
-    expect(ctx.tools.schemas().some(schema => schema.name === 'interrupt_agent')).toBe(true)
+    expect(ctx.tools.schemas().some(schema => schema.name === 'subagent_message')).toBe(true)
+    expect(ctx.tools.schemas().some(schema => schema.name === 'subagent_interrupt')).toBe(true)
     await fiber.dispose()
-    expect(ctx.tools.schemas().some(schema => schema.name === 'send_message')).toBe(false)
-    expect(ctx.tools.schemas().some(schema => schema.name === 'interrupt_agent')).toBe(false)
+    expect(ctx.tools.schemas().some(schema => schema.name === 'subagent_message')).toBe(false)
+    expect(ctx.tools.schemas().some(schema => schema.name === 'subagent_interrupt')).toBe(false)
   })
 
   it('has the namespace-plugin export shape (no stray default)', () => {
@@ -298,15 +240,15 @@ describe('dsh-tool-subagent-control', () => {
   })
 })
 
-describe('dsh-tool-subagent-control interrupt_agent', () => {
-  it('registers interrupt_agent with the single agent_id parameter and current-turn wording', async () => {
+describe('dsh-tool-subagent-control subagent_interrupt', () => {
+  it('registers subagent_interrupt with the single subagent_id parameter and current-turn wording', async () => {
     const { ctx } = await setup([])
-    const schemas = ctx.tools.schemas().filter(schema => schema.name === 'interrupt_agent')
+    const schemas = ctx.tools.schemas().filter(schema => schema.name === 'subagent_interrupt')
     expect(schemas).toHaveLength(1)
     const props = (schemas[0]!.parameters as { properties?: Record<string, unknown> }).properties ?? {}
-    expect(Object.keys(props)).toEqual(['agent_id'])
+    expect(Object.keys(props)).toEqual(['subagent_id'])
     expect(schemas[0]!.description).toContain('current turn')
-    expect(schemas[0]!.description).toContain('send_message')
+    expect(schemas[0]!.description).toContain('subagent_message')
   })
 
   it('interrupts a running direct child with the parent cause, parking its queue', async () => {
@@ -325,34 +267,34 @@ describe('dsh-tool-subagent-control interrupt_agent', () => {
     })
     await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
     const child = ctx.agents.get(started.childId)!
-    const queued = await callTool(ctx, 'send_message', {
+    const queued = await callTool(ctx, 'subagent_message', {
       subagent_id: started.childId,
       message: 'parked follow-up',
     }, parent)
     expect(queued.isError).toBe(false)
     const cancelSpy = vi.spyOn(child, 'cancel')
 
-    const result = await callTool(ctx, 'interrupt_agent', { agent_id: started.childId }, parent)
+    const result = await callTool(ctx, 'subagent_interrupt', { subagent_id: started.childId }, parent)
 
     expect(result.isError).toBe(false)
-    expect(text(result)).toBe(`interrupt requested for agent ${started.childId}`)
+    expect(text(result)).toBe(`interrupt requested for subagent ${started.childId}`)
     expect(cancelSpy).toHaveBeenCalledExactlyOnceWith({ kind: 'parent' }, { keepInbox: true })
     releaseFirst.resolve(undefined)
     await child.whenIdle()
-    // Parked, not resumed: the queued follow-up waits for a waking send.
+    // Parked, not resumed: the steered follow-up was never read by the interrupted
+    // turn and waits for a waking send.
     expect(adapter.requests).toHaveLength(1)
-    expect(child.inbox.nextTurn).toHaveLength(1)
+    const parked = [...child.inbox.nextStep, ...child.inbox.nextTurn].map(message => message.id)
+    expect(parked).toEqual([(queued.value as { messageId: string }).messageId])
 
-    const waking = await callTool(ctx, 'send_message', {
+    const waking = await callTool(ctx, 'subagent_message', {
       subagent_id: started.childId,
       message: 'wake up',
     }, parent)
     expect(waking.isError).toBe(false)
     await waitNoActivation(ctx, started.childId)
     const loaded = await ctx.sessionPersistence.load(started.childId)
-    const prompts = loaded.events.flatMap(event => event.type === 'user/message' && event.data.source.kind !== 'plugin'
-      ? event.data.content.flatMap(block => block.type === 'text' ? [block.text] : [])
-      : [])
+    const prompts = callerPrompts(loaded.events)
     expect(prompts).toEqual(['long work', 'parked follow-up', 'wake up'])
   })
 
@@ -382,7 +324,7 @@ describe('dsh-tool-subagent-control interrupt_agent', () => {
     const grandchildAgent = ctx.agents.get(grandchild.childId)!
     const cancelSpy = vi.spyOn(grandchildAgent, 'cancel')
 
-    const result = await callTool(ctx, 'interrupt_agent', { agent_id: grandchild.childId }, parent)
+    const result = await callTool(ctx, 'subagent_interrupt', { subagent_id: grandchild.childId }, parent)
 
     expect(result.isError).toBe(false)
     expect(cancelSpy).toHaveBeenCalledExactlyOnceWith({ kind: 'parent' }, { keepInbox: true })
@@ -419,13 +361,13 @@ describe('dsh-tool-subagent-control interrupt_agent', () => {
     const stranger = ctx.agentLoop.create(SessionId('stranger'), { provider: 'mock', model: 'mock' })
     const cancelSpy = vi.spyOn(targetAgent, 'cancel')
 
-    const self = await callTool(ctx, 'interrupt_agent', { agent_id: target.childId }, targetAgent)
+    const self = await callTool(ctx, 'subagent_interrupt', { subagent_id: target.childId }, targetAgent)
     expect(self.isError).toBe(true)
     expect(text(self)).toContain('cannot interrupt itself')
-    const fromSibling = await callTool(ctx, 'interrupt_agent', { agent_id: target.childId }, siblingAgent)
+    const fromSibling = await callTool(ctx, 'subagent_interrupt', { subagent_id: target.childId }, siblingAgent)
     expect(fromSibling.isError).toBe(true)
     expect(text(fromSibling)).toContain('not a live descendant')
-    const fromStranger = await callTool(ctx, 'interrupt_agent', { agent_id: target.childId }, stranger)
+    const fromStranger = await callTool(ctx, 'subagent_interrupt', { subagent_id: target.childId }, stranger)
     expect(fromStranger.isError).toBe(true)
     expect(text(fromStranger)).toContain('not a live descendant')
     expect(cancelSpy).not.toHaveBeenCalled()
@@ -446,10 +388,10 @@ describe('dsh-tool-subagent-control interrupt_agent', () => {
     })
     await waitNoActivation(ctx, started.childId)
 
-    const settled = await callTool(ctx, 'interrupt_agent', { agent_id: started.childId }, parent)
+    const settled = await callTool(ctx, 'subagent_interrupt', { subagent_id: started.childId }, parent)
     expect(settled.isError).toBe(false)
-    expect(text(settled)).toBe(`interrupt requested for agent ${started.childId}`)
-    const unknown = await callTool(ctx, 'interrupt_agent', { agent_id: 'no-such-agent' }, parent)
+    expect(text(settled)).toBe(`interrupt requested for subagent ${started.childId}`)
+    const unknown = await callTool(ctx, 'subagent_interrupt', { subagent_id: 'no-such-agent' }, parent)
     expect(unknown.isError).toBe(false)
     // No cold resume: the settled target never rematerialized.
     expect(ctx.agents.get(started.childId)).toBeUndefined()
@@ -457,7 +399,7 @@ describe('dsh-tool-subagent-control interrupt_agent', () => {
 
   it('fails loud when invoked without a calling agent', async () => {
     const { ctx } = await setup([])
-    const result = await callTool(ctx, 'interrupt_agent', { agent_id: 'x' })
+    const result = await callTool(ctx, 'subagent_interrupt', { subagent_id: 'x' })
     expect(result.isError).toBe(true)
     expect(text(result)).toContain('requires a calling agent')
   })

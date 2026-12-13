@@ -92,8 +92,7 @@ export function apply(ctx: Context, config: Config): void {
     description: 'Delegate a self-contained task to a configured external agent. Choose its runtime for each call. '
       + 'The child works in its own context and does not see this conversation, does not accept follow-up messages, '
       + 'and cannot outlive this call: the tool waits for the child\'s single turn and returns its final answer. '
-      + 'Start independent tasks together in one message and keep working while they run. '
-      + 'When only waiting for their results remains, end your turn instead of polling.',
+      + 'Calls issued together in one message run concurrently; each call returns only once its child has answered.',
     parameters: {
       runtime: {
         type: 'string',

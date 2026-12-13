@@ -11,7 +11,7 @@ import type { FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-agent-presets'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-model-policy'
-import { PeerError } from '@deepseek-ai/dsh-peer-protocol'
+import { PEER_SETTLE_DEFAULT_MS, PEER_SETTLE_MAX_MS, PeerError } from '@deepseek-ai/dsh-peer-protocol'
 import type {
   PeerCancelRequest,
   PeerDelegateRequest,
@@ -33,12 +33,6 @@ import type { PeerSessionEntry } from './session-registry.ts'
 import { findPeerSession, readPeerSessions, writePeerSessions } from './session-registry.ts'
 import { authorizePeerTurn, recordPeerTurn } from './governance.ts'
 import { takeStagedUpload } from './staging.ts'
-
-/** Settlement-wait budget applied when a request names none. */
-export const PEER_RUN_TIMEOUT_DEFAULT_MS = 600_000
-
-/** Ceiling for a request-named settlement-wait budget. */
-export const PEER_RUN_TIMEOUT_MAX_MS = 900_000
 
 /** Upper bound on one delivered prompt's length in UTF-16 code units. */
 const PEER_PROMPT_MAX_LENGTH = 32_768
@@ -67,8 +61,8 @@ function delay(ms: number): Promise<void> {
  * @returns the effective budget.
  */
 function effectiveTimeout(timeoutMs: number | undefined): number {
-  if (timeoutMs === undefined) return PEER_RUN_TIMEOUT_DEFAULT_MS
-  if (!Number.isFinite(timeoutMs) || timeoutMs < 1 || timeoutMs > PEER_RUN_TIMEOUT_MAX_MS) {
+  if (timeoutMs === undefined) return PEER_SETTLE_DEFAULT_MS
+  if (!Number.isFinite(timeoutMs) || timeoutMs < 1 || timeoutMs > PEER_SETTLE_MAX_MS) {
     throw new PeerError('INVALID_PAYLOAD', 'timeoutMs out of range')
   }
   return timeoutMs

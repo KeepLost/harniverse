@@ -4,11 +4,11 @@ English | [中文](README.zh.md)
 
 Model-facing Consumer for `ctx.compaction`. It registers the direct `context_compact` tool so a model can condense one safe older conversation prefix before continuing with a new phase.
 
-The base and standalone headless compositions load it beside the selected compaction Provider. Web moves it into the standard and Cordis Agent presets; the `code` preset omits it because PTC reaches native tools only through nested dispatch.
+The base and standalone headless compositions load it beside the selected compaction Provider. Web moves it into the standard, Cordis, and orchestrator Agent presets; the `code` preset omits it because PTC reaches native tools only through nested dispatch.
 
 ## Contract
 
-The tool accepts one required non-empty `reason`, and optional `from`/`to` positions naming the span to compact: 1-based, counting from the oldest retained message, both required together. Omitting both keeps the policy-chosen span. The provider derives the calling Agent from protected execution identity, applies the routed model's retention policy, preserves tool-call/result pairing, and forwards cancellation to summarization. Explicit spans must end before the current turn; boundaries snap outward-in to keep tool calls paired (the result reports how many positions snapped), and the resolved span runs through the programmatic `compactRegion()` transaction with `agent-request` ownership. The result text reports the compacted item count, shadowed tokens, and the retained context's estimated size so the model can judge follow-up calls. The reason records why detailed older context is no longer needed, but it does not select a range or supply summary text. The Provider derives the calling Agent from protected execution identity, applies the routed model's retention policy, preserves tool-call/result pairing, and forwards cancellation to summarization.
+The tool accepts a non-empty `reason` (required unless `outline` is true) and optional `from`/`to` positions naming the span to compact: 1-based over the messages of closed turns, counting from the oldest retained message, both required together. Omitting both keeps the policy-chosen span. `outline: true` compacts nothing: it lists those positions in runs that each start at a user-role message and quotes that message's opening words, so the model picks a span it can see. The provider derives the calling Agent from protected execution identity, applies the routed model's retention policy, preserves tool-call/result pairing, and forwards cancellation to summarization. Explicit spans must end before the current turn; boundaries snap outward-in to keep tool calls paired (the result reports how many positions snapped), and the resolved span runs through the programmatic `compactRegion()` transaction with `agent-request` ownership. The result text reports the compacted item count, shadowed tokens, and the retained context's estimated size so the model can judge follow-up calls. The reason records why detailed older context is no longer needed, but it does not select a range or supply summary text. The Provider derives the calling Agent from protected execution identity, applies the routed model's retention policy, preserves tool-call/result pairing, and forwards cancellation to summarization.
 
 Calls without an active Agent and calls nested inside another tool fail before the backend runs. The tool is exclusive, so it cannot overlap sibling calls that could mutate the same Session surface.
 
@@ -27,7 +27,7 @@ Mount one compaction Provider before this Consumer:
 
 #### What the model sees
 
-The [generated schema](../../../docs/tool-catalog.md#context_compact) exposes only `reason`. A successful call reports the number of replaced history items and their estimated tokens without repeating the private summary. A short history returns `No compactable older history is available yet.` without opening a compaction transaction.
+The [generated schema](../../../docs/tool-catalog.md#context_compact) exposes `reason`, optional `from`/`to`, and `outline`. A successful call reports the compacted positions, the number of replaced history items, and their estimated tokens without repeating the private summary. An outline call lists the compactable positions with their opening messages. A short history returns `No compactable older history is available yet.` without opening a compaction transaction.
 
 #### Token effect
 
@@ -40,5 +40,5 @@ Tool discovery is stable while composition is unchanged. A no-op only appends th
 ## Known Limitations and Deferred Work
 
 - **Direct calls only** — nested and PTC sub-dispatches fail; the `code` preset omits this Consumer.
-- **No range controls** — the model cannot choose event boundaries or provide summary text; Provider policy owns both selection and summarization.
+- **Whole messages of closed turns only** — the model chooses positions an outline lists, cannot compact inside the open turn or split a tool call from its result, and cannot provide summary text; Provider policy owns summarization and the default span.
 - **Routed capacity required** — retained-tail policy needs context metadata for the latest durable provider/model route.

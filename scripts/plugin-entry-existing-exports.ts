@@ -913,5 +913,4 @@ export const EXISTING_PLUGIN_ENTRY_EXPORTS: Readonly<Record<string, readonly str
     'noticeMessage',
     'noticeText',
   ],
-  '@deepseek-ai/dsh-worktree': ['runCommand'],
 }

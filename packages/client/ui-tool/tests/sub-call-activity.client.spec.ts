@@ -18,11 +18,11 @@ describe('sharedSubCallActivity', () => {
     expect(sharedSubCallActivity(names('write', 'edit', 'apply_patch', 'str_replace_editor'))).toBe('edit')
     expect(sharedSubCallActivity(names('bash', 'pwsh', 'terminal_open', 'run_code'))).toBe('commands')
     expect(sharedSubCallActivity(names('web_search', 'web_fetch'))).toBe('web')
-    expect(sharedSubCallActivity(names('subagent', 'list_agents', 'send_message'))).toBe('agents')
+    expect(sharedSubCallActivity(names('subagent', 'subagent_interrupt', 'subagent_message'))).toBe('agents')
     expect(sharedSubCallActivity(names('todo_write', 'exit_plan_mode', 'update_goal'))).toBe('plan')
     expect(sharedSubCallActivity(names('ask_user_question'))).toBe('questions')
     expect(sharedSubCallActivity(names('schedule_create', 'job_kill'))).toBe('tasks')
-    expect(sharedSubCallActivity(names('session_create', 'session_message', 'session_find'))).toBe('sessions')
+    expect(sharedSubCallActivity(names('session_create', 'session_message', 'session_search'))).toBe('sessions')
     expect(sharedSubCallActivity(names('skill'))).toBe('skills')
     expect(sharedSubCallActivity(names('present'))).toBe('deliverables')
     expect(sharedSubCallActivity(names('cordis_define', 'cordis_run', 'cordis_undefine'))).toBe('plugins')
@@ -35,7 +35,7 @@ describe('sharedSubCallActivity', () => {
   })
 
   it('leaves a program untitled when a sub-call is a tool without an activity, or when there is none', () => {
-    // A plugin or MCP server can add a Tool, and the compaction, hook, worktree,
+    // A plugin or MCP server can add a Tool, and the compaction, hook,
     // and artifact Tools carry no activity.
     expect(sharedSubCallActivity(names('read', 'mystery'))).toBeUndefined()
     expect(sharedSubCallActivity(names('read', 'read_mcp_resource'))).toBeUndefined()

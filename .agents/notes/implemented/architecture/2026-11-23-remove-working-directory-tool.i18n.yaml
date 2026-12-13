@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-11-23-remove-working-directory-tool.md
-2026-11-23-remove-working-directory-tool.md: 9f6854b9ac2d7003644fa1f5170cc7f5f14f9a87
-2026-11-23-remove-working-directory-tool.zh.md: 92771960736622a515e35f6afd0a498672a9aeec
+2026-11-23-remove-working-directory-tool.md: 8b16faf2a5a786f35e38a8aad202da781f79afc8
+2026-11-23-remove-working-directory-tool.zh.md: f265802d234f174e21729ed718e60dcee093e072

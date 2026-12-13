@@ -115,7 +115,7 @@ describe('dsh-tool-present', () => {
     expect(schema).toBeDefined()
     expect(schema!.description).toContain('final deliverables')
     expect(schema!.description).toContain('including files created through Bash or code execution')
-    expect(schema!.description).toContain('Requested files must be presented: usually 1-2 files, at most 4 files per call, with the most important files first')
+    expect(schema!.description).toContain('Requested files must be presented: usually 1-2 files, at most 2 files per call, with the most important files first')
     expect(schema!.description).toContain('must already exist')
     const props = (schema!.parameters as { properties?: Record<string, unknown> }).properties ?? {}
     expect(Object.keys(props)).toEqual(['files'])

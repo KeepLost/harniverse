@@ -94,10 +94,10 @@ async function harness(policy: 'ask' | 'never' | 'none', memoryLimit: number | '
 let calls = 0
 function call(ctx: Context, agent: Agent, arguments_: Record<string, unknown>) {
   calls += 1
-  return ctx.tools.execute({ signal: new AbortController().signal, callId: CallId(`call-${calls}`), name: 'resource-quota', arguments: arguments_, agent })
+  return ctx.tools.execute({ signal: new AbortController().signal, callId: CallId(`call-${calls}`), name: 'resource_quota', arguments: arguments_, agent })
 }
 
-describe('resource-quota tool', () => {
+describe('resource_quota tool', () => {
   it('reports unlimited limits while the global budget is none', async () => {
     const { ctx, agent } = await harness('never', 'none')
     const result = await call(ctx, agent, { action: 'get' })
@@ -115,6 +115,14 @@ describe('resource-quota tool', () => {
     const result = await call(ctx, agent, { action: 'get' })
     expect(result.isError).toBe(false)
     expect(result.meta).toMatchObject({ kind: 'state', sessionId: 'tool-session', shared: true })
+    await ctx.fiber.dispose()
+  })
+
+  it('states the current usage in the rendered get result', async () => {
+    const { ctx, agent } = await harness('never')
+    const result = await call(ctx, agent, { action: 'get' })
+    const live = (result.meta as { liveRssBytes: number }).liveRssBytes
+    expect(JSON.stringify(result.content)).toContain(`current usage ${String(live)} bytes`)
     await ctx.fiber.dispose()
   })
 

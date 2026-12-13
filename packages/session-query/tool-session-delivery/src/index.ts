@@ -13,9 +13,9 @@ export const inject = ['tools', 'sessionDelivery']
 export function apply(ctx: Context): void {
   ctx.tools.register(defineTool({
     name: 'session_message',
-    description: 'Send a message to another ordinary session or a direct subagent session as its next FIFO turn. Returns after inbox acceptance and does not wait for a reply or turn completion.',
+    description: 'Send a message to another ordinary session as its next FIFO turn. Subagent sessions are refused: message a subagent with subagent_message. Returns after inbox acceptance and does not wait for a reply or turn completion.',
     parameters: {
-      session_id: { type: 'string', required: true, description: 'Target ordinary session or direct subagent session id.' },
+      session_id: { type: 'string', required: true, description: 'Target ordinary session id.' },
       message: { type: 'string', required: true, description: 'Message to deliver.' },
     },
     output: {
@@ -45,7 +45,7 @@ export function apply(ctx: Context): void {
   }))
   ctx.tools.register(defineTool({
     name: 'session_create',
-    description: 'Create a new persistent ordinary session in the current workspace. This only creates the session and does not send an initial message; use session_message with the returned sessionId to start its first turn. The session is returned after its Agent Profile and model configuration are durably attached.',
+    description: 'Create a new persistent ordinary session in the current workspace. This only creates the session and does not send an initial message; use session_message with the returned sessionId to start its first turn. The session is returned after its Agent Profile and model configuration are durably attached. Only an ordinary session can call it; a subagent cannot create a session.',
     parameters: {
       agent_profile_id: { type: 'string', description: 'Optional ordinary Agent Profile id. This is not a Child Profile id. The host resolves and validates it before publication.' },
     },

@@ -18,7 +18,7 @@
 |---|---|---|
 | `command` | string（必填） | 通过平台默认 POSIX shell 运行（macOS 上为 `zsh -c`，其他平台为 `bash -c`）。调用之间不保留状态；请使用 `workdir`，不要使用 `cd`。 |
 | `description` | string（必填） | 用一行主动语态概述命令（5～10 个词），仅用于 UI／日志显示，不影响执行。 |
-| `timeoutMs` | number | 以毫秒为单位覆盖超时时间。执行器会应用其配置的默认值和上限。 |
+| `timeoutMs` | number | 前台超时时间（毫秒）。省略 `timeoutMs` 时命令在执行器默认上限处被终止；传入显式 `timeoutMs`（上限按执行器最大值钳位）且启用 `promoteOnTimeout`（默认 `true`）并挂载 `ctx.jobs` 时，超时不会终止命令，而是转为后台 `bash` 任务并返回 job id，否则终止命令。 |
 | `workdir` | string | 本次调用的工作目录。默认为调用方 agent（智能体）会话 cwd 的文件系统标识（`session.header.cwd`），使每个会话都在自己的工作区中运行；相对 `workdir` 也以同一标识为基准解析。 |
 | `run_in_background` | boolean | 立即返回 job id；不应用超时。 |
 | `sandbox_permissions` | string enum | 仅当已挂载执行器启用沙箱时才公开（`ctx.shell.sandboxMode` 报告具有限制作用的默认值）：普通调用省略；被拒后以 `workspace-write`/`danger-full-access` 中足够且严格更宽的最窄模式重试。enum 属于全局注册表，有效模式按调用确定。同模式或更窄模式的声明是冗余的，按常驻策略执行且不发起审批，因为沙箱从不收窄调用。 |
@@ -32,7 +32,7 @@
 
 结果文本依次包含 stdout、可选的 `[stderr]` 段落和适用的沙箱拒绝、超时、信号、退出代码及截断标记。超时与最终退出状态分别报告；非零退出仍是由模型解释的结果，不会成为 `isError`。截断结果会链接安全的完整 spill 文件，或报告文件不可用。只有 spawn 错误和中止等基础设施故障才会产生 `isError`。
 
-已完成前台进程的规范成功值为 `{ kind: 'foreground', ...ShellRunResult }`，已发布任务则为 `{ kind: 'background', jobId }`。Native renderer 保留上述文本，包括精确的 `started background job <id>`；程序化消费方使用带类型字段，无需解析这些字符串。执行器的流上限仍是 `ShellRunResult` 的采集限制，并携带其 spill 路径。
+已完成前台进程的规范成功值为 `{ kind: 'foreground', ...ShellRunResult }`，显式 `timeoutMs` 到期并转为后台任务时为 `{ kind: 'timeout-background', jobId, timeoutMs }`，已发布任务则为 `{ kind: 'background', jobId }`。Native renderer 保留上述文本，包括精确的 `started background job <id>` 与 `timed out after <timeoutMs>ms; the command keeps running as background job <jobId>`；程序化消费方使用带类型字段，无需解析这些字符串。执行器的流上限仍是 `ShellRunResult` 的采集限制，并携带其 spill 路径。
 
 当 `run_in_background` 为 true 时，此插件会在 spawn 前预检 `ctx.jobs.start()`，把调用方 agent 注册为持有者，并将返回的 `ShellProcess` 句柄适配为通用的取消／完成／增量输出钩子。任务运行时负责 job id、跨会话隔离、完成通知、等待和 dispose（资源释放）清理；此插件只把 bash 退出／沙箱事实映射为任务输出和结果详情。`enableRunInBackground: false` 会移除该参数，并在执行时拒绝强制后台调用。
 
@@ -88,7 +88,7 @@ On ordinary calls, omit both sandbox_permissions and justification; include them
 
 #### 模型看到的内容
 
-模型会看到生成的 [`bash` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-bash)。仅当此生产方启用 `run_in_background` 时，该字段才会出现；仅当已挂载执行器声明支持沙箱时，`sandbox_permissions` 和 `justification` 才会出现。Agent 作用域的工具限制可以移除该 agent 的定义。
+模型会看到生成的 [`bash` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-bash)。工具在注册时读取 `ctx.shell.timeoutLimits('bash')`，在描述中写明精确的默认与最大超时毫秒数、超时行为（省略时按默认上限终止；显式传入时除非 `promoteOnTimeout: false` 否则转为后台任务）以及单次调用控制方式（`timeoutMs` 或 `run_in_background: true`）；当执行器未报告上限时，描述回退为不含具体数字的如实表述。仅当此生产方启用 `run_in_background` 时，该字段才会出现；仅当已挂载执行器声明支持沙箱时，`sandbox_permissions` 和 `justification` 才会出现。Agent 作用域的工具限制可以移除该 agent 的定义。
 
 #### Token 影响
 
@@ -142,6 +142,7 @@ renderer 先输出依数据而定的 stdout 尾部，再输出可选的 `[stderr
 
 ## 已知限制与延期工作
 
+- **工具描述中的超时数字在注册时读取**：工具仅在 `apply()` 注册 schema 时查询一次 `ctx.shell.timeoutLimits('bash')`，因此之后通过实时设置修改的默认或最大超时只会在工具重新注册后反映到描述中。
 - **回放退出状态 pill 从结果文本解析**：如果输出最后一行恰好精确为 `[exit code: N]` / `[killed by signal: …]`，会话回放将显示错误的 pill，并且该行会从卡片正文中丢失，因为解析会把它当作自己消耗的标记；这是仅影响展示的已知残留问题。
 - **`bash` 工具不采用 `timeout-policy` 预算**：根据[工具调用 timeout-policy Agent Note](../../../.agents/notes/implemented/architecture/2026-07-07-tool-call-timeout-policy.md)，它保留由执行器持有的 `BASH_TIMEOUT` 路径。
 - **后台进程没有执行器超时**：工作不再需要时，调用方必须使用 `job_kill`，或依赖持有者／服务的 dispose。

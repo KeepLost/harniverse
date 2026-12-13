@@ -25,7 +25,7 @@ describe('gen-tool-catalog collectToolCatalog', () => {
   it('boots every shipped tool package and harvests its model-facing schemas', async () => {
     const catalog = await collectToolCatalog()
     const names = catalog.flatMap(entry => entry.schemas.map(s => s.name)).sort()
-    expect(names).toEqual(['apply_patch', 'artifact_read', 'ask_user_question', 'bash', 'bash', 'child_profile_define', 'child_profile_list', 'compaction_history_inspect', 'context_compact', 'cordis_define', 'cordis_inspect_list', 'cordis_inspect_query', 'cordis_inspect_self', 'cordis_run', 'cordis_stop', 'cordis_undefine', 'create_goal', 'create_worktree', 'edit', 'exit_plan_mode', 'get_goal', 'glob', 'grep', 'hook_add', 'hook_list', 'hook_remove', 'interrupt_agent', 'job_kill', 'job_list', 'job_output', 'list_agents', 'lsp', 'peer', 'present', 'pwsh', 'pwsh', 'ralph', 'read', 'read_image', 'report', 'run_code', 'schedule_create', 'schedule_delete', 'schedule_list', 'schedule_update', 'send_message', 'session_create', 'session_find', 'session_inspect', 'session_message', 'session_search', 'session_unload', 'skill', 'str_replace_editor', 'subagent', 'subagent_history', 'subagent_oar', 'terminal_close', 'terminal_list', 'terminal_open', 'terminal_read', 'terminal_send', 'terminal_signal', 'todo_write', 'update_goal', 'web_fetch', 'web_search', 'workflow', 'write'])
+    expect(names).toEqual(['apply_patch', 'artifact_read', 'ask_user_question', 'bash', 'bash', 'compaction_history_inspect', 'context_compact', 'cordis_define', 'cordis_inspect_list', 'cordis_inspect_query', 'cordis_inspect_self', 'cordis_run', 'cordis_stop', 'cordis_undefine', 'create_goal', 'edit', 'exit_plan_mode', 'get_goal', 'glob', 'grep', 'hook_add', 'hook_list', 'hook_remove', 'job_kill', 'job_list', 'job_output', 'lsp', 'peer', 'present', 'pwsh', 'pwsh', 'queue_history', 'queue_publish', 'queue_subscription', 'queue_topic', 'ralph', 'read', 'read_image', 'report', 'resource_quota', 'run_code', 'schedule_create', 'schedule_delete', 'schedule_list', 'schedule_update', 'session_create', 'session_inspect', 'session_message', 'session_search', 'session_unload', 'skill', 'str_replace_editor', 'subagent', 'subagent_interrupt', 'subagent_message', 'subagent_oar', 'subagent_profile_define', 'subagent_profile_list', 'terminal_close', 'terminal_list', 'terminal_open', 'terminal_read', 'terminal_send', 'terminal_signal', 'todo_write', 'update_goal', 'web_fetch', 'web_search', 'workflow', 'write'])
     // Every tool carries a JSON-Schema `parameters` object (what the model sees).
     for (const entry of catalog) {
       for (const schema of entry.schemas) {
@@ -51,11 +51,13 @@ describe('gen-tool-catalog collectToolCatalog', () => {
     expect(bash?.sources.bash).toBe('packages/shell/tool-bash/src/index.ts')
     const control = catalog.find(entry => entry.pkg === '@deepseek-ai/dsh-tool-subagent-control')
     expect(control?.sources).toEqual({
-      interrupt_agent: 'packages/subagent/tool-subagent-control/src/index.ts',
-      list_agents: 'packages/subagent/tool-subagent-control/src/list-agents.ts',
-      send_message: 'packages/subagent/tool-subagent-control/src/index.ts',
-      subagent_history: 'packages/subagent/tool-subagent-control/src/index.ts',
+      subagent_interrupt: 'packages/subagent/tool-subagent-control/src/index.ts',
+      subagent_message: 'packages/subagent/tool-subagent-control/src/index.ts',
     })
+    const queue = catalog.find(entry => entry.pkg === '@deepseek-ai/dsh-queue/tool')
+    expect(queue?.sources.queue_topic).toBe('packages/queue/queue/src/tool.ts')
+    expect(catalog.find(entry => entry.pkg === '@deepseek-ai/dsh-governor/tool')?.sources.resource_quota)
+      .toBe('packages/monitor/governor/src/tool.ts')
   })
 
   it('harvests search tools without depending on the generator process PATH', async () => {
@@ -74,7 +76,7 @@ describe('gen-tool-catalog collectToolCatalog', () => {
   it('records the shipped delegation and Child Profile tools while retaining configurable custom instances', async () => {
     const catalog = await collectToolCatalog()
     const subagent = catalog.find(entry => entry.pkg === '@deepseek-ai/dsh-tool-subagent')
-    expect(subagent?.schemas.map(s => s.name)).toEqual(['child_profile_define', 'child_profile_list', 'subagent'])
+    expect(subagent?.schemas.map(s => s.name)).toEqual(['subagent', 'subagent_profile_define', 'subagent_profile_list'])
     expect(subagent?.note).toMatch(/continuable spawn-backed `subagent`/)
     expect(subagent?.note).toMatch(/custom compositions/)
   })

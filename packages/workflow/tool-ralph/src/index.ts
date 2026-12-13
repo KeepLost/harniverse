@@ -420,7 +420,7 @@ export function apply(ctx: Context, config: Config): void {
       },
       maxRounds: {
         type: 'number',
-        description: 'Optional positive safe-integer round cap, bounded by the deployment ceiling.',
+        description: `Optional round cap for this call: a positive integer, at most ${resolved.maxRounds}. Omit to run at most ${resolved.maxRounds} rounds.`,
       },
     },
     output: {

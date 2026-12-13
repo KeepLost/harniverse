@@ -247,7 +247,19 @@ interface ShellProcessRead {
 
 ## The service
 
-`ShellExecutor` owns `resolve`, foreground `run`, background-process `start`, and the `sandboxMode` capability fact. Collected output decoding follows the child's locale: `dsh-bash-local` derives the spec from the merged environment's `LC_ALL > LC_CTYPE > LANG` (a legacy charset decodes invalid lines through itself; UTF-8, C, and unset locales keep plain UTF-8 and never rewrite `LANG`), while `dsh-pwsh-local` keeps its UTF-8 preamble and falls back to the host's OEM then ANSI code page — see [subprocess.md](subprocess.md). `dsh-bash-local` owns command defaulting, timeout/abort classification, the terminal environment, and the background read merge; process groups, bounded collectors, spill files, credential scrubbing, and disposal quiescence are the [subprocess service](subprocess.md)'s. `dsh-tool-bash` owns model-facing rendering and adapts background handles into the [generic job runtime](jobs.md). `dsh-shell` owns the shell tools' shared exit-status contract: the exported `parseExitStatus`/`ParsedExitStatus` inverts the `[exit code: N]` / `[killed by signal: X]` markers `dsh-tool-bash`'s `renderResult` and `dsh-tool-pwsh`'s `renderPwshResult` append, and both tools' `presentResult` use it to split the rendered text into the terminal card's output body and its exit-status pill.
+`ShellExecutor` owns `resolve`, foreground `run`, background-process `start`, the `sandboxMode` capability fact, and the optional `timeoutLimits` capability read. Implementations that report live foreground timeout limits return `ShellTimeoutLimits` (`undefined` in the base class when unreported; multi-family routers forward from the requested family's executor or the effective default when omitted).
+
+```ts type-equiv
+/** Live foreground timeout limits reported by an executor. */
+interface ShellTimeoutLimits {
+  /** Default foreground timeout in milliseconds applied when a request omits `timeoutMs`. */
+  defaultMs: number
+  /** Maximum foreground timeout in milliseconds; larger per-call requests are capped here. */
+  maxMs: number
+}
+```
+
+Collected output decoding follows the child's locale: `dsh-bash-local` derives the spec from the merged environment's `LC_ALL > LC_CTYPE > LANG` (a legacy charset decodes invalid lines through itself; UTF-8, C, and unset locales keep plain UTF-8 and never rewrite `LANG`), while `dsh-pwsh-local` keeps its UTF-8 preamble and falls back to the host's OEM then ANSI code page — see [subprocess.md](subprocess.md). `dsh-bash-local` owns command defaulting, timeout/abort classification, the terminal environment, and the background read merge; process groups, bounded collectors, spill files, credential scrubbing, and disposal quiescence are the [subprocess service](subprocess.md)'s. `dsh-tool-bash` owns model-facing rendering and adapts background handles into the [generic job runtime](jobs.md). `dsh-shell` owns the shell tools' shared exit-status contract: the exported `parseExitStatus`/`ParsedExitStatus` inverts the `[exit code: N]` / `[killed by signal: X]` markers `dsh-tool-bash`'s `renderResult` and `dsh-tool-pwsh`'s `renderPwshResult` append, and both tools' `presentResult` use it to split the rendered text into the terminal card's output body and its exit-status pill.
 
 ## Persistent terminal tools
 
@@ -334,6 +346,15 @@ Implementations must honor these semantics:
 
 ```ts cordis-catalog
 /**
+ * Live foreground timeout limits this executor applies, or `undefined` when
+ * the executor does not report them. A stand-in executor that does not
+ * extend this class may lack the member altogether.
+ * @param _family - optional shell family for multi-family routers; single-family executors ignore it.
+ * @returns the live default and maximum timeout in milliseconds, when reported.
+ */
+timeoutLimits(_family?: ShellBackendSelection): ShellTimeoutLimits | undefined
+
+/**
  * Apply implementation-owned defaults and caps to a request before execution.
  * @param request - the caller's request; omitted fields get this
  *   implementation's defaults, capped fields are clamped.
@@ -357,7 +378,7 @@ abstract run(spec: ShellExecSpec): Promise<ShellRunResult>
 abstract start(spec: ShellExecSpec): ShellProcess | Promise<ShellProcess>
 ```
 
-Source: [`packages/shell/shell/src/index.ts:97`](../../packages/shell/shell/src/index.ts)
+Source: [`packages/shell/shell/src/index.ts:99`](../../packages/shell/shell/src/index.ts)
 
 <a id="ctxshellenv--shellenvregistry"></a>
 

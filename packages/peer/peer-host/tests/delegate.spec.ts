@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { AttachmentError } from '@deepseek-ai/dsh-attachment'
-import { ensureInstanceIdentity, peerInstanceId, peerRequestMessage } from '@deepseek-ai/dsh-peer-protocol'
+import { ensureInstanceIdentity, peerInstanceId, peerRequestMessage, PEER_SETTLE_MAX_MS } from '@deepseek-ai/dsh-peer-protocol'
 import type { PeerRecord, PeerRequestProof } from '@deepseek-ai/dsh-peer-protocol'
 import PeerHost from '../src/index.ts'
 import { readPeerSessions, writePeerSessions } from '../src/session-registry.ts'
@@ -358,7 +358,7 @@ it('denies surfaces, malformed requests, stale proofs, and removal cleanup', asy
   const stale = proofFor(open.key)
   await expect(open.host.delegate({ proof: { ...stale, timestamp: stale.timestamp - 200_000 }, prompt: 'p' })).rejects.toThrowError(/INVALID_PROOF/)
   await expect(open.host.delegate({ proof: proofFor(open.key), prompt: '' })).rejects.toThrowError(/INVALID_PAYLOAD/)
-  await expect(open.host.delegate({ proof: proofFor(open.key), prompt: 'p', timeoutMs: 900_001 })).rejects.toThrowError(/INVALID_PAYLOAD/)
+  await expect(open.host.delegate({ proof: proofFor(open.key), prompt: 'p', timeoutMs: PEER_SETTLE_MAX_MS + 1 })).rejects.toThrowError(/INVALID_PAYLOAD/)
   await expect(open.host.delegate(null as never)).rejects.toThrowError(/INVALID_PAYLOAD/)
   const settled = await open.host.delegate({ proof: proofFor(open.key), prompt: 'keep' })
   await open.host.removePeer(caller)

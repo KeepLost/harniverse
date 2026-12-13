@@ -56,6 +56,9 @@ export interface IWorkspaces {
    * Session's Workspace before falling back to the recency projection.
    * @param choices - the person's picks for the choices the Profile's rows ask
    *   before a session starts, by choice id.
+   * @param agentProfile - the Agent Profile the new session runs on; absent uses the deployment default.
+   * @param modelProfile - the model selection the new session starts with.
+   * @param shell - the shell backend the new session uses; absent uses the platform default.
    * @returns how the attempt settled, or `undefined` at once when no Workspace
    *   is a target and the view cleared into its session-less state.
    */
@@ -92,7 +95,13 @@ export interface IWorkspaces {
    * @param path - absolute or host-resolvable path.
    */
   openPath(path: string): Promise<void>
-  /** List one lazy-loaded directory level inside a registered Workspace. */
+  /**
+   * List one lazy-loaded directory level inside a registered Workspace.
+   * @param workspaceId - the Workspace whose directory is listed.
+   * @param path - Workspace-relative directory; absent lists the Workspace root.
+   * @param signal - aborts the wire request when the caller supersedes it.
+   * @returns the listed path, its entries, and whether the listing was truncated.
+   */
   listFiles(workspaceId: WorkspaceId, path?: string, signal?: AbortSignal): Promise<{
     path: string
     entries: WorkspaceFileEntry[]
@@ -106,6 +115,11 @@ export interface IWorkspaces {
    * filters the whole relative path, and a trailing `/` covers a directory
    * subtree (`dist/`). An absent or empty exclude list applies the Host's
    * default dependency and build-output skips.
+   * @param workspaceId - the Workspace searched.
+   * @param query - literal file-name terms.
+   * @param filters - optional include and exclude glob lists.
+   * @param signal - aborts the wire request when the caller supersedes it.
+   * @returns the matching entries and whether the result was truncated.
    */
   searchFiles(workspaceId: WorkspaceId, query: string, filters?: WorkspaceSearchFilters, signal?: AbortSignal): Promise<{
     entries: WorkspaceFileEntry[]
@@ -115,6 +129,11 @@ export interface IWorkspaces {
    * Read one text file inside a registered Workspace, decoded as UTF-8 or the
    * host-locale legacy prior; `encoding` re-opens it with an explicit
    * iconv-lite encoding name (the "reopen with encoding" action).
+   * @param workspaceId - the Workspace holding the file.
+   * @param path - Workspace-relative file path.
+   * @param opts - `encoding` re-opens the file with that explicit encoding.
+   * @param signal - aborts the wire request when the caller supersedes it.
+   * @returns the decoded content with the encoding facts used to read it.
    */
   readFile(workspaceId: WorkspaceId, path: string, opts?: { encoding?: string }, signal?: AbortSignal): Promise<{
     path: string
@@ -137,7 +156,13 @@ export interface IWorkspaces {
    * the gap as `watch-unsupported` and fall back to manual refresh.
    */
   watchFiles?: WorkspaceFileWatch
-  /** Read one complete, bounded image or PDF inside a registered Workspace. */
+  /**
+   * Read one complete, bounded image or PDF inside a registered Workspace.
+   * @param workspaceId - the Workspace holding the file.
+   * @param path - Workspace-relative file path.
+   * @param signal - aborts the wire request when the caller supersedes it.
+   * @returns the file's path, base64 bytes, media type, and size.
+   */
   readBinaryFile(workspaceId: WorkspaceId, path: string, signal?: AbortSignal): Promise<{
     path: string
     dataBase64: string
@@ -175,7 +200,12 @@ export interface IWorkspaces {
     bytes: number
     eof: boolean
   }>
-  /** Read the current read-only Git status for a Workspace. */
+  /**
+   * Read the current read-only Git status for a Workspace.
+   * @param workspaceId - the Workspace inspected.
+   * @param signal - aborts the wire request when the caller supersedes it.
+   * @returns the branch with its upstream divergence and the changed entries.
+   */
   gitStatus(workspaceId: WorkspaceId, signal?: AbortSignal): Promise<{
     branch: string | null
     upstream: string | null
@@ -184,22 +214,48 @@ export interface IWorkspaces {
     entries: WorkspaceGitStatusEntry[]
     truncated: boolean
   }>
-  /** Read a bounded read-only Git history for a Workspace. */
+  /**
+   * Read a bounded read-only Git history for a Workspace.
+   * @param workspaceId - the Workspace inspected.
+   * @param limit - maximum commits to return.
+   * @param signal - aborts the wire request when the caller supersedes it.
+   * @returns the newest commits and whether the history was truncated.
+   */
   gitCommits(workspaceId: WorkspaceId, limit?: number, signal?: AbortSignal): Promise<{
     commits: WorkspaceGitCommit[]
     truncated: boolean
   }>
-  /** Read the current working-tree or staged diff for a Workspace path. */
+  /**
+   * Read the current working-tree or staged diff for a Workspace path.
+   * @param workspaceId - the Workspace inspected.
+   * @param path - restricts the diff to one Workspace-relative path.
+   * @param staged - reads the staged diff instead of the working-tree diff.
+   * @param signal - aborts the wire request when the caller supersedes it.
+   * @returns the unified diff and whether it was truncated.
+   */
   gitDiff(workspaceId: WorkspaceId, path?: string, staged?: boolean, signal?: AbortSignal): Promise<{
     diff: string
     truncated: boolean
   }>
-  /** Read one commit's changed paths against its first parent. */
+  /**
+   * Read one commit's changed paths against its first parent.
+   * @param workspaceId - the Workspace inspected.
+   * @param hash - the commit to read.
+   * @param signal - aborts the wire request when the caller supersedes it.
+   * @returns the changed paths and whether the list was truncated.
+   */
   gitCommitFiles(workspaceId: WorkspaceId, hash: string, signal?: AbortSignal): Promise<{
     files: WorkspaceGitCommitFile[]
     truncated: boolean
   }>
-  /** Read one commit's unified patch for a single Workspace-relative path. */
+  /**
+   * Read one commit's unified patch for a single Workspace-relative path.
+   * @param workspaceId - the Workspace inspected.
+   * @param hash - the commit to read.
+   * @param path - the one Workspace-relative path whose patch is read.
+   * @param signal - aborts the wire request when the caller supersedes it.
+   * @returns the path's unified patch and whether it was truncated.
+   */
   gitCommitDiff(workspaceId: WorkspaceId, hash: string, path: string, signal?: AbortSignal): Promise<{
     diff: string
     truncated: boolean
@@ -252,11 +308,20 @@ export interface IWorkspaces {
    * @returns the sessions this call archived, in Workspace order.
    */
   archiveAllSessions(workspaceId: WorkspaceId): Promise<readonly SessionId[]>
-  /** Remove one Session from the archive set without resuming it. */
+  /**
+   * Remove one Session from the archive set without resuming it.
+   * @param sessionId - the Session removed from the archive set.
+   */
   unarchiveSession(sessionId: SessionId): Promise<void>
-  /** Prepend one session to the registry-global pin set (most recently pinned first). */
+  /**
+   * Prepend one session to the registry-global pin set (most recently pinned first).
+   * @param sessionId - the Session pinned.
+   */
   pinSession(sessionId: SessionId): Promise<void>
-  /** Remove one session from the registry-global pin set. */
+  /**
+   * Remove one session from the registry-global pin set.
+   * @param sessionId - the Session unpinned.
+   */
   unpinSession(sessionId: SessionId): Promise<void>
 }
 

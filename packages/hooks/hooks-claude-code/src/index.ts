@@ -3,7 +3,12 @@
  * extension points. It supports SessionStart, prompt/tool pre/post, Stop, and subagent
  * start/stop. It owns Claude payloads, environment, substitution, and decision
  * mapping; shared execution and parsing live in `dsh-hook-protocol`. Hooks held
- * in the session log (`hook/config`) run ahead of every discovered file source.
+ * in the session log (`hook/config`) run ahead of every discovered file source
+ * and are seeded into each subagent. A workspace hook file runs only while its
+ * bytes match the user's approval (`/hooks approve`), and an unsupervised
+ * session is blocked while its workspace hooks are not in that state or when a
+ * hook could not finish. It publishes `ctx.hookExecutor`, which
+ * `@deepseek-ai/dsh-tool-hooks` requires.
  * `updatedInput` is logged and warned but not honored. Bespoke behavior should
  * use typed native plugins on the same extension points; see the
  * [hook-bridges Agent Note](../../../../.agents/notes/implemented/feature/2026-06-30-hook-bridges.md).
@@ -11,19 +16,19 @@
  */
 
 import { readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, MessageSource } from '@deepseek-ai/dsh-llm'
-import type { UserMessage } from '@deepseek-ai/dsh-session'
+import type { SessionEvent, UserMessage } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import type { PostToolDecision, PreToolDecision, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import {
   appendHookInvoked,
   appendHookResult,
+  approveHookFile,
   claudeCodeSessionGroups,
   createDetachedRuns,
   DEFAULT_HOOK_TIMEOUT_MS,
@@ -31,8 +36,12 @@ import {
   discoverHookConfigSources,
   foldSessionHooks,
   homeHookAdapterPath,
+  HookExecutor,
+  isHookFileApproved,
   matchesMatcher,
   mergeHookOutputs,
+  projectHookDirs,
+  readHookApprovals,
   readHookConfigSnapshot,
   runHook,
   type HookConfigDiscovery,
@@ -42,8 +51,14 @@ import {
 } from '@deepseek-ai/dsh-hook-protocol'
 // Pulls in the declaration-merged subagent events and the identity pairing their
 // start/end edges.
-import type { SubagentRunId } from '@deepseek-ai/dsh-subagent'
+import type { SubagentRunId, SubagentRunInfo } from '@deepseek-ai/dsh-subagent'
 import { parseClaudeCodeConfig, type ClaudeCodeHookConfig, type ParsedClaudeConfig } from './config.ts'
+import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import { effectiveSupervisionMode } from '@deepseek-ai/dsh-supervision'
+import { carrierKeyOf } from '@deepseek-ai/dsh-scope'
+// Declaration merge only: types the optional command and prompt-context services consumed when composed.
+import type {} from '@deepseek-ai/dsh-commands'
+import type {} from '@deepseek-ai/dsh-system-prompt'
 
 export const name = 'hooks-claude-code'
 // `bash` is required to run hooks; the rest are read opportunistically via
@@ -60,9 +75,11 @@ export interface Config {
   configPath?: string
   /**
    * Optional generic source lists used when `configPath` is omitted. Relative
-   * project paths resolve against each session cwd; other relative paths resolve
-    * against `root`. With no options, the bridge discovers its dialect-specific
-    * user file and `.dsh/hooks/claude-code.json` in the session cwd.
+   * project paths resolve against the session directory and each of its
+   * ancestors up to its repository root, and run only while approved by the
+   * user; other relative paths resolve against `root`. With no options, the
+   * bridge discovers its dialect-specific user file and
+   * `.dsh/hooks/claude-code.json` along that chain.
    */
   discovery?: HookConfigDiscovery | undefined
   /**
@@ -116,10 +133,19 @@ function assertPositiveInteger(name: string, value: number): void {
   }
 }
 
+/** A discovery with every layer list filled in. */
+interface ResolvedDiscovery {
+  readonly root: string
+  readonly user: string[]
+  readonly project: string[]
+  readonly plugin: string[]
+  readonly policy: string[]
+}
+
 /** Default user/project files for the shipped Standard-family bridge. */
-function defaultDiscovery(): Required<HookConfigDiscovery> {
+function defaultDiscovery(): ResolvedDiscovery {
   return {
-    root: process.env.DSH_HOME ?? join(homedir(), '.dsh'),
+    root: resolveDshHome(),
     user: ['hooks/claude-code.json'],
     project: ['.dsh/hooks/claude-code.json'],
     plugin: [],
@@ -127,7 +153,7 @@ function defaultDiscovery(): Required<HookConfigDiscovery> {
   }
 }
 
-function resolveDiscovery(discovery: HookConfigDiscovery | undefined): Required<HookConfigDiscovery> {
+function resolveDiscovery(discovery: HookConfigDiscovery | undefined): ResolvedDiscovery {
   const defaults = defaultDiscovery()
   return {
     root: discovery?.root ?? defaults.root,
@@ -138,7 +164,106 @@ function resolveDiscovery(discovery: HookConfigDiscovery | undefined): Required<
   }
 }
 
+/** The outcome of one hook point: what the hooks said, and the system's own block when there is one. */
+interface PointOutcome {
+  readonly merged: MergedHookOutcome
+  /** Why an unsupervised session is blocked; absent when the hooks alone decide. */
+  readonly blocked: string | undefined
+}
+
+/** Why a session's workspace hooks cannot be trusted to constrain it. */
+type HookFileFault = 'unapproved' | 'changed'
+
+/** One hook file and the bytes it held when it was read. */
+interface HookFile {
+  readonly path: string
+  readonly bytes: Buffer
+}
+
+/** The file sources of one session. */
+interface FileSources {
+  /** Matcher groups per point, from the sources allowed to run. */
+  readonly groups: Readonly<Record<string, readonly MatcherGroup[]>>
+  /** Workspace hook files present but not approved by the user, with their bytes. */
+  readonly unapproved: readonly HookFile[]
+  /** The first fault among the workspace files; an unsupervised session blocks on it. */
+  readonly fault: HookFileFault | undefined
+}
+
+const UNAPPROVED_BLOCK = 'blocked by the system: this session is unsupervised and its workspace hooks are not approved by a user, so no hook can be trusted to constrain it. A user must review them with /hooks approve before tools run here again'
+const CHANGED_BLOCK = 'blocked by the system: a workspace hook file changed or disappeared after the user approved it, and this session is unsupervised. A user must review the hooks with /hooks approve before tools run here again'
+
+/**
+ * Whether the session runs without a human, where hooks constrain the model instead of serving it.
+ * @param ctx - context carrying the optional supervision service.
+ * @param agent - the session's agent; undefined for an agent-less call, which is never unsupervised.
+ * @param events - the session's durable events, the fallback when no supervision service is composed.
+ * @returns whether the effective supervision mode is `unsupervised`.
+ */
+function unsupervised(ctx: Context, agent: Agent | undefined, events: readonly SessionEvent[]): boolean {
+  if (agent === undefined) return false
+  const service = ctx.get('supervision')
+  const mode = service !== undefined
+    ? service.modeOf(agent.session)
+    : effectiveSupervisionMode(events) ?? 'unsupervised'
+  return mode === 'unsupervised'
+}
+
+/**
+ * The system's own block for one hook point of an unsupervised session.
+ * @param strict - whether the session runs without a human.
+ * @param fault - the state of the session's workspace hook files.
+ * @param unfinished - whether a hook produced no exit code.
+ * @param point - the hook point, named when a hook could not finish.
+ * @returns the reason the session is blocked, or undefined when it is not.
+ */
+function blockReason(strict: boolean, fault: HookFileFault | undefined, unfinished: boolean, point: string): string | undefined {
+  if (!strict) return undefined
+  if (fault === 'unapproved') return UNAPPROVED_BLOCK
+  if (fault === 'changed') return CHANGED_BLOCK
+  return unfinished
+    ? `blocked by the system: a ${point} hook could not finish (it failed to start, timed out, or was killed), and this session is unsupervised, so the call stops here. A user must repair that hook`
+    : undefined
+}
+
+/** The bytes of a hook file, or undefined when it is absent or unreadable. */
+function readHookBytes(path: string): Buffer | undefined {
+  try {
+    return readFileSync(path)
+  } catch {
+    // Absent or unreadable: nothing to approve or run.
+    return undefined
+  }
+}
+
+/** The workspace-relative project entries of a discovery; each governs every directory of a session's repository chain. */
+function workspaceEntries(discovery: ResolvedDiscovery): readonly string[] {
+  return discovery.project.filter(entry => !isAbsolute(entry))
+}
+
+/** The hook files that exist in the session directory and its ancestors up to the repository root, nearest first. */
+function workspaceFilesOf(cwd: string, discovery: ResolvedDiscovery): readonly HookFile[] {
+  return projectHookDirs(cwd)
+    .flatMap(dir => workspaceEntries(discovery).map(entry => resolve(dir, entry)))
+    .flatMap((path) => {
+      const bytes = readHookBytes(path)
+      return bytes === undefined ? [] : [{ path, bytes }]
+    })
+}
+
+/** Command hooks in the bytes of one Claude-Code-dialect file; an unparsable file holds none. */
+function countHooks(bytes: Buffer): number {
+  try {
+    return Object.values(parseClaudeCodeConfig(JSON.parse(bytes.toString('utf8'))).config)
+      .reduce((total, groups) => total + groups.reduce((count, group) => count + group.hooks.length, 0), 0)
+  } catch {
+    // Unparsable content holds no runnable hook.
+    return 0
+  }
+}
+
 export function apply(ctx: Context, config: Config): void {
+  ctx.plugin(HookExecutor, 'claude-code')
   // Validate before config parsing so a bad value cannot be hidden by its early return.
   const stderrSummaryMaxChars = config.stderrSummaryMaxChars ?? DEFAULT_STDERR_SUMMARY_MAX_CHARS
   assertPositiveInteger('stderrSummaryMaxChars', stderrSummaryMaxChars)
@@ -164,14 +289,46 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   /* jscpd:ignore-start -- sibling bridges load the same source snapshot around dialect parsers. */
-  function discoveredConfig(sessionCwd: string | undefined): Readonly<Record<string, readonly MatcherGroup[]>> {
+  /**
+   * The file sources that govern a session opened in `sessionCwd`: the groups
+   * of every source allowed to run, the workspace files the user has not
+   * approved, and the state that blocks an unsupervised session. A workspace
+   * file runs only while its bytes match the user's approval; every other
+   * source is owned by the deployment or the user.
+   */
+  function fileSources(sessionCwd: string | undefined): FileSources {
+    if (config.configPath !== undefined) return { groups: parsed, unapproved: Object.freeze([]), fault: undefined }
+    const chain = sessionCwd === undefined ? [] : projectHookDirs(sessionCwd)
+    const discovery = resolveDiscovery(config.discovery)
+    const workspaceFiles = chain.flatMap(dir => workspaceEntries(discovery).map(entry => resolve(dir, entry)))
+    const sources = discoverHookConfigSources(sessionCwd, {
+      ...discovery,
+      project: [...discovery.project.filter(entry => isAbsolute(entry)), ...workspaceFiles],
+    })
+    const approvals = readHookApprovals(discovery.root)
+    const gated = new Set(workspaceFiles)
+    const unapproved: HookFile[] = []
+    let fault: HookFileFault | undefined
+    const admitted = sources.filter((source) => {
+      if (!gated.has(source.path)) return true
+      const bytes = readHookBytes(source.path)
+      if (bytes === undefined) {
+        if (approvals.digests.has(source.path)) fault ??= 'changed'
+        return true
+      }
+      const approved = approvals.digests.get(source.path)
+      if (approved !== undefined && isHookFileApproved(approvals, source.path, bytes)) return true
+      unapproved.push({ path: source.path, bytes })
+      fault ??= approved === undefined ? 'unapproved' : 'changed'
+      return false
+    })
     const vars = {
       ...config.pluginRoot !== undefined ? { pluginRoot: config.pluginRoot } : {},
       ...config.projectDir !== undefined ? { projectDir: config.projectDir } : {},
       ...config.projectDir === undefined && sessionCwd !== undefined ? { projectDir: sessionCwd } : {},
     }
     const snapshot = readHookConfigSnapshot<ParsedClaudeConfig>(
-      discoverHookConfigSources(sessionCwd, resolveDiscovery(config.discovery)),
+      admitted,
       raw => parseClaudeCodeConfig(raw, vars),
     )
     const merged: Record<string, readonly MatcherGroup[]> = {}
@@ -186,7 +343,7 @@ export function apply(ctx: Context, config: Config): void {
     for (const failure of snapshot.failures) {
       ctx.logger.warn(`hooks-claude-code: could not load discovered hook config "${failure.source.path}" (${failure.source.layer}): ${String(failure.error)} — source skipped`)
     }
-    return Object.freeze(merged)
+    return { groups: Object.freeze(merged), unapproved: Object.freeze(unapproved), fault }
   }
   /* jscpd:ignore-end */
 
@@ -204,30 +361,25 @@ export function apply(ctx: Context, config: Config): void {
    * Run every command hook configured for `point` whose matcher selects
    * `matchQuery`, with the per-event `payload` on stdin, and fold the results.
    * Writes a `hook/invoked`/`hook/result` pair per hook when `opts.turn` names
-   * an open turn. Detached lifecycle points omit the pair. Returns the merged outcome (a neutral,
-   * already-most-restrictive view) for the caller to map onto its extension point
-   * decision. `matchQuery` is the event's matcher subject (tool name, session
-   * source, …); `''` for events that ignore matchers.
+   * an open turn. Detached lifecycle points omit the pair. An unsupervised
+   * session is additionally blocked while its workspace hooks are not in the
+   * approved state or when a hook could not finish; `blocked` names that system
+   * decision, which no hook expressed. `matchQuery` is the event's matcher
+   * subject (tool name, session source, …); `''` for events that ignore matchers.
    */
   async function runPoint(
     point: string,
     matchQuery: string,
     payload: unknown,
     opts: { agent?: Agent; turn?: number; readonly signal: AbortSignal },
-  ): Promise<MergedHookOutcome> {
-    /* jscpd:ignore-start -- both dialects select explicit or per-event source groups identically. */
-    const fileGroups: readonly MatcherGroup[] = config.configPath !== undefined
-      ? parsed[point] ?? []
-      : discoveredConfig(opts.agent?.session.header.cwd)[point] ?? []
-    /* jscpd:ignore-end */
+  ): Promise<PointOutcome> {
+    const files = fileSources(opts.agent?.session.header.cwd)
+    const events = opts.agent?.session.events ?? []
     // The session-held layer runs FIRST — the specificity order
     // session → user → project → plugin → policy — ahead of every file source.
     // An explicit configPath overrides file discovery only, never the session.
-    const sessionGroups = claudeCodeSessionGroups(
-      foldSessionHooks(opts.agent?.session.events ?? []),
-      homeHookAdapterPath(),
-    )[point] ?? []
-    const groups: readonly MatcherGroup[] = [...sessionGroups, ...fileGroups]
+    const sessionGroups = claudeCodeSessionGroups(foldSessionHooks(events), homeHookAdapterPath())[point] ?? []
+    const groups: readonly MatcherGroup[] = [...sessionGroups, ...files.groups[point] ?? []]
     const outputs: HookOutput[] = []
     // Run the hook in the agent's session workspace (the `session/new` cwd on the session
     // header), not the executor or entry-point process's launch dir.
@@ -236,6 +388,7 @@ export function apply(ctx: Context, config: Config): void {
     // workspace (the same dir the hook runs in).
     const projectDir = config.projectDir ?? workdir
     const hookEnv = projectDir !== undefined ? { CLAUDE_PROJECT_DIR: projectDir } : undefined
+    let unfinished = false
     for (const group of groups) {
       if (!matchesMatcher(group.matcher, matchQuery, 'claude-code')) continue
       for (const hook of group.hooks) {
@@ -259,6 +412,7 @@ export function apply(ctx: Context, config: Config): void {
           expectedEventName: point,
         }, () => performance.now())
         outputs.push(output)
+        if (output.exitCode === undefined) unfinished = true
         if (output.updatedInput !== undefined) {
           ctx.logger.warn(`hooks-claude-code: ${point} hook requested updatedInput, which is not yet honored (ignored)`)
         }
@@ -270,7 +424,16 @@ export function apply(ctx: Context, config: Config): void {
         }
       }
     }
-    return mergeHookOutputs(outputs)
+    const strict = unsupervised(ctx, opts.agent, events)
+    if (strict && files.fault !== undefined) {
+      ctx.logger.warn(`hooks-claude-code: ${files.fault === 'unapproved' ? 'workspace hooks are not approved by a user' : 'an approved workspace hook file changed or disappeared'} while the session is unsupervised; blocking ${point}`)
+    }
+    return { merged: mergeHookOutputs(outputs), blocked: blockReason(strict, files.fault, unfinished, point) }
+  }
+
+  /** Prepend one context without flattening source fields or other downstream metadata. */
+  function prependContext(ours: UserMessage, theirs: UserMessage[] | undefined): UserMessage[] {
+    return [ours, ...theirs ?? []]
   }
 
   // TODO(hook-continue-false): `merged.stop` is logged but needs a run-level halt mechanism.
@@ -282,18 +445,14 @@ export function apply(ctx: Context, config: Config): void {
     return createUserMessage({ content, source: PLUGIN_SOURCE })
   }
 
-  /** Prepend one context without flattening source fields or other downstream metadata. */
-  function prependContext(ours: UserMessage, theirs: UserMessage[] | undefined): UserMessage[] {
-    return [ours, ...theirs ?? []]
-  }
-
   // SessionStart injects context when its detached hook resolves; a slow hook
   // may miss the first request.
   // TODO(session-start-gating): add a startup gate before promising first-turn delivery.
   ctx.on('agent/session-start', ({ agent, source }) => {
     detached.track(runPoint('SessionStart', source, sessionStartPayload(ctx, agent, source), { agent, signal: detached.signal })
-      .then((merged) => {
-        const context = contextFrom(merged)
+      .then(({ merged, blocked }) => {
+        if (blocked !== undefined) ctx.logger.warn(`hooks-claude-code: SessionStart context withheld — ${blocked}`)
+        const context = blocked === undefined ? contextFrom(merged) : undefined
         if (context) agent.inject(context)
       })
       .catch((error: unknown) => {
@@ -306,8 +465,9 @@ export function apply(ctx: Context, config: Config): void {
   ctx.on('agent/pre-step', async ({ agent, messages, turn, signal }, next): Promise<PreStepDecision> => {
     if (messages.length === 0) return next()
     const content = messages.flatMap(message => message.content)
-    const merged = await runPoint('UserPromptSubmit', '', promptPayload(ctx, agent, content), { agent, turn, signal })
-    if (merged.decision === 'deny') {
+    const { merged, blocked } = await runPoint('UserPromptSubmit', '', promptPayload(ctx, agent, content), { agent, turn, signal })
+    if (blocked !== undefined || merged.decision === 'deny') {
+      if (blocked !== undefined) ctx.logger.warn(`hooks-claude-code: prompt rejected — ${blocked}`)
       return { kind: 'reject' }
     }
     // Delegate so later listeners may still rewrite or reject, then prepend our
@@ -324,7 +484,8 @@ export function apply(ctx: Context, config: Config): void {
   // --- PreToolUse → PreToolDecision. Matcher subject is the tool name. ---
   ctx.on('tools/pre-execute', async (exec, next): Promise<PreToolDecision> => {
     const turn = lastTurn(exec.agent)
-    const merged = await runPoint('PreToolUse', exec.name, preToolPayload(ctx, exec), { ...exec.agent ? { agent: exec.agent } : {}, turn, signal: exec.signal })
+    const { merged, blocked } = await runPoint('PreToolUse', exec.name, preToolPayload(ctx, exec), { ...exec.agent ? { agent: exec.agent } : {}, turn, signal: exec.signal })
+    if (blocked !== undefined) return { kind: 'deny', reason: blocked }
     if (merged.decision === 'deny') return { kind: 'deny', reason: merged.reason ?? 'blocked by PreToolUse hook' }
     if (merged.decision === 'ask') return { kind: 'ask', ...merged.reason !== undefined ? { reason: merged.reason } : {} }
     return next()
@@ -333,8 +494,11 @@ export function apply(ctx: Context, config: Config): void {
   // --- PostToolUse → PostToolDecision. Matcher subject is the tool name. ---
   ctx.on('tools/post-execute', async (exec, result, next): Promise<PostToolDecision> => {
     const turn = lastTurn(exec.agent)
-    const merged = await runPoint('PostToolUse', exec.name, postToolPayload(ctx, exec, result), { ...exec.agent ? { agent: exec.agent } : {}, turn, signal: exec.signal })
+    const { merged, blocked } = await runPoint('PostToolUse', exec.name, postToolPayload(ctx, exec, result), { ...exec.agent ? { agent: exec.agent } : {}, turn, signal: exec.signal })
     const context = contextFrom(merged)
+    if (blocked !== undefined) {
+      return { kind: 'block', feedback: [{ type: 'text', text: blocked }] }
+    }
     if (merged.decision === 'deny') {
       return { kind: 'block', feedback: [{ type: 'text', text: merged.reason ?? 'blocked by PostToolUse hook' }], ...context ? { additionalContexts: [context] } : {} }
     }
@@ -355,8 +519,8 @@ export function apply(ctx: Context, config: Config): void {
   // machine observe pending input and run another step.
   // TODO(stop-loop-guard): cap consecutive forced continuations; hooks must self-limit meanwhile.
   ctx.on('agent/turn-stopping', async ({ agent, turn, signal }): Promise<void> => {
-    const merged = await runPoint('Stop', '', stopPayload(ctx, agent), { agent, turn, signal })
-    if (merged.decision === 'deny') {
+    const { merged, blocked } = await runPoint('Stop', '', stopPayload(ctx, agent), { agent, turn, signal })
+    if (blocked === undefined && merged.decision === 'deny') {
       // A blocking Stop hook forces continuation.
       const text = merged.reason ?? 'continue: blocked by Stop hook'
       agent.steer(createUserMessage({ content: [{ type: 'text', text }], source: PLUGIN_SOURCE }))
@@ -369,8 +533,9 @@ export function apply(ctx: Context, config: Config): void {
     const child = ctx.get('agents')?.get(info.id)
     if (child !== undefined) subagentChildren.set(info.runId, child)
     detached.track(runPoint('SubagentStart', SUBAGENT_TYPE, subagentPayload(ctx, 'SubagentStart', info, child), { ...child ? { agent: child } : {}, signal: detached.signal })
-      .then((merged) => {
-        const context = contextFrom(merged)
+      .then(({ merged, blocked }) => {
+        if (blocked !== undefined) ctx.logger.warn(`hooks-claude-code: SubagentStart context withheld — ${blocked}`)
+        const context = blocked === undefined ? contextFrom(merged) : undefined
         if (context && child) child.inject(context)
       })
       .catch((error: unknown) => { ctx.logger.warn(`hooks-claude-code: SubagentStart hook failed: ${String(error)}`) }))
@@ -379,6 +544,64 @@ export function apply(ctx: Context, config: Config): void {
     const child = subagentChildren.get(info.runId) ?? ctx.get('agents')?.get(info.id)
     subagentChildren.delete(info.runId)
     detached.track(runPoint('SubagentStop', SUBAGENT_TYPE, subagentPayload(ctx, 'SubagentStop', info, child), { ...child ? { agent: child } : {}, signal: detached.signal }))
+  })
+
+  /** Seed a fresh child with the delegating parent's session hooks (once, at subagent start). */
+  ctx.on('subagent/start', function (this: unknown, info: SubagentRunInfo) {
+    const parent = carrierKeyOf(this) as Agent | undefined
+    const child = ctx.get('agents')?.get(info.id)
+    if (parent === undefined || child === undefined) return
+    const inherited = foldSessionHooks(parent.session.events)
+    if (inherited.length === 0 || child.session.events.some(event => event.type === 'hook/config')) return
+    child.session.append('hook/config', { hooks: [...inherited], source: 'delegation' })
+  }, { global: true })
+
+  /** Tell a supervised session which of its workspace hooks wait for the user's approval. */
+  ctx.inject(['systemPrompt'], (scope: Context) => {
+    scope.systemPrompt.context({
+      name: 'hooks:approval',
+      order: 107,
+      text: (assembly) => {
+        const agent = assembly.agent
+        if (agent === undefined || unsupervised(ctx, agent, agent.session.events)) return ''
+        const files = fileSources(agent.session.header.cwd)
+        if (files.unapproved.length === 0) return ''
+        const hooks = files.unapproved.reduce((total, file) => total + countHooks(file.bytes), 0)
+        return `${files.unapproved.length} workspace hook file(s) with ${hooks} hook(s) are not approved by the user and do not run; the user can review and approve them with /hooks approve.`
+      },
+    })
+  })
+
+  /** `/hooks` reports the hook files of the session's workspace; `/hooks approve` approves their current content. */
+  ctx.inject(['commands'], (scope: Context) => {
+    scope.commands.register({
+      name: 'hooks',
+      description: 'List hook files, or approve the workspace hooks with "approve"',
+      input: { hint: '[approve]' },
+      handler: ({ agent, rawInput }) => {
+        const cwd = agent.session.header.cwd
+        if (cwd === undefined) return { kind: 'error', text: 'this session has no workspace, so it has no workspace hooks to list or approve' }
+        const input = rawInput.trim()
+        if (input !== '' && input !== 'approve') return { kind: 'error', text: 'usage: /hooks [approve]' }
+        const discovery = resolveDiscovery(config.discovery)
+        const files = workspaceFilesOf(cwd, discovery)
+        const hooks = files.reduce((total, file) => total + countHooks(file.bytes), 0)
+        if (input === 'approve') {
+          if (files.length === 0) return { kind: 'error', text: 'no workspace hook file exists in this session\'s repository' }
+          for (const file of files) approveHookFile(discovery.root, file.path, file.bytes)
+          return { kind: 'success', text: `approved ${files.length} workspace hook file(s) holding ${hooks} hook(s); they run from the next matching event` }
+        }
+        const approvals = readHookApprovals(discovery.root)
+        const approved = files.filter(file => isHookFileApproved(approvals, file.path, file.bytes)).length
+        const workspace = files.length === 0
+          ? 'workspace hooks: none'
+          : `workspace hooks: ${hooks} in ${files.length} file(s), ${approved === files.length ? 'approved' : 'not approved (run /hooks approve)'}`
+        const userFiles = discovery.user
+          .map(entry => ({ path: resolve(discovery.root, entry), bytes: readHookBytes(resolve(discovery.root, entry)) }))
+          .filter(file => file.bytes !== undefined)
+        return { kind: 'success', text: `${workspace}; global hooks: ${userFiles.length === 0 ? 'none' : countHooks(userFiles[0]?.bytes as Buffer)}` }
+      },
+    })
   })
 }
 

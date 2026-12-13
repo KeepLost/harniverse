@@ -11,6 +11,7 @@ import type {
   SessionEventResultFilter,
   SessionEventSearchRequest,
   SessionFindRequest,
+  SessionMatchMode,
   SessionResultFilter,
   SessionResultRange,
   SessionSearchCursor,
@@ -71,6 +72,8 @@ export interface NormalizedSessionRequest {
   query: string
   sessionFilters: readonly SessionResultFilter[]
   eventFilters: readonly SessionEventMetadataFilter[]
+  /** Present only when the caller selected a non-default term combination. */
+  match?: SessionMatchMode
   limit: number
   cursor?: SessionSearchCursor
 }
@@ -91,6 +94,8 @@ export interface NormalizedEventRequest {
   sessionId: SessionEventSearchRequest['sessionId']
   query: string
   filters: readonly SessionEventMetadataFilter[]
+  /** Present only when the caller selected a non-default term combination. */
+  match?: SessionMatchMode
   limit: number
   cursor?: SessionSearchCursor
 }
@@ -118,11 +123,13 @@ export function normalizeSessionRequest(
   const sessionFilters = materializeSessionResultFilters(request.sessionFilters ?? [])
   const eventFilters = materializeMetadataFilters(request.eventFilters ?? [])
   const cursor = materializeCursor(request.cursor)
+  const match = normalizeMatch(request.match)
   return {
     kind: 'sessions',
     query: normalizeQuery(request.query),
     sessionFilters,
     eventFilters,
+    ...match === undefined ? {} : { match },
     limit: normalizeLimit(request.limit, limits),
     ...cursor === undefined ? {} : { cursor },
   }
@@ -168,14 +175,25 @@ export function normalizeEventRequest(
   }
   const filters = materializeMetadataFilters(request.filters ?? [])
   const cursor = materializeCursor(request.cursor)
+  const match = normalizeMatch(request.match)
   return {
     kind: 'events',
     sessionId: request.sessionId,
     query: normalizeQuery(request.query),
     filters,
+    ...match === undefined ? {} : { match },
     limit: normalizeLimit(request.limit, limits),
     ...cursor === undefined ? {} : { cursor },
   }
+}
+
+function normalizeMatch(value: SessionMatchMode | undefined): SessionMatchMode | undefined {
+  // A caller can send any JSON here; narrow from `unknown` so the rejected
+  // values stay reachable for the type checker too.
+  const match: unknown = value
+  if (match === undefined || match === 'all') return undefined
+  if (match === 'any') return 'any'
+  throw new SessionQueryError('session-search match must be "all" or "any"', 'SESSION_QUERY_INVALID_FILTER')
 }
 
 /**
@@ -275,13 +293,14 @@ export function buildActivityWhere(activity: SessionResultRange | undefined): Sq
  * FTS5 treats them as ANDed phrases instead of one adjacency-demanding
  * phrase, matching both adjacent and reordered term order.
  * @param query - normalized caller query with single-space separators.
+ * @param match - `any` joins the phrases with OR so an event holding some terms still matches.
  * @returns FTS5 expression of escaped literal phrases.
  */
-export function quoteFtsData(query: string): string {
+export function quoteFtsData(query: string, match: SessionMatchMode = 'all'): string {
   return query.split(' ')
     .filter(term => term.length > 0)
     .map(term => `"${term.replaceAll('"', '""')}"`)
-    .join(' ')
+    .join(match === 'any' ? ' OR ' : ' ')
 }
 
 /**
@@ -303,16 +322,35 @@ export function sanitizeFtsText(text: string): string {
 const UNSPACED_SCRIPT_RUN = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]+/gu
 
 /**
+ * ASCII identifier humps `unicode61` keeps inside one token: a lower-case
+ * letter or digit before an upper-case letter (`renderLoginPage`), and the
+ * last letter of an acronym run before a capitalized word (`XMLHttpRequest`).
+ */
+const CAMEL_HUMP = /([a-z0-9])([A-Z])|([A-Z]+)([A-Z][a-z])/gu
+
+function splitIdentifierHumps(text: string): string {
+  return text.replace(CAMEL_HUMP, (
+    _match: string,
+    lower: string | undefined,
+    upper: string | undefined,
+    acronym: string | undefined,
+    head: string | undefined,
+  ): string => lower === undefined ? `${acronym} ${head}` : `${lower} ${upper}`)
+}
+
+/**
  * Normalize text for both index and query sides of FTS5 `unicode61`: every
  * script continuum longer than two characters becomes space-joined overlapping
  * bigrams, so a two-character query matches inside longer runs and multi-word
  * queries match as contiguous bigram phrases. Runs of one or two characters
- * stay verbatim (they are already matchable tokens).
+ * stay verbatim (they are already matchable tokens). Identifier humps become
+ * word boundaries, so one part of a camel-case identifier matches on its own
+ * and the whole identifier matches as the phrase of its parts.
  * @param text - extracted document text or normalized caller query.
- * @returns sanitized text with bigram-separated script continua.
+ * @returns sanitized text with split identifiers and bigram-separated script continua.
  */
 export function ngramFtsText(text: string): string {
-  return sanitizeFtsText(text).replace(UNSPACED_SCRIPT_RUN, (run) => {
+  return splitIdentifierHumps(sanitizeFtsText(text)).replace(UNSPACED_SCRIPT_RUN, (run) => {
     const characters = Array.from(run)
     if (characters.length <= 2) return run
     return Array.from({ length: characters.length - 1 }, (_, index) => characters.slice(index, index + 2).join(''))
@@ -323,8 +361,8 @@ export function ngramFtsText(text: string): string {
 /**
  * Split index-side folded text into the literal terms a snippet window can
  * anchor on. Every folded term is a literal substring of the source prose:
- * a bigram spans two adjacent characters of its script continuum, and other
- * scripts fold to themselves.
+ * a bigram spans two adjacent characters of its script continuum, an
+ * identifier part is one hump of its word, and other scripts fold to themselves.
  * @param text - caller query already folded by {@link ngramFtsText}.
  * @returns non-empty folded terms in first-appearance order.
  */
@@ -347,6 +385,7 @@ export function requestFingerprint(
         sessionId: request.sessionId,
         query: request.query,
         filters: canonicalFilters(request.filters),
+        ...request.match === undefined ? {} : { match: request.match },
         limit: request.limit,
       })
     case 'find':
@@ -363,6 +402,7 @@ export function requestFingerprint(
         query: request.query,
         sessionFilters: canonicalFilters(request.sessionFilters),
         eventFilters: canonicalFilters(request.eventFilters),
+        ...request.match === undefined ? {} : { match: request.match },
         limit: request.limit,
       })
   }

@@ -44,12 +44,8 @@
   config:
     maxBytes: 65536
 
-# Standard-family profiles keep these compatibility bridges available for
-# explicit opt-in, but do not load them by default.
-- id: hooks-claude-code
-  name: '@deepseek-ai/dsh-hooks-claude-code'
-  disabled: true
-
+# The Codex compatibility bridge stays available for explicit opt-in. The
+# Claude-Code bridge that runs the hook tools mounts in the `hooks` group.
 - id: hooks-codex
   name: '@deepseek-ai/dsh-hooks-codex'
   disabled: true
@@ -135,6 +131,20 @@
 - id: tool-scheduler
   name: '@deepseek-ai/dsh-tool-scheduler'
 
+# The resource governor stays on the host plane like the scheduler above: the
+# service meters every session's subprocesses, so it cannot live inside a
+# per-preset realm. This row chooses whether an agent can read and negotiate
+# its own session's memory quota through the `resource_quota` tool; the row
+# stays pending on compositions without the governor service.
+- id: tool-governor
+  name: '@deepseek-ai/dsh-governor/tool'
+
+# Session message-queue tools: topic management with dual-direction
+# inspection, cursor-free history, calling-session-only subscriptions, and
+# publishing with per-message TTL overrides.
+- id: tool-queue
+  name: '@deepseek-ai/dsh-queue/tool'
+
 # ── plan mode ───────────────────────────────────────────────────────────────
 
 # Plan state is per-agent by nature, so an entry-local realm is not a
@@ -190,9 +200,6 @@
       name: '@deepseek-ai/dsh-compaction-lossless'
       config:
         maxTokens: 32768
-
-    - id: tool-compaction-history
-      name: '@deepseek-ai/dsh-tool-compaction-history'
 
     - id: tool-result-pruner
       name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
@@ -256,11 +263,14 @@
     - id: tool-workflow
       name: '@deepseek-ai/dsh-tool-workflow'
 
-    - id: tool-ralph
-      name: '@deepseek-ai/dsh-tool-ralph'
-      config:
-        subagentProvider: spawn
-        maxRounds: 64
+    - id: tool-peer
+      name: '@deepseek-ai/dsh-tool-peer'
+
+    # The control tools over the continuable children `tool-subagent` starts:
+    # `subagent_message` and `subagent_interrupt`. Reading a child stays with
+    # `session_inspect` and `session_search`.
+    - id: tool-subagent-control
+      name: '@deepseek-ai/dsh-tool-subagent-control'
 
 # ── remaining model-facing rows ─────────────────────────────────────────────
 
@@ -274,15 +284,24 @@
     autoContinueIncomplete: true
     maxAutoContinueTurns: 8
 
-
-- id: tool-worktree
-  name: '@deepseek-ai/dsh-tool-worktree'
-
 - id: tool-session-query
   name: '@deepseek-ai/dsh-tool-session-query'
 
-- id: tool-hooks
-  name: '@deepseek-ai/dsh-tool-hooks'
+# The hook executor and the hook tools mount together in one realm: the
+# tools wait for the executor the bridge publishes, so a preset never offers
+# hooks that would not run. A workspace hook file runs only after the user
+# approves it with `/hooks approve`.
+- id: hooks
+  name: cordis:group
+  group: true
+  isolate:
+    hookExecutor: true
+  config:
+    - id: hooks-claude-code
+      name: '@deepseek-ai/dsh-hooks-claude-code'
+
+    - id: tool-hooks
+      name: '@deepseek-ai/dsh-tool-hooks'
 
 - id: tool-session-delivery
   name: '@deepseek-ai/dsh-tool-session-delivery'

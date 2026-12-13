@@ -475,6 +475,46 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
     )
   })
 
+  it('accepts an export whose source is a .tsx file', () => {
+    const root = copyFixture('typert-tsx-export-')
+    const hostRoot = join(root, 'packages/host')
+    writeFileSync(join(hostRoot, 'src/auth.tsx'), 'export interface Auth { readonly value: string }\n')
+    const manifestPath = join(hostRoot, 'package.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { exports: Record<string, unknown> }
+    manifest.exports['./auth'] = { types: './lib/types/auth.d.ts', default: './lib/auth.js' }
+    writeFileSync(manifestPath, JSON.stringify(manifest, null, 2))
+
+    const model = new WorkspaceAnalyzer({ root }).analyze()
+
+    expect(model.faces.find(face => face.face === 'host')?.packages[0]?.exports)
+      .toContainEqual(expect.objectContaining({ name: 'Auth' }))
+  })
+
+  it('reads a cross-face re-export through the re-export when its export target is a directory module', () => {
+    const root = copyFixture('typert-directory-reexport-')
+    const hostRoot = join(root, 'packages/host')
+    mkdirSync(join(hostRoot, 'src/dir'))
+    writeFileSync(join(hostRoot, 'src/dir/index.ts'), 'export interface Dir { readonly value: string }\n')
+    const manifestPath = join(hostRoot, 'package.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { exports: Record<string, unknown> }
+    manifest.exports['./dir'] = { types: './lib/types/dir.d.ts', default: './lib/dir.js' }
+    writeFileSync(manifestPath, JSON.stringify(manifest, null, 2))
+    const sourcePath = join(root, 'packages/client/src/index.ts')
+    writeFileSync(sourcePath, [readFileSync(sourcePath, 'utf8'), "export type { Dir } from '@fixture/host/dir'", ''].join('\n'))
+
+    // Only the client face is analyzed, so the host export target is never collected.
+    const model = new WorkspaceAnalyzer({ root, faces: ['client'] }).analyze()
+
+    expect(model.crossFaceLinks).toContainEqual({
+      fromFace: 'client',
+      fromPackage: '@fixture/client',
+      toFace: 'host',
+      toPackage: '@fixture/host',
+      subpath: './dir',
+      name: 'Dir',
+    })
+  })
+
   it('rejects cross-face namespace re-exports until the model has a namespace target', () => {
     const root = copyFixture('typert-namespace-reexport-')
     const sourcePath = join(root, 'packages/client', 'src/index.ts')

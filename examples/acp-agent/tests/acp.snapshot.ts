@@ -479,9 +479,10 @@ const SCENARIOS: Scenario[] = [
     pinsChildSystemPrompts: [1, 2],
   },
   // Authored continuable-subagent transcript: an async delegation returns
-  // the durable child Session id, two session_message calls queue as later FIFO
-  // turns on that same child (the parent is never woken with their output),
-  // session_message to an unknown Session id fails without delivering, and the
+  // the durable child Session id, two subagent_message calls queue as later FIFO
+  // turns on that same child (the parent is never woken with their output; the
+  // scenario's overlay queues them as next turns instead of steering the held-open
+  // first turn), subagent_message to an unknown Session id fails without delivering, and the
   // child's retained handle is disposed child-first at teardown despite a
   // failed final durability confirmation. That failed confirmation is also what
   // the settlement notice must report: the child's last turn claimed the third
@@ -535,19 +536,6 @@ const SCENARIOS: Scenario[] = [
     recorded: false,
     overridden: false,
     configPath: SUBAGENT_REPORT_QUIET_CONFIG,
-    pinsChildToolSchemas: [1],
-    pinsChildSystemPrompts: [1],
-  },
-  // Authored durable-catalog transcript: the snapshot-only lifecycle marker
-  // fences the second parent turn behind the child's Activation end, so
-  // `list_agents({ scope: 'descendants' })` deterministically reads the
-  // persisted child as complete, then `interrupt_agent` executes its accepted
-  // no-op against that settled id. Both tools run through the assembled control
-  // service; the marker is not model-visible.
-  {
-    name: 'subagent-list-agents',
-    hasModelTurn: true,
-    recorded: false,
     pinsChildToolSchemas: [1],
     pinsChildSystemPrompts: [1],
   },

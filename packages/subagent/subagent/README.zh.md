@@ -22,7 +22,7 @@ subagent seam 允许一个 agent（智能体）通过具名提供方把工作委
 | `start(name, request)` | **已弃用。** 仅为遗留一次性调用方保留。新调用方使用 `startContinuable()` 或 `invoke()`。 |
 | `startContinuable(spec)` | 建立一个持久化的可继续 child，并投递其初始提示词。返回 `{ childId, messageId, result }`；`result` 在初始 Activation 结算时兑现，而持久化 child Session 仍可接受后续轮次。要求 `ctx.agents`、会话持久化以及具备 `prepareContinuable` 能力的提供方。 |
 | `invoke(name, mode, request)` | 为 `sync` 和 `async` 等等待方式提供统一的 Invocation 约定。两种模式都建立同一个持久化可继续 child Session；`sync` 等待初始 Activation 结果，`async` 在 inbox 接受时返回。两者都不会创建通用 job 或暴露一次性 disposer。 |
-| `followup(parent, childId, content, { source, signal })` | 将来自确切在线直接父级的一条后续消息作为子 agent 的下一个 FIFO 轮次投递，术语与 `Agent.followup()` 一致，并返回被接受的 `MessageId`。驻留中的子 agent 由其 inbox 直接接受（唤醒处于 waiting 的 Activation）；不驻留的则从其持久化会话冷恢复。要求 `ctx.agents`；冷恢复还要求会话持久化。 |
+| `followup(parent, childId, content, { source, signal, delivery? })` | 投递来自确切在线直接父级的一条后续消息并返回被接受的 `MessageId`：默认作为子 agent 的下一个 FIFO 轮次，术语与 `Agent.followup()` 一致；给出 `delivery: 'next-step'` 时，正在干活的子 agent 改在下一个 pre-step 读到它，与 `Agent.steer()` 一致。驻留中的子 agent 由其 inbox 直接接受（唤醒处于 waiting 的 Activation）；不驻留的则从其持久化会话冷恢复。要求 `ctx.agents`；冷恢复还要求会话持久化。 |
 | `interrupt(targetSessionId, authority)` | 凭人类出示的持久化父级地址 `{ kind: 'user', parentSessionId }`，或确切在线的祖先 Agent `{ kind: 'ancestor', agent }` 进行授权，中断一个在线可继续子级的当前轮次。准入判定同步完成，但取消异步生效：该操作发出 `Agent.cancel(cause, { keepInbox: true })` 后立即返回，不等待目标观察到信号。尚未领取的待处理 inbox 工作、Activation 和已发布的后代均会保留；已经领取到被中断轮次中的工作不会重新入队。目标不存在时视为已接受的空操作；错误的父级地址，或陈旧、指向自身、并非祖先的调用方，会以 `UNAUTHORIZED` 被拒绝。 |
 | `reportFrom(child, content, { delivery, signal })` | 从确切在线可继续 child 向其确切在线直接 parent 投递一条选中消息，并返回已接受的稳定 `MessageId`。静默投递会注入上下文；唤醒投递会提交一个后续 parent 轮次。 |
 | `registerContinuableSetup(contribution)` | 把一项可选部署能力组合到每个可继续 child 尚未发布的作用域中，并支持从驻留 child 立即撤销。 |
@@ -30,7 +30,7 @@ subagent seam 允许一个 agent（智能体）通过具名提供方把工作委
 | `listChildren(parentSessionId, signal?)` | 按 `createdAt`、再按 id 的顺序列出由会话支撑的直接 subagent，包括其 `one-shot`／`continuable` 模式、`running`／`inactive` 活动状态、根据 origin 分类得出的一层 `hasChildren` 提示，以及每个子级的诊断信息，且不会加载或恢复它们。该操作直接读取在线会话存储和可选的会话持久化（没有持久化时只枚举在线子级），并要求已挂载 `sessionProjections` 注册表；不要求 `ctx.agents`、继续执行管理器或任何查询服务。 |
 | `listDescendants(rootSessionId, signal?)` | 从同一份在线优先语料按稳定 pre-order 展平根的完整会话树，并为每个 subagent 条目附加持久 `parentId` 与相对根的 `depth`。普通会话与一次性 child 仍作为遍历节点，因此其下的可继续后代仍可发现。身份、diagnostic、依赖与取消约定均沿用 `listChildren()`。 |
 
-`SubagentStartRequest.label` 是由会话支撑的一次性 child 所使用的可选简短持久化显示标签。面向模型的委派会提供其已有的 `description`；底层调用方无需凭空构造展示元数据。可继续启动始终携带自身的必填标签。`signal` 是必填项，也是一次性 `start` 的规范取消通道。发布前中止会使 `start()` 在回滚后拒绝；发布后中止会取消已返回 run 的剩余轮次工作，但不会隐藏其 id。请求还可以选择模型、要求结构化输出、限制委派深度、约束 child Tool、设置 child persona、携带由 Host 解析的 `childProfile`，或为可继续 child 点名它要运行的 agent preset（`preset`）。Profile 只包含 opaque harness、model-route、Tool、Skill、MCP、child-profile 与 scheduler 引用及受限 workspace 路径；`resolveChildProfile()` 会拒绝超出 parent grant 的请求，不会静默裁剪。服务会在 provider 启动前解析 opaque model route，应用 Profile 的 depth/token 上限，并拒绝 harness 与所选 provider 不匹配的 Profile。不可变 revision 与 SHA-256 digest 会进入持久 descriptor，供冷恢复重建。可选的 `dsh-tool-subagent` Profile 管理入口只在配置显式启用时暴露 `child_profile_define`、`child_profile_list` 与 `child_profile_id` 委派。对于可继续启动或后续操作，调用方信号只负责 inbox 接受前的查找、物化和准入；此后，Activation 由管理器独立拥有，因此调用方取消既不会取消已接受的轮次，也不会 dispose（资源释放）子 agent。
+`SubagentStartRequest.label` 是由会话支撑的一次性 child 所使用的可选简短持久化显示标签。面向模型的委派会提供其已有的 `description`；底层调用方无需凭空构造展示元数据。可继续启动始终携带自身的必填标签。`signal` 是必填项，也是一次性 `start` 的规范取消通道。发布前中止会使 `start()` 在回滚后拒绝；发布后中止会取消已返回 run 的剩余轮次工作，但不会隐藏其 id。请求还可以选择模型、要求结构化输出、限制委派深度、约束 child Tool、设置 child persona、携带由 Host 解析的 `childProfile`，或为可继续 child 点名它要运行的 agent preset（`preset`）。Profile 只包含 opaque harness、model-route、Tool、Skill、MCP、child-profile 与 scheduler 引用及受限 workspace 路径；`resolveChildProfile()` 会拒绝超出 parent grant 的请求，不会静默裁剪。服务会在 provider 启动前解析 opaque model route，应用 Profile 的 depth/token 上限，并拒绝 harness 与所选 provider 不匹配的 Profile。不可变 revision 与 SHA-256 digest 会进入持久 descriptor，供冷恢复重建。可选的 `dsh-tool-subagent` Profile 管理入口只在配置显式启用时暴露 `subagent_profile_define`、`subagent_profile_list` 与 `subagent_profile_id` 委派。对于可继续启动或后续操作，调用方信号只负责 inbox 接受前的查找、物化和准入；此后，Activation 由管理器独立拥有，因此调用方取消既不会取消已接受的轮次，也不会 dispose（资源释放）子 agent。
 
 后续操作的权限来自子 agent 持久化 header 中记录的确切在线直接父级。冷恢复会在重建前检查该权限，并在最终无 await 的 inbox 准入区间再次检查，因此在物化期间被注销或替换的 parent 无法授权投递。后续操作上的 `source` 记录谁提供了所投递的消息，不授予任何权限。
 
@@ -109,7 +109,7 @@ subagent seam 允许一个 agent（智能体）通过具名提供方把工作委
 
 ## 收集模型
 
-面向模型的工具使用 `mode: sync | async`；mode 只决定等待策略，不决定生命周期。两种模式都使用 `ctx.subagents.invoke()` 建立同一个持久化可继续 child Session：`sync` 等待初始 Activation 结果，`async` 在 inbox 接受时返回持久化 child Session id、已接受的 message id 与 invocation id。调用方使用该 Session id 配合 `session_message` 发送后续轮次，使用 `session_inspect` 读取其状态或 transcript。可选的 control plugin `interrupt_agent` 入口只能停止当前轮次，不会 dispose child。
+面向模型的工具使用 `mode: sync | async`；mode 只决定等待策略，不决定生命周期。两种模式都使用 `ctx.subagents.invoke()` 建立同一个持久化可继续 child Session：`sync` 等待初始 Activation 结果，`async` 在 inbox 接受时返回持久化 child Session id、已接受的 message id 与 invocation id。调用方使用该 Session id 配合 `subagent_message` 发送后续消息，用 `subagent_interrupt` 停止其当前轮次而不 dispose child；`session_inspect` 读取其状态或 transcript。
 
 已弃用的一次性路径仍可由显式 legacy 调用方保留使用，但不会由 `sync` 或 `async` 选择。只有 `ctx.agents` 可用时，继续执行管理器才会存在，而会话持久化按每项继续执行操作解析。
 

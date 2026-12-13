@@ -5,7 +5,7 @@ import { createServer, type Server } from 'node:http'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { CallId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -302,7 +302,17 @@ it('bounds the prompt and clamps the requested budget', async () => {
   expect(rig.target.requests.at(-1)?.request).toMatchObject({ timeoutMs: 1_000 })
   rig.target.delegateRuns = [settled('clamped high')]
   await rig.execute({ target: ID_A, prompt: 'p', timeoutMs: 2_000_000 })
-  expect(rig.target.requests.at(-1)?.request).toMatchObject({ timeoutMs: 900_000 })
+  expect(rig.target.requests.at(-1)?.request).toMatchObject({ timeoutMs: 120_000 })
+})
+
+it('gives the transport a grace beyond the budget so a running turn answers in time', async () => {
+  const rig = await setup([{}])
+  const deadlines = vi.spyOn(AbortSignal, 'timeout')
+  rig.target.delegateRuns = [settled('done')]
+  await rig.execute({ target: ID_A, prompt: 'p', timeoutMs: 30_000 })
+  expect(rig.target.requests.at(-1)?.request).toMatchObject({ timeoutMs: 30_000 })
+  expect(deadlines).toHaveBeenLastCalledWith(35_000)
+  deadlines.mockRestore()
 })
 
 it('truncates oversized replies at the configured ceiling', async () => {
@@ -402,6 +412,16 @@ it('skips the fetch loop for an explicitly empty fetch list', async () => {
   expect(result.isError).not.toBe(true)
   expect(result.text).not.toContain('Fetched workspace files')
   expect(scene.target.requests.some(call => call.url.endsWith('/api/peer/download'))).toBe(false)
+})
+
+it('refuses more than four attach files before any wire call', async () => {
+  const scene = await setup([{}])
+  const files = ['a', 'b', 'c', 'd', 'e'].map(name => join(scene.home, `${name}.txt`))
+  await Promise.all(files.map(path => writeFile(path, 'payload')))
+  const result = await scene.execute({ target: 'Build workstation', prompt: 'read', attachFiles: files })
+  expect(result.isError).toBe(true)
+  expect(result.text).toContain('attach at most 4 files')
+  expect(scene.target.requests.filter(call => call.url.endsWith('/api/peer/upload'))).toHaveLength(0)
 })
 
 it('reports unreadable attach files as tool errors before any wire call', async () => {

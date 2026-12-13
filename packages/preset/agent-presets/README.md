@@ -44,7 +44,7 @@ Re-mounting the parent's preset by id would differ from the bind in two ways tha
 
 The child records the joined id on its own durable header ([`dsh-subagent`](../../subagent/subagent/README.md)), so a cold read of the child's history rebuilds the composition it actually ran under rather than the deployment default.
 
-A delegation may name the preset its child runs on instead. The continuation manager awaits `standingKeyFor(id)` before the child's creation window and calls `joinStanding()` inside it, so the child runs on that preset's current generation while its parent keeps its own — how the `orchestrator` preset hands work to children composed from `standard`. The child's header and descriptor record the named preset, and a cold resume joins it again ([dsh-subagent](../../subagent/subagent/README.md#continuable-children-and-activations)).
+A delegation may name the preset its child runs on; a Child Profile named in the same delegation narrows that preset's composition rather than the parent's own. The continuation manager awaits `standingKeyFor(id)` before the child's creation window and calls `joinStanding()` inside it, so the child runs on that preset's current generation while its parent keeps its own — how the `orchestrator` preset hands work to children composed from `standard`. The child's header and descriptor record the named preset, and a cold resume joins it again ([dsh-subagent](../../subagent/subagent/README.md#continuable-children-and-activations)).
 
 ### Which Profile a Session runs
 

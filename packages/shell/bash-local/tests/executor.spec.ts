@@ -139,6 +139,31 @@ describe('LocalBashExecutor.run', () => {
     expect(materialized.stdout.text).toBe('/bin/bash')
   })
 
+  it('defaults foreground timeout to 60_000 ms and reports live timeoutLimits', async () => {
+    const { bash, ctx } = await setup()
+    expect(bash.config.timeoutMs).toBe(60_000)
+    expect(bash.config.maxTimeoutMs).toBe(600_000)
+    expect(bash.resolve({ command: 'true' }).timeoutMs).toBe(60_000)
+    expect(bash.timeoutLimits()).toEqual({ defaultMs: 60_000, maxMs: 600_000 })
+    await ctx.fiber.dispose()
+
+    const custom = await setup({ timeoutMs: 15_000, maxTimeoutMs: 90_000 })
+    expect(custom.bash.timeoutLimits()).toEqual({ defaultMs: 15_000, maxMs: 90_000 })
+    await custom.ctx.fiber.dispose()
+  })
+
+  it('carries optional correlation and limits verbatim through resolve and spawn', async () => {
+    const { bash, ctx } = await setup()
+    const correlation = { sessionId: 'sess-1', commandId: 'cmd-1', kind: 'shell' as const }
+    const limits = { maxMemoryBytes: 512 * 1024 * 1024 }
+    const spec = bash.resolve({ command: 'true', correlation, limits })
+    expect(spec.correlation).toEqual(correlation)
+    expect(spec.limits).toEqual(limits)
+    const result = await bash.run(spec)
+    expect(result.exitCode).toBe(0)
+    await ctx.fiber.dispose()
+  })
+
   it('resolves with output and the effective timeout', async () => {
     const { bash } = await setup({ timeoutMs: 5_000 })
     const result = await bash.run(bash.resolve({ command: 'echo hi' }))

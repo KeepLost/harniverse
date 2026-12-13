@@ -5,6 +5,7 @@
  */
 
 import {
+  type SessionCompactionRound,
   type SessionEventSearchHit,
   type SessionEventTraceObservation,
   type SessionEventWindow,
@@ -30,29 +31,34 @@ interface SearchCollection<T> {
 }
 
 interface SessionSearchCallArgs {
-  readonly query: string
+  readonly query?: string
+  readonly title?: string
   readonly session_ids?: readonly string[]
 }
 
-interface SessionFindCallArgs {
-  readonly title?: string
-  readonly created_at_from?: string
-  readonly created_at_to?: string
-  readonly active_at_from?: string
-  readonly active_at_to?: string
+/** How one event listing or search result was matched and what rounds it mentions. */
+interface EventSearchRendering {
+  /** The result ranks events that hold some query terms because none holds all. */
+  readonly partial?: boolean
+  /** The result lists events by filters instead of matching terms. */
+  readonly listing?: boolean
+  /** Compaction rounds keyed by their summary seq. */
+  readonly rounds?: ReadonlyMap<number, SessionCompactionRound>
 }
 
 interface SessionTargetCallArgs {
   readonly session_id?: string
 }
 
+/** Render a cross-session content search that returned at least one session outside the caller. */
 function formatSessionSearch(
   collected: SearchCollection<SessionSearchHit>,
   titles: CompleteTitleMap,
   authorizedParents: ReadonlySet<SessionId>,
+  rendering: { readonly partial?: boolean } = {},
 ): string {
-  if (collected.items.length === 0) return formatEmptySessionSearch()
   const lines = [`Session search results (${collected.items.length}):`]
+  if (rendering.partial === true) lines.push('', PARTIAL_MATCH_NOTE)
   for (const [index, hit] of collected.items.entries()) {
     const parent = hit.header.parentSession === undefined
       ? 'root'
@@ -107,22 +113,50 @@ function formatEmptySessionSearch(): string {
   return 'No prior session matches found.'
 }
 
+function formatCurrentSessionOnly(): string {
+  return 'Matches were found only in the current session. Pass session_ids: ["current"] to list its matching events.'
+}
+
+/** Said once above a result whose events hold some, not all, of the query terms. */
+const PARTIAL_MATCH_NOTE = 'No event contains every term of the query; these partial matches rank by how many terms each event holds.'
+
+/** Longest excerpt one listed event shows, in code points; a matched search keeps its provider snippet. */
+const LISTING_SNIPPET_CHARS = 240
+
+function listingSnippet(text: string): string {
+  const characters = Array.from(text.replaceAll(/\s+/gu, ' ').trim())
+  return characters.length <= LISTING_SNIPPET_CHARS ? characters.join('') : `${characters.slice(0, LISTING_SNIPPET_CHARS).join('')}…`
+}
+
+function formatRound(round: SessionCompactionRound): string {
+  const folded = round.parentSeqs.length === 0
+    ? ''
+    : `; folds in earlier round${round.parentSeqs.length === 1 ? '' : 's'} at seq ${round.parentSeqs.join(', ')}`
+  const committed = round.checkpointSeq === undefined ? '; not committed yet' : ''
+  return `   Compaction round: covers seq ${round.start}–${round.end} (~${round.tokenCount} tokens)${folded}${committed}`
+}
+
 function formatEventSearch(
   sessionId: SessionId,
   title: TitleView,
   collected: SearchCollection<SessionEventSearchHit>,
+  rendering: EventSearchRendering = {},
 ): string {
   const lines = [`Session ${sessionId} — ${workspaceAccess.titleText(title)}`]
+  const listing = rendering.listing === true
   if (collected.items.length === 0) {
-    lines.push('', 'No prior event matches found.')
+    lines.push('', listing ? 'No events matched the filters.' : 'No prior event matches found.')
     return lines.join('\n')
   }
-  lines.push('', `Event search results (${collected.items.length}):`)
+  lines.push('', listing ? `Listed events (${collected.items.length}):` : `Event search results (${collected.items.length}):`)
+  if (rendering.partial === true) lines.push(PARTIAL_MATCH_NOTE)
   for (const [index, hit] of collected.items.entries()) {
     lines.push(
       `${index + 1}. seq ${hit.seq} | ${hit.type} | ${hit.surface} | ${formatTime(hit.time)}`,
-      `   Snippet: ${hit.snippet}`,
     )
+    const round = rendering.rounds?.get(hit.seq)
+    if (round !== undefined) lines.push(formatRound(round))
+    lines.push(`   ${listing ? 'Text' : 'Snippet'}: ${listing ? listingSnippet(hit.snippet) : hit.snippet}`)
   }
   if (collected.capped) {
     lines.push('', 'Result cap reached. Narrow the query or add filters to find additional matches.')
@@ -183,11 +217,37 @@ function formatEventTrace(
   ].join('\n')
 }
 
+function formatCompactionRound(
+  sessionId: SessionId,
+  title: TitleView,
+  round: SessionCompactionRound,
+): string {
+  const parents = round.parentSeqs.length === 0
+    ? 'It folds in no earlier round.'
+    : `It folds in earlier round${round.parentSeqs.length === 1 ? '' : 's'} at seq ${round.parentSeqs.join(', ')}.`
+  const committed = round.checkpointSeq === undefined
+    ? 'This round has not committed yet.'
+    : `session_inspect view=lineage seq=${round.checkpointSeq} lists every event it covers.`
+  return [
+    `Session ${sessionId} — ${workspaceAccess.titleText(title)}`,
+    `Compaction summary at seq ${round.seq} (${round.provider}/${round.model}).`,
+    `It covers seq ${round.start}–${round.end}: ${round.replacedEventSeqs.length} events, ~${round.tokenCount} tokens. ${parents}`,
+    committed,
+    '',
+    round.text.length === 0 ? '(empty summary)' : round.text,
+  ].join('\n')
+}
+
 function formatEventRead(
   sessionId: SessionId,
   title: TitleView,
   window: SessionEventWindow,
+  rounds: readonly SessionCompactionRound[] = [],
 ): string {
+  // One summary read on its own renders as text and facts; any other event or
+  // a context window stays complete raw JSON.
+  const round = window.events.length === 1 ? rounds.find(candidate => candidate.seq === window.target.seq) : undefined
+  if (round !== undefined) return formatCompactionRound(sessionId, title, round)
   return [
     `Session ${sessionId} — ${workspaceAccess.titleText(title)}`,
     `Target event seq: ${window.target.seq}`,
@@ -252,18 +312,16 @@ function formatTime(value: number): string {
 }
 
 function presentSessionSearchCall(args: SessionSearchCallArgs): GenericCallView {
-  return args.session_ids?.length === 1
-    ? { card: 'generic', kind: 'search', title: `Search every event in session ${args.session_ids[0]}`, rawInput: args.query }
-    : { card: 'generic', kind: 'search', title: 'Search prior sessions', rawInput: args.query }
-}
-
-function presentSessionFindCall(args: SessionFindCallArgs): GenericCallView {
-  return {
-    card: 'generic',
-    kind: 'search',
-    title: 'Find prior sessions',
-    rawInput: args,
+  const rawInput = args.query ?? args.title ?? ''
+  const single = args.session_ids?.length === 1 ? args.session_ids[0] : undefined
+  if (single !== undefined) {
+    return args.query === undefined
+      ? { card: 'generic', kind: 'search', title: `List events in session ${single}`, rawInput }
+      : { card: 'generic', kind: 'search', title: `Search every event in session ${single}`, rawInput }
   }
+  return args.query === undefined
+    ? { card: 'generic', kind: 'search', title: 'Find prior sessions', rawInput }
+    : { card: 'generic', kind: 'search', title: 'Search prior sessions', rawInput }
 }
 
 function presentSessionTargetCall(action: string, args: SessionTargetCallArgs): GenericCallView {
@@ -279,6 +337,7 @@ function presentSessionTargetCall(action: string, args: SessionTargetCallArgs): 
 export const presentation = {
   formatSessionFind,
   formatEmptySessionFind,
+  formatCurrentSessionOnly,
   formatSessionSearch,
   formatEmptySessionSearch,
   formatEventSearch,
@@ -288,7 +347,6 @@ export const presentation = {
   formatSessionStatus,
   formatMessageTail,
   formatLogTail,
-  presentSessionFindCall,
   presentSessionSearchCall,
   presentSessionTargetCall,
 }

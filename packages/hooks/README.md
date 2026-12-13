@@ -11,4 +11,4 @@ The hooks subsystem lets users extend the agent at lifecycle points the way Clau
 | [`hooks-codex/`](hooks-codex/README.md) | Codex hook bridge | plugin |
 | [`tool-hooks/`](tool-hooks/README.md) | Model-facing hook management tools | plugin |
 
-The shared library owns common protocol behavior; each bridge owns its dialect-specific event mapping; the tool package is the model-facing manager over the Claude-Code-dialect project file. The child READMEs document those contracts.
+The shared library owns common protocol behavior; each bridge owns its dialect-specific event mapping; the tool package is the model-facing manager over the Claude-Code-dialect hook files. The Claude-Code bridge is the executor those tools wait for: it publishes `ctx.hookExecutor`, runs a workspace hook file only while the user approved its bytes (`/hooks approve`), and blocks an unsupervised session whose workspace hooks are not in that approved state. The child READMEs document those contracts.

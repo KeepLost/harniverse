@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-11-17-tool-hooks.md
-2026-11-17-tool-hooks.md: 06a26eb3a2609da2ede7428f0a943e8aa530c38b
-2026-11-17-tool-hooks.zh.md: 5bd69135cf926580cf5dc58b6efd7fd1f6f1de76
+2026-11-17-tool-hooks.md: 9c89623034b696cac63d4cc8be640786cd9ff274
+2026-11-17-tool-hooks.zh.md: 3155793bfa808c6f6c307ea83171814ed14bf4bf

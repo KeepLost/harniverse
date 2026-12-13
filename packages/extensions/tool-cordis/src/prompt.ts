@@ -27,7 +27,7 @@ Before creating, modifying, or repairing a Plugin, load the cordis-plugin-develo
 2. cordis_inspect_query: use the returned platform, provider, method, and schema to query exact Service, Event, Builtin, Slot, Theme token, or Tool information.
 3. cordis_inspect_self: inspect the current Session's Plugins, Packages, version pointers, source, and diagnostics. Source is returned only when both pluginId and packageId are specified.
 4. cordis_define: create the first Package for a new Plugin or append an immutable Package to an existing Plugin. It defines code but does not run it.
-5. cordis_run: activate an exact Package. Use run for the first activation, restarting current, or rollback; use update to switch versions.
+5. cordis_run: activate an exact Package. Use run for the first activation or to restart current; use update to switch to any other Package, newer or earlier.
 6. cordis_stop: remove the current Run and pending approval request while retaining definitions, grants, and version pointers.
 7. cordis_undefine: permanently stop and delete a Plugin and all of its Packages. Use it only after confirming that the user no longer needs them.
 

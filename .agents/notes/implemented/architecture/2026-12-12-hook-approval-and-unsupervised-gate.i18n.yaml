@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-12-hook-approval-and-unsupervised-gate.md
+2026-12-12-hook-approval-and-unsupervised-gate.md: 10f1402c346813ee87c0299669af943945d4b3a3
+2026-12-12-hook-approval-and-unsupervised-gate.zh.md: 91f43c5b0e100a33826e34b682c0daedc2313bd8

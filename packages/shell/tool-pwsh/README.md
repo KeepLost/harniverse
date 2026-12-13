@@ -6,7 +6,7 @@ The model-facing `pwsh` tool registered over the `ctx.shell` executor seam. Inte
 
 Requires a loaded executor implementation and the `shell-env` plugin; the tool stays pending until both exist (`inject: ['tools', 'bash', 'systemPrompt', 'bashEnv']`).
 
-The package root exposes only the Cordis plugin contract (`name`, `inject`, `Config`, `apply`); result rendering (`src/render.ts`) and background-job adaptation (`src/background.ts`) mirror the bash tool's structure and stay reachable through the package's `./src/*` export.
+The package root exposes only the Cordis plugin contract (`name`, `inject`, `Config`, `apply`); result rendering (`src/render.ts`), background-job adaptation (`src/background.ts`), and promotable foreground execution (`src/promotable.ts`) mirror the bash tool's structure and stay reachable through the package's `./src/*` export.
 
 The plugin also contributes the `tool:pwsh` prompt section (order 105): non-zero exits are reported as `[exit code: N]` markers, and Windows interruption settles as exit 1 without a signal marker.
 
@@ -18,7 +18,7 @@ The plugin also contributes the `tool:pwsh` prompt section (order 105): non-zero
 |---|---|---|
 | `command` | string (required) | Run via `pwsh -Command`. No state persists between calls — use `workdir`, not `cd`. |
 | `description` | string (required) | One-line, active-voice summary of the command (5-10 words), for UI/log display only — no effect on execution. |
-| `timeoutMs` | number | Timeout override in milliseconds. The executor applies its configured default and cap. |
+| `timeoutMs` | number | Foreground timeout in milliseconds. Without `timeoutMs`, the command is killed at the executor's default limit; with an explicit `timeoutMs` (capped at the executor's maximum), expiry keeps the command running as a background `pwsh` job and returns its job id when `promoteOnTimeout` is enabled (default `true`) and `ctx.jobs` is mounted, otherwise kills the command. |
 | `workdir` | string | Working directory for this call. Defaults to the calling agent's session cwd (`session.header.cwd`) so each session runs in its own workspace; a relative `workdir` is resolved against that same identity. |
 | `run_in_background` | boolean | Return a job id immediately; no timeout applies. |
 | `sandbox_permissions` | string enum | Advertised only when a sandboxing executor is mounted (`ctx.shell.sandboxMode` defined). Omit for ordinary calls; after a denial retry the exact command in the narrowest strictly wider mode. A same-mode or weaker declaration is discarded and executes under the standing policy without approval, because the sandbox never narrows a call. |
@@ -32,9 +32,9 @@ Every foreground and background model pwsh call receives a freshly collected tru
 
 Result text contains stdout, an optional `[stderr]` section, then applicable truncation, sandbox-denial (with the same-turn escalation hint when the composition advertises escalation), timeout, signal, and exit markers. A clean exit (0, no signal) produces no marker; an empty body renders as `(no output)`. Truncation links a safe complete spill file or reports it unavailable. Timeout is reported independently of final exit status; nonzero exit remains a model-interpreted result rather than `isError`. Windows reports forced termination as exit 1 without a signal, so `[killed by signal: …]` is POSIX-only there. Only infrastructure failures — spawn errors and aborts (`tool call aborted`) — produce `isError`.
 
-The canonical success is `{ kind: 'foreground', ...ShellRunResult }` for a completed foreground process (with the executor's `sandbox` facts — `mode`/`denied`, optional `enforcement`/`runnerFailed` — projected when present) or `{ kind: 'background', jobId }` for a published task. The renderer preserves exactly `started background job <id>` for background acks; programmatic consumers use the typed fields without parsing the rendered text.
+The canonical success is `{ kind: 'foreground', ...ShellRunResult }` for a completed foreground process (with the executor's `sandbox` facts — `mode`/`denied`, optional `enforcement`/`runnerFailed` — projected when present), `{ kind: 'timeout-background', jobId, timeoutMs }` when an explicit `timeoutMs` promotes an expired foreground command to a background `pwsh` job, or `{ kind: 'background', jobId }` for a published task. The renderer preserves exactly `started background job <id>` for background acks and `timed out after <timeoutMs>ms; the command keeps running as background job <jobId>` for promoted timeouts; programmatic consumers use the typed fields without parsing the rendered text.
 
-When `run_in_background` is true, this plugin preflights `ctx.jobs.start()` before spawning, registers the calling agent as owner, and adapts the returned `ShellProcess` handle into generic cancel/done/incremental-output hooks. The job runtime owns ids, cross-session isolation, completion notices, waiting, and disposal cleanup; this plugin only maps pwsh exit facts into job output and outcome detail. `enableRunInBackground: false` removes the parameter and rejects a forced background call at execution time.
+When `run_in_background` is true, this plugin preflights `ctx.jobs.start()` before spawning, registers the calling agent as owner, and adapts the returned `ShellProcess` handle into generic cancel/done/incremental-output hooks. When a foreground call carries an explicit `timeoutMs` with `promoteOnTimeout !== false` (the default) and `ctx.jobs` mounted, expiry adopts the live process as a `pwsh` background job instead of killing it; omitting `timeoutMs`, setting `promoteOnTimeout: false`, or omitting `ctx.jobs` keeps kill-on-expiry behavior. The job runtime owns ids, cross-session isolation, completion notices, waiting, and disposal cleanup; this plugin only maps pwsh exit facts into job output and outcome detail. `enableRunInBackground: false` removes the parameter and rejects a forced background call at execution time.
 
 ## UI presentation
 
@@ -72,7 +72,7 @@ Prefix-stable while the registration scope and prompt text are unchanged. Plugin
 
 #### What the model sees
 
-The model sees the generated [`pwsh` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-pwsh). The description asks for the smallest valid argument object, so `workdir`, `run_in_background`, and `timeoutMs` are sent only when they differ from their defaults. Agent-scoped tool restrictions can remove the definition for that agent.
+The model sees the generated [`pwsh` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-pwsh). At registration time the tool reads `ctx.shell.timeoutLimits('pwsh')` to state the exact default and maximum timeout in milliseconds, expiry behavior (omitted kills at the default limit; explicit promotes to a background job unless `promoteOnTimeout: false`), and per-call control (`timeoutMs` or `run_in_background: true`); when the executor reports no limits, the descriptions fall back to truthful wording without numbers. The description asks for the smallest valid argument object, so `workdir`, `run_in_background`, and `timeoutMs` are sent only when they change the call (and `timeoutMs` is omitted only for commands expected to finish within the default limit). Agent-scoped tool restrictions can remove the definition for that agent.
 
 #### Token effect
 
@@ -100,7 +100,7 @@ Append-only; newly visible content follows the reusable request prefix and does 
 
 #### What the model sees
 
-A background start renders exactly `started background job <id>`; subsequent reads and status flow through the generic `job_output`/`job_kill` tools, including the lossy-read spill notice when in-memory truncation dropped unread bytes.
+A background start renders exactly `started background job <id>`, and an explicit-timeout promotion renders `timed out after <timeoutMs>ms; the command keeps running as background job <jobId>`; subsequent reads and status flow through the generic `job_output`/`job_kill` tools, including the lossy-read spill notice when in-memory truncation dropped unread bytes.
 
 #### Token effect
 
@@ -114,7 +114,7 @@ Append-only; newly visible content follows the reusable request prefix and does 
 
 #### What the model sees
 
-Validation and infrastructure failures are normalized as `Error: <message>`. This package's stable messages are `invalid arguments: invalid command: expected a non-empty string`, `invalid arguments: invalid description: expected a non-empty string`, `invalid arguments: invalid timeoutMs: expected a positive number, got <value>`, the escalation pairing failures, the shared escalation failures (unsupported sandbox escalation / no approval service / no agent to route / no approval channel / user rejected / was cancelled), `invalid arguments: run_in_background is disabled for this deployment (enableRunInBackground: false)`, `background jobs unavailable: load @deepseek-ai/dsh-jobs and @deepseek-ai/dsh-tool-jobs`, `invalid arguments: sandbox_permissions and justification are not available in this composition (no sandboxing executor to escalate)`, and `tool call aborted`. Each failure also records `error.name` and `error.code` on `tool/result`: argument violations, including an unadvertised `sandbox_permissions`, `justification`, or `run_in_background`, are `ToolArgsError` / `INVALID_ARGS`, and the missing job runtime is `ToolContextUnavailableError` / `TOOL_CONTEXT_UNAVAILABLE`.
+Validation and infrastructure failures are normalized as `Error: <message>`. This package's stable messages are `invalid arguments: invalid command: expected a non-empty string`, `invalid arguments: invalid description: expected a non-empty string`, `invalid arguments: invalid timeoutMs: expected a positive number, got <value>`, the escalation pairing failures, the shared escalation failures (unsupported sandbox escalation / no approval service / no agent to route / no approval could be obtained, reported as a system block / user rejected / was cancelled), `invalid arguments: run_in_background is disabled for this deployment (enableRunInBackground: false)`, `background jobs unavailable: load @deepseek-ai/dsh-jobs and @deepseek-ai/dsh-tool-jobs`, `invalid arguments: sandbox_permissions and justification are not available in this composition (no sandboxing executor to escalate)`, and `tool call aborted`. Each failure also records `error.name` and `error.code` on `tool/result`: argument violations, including an unadvertised `sandbox_permissions`, `justification`, or `run_in_background`, are `ToolArgsError` / `INVALID_ARGS`, and the missing job runtime is `ToolContextUnavailableError` / `TOOL_CONTEXT_UNAVAILABLE`.
 
 #### Token effect
 
@@ -126,6 +126,7 @@ Append-only; newly visible content follows the reusable request prefix and does 
 
 ## Known Limitations and Deferred Work
 
+- **Timeout numbers in tool descriptions are read at registration** — the tool queries `ctx.shell.timeoutLimits('pwsh')` once when `apply()` registers the schema, so a timeout default or maximum changed later through live settings updates the description only after the tool re-registers.
 - **Language mode and named-pipe capture under the Windows sandbox** — under the [Windows ACL sandbox](../../sandbox/sandbox-windows-acl/README.md), read-only pwsh starts in ConstrainedLanguage because its temp write denial makes PowerShell's AppLocker probe fail closed: `Add-Type`, non-core .NET statics (`[System.IO.*]::`, `[math]::`), COM objects, and reflection fail with "only core types" errors, and the mode cannot be lifted from inside. Workspace-write's private temp lets the probe complete, so it stays in FullLanguage unless host policy says otherwise. Both confined modes deny named-pipe opens, so a piped-stdio spawn inside a confined command fails with EPERM. The tool description teaches both contracts to the model; the backend README owns the full limitations.
 - **No persistent shell in this tool** — every call starts a fresh `pwsh -Command`; the explicit opt-in [`dsh-tool-pwsh-persistent`](../tool-pwsh-persistent/README.md) counterpart keeps one owner-scoped PowerShell PTY across calls without replacing shipped defaults.
 - **PowerShell-dialect contract** — the model must write PowerShell (native paths, `$env:` variables), not bash; there is no dialect translation.

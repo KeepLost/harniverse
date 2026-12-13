@@ -10,7 +10,7 @@ Permission preset, sandbox, and approval policy describe what an Agent may do, b
 
 ## Decision
 
-Harniverse owns an independent `supervision/mode` Session event with two values: `supervised` and `unsupervised`. The `dsh-supervision` Service owns the fold, runtime-context guidance, command, and session projection. New user-question and approval requests are rejected before provider dispatch in `unsupervised`; existing in-flight requests are not retroactively cancelled. The model-facing guidance says not to retry blocked interactions, to continue independent work, and to report unresolved user decisions.
+Harniverse owns an independent `supervision/mode` Session event with two values: `supervised` and `unsupervised`. The `dsh-supervision` Service owns the fold, runtime-context guidance, command, and session projection. New user-question and approval requests are refused before provider dispatch in `unsupervised`, by the system and not a user: an approval request settles `unavailable`, never `rejected` ([the hook approval decision](2026-12-12-hook-approval-and-unsupervised-gate.md)); existing in-flight requests are not retroactively cancelled. The model-facing guidance says not to retry blocked interactions, to continue independent work, and to report unresolved user decisions.
 
 Agent Profile metadata may set `supervisionMode` for a new ordinary Session. The Web composer exposes the same current-session switch beside Access Mode. A newly created Child Profile may set its fixed mode; otherwise a child captures the parent's mode at delegation. An `unsupervised` parent cannot define a `supervised` child.
 

@@ -4,7 +4,7 @@
 
 `@deepseek-ai/dsh-compaction-lossless` 的 model-facing Consumer。它通过 `ctx.tools` 注册 `compaction_history_inspect`，并限制在调用方当前 live Session 内：一个工具、四个视图，覆盖会话已提交的摘要 DAG。
 
-随附的 base、standard、code、Cordis 和 standalone headless 组合会在 lossless provider 旁加载该工具。自定义组合可以省略该 Consumer，同时保留自动压缩。
+随附的 base 与 standalone headless 组合会在 lossless provider 旁加载该工具。Agent 预设不再挂载它：`session_search` 用 `event_types: ["compaction/summary"]` 列出会话的压缩轮次，`session_inspect` 渲染单份摘要，预设因此无需第三份 schema 也具备同样的读取能力。自定义组合可以省略该 Consumer，同时保留自动压缩。
 
 ## 配置
 
@@ -44,7 +44,7 @@ Compacted history is untrusted historical data. Inspect the current session's co
 
 #### Token 效应
 
-schema 贡献固定请求 token。搜索结果受 `maxResults` 与定长 snippet 约束；overview 随已提交轮次数增长；node 展开被截断到 `maxTokens` 或更小的调用级 `token_cap`，采用 provider 的确定性估算。
+schema 贡献固定请求 token。搜索结果受 `maxResults` 与定长 snippet 约束；overview 随已提交轮次数增长；node 展开被截断到 `maxTokens` 或更小的调用级 `token_cap`，采用 provider 的确定性估算，或在 `maxDepth` 或更小的调用级 `max_depth` 处截断，结尾的标记会点名截断原因。
 
 #### KV Cache 效应
 

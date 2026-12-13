@@ -42,7 +42,7 @@ describe('session_message', () => {
     expect(create?.description).toContain('does not send an initial message')
     expect(create?.description).toContain('session_message')
     expect(ctx.tools.schemas().find(schema => schema.name === 'session_message')?.description)
-      .toContain('direct subagent')
+      .toContain('Subagent sessions are refused')
 
     await ctx.fiber.dispose()
   })

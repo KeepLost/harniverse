@@ -51,6 +51,6 @@ owner 载荷为 `ToolCallOwnerProps`：`callId`、`toolName`、冻结的 `block`
 - Host 不把 `run_code` 暴露为 PTC 程序 binding，因此生产事件只产生一层分发；递归的运行时/UI 约定支持嵌套。
 - 第一方工具视图集中在本包，可以通过 keyed slot 独立迁移到各自所属的业务包。
 - 行标题是设计字面量，不属于任何 locale namespace。程序头部行的标题与准备文案位于本包的 `tool` namespace；其余工具文案复用 `ui-conversation` locale namespace。
-- 子调用活动是一张硬编码表。表中没有命名的工具——插件或 MCP server 新增的，以及压缩、hook、worktree、artifact、peer、配额和 MCP 资源这几类工具——会让使用它的程序调用落到通用标题；工具无法注册活动，wire 名称可配置的工具（子智能体工具）只按配置后的名称匹配。
+- 子调用活动是一张硬编码表。表中没有命名的工具——插件或 MCP server 新增的，以及压缩、hook、artifact、peer、配额和 MCP 资源这几类工具——会让使用它的程序调用落到通用标题；工具无法注册活动，wire 名称可配置的工具（子智能体工具）只按配置后的名称匹配。
 - 已收起的程序行下的子调用不在 DOM 中，跳转到它的 `data-chat-anchor-key` 不会滚动，直到该行被展开。
 - 被掩码的工具文本没有显示控件，其复制动作复制的是掩码后的字符串；在轨迹视图中读回原文。`todo`、提问与计划视图按原样绘制其交互材料（见[仅显示侧隐藏 Agent Note](../../../.agents/notes/implemented/feature/2026-12-03-display-only-credential-concealment.md)）。

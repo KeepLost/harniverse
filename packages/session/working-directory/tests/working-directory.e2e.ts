@@ -1,4 +1,4 @@
-import { readFile, readdir, stat } from 'node:fs/promises'
+import { readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -22,10 +22,10 @@ async function jsonlFiles(dir: string): Promise<string[]> {
   return paths.flat()
 }
 
-describe('working-directory and worktree domains through a real cordis.yml and headless process', () => {
-  it('persists directory changes and the entered worktree in the session log', async () => {
+describe('working-directory domain through a real cordis.yml and headless process', () => {
+  it('persists directory changes in the session log', async () => {
     let events: SessionEvent[] = []
-    let worktreePath: string | undefined
+    let rootDir: string | undefined
     const { stdout, stderr } = await runLoaderSmoke({
       label: 'working-directory-domain',
       tempDirPrefix: 'working-directory-e2e-',
@@ -35,12 +35,11 @@ describe('working-directory and worktree domains through a real cordis.yml and h
       binArgs: [configPath, 'prove the working-directory domain'],
       tsconfigPath: repoTsconfig,
       inspect: async (cwd) => {
+        rootDir = cwd
         const logs = await jsonlFiles(join(cwd, '.sessions'))
         expect(logs).toHaveLength(1)
         const lines = (await readFile(logs[0] as string, 'utf8')).trimEnd().split('\n')
         events = lines.slice(1).map(line => JSON.parse(line) as SessionEvent)
-        const pool = join(cwd, '.agents/worktrees/smoke-worktree')
-        if (await stat(pool).then(info => info.isDirectory(), () => false)) worktreePath = pool
       },
     })
     expect(stderr).toBe('')
@@ -48,9 +47,9 @@ describe('working-directory and worktree domains through a real cordis.yml and h
     expect(result).toMatchObject({ type: 'result' })
 
     const changes = events.filter(event => event.type === 'working-directory/change')
-    expect(changes.length).toBeGreaterThanOrEqual(3)
+    expect(changes.length).toBeGreaterThanOrEqual(2)
     if (changes[0] === undefined) throw new Error('expected a first change event')
-    expect(changes.at(-1)?.data.cwd).toBe(worktreePath)
+    expect(changes.at(-1)?.data.cwd).toBe(rootDir)
     const notices = events.filter(event => event.type === 'user/message'
       && event.data.source.kind === 'working-directory')
     expect(notices.length).toBe(changes.length)

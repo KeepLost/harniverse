@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-把仓库 Git 目录的写权限授予目录位于链接 Git worktree 中的会话，该目录由 worktree 与其仓库共享。链接 worktree 把自己的索引、`HEAD` 以及仓库的对象和引用保存在那个目录里（通常是 `<repository>/.git`），它位于 worktree 之外；在 `workspace-write` 下，[沙箱策略](../sandbox-policy/README.md) 以会话不可变的头部目录为其边界，因此没有授权时 `git add` 与 `git commit` 在那里会被拒绝。[worktree 服务](../../workspace/worktree/README.md) 会挂载本插件；授权只在运行期存在，绝不随会话存储。
+把仓库 Git 目录的写权限授予目录位于链接 Git worktree 中的会话，该目录由 worktree 与其仓库共享。链接 worktree 把自己的索引、`HEAD` 以及仓库的对象和引用保存在那个目录里（通常是 `<repository>/.git`），它位于 worktree 之外；在 `workspace-write` 下，[沙箱策略](../sandbox-policy/README.md) 以会话不可变的头部目录为其边界，因此没有授权时 `git add` 与 `git commit` 在那里会被拒绝。授权只在运行期存在，绝不随会话存储。
 
 ## 行为
 
@@ -33,7 +33,7 @@
 
 ## 组合
 
-挂载了 worktree 服务的组合已经拥有本插件。其他组合把它与 `fs`、`sandboxPolicy` 提供方一起挂载；它没有配置。
+将本插件与 `fs`、`sandboxPolicy` 提供方一起挂载；它没有配置。base bundle 以 `sandbox-policy-git` 行挂载它，因此每个保留该行的 shipped 组合都授予在 linked worktree 中打开的会话写入共享 Git 目录的权限。
 
 ```yaml
 - name: '@deepseek-ai/dsh-sandbox-policy-git'

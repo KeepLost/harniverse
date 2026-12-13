@@ -33,9 +33,10 @@ import type {} from '@deepseek-ai/dsh-user-approval'
 import type { SandboxExecutionPolicy, SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import { ESCALATION_TARGETS, approveEscalation, normalizeRedundantEscalation, validateEscalationArgs } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
-import type { ShellRunResult } from '@deepseek-ai/dsh-shell'
+import type { ShellBackendSelection, ShellExecutor, ShellRunResult, ShellTimeoutLimits } from '@deepseek-ai/dsh-shell'
 import { parseExitStatus } from '@deepseek-ai/dsh-shell'
 import { processJob } from './background.ts'
+import { runPromotableForeground } from './promotable.ts'
 import { renderPwshProcessRead, renderPwshResult } from './render.ts'
 import type { RenderablePwshResult } from './render.ts'
 
@@ -57,11 +58,18 @@ export const inject = ['tools', 'shell', 'systemPrompt', 'shellEnv']
 export interface Config {
   /** Expose `run_in_background` (default true); disabled calls are also rejected. */
   enableRunInBackground?: boolean
+  /**
+   * Keep an explicitly timed-out foreground command running as a background
+   * job and return its id instead of killing it (default true). The command
+   * then settles through the ordinary job completion notice.
+   */
+  promoteOnTimeout?: boolean
 }
 
 /** Runtime configuration schema for the pwsh tool plugin. */
 export const Config: z<Config> = z.object({
   enableRunInBackground: z.boolean().default(true),
+  promoteOnTimeout: z.boolean().default(true),
 })
 
 /** Parsed tool args; execute validates value constraints absent from ParameterSchemaSpec. */
@@ -134,16 +142,68 @@ function validatePwshArgs(args: PwshToolArgs, advertised: AdvertisedArgs): void 
 }
 /* jscpd:ignore-end */
 
-function pwshDescription(backgroundEnabled: boolean, escalationModes: readonly SandboxMode[]): string {
+/* jscpd:ignore-start -- deliberate mirror of dsh-tool-bash's timeout description builders (pwsh-tool-and-executor Agent Note). */
+/**
+ * The live timeout limits an executor reports, or `undefined` for a stand-in executor that carries no such member.
+ * @param executor - the executor serving this tool's requests.
+ * @param family - the shell family this tool drives.
+ * @returns the live default and maximum timeout in milliseconds, when reported.
+ */
+function reportedLimits(executor: ShellExecutor, family: ShellBackendSelection): ShellTimeoutLimits | undefined {
+  return (executor as Partial<ShellExecutor>).timeoutLimits?.(family)
+}
+
+function timeoutMsDescription(
+  limits: ShellTimeoutLimits | undefined,
+  promoteOnTimeout: boolean,
+  backgroundEnabled: boolean,
+): string {
+  const bounds = limits !== undefined
+    ? `Foreground timeout in milliseconds (defaults to ${limits.defaultMs} ms; at most ${limits.maxMs} ms; higher values are capped).`
+    : 'Foreground timeout in milliseconds (uses the executor\'s configured default and maximum; higher values are capped).'
+  const expiry = promoteOnTimeout
+    ? ' Without timeoutMs, the command is killed at the default limit and the result reports a timeout; with an explicit timeoutMs, the command is not killed on expiry — it keeps running as a background job and the call returns its job id (collect with job_output, stop with job_kill).'
+    : ' On expiry, whether timeoutMs is omitted or explicit, the command is killed and the result reports a timeout.'
+  const maxRef = limits !== undefined ? `${limits.maxMs} ms` : 'the configured maximum'
+  const control = backgroundEnabled
+    ? ` Pass any positive number up to ${maxRef} for a custom limit, or set run_in_background: true for no limit.`
+    : ` Pass any positive number up to ${maxRef} for a custom limit.`
+  return bounds + expiry + control
+}
+
+function timeoutGuidance(
+  limits: ShellTimeoutLimits | undefined,
+  promoteOnTimeout: boolean,
+  backgroundEnabled: boolean,
+): string {
+  const bounds = limits !== undefined
+    ? `Foreground calls default to ${limits.defaultMs} ms and accept any positive \`timeoutMs\` up to ${limits.maxMs} ms (higher values are capped). `
+    : 'Foreground calls use the executor\'s configured default timeout and accept any positive `timeoutMs` up to its configured maximum (higher values are capped). '
+  const expiry = promoteOnTimeout
+    ? 'Without `timeoutMs`, a command that exceeds the default limit is killed and the result reports a timeout; with an explicit `timeoutMs`, an expired command is not killed — it keeps running as a background job and the call returns its job id (collect with `job_output`, stop with `job_kill`). '
+    : 'On expiry, whether `timeoutMs` is omitted or explicit, the command is killed and the result reports a timeout. '
   const background = backgroundEnabled
-    ? 'Set `run_in_background: true` for long-running commands: the call returns a job id immediately; read its output with `job_output` and stop it with `job_kill`.'
+    ? 'Set `run_in_background: true` for long-running commands with no timeout limit: the call returns a job id immediately; read its output with `job_output` and stop it with `job_kill`.'
     : 'Background execution is not available; long-running commands must finish within the timeout.'
+  return bounds + expiry + background
+}
+/* jscpd:ignore-end */
+
+function pwshDescription(
+  backgroundEnabled: boolean,
+  escalationModes: readonly SandboxMode[],
+  limits: ShellTimeoutLimits | undefined,
+  promoteOnTimeout: boolean,
+): string {
+  const omitTimeout = limits !== undefined
+    ? `\`timeoutMs\` only for commands expected to finish within the ${limits.defaultMs} ms default; never send empty-string placeholders. `
+    : '`timeoutMs` only for commands expected to finish within the executor\'s configured default timeout; never send empty-string placeholders. '
   const base = 'Execute a PowerShell command (`pwsh -Command`) and return its stdout/stderr. '
     + 'Each call runs in a fresh pwsh process: no state (cwd, variables, functions) persists between calls — '
     + 'pass `workdir` instead of using `cd`. Use the smallest valid argument object: send required fields and only optional fields that change this call; '
     + 'omit `workdir` for the session workspace, '
     + (backgroundEnabled ? '`run_in_background` for foreground calls, and ' : '')
-    + '`timeoutMs` when the default is sufficient; never send empty-string placeholders. '
+    + omitTimeout
     + 'Paths use native Windows form (`C:\\...`); read environment '
     + 'variables with `$env:NAME`. Non-zero exits are reported as `[exit code: N]`. '
     + 'Current harness environment facts are exposed through managed `$env:DSH_*` variables; inspect them when needed. '
@@ -152,7 +212,7 @@ function pwshDescription(backgroundEnabled: boolean, escalationModes: readonly S
     + 'Before any delete or move, verify that the resolved absolute target path is the intended one; never run it against a computed path you have not checked. '
     + 'Do not assign to automatic variables such as `$HOME`; variable names are case-insensitive, so `$home` is the same read-only variable. '
     + 'On Windows a force-killed command settles as `[exit code: 1]` without a signal marker — treat it as an interruption, not a command failure. '
-    + background
+    + timeoutGuidance(limits, promoteOnTimeout, backgroundEnabled)
   if (escalationModes.length === 0) return base
   // The language-mode and named-pipe contracts below are Windows-restricted-token
   // behavior, but the gate is 'any confining executor is mounted'
@@ -237,6 +297,8 @@ const BACKGROUND_OUTPUT_PROPERTIES = {
 /* jscpd:ignore-start -- deliberate mirror of dsh-tool-bash's apply() preamble (pwsh-tool-and-executor Agent Note). */
 export function apply(ctx: Context, config: Config = {}): void {
   const backgroundEnabled = config.enableRunInBackground ?? true
+  const promoteOnTimeout = config.promoteOnTimeout !== false
+  const timeoutLimits = reportedLimits(ctx.shell, 'pwsh')
   const defaultMode = ctx.shell.sandboxMode
   const escalationModes: readonly SandboxMode[] = defaultMode === undefined ? [] : ESCALATION_TARGETS
   const sandboxPolicy: SandboxPolicyService | undefined = defaultMode === undefined ? undefined : ctx.get('sandboxPolicy')
@@ -290,7 +352,7 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   ctx.tools.register(defineTool({
     name: 'pwsh',
-    description: pwshDescription(backgroundEnabled, escalationModes),
+    description: pwshDescription(backgroundEnabled, escalationModes, timeoutLimits, promoteOnTimeout),
     /* jscpd:ignore-start -- deliberate mirror of dsh-tool-bash's parameter surface (pwsh-tool-and-executor Agent Note). */
     parameters: {
       command: { type: 'string', required: true, description: 'The PowerShell command to execute.' },
@@ -301,7 +363,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           + '5-10 words (shown in the UI). Examples: "ls" → "List files in current directory"; '
           + '"git status" → "Show working tree status"; "Get-Process" → "List running processes".',
       },
-      timeoutMs: { type: 'number', description: 'Timeout in milliseconds. The executor applies its configured default and cap, and kills the command on expiry.' },
+      timeoutMs: { type: 'number', description: timeoutMsDescription(timeoutLimits, promoteOnTimeout, backgroundEnabled) },
       workdir: { type: 'string', description: 'Working directory for this command. Defaults to the session workspace; a relative path is resolved against it.' },
       ...backgroundEnabled ? {
         run_in_background: { type: 'boolean' as const, description: 'Run in the background and return a job id immediately (collect with job_output, stop with job_kill). No timeout applies.' },
@@ -330,6 +392,15 @@ export function apply(ctx: Context, config: Config = {}): void {
             type: 'object',
             additionalProperties: false,
             properties: BACKGROUND_OUTPUT_PROPERTIES,
+          },
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              kind: { type: 'string', required: true, const: 'timeout-background' },
+              jobId: { type: 'string', required: true },
+              timeoutMs: { type: 'number', required: true },
+            },
           },
           {
             type: 'object',
@@ -380,7 +451,9 @@ export function apply(ctx: Context, config: Config = {}): void {
         type: 'text',
         text: value.kind === 'background'
           ? `started background job ${value.jobId}`
-          : renderPwshResult(value as RenderablePwshResult, escalationModes),
+          : value.kind === 'timeout-background'
+            ? `timed out after ${value.timeoutMs}ms; the command keeps running as background job ${value.jobId}`
+            : renderPwshResult(value as RenderablePwshResult, escalationModes),
       }],
     },
     /* jscpd:ignore-start -- the execute path mirrors dsh-tool-bash's by design (see the pwsh-tool-and-executor Agent Note). */
@@ -436,6 +509,23 @@ export function apply(ctx: Context, config: Config = {}): void {
           ),
         })
         return { kind: 'background' as const, jobId: id }
+      }
+      const jobsService = ctx.get('jobs')
+      if (call.timeoutMs !== undefined && config.promoteOnTimeout !== false && jobsService !== undefined) {
+        return await runPromotableForeground({
+          shell: ctx.shell,
+          request,
+          signal: exec.signal,
+          jobs: jobsService,
+          command: call.command,
+          agent: exec.agent,
+          escalationModes,
+          abortedError: () => {
+            const error = new HarnessError('tool call aborted', TOOL_ABORTED)
+            error.name = 'AbortError'
+            return error
+          },
+        })
       }
       const result = await ctx.shell.run(ctx.shell.resolve({
         ...request,

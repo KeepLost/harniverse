@@ -6,6 +6,8 @@
 
 原生 Cordis 插件可以完成此桥接的所有工作，功能更强，且具有类型化返回，没有序列化边界。**该桥接只是已映射 CC command hook 子集的兼容路径**；所有定制行为都应当使用相同扩展点上的原生插件（见 [拦截扩展点 Agent Note](../../../.agents/notes/implemented/feature/2026-06-30-interception-extension-points.md)）。
 
+`@deepseek-ai/dsh-tool-hooks` 把此桥接当作它的执行器：桥接发布 hook 工具所要求的 `ctx.hookExecutor`，在子代理启动时一次性把委派父级的会话 hook 下种给它，只在用户审批了工作区 hook 文件的字节之后才运行该文件，并在 unsupervised 会话的工作区 hook 不处于已审批状态时拦截该会话。
+
 ## 配置
 
 ```ts
@@ -35,11 +37,13 @@ const config: Config = {
     projectDir: .
 ```
 
-存在 `configPath` 时，配置在加载时解析一次，并完整替代自动发现；相对路径根据进程启动 cwd 解析。省略它时，桥接会在每个事件开始时发现并解析新的来源快照。会话持有的 hook（`hook/config` 事件，每个事件现折）按特异性序 `session` → `user` → `project` → `plugin` → `policy` 先于一切文件源运行；显式 `configPath` 只覆盖文件发现，从不覆盖会话层。文件之内，来源按 `user`、`project`、`plugin`、`policy` 顺序运行；不存在的可选文件会被忽略，坏来源只会记录警告并跳过，不会禁用健康来源。没有 `discovery` 对象时，shipped 默认读取 `$DSH_HOME/hooks/claude-code.json`（回退到 `~/.dsh`）以及当前会话 cwd 下的 `.dsh/hooks/claude-code.json`。提供 `discovery` 时，只覆盖其中明确命名的层；显式空数组会禁用该层的默认值。project 路径相对于当前会话 cwd，其他相对路径必须配置 `discovery.root`，项目路径绝不会以 `process.cwd()` 作为回退。事件执行期间不会重新读取来源，文件修改在下一个事件生效。
+存在 `configPath` 时，配置在加载时解析一次，并完整替代自动发现；相对路径根据进程启动 cwd 解析。省略它时，桥接会在每个事件开始时发现并解析新的来源快照。会话持有的 hook（`hook/config` 事件，每个事件现折）按特异性序 `session` → `user` → `project` → `plugin` → `policy` 先于一切文件源运行；显式 `configPath` 只覆盖文件发现，从不覆盖会话层。文件之内，来源按 `user`、`project`、`plugin`、`policy` 顺序运行；不存在的可选文件会被忽略，坏来源只会记录警告并跳过，不会禁用健康来源。没有 `discovery` 对象时，shipped 默认读取 `$DSH_HOME/hooks/claude-code.json`（回退到 `~/.dsh`）以及会话目录及其向上直到仓库根的每一级祖先目录下的 `.dsh/hooks/claude-code.json`。提供 `discovery` 时，只覆盖其中明确命名的层；显式空数组会禁用该层的默认值。相对 project 路径依次相对于会话目录及其向上直到仓库根（最近的含有 `.git` 条目的目录）的每一级祖先解析，其他相对路径必须配置 `discovery.root`，项目路径绝不会以 `process.cwd()` 作为回退。事件执行期间不会重新读取来源，文件修改在下一个事件生效。
 
-只运行已启用的 shell 形式 `type: 'command'` hook；`disabled: true` 或 `enabled: false` 会省略 group 或 hook，`http`／`mcp_tool`／`prompt`／`agent` hook 会被解析并跳过，同时记录警告。读取／解析失败会被隔离，包括实际消费 matcher 的事件所带的无效 matcher 正则。没有每 hook `timeout` 的 hook 会使用协议参考默认值 `DEFAULT_HOOK_TIMEOUT_MS`（来自 `dsh-hook-protocol`，10 分钟，即 CC 默认值）。自动发现不提供信任、哈希或审批层；只应对信任其 hook 命令的 root 启用。
+只运行已启用的 shell 形式 `type: 'command'` hook；`disabled: true` 或 `enabled: false` 会省略 group 或 hook，`http`／`mcp_tool`／`prompt`／`agent` hook 会被解析并跳过，同时记录警告。读取／解析失败会被隔离，包括实际消费 matcher 的事件所带的无效 matcher 正则。没有每 hook `timeout` 的 hook 会使用协议参考默认值 `DEFAULT_HOOK_TIMEOUT_MS`（来自 `dsh-hook-protocol`，10 分钟，即 CC 默认值）。在会话仓库内发现的项目 hook 文件，只有在其字节与用户的审批一致时才运行，因为这样的文件可能随克隆的检出一起到来：`@deepseek-ai/dsh-tool-hooks` 重写一个此前已审批或不存在的文件时会记录审批，`/hooks approve` 命令则审批文件当前的内容（单独的 `/hooks` 报告 hook 数量与审批状态）。user、plugin、policy 来源属于用户或部署，无需审批；显式的 `configPath` 同样无需审批。
 
 hook **本身**会在 agent 的会话工作区中运行：对 agent scope 点，桥接会将会话 `cwd`（`session/new.cwd`）作为 hook 进程工作目录，因此 hook 的 `pwd`／相对路径／marker 作用于用户项目树，而非服务器启动目录。
+
+unsupervised 会话——有效 supervision 模式为 `unsupervised` 的会话，包括既没有 `supervision/mode` 事件也没有 supervision 服务的会话——正是 hook 用来约束而非服务智能体的地方。只要其仓库中的某个工作区 hook 文件存在却未审批、不再与审批一致，或已审批却消失，桥接就在每个挂点拦截它；此时的工具调用、prompt 或工具结果带有一条以系统口吻给出的原因（`blocked by the system: …`，绝不是用户的决定），并点名 `/hooks approve`。无法收尾的 hook——启动失败、超时或被杀——在那里同样拦截这些挂点，因为未经检查的 hook 不等于同意。被拦截期间，`SessionStart` 与 `SubagentStart` 的上下文被扣留并记日志而不是注入，`Stop` 也不做任何 steer。
 
 ## Hook 点 → 类型化 Decision
 
@@ -83,7 +87,7 @@ hook 不返回上下文时没有成本。Hook 文本取决于数据，会被记�
 
 #### 模型看到的内容
 
-提供方提供的原因逐字传递。缺失原因时，已阻塞提示词精确使用 `blocked by UserPromptSubmit hook`，已拒绝工具变为 `Error: blocked by PreToolUse hook`，已阻塞工具后反馈精确为 `blocked by PostToolUse hook`，阻塞 stop 则精确添加 steering `continue: blocked by Stop hook`。`systemMessage` 与 `updatedInput` 会被记录或警告，但在此实现中对模型不可见。
+提供方提供的原因逐字传递。缺失原因时，已阻塞提示词精确使用 `blocked by UserPromptSubmit hook`，已拒绝工具变为 `Error: blocked by PreToolUse hook`，已阻塞工具后反馈精确为 `blocked by PostToolUse hook`，阻塞 stop 则精确添加 steering `continue: blocked by Stop hook`。独立于任何 hook，unsupervised 会话在其工作区 hook 不处于已审批状态或有 hook 无法收尾时会被系统拦截：工具结果是 `Error: blocked by the system: …`，prompt 在发出请求前被拒绝，post-tool 反馈不带信封地重复该原因，原因点名系统与 `/hooks approve`，绝不指向用户。`systemMessage` 与 `updatedInput` 会被记录或警告，但在此实现中对模型不可见。
 
 #### Token 影响
 
@@ -104,3 +108,5 @@ hook 不返回上下文时没有成本。Hook 文本取决于数据，会被记�
 - **`Stop` 只支持部分功能：** 阻塞会强制另一个模型轮次，但 `stop_hook_active` 始终为 `false`，会省略 `last_assistant_message`、`background_tasks` 和 `session_crons`，且未实现连续阻塞上限（`TODO(stop-loop-guard)`）。因此，无条件阻塞 hook 会在每个步骤中强制 continuation，除非它自我限制。
 - **通用 payload 与输出字段只支持部分功能：** 已映射事件会省略 Claude Code 原本会提供的 `prompt_id`、`transcript_path`、`permission_mode` 和 `effort`。`systemMessage` 会被记录 + 警告但不呈现；`{"continue": false}` 会被记录但不会停止运行；不会应用 `suppressOutput`、`stopReason` 和 `terminalSequence`（`TODO(hook-continue-false)`）。
 - **Handler 与配置只支持部分功能：** 只运行 shell 形式 command handler。会跳过 `http`、`mcp_tool`、`prompt` 和 `agent` handler；不遵循 `args`、`async`、`asyncRewake`、`shell`、`if`、`once` 和 `statusMessage` 等 command handler 选项。匹配 handler 串行运行且不去重，而 Claude Code 会并行运行并对相同 handler 去重。自动发现使用上述通用配置 root，而不是未经仓库证据确认的 Claude Code 专属路径或信任模型。
+- **审批只覆盖工作区文件，且以整个文件为单位：** 已审批工作区文件中任何一处改动都会让其中所有 hook 失效，直到用户运行 `/hooks approve`；user、plugin、policy 来源无需审批即可运行，审批记录保存在 `$DSH_HOME/hooks` 之下，不受限运行的会话可以连同 hook 本身一起改写它。
+- **unsupervised 门禁属于此桥接：** `@deepseek-ai/dsh-hooks-codex` 加载自己的文件时没有审批，也不会拦截 unsupervised 会话。

@@ -189,6 +189,12 @@ interface SubagentFollowupOptions {
   readonly source: MessageSource
   /** Caller cancellation, owning the operation only until inbox acceptance. */
   readonly signal: AbortSignal
+  /**
+   * `next-step` hands the message to a working child at its next pre-step, so
+   * it can redirect the turn already running; an idle child still starts a new
+   * turn. The default queues behind the running turn as the next FIFO turn.
+   */
+  readonly delivery?: 'next-step' | 'next-turn'
 }
 ```
 

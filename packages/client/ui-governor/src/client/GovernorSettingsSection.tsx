@@ -1,5 +1,5 @@
 /**
- * The governor settings page: the global resource-quota control surface.
+ * The governor settings page: the global resource_quota control surface.
  * The global memory budget (the one enforced quota — CPU, disk, and network
  * stay observation-only) is edited through the client settings scope, so a
  * write lands in the `governor:` settings section and the Host re-resolves

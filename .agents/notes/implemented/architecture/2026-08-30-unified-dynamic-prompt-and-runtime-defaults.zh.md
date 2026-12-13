@@ -16,7 +16,7 @@ deployment persona 与作用域内 Profile persona 使用同一个命名的动�
 
 checkout 与 Web 表层文本保留既有措辞和顺序，但通过 `systemPrompt.context()` 而不是 `systemPrompt.section()` 注册。Web 与 checkout 上下文继续受现有 Web 表层配置控制。子 agent persona 覆盖也使用同一动态上下文注册与作用域遮蔽机制。
 
-Claude Code 与 Codex 兼容桥保留显式启用能力，但在所有已提交的 shipped composition 中默认禁用，包括 ACP 示例组合。Cordis 原生 Hook 扩展点不依赖这些桥，保持独立。
+Codex 兼容桥保留显式启用能力，并在所有已提交的 shipped composition 中默认禁用，包括 ACP 示例组合。Claude-Code 桥在 ACP 示例中禁用，而自 [hook 审批与 unsupervised 门禁决定](2026-12-12-hook-approval-and-unsupervised-gate.md)起，它在 `standard`、`code`、`cordis` 三个 agent 预设中与 hook 工具一同挂载。Cordis 原生 Hook 扩展点不依赖这些桥，保持独立。
 
 工作区指令 loader 的内置项目文件名为 `AGENTS.md` 与 `AGENTS.local.md`。即使显式列出，`CLAUDE.md` 与 `CLAUDE.local.md` 也会被拒绝；无关的同目录自定义候选名仍可配置。固定用户全局文件仍是 `$DSH_HOME/AGENTS.md`，不修改仓库中的 `CLAUDE.md` 符号链接。
 
@@ -42,4 +42,4 @@ system-prompt、persona、agent-loop、app-boot、Web-app、subagent 和 shipped
 
 首次请求在 `request.system` 中保留 Harniverse 身份与其他静态工具引导；checkout、Web 定位和 Profile persona 出现在有日志记录的动态 runtime-context 消息中。persona 移入动态上下文后受现有 snapshot 生命周期管理，因此显式关闭全部 runtime context 的 deployment 不能用该设置实现内置 Profile。既有 Session raw log 仍保留历史 CLAUDE 内容；loader 不删除历史，但当前发现和恢复对账不再加载这些名称。
 
-Hook 兼容能力在 shipped default 中保持显式启用，而 Cordis 原生 Hook 继续独立运行。TODO 续作无需引入新的 Session 角色或事件，就能在持久数据和 UI 中与人工用户消息区分。UI 对新 form 使用专用标记，并保留对未来 form 的不透明回退。
+Codex hook 兼容能力在 shipped default 中保持显式启用，Claude-Code 桥则依 [hook 审批决定](2026-12-12-hook-approval-and-unsupervised-gate.md)与 hook 工具一同挂载，而 Cordis 原生 Hook 继续独立运行。TODO 续作无需引入新的 Session 角色或事件，就能在持久数据和 UI 中与人工用户消息区分。UI 对新 form 使用专用标记，并保留对未来 form 的不透明回退。

@@ -5,6 +5,8 @@
  * `{ action | context | reason }` stdout contract into the Claude-Code-shaped
  * `hookSpecificOutput` envelope the bridge decodes. The model never sees the
  * envelope; hand-written entries keep running their own commands untouched.
+ * The command reads the portable event name it was installed with on stdin
+ * (`hook_event_name` is `pre_tool`, never the dialect's `PreToolUse`).
  *
  * The source is a self-contained plain-JavaScript string so the same bytes work
  * from `src/` in development, from `lib/` in a build, and in every deployment:
@@ -18,10 +20,18 @@
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { PORTABLE_TO_CLAUDE_CODE } from '@deepseek-ai/dsh-hook-protocol'
+
+/** The dialect event name of each portable event, as the adapter's stdin translation table. */
+const DIALECT_EVENT: Readonly<Record<string, string>> = Object.fromEntries(
+  Object.entries(PORTABLE_TO_CLAUDE_CODE).map(([portable, dialect]) => [dialect, portable]),
+)
 
 /** The adapter script body (plain JavaScript, Node builtins only). */
 export const ADAPTER_SOURCE = `import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+
+const PORTABLE_EVENT = ${JSON.stringify(DIALECT_EVENT)}
 
 function fail(message) {
   console.error('tool-hooks adapter: ' + message)
@@ -63,9 +73,17 @@ process.stdin.setEncoding('utf8')
 process.stdin.on('data', function (chunk) { payload += chunk })
 process.stdin.on('end', function () {
   let eventName
+  let forwarded = payload
   try {
     const parsed = JSON.parse(payload)
-    if (parsed && typeof parsed === 'object' && typeof parsed.hook_event_name === 'string') eventName = parsed.hook_event_name
+    if (parsed && typeof parsed === 'object' && typeof parsed.hook_event_name === 'string') {
+      eventName = parsed.hook_event_name
+      const portable = PORTABLE_EVENT[eventName]
+      if (typeof portable === 'string') {
+        parsed.hook_event_name = portable
+        forwarded = JSON.stringify(parsed) + '\\n'
+      }
+    }
   } catch (error) { eventName = undefined }
   const child = spawn(run, { shell: true, stdio: ['pipe', 'pipe', 'inherit'] })
   let stdout = ''
@@ -98,7 +116,7 @@ process.stdin.on('end', function () {
     if (stdout.length > 0) process.stdout.write(stdout)
     process.exit(code === null ? 1 : code)
   })
-  child.stdin.write(payload)
+  child.stdin.write(forwarded)
   child.stdin.end()
 })
 `
