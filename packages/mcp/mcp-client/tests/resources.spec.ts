@@ -8,7 +8,7 @@
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
+import SystemPrompt, { renderContextSnapshot, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import McpResources from '@deepseek-ai/dsh-mcp-resources'
 import { CallId } from '@deepseek-ai/dsh-llm'
@@ -43,11 +43,13 @@ afterAll(async () => {
 })
 
 describe('MCP instructions and resources through a real stdio server', () => {
-  it('publishes the attributed server instructions verbatim in the system prompt', async () => {
-    const prompt = renderPrompt(await ctx.systemPrompt.assemble())
-    expect(prompt).toContain('### MCP server: res\n\nServe documentation resources. Literal braces {{stay literal}}.')
-    expect(prompt).toContain('## MCP resource servers')
-    expect(prompt).toContain('server argument: ["res"]')
+  it('publishes the attributed server instructions verbatim in the runtime context, outside the system prompt', async () => {
+    const assembly = await ctx.systemPrompt.assemble()
+    expect(renderPrompt(assembly)).not.toContain('MCP')
+    const context = renderContextSnapshot(assembly)
+    expect(context).toContain('### MCP server: res\n\nServe documentation resources. Literal braces {{stay literal}}.')
+    expect(context).toContain('## MCP resource servers')
+    expect(context).toContain('server argument: ["res"]')
   })
 
   it('lists the discovered resources and templates through the shared tools', async () => {

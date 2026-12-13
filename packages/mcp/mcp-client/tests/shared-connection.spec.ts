@@ -6,7 +6,7 @@
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
+import SystemPrompt, { renderContextSnapshot, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import McpResources from '@deepseek-ai/dsh-mcp-resources'
 import Capabilities from '@deepseek-ai/dsh-capabilities'
@@ -502,7 +502,9 @@ describe('shared connection registrar', () => {
 
     const agent: object = {}
     bindScopeParent(agent, exposure)
-    const instructed = renderPrompt(await exposure.systemPrompt.assemble({ scope: agent }))
+    const instructedAssembly = await exposure.systemPrompt.assemble({ scope: agent })
+    expect(renderPrompt(instructedAssembly)).not.toContain('Use add for math.')
+    const instructed = renderContextSnapshot(instructedAssembly)
     expect(instructed).toContain('### MCP server: srv')
     expect(instructed).toContain('Use add for math.')
 
@@ -517,7 +519,7 @@ describe('shared connection registrar', () => {
     const catalogDown = await exposure.capabilities.snapshot({ kind: 'global-agent' })
     const serverDown = catalogDown.entries.find(entry => entry.kind === 'mcp-server' && entry.name === 'srv')
     expect(serverDown?.available).toBe(false)
-    const downPrompt = renderPrompt(await exposure.systemPrompt.assemble({ scope: agent }))
+    const downPrompt = renderContextSnapshot(await exposure.systemPrompt.assemble({ scope: agent }))
     expect(downPrompt).not.toContain('### MCP server: srv')
     const refused = await exposure.tools.execute({
       signal: testToolSignal,

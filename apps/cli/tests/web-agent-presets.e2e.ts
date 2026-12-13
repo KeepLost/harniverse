@@ -336,7 +336,6 @@ describe('the shipped Web composition', () => {
         { name: 'harness:identity', text: HARNESS_IDENTITY },
         // The environment paragraph names this machine; match its stable opening.
         { name: 'environment:facts', text: expect.stringMatching(/^You are working on the machine /u) as string },
-        { name: 'mcp-resource-servers', text: '', interpolate: false },
         { name: 'context:file-reference', text: '' },
         { name: 'tool:bash', text: 'Check the [exit code: N] marker on every bash result; investigate failures before moving on. Omit optional arguments that do not change this call. On ordinary calls, omit both sandbox_permissions and justification; include them only for a denied command retried in a strictly wider mode with a non-empty reason.' },
         { name: 'ui:deliverable-file-references', text: 'When you successfully create or modify files, mention the primary outputs in your final response. To make those and any other changed-file references clickable in Web, format them as Markdown inline code using the exact file-tool path, or a basename when unique among the files changed in that turn.' },
@@ -346,6 +345,8 @@ describe('the shipped Web composition', () => {
         // match its stable opening instead of a literal.
         { name: 'harness:source', text: expect.stringContaining('The Harniverse implementation checkout is at') as string },
         { name: 'deployment:persona', text: expect.stringContaining(MINIMAL_PROMPT_PREFIX) as unknown as string },
+        // No MCP server is configured for Minimal, so the server-name context renders empty.
+        { name: 'mcp-resource-servers', text: '', interpolate: false },
         { name: 'session-shell:current', text: '' },
         { name: 'working-directory:current', text: '' },
         { name: 'sandbox:policy', text: '' },
