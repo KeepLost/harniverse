@@ -459,6 +459,24 @@ describe('input validation and translation', () => {
     expect(findSessions).not.toHaveBeenCalled()
   })
 
+  it('resolves "current" in parent_session_ids to the calling session', async () => {
+    const mounted = await mount()
+    FakeQuery.sessionFind = () => Promise.resolve({ items: [findHit('child-of-caller', 'Child')] })
+
+    const listed = await mounted.call('session_search', { parent_session_ids: ['current'] })
+
+    // The literal names the calling session, so the discovery runs against it.
+    expect(listed.isError).toBe(false)
+    expect(FakeQuery.findRequests).toHaveLength(1)
+    expect(FakeQuery.findRequests[0]?.sessionFilters).toContainEqual({ kind: 'parent', values: [mounted.caller.id] })
+    expect(text(listed)).toContain('child-of-caller')
+
+    const both = await mounted.call('session_search', { parent_session_ids: ['current', mounted.caller.id] })
+    expect(both.isError).toBe(false)
+    // The literal and the explicit id collapse into one parent.
+    expect(FakeQuery.findRequests[1]?.sessionFilters).toContainEqual({ kind: 'parent', values: [mounted.caller.id] })
+  })
+
   it('renders an untitled session with no activity and reports the discovery cap', async () => {
     const mounted = await mount({ maxSearchResults: 1 })
     FakeQuery.sessionFind = () => Promise.resolve<SessionSearchPage<SessionFindHit>>({

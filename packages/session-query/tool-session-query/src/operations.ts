@@ -424,7 +424,7 @@ async function appendParentFilter(
   sessionFilters: SessionResultFilter[],
   signal: AbortSignal,
 ): Promise<boolean> {
-  const requestedParentIds = toolInput.materializeParentSessionIds(args.parent_session_ids)
+  const requestedParentIds = toolInput.materializeParentSessionIds(args.parent_session_ids, caller.id)
   if (requestedParentIds === undefined && args.include_root_sessions !== true) return true
   const authorizedParentIds = requestedParentIds === undefined
     ? new Set<SessionId>()

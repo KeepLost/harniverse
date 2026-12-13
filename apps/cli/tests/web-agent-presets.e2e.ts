@@ -307,13 +307,13 @@ describe('the shipped Web composition', () => {
       // excluded for the reason the TUI composition e2e excludes them — they
       // depend on ripgrep being present on the machine.
       expect(toolNames(ctx, handle.agent).filter(name => name !== 'glob' && name !== 'grep')).toEqual([
-        'apply_patch', 'artifact_read', 'ask_user_question', 'bash', 'child_profile_define', 'child_profile_list',
-        'context_compact', 'create_goal', 'edit', 'exit_plan_mode',
-        'get_goal', 'hook_add', 'hook_list', 'hook_remove', 'job_kill', 'job_list', 'job_output', 'peer', 'present',
-        'queue-history', 'queue-publish', 'queue-subscription', 'queue-topic', 'read', 'read_image',
-        'resource-quota', 'schedule_create', 'schedule_delete', 'schedule_list', 'schedule_update',
-        'session_create', 'session_inspect', 'session_message', 'session_search', 'session_unload',
-        'skill', 'subagent', 'todo_write', 'update_goal', 'web_fetch', 'web_search', 'workflow', 'write',
+        'apply_patch', 'artifact_read', 'ask_user_question', 'bash', 'context_compact', 'create_goal', 'edit',
+        'exit_plan_mode', 'get_goal', 'hook_add', 'hook_list', 'hook_remove', 'job_kill', 'job_list', 'job_output',
+        'peer', 'present', 'queue_history', 'queue_publish', 'queue_subscription', 'queue_topic', 'read',
+        'read_image', 'resource_quota', 'schedule_create', 'schedule_delete', 'schedule_list', 'schedule_update',
+        'session_create', 'session_inspect', 'session_message', 'session_search', 'session_unload', 'skill',
+        'subagent', 'subagent_interrupt', 'subagent_message', 'subagent_profile_define', 'subagent_profile_list',
+        'todo_write', 'update_goal', 'web_fetch', 'web_search', 'workflow', 'write',
       ])
       const compaction = ctx.agentPresets.serviceFor(handle.agent, 'compaction')
       expect(compaction).toBeDefined()
@@ -884,6 +884,10 @@ describe('the orchestrator preset', () => {
           "session_unload",
           "skill",
           "subagent",
+          "subagent_interrupt",
+          "subagent_message",
+          "subagent_profile_define",
+          "subagent_profile_list",
           "todo_write",
           "web_fetch",
           "web_search",

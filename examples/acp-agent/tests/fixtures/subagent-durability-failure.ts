@@ -10,9 +10,10 @@ export const inject = ['agents', 'sessionPersistence', 'sessionDelivery', 'subag
  * session id at run time. This snapshot-only overlay bridges that gap and forces
  * deterministic ordering plus authored child durability failures:
  *
- *  - `PLACEHOLDER_CHILD_ID` in a scripted `session_message` is remapped to the real
- *    child so both follow-ups queue onto the same live inbox in FIFO order.
- *  - The unknown-id `session_message` (`UNKNOWN_CHILD_ID`) resolves through a
+ *  - `PLACEHOLDER_CHILD_ID` in a scripted `subagent_message` is remapped to the real
+ *    child so both follow-ups queue onto the same live inbox in FIFO order, as
+ *    next turns rather than steering the held-open first turn.
+ *  - The unknown-id `subagent_message` (`UNKNOWN_CHILD_ID`) resolves through a
  *    persistence load fenced behind both accepted follow-ups, so the transcript
  *    records the same order on every runner.
  *  - The child's final continuation turn fails its durability checkpoint with a
@@ -44,7 +45,10 @@ export function apply(ctx: Context): void {
   // oxlint-disable-next-line typescript/unbound-method -- calls bind the receiver; cleanup restores exact identity.
   const originalCreate = agents.create
   const subagents = ctx.subagents as unknown as {
-    followup: (authority: unknown, childId: SessionId, content: unknown, options: unknown) => Promise<unknown>
+    followup: (
+      authority: unknown, childId: SessionId, content: unknown,
+      options: { delivery?: 'next-step' | 'next-turn' },
+    ) => Promise<unknown>
   }
   const originalSubagentFollowup = subagents.followup
 
@@ -98,12 +102,19 @@ export function apply(ctx: Context): void {
   // id the model "knows" is authored into the transcript, while the running
   // child is minted with a random id, so without this the follow-ups would
   // never reach the live inbox.
+  //
+  // `subagent_message` steers a working child at its next step, and this
+  // overlay holds the child's first turn open until the parent's spawn turn
+  // closes, so both authored messages would join that open turn. This scenario
+  // is about the durability of later continuation turns, so the overlay queues
+  // them as next turns instead; next-step delivery itself is covered where the
+  // continuation service is unit-tested.
   let realChildId: string | undefined
   subagents.followup = (authority, childId, content, options) => {
     const mapped = childId === PLACEHOLDER_CHILD_ID && realChildId !== undefined
       ? SessionId(realChildId)
       : childId
-    return originalSubagentFollowup.call(subagents, authority, mapped, content, options)
+    return originalSubagentFollowup.call(subagents, authority, mapped, content, { ...options, delivery: 'next-turn' })
   }
 
   // Unified session delivery resolves the target before delegating to the

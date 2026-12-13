@@ -153,9 +153,9 @@ describe('dsh-tool-subagent-report', () => {
 
   it('does not imply parent controls and survives a global-tool allow-list', async () => {
     const { ctx, parent } = await setup()
-    expect(ctx.tools.schemas().map(schema => schema.name)).not.toContain('send_message')
+    expect(ctx.tools.schemas().map(schema => schema.name)).not.toContain('subagent_message')
     await ctx.plugin(control)
-    expect(ctx.tools.schemas().map(schema => schema.name)).toContain('send_message')
+    expect(ctx.tools.schemas().map(schema => schema.name)).toContain('subagent_message')
 
     const started = await ctx.subagents.startContinuable({
       provider: 'spawn',
@@ -174,7 +174,7 @@ describe('dsh-tool-subagent-report', () => {
     })
     const names = ctx.tools.schemas(child).map(schema => schema.name)
     expect(names).toContain('report')
-    expect(names).not.toContain('send_message')
+    expect(names).not.toContain('subagent_message')
   })
 
   it('delivers quiet reports with stable message and sender identities without waking', async () => {
@@ -471,7 +471,7 @@ describe('dsh-tool-subagent-report', () => {
     // No session may be announced for the rejected child: the setup
     // validation must reject inside the creation callback, before the factory
     // publishes — a post-publication rejection would persist a resumable
-    // ghost that `list_agents` surfaces and `send_message` can resurrect.
+    // ghost that `subagent_message` can resurrect.
     // The parent was created inside setup(), so any later announcement is the
     // rejected child's.
     const announced: SessionId[] = []

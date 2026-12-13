@@ -138,15 +138,23 @@
 # The one row that turns a reader into a coordinator. The `subagents` registry
 # and its spawn backend live in the HOST composition; this row contributes the
 # tool. `childPreset` sends every child to the `standard` preset, so a child
-# has the shell and the editor this agent lacks. Child Profile management stays
-# off: a profile narrows what the parent's own composition grants, which for
-# this agent is only the reading tools.
+# has the shell and the editor this agent lacks. Subagent profile management
+# stays on: the default grant is what `standard` offers a child, and a profile
+# narrows that.
 - id: tool-subagent
   name: '@deepseek-ai/dsh-tool-subagent'
   config:
     provider: spawn
     toolName: subagent
     childPreset: standard
+    enableChildProfileDefine: true
+    enableChildProfileList: true
+
+# The control tools over the children `tool-subagent` starts: `subagent_message`
+# and `subagent_interrupt`. Reading a child stays with `session_inspect` and
+# `session_search`.
+- id: tool-subagent-control
+  name: '@deepseek-ai/dsh-tool-subagent-control'
 
 # ── remaining model-facing rows ─────────────────────────────────────────────
 

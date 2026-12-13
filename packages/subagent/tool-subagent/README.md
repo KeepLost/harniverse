@@ -10,13 +10,13 @@ Each plugin instance binds one `provider` to one `toolName`; the model receives 
 
 `sync` passes the execution signal through continuable admission and waits for the initial Activation result. Only `completed` returns the canonical `{ mode: 'sync', invocationId, sessionId, output: JsonValue[] }`; abort, refusal, token limit, and other failures become errored tool results. Their message places optional provider-authored `SubagentResult.diagnostic` under a distinct `Diagnostic:` line, then appends preserved partial assistant text after its own heading, so neither text class becomes successful assistant output and a truncated answer is never silently lost. The durable child Session remains available for later turns after the initial Activation settles.
 
-`mode: sync|async` is a waiting policy, not a lifecycle selector. With current configuration, both modes use the unified Invocation service to establish a durable continuable child Session; `sync` waits for the initial Activation result, while `async` returns after accepting the initial child turn. Both modes render the durable child Session id, and the shipped `session_inspect` plus `session_message` can inspect and continue it. The continuation service delivers one settlement notice whenever that child's Activation ends. The deprecated `backgroundMode: one-shot` escape hatch is the only exception: an omitted or explicit `sync` mode uses the legacy one-shot provider path, while explicit `async` still uses Invocation.
+`mode: sync|async` is a waiting policy, not a lifecycle selector. With current configuration, both modes use the unified Invocation service to establish a durable continuable child Session; `sync` waits for the initial Activation result, while `async` returns after accepting the initial child turn. Both modes render the durable child Session id; the shipped `subagent_message` and `subagent_interrupt` manage it and `session_inspect` reads it. The continuation service delivers one settlement notice whenever that child's Activation ends. The deprecated `backgroundMode: one-shot` escape hatch is the only exception: an omitted or explicit `sync` mode uses the legacy one-shot provider path, while explicit `async` still uses Invocation.
 
 `toolFilter` changes the child's global tool layer but is not a parent-derived authority ceiling. See the [agent-scope security non-goal](../../../.agents/notes/implemented/architecture/2026-07-08-agent-scope-contexts.md#security-and-authority-are-non-goals).
 
 `childPreset` sends every child to that agent preset instead of the calling agent's own composition. It is how an agent with no development tools hands the work to children that have them: the shipped `orchestrator` preset names `standard`. The key needs the continuable lifecycle, a host that composes the agent-presets roster, and a provider whose children start from a fresh context; any other combination fails the load. An id the roster does not supply fails the first delegation that uses it, naming the available ids.
 
-When the optional profile-management surface is enabled, `child_profile_define` and `child_profile_list` operate only on the exact calling Agent's private in-memory namespace. `child_profile_list` returns the available grant beside existing revisions; omitted capability arrays inherit that grant and explicit empty arrays grant none. The delegation tool accepts `child_profile_id`; the Host resolves its immutable snapshot, model route, depth/token ceilings, workspace, and Tool boundary before startup. A missing or unauthorized profile is an error, never a fallback to the parent's default route, and every started child durably retains its resolved snapshot after the parent registry disappears.
+When the optional profile-management surface is enabled, `subagent_profile_define` and `subagent_profile_list` operate only on the exact calling Agent's private in-memory namespace. `subagent_profile_list` returns the available grant beside existing revisions; omitted capability arrays inherit that grant and explicit empty arrays grant none. The grant is the composition a child of this parent runs on: the configured `childPreset`'s, or else the parent's own. The delegation tool accepts `subagent_profile_id`; the Host resolves its immutable snapshot, model route, depth/token ceilings, workspace, and Tool boundary before startup. A profile narrows whatever composition the child runs on, so a child on a named preset keeps that preset and sees only what the profile grants of it. A missing or unauthorized profile is an error, never a fallback to the parent's default route, and every started child durably retains its resolved snapshot after the parent registry disappears.
 
 ## Config
 
@@ -31,8 +31,8 @@ When the optional profile-management surface is enabled, `child_profile_define` 
 | `toolFilter` | Per-child global-tool restriction; requires `toolFilter` capability. |
 | `maxDepth` | Absolute delegation-depth cap, default `3` (`0` forbids delegation); a numeric cap requires the `depthLimit` capability and fails the mount without it. `'provider-managed'` sends no cap for an out-of-process provider whose budget belongs to the child harness. The tool stays visible at the cap; each attempted start checks the calling agent's current depth and returns an errored tool result when rejected. |
 | `childPreset` | Agent preset id every child runs on instead of joining the calling agent's composition. Requires the continuable lifecycle, the agent-presets roster, and a provider whose children start from a fresh context. |
-| `enableChildProfileDefine` | Exposes `child_profile_define`, default `false`; the Host must have bound a parent grant and model routes before the model can define a usable Profile. |
-| `enableChildProfileList` | Exposes `child_profile_list`, default `false`; listing projects the exact parent grant and private revisions. |
+| `enableChildProfileDefine` | Exposes `subagent_profile_define`, default `false`; the Host must have bound a parent grant and model routes before the model can define a usable Profile. |
+| `enableChildProfileList` | Exposes `subagent_profile_list`, default `false`; listing projects the exact parent grant and private revisions. |
 
 ## Concurrency
 
@@ -44,7 +44,7 @@ Foreground and asynchronous calls are concurrency-safe: sibling delegations in o
 
 #### What the model sees
 
-The generated shipped [`subagent` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-subagent) exposes `mode: sync|async` and optional `child_profile_id`; it never accepts a raw command, endpoint, credential, or Profile path. When profile management is enabled, the model additionally sees the parent-private define/list tools and their available grant. While the tool is visible in an assembly's scope, a `tool:<toolName>` system-prompt section explains the asynchronous default, names `session_message` and `session_inspect` as the continuation/read path, and tells the model to choose `mode: sync` only when its next action depends on the initial result. A `childPreset` instance exposes the same schema: which composition the children run on is deployment-owned and not a model-facing parameter.
+The generated shipped [`subagent` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-subagent) exposes `mode: sync|async` and optional `subagent_profile_id`; it never accepts a raw command, endpoint, credential, or Profile path. When profile management is enabled, the model additionally sees the parent-private define/list tools and their available grant. While the tool is visible in an assembly's scope, a `tool:<toolName>` system-prompt section explains the asynchronous default, names `subagent_message`, `subagent_interrupt`, and `session_inspect` as the control and read path, and tells the model to choose `mode: sync` only when its next action depends on the initial result. A `childPreset` instance exposes the same schema: which composition the children run on is deployment-owned and not a model-facing parameter.
 
 #### Token effect
 
@@ -58,7 +58,7 @@ Prefix-stable while provider instances, names, descriptions, and schemas are unc
 
 #### What the model sees
 
-The call retains the description and prompt. Success identifies the durable continuable child Session and Invocation, states that `session_message` can address that Session later, then includes the initial turn's final text. Other outcomes become `Error: <message>`, with optional safe provider detail on a separate `Diagnostic:` line before any partial assistant output. Intermediate child steps stay out of the parent.
+The call retains the description and prompt. Success identifies the durable continuable child Session and Invocation, states that `subagent_message` can address that Session later, then includes the initial turn's final text. Other outcomes become `Error: <message>`, with optional safe provider detail on a separate `Diagnostic:` line before any partial assistant output. Intermediate child steps stay out of the parent.
 
 #### Token effect
 
@@ -72,7 +72,7 @@ Append-only; newly visible content follows the reusable request prefix and does 
 
 #### What the model sees
 
-An asynchronous call renders both the durable child Session id and Invocation id before the child runs to completion; a synchronous call renders the same identities with the final result. An asynchronous child's settlement reaches the parent as a [service-owned notice](../subagent/README.md#settlement-notice). The shipped `session_message` tool delivers direct-child follow-ups, and `session_inspect` reads the child's transcript by Session id. `job_output`, `job_list`, and `job_kill` do not apply to this Session lifecycle.
+An asynchronous call renders both the durable child Session id and Invocation id before the child runs to completion; a synchronous call renders the same identities with the final result. An asynchronous child's settlement reaches the parent as a [service-owned notice](../subagent/README.md#settlement-notice). The shipped `subagent_message` tool delivers direct-child messages, `subagent_interrupt` stops the child's current turn, and `session_inspect` reads the child's transcript by Session id. `job_output`, `job_list`, and `job_kill` do not apply to this Session lifecycle.
 
 #### Token effect
 

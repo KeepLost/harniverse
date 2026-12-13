@@ -205,18 +205,28 @@ describe('a continuable child whose delegation names a preset', () => {
     expect(adapter.requests).toEqual([])
   })
 
-  it('refuses to compose a child from both a preset and a Child Profile', async () => {
-    const { ctx, parent, adapter } = await setup([])
+  it('narrows the named preset with the Child Profile instead of refusing the pair', async () => {
+    const { ctx, parent, adapter } = await setup([textResponse('reviewer done')])
+    const composed = composedProfiles(ctx)
     const grant: ChildProfileGrant = {
-      harnessIds: ['spawn'], modelRouteIds: ['primary'], tools: [], skills: [], mcpServerIds: [], childProfileIds: [],
+      harnessIds: ['spawn'], modelRouteIds: ['parent:mock:mock'], tools: ['worker_only'], skills: [], mcpServerIds: [], childProfileIds: [],
       workspaceRoot: process.cwd(), parentWorkspaceCwd: process.cwd(),
     }
-    const childProfile = resolveChildProfile({ profileId: 'reviewer', harnessId: 'spawn', modelRouteId: 'primary' }, grant, 1)
+    const childProfile = resolveChildProfile(
+      { profileId: 'reviewer', harnessId: 'spawn', modelRouteId: 'parent:mock:mock', tools: [] }, grant, 1,
+    )
 
-    await expect(ctx.subagents.startContinuable(startSpec(parent, { preset: 'worker', childProfile })))
-      .rejects.toMatchObject({ code: 'UNSUPPORTED_PROFILE' })
+    const started = await ctx.subagents.startContinuable(startSpec(parent, { preset: 'worker', childProfile }))
+    expect((await started.result).stopReason).toBe('completed')
 
-    expect(adapter.requests).toEqual([])
+    // The child runs on the preset and sees only what the profile grants of it.
+    expect(composed.get(started.childId)).toBe('worker')
+    expect(adapter.requests.at(-1)?.tools ?? []).toEqual([])
+    const stored = await ctx.sessionPersistence.inspect(started.childId)
+    expect(stored.events.find(event => event.type === 'subagent/descriptor')?.data).toMatchObject({
+      mode: 'continuable', preset: 'worker',
+    })
+    await waitNoActivation(ctx, started.childId)
   })
 
   it('refuses a preset for a child seeded with its parent\'s history', async () => {

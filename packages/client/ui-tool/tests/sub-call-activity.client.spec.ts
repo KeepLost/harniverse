@@ -18,7 +18,7 @@ describe('sharedSubCallActivity', () => {
     expect(sharedSubCallActivity(names('write', 'edit', 'apply_patch', 'str_replace_editor'))).toBe('edit')
     expect(sharedSubCallActivity(names('bash', 'pwsh', 'terminal_open', 'run_code'))).toBe('commands')
     expect(sharedSubCallActivity(names('web_search', 'web_fetch'))).toBe('web')
-    expect(sharedSubCallActivity(names('subagent', 'list_agents', 'send_message'))).toBe('agents')
+    expect(sharedSubCallActivity(names('subagent', 'subagent_interrupt', 'subagent_message'))).toBe('agents')
     expect(sharedSubCallActivity(names('todo_write', 'exit_plan_mode', 'update_goal'))).toBe('plan')
     expect(sharedSubCallActivity(names('ask_user_question'))).toBe('questions')
     expect(sharedSubCallActivity(names('schedule_create', 'job_kill'))).toBe('tasks')

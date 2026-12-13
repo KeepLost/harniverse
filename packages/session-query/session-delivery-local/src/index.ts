@@ -8,7 +8,6 @@ import { installModelSelection, type Agent, type ModelSelectionRef } from '@deep
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import { foldRequestHeader, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
-import type {} from '@deepseek-ai/dsh-subagent'
 import {
   SessionDelivery,
   type SessionDeliveryRequest,
@@ -104,18 +103,7 @@ export class LocalSessionDelivery extends SessionDelivery {
     const target = await this.resolveAgent(request.targetSessionId)
     request.signal.throwIfAborted()
     if (target === 'subagent') {
-      const subagents = this.ctx.get('subagents')
-      if (subagents === undefined) throw new Error('subagent delivery is not configured')
-      const messageId = await subagents.followup(
-        request.sender,
-        request.targetSessionId,
-        request.content,
-        {
-          source: { kind: 'coordinator', form: 'relay', senderSessionId: request.sender.id },
-          signal: request.signal,
-        },
-      )
-      return { accepted: true, messageId }
+      throw new Error('target is a subagent session; message it with subagent_message')
     }
     const message = createUserMessage({
       content: request.content,
@@ -138,7 +126,7 @@ export class LocalSessionDelivery extends SessionDelivery {
     const target = this.ctx.agents.get(request.targetSessionId)
     if (target === undefined) return { unloaded: false }
     if (target.session.header.origin === 'subagent') {
-      throw new Error('target is a subagent session; use subagent lifecycle control')
+      throw new Error('target is a subagent session; subagents are managed with subagent_message and subagent_interrupt')
     }
     const live = this.ctx.agents.list()
     if (live.some(agent => agent !== target && this.ctx.agents.isOwnedBy(target.id, agent))) {

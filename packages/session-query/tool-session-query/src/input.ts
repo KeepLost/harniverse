@@ -89,7 +89,7 @@ const sessionSearchParameters = {
   created_at_to: { type: 'string', description: 'Inclusive timezone-qualified ISO 8601 creation-time upper bound.' },
   active_at_from: { type: 'string', description: 'Inclusive lower bound requiring at least one raw event of the session at or after this time.' },
   active_at_to: { type: 'string', description: 'Inclusive upper bound requiring at least one raw event of the session at or before this time.' },
-  parent_session_ids: { type: 'array', items: { type: 'string' }, description: 'Optional direct parent session ids.' },
+  parent_session_ids: { type: 'array', items: { type: 'string' }, description: 'Optional direct parent session ids; the literal "current" names this session, so ["current"] lists the sessions whose direct parent is this one.' },
   include_root_sessions: { type: 'boolean', description: 'Include sessions with no parent in the parent filter.' },
   availability: {
     type: 'array',
@@ -158,10 +158,10 @@ function buildActivityRange(
   return timestampRange('active_at', args.active_at_from, args.active_at_to)
 }
 
-function materializeParentSessionIds(values: readonly string[] | undefined): SessionIdValue[] | undefined {
+function materializeParentSessionIds(values: readonly string[] | undefined, callerId: string): SessionIdValue[] | undefined {
   if (values === undefined) return undefined
   assertNonEmptyArray('parent_session_ids', values)
-  return [...new Set(values.map(SessionId))]
+  return [...new Set(values.map(id => SessionId(id === CURRENT_SESSION ? callerId : id)))]
 }
 
 function buildEventFilters(input: EventFilterInput): SessionEventMetadataFilter[] {

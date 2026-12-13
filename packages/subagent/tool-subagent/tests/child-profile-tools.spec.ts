@@ -73,7 +73,7 @@ function text(result: { content: { type: string; text?: string }[] }): string {
   return result.content.filter(block => block.type === 'text').map(block => block.text).join('')
 }
 
-describe('child_profile_define', () => {
+describe('subagent_profile_define', () => {
   it('resolves a complete specification against the parent grant', async () => {
     const { ctx } = await profileSetup()
     const root = mkdtempSync(join(tmpdir(), 'dsh-child-profile-'))
@@ -93,14 +93,14 @@ describe('child_profile_define', () => {
       maxTokens: 500,
     })
 
-    const defined = await callTool(ctx, 'child_profile_define', {
-      child_profile_id: 'full',
+    const defined = await callTool(ctx, 'subagent_profile_define', {
+      subagent_profile_id: 'full',
       harness_id: 'mock',
       model_route_id: 'safe',
       tools: ['read'],
       skills: ['skill-a'],
       mcp_server_ids: ['mcp-a'],
-      child_profile_ids: ['kid-a'],
+      subagent_profile_ids: ['kid-a'],
       workspace_cwd: 'sub',
       max_depth: 2,
       max_tokens: 100,
@@ -132,12 +132,12 @@ describe('child_profile_define', () => {
 
   it('declares the two supervision modes in its schema and rejects any other value before execution', async () => {
     const { ctx } = await profileSetup()
-    const parameters = ctx.tools.get('child_profile_define')!.parameters as { properties: Record<string, { enum?: string[] }> }
+    const parameters = ctx.tools.get('subagent_profile_define')!.parameters as { properties: Record<string, { enum?: string[] }> }
     expect(parameters.properties.supervision_mode?.enum).toEqual(['supervised', 'unsupervised'])
     const parent = parentAgent('supervision-parent', { options: { provider: 'mock', model: 'm' }, cwd: '/repo' })
 
-    const result = await callTool(ctx, 'child_profile_define', {
-      child_profile_id: 'bad',
+    const result = await callTool(ctx, 'subagent_profile_define', {
+      subagent_profile_id: 'bad',
       supervision_mode: 'bogus',
     }, parent)
 
@@ -150,8 +150,8 @@ describe('child_profile_define', () => {
     const { ctx } = await profileSetup({ agentOptions: { provider: 'mock', model: 'fallback-model' } })
     const parent = parentAgent('fallback-parent')
 
-    const defined = await callTool(ctx, 'child_profile_define', {
-      child_profile_id: 'via-config',
+    const defined = await callTool(ctx, 'subagent_profile_define', {
+      subagent_profile_id: 'via-config',
     }, parent)
     expect(defined.isError, text(defined)).toBe(false)
     expect(defined.isError ? undefined : defined.value).toMatchObject({
@@ -159,7 +159,7 @@ describe('child_profile_define', () => {
       harnessId: 'mock',
     })
 
-    const listed = await callTool(ctx, 'child_profile_list', {}, parent)
+    const listed = await callTool(ctx, 'subagent_profile_list', {}, parent)
     expect(listed.isError, text(listed)).toBe(false)
     const grant = (listed.isError ? undefined : listed.value) as {
       grant: { workspaceRoot: string; modelRouteIds: string[] }
@@ -172,12 +172,12 @@ describe('child_profile_define', () => {
     const { ctx } = await profileSetup()
     const parent = parentAgent('routeless-parent', { options: {} })
 
-    const result = await callTool(ctx, 'child_profile_define', {
-      child_profile_id: 'any',
+    const result = await callTool(ctx, 'subagent_profile_define', {
+      subagent_profile_id: 'any',
     }, parent)
 
     expect(result.isError).toBe(true)
-    expect(text(result)).toContain('requires a parent with a resolved provider and model route')
+    expect(text(result)).toContain('subagent profile tools require a parent with a resolved provider and model route')
   })
 
   it('binds no depth cap when apply() is invoked directly with provider-managed depth', async () => {
@@ -189,7 +189,7 @@ describe('child_profile_define', () => {
     tool.apply(ctx, { provider: 'mock', enableChildProfileDefine: true, enableChildProfileList: true, maxDepth: 'provider-managed' })
 
     const parent = parentAgent('capless-parent', { options: { provider: 'mock', model: 'm' }, cwd: '/repo' })
-    const listed = await callTool(ctx, 'child_profile_list', {}, parent)
+    const listed = await callTool(ctx, 'subagent_profile_list', {}, parent)
     expect(listed.isError, text(listed)).toBe(false)
     const grant = (listed.isError ? undefined : listed.value) as { grant: Record<string, unknown> }
     expect(grant.grant).not.toHaveProperty('maxDepth')
@@ -197,28 +197,28 @@ describe('child_profile_define', () => {
 
   it('fails loud without a calling agent and is concurrency-safe', async () => {
     const { ctx } = await profileSetup()
-    const result = await callTool(ctx, 'child_profile_define', { child_profile_id: 'x' })
+    const result = await callTool(ctx, 'subagent_profile_define', { subagent_profile_id: 'x' })
     expect(result.isError).toBe(true)
-    expect(text(result)).toContain('child_profile_define requires a calling agent')
+    expect(text(result)).toContain('subagent_profile_define requires a calling agent')
     expect(ctx.tools.executionMode({
       signal: testToolSignal,
       callId: CallId('profile-define-mode'),
-      name: 'child_profile_define',
-      arguments: { child_profile_id: 'x' },
+      name: 'subagent_profile_define',
+      arguments: { subagent_profile_id: 'x' },
     })).toEqual({ kind: 'parallel' })
   })
 })
 
-describe('child_profile_list', () => {
+describe('subagent_profile_list', () => {
   it('removes both profile tools when the plugin fiber is disposed', async () => {
     const { ctx, fiber } = await profileSetup()
-    expect(ctx.tools.schemas().some(schema => schema.name === 'child_profile_define')).toBe(true)
-    expect(ctx.tools.schemas().some(schema => schema.name === 'child_profile_list')).toBe(true)
+    expect(ctx.tools.schemas().some(schema => schema.name === 'subagent_profile_define')).toBe(true)
+    expect(ctx.tools.schemas().some(schema => schema.name === 'subagent_profile_list')).toBe(true)
 
     await fiber.dispose()
 
-    expect(ctx.tools.schemas().some(schema => schema.name === 'child_profile_define')).toBe(false)
-    expect(ctx.tools.schemas().some(schema => schema.name === 'child_profile_list')).toBe(false)
+    expect(ctx.tools.schemas().some(schema => schema.name === 'subagent_profile_define')).toBe(false)
+    expect(ctx.tools.schemas().some(schema => schema.name === 'subagent_profile_list')).toBe(false)
   })
 
   it('projects a grant that carries maxTokens but no depth cap', async () => {
@@ -237,7 +237,7 @@ describe('child_profile_list', () => {
       maxTokens: 100,
     })
 
-    const listed = await callTool(ctx, 'child_profile_list', {}, parent)
+    const listed = await callTool(ctx, 'subagent_profile_list', {}, parent)
 
     expect(listed.isError, text(listed)).toBe(false)
     const value = (listed.isError ? undefined : listed.value) as { grant: Record<string, unknown> }
@@ -247,27 +247,27 @@ describe('child_profile_list', () => {
 
   it('fails loud without a calling agent and is concurrency-safe', async () => {
     const { ctx } = await profileSetup()
-    const result = await callTool(ctx, 'child_profile_list', {})
+    const result = await callTool(ctx, 'subagent_profile_list', {})
     expect(result.isError).toBe(true)
-    expect(text(result)).toContain('child_profile_list requires a calling agent')
+    expect(text(result)).toContain('subagent_profile_list requires a calling agent')
     expect(ctx.tools.executionMode({
       signal: testToolSignal,
       callId: CallId('profile-list-mode'),
-      name: 'child_profile_list',
+      name: 'subagent_profile_list',
       arguments: {},
     })).toEqual({ kind: 'parallel' })
   })
 })
 
-describe('delegation by child_profile_id', () => {
+describe('delegation by subagent_profile_id', () => {
   it('rejects an id that names no parent-private profile', async () => {
     const { ctx } = await profileSetup()
     const result = await callTool(ctx, 'subagent', {
       description: 'profiled task',
       prompt: 'use a missing profile',
-      child_profile_id: 'missing',
+      subagent_profile_id: 'missing',
     }, parentAgent('no-profile-parent'))
     expect(result.isError).toBe(true)
-    expect(text(result)).toContain('no parent-private child profile named "missing"')
+    expect(text(result)).toContain('no parent-private subagent profile named "missing"')
   })
 })

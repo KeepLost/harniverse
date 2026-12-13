@@ -13,9 +13,9 @@ export const inject = ['tools', 'sessionDelivery']
 export function apply(ctx: Context): void {
   ctx.tools.register(defineTool({
     name: 'session_message',
-    description: 'Send a message to another ordinary session or a direct subagent session as its next FIFO turn. Returns after inbox acceptance and does not wait for a reply or turn completion.',
+    description: 'Send a message to another ordinary session as its next FIFO turn. Subagent sessions are refused: message a subagent with subagent_message. Returns after inbox acceptance and does not wait for a reply or turn completion.',
     parameters: {
-      session_id: { type: 'string', required: true, description: 'Target ordinary session or direct subagent session id.' },
+      session_id: { type: 'string', required: true, description: 'Target ordinary session id.' },
       message: { type: 'string', required: true, description: 'Message to deliver.' },
     },
     output: {

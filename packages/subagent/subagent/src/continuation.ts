@@ -150,6 +150,12 @@ export interface SubagentFollowupOptions {
   readonly source: MessageSource
   /** Caller cancellation, owning the operation only until inbox acceptance. */
   readonly signal: AbortSignal
+  /**
+   * `next-step` hands the message to a working child at its next pre-step, so
+   * it can redirect the turn already running; an idle child still starts a new
+   * turn. The default queues behind the running turn as the next FIFO turn.
+   */
+  readonly delivery?: 'next-step' | 'next-turn'
 }
 
 /**
@@ -422,14 +428,8 @@ export class SubagentContinuationManager {
     const parent = request.parent
     this.assertAdmitting(parent)
     this.requirePersistence()
-    // A Child Profile narrows what the parent's own composition grants, which
-    // says nothing about a preset the parent does not run on.
-    if (request.preset !== undefined && request.childProfile !== undefined) {
-      throw new SubagentError(
-        'a child composes from the preset its delegation named or from its Child Profile, never both',
-        'UNSUPPORTED_PROFILE',
-      )
-    }
+    // A Child Profile narrows the composition the child runs on: the preset
+    // its delegation named, or else the parent's own.
     const effectiveMaxDepth = request.childProfile?.maxDepth ?? request.maxDepth
     assertSubagentMaxDepth(effectiveMaxDepth)
     if (request.childProfile !== undefined) {
@@ -528,11 +528,11 @@ export class SubagentContinuationManager {
   }
 
   /**
-   * Deliver one later message to a known continuable child as its next FIFO
-   * turn. Routing depends only on Activation residency: a `running` Activation
-   * enqueues, a `waiting` one wakes the same Agent, and an absent one
-   * cold-resumes a new Activation from the persisted Session. The Agent inbox
-   * is the only queue, so every accepted message has one observable order.
+   * Deliver one later message to a known continuable child. Routing depends
+   * only on Activation residency: a `running` Activation admits into the same
+   * Agent, a `waiting` one wakes it, and an absent one cold-resumes a new
+   * Activation from the persisted Session. The Agent inbox is the only queue,
+   * so every accepted message has one observable order.
    *
    * The caller signal owns lookup, materialization, and admission only until
    * inbox acceptance; afterwards the accepted turn cannot be cancelled through
@@ -540,7 +540,7 @@ export class SubagentContinuationManager {
    * @param parent - the exact live direct parent authorizing this delivery.
    * @param childId - the durable child session id.
    * @param content - the user-role content to deliver.
-   * @param options - the message source fields and caller cancellation.
+   * @param options - the message source fields, caller cancellation, and optional next-step delivery.
    * @returns the accepted message's inbox id.
    * @throws when parent authority, availability, or admission rejects the delivery.
    */
@@ -564,7 +564,7 @@ export class SubagentContinuationManager {
         if (activation.disposal !== undefined) {
           return activation.disposal.then(() => undefined, () => undefined)
         }
-        return this.submitAdmitted(activation, content, options.source, parent, options.signal)
+        return this.submitAdmitted(activation, content, options.source, parent, options.signal, options.delivery)
       })
       /* v8 ignore start -- only the lost-cutoff arm above returns undefined, so only that
        * race reaches the retry below, which then cold-resumes a new Activation. */
@@ -1230,22 +1230,26 @@ export class SubagentContinuationManager {
   }
 
   /**
-   * Submit one message as the child's next FIFO turn and return its accepted
-   * inbox id. Acceptance is the operation's success boundary; the manager owns
-   * the Activation independently afterwards.
+   * Submit one message to the child and return its accepted inbox id: a
+   * next-step delivery joins a running turn, every other message becomes the
+   * next FIFO turn. Acceptance is the operation's success boundary; the
+   * manager owns the Activation independently afterwards.
    */
   private submit(
     activation: Activation,
     content: ContentBlock[],
     source: MessageSource,
     parent: Agent,
+    delivery: SubagentFollowupOptions['delivery'],
   ): MessageId {
     // Parent-originated delivery keeps the parent live through ownership, so
     // establish it before the message can enter the child's inbox.
     this.acquireOwnership(parent, activation.childId)
     const message = createUserMessage({ content, source })
+    const child = activation.handle.agent
     const accepted = this.admitWaking(activation, message.id, () => {
-      activation.handle.agent.followup(message)
+      if (delivery === 'next-step' && child.status === 'running') child.steer(message)
+      else child.followup(message)
     })
     // Past this point the caller has an id for this child, so its eventual
     // settlement is something the parent is owed an account of.
@@ -1291,6 +1295,7 @@ export class SubagentContinuationManager {
     source: MessageSource,
     parent: Agent,
     signal: AbortSignal,
+    delivery: SubagentFollowupOptions['delivery'] = 'next-turn',
   ): MessageId {
     signal.throwIfAborted()
     this.assertAdmitting(parent)
@@ -1307,7 +1312,7 @@ export class SubagentContinuationManager {
       activation.childId,
       activation.handle.agent.session.header.parentSession,
     )
-    return this.submit(activation, content, source, parent)
+    return this.submit(activation, content, source, parent, delivery)
   }
 
   /**

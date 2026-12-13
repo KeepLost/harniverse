@@ -10,13 +10,13 @@
 
 `sync` 会让执行信号贯穿可继续 child 的准入，并等待初始 Activation 结果。只有 `completed` 会返回规范值 `{ mode: 'sync', invocationId, sessionId, output: JsonValue[] }`；中止、拒绝、token 上限和其他失败都会变成出错的工具结果。其消息会把可选的提供方撰写 `SubagentResult.diagnostic` 放在单独的 `Diagnostic:` 行下，再于另一标题后附加保留下来的部分 assistant 文本，因此两类文本都不会成为成功的 assistant 输出，被截断的回答也绝不会被悄悄丢弃。初始 Activation 结算后，持久化 child Session 仍可接受后续轮次。
 
-`mode: sync|async` 只决定等待策略，不决定生命周期。在当前配置下，两种模式都通过统一 Invocation 服务建立持久化可继续 child Session：`sync` 等待初始 Activation 结果，`async` 在接受初始 child 轮次后返回。两种模式都会渲染持久化 child Session id；`session_inspect` 和 `session_message` 都可以读取或继续该 Session。每当该 child 的 Activation 结束，继续执行服务会投递一条结算通知。已弃用的 `backgroundMode: one-shot` 逃生口是唯一例外：省略或显式指定 `sync` 时走旧的一次性提供方路径，显式 `async` 仍使用 Invocation。
+`mode: sync|async` 只决定等待策略，不决定生命周期。在当前配置下，两种模式都通过统一 Invocation 服务建立持久化可继续 child Session：`sync` 等待初始 Activation 结果，`async` 在接受初始 child 轮次后返回。两种模式都会渲染持久化 child Session id；已交付的 `subagent_message` 与 `subagent_interrupt` 负责管理它，`session_inspect` 负责读取它。每当该 child 的 Activation 结束，继续执行服务会投递一条结算通知。已弃用的 `backgroundMode: one-shot` 逃生口是唯一例外：省略或显式指定 `sync` 时走旧的一次性提供方路径，显式 `async` 仍使用 Invocation。
 
 `toolFilter` 会改变子 agent 的全局工具层，但不是从父级派生的权限上限。见 [agent 作用域的安全非目标](../../../.agents/notes/implemented/architecture/2026-07-08-agent-scope-contexts.md#security-and-authority-are-non-goals)。
 
 `childPreset` 让每个 child 都跑在该 agent preset 上，而不是加入调用方 agent 自己的组装。没有开发工具的 agent 正是这样把工作交给拥有这些工具的 child：随附的 `orchestrator` preset 点名 `standard`。该键需要可继续生命周期、组装了 agent-presets roster 的宿主，以及其 child 从全新上下文启动的提供方；其他任何组合都在加载时失败。roster 不提供的 id 会在第一次使用它的委派上失败，并点名可用的 id。
 
-启用可选的 Profile 管理面后，`child_profile_define` 和 `child_profile_list` 只操作调用方 Agent 的私有内存命名空间。`child_profile_list` 会在已有 revision 旁返回可用 grant；省略能力数组表示继承该 grant，显式空数组表示不授予该类能力。委派工具接受 `child_profile_id`；Host 会在启动前解析其 immutable snapshot、模型路由、深度/token 上限、工作区和工具边界。Profile 缺失或未授权时直接报错，不会回退到父级默认路由；父级注册表消失后，每个已启动 child 仍持久保留其 resolved snapshot。
+启用可选的 Profile 管理面后，`subagent_profile_define` 和 `subagent_profile_list` 只操作调用方 Agent 的私有内存命名空间。`subagent_profile_list` 会在已有 revision 旁返回可用 grant；省略能力数组表示继承该 grant，显式空数组表示不授予该类能力。这个 grant 就是该父级的 child 所运行的组合：配置了 `childPreset` 时是那个预设的组合，否则是父级自己的组合。委派工具接受 `subagent_profile_id`；Host 会在启动前解析其 immutable snapshot、模型路由、深度/token 上限、工作区和工具边界。Profile 在 child 所运行的任何组合之上收窄，因此跑在指定预设上的 child 保留该预设，只看到 Profile 从中授予的部分。Profile 缺失或未授权时直接报错，不会回退到父级默认路由；父级注册表消失后，每个已启动 child 仍持久保留其 resolved snapshot。
 
 ## 配置
 
@@ -31,8 +31,8 @@
 | `toolFilter` | 每个子 agent 独立的全局工具限制；要求提供方具备 `toolFilter` 能力。 |
 | `maxDepth` | 绝对委派深度上限，默认 `3`（`0` 禁止委派）；数值上限要求 `depthLimit` 能力，缺失时挂载失败。对于预算由子 harness 拥有的进程外提供方，`'provider-managed'` 不发送上限。工具在达到上限时仍然可见；每次尝试启动都会检查调用 agent 的当前深度，被拒绝时返回出错的工具结果。 |
 | `childPreset` | 每个 child 要运行的 agent preset id，取代加入调用方 agent 自己的组装。要求可继续生命周期、agent-presets roster，以及其 child 从全新上下文启动的提供方。 |
-| `enableChildProfileDefine` | 公开 `child_profile_define`，默认 `false`；Host 必须先绑定父级 grant 和模型路由，模型才能定义可用 Profile。 |
-| `enableChildProfileList` | 公开 `child_profile_list`，默认 `false`；列表会投影当前父级的精确 grant 与私有修订。 |
+| `enableChildProfileDefine` | 公开 `subagent_profile_define`，默认 `false`；Host 必须先绑定父级 grant 和模型路由，模型才能定义可用 Profile。 |
+| `enableChildProfileList` | 公开 `subagent_profile_list`，默认 `false`；列表会投影当前父级的精确 grant 与私有修订。 |
 
 ## 并发
 
@@ -44,7 +44,7 @@
 
 #### 模型看到的内容
 
-当提供方存在时，以当前实例配置的名称公开已生成的交付版 [`subagent` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-subagent)。schema 公开 `mode: sync|async` 和可选的 `child_profile_id`，但不会接受原始命令、endpoint、凭据或 Profile 路径。启用 Profile 管理后，模型还会看到父级私有的 define/list 工具及可用 grant。当工具在本次组装的作用域中可见时，一个 `tool:<toolName>` 系统提示词 section 会说明异步默认策略，把 `session_message` 与 `session_inspect` 指定为继续和读取入口，并要求仅在下一步动作依赖初始结果时选择 `mode: sync`。配置了 `childPreset` 的实例公开同一份 schema：child 跑在哪份组装上由部署方决定，不是面向模型的参数。
+当提供方存在时，以当前实例配置的名称公开已生成的交付版 [`subagent` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-subagent)。schema 公开 `mode: sync|async` 和可选的 `subagent_profile_id`，但不会接受原始命令、endpoint、凭据或 Profile 路径。启用 Profile 管理后，模型还会看到父级私有的 define/list 工具及可用 grant。当工具在本次组装的作用域中可见时，一个 `tool:<toolName>` 系统提示词 section 会说明异步默认策略，把 `subagent_message`、`subagent_interrupt` 与 `session_inspect` 指定为控制与读取入口，并要求仅在下一步动作依赖初始结果时选择 `mode: sync`。配置了 `childPreset` 的实例公开同一份 schema：child 跑在哪份组装上由部署方决定，不是面向模型的参数。
 
 #### Token 影响
 
@@ -58,7 +58,7 @@
 
 #### 模型看到的内容
 
-调用会保留描述和提示词。成功时会标识持久化的可继续 child Session 与 Invocation，说明可以使用 `session_message` 向该 Session 发送后续轮次，然后包含初始轮次的最终文本。其他结果变为 `Error: <message>`，可选的安全提供方详情会放在单独的 `Diagnostic:` 行中，并位于任何部分 assistant 输出之前。子 agent 中间步骤不会进入父级。
+调用会保留描述和提示词。成功时会标识持久化的可继续 child Session 与 Invocation，说明可以使用 `subagent_message` 向该 Session 发送后续消息，然后包含初始轮次的最终文本。其他结果变为 `Error: <message>`，可选的安全提供方详情会放在单独的 `Diagnostic:` 行中，并位于任何部分 assistant 输出之前。子 agent 中间步骤不会进入父级。
 
 #### Token 影响
 
@@ -72,7 +72,7 @@
 
 #### 模型看到的内容
 
-异步调用会在 child 完成前同时渲染持久化 child Session id 与 Invocation id；同步调用会随最终结果渲染相同的身份。异步 child 的结算会以[服务负责的通知](../subagent/README.md#settlement-notice)到达父级。已交付的 `session_message` 工具负责直属 child 的后续消息，`session_inspect` 则按 Session id 读取 child transcript。`job_output`、`job_list` 和 `job_kill` 不适用于这条 Session 生命周期。
+异步调用会在 child 完成前同时渲染持久化 child Session id 与 Invocation id；同步调用会随最终结果渲染相同的身份。异步 child 的结算会以[服务负责的通知](../subagent/README.md#settlement-notice)到达父级。已交付的 `subagent_message` 工具负责直属 child 的消息，`subagent_interrupt` 停止 child 当前这一轮，`session_inspect` 则按 Session id 读取 child transcript。`job_output`、`job_list` 和 `job_kill` 不适用于这条 Session 生命周期。
 
 #### Token 影响
 

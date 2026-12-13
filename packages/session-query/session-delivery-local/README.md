@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-Local Provider for `ctx.sessionDelivery`. It creates ordinary sessions with the deployment default model and Profile mounted before publication, reuses a live ordinary Agent or single-flight resumes a persisted ordinary session under its recorded model and preset, and unloads only idle ordinary sessions with no queued or runtime-owned work. Ordinary delivery calls `Agent.followup()`; direct-child delivery delegates to `ctx.subagents.followup()` so parent authorization, Activation routing, and cold recovery remain authoritative. Neither route waits for the target turn.
+Local Provider for `ctx.sessionDelivery`. It creates ordinary sessions with the deployment default model and Profile mounted before publication, reuses a live ordinary Agent or single-flight resumes a persisted ordinary session under its recorded model and preset, and unloads only idle ordinary sessions with no queued or runtime-owned work. Ordinary delivery calls `Agent.followup()` and never waits for the target turn. A subagent target is refused with a pointer to `subagent_message`: subagents are controlled only through the subagent tools.
 
 ## Model Experience
 

@@ -72,7 +72,9 @@ const PROMPT_TEXT =
   + 'With that one session, omit query to list its events by event_types, sequence, or time: event_types ["compaction/summary"] lists each compaction round with the span it covers. '
   + 'Pass title instead of query, or neither, to list sessions by current title, creation time, or activity window; that listing returns session metadata only. '
   + 'Read one session with session_inspect: summary status; messages (the current folded view — compacted turns are absent); history (complete raw events, compacted originals included); one event, where a compaction summary renders as its text and round; or lineage, which names the round that replaced an event. '
-  + 'Use session_message to continue a known ordinary session or direct subagent session; inbox acceptance does not mean completion. Results are cursor-free.'
+  + 'Use session_message to continue a known ordinary session; inbox acceptance does not mean completion. '
+  + 'Subagents are read-only here: list them with session_search parent_session_ids ["current"], read one with session_inspect, '
+  + 'and act on one only with subagent_message and subagent_interrupt. Results are cursor-free.'
 
 /** Register search and unified inspection tools with shared guidance. */
 export function apply(ctx: Context, config: Config): void {
@@ -85,7 +87,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'session_search',
-    description: 'Search session content and return each session\'s strongest matching event with seq and snippet. Pass exactly one session_ids entry ("current" names this session) to return every matching event in that session instead, the current session up to the previous step; with that one session, omit query to list events by type, sequence, or time. Pass title, or neither, to list sessions by current title, creation time, or activity window instead. Compacted turns stay searchable; CJK sub-words and camel-case identifier parts match.',
+    description: 'Search session content and return each session\'s strongest matching event with seq and snippet. Pass exactly one session_ids entry ("current" names this session) to return every matching event in that session instead, the current session up to the previous step; with that one session, omit query to list events by type, sequence, or time. Pass title, or neither, to list sessions by current title, creation time, or activity window instead; parent_session_ids ["current"] lists the sessions whose direct parent is this one. Compacted turns stay searchable; CJK sub-words and camel-case identifier parts match.',
     parameters: toolInput.sessionSearchParameters,
     output: TEXT_OUTPUT,
     timeoutMs: resolved.searchTimeoutMs,

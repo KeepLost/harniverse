@@ -93,9 +93,9 @@ export interface Config {
    * context. An id the roster does not supply fails the first delegation.
    */
   childPreset?: string
-  /** Expose parent-private `child_profile_define`. */
+  /** Expose parent-private `subagent_profile_define`. */
   enableChildProfileDefine?: boolean
-  /** Expose parent-private `child_profile_list`. */
+  /** Expose parent-private `subagent_profile_list`. */
   enableChildProfileList?: boolean
 }
 
@@ -189,7 +189,7 @@ type AsyncToolResult = {
 }
 
 function continuationInstruction(sessionId: string): string {
-  return `Use session_message with session_id "${sessionId}" for a later turn and session_inspect with the same session_id to read its state or transcript.`
+  return `Use subagent_message with subagent_id "${sessionId}" to send it a message, subagent_interrupt with the same subagent_id to stop its current turn, and session_inspect with session_id "${sessionId}" to read its state or transcript.`
 }
 
 /** Render the legacy one-shot route without advertising continuation. */
@@ -317,30 +317,30 @@ function profileJson(profile: ResolvedChildProfile): JsonValue {
 
 function profileParameters() {
   return {
-    child_profile_id: { type: 'string' as const, required: true as const, description: 'Id in this parent Agent\'s private Child Profile namespace. Defining an existing id replaces its complete specification with a new revision.' },
-    harness_id: { type: 'string' as const, description: 'Granted child harness id. Omit to use the configured delegation provider shown by child_profile_list.' },
-    model_route_id: { type: 'string' as const, description: 'Granted model route id. Omit to use the parent current route shown by child_profile_list.' },
+    subagent_profile_id: { type: 'string' as const, required: true as const, description: 'Id in this parent Agent\'s private subagent profile namespace. Defining an existing id replaces its complete specification with a new revision.' },
+    harness_id: { type: 'string' as const, description: 'Granted child harness id. Omit to use the configured delegation provider shown by subagent_profile_list.' },
+    model_route_id: { type: 'string' as const, description: 'Granted model route id. Omit to use the parent current route shown by subagent_profile_list.' },
     tools: { type: 'array' as const, items: { type: 'string' as const }, description: 'Granted child Tool ids. Omit to inherit every granted Tool; use [] for none.' },
     skills: { type: 'array' as const, items: { type: 'string' as const }, description: 'Granted child Skill ids. Omit to inherit every granted Skill; use [] for none.' },
     mcp_server_ids: { type: 'array' as const, items: { type: 'string' as const }, description: 'Granted MCP server ids. Omit to inherit every granted server; use [] for none.' },
-    child_profile_ids: { type: 'array' as const, items: { type: 'string' as const }, description: 'Granted Child Profile ids this child may use for its own delegation. Omit to inherit all granted ids; use [] for none.' },
+    subagent_profile_ids: { type: 'array' as const, items: { type: 'string' as const }, description: 'Granted subagent profile ids this child may use for its own delegation. Omit to inherit all granted ids; use [] for none.' },
     workspace_cwd: { type: 'string' as const, description: 'Relative directory inside the parent workspace. Omit to inherit the parent cwd.' },
     max_depth: { type: 'number' as const, description: 'Non-negative child delegation-depth ceiling; cannot exceed the parent grant.' },
     max_tokens: { type: 'number' as const, description: 'Non-negative child token ceiling; cannot exceed the parent grant.' },
     model_route_priority: { type: 'number' as const, description: 'Model route priority.' },
     scheduler_priority: { type: 'number' as const, description: 'Scheduler priority.' },
-    supervision_mode: { type: 'string' as const, enum: ['supervised', 'unsupervised'] as const, description: 'Human-supervision mode fixed for this Child Profile.' },
+    supervision_mode: { type: 'string' as const, enum: ['supervised', 'unsupervised'] as const, description: 'Human-supervision mode fixed for this subagent profile.' },
   }
 }
 
 type ProfileToolArgs = {
-  child_profile_id: string
+  subagent_profile_id: string
   harness_id?: string
   model_route_id?: string
   tools?: string[]
   skills?: string[]
   mcp_server_ids?: string[]
-  child_profile_ids?: string[]
+  subagent_profile_ids?: string[]
   workspace_cwd?: string
   max_depth?: number
   max_tokens?: number
@@ -354,13 +354,13 @@ function profileSpecFromArgs(
   defaults: Pick<ChildProfileGrant, 'harnessIds' | 'modelRouteIds'>,
 ): ChildProfileSpec {
   return {
-    profileId: args.child_profile_id,
+    profileId: args.subagent_profile_id,
     harnessId: args.harness_id ?? defaults.harnessIds[0] as string,
     modelRouteId: args.model_route_id ?? defaults.modelRouteIds[0] as string,
     ...args.tools !== undefined ? { tools: args.tools } : {},
     ...args.skills !== undefined ? { skills: args.skills } : {},
     ...args.mcp_server_ids !== undefined ? { mcpServerIds: args.mcp_server_ids } : {},
-    ...args.child_profile_ids !== undefined ? { childProfileIds: args.child_profile_ids } : {},
+    ...args.subagent_profile_ids !== undefined ? { childProfileIds: args.subagent_profile_ids } : {},
     ...args.workspace_cwd !== undefined ? { workspaceCwd: args.workspace_cwd } : {},
     ...args.max_depth !== undefined ? { maxDepth: args.max_depth } : {},
     ...args.max_tokens !== undefined ? { maxTokens: args.max_tokens } : {},
@@ -370,19 +370,23 @@ function profileSpecFromArgs(
   }
 }
 
-/** Bind the current parent to the deployment-derived default Profile grant. */
-function ensureParentProfileGrant(
+/**
+ * Bind the current parent to its default Profile grant: the composition a
+ * child of this parent runs on, which is the configured child preset's or else
+ * the parent's own.
+ */
+async function ensureParentProfileGrant(
   ctx: Context,
   parent: Agent,
   config: Config,
-): ChildProfileGrant {
+): Promise<ChildProfileGrant> {
   const existing = ctx.subagents.getChildProfileGrant(parent)
   if (existing !== undefined) return existing
   const harnessId = config.provider
   const provider = parent.options.provider ?? config.agentOptions?.provider
   const model = parent.options.model ?? config.agentOptions?.model
   if (provider === undefined || model === undefined) {
-    throw new Error('child_profile_define requires a parent with a resolved provider and model route')
+    throw new Error('subagent profile tools require a parent with a resolved provider and model route')
   }
   const modelRouteId = `parent:${provider}:${model}`
   ctx.subagents.ensureChildModelRoute(modelRouteId, { provider, model })
@@ -390,7 +394,7 @@ function ensureParentProfileGrant(
   const grant: ChildProfileGrant = {
     harnessIds: [harnessId],
     modelRouteIds: [modelRouteId],
-    tools: ctx.tools.schemas(parent).map(schema => schema.name),
+    tools: await grantedTools(ctx, parent, config.childPreset),
     skills: [],
     mcpServerIds: [],
     childProfileIds: [],
@@ -400,6 +404,22 @@ function ensureParentProfileGrant(
   }
   ctx.subagents.registerChildProfileGrant(parent, grant)
   return ctx.subagents.getChildProfileGrant(parent) as ChildProfileGrant
+}
+
+/**
+ * Tool names a profile may grant a child of this parent: what the configured
+ * child preset offers, or else what the parent itself sees.
+ * @param ctx - context carrying the tool registry and, for a child preset, the preset roster.
+ * @param parent - the exact live parent.
+ * @param childPreset - the configured child preset id, if any.
+ * @returns the granted tool names.
+ */
+async function grantedTools(ctx: Context, parent: Agent, childPreset: string | undefined): Promise<string[]> {
+  if (childPreset === undefined) return ctx.tools.schemas(parent).map(schema => schema.name)
+  const roster = ctx.get('agentPresets')
+  /* v8 ignore next 2 -- `apply` refuses `childPreset` on a host that composes no roster. */
+  if (roster === undefined) throw new Error(`child preset "${childPreset}" requires the agent-presets roster`)
+  return ctx.tools.schemas(await roster.standingKeyFor(childPreset)).map(schema => schema.name)
 }
 
 function profileGrantJson(grant: ChildProfileGrant): JsonValue {
@@ -473,8 +493,8 @@ export function apply(ctx: Context, config: Config): void {
     disposeTool = ctx.tools.register(defineTool({
       name: toolName,
       description: wording.description + (backgroundEnabled
-        ? ' This tool starts a durable continuable child Session asynchronously by default. This subagent lifecycle is not a generic background job: never pass its Session id to `job_output`, `job_list`, or `job_kill`. When the initial turn settles, the runtime sends the parent a notice containing its outcome and any final assistant message. Use `session_message` with that Session id for later turns and `session_inspect` to read the child state or transcript. Set `mode: sync` only when your next action depends on receiving the initial result.'
-        : ' This tool starts a durable continuable child Session and waits for its initial result. This subagent lifecycle is not a generic background job: never pass its Session id to `job_output`, `job_list`, or `job_kill`. Use `session_message` and `session_inspect` with that Session id.'),
+        ? ' This tool starts a durable continuable child Session asynchronously by default. This subagent lifecycle is not a generic background job: never pass its Session id to `job_output`, `job_list`, or `job_kill`. When the initial turn settles, the runtime sends the parent a notice containing its outcome and any final assistant message. Use `subagent_message` with that Session id to message the child and `subagent_interrupt` to stop its current turn; read its state or transcript with `session_inspect`. Set `mode: sync` only when your next action depends on receiving the initial result.'
+        : ' This tool starts a durable continuable child Session and waits for its initial result. This subagent lifecycle is not a generic background job: never pass its Session id to `job_output`, `job_list`, or `job_kill`. Use `subagent_message` and `subagent_interrupt` with that Session id, and `session_inspect` to read it.'),
       parameters: {
         description: {
           type: 'string',
@@ -490,13 +510,13 @@ export function apply(ctx: Context, config: Config): void {
           type: 'string' as const,
           enum: backgroundEnabled ? ['sync', 'async'] as const : ['sync'] as const,
           description: backgroundEnabled
-            ? 'Whether to wait for the child result (`sync`) or return after accepting its initial turn (`async`). Async returns a durable child Session, not a generic job id; use session controls rather than job tools. Omit to use this tool instance\'s advertised default.'
+            ? 'Whether to wait for the child result (`sync`) or return after accepting its initial turn (`async`). Async returns a durable child Session, not a generic job id; use the subagent tools rather than job tools. Omit to use this tool instance\'s advertised default.'
             : 'This tool instance only waits for the child result (`sync`); asynchronous delegation is disabled for it.',
         },
         ...config.enableChildProfileDefine === true || config.enableChildProfileList === true ? {
-          child_profile_id: {
+          subagent_profile_id: {
             type: 'string' as const,
-            description: 'Optional id from child_profile_list in this parent Agent\'s private Child Profile namespace. This is not an ordinary Agent Profile id.',
+            description: 'Optional id from subagent_profile_list in this parent Agent\'s private subagent profile namespace. This is not an ordinary Agent Profile id.',
           },
         } : {},
       },
@@ -537,7 +557,7 @@ export function apply(ctx: Context, config: Config): void {
       isConcurrencySafe: () => true,
       async execute(args, exec) {
         if ('profile_id' in args) {
-          throw new Error('profile_id was removed; use child_profile_id')
+          throw new Error('profile_id was removed; use subagent_profile_id')
         }
         const parent = exec.agent
         if (!parent) {
@@ -545,11 +565,11 @@ export function apply(ctx: Context, config: Config): void {
           throw new Error('subagent tool requires a calling agent (exec.agent was undefined)')
         }
 
-        const childProfile = args.child_profile_id === undefined
+        const childProfile = args.subagent_profile_id === undefined
           ? undefined
-          : ctx.subagents.getChildProfile(parent, args.child_profile_id)
-        if (args.child_profile_id !== undefined && childProfile === undefined) {
-          throw new Error(`no parent-private child profile named "${args.child_profile_id}"`)
+          : ctx.subagents.getChildProfile(parent, args.subagent_profile_id)
+        if (args.subagent_profile_id !== undefined && childProfile === undefined) {
+          throw new Error(`no parent-private subagent profile named "${args.subagent_profile_id}"`)
         }
         const maxDepth = childProfile?.maxDepth
           ?? (typeof config.maxDepth === 'number' ? config.maxDepth : undefined)
@@ -631,15 +651,15 @@ export function apply(ctx: Context, config: Config): void {
       order: SUBAGENT_SECTION_ORDER,
       text: context => disposeTool === undefined || ctx.tools.get(toolName, context.scope) === undefined
         ? ''
-        : `Use ${toolName} asynchronously by default. Start independent delegations together in one assistant message and continue useful work while they run. This subagent lifecycle is not a generic background job; never pass its Session id to job_output, job_list, or job_kill. The result identifies the durable child Session; use session_message with that session_id for later turns and session_inspect to read its state or transcript. Set \`mode: sync\` only when the next action depends on that subagent's initial result. When an asynchronous run settles, the runtime sends you a notice containing its outcome and any final assistant message.`,
+        : `Use ${toolName} asynchronously by default. Start independent delegations together in one assistant message and continue useful work while they run. This subagent lifecycle is not a generic background job; never pass its Session id to job_output, job_list, or job_kill. The result identifies the durable child Session; message it with subagent_message, stop it with subagent_interrupt, and read it with session_inspect. Set \`mode: sync\` only when the next action depends on that subagent's initial result. When an asynchronous run settles, the runtime sends you a notice containing its outcome and any final assistant message.`,
     })
   }
 
   const profileToolDisposers: Array<() => void> = []
   if (config.enableChildProfileDefine === true) {
     profileToolDisposers.push(ctx.tools.register(defineTool({
-      name: 'child_profile_define',
-      description: 'Define or replace one complete Child Profile in the current parent Agent\'s private in-memory namespace. Omitted capability arrays inherit the full grant shown by child_profile_list; [] grants none. The host rejects capabilities outside that grant. Pass the returned profileId to subagent.child_profile_id.',
+      name: 'subagent_profile_define',
+      description: 'Define or replace one complete subagent profile in the current parent Agent\'s private in-memory namespace. Omitted capability arrays inherit the full grant shown by subagent_profile_list; [] grants none. The host rejects capabilities outside that grant. Pass the returned profileId to subagent.subagent_profile_id.',
       parameters: profileParameters(),
       output: {
         schema: { type: 'json' as const },
@@ -647,8 +667,8 @@ export function apply(ctx: Context, config: Config): void {
       },
       isConcurrencySafe: () => true,
       async execute(args, exec) {
-        if (!exec.agent) throw new Error('child_profile_define requires a calling agent')
-        const defaults = ensureParentProfileGrant(ctx, exec.agent, config)
+        if (!exec.agent) throw new Error('subagent_profile_define requires a calling agent')
+        const defaults = await ensureParentProfileGrant(ctx, exec.agent, config)
         return await Promise.resolve(profileJson(
           ctx.subagents.defineChildProfile(exec.agent, profileSpecFromArgs(args, defaults)),
         ))
@@ -657,8 +677,8 @@ export function apply(ctx: Context, config: Config): void {
   }
   if (config.enableChildProfileList === true) {
     profileToolDisposers.push(ctx.tools.register(defineTool({
-      name: 'child_profile_list',
-      description: 'Show the current parent Agent\'s available Child Profile grant and defined profile revisions. Profile definitions last for this live parent Agent; each started child durably retains its resolved immutable snapshot.',
+      name: 'subagent_profile_list',
+      description: 'Show the current parent Agent\'s available subagent profile grant and defined profile revisions. Profile definitions last for this live parent Agent; each started child durably retains its resolved immutable snapshot.',
       parameters: {},
       output: {
         schema: {
@@ -673,8 +693,8 @@ export function apply(ctx: Context, config: Config): void {
       },
       isConcurrencySafe: () => true,
       async execute(_args, exec) {
-        if (!exec.agent) throw new Error('child_profile_list requires a calling agent')
-        const grant = ensureParentProfileGrant(ctx, exec.agent, config)
+        if (!exec.agent) throw new Error('subagent_profile_list requires a calling agent')
+        const grant = await ensureParentProfileGrant(ctx, exec.agent, config)
         return await Promise.resolve({
           grant: profileGrantJson(grant),
           profiles: ctx.subagents.listChildProfiles(exec.agent).map(profileJson),

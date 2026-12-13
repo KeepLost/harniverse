@@ -691,7 +691,7 @@ describe('dsh-tool-subagent', () => {
     expect(seen?.maxDepth).toBe(2)
   })
 
-  it('defines a parent-private profile, exposes its grant, and delegates by child_profile_id', async () => {
+  it('defines a parent-private profile, exposes its grant, and delegates by subagent_profile_id', async () => {
     let profileSeen: unknown
     let routeSeen: unknown
     const ctx = await setup({ provider: 'mock', enableChildProfileDefine: true, enableChildProfileList: true }, {
@@ -712,18 +712,18 @@ describe('dsh-tool-subagent', () => {
     })
     const delegationSchema = ctx.tools.schemas().find(schema => schema.name === 'subagent')
     const delegationProperties = (delegationSchema?.parameters as { properties?: Record<string, unknown> }).properties ?? {}
-    expect(Object.keys(delegationProperties).sort()).toEqual(['child_profile_id', 'description', 'mode', 'prompt'])
+    expect(Object.keys(delegationProperties).sort()).toEqual(['description', 'mode', 'prompt', 'subagent_profile_id'])
     expect(delegationProperties).not.toHaveProperty('profile_id')
-    const defineSchema = ctx.tools.schemas().find(schema => schema.name === 'child_profile_define')
-    expect(defineSchema?.parameters).toHaveProperty('properties.child_profile_id')
+    const defineSchema = ctx.tools.schemas().find(schema => schema.name === 'subagent_profile_define')
+    expect(defineSchema?.parameters).toHaveProperty('properties.subagent_profile_id')
     expect(defineSchema?.parameters).not.toHaveProperty('properties.profile_id')
     const defined = await ctx.tools.execute({
       signal: testToolSignal,
       callId: CallId('profile-define'),
-      name: 'child_profile_define',
+      name: 'subagent_profile_define',
       agent: parent,
       arguments: {
-        child_profile_id: 'reviewer',
+        subagent_profile_id: 'reviewer',
         harness_id: 'mock',
         model_route_id: 'safe',
         tools: ['read'],
@@ -733,7 +733,7 @@ describe('dsh-tool-subagent', () => {
     const delegated = await callSubagent(ctx, {
       description: 'profiled task',
       prompt: 'read the repository',
-      child_profile_id: 'reviewer',
+      subagent_profile_id: 'reviewer',
     }, { agent: parent })
     expect(delegated.isError).toBe(false)
     expect(profileSeen).toMatchObject({ profileId: 'reviewer', revision: 1, harnessId: 'mock', modelRouteId: 'safe' })
@@ -741,7 +741,7 @@ describe('dsh-tool-subagent', () => {
     const listed = await ctx.tools.execute({
       signal: testToolSignal,
       callId: CallId('profile-list'),
-      name: 'child_profile_list',
+      name: 'subagent_profile_list',
       agent: parent,
       arguments: {},
     })
@@ -775,7 +775,7 @@ describe('dsh-tool-subagent', () => {
     })
 
     expect(result.isError).toBe(true)
-    expect(text(result)).toContain('profile_id was removed; use child_profile_id')
+    expect(text(result)).toContain('profile_id was removed; use subagent_profile_id')
     expect(starts).toBe(0)
   })
 
@@ -783,8 +783,8 @@ describe('dsh-tool-subagent', () => {
     const ctx = await setup({ provider: 'mock', enableChildProfileList: true })
     const names = ctx.tools.schemas().map(schema => schema.name)
 
-    expect(names).toContain('child_profile_list')
-    expect(names).not.toContain('child_profile_define')
+    expect(names).toContain('subagent_profile_list')
+    expect(names).not.toContain('subagent_profile_define')
   })
 
   it('binds a default parent grant when Profile management is enabled', async () => {
@@ -799,13 +799,13 @@ describe('dsh-tool-subagent', () => {
     const defined = await ctx.tools.execute({
       signal: testToolSignal,
       callId: CallId('profile-default-define'),
-      name: 'child_profile_define',
+      name: 'subagent_profile_define',
       agent: parent,
-      arguments: { child_profile_id: 'default-reviewer' },
+      arguments: { subagent_profile_id: 'default-reviewer' },
     })
     expect(defined.isError, text(defined)).toBe(false)
     const delegated = await callSubagent(ctx, {
-      description: 'default profile task', prompt: 'use the default route', child_profile_id: 'default-reviewer',
+      description: 'default profile task', prompt: 'use the default route', subagent_profile_id: 'default-reviewer',
     }, { agent: parent })
     expect(delegated.isError).toBe(false)
   })
@@ -948,8 +948,8 @@ describe('dsh-tool-subagent continuable background mode', () => {
     expect(schema.description).toContain('not a generic background job')
     expect(schema.description).toContain('job_output')
     expect(schema.description).toContain('job_kill')
-    expect(schema.description).toContain('session_message')
-    expect(schema.description).not.toContain('`send_message`')
+    expect(schema.description).toContain('subagent_message')
+    expect(schema.description).not.toContain('`session_message`')
     expect(schema.description).toContain('starts a durable continuable child Session asynchronously by default')
     expect(schema.description).not.toContain('never poll or wait on it')
     const properties = (schema.parameters as {
@@ -959,7 +959,7 @@ describe('dsh-tool-subagent continuable background mode', () => {
     const assembly = await ctx.systemPrompt.assemble(assembleContextFor(parent))
     const guidance = assembly.sections.find(section => section.name === 'tool:subagent')
     expect(guidance?.text).toContain('Use subagent asynchronously by default')
-    expect(guidance?.text).toContain('use session_message with that session_id')
+    expect(guidance?.text).toContain('message it with subagent_message')
     expect(guidance?.text).toContain('session_inspect')
     expect(guidance?.text).toContain('runtime sends you a notice containing its outcome')
 
@@ -977,7 +977,7 @@ describe('dsh-tool-subagent continuable background mode', () => {
     const childId = receipt.sessionId
     if (typeof childId !== 'string') throw new Error('expected durable child session id')
     expect(text(started)).toContain(`Started async subagent session ${childId}`)
-    expect(text(started)).toContain(`session_message with session_id "${childId}"`)
+    expect(text(started)).toContain(`subagent_message with subagent_id "${childId}"`)
     // No generic job registry is involved in a subagent invocation.
     expect(ctx.get('jobs')).toBeUndefined()
 
@@ -1027,8 +1027,8 @@ describe('dsh-tool-subagent continuable background mode', () => {
     if (result.isError) throw new Error('expected foreground subagent success')
     expect(result.value).toMatchObject({ mode: 'sync' })
     expect(text(result)).toContain('Subagent session ')
-    expect(text(result)).toContain('Use session_message with session_id')
-    expect(text(result)).toContain('session_inspect with the same session_id')
+    expect(text(result)).toContain('Use subagent_message with subagent_id')
+    expect(text(result)).toContain('session_inspect with session_id')
     expect(text(result)).toContain('continuable answer')
     expect(ctx.get('jobs')).toBeUndefined()
   })

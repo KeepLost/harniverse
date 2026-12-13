@@ -95,6 +95,6 @@ describe('dsh-tool-subagent continuable delegation outcomes', () => {
     expect(result.isError).toBe(false)
     expect(result.isError ? undefined : result.value).toMatchObject({ mode: 'sync' })
     expect(text(result)).toContain('foreground answer')
-    expect(text(result)).toContain('Use session_message with session_id')
+    expect(text(result)).toContain('Use subagent_message with subagent_id')
   })
 })

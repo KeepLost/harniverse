@@ -490,6 +490,32 @@ describe('SubagentRuntime.followup residency routing', () => {
     expect(userTexts(loaded.events)).toEqual(['child task', 'first follow-up', 'second follow-up'])
   })
 
+  it('delivers a next-step follow-up into the working child\'s open turn', async () => {
+    const releaseFirst = Promise.withResolvers<undefined>()
+    const adapter = new GatedAdapter([
+      { chunks: textResponse('first'), gate: releaseFirst.promise },
+      { chunks: textResponse('steered') },
+    ])
+    const { ctx, parent } = await setupWith(adapter)
+    const started = await ctx.subagents.startContinuable(startSpec(parent))
+    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
+    expect(ctx.agents.get(started.childId)?.status).toBe('running')
+
+    await ctx.subagents.followup(parent, started.childId, message('change course'), {
+      source: { kind: 'user' },
+      signal: testSignal,
+      delivery: 'next-step',
+    })
+    releaseFirst.resolve(undefined)
+    await waitNoActivation(ctx, started.childId)
+
+    // One turn: the message joined the open turn at its next step and the model read it there.
+    const loaded = await ctx.sessionPersistence.load(started.childId)
+    expect(loaded.events.filter(event => event.type === 'turn/start')).toHaveLength(1)
+    expect(userTexts(loaded.events)).toEqual(['child task', 'change course'])
+    expect(JSON.stringify(adapter.requests[1])).toContain('change course')
+  })
+
   it('cold-resumes a settled child into a new Activation', async () => {
     const { ctx, parent } = await setup([textResponse('first'), textResponse('after resume')])
     const started = await ctx.subagents.startContinuable(startSpec(parent))
