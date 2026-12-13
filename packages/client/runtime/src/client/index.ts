@@ -177,9 +177,15 @@ declare module '@deepseek-ai/cordis' {
      * @mode emit
      */
     'connection/reset'(): void
-    /** Startup's Session/Workspace baseline and selected history reads have settled. */
+    /**
+     * Startup's Session/Workspace baseline and selected history reads have settled.
+     * @mode emit
+     */
     'runtime/startup-core-settled'(): void
-    /** The restored or selected Session's first history request has settled. */
+    /**
+     * The restored or selected Session's first history request has settled.
+     * @mode emit
+     */
     'runtime/session-history-settled'(): void
   }
   interface Context {

@@ -8402,7 +8402,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SubagentFollowupOptions',
-    declaration: 'export interface SubagentFollowupOptions {\n    readonly source: MessageSource;\n    readonly signal: AbortSignal;\n}',
+    declaration: 'export interface SubagentFollowupOptions {\n    readonly source: MessageSource;\n    readonly signal: AbortSignal;\n    readonly delivery?: \'next-step\' | \'next-turn\';\n}',
   },
   {
     name: 'SubagentInterruptAuthority',
@@ -9230,6 +9230,7 @@ export const INHERITED_CTX_API: readonly InheritedApiEntry[] = [
 
 function referencedTypeClosure(seeds: readonly string[]): TypeApiEntry[] {
   const included = new Set<string>()
+  const closure: TypeApiEntry[] = []
   let frontier = [...seeds]
   while (frontier.length > 0) {
     const next: string[] = []
@@ -9238,11 +9239,32 @@ function referencedTypeClosure(seeds: readonly string[]): TypeApiEntry[] {
       const pattern = new RegExp(`\\b${entry.name}\\b`)
       if (!frontier.some(text => pattern.test(text))) continue
       included.add(entry.name)
+      closure.push(entry)
       next.push(entry.declaration)
     }
     frontier = next
   }
-  return TYPE_API.filter(entry => included.has(entry.name))
+  return closure
+}
+
+/** Byte ceiling for the referenced types one exact contract carries. */
+const REFERENCED_TYPES_MAX_BYTES = 16384
+
+/**
+ * Bound one type closure at the byte ceiling, keeping inclusion order: direct references first.
+ * @param closure - referenced types in inclusion order.
+ * @returns the types that fit, and the names of those left out.
+ */
+function boundTypeClosure(closure: readonly TypeApiEntry[]): { referencedTypes: TypeApiEntry[]; omittedTypes: string[] } {
+  const referencedTypes: TypeApiEntry[] = []
+  const omittedTypes: string[] = []
+  let bytes = 0
+  for (const entry of closure) {
+    bytes += entry.name.length + entry.declaration.length
+    if (bytes > REFERENCED_TYPES_MAX_BYTES) omittedTypes.push(entry.name)
+    else referencedTypes.push(entry)
+  }
+  return { referencedTypes, omittedTypes }
 }
 
 function contextProperty(key: string): string {
@@ -9253,7 +9275,8 @@ function contextProperty(key: string): string {
  * Project the Service Catalog as a compact directory or one exact coding contract.
  * @param key - exact Service key; omit it to list all Services and method signatures.
  * @param services - platform-specific visible Service entries.
- * @returns compact navigation data or one detailed Service with its referenced type closure.
+ * @returns compact navigation data or one detailed Service with its referenced type closure,
+ *   bounded by REFERENCED_TYPES_MAX_BYTES; when that cut anything, `omittedTypes` names the types left out.
  */
 export function queryServiceApi(key?: string, services: readonly ServiceApiEntry[] = SERVICE_API): object {
   if (key === undefined) {
@@ -9268,6 +9291,7 @@ export function queryServiceApi(key?: string, services: readonly ServiceApiEntry
   }
   const service = services.find(candidate => candidate.key === key)
   if (service === undefined) throw new Error(`no catalogued Service named "${key}"`)
+  const types = boundTypeClosure(referencedTypeClosure(service.methods.map(method => method.signature)))
   return {
     mode: 'service',
     service: {
@@ -9279,7 +9303,8 @@ export function queryServiceApi(key?: string, services: readonly ServiceApiEntry
       },
       methods: service.methods,
     },
-    referencedTypes: referencedTypeClosure(service.methods.map(method => method.signature)),
+    referencedTypes: types.referencedTypes,
+    ...types.omittedTypes.length === 0 ? {} : { omittedTypes: types.omittedTypes },
   }
 }
 
@@ -9287,7 +9312,8 @@ export function queryServiceApi(key?: string, services: readonly ServiceApiEntry
  * Project the Event Catalog as a compact directory or one exact listener contract.
  * @param name - exact Event name; omit it to list all Events and listener signatures.
  * @param events - platform-specific visible Event entries.
- * @returns compact navigation data or one detailed Event with its referenced type closure.
+ * @returns compact navigation data or one detailed Event with its referenced type closure,
+ *   bounded by REFERENCED_TYPES_MAX_BYTES; when that cut anything, `omittedTypes` names the types left out.
  */
 export function queryEventApi(name?: string, events: readonly EventApiEntry[] = EVENT_API): object {
   if (name === undefined) {
@@ -9303,6 +9329,7 @@ export function queryEventApi(name?: string, events: readonly EventApiEntry[] = 
   }
   const event = events.find(candidate => candidate.name === name)
   if (event === undefined) throw new Error(`no catalogued Event named "${name}"`)
+  const types = boundTypeClosure(referencedTypeClosure([event.signature]))
   return {
     mode: 'event',
     event: {
@@ -9312,7 +9339,23 @@ export function queryEventApi(name?: string, events: readonly EventApiEntry[] = 
       signature: event.signature,
       parameters: event.parameters,
     },
-    referencedTypes: referencedTypeClosure([event.signature]),
+    referencedTypes: types.referencedTypes,
+    ...types.omittedTypes.length === 0 ? {} : { omittedTypes: types.omittedTypes },
+  }
+}
+
+/**
+ * Project one exact type declaration by name, for a type an exact contract left in `omittedTypes`.
+ * @param name - exact type name.
+ * @param types - platform-specific visible type entries.
+ * @returns the named type with its declaration.
+ */
+export function queryTypeApi(name: string, types: readonly TypeApiEntry[] = TYPE_API): object {
+  const type = types.find(candidate => candidate.name === name)
+  if (type === undefined) throw new Error(`no catalogued type named "${name}"`)
+  return {
+    mode: 'type',
+    type: { name: type.name, declaration: type.declaration },
   }
 }
 /* jscpd:ignore-end */

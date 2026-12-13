@@ -54,7 +54,10 @@ import './base.css'
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
-    /** Runtime signal that startup's core Session/Workspace reads have settled. */
+    /**
+     * Runtime signal that startup's core Session/Workspace reads have settled.
+     * @mode emit
+     */
     'runtime/startup-core-settled'(): void
   }
 }

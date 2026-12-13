@@ -531,8 +531,8 @@ export class WorkspaceAnalyzer {
         && subpath !== './client/typert'
         && subpath !== './remote'
         && !target.endsWith('.json'))
-      .map(([, target]) => sourcePathForExport(registration.root, target))
-      .filter(existsSync)
+      .map(([, target]) => existingExportSource(registration.root, target))
+      .filter((path): path is string => path !== undefined)
   }
 
   private registrationHasSurface(registration: PackageRegistration): boolean {
@@ -748,7 +748,7 @@ class FaceAnalyzer {
         // Data exports (bundle patch lists, JSON manifests) carry no TypeScript API.
         || target.endsWith('.json') || target.endsWith('.yml') || target.endsWith('.yaml')) continue
       const sourcePath = sourcePathForExport(registration.root, target)
-      const sourceFile = this.sourceFiles.get(realPath(sourcePath))
+      const sourceFile = this.exportSourceFile(sourcePath)
       if (sourceFile === undefined) {
         throw new TypertAnalysisError(
           `typert(${this.face}): ${registration.name} export ${subpath} resolves to missing source ${sourcePath}`,
@@ -817,7 +817,7 @@ class FaceAnalyzer {
           }))
         for (const exported of exports) {
           if (!publicSymbols.has(exported.symbol)) continue
-          const name = this.packageExportName(module, exported.symbol, toFace, exported.requestedName)
+          const name = this.packageExportName(module, exported.symbol, toFace, exported.requestedName, statement.moduleSpecifier)
           if (name === undefined) {
             this.fail(
               exported.site,
@@ -1809,7 +1809,7 @@ class FaceAnalyzer {
     for (const [subpath, target] of packageExportTargets(registration.manifest)) {
       if (subpath === '.' || subpath === './package.json' || subpath === './typert'
         || subpath === './client/typert' || subpath === './remote' || target.includes('*')) continue
-      const sourceFile = this.sourceFiles.get(realPath(sourcePathForExport(registration.root, target)))
+      const sourceFile = this.exportSourceFile(sourcePathForExport(registration.root, target))
       if (sourceFile === undefined) continue
       const moduleSymbol = this.checker.getSymbolAtLocation(sourceFile)
       if (moduleSymbol === undefined) continue
@@ -2477,19 +2477,34 @@ class FaceAnalyzer {
     this.crossFaceLinks.set(key, link)
   }
 
+  /**
+   * The in-program source file of one package export target.
+   * @param sourcePath - the `.ts` source path behind the target.
+   * @returns that file, its `.tsx` twin, or `undefined` when the face loads neither.
+   */
+  private exportSourceFile(sourcePath: string): ts.SourceFile | undefined {
+    const path = realPath(sourcePath)
+    return this.sourceFiles.get(path) ?? this.sourceFiles.get(path.replace(/\.ts$/, '.tsx'))
+  }
+
   private packageExportName(
     module: ModuleIdentity,
     symbol: ts.Symbol,
     face: TypertFace,
     requestedName: string,
+    reexport?: ts.StringLiteral,
   ): string | undefined {
     const registration = this.allRegistrations.find(candidate =>
       candidate.face === face && candidate.name === module.package) as PackageRegistration
     const target = packageExportTargets(registration.manifest)
       .find(([subpath]) => subpath === module.subpath)?.[1]
     if (target === undefined) return undefined
-    const sourceFile = this.sourceFiles.get(realPath(sourcePathForExport(registration.root, target))) as ts.SourceFile
-    const moduleSymbol = this.checker.getSymbolAtLocation(sourceFile) as ts.Symbol
+    const sourceFile = this.exportSourceFile(sourcePathForExport(registration.root, target))
+    // A target this face loads without listing it among its own package files
+    // is read through the re-export that named it.
+    const moduleSymbol = this.checker.getSymbolAtLocation((sourceFile ?? reexport) as ts.Node)
+    // An unresolved target has no module symbol.
+    if (moduleSymbol === undefined) return undefined
     const exported = this.checker.getExportsOfModule(moduleSymbol)
       .find(candidate => candidate.name === requestedName && this.resolveSymbol(candidate) === symbol)
     return exported?.name
@@ -2737,6 +2752,19 @@ function sourcePathForExport(packageRoot: string, target: string): string {
     return resolve(packageRoot, 'src', normalized.slice('lib/'.length).replace(/\.(?:mjs|cjs|js|d\.ts)$/, '.ts'))
   }
   return resolve(packageRoot, normalized)
+}
+
+/**
+ * The on-disk source of one package export target.
+ * @param packageRoot - absolute package directory.
+ * @param target - the export's built target path.
+ * @returns the `.ts` source, its `.tsx` twin, or `undefined` when neither exists.
+ */
+function existingExportSource(packageRoot: string, target: string): string | undefined {
+  const source = sourcePathForExport(packageRoot, target)
+  if (existsSync(source)) return source
+  const twin = source.replace(/\.ts$/, '.tsx')
+  return twin !== source && existsSync(twin) ? twin : undefined
 }
 
 function preferredDeclaration(symbol: ts.Symbol): ts.Declaration | undefined {

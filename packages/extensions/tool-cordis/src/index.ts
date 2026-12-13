@@ -69,7 +69,8 @@ export function apply(ctx: Context): void {
       + 'remains pending until a page answers or the Tool is cancelled. This Tool cannot invoke business Service '
       + 'methods or modify the runtime. For Service.listService and Event.listEvents, query without input to navigate '
       + 'the compact signature directory, then query the exact service or event for its structured contract and '
-      + 'referenced types. For Slots.listSubTree, query without root to navigate the compact tree, then query the '
+      + 'referenced types; an exact contract carries at most 16384 bytes of referenced types and names the rest in '
+      + 'omittedTypes, each read with Service.getType. For Slots.listSubTree, query without root to navigate the compact tree, then query the '
       + 'exact root for its complete registration contract and props.',
     parameters: {
       platform: { type: 'string', required: true, enum: ['host', 'client'], description: 'Runtime platform that owns the Provider.' },

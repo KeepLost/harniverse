@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/extensions/tool-cordis/README.md
-README.md: d29296121bdb94c78c5d2abd9ebf7d5e86a3c529
-README.zh.md: 48270acd85c7427fc1fdf77ffd1768edcceb8114
+README.md: ccc973c8bfec6c10a8677ae6395408465f0fe51c
+README.zh.md: 6702d9444a416dbcf5beaebc47a021a06c3cdd1d
