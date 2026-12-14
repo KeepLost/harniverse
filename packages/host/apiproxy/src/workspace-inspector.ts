@@ -3,7 +3,7 @@ import { readRipgrepLines, spawnRipgrep } from '@deepseek-ai/dsh-util-ripgrep'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import { constants, type Dirent, type Stats } from 'node:fs'
 import { open, opendir, realpath, stat, type FileHandle } from 'node:fs/promises'
-import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { hostPriors, sniffAndDecode, utf8BoundaryEnd } from '@deepseek-ai/dsh-fs-codec'
 import { WORKSPACE_SEARCH_DEFAULT_EXCLUDES } from './api/workspace-glob.ts'
 
@@ -419,7 +419,8 @@ function entryKind(entry: { isFile(): boolean; isDirectory(): boolean; isSymboli
  * @param signal - caller cancellation signal.
  * @param guard - stall watchdog and breaker; defaults to the shared instance.
  * @returns the bounded, directory-first immediate children, each addressed
- *   under the requested path.
+ *   under the requested directory: `/`-joined below a relative one, joined
+ *   with the Host separator below an absolute one.
  */
 export async function listWorkspaceFiles(
   root: string,
@@ -437,7 +438,9 @@ export async function listWorkspaceFiles(
     })
     const entries = result.entries.map(entry => ({
       name: entry.name,
-      path: path === '.' || path === '' ? entry.name : `${path.replace(/\/$/u, '')}/${entry.name}`,
+      path: path === '.' || path === ''
+        ? entry.name
+        : isAbsolute(path) ? join(path, entry.name) : `${path.replace(/\/$/u, '')}/${entry.name}`,
       kind: entryKind(entry),
     }))
     return { path, entries, truncated: result.truncated }

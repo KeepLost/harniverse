@@ -10,8 +10,9 @@ export const WORKSPACE_GLOB_PATTERN_LIMIT = 200
 export interface WorkspaceFileEntry {
   name: string
   /**
-   * The requested directory's spelling plus the name: forward slashes under a
-   * workspace-relative directory, the absolute path under an absolute one.
+   * The requested directory's spelling plus the name: `/`-joined under a
+   * workspace-relative directory, joined with the Host separator under an
+   * absolute one.
    */
   path: string
   kind: 'file' | 'directory' | 'symlink' | 'other'
