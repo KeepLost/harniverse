@@ -459,15 +459,28 @@ describe('workspace file inspection', () => {
     ))
     expect(binary).toMatchObject({ dataBase64: 'AAEC', mediaType: 'image/png', bytes: 3 })
 
-    const escaped = await api.workspaceFiles.read(
+    // A path the Workspace does not contain is read where it lies: through
+    // a symbolic link inside the Workspace, or by its absolute path.
+    const throughLink = expectOk(await api.workspaceFiles.read(
       request({ workspaceId: workspace.workspaceId, path: 'escape/secret.txt' }),
       new AbortController().signal,
+    ))
+    expect(throughLink).toMatchObject({ path: 'escape/secret.txt', content: 'outside' })
+    const absolute = expectOk(await api.workspaceFiles.read(
+      request({ workspaceId: workspace.workspaceId, path: join(outside, 'secret.txt') }),
+      new AbortController().signal,
+    ))
+    expect(absolute).toMatchObject({ path: join(outside, 'secret.txt'), content: 'outside' })
+
+    const invalid = await api.workspaceFiles.read(
+      request({ workspaceId: workspace.workspaceId, path: '/etc/\0passwd' }),
+      new AbortController().signal,
     )
-    expect(escaped.result).toMatchObject({
+    expect(invalid.result).toMatchObject({
       ok: false,
       error: {
         code: 'workspace-path-invalid',
-        details: { workspaceId: workspace.workspaceId, path: 'escape/secret.txt' },
+        details: { workspaceId: workspace.workspaceId, path: '/etc/\0passwd' },
       },
     })
 

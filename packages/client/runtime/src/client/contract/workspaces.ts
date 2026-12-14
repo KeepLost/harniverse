@@ -96,9 +96,10 @@ export interface IWorkspaces {
    */
   openPath(path: string): Promise<void>
   /**
-   * List one lazy-loaded directory level inside a registered Workspace.
-   * @param workspaceId - the Workspace whose directory is listed.
-   * @param path - Workspace-relative directory; absent lists the Workspace root.
+   * List one lazy-loaded directory level: an absolute path is taken as
+   * written, anything else is relative to the Workspace root.
+   * @param workspaceId - the Workspace whose id keys the request.
+   * @param path - directory to list; absent lists the Workspace root.
    * @param signal - aborts the wire request when the caller supersedes it.
    * @returns the listed path, its entries, and whether the listing was truncated.
    */
@@ -126,11 +127,11 @@ export interface IWorkspaces {
     truncated: boolean
   }>
   /**
-   * Read one text file inside a registered Workspace, decoded as UTF-8 or the
-   * host-locale legacy prior; `encoding` re-opens it with an explicit
-   * iconv-lite encoding name (the "reopen with encoding" action).
-   * @param workspaceId - the Workspace holding the file.
-   * @param path - Workspace-relative file path.
+   * Read one text file, decoded as UTF-8 or the host-locale legacy prior;
+   * `encoding` re-opens it with an explicit iconv-lite encoding name (the
+   * "reopen with encoding" action).
+   * @param workspaceId - the Workspace whose id keys the request.
+   * @param path - absolute file path, or one relative to the Workspace root.
    * @param opts - `encoding` re-opens the file with that explicit encoding.
    * @param signal - aborts the wire request when the caller supersedes it.
    * @returns the decoded content with the encoding facts used to read it.
@@ -157,9 +158,9 @@ export interface IWorkspaces {
    */
   watchFiles?: WorkspaceFileWatch
   /**
-   * Read one complete, bounded image or PDF inside a registered Workspace.
-   * @param workspaceId - the Workspace holding the file.
-   * @param path - Workspace-relative file path.
+   * Read one complete, bounded image or PDF.
+   * @param workspaceId - the Workspace whose id keys the request.
+   * @param path - absolute file path, or one relative to the Workspace root.
    * @param signal - aborts the wire request when the caller supersedes it.
    * @returns the file's path, base64 bytes, media type, and size.
    */
@@ -170,11 +171,11 @@ export interface IWorkspaces {
     bytes: number
   }>
   /**
-   * Stat one regular file inside a registered Workspace: canonical absolute
-   * path (symlinks resolved), opaque freshness token, and size. The
-   * original-file menu surface decides availability without reading content.
-   * @param workspaceId - registered Workspace whose root contains the file.
-   * @param path - Workspace-relative file path.
+   * Stat one regular file: canonical absolute path (symlinks resolved),
+   * opaque freshness token, and size. The original-file menu surface decides
+   * availability without reading content.
+   * @param workspaceId - the Workspace whose id keys the request.
+   * @param path - absolute file path, or one relative to the Workspace root.
    * @param signal - propagates caller cancellation.
    * @returns identity, freshness token, and size; throws typed failures.
    */
@@ -187,8 +188,8 @@ export interface IWorkspaces {
    * Read one raw byte window of any regular file as base64 (no media-type
    * verdict); an omitted window reads the complete file under the shared
    * binary cap. The original-file menu surface streams originals through this.
-   * @param workspaceId - registered Workspace whose root contains the file.
-   * @param path - Workspace-relative file path.
+   * @param workspaceId - the Workspace whose id keys the request.
+   * @param path - absolute file path, or one relative to the Workspace root.
    * @param opts - byte window; omit for the complete file under the cap.
    * @param signal - propagates caller cancellation.
    * @returns the window's path, offset, base64 data, size, and eof marker.

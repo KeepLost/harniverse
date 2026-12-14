@@ -13,7 +13,7 @@ const workspaceFileEntrySchema = z.object({
   kind: z.union([z.literal('file'), z.literal('directory'), z.literal('symlink'), z.literal('other')]),
 }) satisfies z.ZodType<Wire<WorkspaceFileEntry>>
 
-/** Wire validator for one directory-list request. */
+/** Wire validator for one directory-list request; `path` is absolute or relative to the Workspace root. */
 export const workspaceFilesListRequestSchema = z.object({
   workspaceId: workspaceIdSchema,
   path: z.string().optional(),

@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, s
 import { Readable } from 'node:stream'
 import { open, type FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { encodeForWrite } from '@deepseek-ai/dsh-fs-codec'
@@ -81,23 +81,23 @@ describe('workspace file inspection', () => {
     expect(result.truncated).toBe(false)
   })
 
-  it('rejects canonical paths that escape through a symlink', async () => {
+  it('reads through a directory symbolic link to wherever it points', async () => {
     const root = tempWorkspace()
     const outside = tempWorkspace()
     writeFileSync(join(outside, 'secret.txt'), 'outside')
     symlinkSync(outside, join(root, 'escape'), 'dir')
 
     await expect(readWorkspaceFile(root, 'escape/secret.txt', new AbortController().signal))
-      .rejects.toMatchObject({ code: 'workspace-path-invalid' })
+      .resolves.toMatchObject({ path: 'escape/secret.txt', content: 'outside' })
   })
 
-  it('rejects file reads through symbolic links within the workspace', async () => {
+  it('reads a file through its symbolic link', async () => {
     const root = tempWorkspace()
     writeFileSync(join(root, 'target.txt'), 'inside')
     symlinkSync(join(root, 'target.txt'), join(root, 'alias.txt'), 'file')
 
     await expect(readWorkspaceFile(root, 'alias.txt', new AbortController().signal))
-      .rejects.toMatchObject({ code: 'workspace-path-invalid' })
+      .resolves.toMatchObject({ path: 'alias.txt', content: 'inside' })
   })
 
   it.skipIf(process.platform === 'win32')('rejects FIFOs without blocking the Host filesystem pool', async () => {
@@ -371,7 +371,7 @@ describe('workspace file inspection', () => {
     try {
       renameSync(target, join(root, 'original.txt'))
       writeFileSync(target, 'replacement')
-      await expect(openedPathInfo(root, 'target.txt', target, handle, new AbortController().signal, 'file'))
+      await expect(openedPathInfo(root, 'target.txt', target, handle, 'file'))
         .rejects.toMatchObject({ code: 'workspace-path-invalid' })
     } finally {
       await handle.close()
@@ -555,27 +555,82 @@ describe('workspace git inspection', () => {
   })
 })
 
-describe('workspace path containment', () => {
+describe('request path resolution', () => {
   it.each([
-    ['an absolute path', '/etc/passwd'],
-    ['a NUL byte', 'README\0.md'],
-    ['a parent escape', '../outside.txt'],
-    ['a nested parent escape', 'nested/../../outside.txt'],
-  ])('refuses %s before touching the filesystem', async (_label, path) => {
+    ['a relative path', 'README\0.md'],
+    ['an absolute path', '/etc/\0passwd'],
+  ])('refuses %s with a NUL byte before touching the filesystem', async (_label, path) => {
     await expect(readWorkspaceFile(tempWorkspace(), path, new AbortController().signal))
       .rejects.toMatchObject({ code: 'workspace-path-invalid' })
   })
 
-  it('refuses a workspace root that is itself a symbolic link', async () => {
+  it('reads and stats an absolute path wherever it lies on the Host', async () => {
+    const root = tempWorkspace()
+    const outside = tempWorkspace()
+    const target = join(outside, 'secret.txt')
+    writeFileSync(target, 'outside')
+    const signal = new AbortController().signal
+
+    await expect(readWorkspaceFile(root, target, signal)).resolves.toMatchObject({ path: target, content: 'outside' })
+    const stat = await statWorkspaceFile(root, target, signal)
+    expect(stat.absolutePath).toBe(realpathSync(target))
+    expect(stat.bytes).toBe(7)
+    expect(stat.version).not.toBe('')
+    await expect(readWorkspaceFileBytes(root, target, { length: 2 }, signal)).resolves.toMatchObject({
+      path: target, offset: 0, eof: false, bytes: 7,
+    })
+  })
+
+  it('lists an absolute directory and addresses its children absolutely', async () => {
+    const root = tempWorkspace()
+    const outside = tempWorkspace()
+    mkdirSync(join(outside, 'nested'))
+    writeFileSync(join(outside, 'secret.txt'), 'outside')
+
+    await expect(listWorkspaceFiles(root, outside, new AbortController().signal)).resolves.toEqual({
+      path: outside,
+      entries: [
+        { name: 'nested', path: join(outside, 'nested'), kind: 'directory' },
+        { name: 'secret.txt', path: join(outside, 'secret.txt'), kind: 'file' },
+      ],
+      truncated: false,
+    })
+  })
+
+  it('resolves a relative path that climbs out of the Workspace', async () => {
+    const root = tempWorkspace()
+    const name = `outside-${basename(root)}.txt`
+    const outside = join(dirname(root), name)
+    writeFileSync(outside, 'sibling')
+    try {
+      await expect(readWorkspaceFile(root, `../${name}`, new AbortController().signal))
+        .resolves.toMatchObject({ path: `../${name}`, content: 'sibling' })
+    } finally {
+      rmSync(outside)
+    }
+  })
+
+  it('reports a missing absolute path as not found', async () => {
+    await expect(readWorkspaceFile(tempWorkspace(), join(tempWorkspace(), 'absent.txt'), new AbortController().signal))
+      .rejects.toMatchObject({ code: 'workspace-entry-not-found' })
+  })
+
+  it.skipIf(process.platform === 'win32')('refuses a symbolic-link loop', async () => {
+    const root = tempWorkspace()
+    symlinkSync('loop', join(root, 'loop'))
+
+    await expect(readWorkspaceFile(root, 'loop', new AbortController().signal))
+      .rejects.toMatchObject({ code: 'workspace-path-invalid' })
+  })
+
+  it('reads through a registered root that is itself a symbolic link', async () => {
     const real = tempWorkspace()
     const link = join(tempWorkspace(), 'link-root')
     writeFileSync(join(real, 'inside.txt'), 'hello')
     symlinkSync(real, link, 'dir')
 
-    // The registered root must already be canonical; resolving it through a
-    // link would let the link's target move the whole boundary.
     await expect(readWorkspaceFile(link, 'inside.txt', new AbortController().signal))
-      .rejects.toMatchObject({ code: 'workspace-path-invalid' })
+      .resolves.toMatchObject({ path: 'inside.txt', content: 'hello' })
   })
 
   it('reports a missing entry distinctly from an unreadable one', async () => {
@@ -600,13 +655,14 @@ describe('workspace path containment', () => {
       .rejects.toMatchObject({ code: 'workspace-entry-type-invalid' })
   })
 
-  it('refuses a directory listing through a symbolic link', async () => {
+  it('lists a directory through a symbolic link', async () => {
     const root = tempWorkspace()
     mkdirSync(join(root, 'real'))
+    writeFileSync(join(root, 'real', 'inside.txt'), 'x')
     symlinkSync(join(root, 'real'), join(root, 'alias'), 'dir')
 
     await expect(listWorkspaceFiles(root, 'alias', new AbortController().signal))
-      .rejects.toMatchObject({ code: 'workspace-path-invalid' })
+      .resolves.toMatchObject({ path: 'alias', entries: [{ name: 'inside.txt', path: 'alias/inside.txt', kind: 'file' }] })
   })
 
   it('honors cancellation raised while listing a directory', async () => {
@@ -716,7 +772,7 @@ describe('workspace file reading boundaries', () => {
       .rejects.toMatchObject({ code: 'workspace-entry-not-found' })
   })
 
-  it('refuses a binary preview of a directory and of a symbolic link', async () => {
+  it('refuses a binary preview of a directory and serves one through a symbolic link', async () => {
     const root = tempWorkspace()
     mkdirSync(join(root, 'folder.png'))
     writeFileSync(join(root, 'real.png'), 'x')
@@ -725,7 +781,7 @@ describe('workspace file reading boundaries', () => {
     await expect(readWorkspaceBinary(root, 'folder.png', new AbortController().signal))
       .rejects.toMatchObject({ code: 'workspace-entry-type-invalid' })
     await expect(readWorkspaceBinary(root, 'alias.png', new AbortController().signal))
-      .rejects.toMatchObject({ code: 'workspace-path-invalid' })
+      .resolves.toMatchObject({ path: 'alias.png', dataBase64: Buffer.from('x').toString('base64') })
   })
 
   it('serves every allowlisted preview media type', async () => {
@@ -1018,10 +1074,12 @@ describe('workspace git projection', () => {
     expect((await workspaceGitDiff(root, undefined, false, signal)).diff).toContain('+unstaged')
   })
 
-  it('refuses a diff path that escapes the workspace', async () => {
+  it('refuses a diff path that escapes the workspace or is absolute', async () => {
     const root = await repository()
 
     await expect(workspaceGitDiff(root, '../outside.txt', false, new AbortController().signal))
+      .rejects.toMatchObject({ code: 'workspace-path-invalid' })
+    await expect(workspaceGitDiff(root, '/etc/passwd', false, new AbortController().signal))
       .rejects.toMatchObject({ code: 'workspace-path-invalid' })
   })
 
