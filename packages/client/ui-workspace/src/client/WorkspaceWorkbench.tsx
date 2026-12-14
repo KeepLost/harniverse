@@ -834,10 +834,7 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
     if (tabs === undefined) return
     for (const tab of tabs) {
       if (!tab.id.startsWith('file:')) continue
-      if (directoryPath !== undefined) {
-        const separator = tab.path.lastIndexOf('/')
-        if ((separator === -1 ? '' : tab.path.slice(0, separator)) !== directoryPath) continue
-      }
+      if (directoryPath !== undefined && parentDirectory(tab.path) !== directoryPath) continue
       rereadTab(tab)
     }
   }, [account?.tabs, rereadTab])

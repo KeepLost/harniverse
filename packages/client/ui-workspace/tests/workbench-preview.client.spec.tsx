@@ -105,6 +105,28 @@ describe('WorkbenchPreview frame focus fence', () => {
   })
 })
 
+describe('WorkbenchPreview edit eligibility', () => {
+  const seat = {
+    workspaceId: 'ws', render: () => <div data-editor-occupant>editor</div>,
+    isDirty: () => false, onDirtyChange: vi.fn(), onSaved: vi.fn(), onRequestClose: vi.fn(),
+  }
+  const notes = { id: 'file:notes.md', path: 'notes.md', title: 'notes.md', kind: 'text' as const, loading: false, content: 'x' }
+
+  it('offers the Preview / Edit toggle to a document inside the Workspace and withholds it from an absolute path', () => {
+    const inside = render(
+      <WorkbenchPreview {...previewProps({ tabs: [notes], activeTabId: notes.id, editor: seat, onModeChange: vi.fn() })} />,
+    )
+    expect(inside.getByRole('button', { name: '编辑' })).toBeTruthy()
+    inside.unmount()
+    const outside = { ...notes, id: 'file:/elsewhere/notes.md', path: '/elsewhere/notes.md' }
+    const readOnly = render(
+      <WorkbenchPreview {...previewProps({ tabs: [outside], activeTabId: outside.id, editor: seat, onModeChange: vi.fn() })} />,
+    )
+    expect(readOnly.queryByRole('button', { name: '编辑' })).toBeNull()
+    expect(readOnly.container.querySelector('[data-editor-occupant]')).toBeNull()
+  })
+})
+
 describe('WorkbenchPreview workbench toggle', () => {
   it('seats a pressed toggle beside the tab strip and reports the toggles', () => {
     const onToggleWorkbench = vi.fn()

@@ -32,6 +32,7 @@ import type {
 import { createWorkspaceViewStore, createWorkspaceWorkbenchStore } from './stores.ts'
 import { accountingWorkspace } from './workbench-account.ts'
 import { documentPath } from './document-path.ts'
+import { isAbsolutePath } from './workbench-tab.ts'
 import { WorkspaceBrowser } from './WorkspaceBrowser.tsx'
 import { WorkspacePicker } from './WorkspacePicker.tsx'
 import { en, zh, type WorkspaceKey } from './locales.ts'
@@ -83,7 +84,9 @@ type EntryTargetValue = Pick<ContextMenuTargetMap['file'], 'sessionId' | 'path'>
 /**
  * Register the file and the directory context menus: rename (handed to the
  * tree through the rename-request source), copy relative path, and copy the
- * absolute path. The menu capability is an optional edge — a composition
+ * absolute path. An entry outside the Workspace, addressed by its absolute
+ * path, keeps only the copy: writes stay inside the Workspace and it has no
+ * relative spelling. The menu capability is an optional edge — a composition
  * without the context-menu plugin keeps the tree, minus the menus.
  * @param ctx - client root context.
  * @param renameRequest - the source the tree reads a rename request from.
@@ -94,15 +97,15 @@ function registerEntryMenus(ctx: ClientContext, renameRequest: Pick<RenameReques
     const actions = (kind: 'file' | 'directory') => ({ sessionId, path }: EntryTargetValue): MenuAction[] => [
       // The Host refuses a rename that crosses the repository metadata
       // directory, so the action is not offered there.
-      ...(path.split('/').includes('.git')
+      ...(isAbsolutePath(path) || path.split('/').includes('.git')
         ? []
         : [{ id: 'rename', label: t('workbench.rename'), run: () => { renameRequest.set({ path, kind }) } }]),
-      {
+      ...(isAbsolutePath(path) ? [] : [{
         id: 'copyRelativePath',
         label: t('workbench.copyRelativePath'),
         failureLabel: t('workbench.copyPathFailed'),
         run: () => copyToClipboard(child, t('workbench.copiedPath'), path),
-      },
+      }]),
       {
         id: 'copyPath',
         label: t('workbench.copyPath'),
@@ -125,12 +128,13 @@ function registerEntryMenus(ctx: ClientContext, renameRequest: Pick<RenameReques
 }
 
 /**
- * Build the `chatDocumentOpener` service: it places a file of the current
- * Session's Workspace on the tree's request channel, and the tree opens it
- * exactly as a tree click would. The tree consumes the request, so the
- * workbench opens while the tree is away; the service declines — leaving the
- * file to the requester — when no Workspace accounts the Session or the file
- * lies outside it.
+ * Build the `chatDocumentOpener` service: it places a file the conversation
+ * names on the tree's request channel — by its Workspace-relative path inside
+ * the current Session's Workspace, by its absolute path anywhere else — and
+ * the tree opens it exactly as a tree click would. The tree consumes the
+ * request, so the workbench opens while the tree is away; the service
+ * declines — leaving the file to the requester — when no Workspace accounts
+ * for the Session or the path names the Workspace root itself.
  * @param ctx - client root context.
  * @param documentRequest - the source the tree reads a document request from.
  * @returns the service and the presence report the tree's entry injects.

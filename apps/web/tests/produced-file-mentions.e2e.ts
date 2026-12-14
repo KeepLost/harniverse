@@ -3,9 +3,11 @@
 // file three ways: by unique basename (links), ambiguously (stays inert), and
 // as a file the turn never touched (stays inert). Package tests cover the
 // resolver in isolation; only the assembled application shows a real write's
-// locations reaching the prose as an opener, and the mention opening the
-// workbench's document view through the real Host read.
-import { mkdir, writeFile } from 'node:fs/promises'
+// locations reaching the prose as an opener, the mention opening the
+// workbench's document view through the real Host read, and a file written
+// outside the Workspace opening there too, read-only.
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { Browser, Page } from 'playwright'
 import { chromium } from 'playwright'
@@ -27,11 +29,16 @@ function text(value: string): { type: 'text'; text: string }[] {
   return [{ type: 'text', text: value }]
 }
 
-/** The files the built turn writes; `notes.md` is named in prose but never written. */
+/** The files the built turn writes inside the Workspace; `notes.md` is named in prose but never written. */
 const WRITES = ['site/report.html', 'a/style.css', 'b/style.css']
+/** The basename of the file the built turn writes outside the Workspace. */
+const OUTSIDE_NAME = 'external-notes.md'
 
-/** Build a settled write turn whose closing prose mentions files in inline code. */
-function mentionFixture(): string {
+/**
+ * Build a settled write turn whose closing prose mentions files in inline code.
+ * @param outside - absolute path of the file written outside the Workspace.
+ */
+function mentionFixture(outside: string): string {
   const session = Session.create(SessionId('produced-file-mentions-source'))
   const eventTimeOrigin = new Date().setHours(12, 0, 0, 0)
   session.append('turn/start', { turn: 1 })
@@ -45,7 +52,7 @@ function mentionFixture(): string {
     source: { kind: 'fallback' },
   })
   session.append('step/start', { turn: 1, step: 1 })
-  const calls = WRITES.map((path, index) => ({
+  const calls = [...WRITES, outside].map((path, index) => ({
     path,
     callId: CallId(`file-mention-${String(index)}`),
     args: JSON.stringify({ file_path: path, content: `content of ${path}\n` }),
@@ -89,7 +96,7 @@ function mentionFixture(): string {
       content: [{
         type: 'text',
         text: [
-          'Wrote `report.html` plus two `style.css` copies; `notes.md` untouched.',
+          'Wrote `report.html` plus two `style.css` copies; `notes.md` untouched; see `external-notes.md` outside the Workspace.',
           '',
           DONE,
         ].join('\n'),
@@ -121,18 +128,24 @@ describe('web e2e: inline-code mentions of produced files', () => {
   let browser: Browser
   let page: Page
   let tripwire: ReturnType<typeof watchConsole>
+  /** A directory outside the Workspace, holding the file the turn wrote there. */
+  let outsideDirectory: string
+  let outside: string
 
   beforeAll(async () => {
     scaffold = await launchWebScaffold({})
     // The seeded writes name files the Session never wrote; they exist on
     // disk and the Session's cwd is a registered Workspace, so the document
-    // view can read them back.
+    // view can read them back. The fourth write lands outside the Workspace.
     for (const path of WRITES) {
       await mkdir(dirname(join(scaffold.workspaceCwd, path)), { recursive: true })
       await writeFile(join(scaffold.workspaceCwd, path), `content of ${path}\n`)
     }
+    outsideDirectory = await mkdtemp(join(tmpdir(), 'dsh-web-e2e-outside-'))
+    outside = join(outsideDirectory, OUTSIDE_NAME)
+    await writeFile(outside, `content of ${outside}\n`)
     await scaffold.ctx.workspaceRegistry.create(scaffold.workspaceCwd)
-    await seedSession(scaffold, mentionFixture(), SEED_ID)
+    await seedSession(scaffold, mentionFixture(outside), SEED_ID)
     browser = await chromium.launch()
     page = await newEnglishPage(browser)
     tripwire = watchConsole(page)
@@ -143,6 +156,7 @@ describe('web e2e: inline-code mentions of produced files', () => {
   afterAll(async () => {
     await browser?.close()
     await scaffold?.close()
+    if (outsideDirectory !== undefined) await rm(outsideDirectory, { recursive: true, force: true })
   })
 
   it.skipIf(MODE === 'record')('links the unique mention and leaves ambiguous and unknown code inert', async () => {
@@ -157,13 +171,16 @@ describe('web e2e: inline-code mentions of produced files', () => {
     await sessionRow.click()
     await expect.poll(() => page.getByText(DONE, { exact: true }).count(), { timeout: 15_000 }).toBe(1)
 
-    // Exactly one prose mention links: `report.html` resolves to the written
-    // path; the shared `style.css` basename and unwritten `notes.md` stay code.
+    // Exactly two prose mentions link: `report.html` resolves to its written
+    // path and `external-notes.md` to the one outside the Workspace; the
+    // shared `style.css` basename and unwritten `notes.md` stay code.
     const mentions = page.locator('[class*="markdown"] code button')
-    await expect.poll(() => mentions.count(), { timeout: 10_000 }).toBe(1)
+    await expect.poll(() => mentions.count(), { timeout: 10_000 }).toBe(2)
     expect(await mentions.first().innerText()).toBe('report.html')
     expect(await mentions.first().getAttribute('aria-label')).toBe('Open site/report.html')
     expect(await mentions.first().getAttribute('title')).toBe('site/report.html')
+    expect(await mentions.nth(1).innerText()).toBe(OUTSIDE_NAME)
+    expect(await mentions.nth(1).getAttribute('title')).toBe(outside)
     // The turn still ends with its produced-files row (all three writes).
     expect(await page.getByText('Produced', { exact: true }).count()).toBe(1)
 
@@ -180,6 +197,22 @@ describe('web e2e: inline-code mentions of produced files', () => {
       await expect.poll(() => frame.getAttribute('srcdoc'), { timeout: 10_000 }).toContain(`content of ${WRITES[0]}`)
       expect(await preview.getByRole('tab', { name: 'report.html' }).count()).toBe(1)
       expect(await preview.locator(`[title="${WRITES[0]}"]`).count()).toBeGreaterThan(0)
+      // A document inside the Workspace offers the editor.
+      expect(await preview.getByRole('button', { name: 'Edit', exact: true }).count()).toBe(1)
+
+      // The document view takes the center column from the conversation;
+      // closing it brings the prose back for the second mention.
+      await preview.getByRole('button', { name: 'Close file preview' }).click()
+
+      // The outside mention opens in the same document view, read through
+      // the real Host from outside the Workspace; its preview stays
+      // read-only, since the editor saves inside the Workspace only.
+      await mentions.nth(1).click({ clickCount: 1 })
+      const outsideTab = preview.getByRole('tab', { name: OUTSIDE_NAME })
+      await outsideTab.waitFor({ timeout: 15_000 })
+      await expect.poll(() => preview.innerText(), { timeout: 10_000 }).toContain(`content of ${outside}`)
+      expect(await preview.locator(`[title="${outside}"]`).count()).toBeGreaterThan(0)
+      expect(await preview.getByRole('button', { name: 'Edit', exact: true }).count()).toBe(0)
       expect(chipOpen).not.toHaveBeenCalled()
     } finally {
       chipOpen.mockRestore()

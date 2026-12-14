@@ -19,23 +19,28 @@ describe('documentPath', () => {
     expect(documentPath('/projects/a', undefined, 'README.md')).toBe('README.md')
   })
 
-  it('declines a file outside the Workspace, the root itself, and an empty path', () => {
-    expect(documentPath('/projects/a', '/projects/a', '../b/README.md')).toBeUndefined()
-    expect(documentPath('/projects/a', '/tmp/other', 'notes.md')).toBeUndefined()
+  it('addresses a file outside the Workspace by its absolute path, and declines only the root itself', () => {
+    expect(documentPath('/projects/a', '/projects/a', '../b/README.md')).toBe('/projects/b/README.md')
+    expect(documentPath('/projects/a', '/tmp/other', 'notes.md')).toBe('/tmp/other/notes.md')
     // A sibling sharing the root's prefix is outside.
-    expect(documentPath('/projects/a', '/projects/a', '/projects/ab/README.md')).toBeUndefined()
-    expect(documentPath('/projects/a', '/projects/a', '/other/README.md')).toBeUndefined()
+    expect(documentPath('/projects/a', '/projects/a', '/projects/ab/README.md')).toBe('/projects/ab/README.md')
+    expect(documentPath('/projects/a', '/projects/a', '/other/README.md')).toBe('/other/README.md')
+    // Climbing above the root clamps there.
+    expect(documentPath('/projects/a', '/projects/a', '../../lib/x.so')).toBe('/lib/x.so')
+    expect(documentPath('/projects/a', '/projects/a', '../../../../lib/x.so')).toBe('/lib/x.so')
     expect(documentPath('/projects/a', '/projects/a', '.')).toBeUndefined()
     expect(documentPath('/projects/a', '/projects/a', '')).toBeUndefined()
-    // Climbing above the root clamps there, which is still outside the file set.
-    expect(documentPath('/projects/a', '/projects/a', '../../lib/x.so')).toBeUndefined()
+    expect(documentPath('/projects/a', '/projects/a', '..')).toBe('/projects')
   })
 
   it('folds case and both separators on Windows-style roots and stays exact on POSIX ones', () => {
     expect(documentPath('C:\\Projects\\A', 'c:/projects/a/packages', 'src\\index.ts')).toBe('packages/src/index.ts')
-    expect(documentPath('C:/Projects/A', 'C:\\Projects\\A', 'D:\\other\\file.txt')).toBeUndefined()
+    expect(documentPath('C:/Projects/A', 'C:\\Projects\\A', 'D:\\other\\file.txt')).toBe('D:/other/file.txt')
     expect(documentPath('\\\\host\\share\\repo', '\\\\host\\share\\repo\\src', 'main.ts')).toBe('src/main.ts')
-    expect(documentPath('/projects/a', '/projects/a', '/Projects/a/README.md')).toBeUndefined()
+    expect(documentPath('/projects/a', '/projects/a', '/Projects/a/README.md')).toBe('/Projects/a/README.md')
+    // Another share of the same host is outside, and keeps its UNC head.
+    expect(documentPath('\\\\host\\share\\repo', '\\\\host\\share\\repo', '\\\\host\\other\\file.txt')).toBe('//host/other/file.txt')
+    expect(documentPath('C:\\Projects\\A', 'C:\\Projects\\A', 'C:\\')).toBe('C:/')
   })
 })
 
