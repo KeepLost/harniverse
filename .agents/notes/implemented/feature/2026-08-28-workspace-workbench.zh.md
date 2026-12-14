@@ -26,7 +26,7 @@ Git 状态（含上游短名称与 ahead/behind 计数）、提交（含完整�
 
 ## Preview boundary
 
-文本分类按路径选择 Markdown、HTML、高亮代码、纯文本或有界 CSV 表格。HTML 使用 `sandbox="allow-same-origin"` 的 `srcDoc` frame，同时仍禁止脚本、表单、弹窗和顶层导航。图片与 PDF 使用从认证 RPC 字节创建的 object URL；数据变化或标签关闭时浏览器会撤销相应 URL。PDF 使用相同的 sandbox frame 边界。统一 Git 输出作为带行角色颜色的文本渲染，不会被解释为 markup。
+文本分类按路径选择 Markdown、HTML、高亮代码、纯文本或有界 CSV 表格。HTML 使用 `sandbox="allow-same-origin"` 的 `srcDoc` frame，同时仍禁止脚本、表单、弹窗和顶层导航。图片与 PDF 使用从认证 RPC 字节创建的 object URL；数据变化或标签关闭时浏览器会撤销相应 URL。PDF 使用相同的 sandbox frame 边界。统一 Git 输出作为带行角色颜色的文本渲染，不会被解释为 markup。以 YAML front matter 开头的 Markdown 文档会在正文上方把它显示为键值表，见 [front matter 决定](../bug-fix/2026-12-14-workbench-markdown-front-matter-table.md)。
 
 文件、变更和搜索是工作台顶部的同级页签。活动文档是独立且由焦点管理的非模态 surface：工作台停靠时，它占用 `shell.overlay` 并覆盖对话；drawer 模式下，由于 overlay 层为 inert，它会切换为占满整个工作台。[专门的呈现决定](2026-08-28-workbench-navigation-preview-and-glob.md)记录其几何与备选方案。
 

@@ -377,6 +377,46 @@ describe.skipIf(MODE === 'record')('web e2e: Workspace workbench', () => {
     await navigation.getByRole('button', { name: /tracked\.ts$/ }).click()
     await preview.getByText('export const state = 4', { exact: false }).waitFor({ timeout: 10_000 })
 
+    // A Markdown document opens with its YAML front matter as a key/value
+    // table above the body — the way GitHub's file view shows a SKILL.md —
+    // and nothing of the block reaches the Markdown renderer.
+    await writeFile(join(workspace, 'SKILL.md'), [
+      '---',
+      'name: lighthouse',
+      'description: >-',
+      '  Finds the light.',
+      '  Keeps it lit.',
+      'metadata:',
+      '  version: 1.0.0',
+      '---',
+      '# Lighthouse',
+      '',
+      'A skill for lighthouses.',
+      '',
+    ].join('\n'))
+    await preview.getByRole('button', { name: 'Close file preview' }).click()
+    await expect.poll(() => preview.count(), { timeout: 10_000 }).toBe(0)
+    await page.getByRole('button', { name: 'Open workspace workbench' }).click()
+    await expect.poll(() => frame.getAttribute('data-right-drawer'), { timeout: 10_000 }).toBe('true')
+    const skill = navigation.getByRole('button', { name: /SKILL\.md$/ })
+    await skill.waitFor({ timeout: 10_000 })
+    await skill.click()
+    await expect.poll(() => workbench.isVisible(), { timeout: 10_000 }).toBe(false)
+    await preview.getByRole('heading', { level: 1, name: 'Lighthouse' }).waitFor({ timeout: 10_000 })
+    const frontMatter = preview.getByRole('table').first()
+    await expect.poll(() => frontMatter.getByRole('rowheader').allTextContents(), { timeout: 10_000 })
+      .toEqual(['name', 'description', 'metadata'])
+    const row = (key: string) => frontMatter.getByRole('rowheader', { name: key, exact: true }).locator('..')
+    expect(await row('name').textContent()).toBe('namelighthouse')
+    expect(await row('description').textContent()).toBe('descriptionFinds the light. Keeps it lit.')
+    await row('metadata').getByRole('columnheader', { name: 'version', exact: true }).waitFor({ timeout: 10_000 })
+    expect(await frontMatter.evaluate((table) => {
+      const heading = table.parentElement?.querySelector('h1')
+      return heading instanceof HTMLElement && (table.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+    })).toBe(true)
+    expect(await preview.getByRole('separator').count()).toBe(0)
+    expect(await preview.getByRole('heading', { level: 2 }).count()).toBe(0)
+
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])
   }, 120_000)
