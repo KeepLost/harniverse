@@ -8,7 +8,7 @@ English | [中文](2026-08-28-workspace-workbench.zh.md)
 
 Workspace inspection was split between a small details-column tree and a separate conversation view. The root directory waited for an expansion gesture, selecting a file changed shared state without navigating to the preview, Git data had no Workspace account, and remounting or switching Sessions could leave the visible tree disconnected from the selected file. The presentation also had no secure path for images or PDFs and no top-level layout contract for a wider working surface.
 
-The workbench needs to remain a read-only plugin contribution. It cannot modify the shell's DOM or grid outside the slot system, expose Host file URLs, follow symbolic links, persist inspected content, or let a late request from one Workspace publish into another Workspace's view.
+The workbench needs to remain a read-only plugin contribution. It cannot modify the shell's DOM or grid outside the slot system, expose Host file URLs, follow symbolic links, persist inspected content, or let a late request from one Workspace publish into another Workspace's view. A later decision let its reads [follow symbolic links and leave the Workspace](../architecture/2026-12-14-workbench-reads-the-whole-machine.md).
 
 ## Decision
 

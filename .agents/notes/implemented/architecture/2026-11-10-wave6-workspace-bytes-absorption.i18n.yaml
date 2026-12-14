@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-11-10-wave6-workspace-bytes-absorption.md
-2026-11-10-wave6-workspace-bytes-absorption.md: 3cb73289f3033ea03af8246ba738cae62c739e84
-2026-11-10-wave6-workspace-bytes-absorption.zh.md: 43f6c8df98a608bbf8946600145390223293b32c
+2026-11-10-wave6-workspace-bytes-absorption.md: 978e428e4e14d33c5aba54ea8d9c10864f4e7a9c
+2026-11-10-wave6-workspace-bytes-absorption.zh.md: 10a8b33549303c228a58102fc36605d67b92cbd9

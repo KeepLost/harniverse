@@ -8,7 +8,7 @@ Status: implemented
 
 Workspace 检查被拆在一个狭小的详情栏文件树和单独的会话视图之间。根目录等待用户执行展开手势，选择文件只会改变共享状态而不会导航到预览，Git 数据没有 Workspace 记账，重新挂载或切换 Session 后，可见文件树可能与所选文件失去联系。该呈现也没有安全的图片或 PDF 路径，外壳布局则没有适合较宽工作界面的顶层契约。
 
-工作台必须保持为只读插件贡献。它不能绕过 slot 系统修改外壳 DOM 或 grid，不能暴露 Host 文件 URL、跟随符号链接、持久化检查内容，也不能让一个 Workspace 的迟到请求发布到另一个 Workspace 的视图。
+工作台必须保持为只读插件贡献。它不能绕过 slot 系统修改外壳 DOM 或 grid，不能暴露 Host 文件 URL、跟随符号链接、持久化检查内容，也不能让一个 Workspace 的迟到请求发布到另一个 Workspace 的视图。此后的一个决策让它的读取[跟随符号链接并离开工作区](../architecture/2026-12-14-workbench-reads-the-whole-machine.md)。
 
 ## Decision
 
