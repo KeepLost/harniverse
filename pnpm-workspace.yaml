@@ -148,7 +148,11 @@ overrides:
   vue: '3.5.42'
   nanoid: '3.3.18'
   postcss: '8.5.26'
-  protobufjs: '7.6.5'
+  # GHSA-85hq-9rm8-3w8q / GHSA-vr58-973w-rrxh: protobufjs <= 7.6.5 — malformed
+  # wire data is decoded across field and message boundaries, and the reflected
+  # Any.fromObject recursion is unbounded; reached through @google/genai, the
+  # optional LLM API backend under pi-ai — pin the patched 7 release.
+  protobufjs: '7.6.6'
   # GHSA-6pq8-jhm2-2vcw (CVE-2026-110816): qs 6.7.0–6.16.0 — qs.stringify
   # with arrayFormat 'comma' throws an uncaught TypeError on array elements
   # carrying a non-callable own toString (DoS); transitive under the workspace
