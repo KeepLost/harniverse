@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
+import SystemPrompt, { renderContextSnapshot, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { CallId } from '@deepseek-ai/dsh-llm'
 import { bindScopeParent, createScope, type Scope } from '@deepseek-ai/dsh-scope'
@@ -67,8 +67,8 @@ describe('MCP resource tools', () => {
     const owner = {} as Agent
     const request = vi.fn<McpResourceProvider['request']>().mockResolvedValue({ contents: [{ uri: 'docs://a', text: 'allowed' }] })
     ctx.mcpResources.register('docs', { request }, { visible: key => key === owner })
-    expect(renderPrompt(await ctx.systemPrompt.assemble({ scope: owner }))).toContain('server argument: ["docs"]')
-    expect(renderPrompt(await ctx.systemPrompt.assemble())).not.toContain('server argument:')
+    expect(renderContextSnapshot(await ctx.systemPrompt.assemble({ scope: owner }))).toContain('server argument: ["docs"]')
+    expect(renderContextSnapshot(await ctx.systemPrompt.assemble())).not.toContain('server argument:')
     expect((await call(ctx, 'read_mcp_resource', { server: 'docs', uri: 'docs://a' })).isError).toBe(true)
     expect(request).not.toHaveBeenCalled()
     const allowed = await call(ctx, 'read_mcp_resource', { server: 'docs', uri: 'docs://a' }, owner)
@@ -112,6 +112,7 @@ describe('MCP resource tools', () => {
     expect(visibleResourceTools(ctx)).toEqual([])
     const assembly = await ctx.systemPrompt.assemble()
     expect(renderPrompt(assembly)).not.toContain('mcp')
+    expect(renderContextSnapshot(assembly)).not.toContain('mcp')
     expect(assembly.tools.map(tool => tool.name).filter(name => resourceToolNames.includes(name))).toEqual([])
     for (const name of resourceToolNames) {
       expect(ctx.tools.get(name)).toBeUndefined()
@@ -135,7 +136,7 @@ describe('MCP resource tools', () => {
     expect((await call(ctx, 'list_mcp_resources', { server: 'second' })).isError).toBe(false)
     await second.dispose()
     expect(visibleResourceTools(ctx)).toEqual([])
-    expect(renderPrompt(await ctx.systemPrompt.assemble())).not.toContain('MCP resource servers')
+    expect(renderContextSnapshot(await ctx.systemPrompt.assemble())).not.toContain('MCP resource servers')
 
     const remove = ctx.mcpResources.register('second', { request })
     expect(visibleResourceTools(ctx)).toEqual([...resourceToolNames].sort())
@@ -183,7 +184,7 @@ describe('MCP resource tools', () => {
     }
     for (const agent of [undefined, sibling]) {
       expect(visibleResourceTools(ctx, agent)).toEqual([])
-      expect(renderPrompt(await ctx.systemPrompt.assemble(agent === undefined ? {} : { scope: agent })))
+      expect(renderContextSnapshot(await ctx.systemPrompt.assemble(agent === undefined ? {} : { scope: agent })))
         .not.toContain('MCP resource servers')
       expect(await call(ctx, 'list_mcp_resources', { server: 'docs' }, agent))
         .toMatchObject({ isError: true, error: { info: { code: 'UNKNOWN_TOOL' } } })
@@ -209,7 +210,7 @@ describe('MCP resource tools', () => {
     ctx.mcpResources.register('docs', { request })
     expect((await call(ctx, 'list_mcp_resources', { server: 'docs' })).isError).toBe(true)
     expect(visibleResourceTools(ctx)).toEqual([...resourceToolNames].sort())
-    expect(renderPrompt(await ctx.systemPrompt.assemble())).toContain('server argument: ["docs"]')
+    expect(renderContextSnapshot(await ctx.systemPrompt.assemble())).toContain('server argument: ["docs"]')
   })
 
   it('rolls back a partial shared-tool registration (scoped: true)', async () => {
@@ -224,7 +225,7 @@ describe('MCP resource tools', () => {
     expect(() => registrationCtx.mcpResources.register('docs', { request: async () => ({ resources: [] }) }))
       .toThrow('already registered')
     expect(ctx.tools.get('list_mcp_resources', owner)).toBeUndefined()
-    expect(renderPrompt(await ctx.systemPrompt.assemble({ scope: owner })))
+    expect(renderContextSnapshot(await ctx.systemPrompt.assemble({ scope: owner })))
       .not.toContain('MCP resource servers')
     removeConflict()
     registrationCtx.mcpResources.register('docs', { request: async () => ({ resources: [] }) })
@@ -233,10 +234,10 @@ describe('MCP resource tools', () => {
 
   it('publishes explicit server names without requiring server tools or instructions', async () => {
     const ctx = await setup()
-    expect(renderPrompt(await ctx.systemPrompt.assemble())).not.toContain('MCP resource servers')
+    expect(renderContextSnapshot(await ctx.systemPrompt.assemble())).not.toContain('MCP resource servers')
     ctx.mcpResources.register('docs{{literal}}', { request: async () => ({ resources: [] }) })
 
-    const prompt = renderPrompt(await ctx.systemPrompt.assemble())
+    const prompt = renderContextSnapshot(await ctx.systemPrompt.assemble())
     expect(prompt).toContain('MCP resource servers')
     expect(prompt).toContain('server argument: ["docs{{literal}}"]')
   })
@@ -253,15 +254,15 @@ describe('MCP resource tools', () => {
       scope.ctx.mcpResources.register('private', provider)
     } })
 
-    expect(renderPrompt(await ctx.systemPrompt.assemble({ scope: owner })))
+    expect(renderContextSnapshot(await ctx.systemPrompt.assemble({ scope: owner })))
       .toContain('server argument: ["docs","private"]')
-    expect(renderPrompt(await ctx.systemPrompt.assemble({ scope: other })))
+    expect(renderContextSnapshot(await ctx.systemPrompt.assemble({ scope: other })))
       .toContain('server argument: ["docs"]')
     await fiber.dispose()
-    expect(renderPrompt(await ctx.systemPrompt.assemble({ scope: owner })))
+    expect(renderContextSnapshot(await ctx.systemPrompt.assemble({ scope: owner })))
       .toContain('server argument: ["docs"]')
     disposeGlobal()
-    expect(renderPrompt(await ctx.systemPrompt.assemble())).not.toContain('MCP resource servers')
+    expect(renderContextSnapshot(await ctx.systemPrompt.assemble())).not.toContain('MCP resource servers')
   })
 
   it('withdraws all shared tools and server-name context when its plugin unloads', async () => {
@@ -271,13 +272,13 @@ describe('MCP resource tools', () => {
     await ctx.plugin(ToolRuntime)
     const fiber = await ctx.plugin(McpResources)
     ctx.mcpResources.register('docs', { request: async () => ({ resources: [] }) })
-    expect(renderPrompt(await ctx.systemPrompt.assemble())).toContain('MCP resource servers')
+    expect(renderContextSnapshot(await ctx.systemPrompt.assemble())).toContain('MCP resource servers')
 
     await fiber.dispose()
     for (const name of ['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource']) {
       expect(ctx.tools.get(name)).toBeUndefined()
     }
-    expect(renderPrompt(await ctx.systemPrompt.assemble())).not.toContain('MCP resource servers')
+    expect(renderContextSnapshot(await ctx.systemPrompt.assemble())).not.toContain('MCP resource servers')
   })
 
   it('routes all three operations with the explicit server and opaque parameters', async () => {

@@ -21,9 +21,9 @@ declare module '@deepseek-ai/cordis' {
 }
 
 /**
- * Prompt order shared with the mcp-client server-context sections
- * (`mcp:<server>`): after plan policy (50), before per-tool guidance
- * (100–199).
+ * Runtime-context order shared with the mcp-client server-instruction
+ * contexts (`mcp:<owner>`): the same 60 the plan-policy section takes, ahead
+ * of the session facts that follow at 100+.
  */
 export const MCP_SECTION_ORDER = 60
 
@@ -73,7 +73,7 @@ export class McpResourceRuntime extends Service {
     this.selfCtx = ctx
 
     ctx.inject(['systemPrompt'], (inner) => {
-      inner.systemPrompt.section({
+      inner.systemPrompt.context({
         name: 'mcp-resource-servers',
         order: MCP_SECTION_ORDER,
         interpolate: false,

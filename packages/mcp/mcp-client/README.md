@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-MCP client bridge plugin: connects to external [Model Context Protocol](https://modelcontextprotocol.io/) servers and registers their tools on `ctx.tools`, making them available to the model as native tools under server-qualified names (`mcp__<serverName>__<rawName>`). When `dsh-mcp-resources` is composed, each connection also publishes its resources on `ctx.mcpResources`, exposes the server's instructions as a prompt section, and contributes resource members to the capability descriptor.
+MCP client bridge plugin: connects to external [Model Context Protocol](https://modelcontextprotocol.io/) servers and registers their tools on `ctx.tools`, making them available to the model as native tools under server-qualified names (`mcp__<serverName>__<rawName>`). When `dsh-mcp-resources` is composed, each connection also publishes its resources on `ctx.mcpResources`, exposes the server's instructions as runtime context, and contributes resource members to the capability descriptor.
 
 When `ctx.capabilities` is composed, the instance also registers one effect-owned `mcp-server` descriptor with one immutable member per currently discovered public tool, resource URI, or URI template. Command arguments, environment, headers, credentials, and arbitrary server metadata remain private. A Profile may unload the server or retain an explicit member allowlist; refreshed generations apply the same policy to subsequently discovered tools and resources without disconnecting the Host-shared server process. A Profile-owned MCP row can instead be physically selected by the Profile recipe compiler.
 
@@ -94,7 +94,7 @@ Every MCP tool has two names: the raw MCP name (sent on the wire in `tools/call`
 - On connect: plugin activation awaits `listTools()` and registers each tool via `ctx.tools.register()` under its public name before the composition starts its first turn. Initial connection, discovery, or registration failure is always logged; it rejects activation when `failOnStartupError` is true and otherwise activates with no tools.
 - Listens for `notifications/tools/list_changed` → re-syncs; a fetch-phase failure keeps the previous generation registered, while a registration conflict rolls back the attempted generation and leaves no tools from that server.
 - Tool execute: `client.callTool({ name: rawName, arguments }, { signal })` with timeout + abort support—the public name is never sent to the server.
-- Server instructions: after a successful connect and discovery, the server's initialize instructions are captured literally, attributed (`### MCP server: <serverName>`), then exposed as a verbatim `mcp:<serverName>` prompt section through the server-context registration (`mcp:<reservationKey>:<serverName>` when a registrar rides a reserved connection, so one reservation key serving several servers keeps one section per server). Payloads larger than `maxInstructionBytes` fail the attempt like any other synchronization error; giving up on reconnection clears the section.
+- Server instructions: after a successful connect and discovery, the server's initialize instructions are captured literally, attributed (`### MCP server: <serverName>`), then exposed as a verbatim `mcp:<serverName>` runtime-context contribution through the server-context registration (`mcp:<reservationKey>:<serverName>` when a registrar rides a reserved connection, so one reservation key serving several servers keeps one context per server). It reaches each session inside its current runtime-context snapshot, and instructions that arrive or change mid-session are published at the next step without touching the system prompt. Payloads larger than `maxInstructionBytes` fail the attempt like any other synchronization error; giving up on reconnection clears the contribution.
 - Resource discovery: when the server advertises the resources capability, the connection drains paginated `resources/list` and `resources/templates/list` into sorted caches after each sync; both inventories publish atomically and a discovery failure is contained (logged, previous caches kept). The cached URIs and templates feed the capability snapshot and change detection that refreshes the running topology.
 - Pagination guard: every continuation-cursor drain (tools, resources, and templates) rejects malformed cursors, repeated cursors, and more than 128 pages before the next request instead of looping; empty cursors remain opaque.
 - Resource requests: `resources.request` routes `resources/list`, `resources/templates/list`, and `resources/read` over the live connection (connected guard, `toolCallTimeoutMs` timeout, abort-aware) and returns the raw JSON value; the `mcp-resources` tools render it. Profile member visibility is enforced on this surface (see above).
@@ -111,7 +111,7 @@ Every MCP tool has two names: the raw MCP name (sent on the wire in `tools/call`
 | `ctx.tools` | Register/unregister MCP tools |
 | `ctx.capabilities` | Optionally publish server identity and apply Profile-generation selection |
 | `ctx.mcpResources` | Optionally publish the server's resource provider (via `dsh-mcp-resources`) |
-| `ctx.systemPrompt` | Optionally register the attributed server-instructions section |
+| `ctx.systemPrompt` | Optionally register the attributed server-instructions context |
 | `ctx.credentials` | Optionally store and read OAuth grant records (read structurally; no package dependency) |
 
 ## Model Experience
@@ -148,7 +148,7 @@ Append-only; newly visible content follows the reusable request prefix and does 
 
 #### What the model sees
 
-A selected server that sends initialize instructions contributes one verbatim `### MCP server: <serverName>` block. Braces are never interpolated. Concrete resource URIs and URI templates have distinct capability member ids and follow captured Profile allowlists, including inherited global grants. Template reads use the SDK's URI-template matcher. Server and read authorization run before network dispatch; resource and template lists are filtered. Excluded servers contribute neither names nor instructions to that Agent's prompt.
+A selected server that sends initialize instructions contributes one verbatim `### MCP server: <serverName>` block inside the session's runtime context, never its system prompt. Braces are never interpolated. Concrete resource URIs and URI templates have distinct capability member ids and follow captured Profile allowlists, including inherited global grants. Template reads use the SDK's URI-template matcher. Server and read authorization run before network dispatch; resource and template lists are filtered. Excluded servers contribute neither names nor instructions to that Agent's runtime context.
 
 #### Token effect
 
@@ -156,7 +156,7 @@ The instructions block is bounded by `maxInstructionBytes` (32 KiB by default); 
 
 #### KV Cache effect
 
-Prefix-stable while instructions and the visible member set are unchanged. A reconnect that recovers identical instructions reproduces the same section; a Profile member edit is a composition change that rewrites the descriptor for future assemblies.
+The instructions ride the runtime-context plane, so the system prompt stays prefix-stable whatever they do; unchanged text publishes no new snapshot. A reconnect that recovers identical instructions reproduces the same context text; a Profile member edit is a composition change that rewrites the descriptor for future assemblies.
 
 ## Known Limitations and Deferred Work
 

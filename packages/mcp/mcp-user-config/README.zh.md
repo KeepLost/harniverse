@@ -128,7 +128,7 @@ shipped Standard、Code 与 Cordis Profile 会挂载 consumer，Minimal 不会�
 
 #### 模型看到的内容
 
-发现完成后，模型看到带 namespace 的 `mcp__<serverName>__<rawName>` 工具、选中服务器的 instructions，以及 Host 挂载 `mcp-resources` 时提供的共享资源工具。每个客户端通过 capability adapter 同时公开工具、具体资源与模板成员。
+发现完成后，模型看到带 namespace 的 `mcp__<serverName>__<rawName>` 工具、runtime context 中选中服务器的 instructions 与名称，以及 Host 挂载 `mcp-resources` 时提供的共享资源工具。每个客户端通过 capability adapter 同时公开工具、具体资源与模板成员。
 
 #### Token 影响
 

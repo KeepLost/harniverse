@@ -60,8 +60,8 @@ interface PromptSection {
   readonly text: string | ((context: AssembleContext) => string)
   /**
    * Keep the resolved text verbatim at render time. `false` opts this section
-   * out of `{{variable}}` interpolation — for external content (for example
-   * MCP server instructions) whose braces are not variable references.
+   * out of `{{variable}}` interpolation — for external content whose braces
+   * are not variable references.
    */
   readonly interpolate?: boolean
   /**
@@ -76,7 +76,7 @@ interface PromptSection {
 
 ## Dynamic prompt context
 
-`PromptContext` is the cache-safe counterpart to `PromptSection`. The assembly resolves and orders these contributions; [`@deepseek-ai/dsh-context-snapshot`](../../packages/context/context-snapshot/README.md) (mounted by `dsh-base`) publishes the plane as durable user-role snapshots: complete at session start, after compaction, and whenever the section name set changes; partial, carrying only the changed sections, when texts change in place; a cleared marker when the plane empties. Snapshots append at the step boundary (`agent/pre-step`), after compaction inside the request waterfall (`agent/request`), and after manual `/compact` on an idle agent.
+`PromptContext` is the cache-safe counterpart to `PromptSection`. The assembly resolves and orders these contributions; [`@deepseek-ai/dsh-context-snapshot`](../../packages/context/context-snapshot/README.md) (mounted by `dsh-base`) publishes the plane as durable user-role snapshots: complete at session start, after compaction, and whenever the section name set changes; partial, carrying only the changed sections, when texts change in place; a cleared marker when the plane empties. MCP server instructions and the reachable-server list are contexts registered with `interpolate: false`, so a server that connects or changes mid-session reaches the running session at its next step and its braces never meet variable interpolation. Snapshots append at the step boundary (`agent/pre-step`), after compaction inside the request waterfall (`agent/request`), and after manual `/compact` on an idle agent.
 
 ```ts type-equiv
 /** Dynamic model context materialized as a durable user-role snapshot. */
@@ -87,6 +87,13 @@ interface PromptContext {
   readonly order: number
   /** Static text or a provider evaluated for each assembly. Empty text contributes nothing. */
   readonly text: string | ((context: AssembleContext) => string)
+  /**
+   * Keep the resolved text verbatim at render time. `false` opts this context
+   * out of `{{variable}}` interpolation — for external content (for example
+   * MCP server instructions and server names) whose braces are not variable
+   * references.
+   */
+  readonly interpolate?: boolean
 }
 ```
 
@@ -162,7 +169,7 @@ variable(name: string, provider: (context: AssembleContext) => string | undefine
 async assemble(context: AssembleContext = {}): Promise<PromptAssembly>
 ```
 
-Source: [`packages/core/system-prompt/src/index.ts:355`](../../packages/core/system-prompt/src/index.ts)
+Source: [`packages/core/system-prompt/src/index.ts:368`](../../packages/core/system-prompt/src/index.ts)
 
 <a id="system-prompt-events"></a>
 

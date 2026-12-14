@@ -16,8 +16,8 @@ export const name = 'mcp-resources-invariant'
 export const inject = ['invariants']
 
 /**
- * No runtime invariant: providers, shared tools, and the server-name prompt
- * section are effect-owned with disposal proven by their plugin spec; this
+ * No runtime invariant: providers, shared tools, and the server-name runtime
+ * context are effect-owned with disposal proven by their plugin spec; this
  * package owns no session events or durable state.
  */
 const install: InvariantInstaller = () => {}

@@ -12,7 +12,7 @@ import AgentPresets from '@deepseek-ai/dsh-agent-presets'
 import Capabilities from '@deepseek-ai/dsh-capabilities'
 import { SettingsProvider, type SettingsNamespace } from '@deepseek-ai/dsh-settings'
 import { bindScopeParent } from '@deepseek-ai/dsh-scope'
-import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
+import SystemPrompt, { renderContextSnapshot, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import McpResources from '@deepseek-ai/dsh-mcp-resources'
 import { mcpResourceTemplateMemberId, mcpServerCapabilityId } from '@deepseek-ai/dsh-mcp-client'
@@ -113,7 +113,9 @@ describe('shipped MCP Profile composition', () => {
     const original = await ctx.agentPresets.standingKeyFor('standard')
     const oldAgent = caller(original)
     const oldChild = caller(oldAgent)
-    const prompt = renderPrompt(await ctx.systemPrompt.assemble({ scope: oldAgent }))
+    const oldAssembly = await ctx.systemPrompt.assemble({ scope: oldAgent })
+    expect(renderPrompt(oldAssembly)).not.toContain('### MCP server:')
+    const prompt = renderContextSnapshot(oldAssembly)
     expect(prompt).toContain('### MCP server: docs\n\nServe documentation resources. Literal braces {{stay literal}}.')
     expect(prompt).toContain('server argument: ["docs"]')
     for (const id of ['code', 'cordis']) {
@@ -122,7 +124,7 @@ describe('shipped MCP Profile composition', () => {
     }
     const minimal = caller(await ctx.agentPresets.standingKeyFor('minimal'))
     expect(ctx.tools.schemas(minimal).map(tool => tool.name)).not.toContain('read_mcp_resource')
-    expect(renderPrompt(await ctx.systemPrompt.assemble({ scope: minimal }))).not.toContain('MCP')
+    expect(renderContextSnapshot(await ctx.systemPrompt.assemble({ scope: minimal }))).not.toContain('MCP')
     expect((await call(ctx, minimal, 'docs', 'docs://guide')).isError).toBe(true)
 
     const target = { kind: 'agent-profile', agentProfile: 'standard' } as const
@@ -158,8 +160,8 @@ describe('shipped MCP Profile composition', () => {
     expect((await call(ctx, narrowAgent, 'docs', 'docs://search/testing')).isError).toBe(false)
     expect((await call(ctx, narrowAgent, 'docs', 'docs://guide')).isError).toBe(true)
     // Attributed instructions ride the live connection: the pinned generation
-    // shows the replacement server's own instructions under its section.
-    expect(renderPrompt(await ctx.systemPrompt.assemble({ scope: narrowAgent }))).toContain('### MCP server: replacement')
+    // shows the replacement server's own instructions in its runtime context.
+    expect(renderContextSnapshot(await ctx.systemPrompt.assemble({ scope: narrowAgent }))).toContain('### MCP server: replacement')
     expect((await call(ctx, oldChild, 'docs', 'docs://guide')).isError).toBe(false)
 
     const nextView = { scope: next }
@@ -169,7 +171,7 @@ describe('shipped MCP Profile composition', () => {
     await ctx.capabilities.apply(unload.id, nextSnapshot.revision)
     const excluded = caller(await ctx.agentPresets.standingKeyFor('standard'))
     expect(ctx.tools.schemas(excluded).map(tool => tool.name)).not.toContain('read_mcp_resource')
-    expect(renderPrompt(await ctx.systemPrompt.assemble({ scope: excluded }))).not.toContain('replacement')
+    expect(renderContextSnapshot(await ctx.systemPrompt.assemble({ scope: excluded }))).not.toContain('replacement')
     expect((await call(ctx, excluded, 'replacement', 'docs://guide')).isError).toBe(true)
     expect((await call(ctx, nextAgent, 'replacement', 'docs://guide')).isError).toBe(false)
 
@@ -218,7 +220,7 @@ describe('shipped MCP Profile composition', () => {
     await waitForServer(ctx, 'docs')
     await waitForServer(ctx, 'notes')
     const standard = caller(await ctx.agentPresets.standingKeyFor('standard'))
-    const prompt = renderPrompt(await ctx.systemPrompt.assemble({ scope: standard }))
+    const prompt = renderContextSnapshot(await ctx.systemPrompt.assemble({ scope: standard }))
     expect(prompt).toContain('### MCP server: docs')
     expect(prompt).toContain('### MCP server: notes')
     expect((await call(ctx, standard, 'docs', 'docs://guide')).isError).toBe(false)

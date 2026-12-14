@@ -1,7 +1,7 @@
-// Proves the shared resource tools and server-name prompt section are real
+// Proves the shared resource tools and server-name runtime context are real
 // composition facts: the runtime boots through the real Loader against a
 // Loader-mounted cordis.yml, and a provider registered on the booted context
-// surfaces model-visible tools, prompt text, and routed reads.
+// surfaces model-visible tools, runtime-context text, and routed reads.
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,7 +11,7 @@ import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import { CallId } from '@deepseek-ai/dsh-llm'
-import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
+import SystemPrompt, { renderContextSnapshot } from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import * as McpResources from '../src/index.ts'
 
@@ -62,16 +62,16 @@ function resultText(result: { content: { type: string; text?: string }[] }): str
 }
 
 describe('mcp-resources real Loader composition through cordis.yml', () => {
-  it('publishes the shared tools, prompt section, and routed reads for a booted provider', async () => {
+  it('publishes the shared tools, server-name context, and routed reads for a booted provider', async () => {
     const ctx = await boot()
-    expect(renderPrompt(await ctx.systemPrompt.assemble())).not.toContain('MCP resource servers')
+    expect(renderContextSnapshot(await ctx.systemPrompt.assemble())).not.toContain('MCP resource servers')
 
     const remove = ctx.mcpResources.register('docs', {
       request: async () => ({ contents: [{ uri: 'docs://guide', mimeType: 'text/plain', text: 'Read me.' }] }),
     })
     const names = ctx.tools.schemas().map(tool => tool.name)
     expect(names).toEqual(expect.arrayContaining(['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource']))
-    expect(renderPrompt(await ctx.systemPrompt.assemble())).toContain('server argument: ["docs"]')
+    expect(renderContextSnapshot(await ctx.systemPrompt.assemble())).toContain('server argument: ["docs"]')
 
     const result = await ctx.tools.execute({
       signal: new AbortController().signal,
@@ -85,6 +85,6 @@ describe('mcp-resources real Loader composition through cordis.yml', () => {
 
     remove()
     expect(ctx.tools.get('read_mcp_resource')).toBeUndefined()
-    expect(renderPrompt(await ctx.systemPrompt.assemble())).not.toContain('MCP resource servers')
+    expect(renderContextSnapshot(await ctx.systemPrompt.assemble())).not.toContain('MCP resource servers')
   }, 30_000)
 })

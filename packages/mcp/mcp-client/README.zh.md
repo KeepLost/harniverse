@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-MCP 客户端桥接插件：连接外部 [Model Context Protocol](https://modelcontextprotocol.io/) 服务器，把它们的工具注册到 `ctx.tools`，使模型能够通过服务器限定名称（`mcp__<serverName>__<rawName>`）将其作为原生工具使用。组合了 `dsh-mcp-resources` 时，每个连接还会在 `ctx.mcpResources` 上发布其资源、把服务器 instructions 作为提示词小节公开，并向 capability descriptor 贡献资源成员。
+MCP 客户端桥接插件：连接外部 [Model Context Protocol](https://modelcontextprotocol.io/) 服务器，把它们的工具注册到 `ctx.tools`，使模型能够通过服务器限定名称（`mcp__<serverName>__<rawName>`）将其作为原生工具使用。组合了 `dsh-mcp-resources` 时，每个连接还会在 `ctx.mcpResources` 上发布其资源、把服务器 instructions 作为 runtime context 公开，并向 capability descriptor 贡献资源成员。
 
 组装了 `ctx.capabilities` 时，该实例还会注册一个 effect-owned `mcp-server` descriptor，并为当前发现的每个公开工具、资源 URI 或 URI 模板提供一项不可修改定义的成员。命令参数、环境、header、凭据和任意 server metadata 保持私有。Profile 可以卸载整台 server，或保留显式成员 allowlist；刷新后的 generation 会把同一策略应用到后续发现的工具和资源，而不会断开 Host 共享 server 进程。Profile 自有 MCP 行仍可由 Profile 配方编译器实际选择。
 
@@ -94,7 +94,7 @@ MCP 客户端桥接插件：连接外部 [Model Context Protocol](https://modelc
 - 连接时：插件激活会等待 `listTools()`，并在组合开始首个轮次前通过 `ctx.tools.register()` 以公开名称注册每个工具。初始连接、发现或注册失败始终会记录日志；`failOnStartupError` 为 true 时拒绝激活，否则插件仍会激活但不注册工具。
 - 监听 `notifications/tools/list_changed` → 重新同步；获取阶段失败时保留上一世代的注册，注册冲突则会回滚本次尝试的世代，并且不保留该服务器的任何工具。
 - 工具执行：`client.callTool({ name: rawName, arguments }, { signal })`，支持超时 + 中止；公开名称绝不会发给服务器。
-- 服务器 instructions：连接与发现成功后，捕获服务器 initialize 返回的 instructions 字面文本，添加归属（`### MCP server: <serverName>`），再通过 server-context 注册为逐字的 `mcp:<serverName>` 提示词小节（registrar 挂载预约连接时为 `mcp:<reservationKey>:<serverName>`，因此一个预约键服务多台服务器时每台各占一节）。超过 `maxInstructionBytes` 的载荷会像其他同步错误一样使本次尝试失败；重连彻底放弃时会清除该小节。
+- 服务器 instructions：连接与发现成功后，捕获服务器 initialize 返回的 instructions 字面文本，添加归属（`### MCP server: <serverName>`），再通过 server-context 注册为逐字的 `mcp:<serverName>` runtime-context 贡献（registrar 挂载预约连接时为 `mcp:<reservationKey>:<serverName>`，因此一个预约键服务多台服务器时每台各占一个上下文）。它随每个会话当前的 runtime-context 快照送达；会话中途到达或变化的 instructions 会在下一步发布，不触动系统提示词。超过 `maxInstructionBytes` 的载荷会像其他同步错误一样使本次尝试失败；重连彻底放弃时会清除该贡献。
 - 资源发现：服务器声明 resources 能力时，连接在每次同步后排空分页的 `resources/list` 与 `resources/templates/list` 到排序缓存；两个列表原子发布，发现失败被抑制（记录日志、保留旧缓存）。缓存的 URI 与模板供 capability snapshot 和触发运行中拓扑刷新的变化检测使用。
 - 分页防护：工具、资源与模板的每个 continuation-cursor 排空都会在下一次请求前拒绝 malformed cursor、重复 cursor 和超过 128 页的链路，而不是死循环；空 cursor 仍作为不透明值传递。
 - 资源请求：`resources.request` 在存活连接上路由 `resources/list`、`resources/templates/list` 与 `resources/read`（connected 守卫、`toolCallTimeoutMs` 超时、支持中止）并返回原始 JSON 值；由 `mcp-resources` 的工具渲染。Profile 成员可见性在该表面强制执行（见上）。
@@ -111,7 +111,7 @@ MCP 客户端桥接插件：连接外部 [Model Context Protocol](https://modelc
 | `ctx.tools` | 注册／注销 MCP 工具 |
 | `ctx.capabilities` | 可选地发布 server identity 并应用 Profile generation 选择 |
 | `ctx.mcpResources` | 可选地发布该服务器的资源提供者（经 `dsh-mcp-resources`） |
-| `ctx.systemPrompt` | 可选地注册归属后的服务器 instructions 小节 |
+| `ctx.systemPrompt` | 可选地注册归属后的服务器 instructions 上下文 |
 | `ctx.credentials` | 可选地存储并读取 OAuth 授权记录（以结构化方式读取；无包依赖） |
 
 ## 模型体验
@@ -148,7 +148,7 @@ MCP 客户端桥接插件：连接外部 [Model Context Protocol](https://modelc
 
 #### 模型看到的内容
 
-已选中的服务器若发送 initialize instructions，会贡献一个逐字的 `### MCP server: <serverName>` 块，花括号不做插值。具体资源 URI 与 URI 模板使用不同的 capability 成员 id，并遵循当前 Profile 世代捕获的 allowlist，包括继承的全局授权。模板读取使用 SDK 的 URI 模板匹配器。服务器与读取权限在网络请求前检查，资源和模板列表均会过滤；被排除服务器的名称与 instructions 不进入该 Agent 的提示词。
+已选中的服务器若发送 initialize instructions，会在会话的 runtime context（而非系统提示词）中贡献一个逐字的 `### MCP server: <serverName>` 块，花括号不做插值。具体资源 URI 与 URI 模板使用不同的 capability 成员 id，并遵循当前 Profile 世代捕获的 allowlist，包括继承的全局授权。模板读取使用 SDK 的 URI 模板匹配器。服务器与读取权限在网络请求前检查，资源和模板列表均会过滤；被排除服务器的名称与 instructions 不进入该 Agent 的 runtime context。
 
 #### Token 影响
 
@@ -156,7 +156,7 @@ instructions 块受 `maxInstructionBytes`（默认 32 KiB）约束；重连退�
 
 #### KV Cache 影响
 
-只要 instructions 与可见成员集合不变，前缀就保持稳定。恢复了相同 instructions 的重连会生成相同的小节；Profile 成员编辑是为后续组装重写 descriptor 的 composition 变更。
+instructions 走 runtime-context 平面，因此无论它们如何变化，系统提示词都保持前缀稳定；文本未变时不发布新快照。恢复了相同 instructions 的重连会生成相同的上下文文本；Profile 成员编辑是为后续组装重写 descriptor 的 composition 变更。
 
 ## 已知限制与暂缓事项
 

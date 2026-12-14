@@ -7,7 +7,7 @@ import { Context } from '@deepseek-ai/cordis'
 import Capabilities from '@deepseek-ai/dsh-capabilities'
 import { bindScopeParent, createScope } from '@deepseek-ai/dsh-scope'
 import { SettingsProvider, type SettingsNamespace } from '@deepseek-ai/dsh-settings'
-import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
+import SystemPrompt, { renderContextSnapshot } from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import McpResources, { MAX_RESOURCE_RESULT_BYTES } from '@deepseek-ai/dsh-mcp-resources'
 import { CallId } from '@deepseek-ai/dsh-llm'
@@ -640,12 +640,12 @@ describe('W07 instructions and resource surfaces', () => {
     return ctx
   }
 
-  it('captures attributed instructions verbatim in a connection-owned section', async () => {
+  it('captures attributed instructions verbatim in a connection-owned runtime context', async () => {
     const registry = await mountResourceRegistry()
     mockGetInstructions.mockReturnValue('Be careful. Braces {{stay literal}}.')
     await apply(registry, stdioConfig)
 
-    expect(renderPrompt(await registry.systemPrompt.assemble()))
+    expect(renderContextSnapshot(await registry.systemPrompt.assemble()))
       .toContain('### MCP server: srv\n\nBe careful. Braces {{stay literal}}.')
     await registry.fiber.dispose()
   })
@@ -715,11 +715,11 @@ describe('W07 instructions and resource surfaces', () => {
     await registry.fiber.dispose()
   })
 
-  it('contributes no instruction section when the server sends none', async () => {
+  it('contributes no instruction context when the server sends none', async () => {
     const registry = await mountResourceRegistry()
     await apply(registry, stdioConfig)
 
-    expect(renderPrompt(await registry.systemPrompt.assemble()))
+    expect(renderContextSnapshot(await registry.systemPrompt.assemble()))
       .not.toContain('### MCP server: srv')
     await registry.fiber.dispose()
   })
@@ -882,8 +882,8 @@ describe('W07 instructions and resource surfaces', () => {
     await expect(provider.request({ method: 'resources/read', uri: 'docs://a' }, {
       agent, signal: new AbortController().signal, callId: CallId('direct-unloaded'),
     } as never)).rejects.toThrow('resource server is not visible to this agent')
-    expect(renderPrompt(await managed.systemPrompt.assemble({ scope: agent }))).not.toContain('private server instruction')
-    expect(renderPrompt(await managed.systemPrompt.assemble({ scope: agent }))).not.toContain('server argument:')
+    expect(renderContextSnapshot(await managed.systemPrompt.assemble({ scope: agent }))).not.toContain('private server instruction')
+    expect(renderContextSnapshot(await managed.systemPrompt.assemble({ scope: agent }))).not.toContain('server argument:')
     const denied = await managed.tools.execute({
       signal: new AbortController().signal,
       callId: CallId('read-unloaded'),

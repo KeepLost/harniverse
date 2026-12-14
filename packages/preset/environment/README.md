@@ -2,21 +2,19 @@
 
 English | [中文](README.zh.md)
 
-The working-environment facts as a composable row: one static system-prompt section stating the OS, the shell the harness executes commands through, the working machine, and the session-fixed working directory.
+The working-environment facts as a composable row: one static system-prompt section stating the OS and the working machine.
 
-An [agent preset](../agent-presets/README.md) mounts this row so every agent it covers knows where it runs before issuing its first command. The section text is computed once at mount from process-stable platform facts; only `{{cwd}}` stays a prompt variable, resolved per agent from the session header — fixed for the session's lifetime, never refreshed per turn.
+An [agent preset](../agent-presets/README.md) mounts this row so every agent it covers knows which machine it runs on. The section text is computed once at mount from process-stable platform facts and references no prompt variable.
 
 ## Facts and their sources
 
 | Fact | Source |
 |---|---|
 | OS | coarse platform label: `Linux`, `macOS`, `Windows`; other platforms pass through raw |
-| Shell | the harness's execution selection: `zsh` on macOS, PowerShell on Windows, `bash` elsewhere |
 | Userland | `GNU` on Linux, `BusyBox` when `/etc/alpine-release` exists, `BSD` on macOS; omitted on Windows |
 | Working machine | the host name |
-| Working directory | the `{{cwd}}` prompt variable bound from the session header by `dsh-agent-loop` |
 
-The row takes no configuration: every fact is a detected runtime truth, not a deployment choice.
+The row takes no configuration: every fact is a detected runtime truth, not a deployment choice. The working directory and the shell dialect change during a session, so they ride the runtime-context plane ([`dsh-working-directory`](../../session/working-directory/README.md), [`dsh-session-shell`](../../shell/session-shell/README.md)) and are not repeated in this section.
 
 ## Model Experience
 
@@ -24,12 +22,12 @@ The row takes no configuration: every fact is a detected runtime truth, not a de
 
 #### What the model sees
 
-One static system-prompt section at order −90, between the harness identity and tool guidance, computed from the facts above. The prose template carries placeholder values for the detected facts; `{{cwd}}` resolves per agent at render time while every other value is baked at mount:
+One static system-prompt section at order −90, between the harness identity and tool guidance, computed from the facts above. The prose template carries placeholder values for the detected facts, all baked at mount:
 
 ##### The section prose
 
 ```markdown
-You are working on the machine <machine> (<os>, <shell> shell[ with a <userland> userland]). This session started in {{cwd}}; the working directory can change during the session.
+You are working on the machine <machine> (<os>[ with a <userland> userland]).
 ```
 
 #### Token effect
@@ -38,7 +36,7 @@ Fixed: the section adds its constant token count to the static system prompt of 
 
 #### KV Cache effect
 
-The section lands in the static request prefix, so it is prefix-stable for the session's lifetime; only a process restart on a different machine or platform can change it, which starts a new deployment prefix anyway. The per-agent `{{cwd}}` resolution is part of that same prefix and does not invalidate reuse within the session.
+The section lands in the static request prefix, so it is prefix-stable for the session's lifetime; only a process restart on a different machine or platform can change it, which starts a new deployment prefix anyway.
 
 ## Known Limitations and Deferred Work
 

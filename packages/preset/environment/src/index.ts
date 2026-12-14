@@ -1,14 +1,13 @@
 /**
- * The environment-facts system section: the OS, working machine, and the
- * session-fixed working directory, as static system-prompt prose.
+ * The environment-facts system section: the OS and the working machine, as
+ * static system-prompt prose.
  *
  * The row contributes one prompt section whose text is computed once at mount
- * from process-stable platform facts. Only the working directory stays a
- * `{{cwd}}` reference, resolved per agent at render time from the session
- * header — fixed for the session's lifetime, never refreshed per turn. The
- * shell dialect is deliberately absent: it is a session-mutable fact owned by
- * the runtime-context snapshot plane (`@deepseek-ai/dsh-session-shell` on
- * switching hosts, the tool's own description elsewhere), never static prose.
+ * from process-stable platform facts and references no prompt variable. The
+ * working directory and the shell dialect are deliberately absent: both are
+ * session-mutable facts owned by the runtime-context snapshot plane
+ * (`@deepseek-ai/dsh-working-directory`, `@deepseek-ai/dsh-session-shell` on
+ * switching hosts), never static prose.
  * @module @deepseek-ai/dsh-environment
  */
 
@@ -59,12 +58,11 @@ export function detectEnvironmentFacts(
 /**
  * Render the section prose for one machine's facts.
  * @param facts - the detected environment facts.
- * @returns the section text; `{{cwd}}` interpolates per agent at render time.
+ * @returns the section text.
  */
 export function environmentSectionText(facts: EnvironmentFacts): string {
   const userland = facts.userland === undefined ? '' : ` with a ${facts.userland} userland`
-  return `You are working on the machine ${facts.machine} (${facts.os}${userland}). `
-    + 'This session started in {{cwd}}; the working directory can change during the session.'
+  return `You are working on the machine ${facts.machine} (${facts.os}${userland}).`
 }
 
 /**

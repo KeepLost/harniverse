@@ -1,5 +1,7 @@
 /**
- * Publish connection-owned MCP resources and literal server instructions.
+ * Publish connection-owned MCP resources and literal server instructions as
+ * runtime context: each session's current snapshot carries them, and a change
+ * reaches a running session as its next step's update.
  *
  * @module
  */
@@ -25,7 +27,7 @@ export interface ServerContext {
  * @param ctx - server plugin's registration scope and effect owner.
  * @param server - configured public server identity used for resource routing.
  * @param owner - reservation identity naming this server's entries; distinct
- * owners or public names keep distinct instruction sections instead of
+ * owners or public names keep distinct instruction contexts instead of
  * colliding in the same scope layer.
  * @param connection - live resource operations and successful instruction snapshot.
  * @param visible - authorization for the caller's scope key, not its Context.
@@ -41,7 +43,7 @@ export function registerServerContext(
     inner.mcpResources.register(server, connection.resources, { visible })
   })
   ctx.inject(['systemPrompt'], (inner) => {
-    inner.systemPrompt.section({
+    inner.systemPrompt.context({
       name: `mcp:${owner}`,
       order: MCP_SECTION_ORDER,
       interpolate: false,

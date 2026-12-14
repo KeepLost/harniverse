@@ -128,7 +128,7 @@ An attempt moves through `starting`, `waiting-browser`, `exchanging`, and `commi
 
 #### What the model sees
 
-After discovery, the model sees namespaced tools `mcp__<serverName>__<rawName>`, selected server instructions, and the shared resource tools when the host composes `mcp-resources`. Each client discloses concrete resource and template members alongside tool members through its capability adapter.
+After discovery, the model sees namespaced tools `mcp__<serverName>__<rawName>`, the selected servers' instructions and names in its runtime context, and the shared resource tools when the host composes `mcp-resources`. Each client discloses concrete resource and template members alongside tool members through its capability adapter.
 
 #### Token effect
 

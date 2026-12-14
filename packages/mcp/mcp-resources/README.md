@@ -2,9 +2,9 @@
 
 English | [中文](README.zh.md)
 
-Scoped MCP resource seam: a `ctx.mcpResources` registry where each MCP server connection registers a resource provider, plus the three model-facing tools (`list_mcp_resources`, `list_mcp_resource_templates`, `read_mcp_resource`) and a system-prompt section that names the servers reachable from the current agent's scope.
+Scoped MCP resource seam: a `ctx.mcpResources` registry where each MCP server connection registers a resource provider, plus the three model-facing tools (`list_mcp_resources`, `list_mcp_resource_templates`, `read_mcp_resource`) and a runtime-context contribution that names the servers reachable from the current agent's scope.
 
-Providers are registered per scope. An agent only sees the servers whose `mcp-client` instances are visible in its scope chain; a server mounted in a sibling scope is unreachable and its name never reaches the prompt. The three tools outlive individual providers — disposing one server withdraws its provider while the tools stay registered for the remaining servers.
+Providers are registered per scope. An agent only sees the servers whose `mcp-client` instances are visible in its scope chain; a server mounted in a sibling scope is unreachable and its name never reaches the model's runtime context. The three tools outlive individual providers — disposing one server withdraws its provider while the tools stay registered for the remaining servers.
 
 ## Usage
 
@@ -21,11 +21,11 @@ ctx.mcpResources.register('my-server', {
 })
 ```
 
-Requests are routed with the Agent's scope key. An optional registration `visible(scopeKey)` predicate filters both the server-name prompt and execution before provider dispatch. An unknown or excluded server throws `MCP resource server "<name>" is unavailable in this agent's scope`.
+Requests are routed with the Agent's scope key. An optional registration `visible(scopeKey)` predicate filters both the server-name context and execution before provider dispatch. An unknown or excluded server throws `MCP resource server "<name>" is unavailable in this agent's scope`.
 
 ## Model-visible surfaces
 
-- The prompt section `mcp-resource-servers` (verbatim — braces in server text are never interpolated) lists the sorted reachable server names and instructs the model to use them as the `server` argument.
+- The runtime-context contribution `mcp-resource-servers` (verbatim — braces in server names are never interpolated) lists the sorted reachable server names and instructs the model to use them as the `server` argument. It reaches each session inside its current runtime-context snapshot, and a changed server set is published at the next step.
 - `list_mcp_resources(server, cursor?)` — list resources available from a server.
 - `list_mcp_resource_templates(server, cursor?)` — list parameterized resource URI templates.
 - `read_mcp_resource(server, uri)` — read one resource by URI.
@@ -41,7 +41,7 @@ None — the plugin takes no configuration.
 | Service | Usage |
 |---|---|
 | `ctx.tools` | Register the three resource tools for the lifetime of the plugin |
-| `ctx.systemPrompt` | Register the `mcp-resource-servers` section (verbatim) |
+| `ctx.systemPrompt` | Register the `mcp-resource-servers` context (verbatim) |
 
 Provided: `ctx.mcpResources` — `register(serverName, provider, { visible? }?): () => void`, scoped per plugin fiber.
 
@@ -51,15 +51,15 @@ Provided: `ctx.mcpResources` — `register(serverName, provider, { visible? }?):
 
 #### What the model sees
 
-Three fixed tool schemas (`list_mcp_resources`, `list_mcp_resource_templates`, `read_mcp_resource`) plus one prompt section naming the reachable servers. Listing and reading return compact JSON; text resources arrive as their contents, binary resources as a masked placeholder.
+Three fixed tool schemas (`list_mcp_resources`, `list_mcp_resource_templates`, `read_mcp_resource`) plus one runtime-context contribution naming the reachable servers. Listing and reading return compact JSON; text resources arrive as their contents, binary resources as a masked placeholder.
 
 #### Token effect
 
-The three schemas are a fixed cost while providers exist in the caller's scope chain. With no providers, including the shipped Minimal Profile, neither tools nor the server section are contributed. The section lists only reachable servers. Results enter history once as bounded rendered text.
+The three schemas are a fixed cost while providers exist in the caller's scope chain. With no providers, including the shipped Minimal Profile, neither tools nor the server list are contributed. The contribution lists only reachable servers. Results enter history once as bounded rendered text.
 
 #### KV Cache effect
 
-Prefix-stable while the reachable server set is unchanged. A server entering or leaving scope rewrites the section and may invalidate reuse from its first changed token; read results are append-only.
+The server list rides the runtime-context plane, so the system prompt stays prefix-stable while the reachable server set changes; a changed list is appended as the next step's snapshot update. Read results are append-only.
 
 ## Known Limitations and Deferred Work
 

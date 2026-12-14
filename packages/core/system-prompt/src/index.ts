@@ -67,8 +67,8 @@ export interface PromptSection {
   readonly text: string | ((context: AssembleContext) => string)
   /**
    * Keep the resolved text verbatim at render time. `false` opts this section
-   * out of `{{variable}}` interpolation — for external content (for example
-   * MCP server instructions) whose braces are not variable references.
+   * out of `{{variable}}` interpolation — for external content whose braces
+   * are not variable references.
    */
   readonly interpolate?: boolean
   /**
@@ -88,6 +88,13 @@ export interface PromptContext {
   readonly order: number
   /** Static text or a provider evaluated for each assembly. Empty text contributes nothing. */
   readonly text: string | ((context: AssembleContext) => string)
+  /**
+   * Keep the resolved text verbatim at render time. `false` opts this context
+   * out of `{{variable}}` interpolation — for external content (for example
+   * MCP server instructions and server names) whose braces are not variable
+   * references.
+   */
+  readonly interpolate?: boolean
 }
 
 /** One section of an assembly: {@link PromptSection} with its text resolved. */
@@ -106,6 +113,8 @@ export interface AssembledContext {
   name: string
   /** The resolved text before variable interpolation. */
   text: string
+  /** Present — and `false` — only when the source context opted out of interpolation. */
+  interpolate?: boolean
 }
 
 /** Tool schemas visible in one assembly and their pre-restriction name set. */
@@ -258,6 +267,7 @@ export function joinContextSections(sections: readonly ContextSnapshotSection[])
 
 /**
  * The same snapshot, kept as the named contributions it was assembled from.
+ * Contexts assembled with `interpolate: false` pass through verbatim.
  *
  * {@link renderContextSnapshot} joins these for the model; a consumer that
  * presents the snapshot uses them to attribute each part to the subsystem that
@@ -267,7 +277,10 @@ export function joinContextSections(sections: readonly ContextSnapshotSection[])
  */
 export function renderContextSections(assembly: PromptAssembly): ContextSnapshotSection[] {
   return assembly.contexts
-    .map(context => ({ name: context.name, text: interpolate(context, assembly.variables, 'context') }))
+    .map(context => ({
+      name: context.name,
+      text: context.interpolate === false ? context.text : interpolate(context, assembly.variables, 'context'),
+    }))
     .filter(section => section.text.length > 0)
 }
 
@@ -543,6 +556,7 @@ export class SystemPrompt extends Service {
           .map(entry => ({
             name: entry.name,
             text: typeof entry.text === 'function' ? entry.text(context) : entry.text,
+            ...entry.interpolate === false ? { interpolate: false } : {},
           })),
       tools: orderTools(collected, this.toolOrder, knownNames),
       variables,

@@ -58,32 +58,28 @@ describe('environment fact detection', () => {
 })
 
 describe('the environment section text', () => {
-  it('states machine, OS, userland, and the session-fixed working directory', () => {
+  it('states machine, OS, and userland, leaving the working directory to the runtime context', () => {
     expect(Environment.environmentSectionText({ os: 'Linux', userland: 'GNU', machine: 'box' }))
-      .toBe('You are working on the machine box (Linux with a GNU userland). '
-        + 'This session started in {{cwd}}; the working directory can change during the session.')
+      .toBe('You are working on the machine box (Linux with a GNU userland).')
   })
 
   it('omits the userland clause when it does not apply', () => {
     expect(Environment.environmentSectionText({ os: 'Windows', machine: 'pc' }))
-      .toBe('You are working on the machine pc (Windows). '
-        + 'This session started in {{cwd}}; the working directory can change during the session.')
+      .toBe('You are working on the machine pc (Windows).')
   })
 })
 
 describe('the environment row', () => {
-  it('contributes the section for one scope and renders with the cwd variable', async () => {
+  it('contributes the section for one scope, with no prompt variable of its own', async () => {
     const ctx = await harness()
     const key: ScopeKey = { agent: 'a1' }
-    ctx.systemPrompt.variable('cwd', () => '/workspace')
 
     await createScope(ctx, key).ctx.plugin(Environment)
 
     const text = await sectionText(ctx, key)
     expect(text).toContain(process.platform === 'darwin' ? 'macOS' : process.platform === 'win32' ? 'Windows' : 'Linux')
-    expect(text).toContain('{{cwd}}')
-    expect(renderPrompt(await ctx.systemPrompt.assemble({ scope: key })))
-      .toContain('This session started in /workspace; the working directory can change during the session.')
+    // No variable is registered: the section renders without the cwd the runtime context owns.
+    expect(renderPrompt(await ctx.systemPrompt.assemble({ scope: key }))).toMatch(/\n\nYou are working on the machine [^\n]+\)\.$/u)
     // The section is absent for scopes that did not mount the row.
     expect(await sectionText(ctx)).toBeUndefined()
   })
