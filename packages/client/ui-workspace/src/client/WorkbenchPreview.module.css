@@ -335,6 +335,77 @@
   color: var(--dsw-alias-label-primary);
 }
 
+/* A Markdown document's YAML front matter: one row per key, the value
+   wrapping in the remaining width. Literal block scalars keep their breaks. */
+.frontMatterTable {
+  width: 100%;
+  margin-bottom: 24px;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+
+.frontMatterTable > tbody > tr > * {
+  padding: 10px 0;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  text-align: start;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+  font: var(--dsw-font-markdown-table);
+}
+
+.frontMatterTable > tbody > tr > th {
+  width: 160px;
+  padding-right: 16px;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-markdown-table-head);
+}
+
+.frontMatterTable > tbody > tr > td {
+  white-space: pre-wrap;
+}
+
+.frontMatterTable > tbody > tr:last-child > * {
+  border-bottom: none;
+}
+
+/* A nested map or list is a compact table of its own, aligned with the
+   scalar values above it. Its words stay whole: a wide table scrolls inside
+   its value column instead of widening the document. */
+.frontMatterValue {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.frontMatterValue table {
+  border-collapse: collapse;
+}
+
+.frontMatterValue th,
+.frontMatterValue td {
+  padding: 4px 12px;
+  overflow-wrap: normal;
+  text-align: start;
+  border-bottom: 1px solid var(--dsw-alias-border-l1);
+}
+
+.frontMatterValue > * > tr > :first-child {
+  padding-left: 0;
+}
+
+.frontMatterValue th {
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-markdown-table-head);
+}
+
+.frontMatterValue > * > tr:last-child > * {
+  border-bottom: none;
+}
+
+:global([data-viewport='phone']) .frontMatterTable > tbody > tr > th {
+  width: 104px;
+  padding-right: 12px;
+}
+
 .codePreview {
   min-width: max-content;
   padding: 12px;

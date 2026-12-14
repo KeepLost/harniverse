@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import { WorkbenchPreview } from '../src/client/WorkbenchPreview.tsx'
@@ -266,5 +266,117 @@ describe('WorkbenchPreview encoding surface', () => {
   it('hides the selector when no reopen callback is provided', () => {
     const view = render(<WorkbenchPreview {...previewProps({ tabs: [gbkTab], activeTabId: 'file:a/legacy.txt' })} />)
     expect(view.queryByRole('combobox')).toBeNull()
+  })
+})
+
+describe('WorkbenchPreview YAML front matter', () => {
+  const markdownTab = (content: string) => ({
+    id: 'file:SKILL.md', path: 'SKILL.md', title: 'SKILL.md', kind: 'markdown' as const, loading: false, content,
+  })
+  const skill = [
+    '---',
+    'name: skill-creator',
+    'description: >-',
+    '  Create new skills, and improve',
+    '  existing ones.',
+    'metadata:',
+    '  version: 2.1.0',
+    '  author: Ada',
+    'allowed-tools:',
+    '  - Read',
+    '  - Grep',
+    '---',
+    '# Skill Creator',
+    '',
+    'A skill for creating new skills.',
+    '',
+  ].join('\n')
+
+  it('renders leading YAML front matter as a key/value table above the Markdown body', () => {
+    const view = render(<WorkbenchPreview {...previewProps({ tabs: [markdownTab(skill)], activeTabId: 'file:SKILL.md' })} />)
+    // The outer table is the one holding the top-level keys; nested values are tables of their own.
+    const frontMatter = view.getByRole('rowheader', { name: 'name' }).closest('table') as HTMLTableElement
+    expect(within(frontMatter).getAllByRole('rowheader').map(header => header.textContent)).toEqual([
+      'name', 'description', 'metadata', 'allowed-tools',
+    ])
+    const name = within(frontMatter).getByRole('rowheader', { name: 'name' })
+    expect(name.nextElementSibling?.textContent).toBe('skill-creator')
+    expect(within(frontMatter).getByRole('rowheader', { name: 'description' }).nextElementSibling?.textContent)
+      .toBe('Create new skills, and improve existing ones.')
+
+    // A nested map is a table with its keys as the header row; a list is one row of cells.
+    const metadata = within(frontMatter).getByRole('rowheader', { name: 'metadata' }).nextElementSibling as HTMLElement
+    const metadataTable = within(metadata).getByRole('table')
+    expect(within(metadataTable).getAllByRole('columnheader').map(header => header.textContent)).toEqual(['version', 'author'])
+    expect(within(metadataTable).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['2.1.0', 'Ada'])
+    const tools = within(frontMatter).getByRole('rowheader', { name: 'allowed-tools' }).nextElementSibling as HTMLElement
+    expect(within(tools).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['Read', 'Grep'])
+
+    // The body follows the table, and nothing of the block reaches the Markdown renderer.
+    const heading = view.getByRole('heading', { level: 1, name: 'Skill Creator' })
+    expect(frontMatter.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(view.queryByRole('separator')).toBeNull()
+    expect(view.queryByRole('heading', { level: 2 })).toBeNull()
+  })
+
+  it('renders lists and nested maps as nested tables and scalars as their text', () => {
+    const content = [
+      '---',
+      'version: 2',
+      'draft: false',
+      'release:',
+      'readme: |',
+      '  line one',
+      '  line two',
+      'authors:',
+      '  - name: Ada',
+      '    role: author',
+      '  - name: Grace',
+      'matrix: [[a, b], [c]]',
+      'tags: []',
+      'notes: {}',
+      '---',
+      '# Body',
+    ].join('\n')
+    const view = render(<WorkbenchPreview {...previewProps({ tabs: [markdownTab(content)], activeTabId: 'file:SKILL.md' })} />)
+    const frontMatter = view.getByRole('rowheader', { name: 'version' }).closest('table') as HTMLElement
+    const cell = (key: string): HTMLElement => within(frontMatter).getByRole('rowheader', { name: key }).nextElementSibling as HTMLElement
+    const innerTable = (of: HTMLElement): HTMLElement => of.querySelector('table') as HTMLElement
+    const headers = (table: HTMLElement) => [...table.querySelectorAll<HTMLElement>(':scope > thead > tr > th')].map(th => th.textContent)
+    const cells = (table: HTMLElement) => [...table.querySelectorAll<HTMLElement>(':scope > tbody > tr > td')]
+
+    expect(cell('version').textContent).toBe('2')
+    expect(cell('draft').textContent).toBe('false')
+    expect(cell('release').textContent).toBe('')
+    // A literal block scalar keeps the line breaks its author wrote.
+    expect(cell('readme').textContent).toBe('line one\nline two\n')
+    expect(headers(innerTable(cell('tags')))).toEqual([])
+    expect(cells(innerTable(cell('tags')))).toEqual([])
+    expect(headers(innerTable(cell('notes')))).toEqual([])
+    expect(cells(innerTable(cell('notes')))).toEqual([])
+
+    // A list of maps is one row whose cells each hold a map table; a map
+    // with fewer keys than its sibling keeps its own shape.
+    const authors = cells(innerTable(cell('authors'))).map(innerTable)
+    expect(authors.map(headers)).toEqual([['name', 'role'], ['name']])
+    expect(authors.map(author => cells(author).map(td => td.textContent))).toEqual([['Ada', 'author'], ['Grace']])
+    const matrix = cells(innerTable(cell('matrix'))).map(innerTable)
+    expect(matrix.map(row => cells(row).map(td => td.textContent))).toEqual([['a', 'b'], ['c']])
+    expect(view.getByRole('heading', { level: 1, name: 'Body' })).toBeTruthy()
+  })
+
+  it('leaves a document without a mapping front matter to the Markdown renderer', () => {
+    for (const content of [
+      '---\nSome prose under a rule\n---\nmore prose\n',
+      '---\nname: one\nname: two\n---\n# Duplicate keys\n',
+      '---\n- one\n- two\n---\n# A sequence\n',
+      '---\nname: unterminated\n# No closing delimiter\n',
+      '\n---\nname: after-a-blank-line\n---\n# Indented block\n',
+      'Intro\n\n---\n\nname: not-at-the-top\n',
+    ]) {
+      const view = render(<WorkbenchPreview {...previewProps({ tabs: [markdownTab(content)], activeTabId: 'file:SKILL.md' })} />)
+      expect(view.queryByRole('table')).toBeNull()
+      view.unmount()
+    }
   })
 })

@@ -1,10 +1,11 @@
 /** The document view's surface: document tabs over one rendered document (WorkbenchPreview.module.css owns the geometry). */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import {
   CodeBlock, IconCloseOutline16, IconFolderOpen16, IconRightUpOutline16, MarkdownText,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PreviewDocumentOwnerProps, WorkspaceDocumentProps } from './contract/slots.ts'
+import { splitFrontMatter } from './front-matter.ts'
 import type { WorkbenchPreviewMode, WorkbenchTab } from './stores.ts'
 import { parseCsvPreview } from './preview-kind.ts'
 import { focusTargetForPath } from './workbench-focus.ts'
@@ -103,6 +104,59 @@ export function DiffPreview({ content }: { content: string }) {
         return <span key={index} data-kind={kind}>{line}{'\n'}</span>
       })}
     </pre>
+  )
+}
+
+/**
+ * One front matter value in GitHub's YAML shape: a mapping is a table headed
+ * by its keys above a row of values, a list is a one-row table of its items,
+ * and a scalar is its text (an empty cell when null).
+ */
+function FrontMatterValue({ value }: { value: unknown }): ReactNode {
+  if (Array.isArray(value)) {
+    const items = value as unknown[]
+    return (
+      <table>
+        <tbody><tr>{items.map((item, index) => <td key={index}><FrontMatterValue value={item} /></td>)}</tr></tbody>
+      </table>
+    )
+  }
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  if (typeof value !== 'object' || value === null) return ''
+  const entries = Object.entries(value as Record<string, unknown>)
+  return (
+    <table>
+      <thead><tr>{entries.map(([key]) => <th key={key} scope="col">{key}</th>)}</tr></thead>
+      <tbody><tr>{entries.map(([key, item]) => <td key={key}><FrontMatterValue value={item} /></td>)}</tr></tbody>
+    </table>
+  )
+}
+
+/** A Markdown document's YAML front matter as GitHub's file view shows it: one row per key, above the body. */
+function FrontMatterTable({ data }: { data: Record<string, unknown> }) {
+  return (
+    <table className={css.frontMatterTable}>
+      <tbody>
+        {Object.entries(data).map(([key, value]) => (
+          <tr key={key}>
+            <th scope="row">{key}</th>
+            <td><div className={css.frontMatterValue}><FrontMatterValue value={value} /></div></td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+/** One Markdown document: its YAML front matter table, when it has one, above the rendered body. */
+function MarkdownPreview({ content }: { content: string }) {
+  const frontMatter = useMemo(() => splitFrontMatter(content), [content])
+  return (
+    <article className={css.markdownPreview}>
+      {frontMatter !== undefined && <FrontMatterTable data={frontMatter.data} />}
+      <MarkdownText text={frontMatter === undefined ? content : frontMatter.body} />
+    </article>
   )
 }
 
@@ -323,7 +377,7 @@ export function FilePreview({ tab, onDismiss, t, onFrameLoad, onOpenExternal, on
       : null
     if (editorNode != null) body = editorNode
     else switch (tab.kind) {
-      case 'markdown': body = <article className={css.markdownPreview}><MarkdownText text={content} /></article>; break
+      case 'markdown': body = <MarkdownPreview content={content} />; break
       case 'html': body = <iframe className={css.htmlPreview} title={tab.title} sandbox="allow-same-origin" referrerPolicy="no-referrer" srcDoc={content} onLoad={event => onFrameLoad?.(event.currentTarget)} />; break
       case 'code': body = <div className={css.codePreview}><CodeBlock code={content} lang={tab.language} /></div>; break
       case 'text': body = <pre className={css.textPreview}>{tab.content}</pre>; break
