@@ -72,15 +72,19 @@ describe('Node program process', () => {
     const value = result.value as { env: string[]; status: number | null; error: string | null; childKeys: string[] }
     expect(value.status).toBe(0)
     expect(value.error).toBeNull()
+    // A child also carries entries the platform adds on its own, so the ambient
+    // names must be present rather than the two sets equal.
     const upper = (keys: string[]) => keys.map(key => key.toUpperCase())
-      // CoreFoundation initializes this entry independently when a macOS child starts.
-      .filter(key => key !== '__CF_USER_TEXT_ENCODING')
-      .sort()
     const ambient = upper(Object.keys(scrubbedParentEnv()))
+    const program = upper(value.env)
+    const nested = upper(value.childKeys)
     expect(ambient).toContain('RUNTIME_PROBE_TOKEN')
     expect(ambient).not.toContain('DSH_RUNTIME_PROBE')
-    expect(upper(value.env)).toEqual(ambient)
-    expect(upper(value.childKeys)).toEqual(ambient)
+    for (const key of ambient) {
+      expect(program).toContain(key)
+      expect(nested).toContain(key)
+    }
+    expect([...program, ...nested].filter(key => key.startsWith('DSH_'))).toEqual([])
   })
 
   it.skipIf(process.platform !== 'win32' || !sandboxUsable)('uses the common Windows grant lock and private native temp in the ambient environment', async () => {

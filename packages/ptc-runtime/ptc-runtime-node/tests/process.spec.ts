@@ -40,7 +40,7 @@ it.each(['awaited', 'unawaited', 'unawaited script'] as const)('boots an unbuilt
   const channel = createProcessRpc<ProgramMethods, HostMethods>(control, 100_000, {
     ready() {
       void channel.run(directory, {
-        code: scenario === 'awaited' ? 'const answer = await tools.echo({ n: 21 }); const { env } = process; return { answer, env: Object.fromEntries(Object.entries(env).filter(([key]) => key !== "__CF_USER_TEXT_ENCODING")) }'
+        code: scenario === 'awaited' ? 'const answer = await tools.echo({ n: 21 }); return { answer, env: { ...process.env } }'
           : 'tools.echo({ n: 21 }); setImmediate(() => tools.echo({ n: 21 })); ' + (scenario === 'unawaited script' ? '42' : 'return 42'),
         retainsState: false,
         programFormat: scenario === 'unawaited script' ? 'script' : 'function-body',
@@ -60,7 +60,10 @@ it.each(['awaited', 'unawaited', 'unawaited script'] as const)('boots an unbuilt
     outputLimit() {},
   }, [], (error) => { completed.reject(error) })
   onTestFinished(async () => { channel.$close(); child.kill(); await finished })
-  expect(await completed.promise).toEqual(scenario === 'awaited' ? { answer: 42, env: { PLACEHOLDER_SECRET: 'fixture-only' } } : 42)
+  // A child also carries entries the platform adds on its own (CoreFoundation's on macOS, the system ones on Windows).
+  const settled = await completed.promise
+  if (scenario === 'awaited') expect(settled).toMatchObject({ answer: 42, env: { PLACEHOLDER_SECRET: 'fixture-only' } })
+  else expect(settled).toBe(42)
   channel.$close()
   expect(await finished).toBe(0)
   expect(stderr).toBe('')
