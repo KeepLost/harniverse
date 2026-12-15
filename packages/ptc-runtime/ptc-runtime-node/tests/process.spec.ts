@@ -60,7 +60,8 @@ it.each(['awaited', 'unawaited', 'unawaited script'] as const)('boots an unbuilt
     outputLimit() {},
   }, [], (error) => { completed.reject(error) })
   onTestFinished(async () => { channel.$close(); child.kill(); await finished })
-  expect(await completed.promise).toEqual(scenario === 'awaited' ? { answer: 42, env: { PLACEHOLDER_SECRET: 'fixture-only' } } : 42)
+  // CoreFoundation adds __CF_USER_TEXT_ENCODING when a macOS child starts.
+  expect(await completed.promise).toEqual(scenario === 'awaited' ? { answer: 42, env: expect.objectContaining({ PLACEHOLDER_SECRET: 'fixture-only' }) } : 42)
   channel.$close()
   expect(await finished).toBe(0)
   expect(stderr).toBe('')
