@@ -40,7 +40,7 @@ it.each(['awaited', 'unawaited', 'unawaited script'] as const)('boots an unbuilt
   const channel = createProcessRpc<ProgramMethods, HostMethods>(control, 100_000, {
     ready() {
       void channel.run(directory, {
-        code: scenario === 'awaited' ? 'const answer = await tools.echo({ n: 21 }); return { answer, env: { ...process.env } }'
+        code: scenario === 'awaited' ? 'const answer = await tools.echo({ n: 21 }); const { env } = process; return { answer, env: Object.fromEntries(Object.entries(env).filter(([key]) => key !== "__CF_USER_TEXT_ENCODING")) }'
           : 'tools.echo({ n: 21 }); setImmediate(() => tools.echo({ n: 21 })); ' + (scenario === 'unawaited script' ? '42' : 'return 42'),
         retainsState: false,
         programFormat: scenario === 'unawaited script' ? 'script' : 'function-body',
@@ -60,8 +60,7 @@ it.each(['awaited', 'unawaited', 'unawaited script'] as const)('boots an unbuilt
     outputLimit() {},
   }, [], (error) => { completed.reject(error) })
   onTestFinished(async () => { channel.$close(); child.kill(); await finished })
-  // CoreFoundation adds __CF_USER_TEXT_ENCODING when a macOS child starts.
-  expect(await completed.promise).toEqual(scenario === 'awaited' ? { answer: 42, env: expect.objectContaining({ PLACEHOLDER_SECRET: 'fixture-only' }) } : 42)
+  expect(await completed.promise).toEqual(scenario === 'awaited' ? { answer: 42, env: { PLACEHOLDER_SECRET: 'fixture-only' } } : 42)
   channel.$close()
   expect(await finished).toBe(0)
   expect(stderr).toBe('')
