@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -876,6 +876,136 @@ describe('dsh-tool-skill', () => {
     const vanishedBlock = vanished.content[0]
     if (vanishedBlock?.type !== 'text') throw new Error('expected text tool result')
     expect(vanishedBlock.text).toContain('skill "vanishing-skill" is unknown or no longer available')
+  })
+
+  /** Shadow one durable catalog the way a compaction inside the request waterfall does. */
+  function shadowCatalog(session: Session, seq: number): void {
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'compacted history' }],
+      source: { kind: 'plugin', plugin: 'compact' },
+    }), {
+      surfaceOp: { op: 'replace', start: seq, end: seq },
+      sourceEventSeqs: [seq],
+    })
+  }
+
+  /** A session whose first catalog is durable, with the skill registered. */
+  async function publishedCatalog(home: string): Promise<{ ctx: Context; session: Session; agent: Agent; published: number }> {
+    const ctx = await setup(home)
+    ctx.skills.register({ name: 'request-skill', description: 'Request boundary skill', source: 'runtime', content: 'body' })
+    const session = Session.create(SessionId('catalog-request-boundary'))
+    const agent = sessionAgent(session)
+    openMessageTurn(session)
+    await fireStep(ctx, agent, 1, 1)
+    const published = catalogMessages(session)[0]
+    if (published === undefined) throw new Error('expected a published catalog')
+    return { ctx, session, agent, published: published.seq }
+  }
+
+  /** Run the request waterfall once and confirm the listener under test returns its config untouched. */
+  async function requestBoundary(ctx: Context, agent: Agent): Promise<void> {
+    const config = { provider: 'mock', model: 'mock' }
+    const result = await agentEvents(ctx, agent).waterfall(
+      'agent/request',
+      { turn: 1, step: 1, signal: testToolSignal },
+      () => Promise.resolve(config),
+    )
+    expect(result).toBe(config)
+  }
+
+  it.each(['before', 'after'] as const)(
+    're-establishes a catalog that a compaction inside the request waterfall shadowed, registered %s the compacting listener',
+    async (order) => {
+      const services = new Context()
+      await services.plugin(SystemPrompt)
+      await services.plugin(ToolRuntime)
+      await services.plugin(AgentRegistry)
+      await services.plugin(SkillRegistry)
+      services.skills.register({ name: 'request-skill', description: 'Request boundary skill', source: 'runtime', content: 'body' })
+      const session = Session.create(SessionId(`catalog-request-order-${order}`))
+      const agent = sessionAgent(session)
+      let published = 0
+      let compacted = false
+      // The compacting listener mirrors the compaction engine: it awaits the
+      // rest of the waterfall, then shadows the catalog before returning.
+      type Config = { provider: string; model: string }
+      const compacting = async (_payload: unknown, next: () => Promise<Config>): Promise<Config> => {
+        const config = await next()
+        if (!compacted && published !== 0) {
+          compacted = true
+          shadowCatalog(session, published)
+        }
+        return config
+      }
+      if (order === 'before') services.on('agent/request', compacting)
+      await services.plugin(toolSkill)
+      if (order === 'after') services.on('agent/request', compacting)
+      openMessageTurn(session)
+      await fireStep(services, agent, 1, 1)
+      published = catalogMessages(session)[0]!.seq
+
+      await requestBoundary(services, agent)
+
+      expect(compacted).toBe(true)
+      const catalogs = catalogMessages(session)
+      expect(catalogs).toHaveLength(2)
+      expect(catalogs[1]?.data.source).toMatchObject({
+        kind: 'skill-catalog',
+        update: true,
+        entries: [{ name: 'request-skill', description: 'Request boundary skill' }],
+      })
+      expect(JSON.stringify(catalogs[1]?.data.content)).toContain('The available skill catalog changed')
+      expect(session.surface.nodes).toContain(catalogs[1]?.seq)
+      expect(session.surface.nodes).not.toContain(published)
+    },
+  )
+
+  it('appends nothing at the request boundary while the published catalog is visible', async () => {
+    const home = await tempDir('tool-catalog-visible')
+    const { ctx, session, agent } = await publishedCatalog(home)
+
+    await requestBoundary(ctx, agent)
+
+    expect(catalogMessages(session)).toHaveLength(1)
+  })
+
+  it('appends nothing at the request boundary when the session never published a catalog', async () => {
+    const home = await tempDir('tool-catalog-unpublished')
+    const ctx = await setup(home)
+    ctx.skills.register({ name: 'request-skill', description: 'Request boundary skill', source: 'runtime', content: 'body' })
+    const session = Session.create(SessionId('catalog-request-unpublished'))
+    const agent = sessionAgent(session)
+
+    await requestBoundary(ctx, agent)
+
+    expect(catalogMessages(session)).toEqual([])
+  })
+
+  it('leaves the catalog to the next step boundary while the recovery snapshot is incomplete', async () => {
+    const home = await tempDir('tool-catalog-incomplete')
+    const { ctx, session, agent, published } = await publishedCatalog(home)
+    shadowCatalog(session, published)
+    const snapshot = vi.spyOn(ctx.skills, 'snapshot').mockResolvedValue({ skills: [], complete: false })
+
+    await requestBoundary(ctx, agent)
+
+    expect(catalogMessages(session)).toHaveLength(1)
+    snapshot.mockRestore()
+  })
+
+  it('publishes the empty tombstone when the skill tool was restricted away after publication', async () => {
+    const home = await tempDir('tool-catalog-restricted-recovery')
+    const { ctx, session, agent, published } = await publishedCatalog(home)
+    const { scope } = await mintAgentScope(ctx, agent)
+    scope.ctx.tools.restrict({ deny: ['skill'] })
+    shadowCatalog(session, published)
+
+    await requestBoundary(ctx, agent)
+
+    const recovery = catalogMessages(session)[1]
+    expect(recovery?.data.source).toMatchObject({ kind: 'skill-catalog', update: true, entries: [] })
+    expect(JSON.stringify(recovery?.data.content)).toContain('No skills are currently available')
+    await scope.dispose()
   })
 })
 

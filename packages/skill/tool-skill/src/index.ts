@@ -71,6 +71,8 @@ export const Config: z<Config> = z.object({
  * durable session catalog. The catalog is emitted only when the calling agent
  * resolves this plugin's exact tool registration; a restriction or scoped
  * same-name shadow therefore removes both the schema and its call guidance.
+ * A compaction that completes inside a step has the catalog re-established at
+ * that step's request boundary, so no request is sent without one.
  */
 export function apply(ctx: Context, config: Config = {}): void {
   const catalogDescriptionMaxLength = config.catalogDescriptionMaxLength ?? DEFAULT_CATALOG_DESCRIPTION_MAX_LENGTH
@@ -238,6 +240,30 @@ export function apply(ctx: Context, config: Config = {}): void {
         : decision.messages.map(message => message.id === existing.message.id ? catalog : message),
     }
   })
+
+  // A compaction may complete inside the request waterfall (pressure at the
+  // request boundary, route fit, overflow recovery) and shadow the visible
+  // catalog. No pre-step runs before that request or its retry, so the current
+  // catalog is appended durably here and the request history is rebuilt from
+  // the surface afterwards. `prepend` makes this the outermost request
+  // listener: it resumes after whichever inner listener compacted, whatever
+  // the composition's load order. A session that never published a catalog
+  // owes nothing here; its first entering pre-step still publishes one.
+  ctx.on('agent/request', async ({ agent, signal }, next) => {
+    const config = await next()
+    const history = catalogHistory(agent)
+    if (history.visibleDigest !== undefined || !history.published) return config
+    const toolVisible = ctx.tools.get(skillTool.name, agent) === skillTool
+    const snapshot = toolVisible
+      ? await ctx.skills.snapshot({ cwd: agent.session.header.cwd, signal, scope: agent })
+      : { skills: [], complete: true }
+    signal.throwIfAborted()
+    // An incomplete observation preserves the last model view; the next
+    // entering pre-step sees the catalog missing and publishes a complete one.
+    if (!snapshot.complete) return config
+    agent.session.append('user/message', renderCatalogUpdate(catalogSourceEntries(snapshot.skills, catalogDescriptionMaxLength)), { surfaceOp: 'append' })
+    return config
+  }, { prepend: true })
 }
 
 function renderCatalogMessage(entries: SkillCatalogSource['entries']): UserMessage {
