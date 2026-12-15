@@ -66,6 +66,10 @@ describe('scoped-dispatch invariants', () => {
         },
         () => Promise.resolve(undefined),
       ],
+      'agent/max-tokens': [
+        { agent, turn: 1, step: 1, provider: 'p', model: 'm', maxTokens: 64, outputTokens: 64, signal },
+        () => Promise.resolve({ kind: 'inject' as const }),
+      ],
       'agent/turn-stopping': [{ agent, turn: 1, signal }],
       'agent/error': [{ agent, turn: 1, step: 0, error: new Error('x') }],
     } satisfies { [K in AgentEventName]: EventArgs<K> }

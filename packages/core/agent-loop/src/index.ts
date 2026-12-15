@@ -30,7 +30,7 @@ import type {} from '@deepseek-ai/dsh-tools'
 import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
 import { modelLoopDriver } from './agent.ts'
 import { turnBoundaryProjectionDefinition } from './projection.ts'
-import { DEFAULT_MAX_PARALLEL_TOOL_CALLS } from './constants.ts'
+import { DEFAULT_MAX_PARALLEL_TOOL_CALLS, DEFAULT_MAX_TOKEN_CONTINUATIONS } from './constants.ts'
 
 /** Fiber states that cannot own or serve a new lifecycle. */
 const INACTIVE_STATES: ReadonlySet<FiberState> = new Set([
@@ -139,6 +139,15 @@ function resolveMaxParallelToolCalls(value: number | undefined): number {
     throw new Error('maxParallelToolCalls must be a positive integer')
   }
   return maxParallelToolCalls
+}
+
+/** Resolve the output-cap continuation budget at the owning config boundary. */
+function resolveMaxTokenContinuations(value: number | undefined): number {
+  const maxTokenContinuations = value ?? DEFAULT_MAX_TOKEN_CONTINUATIONS
+  if (!Number.isSafeInteger(maxTokenContinuations) || maxTokenContinuations < 0) {
+    throw new Error('maxTokenContinuations must be a non-negative integer')
+  }
+  return maxTokenContinuations
 }
 
 /** Reject an output-token cap that cannot be represented exactly on the request wire. */
@@ -263,6 +272,13 @@ export interface Config {
    * omission defaults to {@link DEFAULT_MAX_PARALLEL_TOOL_CALLS}.
    */
   maxParallelToolCalls?: number
+  /**
+   * How many consecutive replies the loop continues after the per-request
+   * output cap cuts them off. Each continuation queues a system notice and
+   * takes another step; a later cut-off step ends the turn at the cap. `0`
+   * never continues; omission defaults to {@link DEFAULT_MAX_TOKEN_CONTINUATIONS}.
+   */
+  maxTokenContinuations?: number
   /** Agents created or resumed at plugin startup. */
   agents: (AgentOptions & {
     /** Stable config label used in logs and as the fresh combined-id prefix. */
@@ -277,7 +293,7 @@ export interface Config {
 }
 
 /** Agent-loop configuration after defaults and load-time validation. */
-type ResolvedConfig = Config & { maxParallelToolCalls: number }
+type ResolvedConfig = Config & { maxParallelToolCalls: number; maxTokenContinuations: number }
 
 /** Reject self-contained identity conflicts before any configured agent starts. */
 function validateConfiguredAgents(agents: Config['agents']): void {
@@ -304,6 +320,7 @@ export class AgentLoop extends Service implements AgentFactory {
   /** Runtime schema for declarative agents. */
   static Config = z.object({
     maxParallelToolCalls: z.number().step(1).min(1).default(DEFAULT_MAX_PARALLEL_TOOL_CALLS),
+    maxTokenContinuations: z.number().step(1).min(0).default(DEFAULT_MAX_TOKEN_CONTINUATIONS),
     agents: z.array(z.object({
       id: z.string().required(),
       sessionId: z.string().min(1),
@@ -326,9 +343,11 @@ export class AgentLoop extends Service implements AgentFactory {
     const entry: AgentLoopSettings = {
       maxParallelToolCalls: resolveMaxParallelToolCalls(config.maxParallelToolCalls),
     }
+    const maxTokenContinuations = resolveMaxTokenContinuations(config.maxTokenContinuations)
     let source: () => AgentLoopSettings = () => entry
     this.config = {
       ...config,
+      maxTokenContinuations,
       agents: applyLauncherIdentities(config.agents, ctx.get(CONFIGURED_AGENT_IDENTITIES_KEY)),
       // Read through on every scheduler decision: `tool-calls.ts` destructures
       // this at the start of each group, so a committed change caps the next
