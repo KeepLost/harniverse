@@ -1,0 +1,4 @@
+# Live patch for the output-cap continuation snapshot: a cut-off reply ends the turn.
+- id: agent-loop
+  config:
+    maxTokenContinuations: 0
