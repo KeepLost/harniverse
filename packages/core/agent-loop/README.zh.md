@@ -119,12 +119,12 @@ interface Config {
 
 #### 模型看到的内容
 
-回复在单次请求的输出上限处结束时，下一步以一条系统注入作为输入开始：它声明自己是系统提示，写明该请求携带的输出上限和提供方报告的已保留回复的输出 token 数，并要求模型从回复停止处接着写，不要重复已保留的部分。未发送上限的路由会用 `the provider's output limit (this route sets no output-token cap)` 替代上限子句；未报告用量的提供方会用 `the provider reported no token count for the kept part` 替代 token 子句。
+回复在单次请求的输出上限处结束时，下一步以一条系统注入作为输入开始：它声明自己是系统提示，写明该请求携带的输出上限和提供方报告的已保留回复的输出 token 数，并要求模型从回复停止处接着写，不要重复已保留的部分。未发送上限的路由会用 `the provider's output limit (this route sets no output-token cap)` 替代上限子句；未报告用量的提供方会用 `the provider reported no token count for it` 替代 token 子句。该数字是提供方对被截断回复自己的计数，因此也包含循环未保留的输出，例如被截断的工具调用。
 
 ##### Notice template
 
 ```markdown
-System notice, not a user message: your previous reply was cut off at the output limit of <maxTokens> tokens per request; <outputTokens> output tokens of it are kept in this conversation. Continue that reply from where it stopped without repeating the kept part.
+System notice, not a user message: your previous reply was cut off at the output limit of <maxTokens> tokens per request; the provider reported <outputTokens> output tokens for it, and what was kept is in this conversation as written. Continue that reply from where it stopped without repeating the kept part.
 ```
 
 #### Token 影响

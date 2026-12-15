@@ -11,7 +11,7 @@ import { MockAdapter, maxTokensResponse, textResponse, toolCallResponse } from '
 
 const NOTICE_SOURCE = '@deepseek-ai/dsh-agent-loop'
 const NOTICE_HEAD = 'System notice, not a user message: your previous reply was cut off at '
-const NOTICE_TAIL = '. Continue that reply from where it stopped without repeating the kept part.'
+const NOTICE_TAIL = ', and what was kept is in this conversation as written. Continue that reply from where it stopped without repeating the kept part.'
 
 async function harness(adapter: MockAdapter, config: { maxTokenContinuations?: number } = {}) {
   const ctx = new Context()
@@ -71,7 +71,7 @@ describe('output-cap continuation', () => {
       role: 'user',
       content: [{
         type: 'text',
-        text: `${NOTICE_HEAD}the output limit of 256 tokens per request; 10 output tokens of it are kept in this conversation${NOTICE_TAIL}`,
+        text: `${NOTICE_HEAD}the output limit of 256 tokens per request; the provider reported 10 output tokens for it${NOTICE_TAIL}`,
       }],
       source: { kind: 'plugin', plugin: NOTICE_SOURCE, form: 'system-injection' },
     }
@@ -104,7 +104,7 @@ describe('output-cap continuation', () => {
     // The content-less cut-off reply never enters derived history.
     expect(adapter.requests[1]?.messages.map(message => message.role)).toEqual(['user', 'user'])
     expect(noticeTexts(agent)).toEqual([
-      `${NOTICE_HEAD}the provider's output limit (this route sets no output-token cap); the provider reported no token count for the kept part${NOTICE_TAIL}`,
+      `${NOTICE_HEAD}the provider's output limit (this route sets no output-token cap); the provider reported no token count for it${NOTICE_TAIL}`,
     ])
     expect(reasons).toEqual([{ kind: 'completed' }])
   })

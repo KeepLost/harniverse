@@ -119,12 +119,12 @@ Ordinary history growth is append-only and preserves reusable entries. A surface
 
 #### What the model sees
 
-When a reply ends at the per-request output cap, the next step opens on one system injection that names itself a system notice, states the cap that request carried and the output tokens the provider reported for the kept reply, and asks the model to continue from where the reply stopped without repeating the kept part. A route that sent no cap reads `the provider's output limit (this route sets no output-token cap)` in place of the limit clause, and a provider that reported no usage reads `the provider reported no token count for the kept part` in place of the token clause.
+When a reply ends at the per-request output cap, the next step opens on one system injection that names itself a system notice, states the cap that request carried and the output tokens the provider reported for the kept reply, and asks the model to continue from where the reply stopped without repeating the kept part. A route that sent no cap reads `the provider's output limit (this route sets no output-token cap)` in place of the limit clause, and a provider that reported no usage reads `the provider reported no token count for it` in place of the token clause. The count is the provider's own accounting of the cut-off reply, so it also covers output the loop did not keep, such as a truncated tool call.
 
 ##### Notice template
 
 ```markdown
-System notice, not a user message: your previous reply was cut off at the output limit of <maxTokens> tokens per request; <outputTokens> output tokens of it are kept in this conversation. Continue that reply from where it stopped without repeating the kept part.
+System notice, not a user message: your previous reply was cut off at the output limit of <maxTokens> tokens per request; the provider reported <outputTokens> output tokens for it, and what was kept is in this conversation as written. Continue that reply from where it stopped without repeating the kept part.
 ```
 
 #### Token effect

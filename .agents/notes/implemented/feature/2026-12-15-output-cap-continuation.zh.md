@@ -11,7 +11,7 @@ Status: implemented
 ## Decision
 
 - **由循环自己续写被截断的回复。** 以 `max-tokens` 结束时，驱动器征询 `agent/max-tokens` waterfall，其默认行为是在 `next-step` inbox 中排入一条系统注入并返回 `null`；轮次再走一步，该步以这条提示为输入进入，轮次的结束原因取决于这一步自身的结果。这条提示是一条 `user` 角色消息，source 为 `{ kind: 'plugin', plugin: '@deepseek-ai/dsh-agent-loop', form: 'system-injection' }`，因此它是持久的、模型可见的，并渲染为系统注入行。
-- **提示写明两个数字。** 它写明被截断的请求所携带的输出上限（`maxTokens`，路由未发送时缺省），以及提供方为已保留回复报告的输出 token 数（`usage.outputTokens`，未报告时缺省），然后要求模型从回复停止处接着写，不要重复已保留的部分。不做任何估算：缺失的事实就如实写明缺失。
+- **提示写明两个数字。** 它写明被截断的请求所携带的输出上限（`maxTokens`，路由未发送时缺省），以及提供方为已保留回复报告的输出 token 数（`usage.outputTokens`，未报告时缺省），然后要求模型从回复停止处接着写，不要重复已保留的部分。该数字是提供方对被截断回复自己的计数，因此也包含循环未保留的输出；不做任何估算，缺失的事实就如实写明缺失。
 - **连续被截断的步骤有界。** `Config.maxTokenContinuations`（默认 4，`0` 表示禁用）限制每轮连续被截断的步骤数；正常结束的步骤会重置计数，超出预算的截断步骤直接让轮次以 `max-tokens` 结束，不再征询。
 - **两个例外归压缩策略所有。** `dsh-compaction-basic` 用它已有的压力度量回应 `agent/max-tokens`。达到或超过其阈值时返回 `continue`，不添加提示，让下一步的压力压缩先执行；历史已超出路由窗口时返回带 `CONTEXT_WINDOW_EXCEEDED` 的 `fail`，结束轮次而不是向其中注入。低于阈值、没有可用窗口或 `auto` 关闭时，委托给默认行为。
 

@@ -36,7 +36,7 @@ describe('output-cap continuation assembled snapshot', () => {
         "notices": [
           {
             "form": "system-injection",
-            "text": "System notice, not a user message: your previous reply was cut off at the output limit of 64 tokens per request; 10 output tokens of it are kept in this conversation. Continue that reply from where it stopped without repeating the kept part.",
+            "text": "System notice, not a user message: your previous reply was cut off at the output limit of 64 tokens per request; the provider reported 10 output tokens for it, and what was kept is in this conversation as written. Continue that reply from where it stopped without repeating the kept part.",
           },
         ],
         "requests": [
