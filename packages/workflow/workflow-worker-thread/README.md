@@ -12,11 +12,11 @@ The split has one primary purpose: a synchronous script loop cannot block the ha
 
 Workflow scripts are model-written and have the same trust premise as the model's existing bash access. `node:vm` inside a worker is an API-shaping mechanism, not a security boundary: an escaped script can recover Node capabilities with the host process's privileges.
 
-The worker still provides useful containment:
+The worker still provides useful isolation:
 
 - Script CPU work and synchronous spins stay off the host event loop.
 - `worker.terminate()` gives disposal a real final stop.
-- The worker starts with an empty environment, except unbuilt loader plumbing, so ambient credentials do not cross through `process.env`.
+- The worker inherits the harness's ambient environment without `DSH_*` names, so a model-written script sees the user's credentials exactly as the model's bash does; this is not a sandbox in either respect.
 - Host/worker messages use structured-clone data, with plain-JSON validation at the script boundary.
 
 A genuinely untrusted-script sandbox would require a different engine behind the same workflow seam.
