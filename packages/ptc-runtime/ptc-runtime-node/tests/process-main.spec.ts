@@ -20,7 +20,7 @@ async function setup(limit = 4096, namespaces: ProgramBootData['namespaces'] = [
   const { child, host } = endpoints()
   const state = processState()
   const nativeEnvironment = state.env
-  Object.assign(nativeEnvironment, { SystemRoot: 'C:\\Windows', PATH: '/native/bin', TMP: 'C:\\sandbox-temp', TEMP: 'C:\\sandbox-temp' })
+  Object.assign(nativeEnvironment, { SystemRoot: 'C:\\Windows', PATH: '/native/bin', TMP: 'C:\\sandbox-temp', TEMP: 'C:\\sandbox-temp', ELECTRON_RUN_AS_NODE: '1' })
   const ready = Promise.withResolvers<undefined>()
   const logs: string[] = []
   const methods: HostMethods = {
@@ -41,7 +41,7 @@ async function setup(limit = 4096, namespaces: ProgramBootData['namespaces'] = [
   return { child, host, state, nativeEnvironment, methods, peer, main, logs, run }
 }
 
-it('clears the environment and returns a binding result after captured output', async () => {
+it('keeps the inherited environment minus the Electron selector and returns a binding result after captured output', async () => {
   const h = await setup()
   h.methods.invoke = async (_global, _name, wire) => {
     const args = decodePtcJsonWire(wire) as { n: number }
@@ -50,10 +50,8 @@ it('clears the environment and returns a binding result after captured output', 
   const result = await h.run('const doubled = await tools.echo({ n: 21 }); inspect("got", doubled); return { doubled };')
   expect(decodePtcJsonWire(result.value)).toEqual({ doubled: 42 })
   expect(h.logs).toEqual(['got 42\n'])
-  expect(h.state.env).toEqual({})
-  expect(h.state.env).not.toBe(h.nativeEnvironment)
-  expect(Object.getPrototypeOf(h.state.env)).toBeNull()
-  expect(h.nativeEnvironment).toEqual({ SystemRoot: 'C:\\Windows', PATH: '/native/bin', TMP: 'C:\\sandbox-temp', TEMP: 'C:\\sandbox-temp' })
+  expect(h.state.env).toBe(h.nativeEnvironment)
+  expect(h.state.env).toEqual({ FIXTURE_SECRET: 'test', SystemRoot: 'C:\\Windows', PATH: '/native/bin', TMP: 'C:\\sandbox-temp', TEMP: 'C:\\sandbox-temp' })
   h.peer.$close()
   await h.main
   expect(h.state.exitCode).toBeUndefined()

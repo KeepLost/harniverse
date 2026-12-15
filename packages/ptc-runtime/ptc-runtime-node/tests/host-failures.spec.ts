@@ -479,24 +479,25 @@ describe('Node runtime host failures', () => {
     expect((await h.start()).error).toEqual({ kind: runnerFailed ? 'sandbox-unavailable' : 'worker-exit', message: 'spawn rejected' })
   })
 
-  it('retains distinct native temp paths for the trusted launcher while removing other ambient values', async () => {
+  it('keeps native temp paths and ambient credentials for the worker while tombstoning managed names', async () => {
     const h = await setup()
     onTestFinished(() => { vi.unstubAllEnvs() })
     vi.stubEnv('TEMP', 'fixture-temp-first')
     vi.stubEnv('TMP', 'fixture-tmp-second')
     vi.stubEnv('ELECTRON_RUN_AS_NODE', '1')
     vi.stubEnv('DSH_TEST_RUNTIME_SECRET', 'must-not-inherit')
+    vi.stubEnv('RUNTIME_PROBE_TOKEN', 'as-the-shell-has-it')
     h.onBoot(() => { h.complete({}) })
     expect((await h.start()).error).toBeUndefined()
     const env = h.spawn.mock.calls[0]?.[0].env ?? {}
     expect(Object.hasOwn(env, 'TEMP')).toBe(false)
     expect(Object.hasOwn(env, 'TMP')).toBe(false)
     expect(Object.hasOwn(env, 'ELECTRON_RUN_AS_NODE')).toBe(false)
-    expect(Object.hasOwn(env, 'DSH_TEST_RUNTIME_SECRET')).toBe(true)
-    expect(env.DSH_TEST_RUNTIME_SECRET).toBeUndefined()
+    expect(Object.hasOwn(env, 'DSH_TEST_RUNTIME_SECRET')).toBe(false)
+    expect(Object.hasOwn(env, 'RUNTIME_PROBE_TOKEN')).toBe(false)
   })
 
-  it('selects the remote embedded bootstrap without leaking ambient environment', async () => {
+  it('selects the remote embedded bootstrap over the ambient environment', async () => {
     const h = await setup({ launch: { kind: 'embedded', executable: process.execPath } })
     h.onBoot(() => { h.complete({}) })
     expect((await h.start()).error).toBeUndefined()

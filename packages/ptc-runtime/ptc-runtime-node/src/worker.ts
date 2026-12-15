@@ -15,7 +15,6 @@ import { invokeBinding } from './bindings.ts'
 import type { BirpcReturn } from 'birpc'
 import { createProcessRpc } from './rpc.ts'
 import { bootstrapArgs } from './launch.ts'
-import { STARTUP_ENVIRONMENT_NAMES } from './environment.ts'
 import { decodePtcJsonWire, type PtcImageWire } from './json-wire.ts'
 import { OutputLedger } from './output-ledger.ts'
 import { drainOutput, terminateProcess } from './output-stream.ts'
@@ -303,13 +302,12 @@ export class ProgramWorker {
     this.confined = policy.mode === 'danger-full-access' ? undefined : await this.ctx.sandbox.confine(argv, { ...policy, mode: policy.mode }, this.controller.signal)
     // oxlint-disable-next-line typescript/no-unnecessary-condition -- Confinement may yield while disposal closes the process.
     if (this.closed) return
-    const env: NodeJS.ProcessEnv = Object.fromEntries(Object.keys(process.env)
-      .filter(key => !STARTUP_ENVIRONMENT_NAMES.has(key.toUpperCase()) && key.toUpperCase() !== 'ELECTRON_RUN_AS_NODE')
-      .map(key => [key, undefined]))
-    if (packaged) {
-      env.DSH_PTC_RUNTIME_NODE = '1'
-      env.NODE_OPTIONS = `${heapFlag} --experimental-vm-modules`
-    }
+    // The program inherits the subprocess seam's ambient base: the user's environment as
+    // the shell has it, credentials included, without `DSH_*` names or proxy variables. A
+    // packaged executable needs only its own two entries, which win over the ambient ones.
+    const env: NodeJS.ProcessEnv = packaged
+      ? { DSH_PTC_RUNTIME_NODE: '1', NODE_OPTIONS: `${heapFlag} --experimental-vm-modules` }
+      : {}
     const handle = this.ctx.subprocess.spawn({ argv: this.confined?.argv ?? argv, cwd, env, stdio: { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', control: 'pipe' }, graceMs: this.config.graceMs })
     this.handle = handle
     if (!handle.control || !handle.stdout || !handle.stderr) throw new Error('subprocess provider did not supply the requested control and output pipes')

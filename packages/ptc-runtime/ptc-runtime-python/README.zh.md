@@ -28,7 +28,7 @@
 
 ## 进程与协议
 
-Node 在插件加载时解析一次 `pythonExecutable`，在五秒强杀上限下将其探测为 CPython 3.10 或更高版本；每次运行都以 `['-I', '-B', py/bootstrap.py]`、`shell: false` 启动该确切文件，子进程环境中只有 Host `PATH`。bootstrap 会在模型代码运行前清空自身环境。标准输入承载 Host 到子进程的控制帧，fd 3 承载子进程到 Host 的帧，每行一个无版本号 JSON 对象：Host 发送 `boot`、等待 `boot-ack`、发送 `run`、用 `reply` 服务 `call` 帧，并接受一个 `done`。`src/protocol.ts` 与 `py/protocol.py` 镜像每个必填和可选字段；真实 `python3` mirror 测试会检查两侧的完整帧清单。
+Node 在插件加载时解析一次 `pythonExecutable`，在五秒强杀上限下将其探测为 CPython 3.10 或更高版本；每次运行都以 `['-I', '-B', py/bootstrap.py]` 与 `shell: false` 启动该确切文件，子进程继承 harness 的环境变量，不含 `DSH_*` 名称与 `ELECTRON_RUN_AS_NODE`。标准输入承载 Host 到子进程的控制帧，fd 3 承载子进程到 Host 的帧，每行一个无版本号 JSON 对象：Host 发送 `boot`、等待 `boot-ack`、发送 `run`、用 `reply` 服务 `call` 帧，并接受一个 `done`。`src/protocol.ts` 与 `py/protocol.py` 镜像每个必填和可选字段；真实 `python3` mirror 测试会检查两侧的完整帧清单。
 
 Host 把每个子进程帧都当作敌意输入：先封顶行宽再解析，拒绝会被 JavaScript 舍入的整数 token，逐字段校验并重建已知帧，忽略未知／格式错误的帧与重复 call id，基于校验时快照以自有属性查找绑定，把在途绑定调用与未冲刷回复帧各限制在 1024 个（绑定永不结算或子进程停止消费回复时，把该次运行结算为 worker-exit），并重新校验完成值。子进程错误与 Host 进程失败只公开有界诊断，不公开进程路径、环境值、stack 或原始协议 payload。
 
@@ -55,7 +55,7 @@ dispose 会把提供方标为不可用，把每个实时运行结算为中止，
 ## 已知限制与暂缓事项
 
 - **仅在本地执行世界中运行** — 本运行时通过宿主 `child_process` 派生进程，因此当挂载的 subprocess 提供方声明 `locality: 'remote'` 时，每次运行都会在任何子进程出现前失败关闭：为另一个世界决定的 argv 不得在宿主机上执行。世界内执行是未来的 substrate 工作。
-- **进程隔离不是沙箱**：模型代码与 Host 共享文件系统、工作目录、网络和操作系统身份。由 bootstrap 清空的环境会减少意外继承凭据的风险，但不会建立安全边界；敌意代码的约束应使用容器后端。
+- **进程隔离不是沙箱**：模型代码与 Host 共享文件系统、工作目录、网络、操作系统身份和环境变量（凭据也包括在内）；敌意代码的约束应使用容器后端。
 - **插件加载会运行一次解释器探测**：解析并探测 `pythonExecutable` 会在初始化时启动一个短暂子进程；缺少可探测的 CPython 3.10+ 解释器的部署无法加载此提供方，忽略 SIGTERM 的包装器会在五秒后被强杀。
 - **绑定积压按数量设界，不做公平调度**：每次运行最多同时存在 1024 个在途绑定调用与 1024 个未冲刷回复帧；超出任一上限的敌意程序会把该次运行结算为 worker-exit，而不是无界排队。
 - **资源限制依赖平台**：只有 Python 的 `resource` 模块及相应限制存在时才应用 `RLIMIT_CPU` 与 `RLIMIT_AS`；`maxWallMs`、进程终止、控制帧与输出上限在所有平台上仍由 Host 执行。

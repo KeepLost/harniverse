@@ -15,7 +15,7 @@ import z from '@deepseek-ai/schemastery'
 import { PtcRuntime, DUNDER_MEMBER, PORTABLE_RESERVED_WORDS, RESERVED_BINDING_GLOBALS, RESERVED_ERROR_MEMBERS } from '@deepseek-ai/dsh-ptc-runtime'
 import type { PtcBindingFunction, PtcJsonValue, PtcOutput, PtcRunFailure, PtcRunRequest, PtcRunResult, PtcRunSpec } from '@deepseek-ai/dsh-ptc-runtime'
 import { snapshotJsonValue } from '@deepseek-ai/dsh-session'
-import type {} from '@deepseek-ai/dsh-subprocess'
+import { dshEnvTombstones } from '@deepseek-ai/dsh-subprocess'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { encodeJsonPlain, hasNonLosslessNumber, hasUnsafeIntegerToken, PROTOCOL_FD, validateChildFrame } from './protocol.ts'
 import { OutputLedger } from './output-ledger.ts'
@@ -383,15 +383,14 @@ export class PythonPtcRuntime extends PtcRuntime {
 
     let child: ChildProcess
     try {
-      const path = process.env.PATH
       child = spawn(this.executable, ['-I', '-B', BOOTSTRAP_PATH], {
         // Windows extra stdio pipes are not reliably duplex. stdin carries
         // Host frames; fd 3 carries child frames on every platform.
         stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
-        // Only PATH crosses into the child; the interpreter itself was
-        // resolved and probed once at load, and the bootstrap clears its
-        // environment before model code runs.
-        env: path === undefined ? {} : { PATH: path },
+        // The child inherits the harness's ambient environment, credentials
+        // included, minus `DSH_*` names (tombstones merge last, so they win)
+        // and `ELECTRON_RUN_AS_NODE`.
+        env: { ...process.env, ...dshEnvTombstones(), ELECTRON_RUN_AS_NODE: undefined },
         shell: false,
         windowsHide: true,
       })

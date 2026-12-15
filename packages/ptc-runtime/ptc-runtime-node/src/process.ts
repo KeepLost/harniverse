@@ -7,7 +7,7 @@ import { createProcessRpc } from './rpc.ts'
 import { captureStreamWrites, LogBuffer, makeInspect, makeBindingErrorClass, makeNamespaces, prepareCompletion, prepareException } from './bootstrap.ts'
 import type { BindingErrorConstructor, BindingInspection, ImageInspectOptions, PatchableStream } from './bootstrap.ts'
 import type { PtcImageWire } from './json-wire.ts'
-import { clearProgramEnvironment, filterRuntimeWarnings } from './environment.ts'
+import { dropElectronSelector, filterRuntimeWarnings } from './environment.ts'
 import { createProgramEvaluator } from './evaluators/index.ts'
 import { ImportEvaluationEndedError } from './imports/evaluation-ended.ts'
 import type { ProgramEvaluator, ProgramImportHandler, ProgramImportResult } from './evaluators/types.ts'
@@ -57,7 +57,7 @@ export async function runNodeMain(
   importHandler?: ProgramImportHandler,
 ): Promise<void> {
   if (!Number.isSafeInteger(maxMessageBytes) || maxMessageBytes <= 0) throw new Error('invalid control message limit')
-  clearProgramEnvironment(processState)
+  dropElectronSelector(processState)
   filterRuntimeWarnings(processState)
   const context = new AsyncLocalStorage<Evaluation>()
   const closed = Promise.withResolvers<void>()
