@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-15-output-cap-continuation.md
-2026-12-15-output-cap-continuation.md: db7d0f2a42dc372ee5efd4818b91d0660dff67b4
-2026-12-15-output-cap-continuation.zh.md: 88547fed1dfaabd5396da50785331da73e5fa961
+2026-12-15-output-cap-continuation.md: 62f41b418c45d34d934fcfa5a4ee16f3ef826a89
+2026-12-15-output-cap-continuation.zh.md: 23c5716f1e9679a6575fed274222ac564bf2bfce

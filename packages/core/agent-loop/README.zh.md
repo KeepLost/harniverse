@@ -66,7 +66,7 @@ interface Config {
 
 每次提供方调用成功结束时，都会恰好追加一个 `assistant/message` 完成锚点，包括无内容调用和以 `max-tokens` 结束的调用。该锚点原样记录组装后的内容，在 `sourceEventSeqs` 中列出确切的分片 seq（流没有分片时为 `[]`），并在用量可用时包含用量；空内容不会进入派生消息历史。
 
-以 `max-tokens` 结束的调用在追加锚点后会征询 `agent/max-tokens`，前提是连续被截断的步骤仍在 `maxTokenContinuations` 之内。默认行为是在 `next-step` inbox 中排入一条系统注入——一条 `user` 角色消息，其 source 为 `{ kind: 'plugin', plugin: '@deepseek-ai/dsh-agent-loop', form: 'system-injection' }`——并返回 `null`，于是轮次再走一步，该步以这条提示为输入进入，轮次的结束原因取决于这一步自身的结果。listener 可以返回 `continue` 表示不带提示直接进入下一步，或返回 `fail` 以给定的失败结束轮次。预算用尽，或 `maxTokenContinuations: 0` 时，被截断的步骤直接让轮次以 `max-tokens` 结束，不征询任何 listener。
+以 `max-tokens` 结束的调用在追加锚点后会征询 `agent/max-tokens`，前提是连续被截断的步骤仍在 `maxTokenContinuations` 之内。默认行为是在 `next-step` inbox 中排入一条系统注入——一条 `user` 角色消息，其 source 为 `{ kind: 'plugin', plugin: '@deepseek-ai/dsh-agent-loop', form: 'system-injection' }`——并返回 `null`，于是轮次再走一步，该步以这条提示为输入进入，轮次的结束原因取决于这一步自身的结果。这条提示不改变下一步请求边界的任何行为：压缩插件照旧在阈值处压缩，在超出上下文窗口时照旧恢复或失败。listener 可以返回 `continue` 表示不带提示直接进入下一步，或返回 `fail` 以给定的失败结束轮次。预算用尽，或 `maxTokenContinuations: 0` 时，被截断的步骤直接让轮次以 `max-tokens` 结束，不征询任何 listener。
 
 在 `agent/request` 返回提供方／模型调用配置后，循环会调用 `ctx.llm.prepareCall()`，在活跃轮次信号的控制下校验由适配器负责的字段，并填入配置的推理（reasoning）强度和输出 token 默认值。准备完成的调用会在这次异步解析、`request/header` 日志记录和最终分派期间保留同一项确切的适配器注册，因此 HMR（热模块替换）不会把某个适配器的能力解析结果与另一适配器的请求混用。请求 header 会记录生效配置以及哪些字段来自适配器。下一次 waterfall（瀑布式事件）前，循环会从提议中移除这些带标记字段，使当前精确路由重新填入自身默认值；未带标记的显式设置会跨步骤和路由变化保留。没有已注册适配器的路由会保留原定配置，使 `llm/stream` 监听器可以接管并短路该请求；最终分派仍会以 `NO_ADAPTER` 拒绝未得到处理的路由。新循环实例在恢复时会遵循同一套适配器默认值标记规则。
 
@@ -78,7 +78,7 @@ interface Config {
 
 超出「调用模型、运行工具、重复」的所有内容，都属于监听事件分类体系的插件：
 - 钩子与策略：相关的 `agent/*` 检查点，加上受守卫保护的 `tools/pre-execute` → `tools/execute` → `tools/post-execute` → 定义拥有的 `finalizeContent` → `tools/result` 流水线；确切事件签名与 mode 位于 [core.md](../../../docs/subsystems/core.md#cordis-surface) 与 [tools.md](../../../docs/subsystems/tools.md#cordis-surface) 的生成区块
-- 压缩（compaction）：在 `agent/pre-step` 上观测压力；在 `agent/request-error` 上进行规范的溢出修复；在 `agent/max-tokens` 上决定输出上限续写策略
+- 压缩（compaction）：在 `agent/pre-step` 上观测压力；在 `agent/request-error` 上进行规范的溢出修复
 - 模型请求恢复：`dsh-llm-retry` 在 `agent/request-error` 上记录并等待针对确切提供方配置的 normal 或无界退避，发出不进入表层的 `llm/retry` 状态，然后返回重试动作
 - 沙箱、权限、计划模式：使用 `tools/pre-execute` 提供可扩展的拒绝／询问，使用 `tools.guard()` 提供单调拥有方策略，使用 `tools/post-execute` 处理结果决定，并使用 `tools/result` 进行最终观测
 - subagent：在循环外部实现为 `ctx.subagents` 提供方；进程内提供方使用 `ctx.agents.create()` 创建 agent，并通过其拥有的 `AgentHandle` 执行 teardown；异步 child 使用 Session/Invocation 生命周期和 session 控制工具。通用 [`ctx.jobs`](../../jobs/jobs/) 只用于 shell 和终端后台工作。
