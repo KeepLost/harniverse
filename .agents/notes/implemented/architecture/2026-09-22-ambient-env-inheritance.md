@@ -23,6 +23,8 @@ The subprocess seam gains an explicit `ambientEnv?: 'full' | 'scrubbed'` on `Sub
 - Since the [display-only concealment decision](../feature/2026-12-03-display-only-credential-concealment.md) the model-facing shells (the bash/pwsh executors and the model-facing PTY) stamp `'full'` in every sandbox mode and merge `dshEnvTombstones()` first; `'full'` is no longer reserved for full-access trust, and the `DSH_*`/proxy distinction between `'full'` and `'scrubbed'` is what this note still owns.
 - `resolveExecutable` keeps the scrubbed base (PATH lookup is unaffected). Confined spawns, model subprocesses, and the model PTY are byte-identical to before. Full-access shells and user terminals now match the user's interactive environment up to the documented `ENV_OVERRIDES` (`NO_COLOR`, `TERM=dumb`, pager settings for model output) and the harness launch snapshot. Tests cover full inheritance and the default scrub via probe variables in both the subprocess and terminal paths.
 
+- The base no longer filters credential-shaped names; it drops only `DSH_*` and proxy names, per the [unredacted child environments decision](2026-12-15-unredacted-child-environments.md).
+
 ## Scope
 
 The spec/seam type with JSDoc, the local provider's `childEnv` ambient switch, the two local shell providers' conditional stamp, the terminal-controller spawn, focused tests in subprocess-local/bash-sandbox/pwsh-local, and the subprocess subsystem page's type-equivalence blocks.

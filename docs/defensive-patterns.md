@@ -26,7 +26,7 @@ A user-supplied listener that throws must not reject the promise it runs inside 
 
 ## Never hand untrusted output the ambient environment or predictable paths
 
-Spawned commands get a scrubbed env (drop `*KEY*`/`*SECRET*`/`*TOKEN*`/`*PASSWORD*`) so harness credentials cannot leak into output, `env`, or spill files. Temp/spill files use a private (0700) dir, random names, and exclusive owner-only opens (`'wx'`, `0o600`) — predictable world-readable paths invite symlink races and disclosure.
+Spawned commands start from an env that drops only `DSH_*` and proxy names: harness identity never leaks implicitly into output, `env`, or spill files, the child's network routing stays severed from the user's proxy, and user credentials pass through unredacted. Temp/spill files use a private (0700) dir, random names, and exclusive owner-only opens (`'wx'`, `0o600`) — predictable world-readable paths invite symlink races and disclosure.
 
 ## A plugin entry exports what the Loader loads
 

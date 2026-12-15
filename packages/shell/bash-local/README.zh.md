@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-`@deepseek-ai/dsh-shell` 执行器 seam 的本地 Service Provider，构建在 [`@deepseek-ai/dsh-subprocess`](../../subprocess/subprocess/README.md) 服务之上：`LocalBashExecutor` 每次调用都通过 `ctx.subprocess` 把宿主默认 POSIX shell（macOS 上为 `/bin/zsh -c <command>`，其他平台为 `bash -c <command>`）作为受管进程组 spawn，并负责命令默认值补全与上限、超时与取消分类、适合模型的终端环境，以及后台读取时面向模型的 stdout/stderr 合并。以 spill 文件兜底的有界输出、凭据清除、kill 升级和 dispose（资源释放）等进程组机制则由 subprocess 服务负责。
+`@deepseek-ai/dsh-shell` 执行器 seam 的本地 Service Provider，构建在 [`@deepseek-ai/dsh-subprocess`](../../subprocess/subprocess/README.md) 服务之上：`LocalBashExecutor` 每次调用都通过 `ctx.subprocess` 把宿主默认 POSIX shell（macOS 上为 `/bin/zsh -c <command>`，其他平台为 `bash -c <command>`）作为受管进程组 spawn，并负责命令默认值补全与上限、超时与取消分类、适合模型的终端环境，以及后台读取时面向模型的 stdout/stderr 合并。以 spill 文件兜底的有界输出、环境基底、kill 升级和 dispose（资源释放）等进程组机制则由 subprocess 服务负责。
 
 包根目录导出默认与具名的 `LocalBashExecutor` 插件及其 `Config`。
 
@@ -47,5 +47,5 @@
 - **仅支持 POSIX**：macOS 使用 `/bin/zsh`，其他 POSIX 宿主使用 `bash`；不支持 Windows。
 - **后台 spawn 失败提示只交付一次**：subprocess 服务不会为从未真正运行的进程缓冲任何输出，因此执行器把 `spawn failed: …` 注入恰好一个 `readOutput()` 增量；丢弃了该增量的读取方无法再恢复它。
 
-- **命令能读到 harness 环境中的凭据**——`echo $SOME_TOKEN` 会打印出值，因为在任何沙箱模式下，环境中的凭据清除都不再作用于本执行器的子进程；受限沙箱限制的是子进程能触达什么，而不是它能读到什么。这是所有者的决定：被剥掉用户变量的命令不是模型下达的那条命令（见[仅显示侧隐藏 Agent Note](../../../.agents/notes/implemented/feature/2026-12-03-display-only-credential-concealment.md)）。
+- **命令能读到 harness 环境中的凭据**——`echo $SOME_TOKEN` 会打印出值：在任何沙箱模式下，命令都会继承用户的凭据；受限沙箱限制的是子进程能触达什么，而不是它能读到什么。harness 运行的任何东西都不做脱敏——这是所有者的决定，因为被剥掉用户变量的命令不是模型下达的那条命令（见[未脱敏子进程环境 Agent Note](../../../.agents/notes/implemented/architecture/2026-12-15-unredacted-child-environments.md)）。
 - spill 保留的注意事项随 [`dsh-subprocess-local`](../../subprocess/subprocess-local/README.md) 记录；这些机制归它所有。

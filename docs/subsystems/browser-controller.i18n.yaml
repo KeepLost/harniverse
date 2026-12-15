@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/browser-controller.md
-browser-controller.md: d48313d27864ef05adb74d6e816fa56f7e7366f5
-browser-controller.zh.md: 6e10b93fdbfb26f268e413cb04c74362e40aacc4
+browser-controller.md: e51ce62f563cbd33c97ef3b9db8dff34446b29d2
+browser-controller.zh.md: 0287eea6e13a35e8197db8571d4f201073b80afa

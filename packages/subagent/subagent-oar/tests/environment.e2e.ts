@@ -58,7 +58,7 @@ it('scrubs real native probes and leaves inherited Claude session markers remove
   expect(observations.some(entry => entry.args.join(' ') === 'app-server --help')).toBe(true)
   expect(observations.filter(entry => entry.args.includes('--version'))).toHaveLength(2)
   for (const entry of observations) {
-    expect(entry.environment.OAR_FIXTURE_API_TOKEN).toBeNull()
+    expect(entry.environment.OAR_FIXTURE_API_TOKEN).toBeUndefined()
     expect(entry.environment.DSH_OAR_FIXTURE_ID).toBeNull()
     expect(entry.environment.OAR_FIXTURE_EXPLICIT_TOKEN).toBe('explicit-fixture-value')
     expect(entry.environment.OAR_FIXTURE_KEEP).toBe('ordinary-value')

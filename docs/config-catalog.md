@@ -140,7 +140,7 @@ export interface AgentConfig {
    * `agent` names one and this is left unset or `null`.
    */
   args?: string[] | null
-  /** Environment variables added on top of the subprocess seam's scrubbed parent environment. */
+  /** Environment variables added on top of the subprocess seam's ambient parent environment. */
   env?: Record<string, string>
   /**
    * Environment variable → credential reference. Each reference is resolved
@@ -2077,7 +2077,7 @@ export interface LspLocalServerConfig {
   extensionToLanguage: Record<string, string>
   /** Arguments passed to the executable (no shell). Default `[]`. */
   args?: string[]
-  /** Extra env vars merged on top of the scrubbed ambient env. Default `{}`. */
+  /** Extra env vars merged over the ambient env the server inherits. Default `{}`. */
   env?: Record<string, string>
   /** Static `initialize` options forwarded to the server. Default `null`. */
   initializationOptions?: unknown
@@ -2124,7 +2124,7 @@ export interface StdioConfig {
   command: string
   /** Arguments passed directly, without shell interpolation. */
   args: string[]
-  /** Extra env vars merged on top of scrubbed ambient env. */
+  /** Extra env vars merged over the ambient env the server inherits. */
   env: Record<string, string>
   /** Working directory for the child process. */
   cwd: string
@@ -3721,9 +3721,8 @@ export interface Config {
   permission: PermissionPolicy
   /**
    * Extra environment variables for the child process — e.g. the child
-   * harness's own `DEEPSEEK_API_KEY`. Forwarded on top of a credential-scrubbed
-   * copy of the parent env, so an explicit key here reaches the child while
-   * ambient secrets do not leak implicitly.
+   * harness's own `DEEPSEEK_API_KEY`. Forwarded over the subprocess seam's
+   * ambient base, so an explicit key here wins over the inherited value.
    */
   env: Record<string, string>
   /**
@@ -3755,8 +3754,8 @@ Requires: `subagents` · `subprocess`
 /** Deployment-owned environment and process-release bound. */
 export interface Config {
   /**
-   * Explicit environment entries layered over the subprocess seam's
-   * credential-scrubbed parent environment.
+   * Explicit environment entries layered over the subprocess seam's ambient
+   * parent environment, which keeps the user's credentials.
    */
   env?: Record<string, string>
   /** Grace in milliseconds for Claude Code process-tree termination. */
@@ -3776,8 +3775,8 @@ Requires: `subagents` · `subprocess`
 /** Deployment-owned environment and process-release bound. */
 export interface Config {
   /**
-   * Explicit environment entries layered over the subprocess seam's
-   * credential-scrubbed parent environment.
+   * Explicit environment entries layered over the subprocess seam's ambient
+   * parent environment, which keeps the user's credentials.
    */
   env?: Record<string, string>
   /** Grace in milliseconds for app-server process-tree termination. */
@@ -3820,9 +3819,8 @@ export interface Config {
   /**
    * Extra environment variables for the child process — e.g. the child
    * runtime's own `DEEPSEEK_API_KEY`, or `DSH_CORDIS_CONFIG` naming its
-   * config. Forwarded on top of a credential-scrubbed copy of the parent
-   * env, so an explicit key here reaches the child while ambient secrets do
-   * not leak implicitly.
+   * config. Forwarded over the seam's ambient copy of the parent env, which
+   * keeps the user's credentials, so an explicit key here wins.
    */
   env: Record<string, string>
   /** Bound (ms) on the protocol `shutdown` exchange during dispose. */
@@ -3873,7 +3871,7 @@ export interface Config {
   model?: string
   /** Native reasoning effort; unsupported choices fail during startup. */
   effort?: string
-  /** Explicit entries applied after ambient credential scrubbing; null removes a value. */
+  /** Explicit entries applied over the seam's ambient base; null removes a value. */
   env?: Record<string, string | null>
   /** Native launch arguments, including permission settings; omission uses OAR defaults. */
   launchArgs?: string[]

@@ -45,8 +45,8 @@ interface ShellExecRequest {
    */
   stdin?: string | undefined
   /**
-   * Ordinary environment entries for the command, merged after the credential
-   * scrub. Managed facts belong in {@link dshEnv}, which merges after this
+   * Ordinary environment entries for the command, merged over the ambient
+   * environment. Managed facts belong in {@link dshEnv}, which merges after this
    * map, so an entry here can never displace one. Set by in-process plugins
    * (the hooks bridges set `CLAUDE_PROJECT_DIR`, `CLAUDE_PLUGIN_ROOT`, …); the
    * model-facing bash tool does not expose it as a parameter.
@@ -127,7 +127,7 @@ interface ShellExecSpec {
 }
 ```
 
-`stdin` 和 `env` 是受信任的进程内插件输入，不由 `dsh-tool-bash` 暴露。本地执行器让每条命令都以 harness 完整的环境基底起步（无论是否受限，均为 `ambientEnv: 'full'`），并在调用方显式 env 之前合并 `dshEnvTombstones()`，因此受管命名空间不含继承值，而用户的凭据像在交互式 shell 中一样到达子进程。见 [bash-stdin-env Agent Note](../../.agents/notes/implemented/architecture/2026-06-30-bash-stdin-env-trusted-plugin-api.md) 与[仅显示侧隐藏 Agent Note](../../.agents/notes/implemented/feature/2026-12-03-display-only-credential-concealment.md)。
+`stdin` 和 `env` 是受信任的进程内插件输入，不由 `dsh-tool-bash` 暴露。本地执行器让每条命令都以 harness 完整的环境基底起步（无论是否受限，均为 `ambientEnv: 'full'`），并在调用方显式 env 之前合并 `dshEnvTombstones()`，因此受管命名空间不含继承值，而用户的凭据像在交互式 shell 中一样到达子进程。见 [bash-stdin-env Agent Note](../../.agents/notes/implemented/architecture/2026-06-30-bash-stdin-env-trusted-plugin-api.md)、[仅显示侧隐藏 Agent Note](../../.agents/notes/implemented/feature/2026-12-03-display-only-credential-concealment.md)与[未脱敏子进程环境 Agent Note](../../.agents/notes/implemented/architecture/2026-12-15-unredacted-child-environments.md)。
 
 `stdoutMaxBytes` 同样仅供受信任插件使用。它让前台消费方能在有界解析预算内请求完整 stdout，而不会改变 stderr、后台任务或面向模型的 bash 工具的常规输出上限。
 
@@ -259,7 +259,7 @@ interface ShellTimeoutLimits {
 }
 ```
 
-收集输出解码跟随子进程 locale：`dsh-bash-local` 从合并后环境的 `LC_ALL > LC_CTYPE > LANG` 派生规格（遗留字符集对非法行按自身解码；UTF-8、C 与未设置 locale 保持纯 UTF-8，且绝不改写 `LANG`），`dsh-pwsh-local` 保留 UTF-8 preamble 并回退到主机 OEM、ANSI 代码页——见 [subprocess.md](subprocess.md)。`dsh-bash-local` 拥有命令默认值补全、超时/中止分类、终端环境以及后台读取合并；进程组、有界收集器、spill 文件、凭据清除与 dispose（资源释放）后完全停稳归[子进程服务](subprocess.md)所有。`dsh-tool-bash` 拥有面向模型的渲染，并将后台句柄适配到[通用任务运行时](jobs.md)。`dsh-shell` 拥有 shell 工具共享的退出状态约定：导出的 `parseExitStatus`/`ParsedExitStatus` 是 `dsh-tool-bash` 的 `renderResult` 与 `dsh-tool-pwsh` 的 `renderPwshResult` 所追加的 `[exit code: N]` / `[killed by signal: X]` 标记的逆解析，两个工具的 `presentResult` 都用它把渲染文本拆分为 terminal 卡的输出正文与退出状态 pill。
+收集输出解码跟随子进程 locale：`dsh-bash-local` 从合并后环境的 `LC_ALL > LC_CTYPE > LANG` 派生规格（遗留字符集对非法行按自身解码；UTF-8、C 与未设置 locale 保持纯 UTF-8，且绝不改写 `LANG`），`dsh-pwsh-local` 保留 UTF-8 preamble 并回退到主机 OEM、ANSI 代码页——见 [subprocess.md](subprocess.md)。`dsh-bash-local` 拥有命令默认值补全、超时/中止分类、终端环境以及后台读取合并；进程组、有界收集器、spill 文件、环境基底与 dispose（资源释放）后完全停稳归[子进程服务](subprocess.md)所有。`dsh-tool-bash` 拥有面向模型的渲染，并将后台句柄适配到[通用任务运行时](jobs.md)。`dsh-shell` 拥有 shell 工具共享的退出状态约定：导出的 `parseExitStatus`/`ParsedExitStatus` 是 `dsh-tool-bash` 的 `renderResult` 与 `dsh-tool-pwsh` 的 `renderPwshResult` 所追加的 `[exit code: N]` / `[killed by signal: X]` 标记的逆解析，两个工具的 `presentResult` 都用它把渲染文本拆分为 terminal 卡的输出正文与退出状态 pill。
 
 ## 持久 terminal 工具
 
