@@ -4977,12 +4977,15 @@ describe('workspace context inbox synchronization', () => {
 describe('workspace context request-boundary recovery', () => {
   const RULE = 'root rule restored at the request boundary'
 
+  /** One scripted model reply, or a function computing it from the request. */
+  type Script = (StreamChunk[] | ((request: GenerateOptions) => StreamChunk[]))[]
+
   /** The real loop over one project instruction file and the plugin. */
   async function loop(
     root: string,
     home: string,
     before?: (ctx: Context) => void,
-    script: Parameters<typeof MockAdapter>[0] = [textResponse('one'), textResponse('two')],
+    script: Script = [textResponse('one'), textResponse('two')],
   ): Promise<{ ctx: Context; agent: Agent; requests: GenerateOptions[] }> {
     const ctx = new Context()
     await ctx.plugin(LlmRuntime)
