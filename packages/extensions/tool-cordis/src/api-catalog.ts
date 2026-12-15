@@ -4517,6 +4517,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'payload', description: '.message - the inserted message. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.' }],
   },
   {
+    name: 'agent/max-tokens',
+    mode: 'waterfall',
+    signature: '\'agent/max-tokens\'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; provider: string; model: string; maxTokens: number | undefined; outputTokens: number | undefined; signal: AbortSignal }, next: () => Promise<MaxTokensAction>): Promise<MaxTokensAction>',
+    summary: 'Decide how a reply the model ended at the per-request output cap continues.',
+    description: 'Decide how a reply the model ended at the per-request output cap continues. `await next()` yields the loop\'s default: it queues a system notice naming the cap and the kept output tokens, and the next step continues the reply. A listener that owns the continuation returns without calling `next()`: `continue` takes the next step without a notice, and `fail` ends the turn with that failure.',
+    parameters: [{ name: 'payload', description: '.signal - the turn abort signal. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.' }],
+  },
+  {
     name: 'agent/pre-step',
     mode: 'waterfall',
     signature: '\'agent/pre-step\'(this: Scoped<Agent>, payload: { agent: Agent; messages: UserMessage[]; turn: number; step: number; signal: AbortSignal }, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>',
@@ -5906,7 +5914,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Config',
-    declaration: 'export interface Config {\n    maxParallelToolCalls?: number;\n    agents: (AgentOptions & {\n        id: string;\n        sessionId?: SessionId;\n        cwd?: string;\n        resumeSessionId?: SessionId;\n    })[];\n}',
+    declaration: 'export interface Config {\n    maxParallelToolCalls?: number;\n    maxTokenContinuations?: number;\n    agents: (AgentOptions & {\n        id: string;\n        sessionId?: SessionId;\n        cwd?: string;\n        resumeSessionId?: SessionId;\n    })[];\n}',
   },
   {
     name: 'ConfinedArgv',
@@ -6771,6 +6779,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ManualCompactAgentContext',
     declaration: 'export interface ManualCompactAgentContext extends CompactionAgentContext {\n    runMaintenance<T>(task: (signal: AbortSignal) => Promise<T>): Promise<T>;\n}',
+  },
+  {
+    name: 'MaxTokensAction',
+    declaration: 'export type MaxTokensAction = {\n    kind: \'inject\';\n} | {\n    kind: \'continue\';\n} | {\n    kind: \'fail\';\n    failure: LlmFailure;\n};',
   },
   {
     name: 'McpAuthorizationReason',

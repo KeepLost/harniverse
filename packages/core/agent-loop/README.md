@@ -38,6 +38,7 @@ The optional `@deepseek-ai/dsh-agent-loop/invariant` companion registers request
 ```ts
 interface Config {
   maxParallelToolCalls?: number // default 10; 1 is serial
+  maxTokenContinuations?: number // default 4; consecutive cut-off replies the loop continues, 0 ends at the cap
   agents: Array<{
     id: string                 // required
     provider?: string
@@ -49,7 +50,7 @@ interface Config {
 }
 ```
 
-Configured agents start automatically. A model call requires both `provider` and `model`; `agent/request` may supply a missing pair before dispatch. An optional positive `maxTokens` seeds each conversation request's output cap and is logged in its request header. `maxParallelToolCalls` bounds every agent's rolling pool for parallel-safe calls and defaults to `10`; it is also the whole of the `agent-loop` Settings section, so a user layer over this entry caps the next tool group without a restart, and a value that is not a positive integer is refused at the write rather than at that group. `agents` is deliberately absent from that section — it is consumed once when the service starts, so a stored change could only look like it had an effect. `cwd` applies only to fresh sessions, while `resumeSessionId` retains persisted metadata. Configured agents use the deployment persona, and programmatic setup can shadow it per agent. This plugin supplies the per-agent `provider`, `model`, and `cwd` prompt variables; harness identity and deployment persona belong to `dsh-system-prompt`.
+Configured agents start automatically. A model call requires both `provider` and `model`; `agent/request` may supply a missing pair before dispatch. An optional positive `maxTokens` seeds each conversation request's output cap and is logged in its request header. `maxParallelToolCalls` bounds every agent's rolling pool for parallel-safe calls and defaults to `10`; it is also the whole of the `agent-loop` Settings section, so a user layer over this entry caps the next tool group without a restart, and a value that is not a positive integer is refused at the write rather than at that group. `maxTokenContinuations` bounds how many consecutive replies cut off at the output cap the loop continues; it is composition-level only, and the loop reads it at every cut-off step. `agents` is deliberately absent from that section — it is consumed once when the service starts, so a stored change could only look like it had an effect. `cwd` applies only to fresh sessions, while `resumeSessionId` retains persisted metadata. Configured agents use the deployment persona, and programmatic setup can shadow it per agent. This plugin supplies the per-agent `provider`, `model`, and `cwd` prompt variables; harness identity and deployment persona belong to `dsh-system-prompt`.
 
 ### Internal concrete driver
 
@@ -65,6 +66,8 @@ The driver owns one agent for its lifetime and runs inside `ctx.agents.withIniti
 
 Every provider call that reaches a successful finish appends exactly one `assistant/message` completion anchor, including content-less calls and `max-tokens` finishes. The anchor records the assembled content as-is, lists the exact chunk seqs in `sourceEventSeqs` (`[]` for a stream with no chunks), and includes usage when available; empty content stays out of derived message history.
 
+A `max-tokens` finish appends its anchor and then consults `agent/max-tokens`, as long as the run of consecutive cut-off steps stays within `maxTokenContinuations`. The default queues one system injection — a `user`-role message whose source is `{ kind: 'plugin', plugin: '@deepseek-ai/dsh-agent-loop', form: 'system-injection' }` — in the `next-step` inbox and returns `null`, so the turn takes another step that enters on the notice and ends on that step's own outcome. A listener may answer `continue` to take that step without a notice, or `fail` to end the turn with its failure. Once the budget is spent, or with `maxTokenContinuations: 0`, the cut-off step ends the turn as `max-tokens` without consulting anyone.
+
 After `agent/request` returns a provider/model call config, the loop asks `ctx.llm.prepareCall()` to validate adapter-owned fields and materialize configured reasoning-effort and output-token defaults under the active turn signal. The prepared call retains the exact adapter registration across this asynchronous resolution, `request/header` logging, and terminal dispatch, so HMR cannot mix one adapter's capability result with another adapter's request. The header records the effective config and which fields came from the adapter. Before the next waterfall, the loop removes those marked fields from the proposal so the current exact route rematerializes its own defaults; unmarked explicit settings persist across steps and route changes. A route with no registered adapter preserves the proposed config so an `llm/stream` listener can own and short-circuit it; unhandled terminal dispatch still fails with `NO_ADAPTER`. A new loop instance follows the same adapter-default marker rule when resuming.
 
 Plugin failure ends the current turn, not the loop. Final adapter selection, dispatch, and iteration failures arrive from `ctx.llm` as terminal error or aborted finishes and enter `agent/request-error`; middleware, result processing, tools, and other extension failures remain thrown and close directly. Recovery receives request coordinates, immutable provider facts, the immutable retry policy captured by the prepared adapter registration, and the turn signal; the policy is absent when middleware owns an unprepared route. A handling listener returns `{ kind: 'retry' }`; an unhandled failure is terminal. AgentLoop owns one cancellation signal for the current admission or turn. An effective `cancel(cause)` clears pending work unless `keepInbox` is set and cooperatively aborts that signal; idle cancellation is a no-op. Waking input that lands after the abort fires but before the activity converges to idle is latched (`wakeRequested`) and replayed at the driver's own convergence boundary, so it runs without a further waking send; a `disposed` cancel never latches, and a wake submitted while already idle always opens its turn boundary (status shows a transient `idle → running → idle` pair even when the message was cleared). Durable `turn/end` records `aborted` for `user` and `parent`, while disposal records `disposed`; the loop copies the declared cause fields rather than logging the caller's object, which a transport may extend — Node's fetch assigns a `stack` onto it — so the ending stays appendable. Undispatched model tool calls receive synthetic `tool/call` and `ABORTED_BEFORE_DISPATCH` result pairs. The cancellation cause changes reporting, not how result context finalized after cancellation is handled. Disposal closes admission before cancellation and waits for signal-ignoring work before scope teardown, the final Session flush, and registry removal. The [explicit-cancellation decision](../../../.agents/notes/implemented/architecture/2026-07-16-explicit-turn-cancellation.md) and the [cancel-convergence wake latch](../../../.agents/notes/implemented/bug-fix/2026-08-07-cancel-convergence-wake-latch.md) own the lifecycle and race contract.
@@ -75,7 +78,7 @@ Within a step, exclusive calls form barriers; parallel-safe calls use a bounded 
 
 Everything that goes beyond "call the model, run the tools, repeat" belongs to plugins listening on the event taxonomy:
 - Hooks and policy: the relevant `agent/*` checkpoints plus the guarded `tools/pre-execute` → `tools/execute` → `tools/post-execute` → definition-owned `finalizeContent` → `tools/result` pipeline; exact event signatures and modes live in the generated regions of [core.md](../../../docs/subsystems/core.md#cordis-surface) and [tools.md](../../../docs/subsystems/tools.md#cordis-surface)
-- Compaction: pressure on `agent/pre-step`; canonical overflow repair on `agent/request-error`
+- Compaction: pressure on `agent/pre-step`; canonical overflow repair on `agent/request-error`; output-cap continuation policy on `agent/max-tokens`
 - Model-request recovery: `dsh-llm-retry` records and waits exact-provider normal or unbounded backoff on `agent/request-error`, emits non-surface `llm/retry` status, then returns a retry action
 - Sandbox, permission, plan mode: `tools/pre-execute` for extensible deny/ask, `tools.guard()` for monotonic owner policy, `tools/post-execute` for result decisions, and `tools/result` for final observation
 - Sub-agents: implemented outside the loop as `ctx.subagents` providers; in-process providers use `ctx.agents.create()` and owned `AgentHandle` teardown, while asynchronous children use the Session/Invocation lifecycle and session controls. Generic [`ctx.jobs`](../../jobs/jobs/) is reserved for shell and terminal background work.
@@ -112,6 +115,26 @@ Input grows with every surface message until a compaction replacement shadows ol
 
 Ordinary history growth is append-only and preserves reusable entries. A surface replacement or compaction invalidates reuse from the first shadowed history token.
 
+### Output-cap continuation notice
+
+#### What the model sees
+
+When a reply ends at the per-request output cap, the next step opens on one system injection that names itself a system notice, states the cap that request carried and the output tokens the provider reported for the kept reply, and asks the model to continue from where the reply stopped without repeating the kept part. A route that sent no cap reads `the provider's output limit (this route sets no output-token cap)` in place of the limit clause, and a provider that reported no usage reads `the provider reported no token count for the kept part` in place of the token clause.
+
+##### Notice template
+
+```markdown
+System notice, not a user message: your previous reply was cut off at the output limit of <maxTokens> tokens per request; <outputTokens> output tokens of it are kept in this conversation. Continue that reply from where it stopped without repeating the kept part.
+```
+
+#### Token effect
+
+The notice costs its own short text once per continued reply, and the continued reply costs up to the cap again.
+
+#### KV Cache effect
+
+The notice appends at the conversation tail; the prefix before it remains reusable.
+
 ### Undispatched calls after cancellation
 
 #### What the model sees
@@ -131,4 +154,4 @@ Append-only; each synthetic result follows the reusable request prefix and does 
 - **Classification is unary** — calls whose safety depends on comparing siblings or resources must remain exclusive ([rationale](../../../.agents/notes/implemented/feature/2026-07-10-parallel-tool-call-execution.md)).
 - **Config labels are fresh by default** — omitting `sessionId` creates a fresh `${id}-session-<uuid>` on every startup; exact resume-or-create behavior requires an explicit stable `sessionId`, while `resumeSessionId` requires existing persisted history.
 - **Config agents have no per-agent persona field or setup hook** — they use the deployment persona; scoped persona/tool composition is available only through the programmatic `ctx.agents.create()` / `resume()` factory options.
-- **No built-in turn budget** — tool calls or steering continue the current turn; a policy that bounds runaway turns must cancel from an existing lifecycle extension point such as `agent/turn-stopping`.
+- **No built-in turn budget** — tool calls or steering continue the current turn; a policy that bounds runaway turns must cancel from an existing lifecycle extension point such as `agent/turn-stopping`. The output-cap continuation budget bounds only consecutive cut-off replies.

@@ -76,6 +76,8 @@ turn/start
      append entered messages as user/message
      derive model history from the log
       agent/request -> llm/project-request -> llm/stream -> llm/wire-attempt + assistant/chunk* -> assistant/message
+     a reply cut off at the output cap -> agent/max-tokens   inject | continue | fail
+        inject queues the continuation notice as next-step input
      tool/call* -> tools/pre-execute -> tools/execute -> tools/post-execute -> tools/finalize-result -> tool/result*
      step/end
      tools owe another request, or next-step input arrived -> claim -> next step
@@ -83,9 +85,11 @@ turn/start
 turn/end
 ```
 
-`turn/*`、`step/*`、`user/message`、`assistant/*` 和 `tool/*` 是持久会话事件；其余是分属三个事件域的实时扩展点。`agent/pre-step`、`agent/request`、`llm/stream` 和四个可转换的 `tools/*` 事件是 waterfall（瀑布式事件），其监听器必须调用 `next()` 才能委托下去；`agent/turn-stopping` 是 serial 事件，没有 `next()`。
+`turn/*`、`step/*`、`user/message`、`assistant/*` 和 `tool/*` 是持久会话事件；其余是分属三个事件域的实时扩展点。`agent/pre-step`、`agent/request`、`agent/max-tokens`、`llm/stream` 和四个可转换的 `tools/*` 事件是 waterfall（瀑布式事件），其监听器必须调用 `next()` 才能委托下去；`agent/turn-stopping` 是 serial 事件，没有 `next()`。
 
 输入通过同一个 inbox 到达驱动器。有些消息会立即唤醒它；注入的上下文会留在 inbox 中，直到另一条消息将其唤醒。为某个从未开启的步骤领取的批次，会在轮次于 `step/start` 之前失败时回到 `next-turn` 队首；进程被中断而轮次仍打开时，恢复也会把它放回。它在下一次唤醒时运行。
+
+提供方在单次请求的输出上限处截断回复时，只要连续被截断的步骤仍在 `agent-loop` 的续写预算内，轮次就不会关闭：循环排入一条系统提示，写明输出上限和已保留的输出 token 数，下一步接着写。`agent/max-tokens` 让 listener 接管这一决定：`dsh-compaction-basic` 在达到压缩阈值时跳过提示，让下一步先压缩；历史已超出上下文窗口时则以失败结束轮次。预算之外的截断步骤会让轮次以 `max-tokens` 结束。
 
 `agent/pre-step` 决定模型看到什么。监听器可以改写已领取的消息，也可以直接拒绝它们；首次领取被拒绝或被改写为空时，仍会关闭一个不含步骤的持久轮次，因此日志会记录这次尝试。每个步骤读取插件注册的提示词片段和工具 schema；`dsh-context-snapshot` 会在这一步将到期的运行时上下文快照 prepend 到已领取的输入之前。
 

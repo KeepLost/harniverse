@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/compaction.md
-compaction.md: bcfadbca84ff6ff6186d79156a5999301f19d557
-compaction.zh.md: 8c0b33b6acd02c33c257312c12b110edf650ea49
+compaction.md: 1af7cd311ef58983509a462de67c6b7e2a948bf8
+compaction.zh.md: e34792c8e58d44f1260dccf7795ff869e80e1e56
