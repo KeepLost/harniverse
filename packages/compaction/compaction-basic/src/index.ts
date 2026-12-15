@@ -42,6 +42,7 @@ import type { SummarizationInput, SummaryResult, SummaryRoute } from './summariz
 import type {
   BasicCompactionConfig,
   ModelCompactPolicyConfig,
+  ResolvedCompactSpec,
   ResolvedConfig,
   ResolvedTargetPolicy,
 } from './types.ts'
@@ -57,6 +58,15 @@ interface CompactionSettings {
 
 interface CompactionDecision {
   readonly target: Pick<LlmCallConfig, 'provider' | 'model'>
+  readonly policy: ResolvedTargetPolicy
+}
+
+/** One exact route's view of a session: its occupancy, the route's window, and the policy that applies. */
+interface RoutePressure {
+  readonly measurement: TokenMeasurement
+  readonly info: Awaited<ReturnType<Context['llm']['resolveModelInfo']>>
+  readonly contextWindow: number
+  readonly spec: ResolvedCompactSpec
   readonly policy: ResolvedTargetPolicy
 }
 
@@ -189,6 +199,40 @@ export class BasicCompactionEngine extends CompactionEngine {
   }
 
   /**
+   * Current pressure of one exact route: the measured session occupancy
+   * beside the window that route advertises and the policy's threshold.
+   * @param agent - the agent whose session is measured.
+   * @param target - exact provider/model whose window and policy apply.
+   * @param signal - cancellation of the caller's turn.
+   * @returns the pressure, or `undefined` when the route's model metadata or
+   *   usable window is unavailable.
+   */
+  private async routePressure(
+    agent: Agent,
+    target: Pick<LlmCallConfig, 'provider' | 'model'>,
+    signal: AbortSignal,
+  ): Promise<RoutePressure | undefined> {
+    const policy = this.targetPolicy(target)
+    let info
+    try {
+      info = await this.ctx.llm.resolveModelInfo(target.provider, target.model, signal)
+    } catch (_error: unknown) {
+      signal.throwIfAborted()
+      return undefined
+    }
+    const contextWindow = info.context?.contextWindow
+    if (contextWindow === undefined) return undefined
+    let spec
+    try {
+      spec = resolveCompactSpec(policy, contextWindow)
+    } catch (_error: unknown) {
+      signal.throwIfAborted()
+      return undefined
+    }
+    return { measurement: this.ctx.tokenMeter.measure(agent.session), info, contextWindow, spec, policy }
+  }
+
+  /**
    * Register automatic between-step pressure and model-request overflow
    * recovery. `compactIfNeeded` stays dynamically dispatched so subclass
    * overrides are honored at event time.
@@ -250,26 +294,10 @@ export class BasicCompactionEngine extends CompactionEngine {
       const proposed = await next()
       signal.throwIfAborted()
       const target = { provider: proposed.provider, model: proposed.model }
-      const policy = this.targetPolicy(target)
-      let info
-      try {
-        info = await ctx.llm.resolveModelInfo(proposed.provider, proposed.model, signal)
-      } catch (_error: unknown) {
-        signal.throwIfAborted()
-        return proposed
-      }
-      const contextWindow = info.context?.contextWindow
-      if (contextWindow === undefined) return proposed
-
-      let spec
-      try {
-        spec = resolveCompactSpec(policy, contextWindow)
-      } catch (_error: unknown) {
-        signal.throwIfAborted()
-        return proposed
-      }
-
-      let measurement = ctx.tokenMeter.measure(agent.session)
+      const pressure = await this.routePressure(agent, target, signal)
+      if (pressure === undefined) return proposed
+      const { info, policy, contextWindow, spec } = pressure
+      let measurement = pressure.measurement
       if (measurement.totalTokens >= spec.thresholdTokens) {
         try {
           const result = await this.compactIfNeeded(agent, 'pressure', signal, { target, policy })
@@ -314,6 +342,28 @@ export class BasicCompactionEngine extends CompactionEngine {
       if (maxTokens >= (configuredMaxTokens ?? Number.MAX_SAFE_INTEGER)
         && previousOverflowCap === undefined) return proposed
       return { ...proposed, maxTokens }
+    })
+
+    // A reply the output cap cut off continues behind a notice only while the
+    // history has room. At the pressure threshold the next step compacts
+    // first and no notice is added; a history already past the window fails
+    // the turn instead of injecting into it.
+    ctx.on('agent/max-tokens', async ({ agent, provider, model, signal }, next) => {
+      const pressure = await this.routePressure(agent, { provider, model }, signal)
+      if (pressure === undefined) return next()
+      const { totalTokens } = pressure.measurement
+      if (totalTokens > pressure.contextWindow) {
+        return {
+          kind: 'fail' as const,
+          failure: {
+            code: CONTEXT_WINDOW_EXCEEDED_CODE,
+            message: `the conversation holds ~${totalTokens} tokens, above the ${pressure.contextWindow}-token `
+              + `context window of ${provider}/${model}; the reply stopped at the output cap and cannot continue`,
+          },
+        }
+      }
+      if (totalTokens >= pressure.spec.thresholdTokens) return { kind: 'continue' as const }
+      return next()
     })
 
     ctx.on('agent/request-error', async (
