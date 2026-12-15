@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import * as workspaceContext from '@deepseek-ai/dsh-agent-instructions'
-import LlmRuntime, { createUserMessage, CallId, type Message, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { createUserMessage, CallId, type GenerateOptions, type Message, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import SessionStore, { Session, SessionId, SESSION_FORMAT_VERSION, type SessionEvent, type UserMessage } from '@deepseek-ai/dsh-session'
 import AgentRegistry, { agentEvents, Inbox, type Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
@@ -4972,6 +4972,248 @@ describe('workspace context inbox synchronization', () => {
     }
   })
 
+})
+
+describe('workspace context request-boundary recovery', () => {
+  const RULE = 'root rule restored at the request boundary'
+
+  /** The real loop over one project instruction file and the plugin. */
+  async function loop(
+    root: string,
+    home: string,
+    before?: (ctx: Context) => void,
+    script: Parameters<typeof MockAdapter>[0] = [textResponse('one'), textResponse('two')],
+  ): Promise<{ ctx: Context; agent: Agent; requests: GenerateOptions[] }> {
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(ToolRuntime)
+    await ctx.plugin(AgentRegistry)
+    await ctx.plugin(LocalFileSystem, { cwd: '/' })
+    if (before !== undefined) before(ctx)
+    await ctx.plugin(workspaceContext, { dshHome: home, maxBytes: 65536 })
+    await ctx.plugin(AgentLoop, { agents: [] })
+    const adapter = new MockAdapter([...script, textResponse('done')])
+    ctx.llm.registerAdapter(['mock'], adapter)
+    const agent = ctx.agentLoop.create(SessionId('request-boundary'), { provider: 'mock', model: 'mock' }, { cwd: root })
+    return { ctx, agent, requests: adapter.requests }
+  }
+
+  function waitForIdle(ctx: Context, agent: Agent): Promise<void> {
+    return new Promise((resolve) => {
+      const dispose = ctx.on('agent/status', ({ agent: subject, status }) => {
+        if (subject === agent && status === 'idle') {
+          dispose()
+          resolve()
+        }
+      })
+    })
+  }
+
+  function send(agent: Agent, text: string): void {
+    agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
+  }
+
+  /** Shadow one published message the way a compaction inside the request waterfall does. */
+  function shadow(agent: Agent, seq: number): void {
+    agent.session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'compacted history' }],
+      source: { kind: 'plugin', plugin: 'compact' },
+    }), {
+      surfaceOp: { op: 'replace', start: seq, end: seq },
+      sourceEventSeqs: [seq],
+    })
+  }
+
+  /**
+   * A request listener that mirrors the compaction engine: it awaits the rest
+   * of the waterfall, then shadows the published baseline exactly once.
+   */
+  function compactingListener(
+    ctx: Context,
+    published: () => number | undefined,
+    shadowWith: (seq: number) => void,
+    mark: () => void,
+  ): () => void {
+    let compacted = false
+    return ctx.on('agent/request', async (_payload: unknown, next: () => Promise<{ provider: string; model: string }>) => {
+      const config = await next()
+      const seq = published()
+      if (!compacted && seq !== undefined) {
+        compacted = true
+        mark()
+        shadowWith(seq)
+      }
+      return config
+    })
+  }
+
+  function firstBaseline(agent: Agent): number | undefined {
+    return baselineEvents(agent)[0]?.seq
+  }
+
+  function requestText(request: { messages: { content: { type: string; text?: string }[] }[] } | undefined): string {
+    return request?.messages.map(message => blocksText(message.content)).join('\n') ?? ''
+  }
+
+  async function project(withRule: boolean): Promise<{ root: string; home: string }> {
+    const root = await tempRepo()
+    const home = await tempRepo()
+    await mkdir(join(root, '.git'), { recursive: true })
+    if (withRule) await write(join(root, 'AGENTS.md'), RULE)
+    return { root, home }
+  }
+
+  it.each(['before', 'after'] as const)(
+    'restores the baseline when a compaction inside the request waterfall shadows it, registered %s the compacting listener',
+    async (order) => {
+      const { root, home } = await project(true)
+      const holder: { agent?: Agent } = {}
+      let armed = false
+      let compacted = false
+      let dispose = () => {}
+      const published = (): number | undefined => {
+        if (!armed || holder.agent === undefined) return undefined
+        return firstBaseline(holder.agent)
+      }
+      const compacting = (ctx: Context): void => {
+        dispose = compactingListener(ctx, published, (seq) => { shadow(holder.agent!, seq) }, () => { compacted = true })
+      }
+      const { ctx, agent, requests } = await loop(root, home, order === 'before' ? compacting : undefined)
+      holder.agent = agent
+      if (order === 'after') compacting(ctx)
+      try {
+        send(agent, 'first')
+        await waitForIdle(ctx, agent)
+        expect(baselineEvents(agent)).toHaveLength(1)
+        armed = true
+
+        send(agent, 'second')
+        await waitForIdle(ctx, agent)
+
+        expect(compacted).toBe(true)
+        const text = requestText(requests[1])
+        expect(text).toContain('compacted history')
+        expect(text).toContain(RULE)
+        // The shadowed baseline stays durable; the recovery is the visible one.
+        expect(baselineEvents(agent)).toHaveLength(2)
+        expect(agent.session.surface.nodes).toContain(baselineEvents(agent)[1]?.seq)
+        expect(agent.session.surface.nodes).not.toContain(baselineEvents(agent)[0]?.seq)
+      } finally {
+        dispose()
+        await ctx.fiber.dispose()
+        await rm(root, { recursive: true, force: true })
+        await rm(home, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it('appends nothing at the request boundary while the baseline stays visible', async () => {
+    const { root, home } = await project(true)
+    const { ctx, agent } = await loop(root, home)
+    try {
+      send(agent, 'first')
+      await waitForIdle(ctx, agent)
+      send(agent, 'second')
+      await waitForIdle(ctx, agent)
+
+      expect(baselineEvents(agent)).toHaveLength(1)
+      expect(agent.session.events.filter(event => event.type === 'assistant/message')).toHaveLength(2)
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(root, { recursive: true, force: true })
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('appends nothing at the request boundary when the session never published a baseline', async () => {
+    const { root, home } = await project(false)
+    const { ctx, agent } = await loop(root, home)
+    try {
+      send(agent, 'first')
+      await waitForIdle(ctx, agent)
+      send(agent, 'second')
+      await waitForIdle(ctx, agent)
+
+      expect(agent.session.events.filter(event => event.type === 'assistant/message')).toHaveLength(2)
+      expect(baselineEvents(agent)).toEqual([])
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(root, { recursive: true, force: true })
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('leaves an unreadable baseline owed to the next step boundary', async () => {
+    const { root, home } = await project(true)
+    const { ctx, agent, requests } = await loop(root, home)
+    try {
+      send(agent, 'first')
+      await waitForIdle(ctx, agent)
+      const published = firstBaseline(agent)
+      expect(published).toBeDefined()
+      // The instruction file disappears with the history: the loader reports
+      // the scope as unavailable instead of failing the request.
+      await rm(join(root, 'AGENTS.md'))
+      const dispose = compactingListener(ctx, () => published, (seq) => { shadow(agent, seq) }, () => {})
+
+      send(agent, 'second')
+      await waitForIdle(ctx, agent)
+
+      expect(requests).toHaveLength(2)
+      expect(requestText(requests[1])).toContain('compacted history')
+      expect(requestText(requests[1])).not.toContain(RULE)
+      expect(baselineEvents(agent)).toHaveLength(1)
+      dispose()
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(root, { recursive: true, force: true })
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('restores the baseline on the request an overflow retry rebuilds', async () => {
+    const { root, home } = await project(true)
+    const { ctx, agent, requests } = await loop(root, home, undefined, [
+      textResponse('one'),
+      () => [{
+        type: 'finish',
+        reason: { kind: 'error', failure: { message: 'instruction request exceeded the model context window', code: 'CONTEXT_WINDOW_EXCEEDED' } },
+      }],
+      textResponse('recovered'),
+    ])
+    try {
+      send(agent, 'first')
+      await waitForIdle(ctx, agent)
+      // Simulate overflow-recovery compaction: the recovery listener owns the
+      // retry and shadows the baseline before the loop rebuilds its request.
+      let compacted = false
+      const dispose = ctx.on('agent/request-error', async () => {
+        if (compacted) return undefined
+        compacted = true
+        shadow(agent, firstBaseline(agent)!)
+        return { kind: 'retry' }
+      })
+
+      send(agent, 'second')
+      await waitForIdle(ctx, agent)
+
+      expect(compacted).toBe(true)
+      expect(requests).toHaveLength(3)
+      // An append during the request's own waterfall must reach the rebuilt
+      // message list of the retried request.
+      expect(requestText(requests[2])).toContain('compacted history')
+      expect(requestText(requests[2])).toContain(RULE)
+      expect(baselineEvents(agent)).toHaveLength(2)
+      expect(agent.session.surface.nodes).toContain(baselineEvents(agent)[1]?.seq)
+      dispose()
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(root, { recursive: true, force: true })
+      await rm(home, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('workspace context plugin export shape', () => {

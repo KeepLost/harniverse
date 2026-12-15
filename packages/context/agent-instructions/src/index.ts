@@ -2,7 +2,9 @@
  * Workspace instruction loader for AGENTS.md-compatible files.
  *
  * Baseline instructions enter durable context before the first request; successful fs
- * tool touches project nested, changed, and removed instructions into the inbox.
+ * tool touches project nested, changed, and removed instructions into the inbox. A
+ * compaction that completes inside a step has the baseline restored at that step's
+ * request boundary, so no request is sent without it.
  * Plugin lifecycle reads use the optional `ctx.fs` provider, so providerless products
  * mount it as a no-op.
  *
@@ -57,6 +59,18 @@ function visibleBaselineSource(
       && event.data.source.baseline === true) return event.data.source
   }
   return undefined
+}
+
+/**
+ * Whether the session ever published an instruction baseline. A published
+ * baseline that {@link visibleBaselineSource} cannot find was shadowed by a
+ * compaction; a session that never published one owes nothing at a request
+ * boundary, because its first entering pre-step still composes it.
+ */
+function baselinePublished(agent: Agent): boolean {
+  return agent.session.events.some(event => event.type === 'user/message'
+    && event.data.source.kind === 'agent-instructions'
+    && event.data.source.baseline === true)
 }
 
 function isWorkspaceContext(message: UserMessage): boolean {
@@ -348,6 +362,24 @@ export function apply(ctx: Context, config: Config): void {
     const entered = decision.messages.toSpliced(lastClaimedIndex + 1, 0, desired)
     return { kind: 'enter', messages: entered }
   })
+
+  // A compaction may complete inside the request waterfall (pressure at the
+  // request boundary, route fit, overflow recovery) and shadow the baseline.
+  // No pre-step runs before that request or its retry, so the current baseline
+  // is appended durably here and the request history is rebuilt from the
+  // surface afterwards. `prepend` makes this the outermost request listener:
+  // it resumes after whichever inner listener compacted, whatever the
+  // composition's load order.
+  ctx.on('agent/request', async ({ agent, signal }, next) => {
+    const config = await next()
+    if (visibleBaselineSource(agent, []) !== undefined || !baselinePublished(agent)) return config
+    // A scope the provider cannot read right now stays owed to the next
+    // entering pre-step, exactly as at a step boundary.
+    const desired = await compose(agent, signal, [], [], [])
+    signal.throwIfAborted()
+    if (desired !== undefined) agent.session.append('user/message', desired, { surfaceOp: 'append' })
+    return config
+  }, { prepend: true })
 
   ctx.on('tools/result', (exec: ToolExecution, result: ToolExecutionResult) => {
     const touches = executionTouches.get(exec.token) ?? []
