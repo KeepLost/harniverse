@@ -9,7 +9,7 @@ const tsconfigPath = fileURLToPath(new URL('../../../tsconfig.json', import.meta
 const PROCESS_TIMEOUT_MS = 60_000
 
 describe('output-cap continuation assembled snapshot', () => {
-  it('continues a cut-off reply behind a system notice through the shipped app, and ends at the cap when disabled', async () => {
+  it('continues a cut-off reply behind a system notice through the shipped app, compacts before the continuation once the notice crosses the pressure threshold, and ends at the cap when disabled', async () => {
     const continued = await runLoaderSmoke({
       label: 'output-cap continuation snapshot',
       tempDirPrefix: 'headless-snapshot-output-cap-',
@@ -33,40 +33,135 @@ describe('output-cap continuation assembled snapshot', () => {
     expect(disabled.stderr).toBe('')
     expect(JSON.parse(continued.stdout)).toMatchInlineSnapshot(`
       {
-        "notices": [
-          {
-            "form": "system-injection",
-            "text": "System notice, not a user message: your previous reply was cut off at the output limit of 64 tokens per request; the provider reported 10 output tokens for it, and what was kept is in this conversation as written. Continue that reply from where it stopped without repeating the kept part.",
+        "plain": {
+          "notices": [
+            {
+              "form": "system-injection",
+              "text": "System notice, not a user message: your previous reply was cut off at the output limit of 64 tokens per request; the provider reported 10 output tokens for it, and what was kept is in this conversation as written. Continue that reply from where it stopped without repeating the kept part.",
+            },
+          ],
+          "requests": [
+            [
+              "user",
+              "user",
+            ],
+            [
+              "user",
+              "user",
+              "assistant",
+              "user",
+            ],
+          ],
+          "turnEnd": {
+            "kind": "completed",
           },
-        ],
-        "requests": [
-          [
-            "user",
-            "user",
+        },
+        "pressured": {
+          "compactions": [
+            "compaction/start",
+            "compaction/summary",
+            "compaction/end",
           ],
-          [
-            "user",
-            "user",
-            "assistant",
-            "user",
+          "notices": [
+            {
+              "form": "system-injection",
+              "text": "System notice, not a user message: your previous reply was cut off at the output limit of 64 tokens per request; the provider reported 10 output tokens for it, and what was kept is in this conversation as written. Continue that reply from where it stopped without repeating the kept part.",
+            },
           ],
-        ],
-        "turnEnd": {
-          "kind": "completed",
+          "requests": [
+            [
+              "user",
+              "user",
+            ],
+            [
+              "user",
+              "user",
+              "assistant",
+              "user",
+            ],
+            [
+              "user",
+              "user",
+              "assistant",
+              "user",
+              "assistant",
+              "user",
+            ],
+            [
+              "user",
+              "user",
+              "assistant",
+              "user",
+              "assistant",
+              "user",
+              "assistant",
+              "user",
+            ],
+            [
+              "user",
+              "assistant",
+              "user",
+              "assistant",
+              "user",
+              "user",
+            ],
+          ],
+          "turnEnd": {
+            "kind": "completed",
+          },
         },
       }
     `)
     expect(JSON.parse(disabled.stdout)).toMatchInlineSnapshot(`
       {
-        "notices": [],
-        "requests": [
-          [
-            "user",
-            "user",
+        "plain": {
+          "notices": [],
+          "requests": [
+            [
+              "user",
+              "user",
+            ],
           ],
-        ],
-        "turnEnd": {
-          "kind": "max-tokens",
+          "turnEnd": {
+            "kind": "max-tokens",
+          },
+        },
+        "pressured": {
+          "compactions": [],
+          "notices": [],
+          "requests": [
+            [
+              "user",
+              "user",
+            ],
+            [
+              "user",
+              "user",
+              "assistant",
+              "user",
+            ],
+            [
+              "user",
+              "user",
+              "assistant",
+              "user",
+              "assistant",
+              "user",
+            ],
+            [
+              "user",
+              "user",
+              "assistant",
+              "user",
+              "assistant",
+              "user",
+              "assistant",
+              "user",
+            ],
+          ],
+          "turnEnd": {
+            "kind": "max-tokens",
+          },
         },
       }
     `)
