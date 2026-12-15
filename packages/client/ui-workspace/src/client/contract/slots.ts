@@ -292,13 +292,13 @@ export interface WorkbenchRenameRequest {
 
 /**
  * One document the conversation asked the tree to open, handed over by the
- * `chatDocumentOpener` service: a file of the Workspace accounting the
- * current Session, in the tree's own path spelling.
+ * `chatDocumentOpener` service: a file the current Session's Workspace
+ * accounts, in the workbench's own path spelling.
  */
 export interface WorkbenchDocumentRequest {
   /** The Workspace the file resolved against when the request was raised. */
   readonly workspaceId: WorkspaceId
-  /** Workspace-relative file path. */
+  /** Workspace-relative path inside the Workspace; absolute path anywhere else on the Host. */
   readonly path: string
   /**
    * The requester's own opener for the file. The tree runs it when its read

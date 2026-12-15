@@ -2913,6 +2913,33 @@ describe('workbench document requests from the conversation', () => {
     expect(fallback).not.toHaveBeenCalled()
   })
 
+  it('opens a file outside the Workspace by its absolute path as a read-only document and keeps creation inside the Workspace', async () => {
+    const readme: WorkspaceFileEntry = { name: 'README.md', path: 'README.md', kind: 'file' }
+    const readFile = vi.fn(async (_workspaceId: WorkspaceId, path: string) => read(path))
+    const renderSlot = ((key: string) => key === 'workbench.preview.document' ? <div data-editor-occupant>editor</div> : null) as unknown as WorkspaceWorkbenchProps['renderSlot']
+    const view = mountWorkbench({
+      listFiles: vi.fn(async () => ({ path: '', entries: [readme], truncated: false })),
+      readFile,
+    }, { renderSlot })
+    const fallback = vi.fn()
+    view.requestDocument({ workspaceId: wid('a'), path: '/elsewhere/notes/guide.md', fallback })
+    const region = await view.findByRole('region', { name: '工作区文件预览' })
+    expect(await within(region).findByText('body of /elsewhere/notes/guide.md')).toBeTruthy()
+    expect(readFile.mock.calls.map(call => call.slice(0, 2))).toEqual([[wid('a'), '/elsewhere/notes/guide.md']])
+    expect(region.querySelector('[title="/elsewhere/notes/guide.md"]')).not.toBeNull()
+    expect(view.instance.getSnapshot().byWorkspace.a?.tabs.map(tab => [tab.id, tab.path])).toEqual([['file:/elsewhere/notes/guide.md', '/elsewhere/notes/guide.md']])
+    // The editor saves inside the Workspace only: a document outside it has no Preview / Edit toggle.
+    expect(within(region).queryByRole('button', { name: '编辑' })).toBeNull()
+    expect(view.container.querySelector('[data-editor-occupant]')).toBeNull()
+    // Creation still targets the Workspace root, not the outside document's directory.
+    fireEvent.click(view.getByRole('button', { name: '新建文件' }))
+    const input = view.getByRole('textbox', { name: '新文件名' })
+    fireEvent.change(input, { target: { value: 'fresh.md' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => { expect(view.services.createFile).toHaveBeenCalledWith(wid('a'), 'fresh.md') })
+    expect(fallback).not.toHaveBeenCalled()
+  })
+
   it('raises a later request while mounted and steps a drawer-form workbench aside only for a shown document', async () => {
     const readFile = vi.fn(async (_workspaceId: WorkspaceId, path: string) => {
       if (path === 'missing.md') throw new Error('workspace file read failed: missing.md was not found')

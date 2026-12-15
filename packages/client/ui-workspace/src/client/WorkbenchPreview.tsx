@@ -9,6 +9,7 @@ import { splitFrontMatter } from './front-matter.ts'
 import type { WorkbenchPreviewMode, WorkbenchTab } from './stores.ts'
 import { parseCsvPreview } from './preview-kind.ts'
 import { focusTargetForPath } from './workbench-focus.ts'
+import { isAbsolutePath } from './workbench-tab.ts'
 import css from './WorkbenchPreview.module.css'
 
 type WorkbenchTranslate = WorkspaceDocumentProps['t']
@@ -350,10 +351,11 @@ export function FilePreview({ tab, onDismiss, t, onFrameLoad, onOpenExternal, on
     )
   }
   // The Preview / Edit toggle exists only where an occupant could take the
-  // document; an explicit-encoding re-open stays in Preview because the
-  // editor cannot reproduce its bytes.
+  // document: the editor saves inside the Workspace, so a document outside
+  // it stays in Preview, and so does an explicit-encoding re-open because
+  // the editor cannot reproduce its bytes.
   const editable = editor !== undefined && onModeChange !== undefined && tab.content !== undefined
-    && EDITABLE_KINDS.has(tab.kind) && tab.truncated !== true
+    && EDITABLE_KINDS.has(tab.kind) && tab.truncated !== true && !isAbsolutePath(tab.path)
   const explicit = tab.encodingSource === 'explicit'
   const editing = editable && mode === 'edit' && !explicit
   let body

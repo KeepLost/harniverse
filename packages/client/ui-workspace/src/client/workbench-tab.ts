@@ -6,13 +6,24 @@ import { previewType } from './preview-kind.ts'
 type TextRead = Awaited<ReturnType<IWorkspaces['readFile']>>
 
 /**
- * The last `/`-separated segment of a workspace-relative path.
- * @param path - workspace-relative path.
+ * The last segment of a path, whichever separator an absolute Host path uses.
+ * @param path - workspace-relative or absolute path.
  * @returns the file or directory name.
  */
 export function basename(path: string): string {
   /* v8 ignore next -- split always returns at least one element, including for an empty string. */
-  return path.split('/').pop() ?? path
+  return path.split(/[\\/]/).pop() ?? path
+}
+
+/**
+ * Whether a path addresses a location on the Host by its absolute spelling
+ * (POSIX, drive, or UNC) rather than a file inside the Workspace, which the
+ * workbench addresses relatively.
+ * @param path - a tab, entry, or request path.
+ * @returns true for an absolute path.
+ */
+export function isAbsolutePath(path: string): boolean {
+  return path.startsWith('/') || /^[A-Za-z]:[/\\]/.test(path) || path.startsWith('\\\\')
 }
 
 /**
@@ -25,12 +36,12 @@ export function fileTabId(path: string): string {
 }
 
 /**
- * Directory-prefix of one tree path: `a/b/c.md` yields `a/b`, a root file yields `''`.
- * @param path - workspace-relative path.
+ * Directory-prefix of one path: `a/b/c.md` yields `a/b`, a root file yields `''`.
+ * @param path - workspace-relative or absolute path.
  * @returns the parent directory path, or the empty string for the root.
  */
 export function parentDirectory(path: string): string {
-  const index = path.lastIndexOf('/')
+  const index = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
   return index === -1 ? '' : path.slice(0, index)
 }
 

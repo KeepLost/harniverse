@@ -20,14 +20,14 @@ const LANGUAGE_BY_EXTENSION: ReadonlyMap<string, string> = new Map(Object.entrie
 
 function extension(path: string): string {
   /* v8 ignore next -- split always returns at least one element, including for an empty string. */
-  const name = path.split('/').pop() ?? path
+  const name = path.split(/[\\/]/).pop() ?? path
   const index = name.lastIndexOf('.')
   return index === -1 ? '' : name.slice(index + 1).toLowerCase()
 }
 
 /**
  * Resolve a file path to its read-only preview renderer.
- * @param path - workspace-relative file path.
+ * @param path - workspace-relative or absolute file path.
  * @returns the preview family and, for source files, its syntax language.
  */
 export function previewType(path: string): { kind: WorkbenchPreviewKind; language?: string } {

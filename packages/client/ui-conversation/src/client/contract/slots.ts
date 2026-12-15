@@ -388,8 +388,9 @@ export interface ChatFileMentions {
  */
 export interface ChatDocumentOpener {
   /**
-   * Reveal one file of a Session's Workspace in the workbench's document
-   * view.
+   * Reveal one file in the workbench's document view: inside the Session's
+   * Workspace by its Workspace-relative path, anywhere else on the Host by
+   * its absolute path.
    * @param sessionId - the Session whose Workspace accounts the file.
    * @param path - absolute, or relative to the Session cwd.
    * @param fallback - the requester's own opener; runs when the document view
@@ -397,7 +398,7 @@ export interface ChatDocumentOpener {
    * took the request.
    * @returns true once the document view took the request; false when no
    * Workspace accounts the Session, the Session is not the current one, or
-   * the file lies outside that Workspace.
+   * the path names the Workspace root itself.
    */
   open(sessionId: SessionId, path: string, fallback: () => void): boolean
 }

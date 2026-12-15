@@ -197,26 +197,14 @@ describe('containment failure classification', () => {
   it.each([
     ['EACCES', 'workspace-entry-not-readable'],
     ['EIO', 'workspace-entry-not-readable'],
+    ['ELOOP', 'workspace-path-invalid'],
     ['ENOENT', 'workspace-entry-not-found'],
     ['ENOTDIR', 'workspace-entry-not-found'],
-  ])('maps %s while canonicalizing to %s', async (openCode, code) => {
+  ])('maps %s while resolving to %s', async (openCode, code) => {
     const root = tempWorkspace()
     writeFileSync(join(root, 'file.txt'), 'hello')
     faults.realpathCode = openCode
     faults.realpathSuffix = 'file.txt'
-
-    await expect(readWorkspaceFile(root, 'file.txt', new AbortController().signal))
-      .rejects.toMatchObject({ code })
-  })
-
-  it.each([
-    ['EACCES', 'workspace-entry-not-readable'],
-    ['ENOENT', 'workspace-entry-not-found'],
-  ])('maps %s while canonicalizing the workspace root itself to %s', async (openCode, code) => {
-    const root = tempWorkspace()
-    writeFileSync(join(root, 'file.txt'), 'hello')
-    faults.realpathCode = openCode
-    faults.realpathSuffix = root
 
     await expect(readWorkspaceFile(root, 'file.txt', new AbortController().signal))
       .rejects.toMatchObject({ code })

@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-08-28-workspace-workbench.md
-2026-08-28-workspace-workbench.md: b50f6849baa015db593dd8874f2165a78fd7a69e
-2026-08-28-workspace-workbench.zh.md: 8406f51006e4aeee51e8313c69410698e86c4477
+2026-08-28-workspace-workbench.md: e0ecf40c594eac701e5991b5247864d8336a0b33
+2026-08-28-workspace-workbench.zh.md: f9a66b07bc2f9baa83b3b9c65f4b21ab8d7bff76

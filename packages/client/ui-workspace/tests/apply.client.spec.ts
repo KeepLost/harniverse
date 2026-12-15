@@ -343,6 +343,13 @@ describe('ui-workspace apply', () => {
     await folderActions[1]!.run?.()
     await folderActions[2]!.run?.()
     expect(written).toEqual(['src/README.md', '/projects/a/src/README.md', 'src/docs', '/projects/a/src/docs'])
+    // A file outside the Workspace is addressed by its absolute path: it
+    // offers no rename (writes stay inside the Workspace) and has no
+    // relative spelling; its path copies as written.
+    const outside = await file.resolve({ sessionId: 's-a' as never, path: '/tmp/elsewhere/README.md' }, new AbortController().signal)
+    expect(outside.map(action => action.id)).toEqual(['copyPath'])
+    await outside[0]!.run?.()
+    expect(written.at(-1)).toBe('/tmp/elsewhere/README.md')
     await b.ctx.fiber.dispose()
   })
 
@@ -443,7 +450,7 @@ describe('ui-workspace apply', () => {
 
     // A mounted tree needs no column change. A relative path resolves
     // against the Session cwd, wherever it sits under the Workspace root,
-    // and an absolute one must lie inside that root.
+    // and a file inside that root is requested by its relative path.
     injected.setTreePresent(true)
     b.sessions['s-a'] = { id: 's-a', cwd: '/projects/a/packages/core' }
     expect(opener.open('s-a' as never, '../../notes/guide.md', fallback)).toBe(true)
@@ -462,20 +469,23 @@ describe('ui-workspace apply', () => {
     b.setCurrent('s-d')
     expect(opener.open('s-d' as never, 'README.md', fallback)).toBe(true)
 
-    // Declines: a Session that is not the current one, one no Workspace
-    // accounts for, a file outside the Workspace, and the root itself. The
-    // requester's opener is never the service's to run.
+    // Declines: a Session that is not the current one, and one no Workspace
+    // accounts for. The requester's opener is never the service's to run.
     expect(opener.open('s-a' as never, 'README.md', fallback)).toBe(false)
     b.sessions['s-x'] = { id: 's-x' }
     b.setCurrent('s-x')
     expect(opener.open('s-x' as never, 'README.md', fallback)).toBe(false)
     b.sessions['s-a'] = { id: 's-a', cwd: '/projects/a' }
     b.setCurrent('s-a')
-    expect(opener.open('s-a' as never, '../other/README.md', fallback)).toBe(false)
-    expect(opener.open('s-a' as never, '/projects/ab/README.md', fallback)).toBe(false)
-    expect(opener.open('s-a' as never, '/tmp/elsewhere/README.md', fallback)).toBe(false)
+    // A file outside the Workspace opens by its absolute path, wherever the
+    // name climbed from; the root itself is no document.
+    expect(opener.open('s-a' as never, '../other/README.md', fallback)).toBe(true)
+    expect(injected.hooks.documentRequest.getSnapshot()).toMatchObject({ workspaceId: 'ws-a', path: '/projects/other/README.md' })
+    expect(opener.open('s-a' as never, '/projects/ab/README.md', fallback)).toBe(true)
+    expect(injected.hooks.documentRequest.getSnapshot()?.path).toBe('/projects/ab/README.md')
+    expect(opener.open('s-a' as never, '/tmp/elsewhere/README.md', fallback)).toBe(true)
     expect(opener.open('s-a' as never, '.', fallback)).toBe(false)
-    expect(injected.hooks.documentRequest.getSnapshot()?.path).toBe('README.md')
+    expect(injected.hooks.documentRequest.getSnapshot()?.path).toBe('/tmp/elsewhere/README.md')
     expect(fallback).not.toHaveBeenCalled()
     expect(b.openWorkbench).toHaveBeenCalledOnce()
 

@@ -6,22 +6,34 @@ export const WORKSPACE_GLOB_LIST_LIMIT = 20
 /** Maximum characters accepted in one Workspace search glob. */
 export const WORKSPACE_GLOB_PATTERN_LIMIT = 200
 
-/** One immediate child of a workspace directory. Symlinks are listed but never traversed by listing. */
+/** One immediate child of a directory listing or search result. Symlinks are listed but never traversed by listing. */
 export interface WorkspaceFileEntry {
   name: string
-  /** Workspace-relative path using forward slashes. */
+  /**
+   * The requested directory's spelling plus the name: `/`-joined under a
+   * workspace-relative directory, joined with the Host separator under an
+   * absolute one.
+   */
   path: string
   kind: 'file' | 'directory' | 'symlink' | 'other'
 }
 
-/** Read-only, workspace-id-scoped filesystem inspection. */
+/**
+ * Read-only filesystem inspection, keyed by Workspace id. A request path
+ * addresses a location on the Host: an absolute path is taken as written,
+ * and anything else is relative to the Workspace root. Symbolic links
+ * resolve the way the operating system resolves them, so a read reaches
+ * whatever the Host account can read; the recursive search and the watch
+ * stream stay inside the Workspace root.
+ */
 export interface WorkspaceFilesApi {
   /** List one directory without name-based exclusions, under a fixed Host entry bound. */
   list(request: RpcRequest<{
     workspaceId: WorkspaceId
-    /** Workspace-relative directory; omitted addresses the workspace root. */
+    /** Directory to list; omitted addresses the workspace root. */
     path?: string
   }>, signal: AbortSignal): Promise<RpcResponse<{
+    /** The requested directory, as requested. */
     path: string
     entries: WorkspaceFileEntry[]
     truncated: boolean
@@ -47,12 +59,13 @@ export interface WorkspaceFilesApi {
   }>>
 
   /**
-   * Read a fixed-size text prefix of one canonically contained regular file,
-   * decoded as UTF-8 or the host-locale legacy prior; `encoding` re-opens the
-   * file with an explicit iconv-lite encoding name.
+   * Read a fixed-size text prefix of one regular file, decoded as UTF-8 or
+   * the host-locale legacy prior; `encoding` re-opens the file with an
+   * explicit iconv-lite encoding name.
    */
   read(request: RpcRequest<{
     workspaceId: WorkspaceId
+    /** File to read. */
     path: string
     /** Optional explicit iconv-lite encoding name to decode with. */
     encoding?: string
@@ -72,9 +85,10 @@ export interface WorkspaceFilesApi {
     eol: 'LF' | 'CRLF'
   }>>
 
-  /** Stat one workspace file: canonical absolute path, opaque freshness token, and size. */
+  /** Stat one file: canonical absolute path, opaque freshness token, and size. */
   stat(request: RpcRequest<{
     workspaceId: WorkspaceId
+    /** File to stat. */
     path: string
   }>, signal: AbortSignal): Promise<RpcResponse<{
     /** Absolute path in the host's path vocabulary, symlinks resolved. */
@@ -85,9 +99,10 @@ export interface WorkspaceFilesApi {
     bytes: number
   }>>
 
-  /** Read one byte window of a workspace file as base64: raw bytes, no media-type restriction. */
+  /** Read one byte window of a file as base64: raw bytes, no media-type restriction. */
   readBytes(request: RpcRequest<{
     workspaceId: WorkspaceId
+    /** File to read. */
     path: string
     /** First byte of the window; defaults to 0. */
     offset?: number
@@ -108,6 +123,7 @@ export interface WorkspaceFilesApi {
   /** Read one complete, bounded image or PDF as base64 for a browser object URL. */
   readBinary(request: RpcRequest<{
     workspaceId: WorkspaceId
+    /** Image or PDF to read. */
     path: string
   }>, signal: AbortSignal): Promise<RpcResponse<{
     path: string
