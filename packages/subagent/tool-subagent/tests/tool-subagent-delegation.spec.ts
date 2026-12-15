@@ -34,7 +34,8 @@ async function continuableSetup(
   const root = mkdtempSync(path.join(tmpdir(), 'dsh-tool-subagent-delegation-'))
   roots.push(root)
   await ctx.plugin(JsonlSessionPersistence, { root })
-  await ctx.plugin(AgentLoop, { agents: [] })
+  // A cut-off reply ends the turn: this suite pins what the tool reports for a `max-tokens` turn end.
+  await ctx.plugin(AgentLoop, { agents: [], maxTokenContinuations: 0 })
   await ctx.plugin(SubagentRuntime)
   await ctx.plugin(SubagentSpawn, { providerName: 'spawn' })
   await ctx.plugin(tool, { provider: 'spawn', ...config })

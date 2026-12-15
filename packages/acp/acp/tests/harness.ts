@@ -117,7 +117,8 @@ export async function makeBridgeHarness(options: {
   const adapter = new MockAdapter(options.script ?? [])
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx, { systemPrompt: { persona: options.persona ?? '' } })
-  const loopFiber = await ctx.plugin(AgentLoop, { agents: [] })
+  // A cut-off reply ends the turn: these suites pin what the bridge does with a `max-tokens` turn end.
+  const loopFiber = await ctx.plugin(AgentLoop, { agents: [], maxTokenContinuations: 0 })
   ctx.llm.registerAdapter(['mock'], adapter)
 
   const agentToClient = new TransformStream<Uint8Array, Uint8Array>()

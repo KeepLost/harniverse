@@ -27,7 +27,8 @@ export async function spawnHarness(workdir: string): Promise<Context> {
   await mountAgentLoopTestDependencies(ctx, {
     systemPrompt: { persona: 'You are a coding agent. Report only when the requested work is done.' },
   })
-  await ctx.plugin(AgentLoop, { agents: [] })
+  // A cut-off reply ends the turn: these suites pin what the spawn backend does with a `max-tokens` turn end.
+  await ctx.plugin(AgentLoop, { agents: [], maxTokenContinuations: 0 })
   await ctx.plugin(LlmDeepSeek)
   await ctx.plugin(LocalSubprocessRuntime)
   await ctx.plugin(BashEnvPlugin)

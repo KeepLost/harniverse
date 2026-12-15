@@ -84,6 +84,9 @@ afterEach(async () => {
   await Promise.allSettled(contexts.splice(0).map(context => context.fiber.dispose()))
 })
 
+/** A cut-off reply ends the turn: this suite pins what consumers do with a `max-tokens` turn end. */
+const LOOP_CONFIG = { agents: [], maxTokenContinuations: 0 }
+
 /** Mount a real loop with only its model scripted. */
 async function harness(script: ScriptEntry[]): Promise<Harness> {
   const ctx = new Context()
@@ -91,7 +94,7 @@ async function harness(script: ScriptEntry[]): Promise<Harness> {
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(GoalService)
   const driver = await ctx.plugin(goalSession)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, LOOP_CONFIG)
   const adapter = new ScriptedAdapter(script)
   ctx.llm.registerAdapter(['mock'], adapter)
   const agent = ctx.agentLoop.create(SessionId(`goal-session-${Math.random()}`), {
@@ -221,7 +224,7 @@ describe('same-session goal driving', () => {
     contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
     await ctx.plugin(GoalService)
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(AgentLoop, LOOP_CONFIG)
     const adapter = new ScriptedAdapter([textResponse('after resume')])
     ctx.llm.registerAdapter(['mock'], adapter)
     const agent = ctx.agentLoop.create(SessionId('goal-session-hot-load'), { provider: 'mock', model: 'mock' })

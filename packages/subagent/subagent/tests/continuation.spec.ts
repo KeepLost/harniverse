@@ -57,6 +57,9 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 })
 
+/** A cut-off reply ends the turn: this suite pins what consumers do with a `max-tokens` turn end. */
+const LOOP_CONFIG = { agents: [], maxTokenContinuations: 0 }
+
 /** Boot the full continuable stack: loop, persistence, providers, and subagents. */
 async function setupWith(adapter: LlmAdapter, options: { persistence?: boolean } = {}) {
   const ctx = new Context()
@@ -69,7 +72,7 @@ async function setupWith(adapter: LlmAdapter, options: { persistence?: boolean }
     const persistenceFiber = await ctx.plugin(JsonlSessionPersistence, { root })
     disposePersistence = () => persistenceFiber.dispose()
   }
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, LOOP_CONFIG)
   await ctx.plugin(SubagentRuntime)
   await ctx.plugin(SubagentSpawn, { providerName: 'spawn' })
   await ctx.plugin(SubagentFork, { providerName: 'fork' })
@@ -400,7 +403,7 @@ describe('SubagentRuntime.startContinuable', () => {
     const fresh = new Context()
     await mountAgentLoopTestDependencies(fresh)
     await fresh.plugin(JsonlSessionPersistence, { root: root! })
-    await fresh.plugin(AgentLoop, { agents: [] })
+    await fresh.plugin(AgentLoop, LOOP_CONFIG)
     await fresh.plugin(SubagentRuntime)
     await fresh.plugin(SubagentSpawn, { providerName: 'spawn' })
     const freshParent = fresh.agentLoop.create(SessionId('routeless-resume'), {})
@@ -2344,7 +2347,7 @@ describe('continuable errors', () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-subagent-continuation-'))
     roots.push(root)
     await ctx.plugin(JsonlSessionPersistence, { root })
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(AgentLoop, LOOP_CONFIG)
     const serviceFiber = await ctx.plugin(SubagentRuntime)
     await ctx.plugin(SubagentSpawn, { providerName: 'spawn' })
     ctx.llm.registerAdapter(['mock'], adapter)

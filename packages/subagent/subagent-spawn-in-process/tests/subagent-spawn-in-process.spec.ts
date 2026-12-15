@@ -19,6 +19,9 @@ import { HARNESS_IDENTITY } from '@deepseek-ai/dsh-system-prompt'
 
 type Script = ConstructorParameters<typeof MockAdapter>[0]
 
+/** A cut-off reply ends the turn: this suite pins what consumers do with a `max-tokens` turn end. */
+const LOOP_CONFIG = { agents: [], maxTokenContinuations: 0 }
+
 async function mountInvariants(ctx: Context): Promise<void> {
   await ctx.plugin(InvariantRegistry)
   await ctx.plugin(SessionInvariant)
@@ -38,7 +41,7 @@ async function setup(script: Script) {
   const adapter = new MockAdapter(script)
   await mountAgentLoopTestDependencies(ctx)
   await mountInvariants(ctx)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, LOOP_CONFIG)
   await ctx.plugin(SubagentRuntime)
   await ctx.plugin(spawn, { providerName: 'spawn' })
   ctx.llm.registerAdapter(['mock'], adapter)
@@ -322,7 +325,7 @@ describe('dsh-subagent-spawn-in-process', () => {
     const adapter = new MockAdapter(['hang'])
     await mountAgentLoopTestDependencies(ctx)
     await mountInvariants(ctx)
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(AgentLoop, LOOP_CONFIG)
     await ctx.plugin(SubagentRuntime)
     const fiber = await ctx.plugin(spawn, { providerName: 'spawn' })
     ctx.llm.registerAdapter(['mock'], adapter)
@@ -350,7 +353,7 @@ describe('dsh-subagent-spawn-in-process', () => {
   it('a start racing an already-unloading backend cannot begin child creation', async () => {
     const ctx = new Context()
     await mountAgentLoopTestDependencies(ctx)
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(AgentLoop, LOOP_CONFIG)
     await ctx.plugin(SubagentRuntime)
     const fiber = await ctx.plugin(spawn, { providerName: 'spawn' })
     const parent = ctx.agentLoop.create(SessionId('parent'), { provider: 'mock', model: 'mock' })
