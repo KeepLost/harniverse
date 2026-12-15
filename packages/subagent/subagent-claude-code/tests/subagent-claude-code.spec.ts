@@ -565,9 +565,9 @@ describe('official spawn projection', () => {
 })
 
 describe('query options and result mapping', () => {
-  it('builds the fixed unattended options over the scrubbed environment', async () => {
+  it('builds the fixed unattended options over the ambient environment without DSH_ names', async () => {
     vi.stubEnv('HOST_VISIBLE', 'visible')
-    vi.stubEnv('HOST_SECRET_TOKEN', 'must-not-leak')
+    vi.stubEnv('HOST_SECRET_TOKEN', 'as-the-shell-has-it')
     vi.stubEnv('DSH_INTERNAL', 'must-not-leak')
     const child = fakeChild()
     const spawn = vi.fn(() => child.handle)
@@ -596,9 +596,9 @@ describe('query options and result mapping', () => {
     })
     expect(options.env).toMatchObject({
       HOST_VISIBLE: 'overridden',
+      HOST_SECRET_TOKEN: 'as-the-shell-has-it',
       ANTHROPIC_API_KEY: 'explicit-fake-key',
     })
-    expect(options.env).not.toHaveProperty('HOST_SECRET_TOKEN')
     expect(options.env).not.toHaveProperty('DSH_INTERNAL')
     for (const omitted of ['settingSources']) {
       expect(options).not.toHaveProperty(omitted)

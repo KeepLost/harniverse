@@ -47,12 +47,11 @@ export interface AcpRunSpec {
   permission: PermissionPolicy
   /**
    * Extra environment variables to ADD for the child (e.g. the child harness's
-   * `DEEPSEEK_API_KEY`). Merged on top of the subprocess seam's scrubbed
-   * parent env. A value here is forwarded even if its name matches the
-   * credential-scrub pattern (an explicit opt-in for the child's own creds).
+   * `DEEPSEEK_API_KEY`). Merged over the subprocess seam's ambient parent
+   * env, which already carries the user's credentials as the shell has them.
    * Explicit `DSH_*` entries are deployment-owned facts for the child harness
-   * (e.g. `DSH_PERMISSION_MODE`); they simply merge after the scrub that
-   * dropped their stale ambient namesakes.
+   * (e.g. `DSH_PERMISSION_MODE`); they merge after the base dropped their
+   * stale ambient namesakes.
    */
   env: Record<string, string>
   /**
@@ -70,8 +69,8 @@ export interface AcpRunSpec {
   disposeGraceMs: number
   /**
    * Spawn function from the subprocess seam (`ctx.subprocess.spawn`), so the
-   * child rides the shared scrub, tree-scoped teardown, and service-owned
-   * lifetime instead of a package-local child_process path.
+   * child rides the shared ambient base, tree-scoped teardown, and
+   * service-owned lifetime instead of a package-local child_process path.
    */
   spawn: (spec: SubprocessSpawnSpec) => SubprocessHandle
   /**

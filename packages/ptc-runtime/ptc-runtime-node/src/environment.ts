@@ -1,8 +1,7 @@
 /** Startup variables required by native executables before model evaluation. */
-import { syncBuiltinESMExports } from 'node:module'
 
-/** Native executable search, Windows system paths, and sandbox temporary paths retained in the OS environment. */
-export const STARTUP_ENVIRONMENT_NAMES: ReadonlySet<string> = new Set(['PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP'])
+/** Selector that makes the Desktop executable run as Node; the host keeps it to start the bootstrap. */
+const ELECTRON_NODE_SELECTOR = 'ELECTRON_RUN_AS_NODE'
 
 /** Warnings that the runtime itself triggers in the child, which would otherwise appear in program output. */
 const RUNTIME_WARNINGS = new Set([
@@ -44,15 +43,11 @@ export function quietRuntimeCall<T>(call: () => T): T {
 }
 
 /**
- * Clear inherited credentials while preserving native child-process startup paths.
- * With the native child process, preloaded node:process exports observe the replacement.
- * Isolated state objects only replace their own environment; they do not replace the native process.
+ * Remove the Electron node selector from the program's environment before model code runs: it
+ * describes how the harness started this process, not a fact of the user's environment. Every
+ * other variable stays exactly as inherited, credentials included.
  * @param state - Native child process in production, or isolated state in in-process tests.
  */
-export function clearProgramEnvironment(state: { env: NodeJS.ProcessEnv }): void {
-  for (const key of Object.keys(state.env)) {
-    if (!STARTUP_ENVIRONMENT_NAMES.has(key.toUpperCase())) Reflect.deleteProperty(state.env, key)
-  }
-  state.env = Object.create(null) as NodeJS.ProcessEnv
-  syncBuiltinESMExports()
+export function dropElectronSelector(state: { env: NodeJS.ProcessEnv }): void {
+  Reflect.deleteProperty(state.env, ELECTRON_NODE_SELECTOR)
 }

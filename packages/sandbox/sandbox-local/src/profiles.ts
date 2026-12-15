@@ -12,8 +12,8 @@ import type { SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 
 /**
  * Resolve a runner program to an absolute path, so the confined argv is
- * spawnable verbatim even under a caller-built environment with no `PATH`
- * (the fresh-process code runtime's empty child environment). Absolute
+ * spawnable verbatim even under a caller-built environment with no `PATH`.
+ * Absolute
  * inputs pass through; an unresolvable name falls through unchanged and the
  * functional probe decides usability.
  * @param program - the runner program name or override path.

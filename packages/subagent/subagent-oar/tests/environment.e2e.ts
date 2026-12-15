@@ -13,7 +13,7 @@ interface Observation {
   environment: Record<string, string | null>
 }
 
-it('scrubs real native probes and leaves inherited Claude session markers removed', { timeout: 60_000, retry: 0 }, async (test) => {
+it('passes inherited credentials through and leaves inherited Claude session markers removed', { timeout: 60_000, retry: 0 }, async (test) => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-oar-environment-'))
   test.onTestFinished(() => rm(root, { recursive: true, force: true }))
   const nativeScript = fileURLToPath(new URL('./fixtures/environment-probe.mjs', import.meta.url))
@@ -58,7 +58,7 @@ it('scrubs real native probes and leaves inherited Claude session markers remove
   expect(observations.some(entry => entry.args.join(' ') === 'app-server --help')).toBe(true)
   expect(observations.filter(entry => entry.args.includes('--version'))).toHaveLength(2)
   for (const entry of observations) {
-    expect(entry.environment.OAR_FIXTURE_API_TOKEN).toBeNull()
+    expect(entry.environment.OAR_FIXTURE_API_TOKEN).toBe('implicit-private-value')
     expect(entry.environment.DSH_OAR_FIXTURE_ID).toBeNull()
     expect(entry.environment.OAR_FIXTURE_EXPLICIT_TOKEN).toBe('explicit-fixture-value')
     expect(entry.environment.OAR_FIXTURE_KEEP).toBe('ordinary-value')

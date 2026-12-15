@@ -42,12 +42,11 @@ export function parseHostCommand(value: unknown): HostCommand | undefined {
   }
 }
 
-/** Inherited executable/credential overrides cannot enter the owned profile or its subprocesses. */
+/** Inherited execution overrides cannot enter the owned profile or its subprocesses; the user's credentials are kept. */
 export function scrubHostEnvironment(environment: NodeJS.ProcessEnv, home: string): Record<string, string> {
   const result: Record<string, string> = {}
   for (const [name, value] of Object.entries(environment)) {
-    if (value === undefined || /KEY|SECRET|TOKEN|PASSWORD/iu.test(name)
-      || /^(?:NODE_.+|CORDIS_.+|ELECTRON_.+|DSH_.+|HARNIVERSE_.+|LD_.+|DYLD_.+)$/iu.test(name)) continue
+    if (value === undefined || /^(?:NODE_.+|CORDIS_.+|ELECTRON_.+|DSH_.+|HARNIVERSE_.+|LD_.+|DYLD_.+)$/iu.test(name)) continue
     result[name] = value
   }
   result.DSH_HOME = home

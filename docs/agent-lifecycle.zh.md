@@ -45,6 +45,10 @@ sequenceDiagram
     Hooks-->>Driver: return retry action or preserve the original error
   else model request succeeded
   Driver->>Session: <code>assistant/message</code>
+  opt reply ended at the output cap inside the continuation budget
+  Driver->>Hooks: <code>agent/max-tokens</code> waterfall
+  Hooks-->>Driver: inject the continuation notice | continue | fail
+  end
   Driver->>Tools: classify pending call by executionMode
   loop barriers and bounded rolling pool, reclassify before start
     opt call starts
@@ -73,7 +77,7 @@ sequenceDiagram
   Driver-->>SDK: <code>agent/status</code> idle
 ```
 
-`assistant/message` 事件会记录每次成功的提供方调用，包括返回空内容或以 `max-tokens` 结束的调用。空内容不会进入派生历史，但该持久事件仍会保留用量，并通过 `sourceEventSeqs` 精确列出对应的 `assistant/chunk` 事件，包括显式空列表。
+`assistant/message` 事件会记录每次成功的提供方调用，包括返回空内容或以 `max-tokens` 结束的调用。空内容不会进入派生历史，但该持久事件仍会保留用量，并通过 `sourceEventSeqs` 精确列出对应的 `assistant/chunk` 事件，包括显式空列表。以 `max-tokens` 结束后，循环会征询 `agent/max-tokens` waterfall：只要连续被截断的步骤仍在 `agent-loop` 的续写预算内，默认行为是把一条系统提示作为下一步输入排入，下一步接着写；只有未被续写的截断步骤才会让轮次以 `max-tokens` 结束。
 
 `dsh-compaction-lossless` 继承 basic 策略：在派生请求之前通过 `agent/pre-step` 处理压力，而 `agent/request-error` 仅用于规范的上下文溢出。任一触发条件满足后，系统都会先执行可选的工具结果剪枝，再选择摘要。恢复发生在失败步骤结束之后、失败轮次结束之前；只有当剪枝或摘要生成推进了 surface replacement generation 时，系统才会开启一个全新的重试轮次，否则仍以原始请求错误为准。
 

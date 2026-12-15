@@ -78,7 +78,7 @@ agent 发来的图像以附件形式进入日志：它流式发来的图像被�
 | `agent` | 无 | 已知 agent —— `claude-acp`、`codex-acp`、`gemini` 或 `antigravity-acp` —— 其命令与参数补上该行未设置的部分。 |
 | `command` | 已知 agent 的 | 通过 stdio 提供外部 agent 的可执行文件。除非 `agent` 指明知 agent，否则必填。 |
 | `args` | 已知 agent 的，否则 `[]` | 传给 `command` 的参数。 |
-| `env` | `{}` | 叠加在子进程接缝清洗后的父环境之上的环境变量。 |
+| `env` | `{}` | 叠加在子进程 seam 默认环境基底之上的环境变量，即父环境去掉 `DSH_*` 与代理名称、用户凭据按交互式 shell 的原样保留（见[未脱敏子进程环境 Agent Note](../../../.agents/notes/implemented/architecture/2026-12-15-unredacted-child-environments.md)）；显式 `DSH_*` 条目按原样到达。 |
 | `credentialEnv` | `{}` | 环境变量 → 凭据引用。每个引用在每次启动时经凭据服务解析，并作为该变量交给 agent，因此预设里不写入任何密钥。 |
 | `agents` | 无 | 该行可驱动的具名 agent，每个是一个带上文七个键的对象。会话用 `/acp-agent` 选取其一。不与顶层的 `agent` 或 `command` 同时使用。 |
 | `default` | `agents` 的第一个条目 | 会话运行的 agent，直到该人另作选择。 |

@@ -6,7 +6,7 @@ This package registers named one-shot subagent providers backed by the embedded 
 
 ## Start and ownership
 
-`start(request)` accepts only a non-empty sequence of text blocks and derives the child cwd from the parent Session. It then probes the runtime's installation with the credential-scrubbed environment overlay, opens a native session with the configured model, effort, launch arguments, and environment, and publishes the run only after the session exists. A failure or cancellation before publication disposes the partially opened session; cancellation keeps precedence over every later failure classification.
+`start(request)` accepts only a non-empty sequence of text blocks and derives the child cwd from the parent Session. It then probes the runtime's installation with the environment overlay, opens a native session with the configured model, effort, launch arguments, and environment, and publishes the run only after the session exists. A failure or cancellation before publication disposes the partially opened session; cancellation keeps precedence over every later failure classification.
 
 The published `run.result` streams root `text_delta` events and settles exactly one native turn: the streamed text joined with the last non-empty identified root message wins, child-agent output and private reasoning are never surfaced, and a successful turn with an empty answer settles as an empty completed result. Local cancellation wins the result race and maps to `aborted`; a configured `timeoutMs` bounds the turn without depending on model cooperation and maps to `error`. Every non-completed result carries a safe diagnostic naming the fixed stage (`installation` / `startup` / `turn` / `abort` / `dispose`) and category plus one line of advice; native exception text is retained only on the private `cause` chain and in the Host log, never in the model-visible diagnostic.
 
@@ -24,11 +24,11 @@ The provider advertises no optional start-time capabilities and reports `inherit
 | `providerName` | `oar` | Name registered on `ctx.subagents`. |
 | `model` | runtime default | Native model id; omission preserves the runtime's model selection. |
 | `effort` | runtime default | Native reasoning effort; unsupported choices fail at startup. |
-| `env` | `{}` | Explicit entries applied after the subprocess seam's credential scrub; `null` removes an inherited value. |
+| `env` | `{}` | Explicit entries merged over the subprocess seam's default ambient base; `null` removes an inherited value. |
 | `launchArgs` | `[]` | Native process arguments, including permission settings; OAR validates arguments it owns. |
 | `timeoutMs` | none | Optional turn deadline in milliseconds after startup, no greater than [`MAX_TIMER_DELAY_MS`](../../util/timeout/README.md); omission relies on parent cancellation only. |
 
-The embedded runtime declares `engines.node >= 24.0.0`; the provider refuses loudly during plugin activation on an older Host instead of failing inside native code. Credential-shaped ambient variables are removed by the shared scrub (`OAR_FIXTURE_API_TOKEN`-style secrets never reach the child), while ordinary ambient values such as `PATH` and `HOME` remain available unless overridden.
+The embedded runtime declares `engines.node >= 24.0.0`; the provider refuses loudly during plugin activation on an older Host instead of failing inside native code. The environment overlay carries the subprocess seam's default ambient base into OAR's inherited-environment API: ambient `DSH_*` and proxy names are removed for the native process, while the user's credentials and ordinary ambient values such as `PATH` and `HOME` reach the runtime exactly as an interactive shell has them unless overridden ([unredacted child environments Agent Note](../../../.agents/notes/implemented/architecture/2026-12-15-unredacted-child-environments.md)).
 
 Compose the provider explicitly — shipped profiles and presets do not mount it. Two provider instances plus the selection tool form the documented composition (see the [worked example](../../../examples/acp-agent/tests/fixtures/subagent/subagent-oar/cordis.yml)):
 
@@ -57,7 +57,7 @@ Compose the provider explicitly — shipped profiles and presets do not mount it
 
 ## Product compatibility and evidence
 
-The published artifact embeds the patched `@botiverse/oar@0.67.0` implementation (Apache-2.0; see `LICENSE-OAR`) and declares only the runtime's externalized dependencies — consumers never install or resolve the OAR package itself. The patch carries the Claude `--permission-mode` passthrough (replacing the unconditional `--dangerously-skip-permissions`), Codex client initialize-failure cleanup, and environment-overlay installation probes; `pnpm patch` applies it at development time and the bundling step bakes it into `lib/index.js`. Evidence: the scripted-runtime unit suite, the Loader composition smoke over the worked example, the environment-scrub and startup-cleanup fixture e2e, and the packed-artifact test proving the embedded patch and the absent external OAR resolution.
+The published artifact embeds the patched `@botiverse/oar@0.67.0` implementation (Apache-2.0; see `LICENSE-OAR`) and declares only the runtime's externalized dependencies — consumers never install or resolve the OAR package itself. The patch carries the Claude `--permission-mode` passthrough (replacing the unconditional `--dangerously-skip-permissions`), Codex client initialize-failure cleanup, and environment-overlay installation probes; `pnpm patch` applies it at development time and the bundling step bakes it into `lib/index.js`. Evidence: the scripted-runtime unit suite, the Loader composition smoke over the worked example, the environment-overlay and startup-cleanup fixture e2e, and the packed-artifact test proving the embedded patch and the absent external OAR resolution.
 
 ## Model Experience
 

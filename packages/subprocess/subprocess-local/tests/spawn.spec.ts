@@ -193,15 +193,19 @@ describe('spawnSubprocess', () => {
     }
   })
 
-  it('keeps credential-shaped ambient variables out of the default scrubbed child', async () => {
-    const previous = process.env.DSH_TEST_TOKEN
-    process.env.DSH_TEST_TOKEN = 'must-not-leak'
+  it('passes credential-shaped ambient variables to the default child and keeps DSH_ names out', async () => {
+    const token = process.env.SUBPROCESS_TEST_TOKEN
+    const managed = process.env.DSH_TEST_TOKEN
+    process.env.SUBPROCESS_TEST_TOKEN = 'as-the-shell-has-it'
+    process.env.DSH_TEST_TOKEN = 'managed'
     try {
-      const result = await finish(spawnSubprocess(spec('echo "${DSH_TEST_TOKEN:-unset}"')))
-      expect(result.stdout.text).toBe('unset\n')
+      const result = await finish(spawnSubprocess(spec('echo "[${SUBPROCESS_TEST_TOKEN:-unset}|${DSH_TEST_TOKEN:-unset}]"')))
+      expect(result.stdout.text).toBe('[as-the-shell-has-it|unset]\n')
     } finally {
-      if (previous === undefined) delete process.env.DSH_TEST_TOKEN
-      else process.env.DSH_TEST_TOKEN = previous
+      if (token === undefined) delete process.env.SUBPROCESS_TEST_TOKEN
+      else process.env.SUBPROCESS_TEST_TOKEN = token
+      if (managed === undefined) delete process.env.DSH_TEST_TOKEN
+      else process.env.DSH_TEST_TOKEN = managed
     }
   })
 
@@ -401,13 +405,16 @@ describe('stdin and extra env (set by in-process plugins)', () => {
     }
   })
 
-  it('an explicit extra env entry overrides the credential scrub', async () => {
-    // EXPLICIT_OVERRIDE_PASSWORD matches the credential scrub pattern, yet an explicit
-    // entry is still honored — the scrub only drops AMBIENT process.env creds.
-    const result = await finish(spawnSubprocess(spec('echo "$EXPLICIT_OVERRIDE_PASSWORD"', {
-      env: { EXPLICIT_OVERRIDE_PASSWORD: 'explicit-wins' },
-    })))
-    expect(result.stdout.text).toBe('explicit-wins\n')
+  it('an explicit extra env entry overrides an ambient credential-shaped variable', async () => {
+    process.env.EXPLICIT_OVERRIDE_PASSWORD = 'ambient-loses'
+    try {
+      const result = await finish(spawnSubprocess(spec('echo "$EXPLICIT_OVERRIDE_PASSWORD"', {
+        env: { EXPLICIT_OVERRIDE_PASSWORD: 'explicit-wins' },
+      })))
+      expect(result.stdout.text).toBe('explicit-wins\n')
+    } finally {
+      delete process.env.EXPLICIT_OVERRIDE_PASSWORD
+    }
   })
 
   it('does not crash or reject when the child ignores a large stdin (EPIPE)', async () => {
@@ -1066,27 +1073,27 @@ describe('abort edge cases', () => {
 })
 
 describe('environment and spill-file hardening', () => {
-  it('scrubs credential-shaped and ambient DSH env vars from child processes', async () => {
-    process.env.DSH_TEST_API_KEY = 'super-secret'
+  it('passes ambient credentials to the child and keeps ambient DSH_ names out', async () => {
+    process.env.SUBPROCESS_TEST_API_KEY = 'super-secret'
     process.env.DSH_TEST_TOKEN = 'also-secret'
     process.env.SUBPROCESS_TEST_PASSWORD = 'password-secret'
     process.env.DSH_TEST_PLAIN = 'visible'
     try {
       const result = await finish(spawnSubprocess(spec(
-        'echo "[${DSH_TEST_API_KEY:-absent}|${DSH_TEST_TOKEN:-absent}|${SUBPROCESS_TEST_PASSWORD:-absent}|${DSH_TEST_PLAIN:-absent}]"',
+        'echo "[${SUBPROCESS_TEST_API_KEY:-absent}|${DSH_TEST_TOKEN:-absent}|${SUBPROCESS_TEST_PASSWORD:-absent}|${DSH_TEST_PLAIN:-absent}]"',
       )))
-      expect(result.stdout.text.trim()).toBe('[absent|absent|absent|absent]')
+      expect(result.stdout.text.trim()).toBe('[super-secret|absent|password-secret|absent]')
     } finally {
-      delete process.env.DSH_TEST_API_KEY
+      delete process.env.SUBPROCESS_TEST_API_KEY
       delete process.env.DSH_TEST_TOKEN
       delete process.env.SUBPROCESS_TEST_PASSWORD
       delete process.env.DSH_TEST_PLAIN
     }
   })
 
-  it('forwards explicit DSH_* env entries while scrubbing ambient ones', async () => {
+  it('forwards explicit DSH_* env entries while dropping ambient ones', async () => {
     // Both facts through one explicit map: the ambient DSH_STALE is dropped by
-    // the scrub, and the deliberately supplied current values merge after it.
+    // the DSH_* rule, and the deliberately supplied current values merge after it.
     process.env.DSH_STALE = 'old-value'
     try {
       const result = await finish(spawnSubprocess(spec('echo "[${DSH_STALE:-absent}|$DSH_SHELL|$DSH_SESSION_ID]"', {

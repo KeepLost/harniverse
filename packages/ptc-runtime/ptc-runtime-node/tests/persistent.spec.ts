@@ -77,7 +77,7 @@ describe.each([
   it('retains declarations, closures, object identity, and imports across evaluations', async () => {
     const { run, cwd } = await setup()
     expect((await run('const box: { count: number } = { count: 1 }; let alias = box; function increment() { return ++box.count }; const path = await import("node:path");')).error).toBeUndefined()
-    expect(await run('inspect("second call"); ({ count: increment(), same: box === alias, dir: path.basename(process.cwd()), env: Object.keys(process.env) })')).toMatchObject({ output: [{ type: 'text', text: 'second call\n' }], value: { count: 2, same: true, dir: cwd.split(/[\\/]/).at(-1), env: [] } })
+    expect(await run('inspect("second call"); ({ count: increment(), same: box === alias, dir: path.basename(process.cwd()), env: { dsh: Object.keys(process.env).filter(key => key.toUpperCase().startsWith(\'DSH_\')), path: process.env.PATH ?? null } })')).toMatchObject({ output: [{ type: 'text', text: 'second call\n' }], value: { count: 2, same: true, dir: cwd.split(/[\\/]/).at(-1), env: { dsh: [], path: process.env.PATH ?? null } } })
   })
 
 

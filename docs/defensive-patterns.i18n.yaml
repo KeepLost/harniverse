@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/defensive-patterns.md
-defensive-patterns.md: 541735947eabc85b6f7f1e13b1113fc40007733c
-defensive-patterns.zh.md: 58ad1ee09286debe962f7c674920345141e796ef
+defensive-patterns.md: 0c732c61211c8a7a8445107dec1add0b1fc99119
+defensive-patterns.zh.md: 2899b3b943654df5c6e67011158cebb5cd124d81

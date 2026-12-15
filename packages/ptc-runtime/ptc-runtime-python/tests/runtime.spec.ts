@@ -7,7 +7,7 @@ import { Context } from '@deepseek-ai/cordis'
 import type { PtcBindingFunction, PtcBindingNamespace, PtcRunResult } from '@deepseek-ai/dsh-ptc-runtime'
 import { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import type { SubprocessHandle, SubprocessSpawnSpec, SubprocessTerminalHandle, SubprocessTerminalSpawnSpec } from '@deepseek-ai/dsh-subprocess'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { PythonPtcRuntime } from '../src/index.ts'
 import type { Config } from '../src/index.ts'
 
@@ -104,13 +104,20 @@ describe.skipIf(!python3Available)('PythonPtcRuntime real subprocess', { timeout
     expect(result.output).toEqual([{ type: 'text', text: 'one' }, { type: 'text', text: 'two' }, { type: 'text', text: 'three 3' }])
   })
 
-  it('passes no Host environment and captures native stdout as a bounded backstop', async () => {
-    const { runtime } = await setup()
-    const environment = await runtime.run({ cwd: '/test', timeoutMs: null, program: 'import os\nreturn dict(os.environ)', bindings: [] })
-    expect(environment.value).toEqual({})
-    const native = await runtime.run({ cwd: '/test', timeoutMs: null, program: 'import os\nos.write(1, b"native-out")\nreturn 1', bindings: [] })
-    expect(native.error).toBeUndefined()
-    expect(native.output.filter(block => block.type === 'text').map(block => block.text).join('')).toContain('native-out')
+  it('passes the ambient environment minus DSH_* names and captures native stdout as a bounded backstop', async () => {
+    vi.stubEnv('PTC_PYTHON_CREDENTIAL_PROBE_TOKEN', 'ambient-credential')
+    vi.stubEnv('DSH_PTC_PYTHON_PROBE', 'managed')
+    try {
+      const { runtime } = await setup()
+      const environment = await runtime.run({ cwd: '/test', timeoutMs: null,
+        program: 'import os\nreturn {"credential": os.environ.get("PTC_PYTHON_CREDENTIAL_PROBE_TOKEN"), "managed": "DSH_PTC_PYTHON_PROBE" in os.environ}', bindings: [] })
+      expect(environment.value).toEqual({ credential: 'ambient-credential', managed: false })
+      const native = await runtime.run({ cwd: '/test', timeoutMs: null, program: 'import os\nos.write(1, b"native-out")\nreturn 1', bindings: [] })
+      expect(native.error).toBeUndefined()
+      expect(native.output.filter(block => block.type === 'text').map(block => block.text).join('')).toContain('native-out')
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it('bridges binding results and typed binding rejections', async () => {

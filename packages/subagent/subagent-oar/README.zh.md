@@ -6,7 +6,7 @@
 
 ## 启动与所有权
 
-`start(request)` 只接受非空文本块序列，并从父会话派生子工作目录。随后它使用凭据擦洗后的环境叠加层探测运行时安装，按配置的模型、推理力度、启动参数与环境打开原生会话，并且只有在会话建立后才发布运行。发布前的失败或取消会释放已部分打开的会话；取消在所有后续失败分类中保持优先。
+`start(request)` 只接受非空文本块序列，并从父会话派生子工作目录。随后它使用环境叠加层探测运行时安装，按配置的模型、推理力度、启动参数与环境打开原生会话，并且只有在会话建立后才发布运行。发布前的失败或取消会释放已部分打开的会话；取消在所有后续失败分类中保持优先。
 
 发布后的 `run.result` 流式收集根 `text_delta` 事件，并恰好结算一个原生回合：以流式文本与最后一条非空的具名根消息为准，子代理输出与私有推理绝不外露，空答案的成功回合按空的完成结果结算。本地取消在结果竞速中获胜并映射为 `aborted`；配置了 `timeoutMs` 时，回合在不依赖模型配合的情况下被限定并映射为 `error`。每个非完成结果都携带安全诊断，指明固定的阶段（`installation` / `startup` / `turn` / `abort` / `dispose`）与类别以及一行建议；原生异常文本只保留在私有 `cause` 链与宿主日志中，绝不进入模型可见的诊断。
 
@@ -24,11 +24,11 @@
 | `providerName` | `oar` | 注册到 `ctx.subagents` 的名称。 |
 | `model` | 运行时默认 | 原生模型 id；省略则保留运行时的模型选择。 |
 | `effort` | 运行时默认 | 原生推理力度；不支持的取值在启动期失败。 |
-| `env` | `{}` | 在 subprocessor 缝隙的凭据擦洗之后应用的显式条目；`null` 表示移除继承值。 |
+| `env` | `{}` | 叠加在子进程 seam 默认环境基底之上的显式条目；`null` 表示移除继承值。 |
 | `launchArgs` | `[]` | 原生进程参数，含权限设置；OAR 校验其自有参数。 |
 | `timeoutMs` | 无 | 启动后的可选回合期限（毫秒），不大于 [`MAX_TIMER_DELAY_MS`](../../util/timeout/README.md)；省略时仅依赖父级取消。 |
 
-内嵌运行时声明 `engines.node >= 24.0.0`；在更旧的宿主上，provider 会在插件激活期大声拒绝，而不是在原生代码内部失败。凭据形态的环境变量会被共享擦洗移除（`OAR_FIXTURE_API_TOKEN` 一类的密钥绝不进入子进程），而 `PATH`、`HOME` 等普通环境值在被覆盖前保持可用。
+内嵌运行时声明 `engines.node >= 24.0.0`；在更旧的宿主上，provider 会在插件激活期大声拒绝，而不是在原生代码内部失败。环境叠加层把子进程 seam 的默认环境基底带入 OAR 的继承环境 API：为原生进程移除环境中的 `DSH_*` 与代理名称，而用户的凭据以及 `PATH`、`HOME` 等普通环境值在被覆盖前按交互式 shell 的原样到达运行时（见[未脱敏子进程环境 Agent Note](../../../.agents/notes/implemented/architecture/2026-12-15-unredacted-child-environments.md)）。
 
 显式组合该 provider——发行的 profile 与 preset 不挂载它。两个 provider 实例加选择工具构成文档化的组合形态（见[工作示例](../../../examples/acp-agent/tests/fixtures/subagent/subagent-oar/cordis.yml)）：
 
@@ -57,7 +57,7 @@
 
 ## 产品兼容性与证据
 
-发布产物内嵌打好补丁的 `@botiverse/oar@0.67.0` 实现（Apache-2.0；见 `LICENSE-OAR`），只声明该运行时外部化的依赖——消费者从不安装或解析 OAR 包本身。补丁包含 Claude `--permission-mode` 透传（替代无条件的 `--dangerously-skip-permissions`）、Codex 客户端 initialize 失败清理、以及环境叠加安装探测；`pnpm patch` 在开发期应用补丁，打包步骤将其固化进 `lib/index.js`。证据：脚本化运行时单测套件、基于工作示例的 Loader 组合冒烟、环境擦洗与启动清理的 fixture e2e，以及证明内嵌补丁与外部 OAR 不可解析的打包产物测试。
+发布产物内嵌打好补丁的 `@botiverse/oar@0.67.0` 实现（Apache-2.0；见 `LICENSE-OAR`），只声明该运行时外部化的依赖——消费者从不安装或解析 OAR 包本身。补丁包含 Claude `--permission-mode` 透传（替代无条件的 `--dangerously-skip-permissions`）、Codex 客户端 initialize 失败清理、以及环境叠加安装探测；`pnpm patch` 在开发期应用补丁，打包步骤将其固化进 `lib/index.js`。证据：脚本化运行时单测套件、基于工作示例的 Loader 组合冒烟、环境叠加与启动清理的 fixture e2e，以及证明内嵌补丁与外部 OAR 不可解析的打包产物测试。
 
 ## Model Experience
 

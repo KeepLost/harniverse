@@ -4,7 +4,7 @@
 
 这个私有进程组合下游 `web` Profile，并加入应用自有的 HTTP 接入与原生目录选择 Provider，以及消费身份认证、会话状态、终端列表和调度器列表的 Consumer。Profile 以启用身份认证的模式绑定稳定的 loopback 地址 `127.0.0.1:19387`，让浏览器设备密钥能够跨桌面应用重启保留。现有 Loader、Agent、调度器、终端、浏览器认证和 API gateway 仍由各自原有属主负责。
 
-外壳使用 `--expose-internals` 启动 `lib/index.js`，并传入两个绝对路径应用参数：专用 Host home，以及已安装的 `@deepseek-ai/dsh/package.json` 路径。私有 `--port <number>` 覆写供隔离测试使用，零表示请求空闲端口。生产环境使用端口 19387，冲突时明确失败，不会更改浏览器 origin。外壳传入继承的 Node IPC，仅保留允许的操作系统环境变量，并显式选择 Electron Node 模式。子进程还会在 Profile 激活前清除凭据名称以及 Node／Electron／DSH 执行覆写，并把清理后的启动快照提供给 subprocess Provider。Electron 可执行文件的 PTC 适配属于 W09 Provider。
+外壳使用 `--expose-internals` 启动 `lib/index.js`，并传入两个绝对路径应用参数：专用 Host home，以及已安装的 `@deepseek-ai/dsh/package.json` 路径。私有 `--port <number>` 覆写供隔离测试使用，零表示请求空闲端口。生产环境使用端口 19387，冲突时明确失败，不会更改浏览器 origin。外壳传入继承的 Node IPC，仅保留允许的操作系统环境变量，并显式选择 Electron Node 模式。子进程还会在 Profile 激活前移除继承的 Node／Electron／DSH 执行覆写，保留用户的凭据，并把该启动快照提供给 subprocess Provider。Electron 可执行文件的 PTC 适配属于 W09 Provider。
 
 Host home 必须为空，或携带 `.desktop-owned` 标记；它必须是真实目录，并在 Unix 上使用仅所有者可访问的权限。默认用户 home 会被拒绝。普通认证 Provider 负责网络进程的独占、可从崩溃中恢复的 lease。每次启动尝试都有独立的私有 Loader 根目录和依赖链接，并在 disposal 后删除；现有 Profile 配置和用户 patch 不会被截断。可执行 Profile 只接受发行版的 Web bundle 组合，不加载用户 patch，也不在运行时安装包。关闭过程保留持久数据。
 

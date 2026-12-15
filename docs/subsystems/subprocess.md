@@ -2,7 +2,7 @@
 
 English | [中文](subprocess.zh.md)
 
-The subprocess seam is split across a Service Definition ([dsh-subprocess](../../packages/subprocess/subprocess), `ctx.subprocess`) and Service Provider ([dsh-subprocess-local](../../packages/subprocess/subprocess-local)); its Consumers are other capability seams and out-of-process backends: the [bash executor family](shell.md) uses collected batch output, LSP uses raw protocol pipes, the PTY backend uses the terminal primitive, and the ACP subagent backend uses piped ndjson plus inherited stderr. This seam owns the managed `DSH_*` environment namespace, the shared credential scrub (`scrubbedParentEnv`), and the `CollectedOutput` shape; [dsh-shell](../../packages/shell/shell) re-exports the vocabulary so bash consumers keep one import root.
+The subprocess seam is split across a Service Definition ([dsh-subprocess](../../packages/subprocess/subprocess), `ctx.subprocess`) and Service Provider ([dsh-subprocess-local](../../packages/subprocess/subprocess-local)); its Consumers are other capability seams and out-of-process backends: the [bash executor family](shell.md) uses collected batch output, LSP uses raw protocol pipes, the PTY backend uses the terminal primitive, and the ACP subagent backend uses piped ndjson plus inherited stderr. This seam owns the managed `DSH_*` environment namespace, the shared ambient base (`scrubbedParentEnv`), and the `CollectedOutput` shape; [dsh-shell](../../packages/shell/shell) re-exports the vocabulary so bash consumers keep one import root.
 
 Source: [`packages/subprocess/subprocess/src/types.ts`](../../packages/subprocess/subprocess/src/types.ts) and [`packages/subprocess/subprocess/src/index.ts`](../../packages/subprocess/subprocess/src/index.ts)
 
@@ -12,7 +12,7 @@ One provider's spawn working directories, executable paths, ordinary processes, 
 
 ## Managed environment namespace and captured output
 
-`DSH_*` variables are Harness-owned child-process facts; implementations discard ambient `DSH_*` names before the caller's explicit `env` merges, so a current fact arrives only as a deliberate string entry, while an explicit `undefined` tombstone removes an ordinary ambient value. Each collected stream reports its truncation and spill-recovery state through `CollectedOutput`.
+`DSH_*` variables are Harness-owned child-process facts; implementations discard ambient `DSH_*` names before the caller's explicit `env` merges, so a current fact arrives only as a deliberate string entry, while an explicit `undefined` tombstone removes an ordinary ambient value. The ambient base itself drops only `DSH_*` and proxy names: the user's credentials reach a child exactly as the shell has them, and nothing the harness runs is redacted ([unredacted child environments Agent Note](../../.agents/notes/implemented/architecture/2026-12-15-unredacted-child-environments.md)). Each collected stream reports its truncation and spill-recovery state through `CollectedOutput`.
 
 ```ts type-equiv
 /** One environment key inside the managed {@link DSH_ENV_PREFIX} namespace. */
@@ -127,23 +127,23 @@ interface SubprocessSpawnSpec {
   /**
    * Explicit environment entries merged onto the implementation's ambient
    * parent base (see `scrubbedParentEnv`), with no namespace validation. A
-   * string is a deliberate caller opt-in, so a forwarded credential-shaped
-   * entry or current `DSH_*` fact survives the scrub; `undefined` is a
-   * tombstone that removes an ordinary ambient entry from the child.
+   * string is a deliberate caller opt-in that wins over the ambient value, so
+   * a current `DSH_*` fact or a replaced credential arrives as supplied;
+   * `undefined` is a tombstone that removes an ambient entry from the child.
    */
-  env?: NodeJS.ProcessEnv | undefined
-  /**
+   env?: NodeJS.ProcessEnv | undefined
+   /**
    * Which ambient environment the child inherits. `'scrubbed'` (the default)
-   * starts from the credential-and-`DSH_*`-scrubbed parent environment;
-   * `'full'` starts from the harness's own `process.env` verbatim — for a
-   * child that must run exactly as the user's own tools would: the
-   * model-facing shells (the bash/pwsh executors in every sandbox mode and
-   * the model-facing PTY) and a user terminal, where silently dropping
-   * credential-shaped variables breaks the user's tools. Such a spawner
-   * merges `dshEnvTombstones()` first, so the managed namespace stays free
-   * of inherited values. Explicit {@link env} entries merge on top in either mode.
+   * starts from the parent environment without its `DSH_*` and proxy names;
+   * the user's credentials arrive as the shell has them. `'full'` starts from
+   * the harness's own `process.env` verbatim — for a child that must run
+   * exactly as the user's own tools would, proxies included: the model-facing
+   * shells (the bash/pwsh executors in every sandbox mode and the
+   * model-facing PTY) and a user terminal. Such a spawner merges
+   * `dshEnvTombstones()` first, so the managed namespace stays free of
+   * inherited values. Explicit {@link env} entries merge on top in either mode.
    */
-  ambientEnv?: 'full' | 'scrubbed' | undefined
+   ambientEnv?: 'full' | 'scrubbed' | undefined
   /**
    * Metering identity: stamps the spawn as belonging to one session command.
    * Present spawns are reported through `subprocess/spawned` / `subprocess/exited`
@@ -276,7 +276,7 @@ The terminal spec fully specifies argv, cwd, environment overrides, dimensions, 
 
 ## Service behavior
 
-The abstract [`SubprocessRuntime`](../../packages/subprocess/subprocess/src/index.ts) Service Definition specifies execution-world coordinates, executable lookup, ordinary `spawn`, and `spawnTerminal`. [`LocalSubprocessRuntime`](../../packages/subprocess/subprocess-local/src/index.ts) provides them with detached process trees, per-disposition wiring, credential scrubbing, `node-pty`, platform process inspection, and terminate-and-join disposal. See [`dsh-subprocess`](../../packages/subprocess/subprocess/README.md) for the Service Definition contract and [`dsh-subprocess-local`](../../packages/subprocess/subprocess-local/README.md) for local mechanics.
+The abstract [`SubprocessRuntime`](../../packages/subprocess/subprocess/src/index.ts) Service Definition specifies execution-world coordinates, executable lookup, ordinary `spawn`, and `spawnTerminal`. [`LocalSubprocessRuntime`](../../packages/subprocess/subprocess-local/src/index.ts) provides them with detached process trees, per-disposition wiring, the isolated ambient environment, `node-pty`, platform process inspection, and terminate-and-join disposal. See [`dsh-subprocess`](../../packages/subprocess/subprocess/README.md) for the Service Definition contract and [`dsh-subprocess-local`](../../packages/subprocess/subprocess-local/README.md) for local mechanics.
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -333,7 +333,7 @@ abstract spawn(spec: SubprocessSpawnSpec): SubprocessHandle
 abstract spawnTerminal(spec: SubprocessTerminalSpawnSpec): Promise<SubprocessTerminalHandle>
 ```
 
-Source: [`packages/subprocess/subprocess/src/index.ts:189`](../../packages/subprocess/subprocess/src/index.ts)
+Source: [`packages/subprocess/subprocess/src/index.ts:181`](../../packages/subprocess/subprocess/src/index.ts)
 
 <a id="subprocess-events"></a>
 
@@ -355,7 +355,7 @@ One metered spawn's tree fully exited. Follows the matching `subprocess/spawned`
 'subprocess/exited'(event: SubprocessMeteredExit): void
 ```
 
-Source: [`packages/subprocess/subprocess/src/index.ts:118`](../../packages/subprocess/subprocess/src/index.ts)
+Source: [`packages/subprocess/subprocess/src/index.ts:110`](../../packages/subprocess/subprocess/src/index.ts)
 
 <a id="subprocessspawned--emit"></a>
 
@@ -375,7 +375,7 @@ One metered spawn started: a process spawned with a SubprocessCorrelation is now
 'subprocess/spawned'(event: SubprocessMeteredSpawn): void
 ```
 
-Source: [`packages/subprocess/subprocess/src/index.ts:111`](../../packages/subprocess/subprocess/src/index.ts)
+Source: [`packages/subprocess/subprocess/src/index.ts:103`](../../packages/subprocess/subprocess/src/index.ts)
 
 <a id="subprocessterminal-exited--emit"></a>
 
@@ -392,7 +392,7 @@ One metered terminal session fully exited.
 'subprocess/terminal-exited'(event: SubprocessMeteredTerminalExit): void
 ```
 
-Source: [`packages/subprocess/subprocess/src/index.ts:131`](../../packages/subprocess/subprocess/src/index.ts)
+Source: [`packages/subprocess/subprocess/src/index.ts:123`](../../packages/subprocess/subprocess/src/index.ts)
 
 <a id="subprocessterminal-spawned--emit"></a>
 
@@ -410,5 +410,5 @@ One metered terminal session became live (PTY spawns carry their own POSIX sessi
 'subprocess/terminal-spawned'(event: SubprocessMeteredTerminalSpawn): void
 ```
 
-Source: [`packages/subprocess/subprocess/src/index.ts:125`](../../packages/subprocess/subprocess/src/index.ts)
+Source: [`packages/subprocess/subprocess/src/index.ts:117`](../../packages/subprocess/subprocess/src/index.ts)
 <!-- END GENERATED cordis-surface -->

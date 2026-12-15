@@ -369,8 +369,7 @@ export class LocalSandboxProvider extends SandboxProvider {
   private runnerArgv(runner: SelectedRunner['runner'], policy: SandboxPolicy): string[] {
     switch (runner) {
       // Absolute runner paths keep the wrap spawnable verbatim under a
-      // caller-built environment with no `PATH` (the fresh-process code
-      // runtime's empty child environment).
+      // caller-built environment with no `PATH`.
       case 'bwrap': return [resolveRunnerProgram('bwrap'), ...bwrapProfileArgs(policy)]
       case 'landlock': return [this.landlockLauncher(), ...landlockProfileArgs(policy)]
       case 'seatbelt': return [resolveRunnerProgram(this.seatbeltExec()), ...seatbeltProfileArgs(policy)]

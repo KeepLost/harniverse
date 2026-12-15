@@ -57,6 +57,17 @@ export type PreStepDecision =
 /** Action returned by a listener that owns model-request recovery. */
 export type RequestErrorAction = { kind: 'retry' } | undefined
 
+/**
+ * How the loop proceeds after the model stopped at the per-request output cap.
+ * `inject` queues the loop's continuation notice and takes another step,
+ * `continue` takes another step without a notice, and `fail` ends the turn
+ * with the given failure.
+ */
+export type MaxTokensAction =
+  | { kind: 'inject' }
+  | { kind: 'continue' }
+  | { kind: 'fail'; failure: LlmFailure }
+
 /** Why a session lifecycle began; seeded creates are `startup`, while persisted loads are `resume`. */
 export type SessionStartSource = 'startup' | 'resume' | 'clear' | 'compact'
 
@@ -261,6 +272,25 @@ declare module '@deepseek-ai/cordis' {
      * @mode waterfall
      */
     'agent/request-error'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; provider: string; model?: string; failure: LlmFailure; retryPolicy: ResolvedRetryPolicy | undefined; signal: AbortSignal }, next: () => Promise<RequestErrorAction>): Promise<RequestErrorAction>
+    /**
+     * Decide how a reply the model ended at the per-request output cap
+     * continues. `await next()` yields the loop's default: it queues a system
+     * notice naming the cap and the kept output tokens, and the next step
+     * continues the reply. A listener that owns the continuation returns
+     * without calling `next()`: `continue` takes the next step without a
+     * notice, and `fail` ends the turn with that failure.
+     * @param payload.agent - the agent whose reply was cut off.
+     * @param payload.turn - the turn containing the cut-off step.
+     * @param payload.step - the step the provider ended at the output cap.
+     * @param payload.provider - provider that served the cut-off request.
+     * @param payload.model - model that served the cut-off request.
+     * @param payload.maxTokens - output cap that request carried, when the route sent one.
+     * @param payload.outputTokens - output tokens the provider reported for the kept reply, when it reported any.
+     * @param payload.signal - the turn abort signal.
+     * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
+     * @mode waterfall
+     */
+    'agent/max-tokens'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; provider: string; model: string; maxTokens: number | undefined; outputTokens: number | undefined; signal: AbortSignal }, next: () => Promise<MaxTokensAction>): Promise<MaxTokensAction>
     /**
      * The turn is about to close: the model owes no response (no live tool
      * calls, no fresh steering). Awaited before the boundary commits — a

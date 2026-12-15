@@ -102,11 +102,11 @@ describe('acpContentText / toAcpPrompt', () => {
 })
 
 describe('child env layering (through the subprocess seam)', () => {
-  it('drops credential-shaped ambient vars but keeps the explicit extras', async () => {
-    process.env.ACP_TEST_AMBIENT_SECRET_TOKEN = 'leak-me'
+  it('passes ambient credentials to the child and keeps the explicit extras', async () => {
+    process.env.ACP_TEST_AMBIENT_SECRET_TOKEN = 'as-the-shell-has-it'
     try {
-      // The spec.env layer merges after the seam's scrub, so the child's own
-      // explicitly-forwarded key survives while ambient credentials do not.
+      // The seam's base keeps the user's credentials; the spec.env layer
+      // merges after it, so the child's explicitly-forwarded key wins.
       const running = spawnSubprocess({
         argv: [
           process.execPath,
@@ -120,7 +120,7 @@ describe('child env layering (through the subprocess seam)', () => {
         env: { DEEPSEEK_API_KEY: 'explicit' },
       })
       await running.done
-      expect(running.collected.stdout!.readFrom(0).text).toBe('["absent","explicit"]')
+      expect(running.collected.stdout!.readFrom(0).text).toBe('["as-the-shell-has-it","explicit"]')
     } finally {
       delete process.env.ACP_TEST_AMBIENT_SECRET_TOKEN
     }

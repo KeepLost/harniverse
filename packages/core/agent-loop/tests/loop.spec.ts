@@ -13,17 +13,24 @@ function driverDone(agent: Agent): Promise<void> {
   return (agent as Agent & { done: Promise<void> }).done
 }
 
-async function harness(adapter: MockAdapter, persona = '') {
+async function harness(
+  adapter: MockAdapter,
+  persona = '',
+  config: { maxTokenContinuations?: number } = {},
+) {
   const ctx = new Context()
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(SessionStore)
   await ctx.plugin(SystemPrompt, { persona })
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(AgentRegistry)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, { agents: [], ...config })
   ctx.llm.registerAdapter(['mock'], adapter)
   return ctx
 }
+
+/** A composition whose cut-off replies end the turn instead of continuing. */
+const AT_OUTPUT_CAP = { maxTokenContinuations: 0 }
 
 /** Wait for the agent's next transition to idle after a waking send. */
 function waitForIdle(ctx: Context, agent: Agent): Promise<void> {
@@ -785,10 +792,10 @@ describe('agent loop', () => {
   })
 
   it('surfaces max-tokens as the turn-end reason when the last step is cut off', async () => {
-    // A single step that ends with a max-tokens finish (no tool calls): the
-    // turn stops by default and ends max-tokens, not completed.
+    // A single step that ends with a max-tokens finish (no tool calls): with
+    // continuations off the turn stops and ends max-tokens, not completed.
     const adapter = new MockAdapter([maxTokensResponse('truncat')])
-    const ctx = await harness(adapter)
+    const ctx = await harness(adapter, '', AT_OUTPUT_CAP)
     const agent = ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
 
     const reasons: TurnEndReason[] = []
@@ -811,7 +818,7 @@ describe('agent loop', () => {
       maxTokensResponse('first half'),
       textResponse('second half'),
     ])
-    const ctx = await harness(adapter)
+    const ctx = await harness(adapter, '', AT_OUTPUT_CAP)
     const agent = ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
 
     let steps = 0
@@ -861,7 +868,7 @@ describe('agent loop', () => {
     // Two consecutive turns: turn 1 is cut off (max-tokens), turn 2 is a clean
     // stop. The per-turn reason must be independent — turn 2 ends completed.
     const adapter = new MockAdapter([maxTokensResponse('cut'), textResponse('clean')])
-    const ctx = await harness(adapter)
+    const ctx = await harness(adapter, '', AT_OUTPUT_CAP)
     const agent = ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
 
     const reasons: TurnEndReason[] = []
@@ -884,7 +891,7 @@ describe('agent loop', () => {
       { type: 'usage', usage: { inputTokens: 10, outputTokens: 5 } },
       { type: 'finish', reason: { kind: 'max-tokens' } },
     ]])
-    const ctx = await harness(adapter)
+    const ctx = await harness(adapter, '', AT_OUTPUT_CAP)
     let executions = 0
     ctx.tools.register(defineContentToolFixture({
       name: 'echo',
@@ -938,7 +945,7 @@ describe('agent loop', () => {
       { type: 'block-end', index: 0, block: { type: 'tool-call', id: callId, name: 'echo', arguments: '{"text":"x"}' } },
       { type: 'finish', reason: { kind: 'max-tokens' } },
     ]])
-    const ctx = await harness(adapter)
+    const ctx = await harness(adapter, '', AT_OUTPUT_CAP)
     ctx.tools.register(defineContentToolFixture({
       name: 'echo',
       description: '',
@@ -1018,7 +1025,7 @@ describe('agent loop', () => {
       { type: 'tool-call-delta', index: 1, id: callId, name: 'echo', argumentsDelta: '{"text"' },
       { type: 'finish', reason: { kind: 'max-tokens' } },
     ]])
-    const ctx = await harness(adapter)
+    const ctx = await harness(adapter, '', AT_OUTPUT_CAP)
     const agent = ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
 
     send(agent, 'go')

@@ -6,6 +6,7 @@ import { Context } from '@deepseek-ai/cordis'
 import Sandbox from '@deepseek-ai/dsh-sandbox-local'
 import { SandboxUnavailableError } from '@deepseek-ai/dsh-sandbox'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { scrubbedParentEnv } from '@deepseek-ai/dsh-subprocess'
 import type { PtcBindingFunction, PtcBindingNamespace, PtcRunRequest } from '@deepseek-ai/dsh-ptc-runtime'
 import type { Config } from '../src/index.ts'
 import { mountRuntime, programEntered } from './setup.ts'
@@ -39,23 +40,29 @@ function bindings(functions: Record<string, PtcBindingFunction>): PtcBindingName
 }
 
 describe('Node program process', () => {
-  it('allows function-local process imports with the scrubbed program environment', async () => {
+  it('lets function-local process imports read the ambient environment without DSH_ names', async () => {
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    vi.stubEnv('RUNTIME_PROBE_TOKEN', 'as-the-shell-has-it')
+    vi.stubEnv('DSH_RUNTIME_PROBE', 'managed')
     const { run } = await setup()
-    const result = await run({ program: 'const process = await import("node:process"); return { platform: process.platform, env: { ...process.env } }', bindings: [] })
+    const result = await run({ program: 'const process = await import("node:process"); return { platform: process.platform, token: process.env.RUNTIME_PROBE_TOKEN ?? null, managed: process.env.DSH_RUNTIME_PROBE ?? null };', bindings: [] })
     expect(result.error).toBeUndefined()
-    expect(result.value).toEqual({ platform: process.platform, env: {} })
+    expect(result.value).toEqual({ platform: process.platform, token: 'as-the-shell-has-it', managed: null })
   })
 
-  it('runs erasable TypeScript in the resolved directory with an empty environment', async () => {
+  it('runs erasable TypeScript in the resolved directory with the ambient environment', async () => {
     const { run, cwd } = await setup()
-    const result = await run({ program: 'const n: number = 6; inspect("ready"); return { n: n * 7, cwd: process.cwd(), env: { ...process.env } };', bindings: [] })
+    const result = await run({ program: 'const n: number = 6; inspect("ready"); return { n: n * 7, cwd: process.cwd(), path: process.env.PATH ?? null };', bindings: [] })
     expect(result.error).toBeUndefined()
-    expect(result.value).toEqual({ n: 42, cwd, env: {} })
+    expect(result.value).toEqual({ n: 42, cwd, path: process.env.PATH ?? null })
     expect(result.output.filter(block => block.type === 'text').map(block => block.text)).toEqual(['ready\n'])
     expect(result.sandbox).toEqual({ mode: 'danger-full-access', denied: false })
   })
 
-  it('keeps native startup paths available for nested Node creation with an empty model environment', async () => {
+  it('lets a nested Node child inherit the program environment', async () => {
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    vi.stubEnv('RUNTIME_PROBE_TOKEN', 'as-the-shell-has-it')
+    vi.stubEnv('DSH_RUNTIME_PROBE', 'managed')
     const { run } = await setup()
     const result = await run({
       program: 'const {spawnSync}=await import("node:child_process"); const child=spawnSync(process.execPath,["-e","process.stdout.write(JSON.stringify(Object.keys(process.env)))"],{encoding:"utf8"}); return {env:Object.keys(process.env),status:child.status,error:child.error?.message ?? null,childKeys:JSON.parse(child.stdout || "[]")};',
@@ -63,16 +70,24 @@ describe('Node program process', () => {
     })
     expect(result.error).toBeUndefined()
     const value = result.value as { env: string[]; status: number | null; error: string | null; childKeys: string[] }
-    expect(value.env).toEqual([])
     expect(value.status).toBe(0)
     expect(value.error).toBeNull()
-    const nativeKeys = ['PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP']
-    // CoreFoundation initializes this entry independently when a macOS child starts.
-    if (process.platform === 'darwin') nativeKeys.push('__CF_USER_TEXT_ENCODING')
-    expect(value.childKeys.filter(key => !nativeKeys.includes(key.toUpperCase()))).toEqual([])
+    // A child also carries entries the platform adds on its own, so the ambient
+    // names must be present rather than the two sets equal.
+    const upper = (keys: string[]) => keys.map(key => key.toUpperCase())
+    const ambient = upper(Object.keys(scrubbedParentEnv()))
+    const program = upper(value.env)
+    const nested = upper(value.childKeys)
+    expect(ambient).toContain('RUNTIME_PROBE_TOKEN')
+    expect(ambient).not.toContain('DSH_RUNTIME_PROBE')
+    for (const key of ambient) {
+      expect(program).toContain(key)
+      expect(nested).toContain(key)
+    }
+    expect([...program, ...nested].filter(key => key.startsWith('DSH_'))).toEqual([])
   })
 
-  it.skipIf(process.platform !== 'win32' || !sandboxUsable)('uses the common Windows grant lock and private native temp without exposing ambient values', async () => {
+  it.skipIf(process.platform !== 'win32' || !sandboxUsable)('uses the common Windows grant lock and private native temp in the ambient environment', async () => {
     const { run, root } = await setup({}, 'workspace-write')
     const temp = join(root, 'node-temp')
     const tmp = join(root, 'win32-temp')
@@ -93,7 +108,7 @@ describe('Node program process', () => {
     })
     expect(result.error).toBeUndefined()
     const value = result.value as { env: string[]; native: { env: string[]; temp: string }; observed: string }
-    expect(value.env).toEqual([])
+    expect(value.env.map(key => key.toUpperCase())).toContain('PATH')
     expect(value.native.env).not.toContain('DSH_TEST_RUNTIME_SECRET')
     expect(value.native.temp.startsWith(`${temp}\\dsh-`)).toBe(true)
     expect(value.observed).toBe('native-temp')
@@ -169,7 +184,7 @@ describe('Node program process', () => {
   it('uses the default deadline and caps explicit requests', async () => {
     const { runtime } = await setup()
     expect(runtime.timeout).toEqual({ defaultMs: 120_000, maxMs: 600_000 })
-    expect(runtime.executionInstructions).toBe('The program is the body of an async TypeScript function; only erasable syntax is accepted, with no enum or namespaces. Type annotations are advisory. Top-level await and return are supported. Use inspect(...values) to display output. Do not use console. Each call runs in a fresh Node process. Node APIs are available through await import(...). Relative paths use the supplied working directory; process.env starts empty. Direct filesystem access follows this execution\'s sandbox policy.')
+    expect(runtime.executionInstructions).toBe('The program is the body of an async TypeScript function; only erasable syntax is accepted, with no enum or namespaces. Type annotations are advisory. Top-level await and return are supported. Use inspect(...values) to display output. Do not use console. Each call runs in a fresh Node process. Node APIs are available through await import(...). Relative paths use the supplied working directory; process.env holds the harness\'s ambient environment without `DSH_*` names or proxy variables. Direct filesystem access follows this execution\'s sandbox policy.')
     expect(runtime.resolve({ program: '', bindings: [] }).timeoutMs).toBe(120_000)
     expect(runtime.resolve({ program: '', bindings: [], timeoutMs: 900_000 }).timeoutMs).toBe(600_000)
     expect(runtime.resolve({ program: '', bindings: [], timeoutMs: null }).timeoutMs).toBeNull()
@@ -318,7 +333,9 @@ describe('Node program process', () => {
       process.env.PATH = `${root}${delimiter}${previousPath ?? ''}`
       const result = await run({ program: 'return { env: Object.keys(process.env) };', bindings: [] })
       expect(result.error).toBeUndefined()
-      expect(result.value).toEqual({ env: [] })
+      const env = (result.value as { env: string[] }).env
+      expect(env).toContain('PATH')
+      expect(env.filter(key => key.toUpperCase().startsWith('DSH_'))).toEqual([])
     } finally {
       substitute.mockRestore()
       if (previousPath === undefined) delete process.env.PATH

@@ -67,7 +67,7 @@ MCP 客户端桥接插件：连接外部 [Model Context Protocol](https://modelc
 | `reservationKey` | 两者 | 否 | 供 consumer 将同一公开 namespace 投影到不同 scoped registry 时使用的内部 owner key |
 | `command` | stdio | 是 | 要 spawn 的可执行文件 |
 | `args` | stdio | 否 | 传给命令的参数 |
-| `env` | stdio | 否 | 合并到已清理环境中的额外环境变量 |
+| `env` | stdio | 否 | 合并到 stdio 服务器继承的环境之上的额外环境变量，即子进程 seam 的默认环境基底（父环境去掉 `DSH_*` 与代理名称，用户凭据按交互式 shell 的原样保留；见[未脱敏子进程环境 Agent Note](../../../.agents/notes/implemented/architecture/2026-12-15-unredacted-child-environments.md)） |
 | `cwd` | stdio | 否 | 子进程工作目录 |
 | `url` | http | 是 | MCP 服务器 URL |
 | `headers` | http | 否 | 额外标头（例如认证 token）；不能与 `oauth` 同时配置 `Authorization` 标头 |

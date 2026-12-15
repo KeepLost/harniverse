@@ -22,7 +22,7 @@ const connection = await connectAcpAgent({
 |---|---|---|
 | `definition` | 必填 | 该 agent：`command`、`args`、显式 `env`、请求的 `protocol`、可选的固定 `profile`，以及登录时完成的可选 `authMethod`。 |
 | `cwd` | 必填 | 进程及其每个会话的绝对工作目录。 |
-| `spawn` | 必填 | 子进程接缝的启动函数；agent 沿用接缝的凭据清洗与整棵进程树的回收。 |
+| `spawn` | 必填 | 子进程 seam 的启动函数；agent 从该 seam 的默认环境基底（父环境去掉 `DSH_*` 与代理名称，用户凭据按交互式 shell 的原样保留；见[未脱敏子进程环境 Agent Note](../../../.agents/notes/implemented/architecture/2026-12-15-unredacted-child-environments.md)）启动，并沿用整棵进程树的回收。 |
 | `permission` | 拒绝每个请求 | 回答 agent 权限请求的 answerer。 |
 | `questions` | 谢绝每个问题 | 回答 agent 提问的 answerer。 |
 | `signIn` | 无 | agent 等待登录期间为该人做的事：显示它打印的地址，或请求一次终端登录。 |

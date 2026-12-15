@@ -161,35 +161,29 @@ describe('PythonPtcRuntime deterministic process boundary', () => {
     await startupRuntime.fiber.dispose()
   })
 
-  it('spawns with only the Host PATH in the child environment', async () => {
-    arm((child) => {
-      const frame = child.protocol.writes.at(-1)
-      if (frame?.startsWith('{"type":"boot"')) child.protocol.send({ type: 'boot-ack' })
-      else if (frame?.startsWith('{"type":"run"')) child.protocol.send({ type: 'done', value: 1 })
-    })
-    const { runtime, fiber } = await setup()
-
-    await expect(runtime.run(runtime.resolve(request()))).resolves.toEqual({ output: [], value: 1 })
-
-    const options = spawnMock.mock.calls[0]?.[2] as { env?: NodeJS.ProcessEnv } | undefined
-    expect(options?.env).toEqual(process.env.PATH === undefined ? {} : { PATH: process.env.PATH })
-    await fiber.dispose()
-
-    const originalPath = process.env.PATH
-    delete process.env.PATH
+  it('spawns with the ambient environment minus DSH_* names and ELECTRON_RUN_AS_NODE', async () => {
+    vi.stubEnv('PTC_PYTHON_CREDENTIAL_PROBE_TOKEN', 'ambient-credential')
+    vi.stubEnv('DSH_PTC_PYTHON_PROBE', 'managed')
+    vi.stubEnv('ELECTRON_RUN_AS_NODE', '1')
     try {
       arm((child) => {
         const frame = child.protocol.writes.at(-1)
         if (frame?.startsWith('{"type":"boot"')) child.protocol.send({ type: 'boot-ack' })
-        else if (frame?.startsWith('{"type":"run"')) child.protocol.send({ type: 'done', value: 2 })
+        else if (frame?.startsWith('{"type":"run"')) child.protocol.send({ type: 'done', value: 1 })
       })
-      const withoutPath = await setup()
-      await expect(withoutPath.runtime.run(withoutPath.runtime.resolve(request()))).resolves.toEqual({ output: [], value: 2 })
-      const fallback = spawnMock.mock.calls.at(-1)?.[2] as { env?: NodeJS.ProcessEnv } | undefined
-      expect(fallback?.env).toEqual({})
-      await withoutPath.fiber.dispose()
+      const { runtime, fiber } = await setup()
+
+      await expect(runtime.run(runtime.resolve(request()))).resolves.toEqual({ output: [], value: 1 })
+
+      const env = (spawnMock.mock.calls[0]?.[2] as { env?: NodeJS.ProcessEnv } | undefined)?.env
+      expect(env?.PTC_PYTHON_CREDENTIAL_PROBE_TOKEN).toBe('ambient-credential')
+      expect(env?.DSH_PTC_PYTHON_PROBE).toBeUndefined()
+      expect(env?.ELECTRON_RUN_AS_NODE).toBeUndefined()
+      const ambient = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^dsh_/i.test(key) && key !== 'ELECTRON_RUN_AS_NODE'))
+      expect(env).toEqual(ambient)
+      await fiber.dispose()
     } finally {
-      if (originalPath !== undefined) process.env.PATH = originalPath
+      vi.unstubAllEnvs()
     }
   })
 

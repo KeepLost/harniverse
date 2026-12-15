@@ -20,7 +20,7 @@ The renderer registers under the keyed `conversation.chat.node` seat like every 
 
 **A turn-tail marker instead of a flow row** — rejected: the tail renders closing chrome for a finished turn and its actions collapse on later turns, while the truncation notice must stay at the turn that was cut and remain visible in history without interaction.
 
-**A continue or retry action button on the notice** — deferred: resuming has open semantics (new turn versus same-turn splice, old-output retention rules) that issue #1522 explicitly leaves out of scope; guidance text carries the safe next step without committing to an action contract.
+**A continue or retry action button on the notice** — deferred: resuming has open semantics (new turn versus same-turn splice, old-output retention rules) that issue #1522 explicitly leaves out of scope; guidance text carries the safe next step without committing to an action contract. The loop itself now continues a cut-off reply behind a system notice ([decision](../feature/2026-12-15-output-cap-continuation.md)); this notice remains for a cut-off step it leaves uncontinued.
 
 ## Consequences
 

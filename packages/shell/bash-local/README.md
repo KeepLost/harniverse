@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-Local Service Provider for the `@deepseek-ai/dsh-shell` executor seam over the [`@deepseek-ai/dsh-subprocess`](../../subprocess/subprocess/README.md) service: `LocalBashExecutor` spawns the host's default POSIX shell (`/bin/zsh -c <command>` on macOS, `bash -c <command>` elsewhere) per call as a managed process group through `ctx.subprocess`, and owns command defaulting and caps, timeout/cancel classification, the model-friendly terminal environment, and the model-facing stdout/stderr merge for background reads. Group mechanics (bounded spill-backed output, credential scrub, kill escalation, disposal) are the subprocess service's.
+Local Service Provider for the `@deepseek-ai/dsh-shell` executor seam over the [`@deepseek-ai/dsh-subprocess`](../../subprocess/subprocess/README.md) service: `LocalBashExecutor` spawns the host's default POSIX shell (`/bin/zsh -c <command>` on macOS, `bash -c <command>` elsewhere) per call as a managed process group through `ctx.subprocess`, and owns command defaulting and caps, timeout/cancel classification, the model-friendly terminal environment, and the model-facing stdout/stderr merge for background reads. Group mechanics (bounded spill-backed output, the ambient environment, kill escalation, disposal) are the subprocess service's.
 
 The package root exports the default and named `LocalBashExecutor` plugin plus its `Config`.
 
@@ -47,5 +47,5 @@ No direct invalidation; the named consumer owns any request-prefix changes.
 - **POSIX-only** — macOS uses `/bin/zsh`, while other POSIX hosts use `bash`; Windows is unsupported.
 - **A background spawn-failure note is single-delivery** — the subprocess service buffers no output for a process that never ran, so the executor injects `spawn failed: …` into exactly one `readOutput()` delta; a reader that discards that delta cannot recover it.
 
-- **A command sees the harness's ambient credentials** — `echo $SOME_TOKEN` prints the value, because the ambient credential scrub no longer reaches this executor's children in any sandbox mode; a confined sandbox limits what the child can reach, never what it can read. This is the owner's decision: a command stripped of the user's variables is not the command the model issued ([display-only concealment Agent Note](../../../.agents/notes/implemented/feature/2026-12-03-display-only-credential-concealment.md)).
+- **A command sees the harness's ambient credentials** — `echo $SOME_TOKEN` prints the value: a command inherits the user's credentials in every sandbox mode, and a confined sandbox limits what the child can reach, never what it can read. Nothing the harness runs is redacted — the owner's decision, because a command stripped of the user's variables is not the command the model issued ([unredacted child environments Agent Note](../../../.agents/notes/implemented/architecture/2026-12-15-unredacted-child-environments.md)).
 - Spill-retention caveats live with [`dsh-subprocess-local`](../../subprocess/subprocess-local/README.md), which owns those mechanics.

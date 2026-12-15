@@ -13,9 +13,9 @@ describe('private Host control', () => {
     expect(parseHostCommand({ type: 'update-tasks', requestId: -1, action: 'lock' })).toBeUndefined()
   })
 
-  it('scrubs credentials and execution overrides before any profile plugin starts', () => {
+  it('keeps credentials and drops execution overrides before any profile plugin starts', () => {
     expect(scrubHostEnvironment({ PATH: '/bin', HOME: '/home/me', API_KEY: 'secret', SecretValue: 'secret',
       NODE_OPTIONS: '--require=/tmp/inject', NODE_PATH: '/tmp', DSH_HOME: '/other', ELECTRON_RUN_AS_NODE: '1' }, '/owned'))
-      .toEqual({ PATH: '/bin', HOME: '/home/me', DSH_HOME: '/owned' })
+      .toEqual({ PATH: '/bin', HOME: '/home/me', API_KEY: 'secret', SecretValue: 'secret', DSH_HOME: '/owned' })
   })
 })

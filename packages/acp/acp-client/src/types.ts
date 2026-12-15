@@ -12,7 +12,7 @@ export interface AcpAgentDefinition {
   readonly command: string
   /** Arguments passed to {@link AcpAgentDefinition.command}. */
   readonly args?: readonly string[]
-  /** Environment variables added on top of the subprocess seam's scrubbed parent environment. */
+  /** Environment variables added on top of the subprocess seam's ambient parent environment. */
   readonly env?: Readonly<Record<string, string>>
   /**
    * Protocol version requested at the handshake. `1`, the default, speaks the

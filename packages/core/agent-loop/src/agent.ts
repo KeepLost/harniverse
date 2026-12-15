@@ -5,8 +5,8 @@
  */
 
 import { assembleContextFor } from '@deepseek-ai/dsh-agent'
-import type { AgentHost, StepDriver, StepDriverDefinition, StepEndReason, StepPosition } from '@deepseek-ai/dsh-agent'
-import type { GenerateOptions, LlmCallConfig, LlmWireAttempt, Message, PreparedLlmCall } from '@deepseek-ai/dsh-llm'
+import type { AgentHost, MaxTokensAction, StepDriver, StepDriverDefinition, StepEndReason, StepPosition } from '@deepseek-ai/dsh-agent'
+import type { GenerateOptions, LlmCallConfig, LlmWireAttempt, Message, PreparedLlmCall, TokenUsage } from '@deepseek-ai/dsh-llm'
 import {
   BlockAssembler,
   LlmError,
@@ -19,6 +19,7 @@ import { canonicalHeader, headerEquals } from '@deepseek-ai/dsh-session'
 import { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import type { PromptAssembly } from '@deepseek-ai/dsh-system-prompt'
 import type { RequestErrorAction } from '@deepseek-ai/dsh-agent'
+import { outputCapNotice } from './output-cap.ts'
 import { executeToolCalls } from './tool-calls.ts'
 
 /** Remove adapter-derived values before plugins propose the next request config. */
@@ -40,6 +41,8 @@ export const modelLoopDriver: StepDriverDefinition = host => new ModelLoopDriver
  */
 class ModelLoopDriver implements StepDriver<PromptAssembly> {
   private requestHeaderLogged = false
+  /** The latest cut-off step and its running count of consecutive cut-off steps. */
+  private capped: { turn: number; step: number; count: number } | undefined
 
   constructor(private readonly host: AgentHost) {}
 
@@ -130,7 +133,9 @@ class ModelLoopDriver implements StepDriver<PromptAssembly> {
         },
         { surfaceOp: 'append', sourceEventSeqs: chunkSeqs },
       )
-      if (finish.kind === 'max-tokens') return { kind: 'max-tokens' }
+      if (finish.kind === 'max-tokens') {
+        return this.continueAtOutputCap(turn, step, signal, request, assembler.usage)
+      }
 
       const toolCalls = message.content.filter(block => block.type === 'tool-call')
       if (toolCalls.length === 0) return { kind: 'completed' }
@@ -140,6 +145,42 @@ class ModelLoopDriver implements StepDriver<PromptAssembly> {
       )
       return concluded ? { kind: 'completed' } : null
     }
+  }
+
+  /**
+   * Continue a reply the provider ended at the per-request output cap. While
+   * consecutive cut-off steps stay inside the continuation budget, plugins
+   * decide through `agent/max-tokens`; the default queues the continuation
+   * notice and the turn takes another step.
+   * @param turn - the open turn.
+   * @param step - the step whose reply was cut off.
+   * @param signal - the turn abort signal.
+   * @param request - the cut-off request.
+   * @param usage - usage the provider reported for the cut-off reply, when any.
+   * @returns `null` when the turn continues, or the cap ending the step.
+   */
+  private async continueAtOutputCap(
+    turn: number,
+    step: number,
+    signal: AbortSignal,
+    request: GenerateOptions,
+    usage: TokenUsage | undefined,
+  ): Promise<StepEndReason | null> {
+    const previous = this.capped
+    const count = previous?.turn === turn && previous.step === step - 1 ? previous.count + 1 : 1
+    this.capped = { turn, step, count }
+    if (count > this.host.ownerCtx.agentLoop.config.maxTokenContinuations) return { kind: 'max-tokens' }
+    const maxTokens = request.maxTokens
+    const outputTokens = usage?.outputTokens
+    const action = await this.host.dispatch.waterfall(
+      'agent/max-tokens',
+      { turn, step, provider: request.provider, model: request.model, maxTokens, outputTokens, signal },
+      () => Promise.resolve<MaxTokensAction>({ kind: 'inject' }),
+    )
+    signal.throwIfAborted()
+    if (action.kind === 'fail') throw new LlmError(action.failure.message, action.failure.code, action.failure)
+    if (action.kind === 'inject') this.host.inbox.append('next-step', outputCapNotice(maxTokens, outputTokens))
+    return null
   }
 
   /**

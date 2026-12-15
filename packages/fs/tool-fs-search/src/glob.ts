@@ -5,7 +5,7 @@
  * with a plain argv vector — this module owns the model-facing schema,
  * argument validation, argv construction, result parsing, inline sampling,
  * and formatting; process concerns (spawn execution, tree termination,
- * environment scrubbing, output capture) stay behind `ctx.subprocess`.
+ * the ambient environment base, output capture) stay behind `ctx.subprocess`.
  * @module @deepseek-ai/dsh-tool-fs-search/glob
  */
 

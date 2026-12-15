@@ -35,10 +35,11 @@ type SpawnProcess = (
 /**
  * Build a child environment: explicit caller entries override the chosen
  * ambient base using the target platform's environment-key semantics. The
- * default base is the scrubbed parent environment; `'full'` bases the child on
- * the harness's own `process.env` verbatim for full-access-trust callers. A
- * string deliberately restores or overrides an entry; an explicit `undefined`
- * tombstone removes an ordinary ambient entry.
+ * default base is the parent environment without its `DSH_*` and proxy names;
+ * `'full'` bases the child on the harness's own `process.env` verbatim. Either
+ * way the user's credentials arrive as the shell has them. A string deliberately
+ * restores or overrides an entry; an explicit `undefined` tombstone removes an
+ * ambient entry.
  * @param extra - explicit caller entries and tombstones, merged after the base.
  * @param ambient - which parent environment to inherit (default `'scrubbed'`).
  * @returns the environment to hand to `spawn` for the child process.

@@ -29,3 +29,4 @@ Status: implemented
 - `ambientEnv: 'full'` 不再只为完全信任保留；`dsh-subprocess` 的 JSDoc 与子系统页面已如实说明，[环境继承决策](../architecture/2026-09-22-ambient-env-inheritance.md)在 `'full'` 与 `'scrubbed'` 之间保留 `DSH_*`／代理的区分。
 - 会话页上的工具文本只按格式隐藏，没有显示控件；助手正文、输入框草稿、轨迹视图与存储的日志均未改变。
 - 验证：`dsh-bash-local`、`dsh-bash-sandbox`、`dsh-pwsh-local` 与 `dsh-terminal-bash` 以形似凭据的探针断言受限与完全访问两种模式下的环境继承；`dsh-tool-bash` 的集成测试钉住 `DSH_*` 墓碑；`dsh-subprocess` 覆盖 `dshEnvTombstones`；`ui-conversation` 覆盖注册表掩码（替换、装饰透传、响应性）与详情输入；`ui-tool` 覆盖每个 model 与视图经掩码的行为以及真实注册路径——在会话中注册的规则触达已挂载的聊天行；`ui-secret-mask` 覆盖其规则经注册表掩码生效；浏览器 e2e `tool-text-mask.e2e.ts` 种入一条命令行经带密码的地址克隆仓库的 bash 调用，并断言会话页把它隐藏着绘制，而轨迹视图按原样绘制。
+- 本决策保留在其他所有子进程上的环境清除，已由[子进程环境不脱敏的决策](../architecture/2026-12-15-unredacted-child-environments.md)移除。

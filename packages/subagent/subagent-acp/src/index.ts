@@ -47,9 +47,8 @@ export interface Config {
   permission: PermissionPolicy
   /**
    * Extra environment variables for the child process — e.g. the child
-   * harness's own `DEEPSEEK_API_KEY`. Forwarded on top of a credential-scrubbed
-   * copy of the parent env, so an explicit key here reaches the child while
-   * ambient secrets do not leak implicitly.
+   * harness's own `DEEPSEEK_API_KEY`. Forwarded over the subprocess seam's
+   * ambient base, so an explicit key here wins over the inherited value.
    */
   env: Record<string, string>
   /**

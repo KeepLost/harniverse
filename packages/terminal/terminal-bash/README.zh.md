@@ -34,4 +34,4 @@
 - 精确 stdin 等待检测取决于已挂载的进程管理提供方；无法证明该状态的提供方使用提示符标记和静默／超时就绪机制。
 - 清理保证以 `SubprocessTerminalHandle` 的保证为准；提供方特定的缺口属于该实现的约定，而非这个 PTY 消费方。
 - harness 进程退出后，会话无法继续存在。
-- 在任何沙箱模式下，面向模型的 shell 都与 bash 工具一样继承 harness 环境中的凭据：发送 `env` 就会打印出来，因为被剥掉用户变量的会话不是向模型承诺的那个 shell（见[仅显示侧隐藏 Agent Note](../../../.agents/notes/implemented/feature/2026-12-03-display-only-credential-concealment.md)）。
+- 在任何沙箱模式下，面向模型的 shell 都与 bash 工具一样继承 harness 环境中的凭据：发送 `env` 就会打印出来，因为被剥掉用户变量的会话不是向模型承诺的那个 shell（见[仅显示侧隐藏 Agent Note](../../../.agents/notes/implemented/feature/2026-12-03-display-only-credential-concealment.md)与[未脱敏子进程环境 Agent Note](../../../.agents/notes/implemented/architecture/2026-12-15-unredacted-child-environments.md)）。

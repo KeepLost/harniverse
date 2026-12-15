@@ -97,7 +97,7 @@ export function codexAppServerArgv(
 export interface CodexRunSpec {
   /** Parent Session workspace, also supplied to `thread/start`. */
   readonly cwd: string
-  /** Explicit deployment/test environment layered after the shared scrub. */
+  /** Explicit deployment/test environment layered over the seam's ambient base. */
   readonly env: Record<string, string>
   /** Subprocess termination grace passed to the shared process-tree owner. */
   readonly disposeGraceMs: number

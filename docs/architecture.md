@@ -72,6 +72,8 @@ turn/start
      append entered messages as user/message
      derive model history from the log
       agent/request -> llm/project-request -> llm/stream -> llm/wire-attempt + assistant/chunk* -> assistant/message
+     a reply cut off at the output cap -> agent/max-tokens   inject | continue | fail
+        inject queues the continuation notice as next-step input
      tool/call* -> tools/pre-execute -> tools/execute -> tools/post-execute -> tools/finalize-result -> tool/result*
      step/end
      tools owe another request, or next-step input arrived -> claim -> next step
@@ -79,9 +81,11 @@ turn/start
 turn/end
 ```
 
-`turn/*`, `step/*`, `user/message`, `assistant/*`, and `tool/*` are durable session events; the rest are live extension points across three domains. `agent/pre-step`, `agent/request`, `llm/stream`, and the four transformable `tools/*` events are waterfalls, whose listeners must call `next()` to delegate; `agent/turn-stopping` is serial and has no `next()`.
+`turn/*`, `step/*`, `user/message`, `assistant/*`, and `tool/*` are durable session events; the rest are live extension points across three domains. `agent/pre-step`, `agent/request`, `agent/max-tokens`, `llm/stream`, and the four transformable `tools/*` events are waterfalls, whose listeners must call `next()` to delegate; `agent/turn-stopping` is serial and has no `next()`.
 
 Input reaches the driver through one inbox. Some messages wake it immediately; injected context waits in the inbox until another message does. A batch claimed for a step that never opens returns to the head of `next-turn` when the turn fails before `step/start`, and on resume when an interrupted process left the turn open; it runs at the next wake.
+
+A reply the provider ends at the per-request output cap does not close the turn while consecutive cut-off steps stay inside `agent-loop`'s continuation budget: the loop queues a system notice naming the cap and the kept output tokens, and the next step continues the reply. Pressure does not gate the notice: the continuation step meets the same request boundary as any other, so a compaction plugin still compacts at its threshold and still recovers or fails past the context window. `agent/max-tokens` lets a listener take the decision over outright. A cut-off step outside the budget ends the turn as `max-tokens`.
 
 `agent/pre-step` decides what the model sees. Listeners may rewrite the claimed messages or reject them outright; a rejected or empty first claim still closes a durable turn that spent no step, so the log records the attempt. Each step reads the prompt sections and tool schemas that plugins registered; `dsh-context-snapshot` prepends a due runtime-context snapshot ahead of the claimed input here.
 

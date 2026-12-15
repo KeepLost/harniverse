@@ -31,7 +31,7 @@ export interface Config {
   model?: string
   /** Native reasoning effort; unsupported choices fail during startup. */
   effort?: string
-  /** Explicit entries applied after ambient credential scrubbing; null removes a value. */
+  /** Explicit entries applied over the seam's ambient base; null removes a value. */
   env?: Record<string, string | null>
   /** Native launch arguments, including permission settings; omission uses OAR defaults. */
   launchArgs?: string[]

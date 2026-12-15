@@ -23,7 +23,6 @@ sys.path.insert(0, _PY_DIR)
 from protocol import PROTOCOL_FD  # noqa: E402
 sys.path.pop(0)
 del _PY_DIR
-os.environ.clear()
 
 _read_channel = sys.stdin.buffer
 sys.stdin = io.StringIO()

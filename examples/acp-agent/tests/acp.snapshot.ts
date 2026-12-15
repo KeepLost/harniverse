@@ -430,9 +430,12 @@ const SCENARIOS: Scenario[] = [
     pinsChildToolSchemas: [1],
     pinsChildSystemPrompts: [1],
   },
-  // Keyless authored scenario: the child ends at max-tokens with an empty
-  // usage-only assistant/message after earlier text and a tool call. The
-  // parent's tool result must retain that assistant output and stop reason.
+  // Keyless authored scenario: after earlier text and a tool call, the child's
+  // replies keep ending at max-tokens with an empty usage-only
+  // assistant/message. The default continuation budget carries the child through
+  // four cut-off steps behind the loop's notice; the fifth ends it at
+  // max-tokens, and the parent's tool result must retain that assistant output
+  // and stop reason.
   {
     name: 'subagent-max-tokens-partial',
     hasModelTurn: true,

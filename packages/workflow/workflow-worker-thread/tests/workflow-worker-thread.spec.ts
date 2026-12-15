@@ -175,6 +175,27 @@ async function run(ctx: Context, parent: Agent, source: { script: string; meta: 
   }
 }
 
+/** The harness-env names the worker-environment tests own; each test restores them in `finally`. */
+const WORKER_ENV_PROBES = ['WORKFLOW_ENV_CANARY', 'DSH_WORKER_ENV_PROBE', 'dsh_worker_env_probe', 'TSX_TSCONFIG_PATH'] as const
+
+/** The harness env as the worker inherits it: every name outside the managed `DSH_*` namespace, matched case-insensitively. */
+function inheritableEnv(): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith('DSH_')))
+}
+
+/** Capture the probe names' harness values so a test can restore them exactly. */
+function saveWorkerEnvProbes(): NodeJS.ProcessEnv {
+  return Object.fromEntries(WORKER_ENV_PROBES.map(name => [name, process.env[name]]))
+}
+
+/** Undo a test's probe writes on the harness process env. */
+function restoreWorkerEnvProbes(saved: NodeJS.ProcessEnv): void {
+  for (const name of WORKER_ENV_PROBES) {
+    if (saved[name] === undefined) Reflect.deleteProperty(process.env, name)
+    else process.env[name] = saved[name]
+  }
+}
+
 describe('dsh-workflow-worker-thread', () => {
   describe('script execution over a real worker thread', () => {
     it('runs a script end-to-end: agent() text results, phases, log, args, return value, events', async () => {
@@ -561,73 +582,89 @@ describe('dsh-workflow-worker-thread', () => {
       expect(result.value).toBe('fine')
     })
 
-    it('the worker spawns with a scrubbed environment: an escaped script finds no ambient credentials', async () => {
+    it('the worker inherits the harness environment: an escaped script reads an ambient credential but no DSH_* name', async () => {
       const { ctx, parent } = await setup()
-      // A canary in the HARNESS process's env: with an inherited environment
-      // the escape below would read it back (exactly how DEEPSEEK_API_KEY
-      // would leak); the worker env keeps every ambient variable out. Windows
-      // additionally receives the host temp path (TMP/TEMP) so `os.tmpdir()`
-      // inside the worker resolves instead of degrading to a cwd-relative
-      // `undefined\temp` (tsx writes its transform cache there).
-      process.env.WORKFLOW_ENV_CANARY = 'leak me'
-      // The unbuilt worker forwards TSX_TSCONFIG_PATH (a path pin, not a
-      // credential); clear it so this test observes the empty ambient case
-      // regardless of the parent's environment.
-      const tsconfigPath = process.env.TSX_TSCONFIG_PATH
-      delete process.env.TSX_TSCONFIG_PATH
+      // The worker runs in the harness's real environment, exactly as the
+      // model's bash sees it; only the managed namespace is withheld. The
+      // unbuilt caller forwards the host's TSX_TSCONFIG_PATH as its pin, so
+      // clear it here to observe the unpinned case.
+      const saved = saveWorkerEnvProbes()
+      process.env.WORKFLOW_ENV_CANARY = 'as the shell has it'
+      process.env.DSH_WORKER_ENV_PROBE = 'managed namespace'
+      process.env.dsh_worker_env_probe = 'managed namespace, lower-case'
+      Reflect.deleteProperty(process.env, 'TSX_TSCONFIG_PATH')
       try {
         const result = await run(ctx, parent, scripted(`
           const proc = ${ESCAPE}
-          return { canary: proc.env.WORKFLOW_ENV_CANARY ?? null, keys: Object.keys(proc.env).sort() }
+          return {
+            canary: proc.env.WORKFLOW_ENV_CANARY ?? null,
+            dshNames: Object.keys(proc.env).filter((name) => name.toUpperCase().startsWith('DSH_')).sort(),
+            tsconfigPath: proc.env.TSX_TSCONFIG_PATH ?? null,
+          }
         `))
         expect(result.stopReason).toBe('completed')
-        const expectedKeys = process.platform === 'win32' ? ['TEMP', 'TMP'] : []
-        expect(result.value).toEqual({ canary: null, keys: expectedKeys })
+        expect(result.value).toEqual({ canary: 'as the shell has it', dshNames: [], tsconfigPath: null })
       } finally {
-        if (tsconfigPath === undefined) delete process.env.TSX_TSCONFIG_PATH
-        else process.env.TSX_TSCONFIG_PATH = tsconfigPath
-        delete process.env.WORKFLOW_ENV_CANARY
+        restoreWorkerEnvProbes(saved)
       }
     })
 
-    it('workerSpawnEnv injects the host temp path on win32 and leaves the POSIX peer empty', () => {
-      const tmp = tmpdir()
-      expect(workerSpawnEnv('win32')).toEqual({ TMP: tmp, TEMP: tmp })
-      expect(workerSpawnEnv('linux')).toEqual({})
+    it('the worker environment is the harness environment without DSH_* names; win32 gets the host temp path in addition', () => {
+      const saved = saveWorkerEnvProbes()
+      process.env.WORKFLOW_ENV_CANARY = 'as the shell has it'
+      process.env.DSH_WORKER_ENV_PROBE = 'managed namespace'
+      process.env.dsh_worker_env_probe = 'managed namespace, lower-case'
+      Reflect.deleteProperty(process.env, 'TSX_TSCONFIG_PATH')
+      try {
+        const ambient = inheritableEnv()
+        expect(workerSpawnEnv('linux')).toEqual(ambient)
+        // Windows derives `os.tmpdir()` from `TMP`/`TEMP`: the host's real
+        // temp path wins so tsx's transform cache never lands in a
+        // cwd-relative `undefined/temp` directory.
+        expect(workerSpawnEnv('win32')).toEqual({ ...ambient, TMP: tmpdir(), TEMP: tmpdir() })
+      } finally {
+        restoreWorkerEnvProbes(saved)
+      }
     })
 
-    it('workerSpawnEnv forwards TSX_TSCONFIG_PATH when the snapshot harness pins it', () => {
-      const tsconfig = fileURLToPath(new URL('../../../../tsconfig.json', import.meta.url))
-      expect(workerSpawnEnv('linux', tsconfig)).toEqual({ TSX_TSCONFIG_PATH: tsconfig })
-      expect(workerSpawnEnv('win32', tsconfig)).toEqual({
-        TMP: tmpdir(),
-        TEMP: tmpdir(),
-        TSX_TSCONFIG_PATH: tsconfig,
-      })
+    it('only the caller tsconfig pin reaches the worker; the ambient TSX_TSCONFIG_PATH alone never does', () => {
+      const saved = saveWorkerEnvProbes()
+      // A host pin plus the pin the unbuilt caller passes explicitly: the
+      // built caller passes none, so its worker must never observe the host's.
+      process.env.TSX_TSCONFIG_PATH = '/host/pin/tsconfig.json'
+      process.env.WORKFLOW_ENV_CANARY = 'as the shell has it'
+      try {
+        const tsconfig = fileURLToPath(new URL('../../../../tsconfig.json', import.meta.url))
+        const { TSX_TSCONFIG_PATH: _hostPin, ...ambient } = inheritableEnv()
+        const win32Temp = { TMP: tmpdir(), TEMP: tmpdir() }
+        expect(workerSpawnEnv('linux')).toEqual(ambient)
+        expect(workerSpawnEnv('win32')).toEqual({ ...ambient, ...win32Temp })
+        expect(workerSpawnEnv('linux', tsconfig)).toEqual({ ...ambient, TSX_TSCONFIG_PATH: tsconfig })
+        expect(workerSpawnEnv('win32', tsconfig)).toEqual({ ...ambient, ...win32Temp, TSX_TSCONFIG_PATH: tsconfig })
+      } finally {
+        restoreWorkerEnvProbes(saved)
+      }
     })
 
-    it('the unbuilt worker forwards exactly TSX_TSCONFIG_PATH through the scrub: the paths-map pin survives, secrets do not', async () => {
+    it('the unbuilt worker observes the host tsconfig pin alongside the rest of the harness environment', async () => {
       const { ctx, parent } = await setup()
       // The ACP snapshot harness runs the parent with its cwd OUTSIDE the
-      // repo and pins the repo tsconfig through this variable; the worker
-      // must inherit the pin (or its dsh-* imports silently resolve to
-      // unbuilt lib/ bundles) while every other variable stays scrubbed.
+      // repo and pins the repo tsconfig through this variable; the unbuilt
+      // worker must observe the pin or its dsh-* imports silently resolve
+      // to unbuilt lib/ bundles.
       const tsconfig = fileURLToPath(new URL('../../../../tsconfig.json', import.meta.url))
+      const saved = saveWorkerEnvProbes()
       process.env.TSX_TSCONFIG_PATH = tsconfig
-      process.env.WORKFLOW_ENV_CANARY = 'leak me'
+      process.env.WORKFLOW_ENV_CANARY = 'as the shell has it'
       try {
         const result = await run(ctx, parent, scripted(`
           const proc = ${ESCAPE}
-          return { keys: Object.keys(proc.env).sort(), tsconfig: proc.env.TSX_TSCONFIG_PATH }
+          return { tsconfigPath: proc.env.TSX_TSCONFIG_PATH, canary: proc.env.WORKFLOW_ENV_CANARY ?? null }
         `))
         expect(result.stopReason).toBe('completed')
-        const expectedKeys = process.platform === 'win32'
-          ? ['TEMP', 'TMP', 'TSX_TSCONFIG_PATH']
-          : ['TSX_TSCONFIG_PATH']
-        expect(result.value).toEqual({ keys: expectedKeys, tsconfig })
+        expect(result.value).toEqual({ tsconfigPath: tsconfig, canary: 'as the shell has it' })
       } finally {
-        delete process.env.TSX_TSCONFIG_PATH
-        delete process.env.WORKFLOW_ENV_CANARY
+        restoreWorkerEnvProbes(saved)
       }
     })
   })

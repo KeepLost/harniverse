@@ -47,23 +47,36 @@ interface ChildRecord {
 }
 
 /**
- * The scrubbed worker environment: no ambient credentials, no loader flags.
- * Windows derives `os.tmpdir()` from `TMP`/`TEMP` and falls back to the
- * literal relative path `undefined\temp` when the environment is empty, so
- * tsx's transform cache would land in a cwd-relative `undefined/temp`
- * directory; the host's real temp path (not a credential) is injected there.
- * The unbuilt shape additionally forwards `TSX_TSCONFIG_PATH` for path
- * resolution.
+ * The ambient environment without the managed `DSH_*` namespace, matched
+ * case-insensitively because Windows environment names are.
+ * @returns a fresh environment object.
+ */
+function ambientEnvWithoutDshNames(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {}
+  for (const [key, value] of Object.entries(process.env)) {
+    if (!key.toUpperCase().startsWith('DSH_')) env[key] = value
+  }
+  return env
+}
+
+/**
+ * The worker environment: the harness's ambient environment, credentials
+ * included, exactly as the user's shell has it, with three deliberate
+ * adjustments. Every `DSH_*` name is removed (the managed namespace); the
+ * ambient `TSX_TSCONFIG_PATH` is removed, so only the caller's pin is ever
+ * observed; and on win32 the host's real temp path overwrites `TMP`/`TEMP`,
+ * which `os.tmpdir()` reads there (tsx's transform cache lives under it).
  * @param platform - host platform; overridable so tests exercise both peer arms.
  * @param tsconfigPath - the tsconfig pin to forward; only the unbuilt caller
  *   passes one, so the built worker never observes the host's pin.
- * @returns the scrubbed worker environment object.
+ * @returns the worker environment object.
  */
 export function workerSpawnEnv(
   platform: NodeJS.Platform = process.platform,
   tsconfigPath?: string,
 ): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {}
+  const env = ambientEnvWithoutDshNames()
+  delete env.TSX_TSCONFIG_PATH
   if (platform === 'win32') {
     const tmp = tmpdir()
     env.TMP = tmp
@@ -75,9 +88,11 @@ export function workerSpawnEnv(
 
 /**
  * Resolve a built worker bundle or an unbuilt bootstrap that installs both tsx
- * transforms inside the worker. Both shapes clear `execArgv` and the ambient
- * environment (the worker only sees the platform temp path and, unbuilt,
- * `TSX_TSCONFIG_PATH`).
+ * transforms inside the worker. Both shapes clear `execArgv` (loader hygiene)
+ * and spawn the worker in {@link workerSpawnEnv}: the ambient environment
+ * without `DSH_*` names. The built shape passes no tsconfig pin, so its worker
+ * never observes the host's `TSX_TSCONFIG_PATH`; the unbuilt shape pins the
+ * host's for path resolution.
  * @param init - the run payload, passed as `workerData`.
  * @returns the entry path or URL and the Worker options to spawn it with.
  */

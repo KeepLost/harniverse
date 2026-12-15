@@ -78,7 +78,7 @@ The row registers four commands for the sessions it drives. `/acp` shows the ext
 | `agent` | none | A known agent — `claude-acp`, `codex-acp`, `gemini`, or `antigravity-acp` — whose command and arguments fill in what the row leaves unset. |
 | `command` | a known agent's | Executable that serves the external agent over stdio. Required unless `agent` names a known one. |
 | `args` | a known agent's, else `[]` | Arguments passed to `command`. |
-| `env` | `{}` | Environment variables added on top of the subprocess seam's scrubbed parent environment. |
+| `env` | `{}` | Environment variables added on top of the subprocess seam's default ambient base, i.e. the parent environment minus `DSH_*` and proxy names with the user's credentials kept as an interactive shell has them ([unredacted child environments Agent Note](../../../.agents/notes/implemented/architecture/2026-12-15-unredacted-child-environments.md)); an explicit `DSH_*` entry arrives as supplied. |
 | `credentialEnv` | `{}` | Environment variable → credential reference. Each reference is resolved through the credentials service at every start and handed to the agent as that variable, so no key is written into the preset. |
 | `agents` | none | Named agents this row can drive, each an object with the seven keys above. A session picks one with `/acp-agent`. Not together with a top-level `agent` or `command`. |
 | `default` | the first entry of `agents` | The agent a session runs until the person picks another. |

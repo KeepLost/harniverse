@@ -1,0 +1,4 @@
+# Neutral overlay for the output-cap continuation snapshot: the shipped default continues.
+- id: skill-filesystem
+  config:
+    watch: false

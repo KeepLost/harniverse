@@ -488,3 +488,198 @@ describe('context-overflow recovery across the real loop and compaction-basic', 
     }
   })
 })
+
+/**
+ * First conversation reply stops at the output cap behind a large kept part,
+ * later conversation replies either complete or overflow, and the summarizer's
+ * instruction gets a checkpoint.
+ */
+class CutOffAdapter extends LlmAdapter {
+  readonly conversationRequests: GenerateOptions[] = []
+
+  constructor(
+    public contextWindow: number,
+    private readonly cutOffText: string,
+    private readonly afterCutOff: 'stop' | 'overflow',
+  ) {
+    super()
+  }
+
+  override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+    return Promise.resolve({
+      provider,
+      id: model,
+      name: model,
+      context: { contextWindow: this.contextWindow },
+    })
+  }
+
+  override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    const trailing = options.messages.at(-1)?.content
+      .map(block => (block.type === 'text' ? block.text : ''))
+      .join('') ?? ''
+    if (trailing.includes('acting as a compaction engine')) {
+      yield { type: 'block-start', index: 0, blockType: 'text' }
+      yield { type: 'block-end', index: 0, block: { type: 'text', text: 'PRESSURE CHECKPOINT' } }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+      return
+    }
+    this.conversationRequests.push(options)
+    const cutOff = this.conversationRequests.length === 1
+    if (!cutOff && this.afterCutOff === 'overflow') {
+      throw new LlmError('request too large for model context', CONTEXT_WINDOW_EXCEEDED_CODE)
+    }
+    yield { type: 'block-start', index: 0, blockType: 'text' }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text: cutOff ? this.cutOffText : 'second half' } }
+    yield { type: 'finish', reason: cutOff ? { kind: 'max-tokens' } : { kind: 'stop' } }
+  }
+}
+
+const NOTICE_HEAD = 'System notice, not a user message: your previous reply was cut off at '
+const CUT_OFF_TEXT = 'cut off detail '.repeat(800)
+
+/** Tokens one text block occupies as an assistant message on a session surface. */
+function textTokens(ctx: Context, text: string): number {
+  const probe = Session.create(SessionId('text-tokens-probe'))
+  probe.append('turn/start', { turn: 1 })
+  probe.append('step/start', { turn: 1, step: 1 })
+  probe.append('assistant/message', {
+    turn: 1,
+    step: 1,
+    message: createMessage({
+      role: 'assistant',
+      content: [{ type: 'text', text }],
+      source: { kind: 'model', provider: 'mock', model: 'mock' },
+    }),
+  }, { surfaceOp: 'append' })
+  return ctx.tokenMeter.measure(probe).totalTokens
+}
+
+type UserMessageEvent = Extract<SurfaceEvent, { type: 'user/message' }>
+type AssistantMessageEvent = Extract<SessionEvent, { type: 'assistant/message' }>
+
+function noticeEvents(agent: Agent): UserMessageEvent[] {
+  return agent.session.events.filter((event): event is UserMessageEvent =>
+    event.type === 'user/message'
+    && event.data.source.kind === 'plugin'
+    && event.data.source.plugin === '@deepseek-ai/dsh-agent-loop')
+}
+
+function replies(events: readonly SessionEvent[]): AssistantMessageEvent[] {
+  return events.filter((event): event is AssistantMessageEvent => event.type === 'assistant/message')
+}
+
+function textOf(message: { content: ContentBlock[] }): string {
+  return message.content
+    .map(block => (block.type === 'text' ? block.text : ''))
+    .join('')
+}
+
+function trailingText(options: GenerateOptions): string {
+  const trailing = options.messages.at(-1)
+  return trailing === undefined ? '' : textOf(trailing)
+}
+
+describe('output-cap continuation under pressure across the real loop and compaction-basic', () => {
+  async function mount(adapter: CutOffAdapter) {
+    const ctx = new Context()
+    await mountAgentLoopTestDependencies(ctx)
+    await mountInvariants(ctx)
+    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(TokenMeter)
+    await ctx.plugin(SessionProjectionRegistry)
+    ctx.llm.registerAdapter(['mock'], adapter)
+    await ctx.plugin(BasicCompactionEngine, {
+      thresholdRatio: 0.9,
+      retainTokens: 100,
+      maxTokens: 64,
+      compactionRetries: 0,
+      maxOverflowRetries: 0,
+    })
+    return ctx
+  }
+
+  it('enters the notice at the pressure threshold and compacts before the continuation request', async () => {
+    const adapter = new CutOffAdapter(1_000_000, CUT_OFF_TEXT, 'stop')
+    const ctx = await mount(adapter)
+    try {
+      const { agent } = await ctx.agentLoop.createAgent(ctx, {
+        sessionId: SessionId('cap-at-threshold'),
+        seed: overflowHistorySeed(),
+        agentOptions: { provider: 'mock', model: 'mock', maxTokens: 64 },
+      })
+      // The window equals the seeded history plus the whole kept reply: the
+      // cut-off request stays below the threshold, the notice crosses it, and
+      // the compactable history still fits the summarizer.
+      const before = ctx.tokenMeter.measure(agent.session).totalTokens
+      adapter.contextWindow = before + textTokens(ctx, CUT_OFF_TEXT)
+
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'continue from history' }], source: { kind: 'user' } }))
+      await agent.whenIdle()
+
+      const events = [...agent.session.events]
+      const notice = noticeEvents(agent)
+      expect(notice).toHaveLength(1)
+      const cutOff = replies(events).findLast(event => event.seq < notice[0]!.seq)
+      const continued = replies(events).find(event => event.seq > notice[0]!.seq)
+      expect(cutOff).toBeDefined()
+      expect(textOf(notice[0]!.data).startsWith(NOTICE_HEAD)).toBe(true)
+
+      const compaction = events.filter(event => event.type.startsWith('compaction/'))
+      expect(compaction.map(event => event.type)).toEqual(['compaction/start', 'compaction/summary', 'compaction/end'])
+      // Pressure compacted the history after the cut-off reply and before the
+      // continuation reply; nothing compacted what the cut-off request saw.
+      expect(continued).toBeDefined()
+      expect(compaction.every(event => event.seq > cutOff!.seq && event.seq < continued!.seq)).toBe(true)
+      expect(continued!.data.message.content).toEqual([expect.objectContaining({ type: 'text', text: 'second half' })])
+
+      expect(adapter.conversationRequests).toHaveLength(2)
+      const continuation = JSON.stringify(adapter.conversationRequests[1]!.messages)
+      expect(continuation).toContain('PRESSURE CHECKPOINT')
+      expect(continuation).not.toContain('OLD HISTORY SENTINEL')
+      expect(trailingText(adapter.conversationRequests[1]!).startsWith(NOTICE_HEAD)).toBe(true)
+      expect(events.at(-1)).toMatchObject({
+        type: 'turn/end',
+        data: { reason: { kind: 'completed' } },
+      })
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('enters the notice past the context window and leaves the failure to the request path', async () => {
+    const adapter = new CutOffAdapter(1_000_000, CUT_OFF_TEXT, 'overflow')
+    const ctx = await mount(adapter)
+    try {
+      // The kept reply alone overflows the window, so no compaction can make
+      // the continuation fit.
+      adapter.contextWindow = Math.floor(textTokens(ctx, CUT_OFF_TEXT) / 2)
+      const agent = ctx.agentLoop.create(SessionId('cap-past-window'), {
+        provider: 'mock',
+        model: 'mock',
+        maxTokens: 64,
+      })
+
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'write the report' }], source: { kind: 'user' } }))
+      await agent.whenIdle()
+
+      const events = [...agent.session.events]
+      const notice = noticeEvents(agent)
+      expect(notice).toHaveLength(1)
+      const cutOff = replies(events).findLast(event => event.seq < notice[0]!.seq)
+      expect(cutOff).toBeDefined()
+      expect(adapter.conversationRequests).toHaveLength(2)
+      const continuation = adapter.conversationRequests[1]!
+      expect(JSON.stringify(continuation.messages)).toContain('cut off detail cut off detail')
+      expect(trailingText(continuation).startsWith(NOTICE_HEAD)).toBe(true)
+      expect(events.at(-1)).toMatchObject({
+        type: 'turn/end',
+        data: {
+          reason: { kind: 'error', error: { code: CONTEXT_WINDOW_EXCEEDED_CODE } },
+        },
+      })
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+})

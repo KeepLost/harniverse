@@ -43,6 +43,10 @@ sequenceDiagram
     Hooks-->>Driver: return retry action or preserve the original error
   else model request succeeded
   Driver->>Session: <code>assistant/message</code>
+  opt reply ended at the output cap inside the continuation budget
+  Driver->>Hooks: <code>agent/max-tokens</code> waterfall
+  Hooks-->>Driver: inject the continuation notice | continue | fail
+  end
   Driver->>Tools: classify pending call by executionMode
   loop barriers and bounded rolling pool, reclassify before start
     opt call starts
@@ -71,7 +75,7 @@ sequenceDiagram
   Driver-->>SDK: <code>agent/status</code> idle
 ```
 
-The `assistant/message` event records every successful provider call, including content-less and `max-tokens` finishes. Empty content stays out of derived history, while the durable event keeps usage and `sourceEventSeqs` listing the exact `assistant/chunk` events, including an explicit empty list.
+The `assistant/message` event records every successful provider call, including content-less and `max-tokens` finishes. Empty content stays out of derived history, while the durable event keeps usage and `sourceEventSeqs` listing the exact `assistant/chunk` events, including an explicit empty list. A `max-tokens` finish then consults the `agent/max-tokens` waterfall: while consecutive cut-off steps stay inside the `agent-loop` continuation budget, the default queues a system notice as next-step input and the next step continues the reply, and the turn ends `max-tokens` only when a cut-off step is left uncontinued.
 
 `dsh-compaction-lossless` inherits the basic policy that uses `agent/pre-step` for pressure before request derivation and `agent/request-error` only for canonical context overflow. Once either trigger qualifies, optional tool-result pruning runs before summary selection. Recovery works between the closed failed step and failed turn close, and opens a fresh retry turn only when pruning or summarization advances the surface replacement generation; otherwise the original request error remains authoritative.
 
