@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/examples/agent-spine-demo/README.md
-README.md: 413c4274c842c0acf3de0078c186f4928c1c51b2
-README.zh.md: 3206ecf93b5772190399780027dd5012f7bce19d
+README.md: f42fc8afb2edb9ea254a121960c4fa10a2ba8eb3
+README.zh.md: 437b917f700bfa1736fe26d3638ea8dd04999851

@@ -737,6 +737,7 @@ describe('dsh-agent-spine-demo bundle', () => {
     const appConfig = {
       model: 'entrypoint-only',
       maxParallelToolCalls: 3,
+      maxTokenContinuations: 0,
       includeHarnessIdentity: false,
       includeRuntimeContext: false,
       persona: 'You are merged.',
@@ -755,6 +756,7 @@ describe('dsh-agent-spine-demo bundle', () => {
 
     expect(agentCore.pickSpineConfig(appConfig)).toEqual({
       maxParallelToolCalls: appConfig.maxParallelToolCalls,
+      maxTokenContinuations: appConfig.maxTokenContinuations,
       includeHarnessIdentity: appConfig.includeHarnessIdentity,
       includeRuntimeContext: appConfig.includeRuntimeContext,
       persona: appConfig.persona,
