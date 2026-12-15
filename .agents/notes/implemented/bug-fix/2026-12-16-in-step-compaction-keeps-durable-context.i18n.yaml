@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-16-in-step-compaction-keeps-durable-context.md
+2026-12-16-in-step-compaction-keeps-durable-context.md: 24b3ad5f4319137782394d7172e30a3d74fecdee
+2026-12-16-in-step-compaction-keeps-durable-context.zh.md: 33edc908e5ab429ac2a21a36601555e8f6625712

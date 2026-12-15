@@ -91,7 +91,7 @@ turn/end
 
 提供方在单次请求的输出上限处截断回复时，只要连续被截断的步骤仍在 `agent-loop` 的续写预算内，轮次就不会关闭：循环排入一条系统提示，写明输出上限和已保留的输出 token 数，下一步接着写。压力不拦截这条提示：续写那一步与其他任何步骤走同一个请求边界，所以压缩插件照旧在阈值处压缩，在超出上下文窗口时照旧恢复或失败。`agent/max-tokens` 让 listener 整体接管这一决定。预算之外的截断步骤会让轮次以 `max-tokens` 结束。
 
-`agent/pre-step` 决定模型看到什么。监听器可以改写已领取的消息，也可以直接拒绝它们；首次领取被拒绝或被改写为空时，仍会关闭一个不含步骤的持久轮次，因此日志会记录这次尝试。每个步骤读取插件注册的提示词片段和工具 schema；`dsh-context-snapshot` 会在这一步将到期的运行时上下文快照 prepend 到已领取的输入之前。
+`agent/pre-step` 决定模型看到什么。监听器可以改写已领取的消息，也可以直接拒绝它们；首次领取被拒绝或被改写为空时，仍会关闭一个不含步骤的持久轮次，因此日志会记录这次尝试。每个步骤读取插件注册的提示词片段和工具 schema；`dsh-context-snapshot` 会在这一步将到期的运行时上下文快照 prepend 到已领取的输入之前。 在步骤内部完成的压缩（`agent/request`、溢出恢复）会遮蔽这些持久记录；发布它们的插件会在请求发出之前于请求边界恢复它们。
 
 Agent teardown 由 AgentLoop 的单一完全停稳边界持有。它依次拒绝新准入、取消并排空 driver、撤销 Agent scope、在确切 Session 仍附加时 flush，随后 detach Agent 和 Session。消费方通过 `AgentHandle.dispose()` 或 `ctx.agents.close(id)` 保留的工厂自有能力关闭；`ctx.agents.closeIfIdle(id)` 只会从 inbox 为空的真实 idle 状态原子预留 teardown，并把 maintenance 视为 busy。直接移除 SessionStore 条目绝不构成 Agent teardown。
 

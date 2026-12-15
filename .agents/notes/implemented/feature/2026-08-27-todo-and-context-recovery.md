@@ -14,7 +14,7 @@ The web TODO dock was driven by a projection that cleared on `turn/start`, so a 
 
 The `todos` projection is now last-write-wins across turn boundaries. It remains visible for every non-empty list, regardless of item status, until another `todo/write` replaces it or the host has no projection state.
 
-Automatic compaction also checks pressure from the current durable input at `agent/request`. When the threshold is reached, it compacts before dispatch and the agent loop rebuilds derived messages if the surface was replaced. The same request boundary limits `maxTokens` to the remaining context capacity. If a provider still reports canonical context overflow, the recovery listener halves the explicit output cap and retries before using forced compaction.
+Automatic compaction also checks pressure from the current durable input at `agent/request`. When the threshold is reached, it compacts before dispatch and the agent loop rebuilds derived messages if the surface was replaced. The same request boundary limits `maxTokens` to the remaining context capacity. The durable context such an in-step compaction shadows is restored before the request by [the in-step compaction recovery decision](../bug-fix/2026-12-16-in-step-compaction-keeps-durable-context.md). If a provider still reports canonical context overflow, the recovery listener halves the explicit output cap and retries before using forced compaction.
 
 Manual `compactNow()` waits for an active agent turn to settle, with the command signal able to cancel the wait, before reserving idle maintenance admission. A busy result therefore represents a real compaction lock or an invalid open-turn boundary rather than the normal short stop-convergence window.
 
