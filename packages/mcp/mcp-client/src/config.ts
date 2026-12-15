@@ -32,7 +32,7 @@ export interface StdioConfig {
   command: string
   /** Arguments passed directly, without shell interpolation. */
   args: string[]
-  /** Extra env vars merged on top of scrubbed ambient env. */
+  /** Extra env vars merged over the ambient env the server inherits. */
   env: Record<string, string>
   /** Working directory for the child process. */
   cwd: string

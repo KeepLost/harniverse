@@ -111,7 +111,7 @@ export interface ClaudeCodeRunSpec {
   readonly cwd: string
   /** Exact native Claude Code executable resolved from the host PATH. */
   readonly executable: string
-  /** Explicit deployment/test environment layered after shared scrubbing. */
+  /** Explicit deployment/test environment layered over the seam's ambient base. */
   readonly env: Record<string, string>
   /** Subprocess termination grace passed to the shared process-tree owner. */
   readonly disposeGraceMs: number

@@ -64,7 +64,7 @@ export interface AcpConnectOptions {
   readonly definition: AcpAgentDefinition
   /** Absolute working directory of the agent process and of every session it opens. */
   readonly cwd: string
-  /** Spawn function of the subprocess seam; the agent rides the seam's scrub and tree-scoped teardown. */
+  /** Spawn function of the subprocess seam; the agent rides the seam's ambient base and tree-scoped teardown. */
   readonly spawn: (spec: SubprocessSpawnSpec) => SubprocessHandle
   /** Answers the agent's permission requests. Omitted answers decline every request. */
   readonly permission?: AcpPermissionAnswerer

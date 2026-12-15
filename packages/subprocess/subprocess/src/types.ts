@@ -137,21 +137,21 @@ export interface SubprocessSpawnSpec {
   /**
    * Explicit environment entries merged onto the implementation's ambient
    * parent base (see `scrubbedParentEnv`), with no namespace validation. A
-   * string is a deliberate caller opt-in, so a forwarded credential-shaped
-   * entry or current `DSH_*` fact survives the scrub; `undefined` is a
-   * tombstone that removes an ordinary ambient entry from the child.
+   * string is a deliberate caller opt-in that wins over the ambient value, so
+   * a current `DSH_*` fact or a replaced credential arrives as supplied;
+   * `undefined` is a tombstone that removes an ambient entry from the child.
    */
   env?: NodeJS.ProcessEnv | undefined
   /**
    * Which ambient environment the child inherits. `'scrubbed'` (the default)
-   * starts from the credential-and-`DSH_*`-scrubbed parent environment;
-   * `'full'` starts from the harness's own `process.env` verbatim — for a
-   * child that must run exactly as the user's own tools would: the
-   * model-facing shells (the bash/pwsh executors in every sandbox mode and
-   * the model-facing PTY) and a user terminal, where silently dropping
-   * credential-shaped variables breaks the user's tools. Such a spawner
-   * merges `dshEnvTombstones()` first, so the managed namespace stays free
-   * of inherited values. Explicit {@link env} entries merge on top in either mode.
+   * starts from the parent environment without its `DSH_*` and proxy names;
+   * the user's credentials arrive as the shell has them. `'full'` starts from
+   * the harness's own `process.env` verbatim — for a child that must run
+   * exactly as the user's own tools would, proxies included: the model-facing
+   * shells (the bash/pwsh executors in every sandbox mode and the
+   * model-facing PTY) and a user terminal. Such a spawner merges
+   * `dshEnvTombstones()` first, so the managed namespace stays free of
+   * inherited values. Explicit {@link env} entries merge on top in either mode.
    */
   ambientEnv?: 'full' | 'scrubbed' | undefined
   /**

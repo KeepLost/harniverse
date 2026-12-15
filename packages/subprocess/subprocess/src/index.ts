@@ -39,25 +39,14 @@ export type {
 } from './types.ts'
 
 /**
- * Credential-shaped environment names are NOT forwarded to a child that
- * starts from the scrubbed ambient base (the harness's own
- * `DEEPSEEK_API_KEY`/secrets must not leak into a spawned process
- * implicitly). One heuristic for every in-repo spawner that uses that base;
- * the model-facing shells are the exception and inherit the complete
- * environment (see `ambientEnv`), because a command that runs without the
- * user's variables is not the command the model issued. A deliberately
- * supplied entry survives because explicit env layers merge after the scrub.
- */
-export const SENSITIVE_ENV_PATTERN = /KEY|PASSWORD|SECRET|TOKEN/i
-
-/**
  * Tombstones for every ambient `DSH_*` name. A spawner that bases its child
  * on the complete ambient environment (`ambientEnv: 'full'`) merges these
  * first, so the managed namespace stays free of inherited values — a current
  * fact still arrives only as a deliberate entry — while every other variable,
  * credentials included, flows exactly as the user's shell has it. Matches
- * case-insensitively, like the scrub: Windows environment names are
- * case-insensitive, so a parent `dsh_*` entry would otherwise survive.
+ * case-insensitively, like the `DSH_*` rule of {@link scrubbedParentEnv}:
+ * Windows environment names are case-insensitive, so a parent `dsh_*` entry
+ * would otherwise survive.
  * @returns explicit `undefined` entries, one per ambient `DSH_*` name.
  */
 export function dshEnvTombstones(): Record<string, undefined> {
@@ -69,24 +58,27 @@ export function dshEnvTombstones(): Record<string, undefined> {
 }
 
 /**
- * The ambient parent environment minus credential-shaped names, minus all `DSH_*` names, and
- * minus every proxy name — the canonical isolated base a harness child starts from. `PATH`,
- * `HOME`, and locale survive, so child CLIs run normally; harness identity never leaks
- * implicitly, and the child's network routing is severed from the user's proxy configuration:
- * a value this process derived (the merged loopback bypass among other normalizations) is not a
- * value the user exported, so no child consumer ever has to parse it. A deliberately forwarded
- * credential or proxy fact goes through the spec's explicit `env`, which merges after this
- * scrub. Both scrubs match case-insensitively: Windows environment names are case-insensitive,
- * so a parent `dsh_*` entry would otherwise survive and read back as `$env:DSH_*` in the child;
- * deliberate lowercase `dsh_*` names on POSIX are implausible. Exported as a plain function so
- * spawners that cannot route through the service (node-pty backends, SDK-managed transports)
- * share the one scrub definition.
+ * The ambient parent environment minus all `DSH_*` names and minus every proxy name — the
+ * canonical isolated base a harness child starts from. `PATH`, `HOME`, locale, and the user's
+ * credentials survive exactly as an interactive shell has them: nothing is filtered by name, so
+ * a child runs on the real environment and is never handed a value the harness redacted. Only
+ * harness identity never leaks implicitly, and the child's network routing is severed from the
+ * user's proxy configuration: a value this process derived (the merged loopback bypass among
+ * other normalizations) is not a value the user exported, so no child consumer ever has to
+ * parse it. A deliberately forwarded proxy fact goes through the spec's explicit `env`, which
+ * merges after this base; a child that must also keep the proxy names runs on
+ * `ambientEnv: 'full'` with {@link dshEnvTombstones} merged first. The `DSH_*` rule matches
+ * case-insensitively: Windows environment names are case-insensitive, so a parent `dsh_*`
+ * entry would otherwise survive and read back as `$env:DSH_*` in the child; deliberate
+ * lowercase `dsh_*` names on POSIX are implausible. Exported as a plain function so spawners
+ * that cannot route through the service (SDK-managed transports, subagent backends) share the
+ * one base definition.
  * @returns a fresh environment object safe to hand to a child spawn.
  */
 export function scrubbedParentEnv(): Record<string, string> {
   const env: Record<string, string> = {}
   for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined && !SENSITIVE_ENV_PATTERN.test(key) && !key.toUpperCase().startsWith(DSH_ENV_PREFIX)) env[key] = value
+    if (value !== undefined && !key.toUpperCase().startsWith(DSH_ENV_PREFIX)) env[key] = value
   }
   for (const name of Object.keys(clearedProxyEnv())) {
     Reflect.deleteProperty(env, name)

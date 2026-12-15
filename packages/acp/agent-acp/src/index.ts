@@ -64,7 +64,7 @@ export interface AgentConfig {
    * `agent` names one and this is left unset or `null`.
    */
   args?: string[] | null
-  /** Environment variables added on top of the subprocess seam's scrubbed parent environment. */
+  /** Environment variables added on top of the subprocess seam's ambient parent environment. */
   env?: Record<string, string>
   /**
    * Environment variable → credential reference. Each reference is resolved

@@ -22,7 +22,7 @@ const connection = await connectAcpAgent({
 |---|---|---|
 | `definition` | required | The agent: `command`, `args`, explicit `env`, the requested `protocol`, an optional pinned `profile`, and the optional `authMethod` a sign-in completes. |
 | `cwd` | required | Absolute working directory of the process and of every session it opens. |
-| `spawn` | required | The subprocess seam's spawn function; the agent rides the seam's credential scrub and tree-scoped teardown. |
+| `spawn` | required | The subprocess seam's spawn function; the agent starts from the seam's default ambient base (the parent environment minus `DSH_*` and proxy names, the user's credentials kept as an interactive shell has them; see the [unredacted child environments Agent Note](../../../.agents/notes/implemented/architecture/2026-12-15-unredacted-child-environments.md)) and rides its tree-scoped teardown. |
 | `permission` | decline every request | The answerer for the agent's permission requests. |
 | `questions` | decline every question | The answerer for the agent's questions. |
 | `signIn` | none | What to do for the person while the agent waits for its sign-in: show the addresses it prints, or ask for a terminal sign-in. |

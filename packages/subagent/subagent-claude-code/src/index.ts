@@ -31,8 +31,8 @@ export const inject = ['subagents', 'subprocess']
 /** Deployment-owned environment and process-release bound. */
 export interface Config {
   /**
-   * Explicit environment entries layered over the subprocess seam's
-   * credential-scrubbed parent environment.
+   * Explicit environment entries layered over the subprocess seam's ambient
+   * parent environment, which keeps the user's credentials.
    */
   env?: Record<string, string>
   /** Grace in milliseconds for Claude Code process-tree termination. */

@@ -106,7 +106,7 @@ describe('SubprocessRuntime seam', () => {
     }
   })
 
-  it('scrubbedParentEnv drops credential-shaped and DSH_ names (case-insensitively) but keeps PATH', () => {
+  it('scrubbedParentEnv drops DSH_ names (case-insensitively) and keeps credentials and PATH', () => {
     process.env.DSH_SCRUB_PROBE = 'stale'
     process.env.dsh_scrub_probe_lower = 'stale'
     process.env.SCRUB_PROBE_TOKEN = 'secret'
@@ -116,8 +116,8 @@ describe('SubprocessRuntime seam', () => {
       const env = scrubbedParentEnv()
       expect(env.DSH_SCRUB_PROBE).toBeUndefined()
       expect(env.dsh_scrub_probe_lower).toBeUndefined()
-      expect(env.SCRUB_PROBE_TOKEN).toBeUndefined()
-      expect(env.SCRUB_PROBE_PASSWORD).toBeUndefined()
+      expect(env.SCRUB_PROBE_TOKEN).toBe('secret')
+      expect(env.SCRUB_PROBE_PASSWORD).toBe('secret')
       expect(env.SCRUB_PROBE_PLAIN).toBe('visible')
       expect(env.PATH).toBeDefined()
     } finally {

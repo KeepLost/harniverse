@@ -221,8 +221,8 @@ export async function disposeAcpChild(child: SubprocessHandle, eofGraceMs: numbe
  */
 export function spawnAcpChild(options: SpawnAcpChildOptions): AcpChild {
   const { definition } = options
-  // The seam's scrub drops ambient credentials and DSH_* names; the
-  // definition's explicit env merges after it.
+  // The seam's base drops ambient DSH_* names and keeps the user's
+  // credentials; the definition's explicit env merges after it.
   const child = options.spawn({
     argv: [definition.command, ...(definition.args ?? [])],
     cwd: options.cwd,

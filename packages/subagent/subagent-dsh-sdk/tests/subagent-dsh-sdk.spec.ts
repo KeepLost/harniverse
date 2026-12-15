@@ -127,11 +127,12 @@ describe('dsh-subagent-dsh-sdk provider', () => {
     }
   })
 
-  it('scrubs ambient credentials but forwards explicit config env', async () => {
+  it('passes ambient credentials, drops ambient DSH_ names, and forwards explicit config env', async () => {
     process.env.DSH_TEST_AMBIENT_SECRET_KEY = 'leak-me-not'
+    process.env.SDK_AMBIENT_API_KEY = 'as-the-shell-has-it'
     try {
       const ctx = await setup({
-        FAKE_ECHO_ENV: 'DSH_TEST_AMBIENT_SECRET_KEY,DEEPSEEK_API_KEY',
+        FAKE_ECHO_ENV: 'DSH_TEST_AMBIENT_SECRET_KEY,SDK_AMBIENT_API_KEY,DEEPSEEK_API_KEY',
         DEEPSEEK_API_KEY: 'explicit-child-key',
         FAKE_TEXT: 'done',
       })
@@ -139,11 +140,13 @@ describe('dsh-subagent-dsh-sdk provider', () => {
       const result = await run.result
       const answer = text(result.output)
       expect(answer).toContain('DSH_TEST_AMBIENT_SECRET_KEY=\n')
+      expect(answer).toContain('SDK_AMBIENT_API_KEY=as-the-shell-has-it')
       expect(answer).toContain('DEEPSEEK_API_KEY=explicit-child-key')
       await run.dispose()
       await ctx.fiber.dispose()
     } finally {
       delete process.env.DSH_TEST_AMBIENT_SECRET_KEY
+      delete process.env.SDK_AMBIENT_API_KEY
     }
   })
 

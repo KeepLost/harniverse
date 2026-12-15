@@ -37,7 +37,7 @@ export interface OarRunSpec {
   readonly model?: string
   /** Native reasoning effort; unsupported choices fail at startup. */
   readonly effort?: string
-  /** Explicit environment applied after the shared credential scrub. */
+  /** Explicit environment applied over the seam's ambient base. */
   readonly env: Readonly<Record<string, string | null>>
   /** Native process arguments; OAR validates arguments it owns. */
   readonly launchArgs: readonly string[]

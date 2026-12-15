@@ -30,9 +30,9 @@ export interface HarnessClientOptions {
   cwd?: string
   /**
    * The complete child environment. `undefined` inherits the parent env
-   * verbatim; passing an object replaces it entirely, so callers own
-   * credential policy (see `scrubbedParentEnv` in `@deepseek-ai/dsh-subprocess`
-   * for the shared scrub-then-merge base).
+   * verbatim; passing an object replaces it entirely, so callers own the
+   * base (see `scrubbedParentEnv` in `@deepseek-ai/dsh-subprocess` for the
+   * shared base that drops `DSH_*` and proxy names and keeps credentials).
    */
   env?: NodeJS.ProcessEnv
   /** Per-request timeout (ms); `undefined` waits indefinitely (a turn can legitimately run long). */

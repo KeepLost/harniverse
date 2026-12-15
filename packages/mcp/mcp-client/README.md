@@ -67,7 +67,7 @@ The explicit authorization itself — discovery, dynamic client registration or 
 | `reservationKey` | both | no | Internal owner key for consumers that project the same public namespace into separate scoped registries |
 | `command` | stdio | yes | Executable to spawn |
 | `args` | stdio | no | Arguments passed to the command |
-| `env` | stdio | no | Extra env vars merged on top of scrubbed ambient env |
+| `env` | stdio | no | Extra env vars merged on top of the ambient env the stdio server inherits, i.e. the subprocess seam's default base (the parent environment minus `DSH_*` and proxy names, the user's credentials kept as an interactive shell has them; see the [unredacted child environments Agent Note](../../../.agents/notes/implemented/architecture/2026-12-15-unredacted-child-environments.md)) |
 | `cwd` | stdio | no | Working directory for the child process |
 | `url` | http | yes | MCP server URL |
 | `headers` | http | no | Extra headers (e.g. auth tokens); an `Authorization` header cannot be combined with `oauth` |

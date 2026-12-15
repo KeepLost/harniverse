@@ -1,8 +1,8 @@
 /**
  * Browser executable discovery and process launch. The browser is an ordinary
  * metered child of the harness: it goes through the subprocess seam like every
- * other spawn, so process-tree termination, correlation, and environment
- * scrubbing behave exactly as they do for a shell command.
+ * other spawn, so process-tree termination, correlation, and the ambient
+ * environment base behave exactly as they do for any other child.
  */
 import { createServer } from 'node:net'
 import type { SubprocessHandle, SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
@@ -232,8 +232,8 @@ export async function launchBrowser(spec: BrowserLaunchSpec): Promise<LaunchedBr
     graceMs: spec.graceMs,
     signal: spec.signal,
     // The browser is a harness-owned utility process rather than the user's
-    // own shell: it starts from the scrubbed environment so page-facing
-    // software never inherits the harness's credentials.
+    // own shell: it starts from the seam's default base (no `DSH_*` names, no
+    // user proxy routing) and keeps the user's credentials like every child.
     ambientEnv: 'scrubbed',
     correlation: { sessionId: spec.sessionId, commandId: 'browser-controller', kind: 'other' },
   })

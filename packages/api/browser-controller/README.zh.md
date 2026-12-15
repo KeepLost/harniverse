@@ -4,7 +4,7 @@
 
 宿主侧浏览器 Remote。`ctx.browserController` 在 harness 旁运行真实的 Chromium 进程，按 Session 持有其页面，并以录屏图像加页面元数据的形式提供给浏览器面板。因此页面流量从**宿主**的网络位置发出，而不是用户设备：宿主自身 localhost 上的工作区开发服务器可达，目标看到的是宿主地址，而拒绝被嵌入的页面（`X-Frame-Options`、CSP `frame-ancestors`）也能正常渲染，因为这里根本没有嵌入行为。[子系统页面](../../../docs/subsystems/browser-controller.md)负责线上形状、控制与策略语义，以及 CDP 命令词汇。
 
-这一界面是给人使用的载体，而不是模型接缝：控制器是受认证 API 把关的 Host Remote，页面内容不产生任何会话日志事件，模型自身的抓取仍留在 [`web-fetch-http`](../../web/web-fetch-http/README.md) 及其独立的锁定解析策略中。浏览器进程以 `ambientEnv: 'scrubbed'` 运行——与用户终端不同，页面永不继承 harness 凭据——并使用每个 Session 一份的一次性 profile 目录。无论启动失败、最后一个页面关闭，还是 Session 释放，目录都在浏览器进程树退出且进程完成后删除；清理失败时继续保留进程和目录的所有权，以供重试。
+这一界面是给人使用的载体，而不是模型接缝：控制器是受认证 API 把关的 Host Remote，页面内容不产生任何会话日志事件，模型自身的抓取仍留在 [`web-fetch-http`](../../web/web-fetch-http/README.md) 及其独立的锁定解析策略中。浏览器进程以 `ambientEnv: 'scrubbed'` 运行：它们从子进程 seam 的默认环境基底启动——不含环境中的 `DSH_*` 名称，也不沿用用户代理路由——并与其他子进程一样保留用户凭据（见[未脱敏子进程环境 Agent Note](../../../.agents/notes/implemented/architecture/2026-12-15-unredacted-child-environments.md)），同时使用每个 Session 一份的一次性 profile 目录。无论启动失败、最后一个页面关闭，还是 Session 释放，目录都在浏览器进程树退出且进程完成后删除；清理失败时继续保留进程和目录的所有权，以供重试。
 
 ## 服务：`BrowserController`（ctx 键：`browserController`）
 
@@ -35,5 +35,5 @@
 - Chromium 自行解析 DNS 并抓取子资源，因此宿主审查约束的是用户输入的目标，而不是页面后续访问的每个地址；审查通过之后才解析到私有地址的域名不会被重新检查。模型的抓取接缝之所以按请求锁定解析，正是因为它有这个能力。
 - 该面板是每标签一页的界面：页面自行打开的弹窗不会被接管，页面自己打开的目标对客户端始终不可见。
 - 不处理下载、打印、文件选择器与权限提示；需要其中任一项的页面会停滞，且面板上看不到原因。
-- 当 harness 以 root 运行（容器中的常见姿态）时，Chromium 自身的沙箱根本无法启动，因此默认值 `sandbox: 'auto'` 仅在该处放弃沙箱，其余环境保持开启；进程仍以脱敏环境运行且 profile 隔离，但页面漏洞面对的边界少了一层。`sandbox: 'chromium'` 强制要求沙箱，在 root 部署下将完全得不到浏览器；`sandbox: 'none'` 则始终放弃沙箱。
+- 当 harness 以 root 运行（容器中的常见姿态）时，Chromium 自身的沙箱根本无法启动，因此默认值 `sandbox: 'auto'` 仅在该处放弃沙箱，其余环境保持开启；进程仍在 seam 的默认环境基底（不含环境中的 `DSH_*` 名称，也不沿用用户代理路由）与一次性 profile 上运行，但页面漏洞面对的边界少了一层。`sandbox: 'chromium'` 强制要求沙箱，在 root 部署下将完全得不到浏览器；`sandbox: 'none'` 则始终放弃沙箱。
 - 录屏图像为 JPEG，因此文字比原生页面更柔和，画质需通过 `screencastQuality` 与带宽权衡；没有无损或矢量通路。
