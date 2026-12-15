@@ -9,9 +9,10 @@ The trigger is deliberately token-only. Huge-window models get proactive reclaim
 ## Contract
 
 - **First notice** fires when measured retained occupancy reaches `thresholdTokens`.
-- **Spacing** requires growth of at least `refireDeltaTokens` since the last delivered notice.
-- **Hysteresis** re-arms the first-notice rule once occupancy falls to `lastFireTokens − refireDeltaTokens` or below (typically through compaction).
-- Measurement rides the shared token meter at durable surface boundaries (`user/message`, `assistant/message`, `tool/result`, committed `compaction/end`); the plugin's own pending notices are excluded so a delivery cannot re-trigger itself.
+- **Spacing** requires growth of at least `refireDeltaTokens` since the last delivered notice or the last committed compaction, and never precedes `thresholdTokens`.
+- **Compaction** is the latest notice point: a committed `compaction/end` re-bases the spacing on the occupancy the compaction left, withdraws every still-queued notice that measured the removed history, and never reports the shrunken conversation by itself. A notice the driver already claimed for the step boundary where the compaction lands is withdrawn there, before the step records it. A failed compaction changes nothing.
+- **Hysteresis** re-arms the first-notice rule once occupancy falls to `lastFireTokens − refireDeltaTokens` or below outside a compaction.
+- Measurement rides the shared token meter at durable surface boundaries (`user/message`, `assistant/message`, `tool/result`, committed `compaction/end`); a replacement checkpoint is half of that boundary and waits for its `compaction/end`, and the plugin's own pending notices are excluded so a delivery cannot re-trigger itself.
 - **Window capacity** is read from the latest `request/context` event: a notice names the `contextWindow` the route advertised, and a route that advertised none yields an explicit unknown instead of a silent omission.
 - Every notice records `measuredTokens` and `thresholdTokens` on its message source; the package invariant rejects any owned notice whose recorded measurement fell below its threshold.
 
@@ -44,7 +45,7 @@ Context notice from the system, not a user message: the conversation is ~<measur
 
 #### Token effect
 
-Each notice costs its own short text. Notices are rare by construction: one per threshold crossing plus one per configured growth.
+Each notice costs its own short text. Notices are rare by construction: one per threshold crossing plus one per configured growth, and none in the moment a compaction lands.
 
 #### KV Cache effect
 

@@ -9,9 +9,10 @@
 ## 契约
 
 - **首次提醒**在测量保留占用达到 `thresholdTokens` 时触发。
-- **间隔**要求距上次投递至少增长 `refireDeltaTokens`。
-- **迟滞**在占用落回 `lastFireTokens − refireDeltaTokens` 及以下(通常因压缩)时重新武装首次规则。
-- 测量在持久 surface 边界(`user/message`、`assistant/message`、`tool/result`、已提交的 `compaction/end`)搭乘共享 token meter;插件自身待定提醒被排除,投递不会自我再触发。
+- **间隔**要求距上次投递或上次已提交的压缩至少增长 `refireDeltaTokens`，且绝不会早于 `thresholdTokens`。
+- **压缩**即最新的提醒基准：已提交的 `compaction/end` 把间隔重新锚定在压缩留下的占用上，撤回所有仍排队、且测量的是被移除历史的提醒，并且绝不会自己报告缩小后的会话。驱动已为压缩落地的那一步边界领取的提醒，会在该步记录之前被撤回。失败的压缩不改变任何状态。
+- **迟滞**在压缩之外、占用落回 `lastFireTokens − refireDeltaTokens` 及以下时重新武装首次规则。
+- 测量在持久 surface 边界(`user/message`、`assistant/message`、`tool/result`、已提交的 `compaction/end`)搭乘共享 token meter；替换检查点只是该边界的前一半，要等它的 `compaction/end`；插件自身待定提醒被排除,投递不会自我再触发。
 - **窗口容量**读自最新的 `request/context` 事件：提醒会写明路由通告的 `contextWindow`；路由未通告容量时，明确写出“未知”，而不是静默省略。
 - 每条提醒在其消息 source 上记录 `measuredTokens` 与 `thresholdTokens`;包不变量拒绝任何记录测量低于阈值的自有提醒。
 
@@ -44,7 +45,7 @@ Context notice from the system, not a user message: the conversation is ~<measur
 
 #### Token 效应
 
-每条提醒花费其自身短文本。提醒按构造稀少:每次阈值跨越一条,加上每次配置增量一条。
+每条提醒花费其自身短文本。提醒按构造稀少:每次阈值跨越一条,加上每次配置增量一条;压缩落地的那一刻没有提醒。
 
 #### KV 缓存效应
 
