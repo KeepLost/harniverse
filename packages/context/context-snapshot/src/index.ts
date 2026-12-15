@@ -208,6 +208,8 @@ export function apply(ctx: Context): void {
     return { kind: 'enter', messages: [message, ...decision.messages] }
   })
 
+  // `prepend` makes this the outermost request listener: it resumes after
+  // whichever inner listener compacted, whatever the composition's load order.
   ctx.on('agent/request', async ({ agent, signal }, next) => {
     const config = await next()
     try {
@@ -223,7 +225,7 @@ export function apply(ctx: Context): void {
       ctx.logger.warn(`context-snapshot: request-boundary recovery failed: ${String(error)}`)
     }
     return config
-  })
+  }, { prepend: true })
 
   ctx.on('session/event', (subject: Session, event) => {
     if (event.type !== 'compaction/end' || event.data.error !== undefined) return

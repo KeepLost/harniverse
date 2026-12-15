@@ -210,6 +210,38 @@ describe('context-snapshot', () => {
     expect(agent.session.surface.nodes).not.toContain(ownedEvents(agent)[0]!.seq)
   })
 
+  it('recovers when the compacting listener is registered before the plugin and compacts on its way out', async () => {
+    const adapter = new MockAdapter([textResponse('ok')])
+    const ctx = await harness(adapter)
+    ctx.systemPrompt.context({ name: 'policy', order: 0, text: 'Mode: read-only.' })
+    // Simulate a compaction engine loaded after this plugin: registered first
+    // in the test, it mirrors the engine's own shape — it awaits the rest of
+    // the waterfall, then shadows the snapshot the step just published.
+    const agent = ctx.agentLoop.create(SessionId('a-outermost-recovery'), { provider: 'mock', model: 'mock' })
+    let compacted = false
+    ctx.on('agent/request', async (_payload: unknown, next: () => Promise<{ provider: string; model: string }>) => {
+      const config = await next()
+      const published = ownedEvents(agent)[0]
+      if (!compacted && published !== undefined) {
+        compacted = true
+        shadow(agent, published.seq)
+      }
+      return config
+    })
+    await ctx.plugin(ContextSnapshot)
+
+    send(agent, 'first')
+    await waitForIdle(ctx, agent)
+
+    expect(compacted).toBe(true)
+    const messages = adapter.requests[0]!.messages
+    expect(messages[0]).toMatchObject({ source: { kind: 'plugin', plugin: 'test-compaction' } })
+    expect(messages.at(-1)?.source).toMatchObject({ kind: 'plugin', plugin: SOURCE, form: 'snapshot' })
+    expect((messages.at(-1)?.content[0] as { text?: string }).text).toBe(`${COMPLETE}\n\nMode: read-only.`)
+    expect(ownedEvents(agent)).toHaveLength(2)
+    expect(agent.session.surface.nodes).toContain(ownedEvents(agent)[1]!.seq)
+  })
+
   it('recovers a durable complete snapshot on the retry after request-error compaction', async () => {
     const adapter = new MockAdapter([
       toolCallResponse('c1', 'echo', { text: 'ping' }),
