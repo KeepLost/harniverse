@@ -14,7 +14,7 @@ import { RemoteHostsError } from '@deepseek-ai/dsh-remote-hosts'
 import type { SshConfigHost } from '@deepseek-ai/dsh-remote-hosts'
 import RemotePeers, { RemotePeersError } from '../src/index.ts'
 import {
-  contexts, coordinator, directories, earlierTarget, HOST, hostView, KEPT, OTHER, recordsOf, rig, serving, STALE, temporary, THIRD,
+  call, contexts, coordinator, directories, earlierTarget, HOST, hostView, KEPT, OTHER, recordsOf, rig, serving, STALE, temporary, THIRD,
 } from './harness.ts'
 
 afterEach(async () => {
@@ -107,6 +107,17 @@ it('is available before the coordinator, names companions once one arrives, and 
   expect(await ctx.remotePeers.list()).toEqual([
     { id: HOST, name: 'Build workstation', platform: 'linux', architecture: 'x64', state: 'offline', instanceId: STALE },
   ])
+})
+
+it('registers the tool at host scope only when the composition asks for it', async () => {
+  const plain = await rig({ tools: true, views: [] })
+  expect(plain.ctx.tools.get('remote_host')).toBeUndefined()
+  const registering = await rig({ tools: true, registerTool: true, views: [], config: { toolName: 'host' } })
+  expect(registering.ctx.tools.get('host')).toBeDefined()
+  expect((await registering.ctx.systemPrompt.assemble()).sections.some(section => section.name === 'tool:host')).toBe(true)
+  expect((await call(registering.ctx, { action: 'list' }, 'host')).text).toBe('No remote hosts are configured.')
+  await registering.fiber.dispose()
+  expect(registering.ctx.tools.get('host')).toBeUndefined()
 })
 
 it('shares one connect and one bootstrap between concurrent resolutions of the same host', async () => {

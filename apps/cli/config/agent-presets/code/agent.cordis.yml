@@ -266,6 +266,11 @@
     - id: tool-peer
       name: '@deepseek-ai/dsh-tool-peer'
 
+    # Remote SSH hosts as delegation targets. The row injects the pairing
+    # service the web composition provides, so it mounts only there.
+    - id: tool-remote-host
+      name: '@deepseek-ai/dsh-remote-peers/tool'
+
     # The control tools over the continuable children `tool-subagent` starts:
     # `subagent_message` and `subagent_interrupt`. Reading a child stays with
     # `session_inspect` and `session_search`.

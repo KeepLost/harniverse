@@ -13,6 +13,7 @@ import { listAuthenticationGrants } from '@deepseek-ai/dsh-authentication-local'
 import { readPeerTargets } from '@deepseek-ai/dsh-peer-client'
 import * as PeerHost from '@deepseek-ai/dsh-peer-host'
 import * as RemotePeers from '@deepseek-ai/dsh-remote-peers'
+import * as ToolRemoteHost from '@deepseek-ai/dsh-remote-peers/tool'
 import * as ToolPeer from '@deepseek-ai/dsh-tool-peer'
 import { fixture, hostInput } from '../../../ssh/remote-hosts/tests/fixture.ts'
 
@@ -116,11 +117,12 @@ async function extend(f: Awaited<ReturnType<typeof fixture>>, config: Record<str
     { id: 'system-prompt', name: 'system-prompt' },
     { id: 'tools', name: 'tools' },
     { id: 'remote-peers', name: 'remote-peers', config: { dshHome: f.local, ...config } },
+    { id: 'tool-remote-host', name: '@deepseek-ai/dsh-remote-peers/tool' },
     { id: 'tool-peer', name: 'tool-peer', config: { dshHome: f.local } },
   ]))
   const modules: Record<string, unknown> = {
     'system-prompt': SystemPrompt, tools: ToolRuntime, 'remote-peers': RemotePeers,
-    'tool-peer': ToolPeer,
+    '@deepseek-ai/dsh-remote-peers/tool': ToolRemoteHost, 'tool-peer': ToolPeer,
   }
   const internal = f.ctx.loader.internal as unknown as { import(specifier: string): Promise<unknown> }
   const before = internal.import.bind(internal)

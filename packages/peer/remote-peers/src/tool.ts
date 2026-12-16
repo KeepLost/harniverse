@@ -4,15 +4,37 @@
  * runtime, disconnect one, and, where the deployment allows it, adopt an
  * OpenSSH client alias as a new host. The service owns connecting, pairing,
  * and adoption; this module owns the model-facing schema and result rendering.
+ * Agent presets mount it as the `tool-remote-host` plugin; a composition without
+ * presets asks the service itself to register it through `registerTool`.
+ * @module @deepseek-ai/dsh-remote-peers/tool
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { RemotePeersError } from './errors.ts'
-import type { RemotePeersErrorReason } from './errors.ts'
+import type { RemotePeersError, RemotePeersErrorReason } from './errors.ts'
 import type { RemotePeerView, RemotePeersProvider } from './types.ts'
 import type { ToolCallView, ToolResultView } from '@deepseek-ai/dsh-tools'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+// Declaration merge only: types the pairing service the row injects.
+import type {} from './index.ts'
+
+/** Stable Cordis plugin name. */
+export const name = 'tool-remote-host'
+
+/** Tool registration plus the usage-policy prompt section; the pairing service is required. */
+export const inject = ['tools', 'systemPrompt', 'remotePeers']
+
+/** Remote-host tool configuration. */
+export interface Config {
+  /** The model-facing tool name to register (default `remote_host`). */
+  toolName?: string
+}
+
+/** Loader validation for the tool row. */
+export const Config: z<Config> = z.object({
+  toolName: z.string().default('remote_host'),
+})
 
 /** The closed set of actions the tool performs. */
 const ACTIONS = ['list', 'connect', 'disconnect', 'add'] as const
@@ -114,12 +136,25 @@ function renderValue(args: RemoteHostArgs, value: RemoteHostValue): string {
   return lines.length === 0 ? 'No remote hosts are configured.' : `Remote hosts:\n${lines.join('\n')}`
 }
 
+/**
+ * Whether one failure is a closed failure of the pairing service.
+ * The check is structural: the service and this tool load from separate module
+ * instances, so a class identity would never match.
+ * @param error - the failure the service raised.
+ * @returns whether the failure carries one of the closed reasons.
+ */
+function isServiceFailure(error: unknown): error is RemotePeersError {
+  if (typeof error !== 'object' || error === null) return false
+  const { reason, subject } = error as { reason?: unknown; subject?: unknown }
+  return typeof reason === 'string' && Object.hasOwn(RECOVERY, reason) && typeof subject === 'string'
+}
+
 /** Surface one closed failure of the pairing service with its recovery.
  * @param error - the failure the service raised.
  * @returns the error the model sees, or the original when it is not the service's own.
  */
 function recover(error: unknown): unknown {
-  if (!(error instanceof RemotePeersError)) return error
+  if (!isServiceFailure(error)) return error
   const unsubjected = error.reason === 'ADOPTION_DISABLED' || error.reason === 'COORDINATOR_UNAVAILABLE'
   const tail = unsubjected ? '' : ` ${JSON.stringify(error.subject)}`
   return new Error(`remote_host: ${RECOVERY[error.reason]}${tail}`)
@@ -228,4 +263,16 @@ export function registerRemoteHostTool(ctx: Context, service: RemotePeersProvide
     presentCall: args => presentCall(args),
     presentResult: () => presentResult(),
   }))
+}
+
+/**
+ * Register the tool for one agent scope.
+ * @param ctx - context carrying the tool registry, the system prompt, and the injected pairing service.
+ * @param config - the validated row configuration.
+ */
+export function apply(ctx: Context, config: Config): void {
+  // schemastery (the exported Config schema) has already filled the defaulted
+  // field; the assertion records that resolution, not a hidden fallback.
+  const { toolName } = config as Required<Config>
+  registerRemoteHostTool(ctx, ctx.remotePeers, toolName)
 }

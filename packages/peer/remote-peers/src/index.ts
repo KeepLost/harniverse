@@ -2,10 +2,11 @@
  * Remote-peer pairing service (`ctx.remotePeers`): connects a configured remote
  * host on demand, bootstraps this home's peer Grant on the runtime the
  * coordinator session reaches, and records that runtime as a `remote-host`
- * peer target the `peer` tool addresses by the host's name, and registers the
- * `remote_host` tool that manages those hosts. The coordinator session is the
- * trust anchor: an SSH host-key pin and a runtime the coordinator deployed
- * itself, so no invitation is exchanged.
+ * peer target the `peer` tool addresses by the host's name. Agent presets
+ * mount the `remote_host` tool that manages those hosts from `./tool`; a
+ * composition without presets asks this service to register it. The
+ * coordinator session is the trust anchor: an SSH host-key pin and a runtime
+ * the coordinator deployed itself, so no invitation is exchanged.
  * @module @deepseek-ai/dsh-remote-peers
  */
 
@@ -77,12 +78,14 @@ export class RemotePeers extends Service implements RemotePeersProvider {
 
   static Config: z<RemotePeersConfig> = z.object({
     dshHome: z.string(),
+    registerTool: z.boolean().default(false),
     toolName: z.string().default('remote_host'),
     allowAdopt: z.boolean().default(false),
     pairTimeoutMs: z.natural().min(1_000).max(120_000).default(30_000),
   })
 
   private readonly home: string
+  private readonly registerTool: boolean
   private readonly toolName: string
   private readonly allowAdopt: boolean
   private readonly pairTimeoutMs: number
@@ -96,7 +99,8 @@ export class RemotePeers extends Service implements RemotePeersProvider {
     this.home = resolveDshHome(config.dshHome)
     // The exported Config schema (schemastery) has already filled the defaulted
     // fields in every Loader mount; the assertion records that resolution.
-    const resolved = config as RemotePeersConfig & Required<Pick<RemotePeersConfig, 'toolName' | 'allowAdopt' | 'pairTimeoutMs'>>
+    const resolved = config as RemotePeersConfig & Required<Pick<RemotePeersConfig, 'registerTool' | 'toolName' | 'allowAdopt' | 'pairTimeoutMs'>>
+    this.registerTool = resolved.registerTool
     this.toolName = resolved.toolName
     this.allowAdopt = resolved.allowAdopt
     this.pairTimeoutMs = resolved.pairTimeoutMs
@@ -109,8 +113,10 @@ export class RemotePeers extends Service implements RemotePeersProvider {
       this.pending.clear()
       return Promise.resolve()
     }
-    // The tool registers in the scope that holds the registries, so a composition without them mounts no tool.
-    this.ctx.inject(['tools', 'systemPrompt'], (scoped) => { registerRemoteHostTool(scoped, this, this.toolName) })
+    if (this.registerTool) {
+      // A composition without agent presets takes the tool at host scope, in the scope that holds the registries.
+      this.ctx.inject(['tools', 'systemPrompt'], (scoped) => { registerRemoteHostTool(scoped, this, this.toolName) })
+    }
     // A Grant an earlier process bootstrapped stays revocable: name it for the coordinator as
     // soon as one is reachable, and again after a coordinator reload.
     this.ctx.inject(['remoteHosts'], (scoped) => { void this.nameCompanions(scoped.remoteHosts) })

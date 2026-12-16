@@ -11,7 +11,7 @@
       - id: acp-agent
         name: '@deepseek-ai/dsh-acp-demo'
         # The ACP server accepts a session only once the pairing service, and
-        # with it the remote_host tool, is registered.
+        # with it the remote_host tool it registers here, is available.
         inject: [remotePeers]
       - insert:
           - id: credentials
@@ -34,6 +34,7 @@
               artifactsRoot: !!js process.cwd() + '/.artifacts'
           - id: remote-peers
             name: '@deepseek-ai/dsh-remote-peers'
-            inject: [remoteHosts]
             config:
               dshHome: !!js process.cwd() + '/.dsh'
+              # This composition has no agent presets to mount the tool row.
+              registerTool: true

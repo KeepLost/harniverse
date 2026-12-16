@@ -179,6 +179,8 @@ export interface RigOptions {
   coordinator?: boolean
   /** Further service configuration. */
   config?: Record<string, unknown>
+  /** Whether the service itself registers the tool at host scope. */
+  registerTool?: boolean
 }
 
 /** Mount the service over a scripted coordinator and a fresh home carrying the given target records. */
@@ -195,7 +197,8 @@ export async function rig(options: RigOptions = {}) {
     await ctx.plugin(ToolRuntime)
   }
   const fiber = await ctx.plugin(RemotePeers, {
-    dshHome: home, pairTimeoutMs: 10_000, allowAdopt: options.allowAdopt ?? false, ...options.config,
+    dshHome: home, pairTimeoutMs: 10_000, allowAdopt: options.allowAdopt ?? false,
+    registerTool: options.registerTool ?? false, ...options.config,
   })
   return { targetHome: target.home, origin: target.origin, home, scripted, service: ctx.remotePeers, ctx, fiber }
 }

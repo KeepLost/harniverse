@@ -2,7 +2,7 @@
 
 中文 | [English](README.md)
 
-远程 peer 配对服务的参考。`RemotePeers` 是挂在 `ctx.remotePeers` 上的 `Service`,其 Service Definition 是 `RemotePeersProvider`,[`peer` 工具](../tool-peer/README.md)是它的委派 Consumer,而服务自身注册管理这些主机的 `remote_host` 工具。它与协调器一起组装在 Web 应用中,并在 VM 执行世界里与其余配对面一同禁用。
+远程 peer 配对服务及其主机管理工具。`RemotePeers` 是挂在 `ctx.remotePeers` 上的 `Service`,其 Service Definition 是 `RemotePeersProvider`,[`peer` 工具](../tool-peer/README.md)是它的委派 Consumer,`./tool` 是 agent preset 挂载以注册 `remote_host` 工具的 `tool-remote-host` 函数插件。该服务与协调器一起组装在 Web 应用中,并在 VM 执行世界里与其余配对面一同禁用。
 
 ## 配对
 
@@ -16,7 +16,7 @@
 
 ## 工具面
 
-服务注册一个工具(名称可配置,默认 `remote_host`)与一段使用策略提示词小节,把它限制在用户问及的主机上。`action` 是一个封闭选择:
+`@deepseek-ai/dsh-remote-peers/tool` 注册一个工具(名称可配置,默认 `remote_host`)与一段使用策略提示词小节,把它限制在用户问及的主机上;它注入 `remotePeers`,因此只在有服务的地方挂载。`action` 是一个封闭选择:
 
 | 动作 | 主体 | 效果 |
 | --- | --- | --- |
@@ -29,11 +29,11 @@
 
 ## 协调器与可用性
 
-服务不声明注入:协调器按调用解析,因此服务——以及每个需要它的工具——自组合的第一个 tick 起即可用,启动时创建的会话能看到这些工具。没有协调器的组合对每次调用都以 `COORDINATOR_UNAVAILABLE` 应答。工具在持有工具注册表与系统提示词的作用域里注册,因此没有它们的组合不会挂载工具。一旦协调器可达——启动时,以及协调器重载之后——服务就经 `remoteHosts.companions` 为它重新登记每一条已记录的伴随 Grant,因此后续进程里的 `revoke` 也会忘记更早进程引导的 Grant。
+服务不声明注入:协调器按调用解析,因此服务自组合的第一个 tick 起即可用,挂载该工具的 preset 从不需要等待它。没有协调器的组合对每次调用都以 `COORDINATOR_UNAVAILABLE` 应答。面向模型的目录属于 agent:出厂组合经 agent preset 挂载该工具,只有没有 preset 的组合才设置 `registerTool`,由它在持有工具注册表与系统提示词的作用域里把工具注册到宿主层。一旦协调器可达——启动时,以及协调器重载之后——服务就经 `remoteHosts.companions` 为它重新登记每一条已记录的伴随 Grant,因此后续进程里的 `revoke` 也会忘记更早进程引导的 Grant。
 
 ## 配置
 
-`dshHome` 覆盖存放身份、签名密钥与目标存储的 home;否则按标准 `DSH_HOME` 解析。`toolName` 命名服务注册的工具与其 `tool:<name>` 提示词小节(默认 `remote_host`)。`allowAdopt`(默认 false)允许工具把 OpenSSH 客户端别名采用为远程主机。`pairTimeoutMs`(默认 30000)限定每次配对调用;它是 1000 到 120000 之间的自然数。
+`dshHome` 覆盖存放身份、签名密钥与目标存储的 home;否则按标准 `DSH_HOME` 解析。`registerTool`(默认 false)为没有 agent preset 的组合把工具注册到宿主层;`toolName` 命名该工具与其 `tool:<name>` 提示词小节(默认 `remote_host`)。`allowAdopt`(默认 false)允许工具把 OpenSSH 客户端别名采用为远程主机。`pairTimeoutMs`(默认 30000)限定每次配对调用;它是 1000 到 120000 之间的自然数。
 
 ## 事件
 
@@ -47,7 +47,7 @@
 node_modules/.bin/vitest run --config packages/peer/vitest.config.ts packages/peer/remote-peers
 ```
 
-`tests/service.spec.ts` 覆盖按需连接、Grant 引导、配对重试,以及针对真实 Loader 组装的接受端的采用。`tests/tool.spec.ts` 覆盖工具的参数契约、叙述、失败恢复、卡片与处置。`tests/composition.spec.ts` 在 remote-hosts 夹具之上经真实 Loader 启动本服务与 `peer` 工具:一次以主机名寻址的 `peer` 调用部署并启动真实运行时、配对、委派,并从两端 home 读回持久状态。组装后的请求头是 [acp-agent 示例](../../../examples/acp-agent/README.md)的 `remote-host-tools` keyless 场景。
+`tests/service.spec.ts` 覆盖按需连接、Grant 引导、配对重试,以及针对真实 Loader 组装的接受端的采用。`tests/tool.spec.ts` 覆盖 preset 插件的参数契约、叙述、失败恢复、卡片与处置。`tests/composition.spec.ts` 在 remote-hosts 夹具之上经真实 Loader 启动本服务与 `peer` 工具:一次以主机名寻址的 `peer` 调用部署并启动真实运行时、配对、委派,并从两端 home 读回持久状态。组装后的请求头是 [acp-agent 示例](../../../examples/acp-agent/README.md)的 `remote-host-tools` keyless 场景,该组合没有 preset 并设置了 `registerTool`。
 
 ## 模型体验
 
@@ -75,4 +75,4 @@ Use the remote_host tool only when the user asks about, connects to, or names a 
 
 - **被监视的回合所在的主机一旦断开,该 outbox 条目即失败**——结算台账只拨号已附着协调器会话,从不主动连接;请在回合结算前重新连接该主机,或连接后再读取结果。
 - **采用需要身份文件**——协调器的连通性测试接受显式的密钥文件,因此仅依赖 agent 的别名通过“远程主机”界面添加。
-- **只有在组装了本服务的地方才存在这个工具**——Web 应用携带本包;headless 组合既不挂载服务也不挂载工具,那里的模型看不到任何远程主机。
+- **只有在有 preset 把工具挂载到服务之上的地方才存在这个工具**——Web 应用携带本包,其 preset 挂载该工具;headless 组合既不挂载服务也不挂载工具,那里的模型看不到任何远程主机。

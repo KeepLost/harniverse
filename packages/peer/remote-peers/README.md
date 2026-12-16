@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-Reference for the remote-peer pairing service. `RemotePeers` is the `Service` at `ctx.remotePeers`, its Service Definition is `RemotePeersProvider`, the [`peer` tool](../tool-peer/README.md) is its delegation Consumer, and the service itself registers the `remote_host` tool that manages the hosts. It composes in the web app beside the coordinator and is disabled in a VM execution world with the rest of the pairing surface.
+The remote-peer pairing service and the tool that manages its hosts. `RemotePeers` is the `Service` at `ctx.remotePeers`, its Service Definition is `RemotePeersProvider`, the [`peer` tool](../tool-peer/README.md) is its delegation Consumer, and `./tool` is the `tool-remote-host` function plugin agent presets mount to register the `remote_host` tool. The service composes in the web app beside the coordinator and is disabled in a VM execution world with the rest of the pairing surface.
 
 ## Pairing
 
@@ -16,7 +16,7 @@ Each resolution confirms the pairing again, so a runtime that forgot the peer or
 
 ## Tool surface
 
-The service registers one tool (name configurable, default `remote_host`) plus a usage-policy prompt section restricting it to hosts the user asks about. `action` is a closed choice:
+`@deepseek-ai/dsh-remote-peers/tool` registers one tool (name configurable, default `remote_host`) plus a usage-policy prompt section restricting it to hosts the user asks about; it injects `remotePeers`, so it mounts only where the service does. `action` is a closed choice:
 
 | Action | Subject | Effect |
 | --- | --- | --- |
@@ -29,11 +29,11 @@ The service registers one tool (name configurable, default `remote_host`) plus a
 
 ## Coordinator and availability
 
-The service declares no injection: the coordinator resolves per call, so the service — and every tool that needs it — is available from the first tick of a composition and a session created at boot sees those tools. A composition without a coordinator answers every call with `COORDINATOR_UNAVAILABLE`. The tool registers in the scope that holds the tool registry and the system prompt, so a composition without them mounts no tool. Once a coordinator is reachable — at startup, and again after a coordinator reload — the service names every recorded companion Grant for it again through `remoteHosts.companions`, so a `revoke` in a later process forgets the Grants an earlier one bootstrapped.
+The service declares no injection: the coordinator resolves per call, so the service is available from the first tick of a composition and a preset that mounts the tool never waits on it. A composition without a coordinator answers every call with `COORDINATOR_UNAVAILABLE`. The model-facing catalog belongs to an agent: the shipped compositions mount the tool through agent presets, and only a composition without presets sets `registerTool`, which registers the tool at host scope in the scope that holds the tool registry and the system prompt. Once a coordinator is reachable — at startup, and again after a coordinator reload — the service names every recorded companion Grant for it again through `remoteHosts.companions`, so a `revoke` in a later process forgets the Grants an earlier one bootstrapped.
 
 ## Configuration
 
-`dshHome` overrides the home holding the identity, the signing key, and the target store; otherwise standard `DSH_HOME` resolution applies. `toolName` names the tool the service registers and its `tool:<name>` prompt section (default `remote_host`). `allowAdopt` (default false) lets the tool adopt OpenSSH client aliases as remote hosts. `pairTimeoutMs` (default 30000) bounds each pairing call; it is a natural number between 1000 and 120000.
+`dshHome` overrides the home holding the identity, the signing key, and the target store; otherwise standard `DSH_HOME` resolution applies. `registerTool` (default false) registers the tool at host scope for a composition without agent presets; `toolName` names that tool and its `tool:<name>` prompt section (default `remote_host`). `allowAdopt` (default false) lets the tool adopt OpenSSH client aliases as remote hosts. `pairTimeoutMs` (default 30000) bounds each pairing call; it is a natural number between 1000 and 120000.
 
 ## Events
 
@@ -47,7 +47,7 @@ From the repository root:
 node_modules/.bin/vitest run --config packages/peer/vitest.config.ts packages/peer/remote-peers
 ```
 
-`tests/service.spec.ts` covers on-demand connect, the Grant bootstrap, the pairing retries, and adoption against a real Loader-composed accepting stack. `tests/tool.spec.ts` covers the tool's argument contracts, narration, failure recovery, cards, and disposal. `tests/composition.spec.ts` boots the service and the `peer` tool through the real Loader over the remote-hosts fixture: a `peer` call addressed by host name deploys and starts a real runtime, pairs, delegates, and reads the durable state back from both homes. The assembled request header is the `remote-host-tools` keyless scenario of the [acp-agent example](../../../examples/acp-agent/README.md).
+`tests/service.spec.ts` covers on-demand connect, the Grant bootstrap, the pairing retries, and adoption against a real Loader-composed accepting stack. `tests/tool.spec.ts` covers the preset plugin's argument contracts, narration, failure recovery, cards, and disposal. `tests/composition.spec.ts` boots the service and the `peer` tool through the real Loader over the remote-hosts fixture: a `peer` call addressed by host name deploys and starts a real runtime, pairs, delegates, and reads the durable state back from both homes. The assembled request header is the `remote-host-tools` keyless scenario of the [acp-agent example](../../../examples/acp-agent/README.md), whose composition has no presets and sets `registerTool`.
 
 ## Model Experience
 
@@ -75,4 +75,4 @@ Append-only: the schema and the policy section sit in the stable request prefix,
 
 - **A host disconnected while a turn is watched fails the outbox entry** — the settlement ledger dials an attached coordinator session and never connects one; connect the host again before the turn settles, or read its result after connecting.
 - **Adoption needs an identity file** — the coordinator's connectivity test takes an explicit key file, so an alias that relies on an agent alone is added through the Remote hosts view.
-- **The tool exists only where the service is composed** — the web app carries this package; a headless composition mounts neither the service nor the tool, and the model there sees no remote hosts.
+- **The tool exists only where a preset mounts it over the service** — the web app carries this package and its presets mount the tool; a headless composition mounts neither the service nor the tool, and the model there sees no remote hosts.
