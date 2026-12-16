@@ -111,7 +111,7 @@ export function parsePeerRecord(value: unknown): PeerRecord {
     }
     record.pendingSurface = parsePeerSurface(pending as Record<string, unknown>, 'peer record pending surface fields')
   }
-  if (record.pairedVia !== 'invitation' || (record.status !== 'active' && record.status !== 'revoked')) {
+  if ((record.pairedVia !== 'invitation' && record.pairedVia !== 'coordinator') || (record.status !== 'active' && record.status !== 'revoked')) {
     throw new PeerError('CORRUPT_INSTANCE', 'peer record admission fields')
   }
   if (typeof record.firstSeenAt !== 'string' || Number.isNaN(Date.parse(record.firstSeenAt))

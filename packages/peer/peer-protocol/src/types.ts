@@ -24,6 +24,15 @@ export interface PeerEndpoint {
 export type PeerTransport =
   | { kind: 'direct' }
   | { kind: 'ssh'; /** Name of the initiator-side remote-hosts record that dials and forwards. */ host: string }
+  | {
+    /** The connected coordinator session of a remote-hosts record carries every call; an offline host reports a transport failure. */
+    kind: 'remote-host'
+    /** Identity of the initiator-side remote-hosts record whose runtime is the target. */
+    host: string
+  }
+
+/** How the accepting instance admitted one initiator. */
+export type PeerAdmission = 'invitation' | 'coordinator'
 
 /** Invitation payload minted by `peer invite` and pasted to the initiator. */
 export interface PeerInvitePayload {
@@ -63,6 +72,8 @@ export interface PeerHelloRequest {
   challenge: string
   identity: PeerHelloInput
   proof: PeerHelloProof
+  /** Declared admission channel of a first hello; absent means the invitation token. An existing record keeps its recorded admission. */
+  pairedVia?: Extract<PeerAdmission, 'coordinator'>
 }
 
 /** Timestamp-windowed signature authenticating one peer Remote request. */
@@ -280,8 +291,8 @@ export interface PeerRecord {
   surface: PeerSurface
   /** Complete desired surface parked by a peer request that widens any field; owner approval commits it. */
   pendingSurface?: PeerSurface
-  /** How the peer was admitted; the shipped flow is always the invitation token. */
-  pairedVia: 'invitation'
+  /** How the accepting instance admitted the peer at its first hello. */
+  pairedVia: PeerAdmission
   status: 'active' | 'revoked'
   /** Base64url SPKI pinned at the first proof-bearing hello; absent only in pre-proof records. */
   identityPublicKey?: string
@@ -296,7 +307,8 @@ export interface PeerStoreFile { version: 1; peers: PeerRecord[] }
 export interface PeerTarget {
   targetInstanceId: PeerInstanceId
   displayName: string
-  endpoint: PeerEndpoint
+  /** Origin the transport dials; absent for a remote-host target, whose coordinator session supplies it. */
+  endpoint?: PeerEndpoint
   transport: PeerTransport
   /** Grant name convention `peer-<instanceId>` on the target. */
   grantName: string

@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { Agent } from 'node:https'
 import type { Context } from '@deepseek-ai/cordis'
 import { HostRegistry } from '@deepseek-ai/dsh-remote-hosts/registry'
+import type { RemoteHostId } from '@deepseek-ai/dsh-remote-hosts'
 import type { RemoteHostSshAuthentication, RemoteHostSshConnection, RemoteHostSshForward } from '@deepseek-ai/dsh-remote-hosts-ssh'
 import type {} from '@deepseek-ai/dsh-remote-hosts-ssh'
 import { PeerError } from '@deepseek-ai/dsh-peer-protocol'
@@ -15,6 +16,9 @@ interface SshTunnel { port: number; close(): Promise<void> }
 
 /** How one dial reaches its endpoint: directly, or through a named remote-hosts SSH record. */
 export type PeerTransportRoute = { kind: 'direct' } | { kind: 'ssh'; host: string }
+
+/** Canonical shape of a remote-hosts record identity. */
+export const REMOTE_HOST_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 /** Whether one presented TLS certificate matches the pinned SHA-256 fingerprint.
  * @param pin - base64, 43 characters, from the invitation payload.
@@ -86,8 +90,8 @@ export async function withPeerOrigin<T>(
 }
 
 /**
- * Run one stored target's operation directly or through its recorded transport.
- * @param ctx - caller context the optional SSH provider resolves from.
+ * Run one stored target's operation through its recorded transport.
+ * @param ctx - caller context the optional SSH and remote-hosts providers resolve from.
  * @param home - initiator Harness home.
  * @param target - stored target record naming the transport.
  * @param body - operation to run against the resolved origin.
@@ -99,7 +103,45 @@ export async function withPeerTransport<T>(
   target: PeerTarget,
   body: (origin: string) => Promise<T>,
 ): Promise<T> {
+  if (target.transport.kind === 'remote-host') return await withRemoteHost(ctx, target.transport.host, body)
+  if (target.endpoint === undefined) throw new PeerError('CORRUPT_INSTANCE', 'target names no endpoint')
   return await withPeerOrigin(ctx, home, target.transport, target.endpoint.origin, body)
+}
+
+/**
+ * Validate one remote-hosts record identity read from a durable target.
+ * @param value - candidate identity.
+ * @returns the branded identity.
+ * @throws a {@link PeerError} with `CORRUPT_INSTANCE` for a non-canonical value.
+ */
+export function remoteHostIdOf(value: string): RemoteHostId {
+  if (!REMOTE_HOST_ID_PATTERN.test(value)) throw new PeerError('CORRUPT_INSTANCE', 'remote host identity')
+  return value as RemoteHostId
+}
+
+/**
+ * Run one operation against the runtime of a connected remote-hosts record.
+ * The coordinator's live forward carries every call: an in-flight reconnect is
+ * awaited for one request timeout, and a host that is not connected then is a
+ * transport failure. This dial never deploys or starts a runtime; the pairing
+ * service connects a host on demand before it resolves one.
+ * @param ctx - caller context the remote-hosts provider resolves from.
+ * @param host - identity of the remote-hosts record.
+ * @param body - operation to run against the session's loopback origin.
+ * @returns the operation's result.
+ * @throws a {@link PeerError} with `TRANSPORT_FAILED` when no coordinator session serves the host.
+ */
+export async function withRemoteHost<T>(ctx: Context, host: string, body: (origin: string) => Promise<T>): Promise<T> {
+  const id = remoteHostIdOf(host)
+  const provider = ctx.get('remoteHosts')
+  if (provider === undefined) throw new PeerError('TRANSPORT_FAILED', 'the remote-host target needs the remote-hosts service')
+  let origin: string
+  try {
+    origin = await provider.origin(id)
+  } catch {
+    throw new PeerError('TRANSPORT_FAILED', 'remote host is not connected')
+  }
+  return await body(origin)
 }
 
 /**

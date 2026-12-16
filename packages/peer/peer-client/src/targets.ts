@@ -4,6 +4,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { PeerError } from '@deepseek-ai/dsh-peer-protocol'
 import type { PeerInstanceId, PeerTarget } from '@deepseek-ai/dsh-peer-protocol'
+import { REMOTE_HOST_ID_PATTERN } from './transport.ts'
 
 /**
  * Resolve the store path inside one home.
@@ -66,13 +67,6 @@ export function parsePeerTarget(value: unknown): PeerTarget {
     || typeof record.addedAt !== 'string' || Number.isNaN(Date.parse(record.addedAt))) {
     throw new PeerError('CORRUPT_INSTANCE', 'target identity fields')
   }
-  if (typeof record.endpoint !== 'object' || record.endpoint === null || Array.isArray(record.endpoint)) {
-    throw new PeerError('CORRUPT_INSTANCE', 'target endpoint')
-  }
-  const endpoint = record.endpoint as Record<string, unknown>
-  if (Object.keys(endpoint).length !== 1 || typeof endpoint.origin !== 'string' || endpoint.origin.length === 0) {
-    throw new PeerError('CORRUPT_INSTANCE', 'target endpoint origin')
-  }
   if (typeof record.transport !== 'object' || record.transport === null || Array.isArray(record.transport)) {
     throw new PeerError('CORRUPT_INSTANCE', 'target transport')
   }
@@ -81,16 +75,32 @@ export function parsePeerTarget(value: unknown): PeerTarget {
     if (Object.keys(transport).length !== 2 || typeof transport.host !== 'string' || transport.host.length === 0) {
       throw new PeerError('CORRUPT_INSTANCE', 'target ssh transport')
     }
+  } else if (transport.kind === 'remote-host') {
+    if (Object.keys(transport).length !== 2 || typeof transport.host !== 'string' || !REMOTE_HOST_ID_PATTERN.test(transport.host)) {
+      throw new PeerError('CORRUPT_INSTANCE', 'target remote-host transport')
+    }
+    // A coordinator session supplies the origin at every dial; a pinned origin or certificate would describe a past session.
+    if ('endpoint' in record || 'tlsFingerprint' in record) throw new PeerError('CORRUPT_INSTANCE', 'target remote-host fields')
   } else if (transport.kind !== 'direct' || Object.keys(transport).length !== 1) {
     throw new PeerError('CORRUPT_INSTANCE', 'target transport kind')
+  }
+  if (transport.kind !== 'remote-host') {
+    if (typeof record.endpoint !== 'object' || record.endpoint === null || Array.isArray(record.endpoint)) {
+      throw new PeerError('CORRUPT_INSTANCE', 'target endpoint')
+    }
+    const endpoint = record.endpoint as Record<string, unknown>
+    if (Object.keys(endpoint).length !== 1 || typeof endpoint.origin !== 'string' || endpoint.origin.length === 0) {
+      throw new PeerError('CORRUPT_INSTANCE', 'target endpoint origin')
+    }
   }
   if (record.tlsFingerprint !== undefined
     && (typeof record.tlsFingerprint !== 'string' || !/^[A-Za-z0-9+/]{43}$/.test(record.tlsFingerprint))) {
     throw new PeerError('CORRUPT_INSTANCE', 'target TLS fingerprint')
   }
-  const keys = ['targetInstanceId', 'displayName', 'endpoint', 'transport', 'grantName', 'grantId', 'status', 'addedAt']
-  const expected = record.tlsFingerprint === undefined ? keys : [...keys, 'tlsFingerprint']
-  if (expected.length !== Object.keys(record).length || expected.some(key => !(key in record))) {
+  const keys = ['targetInstanceId', 'displayName', 'transport', 'grantName', 'grantId', 'status', 'addedAt']
+  const optional = ['endpoint', 'tlsFingerprint']
+  const present = Object.keys(record)
+  if (keys.some(key => !(key in record)) || present.some(key => !keys.includes(key) && !optional.includes(key))) {
     throw new PeerError('CORRUPT_INSTANCE', 'target fields mismatch')
   }
   return record as unknown as PeerTarget
@@ -133,23 +143,16 @@ export function findPeerTarget(targets: readonly PeerTarget[], instanceId: PeerI
 }
 
 /**
- * Resolve one stored active target by instance id or exact display name.
+ * Look up one stored active target by instance id or exact display name.
  * @param targets - current targets.
  * @param selector - caller-provided target selector.
- * @returns the unique matching active target record.
- * @throws an `Error` naming the ambiguity or miss plus the active catalog.
+ * @returns the unique matching active target, or `undefined` when none matches uniquely.
  */
-export function selectPeerTarget(targets: readonly PeerTarget[], selector: string): PeerTarget {
+export function findPeerTargetBySelector(targets: readonly PeerTarget[], selector: string): PeerTarget | undefined {
   const active = targets.filter(target => target.status === 'active')
   const byId = active.filter(target => target.targetInstanceId === selector)
-  if (byId.length === 1) return byId[0] as PeerTarget
+  if (byId.length === 1) return byId[0]
   const byName = active.filter(target => target.displayName === selector)
-  if (byId.length === 0 && byName.length === 1) return byName[0] as PeerTarget
-  const catalog = active.length === 0
-    ? 'no paired instances are recorded'
-    : `paired instances: ${active.map(target => `${target.displayName} (${target.targetInstanceId})`).join(', ')}`
-  if (byId.length === 0 && byName.length > 1) {
-    throw new Error(`peer: ${JSON.stringify(selector)} matches several instances; pass an exact instance id — ${catalog}`)
-  }
-  throw new Error(`peer: no paired instance matches ${JSON.stringify(selector)} — ${catalog}`)
+  if (byId.length === 0 && byName.length === 1) return byName[0]
+  return undefined
 }

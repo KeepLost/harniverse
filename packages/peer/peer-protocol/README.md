@@ -6,11 +6,15 @@ Shared peer vocabulary: the `dsh-peer:` invitation codec, the home-anchored inst
 
 ## Instance identity
 
-Each DSH home mints one `instance.json` on first peer use — `{ version, instanceId, displayName, platform, arch, createdAt }` with a lowercase-UUID id, written atomically with owner-only permissions. `ensureInstanceIdentity(home)` reads or mints; `readInstanceIdentity(home)` rejects missing or malformed documents with `CORRUPT_INSTANCE`. The id is stable for the home's lifetime; the signing key that proves it lives with the initiator ([dsh-peer-client](../peer-client/README.md)), not here.
+Each DSH home mints one `instance.json` on first peer use — `{ version, instanceId, displayName, platform, arch, createdAt }` with a lowercase-UUID id, written atomically with owner-only permissions. `ensureInstanceIdentity(home)` reads or mints; `readInstanceIdentity(home)` rejects missing or malformed documents with `CORRUPT_INSTANCE`; `readOrMintInstanceIdentity(home)` mints only when the document is absent, so a present but malformed file still rejects and an accepting instance never replaces an identity its peers pin. The id is stable for the home's lifetime; the signing key that proves it lives with the initiator ([dsh-peer-client](../peer-client/README.md)), not here.
 
 ## Invitation codec
 
 `encodePeerInvite(payload)` produces the single-paste `dsh-peer://<base64url>` URI; `decodePeerInvite(uri)` validates the complete shape — version, lowercase-UUID id, bounded display name, an origin that is HTTPS or loopback HTTP, a `dshi1_` token, and an optional base64 SHA-256 TLS fingerprint — rejecting closed reasons `INVALID_URI` and `INVALID_PAYLOAD`. `peerGrantName(instanceId)` derives the registry-unique `peer-<instanceId>` name and `instanceIdOfGrantName` reads it back; the shared display-name bound is `isDisplayName`.
+
+## Target transports and admission
+
+A `PeerTarget` records how the initiator reaches a paired runtime: `direct`; `ssh`, where a named remote-hosts record dials and forwards to a recorded endpoint; or `remote-host`, where the connected coordinator session of a remote-hosts record carries every call and supplies the origin, so the target records no `endpoint` and no TLS pin. `PeerRecord.pairedVia` names the admission the accepting instance saw at the first hello — the invitation token, or `coordinator` when the initiator's remote-hosts coordinator bootstrapped its Grant. A hello may declare `pairedVia: 'coordinator'`; the declaration is recorded on a first pairing, and an existing record keeps its recorded admission.
 
 ## Proofs
 

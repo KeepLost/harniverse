@@ -6,11 +6,15 @@
 
 ## 实例身份
 
-每个 DSH 家在首次 peer 使用时铸造一份 `instance.json`——`{ version, instanceId, displayName, platform, arch, createdAt }`,id 为小写 UUID,以属主专有权限原子写入。`ensureInstanceIdentity(home)` 读取或铸造;`readInstanceIdentity(home)` 对缺失或畸形文档以 `CORRUPT_INSTANCE` 拒绝。id 在家的生命周期内稳定;证明它的签名密钥属于发起方([dsh-peer-client](../peer-client/README.md)),不在此处。
+每个 DSH 家在首次 peer 使用时铸造一份 `instance.json`——`{ version, instanceId, displayName, platform, arch, createdAt }`,id 为小写 UUID,以属主专有权限原子写入。`ensureInstanceIdentity(home)` 读取或铸造;`readInstanceIdentity(home)` 对缺失或畸形文档以 `CORRUPT_INSTANCE` 拒绝;`readOrMintInstanceIdentity(home)` 只在文档缺失时铸造,因此存在但畸形的文件仍然拒绝,接受方绝不会替换 peer 已钉住的身份。id 在家的生命周期内稳定;证明它的签名密钥属于发起方([dsh-peer-client](../peer-client/README.md)),不在此处。
 
 ## 邀请编解码
 
 `encodePeerInvite(payload)` 产出单粘贴的 `dsh-peer://<base64url>` URI;`decodePeerInvite(uri)` 校验完整形态——版本、小写 UUID、有界展示名、HTTPS 或环回 HTTP 的 origin、`dshi1_` 令牌、可选的 base64 SHA-256 TLS 指纹——以封闭原因 `INVALID_URI` 与 `INVALID_PAYLOAD` 拒绝。`peerGrantName(instanceId)` 导出注册表唯一的 `peer-<instanceId>` 名,`instanceIdOfGrantName` 反向读取;共享展示名边界是 `isDisplayName`。
+
+## 目标传输与准入
+
+`PeerTarget` 记录发起方如何触达已配对的运行时:`direct`;`ssh`,由一条具名的 remote-hosts 记录拨号并转发到已记录的端点;或 `remote-host`,由一条 remote-hosts 记录已连接的协调器会话承载每次调用并提供 origin,因此目标不记录 `endpoint`,也不记录 TLS 指纹。`PeerRecord.pairedVia` 命名接受方在首次 hello 时看到的准入方式——邀请令牌,或发起方的 remote-hosts 协调器引导其 Grant 时的 `coordinator`。hello 可以声明 `pairedVia: 'coordinator'`;该声明记录在首次配对上,既有记录保留其已记录的准入方式。
 
 ## 证明
 
