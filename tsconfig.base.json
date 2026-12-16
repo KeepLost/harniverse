@@ -263,6 +263,8 @@
       "@deepseek-ai/dsh-client-*/invariant": ["./packages/client/*/src/invariant.ts"],
       "@deepseek-ai/dsh-headless/startup": ["./packages/bundle/headless/src/startup.ts"],
       "@deepseek-ai/dsh-auth-app/startup": ["./packages/bundle/auth-app/src/startup.ts"],
+      "@deepseek-ai/dsh-network-governance": ["./packages/network/network-governance/src/index.ts"],
+      "@deepseek-ai/dsh-network-governance/invariant": ["./packages/network/network-governance/src/invariant.ts"],
       "@deepseek-ai/dsh-peer-protocol": ["./packages/peer/peer-protocol/src/index.ts"],
       "@deepseek-ai/dsh-peer-protocol/invariant": ["./packages/peer/peer-protocol/src/invariant.ts"],
       "@deepseek-ai/dsh-peer-protocol/types": ["./packages/peer/peer-protocol/src/types.ts"],

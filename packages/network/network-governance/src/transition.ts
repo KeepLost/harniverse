@@ -1,0 +1,467 @@
+/** The command reducer: verify, deduplicate, and apply one signed command to the network state. */
+import { verifyPeerSignature } from '@deepseek-ai/dsh-peer-protocol'
+import { admit, audienceOf, childCount, childQuota, issuedRule, refused, verifyConsent, type Refusal } from './admission.ts'
+import { NetworkError, retryOf } from './errors.ts'
+import { commandDigest, commandMessage } from './proof.ts'
+import { targetCovers } from './rules.ts'
+import { admissionOf, admissionPathOpen, admissionWithEdgeOf, edgeChildOf, edgeOf, nodeOf, openAdmissionOf, parentEdgeOf, revisionOf, ruleOf, subtreeOf } from './topology.ts'
+import type {
+  Admission,
+  AdmissionChange,
+  BirthOperation,
+  DecisionDelta,
+  HostAccountId,
+  NetworkAdmissionId,
+  NetworkCommand,
+  NetworkDecision,
+  NetworkEdgeId,
+  NetworkErrorReason,
+  NetworkId,
+  NetworkNode,
+  NetworkNodeId,
+  ChangeModeOperation,
+  NetworkOpId,
+  NetworkOutcome,
+  NetworkReceipt,
+  NetworkRule,
+  NetworkRuleId,
+  NetworkState,
+  ReadmitOperation,
+  JoinOperation,
+  ParentEdge,
+  RuleBasis,
+  RuleSpec,
+  ScopeTarget,
+} from './types.ts'
+import { parseEnvelope } from './validate.ts'
+
+/** The initial state of one network: its root, registered by the local owner. */
+export interface NetworkSeed {
+  /** Random identifier of the new network. */
+  readonly networkId: NetworkId
+  /** The instance that will be the root. */
+  readonly rootId: NetworkNodeId
+  /** Base64url DER SubjectPublicKeyInfo of the root's P-256 key. */
+  readonly rootKey: string
+  /** Kernel-provided account the root runs under. */
+  readonly hostAccountId: HostAccountId
+}
+
+/**
+ * Create one network's state before its first command.
+ * @param seed - the network id, the root identity, its pinned key, and its host account.
+ * @returns the state holding only the live root and no decisions.
+ */
+export function createNetwork(seed: NetworkSeed): NetworkState {
+  return {
+    network: { networkId: seed.networkId, rootId: seed.rootId },
+    nodes: [{ nodeId: seed.rootId, identityKey: seed.rootKey, hostAccountId: seed.hostAccountId, life: 'live' }],
+    edges: [],
+    admissions: [],
+    rules: [],
+    decisions: [],
+  }
+}
+
+type RejectIds = { readonly opId?: NetworkOpId; readonly observedRevision?: number }
+
+function reject(state: NetworkState, reason: NetworkErrorReason, detail: string, ids: RejectIds = {}): NetworkOutcome {
+  return { ok: false, rejection: { reason, retry: retryOf(reason), detail, ...ids }, state }
+}
+
+/**
+ * Submit one signed envelope.
+ * The command is rebuilt from its wire form and the actor's signature and audience are verified.
+ * A replay returns its original receipt, and a stale revision is refused before any transition.
+ * @param state - the committed state.
+ * @param envelope - the untrusted envelope.
+ * @param now - the verifier's clock in Unix milliseconds.
+ * @returns the receipt and next state, or the typed rejection with the state unchanged.
+ */
+export function applyNetworkCommand(state: NetworkState, envelope: unknown, now: number): NetworkOutcome {
+  let command: NetworkCommand
+  let actorSignature: string
+  try {
+    const parsed = parseEnvelope(envelope)
+    command = parsed.command
+    actorSignature = parsed.signature
+  } catch (error) {
+    // The parser reports every malformed value as NetworkError and throws nothing else.
+    const failure = error as NetworkError
+    return reject(state, failure.reason, failure.detail)
+  }
+  if (command.networkId !== state.network.networkId) return reject(state, 'INVALID_COMMAND', 'command names another network', { opId: command.opId })
+  const actor = nodeOf(state, command.actorId)
+  if (actor === undefined || actor.life !== 'live' || command.audience !== state.network.networkId
+    || !verifyPeerSignature(actor.identityKey, commandMessage(command), actorSignature)) {
+    return reject(state, 'INVALID_PROOF', 'signature or audience does not match the actor', { opId: command.opId })
+  }
+  const digest = commandDigest(command)
+  const prior = state.decisions.find(decision => decision.opId === command.opId && decision.actor === command.actorId)
+  if (prior !== undefined) {
+    if (prior.commandDigest === digest) {
+      const receipt = { opId: prior.opId, revision: prior.revision, affectedIds: prior.affectedIds }
+      return { ok: true, replayed: true, receipt, state }
+    }
+    return reject(state, 'OP_ID_CONFLICT', 'this operation id already committed different content', { opId: command.opId })
+  }
+  if (command.expectedRevision !== revisionOf(state)) {
+    return reject(state, 'STALE_REVISION', 'the author read an older revision', { opId: command.opId, observedRevision: revisionOf(state) })
+  }
+  const result = reduce(state, command, now)
+  if ('rejection' in result) return { ok: false, rejection: result.rejection, state }
+  const revision = revisionOf(result.next) + 1
+  const decision: NetworkDecision = {
+    networkId: state.network.networkId,
+    revision,
+    opId: command.opId,
+    commandDigest: digest,
+    actor: command.actorId,
+    operation: command.operation.type,
+    subject: result.change.subject,
+    basis: result.change.basis,
+    affectedIds: result.change.affectedIds,
+    recipients: result.change.recipients,
+    ...(result.change.reason === undefined ? {} : { reason: result.change.reason }),
+    consumedApprovals: result.change.consumedApprovals,
+    delta: result.change.delta,
+  }
+  const next = { ...result.next, decisions: [...result.next.decisions, decision] }
+  const receipt: NetworkReceipt = { opId: decision.opId, revision, affectedIds: decision.affectedIds }
+  return { ok: true, replayed: false, receipt, state: next }
+}
+
+/** The fields of the decision one handler records; the command supplies the rest. */
+interface Change {
+  /** Id of the primary object the decision touches. */
+  readonly subject: string
+  readonly basis: RuleBasis
+  /** Every id the decision creates, changes, or closes. */
+  readonly affectedIds: readonly string[]
+  /** Nodes that must see the decision. */
+  readonly recipients: readonly NetworkNodeId[]
+  readonly reason?: string
+  /** Signatures of the approvals the decision consumed. */
+  readonly consumedApprovals: readonly string[]
+  readonly delta: DecisionDelta
+}
+
+/** A handler's answer: updated projections with the fields of its decision, or a refusal. */
+type Reduction = { readonly next: NetworkState; readonly change: Change } | Refusal
+
+function accepted(next: NetworkState, change: Change): Reduction {
+  return { next, change }
+}
+
+function upsert<T>(items: readonly T[], item: T, same: (item: T) => boolean): readonly T[] {
+  return items.some(same) ? items.map(candidate => (same(candidate) ? item : candidate)) : [...items, item]
+}
+
+function withNode(state: NetworkState, node: NetworkNode): NetworkState {
+  return { ...state, nodes: upsert(state.nodes, node, candidate => candidate.nodeId === node.nodeId) }
+}
+
+function withEdge(state: NetworkState, edge: ParentEdge): NetworkState {
+  return { ...state, edges: upsert(state.edges, edge, candidate => candidate.edgeId === edge.edgeId) }
+}
+
+function withAdmission(state: NetworkState, admission: Admission): NetworkState {
+  return { ...state, admissions: upsert(state.admissions, admission, candidate => candidate.admissionId === admission.admissionId) }
+}
+
+function withRule(state: NetworkState, rule: NetworkRule): NetworkState {
+  return { ...state, rules: upsert(state.rules, rule, candidate => candidate.ruleId === rule.ruleId) }
+}
+
+function closed(admission: Admission, revision: number): Admission {
+  return { ...admission, closedRevision: revision }
+}
+
+function reduce(state: NetworkState, command: NetworkCommand, now: number): Reduction {
+  const op = command.operation
+  switch (op.type) {
+    case 'child.create': return createChild(state, command, op, now)
+    case 'child.join': return joinChild(state, command, op, now)
+    case 'rule.delegate': return issueRule(state, command, op.rule, op.basis, now)
+    case 'rule.revoke': return revokeRule(state, command, op.ruleId, op.reason, now)
+    case 'admission.withdraw': return withdraw(state, command, op.admissionId, op.reason)
+    case 'admission.changeMode': return changeMode(state, command, op, now)
+    case 'admission.readmit': return readmit(state, command, op, now)
+    case 'edge.detach': return detach(state, command, op.edgeId, op.reason, now)
+    default: return destroy(state, command, op.nodeId, op.reason, now)
+  }
+}
+
+function createChild(state: NetworkState, command: NetworkCommand, op: BirthOperation, now: number): Reduction {
+  const { opId } = command
+  if (nodeOf(state, op.child) !== undefined) return refused(opId, 'EXISTING_IDENTITY', 'the identity is already registered; join it instead')
+  if (command.actorId !== op.parent) return refused(opId, 'DENIED', 'only the parent creates a child')
+  if (edgeOf(state, op.edgeId) !== undefined || admissionOf(state, op.admissionId) !== undefined) return refused(opId, 'INVALID_COMMAND', 'edge or admission id already used')
+  if (!admissionPathOpen(state, op.parent)) return refused(opId, 'DENIED', 'the parent has no open admission path')
+  const quota = childQuota(state, op.basis)
+  if (quota !== undefined && childCount(state, op.parent) >= quota) return refused(opId, 'QUOTA_EXCEEDED', `the parent already has ${String(quota)} attached children`)
+  const targets: readonly ScopeTarget[] = [{ kind: 'node', id: op.parent }, { kind: 'host', id: op.hostAccountId }]
+  const admitted = admit(state, command, op, op.parent, op.basis, op.approvals, 'child.create', targets, now)
+  if ('rejection' in admitted) return admitted
+  const revision = revisionOf(state) + 1
+  const node: NetworkNode = { nodeId: op.child, identityKey: op.childKey, hostAccountId: op.hostAccountId, life: 'live' }
+  const edge: ParentEdge = {
+    edgeId: op.edgeId,
+    parentId: op.parent,
+    childId: op.child,
+    kind: 'born',
+    parentDeath: op.parentDeath,
+    evidence: { kind: 'birth', revision, signatures: admitted.consumed },
+    state: 'attached',
+  }
+  const admission: Admission = {
+    admissionId: op.admissionId,
+    edgeId: op.edgeId,
+    deciderId: admitted.deciderId,
+    basis: op.basis,
+    approvers: admitted.approvers,
+    openedRevision: revision,
+  }
+  return accepted(withAdmission(withEdge(withNode(state, node), edge), admission), {
+    subject: op.child,
+    basis: op.basis,
+    affectedIds: [op.child, op.edgeId, op.admissionId],
+    recipients: [op.child],
+    consumedApprovals: admitted.consumed,
+    delta: { kind: 'admission.opened', edge, admission },
+  })
+}
+
+function joinChild(state: NetworkState, command: NetworkCommand, op: JoinOperation, now: number): Reduction {
+  const { opId } = command
+  const registered = nodeOf(state, op.child)
+  if (registered?.life === 'destroyed') return refused(opId, 'DENIED', 'a destroyed identity never joins again')
+  if (registered !== undefined && registered.identityKey !== op.childKey) return refused(opId, 'INVALID_PROOF', 'another key claims a registered identity')
+  const actorIsParent = command.actorId === op.parent
+  if (!actorIsParent && (registered === undefined || command.actorId !== op.child)) return refused(opId, 'DENIED', 'only an endpoint may join')
+  if (edgeOf(state, op.edgeId) !== undefined || admissionOf(state, op.admissionId) !== undefined) return refused(opId, 'INVALID_COMMAND', 'edge or admission id already used')
+  const parent = nodeOf(state, op.parent)
+  if (parent === undefined) return refused(opId, 'NOT_FOUND', 'the parent identity is not registered')
+  if (parent.life !== 'live' || !admissionPathOpen(state, op.parent)) return refused(opId, 'DENIED', 'the parent has no open admission path')
+  const base = registered === undefined
+    ? withNode(state, { nodeId: op.child, identityKey: op.childKey, hostAccountId: op.hostAccountId, life: 'live' })
+    : state
+  const endpoint = actorIsParent ? op.child : op.parent
+  const role = actorIsParent ? 'child' : 'parent'
+  const consent = verifyConsent(base, command, op, op.consent, endpoint, role, now)
+  if (consent !== undefined) return consent
+  if (parentEdgeOf(base, op.child) !== undefined) return refused(opId, 'PARENT_CONFLICT', 'the child already has an attached parent')
+  if (subtreeOf(base, op.child).includes(op.parent)) return refused(opId, 'CYCLE', 'the parent lies inside the child subtree')
+  if (base.edges.some(edge => edge.parentId === op.child && edge.state === 'attached')) return refused(opId, 'HAS_SUBTREE', 'a node with attached children joins through a subtree merge')
+  const quota = childQuota(state, op.basis)
+  if (quota !== undefined && childCount(state, op.parent) >= quota) return refused(opId, 'QUOTA_EXCEEDED', `the parent already has ${String(quota)} attached children`)
+  const targets: readonly ScopeTarget[] = [{ kind: 'node', id: op.parent }, { kind: 'node', id: op.child }, { kind: 'host', id: op.hostAccountId }]
+  const admitted = admit(base, command, op, op.parent, op.basis, op.approvals, 'child.join', targets, now)
+  if ('rejection' in admitted) return admitted
+  const revision = revisionOf(state) + 1
+  const edge: ParentEdge = {
+    edgeId: op.edgeId,
+    parentId: op.parent,
+    childId: op.child,
+    kind: 'joined',
+    parentDeath: 'detach',
+    evidence: { kind: 'consent', revision, signatures: [op.consent.signature] },
+    state: 'attached',
+  }
+  const admission: Admission = {
+    admissionId: op.admissionId,
+    edgeId: op.edgeId,
+    deciderId: admitted.deciderId,
+    basis: op.basis,
+    approvers: admitted.approvers,
+    openedRevision: revision,
+  }
+  return accepted(withAdmission(withEdge(base, edge), admission), {
+    subject: op.child,
+    basis: op.basis,
+    affectedIds: [op.child, op.edgeId, op.admissionId],
+    recipients: [op.parent, op.child],
+    consumedApprovals: admitted.consumed,
+    delta: { kind: 'admission.opened', edge, admission },
+  })
+}
+
+function issueRule(state: NetworkState, command: NetworkCommand, spec: RuleSpec, basis: RuleBasis, now: number): Reduction {
+  const rule = issuedRule(state, command, spec, basis, now)
+  if ('rejection' in rule) return rule
+  return accepted(withRule(state, rule), {
+    subject: rule.ruleId,
+    basis,
+    affectedIds: [rule.ruleId],
+    recipients: [rule.holder],
+    consumedApprovals: [],
+    delta: { kind: 'rule.issued', rule },
+  })
+}
+
+function revokeRule(state: NetworkState, command: NetworkCommand, ruleId: NetworkRuleId, reason: string, now: number): Reduction {
+  const { opId } = command
+  const rule = ruleOf(state, ruleId)
+  if (rule === undefined) return refused(opId, 'NOT_FOUND', 'unknown rule')
+  if (rule.issuer !== command.actorId) return refused(opId, 'NOT_DECIDER', 'only the issuer revokes its rule')
+  if (rule.revokedAt !== undefined) return refused(opId, 'DENIED', 'the rule is already revoked')
+  const revoked: NetworkRule = { ...rule, revokedAt: now }
+  return accepted(withRule(state, revoked), {
+    subject: rule.ruleId,
+    basis: rule.basis,
+    affectedIds: [rule.ruleId],
+    recipients: [rule.holder],
+    reason,
+    consumedApprovals: [],
+    delta: { kind: 'rule.revoked', rule: revoked },
+  })
+}
+
+function withdraw(state: NetworkState, command: NetworkCommand, admissionId: NetworkAdmissionId, reason: string): Reduction {
+  const { opId } = command
+  const found = admissionWithEdgeOf(state, admissionId)
+  if (found === undefined) return refused(opId, 'NOT_FOUND', 'unknown admission')
+  const { admission, edge } = found
+  if (admission.closedRevision !== undefined) return refused(opId, 'ADMISSION_CLOSED', 'the admission is already closed')
+  if (admission.deciderId !== command.actorId) return refused(opId, 'NOT_DECIDER', 'only the decider withdraws an admission')
+  const shut = closed(admission, revisionOf(state) + 1)
+  return accepted(withAdmission(state, shut), {
+    subject: admission.admissionId,
+    basis: admission.basis,
+    affectedIds: [admission.admissionId],
+    recipients: audienceOf(state, [edge.childId, edge.parentId, ...subtreeOf(state, edge.childId)]),
+    reason,
+    consumedApprovals: [],
+    delta: { kind: 'admission.closed', admission: shut },
+  })
+}
+
+function changeMode(state: NetworkState, command: NetworkCommand, op: ChangeModeOperation, now: number): Reduction {
+  const { opId } = command
+  if (op.rule.effect !== 'allow') return refused(opId, 'INVALID_COMMAND', 'a mode rule must allow')
+  const rule = issuedRule(state, command, op.rule, op.basis, now)
+  if ('rejection' in rule) return rule
+  const changed: AdmissionChange[] = []
+  const touched: NetworkNodeId[] = [rule.holder]
+  for (const admissionId of op.existing) {
+    const found = admissionWithEdgeOf(state, admissionId)
+    if (found === undefined) return refused(opId, 'NOT_FOUND', 'unknown admission')
+    const { admission, edge } = found
+    if (admission.closedRevision !== undefined || edge.state !== 'attached') return refused(opId, 'ADMISSION_CLOSED', 'a listed admission is already closed')
+    if (!subtreeOf(state, command.actorId).includes(admission.deciderId)) return refused(opId, 'DENIED', 'only the current decider or one of its ancestors takes an admission over')
+    if (!rule.scope.targets.some(target => targetCovers(state, target, { kind: 'node', id: edge.childId }))) {
+      return refused(opId, 'SCOPE_VIOLATION', 'a listed admission lies outside the rule scope')
+    }
+    touched.push(edge.childId, edge.parentId)
+    changed.push({
+      before: admission,
+      after: {
+        ...admission,
+        deciderId: command.actorId,
+        approvers: [command.actorId, ...admission.approvers.filter(id => id !== command.actorId)],
+      },
+    })
+  }
+  const next = changed.reduce((current, entry) => withAdmission(current, entry.after), withRule(state, rule))
+  return accepted(next, {
+    subject: rule.ruleId,
+    basis: op.basis,
+    affectedIds: [rule.ruleId, ...op.existing],
+    recipients: audienceOf(state, touched),
+    reason: op.reason,
+    consumedApprovals: [],
+    delta: { kind: 'admission.modeChanged', rule, changed },
+  })
+}
+
+function readmit(state: NetworkState, command: NetworkCommand, op: ReadmitOperation, now: number): Reduction {
+  const { opId } = command
+  const found = edgeChildOf(state, op.edgeId)
+  if (found === undefined) return refused(opId, 'NOT_FOUND', 'unknown edge')
+  const { edge } = found
+  if (edge.state !== 'attached') return refused(opId, 'DENIED', 'an ended edge never re-admits')
+  if (openAdmissionOf(state, op.edgeId) !== undefined) return refused(opId, 'DENIED', 'the edge already has an open admission')
+  if (admissionOf(state, op.admissionId) !== undefined) return refused(opId, 'INVALID_COMMAND', 'admission id already used')
+  if (command.actorId !== edge.parentId) return refused(opId, 'DENIED', 'only the parent readmits')
+  if (!admissionPathOpen(state, edge.parentId)) return refused(opId, 'DENIED', 'the parent has no open admission path')
+  const action = edge.kind === 'born' ? 'child.create' : 'child.join'
+  const targets: readonly ScopeTarget[] = [{ kind: 'node', id: edge.parentId }, { kind: 'node', id: edge.childId }, { kind: 'host', id: found.child.hostAccountId }]
+  const admitted = admit(state, command, op, edge.parentId, op.basis, op.approvals, action, targets, now)
+  if ('rejection' in admitted) return admitted
+  const admission: Admission = {
+    admissionId: op.admissionId,
+    edgeId: op.edgeId,
+    deciderId: admitted.deciderId,
+    basis: op.basis,
+    approvers: admitted.approvers,
+    openedRevision: revisionOf(state) + 1,
+  }
+  return accepted(withAdmission(state, admission), {
+    subject: op.admissionId,
+    basis: op.basis,
+    affectedIds: [op.admissionId, op.edgeId],
+    recipients: [edge.parentId, edge.childId],
+    consumedApprovals: admitted.consumed,
+    delta: { kind: 'admission.opened', edge, admission },
+  })
+}
+
+function detach(state: NetworkState, command: NetworkCommand, edgeId: NetworkEdgeId, reason: string, now: number): Reduction {
+  const { opId } = command
+  const edge = edgeOf(state, edgeId)
+  if (edge === undefined) return refused(opId, 'NOT_FOUND', 'unknown edge')
+  if (edge.state !== 'attached') return refused(opId, 'DENIED', 'the edge already ended')
+  if (command.actorId !== edge.parentId && command.actorId !== edge.childId) return refused(opId, 'DENIED', 'only an endpoint may detach')
+  if (edge.kind !== 'joined') return refused(opId, 'BIRTH_IMMUTABLE', 'a born edge never detaches')
+  const revision = revisionOf(state) + 1
+  const admissions = state.admissions
+    .filter(admission => admission.edgeId === edgeId && admission.closedRevision === undefined)
+    .map(admission => closed(admission, revision))
+  const ended: ParentEdge = { ...edge, state: 'ended', endedAt: now }
+  const next = admissions.reduce((current, admission) => withAdmission(current, admission), withEdge(state, ended))
+  return accepted(next, {
+    subject: edgeId,
+    basis: 'root',
+    affectedIds: [edgeId, ...admissions.map(admission => admission.admissionId)],
+    recipients: audienceOf(state, [edge.parentId, edge.childId, ...subtreeOf(state, edge.childId)]),
+    reason,
+    consumedApprovals: [],
+    delta: { kind: 'edge.ended', edge: ended, admissions },
+  })
+}
+
+function destroy(state: NetworkState, command: NetworkCommand, nodeId: NetworkNodeId, reason: string, now: number): Reduction {
+  const { opId } = command
+  const node = nodeOf(state, nodeId)
+  if (node === undefined) return refused(opId, 'NOT_FOUND', 'unknown node')
+  if (node.life !== 'live') return refused(opId, 'ALREADY_DESTROYED', 'the identity is already a tombstone')
+  const own = parentEdgeOf(state, nodeId)
+  const creator = own !== undefined && own.kind === 'born' && own.parentId === command.actorId
+  if (command.actorId !== nodeId && !creator) return refused(opId, 'DENIED', 'only the instance or its born creator destroys it')
+  const doomed = new Set<NetworkNodeId>([nodeId])
+  for (const member of doomed) {
+    for (const edge of state.edges) {
+      if (edge.state === 'attached' && edge.parentId === member && edge.parentDeath === 'cascade') doomed.add(edge.childId)
+    }
+  }
+  const revision = revisionOf(state) + 1
+  const edges = state.edges.filter(edge => edge.state === 'attached' && (doomed.has(edge.childId) || doomed.has(edge.parentId)))
+  const ended = edges.map(edge => ({ ...edge, state: 'ended' as const, endedAt: now }))
+  const endedIds = new Set(ended.map(edge => edge.edgeId))
+  const admissions = state.admissions
+    .filter(admission => admission.closedRevision === undefined && endedIds.has(admission.edgeId))
+    .map(admission => closed(admission, revision))
+  const nodes = state.nodes.filter(candidate => doomed.has(candidate.nodeId)).map(candidate => ({ ...candidate, life: 'destroyed' as const }))
+  const withEdges = ended.reduce((current, edge) => withEdge(current, edge), state)
+  const withAdmissions = admissions.reduce((current, admission) => withAdmission(current, admission), withEdges)
+  const next = nodes.reduce((current, dead) => withNode(current, dead), withAdmissions)
+  return accepted(next, {
+    subject: nodeId,
+    basis: 'root',
+    affectedIds: [...doomed, ...ended.map(edge => edge.edgeId), ...admissions.map(admission => admission.admissionId)],
+    recipients: audienceOf(state, edges.flatMap(edge => [edge.parentId, edge.childId])),
+    reason,
+    consumedApprovals: [],
+    delta: { kind: 'node.destroyed', nodes, edges: ended, admissions },
+  })
+}

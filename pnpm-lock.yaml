@@ -9549,6 +9549,21 @@ importers:
         specifier: workspace:^
         version: link:../../typert/protocol
 
+  packages/network/network-governance:
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-brand':
+        specifier: workspace:^
+        version: link:../../util/brand
+      '@deepseek-ai/dsh-invariants':
+        specifier: workspace:^
+        version: link:../../runtime-diagnostics/invariants
+      '@deepseek-ai/dsh-peer-protocol':
+        specifier: workspace:^
+        version: link:../../peer/peer-protocol
+
   packages/notification/notification:
     devDependencies:
       '@deepseek-ai/cordis':
