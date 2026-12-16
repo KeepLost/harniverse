@@ -1,12 +1,14 @@
 /**
  * Threshold-gated context-pressure notices delivered through the non-waking
- * `agent.inject()` inbox.
+ * `agent.inject()` inbox. A compaction re-bases the notice spacing on the
+ * occupancy it leaves and withdraws every queued notice that measured the
+ * history it removed.
  *
  * @module @deepseek-ai/dsh-context-nudge
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { assembleContextFor } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
@@ -48,14 +50,53 @@ interface NudgeSettings {
 
 /** Per-agent firing state; re-derivable and disposable with the agent. */
 interface AgentState {
-  /** Measurement at the last delivered notice; `undefined` while armed. */
+  /**
+   * Occupancy the last notice or the last compaction left; `undefined` while
+   * the first notice is armed.
+   */
   lastFireTokens: number | undefined
   /** Whether the agent's tool catalog exposes the compaction tool. */
   toolPresent: boolean | undefined
 }
 
-function isOwned(message: UserMessage): boolean {
+/** The source a notice carries: the occupancy it measured beside the threshold it applied. */
+interface NoticeSource {
+  readonly kind: 'plugin'
+  readonly plugin: string
+  readonly form: 'system-injection'
+  readonly measuredTokens: number
+  readonly thresholdTokens: number
+}
+
+function isOwned(message: UserMessage): message is UserMessage & { readonly source: NoticeSource } {
   return message.source.kind === 'plugin' && message.source.plugin === SOURCE
+}
+
+/**
+ * Whether a notice is due at one occupancy. The first notice waits for the
+ * threshold; a later one also waits for the growth delta past the occupancy the
+ * last notice or compaction left, and never precedes the threshold.
+ * @param current - occupancy measured now, in estimated framed tokens.
+ * @param anchor - occupancy the last notice or compaction left; `undefined` while armed.
+ * @param thresholdTokens - first-notice threshold.
+ * @param refireDeltaTokens - growth between notices.
+ * @returns whether a notice should be delivered.
+ */
+function noticeDue(
+  current: number, anchor: number | undefined, thresholdTokens: number, refireDeltaTokens: number,
+): boolean {
+  return anchor === undefined ? current >= thresholdTokens : current >= Math.max(thresholdTokens, anchor + refireDeltaTokens)
+}
+
+/**
+ * Whether a queued notice no longer describes the conversation: something
+ * shrank it below the occupancy the notice reports.
+ * @param message - a notice this plugin queued.
+ * @param current - occupancy measured now, in estimated framed tokens.
+ * @returns whether the notice is stale.
+ */
+function staleNotice(message: UserMessage, current: number): boolean {
+  return isOwned(message) && message.source.measuredTokens > current
 }
 
 function notice(text: string, measuredTokens: number, thresholdTokens: number): UserMessage {
@@ -178,38 +219,68 @@ export function apply(ctx: Context, config: ContextNudgeConfig = {}): void {
     // message grows it, an assistant reply records the step's growth, and a
     // committed compaction shrinks it. The nudge's own pending messages are
     // excluded so a delivered notice cannot re-trigger itself before the
-    // model acts.
+    // model acts, and so is a replacement checkpoint: `compaction/end` closes
+    // that boundary one event later, on the occupancy the compaction left.
     if (event.type !== 'user/message' && event.type !== 'assistant/message'
       && event.type !== 'tool/result' && event.type !== 'compaction/end') return
-    if (event.type === 'user/message' && isOwned(event.data)) return
+    if (event.type === 'user/message' && (isOwned(event.data) || event.surfaceOp !== 'append')) return
     const agent = ctx.agents.get(session.id)
     if (agent === undefined) return
     const state = stateFor(agent)
+    if (event.type === 'compaction/end') {
+      // A failed compaction leaves the conversation as it was.
+      if (event.data.error !== undefined) return
+      // The compaction is the latest notice point: the next notice waits for
+      // the growth delta past this occupancy, so the shrunken conversation is
+      // not reported the moment it was compacted. A notice still queued
+      // measured the removed history and is withdrawn.
+      state.lastFireTokens = ctx.tokenMeter.measure(session).totalTokens
+      // An inbox mutation appends a durable splice, which a session observer
+      // cannot write while the event is being published; the withdrawal runs
+      // once this publish has returned.
+      queueMicrotask(() => {
+        const current = ctx.tokenMeter.measure(agent.session).totalTokens
+        for (const message of agent.inbox.nextStep) {
+          if (staleNotice(message, current)) agent.inbox.remove(message.id)
+        }
+      })
+      return
+    }
     const { thresholdTokens, refireDeltaTokens, enabled } = effectivePolicy(ctx, config, warned)
     if (!enabled) return
     const measuredTokens = ctx.tokenMeter.measure(session).totalTokens
     if (state.lastFireTokens !== undefined) {
-      // Hysteresis: a shrink past the last firing's floor re-arms the first
-      // notice so post-compaction occupancy does not linger disarmed.
+      // Hysteresis: a shrink past the anchor's floor re-arms the first
+      // notice so a shrunken conversation does not linger disarmed.
       if (measuredTokens <= state.lastFireTokens - refireDeltaTokens) {
         state.lastFireTokens = undefined
         return
       }
-      if (measuredTokens < state.lastFireTokens + refireDeltaTokens) return
-    } else if (measuredTokens < thresholdTokens) {
+      if (!noticeDue(measuredTokens, state.lastFireTokens, thresholdTokens, refireDeltaTokens)) return
+    } else if (!noticeDue(measuredTokens, undefined, thresholdTokens, refireDeltaTokens)) {
       return
     }
     void toolPresent(ctx, agent, state).then((present) => {
       if (!present) return
       // Re-measure at delivery: compaction may have shrunk the session while
-      // the catalog resolved, and a below-threshold notice is noise.
+      // the catalog resolved, and a notice that is no longer due is noise.
       const current = ctx.tokenMeter.measure(agent.session).totalTokens
-      const due = state.lastFireTokens === undefined
-        ? current >= thresholdTokens
-        : current >= state.lastFireTokens + refireDeltaTokens
-      if (!due) return
+      if (!noticeDue(current, state.lastFireTokens, thresholdTokens, refireDeltaTokens)) return
       state.lastFireTokens = current
       deliver(agent, ctx, current, thresholdTokens)
     })
   })
+
+  // A notice queued before a compaction is usually claimed already when the
+  // compaction lands inside this waterfall (the between-step pressure
+  // compaction). `prepend` makes this the outermost pre-step listener, so it
+  // sees the shrunken conversation and withdraws the notice it no longer
+  // describes before the step records it.
+  ctx.on('agent/pre-step', async ({ agent, messages }, next): Promise<PreStepDecision> => {
+    const decision = await next()
+    if (decision.kind === 'reject' || !messages.some(isOwned)) return decision
+    const current = ctx.tokenMeter.measure(agent.session).totalTokens
+    if (!decision.messages.some(message => staleNotice(message, current))) return decision
+    return { kind: 'enter', messages: decision.messages.filter(message => !staleNotice(message, current)) }
+  }, { prepend: true })
 }

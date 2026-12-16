@@ -6,7 +6,7 @@ import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import ToolRuntime, { defineContentToolFixture } from '@deepseek-ai/dsh-tools'
-import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
+import AgentRegistry, { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import * as ContextNudge from '@deepseek-ai/dsh-context-nudge'
 import type { SettingsProvider } from '@deepseek-ai/dsh-settings'
@@ -69,11 +69,39 @@ function compactAway(agent: Agent): void {
     surfaceOp: { op: 'replace', start: nodes[0]!, end: nodes[nodes.length - 1]! },
     sourceEventSeqs: [...nodes],
   })
-  agent.session.append('compaction/end', { compactionId: CompactionId('c'), turn: null })
+  compactionEnd(agent)
+}
+
+/** Replace one surface node with a small checkpoint, keeping everything else. */
+function shrink(agent: Agent, seq: number): void {
+  agent.session.append('user/message', createUserMessage({
+    content: [{ type: 'text', text: 'tiny checkpoint' }],
+    source: { kind: 'plugin', plugin: 'test-compaction' },
+  }), {
+    surfaceOp: { op: 'replace', start: seq, end: seq },
+    sourceEventSeqs: [seq],
+  })
+}
+
+/** Close one compaction bracket with the recorded outcome. */
+function compactionEnd(agent: Agent, error?: string): void {
+  const compactionId = CompactionId(`c-${error ?? 'ok'}`)
+  agent.session.append('compaction/start', { compactionId, turn: null })
+  agent.session.append('compaction/end', error === undefined ? { compactionId, turn: null } : { compactionId, turn: null, error })
+}
+
+/** Notices this plugin still holds in the agent's next-step inbox. */
+function queued(agent: Agent): UserMessage[] {
+  return agent.inbox.nextStep.filter(message => message.source.kind === 'plugin' && message.source.plugin === SOURCE)
 }
 
 async function waitForNotices(notices: UserMessage[], count: number): Promise<void> {
   await vi.waitFor(() => { expect(notices.length).toBeGreaterThanOrEqual(count) }, { interval: 5 })
+}
+
+/** Let every queued delivery callback run before the caller asserts silence. */
+async function settle(): Promise<void> {
+  await new Promise(resolve => setTimeout(resolve, 50))
 }
 
 describe('context-nudge', () => {
@@ -272,6 +300,181 @@ describe('context-nudge', () => {
 
     const text = notices[0]?.content[0]?.type === 'text' ? notices[0].content[0].text : ''
     expect(text).toContain('the context window limit of this model is not known here')
+  })
+
+  it('spaces the next notice from the occupancy a compaction leaves', async () => {
+    const { agent, notices } = await harness({
+      config: { thresholdTokens: 64, refireDeltaTokens: 32 },
+    })
+    appendUser(agent, 'a'.repeat(400))
+    await waitForNotices(notices, 1)
+    appendUser(agent, 'b'.repeat(400))
+    await waitForNotices(notices, 2)
+
+    // The compaction removes the first span and leaves the conversation above
+    // the threshold: that is no occasion for a notice.
+    shrink(agent, agent.session.surface.nodes[0]!)
+    compactionEnd(agent)
+    // Modest growth past the compaction stays quiet too.
+    appendUser(agent, 'c'.repeat(40))
+    await settle()
+    expect(notices).toHaveLength(2)
+
+    // The next notice waits for the growth delta past the compaction.
+    appendUser(agent, 'd'.repeat(160))
+    await waitForNotices(notices, 3)
+    expect(notices[2]?.source).toMatchObject({ measuredTokens: 186, thresholdTokens: 64 })
+  })
+
+  it('re-arms the first notice once a shrink outside a compaction passes the hysteresis floor', async () => {
+    const { agent, notices } = await harness({
+      config: { thresholdTokens: 64, refireDeltaTokens: 32 },
+    })
+    appendUser(agent, 'a'.repeat(400))
+    await waitForNotices(notices, 1)
+    appendUser(agent, 'b'.repeat(400))
+    await waitForNotices(notices, 2)
+
+    // A content-only replacement shrinks the conversation well below the floor
+    // of the last notice; no compaction bracket closes it.
+    shrink(agent, agent.session.surface.nodes[1]!)
+    appendUser(agent, 'c'.repeat(40))
+    await settle()
+    expect(notices).toHaveLength(2)
+
+    // Armed again, the next threshold crossing is reported like a first notice.
+    appendUser(agent, 'd'.repeat(120))
+    await waitForNotices(notices, 3)
+  })
+
+  it('withdraws a queued notice once a compaction shrinks the conversation below what it measured', async () => {
+    const { agent, notices } = await harness({
+      config: { thresholdTokens: 64, refireDeltaTokens: 32 },
+    })
+    appendUser(agent, 'a'.repeat(400))
+    await waitForNotices(notices, 1)
+    expect(queued(agent)).toHaveLength(1)
+
+    compactAway(agent)
+
+    // The withdrawal is an inbox splice, written once the event's publish returns.
+    await vi.waitFor(() => { expect(queued(agent)).toEqual([]) })
+  })
+
+  it('withdraws at the step boundary a claimed notice the compaction made stale', async () => {
+    const { ctx, agent, notices } = await harness({
+      config: { thresholdTokens: 64, refireDeltaTokens: 32 },
+    })
+    appendUser(agent, 'a'.repeat(400))
+    await waitForNotices(notices, 1)
+    // The between-step pressure compaction lands inside the step boundary,
+    // after the driver claimed the queued notice for this step.
+    const dispose = ctx.on('agent/pre-step', async (_payload: unknown, next: () => Promise<{ kind: 'enter'; messages: UserMessage[] }>) => {
+      compactAway(agent)
+      return next()
+    })
+    try {
+      const claimed = agent.inbox.claim('next-step', 1)
+      expect(claimed.some(message => message.source.kind === 'plugin')).toBe(true)
+      const decision = await agentEvents(ctx, agent).waterfall(
+        'agent/pre-step',
+        { messages: claimed, turn: 1, step: 1, signal: new AbortController().signal },
+        () => Promise.resolve({ kind: 'enter' as const, messages: claimed }),
+      )
+      expect(decision).toEqual({ kind: 'enter', messages: [] })
+    } finally {
+      dispose()
+    }
+  })
+
+  it('keeps a claimed notice that still describes the conversation', async () => {
+    const { ctx, agent, notices } = await harness({
+      config: { thresholdTokens: 64, refireDeltaTokens: 32 },
+    })
+    appendUser(agent, 'a'.repeat(400))
+    await waitForNotices(notices, 1)
+    const claimed = agent.inbox.claim('next-step', 1)
+
+    const decision = await agentEvents(ctx, agent).waterfall(
+      'agent/pre-step',
+      { messages: claimed, turn: 1, step: 1, signal: new AbortController().signal },
+      () => Promise.resolve({ kind: 'enter' as const, messages: claimed }),
+    )
+
+    expect(decision).toEqual({ kind: 'enter', messages: claimed })
+  })
+
+  it('leaves a step that claims none of its notices untouched', async () => {
+    const { ctx, agent, notices } = await harness({
+      config: { thresholdTokens: 64, refireDeltaTokens: 32 },
+    })
+    appendUser(agent, 'a'.repeat(400))
+    await waitForNotices(notices, 1)
+    agent.inbox.claim('next-step', 1)
+    const prompt = createUserMessage({ content: [{ type: 'text', text: 'next' }], source: { kind: 'user' } })
+
+    const decision = await agentEvents(ctx, agent).waterfall(
+      'agent/pre-step',
+      { messages: [prompt], turn: 2, step: 1, signal: new AbortController().signal },
+      () => Promise.resolve({ kind: 'enter' as const, messages: [prompt] }),
+    )
+
+    expect(decision).toEqual({ kind: 'enter', messages: [prompt] })
+  })
+
+  it('passes a rejected step through with its claimed notices', async () => {
+    const { ctx, agent, notices } = await harness({
+      config: { thresholdTokens: 64, refireDeltaTokens: 32 },
+    })
+    appendUser(agent, 'a'.repeat(400))
+    await waitForNotices(notices, 1)
+    const claimed = agent.inbox.claim('next-step', 1)
+
+    const decision = await agentEvents(ctx, agent).waterfall(
+      'agent/pre-step',
+      { messages: claimed, turn: 1, step: 1, signal: new AbortController().signal },
+      () => Promise.resolve({ kind: 'reject' as const }),
+    )
+
+    expect(decision).toEqual({ kind: 'reject' })
+  })
+
+  it('stays silent on a replacement checkpoint until the boundary that follows it', async () => {
+    const { agent, notices } = await harness({
+      config: { thresholdTokens: 64, refireDeltaTokens: 32 },
+    })
+    appendUser(agent, 'small')
+    // A replacement that grows the conversation past the threshold: the
+    // boundary that follows it decides, not the half-written checkpoint.
+    const first = agent.session.surface.nodes[0]!
+    agent.session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'x'.repeat(400) }],
+      source: { kind: 'plugin', plugin: 'test-replacement' },
+    }), {
+      surfaceOp: { op: 'replace', start: first, end: first },
+      sourceEventSeqs: [first],
+    })
+
+    await settle()
+    expect(notices).toHaveLength(0)
+  })
+
+  it('leaves the spacing and the queue alone when a compaction fails', async () => {
+    const { agent, notices } = await harness({
+      config: { thresholdTokens: 64, refireDeltaTokens: 32 },
+    })
+    appendUser(agent, 'a'.repeat(400))
+    await waitForNotices(notices, 1)
+    shrink(agent, agent.session.surface.nodes[0]!)
+    compactionEnd(agent, 'summary failed')
+
+    // The failed compaction is no notice point: growth stays measured against
+    // the last notice, and the queued notice is not withdrawn as if a
+    // compaction had removed what it measured.
+    appendUser(agent, 'e'.repeat(240))
+    await settle()
+    expect(notices).toHaveLength(1)
+    expect(queued(agent)).toHaveLength(1)
   })
 
   it('ignores its own pending notices when measuring', async () => {

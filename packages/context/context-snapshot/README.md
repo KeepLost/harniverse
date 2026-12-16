@@ -25,7 +25,7 @@ Emission compares the currently assembled sections (`renderContextSections`) aga
 Three paths share the emission rules:
 
 - **`agent/pre-step`** — after the waterfall decides, a due message is prepended to the entering batch, ahead of the claimed user input, so the model reads current runtime context before the material it must act on.
-- **`agent/request`** — when compaction completes inside the request waterfall and shadows the retained snapshot, a fresh Complete (or Cleared) message is appended durably; the request history is rebuilt from the surface, so the retried request carries it without new user input. Failures are logged and the request proceeds.
+- **`agent/request`** — when compaction completes inside the request waterfall and shadows the retained snapshot, a fresh Complete (or Cleared) message is appended durably; the request history is rebuilt from the surface, so the retried request carries it without new user input. Failures are logged and the request proceeds. The listener is registered with `prepend`, so it is the outermost request listener and observes a compaction completed by any inner listener, whatever the composition's load order.
 - **`compaction/end`** (no `error`) — a contained async recovery appends the due message durably. When the agent is already idle this is immediate (manual `/compact`); when a turn is still running the recovery waits for the idle settle, because a compaction landing in the turn's final request has no later boundary inside that turn. The append is idempotent, so a turn that already restored the snapshot through the paths above writes nothing here.
 
 ## Model Experience

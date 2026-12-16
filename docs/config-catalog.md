@@ -1111,7 +1111,7 @@ export interface ContextNudgeConfig {
 }
 ```
 
-Source: [`packages/context/context-nudge/src/index.ts:33`](../packages/context/context-nudge/src/index.ts)
+Source: [`packages/context/context-nudge/src/index.ts:35`](../packages/context/context-nudge/src/index.ts)
 
 <a id="deepseek-aidsh-cordis-host-runner"></a>
 
