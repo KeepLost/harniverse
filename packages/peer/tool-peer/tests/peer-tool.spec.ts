@@ -13,6 +13,7 @@ import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { peerInstanceId } from '@deepseek-ai/dsh-peer-protocol'
 import type { PeerRunResult, PeerTarget } from '@deepseek-ai/dsh-peer-protocol'
 import { readPeerTargets, writePeerTargets } from '@deepseek-ai/dsh-peer-client'
+import type { RemotePeersProvider } from '@deepseek-ai/dsh-remote-peers'
 import * as toolPeer from '../src/index.ts'
 
 const ID_A = peerInstanceId('3f2a8f9e-1111-4222-8333-444455556666')
@@ -26,6 +27,8 @@ interface CapturedCall {
 
 /** Scripted pairing target: token exchange plus queued delegate/followup readbacks. */
 class ScriptedTarget {
+  /** Reachable origin once the target is started. */
+  origin = ''
   readonly requests: CapturedCall[] = []
   delegateRuns: PeerRunResult[] = []
   followupRuns: PeerRunResult[] = []
@@ -107,7 +110,8 @@ class ScriptedTarget {
     await new Promise<void>((resolve) => { this.server.listen(0, '127.0.0.1', () => { resolve() }) })
     const address = this.server.address()
     if (address === null || typeof address === 'string') throw new Error('scripted target: no listen address')
-    return `http://127.0.0.1:${String(address.port)}`
+    this.origin = `http://127.0.0.1:${String(address.port)}`
+    return this.origin
   }
 
   /** Stop the server. */
@@ -126,8 +130,11 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map(path => rm(path, { recursive: true, force: true })))
 })
 
+/** One recorded target as a test patches it; an explicitly absent field reads as absent. */
+type RecordPatch = { [K in keyof PeerTarget]?: PeerTarget[K] | undefined }
+
 /** Boot the tool against one scripted target and a home carrying the given target records. */
-async function setup(records: readonly Partial<PeerTarget>[], config: toolPeer.Config = {}): Promise<{
+async function setup(records: readonly RecordPatch[], config: toolPeer.Config = {}): Promise<{
   ctx: Context
   target: ScriptedTarget
   home: string
@@ -139,7 +146,8 @@ async function setup(records: readonly Partial<PeerTarget>[], config: toolPeer.C
   targets.push(target)
   const home = await mkdtemp(join(tmpdir(), 'peer-tool-'))
   roots.push(home)
-  await writePeerTargets(home, records.map(record => ({
+  // A JSON round trip drops the fields a patch leaves explicitly absent.
+  await writePeerTargets(home, records.map(record => JSON.parse(JSON.stringify({
     targetInstanceId: ID_A,
     displayName: 'Build workstation',
     endpoint: { origin },
@@ -149,7 +157,7 @@ async function setup(records: readonly Partial<PeerTarget>[], config: toolPeer.C
     status: 'active',
     addedAt: '2026-01-01T00:00:00.000Z',
     ...record,
-  })))
+  })) as PeerTarget))
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(SystemPrompt)
@@ -201,7 +209,7 @@ it('names the recorded catalog when no target matches', async () => {
   const rig = await setup([{}])
   const unknown = await rig.execute({ target: 'nobody', prompt: 'p' })
   expect(unknown.isError).toBe(true)
-  expect(unknown.text).toContain('no paired instance matches "nobody"')
+  expect(unknown.text).toContain('no paired instance or remote host matches "nobody"')
   expect(unknown.text).toContain(`Build workstation (${ID_A})`)
   const inactive = await setup([{ status: 'revoked' }])
   const empty = await inactive.execute({ target: 'nobody', prompt: 'p' })
@@ -430,4 +438,102 @@ it('reports unreadable attach files as tool errors before any wire call', async 
   expect(result.isError).toBe(true)
   expect(result.text).toContain('cannot be read')
   expect(scene.target.requests.filter(call => call.url.endsWith('/api/peer/upload'))).toHaveLength(0)
+})
+
+/** Identity of the remote-hosts record the remote-host pairing tests configure. */
+const HOST = '84fbdabb-7814-4d13-a19a-5afeb7b1eb50'
+
+/** One remote host as the pairing service lists it. */
+const hostView = { id: HOST, name: 'Build box', platform: 'linux', architecture: 'x64', state: 'connected' as const }
+
+/** A scripted pairing service that records the selectors it resolves and answers them as one remote host. */
+function pairingService(options: { views?: unknown[]; fail?: Error } = {}) {
+  const resolved: string[] = []
+  return {
+    resolved,
+    service: {
+      async list() { return options.views ?? [hostView] },
+      async resolve(selector: string) {
+        resolved.push(selector)
+        if (options.fail !== undefined) throw options.fail
+        return {
+          targetInstanceId: ID_A, displayName: 'Build box',
+          transport: { kind: 'remote-host', host: HOST }, grantName: `peer-${ID_A}`, grantId: 'grant-1',
+          status: 'active', addedAt: '2026-01-01T00:00:00.000Z',
+        }
+      },
+    } as unknown as RemotePeersProvider,
+  }
+}
+
+/** Boot the tool beside a reachable coordinator origin and the given pairing service. */
+async function remoteRig(records: readonly RecordPatch[], service?: unknown) {
+  const rig = await setup(records)
+  rig.ctx.provide('remoteHosts', { origin: async () => rig.target.origin })
+  if (service !== undefined) rig.ctx.provide('remotePeers', service)
+  return rig
+}
+
+it('addresses a configured remote host by name before any pairing exists', async () => {
+  const pairing = pairingService()
+  const rig = await remoteRig([], pairing.service)
+  rig.target.delegateRuns = [settled('built on the remote host')]
+  const result = await rig.execute({ target: 'Build box', prompt: 'run the build' })
+  expect(result.isError).toBeFalsy()
+  expect(result.text).toContain('Delegated session peer-01234567-89ab-cdef-0123-456789abcdef on Build box replied:')
+  expect(result.text).toContain('built on the remote host')
+  expect(pairing.resolved).toEqual(['Build box'])
+})
+
+it('routes a recorded remote-host pairing through the pairing service before the call', async () => {
+  const pairing = pairingService()
+  const rig = await remoteRig([{ displayName: 'Build box', endpoint: undefined, transport: { kind: 'remote-host', host: HOST } }], pairing.service)
+  rig.target.delegateRuns = [settled('again')]
+  const result = await rig.execute({ target: 'Build box', prompt: 'once more' })
+  expect(result.isError).toBeFalsy()
+  expect(pairing.resolved).toEqual(['Build box'])
+})
+
+it('returns a recorded pairing on its own transport without consulting the pairing service', async () => {
+  const rig = await remoteRig([{}], {
+    list: async () => { throw new Error('the service must not be consulted') },
+    resolve: async () => { throw new Error('the service must not be consulted') },
+  })
+  rig.target.delegateRuns = [settled('direct')]
+  const result = await rig.execute({ target: 'Build workstation', prompt: 'p' })
+  expect(result.isError).toBeFalsy()
+  expect(result.text).toContain('direct')
+})
+
+it('names both catalogs when neither a pairing nor a remote host matches the selector', async () => {
+  const served = await remoteRig([{}], pairingService({ views: [hostView, { ...hostView, id: '99999999-1111-4222-8333-444455556666', name: 'Lab box' }] }).service)
+  const miss = await served.execute({ target: 'nope', prompt: 'p' })
+  expect(miss.isError).toBe(true)
+  expect(miss.text).toContain(`peer: no paired instance or remote host matches "nope" — paired instances: Build workstation (${ID_A}); remote hosts: Build box, Lab box`)
+  const empty = await remoteRig([], pairingService({ views: [] }).service)
+  const none = await empty.execute({ target: 'nope', prompt: 'p' })
+  expect(none.text).toContain('no paired instances are recorded; no remote hosts are configured')
+  const bare = await remoteRig([])
+  const unserved = await bare.execute({ target: 'nope', prompt: 'p' })
+  expect(unserved.text).toContain('remote hosts are not served in this composition')
+})
+
+it('surfaces the pairing service failure for a named remote host and a recorded host that left the registry', async () => {
+  const failing = await remoteRig([], pairingService({ fail: new Error('remote host "Build box": remote-hosts: ARTIFACT_NOT_FOUND') }).service)
+  const result = await failing.execute({ target: 'Build box', prompt: 'p' })
+  expect(result.isError).toBe(true)
+  expect(result.text).toContain('remote host "Build box": remote-hosts: ARTIFACT_NOT_FOUND')
+  const gone = await remoteRig([{ displayName: 'Build box', endpoint: undefined, transport: { kind: 'remote-host', host: HOST } }], pairingService({ views: [] }).service)
+  const stale = await gone.execute({ target: 'Build box', prompt: 'p' })
+  expect(stale.isError).toBe(true)
+  expect(stale.text).toContain(`paired instances: Build box (${ID_A}); no remote hosts are configured`)
+})
+
+it('keeps addressing the recorded host of a remote-host pairing when its own name is no longer configured', async () => {
+  const pairing = pairingService({ views: [{ ...hostView, name: 'Renamed box' }] })
+  const rig = await remoteRig([{ displayName: 'Build box', endpoint: undefined, transport: { kind: 'remote-host', host: HOST } }], pairing.service)
+  rig.target.delegateRuns = [settled('renamed')]
+  const result = await rig.execute({ target: 'Build box', prompt: 'p' })
+  expect(result.isError).toBeFalsy()
+  expect(pairing.resolved).toEqual([HOST])
 })

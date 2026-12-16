@@ -36,6 +36,9 @@
       "path": "../peer-outbox"
     },
     {
+      "path": "../remote-peers"
+    },
+    {
       "path": "../peer-protocol"
     }
   ]
