@@ -2861,7 +2861,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/ssh/remote-hosts/src/types.ts:180`](../packages/ssh/remote-hosts/src/types.ts)
+Source: [`packages/ssh/remote-hosts/src/types.ts:189`](../packages/ssh/remote-hosts/src/types.ts)
 
 <a id="deepseek-aidsh-remote-hosts-ssh"></a>
 
@@ -2882,6 +2882,26 @@ export interface Config {
 ```
 
 Source: [`packages/ssh/remote-hosts-ssh/src/types.ts:29`](../packages/ssh/remote-hosts-ssh/src/types.ts)
+
+<a id="deepseek-aidsh-remote-peers"></a>
+
+## `@deepseek-ai/dsh-remote-peers`
+
+```ts config-catalog
+/** Runtime configuration of the remote-peer pairing service. */
+export interface RemotePeersConfig {
+  /** Harness home holding the identity, the signing key, and the target store; defaults to standard `DSH_HOME` resolution. */
+  dshHome?: string
+  /** The model-facing name of the `remote_host` tool the service registers (default `remote_host`). */
+  toolName?: string
+  /** Let consumers adopt an OpenSSH client alias as a new remote-hosts record; off by default. */
+  allowAdopt?: boolean
+  /** Request timeout of each pairing call in milliseconds (default 30000). */
+  pairTimeoutMs?: number
+}
+```
+
+Source: [`packages/peer/remote-peers/src/types.ts:22`](../packages/peer/remote-peers/src/types.ts)
 
 <a id="deepseek-aidsh-remote-runtime"></a>
 
@@ -4298,7 +4318,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/peer/tool-peer/src/index.ts:54`](../packages/peer/tool-peer/src/index.ts)
+Source: [`packages/peer/tool-peer/src/index.ts:58`](../packages/peer/tool-peer/src/index.ts)
 
 <a id="deepseek-aidsh-tool-present"></a>
 

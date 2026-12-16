@@ -101,6 +101,7 @@ import * as ToolWeb from '@deepseek-ai/dsh-tool-web'
 import VmWorkflowEngine from '@deepseek-ai/dsh-workflow-worker-thread'
 import * as ToolRalph from '@deepseek-ai/dsh-tool-ralph'
 import * as ToolPeer from '@deepseek-ai/dsh-tool-peer'
+import * as RemotePeers from '@deepseek-ai/dsh-remote-peers'
 import * as ToolWorkflow from '@deepseek-ai/dsh-tool-workflow'
 import { githubSlug } from './verify-md-links.ts'
 
@@ -767,6 +768,22 @@ const TOOL_PACKAGES: ToolPackage[] = [
       await ctx.plugin(ToolPeer)
     },
     note: 'peer is the model-facing consumer of the pairing channel: it resolves a target the home paired, delivers the prompt through peer/delegate or peer/followup within a bounded settlement budget, and renders the settled reply naming the session id; a turn still running reports continuation guidance, and reachability stays the pairing boundary itself.',
+  },
+  {
+    pkg: '@deepseek-ai/dsh-remote-peers',
+    dir: 'remote-peers',
+    source: 'packages/peer/remote-peers/src/tool.ts',
+    requires: ['ctx.tools', 'ctx.systemPrompt'],
+    writes: ['tool/call', 'tool/result'],
+    async mount(ctx) {
+      // The service registers the tool without contacting any host at boot; a
+      // scripted coordinator keeps every action unreachable during the harvest.
+      ctx.provide('remoteHosts', {
+        list: () => Promise.reject(new Error('gen-tool-catalog: remote host listing is unreachable during schema harvest')),
+      } as never)
+      await ctx.plugin(RemotePeers.default)
+    },
+    note: 'remote_host lists the configured SSH remote hosts, connects and pairs one on demand, disconnects one, and — where the deployment enabled it — adopts an OpenSSH client alias as a new host; the pairing service owns connecting and adoption, and the tool it registers owns the model-facing schema and narration.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-workflow',

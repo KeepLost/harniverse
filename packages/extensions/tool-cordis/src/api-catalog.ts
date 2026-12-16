@@ -2366,6 +2366,23 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the provider-owned WebSocket transport handle.',
       },
       {
+        signature: 'origin(id: RemoteHostId): Promise<string>',
+        description: 'Trusted same-process Consumer only. The loopback origin of a connected host\'s live forward; an in-flight reconnect is awaited for one request timeout.',
+        parameters: [{ name: 'id', description: 'connected host.' }],
+        returns: '`http://127.0.0.1:<forwardPort>` of the attached session.',
+      },
+      {
+        signature: 'grant(id: RemoteHostId, input: GrantBootstrapInput): Promise<string>',
+        description: 'Trusted same-process Consumer only. Ensure one API-client Grant exists in the connected runtime\'s authentication registry, creating it when absent. The host remembers the Grant, so `revoke` forgets it beside its own.',
+        parameters: [{ name: 'id', description: 'connected host.' }, { name: 'input', description: 'Grant name, P-256 public key, and required capabilities.' }],
+        returns: 'the remote Grant identity.',
+      },
+      {
+        signature: 'companions(id: RemoteHostId, names: readonly string[]): void',
+        description: 'Trusted same-process Consumer only. Name Grants that `grant` created on the host in an earlier process, so a later `revoke` forgets them as well.',
+        parameters: [{ name: 'id', description: 'host carrying the Grants.' }, { name: 'names', description: 'remote Grant names.' }],
+      },
+      {
         signature: 'authentication(id: RemoteHostId): unknown',
         description: 'Return local credential references without exposing credential values.',
         parameters: [{ name: 'id', description: 'local registry identity of the host.' }],
@@ -2428,6 +2445,49 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'remotePeers',
+    summary: 'Pairs this home with the runtimes of remote-hosts records.',
+    description: 'Pairs this home with the runtimes of remote-hosts records. Consumed by the `peer` tool and by the `remote_host` tool.',
+    methods: [
+      {
+        signature: 'list(): Promise<RemotePeerView[]>',
+        description: 'List every configured remote host with its connection state and pairing.',
+        parameters: [],
+        returns: 'secret-free views of all remote-hosts records.',
+      },
+      {
+        signature: 'resolve(selector: string): Promise<PeerTarget>',
+        description: 'Connect one remote host on demand, pair this home with its runtime, and return the paired target.',
+        parameters: [{ name: 'selector', description: 'remote-hosts record name or exact identity.' }],
+        returns: 'the active target record addressed as that host.',
+      },
+      {
+        signature: 'connect(selector: string): Promise<RemotePeerView>',
+        description: 'Connect one remote host on demand, pair this home with its runtime, and report the connected host.',
+        parameters: [{ name: 'selector', description: 'remote-hosts record name or exact identity.' }],
+        returns: 'the connected host\'s view, carrying the paired runtime identity.',
+      },
+      {
+        signature: 'disconnect(selector: string): Promise<RemotePeerView>',
+        description: 'Close this home\'s coordinator session with one remote host; its runtime exits once idle.',
+        parameters: [{ name: 'selector', description: 'remote-hosts record name or exact identity.' }],
+        returns: 'the host\'s resulting view.',
+      },
+      {
+        signature: 'aliases(): Promise<SshConfigHost[]>',
+        description: 'List the concrete aliases of the operator\'s OpenSSH client configuration.',
+        parameters: [],
+        returns: 'resolved aliases sorted by name; empty when the file does not exist.',
+      },
+      {
+        signature: 'adopt(alias: string, name?: string): Promise<RemotePeerView>',
+        description: 'Adopt one OpenSSH client alias as a new remote-hosts record; requires `allowAdopt`.',
+        parameters: [{ name: 'alias', description: 'concrete `Host` alias of the client configuration.' }, { name: 'name', description: 'record name; defaults to the alias.' }],
+        returns: 'the adopted host\'s view.',
+      },
+    ],
+  },
+  {
     key: 'remoteRuntime',
     summary: 'Remote control provider.',
     description: 'Remote control provider. Browser and SSH connections never own its decrypted lifetime.',
@@ -2441,7 +2501,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: '@Remote({ requiredCapability: \'harniverse.administer\' }) async revokeGrant(name: string): Promise<boolean>',
         description: 'Forget one coordinator grant of this home, so its holder can no longer authenticate here.',
-        parameters: [{ name: 'name', description: 'deterministic `remote-host-<id>` grant name.' }],
+        parameters: [{ name: 'name', description: 'deterministic `remote-host-<id>` coordinator grant name, or the `peer-<instanceId>` name of a grant it bootstrapped.' }],
         returns: 'whether a grant existed and was revoked.',
       },
       {
@@ -6409,6 +6469,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type GovernorTier = \'cgroup\' | \'rlimit\' | \'observe\';',
   },
   {
+    name: 'GrantBootstrapInput',
+    declaration: 'export interface GrantBootstrapInput {\n    name: string;\n    publicKey: string;\n    capabilities: readonly string[];\n}',
+  },
+  {
     name: 'HarniverseMux',
     declaration: 'export class HarniverseMux {\n    constructor(private readonly host: MuxHost, private readonly options: MuxOptions);\n    get resumeCursors(): Readonly<Record<string, number>>;\n    whenOpen(): Promise<void>;\n    start(): void;\n    close(): void;\n}',
   },
@@ -7077,6 +7141,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface PeerAdminView {\n    instanceId: PeerInstanceId;\n    displayName: string;\n    platform: string;\n    arch: string;\n    version: string;\n    status: \'active\' | \'revoked\';\n    surface: PeerSurface;\n    pendingSurface?: PeerSurface;\n    firstSeenAt: string;\n    lastSeenAt: string;\n    monthlyTurns?: number;\n    monthlyTurnsUsed: number;\n    monthlyBytes?: number;\n    monthlyBytesUsed: number;\n    monthlyTurnPeriod: string;\n    sessionCount: number;\n}',
   },
   {
+    name: 'PeerAdmission',
+    declaration: 'export type PeerAdmission = \'invitation\' | \'coordinator\';',
+  },
+  {
     name: 'PeerCancelRequest',
     declaration: 'export interface PeerCancelRequest {\n    proof: PeerRequestProof;\n    sessionId: string;\n}',
   },
@@ -7091,6 +7159,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PeerDownloadResult',
     declaration: 'export interface PeerDownloadResult {\n    name: string;\n    bytes: number;\n    sha256: string;\n    dataBase64: string;\n}',
+  },
+  {
+    name: 'PeerEndpoint',
+    declaration: 'export interface PeerEndpoint {\n    origin: string;\n}',
   },
   {
     name: 'PeerFollowupRequest',
@@ -7110,7 +7182,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PeerHelloRequest',
-    declaration: 'export interface PeerHelloRequest {\n    challenge: string;\n    identity: PeerHelloInput;\n    proof: PeerHelloProof;\n}',
+    declaration: 'export interface PeerHelloRequest {\n    challenge: string;\n    identity: PeerHelloInput;\n    proof: PeerHelloProof;\n    pairedVia?: Extract<PeerAdmission, \'coordinator\'>;\n}',
   },
   {
     name: 'PeerInstanceId',
@@ -7134,7 +7206,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PeerRecord',
-    declaration: 'export interface PeerRecord {\n    instanceId: PeerInstanceId;\n    displayName: string;\n    platform: string;\n    arch: string;\n    version: string;\n    surface: PeerSurface;\n    pendingSurface?: PeerSurface;\n    pairedVia: \'invitation\';\n    status: \'active\' | \'revoked\';\n    identityPublicKey?: string;\n    firstSeenAt: string;\n    lastSeenAt: string;\n}',
+    declaration: 'export interface PeerRecord {\n    instanceId: PeerInstanceId;\n    displayName: string;\n    platform: string;\n    arch: string;\n    version: string;\n    surface: PeerSurface;\n    pendingSurface?: PeerSurface;\n    pairedVia: PeerAdmission;\n    status: \'active\' | \'revoked\';\n    identityPublicKey?: string;\n    firstSeenAt: string;\n    lastSeenAt: string;\n}',
   },
   {
     name: 'PeerRequestProof',
@@ -7175,6 +7247,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PeerSurfaceResult',
     declaration: 'export interface PeerSurfaceResult {\n    surface: PeerSurface;\n    pending: boolean;\n}',
+  },
+  {
+    name: 'PeerTarget',
+    declaration: 'export interface PeerTarget {\n    targetInstanceId: PeerInstanceId;\n    displayName: string;\n    endpoint?: PeerEndpoint;\n    transport: PeerTransport;\n    grantName: string;\n    grantId: string;\n    tlsFingerprint?: string;\n    status: \'active\' | \'revoked\';\n    addedAt: string;\n}',
+  },
+  {
+    name: 'PeerTransport',
+    declaration: 'export type PeerTransport = {\n    kind: \'direct\';\n} | {\n    kind: \'ssh\';\n    host: string;\n} | {\n    kind: \'remote-host\';\n    host: string;\n};',
   },
   {
     name: 'PeerUploadAppendRequest',
@@ -7503,6 +7583,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'RemoteHostView',
     declaration: 'export interface RemoteHostView extends HostRecord {\n    state: RemoteHostState;\n    error?: string;\n    progress?: RemoteHostProgress;\n    updateAvailable?: boolean;\n}',
+  },
+  {
+    name: 'RemotePeerView',
+    declaration: 'export interface RemotePeerView {\n    id: string;\n    name: string;\n    platform: RemotePlatform;\n    architecture: RemoteArchitecture;\n    state: RemoteHostState;\n    error?: string;\n    progress?: RemoteHostProgress;\n    instanceId?: PeerInstanceId;\n}',
   },
   {
     name: 'RemotePlatform',

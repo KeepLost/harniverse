@@ -346,6 +346,7 @@ flowchart TD
     pkg_peer_host["peer-host"]
     pkg_peer_outbox["peer-outbox"]
     pkg_peer_protocol["peer-protocol"]
+    pkg_remote_peers["remote-peers"]
     pkg_tool_peer["tool-peer"]
   end
   subgraph group_preset["packages/preset"]
@@ -1480,10 +1481,6 @@ flowchart TD
   pkg_governor --> pkg_subprocess
   pkg_governor --> pkg_tools
   pkg_governor --> pkg_typert_protocol
-  pkg_tool_peer --> pkg_invariants
-  pkg_tool_peer --> pkg_llm
-  pkg_tool_peer --> pkg_system_prompt
-  pkg_tool_peer --> pkg_tools
   pkg_queue --> pkg_agent
   pkg_queue --> pkg_invariants
   pkg_queue --> pkg_llm
@@ -1850,16 +1847,6 @@ flowchart TD
   pkg_chat_harniverse_client --> pkg_credentials
   pkg_chat_harniverse_client --> pkg_invariants
   pkg_chat_harniverse_client --> pkg_sdk_client
-  pkg_acp_demo --> pkg_acp
-  pkg_acp_demo --> pkg_agent_instructions
-  pkg_acp_demo --> pkg_agent_spine_demo
-  pkg_acp_demo --> pkg_app_boot
-  pkg_acp_demo --> pkg_invariants
-  pkg_acp_demo --> pkg_session_checkpoint_policy
-  pkg_acp_demo --> pkg_session_persistence_jsonl
-  pkg_acp_demo --> pkg_session_query
-  pkg_acp_demo --> pkg_session_query_sqlite
-  pkg_acp_demo --> pkg_tools
   pkg_fs_ssh --> pkg_fs
   pkg_fs_ssh --> pkg_invariants
   pkg_fs_ssh --> pkg_sandbox
@@ -1886,6 +1873,14 @@ flowchart TD
   pkg_chat_bridge --> pkg_home_paths
   pkg_chat_bridge --> pkg_invariants
   pkg_chat_bridge --> pkg_storage_domain
+  pkg_remote_peers --> pkg_home_paths
+  pkg_remote_peers --> pkg_invariants
+  pkg_remote_peers --> pkg_llm
+  pkg_remote_peers --> pkg_peer_client
+  pkg_remote_peers --> pkg_peer_protocol
+  pkg_remote_peers --> pkg_remote_hosts
+  pkg_remote_peers --> pkg_system_prompt
+  pkg_remote_peers --> pkg_tools
   pkg_chat_manager --> pkg_authentication
   pkg_chat_manager --> pkg_authentication_local
   pkg_chat_manager --> pkg_chat_adapter
@@ -1897,6 +1892,24 @@ flowchart TD
   pkg_chat_manager --> pkg_invariants
   pkg_chat_manager --> pkg_storage_domain
   pkg_chat_manager --> pkg_typert_protocol
+  pkg_acp_demo --> pkg_acp
+  pkg_acp_demo --> pkg_agent_instructions
+  pkg_acp_demo --> pkg_agent_spine_demo
+  pkg_acp_demo --> pkg_app_boot
+  pkg_acp_demo --> pkg_invariants
+  pkg_acp_demo --> pkg_remote_hosts
+  pkg_acp_demo --> pkg_remote_hosts_ssh
+  pkg_acp_demo --> pkg_remote_peers
+  pkg_acp_demo --> pkg_session_checkpoint_policy
+  pkg_acp_demo --> pkg_session_persistence_jsonl
+  pkg_acp_demo --> pkg_session_query
+  pkg_acp_demo --> pkg_session_query_sqlite
+  pkg_acp_demo --> pkg_tools
+  pkg_tool_peer --> pkg_invariants
+  pkg_tool_peer --> pkg_llm
+  pkg_tool_peer --> pkg_remote_peers
+  pkg_tool_peer --> pkg_system_prompt
+  pkg_tool_peer --> pkg_tools
   pkg_api_remotes --> pkg_agent
   pkg_api_remotes --> pkg_agent_presets
   pkg_api_remotes --> pkg_api_gateway
@@ -2654,7 +2667,6 @@ flowchart TD
 | [`tool-lsp`](../packages/lsp/tool-lsp) | `lsp` | [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`lsp`](../packages/lsp/lsp), [`system-prompt`](../packages/core/system-prompt), [`timeout`](../packages/util/timeout), [`tools`](../packages/core/tools), [`working-directory`](../packages/session/working-directory) |
 | [`mcp-resources`](../packages/mcp/mcp-resources) | `mcp` | [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`scope`](../packages/core/scope), [`system-prompt`](../packages/core/system-prompt), [`tools`](../packages/core/tools) |
 | [`governor`](../packages/monitor/governor) | `monitor` | [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`settings`](../packages/settings/settings), [`storage-domain`](../packages/storage/storage-domain), [`subprocess`](../packages/subprocess/subprocess), [`tools`](../packages/core/tools), [`typert-protocol`](../packages/typert/protocol) |
-| [`tool-peer`](../packages/peer/tool-peer) | `peer` | [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`system-prompt`](../packages/core/system-prompt), [`tools`](../packages/core/tools) |
 | [`queue`](../packages/queue/queue) | `queue` | [`agent`](../packages/core/agent), [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`storage-domain`](../packages/storage/storage-domain), [`tools`](../packages/core/tools), [`typert-protocol`](../packages/typert/protocol), [`workspace`](../packages/workspace/workspace) |
 | [`tool-scheduler`](../packages/schedule/tool-scheduler) | `schedule` | [`invariants`](../packages/runtime-diagnostics/invariants), [`scheduler`](../packages/schedule/scheduler), [`tools`](../packages/core/tools) |
 | [`session-checkpoint-policy`](../packages/session/session-checkpoint-policy) | `session` | [`agent`](../packages/core/agent), [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`session-persistence`](../packages/session/session-persistence), [`tools`](../packages/core/tools) |
@@ -2702,13 +2714,15 @@ flowchart TD
 | [`remote-mock`](../packages/test-support/remote-mock) | `test-support` | [`client-authentication`](../packages/client/authentication), [`client-connection`](../packages/client/connection), [`host-apiproxy`](../packages/host/apiproxy), [`invariants`](../packages/runtime-diagnostics/invariants) |
 | [`subagent-dsh-sdk`](../packages/subagent/subagent-dsh-sdk) | `subagent` | [`agent`](../packages/core/agent), [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`sdk-client`](../packages/sdk/client), [`session`](../packages/core/session), [`subagent`](../packages/subagent/subagent), [`subprocess`](../packages/subprocess/subprocess) |
 | [`chat-harniverse-client`](../packages/chat/chat-harniverse-client) | `chat` | [`credentials`](../packages/credentials/credentials), [`invariants`](../packages/runtime-diagnostics/invariants), [`sdk-client`](../packages/sdk/client) |
-| [`acp-demo`](../packages/examples/acp-demo) | `examples` | [`acp`](../packages/acp/acp), [`agent-instructions`](../packages/context/agent-instructions), [`agent-spine-demo`](../packages/examples/agent-spine-demo), [`app-boot`](../packages/boot/app-boot), [`invariants`](../packages/runtime-diagnostics/invariants), [`session-checkpoint-policy`](../packages/session/session-checkpoint-policy), [`session-persistence-jsonl`](../packages/session/session-persistence-jsonl), [`session-query`](../packages/session-query/session-query), [`session-query-sqlite`](../packages/session-query/session-query-sqlite), [`tools`](../packages/core/tools) |
 | [`fs-ssh`](../packages/ssh/fs-ssh) | `ssh` | [`fs`](../packages/fs/fs), [`invariants`](../packages/runtime-diagnostics/invariants), [`sandbox`](../packages/sandbox/sandbox), [`sandbox-policy`](../packages/sandbox/sandbox-policy), [`ssh`](../packages/ssh/ssh) |
 | [`remote-hosts`](../packages/ssh/remote-hosts) | `ssh` | [`brand`](../packages/util/brand), [`credentials`](../packages/credentials/credentials), [`home-paths`](../packages/util/home-paths), [`host-directory-picker`](../packages/host/directory-picker), [`invariants`](../packages/runtime-diagnostics/invariants), [`remote-hosts-ssh`](../packages/ssh/remote-hosts-ssh), [`sdk-client`](../packages/sdk/client), [`session`](../packages/core/session), [`settings`](../packages/settings/settings), [`typert-protocol`](../packages/typert/protocol) |
 | [`sandbox-ssh`](../packages/ssh/sandbox-ssh) | `ssh` | [`invariants`](../packages/runtime-diagnostics/invariants), [`sandbox`](../packages/sandbox/sandbox), [`ssh`](../packages/ssh/ssh) |
 | [`subprocess-ssh`](../packages/ssh/subprocess-ssh) | `ssh` | [`invariants`](../packages/runtime-diagnostics/invariants), [`ssh`](../packages/ssh/ssh), [`subprocess`](../packages/subprocess/subprocess) |
 | [`chat-bridge`](../packages/chat/chat-bridge) | `chat` | [`chat-adapter`](../packages/chat/chat-adapter), [`chat-harniverse-client`](../packages/chat/chat-harniverse-client), [`home-paths`](../packages/util/home-paths), [`invariants`](../packages/runtime-diagnostics/invariants), [`storage-domain`](../packages/storage/storage-domain) |
+| [`remote-peers`](../packages/peer/remote-peers) | `peer` | [`home-paths`](../packages/util/home-paths), [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`peer-client`](../packages/peer/peer-client), [`peer-protocol`](../packages/peer/peer-protocol), [`remote-hosts`](../packages/ssh/remote-hosts), [`system-prompt`](../packages/core/system-prompt), [`tools`](../packages/core/tools) |
 | [`chat-manager`](../packages/chat/chat-manager) | `chat` | [`authentication`](../packages/auth/authentication), [`authentication-local`](../packages/auth/authentication-local), [`chat-adapter`](../packages/chat/chat-adapter), [`chat-bridge`](../packages/chat/chat-bridge), [`chat-harniverse-client`](../packages/chat/chat-harniverse-client), [`credentials`](../packages/credentials/credentials), [`home-paths`](../packages/util/home-paths), [`host-webserver`](../packages/host/webserver), [`invariants`](../packages/runtime-diagnostics/invariants), [`storage-domain`](../packages/storage/storage-domain), [`typert-protocol`](../packages/typert/protocol) |
+| [`acp-demo`](../packages/examples/acp-demo) | `examples` | [`acp`](../packages/acp/acp), [`agent-instructions`](../packages/context/agent-instructions), [`agent-spine-demo`](../packages/examples/agent-spine-demo), [`app-boot`](../packages/boot/app-boot), [`invariants`](../packages/runtime-diagnostics/invariants), [`remote-hosts`](../packages/ssh/remote-hosts), [`remote-hosts-ssh`](../packages/ssh/remote-hosts-ssh), [`remote-peers`](../packages/peer/remote-peers), [`session-checkpoint-policy`](../packages/session/session-checkpoint-policy), [`session-persistence-jsonl`](../packages/session/session-persistence-jsonl), [`session-query`](../packages/session-query/session-query), [`session-query-sqlite`](../packages/session-query/session-query-sqlite), [`tools`](../packages/core/tools) |
+| [`tool-peer`](../packages/peer/tool-peer) | `peer` | [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`remote-peers`](../packages/peer/remote-peers), [`system-prompt`](../packages/core/system-prompt), [`tools`](../packages/core/tools) |
 | [`api-remotes`](../packages/api/remotes) | `api` | [`agent`](../packages/core/agent), [`agent-presets`](../packages/preset/agent-presets), [`api-gateway`](../packages/api/gateway), [`chat-manager`](../packages/chat/chat-manager), [`commands`](../packages/interaction/commands), [`cordis-host-runner`](../packages/extensions/cordis-host-runner), [`credentials`](../packages/credentials/credentials), [`file-reference`](../packages/context/file-reference), [`goal`](../packages/goal/goal), [`host-capability-management`](../packages/host/capability-management), [`host-official-session-import`](../packages/host/official-session-import), [`host-plugin-inventory`](../packages/host/plugin-inventory), [`host-skin-library`](../packages/host/skin-library), [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`mcp-user-config`](../packages/mcp/mcp-user-config), [`message-feedback`](../packages/feedback/message-feedback), [`peer-host`](../packages/peer/peer-host), [`plugin-reference`](../packages/context/plugin-reference), [`queue`](../packages/queue/queue), [`read-aloud`](../packages/speech/read-aloud), [`remote-hosts`](../packages/ssh/remote-hosts), [`scheduler`](../packages/schedule/scheduler), [`session`](../packages/core/session), [`session-persistence`](../packages/session/session-persistence), [`session-reference`](../packages/context/session-reference), [`settings`](../packages/settings/settings), [`typert-registry`](../packages/typert/registry), [`web`](../packages/web/web), [`workspace-file-write`](../packages/host/workspace-file-write) |
 | [`client-runtime`](../packages/client/runtime) | `client` | [`api-remotes`](../packages/api/remotes), [`compaction`](../packages/compaction/compaction), [`invariants`](../packages/runtime-diagnostics/invariants), [`typert-protocol`](../packages/typert/protocol), [`typert-registry`](../packages/typert/registry) |
 | [`client-session-reading`](../packages/client/session-reading) | `client` | [`api-remotes`](../packages/api/remotes), [`client-runtime`](../packages/client/runtime), [`client-ui-slots`](../packages/client/ui-slots), [`invariants`](../packages/runtime-diagnostics/invariants), [`session`](../packages/core/session), [`typert-protocol`](../packages/typert/protocol) |

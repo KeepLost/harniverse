@@ -2248,6 +2248,11 @@
     },
     {
       "doc": "docs/subsystems/peer.md",
+      "symbol": "PeerAdmission",
+      "source": "packages/peer/peer-protocol/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/peer.md",
       "symbol": "PeerRecord",
       "source": "packages/peer/peer-protocol/src/types.ts"
     },
@@ -2269,6 +2274,16 @@
     {
       "doc": "docs/subsystems/peer.md",
       "symbol": "PeerRunResult",
+      "source": "packages/peer/peer-protocol/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/peer.md",
+      "symbol": "PeerTarget",
+      "source": "packages/peer/peer-protocol/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/peer.md",
+      "symbol": "PeerTransport",
       "source": "packages/peer/peer-protocol/src/types.ts"
     }
   ]
