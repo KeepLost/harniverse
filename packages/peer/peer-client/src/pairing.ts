@@ -8,14 +8,62 @@ import {
   ensureInstanceIdentity,
   peerGrantName,
 } from '@deepseek-ai/dsh-peer-protocol'
-import type { PeerErrorReason, PeerHello, PeerInvitePayload, PeerTarget } from '@deepseek-ai/dsh-peer-protocol'
+import type { PeerAdmission, PeerErrorReason, PeerInvitePayload, PeerInstanceId, PeerTarget } from '@deepseek-ai/dsh-peer-protocol'
 import { ensurePeerIdentityKey } from './keys.ts'
-import { provenHello } from './remote.ts'
+import { provenHello, validatePeerHello } from './remote.ts'
 import { pinnedFetchFor } from './transport.ts'
 import { findPeerTarget, readPeerTargets, writePeerTargets } from './targets.ts'
 import type { PeerPairingResult } from './types.ts'
 
 const { version: CLIENT_VERSION } = createRequire(import.meta.url)('../package.json') as { version: string }
+
+/** Inputs of one hello run against a target whose peer Grant already exists; the caller owns transport establishment. */
+export interface AdmitOptions {
+  /** Target identity the hello readback must confirm once an earlier pairing pinned it; a first pairing records whichever answers. */
+  instanceId?: PeerInstanceId
+  /** Display name recorded on the persisted target. */
+  displayName: string
+  /** Name of the target-side Grant the challenge exchange authenticates with. */
+  grantName: string
+  grantId: string
+  /** Absolute initiator Harness home holding the identity, key, and target store. */
+  home: string
+  /** Origin the target resolves to for this run. */
+  origin: string
+  /** Fetch implementation bound to the transport; defaults to the global fetch. */
+  fetch?: typeof globalThis.fetch
+  /** Request timeout applied to each pairing call. */
+  timeoutMs?: number
+  /** Transport recorded on the persisted target. */
+  transport: PeerTarget['transport']
+}
+
+/** One hello run's settled inputs, shared by the invitation and Grant-admitted pairings. */
+interface HelloRun {
+  /** Target identity the hello readback must confirm; absent when the run records whichever identity answers. */
+  instanceId?: PeerInstanceId
+  /** Display name chosen for the persisted target. */
+  displayName: string
+  /** Name of the target-side Grant the challenge exchange authenticates with. */
+  grantName: string
+  grantId: string
+  /** Absolute initiator Harness home holding the identity, key, and target store. */
+  home: string
+  /** Origin the target resolves to for this run. */
+  origin: string
+  /** Bounded fetch implementation carrying every call of the exchange. */
+  fetch: typeof globalThis.fetch
+  /** Transport recorded on the persisted target. */
+  transport: PeerTarget['transport']
+  /** Creation time kept from the target's earlier record. */
+  addedAt: string
+  /** Origin recorded for a dialed transport; a remote-host transport records none and ignores it. */
+  endpointOrigin: string
+  /** Optional TLS certificate pin recorded on the persisted target. */
+  tlsFingerprint?: string
+  /** Declared admission channel of a first hello; absent means the invitation token. */
+  pairedVia?: Extract<PeerAdmission, 'coordinator'>
+}
 
 /** Inputs of one pairing run; the caller owns transport establishment. */
 export interface PairOptions {
@@ -42,24 +90,26 @@ export interface PairOptions {
 export async function pairWithPeer(options: PairOptions): Promise<PeerPairingResult> {
   const { invite, home } = options
   const timeout = options.timeoutMs ?? 30_000
-  const fetchImpl = bounded(pinnedFetchFor(invite.tlsFingerprint, options.origin,
+  const origin = options.origin
+  const fetchImpl = bounded(pinnedFetchFor(invite.tlsFingerprint, origin,
     options.fetch ?? ((input, init) => globalThis.fetch(input, init))), timeout)
   const identity = await ensureInstanceIdentity(home)
   const key = await ensurePeerIdentityKey(home)
   const grantName = peerGrantName(identity.instanceId)
 
   const paired = findPeerTarget(await readPeerTargets(home), invite.instanceId)
+  const addedAt = paired?.addedAt ?? new Date().toISOString()
   let grantId: string
   if (paired?.status === 'active') {
     grantId = paired.grantId
   } else {
-    const enrollment = await postJson(fetchImpl, options.origin, '/auth/enrollment', {
+    const enrollment = await postJson(fetchImpl, origin, '/auth/enrollment', {
       name: grantName,
       kind: PEER_ENROLLMENT_KIND,
       publicKey: key.publicKey,
     }, 'ENROLLMENT_REJECTED') as { id?: string; state?: string }
     if (typeof enrollment.id !== 'string' || enrollment.state !== 'pending') throw new PeerError('ENROLLMENT_REJECTED')
-    const redemption = await postJson(fetchImpl, options.origin, '/auth/enrollment/redeem', {
+    const redemption = await postJson(fetchImpl, origin, '/auth/enrollment/redeem', {
       id: enrollment.id,
       invitation: invite.token,
     }, 'REDEEM_REJECTED') as { state?: string; grantId?: string }
@@ -67,57 +117,77 @@ export async function pairWithPeer(options: PairOptions): Promise<PeerPairingRes
     grantId = redemption.grantId
   }
 
-  const access = new GrantAccess({ origin: options.origin, grantId,
-    signChallenge: payload => key.signChallenge(payload), fetch: fetchImpl })
-  const hello = validateHello(await provenHello(access, options.origin, {
+  return await helloAndRecord({
+    instanceId: invite.instanceId,
+    displayName: invite.displayName,
+    grantName,
+    grantId,
+    home,
+    origin,
+    fetch: fetchImpl,
+    transport: options.transport ?? { kind: 'direct' },
+    addedAt,
+    // The invitation's origin stays the recorded endpoint even when this run dialed a tunnel to reach it.
+    endpointOrigin: invite.endpoint.origin,
+    ...(invite.tlsFingerprint !== undefined && { tlsFingerprint: invite.tlsFingerprint }),
+  })
+}
+
+/**
+ * Complete one pairing against a target whose peer Grant was admitted out of band,
+ * declaring that admission on the first hello and persisting the target record.
+ * @param options - pinned identity when one exists, Grant, home, transport, and limits.
+ * @returns the verified readback, Grant id, and persisted target record.
+ * @throws a {@link PeerError} with a closed reason at each failed stage.
+ */
+export async function pairWithGrant(options: AdmitOptions): Promise<PeerPairingResult> {
+  const home = options.home
+  const paired = options.instanceId === undefined ? undefined : findPeerTarget(await readPeerTargets(home), options.instanceId)
+  return await helloAndRecord({
+    ...options,
+    pairedVia: 'coordinator',
+    addedAt: paired?.addedAt ?? new Date().toISOString(),
+    endpointOrigin: options.origin,
+    fetch: bounded(pinnedFetchFor(undefined, options.origin,
+      options.fetch ?? ((input, init) => globalThis.fetch(input, init))), options.timeoutMs ?? 30_000),
+  })
+}
+
+/**
+ * Run one challenge/hello exchange and persist the confirmed target record.
+ * @param run - Grant, identity, transport, and limits of the exchange.
+ * @returns the verified readback, Grant id, and persisted target record.
+ * @throws a {@link PeerError} with `IDENTITY_MISMATCH` when the readback names another instance.
+ */
+async function helloAndRecord(run: HelloRun): Promise<PeerPairingResult> {
+  const { home, origin, grantId } = run
+  const identity = await ensureInstanceIdentity(home)
+  const key = await ensurePeerIdentityKey(home)
+  const access = new GrantAccess({ origin, grantId,
+    signChallenge: payload => key.signChallenge(payload), fetch: run.fetch })
+  const hello = validatePeerHello(await provenHello(access, origin, {
     instanceId: identity.instanceId,
     displayName: identity.displayName,
     platform: identity.platform,
     arch: identity.arch,
     version: CLIENT_VERSION,
-  }, key))
-  if (hello.instanceId !== invite.instanceId) throw new PeerError('IDENTITY_MISMATCH')
+  }, key, run.pairedVia))
+  if (run.instanceId !== undefined && hello.instanceId !== run.instanceId) throw new PeerError('IDENTITY_MISMATCH')
 
   const target: PeerTarget = {
-    targetInstanceId: invite.instanceId,
-    displayName: hello.displayName,
-    endpoint: { origin: invite.endpoint.origin },
-    transport: options.transport ?? { kind: 'direct' },
-    grantName,
+    targetInstanceId: hello.instanceId,
+    // An invitation pairing records the name the target reports now; a Grant-admitted pairing records the name its provisioner chose.
+    displayName: run.pairedVia === undefined ? hello.displayName : run.displayName,
+    ...(run.transport.kind === 'remote-host' ? {} : { endpoint: { origin: run.endpointOrigin } }),
+    transport: run.transport,
+    grantName: run.grantName,
     grantId,
-    ...(invite.tlsFingerprint !== undefined && { tlsFingerprint: invite.tlsFingerprint }),
+    ...(run.tlsFingerprint === undefined ? {} : { tlsFingerprint: run.tlsFingerprint }),
     status: 'active',
-    addedAt: paired?.addedAt ?? new Date().toISOString(),
+    addedAt: run.addedAt,
   }
-  await writePeerTargets(home, [...(await readPeerTargets(home)).filter(entry => entry.targetInstanceId !== invite.instanceId), target])
+  await writePeerTargets(home, [...(await readPeerTargets(home)).filter(entry => entry.targetInstanceId !== hello.instanceId), target])
   return { hello, grantId, target }
-}
-
-/** Validate one hello readback value.
- * @param value - untrusted wire value.
- * @returns the validated readback.
- */
-/** Validate one hello readback value.
- * @param value - untrusted wire value.
- * @returns the validated readback.
- */
-function validateHello(value: unknown): PeerHello {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new PeerError('HELLO_REJECTED')
-  const record = value as Record<string, unknown>
-  if (typeof record.instanceId !== 'string'
-    || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(record.instanceId)
-    || typeof record.displayName !== 'string' || record.displayName.length === 0 || record.displayName.length > 64
-    || typeof record.platform !== 'string' || typeof record.arch !== 'string' || typeof record.version !== 'string') {
-    throw new PeerError('HELLO_REJECTED')
-  }
-  const surface = record.surface
-  if (typeof surface !== 'object' || surface === null || Array.isArray(surface)) throw new PeerError('HELLO_REJECTED')
-  const surfaceRecord = surface as Record<string, unknown>
-  if (typeof surfaceRecord.delegate !== 'boolean' || typeof surfaceRecord.message !== 'boolean'
-    || typeof surfaceRecord.list !== 'boolean') {
-    throw new PeerError('HELLO_REJECTED')
-  }
-  return record as unknown as PeerHello
 }
 
 /** Post one JSON body and decode a JSON response, mapping rejection statuses to one closed reason.

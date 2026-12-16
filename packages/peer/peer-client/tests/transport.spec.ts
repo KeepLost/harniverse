@@ -9,7 +9,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { afterEach, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { PeerTarget } from '@deepseek-ai/dsh-peer-protocol'
-import { pinnedFetchFor, pinnedIdentityChecker, verifyTlsFingerprint, withPeerOrigin, withPeerTransport } from '../src/transport.ts'
+import { pinnedFetchFor, pinnedIdentityChecker, remoteHostIdOf, verifyTlsFingerprint, withPeerOrigin, withPeerTransport, withRemoteHost } from '../src/transport.ts'
 
 const roots: string[] = []
 afterEach(async () => {
@@ -101,6 +101,49 @@ it('forwards an ssh route through the recorded host and closes the tunnel afterw
   expect(connections).toHaveLength(1)
   expect(forwarded).toEqual([Number(port)])
   expect(disposed).toBe(1)
+})
+
+/** Identity of the remote-hosts record a coordinator-session target names. */
+const REMOTE_HOST = '84fbdabb-7814-4d13-a19a-5afeb7b1eb50'
+
+const coordinatorTarget: PeerTarget = {
+  targetInstanceId: '3f2a8f9e-1111-4222-8333-444455556666',
+  displayName: 'Build workstation',
+  transport: { kind: 'remote-host', host: REMOTE_HOST },
+  grantName: 'peer-x', grantId: 'g', status: 'active', addedAt: '2026-01-01T00:00:00.000Z',
+}
+
+/** A context whose remote-hosts coordinator reports the session origin, or none. */
+function coordinatorContext(origin?: string | Error): Context {
+  const ctx = new Context()
+  ctx.provide('remoteHosts', {
+    origin: async () => {
+      if (origin instanceof Error) throw origin
+      return origin ?? 'http://127.0.0.1:45678'
+    },
+  })
+  return ctx
+}
+
+it('dials a remote-host target through the coordinator session of its record', async () => {
+  const value = await withPeerTransport(coordinatorContext(), tmpdir(), coordinatorTarget, async origin => origin)
+  expect(value).toBe('http://127.0.0.1:45678')
+  expect(await withRemoteHost(coordinatorContext('http://127.0.0.1:1'), REMOTE_HOST, async origin => origin)).toBe('http://127.0.0.1:1')
+  expect(remoteHostIdOf(REMOTE_HOST)).toBe(REMOTE_HOST)
+})
+
+it('reports a remote-host target as a transport failure without the coordinator or a connected session', async () => {
+  await expect(withPeerTransport(new Context(), tmpdir(), coordinatorTarget, async () => 'x'))
+    .rejects.toThrowError(/TRANSPORT_FAILED.*needs the remote-hosts service/)
+  await expect(withPeerTransport(coordinatorContext(new Error('NOT_CONNECTED')), tmpdir(), coordinatorTarget, async () => 'x'))
+    .rejects.toThrowError(/TRANSPORT_FAILED.*not connected/)
+  await expect(withRemoteHost(coordinatorContext(), 'box', async () => 'x')).rejects.toThrowError(/CORRUPT_INSTANCE/)
+  await expect(withRemoteHost(coordinatorContext(), 'not-an-id', async () => 'x')).rejects.toThrowError(/CORRUPT_INSTANCE/)
+})
+
+it('rejects a dialing target that records no origin', async () => {
+  const originless = { ...coordinatorTarget, transport: { kind: 'direct' as const } }
+  await expect(withPeerTransport(new Context(), tmpdir(), originless, async () => 'x')).rejects.toThrowError(/CORRUPT_INSTANCE/)
 })
 
 it('resolves one stored target through its recorded transport', async () => {

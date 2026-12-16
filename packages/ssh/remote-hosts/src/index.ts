@@ -17,12 +17,12 @@ import { authentication, resolveKeySecrets, storeAuthentication } from './secret
 import { detect } from './detect.ts'
 import { detectCommand } from './platform.ts'
 import { listKeyDirectory } from './keyfiles.ts'
-import { isDeployed } from './deploy.ts'
+import { bootstrapGrant, isDeployed } from './deploy.ts'
 import { establish, HostSession, synchronize, upgrade } from './session.ts'
 import { installArtifact } from './install.ts'
 import { listSshConfigHosts } from './sshconfig.ts'
-import { absolutePath, authSecrets, connectSchema, installArtifactSchema, listKeyFilesSchema, parseHostInput, remoteHostId, RemoteHostsError, upsertSchema, verifySchema } from './validation.ts'
-import { grantName, type ActiveReverseMapping, type Config, type ConnectHostInput, type ConnectivityResult, type HostRecord, type InstalledArtifact, type InstallArtifactInput, type KeyFileListing, type KeyFilePicker, type ListKeyFilesInput, type PickKeyFileResult, type RemoteHostId, type RemoteHostsProvider, type RemoteHostState, type RemoteHostView, type SshConfigHost, type UpsertHostInput, type VerifyHostInput, type RemoteHostProgress } from './types.ts'
+import { absolutePath, authSecrets, companionNamesSchema, connectSchema, grantInputSchema, installArtifactSchema, listKeyFilesSchema, parseHostInput, remoteHostId, RemoteHostsError, upsertSchema, verifySchema } from './validation.ts'
+import { grantName, type ActiveReverseMapping, type Config, type ConnectHostInput, type ConnectivityResult, type GrantBootstrapInput, type HostRecord, type InstalledArtifact, type InstallArtifactInput, type KeyFileListing, type KeyFilePicker, type ListKeyFilesInput, type PickKeyFileResult, type RemoteHostId, type RemoteHostsProvider, type RemoteHostState, type RemoteHostView, type SshConfigHost, type UpsertHostInput, type VerifyHostInput, type RemoteHostProgress } from './types.ts'
 
 export type * from './types.ts'
 export { remoteHostId, RemoteHostsError } from './validation.ts'
@@ -54,6 +54,8 @@ export class RemoteHosts extends TypertRemoteService implements RemoteHostsProvi
   private readonly queues = new Map<RemoteHostId, Promise<unknown>>()
   private readonly connects = new Map<RemoteHostId, Promise<RemoteHostView>>()
   private readonly reconnects = new Map<RemoteHostId, Reconnect>()
+  /** Remote Grant names `grant` or `companions` registered per host; `revoke` forgets them beside the coordinator Grant. */
+  private readonly companionGrants = new Map<RemoteHostId, Set<string>>()
   private readonly lifetime = new AbortController()
   private readonly verifications = new Set<Promise<unknown>>()
   private readonly heartbeatIntervalMs: number
@@ -265,7 +267,7 @@ export class RemoteHosts extends TypertRemoteService implements RemoteHostsProvi
     })
   }
 
-  /** @param id - host whose coordinator grant the remote runtime forgets; the session ends with the grant. */
+  /** @param id - host whose coordinator and companion grants the remote runtime forgets; the session ends with them. */
   @Remote({ requiredCapability: 'harniverse.administer' })
   async revoke(id: RemoteHostId): Promise<void> {
     id = this.validate(() => remoteHostId(id))
@@ -296,7 +298,10 @@ export class RemoteHosts extends TypertRemoteService implements RemoteHostsProvi
       /* v8 ignore next -- `dial` attaches a transport before it resolves, exactly as a connected session carries one. */
       if (transport === undefined) throw new RemoteHostsError('NOT_CONNECTED')
       try {
+        // Companion Grants go first: the coordinator Grant still authenticates these requests.
+        for (const name of this.companionGrants.get(id) ?? []) await transport.rpc('revokeGrant', { name })
         await transport.rpc('revokeGrant', { name: grantName(host.id) })
+        this.companionGrants.delete(id)
       } finally {
         // The grant authenticated this very session; nothing else could use it afterwards.
         await this.close(id)
@@ -322,6 +327,50 @@ export class RemoteHosts extends TypertRemoteService implements RemoteHostsProvi
     const session = await this.reachable(id)
     if (!session.transport) throw new RemoteHostsError('NOT_CONNECTED')
     try { return await session.transport.openWebSocket(path, signal) } catch { throw new RemoteHostsError('REQUEST_FAILED') }
+  }
+
+  /** @inheritdoc */
+  async origin(id: RemoteHostId): Promise<string> {
+    const session = await this.reachable(this.validate(() => remoteHostId(id)))
+    // `establish` attaches the forward before it attaches the transport that makes a session reachable.
+    /* v8 ignore next -- a reachable session always carries its forward */
+    if (!session.forward) throw new RemoteHostsError('NOT_CONNECTED')
+    return `http://127.0.0.1:${String(session.forward.port)}`
+  }
+
+  /** @inheritdoc */
+  async grant(id: RemoteHostId, input: GrantBootstrapInput): Promise<string> {
+    const hostId = this.validate(() => remoteHostId(id))
+    const grant = this.validate(() => grantInputSchema.parse(input))
+    const session = await this.reachable(hostId)
+    // `establish` resolves all three before it attaches the transport that makes a session reachable.
+    /* v8 ignore next -- a reachable session always carries its connection, home, and release */
+    if (!session.home || !session.release) throw new RemoteHostsError('NOT_CONNECTED')
+    let grantId: string
+    try {
+      grantId = await bootstrapGrant(session.connection, this.registry.get(hostId), session.home, session.release, grant,
+        this.lifetime.signal)
+    } catch (error) {
+      // A refused or failed script carries the closed command diagnosis; a transport failure keeps its class in the log only.
+      throw this.sanitized(error, 'OPERATION_FAILED')
+    }
+    this.companionsOf(hostId).add(grant.name)
+    return grantId
+  }
+
+  /** @inheritdoc */
+  companions(id: RemoteHostId, names: readonly string[]): void {
+    const hostId = this.validate(() => remoteHostId(id))
+    for (const name of this.validate(() => companionNamesSchema.parse(names))) this.companionsOf(hostId).add(name)
+  }
+
+  private companionsOf(id: RemoteHostId): Set<string> {
+    let names = this.companionGrants.get(id)
+    if (names === undefined) {
+      names = new Set<string>()
+      this.companionGrants.set(id, names)
+    }
+    return names
   }
 
   /** Return the remote carrier identity observed by the last JSON response. */

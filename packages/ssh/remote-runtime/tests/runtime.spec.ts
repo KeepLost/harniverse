@@ -294,14 +294,21 @@ it('reports the running release and stops on an authorized shutdown request', as
   expect(runtime.status().busy).toBe(false)
 })
 
-it('forgets exactly the named coordinator grant and refuses other grant names', async () => {
+it('forgets exactly the named coordinator or peer grant and refuses other grant names', async () => {
   const { runtime, home } = await mount()
   const name = 'remote-host-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+  const peer = 'peer-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
   await expect(runtime.revokeGrant('device')).rejects.toThrow(/coordinator grant names/)
+  await expect(runtime.revokeGrant('peer-laptop')).rejects.toThrow(/coordinator grant names/)
   expect(await runtime.revokeGrant(name)).toBe(false)
-  const { publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
-  await createAuthenticationClientGrant({ name, publicKey: publicKey.export({ format: 'der', type: 'spki' }).toString('base64url'),
+  expect(await runtime.revokeGrant(peer)).toBe(false)
+  const spki = generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).publicKey.export({ format: 'der', type: 'spki' }).toString('base64url')
+  await createAuthenticationClientGrant({ name, publicKey: spki,
     capabilities: ['harniverse.observe', 'harniverse.operate', 'harniverse.administer', 'harniverse.authorize'] }, { dshHome: home })
+  // The registry requires an authorizing Grant first, exactly as the coordinator bootstraps its own before any companion.
+  await createAuthenticationClientGrant({ name: peer, publicKey: spki, capabilities: ['harniverse.peer'] }, { dshHome: home })
   expect(await runtime.revokeGrant(name)).toBe(true)
   expect(await runtime.revokeGrant(name)).toBe(false)
+  expect(await runtime.revokeGrant(peer)).toBe(true)
+  expect(await runtime.revokeGrant(peer)).toBe(false)
 })

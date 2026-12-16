@@ -71,6 +71,8 @@ export interface FixtureOptions {
   reconnectDelaysMs?: number[]
   /** Startup budget of the local coordinator; the default of a minute hides slow fixtures. */
   startupTimeoutMs?: number
+  /** Extra rows of the remote composition, and modules replacing its defaults, for compositions layered on the fixture runtime. */
+  remote?: { modules?: Record<string, object>; rows?: object[] | ((remoteHome: string) => object[]) }
 }
 
 export async function fixture(options: FixtureOptions = {}) {
@@ -103,7 +105,8 @@ export async function fixture(options: FixtureOptions = {}) {
   const artifactDigest = await artifact(join(root, 'artifacts'))
   try {
     await load(remoteCtx, remote, { credentials: Encrypted, settings: Settings, authentication: Authentication,
-      webserver: WebServer, agents: Agents, runtime: Runtime, gateway: Gateway, typert: Typert, connection: Connection }, [
+      webserver: WebServer, agents: Agents, runtime: Runtime, gateway: Gateway, typert: Typert, connection: Connection,
+      ...options.remote?.modules }, [
       { id: 'credentials', name: 'credentials', config: { dshHome: remote } },
       { id: 'settings', name: 'settings', config: { dshHome: remote, watch: false } },
       { id: 'authentication', name: 'authentication', config: { dshHome: remote, watch: false } },
@@ -112,6 +115,7 @@ export async function fixture(options: FixtureOptions = {}) {
         ...(options.ownerlessExitMs === undefined ? {} : { ownerlessExitMs: options.ownerlessExitMs }),
         ...(options.remoteRelease === undefined ? {} : { release: options.remoteRelease === 'artifact' ? artifactDigest : options.remoteRelease }) } },
       { id: 'typert', name: 'typert' }, { id: 'gateway', name: 'gateway' }, { id: 'connection', name: 'connection' },
+      ...(typeof options.remote?.rows === 'function' ? options.remote.rows(remote) : options.remote?.rows ?? []),
     ])
     const endpoint = JSON.parse(await readFile(join(remote, 'server/endpoint.json'), 'utf8')) as Endpoint
     // The fixture's remote runtime keeps running; a shutdown only makes its endpoint process look gone.

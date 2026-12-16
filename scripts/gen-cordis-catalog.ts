@@ -51,6 +51,7 @@ export { REGION_BEGIN, REGION_END }
  */
 export const SERVICE_PAGE: Record<string, string> = {
   peerHost: 'peer.md',
+  remotePeers: 'peer.md',
   peerOutbox: 'peer.md',
   agentLoop: 'core.md',
   agentDefaultModel: 'core.md',
@@ -820,6 +821,8 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   ListKeyFilesInput: 'remote host key-file listing input is owned by packages/ssh/remote-hosts/README.md',
   KeyFileListing: 'remote host key-file listing is owned by packages/ssh/remote-hosts/README.md',
   ConnectHostInput: 'remote host connection input is owned by packages/ssh/remote-hosts/README.md',
+  GrantBootstrapInput: 'the Grant a trusted consumer bootstraps is owned by packages/ssh/remote-hosts/README.md',
+  RemotePeerView: 'the remote host pairing view is owned by packages/peer/remote-peers/README.md',
   ActiveReverseMapping: 'remote reverse mapping is owned by packages/ssh/remote-hosts/README.md',
   SshConfigHost: 'one OpenSSH client host is owned by packages/ssh/remote-hosts/README.md',
   InstallArtifactInput: 'remote artifact installation input is owned by packages/ssh/remote-hosts/README.md',

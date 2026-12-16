@@ -96,6 +96,44 @@ export async function ensureInstanceIdentity(
   } catch {
     // The reader reports every unreadable shape as CORRUPT_INSTANCE; mint below.
   }
+  return await mintInstanceIdentity(home, options)
+}
+
+/**
+ * Read the home's identity, minting and persisting it only when the file is absent.
+ * A present but malformed file fails: re-minting would silently replace an identity
+ * that paired peers already pin.
+ * @param home - absolute Harness home directory.
+ * @param options - optional display-name override for a fresh mint.
+ * @returns the stored or freshly minted identity.
+ * @throws a {@link PeerError} with `CORRUPT_INSTANCE` for a present but unreadable or malformed file.
+ */
+export async function readOrMintInstanceIdentity(
+  home: string,
+  options: { displayName?: string } = {},
+): Promise<InstanceIdentity> {
+  try {
+    return await readInstanceIdentity(home)
+  } catch (error) {
+    // The reader keeps no failure cause; only a missing file distinguishes a home that never minted.
+    let absent = false
+    try {
+      await readFile(instanceIdentityPath(home))
+    } catch (probe) {
+      absent = (probe as NodeJS.ErrnoException).code === 'ENOENT'
+    }
+    if (!absent) throw error
+  }
+  return await mintInstanceIdentity(home, options)
+}
+
+/**
+ * Mint and persist one fresh identity for a home.
+ * @param home - absolute Harness home directory.
+ * @param options - optional display-name override for the fresh mint.
+ * @returns the persisted identity.
+ */
+async function mintInstanceIdentity(home: string, options: { displayName?: string }): Promise<InstanceIdentity> {
   const identity: InstanceIdentity = {
     version: 1,
     instanceId: newPeerInstanceId(),

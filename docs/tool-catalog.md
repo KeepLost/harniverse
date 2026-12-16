@@ -47,6 +47,7 @@ This table connects model-visible tool names to the plugin package and service s
 | `@deepseek-ai/dsh-tool-jobs` | `job_kill`, `job_list`, `job_output` | `ctx.tools`, `ctx.jobs`, `ctx.systemPrompt` | `tool/call`, `tool/result`, `user/message via agent.inject() for background completion notices` | - | The kind-agnostic shell/terminal background-job controller: background bash commands, PowerShell commands, and PTY sends are read, listed, and killed through the same three tools. Subagent Sessions use the separate Session/Invocation controls and never enter this registry. Loading the plugin attaches the controller that arms producers' `ctx.jobs.start()`. |
 | `@deepseek-ai/dsh-tool-todo` | `todo_write` | `ctx.tools`, `owning Agent session` | `tool/call`, `todo/write`, `tool/result` | - | todo_write is session-owned state; UIs render the latest todo/write event as a checklist. `allowParallelInProgress` is required with no default, so the catalog states its choice: `true`, whose description invites several `in_progress` items. A deployment choosing `false` receives the same tool with a description asking for exactly one active task. |
 | `@deepseek-ai/dsh-tool-peer` | `peer` | `ctx.tools`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | peer is the model-facing consumer of the pairing channel: it resolves a target the home paired, delivers the prompt through peer/delegate or peer/followup within a bounded settlement budget, and renders the settled reply naming the session id; a turn still running reports continuation guidance, and reachability stays the pairing boundary itself. |
+| `@deepseek-ai/dsh-remote-peers` | `remote_host` | `ctx.tools`, `ctx.systemPrompt`, `ctx.remotePeers` | `tool/call`, `tool/result` | - | remote_host lists the configured SSH remote hosts, connects and pairs one on demand, disconnects one, and — where the deployment enabled it — adopts an OpenSSH client alias as a new host; the pairing service owns connecting and adoption, and the tool owns the model-facing schema and narration. |
 | `@deepseek-ai/dsh-tool-workflow` | `workflow` | `ctx.tools`, `ctx.workflowEngine`, `ctx.systemPrompt`, `a calling Agent (exec.agent parents the script children)` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-tool-present` | `present` | `ctx.tools`, `ctx.fs`, `ctx.sessionProjections`, `a calling Agent (exec.agent) with an open turn and a workspace` | `tool/call`, `deliverables/presented`, `tool/result` | - | present is the deliverable declaration seam: a successful call appends deliverables/presented to the owning session, which UIs fold per turn. The schema stays fixed regardless of maxFiles; the bound only moves the execute-time acceptance range. |
 | `@deepseek-ai/dsh-tool-web` | `web_fetch`, `web_search` | `ctx.tools`, `ctx.web`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | web_search and web_fetch keep provider selection behind ctx.web so model-visible schemas stay stable across backend swaps. |
@@ -2373,9 +2374,11 @@ todo_write is session-owned state; UIs render the latest todo/write event as a c
 
 ### `peer`
 
-Run a prompt on a paired Harniverse instance — another machine this deployment is paired with — and return its settled reply. Use this when the user asks to delegate work to a paired instance by name, or to continue a delegated conversation started earlier.
+Run a prompt on another Harniverse instance — a paired instance, or an SSH remote host this deployment configured — and return its settled reply. Use this when the user asks to delegate work to a paired instance or a remote host by name, or to continue a delegated conversation started earlier.
 
-Pass `target` as the instance's display name or its instance id; an exact instance id always wins. The first call starts a fresh delegated session and returns its `sessionId`; continue that conversation by passing `session` with the next prompt. Each turn waits up to `timeoutMs` (default and maximum 120000) for settlement — a turn still running past the budget reports `running` with the `sessionId`, and the result says whether its settled reply will arrive later as a queued message in this session or whether to re-check by continuing that session with a short status prompt.
+Pass `target` as the instance's display name or its instance id, or the configured name of a remote host; an exact instance id always wins. A remote host that is not connected is connected first: its runtime is deployed and started when needed, which can take minutes on the first connection, and this instance pairs with it automatically.
+
+The first call starts a fresh delegated session and returns its `sessionId`; continue that conversation by passing `session` with the next prompt. Each turn waits up to `timeoutMs` (default and maximum 120000) for settlement — a turn still running past the budget reports `running` with the `sessionId`, and the result says whether its settled reply will arrive later as a queued message in this session or whether to re-check by continuing that session with a short status prompt.
 
 Pass `attachFiles` as absolute paths of readable files on this machine to deliver with the prompt (at most 4; a longer list fails the call); the peer's model reads them through its own attachment pipeline. Pass `fetchFiles` as paths inside the peer's delegated workspace to copy back after the turn; each lands under this home's `peer-downloads/<target>` and the reply names the local copy.
 
@@ -2387,7 +2390,7 @@ The reply mirrors what the delegated instance's model produced. Failures name th
   "properties": {
     "target": {
       "type": "string",
-      "description": "The paired instance to address: its display name or exact instance id."
+      "description": "The paired instance or remote host to address: its display name, configured host name, or exact instance id."
     },
     "prompt": {
       "type": "string",
@@ -2426,6 +2429,59 @@ The reply mirrors what the delegated instance's model produced. Failures name th
 Source: [`packages/peer/tool-peer/src/index.ts`](../packages/peer/tool-peer/src/index.ts)
 
 peer is the model-facing consumer of the pairing channel: it resolves a target the home paired, delivers the prompt through peer/delegate or peer/followup within a bounded settlement budget, and renders the settled reply naming the session id; a turn still running reports continuation guidance, and reachability stays the pairing boundary itself.
+
+<a id="deepseek-aidsh-remote-peers"></a>
+
+## `@deepseek-ai/dsh-remote-peers`
+
+### `remote_host`
+
+Manage the SSH remote hosts this deployment configured, each running its own Harniverse runtime on another machine.
+
+Pass `action` as one of:
+- `list`: every configured remote host with its connection state and whether this instance is paired with its runtime. Start here when the user names a machine and you need its configured name.
+- `connect`: bring one host's runtime up and pair this instance with it, so the `peer` tool can run prompts there under the host's name. The first connection to a machine deploys the runtime, which can take minutes. Connecting copies this instance's model settings and credentials to the remote runtime.
+- `disconnect`: close this instance's session with one host. Its runtime exits once it is idle, and an idle delegated conversation can resume after a later connect.
+- `add`: adopt one alias of this machine's OpenSSH client configuration as a new host, pinning the host key that connection presents. Available only where the deployment enabled it.
+
+Pass `host` as the remote host's configured name or its exact id for `connect` and `disconnect`. The `peer` tool connects a configured host by itself when you name it as the target, so `connect` is needed only to see deployment progress or failures first. Failures name the coordinator's reason, for example ARTIFACT_NOT_FOUND when no remote-server artifact is installed for the machine's platform.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "description": "list, connect, disconnect, or add.",
+      "enum": [
+        "list",
+        "connect",
+        "disconnect",
+        "add"
+      ]
+    },
+    "host": {
+      "type": "string",
+      "description": "Remote host to connect or disconnect: its configured name or exact id."
+    },
+    "alias": {
+      "type": "string",
+      "description": "Alias of this machine's OpenSSH client configuration to adopt as a new host."
+    },
+    "name": {
+      "type": "string",
+      "description": "Configured name for an adopted host; defaults to the alias."
+    }
+  },
+  "required": [
+    "action"
+  ]
+}
+```
+
+Source: [`packages/peer/remote-peers/src/tool.ts`](../packages/peer/remote-peers/src/tool.ts)
+
+remote_host lists the configured SSH remote hosts, connects and pairs one on demand, disconnects one, and — where the deployment enabled it — adopts an OpenSSH client alias as a new host; the pairing service owns connecting and adoption, and the tool owns the model-facing schema and narration.
 
 <a id="deepseek-aidsh-tool-workflow"></a>
 

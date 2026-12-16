@@ -855,6 +855,15 @@ importers:
       '@deepseek-ai/dsh-pwsh-local':
         specifier: workspace:*
         version: link:../packages/shell/pwsh-local
+      '@deepseek-ai/dsh-remote-hosts':
+        specifier: workspace:^
+        version: link:../packages/ssh/remote-hosts
+      '@deepseek-ai/dsh-remote-hosts-ssh':
+        specifier: workspace:^
+        version: link:../packages/ssh/remote-hosts-ssh
+      '@deepseek-ai/dsh-remote-peers':
+        specifier: workspace:^
+        version: link:../packages/peer/remote-peers
       '@deepseek-ai/dsh-repeat-tool-reminder':
         specifier: workspace:*
         version: link:../packages/guard/repeat-tool-reminder
@@ -1819,6 +1828,9 @@ importers:
       '@deepseek-ai/dsh-pwsh-sandbox':
         specifier: workspace:^
         version: link:../../shell/pwsh-sandbox
+      '@deepseek-ai/dsh-remote-peers':
+        specifier: workspace:^
+        version: link:../../peer/remote-peers
       '@deepseek-ai/dsh-repeat-tool-reminder':
         specifier: workspace:^
         version: link:../../guard/repeat-tool-reminder
@@ -2552,6 +2564,9 @@ importers:
       '@deepseek-ai/dsh-remote-hosts-ssh':
         specifier: workspace:^
         version: link:../../ssh/remote-hosts-ssh
+      '@deepseek-ai/dsh-remote-peers':
+        specifier: workspace:^
+        version: link:../../peer/remote-peers
       '@deepseek-ai/dsh-sandbox-local':
         specifier: workspace:^
         version: link:../../sandbox/sandbox-local
@@ -7088,6 +7103,15 @@ importers:
 
   packages/examples/acp-demo:
     dependencies:
+      '@deepseek-ai/dsh-remote-hosts':
+        specifier: workspace:^
+        version: link:../../ssh/remote-hosts
+      '@deepseek-ai/dsh-remote-hosts-ssh':
+        specifier: workspace:^
+        version: link:../../ssh/remote-hosts-ssh
+      '@deepseek-ai/dsh-remote-peers':
+        specifier: workspace:^
+        version: link:../../peer/remote-peers
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -9724,6 +9748,40 @@ importers:
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
 
+  packages/peer/remote-peers:
+    dependencies:
+      '@deepseek-ai/dsh-home-paths':
+        specifier: workspace:^
+        version: link:../../util/home-paths
+      '@deepseek-ai/dsh-peer-client':
+        specifier: workspace:^
+        version: link:../peer-client
+      '@deepseek-ai/dsh-peer-protocol':
+        specifier: workspace:^
+        version: link:../peer-protocol
+      '@deepseek-ai/dsh-remote-hosts':
+        specifier: workspace:^
+        version: link:../../ssh/remote-hosts
+      '@deepseek-ai/dsh-tools':
+        specifier: workspace:^
+        version: link:../../core/tools
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-invariants':
+        specifier: workspace:^
+        version: link:../../runtime-diagnostics/invariants
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:^
+        version: link:../../llm/llm
+      '@deepseek-ai/dsh-system-prompt':
+        specifier: workspace:^
+        version: link:../../core/system-prompt
+
   packages/peer/tool-peer:
     dependencies:
       '@deepseek-ai/dsh-home-paths':
@@ -9751,6 +9809,9 @@ importers:
       '@deepseek-ai/dsh-peer-outbox':
         specifier: workspace:^
         version: link:../peer-outbox
+      '@deepseek-ai/dsh-remote-peers':
+        specifier: workspace:^
+        version: link:../remote-peers
       '@deepseek-ai/dsh-system-prompt':
         specifier: workspace:^
         version: link:../../core/system-prompt

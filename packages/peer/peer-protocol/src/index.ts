@@ -41,5 +41,6 @@ export {
   instanceIdentityPath,
   parseInstanceIdentity,
   readInstanceIdentity,
+  readOrMintInstanceIdentity,
   writeInstanceIdentity,
 } from './instance.ts'

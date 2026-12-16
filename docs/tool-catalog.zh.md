@@ -49,6 +49,7 @@
 | `@deepseek-ai/dsh-tool-jobs` | `job_kill`、`job_list`、`job_output` | `ctx.tools`、`ctx.jobs`、`ctx.systemPrompt` | `tool/call`、`tool/result`、`user/message via agent.inject() for background completion notices` | - | 与任务种类无关的 shell/终端后台 job 控制器：后台 bash 命令、PowerShell 命令和 PTY 发送通过相同的 3 个工具读取、列出和终止。Subagent Session 使用独立的 Session/Invocation 控制，不进入此注册表。加载该插件会挂接控制器，从而启用生产方的 `ctx.jobs.start()`。 |
 | `@deepseek-ai/dsh-tool-todo` | `todo_write` | `ctx.tools`、`owning Agent session` | `tool/call`、`todo/write`、`tool/result` | - | todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为检查清单。`allowParallelInProgress` 是没有默认值的必填项，因此本目录明确选择 `true`，对应描述允许同时存在多个 `in_progress` 项。选择 `false` 的部署会获得同一工具，但描述会要求只能有 1 个活动任务。 |
 | `@deepseek-ai/dsh-tool-peer` | `peer` | `ctx.tools`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | peer 是配对通道面向模型的消费方：它解析 home 已配对的目标，在有界结算预算内经 peer/delegate 或 peer/followup 投递提示词，并渲染点名 session id 的结算回复；仍在运行的回合返回续查引导，可达性始终以配对边界本身为准。 |
+| `@deepseek-ai/dsh-remote-peers` | `remote_host` | `ctx.tools`、`ctx.systemPrompt`、`ctx.remotePeers` | `tool/call`、`tool/result` | - | remote_host lists the configured SSH remote hosts, connects and pairs one on demand, disconnects one, and — where the deployment enabled it — adopts an OpenSSH client alias as a new host; the pairing service owns connecting and adoption, and the tool owns the model-facing schema and narration. |
 | `@deepseek-ai/dsh-tool-workflow` | `workflow` | `ctx.tools`、`ctx.workflowEngine`、`ctx.systemPrompt`、`a calling Agent (exec.agent parents the script children)` | `tool/call`、`tool/result` | - | - |
 | `@deepseek-ai/dsh-tool-present` | `present` | `ctx.tools`、`ctx.fs`、`ctx.sessionProjections`、`a calling Agent (exec.agent) with an open turn and a workspace` | `tool/call`、`deliverables/presented`、`tool/result` | - | present 是交付物声明 seam：调用成功会向所属会话追加 deliverables/presented，由 UI 按轮折叠。schema 不随 maxFiles 变化；该上限只移动 execute 时的接受范围。 |
 | `@deepseek-ai/dsh-tool-web` | `web_fetch`、`web_search` | `ctx.tools`、`ctx.web`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | web_search 和 web_fetch 将提供方选择置于 ctx.web 之后，使模型可见 schema 在更换后端时保持稳定。 |
@@ -2378,9 +2379,11 @@ todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为
 
 ### `peer`
 
-在与本部署已配对的 Harniverse 实例——另一台机器——上运行一条提示词并返回其结算回复。当用户按名称要求把工作委派到已配对实例,或要续聊先前开始的委派对话时使用。
+在另一台 Harniverse 实例——已配对的实例,或本部署配置的 SSH 远程主机——上运行一条提示词并返回其结算回复。当用户按名称要求把工作委派到已配对实例或远程主机,或要续聊先前开始的委派对话时使用。
 
-把 `target` 作为实例的显示名或精确 instance id 传入；精确 instance id 优先于歧义名。首次调用会开启一个新的委派会话并返回其 `sessionId`；之后传 `session` 和下一条提示词即可继续那段对话。每一轮最多等待 `timeoutMs`（默认值与上限都是 120000）以等待结算——超过预算仍在运行的回合会返回 `running` 和 `sessionId`，并说明它的结算回复稍后会作为排队消息到达本会话，还是需要用一条简短的状态提示词续聊该会话来重新查看。
+把 `target` 作为实例的显示名或精确 instance id、或远程主机的配置名称传入；精确 instance id 优先于歧义名。尚未连接的远程主机会先被连接：需要时部署并启动其运行时(首次连接可能耗时数分钟),本实例随之自动与其配对。
+
+首次调用会开启一个新的委派会话并返回其 `sessionId`；之后传 `session` 和下一条提示词即可继续那段对话。每一轮最多等待 `timeoutMs`（默认值与上限都是 120000）以等待结算——超过预算仍在运行的回合会返回 `running` 和 `sessionId`，并说明它的结算回复稍后会作为排队消息到达本会话，还是需要用一条简短的状态提示词续聊该会话来重新查看。
 
 把 `attachFiles` 写成本机上可读文件的绝对路径,随提示词一并投递(至多 4 个;更长的列表会使调用失败);对端的模型通过它自己的附件管道读取这些文件。把 `fetchFiles` 写成对端委派工作区内的路径,回合结束后复制回来;每个文件落在本 home 的 `peer-downloads/<target>` 下,回复里会点名本地副本。
 
@@ -2392,7 +2395,7 @@ todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为
   "properties": {
     "target": {
       "type": "string",
-      "description": "The paired instance to address: its display name or exact instance id."
+      "description": "The paired instance or remote host to address: its display name, configured host name, or exact instance id."
     },
     "prompt": {
       "type": "string",
@@ -2431,6 +2434,59 @@ todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为
 来源:[`packages/peer/tool-peer/src/index.ts`](../packages/peer/tool-peer/src/index.ts)
 
 peer is the model-facing consumer of the pairing channel: it resolves a target the home paired, delivers the prompt through peer/delegate or peer/followup within a bounded settlement budget, and renders the settled reply naming the session id; a turn still running reports continuation guidance, and reachability stays the pairing boundary itself.
+
+<a id="deepseek-aidsh-remote-peers"></a>
+
+## `@deepseek-ai/dsh-remote-peers`
+
+### `remote_host`
+
+管理本部署配置的 SSH 远程主机,每台都在另一台机器上运行自己的 Harniverse 运行时。
+
+把 `action` 作为下列之一传入：
+- `list`：每台已配置的远程主机及其连接状态,以及本实例是否与其运行时配对。当你需要某台机器的配置名称时从这里开始。
+- `connect`：启动一台主机的运行时并让本实例与其配对,这样 `peer` 工具就能以该主机的名称在其上运行提示词。首次连接某台机器会部署运行时,可能耗时数分钟。连接会把本实例的模型设置与凭据复制到远程运行时。
+- `disconnect`：关闭本实例与某台主机的会话。其运行时在空闲后退出,空闲的委派对话可以在之后重新连接后续聊。
+- `add`：把本机 OpenSSH 客户端配置里的一条别名采用为新主机,固定该连接出示的主机密钥。仅在部署启用了它的地方可用。
+
+把 `host` 作为远程主机的配置名称或精确 id 传给 `connect` 与 `disconnect`。当你把已配置的主机作为目标点名时,`peer` 工具会自行连接它,因此只有要先查看部署进度或失败时才需要 `connect`。失败会点名协调器的原因,例如机器平台没有安装 remote-server 制品时的 ARTIFACT_NOT_FOUND。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "description": "list, connect, disconnect, or add.",
+      "enum": [
+        "list",
+        "connect",
+        "disconnect",
+        "add"
+      ]
+    },
+    "host": {
+      "type": "string",
+      "description": "Remote host to connect or disconnect: its configured name or exact id."
+    },
+    "alias": {
+      "type": "string",
+      "description": "Alias of this machine's OpenSSH client configuration to adopt as a new host."
+    },
+    "name": {
+      "type": "string",
+      "description": "Configured name for an adopted host; defaults to the alias."
+    }
+  },
+  "required": [
+    "action"
+  ]
+}
+```
+
+Source: [`packages/peer/remote-peers/src/tool.ts`](../packages/peer/remote-peers/src/tool.ts)
+
+remote_host lists the configured SSH remote hosts, connects and pairs one on demand, disconnects one, and — where the deployment enabled it — adopts an OpenSSH client alias as a new host; the pairing service owns connecting and adoption, and the tool owns the model-facing schema and narration.
 
 <a id="deepseek-aidsh-tool-workflow"></a>
 

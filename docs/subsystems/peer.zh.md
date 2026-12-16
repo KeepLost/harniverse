@@ -31,8 +31,8 @@ interface PeerRecord {
   surface: PeerSurface
   /** Complete desired surface parked by a peer request that widens any field; owner approval commits it. */
   pendingSurface?: PeerSurface
-  /** How the peer was admitted; the shipped flow is always the invitation token. */
-  pairedVia: 'invitation'
+  /** How the accepting instance admitted the peer at its first hello. */
+  pairedVia: PeerAdmission
   status: 'active' | 'revoked'
   /** Base64url SPKI pinned at the first proof-bearing hello; absent only in pre-proof records. */
   identityPublicKey?: string
@@ -92,6 +92,43 @@ interface PeerRunResult {
 
 `peer/hello` Remote 携带发起方的自我声明身份并返回目标身份;两侧都校验共享边界(展示名 1–64 个非控制字符,platform/arch/version 字符串有界),并以[peer 词汇表](../../packages/peer/peer-protocol)的封闭错误码拒绝。
 
+```ts type-equiv
+/** How the accepting instance admitted one initiator. */
+type PeerAdmission = 'invitation' | 'coordinator'
+```
+
+```ts type-equiv
+/** Transport the initiator uses to reach the endpoint. */
+type PeerTransport =
+  | { kind: 'direct' }
+  | { kind: 'ssh'; /** Name of the initiator-side remote-hosts record that dials and forwards. */ host: string }
+  | {
+    /** The connected coordinator session of a remote-hosts record carries every call; an offline host reports a transport failure. */
+    kind: 'remote-host'
+    /** Identity of the initiator-side remote-hosts record whose runtime is the target. */
+    host: string
+  }
+```
+
+```ts type-equiv
+/** Pairing target persisted by the initiating instance. */
+interface PeerTarget {
+  targetInstanceId: PeerInstanceId
+  displayName: string
+  /** Origin the transport dials; absent for a remote-host target, whose coordinator session supplies it. */
+  endpoint?: PeerEndpoint
+  transport: PeerTransport
+  /** Grant name convention `peer-<instanceId>` on the target. */
+  grantName: string
+  grantId: string
+  tlsFingerprint?: string
+  status: 'active' | 'revoked'
+  addedAt: string
+}
+```
+
+接受方记录它在首次 hello 时看到的准入方式,既有记录予以保留:发起方的 remote-hosts 协调器引导其 Grant 时,hello 可声明 `pairedVia: 'coordinator'`;尚无身份的家在这次首次 hello 时铸造身份。
+
 ## 委派
 
 `peer/delegate`、`peer/followup` 与 `peer/sessions` 在接受方实例上为已配对的发起方运行真实会话。每个请求都携带由钉住身份密钥签名、带时间窗的请求证明；host 先由证明解析调用方记录、再检查对应的 surface 字段，因此 peer 只能触达自己的会话。`peer/delegate` 组建一个 `origin: 'peer'` 会话，工作目录解析在 `peer-work/<instanceId>/` 之下（仅允许相对路径），并把提示词经 agent 收件箱投递；结算从会话自身的事件窗口观察，返回拼接的助手文本与结束原因，超预算则返回 `state: 'running'`。`peer/followup` 以同样方式投递下一个 FIFO 回合，agent 不在位时冷恢复会话；`peer/sessions` 列出调用方的注册表条目及推导的 `running`/`idle`/`ended` 状态。`origin: 'peer'` 的会话不出现在任何面向用户的会话列表里，只能经 peer Remote 触达。
@@ -104,6 +141,10 @@ interface PeerRunResult {
 `peer/result` 是只读的结算伴侣:它从活跃会话日志——冷会话则从持久化事件——重新推导一个已拥有轮次的终态、回复与结束原因,不投递新提示,回合仍未结算时回答 `state: 'running'`。它门控在 `list` surface 上,存在的意义是让结算读取永远不需要一次多余的模型回合。`peer/cancel`(`delegate` 面)补上发起方的取消闭环:以 user 原因中止一个自有且常驻会话的当前回合并返回其终态——空闲会话原样报告最新声明的结算,无常驻 agent 的会话应答 `SESSION_NOT_FOUND`,取消因此从不捏造工作。
 
 现在每份请求证明都携带一枚被签名覆盖的单次 nonce:宿主在首次使用时消费该 nonce,并拒绝偏差窗口内的任何重放,关上了纯时间窗证明留下的 ±90 秒抓包重放窗。
+
+## 经协调器配对的远程主机
+
+由 [remote-hosts 协调器](../../packages/ssh/remote-hosts/README.md)部署的 SSH 远程主机自带 Harniverse 运行时,该运行时无需邀请即可作为委派目标。[dsh-remote-peers](../../packages/peer/remote-peers/README.md)(`ctx.remotePeers`)按需连接已配置的主机,经协调器的已验证 Node 通道在运行时上引导本 home 的 peer Grant(即邀请流程本会产生的 `peer-<instanceId>` 名称与 `harniverse.peer` 能力),经协调器的转发完成常规的 challenge/hello 交换,并把该运行时记为以主机名命名的 `remote-host` 目标。对这类目标的调用拨号已连接的协调器会话,由它提供 origin,因此运行时换端口重启也无需重新配对。[peer 工具](../../packages/peer/tool-peer/README.md)可在任何配对存在之前按名称寻址已配置的主机,agent preset 从该服务的包里挂载的 `remote_host` 工具则列出、连接、断开这些主机,并在启用时采用主机。该服务按调用解析协调器,因此挂载工具的 preset 从不需要等待它。协调器的 `revoke` 在忘记自身授权的同时忘记它引导的 peer Grant。
 
 ## 结算台账
 
@@ -271,7 +312,7 @@ async removePeer(instanceId: PeerInstanceId): Promise<PeerRecord>
 @Remote({ requiredCapability: 'harniverse.administer' }) async audit(input: { instanceId: PeerInstanceId }): Promise<{ sessions: PeerSessionSummary[] }>
 ```
 
-Source: [`packages/peer/peer-host/src/index.ts:69`](../../packages/peer/peer-host/src/index.ts)
+Source: [`packages/peer/peer-host/src/index.ts:70`](../../packages/peer/peer-host/src/index.ts)
 
 <a id="ctxpeeroutbox--peeroutbox"></a>
 
@@ -296,6 +337,57 @@ async track(input: PeerOutboxTrackInput): Promise<PeerOutboxEntry>
 ```
 
 Source: [`packages/peer/peer-outbox/src/index.ts:60`](../../packages/peer/peer-outbox/src/index.ts)
+
+<a id="ctxremotepeers--remotepeersprovider"></a>
+
+### `ctx.remotePeers` — `RemotePeersProvider`
+
+Pairs this home with the runtimes of remote-hosts records. Consumed by the `peer` tool and by the `remote_host` tool.
+
+```ts cordis-catalog
+/**
+ * List every configured remote host with its connection state and pairing.
+ * @returns secret-free views of all remote-hosts records.
+ */
+list(): Promise<RemotePeerView[]>
+
+/**
+ * Connect one remote host on demand, pair this home with its runtime, and return the paired target.
+ * @param selector - remote-hosts record name or exact identity.
+ * @returns the active target record addressed as that host.
+ */
+resolve(selector: string): Promise<PeerTarget>
+
+/**
+ * Connect one remote host on demand, pair this home with its runtime, and report the connected host.
+ * @param selector - remote-hosts record name or exact identity.
+ * @returns the connected host's view, carrying the paired runtime identity.
+ */
+connect(selector: string): Promise<RemotePeerView>
+
+/**
+ * Close this home's coordinator session with one remote host; its runtime exits once idle.
+ * @param selector - remote-hosts record name or exact identity.
+ * @returns the host's resulting view.
+ */
+disconnect(selector: string): Promise<RemotePeerView>
+
+/**
+ * List the concrete aliases of the operator's OpenSSH client configuration.
+ * @returns resolved aliases sorted by name; empty when the file does not exist.
+ */
+aliases(): Promise<SshConfigHost[]>
+
+/**
+ * Adopt one OpenSSH client alias as a new remote-hosts record; requires `allowAdopt`.
+ * @param alias - concrete `Host` alias of the client configuration.
+ * @param name - record name; defaults to the alias.
+ * @returns the adopted host's view.
+ */
+adopt(alias: string, name?: string): Promise<RemotePeerView>
+```
+
+Source: [`packages/peer/remote-peers/src/types.ts:36`](../../packages/peer/remote-peers/src/types.ts)
 
 <a id="peer-events"></a>
 

@@ -52,8 +52,8 @@ declare module '@deepseek-ai/cordis' {
 /** Fixed lower bound for the watchdog tick; the effective tick is `ownerlessExitMs / 5`. */
 const OWNERLESS_TICK_FLOOR_MS = 50
 const RELEASE_DIGEST = /^[0-9a-f]{64}$/u
-/** Grant names the remote-hosts coordinator derives from its local host identities. */
-const COORDINATOR_GRANT = /^remote-host-[0-9a-f-]{36}$/u
+/** Grant names a coordinator derives from its local host identities, and the peer Grants it bootstraps beside them. */
+const COORDINATOR_GRANT = /^(?:remote-host|peer)-[0-9a-f-]{36}$/u
 
 /** Remote control provider. Browser and SSH connections never own its decrypted lifetime. */
 export class RemoteRuntime extends TypertRemoteService {
@@ -120,7 +120,7 @@ export class RemoteRuntime extends TypertRemoteService {
   }
 
   /** Forget one coordinator grant of this home, so its holder can no longer authenticate here.
-   * @param name - deterministic `remote-host-<id>` grant name.
+   * @param name - deterministic `remote-host-<id>` coordinator grant name, or the `peer-<instanceId>` name of a grant it bootstrapped.
    * @returns whether a grant existed and was revoked.
    */
   @Remote({ requiredCapability: 'harniverse.administer' })

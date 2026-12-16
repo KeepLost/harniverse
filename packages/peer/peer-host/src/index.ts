@@ -13,7 +13,7 @@ import {
   isDisplayName,
   peerHelloMessage,
   peerInstanceId,
-  readInstanceIdentity,
+  readOrMintInstanceIdentity,
   verifyPeerRequestProof,
   verifyPeerSignature,
 } from '@deepseek-ai/dsh-peer-protocol'
@@ -21,6 +21,7 @@ import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typer
 import z from '@deepseek-ai/schemastery'
 import type { PeerAdminView, PeerHostConfig } from './types.ts'
 import type {
+  PeerAdmission,
   PeerCancelRequest,
   PeerDelegateRequest,
   PeerDownloadRequest,
@@ -192,8 +193,8 @@ export class PeerHost extends TypertRemoteService {
   async hello(request: PeerHelloRequest): Promise<PeerHello> {
     return await this.remote(async () => {
       assertPairableWorld()
-      const input = validateHello(request)
-      const self = await readInstanceIdentity(this.home)
+      const { identity: input, pairedVia } = validateHello(request)
+      const self = await readOrMintInstanceIdentity(this.home)
       const peers = await readPeerStore(this.home)
       const now = new Date().toISOString()
       const existing = findPeer(peers, input.instanceId)
@@ -212,7 +213,7 @@ export class PeerHost extends TypertRemoteService {
         arch: input.arch,
         version: input.version,
         surface: existing?.surface ?? { ...FULL_PEER_SURFACE },
-        pairedVia: 'invitation',
+        pairedVia: existing?.pairedVia ?? pairedVia,
         status: 'active',
         identityPublicKey: pinned ?? request.proof.publicKey,
         firstSeenAt: existing?.firstSeenAt ?? now,
@@ -760,15 +761,18 @@ function decodeCanonicalBase64(data: string): Uint8Array {
 
 /** Validate one hello request against the shared bounds.
  * @param value - untrusted wire value.
- * @returns the validated identity.
+ * @returns the validated identity and the admission channel it declares for a first hello.
  */
-function validateHello(value: unknown): PeerHelloInput {
+function validateHello(value: unknown): { identity: PeerHelloInput; pairedVia: PeerAdmission } {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new PeerError('INVALID_HELLO')
   const envelope = value as Record<string, unknown>
-  if (Object.keys(envelope).length !== 3 || typeof envelope.challenge !== 'string'
+  const keys = Object.keys(envelope)
+  // The fourth key, when present, is the declared admission channel of a first hello.
+  if ((keys.length !== 3 && keys.length !== 4) || typeof envelope.challenge !== 'string'
     || envelope.challenge.length === 0 || envelope.challenge.length > 128
     || typeof envelope.identity !== 'object' || envelope.identity === null || Array.isArray(envelope.identity)
-    || typeof envelope.proof !== 'object' || envelope.proof === null || Array.isArray(envelope.proof)) {
+    || typeof envelope.proof !== 'object' || envelope.proof === null || Array.isArray(envelope.proof)
+    || (keys.length === 4 && envelope.pairedVia !== 'coordinator')) {
     throw new PeerError('INVALID_HELLO')
   }
   const proof = envelope.proof as Record<string, unknown>
@@ -777,8 +781,8 @@ function validateHello(value: unknown): PeerHelloInput {
     throw new PeerError('INVALID_HELLO')
   }
   const record = envelope.identity as Record<string, unknown>
-  const keys = ['instanceId', 'displayName', 'platform', 'arch', 'version']
-  if (keys.length !== Object.keys(record).length || keys.some(key => !(key in record))) throw new PeerError('INVALID_HELLO')
+  const identityKeys = ['instanceId', 'displayName', 'platform', 'arch', 'version']
+  if (identityKeys.length !== Object.keys(record).length || identityKeys.some(key => !(key in record))) throw new PeerError('INVALID_HELLO')
   if (typeof record.instanceId !== 'string') throw new PeerError('INVALID_HELLO')
   peerInstanceId(record.instanceId)
   if (!isDisplayName(record.displayName)) throw new PeerError('INVALID_HELLO')
@@ -787,7 +791,7 @@ function validateHello(value: unknown): PeerHelloInput {
     || typeof record.version !== 'string' || record.version.length === 0 || record.version.length > 32) {
     throw new PeerError('INVALID_HELLO')
   }
-  return record as unknown as PeerHelloInput
+  return { identity: record as unknown as PeerHelloInput, pairedVia: keys.length === 4 ? 'coordinator' : 'invitation' }
 }
 
 export default PeerHost

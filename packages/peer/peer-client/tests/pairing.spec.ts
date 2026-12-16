@@ -14,14 +14,16 @@ import {
   listAuthenticationGrants,
 } from '@deepseek-ai/dsh-authentication-local'
 import {
+  PEER_CAPABILITY,
   PeerError,
   encodePeerInvite,
   ensureInstanceIdentity,
+  peerGrantName,
   peerInstanceId,
 } from '@deepseek-ai/dsh-peer-protocol'
-import type { PeerInvitePayload } from '@deepseek-ai/dsh-peer-protocol'
+import type { PeerInvitePayload, PeerRecord } from '@deepseek-ai/dsh-peer-protocol'
 import * as PeerHost from '@deepseek-ai/dsh-peer-host'
-import { ensurePeerIdentityKey, pairWithPeer, readPeerTargets } from '../src/index.ts'
+import { ensurePeerIdentityKey, pairWithGrant, pairWithPeer, readPeerTargets } from '../src/index.ts'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -125,6 +127,74 @@ it('re-pairs over an existing target record and keeps exactly one entry', async 
   await pairWithPeer({ invite: await target.invite(), home: initiatorHome, origin: target.origin })
   await pairWithPeer({ invite: await target.invite(), home: initiatorHome, origin: target.origin })
   expect(await readPeerTargets(initiatorHome)).toHaveLength(1)
+})
+
+/** Identity of the initiator-side remote-hosts record a Grant-admitted target names. */
+const REMOTE_HOST = '84fbdabb-7814-4d13-a19a-5afeb7b1eb50'
+
+/** Boot one peer Grant on the serving target for a fresh initiator home, as its coordinator would. */
+async function bootstrapped(target: Serving) {
+  const home = await temporary('peer-initiator-')
+  const identity = await ensureInstanceIdentity(home)
+  const key = await ensurePeerIdentityKey(home)
+  const grant = await createAuthenticationClientGrant({
+    name: peerGrantName(identity.instanceId), publicKey: key.publicKey, capabilities: [PEER_CAPABILITY],
+  }, { dshHome: target.home })
+  return {
+    home,
+    identity,
+    admit: (instanceId = target.identity.instanceId) => pairWithGrant({
+      instanceId, displayName: 'Build workstation', grantName: grant.name, grantId: grant.id,
+      home, origin: target.origin, transport: { kind: 'remote-host', host: REMOTE_HOST },
+    }),
+  }
+}
+
+/** Read the accepting target's stored peer records; a home that admitted nobody has none. */
+async function recordsOf(home: string): Promise<PeerRecord[]> {
+  const text = await readFile(join(home, 'peers.json'), 'utf8').catch(() => '{"peers":[]}')
+  const parsed: unknown = JSON.parse(text)
+  return (parsed as { peers: PeerRecord[] }).peers
+}
+
+it('pairs through a bootstrapped Grant as a coordinator-admitted remote-host target', async () => {
+  const target = await serving()
+  const initiator = await bootstrapped(target)
+  const result = await initiator.admit()
+  expect(result.hello.instanceId).toBe(target.identity.instanceId)
+  expect(result.hello.surface).toEqual({ delegate: true, message: true, list: true, artifacts: true })
+  expect(result.target).toEqual({
+    targetInstanceId: target.identity.instanceId, displayName: 'Build workstation',
+    transport: { kind: 'remote-host', host: REMOTE_HOST }, grantName: peerGrantName(initiator.identity.instanceId),
+    grantId: result.grantId, status: 'active', addedAt: result.target.addedAt,
+  })
+  expect(result.target.addedAt).toEqual(expect.any(String))
+  expect(await readPeerTargets(initiator.home)).toEqual([result.target])
+  const [record] = await recordsOf(target.home)
+  expect(record).toMatchObject({ instanceId: initiator.identity.instanceId, pairedVia: 'coordinator', status: 'active' })
+})
+
+it('keeps the admission an invitation pairing recorded when a coordinator-admitted hello follows it', async () => {
+  const target = await serving()
+  const home = await temporary('peer-initiator-')
+  const invited = await pairWithPeer({ invite: await target.invite(), home, origin: target.origin })
+  const firstSeenAt = (await recordsOf(target.home))[0]!.firstSeenAt
+  const result = await pairWithGrant({
+    instanceId: target.identity.instanceId, displayName: 'Build workstation',
+    grantName: invited.target.grantName, grantId: invited.grantId,
+    home, origin: target.origin, transport: { kind: 'remote-host', host: REMOTE_HOST },
+  })
+  expect(result.target.addedAt).toBe(invited.target.addedAt)
+  expect((await recordsOf(target.home))[0]).toMatchObject({ pairedVia: 'invitation', firstSeenAt })
+  expect(await readPeerTargets(home)).toEqual([result.target])
+})
+
+it('rejects a Grant-admitted hello whose readback names another instance and records no target', async () => {
+  const target = await serving()
+  const initiator = await bootstrapped(target)
+  await expect(initiator.admit(peerInstanceId('99999999-1111-4222-8333-444455556666')))
+    .rejects.toThrowError(/IDENTITY_MISMATCH/)
+  expect(await readPeerTargets(initiator.home)).toEqual([])
 })
 
 it('rejects a spent invitation with the closed redeem reason', async () => {
@@ -339,6 +409,6 @@ it('records a pinned target through a completed HTTPS pairing', async () => {
   const pinnedInvite = { ...invite, endpoint: { origin }, tlsFingerprint: pin }
   const result = await pairWithPeer({ invite: pinnedInvite, home: initiatorHome, origin, fetch: fetchImpl, timeoutMs: 5000 })
   expect(result.target.tlsFingerprint).toBe(pin)
-  expect(result.target.endpoint.origin).toBe(origin)
+  expect(result.target.endpoint?.origin).toBe(origin)
   expect(result.grantId).toBe('grant-9')
 })

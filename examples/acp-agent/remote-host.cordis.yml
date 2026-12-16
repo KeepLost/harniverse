@@ -1,0 +1,40 @@
+# Add the SSH remote-host coordinator and its pairing service, which registers
+# the remote_host tool, to the real ACP composition. The ACP server waits for
+# the service, so every session sees the tool. No host is configured and the
+# model is told not to call it; the scenario pins the assembled request schema
+# without reaching any remote machine.
+- id: base
+  name: '@deepseek-ai/cordis-plugin-include'
+  config:
+    path: ./cordis.yml
+    patches:
+      - id: acp-agent
+        name: '@deepseek-ai/dsh-acp-demo'
+        # The ACP server accepts a session only once the pairing service, and
+        # with it the remote_host tool it registers here, is available.
+        inject: [remotePeers]
+      - insert:
+          - id: credentials
+            name: '@deepseek-ai/dsh-credentials-local'
+            config:
+              dshHome: !!js process.cwd() + '/.dsh'
+              watch: false
+          - id: settings
+            name: '@deepseek-ai/dsh-settings-file'
+            config:
+              dshHome: !!js process.cwd() + '/.dsh'
+              watch: false
+          - id: remote-hosts-ssh
+            name: '@deepseek-ai/dsh-remote-hosts-ssh'
+          - id: remote-hosts
+            name: '@deepseek-ai/dsh-remote-hosts'
+            inject: [remoteHostSsh, credentials, settings]
+            config:
+              dshHome: !!js process.cwd() + '/.dsh'
+              artifactsRoot: !!js process.cwd() + '/.artifacts'
+          - id: remote-peers
+            name: '@deepseek-ai/dsh-remote-peers'
+            config:
+              dshHome: !!js process.cwd() + '/.dsh'
+              # This composition has no agent presets to mount the tool row.
+              registerTool: true

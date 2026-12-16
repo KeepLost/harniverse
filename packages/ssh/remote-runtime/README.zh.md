@@ -19,7 +19,7 @@
 
 `key` 是加密提供者要求的 32 字节随机密钥，采用无填充的规范 base64url 编码。凭据快照类型为 `Record<string, string>`，替换会删除未包含的引用；`{}` 删除全部引用。设置使用现有 Session `JsonValue` 类型，而不是 `unknown`，因此 Typert 能生成严格的递归 JSON schema。先解锁，再替换凭据并同步设置；两项同步均成功后才开始 Agent 工作。远端存储是当前连接协调方的镜像而非独占租约：重复当前密钥为 no-op，换密钥即接管——旧镜像被丢弃，由调用方的完整快照重建——因此崩溃协调方的后继者总能登入。
 
-`status().busy` 在任何存活 Agent 正在运行回合、持有待处理输入，或其终端存在所有者活动时为真；`release` 回显 `Config.release`，即组合应用声明的当前运行 release 的摘要。`shutdown()` 在响应发出后发出 `remote-runtime/shutdown`；停止的含义由组合应用负责。`revokeGrant(name)` 通过认证注册表吊销协调器授权 `remote-host-<uuid>` 并返回该授权是否存在；其他名称一律拒绝。该请求经由这条授权本身认证的会话发出，因此调用方随后结束该会话。
+`status().busy` 在任何存活 Agent 正在运行回合、持有待处理输入，或其终端存在所有者活动时为真；`release` 回显 `Config.release`，即组合应用声明的当前运行 release 的摘要。`shutdown()` 在响应发出后发出 `remote-runtime/shutdown`；停止的含义由组合应用负责。`revokeGrant(name)` 通过认证注册表吊销一条协调器授权 `remote-host-<uuid>` 或协调器引导的一条 peer Grant `peer-<uuid>`，并返回该授权是否存在；其他名称一律拒绝。该请求经由这条授权本身认证的会话发出，因此调用方随后结束该会话。
 
 `assertUnlocked(): void` 是同进程消费者可调用的实际准入检查，在锁定或已释放时抛错，不等待重连。插件通过 `ctx.agents.registerAdmission()` 注册该检查，卸载插件会移除策略。新建、恢复和分叉均受驱动的准入检查约束。浏览器或 SSH 连接断开不会锁定凭据或释放 Agent。加密提供者在自身释放时擦除密钥；即使已有加密文件，新进程仍从锁定状态启动。
 

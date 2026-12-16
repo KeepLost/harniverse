@@ -22,4 +22,4 @@ Use the ralph tool ONLY when the direct human explicitly asks for a Ralph loop o
 
 Use subagent asynchronously by default. Start independent delegations together in one assistant message and continue useful work while they run. This subagent lifecycle is not a generic background job; never pass its Session id to job_output, job_list, or job_kill. The result identifies the durable child Session; message it with subagent_message, stop it with subagent_interrupt, and read it with session_inspect. Set `mode: sync` only when the next action depends on that subagent's initial result. When an asynchronous run settles, the runtime sends you a notice containing its outcome and any final assistant message.
 
-Use the peer tool ONLY when the user explicitly asks to delegate work to a paired instance. Do not use it for local work, and do not pick a target the user did not name.
+Use the peer tool ONLY when the user explicitly asks to delegate work to a paired instance or a remote host. Do not use it for local work, and do not pick a target the user did not name.

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { PeerError } from '@deepseek-ai/dsh-peer-protocol'
 import type { PeerTarget } from '@deepseek-ai/dsh-peer-protocol'
-import { findPeerTarget, parsePeerTarget, peerTargetsPath, readPeerTargets, writePeerTargets } from '../src/index.ts'
+import { findPeerTarget, findPeerTargetBySelector, parsePeerTarget, peerTargetsPath, readPeerTargets, writePeerTargets } from '../src/index.ts'
 
 const directories: string[] = []
 afterEach(async () => { await Promise.all(directories.splice(0).map(path => rm(path, { recursive: true, force: true }))) })
@@ -75,6 +75,47 @@ it('accepts an ssh transport and an optional TLS fingerprint with exact fields',
   expect(parsePeerTarget({ ...ssh as unknown as Record<string, unknown> })).toEqual(ssh)
   const pinned: PeerTarget = { ...target, tlsFingerprint: 'A'.repeat(43) }
   expect(parsePeerTarget({ ...pinned as unknown as Record<string, unknown> })).toEqual(pinned)
+})
+
+/** One remote-hosts record identity, as the coordinator registry brands it. */
+const REMOTE_HOST = '84fbdabb-7814-4d13-a19a-5afeb7b1eb50'
+
+const coordinatorTarget: PeerTarget = {
+  targetInstanceId: target.targetInstanceId, displayName: 'Build workstation',
+  transport: { kind: 'remote-host', host: REMOTE_HOST },
+  grantName: target.grantName, grantId: target.grantId, status: 'active', addedAt: target.addedAt,
+}
+
+it('round-trips a remote-host target that records no origin', async () => {
+  const root = await home()
+  await writePeerTargets(root, [coordinatorTarget])
+  expect(await readPeerTargets(root)).toEqual([coordinatorTarget])
+})
+
+it('rejects a remote-host transport that pins an origin, a certificate, or a non-identity host', () => {
+  const remote = coordinatorTarget as unknown as Record<string, unknown>
+  expect(() => parsePeerTarget({ ...remote, endpoint: { origin: 'http://127.0.0.1:1' } })).toThrowError(/CORRUPT_INSTANCE/)
+  expect(() => parsePeerTarget({ ...remote, tlsFingerprint: 'A'.repeat(43) })).toThrowError(/CORRUPT_INSTANCE/)
+  expect(() => parsePeerTarget({ ...remote, transport: { kind: 'remote-host', host: 'box' } })).toThrowError(/CORRUPT_INSTANCE/)
+  expect(() => parsePeerTarget({ ...remote, transport: { kind: 'remote-host' } })).toThrowError(/CORRUPT_INSTANCE/)
+  const originless = { ...target } as Record<string, unknown>
+  delete originless.endpoint
+  expect(() => parsePeerTarget(originless)).toThrowError(/CORRUPT_INSTANCE/)
+  const forwarded = { ...originless, transport: { kind: 'ssh', host: 'box' } }
+  expect(() => parsePeerTarget(forwarded)).toThrowError(/CORRUPT_INSTANCE/)
+})
+
+it('looks a target up by exact id first, then by a unique exact name, and reports every other case as a miss', () => {
+  const other: PeerTarget = { ...target, targetInstanceId: '7c1d2e3f-4444-5555-8666-777788889999', displayName: 'Named alike' }
+  const alike: PeerTarget = { ...other, targetInstanceId: '99999999-1111-4222-8333-444455556666' }
+  const revoked: PeerTarget = { ...target, status: 'revoked' }
+  const stored = [target, other, alike, revoked]
+  expect(findPeerTargetBySelector(stored, target.targetInstanceId)).toBe(target)
+  expect(findPeerTargetBySelector(stored, 'Build workstation')).toBe(target)
+  // An ambiguous name and an unknown selector are misses, and so is a name only a revoked record carries.
+  expect(findPeerTargetBySelector(stored, 'Named alike')).toBeUndefined()
+  expect(findPeerTargetBySelector(stored, 'nobody')).toBeUndefined()
+  expect(findPeerTargetBySelector([revoked], 'Build workstation')).toBeUndefined()
 })
 
 it('maps store write failures onto the closed reason', async () => {

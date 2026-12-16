@@ -139,6 +139,7 @@
     "@deepseek-ai/dsh-message-feedback": "workspace:^",
     "@deepseek-ai/dsh-peer-host": "workspace:^",
     "@deepseek-ai/dsh-peer-outbox": "workspace:^",
+    "@deepseek-ai/dsh-remote-peers": "workspace:^",
     "@deepseek-ai/dsh-plugin-diagnostics": "workspace:^",
     "@deepseek-ai/dsh-plugin-diagnostics-cordis": "workspace:^",
     "@deepseek-ai/dsh-plugin-reference": "workspace:^",

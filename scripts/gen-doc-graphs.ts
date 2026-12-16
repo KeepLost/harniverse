@@ -644,8 +644,8 @@ const SERVICE_ROLES: ServiceRole[] = [
     title: 'Local remote-host coordinator',
     mode: 'seam',
     implementations: ['remote-hosts'],
-    consumers: ['client-ui-remote-hosts', 'client-connection'],
-    note: 'The local coordinator owns secret-free host records, credential references, artifact verification, remote deployment, settings synchronization, browser proxy boundaries, and connection state; the UI and trusted Host proxy consume its capabilities.',
+    consumers: ['client-ui-remote-hosts', 'client-connection', 'remote-peers', 'peer-client'],
+    note: 'The local coordinator owns secret-free host records, credential references, artifact verification, remote deployment, settings synchronization, browser proxy boundaries, and connection state; the UI, the trusted Host proxy, the remote-peer pairing service, and the peer transport consume its capabilities.',
   },
   {
     key: 'remoteRuntime',
@@ -673,6 +673,15 @@ const SERVICE_ROLES: ServiceRole[] = [
     implementations: ['peer-outbox'],
     consumers: ['tool-peer', 'peer-app'],
     note: 'The initiator side of home-to-home pairing owns the durable ledger of accepted-but-running delegated turns, polls their settlement read-only with one immediate re-probe, and delivers settled replies into the initiating session; unreachable targets fail entries instead of retrying.',
+  },
+  {
+    key: 'remotePeers',
+    pkg: 'remote-peers',
+    title: 'Remote-peer pairing',
+    mode: 'seam',
+    implementations: ['remote-peers'],
+    consumers: ['tool-peer'],
+    note: 'The pairing service connects a configured remote host on demand, bootstraps the home\'s peer Grant on the runtime the coordinator session reaches, and records the runtime as a peer target; the peer tool addresses such a host by name and the remote_host tool agent presets mount from the same package manages the connection.',
   },
   {
     key: 'subprocess',

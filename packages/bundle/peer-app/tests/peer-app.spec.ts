@@ -326,6 +326,19 @@ it('invites and pairs two homes end to end through the CLI composition', async (
   expect(await readFile(join(initiator, 'peer-targets.json'), 'utf8')).toContain('"targets":[]')
 })
 
+it('lists a remote-host target by the remote host whose coordinator session carries it', async () => {
+  const initiator = await temporary('peer-app-initiator-')
+  const host = '84fbdabb-7814-4d13-a19a-5afeb7b1eb50'
+  const id = '3f2a8f9e-1111-4222-8333-444455556666'
+  await writeFile(join(initiator, 'peer-targets.json'), JSON.stringify({ version: 1, targets: [
+    { targetInstanceId: id, displayName: 'Build box', transport: { kind: 'remote-host', host },
+      grantName: `peer-${id}`, grantId: 'g', status: 'active', addedAt: '2026-12-16T00:00:00.000Z' },
+  ] }))
+  const listed = await invoke(['targets'], initiator)
+  expect(listed.code).toBe(0)
+  expect(listed.out).toContain(`${id}\tBuild box\tremote host ${host}\tremote-host\tactive`)
+})
+
 it('runs, sends, and lists delegated sessions through the CLI composition', async () => {
   const target = await servingTarget()
   const invited = await invoke(['invite', '--endpoint', target.origin, '--ttl', '600000'], target.home)

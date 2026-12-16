@@ -221,6 +221,8 @@ flowchart LR
   pkg_remote_hosts["remote-hosts"]
   svc_remoteHosts["ctx.remoteHosts<br/>Local remote-host coordinator"]
   pkg_client_ui_remote_hosts["client-ui-remote-hosts"]
+  pkg_remote_peers["remote-peers"]
+  pkg_peer_client["peer-client"]
   pkg_remote_runtime["remote-runtime"]
   svc_remoteRuntime["ctx.remoteRuntime<br/>Locked remote runtime control"]
   pkg_peer_host["peer-host"]
@@ -229,6 +231,7 @@ flowchart LR
   pkg_peer_outbox["peer-outbox"]
   svc_peerOutbox["ctx.peerOutbox<br/>Peer settlement ledger"]
   pkg_tool_peer["tool-peer"]
+  svc_remotePeers["ctx.remotePeers<br/>Remote-peer pairing"]
   pkg_subprocess["subprocess"]
   svc_subprocess["ctx.subprocess<br/>Subprocess seam"]
   pkg_subprocess_local["subprocess-local"]
@@ -416,6 +419,7 @@ flowchart LR
   pkg_read_aloud --> svc_readAloud
   pkg_remote_hosts --> svc_remoteHosts
   pkg_remote_hosts_ssh --> svc_remoteHostSsh
+  pkg_remote_peers --> svc_remotePeers
   pkg_remote_runtime --> svc_remoteRuntime
   pkg_sandbox --> svc_sandbox
   pkg_sandbox_local --> svc_sandbox
@@ -564,6 +568,9 @@ flowchart LR
   svc_remoteHostSsh --> pkg_remote_hosts
   svc_remoteHosts --> pkg_client_connection
   svc_remoteHosts --> pkg_client_ui_remote_hosts
+  svc_remoteHosts --> pkg_peer_client
+  svc_remoteHosts --> pkg_remote_peers
+  svc_remotePeers --> pkg_tool_peer
   svc_remoteRuntime --> pkg_remote_hosts
   svc_sandbox --> pkg_bash_sandbox
   svc_sandbox --> pkg_terminal_bash
@@ -752,10 +759,11 @@ flowchart LR
 | `ctx.vm` | `seam` | [`vm`](../packages/vm/vm) | [`vm-qemu-local`](../packages/vm/vm-qemu-local) | [`subprocess-vm`](../packages/vm/subprocess-vm), [`fs-vm`](../packages/vm/fs-vm), [`sandbox-vm`](../packages/vm/sandbox-vm) | - | The world owns its guest kernel, root filesystem, and process space; the QEMU provider boots it with no network device and settles before the service is visible, and the subprocess, filesystem, and sandbox providers run the harness contracts inside on the world-neutral vocabulary. |
 | `ctx.ssh` | `seam` | [`ssh`](../packages/ssh/ssh) | [`ssh`](../packages/ssh/ssh) | [`fs-ssh`](../packages/ssh/fs-ssh), [`subprocess-ssh`](../packages/ssh/subprocess-ssh), [`sandbox-ssh`](../packages/ssh/sandbox-ssh) | - | The connection owns the OpenSSH process, helper digest verification, the bounded control-channel transport, and helper lease cleanup; the remote filesystem, subprocess, and sandbox providers ride that transport and implement their seams on the SSH host under a captured machine-owned inventory. |
 | `ctx.remoteHostSsh` | `seam` | [`remote-hosts-ssh`](../packages/ssh/remote-hosts-ssh) | [`remote-hosts-ssh`](../packages/ssh/remote-hosts-ssh) | [`remote-hosts`](../packages/ssh/remote-hosts) | - | The replaceable transport verifies the independently approved host pin before authentication and owns SSH channels, uploads, forwards, reverse mappings, and teardown for one remote Harniverse connection. |
-| `ctx.remoteHosts` | `seam` | [`remote-hosts`](../packages/ssh/remote-hosts) | [`remote-hosts`](../packages/ssh/remote-hosts) | [`client-ui-remote-hosts`](../packages/client/ui-remote-hosts), [`client-connection`](../packages/client/connection) | - | The local coordinator owns secret-free host records, credential references, artifact verification, remote deployment, settings synchronization, browser proxy boundaries, and connection state; the UI and trusted Host proxy consume its capabilities. |
+| `ctx.remoteHosts` | `seam` | [`remote-hosts`](../packages/ssh/remote-hosts) | [`remote-hosts`](../packages/ssh/remote-hosts) | [`client-ui-remote-hosts`](../packages/client/ui-remote-hosts), [`client-connection`](../packages/client/connection), [`remote-peers`](../packages/peer/remote-peers), [`peer-client`](../packages/peer/peer-client) | - | The local coordinator owns secret-free host records, credential references, artifact verification, remote deployment, settings synchronization, browser proxy boundaries, and connection state; the UI, the trusted Host proxy, the remote-peer pairing service, and the peer transport consume its capabilities. |
 | `ctx.remoteRuntime` | `seam` | [`remote-runtime`](../packages/ssh/remote-runtime) | [`remote-runtime`](../packages/ssh/remote-runtime) | [`remote-hosts`](../packages/ssh/remote-hosts) | - | The remote process owns loopback endpoint discovery, encrypted credential unlock, complete credential replacement, and model/search settings synchronization behind authenticated capability-gated Remote methods. |
 | `ctx.peerHost` | `seam` | [`peer-host`](../packages/peer/peer-host) | [`peer-host`](../packages/peer/peer-host) | [`peer-app`](../packages/bundle/peer-app) | - | The accepting side of home-to-home pairing owns the capability-gated peer/hello Remote, the home-anchored identity readback, and the authoritative paired-peer store; the management app and future delegation consumers reach it through the peer namespace. |
 | `ctx.peerOutbox` | `seam` | [`peer-outbox`](../packages/peer/peer-outbox) | [`peer-outbox`](../packages/peer/peer-outbox) | [`tool-peer`](../packages/peer/tool-peer), [`peer-app`](../packages/bundle/peer-app) | - | The initiator side of home-to-home pairing owns the durable ledger of accepted-but-running delegated turns, polls their settlement read-only with one immediate re-probe, and delivers settled replies into the initiating session; unreachable targets fail entries instead of retrying. |
+| `ctx.remotePeers` | `seam` | [`remote-peers`](../packages/peer/remote-peers) | [`remote-peers`](../packages/peer/remote-peers) | [`tool-peer`](../packages/peer/tool-peer) | - | The pairing service connects a configured remote host on demand, bootstraps the home's peer Grant on the runtime the coordinator session reaches, and records the runtime as a peer target; the peer tool addresses such a host by name and the remote_host tool agent presets mount from the same package manages the connection. |
 | `ctx.subprocess` | `seam` | [`subprocess`](../packages/subprocess/subprocess) | [`subprocess-local`](../packages/subprocess/subprocess-local), [`subprocess-ssh`](../packages/ssh/subprocess-ssh) | [`bash-local`](../packages/shell/bash-local), [`bash-sandbox`](../packages/shell/bash-sandbox), [`terminal-bash`](../packages/terminal/terminal-bash), [`lsp-stdio`](../packages/lsp/lsp-stdio), [`subagent-acp`](../packages/subagent/subagent-acp), [`subagent-codex`](../packages/subagent/subagent-codex), [`subagent-claude-code`](../packages/subagent/subagent-claude-code), [`governor`](../packages/monitor/governor) | - | The bash executors, the PTY shell backend, the LSP host, and the out-of-process ACP, Codex, and Claude Code subagent backends spawn through ctx.subprocess; the service owns process coordinates, tree/session lifetime, stdio dispositions, terminal mechanics, and kill escalation. Correlated spawns additionally feed the governor through the subprocess/spawned metering events. |
 | `ctx.queue` | `seam` | [`queue`](../packages/queue/queue) | [`queue`](../packages/queue/queue) | [`client-ui-queue`](../packages/client/ui-queue) | - | The queue owns Kafka-style durable topics with forced archival and wake-on-deliver fan-out; the four model tools (queue_topic/history/subscription/publish) mount through the separately loadable queue/tool Consumer, and the panel tab polls the queue Remote. |
 | `ctx.terminalController` | `seam` | [`api-terminal-controller`](../packages/api/terminal-controller) | [`api-terminal-controller`](../packages/api/terminal-controller) | - | - | The terminal controller owns per-Session interactive USER shells over the subprocess PTY seam (full harness environment, login startup, never sandbox-confined, never model-visible) and serves snapshot-then-output screen frames to browser panels through the gateway terminal/* Remote endpoints and the apiproxy events.terminal / events.hold SSE streams. |

@@ -115,6 +115,15 @@ export interface ConnectHostInput {
   secrets?: AuthSecrets
   storeCredentials?: boolean
 }
+/** One API-client Grant a trusted same-process Consumer bootstraps on a connected runtime. */
+export interface GrantBootstrapInput {
+  /** Registry-unique Grant name on the remote runtime. */
+  name: string
+  /** Base64url DER SubjectPublicKeyInfo of the Grant's P-256 key. */
+  publicKey: string
+  /** Capabilities the Grant must carry; an existing Grant of that name must already include every one. */
+  capabilities: readonly string[]
+}
 /** Lifecycle state of one local remote-host session; `reconnecting` follows a lost established connection. */
 export type RemoteHostState = 'offline' | 'connecting' | 'deploying' | 'connected' | 'reconnecting' | 'error'
 /** The operation currently keeping a remote host in the deploying state. */
@@ -270,6 +279,29 @@ export interface RemoteHostsProvider {
    * @returns the provider-owned WebSocket transport handle.
    */
   openWebSocket(id: RemoteHostId, path: string, signal?: AbortSignal): Promise<unknown>
+  /**
+   * Trusted same-process Consumer only. The loopback origin of a connected
+   * host's live forward; an in-flight reconnect is awaited for one request timeout.
+   * @param id - connected host.
+   * @returns `http://127.0.0.1:<forwardPort>` of the attached session.
+   */
+  origin(id: RemoteHostId): Promise<string>
+  /**
+   * Trusted same-process Consumer only. Ensure one API-client Grant exists in
+   * the connected runtime's authentication registry, creating it when absent.
+   * The host remembers the Grant, so `revoke` forgets it beside its own.
+   * @param id - connected host.
+   * @param input - Grant name, P-256 public key, and required capabilities.
+   * @returns the remote Grant identity.
+   */
+  grant(id: RemoteHostId, input: GrantBootstrapInput): Promise<string>
+  /**
+   * Trusted same-process Consumer only. Name Grants that `grant` created on the
+   * host in an earlier process, so a later `revoke` forgets them as well.
+   * @param id - host carrying the Grants.
+   * @param names - remote Grant names.
+   */
+  companions(id: RemoteHostId, names: readonly string[]): void
   /**
    * Return local credential references without exposing credential values.
    * @param id - local registry identity of the host.

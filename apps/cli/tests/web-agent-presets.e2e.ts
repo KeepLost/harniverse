@@ -310,7 +310,7 @@ describe('the shipped Web composition', () => {
         'apply_patch', 'artifact_read', 'ask_user_question', 'bash', 'context_compact', 'create_goal', 'edit',
         'exit_plan_mode', 'get_goal', 'hook_add', 'hook_list', 'hook_remove', 'job_kill', 'job_list', 'job_output',
         'peer', 'present', 'queue_history', 'queue_publish', 'queue_subscription', 'queue_topic', 'read',
-        'read_image', 'resource_quota', 'schedule_create', 'schedule_delete', 'schedule_list', 'schedule_update',
+        'read_image', 'remote_host', 'resource_quota', 'schedule_create', 'schedule_delete', 'schedule_list', 'schedule_update',
         'session_create', 'session_inspect', 'session_message', 'session_search', 'session_unload', 'skill',
         'subagent', 'subagent_interrupt', 'subagent_message', 'subagent_profile_define', 'subagent_profile_list',
         'todo_write', 'update_goal', 'web_fetch', 'web_search', 'workflow', 'write',

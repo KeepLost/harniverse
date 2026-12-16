@@ -31,8 +31,8 @@ interface PeerRecord {
   surface: PeerSurface
   /** Complete desired surface parked by a peer request that widens any field; owner approval commits it. */
   pendingSurface?: PeerSurface
-  /** How the peer was admitted; the shipped flow is always the invitation token. */
-  pairedVia: 'invitation'
+  /** How the accepting instance admitted the peer at its first hello. */
+  pairedVia: PeerAdmission
   status: 'active' | 'revoked'
   /** Base64url SPKI pinned at the first proof-bearing hello; absent only in pre-proof records. */
   identityPublicKey?: string
@@ -92,6 +92,43 @@ interface PeerRunResult {
 
 The `peer/hello` Remote carries the initiator's self-asserted identity plus its hello proof and returns the target's; both sides validate the shared bounds (display name 1–64 non-control characters, bounded platform/arch/version strings) and reject closed-reason errors from the [peer vocabulary](../../packages/peer/peer-protocol).
 
+```ts type-equiv
+/** How the accepting instance admitted one initiator. */
+type PeerAdmission = 'invitation' | 'coordinator'
+```
+
+```ts type-equiv
+/** Transport the initiator uses to reach the endpoint. */
+type PeerTransport =
+  | { kind: 'direct' }
+  | { kind: 'ssh'; /** Name of the initiator-side remote-hosts record that dials and forwards. */ host: string }
+  | {
+    /** The connected coordinator session of a remote-hosts record carries every call; an offline host reports a transport failure. */
+    kind: 'remote-host'
+    /** Identity of the initiator-side remote-hosts record whose runtime is the target. */
+    host: string
+  }
+```
+
+```ts type-equiv
+/** Pairing target persisted by the initiating instance. */
+interface PeerTarget {
+  targetInstanceId: PeerInstanceId
+  displayName: string
+  /** Origin the transport dials; absent for a remote-host target, whose coordinator session supplies it. */
+  endpoint?: PeerEndpoint
+  transport: PeerTransport
+  /** Grant name convention `peer-<instanceId>` on the target. */
+  grantName: string
+  grantId: string
+  tlsFingerprint?: string
+  status: 'active' | 'revoked'
+  addedAt: string
+}
+```
+
+The accepting instance records which admission it saw at a first hello, and an existing record keeps it: a hello may declare `pairedVia: 'coordinator'` when the initiator's remote-hosts coordinator bootstrapped its Grant, while a home that holds no identity yet mints one at that first hello.
+
 ## Delegation
 
 `peer/delegate`, `peer/followup`, and `peer/sessions` run real sessions on the accepting instance for the paired initiator. Every request carries a timestamp-windowed request proof signed by the pinned identity key; the host resolves the calling record from the proof before checking the matching surface field, so a peer can only ever reach its own sessions. `peer/delegate` composes one `origin: 'peer'` session whose working directory resolves under `peer-work/<instanceId>/` (relative paths only) and delivers the prompt through the agent inbox; settlement is observed from the session's own event window, returning the concatenated assistant text and end reason, or `state: 'running'` past the budget. `peer/followup` delivers the next FIFO turn the same way, cold-resuming the session when no agent is resident; `peer/sessions` lists the caller's registry entries with derived `running`/`idle`/`ended` state. Sessions with `origin: 'peer'` stay out of every user-facing session list; they are reachable only through the peer Remotes.
@@ -104,6 +141,10 @@ The initiating side's model reaches the same channel through the first-party `pe
 `peer/result` is the read-only settlement companion: it re-derives one owned turn's terminal state, reply, and end reason from the live session log — or, for a cold session, the persisted events — without delivering another prompt, answering `state: 'running'` while the turn is still outstanding. It gates on the `list` surface and exists so settlement reads never need a throwaway model turn. `peer/cancel` (`delegate` surface) closes the loop on the initiator's side: it aborts the current turn of one owned, resident session with the user cause and returns its terminal state — an idle session reports its newest claim's settlement unchanged, and a non-resident session answers `SESSION_NOT_FOUND`, so cancellation never fabricates work.
 
 Every request proof now carries a single-use nonce covered by the signature: the host consumes the nonce on first use and rejects any replay inside the skew window, closing the ±90s capture-replay window the timestamp-only proof left open.
+
+## Coordinator-paired remote hosts
+
+An SSH remote host that the [remote-hosts coordinator](../../packages/ssh/remote-hosts/README.md) deployed carries its own Harniverse runtime, and that runtime serves as a delegation target without an invitation. [dsh-remote-peers](../../packages/peer/remote-peers/README.md) (`ctx.remotePeers`) connects a configured host on demand, bootstraps this home's peer Grant on the runtime through the coordinator's verified-Node channel — the `peer-<instanceId>` name and `harniverse.peer` capability the invitation flow would produce — runs the ordinary challenge/hello exchange through the coordinator's forward, and records the runtime as a `remote-host` target named after the host. Calls to such a target dial the connected coordinator session, which supplies the origin, so a runtime that restarts on another port needs no re-pairing. The [peer tool](../../packages/peer/tool-peer/README.md) addresses a configured host by name before any pairing exists, and the `remote_host` tool, which agent presets mount from the service's package, lists, connects, disconnects, and — where enabled — adopts the hosts. The service resolves the coordinator per call, so a preset mounting the tool never waits on it. A coordinator `revoke` forgets the peer Grants it bootstrapped beside its own.
 
 ## Settlement ledger
 
@@ -271,7 +312,7 @@ async removePeer(instanceId: PeerInstanceId): Promise<PeerRecord>
 @Remote({ requiredCapability: 'harniverse.administer' }) async audit(input: { instanceId: PeerInstanceId }): Promise<{ sessions: PeerSessionSummary[] }>
 ```
 
-Source: [`packages/peer/peer-host/src/index.ts:69`](../../packages/peer/peer-host/src/index.ts)
+Source: [`packages/peer/peer-host/src/index.ts:70`](../../packages/peer/peer-host/src/index.ts)
 
 <a id="ctxpeeroutbox--peeroutbox"></a>
 
@@ -296,6 +337,57 @@ async track(input: PeerOutboxTrackInput): Promise<PeerOutboxEntry>
 ```
 
 Source: [`packages/peer/peer-outbox/src/index.ts:60`](../../packages/peer/peer-outbox/src/index.ts)
+
+<a id="ctxremotepeers--remotepeersprovider"></a>
+
+### `ctx.remotePeers` — `RemotePeersProvider`
+
+Pairs this home with the runtimes of remote-hosts records. Consumed by the `peer` tool and by the `remote_host` tool.
+
+```ts cordis-catalog
+/**
+ * List every configured remote host with its connection state and pairing.
+ * @returns secret-free views of all remote-hosts records.
+ */
+list(): Promise<RemotePeerView[]>
+
+/**
+ * Connect one remote host on demand, pair this home with its runtime, and return the paired target.
+ * @param selector - remote-hosts record name or exact identity.
+ * @returns the active target record addressed as that host.
+ */
+resolve(selector: string): Promise<PeerTarget>
+
+/**
+ * Connect one remote host on demand, pair this home with its runtime, and report the connected host.
+ * @param selector - remote-hosts record name or exact identity.
+ * @returns the connected host's view, carrying the paired runtime identity.
+ */
+connect(selector: string): Promise<RemotePeerView>
+
+/**
+ * Close this home's coordinator session with one remote host; its runtime exits once idle.
+ * @param selector - remote-hosts record name or exact identity.
+ * @returns the host's resulting view.
+ */
+disconnect(selector: string): Promise<RemotePeerView>
+
+/**
+ * List the concrete aliases of the operator's OpenSSH client configuration.
+ * @returns resolved aliases sorted by name; empty when the file does not exist.
+ */
+aliases(): Promise<SshConfigHost[]>
+
+/**
+ * Adopt one OpenSSH client alias as a new remote-hosts record; requires `allowAdopt`.
+ * @param alias - concrete `Host` alias of the client configuration.
+ * @param name - record name; defaults to the alias.
+ * @returns the adopted host's view.
+ */
+adopt(alias: string, name?: string): Promise<RemotePeerView>
+```
+
+Source: [`packages/peer/remote-peers/src/types.ts:36`](../../packages/peer/remote-peers/src/types.ts)
 
 <a id="peer-events"></a>
 

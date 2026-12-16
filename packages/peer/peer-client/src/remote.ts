@@ -7,7 +7,7 @@ import {
   peerHelloMessage,
   peerRequestMessage,
 } from '@deepseek-ai/dsh-peer-protocol'
-import type { PeerErrorReason, PeerEventFrame, PeerDownloadResult, PeerInstanceId, PeerRequestProof, PeerRunResult, PeerSessionSummary, PeerSubscribeResult, PeerSurface, PeerSurfaceResult, PeerTarget, PeerUploadAppendResult, PeerUploadBeginResult, PeerUploadRef } from '@deepseek-ai/dsh-peer-protocol'
+import type { PeerAdmission, PeerErrorReason, PeerEventFrame, PeerDownloadResult, PeerHello, PeerInstanceId, PeerRequestProof, PeerRunResult, PeerSessionSummary, PeerSubscribeResult, PeerSurface, PeerSurfaceResult, PeerTarget, PeerUploadAppendResult, PeerUploadBeginResult, PeerUploadRef } from '@deepseek-ai/dsh-peer-protocol'
 import { pinnedFetchFor } from './transport.ts'
 import type { PeerKeyMaterial } from './keys.ts'
 
@@ -141,20 +141,48 @@ function peerErrorOf(error: unknown, method: string): PeerError {
  * @param origin - exact target origin.
  * @param identity - the initiator's self-asserted identity.
  * @param key - the initiator's signing identity.
- * @returns the target's validated readback.
+ * @param pairedVia - declared admission channel of a first hello; omitted for the invitation flow.
+ * @returns the target's readback.
  */
 export async function provenHello(
   access: GrantAccess,
   origin: string,
   identity: Record<string, string>,
   key: PeerKeyMaterial,
+  pairedVia?: Extract<PeerAdmission, 'coordinator'>,
 ): Promise<unknown> {
   const { challenge } = await callPeerRemote(access, origin, 'challenge', {}) as { challenge: string }
   return await callPeerRemote(access, origin, 'hello', { request: {
     challenge,
     identity,
     proof: { publicKey: key.publicKey, signature: await key.signChallenge(peerHelloMessage(identity.instanceId as string, challenge)) },
+    ...(pairedVia === undefined ? {} : { pairedVia }),
   } })
+}
+
+/**
+ * Validate one hello readback value.
+ * @param value - untrusted wire value.
+ * @returns the validated readback.
+ * @throws a {@link PeerError} with `HELLO_REJECTED` for a malformed readback.
+ */
+export function validatePeerHello(value: unknown): PeerHello {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new PeerError('HELLO_REJECTED')
+  const record = value as Record<string, unknown>
+  if (typeof record.instanceId !== 'string'
+    || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(record.instanceId)
+    || typeof record.displayName !== 'string' || record.displayName.length === 0 || record.displayName.length > 64
+    || typeof record.platform !== 'string' || typeof record.arch !== 'string' || typeof record.version !== 'string') {
+    throw new PeerError('HELLO_REJECTED')
+  }
+  const surface = record.surface
+  if (typeof surface !== 'object' || surface === null || Array.isArray(surface)) throw new PeerError('HELLO_REJECTED')
+  const surfaceRecord = surface as Record<string, unknown>
+  if (typeof surfaceRecord.delegate !== 'boolean' || typeof surfaceRecord.message !== 'boolean'
+    || typeof surfaceRecord.list !== 'boolean') {
+    throw new PeerError('HELLO_REJECTED')
+  }
+  return record as unknown as PeerHello
 }
 
 /**

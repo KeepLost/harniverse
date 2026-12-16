@@ -27,15 +27,19 @@ import {
 import {
   downloadPeerFile,
   ensurePeerIdentityKey,
+  findPeerTargetBySelector,
   peerFailureMessage,
   readPeerTargets,
   runPeerDelegate,
   runPeerFollowup,
-  selectPeerTarget,
   withPeerTransport,
 } from '@deepseek-ai/dsh-peer-client'
+import type { RemotePeersProvider } from '@deepseek-ai/dsh-remote-peers'
+// Declaration merge only: types the optional remote-peers service that pairs configured remote hosts on demand.
+import type {} from '@deepseek-ai/dsh-remote-peers'
 import type { ToolCallView, ToolResultView } from '@deepseek-ai/dsh-tools'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import type { PeerTarget } from '@deepseek-ai/dsh-peer-protocol'
 // Declaration merge only: makes ctx.systemPrompt visible for the section registration.
 import type {} from '@deepseek-ai/dsh-system-prompt'
 // Declaration merge only: types the optional peerOutbox service consumed after a running turn.
@@ -94,9 +98,11 @@ interface PeerToolValue {
 }
 
 /** The model-facing contract, embedded in the tool description. */
-const DESCRIPTION = `Run a prompt on a paired Harniverse instance — another machine this deployment is paired with — and return its settled reply. Use this when the user asks to delegate work to a paired instance by name, or to continue a delegated conversation started earlier.
+const DESCRIPTION = `Run a prompt on another Harniverse instance — a paired instance, or an SSH remote host this deployment configured — and return its settled reply. Use this when the user asks to delegate work to a paired instance or a remote host by name, or to continue a delegated conversation started earlier.
 
-Pass \`target\` as the instance's display name or its instance id; an exact instance id always wins. The first call starts a fresh delegated session and returns its \`sessionId\`; continue that conversation by passing \`session\` with the next prompt. Each turn waits up to \`timeoutMs\` (default and maximum 120000) for settlement — a turn still running past the budget reports \`running\` with the \`sessionId\`, and the result says whether its settled reply will arrive later as a queued message in this session or whether to re-check by continuing that session with a short status prompt.
+Pass \`target\` as the instance's display name or its instance id, or the configured name of a remote host; an exact instance id always wins. A remote host that is not connected is connected first: its runtime is deployed and started when needed, which can take minutes on the first connection, and this instance pairs with it automatically.
+
+The first call starts a fresh delegated session and returns its \`sessionId\`; continue that conversation by passing \`session\` with the next prompt. Each turn waits up to \`timeoutMs\` (default and maximum 120000) for settlement — a turn still running past the budget reports \`running\` with the \`sessionId\`, and the result says whether its settled reply will arrive later as a queued message in this session or whether to re-check by continuing that session with a short status prompt.
 
 Pass \`attachFiles\` as absolute paths of readable files on this machine to deliver with the prompt (at most 4; a longer list fails the call); the peer's model reads them through its own attachment pipeline. Pass \`fetchFiles\` as paths inside the peer's delegated workspace to copy back after the turn; each lands under this home's \`peer-downloads/<target>\` and the reply names the local copy.
 
@@ -124,6 +130,45 @@ function renderValue(args: PeerCallArgs, value: PeerToolValue, maxChars: number)
   return `Delegated session ${value.sessionId} on ${args.target} replied:\n\n${clipped}${fetched}`
 }
 
+/**
+ * Resolve the target one call addresses. A recorded pairing with its own
+ * transport is returned as recorded. A recorded or named remote host goes
+ * through the pairing service, which reconnects the host on demand, so the
+ * model can address a configured host by name before any pairing exists.
+ * @param ctx - caller context the optional pairing service resolves from.
+ * @param home - initiator Harness home.
+ * @param selector - caller-provided target selector.
+ * @returns the active target record to address.
+ * @throws an `Error` naming the miss plus both catalogs when neither holds a match, or the pairing service's own failure.
+ */
+async function resolveTarget(ctx: Context, home: string, selector: string): Promise<PeerTarget> {
+  const stored = await readPeerTargets(home)
+  const recorded = findPeerTargetBySelector(stored, selector)
+  const hostId = recorded?.transport.kind === 'remote-host' ? recorded.transport.host : undefined
+  // A pairing carried by its own transport needs neither the service nor a live host record.
+  if (recorded !== undefined && hostId === undefined) return recorded
+  const service: RemotePeersProvider | undefined = ctx.get('remotePeers')
+  const views = service === undefined ? [] : await service.list()
+  if (service !== undefined && views.some(view => view.id === selector || view.name === selector)) {
+    return await service.resolve(selector)
+  }
+  if (service !== undefined && hostId !== undefined && views.some(view => view.id === hostId)) {
+    return await service.resolve(hostId)
+  }
+  const paired = stored.filter(target => target.status === 'active')
+  const catalog = paired.length === 0
+    ? 'no paired instances are recorded'
+    : `paired instances: ${paired.map(target => `${target.displayName} (${target.targetInstanceId})`).join(', ')}`
+  if (paired.filter(target => target.displayName === selector).length > 1) {
+    throw new Error(`peer: ${JSON.stringify(selector)} matches several instances; pass an exact instance id — ${catalog}`)
+  }
+  const hosts = views.map(view => view.name)
+  const remote = service === undefined
+    ? 'remote hosts are not served in this composition'
+    : hosts.length === 0 ? 'no remote hosts are configured' : `remote hosts: ${hosts.join(', ')}`
+  throw new Error(`peer: no paired instance or remote host matches ${JSON.stringify(selector)} — ${catalog}; ${remote}`)
+}
+
 /** The pending-state card: a generic card titled by the selected target. */
 function presentPeerCall(args: PeerCallArgs): ToolCallView {
   return {
@@ -148,7 +193,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.systemPrompt.section({
     name: `tool:${toolName}`,
     order: 117,
-    text: `Use the ${toolName} tool ONLY when the user explicitly asks to delegate work to a paired instance. Do not use it for local work, and do not pick a target the user did not name.`,
+    text: `Use the ${toolName} tool ONLY when the user explicitly asks to delegate work to a paired instance or a remote host. Do not use it for local work, and do not pick a target the user did not name.`,
   })
   ctx.tools.register(defineTool({
     name: toolName,
@@ -157,7 +202,7 @@ export function apply(ctx: Context, config: Config): void {
       target: {
         type: 'string',
         required: true,
-        description: 'The paired instance to address: its display name or exact instance id.',
+        description: 'The paired instance or remote host to address: its display name, configured host name, or exact instance id.',
       },
       prompt: {
         type: 'string',
@@ -205,7 +250,7 @@ export function apply(ctx: Context, config: Config): void {
       if (args.prompt.length > PROMPT_MAX_LENGTH) {
         throw new Error(`peer: prompt exceeds ${String(PROMPT_MAX_LENGTH)} characters`)
       }
-      const target = selectPeerTarget(await readPeerTargets(home), args.target)
+      const target = await resolveTarget(ctx, home, args.target)
       const identity = await ensureInstanceIdentity(home)
       const key = await ensurePeerIdentityKey(home)
       const budget = peerSettleBudget(Math.max(args.timeoutMs ?? defaultTimeoutMs, 1_000))

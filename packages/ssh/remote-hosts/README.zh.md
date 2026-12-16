@@ -95,6 +95,8 @@ SDK `GrantAccess` 使用 SHA-256 IEEE-P1363 签名挑战，并合并访问令牌
 
 `request(id, path, init?)` 不是 Remote 方法。输入为已连接主机和同源 `/api/` 路径，自动注入当前远程令牌，移除本地浏览器授权、Cookie 和 Origin，拒绝重定向及 `remoteHosts` 管理路径，返回包含流式正文的 `Response`。`openWebSocket(id, path, signal?)` 使用相同的路径栅栏和 Access Token 打开远端事件 socket；`authentication(id)` 只暴露最近一次非机密远程响应身份，用于 expected-principal 转换。本地代理使用这些所有者权限传输前，必须对每个调用者和操作授权，并保留原始本地管理路由。
 
+受信任的同进程 Consumer 可直接触达一台已连接的主机。`origin(id)` 在等待进行中的重连至多一个请求超时后,返回其活跃转发的回环 origin `http://127.0.0.1:<forwardPort>`;此时未连接的主机报 `NOT_CONNECTED`。`grant(id, { name, publicKey, capabilities })` 经与协调器自身授权相同的已验证 Node 脚本,确保已连接运行时的认证注册表中存在一条 API 客户端 Grant:同名既有授权必须携带同一公钥与每一项请求的能力,其他形态都是冲突。主机记住它引导的每一条 Grant,`companions(id, names)` 为更早进程创建的 Grant 重新登记,因此 `revoke(id)` 会连同协调器授权一起忘记它们。三者都不是 Remote 方法。
+
 每个反向映射显式指定 `localHost`、`localPort`、精确 HTTP(S) `remoteOriginalOrigin`，不允许路径、凭据、查询或片段。没有隐式 localhost 转发。`reverseMappings(id)` 仅向可信同进程消费者返回相同配置和已分配远程回环端口 `remotePort`。同步期间，选定模型/搜索命名空间中匹配的来源字符串会变为 `http(s)://127.0.0.1:<remotePort>`，同时保留路径。因此提供者流量只使用显式配置的反向映射。
 
 `disconnect` 关闭 SSH 和转发；远程代理、加密状态和解锁凭据持续到远程进程关闭。`removeHost` 还会删除本地记录，但不撤销远程授权或删除远程文件。协调器生成的凭据引用（包括替换后的登录引用）保留用于明确恢复或清理。远程 home 仍需访问时，不应删除 AES/签名引用。

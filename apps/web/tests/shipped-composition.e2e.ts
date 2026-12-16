@@ -55,6 +55,7 @@ const EXPECTED_TOOLS = [
   'queue_topic',
   'read',
   'read_image',
+  'remote_host',
   'resource_quota',
   'schedule_create',
   'schedule_delete',

@@ -53,6 +53,8 @@ interface RemoteHostProgress {
 
 同步发送完整的仅限 Host 物化设置快照（`ctx.settings.materialize(ns)`，owner 钩子解析诸如环境凭据引用之类的主机环境事实），并经凭据服务解析 schema 选中的凭据引用；主机进程环境绝不复制，超出可引用密钥形态的提供方原生凭据体系也不会跨过该边界。远端凭据存储是当前连接协调方的镜像而非独占租约：重连或后继协调方呈上不同会话密钥即接管镜像，并由其完整快照重建，因此崩溃的协调方绝不会把后来的实例锁在远端 home 之外。部署、授权与同步的完整契约见[协调器 README](../../packages/ssh/remote-hosts/README.md)。
 
+受信任的同进程 Consumer 无需浏览器代理即可触达已连接的主机:`ctx.remoteHosts.origin(id)` 是活跃转发的回环 origin,`ctx.remoteHosts.grant(id, input)` 经与协调器自身授权相同的已验证 Node 脚本在运行时上再引导一条 API 客户端 Grant——[远程 peer 配对服务](peer.md)正是经这条通道让它的 home 在彼端成为 peer。协调器记住它引导的每一条 Grant,因此 `revoke` 在忘记自身授权的同时忘记它们;运行时的 `revokeGrant` 同时接受 `remote-host-<uuid>` 与 `peer-<uuid>` 两类名称。
+
 ## 连接 API
 
 ```ts type-equiv
@@ -219,6 +221,32 @@ request(id: RemoteHostId, path: string, init?: RequestInit): Promise<Response>
 openWebSocket(id: RemoteHostId, path: string, signal?: AbortSignal): Promise<unknown>
 
 /**
+ * Trusted same-process Consumer only. The loopback origin of a connected
+ * host's live forward; an in-flight reconnect is awaited for one request timeout.
+ * @param id - connected host.
+ * @returns `http://127.0.0.1:<forwardPort>` of the attached session.
+ */
+origin(id: RemoteHostId): Promise<string>
+
+/**
+ * Trusted same-process Consumer only. Ensure one API-client Grant exists in
+ * the connected runtime's authentication registry, creating it when absent.
+ * The host remembers the Grant, so `revoke` forgets it beside its own.
+ * @param id - connected host.
+ * @param input - Grant name, P-256 public key, and required capabilities.
+ * @returns the remote Grant identity.
+ */
+grant(id: RemoteHostId, input: GrantBootstrapInput): Promise<string>
+
+/**
+ * Trusted same-process Consumer only. Name Grants that `grant` created on the
+ * host in an earlier process, so a later `revoke` forgets them as well.
+ * @param id - host carrying the Grants.
+ * @param names - remote Grant names.
+ */
+companions(id: RemoteHostId, names: readonly string[]): void
+
+/**
  * Return local credential references without exposing credential values.
  * @param id - local registry identity of the host.
  * @returns secret-free authentication metadata.
@@ -268,7 +296,7 @@ upgrade(id: RemoteHostId): Promise<RemoteHostView>
 revoke(id: RemoteHostId): Promise<void>
 ```
 
-Source: [`packages/ssh/remote-hosts/src/types.ts:205`](../../packages/ssh/remote-hosts/src/types.ts)
+Source: [`packages/ssh/remote-hosts/src/types.ts:214`](../../packages/ssh/remote-hosts/src/types.ts)
 
 <a id="ctxremotehostssh--remotehostsshprovider"></a>
 
@@ -310,7 +338,7 @@ Remote control provider. Browser and SSH connections never own its decrypted lif
 @Remote({ requiredCapability: 'harniverse.observe' }) status(): RemoteRuntimeStatus
 
 /** Forget one coordinator grant of this home, so its holder can no longer authenticate here.
- * @param name - deterministic `remote-host-<id>` grant name.
+ * @param name - deterministic `remote-host-<id>` coordinator grant name, or the `peer-<instanceId>` name of a grant it bootstrapped.
  * @returns whether a grant existed and was revoked.
  */
 @Remote({ requiredCapability: 'harniverse.administer' }) async revokeGrant(name: string): Promise<boolean>

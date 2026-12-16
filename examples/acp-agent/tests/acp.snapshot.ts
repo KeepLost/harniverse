@@ -66,6 +66,7 @@ const BACKGROUND_TASK_ADMISSION_CONFIG = fileURLToPath(
   new URL('../background-job-admission.cordis.yml', import.meta.url),
 )
 const PRODUCT_SUBAGENT_CODEX_CONFIG = fileURLToPath(new URL('../product-subagent-codex.cordis.yml', import.meta.url))
+const REMOTE_HOST_CONFIG = fileURLToPath(new URL('../remote-host.cordis.yml', import.meta.url))
 const PRODUCT_SUBAGENT_BOTH_CONFIG = fileURLToPath(new URL('../product-subagent-both.cordis.yml', import.meta.url))
 const PRODUCT_SUBAGENT_RESULT_DIAGNOSTIC_CONFIG = fileURLToPath(
   new URL('../subagent-result-diagnostic.cordis.yml', import.meta.url),
@@ -177,6 +178,17 @@ const SCENARIOS: Scenario[] = [
     pinsHeader: true,
     headerClass: 'product-subagent-result-diagnostic',
     configPath: PRODUCT_SUBAGENT_RESULT_DIAGNOSTIC_CONFIG,
+  },
+  // The remote-host overlay is an authored schema-isolation fixture of the same
+  // kind: the text-turn transcript runs unchanged while the pinned header carries
+  // the remote_host tool and its own usage policy beside the peer tool.
+  {
+    name: 'remote-host-tools',
+    hasModelTurn: true,
+    recorded: false,
+    pinsHeader: true,
+    headerClass: 'remote-host-tools',
+    configPath: REMOTE_HOST_CONFIG,
   },
   {
     name: 'session-title-after-turn',

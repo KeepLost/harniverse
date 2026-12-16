@@ -162,7 +162,7 @@ it('pins a pre-proof record on its first proof-bearing hello', async () => {
   expect((await readPeerStore(root))[0]!.identityPublicKey).toBe(key.publicKey)
 })
 
-it('rejects invalid hellos, revoked peers, VM worlds, and missing self identity', async () => {
+it('rejects invalid hellos, revoked peers, VM worlds, and a malformed self identity', async () => {
   const root = await home()
   await ensureInstanceIdentity(root)
   const { peerHost: host } = await mount(root)
@@ -200,9 +200,42 @@ it('rejects invalid hellos, revoked peers, VM worlds, and missing self identity'
   } finally {
     delete process.env.DSH_EXEC_WORLD
   }
+  const broken = await home()
+  await writeFile(join(broken, 'instance.json'), 'not an identity')
+  const brokenCtx = await mount(broken)
+  await expect(handshake(brokenCtx.peerHost)).rejects.toThrowError(/CORRUPT_INSTANCE/)
+})
+
+it('mints the home identity at the first hello of a home that has none', async () => {
   const bare = await home()
-  const bareCtx = await mount(bare)
-  await expect(handshake(bareCtx.peerHost)).rejects.toThrowError(/CORRUPT_INSTANCE/)
+  const { peerHost: host } = await mount(bare)
+  const hello = await handshake(host)
+  expect(hello.instanceId).toMatch(/^[0-9a-f-]{36}$/)
+  expect(await ensureInstanceIdentity(bare)).toMatchObject({ instanceId: hello.instanceId, platform: process.platform })
+  expect((await readPeerStore(bare))[0]).toMatchObject({ pairedVia: 'invitation', status: 'active' })
+})
+
+it('records the declared admission of a first hello and keeps it for the pairing', async () => {
+  const root = await home()
+  await ensureInstanceIdentity(root)
+  const { peerHost: host } = await mount(root)
+  const key = identityKey()
+  const declared = async (pairedVia?: string) => {
+    const challenge = (await host.challenge()).challenge
+    return await host.hello({
+      challenge, identity: { ...initiator }, ...(pairedVia === undefined ? {} : { pairedVia }),
+      proof: { publicKey: key.publicKey, signature: key.sign(peerHelloMessage(initiator.instanceId, challenge)) },
+    } as never)
+  }
+  await declared('coordinator')
+  expect((await readPeerStore(root))[0]).toMatchObject({ pairedVia: 'coordinator' })
+  await declared()
+  expect((await readPeerStore(root))[0]).toMatchObject({ pairedVia: 'coordinator' })
+  await writePeerStore(root, (await readPeerStore(root)).map(peer => ({ ...peer, pairedVia: 'invitation' as const })))
+  await declared('coordinator')
+  expect((await readPeerStore(root))[0]).toMatchObject({ pairedVia: 'invitation' })
+  await expect(declared('invitation')).rejects.toThrowError(/INVALID_HELLO/)
+  await expect(declared('token')).rejects.toThrowError(/INVALID_HELLO/)
 })
 
 it('removes one paired record, reports the final state, and rejects unknown ids', async () => {
@@ -231,6 +264,8 @@ it('stores and revalidates peer records through the durable store file', async (
   expect(() => parsePeerRecord({ ...stored, missing: true })).toThrowError(/CORRUPT_INSTANCE/)
   expect(() => parsePeerRecord({ ...stored, surface: { delegate: true } })).toThrowError(/CORRUPT_INSTANCE/)
   expect(() => parsePeerRecord({ ...stored, identityPublicKey: 5 as never })).toThrowError(/CORRUPT_INSTANCE/)
+  expect(() => parsePeerRecord({ ...stored, pairedVia: 'token' })).toThrowError(/CORRUPT_INSTANCE/)
+  expect(parsePeerRecord({ ...stored, pairedVia: 'coordinator' })).toMatchObject({ pairedVia: 'coordinator' })
   await writeFile(peerStorePath(root), 'not json')
   await expect(readPeerStore(root)).rejects.toThrowError(/CORRUPT_INSTANCE/)
 })

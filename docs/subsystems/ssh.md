@@ -53,6 +53,8 @@ An established session that loses its connection enters the `reconnecting` state
 
 Synchronization sends complete host-only materialized settings snapshots (`ctx.settings.materialize(ns)`, owner hooks resolving host-environment facts such as ambient credential references) with schema-selected credential references resolved through the credential service; the host process environment is never copied, and provider-native credential systems beyond a referenceable key do not cross. The remote credential store is the connecting coordinator's mirror, not an exclusive lease: a reconnecting or successor coordinator that presents a different session key takes the mirror over, and its complete snapshot rebuilds it, so a crashed coordinator never locks later instances out of the remote home. The [coordinator README](../../packages/ssh/remote-hosts/README.md) owns the deployment, grant, and synchronization contracts.
 
+Trusted same-process Consumers reach a connected host without the browser proxy: `ctx.remoteHosts.origin(id)` is the loopback origin of the live forward, and `ctx.remoteHosts.grant(id, input)` bootstraps one more API-client Grant on the runtime through the same verified-Node script as the coordinator's own — the channel the [remote-peer pairing service](peer.md) uses to admit its home as a peer there. The coordinator remembers every Grant it bootstrapped, so `revoke` forgets them beside its own, and the runtime's `revokeGrant` accepts both the `remote-host-<uuid>` and the `peer-<uuid>` names.
+
 ## Connection API
 
 ```ts type-equiv
@@ -219,6 +221,32 @@ request(id: RemoteHostId, path: string, init?: RequestInit): Promise<Response>
 openWebSocket(id: RemoteHostId, path: string, signal?: AbortSignal): Promise<unknown>
 
 /**
+ * Trusted same-process Consumer only. The loopback origin of a connected
+ * host's live forward; an in-flight reconnect is awaited for one request timeout.
+ * @param id - connected host.
+ * @returns `http://127.0.0.1:<forwardPort>` of the attached session.
+ */
+origin(id: RemoteHostId): Promise<string>
+
+/**
+ * Trusted same-process Consumer only. Ensure one API-client Grant exists in
+ * the connected runtime's authentication registry, creating it when absent.
+ * The host remembers the Grant, so `revoke` forgets it beside its own.
+ * @param id - connected host.
+ * @param input - Grant name, P-256 public key, and required capabilities.
+ * @returns the remote Grant identity.
+ */
+grant(id: RemoteHostId, input: GrantBootstrapInput): Promise<string>
+
+/**
+ * Trusted same-process Consumer only. Name Grants that `grant` created on the
+ * host in an earlier process, so a later `revoke` forgets them as well.
+ * @param id - host carrying the Grants.
+ * @param names - remote Grant names.
+ */
+companions(id: RemoteHostId, names: readonly string[]): void
+
+/**
  * Return local credential references without exposing credential values.
  * @param id - local registry identity of the host.
  * @returns secret-free authentication metadata.
@@ -268,7 +296,7 @@ upgrade(id: RemoteHostId): Promise<RemoteHostView>
 revoke(id: RemoteHostId): Promise<void>
 ```
 
-Source: [`packages/ssh/remote-hosts/src/types.ts:205`](../../packages/ssh/remote-hosts/src/types.ts)
+Source: [`packages/ssh/remote-hosts/src/types.ts:214`](../../packages/ssh/remote-hosts/src/types.ts)
 
 <a id="ctxremotehostssh--remotehostsshprovider"></a>
 
@@ -310,7 +338,7 @@ Remote control provider. Browser and SSH connections never own its decrypted lif
 @Remote({ requiredCapability: 'harniverse.observe' }) status(): RemoteRuntimeStatus
 
 /** Forget one coordinator grant of this home, so its holder can no longer authenticate here.
- * @param name - deterministic `remote-host-<id>` grant name.
+ * @param name - deterministic `remote-host-<id>` coordinator grant name, or the `peer-<instanceId>` name of a grant it bootstrapped.
  * @returns whether a grant existed and was revoked.
  */
 @Remote({ requiredCapability: 'harniverse.administer' }) async revokeGrant(name: string): Promise<boolean>
