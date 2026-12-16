@@ -75,6 +75,9 @@ const windowsUnsupportedTests = process.platform === 'win32'
       // a POSIX-resolving sandbox policy root; the win32 lane would see the
       // policy host-resolver mangle guest paths. The Linux lane owns them.
       'packages/vm/fs-vm/tests/**/*.spec.ts',
+      // Boots the remote-hosts fixture runtime, whose own suites the list
+      // above keeps off this lane for the same POSIX-only reason.
+      'packages/peer/remote-peers/tests/composition.spec.ts',
       'packages/subprocess/subprocess/tests/**/*.spec.ts',
       'packages/subprocess/subprocess-local/tests/local.spec.ts',
       'packages/subprocess/subprocess-local/tests/process-inspector.spec.ts',
