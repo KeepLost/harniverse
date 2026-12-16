@@ -86,9 +86,10 @@ it('publishes a verified fresh release and validates grant and process probes', 
   expect(uploads.every(path => path.includes('/.upload-'))).toBe(true)
   expect(directories.some(path => path.endsWith('/app/lib'))).toBe(true)
   expect(commands.some(cmd => cmd.includes('mv '))).toBe(true)
-  expect(await bootstrapGrant(connection, host, '/remote/home', release, 'public-key', new AbortController().signal)).toBe('grant-id')
+  const grant = { name: `remote-host-${host.id}`, publicKey: 'public-key', capabilities: ['harniverse.authorize'] }
+  expect(await bootstrapGrant(connection, host, '/remote/home', release, grant, new AbortController().signal)).toBe('grant-id')
   grantResponse = 'null'
-  await expect(bootstrapGrant(connection, host, '/remote/home', release, 'public-key', new AbortController().signal)).rejects.toThrow('INVALID_GRANT')
+  await expect(bootstrapGrant(connection, host, '/remote/home', release, grant, new AbortController().signal)).rejects.toThrow('INVALID_GRANT')
   expect(await processAlive(connection, host, '/remote/home', release, 1234, new AbortController().signal)).toBe(true)
   processState = 'dead'
   expect(await processAlive(connection, host, '/remote/home', release, 1234, new AbortController().signal)).toBe(false)

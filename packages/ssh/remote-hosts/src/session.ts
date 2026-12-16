@@ -3,11 +3,12 @@ import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import type { SettingsProvider } from '@deepseek-ai/dsh-settings'
 import type { RemoteHostSshConnection, RemoteHostSshForward } from '@deepseek-ai/dsh-remote-hosts-ssh'
 import { inspectArtifact } from './artifact.ts'
-import { bootstrapGrant, cleanReleases, deploy, processAlive, startDetached, stopRemote, terminateRemote } from './deploy.ts'
+import { bootstrapGrant, cleanReleases, COORDINATOR_CAPABILITIES, deploy, processAlive, startDetached, stopRemote, terminateRemote } from './deploy.ts'
 import { bridgeCommand, nodeCommand, remoteHome } from './platform.ts'
 import { identity } from './secrets.ts'
 import { buildSnapshot } from './sync.ts'
 import { endpointSchema, HostTransport, statusSchema, type Endpoint, type RuntimeStatus } from './transport.ts'
+import { grantName } from './types.ts'
 import type { ActiveReverseMapping, Config, HostRecord, RemoteHostProgress, RemoteHostState } from './types.ts'
 import { RemoteHostsError } from './validation.ts'
 
@@ -125,7 +126,8 @@ export async function establish(
   const release = await deploy(connection, host, home, artifact, signal, (progress) => { phase('deploying', progress) })
   phase('deploying', { phase: 'authorizing', current: 1, total: 1 })
   const keys = await identity(provider, host.id)
-  const grant = await bootstrapGrant(connection, host, home, release, keys.publicKey, signal)
+  const grant = await bootstrapGrant(connection, host, home, release,
+    { name: grantName(host.id), publicKey: keys.publicKey, capabilities: COORDINATOR_CAPABILITIES }, signal)
   phase('deploying', { phase: 'starting', current: 1, total: 1 })
   let endpoint = await discovery(connection, host, home, release, signal)
   let live = endpoint !== undefined && await processAlive(connection, host, home, release, endpoint.pid, signal)
@@ -248,7 +250,8 @@ export async function upgrade(
   const startupSignal = AbortSignal.any([signal, AbortSignal.timeout(config.startupTimeoutMs ?? 60_000)])
   await startDetached(connection, host, home, release, startupSignal)
   const keys = await identity(provider, host.id)
-  const grant = await bootstrapGrant(connection, host, home, release, keys.publicKey, signal)
+  const grant = await bootstrapGrant(connection, host, home, release,
+    { name: grantName(host.id), publicKey: keys.publicKey, capabilities: COORDINATOR_CAPABILITIES }, signal)
   while (true) {
     startupSignal.throwIfAborted()
     const discovered = await discovery(connection, host, home, release, startupSignal)

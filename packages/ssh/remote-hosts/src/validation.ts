@@ -83,6 +83,16 @@ export const verifySchema = z.strictObject({ host: text, port: port.optional(), 
 export const listKeyFilesSchema = z.strictObject({ path: absolutePath.optional() })
 /** Schema for one artifact installation request. */
 export const installArtifactSchema = z.strictObject({ path: absolutePath })
+/** Registry name of one API-client Grant, as the remote authentication registry accepts it. */
+const grantNameSchema = z.string().min(1).max(64).regex(/^[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u)
+/** Schema for one API-client Grant a trusted same-process Consumer bootstraps on a connected runtime. */
+export const grantInputSchema = z.strictObject({
+  name: grantNameSchema,
+  publicKey: z.string().min(1).max(512).regex(/^[A-Za-z0-9_-]+$/),
+  capabilities: z.array(z.string().min(1).max(64).regex(/^harniverse\.[a-z]+$/)).min(1).max(16),
+})
+/** Schema for remote Grant names remembered beside a host's coordinator Grant. */
+export const companionNamesSchema = z.array(grantNameSchema).min(1).max(64)
 
 /** Parse an untrusted UUID into the local branded identity.
  * @param value - untrusted UUID.

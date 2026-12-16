@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { posix } from 'node:path'
 import type { RemoteHostSshConnection } from '@deepseek-ai/dsh-remote-hosts-ssh'
 import type { Artifact } from './artifact.ts'
-import { grantName, type HostRecord, type RemoteHostProgress } from './types.ts'
+import type { GrantBootstrapInput, HostRecord, RemoteHostProgress } from './types.ts'
 import { command, nodeCommand, quote, remoteHome } from './platform.ts'
 import { RemoteHostsError } from './validation.ts'
 
@@ -116,21 +116,23 @@ let grant=(await listAuthenticationGrants(options)).find(g=>g.name===input.name)
 if(grant){if(grant.publicKey!==input.publicKey||grant.kind!=='api-client'||!isAuthenticationGrantActive(grant)||input.capabilities.some(c=>!grant.capabilities.includes(c)))throw Error('grant identity conflict');}
 else grant=await createAuthenticationClientGrant(input,options);process.stdout.write(JSON.stringify({id:grant.id}));`
 
-/** Ensure the remote process has the expected authenticated API grant.
+/** Capabilities of the coordinator's own grant on a remote runtime. */
+export const COORDINATOR_CAPABILITIES: readonly string[] = ['harniverse.observe', 'harniverse.operate', 'harniverse.administer', 'harniverse.authorize']
+
+/** Ensure the remote home holds one authenticated API-client grant.
  * @param connection - owned SSH connection.
  * @param host - target host platform and path policy.
  * @param home - validated remote Harness home.
  * @param release - verified remote release directory.
- * @param publicKey - public key for the local coordinator grant.
+ * @param input - grant name, public key, and required capabilities.
  * @param signal - cancellation for the operation.
  * @returns the stable remote grant identity.
  */
 export async function bootstrapGrant(
-  connection: RemoteHostSshConnection, host: HostRecord, home: string, release: string, publicKey: string, signal: AbortSignal,
+  connection: RemoteHostSshConnection, host: HostRecord, home: string, release: string, input: GrantBootstrapInput, signal: AbortSignal,
 ): Promise<string> {
   const output = await execute(connection, nodeCommand(host.platform, release, home, GRANT, true), JSON.stringify({
-    name: grantName(host.id), publicKey,
-    capabilities: ['harniverse.observe', 'harniverse.operate', 'harniverse.administer', 'harniverse.authorize'],
+    name: input.name, publicKey: input.publicKey, capabilities: input.capabilities,
   }), signal)
   const value: unknown = JSON.parse(output)
   if (typeof value !== 'object' || value === null || !('id' in value) || typeof value.id !== 'string' || !value.id) throw new RemoteHostsError('INVALID_GRANT')
