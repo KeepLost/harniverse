@@ -360,6 +360,7 @@
     { "path": "./packages/peer/peer-outbox" },
     { "path": "./packages/peer/peer-client" },
     { "path": "./packages/peer/tool-peer" },
+    { "path": "./packages/peer/remote-peers" },
     { "path": "./packages/bundle/peer-app" },
     { "path": "./packages/bundle/chat-app" },
     { "path": "./packages/bundle/headless" },

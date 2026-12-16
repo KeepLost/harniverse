@@ -203,6 +203,13 @@
       name: '@deepseek-ai/dsh-peer-outbox'
       disabled: !!js "(process.env.DSH_EXEC_WORLD ?? 'local') === 'vm'"
 
+    # Pairs this home with the runtimes of connected remote hosts on demand,
+    # so the peer tool can address a configured host by name. Same pairing
+    # contract and the same VM exclusion as the rows above.
+    - id: remote-peers
+      name: '@deepseek-ai/dsh-remote-peers'
+      disabled: !!js "(process.env.DSH_EXEC_WORLD ?? 'local') === 'vm'"
+
     # Session-scoped interactive USER terminals for the browser panel: a Host
     # Remote over the subprocess PTY seam (never sandbox-confined, never
     # model-visible), exposed through the gateway's terminal/* endpoints and
