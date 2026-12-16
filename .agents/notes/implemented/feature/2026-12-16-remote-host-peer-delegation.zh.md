@@ -10,9 +10,9 @@ Status: implemented
 
 ## Decision
 
-- **协调器是信任锚,也是传输层。** `dsh-remote-hosts` 新增三个受信任的同进程方法:`origin(id)` 返回活跃转发的回环 origin;`grant(id, input)` 把协调器自身的 Grant 脚本推广到任意 API 客户端 Grant;`companions(id, names)` 让更早进程引导的 Grant 仍可被吊销。`revoke` 在忘记协调器自身授权的同时忘记伴随 Grant。三者都不是 Remote 方法。配对服务按调用解析协调器而不是注入它:静态注入会让本服务——以及每个需要它的工具——一直等到协调器的异步依赖激活为止,启动时创建的会话就会缺少这个工具。管理工具由服务所在的那一行注册,而不是另起一行,这为该工具堵住了同一场竞争:两行各自导入,会话可能恰好创建在两次导入之间。
+- **协调器是信任锚,也是传输层。** `dsh-remote-hosts` 新增三个受信任的同进程方法:`origin(id)` 返回活跃转发的回环 origin;`grant(id, input)` 把协调器自身的 Grant 脚本推广到任意 API 客户端 Grant;`companions(id, names)` 让更早进程引导的 Grant 仍可被吊销。`revoke` 在忘记协调器自身授权的同时忘记伴随 Grant。三者都不是 Remote 方法。配对服务按调用解析协调器而不是注入它:静态注入会让本服务——以及每个需要它的工具——一直等到协调器的异步依赖激活为止,启动时创建的会话就会缺少这个工具。没有 preset 的组合——钉住组装后请求头的 acp-agent 示例——让服务经 `registerTool` 注册工具,并让其 ACP 服务器等待该服务:工具单独成行时,服务器在两行导入之间就接受会话,首个请求发出时没有这个工具。宿主层注册保持为显式开启,因为面向模型的目录属于 agent 的 preset,而不属于进程。
 - **配对走常规通道。** `dsh-remote-peers`(`ctx.remotePeers`)按需连接已配置的主机,引导本 home 的 peer Grant——`peer-<instanceId>`,带 `harniverse.peer`——并经协调器的转发完成既有的 challenge/hello 交换。`dsh-peer-client` 中的 `pairWithGrant` 持久化一个 `remote-host` 目标,这种传输类型的调用拨号已连接的协调器会话。hello 声明 `pairedVia: 'coordinator'`,接受方在首次配对时记录它;`peer/hello` 在 `instance.json` 缺失时铸造 home 身份,遇到畸形文件仍然拒绝。
-- **单一的模型入口,单一的管理工具。** `peer` 工具经该服务解析已记录或按名称点名的远程主机,因此 `peer({ target: "<主机名>", prompt })` 一次调用即完成连接、配对与委派。服务自身在持有工具注册表与系统提示词的作用域里注册 `remote_host`,带 `list`、`connect`、`disconnect` 与 `add`;本包只组装在 Web 应用中,因此 headless 组合既不挂载服务也不挂载工具。
+- **单一的模型入口,单一的管理工具,单一的包。** `peer` 工具经该服务解析已记录或按名称点名的远程主机,因此 `peer({ target: "<主机名>", prompt })` 一次调用即完成连接、配对与委派。带 `list`、`connect`、`disconnect` 与 `add` 的 `remote_host` 是同一个包的 `./tool` 函数插件,由 agent preset 像其他面向模型的行一样挂载;该服务只组装在 Web 应用中,因此 headless 组合既不挂载服务也不挂载工具。
 - **采用受门禁约束。** `add` 只在服务的 `allowAdopt`(默认 false)下采用 OpenSSH 客户端别名,并且只从身份文件采用,因为协调器的连通性测试接受的是显式密钥。
 
 ## Alternatives considered

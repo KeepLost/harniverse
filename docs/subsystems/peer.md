@@ -144,7 +144,7 @@ Every request proof now carries a single-use nonce covered by the signature: the
 
 ## Coordinator-paired remote hosts
 
-An SSH remote host that the [remote-hosts coordinator](../../packages/ssh/remote-hosts/README.md) deployed carries its own Harniverse runtime, and that runtime serves as a delegation target without an invitation. [dsh-remote-peers](../../packages/peer/remote-peers/README.md) (`ctx.remotePeers`) connects a configured host on demand, bootstraps this home's peer Grant on the runtime through the coordinator's verified-Node channel — the `peer-<instanceId>` name and `harniverse.peer` capability the invitation flow would produce — runs the ordinary challenge/hello exchange through the coordinator's forward, and records the runtime as a `remote-host` target named after the host. Calls to such a target dial the connected coordinator session, which supplies the origin, so a runtime that restarts on another port needs no re-pairing. The [peer tool](../../packages/peer/tool-peer/README.md) addresses a configured host by name before any pairing exists, and the `remote_host` tool the service registers lists, connects, disconnects, and — where enabled — adopts the hosts. The service resolves the coordinator per call, so it is available from the first tick of the web app. A coordinator `revoke` forgets the peer Grants it bootstrapped beside its own.
+An SSH remote host that the [remote-hosts coordinator](../../packages/ssh/remote-hosts/README.md) deployed carries its own Harniverse runtime, and that runtime serves as a delegation target without an invitation. [dsh-remote-peers](../../packages/peer/remote-peers/README.md) (`ctx.remotePeers`) connects a configured host on demand, bootstraps this home's peer Grant on the runtime through the coordinator's verified-Node channel — the `peer-<instanceId>` name and `harniverse.peer` capability the invitation flow would produce — runs the ordinary challenge/hello exchange through the coordinator's forward, and records the runtime as a `remote-host` target named after the host. Calls to such a target dial the connected coordinator session, which supplies the origin, so a runtime that restarts on another port needs no re-pairing. The [peer tool](../../packages/peer/tool-peer/README.md) addresses a configured host by name before any pairing exists, and the `remote_host` tool, which agent presets mount from the service's package, lists, connects, disconnects, and — where enabled — adopts the hosts. The service resolves the coordinator per call, so a preset mounting the tool never waits on it. A coordinator `revoke` forgets the peer Grants it bootstrapped beside its own.
 
 ## Settlement ledger
 
@@ -387,7 +387,7 @@ aliases(): Promise<SshConfigHost[]>
 adopt(alias: string, name?: string): Promise<RemotePeerView>
 ```
 
-Source: [`packages/peer/remote-peers/src/types.ts:34`](../../packages/peer/remote-peers/src/types.ts)
+Source: [`packages/peer/remote-peers/src/types.ts:36`](../../packages/peer/remote-peers/src/types.ts)
 
 <a id="peer-events"></a>
 

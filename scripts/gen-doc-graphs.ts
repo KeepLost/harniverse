@@ -681,7 +681,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     mode: 'seam',
     implementations: ['remote-peers'],
     consumers: ['tool-peer'],
-    note: 'The pairing service connects a configured remote host on demand, bootstraps the home\'s peer Grant on the runtime the coordinator session reaches, and records the runtime as a peer target; the peer tool addresses such a host by name and the remote_host tool the service registers manages the connection.',
+    note: 'The pairing service connects a configured remote host on demand, bootstraps the home\'s peer Grant on the runtime the coordinator session reaches, and records the runtime as a peer target; the peer tool addresses such a host by name and the remote_host tool agent presets mount from the same package manages the connection.',
   },
   {
     key: 'subprocess',

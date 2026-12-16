@@ -49,7 +49,7 @@
 | `@deepseek-ai/dsh-tool-jobs` | `job_kill`、`job_list`、`job_output` | `ctx.tools`、`ctx.jobs`、`ctx.systemPrompt` | `tool/call`、`tool/result`、`user/message via agent.inject() for background completion notices` | - | 与任务种类无关的 shell/终端后台 job 控制器：后台 bash 命令、PowerShell 命令和 PTY 发送通过相同的 3 个工具读取、列出和终止。Subagent Session 使用独立的 Session/Invocation 控制，不进入此注册表。加载该插件会挂接控制器，从而启用生产方的 `ctx.jobs.start()`。 |
 | `@deepseek-ai/dsh-tool-todo` | `todo_write` | `ctx.tools`、`owning Agent session` | `tool/call`、`todo/write`、`tool/result` | - | todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为检查清单。`allowParallelInProgress` 是没有默认值的必填项，因此本目录明确选择 `true`，对应描述允许同时存在多个 `in_progress` 项。选择 `false` 的部署会获得同一工具，但描述会要求只能有 1 个活动任务。 |
 | `@deepseek-ai/dsh-tool-peer` | `peer` | `ctx.tools`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | peer 是配对通道面向模型的消费方：它解析 home 已配对的目标，在有界结算预算内经 peer/delegate 或 peer/followup 投递提示词，并渲染点名 session id 的结算回复；仍在运行的回合返回续查引导，可达性始终以配对边界本身为准。 |
-| `@deepseek-ai/dsh-remote-peers` | `remote_host` | `ctx.tools`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | remote_host lists the configured SSH remote hosts, connects and pairs one on demand, disconnects one, and — where the deployment enabled it — adopts an OpenSSH client alias as a new host; the pairing service owns connecting and adoption, and the tool it registers owns the model-facing schema and narration. |
+| `@deepseek-ai/dsh-remote-peers` | `remote_host` | `ctx.tools`、`ctx.systemPrompt`、`ctx.remotePeers` | `tool/call`、`tool/result` | - | remote_host lists the configured SSH remote hosts, connects and pairs one on demand, disconnects one, and — where the deployment enabled it — adopts an OpenSSH client alias as a new host; the pairing service owns connecting and adoption, and the tool owns the model-facing schema and narration. |
 | `@deepseek-ai/dsh-tool-workflow` | `workflow` | `ctx.tools`、`ctx.workflowEngine`、`ctx.systemPrompt`、`a calling Agent (exec.agent parents the script children)` | `tool/call`、`tool/result` | - | - |
 | `@deepseek-ai/dsh-tool-present` | `present` | `ctx.tools`、`ctx.fs`、`ctx.sessionProjections`、`a calling Agent (exec.agent) with an open turn and a workspace` | `tool/call`、`deliverables/presented`、`tool/result` | - | present 是交付物声明 seam：调用成功会向所属会话追加 deliverables/presented，由 UI 按轮折叠。schema 不随 maxFiles 变化；该上限只移动 execute 时的接受范围。 |
 | `@deepseek-ai/dsh-tool-web` | `web_fetch`、`web_search` | `ctx.tools`、`ctx.web`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | web_search 和 web_fetch 将提供方选择置于 ctx.web 之后，使模型可见 schema 在更换后端时保持稳定。 |
@@ -2486,7 +2486,7 @@ peer is the model-facing consumer of the pairing channel: it resolves a target t
 
 Source: [`packages/peer/remote-peers/src/tool.ts`](../packages/peer/remote-peers/src/tool.ts)
 
-remote_host lists the configured SSH remote hosts, connects and pairs one on demand, disconnects one, and — where the deployment enabled it — adopts an OpenSSH client alias as a new host; the pairing service owns connecting and adoption, and the tool it registers owns the model-facing schema and narration.
+remote_host lists the configured SSH remote hosts, connects and pairs one on demand, disconnects one, and — where the deployment enabled it — adopts an OpenSSH client alias as a new host; the pairing service owns connecting and adoption, and the tool owns the model-facing schema and narration.
 
 <a id="deepseek-aidsh-tool-workflow"></a>
 

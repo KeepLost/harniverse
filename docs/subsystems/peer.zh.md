@@ -144,7 +144,7 @@ interface PeerTarget {
 
 ## 经协调器配对的远程主机
 
-由 [remote-hosts 协调器](../../packages/ssh/remote-hosts/README.md)部署的 SSH 远程主机自带 Harniverse 运行时,该运行时无需邀请即可作为委派目标。[dsh-remote-peers](../../packages/peer/remote-peers/README.md)(`ctx.remotePeers`)按需连接已配置的主机,经协调器的已验证 Node 通道在运行时上引导本 home 的 peer Grant(即邀请流程本会产生的 `peer-<instanceId>` 名称与 `harniverse.peer` 能力),经协调器的转发完成常规的 challenge/hello 交换,并把该运行时记为以主机名命名的 `remote-host` 目标。对这类目标的调用拨号已连接的协调器会话,由它提供 origin,因此运行时换端口重启也无需重新配对。[peer 工具](../../packages/peer/tool-peer/README.md)可在任何配对存在之前按名称寻址已配置的主机,服务注册的 `remote_host` 工具则列出、连接、断开这些主机,并在启用时采用主机。该服务按调用解析协调器,因此自 Web 应用的第一个 tick 起即可用。协调器的 `revoke` 在忘记自身授权的同时忘记它引导的 peer Grant。
+由 [remote-hosts 协调器](../../packages/ssh/remote-hosts/README.md)部署的 SSH 远程主机自带 Harniverse 运行时,该运行时无需邀请即可作为委派目标。[dsh-remote-peers](../../packages/peer/remote-peers/README.md)(`ctx.remotePeers`)按需连接已配置的主机,经协调器的已验证 Node 通道在运行时上引导本 home 的 peer Grant(即邀请流程本会产生的 `peer-<instanceId>` 名称与 `harniverse.peer` 能力),经协调器的转发完成常规的 challenge/hello 交换,并把该运行时记为以主机名命名的 `remote-host` 目标。对这类目标的调用拨号已连接的协调器会话,由它提供 origin,因此运行时换端口重启也无需重新配对。[peer 工具](../../packages/peer/tool-peer/README.md)可在任何配对存在之前按名称寻址已配置的主机,agent preset 从该服务的包里挂载的 `remote_host` 工具则列出、连接、断开这些主机,并在启用时采用主机。该服务按调用解析协调器,因此挂载工具的 preset 从不需要等待它。协调器的 `revoke` 在忘记自身授权的同时忘记它引导的 peer Grant。
 
 ## 结算台账
 
@@ -387,7 +387,7 @@ aliases(): Promise<SshConfigHost[]>
 adopt(alias: string, name?: string): Promise<RemotePeerView>
 ```
 
-Source: [`packages/peer/remote-peers/src/types.ts:34`](../../packages/peer/remote-peers/src/types.ts)
+Source: [`packages/peer/remote-peers/src/types.ts:36`](../../packages/peer/remote-peers/src/types.ts)
 
 <a id="peer-events"></a>
 

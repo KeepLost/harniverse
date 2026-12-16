@@ -2894,7 +2894,9 @@ Source: [`packages/ssh/remote-hosts-ssh/src/types.ts:29`](../packages/ssh/remote
 export interface RemotePeersConfig {
   /** Harness home holding the identity, the signing key, and the target store; defaults to standard `DSH_HOME` resolution. */
   dshHome?: string
-  /** The model-facing name of the `remote_host` tool the service registers (default `remote_host`). */
+  /** Register the tool at host scope for a composition without agent presets, which mount it themselves. Off by default. */
+  registerTool?: boolean
+  /** The model-facing name of the `remote_host` tool (default `remote_host`). */
   toolName?: string
   /** Let consumers adopt an OpenSSH client alias as a new remote-hosts record; off by default. */
   allowAdopt?: boolean
