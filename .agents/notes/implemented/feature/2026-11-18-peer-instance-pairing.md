@@ -48,3 +48,7 @@ Deploying a dedicated mirror per peer (the remote-hosts model) was rejected: it 
 ## Consequences
 
 The grant-kind mapping, capability vocabulary, typert loader lists, desktop grant validator, and coverage lanes each gained the pairing entry; every future capability or enrollment kind must update the same five mirrors. The hello record trusts invitation possession plus registry name-uniqueness instead of cryptographic caller binding, which the Remote boundary cannot express today; delegation and messaging Remotes remain ungated until the next milestone ships their durable mailbox.
+
+## Related
+
+The [instance network proposal](../../proposed/architecture/2026-12-16-instance-network-authority-and-gating.md) is the later milestone this note leaves open: it layers admission decisions over the peer surfaces and binds a caller with a signed command instead of waiting for principal visibility.

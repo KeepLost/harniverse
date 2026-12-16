@@ -41,3 +41,7 @@ Browser-side ownership and request recovery are governed by the [shared browser 
 Remote compromise is bounded by a short credential and the durable Grant's capability and lifetime, but an active `operate` principal can still obtain code execution through shell-enabled presets. Public machines cannot be made trustworthy; memory-only keys and temporary Grants reduce persistence after departure.
 
 All endpoint additions must classify their effect, and all Typert declarations must carry capability metadata. Future endpoint-, preset-, or workspace-specific restrictions extend Grant policy without changing the four effect classes. The assembled keyless Web test proves no plugin bundle loads before enrollment approval and signed exchange; focused tests pin challenge replay denial, exact revocation, expiry, capability denial, temporary limits, SDK renewal, audit rollback, and sealed startup.
+
+## Related
+
+The [instance network proposal](../../proposed/architecture/2026-12-16-instance-network-authority-and-gating.md) revisits the rejected dynamic authorization Service as a layer that only narrows what a grant already allows; endpoint capabilities remain the only source of authority.

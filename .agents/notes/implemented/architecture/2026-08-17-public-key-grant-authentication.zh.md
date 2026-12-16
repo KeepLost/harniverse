@@ -41,3 +41,7 @@ Authenticated Web 可以在没有 Grant 时以 sealed 状态启动。静态 shel
 远程入侵被短期凭据以及持久 Grant 的 capability 和生命周期约束，但活跃的 `operate` principal 仍可通过启用 shell 的 preset 获得代码执行能力。公用机器无法变得可信；内存密钥和临时 Grant 只会降低离开后的持久性。
 
 所有新增 endpoint 都必须分类其影响，所有 Typert 声明都必须携带 capability 元数据。未来端点、preset 或 workspace 级 restriction 可以扩展 Grant policy，而不改变四个影响类别。组装后的 keyless Web 测试证明 enrollment 批准和签名交换之前不会加载任何插件 bundle；聚焦测试固定 challenge replay 拒绝、精确撤销、过期、capability 拒绝、临时限制、SDK 续期、审计回滚和 sealed 启动。
+
+## 相关
+
+[实例网络提案](../../proposed/architecture/2026-12-16-instance-network-authority-and-gating.md)重新审视了被否决的动态授权 Service，把它作为一个只会收窄 Grant 既有允许范围的层；端点能力仍是唯一的权威来源。
