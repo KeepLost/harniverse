@@ -188,7 +188,8 @@ async function run(config: Config, ctx: Context, exit: (code: number) => void): 
     }
     case 'targets': {
       for (const target of await readPeerTargets(home)) {
-        internals.stdout.write(`${target.targetInstanceId}\t${target.displayName}\t${target.endpoint.origin}\t${target.transport.kind}\t${target.status}\n`)
+        const endpoint = target.endpoint === undefined ? `remote host ${carriedBy(target.transport)}` : target.endpoint.origin
+        internals.stdout.write(`${target.targetInstanceId}\t${target.displayName}\t${endpoint}\t${target.transport.kind}\t${target.status}\n`)
       }
       break
     }
@@ -327,6 +328,16 @@ async function run(config: Config, ctx: Context, exit: (code: number) => void): 
     }
   }
   exit(0)
+}
+
+/** Name the remote-hosts record whose coordinator session carries an endpoint-less target.
+ * @param transport - transport of a target that records no origin.
+ * @returns the record identity; the store parser guarantees a remote-host transport for such a target.
+ */
+function carriedBy(transport: PeerTarget['transport']): string {
+  /* v8 ignore next -- the store parser guarantees the transport kind */
+  if (transport.kind !== 'remote-host') throw new Error('peer-runner: a target without an endpoint names a remote host')
+  return transport.host
 }
 
 /** Resolve the paired target record one delegation operation addresses.
