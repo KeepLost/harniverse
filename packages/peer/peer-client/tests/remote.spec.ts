@@ -32,7 +32,8 @@ async function home(): Promise<string> {
   return path
 }
 
-const target: PeerTarget = {
+// A dialed target: `satisfies` keeps its recorded origin required for the calls below that dial it.
+const target = {
   targetInstanceId: peerInstanceId('3f2a8f9e-1111-4222-8333-444455556666'),
   displayName: 'Build workstation',
   endpoint: { origin: 'http://127.0.0.1:42001' },
@@ -41,7 +42,7 @@ const target: PeerTarget = {
   grantId: 'grant-1',
   status: 'active',
   addedAt: '2026-01-01T00:00:00.000Z',
-}
+} satisfies PeerTarget
 
 /** Resolve one home's call identity: instance anchor plus signing key. */
 async function identityOf(homePath: string): Promise<{ instanceId: string; key: Awaited<ReturnType<typeof ensurePeerIdentityKey>> }> {
