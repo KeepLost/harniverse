@@ -84,6 +84,7 @@ function profileCapabilities(profile: string): AuthenticationCapability[] {
     case 'operator': return ['harniverse.observe', 'harniverse.operate']
     case 'administrator': return ['harniverse.observe', 'harniverse.operate', 'harniverse.administer']
     case 'owner': return ['harniverse.observe', 'harniverse.operate', 'harniverse.administer', 'harniverse.authorize']
+    case 'network': return ['harniverse.network']
     case 'temporary': return ['harniverse.observe', 'harniverse.operate']
     default: throw new Error(`auth-runner: unknown capability profile "${profile}"`)
   }

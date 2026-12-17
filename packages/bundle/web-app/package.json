@@ -137,6 +137,7 @@
     "@deepseek-ai/dsh-host-skin-library": "workspace:^",
     "@deepseek-ai/dsh-host-webserver": "workspace:^",
     "@deepseek-ai/dsh-message-feedback": "workspace:^",
+    "@deepseek-ai/dsh-network-authority": "workspace:^",
     "@deepseek-ai/dsh-peer-host": "workspace:^",
     "@deepseek-ai/dsh-peer-outbox": "workspace:^",
     "@deepseek-ai/dsh-remote-peers": "workspace:^",

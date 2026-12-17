@@ -154,6 +154,8 @@ describe('authentication management app', () => {
     const adminId = (await invoke(['device', 'approve', admin.id, '--profile', 'administrator'], dshHome)).out.trim()
     const temporary = await createEnrollmentRequest({ name: 'kiosk', kind: 'device', publicKey: publicKey() }, { dshHome })
     const temporaryId = (await invoke(['device', 'approve', temporary.id, '--profile', 'temporary'], dshHome)).out.trim()
+    const relay = await createEnrollmentRequest({ name: 'relay', kind: 'device', publicKey: publicKey() }, { dshHome })
+    const relayId = (await invoke(['device', 'approve', relay.id, '--profile', 'network'], dshHome)).out.trim()
     const bogus = await createEnrollmentRequest({ name: 'unknown', kind: 'device', publicKey: publicKey() }, { dshHome })
     const rejected = await invoke(['device', 'approve', bogus.id, '--profile', 'bogus'], dshHome)
 
@@ -165,6 +167,7 @@ describe('authentication management app', () => {
     ])
     expect(rows.get('kiosk')?.slice(0, 4)).toEqual([temporaryId, 'kiosk', 'device', 'harniverse.observe,harniverse.operate'])
     expect(rows.get('kiosk')?.[4]).not.toBe('-')
+    expect(rows.get('relay')).toEqual([relayId, 'relay', 'device', 'harniverse.network', '-'])
     expect(rejected).toMatchObject({ code: 1, out: '' })
     expect(rejected.err).toContain('unknown capability profile "bogus"')
   })

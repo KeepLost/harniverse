@@ -21,14 +21,19 @@ export type AuthenticationCapability =
   | 'harniverse.administer'
   | 'harniverse.authorize'
   | 'harniverse.peer'
+  | 'harniverse.network'
 
-/** Complete capability vocabulary in stable least-to-most-sensitive order; `harniverse.peer` is the orthogonal pairing class. */
+/**
+ * Complete capability vocabulary in stable least-to-most-sensitive order.
+ * `harniverse.peer` and `harniverse.network` are orthogonal entry classes.
+ */
 export const ALL_AUTHENTICATION_CAPABILITIES: readonly AuthenticationCapability[] = [
   'harniverse.observe',
   'harniverse.operate',
   'harniverse.administer',
   'harniverse.authorize',
   'harniverse.peer',
+  'harniverse.network',
 ]
 
 /**

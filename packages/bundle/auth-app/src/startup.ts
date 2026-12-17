@@ -69,7 +69,7 @@ function authCommand(ctx: Context): Command {
   device.command('approve')
     .description('approve a pending device request')
     .argument('<request-id>')
-    .requiredOption('--profile <profile>', 'observer, operator, administrator, owner, or temporary')
+    .requiredOption('--profile <profile>', 'observer, operator, administrator, owner, network, or temporary')
     .action((requestId: string, options: { profile: string }) => {
       publish('device-approve', { name: requestId, profile: options.profile })
     })
@@ -86,7 +86,7 @@ function authCommand(ctx: Context): Command {
     .description('register one API client public key')
     .argument('<name>')
     .requiredOption('--public-key <spki>', 'base64url DER SubjectPublicKeyInfo')
-    .option('--profile <profile>', 'observer, operator, administrator, or owner')
+    .option('--profile <profile>', 'observer, operator, administrator, owner, or network')
     .option('--capability <capabilities...>', 'explicit harniverse.* capabilities')
     .action((clientName: string, options: { publicKey: string; profile?: string; capability?: string[] }) => {
       if ((options.profile === undefined) === (options.capability === undefined)) {
@@ -106,7 +106,7 @@ function authCommand(ctx: Context): Command {
   code.command('issue')
     .description('issue one-time enrollment invitations')
     .option('--ttl <duration>', '30s, 5m, 12h, 7d, or milliseconds')
-    .option('--profile <profile>', 'observer, operator, administrator, or owner')
+    .option('--profile <profile>', 'observer, operator, administrator, owner, or network')
     .option('--capability <capabilities...>', 'explicit harniverse.* capabilities')
     .option('--kind <kind>', 'device (default) or temporary')
     .option('--bind <name>', 'require this device name at redemption')

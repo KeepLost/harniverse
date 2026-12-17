@@ -270,6 +270,7 @@ function isSupportedCapability(value: unknown): boolean {
     || value === 'harniverse.administer'
     || value === 'harniverse.authorize'
     || value === 'harniverse.peer'
+    || value === 'harniverse.network'
 }
 
 function requireStrictCodec(pkgName: string, value: unknown, subject: string): void {
