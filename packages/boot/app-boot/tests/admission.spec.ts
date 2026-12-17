@@ -106,7 +106,7 @@ describe('the rows a managed start composes', () => {
     expect(layered.get('storage')).toEqual(bundle.get('storage'))
     expect(layered.get('storage-domain')).toEqual(bundle.get('storage-domain'))
     expect(layered.get('storage-json')).toEqual({
-      id: 'storage-json', name: '@deepseek-ai/dsh-storage-json', config: { root: '/home/agent/.dsh/storages' },
+      id: 'storage-json', name: '@deepseek-ai/dsh-storage-json', config: { root: join('/home/agent/.dsh', 'storages') },
     })
   })
 
