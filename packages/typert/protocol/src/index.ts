@@ -307,6 +307,7 @@ function isSupportedCapability(value: unknown): value is AuthenticationCapabilit
     || value === 'harniverse.administer'
     || value === 'harniverse.authorize'
     || value === 'harniverse.peer'
+    || value === 'harniverse.network'
 }
 
 function sameInvocation(left: RemoteInvocationMarker, right: RemoteInvocationMarker): boolean {

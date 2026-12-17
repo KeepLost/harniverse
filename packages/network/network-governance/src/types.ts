@@ -1,5 +1,6 @@
 /** Instance network authority vocabulary shared by the root committer, node projections, and executors. */
 import type { Branded } from '@deepseek-ai/dsh-brand'
+import type { CanonicalValue } from './canonical.ts'
 
 /** Random identifier of one governed tree; never a root's name or port. */
 export type NetworkId = Branded<'NetworkId'>
@@ -87,6 +88,11 @@ export interface Network {
 
 /** `destroyed` is a tombstone: the id is never born twice and never joins again. */
 export type NodeLife = 'live' | 'destroyed'
+
+/** Identity of one one-time execution permit. */
+export type NetworkPermitId = Branded<'NetworkPermitId'>
+/** Identity of one offline lease. */
+export type NetworkLeaseId = Branded<'NetworkLeaseId'>
 
 /** One instance identity bound to a pinned key and a host account. */
 export interface NetworkNode {
@@ -256,8 +262,13 @@ export interface AdmissionChange {
 
 /** What one committed decision changed. */
 export type DecisionDelta =
-  | { readonly kind: 'network.create'; readonly node: NetworkNode }
-  | { readonly kind: 'admission.opened'; readonly edge: ParentEdge; readonly admission: Admission }
+  | {
+    readonly kind: 'admission.opened'
+    readonly edge: ParentEdge
+    readonly admission: Admission
+    /** The identity this decision registered: every birth, and a join whose child was unknown. */
+    readonly node?: NetworkNode
+  }
   | { readonly kind: 'admission.closed'; readonly admission: Admission }
   | {
     readonly kind: 'admission.modeChanged'
@@ -330,6 +341,9 @@ export type NetworkErrorReason =
   | 'APPROVAL_REQUIRED'
   | 'SCOPE_VIOLATION'
   | 'QUOTA_EXCEEDED'
+  | 'STATE_CORRUPT'
+  | 'AUTHORITY_UNAVAILABLE'
+  | 'OUTCOME_UNKNOWN'
 
 /** Typed rejection with no secret material. */
 export interface NetworkRejection {
@@ -367,4 +381,171 @@ export interface AuthorizationRequest {
   /** Typed objects the operation touches; a rule matches when it covers any of them. */
   readonly targets: readonly ScopeTarget[]
   readonly now: number
+}
+
+/** One committed decision as the root stores and publishes it; a node verifies the signature before folding. */
+export interface SignedDecision {
+  readonly decision: NetworkDecision
+  /** The root's signature over {@link decisionMessage}. */
+  readonly signature: string
+}
+
+/** An approver's signature over one exact data request, spent with the permit it helps issue. */
+export interface RequestApproval {
+  readonly approverId: NetworkNodeId
+  /** Unix milliseconds; the approval is stale once `now >= expiresAt`. */
+  readonly expiresAt: number
+  /** Base64url IEEE-P1363 ECDSA/SHA-256 signature over {@link requestApprovalMessage}. */
+  readonly signature: string
+}
+
+/** One gated data operation submitted for a permit or a lease. */
+export interface AuthorizationInput {
+  readonly actorId: NetworkNodeId
+  readonly action: NetworkAction
+  /** Typed objects the operation touches; a rule matches when it covers any of them. */
+  readonly targets: readonly ScopeTarget[]
+  /** Canonical description of the exact resource; its digest is bound into every token. */
+  readonly resource: CanonicalValue
+  /** Approvals the actor carries for rules in `individual` mode. */
+  readonly approvals: readonly RequestApproval[]
+}
+
+/** A host's durable reservation of one account slot for a birth that has not committed at the root yet. */
+export interface HostReservation {
+  /** Random identifier of the reservation. */
+  readonly reservationId: string
+  readonly networkId: NetworkId
+  /** The operation the reservation is held for. */
+  readonly opId: NetworkOpId
+  /** The node that will submit the birth. */
+  readonly actorId: NetworkNodeId
+  /** Base64url DER SubjectPublicKeyInfo of the submitting parent's key. */
+  readonly parentKey: string
+  /** Base64url DER SubjectPublicKeyInfo of the network's root. */
+  readonly rootKey: string
+  /** Digest of the exact command the reservation covers. */
+  readonly commandDigest: string
+  readonly childId: NetworkNodeId
+  readonly childKey: string
+  readonly hostAccountId: HostAccountId
+  /** Canonical home the host reserved for the new identity. */
+  readonly canonicalHome: string
+  /** Digest of the account's running instance set when the reservation was made. */
+  readonly runningSetDigest: string
+  /** Generation of the admitting host service. */
+  readonly hostGeneration: string
+  /** Unix milliseconds; the reservation is void once `now >= expiresAt`. */
+  readonly expiresAt: number
+}
+
+/** One reservation with the host admission service's signature over {@link reservationMessage}. */
+export interface ReservationTicket {
+  readonly reservation: HostReservation
+  readonly signature: string
+}
+
+/** A single-launch admission for one more free instance under a governed account, signed by the managed instance's parent. */
+export interface FreeStartTicket {
+  readonly ticketId: string
+  /** The host-issued challenge this ticket redeems. */
+  readonly challenge: string
+  readonly hostAccountId: HostAccountId
+  /** Canonical home the free instance runs under. */
+  readonly canonicalHome: string
+  readonly instanceId: NetworkNodeId
+  /** Unix milliseconds; the ticket is void once `now >= expiresAt`. */
+  readonly expiresAt: number
+  /** The parent's signature over {@link freeStartMessage}. */
+  readonly signature: string
+}
+
+/** A single-use execution permit bound to one request; it expires within five seconds and is never a session right. */
+export interface NetworkPermit {
+  readonly permitId: NetworkPermitId
+  readonly actorId: NetworkNodeId
+  /** The network the permit is presented in. */
+  readonly audience: NetworkId
+  /** The only node that may consume the permit. */
+  readonly executorId: NetworkNodeId
+  readonly action: NetworkAction
+  /** Digest of the request's canonical resource description. */
+  readonly resourceDigest: string
+  /** Open admissions on the actor's and the executor's paths at issuance, root first. */
+  readonly pathAdmissionIds: readonly NetworkAdmissionId[]
+  /** Revision at issuance; a path admission closed afterwards voids the permit. */
+  readonly revision: number
+  /** Unix milliseconds; the permit is stale once `now >= expiresAt`. */
+  readonly expiresAt: number
+  /** The root's signature over {@link permitMessage}. */
+  readonly signature: string
+}
+
+/** A time-bounded offline authorization for one business action, valid only while the holder has received no later decision. */
+export interface NetworkLease {
+  readonly leaseId: NetworkLeaseId
+  /** The node that may act under the lease while the root is unreachable. */
+  readonly holder: NetworkNodeId
+  /** The network the lease is presented in. */
+  readonly audience: NetworkId
+  /** The only node that may honor the lease. */
+  readonly executorId: NetworkNodeId
+  readonly action: NetworkAction
+  /** Digest of the request's canonical resource description. */
+  readonly resourceDigest: string
+  /** Open admissions on the holder's and the executor's paths at issuance, root first. */
+  readonly pathAdmissionIds: readonly NetworkAdmissionId[]
+  /** Revision at issuance; any later decision the holder receives voids the lease. */
+  readonly revision: number
+  readonly issuedAt: number
+  /** Unix milliseconds; the lease is stale once `now >= expiresAt`. */
+  readonly expiresAt: number
+  /** The root's signature over {@link leaseMessage}. */
+  readonly signature: string
+}
+
+/** Result of asking the authority for a data operation. */
+export type AuthorizationResult =
+  | { readonly kind: 'permit'; readonly permit: NetworkPermit }
+  | { readonly kind: 'rejected'; readonly rejection: NetworkRejection }
+
+/** Signature a reader or an acknowledger puts on one exact `network.*` read request. */
+export interface NetworkReadProof {
+  /** The registered node whose key signed the request. */
+  readonly viewerId: NetworkNodeId
+  /** Unix milliseconds; the proof is stale outside {@link READ_PROOF_SKEW_MS}. */
+  readonly timestamp: number
+  /** Random nonce distinguishing two reads issued in the same millisecond. */
+  readonly nonce: string
+  /** Base64url IEEE-P1363 ECDSA/SHA-256 signature over {@link readRequestMessage}. */
+  readonly signature: string
+}
+
+/** Cursor fields shared by one cut of the history. */
+interface ChangeCursor {
+  readonly networkId: NetworkId
+  /** Revision the page was cut at. */
+  readonly asOfRevision: number
+  /** Cursor the viewer may advance to; invisible decisions still count. */
+  readonly throughRevision: number
+}
+
+/** One page of the committed history as one viewer may see it; the root attaches each signature before publishing. */
+export interface ChangeSlice extends ChangeCursor {
+  readonly decisions: readonly NetworkDecision[]
+}
+
+/** One published page of the committed history. */
+export interface ChangePage extends ChangeCursor {
+  readonly decisions: readonly SignedDecision[]
+}
+
+/** The committed tree as one viewer may see it, cut at one revision. */
+export interface TopologyView {
+  readonly networkId: NetworkId
+  readonly asOfRevision: number
+  readonly nodes: readonly NetworkNode[]
+  readonly edges: readonly ParentEdge[]
+  readonly admissions: readonly Admission[]
+  readonly rules: readonly NetworkRule[]
 }

@@ -59,6 +59,14 @@ describe('parseDshArgs', () => {
       .toEqual({ mode: 'plugin', profile: 'tui', args: ['add', '--save-dev', 'x'] })
   })
 
+  it('routes the host admission service with its own required options', () => {
+    expect(parse(['host-admission', '--state-dir', '/var/lib/dsh-host', '--socket-root', '/run/dsh-host', '--registration', '/etc/dsh/host-admission.json', '--account', 'uid:1001', '--account', 'uid:1002']))
+      .toEqual({ mode: 'host-admission', stateDir: '/var/lib/dsh-host', socketRoot: '/run/dsh-host', registration: '/etc/dsh/host-admission.json', accounts: ['uid:1001', 'uid:1002'] })
+    // A missing required option is a usage diagnostic, never a service with a guessed path.
+    expect(parse(['host-admission', '--state-dir', '/var/lib/dsh-host']).mode).toBe('exit')
+    expect(parse(['--profile', 'web', 'host-admission', '--state-dir', '/a', '--socket-root', '/b', '--registration', '/c', '--account', 'uid:1']).mode).toBe('exit')
+  })
+
   it('routes the auth alias without interpreting the app grammar', () => {
     expect(parse(['auth', 'device', 'approve', 'request-id', '--profile', 'owner']))
       .toEqual({ mode: 'profile', profile: 'auth', patches: [], args: ['device', 'approve', 'request-id', '--profile', 'owner'] })

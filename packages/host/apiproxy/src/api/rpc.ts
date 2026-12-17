@@ -201,6 +201,12 @@ export interface RpcErrorDetailsMap {
    */
   'peer-failed': { reason: string }
   /**
+   * An instance network Remote call failed. `reason` and `retry` are the
+   * network authority's closed codes, `opId` names the refused operation, and
+   * `observedRevision` is the revision a stale author should read again.
+   */
+  'network-failed': { reason: string; retry?: string; opId?: string; observedRevision?: number }
+  /**
    * The workspaceFileWrite Remote's own closed codes (open, stat, save, and
    * exclusive create), carried verbatim so the workbench and the editor
    * discriminate them (a save conflict, an exclusive create collision)
@@ -327,6 +333,7 @@ export const RPC_ERROR_CODES = [
   'remote-host-failed',
   'chat-bot-failed',
   'peer-failed',
+  'network-failed',
   'workspace-unknown',
   'path-invalid',
   'not-found',

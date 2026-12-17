@@ -2358,6 +2358,40 @@ export type Config = Readonly<Record<string, never>>
 
 Source: [`packages/core/model-policy-fallback/src/index.ts:17`](../packages/core/model-policy-fallback/src/index.ts)
 
+<a id="deepseek-aidsh-network-authority"></a>
+
+## `@deepseek-ai/dsh-network-authority`
+
+Requires: `storageDomain`
+
+```ts config-catalog
+/** Network authority configuration. */
+export interface NetworkAuthorityConfig {
+  /** Harness home holding the identity key; absent means standard `DSH_HOME` resolution. */
+  readonly dshHome?: string
+  /** Longest offline lease term the root issues in milliseconds; zero, the default, issues none. */
+  readonly offlineLeaseMaxMs?: number
+  /** Kernel-provided account this root runs under, when no host admission binding supplies it. */
+  readonly hostAccountId?: string
+}
+```
+
+Source: [`packages/network/network-authority/src/types.ts:19`](../packages/network/network-authority/src/types.ts)
+
+<a id="deepseek-aidsh-network-host-admission"></a>
+
+## `@deepseek-ai/dsh-network-host-admission`
+
+```ts config-catalog
+/** Plugin configuration. */
+export interface Config {
+  /** Registration file to read; absent means the system path or `$DSH_HOST_ADMISSION`. */
+  readonly registration?: string
+}
+```
+
+Source: [`packages/network/network-host-admission/src/index.ts:18`](../packages/network/network-host-admission/src/index.ts)
+
 <a id="deepseek-aidsh-network-proxy"></a>
 
 ## `@deepseek-ai/dsh-network-proxy`

@@ -54,6 +54,11 @@ switch (invocation.mode) {
     runDumpConfig(invocation.profile, invocation.defaultOnly, invocation.patches)
     break
   }
+  case 'host-admission': {
+    const { runHostAdmissionCommand } = await import('./host-admission.ts')
+    await runHostAdmissionCommand(invocation)
+    break
+  }
   case 'dump-config-schema': {
     const { runDumpConfigSchema } = await import('./dump-config-schema.ts')
     await runDumpConfigSchema(invocation.profile, invocation.patches)

@@ -12,6 +12,8 @@
 | 包根首位导入（`THREADPOOL_FLOOR`） | 包根入口最先导入的副作用模块，使所有宿主进程 bin 在任何文件系统调用确定线程池大小之前，把未设置或小于 16 的 `UV_THREADPOOL_SIZE` 提升到 16——一个卡死的网络挂载不得饿死支撑所有客户端工作区 I/O 的共享线程池。不设子路径导出：tsx 的免构建源码启动器只把根导出重映射到 `src/`，专用 `lib/` 子路径会破坏它 |
 | `installFailLoud(binName, proc?, release?)` | 将进程生命周期内任一时刻的未处理 rejection（`fatal load failure`）或未捕获异常（`fatal uncaught exception`）转换为一行带标签的 stderr 诊断并执行 `exit(1)`；诊断使用 `util.inspect(err, { depth: 4, maxArrayLength: 50 })`，因此 `node:fs` 错误的 `code`/`syscall`/`path` 及任何 `cause` 链都会被记录，其后附上该渲染未完整展示的全部栈——reason 本身、数组 reason 的各项、每个 `cause` 以及每个 `AggregateError.errors` 成员（最多 50 条或 16 KiB）；两者之间会等待可选的 `release` 清理钩子（以 `FAIL_LOUD_RELEASE_TIMEOUT_MS` 为上限），使持有终端的界面能在退出前恢复终端，且闩锁保证被报告的始终是第一个失败；返回卸载函数 |
 | `acquireHomeOwnership(configured?, options?)` | 获取规范化后 Harness home 的独占租约，或独立获取 `options.profile` 的独占租约；同一范围已有存活持有者时拒绝启动，可回收已退出进程的租约；返回可重复调用的异步释放函数 |
+| `admitBoot(options?)` | 在取得任何租约之前向宿主准入 provider 询问本次启动；未登记 provider 时为非受管，宿主拒绝时停止，裁决带执行域时在其执行域内重新运行 |
+| `assertGovernanceComposed(admission, rows)`、`bindAdmission(ctx, admission)` | 拒绝树中缺少 `network-authority` 行的受管启动；为已接纳的启动发布 `networkHost` 与 `networkWatermark` |
 | `FAIL_LOUD_RELEASE_TIMEOUT_MS` | `installFailLoud` 等待其 `release` 回调的时长；卡死的 disposer 只会延迟致命退出，而不会取消它 |
 | `assertEntriesLoaded(ctx, binName)` | 树结算后，如果其中存在已启用但没有 fiber 的条目，则抛出异常，并以 Cordis 启动故障的形式报告每个未解析插件的名称 |
 | `assertEntriesActivated(ctx, binName)` | 先执行 `assertEntriesLoaded` 检查，再在 Loader 结算后等待每个已启用配置项；抛出的错误包含每个失败插件的原始错误堆栈，或每个等待中插件尚未解析的服务 |

@@ -3,6 +3,7 @@ import { generateKeyPairSync, randomUUID } from 'node:crypto'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import {
   applyNetworkCommand,
+  NetworkError,
   approvalMessage,
   commandMessage,
   createNetwork,
@@ -11,6 +12,7 @@ import {
   signMessage,
   type Admission,
   type AdmissionOperation,
+  type ChangeModeOperation,
   type ApprovalProof,
   type ApprovalRole,
   type BirthOperation,
@@ -337,4 +339,50 @@ export function openEdge(state: NetworkState, edgeId: NetworkEdgeId): Admission 
 /** The node that may currently withdraw one admission. */
 export function deciderOf(state: NetworkState, admissionId: NetworkAdmissionId): NetworkNodeId {
   return sole(state.admissions.filter(admission => admission.admissionId === admissionId)).deciderId
+}
+
+/** The typed rejection a throwing body raised; throws naming anything else. */
+export function failure(body: () => unknown): NetworkError {
+  try {
+    body()
+  } catch (error) {
+    if (error instanceof NetworkError) return error
+    throw error
+  }
+  throw new Error('expected a NetworkError')
+}
+
+/** One tree exercising every delta kind; twelve decisions stand. The seed carries the root, so no delta kind creates a lone node. */
+export function fullTree(): NetworkState {
+  const { root, a, state: granted, ruleId } = delegated({ redelegable: true })
+  const underA = create(granted, a, identity(), { basis: ruleId })
+  const outsider = identity()
+  const joined = perform(underA.state, a, join(underA.state, a, a, outsider, { basis: ruleId }))
+  const doomedChild = identity()
+  const doomed = create(joined.state, a, doomedChild, { basis: ruleId, parentDeath: 'cascade' })
+  const closed = perform(doomed.state, a, withdraw(underA.admissionId))
+  const again = perform(closed.state, a, readmit(underA.edgeId, ruleId))
+  const left = perform(again.state, outsider, detach(joined.operation.edgeId))
+  const destroyed = perform(left.state, a, destroy(doomedChild.nodeId))
+  const mode: ChangeModeOperation = {
+    type: 'admission.changeMode',
+    basis: 'root',
+    rule: {
+      ruleId: newRuleId(),
+      holder: a.nodeId,
+      effect: 'allow',
+      scope: { actions: ['child.create', 'child.join'], targets: [{ kind: 'subtree', id: a.nodeId }] },
+      mode: 'individual',
+      limits: {},
+      validUntil: LATER,
+      redelegable: false,
+    },
+    existing: [again.operation.admissionId],
+    reason: 'audit',
+  }
+  const changed = perform(destroyed.state, root, mode)
+  const approvedChild = identity()
+  const proposal = birth(a.nodeId, approvedChild, { basis: mode.rule.ruleId })
+  const approved = perform(changed.state, a, { ...proposal, approvals: [approve(root, changed.state, proposal)] })
+  return perform(approved.state, root, { type: 'rule.revoke', ruleId, reason: 'retired' }).state
 }

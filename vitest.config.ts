@@ -83,6 +83,12 @@ const windowsUnsupportedTests = process.platform === 'win32'
       'packages/subprocess/subprocess-local/tests/process-inspector.spec.ts',
       'packages/subprocess/subprocess-local/tests/spawn.spec.ts',
       'packages/subprocess/subprocess-local/tests/terminal.spec.ts',
+      // Both suites drive the host admission service over per-account socket
+      // directories and switch to unprivileged uids; Windows has no numeric
+      // account identity and no directory ownership. The pure registry suite
+      // stays on the Windows lane, and the Linux lanes own these two.
+      'packages/network/network-host-admission/tests/admission.spec.ts',
+      'packages/network/network-host-admission/tests/accounts.process.spec.ts',
     ]
   : []
 
@@ -156,6 +162,22 @@ const windowsVmCoverageExclusions = process.platform === 'win32'
 // statements cannot satisfy the same per-file 100% gate on both platforms.
 const windowsPosixCoverageExclusions = process.platform === 'win32'
   ? ['packages/credentials/credentials-encrypted/src/storage.ts']
+  : []
+
+// Both suites that drive the admission service over its per-account socket
+// directories are excluded on win32 (windowsUnsupportedTests above), and no
+// other suite reaches these files there. The pure registry suite stays on the
+// Windows lane and owns registry.ts at the full bar; the Linux lanes own the rest.
+const windowsAdmissionCoverageExclusions = process.platform === 'win32'
+  ? [
+      'packages/network/network-host-admission/src/admit.ts',
+      'packages/network/network-host-admission/src/boot.ts',
+      'packages/network/network-host-admission/src/daemon.ts',
+      'packages/network/network-host-admission/src/index.ts',
+      'packages/network/network-host-admission/src/landlock.ts',
+      'packages/network/network-host-admission/src/protocol.ts',
+      'packages/network/network-host-admission/src/state.ts',
+    ]
   : []
 
 // pwsh-local's run/start/lifecycle suites self-skip without a real pwsh
@@ -408,6 +430,7 @@ export default defineConfig({
         ...windowsVmCoverageExclusions,
         ...governorProcDefaultsWindowsExclusions,
         ...windowsPosixCoverageExclusions,
+        ...windowsAdmissionCoverageExclusions,
         ...pwshCoverageExclusions,
       ],
       // 100% or it doesn't merge (docs/testing.md: excessive tests are welcome).

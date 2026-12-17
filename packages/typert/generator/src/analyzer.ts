@@ -62,6 +62,7 @@ const AUTHENTICATION_CAPABILITIES = new Set<InvocationModel['requiredCapability'
   'harniverse.administer',
   'harniverse.authorize',
   'harniverse.peer',
+  'harniverse.network',
 ])
 
 type WithoutId<T> = T extends { readonly id: TypeNodeId } ? Omit<T, 'id'> : never

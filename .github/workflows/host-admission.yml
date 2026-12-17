@@ -1,0 +1,63 @@
+# Host account admission lane (layer P/E): real OS accounts against the host
+# admission service. Two unprivileged uids speak to one socket directory each
+# from separate processes, so a pass proves the kernel's account boundary, not
+# a same-user fixture. Separate from ci.yml because the axis is the account
+# boundary: the job needs root to switch uids, which the unit lanes never do.
+name: Host Admission
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  accounts:
+    name: real accounts (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v5
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install (immutable)
+        run: pnpm install --frozen-lockfile
+
+      # The runner's own Landlock launcher must be built for the execution-domain
+      # proof; without it the suite reports an unusable backend instead.
+      - name: Build Landlock launcher for this architecture
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq musl-tools
+          pnpm --dir native/landlock-run run build:ts
+          pnpm --dir native/landlock-run run build:native
+
+      # DSH_REQUIRE_ACCOUNT_LANE: a self-skip where the suite cannot switch uids
+      # would be a false green on the very lane that exists to prove the boundary,
+      # so the lane fails instead; the run-guard then asserts the files ran.
+      - name: Account boundary (two uids, Landlock enforced)
+        env:
+          NO_COLOR: 1
+        run: |
+          set -u +e -o pipefail
+          out=$(sudo env PATH="$PATH" NO_COLOR=1 DSH_REQUIRE_ACCOUNT_LANE=1 NALR_REQUIRE_LANDLOCK=1 \
+            node_modules/.bin/vitest run packages/network/network-host-admission 2>&1); status=$?
+          echo "$out"
+          if [ "$status" -ne 0 ]; then exit "$status"; fi
+          # Every file must have RUN: a self-skip is a failure here, not a pass. sudo strips the
+          # step's environment, so the plain-text flag rides on the command itself.
+          grep -qE 'Test Files[[:space:]]+3 passed \(3\)' <<<"$out"

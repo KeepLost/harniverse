@@ -43,6 +43,15 @@ interface DumpConfigSchemaInvocation {
   patches: string[]
 }
 
+/** Run the host account admission service for the listed OS accounts. */
+interface HostAdmissionInvocation {
+  mode: 'host-admission'
+  stateDir: string
+  socketRoot: string
+  registration: string
+  accounts: string[]
+}
+
 /** Manage a profile's plugins: forward `args` to pnpm inside the profile directory. */
 /** `export` and `export-manifest` are handled by `dsh` itself and never reach pnpm. */
 interface PluginInvocation {
@@ -63,7 +72,8 @@ interface ExitInvocation {
 }
 
 /** The resolved `dsh` invocation. */
-export type DshInvocation = ProfileInvocation | DumpConfigInvocation | DumpConfigSchemaInvocation | PluginInvocation | ExitInvocation
+export type DshInvocation =
+  | ProfileInvocation | DumpConfigInvocation | DumpConfigSchemaInvocation | PluginInvocation | HostAdmissionInvocation | ExitInvocation
 
 /** Launcher flags shared by the default command and the `web` alias. */
 interface BootOptions {
@@ -92,6 +102,9 @@ Examples:
   dsh chat init                              register the chat bridge Grant and print an owner pairing code
   dsh plugin --profile tui add <package>     install a plugin into the tui profile
   dsh plugin --profile tui export <package>  pack an installed plugin into a shareable tarball
+  dsh host-admission --state-dir /var/lib/dsh-host --socket-root /run/dsh-host \
+       --registration /etc/dsh/host-admission.json --account uid:1001
+                                               run the host account admission service
 `
 
 /**
@@ -245,6 +258,17 @@ export function parseDshArgs(argv: readonly string[], version: string): DshInvoc
     .action((args: string[]) => {
       rejectParentOptions('chat')
       resolved = { mode: 'profile', profile: 'chat', patches: [], args }
+    })
+
+  program.command('host-admission')
+    .description('run the host account admission service for the listed OS accounts')
+    .requiredOption('--state-dir <dir>', 'owner-only directory holding the host key and the registry state')
+    .requiredOption('--socket-root <dir>', 'directory under which every account gets its own socket directory')
+    .requiredOption('--registration <file>', 'registration file every boot on this machine reads')
+    .requiredOption('--account <id>', 'account to answer, as uid:<n> (repeatable)', collect)
+    .action((options: { stateDir: string; socketRoot: string; registration: string; account: string[] }) => {
+      rejectParentOptions('host-admission')
+      resolved = { mode: 'host-admission', stateDir: options.stateDir, socketRoot: options.socketRoot, registration: options.registration, accounts: options.account }
     })
 
   try {

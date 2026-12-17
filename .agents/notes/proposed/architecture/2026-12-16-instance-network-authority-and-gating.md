@@ -86,6 +86,16 @@ The root is the default message broker and keeps message bodies for audit; a sub
 
 B1 and B2 precede B4 and B5; B3's contract precedes B4 while its enforcement backend may land beside B6; B6, B7, and B8 are independent of one another.
 
+## Delivery record
+
+Batches B1 to B3 have landed; B4 to B9 remain proposed. Implementation settled the parts the proposal left open:
+
+- **Records over snapshots.** One immutable, root-signed `NetworkDecision` per revision is the only durable fact; every projection is folded back from the records. A gap, a misnumbered record, a signature that is not the root's, or a revision below the host's watermark leaves the valid prefix readable and nothing writable — a damaged medium is never read as an empty network.
+- **The identity a birth registers travels inside its decision**, so a node survives on the records alone; the network itself is a seed, not a decision.
+- **Permits and leases are signed tokens.** A permit binds one request, its executor, and both admission paths, and runs exactly once; a lease exists only for a configured term and a business action, and any newer decision voids it. An operation whose result could not be recorded is `OUTCOME_UNKNOWN`, never guessed or re-run.
+- **`harniverse.network` is the entry capability** of every `network/*` Remote; the grant alone authorizes no business action, since each call still needs a registered node's signature.
+- **Host admission is a separate system process.** It holds each account's slot, reservations, and free-start tickets, answers each account over a socket directory only that account can enter, and is asked by every entry before the home lease. On Linux a governed start re-runs itself inside a Landlock execution domain before any plugin mounts; outbound network access is not confined, which is recorded as the gap it is. A platform without an enforcing backend refuses to manage an account and leaves free instances untouched. A Linux CI lane proves the account boundary with two real unprivileged uids.
+
 ## Alternatives considered
 
 - **The root's model approves every request** — rejected: it makes the root a bottleneck and a single point of failure for routine work, and the tree would be complete only if every node reported to the model. A service that validates and registers what a node already decided keeps the root's view complete without polling.

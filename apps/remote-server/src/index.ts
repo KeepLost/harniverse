@@ -2,7 +2,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import { acquireHomeOwnership, boot, healProfilesModuleFallback } from '@deepseek-ai/dsh-app-boot'
+import { acquireHomeOwnership, admitBoot, assertGovernanceComposed, bindAdmission, boot, composeEntries, healProfilesModuleFallback } from '@deepseek-ai/dsh-app-boot'
 import { provideCmdline } from '@deepseek-ai/dsh-cmdline'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { installOutboundTransport } from '@deepseek-ai/dsh-http-proxy'
@@ -17,6 +17,8 @@ import { composeRemoteServer, INSTALL_ANCHOR } from './composition.ts'
  */
 export async function runRemoteServer(): Promise<Context> {
   const patches = composeRemoteServer()
+  // The host admission provider decides this start before the home lease; a refused start never owns a home.
+  const admission = await admitBoot({ installAnchor: INSTALL_ANCHOR })
   const home = resolveDshHome()
   const owner = await acquireHomeOwnership(home)
   const releases: Array<() => Promise<void>> = [() => owner.release()]
@@ -39,7 +41,10 @@ export async function runRemoteServer(): Promise<Context> {
     const values = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined))
     const environment = createLaunchEnvironmentSnapshot([{ source: 'process', values }])
     releases.push(await installOutboundTransport(environment, (message) => { process.stderr.write(`${message}\n`) }))
+    const rows = new Set(composeEntries([patches]).map(row => row.id).filter((id): id is string => typeof id === 'string'))
+    assertGovernanceComposed(admission, rows)
     return await boot('dsh-remote-server', config, patches, (ctx) => {
+      bindAdmission(ctx, admission)
       // Registered before child plugins: reverse teardown releases the lease last.
       ctx.effect(() => release)
       // An ownerless runtime cannot admit any successor while it lives, and an

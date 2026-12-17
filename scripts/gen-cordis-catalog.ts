@@ -50,6 +50,9 @@ export { REGION_BEGIN, REGION_END }
  * errors, so the partition can never silently drift from the service API.
  */
 export const SERVICE_PAGE: Record<string, string> = {
+  networkAuthority: 'network.md',
+  networkHost: 'network.md',
+  networkWatermark: 'network.md',
   peerHost: 'peer.md',
   remotePeers: 'peer.md',
   peerOutbox: 'peer.md',
@@ -171,6 +174,7 @@ export const SERVICE_PAGE: Record<string, string> = {
  * to a model as `cordis_runtime_inspect what:"client"`).
  */
 export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
+  networkHostClient: 'class-typed (HostClient) transport client of the separate host admission process — packages/network/network-host-admission/README.md owns the API',
   agent: 'not a service: the DX accessor field on Agent.ctx (root accessor defaulting to undefined) — docs/subsystems/core.md owns the Agent handle',
   appExit: 'not a service: launcher-provided bounded process-exit callback — packages/boot/cmdline/README.md owns the launcher contract',
   cmdlineArgs: 'not a service: launcher-provided immutable app argument accessor — packages/boot/cmdline/README.md owns the launcher contract',
@@ -211,6 +215,7 @@ export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
  * {@link EVENT_WALK_EXEMPTIONS} names each one with its documentation owner.
  */
 export const EVENT_SCOPE_PAGE: Record<string, string> = {
+  network: 'network.md',
   peer: 'peer.md',
   'subprocess': 'subprocess.md',
   'workspace': 'workspace.md',
@@ -281,6 +286,57 @@ export const EVENT_WALK_EXEMPTIONS: Record<string, string> = {
  * appear on more than one page.
  */
 export const LINK_MAP: Readonly<Record<string, string>> = {
+  AckRecord: 'network.md',
+  Admission: 'network.md',
+  AuthorizeOptions: 'network.md',
+  AuthorityStatus: 'network.md',
+  AuthorizationInput: 'network.md',
+  AuthorizationResult: 'network.md',
+  AuthorizationVerdict: 'network.md',
+  CanonicalValue: 'network.md',
+  ChangePage: 'network.md',
+  ConsumeExpectation: 'network.md',
+  ConsumeRequest: 'network.md',
+  HostAccountId: 'network.md',
+  LeaseClock: 'network.md',
+  NetworkAction: 'network.md',
+  NetworkAdmissionId: 'network.md',
+  NetworkDecision: 'network.md',
+  NetworkEdgeId: 'network.md',
+  NetworkLeaseId: 'network.md',
+  NetworkNodeId: 'network.md',
+  NetworkOpId: 'network.md',
+  NetworkPermitId: 'network.md',
+  NetworkId: 'network.md',
+  NetworkNode: 'network.md',
+  NetworkRule: 'network.md',
+  NetworkRuleId: 'network.md',
+  NetworkSigner: 'network.md',
+  ParentEdge: 'network.md',
+  RuleBasis: 'network.md',
+  ScopeTarget: 'network.md',
+  NetworkAckRequest: 'network.md',
+  NetworkAckResult: 'network.md',
+  NetworkApplyRequest: 'network.md',
+  NetworkApplyResult: 'network.md',
+  NetworkChangePage: 'network.md',
+  NetworkChangesRequest: 'network.md',
+  NetworkEnvelope: 'network.md',
+  NetworkLease: 'network.md',
+  NetworkOperationRequest: 'network.md',
+  NetworkOperationResult: 'network.md',
+  NetworkPermit: 'network.md',
+  NetworkProofRequest: 'network.md',
+  NetworkReadProof: 'network.md',
+  NetworkReceipt: 'network.md',
+  NetworkRefusal: 'network.md',
+  NetworkRejection: 'network.md',
+  NetworkTopologyRequest: 'network.md',
+  NetworkTopologyView: 'network.md',
+  NodeBinding: 'network.md',
+  RecoveryState: 'network.md',
+  SignedDecision: 'network.md',
+  TopologyView: 'network.md',
   PeerRecord: 'peer.md',
   PeerSurface: 'peer.md',
   PeerSurfaceRequest: 'peer.md',

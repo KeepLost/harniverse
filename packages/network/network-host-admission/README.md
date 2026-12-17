@@ -1,0 +1,57 @@
+# @deepseek-ai/dsh-network-host-admission
+
+English | [中文](README.zh.md)
+
+Host account admission: the registry that holds each OS account's governed slot, its birth reservations, and its free-start tickets; the local IPC that answers every account over its own socket; and the boot-time client that asks it before any lease. Type declarations live in [the network subsystem](../../../docs/subsystems/network.md). The constraint it enforces is the pair `(host installation, OS account)`: a governed account cannot start one more free instance by choosing another home or another profile.
+
+## The registry
+
+`HostRegistry` runs one serial transaction per request and makes every admitted decision durable before it answers; a refusal leaves the state untouched. It keeps an `AccountRecord` per account — its `Placeholder`, its `requiredGovernance` flag, and its standing exceptions — every live `LaunchRecord` with the process generation that makes a reused pid visible, `ReservationRecord`s, `ChallengeRecord`s, and the highest network revision the host has seen.
+
+| Operation | Effect | Main refusals |
+|---|---|---|
+| `admitStart` | A free account records the launch; a governed one admits its pinned identity as `managed`, or one more launch as `exception` per redeemed ticket. | `IDENTITY_MISMATCH`, `FREE_INSTANCE_CONFLICT`, `EXPIRED`, `DENIED` |
+| `prepareJoin` | Places the account's slot when every live free instance is among the same approval's exceptions and the running set did not change. | `FREE_INSTANCE_CONFLICT`, `HOST_STATE_CHANGED`, `ALREADY_PLACEHELD`, `HOST_NOT_ENFORCED` |
+| `reserve` / `abortReservation` / `activate` | Holds the slot for one exact birth command, releases it, or turns a committed birth into the slot. | `ALREADY_PLACEHELD`, `RESERVATION_ABORTED`, `INVALID_PROOF` |
+| `challenge` | Mints one 60-second challenge for the managed instance's parent to sign a free start over. | `NOT_PLACEHELD` |
+| `release` | Clears the slot on a root-signed decision that ended the relation or destroyed the identity. | `INVALID_PROOF` |
+| `watermark` / `observe` | Reads, or advances, the highest revision the host has seen; never backwards. | `INVALID_REQUEST` |
+
+A free-start ticket binds the challenge, the account, the home, and the instance; the boot must present the very identity the ticket names, and the challenge is redeemed once. A launch the host can no longer verify — a start identity it cannot read, or a pid that now belongs to another process — never counts as alive. The service records every home as the kernel names it, whichever way a caller spelled it, so a directory alias is never a second home; a ticket is signed content that the host does not rewrite, so its issuer names the home exactly as a boot reports it. The start identity is the process start time: read from the proc filesystem on Linux and from `ps` on macOS; a platform with neither has no enforcement backend either, so it holds no governed account.
+
+## The service
+
+`runHostAdmission(options)` is the system-level service; `dsh host-admission` runs it. It mints or loads the host key, publishes the registration file, and listens on one socket per account under the socket root. Each account's directory is owner-only and owned by that account, so the kernel itself decides who may connect: a process reaches only its own account's socket, and the service names the account from the socket a request arrived on. The registration lists the accounts the service answers; a process under any other account boots unmanaged. Run it as the machine administrator, for example:
+
+```sh
+dsh host-admission --state-dir /var/lib/dsh-host --socket-root /run/dsh-host \
+  --registration /etc/dsh/host-admission.json --account uid:1001
+```
+
+## The boot
+
+`admitBoot` from [dsh-app-boot](../../boot/app-boot/README.md) is the one adjudication every entry runs before it takes a home lease. Where the registration is absent or names another account the start is unmanaged and nothing changes. Where the host refuses, the entry stops before it owns anything. Where the verdict carries an execution domain, the entry runs itself again inside the Landlock launcher before any plugin mounts: the launch reads the system, its node, and its installation, and writes only its own home and working directory. Outbound network access is not confined. `assertGovernanceComposed` refuses a governed start whose tree lacks the `network-authority` row, and `bindAdmission` publishes `networkHost` and `networkWatermark` for the plugins that need them. The `network-host-admission` row publishes the restricted `networkHostClient` for admitted instances.
+
+## Verification
+
+From the repository root:
+
+```sh
+node_modules/.bin/vitest run packages/network/network-host-admission
+```
+
+The account lane runs the same suite as root with `DSH_REQUIRE_ACCOUNT_LANE=1`; it spawns real processes under two unprivileged uids. The two socket suites need a directory an account can own, so they run on Linux and macOS only; the pure registry suite runs on every lane, and the Linux coverage lane holds the other files to the full bar.
+
+## Model Experience
+
+None, as this package registers no tools, prompts, or Session events.
+
+#### KV Cache effect
+
+None; the package assembles no model input.
+
+## Known Limitations and Deferred Work
+
+- **Consumer-visible gap** — the execution domain confines files only; an outbound path needs a network namespace the launcher does not provide.
+- **Consumer-visible gap** — only Linux with an enforcing Landlock launcher can hold a governed account; other platforms refuse to manage one and leave free instances untouched.
+- **Maintainer constraint** — the service trusts whatever process wrote a registration for the account it runs under; install the registration and the socket root as the machine administrator.

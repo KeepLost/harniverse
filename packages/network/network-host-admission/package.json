@@ -1,0 +1,64 @@
+{
+  "name": "@deepseek-ai/dsh-network-host-admission",
+  "description": "Host account admission: the registry that holds account slots, reservations, and free-start tickets, its local IPC, and the boot-time client that asks it before any lease",
+  "version": "1.0.0-rc.4",
+  "type": "module",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
+    "directory": "packages/network/network-host-admission"
+  },
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./boot": {
+      "types": "./lib/types/boot.d.ts",
+      "default": "./lib/types/boot.js"
+    },
+    "./invariant": {
+      "types": "./lib/types/invariant.d.ts",
+      "default": "./lib/invariant.js"
+    },
+    "./package.json": "./package.json",
+    "./daemon": {
+      "types": "./lib/types/daemon.d.ts",
+      "default": "./lib/types/daemon.js"
+    }
+  },
+  "files": [
+    "lib/index.js",
+    "lib/invariant.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts"
+  ],
+  "dependencies": {
+    "@deepseek-ai/dsh-brand": "workspace:^",
+    "@deepseek-ai/dsh-home-paths": "workspace:^",
+    "@deepseek-ai/dsh-network-authority": "workspace:^",
+    "@deepseek-ai/dsh-network-governance": "workspace:^",
+    "@deepseek-ai/dsh-peer-protocol": "workspace:^",
+    "@deepseek-ai/node-addon-landlock-run": "workspace:^",
+    "@deepseek-ai/schemastery": "workspace:^"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "workspace:^",
+    "@deepseek-ai/dsh-brand": "workspace:^",
+    "@deepseek-ai/dsh-home-paths": "workspace:^",
+    "@deepseek-ai/dsh-invariants": "workspace:^",
+    "@deepseek-ai/dsh-network-authority": "workspace:^",
+    "@deepseek-ai/dsh-network-governance": "workspace:^",
+    "@deepseek-ai/dsh-peer-protocol": "workspace:^"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "workspace:^",
+    "@deepseek-ai/dsh-invariants": "workspace:^"
+  }
+}

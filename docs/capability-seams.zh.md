@@ -231,6 +231,12 @@ flowchart LR
   pkg_peer_outbox["peer-outbox"]
   svc_peerOutbox["ctx.peerOutbox<br/>Peer settlement ledger"]
   pkg_tool_peer["tool-peer"]
+  pkg_network_authority["network-authority"]
+  svc_networkAuthority["ctx.networkAuthority<br/>Instance network authority"]
+  pkg_web_app["web-app"]
+  pkg_network_host_admission["network-host-admission"]
+  svc_networkHost["ctx.networkHost<br/>Host admission binding"]
+  svc_networkWatermark["ctx.networkWatermark<br/>Host revision memory"]
   svc_remotePeers["ctx.remotePeers<br/>Remote-peer pairing"]
   pkg_subprocess["subprocess"]
   svc_subprocess["ctx.subprocess<br/>Subprocess seam"]
@@ -402,6 +408,9 @@ flowchart LR
   pkg_message_feedback --> svc_messageFeedback
   pkg_model_policy --> svc_modelPolicy
   pkg_modules --> svc_clientModules
+  pkg_network_authority --> svc_networkAuthority
+  pkg_network_host_admission --> svc_networkHost
+  pkg_network_host_admission --> svc_networkWatermark
   pkg_notification --> svc_notification
   pkg_notification_http --> svc_notification
   pkg_peer_host --> svc_peerHost
@@ -556,6 +565,9 @@ flowchart LR
   svc_modelPolicy --> pkg_model_policy_fallback
   svc_modelPolicy --> pkg_session_title_llm
   svc_modelPolicy --> pkg_ui_model_selection
+  svc_networkAuthority --> pkg_web_app
+  svc_networkHost --> pkg_network_authority
+  svc_networkWatermark --> pkg_network_authority
   svc_notification --> pkg_notification
   svc_peerHost --> pkg_peer_app
   svc_peerOutbox --> pkg_peer_app
@@ -763,6 +775,9 @@ flowchart LR
 | `ctx.remoteRuntime` | `seam` | [`remote-runtime`](../packages/ssh/remote-runtime) | [`remote-runtime`](../packages/ssh/remote-runtime) | [`remote-hosts`](../packages/ssh/remote-hosts) | - | The remote process owns loopback endpoint discovery, encrypted credential unlock, complete credential replacement, and model/search settings synchronization behind authenticated capability-gated Remote methods. |
 | `ctx.peerHost` | `seam` | [`peer-host`](../packages/peer/peer-host) | [`peer-host`](../packages/peer/peer-host) | [`peer-app`](../packages/bundle/peer-app) | - | The accepting side of home-to-home pairing owns the capability-gated peer/hello Remote, the home-anchored identity readback, and the authoritative paired-peer store; the management app and future delegation consumers reach it through the peer namespace. |
 | `ctx.peerOutbox` | `seam` | [`peer-outbox`](../packages/peer/peer-outbox) | [`peer-outbox`](../packages/peer/peer-outbox) | [`tool-peer`](../packages/peer/tool-peer), [`peer-app`](../packages/bundle/peer-app) | - | The initiator side of home-to-home pairing owns the durable ledger of accepted-but-running delegated turns, polls their settlement read-only with one immediate re-probe, and delivers settled replies into the initiating session; unreachable targets fail entries instead of retrying. |
+| `ctx.networkAuthority` | `seam` | [`network-authority`](../packages/network/network-authority) | [`network-authority`](../packages/network/network-authority) | [`web-app`](../packages/bundle/web-app) | - | 实例网络的持久根提交器：把带签名的命令折叠成决定，经能力门控的 network Remote 提供它们，保存每个节点的投影，并结算其执行器消费的一次性许可。 |
+| `ctx.networkHost` | `seam` | [`network-host-admission`](../packages/network/network-host-admission) | [`network-host-admission`](../packages/network/network-host-admission) | [`network-authority`](../packages/network/network-authority) | - | 启动被接纳时所在的内核账号，由入口在任何插件挂载前发布；网络权威据此钉住它的根。 |
+| `ctx.networkWatermark` | `seam` | [`network-host-admission`](../packages/network/network-host-admission) | [`network-host-admission`](../packages/network/network-host-admission) | [`network-authority`](../packages/network/network-authority) | - | 宿主准入服务已见的最高网络版本，保存在所有 home 之外；介质持有更少版本的根只提供读取。 |
 | `ctx.remotePeers` | `seam` | [`remote-peers`](../packages/peer/remote-peers) | [`remote-peers`](../packages/peer/remote-peers) | [`tool-peer`](../packages/peer/tool-peer) | - | The pairing service connects a configured remote host on demand, bootstraps the home's peer Grant on the runtime the coordinator session reaches, and records the runtime as a peer target; the peer tool addresses such a host by name and the remote_host tool agent presets mount from the same package manages the connection. |
 | `ctx.subprocess` | `seam` | [`subprocess`](../packages/subprocess/subprocess) | [`subprocess-local`](../packages/subprocess/subprocess-local), [`subprocess-ssh`](../packages/ssh/subprocess-ssh) | [`bash-local`](../packages/shell/bash-local), [`bash-sandbox`](../packages/shell/bash-sandbox), [`terminal-bash`](../packages/terminal/terminal-bash), [`lsp-stdio`](../packages/lsp/lsp-stdio), [`subagent-acp`](../packages/subagent/subagent-acp), [`subagent-codex`](../packages/subagent/subagent-codex), [`subagent-claude-code`](../packages/subagent/subagent-claude-code), [`governor`](../packages/monitor/governor) | - | The bash executors, the PTY shell backend, the LSP host, and the out-of-process ACP, Codex, and Claude Code subagent backends spawn through ctx.subprocess; the service owns process coordinates, tree/session lifetime, stdio dispositions, terminal mechanics, and kill escalation. Correlated spawns additionally feed the governor through the subprocess/spawned metering events. |
 | `ctx.queue` | `seam` | [`queue`](../packages/queue/queue) | [`queue`](../packages/queue/queue) | [`client-ui-queue`](../packages/client/ui-queue) | - | The queue owns Kafka-style durable topics with forced archival and wake-on-deliver fan-out; the four model tools (queue_topic/history/subscription/publish) mount through the separately loadable queue/tool Consumer, and the panel tab polls the queue Remote. |

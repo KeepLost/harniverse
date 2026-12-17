@@ -638,6 +638,7 @@ const MANAGEMENT_PROFILES = {
   operator: ['harniverse.observe', 'harniverse.operate'],
   administrator: ['harniverse.observe', 'harniverse.operate', 'harniverse.administer'],
   owner: ['harniverse.observe', 'harniverse.operate', 'harniverse.administer', 'harniverse.authorize'],
+  network: ['harniverse.network'],
 } as const
 
 function AuthenticationManagement({ onLogout }: { onLogout: () => Promise<void> }): React.JSX.Element {

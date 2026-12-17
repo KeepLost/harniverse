@@ -1,0 +1,21 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    { "path": "../../../vendor/cordis" },
+    { "path": "../../../vendor/schemastery" },
+    { "path": "../../../native/landlock-run/packages/entry" },
+    { "path": "../../runtime-diagnostics/invariants" },
+    { "path": "../../util/brand" },
+    { "path": "../../util/home-paths" },
+    { "path": "../network-authority" },
+    { "path": "../network-governance" },
+    { "path": "../../peer/peer-protocol" }
+  ]
+}
