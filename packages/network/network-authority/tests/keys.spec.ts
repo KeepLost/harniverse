@@ -13,7 +13,9 @@ describe('the identity key', () => {
   it('is minted once, owner-only, and loaded unchanged afterwards', async () => {
     const home = await temporary()
     const first = await ensureIdentityKey(home)
-    expect((await stat(join(home, 'peers', 'identity.pem'))).mode & 0o777).toBe(0o600)
+    const mode = (await stat(join(home, 'peers', 'identity.pem'))).mode & 0o777
+    // Windows reports the umask-derived mode for every file; owner-only bits are a POSIX fact.
+    if (process.platform !== 'win32') expect(mode).toBe(0o600)
     expect((await ensureIdentityKey(home)).publicKey).toBe(first.publicKey)
     expect(verifyPeerSignature(first.publicKey, 'a message', await first.sign('a message'))).toBe(true)
   })

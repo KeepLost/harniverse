@@ -36,7 +36,8 @@ afterEach(async () => {
 })
 
 async function root(): Promise<string> {
-  const directory = await mkdtemp(join(tmpdir(), 'host-admission-ipc-'))
+  // Short on purpose: a unix socket path is capped at 104 bytes on macOS, whose temp dir is already long.
+  const directory = await mkdtemp(join(tmpdir(), 'ha-'))
   roots.push(directory)
   return directory
 }
@@ -57,14 +58,14 @@ async function serving(): Promise<{ directory: string; registration: string; cli
   const account = currentAccount() ?? brandString<HostAccountId>('uid:0')
   const registration = join(directory, 'registration.json')
   // The suites below prove the registry's decisions; only the execution-domain suite asks the real kernel.
-  daemons.push(await runHostAdmission({ stateDir: join(directory, 'state'), socketRoot: join(directory, 'sockets'), registration, accounts: [account], confined: () => true }))
-  return { directory, registration, client: new HostClient(socketPath(join(directory, 'sockets'), account)), account }
+  daemons.push(await runHostAdmission({ stateDir: join(directory, 'state'), socketRoot: join(directory, 's'), registration, accounts: [account], confined: () => true }))
+  return { directory, registration, client: new HostClient(socketPath(join(directory, 's'), account)), account }
 }
 
 /** Send one raw frame from this process and resolve with everything the service answers before it closes. */
 function rawFrame(directory: string, account: HostAccountId, frame: string): Promise<string> {
   return new Promise<string>((resolve) => {
-    const socket = connect(socketPath(join(directory, 'sockets'), account))
+    const socket = connect(socketPath(join(directory, 's'), account))
     let buffer = ''
     socket.on('data', (chunk: Buffer) => { buffer += chunk.toString('utf8') })
     socket.on('close', () => { resolve(buffer) })
@@ -153,7 +154,7 @@ describe('the host service over its socket', () => {
     expect(await refusalOf(() => client.call('host.release', { account: 'uid:1' }))).toMatchObject({ reason: 'INVALID_REQUEST' })
     expect(await refusalOf(() => client.call('host.observe', { networkId: 7 }))).toMatchObject({ reason: 'INVALID_REQUEST' })
     expect(await refusalOf(() => client.call('host.abortReservation', { ticket: 'x' }))).toMatchObject({ reason: 'INVALID_PROOF' })
-    await writeFile(join(directory, 'dead.json'), JSON.stringify({ version: 1, socketRoot: join(directory, 'void'), hostKey: 'k', generation: 'g', accounts: [currentAccount()] }))
+    await writeFile(join(directory, 'dead.json'), JSON.stringify({ version: 1, socketRoot: join(directory, 'v'), hostKey: 'k', generation: 'g', accounts: [currentAccount()] }))
     await expect(admitStart({ home: directory, registration: join(directory, 'dead.json') })).rejects.toThrow(/HOST_UNAVAILABLE/)
     client.close()
     await expect(client.call('host.status', {})).rejects.toThrow(/closed/)
@@ -164,7 +165,7 @@ describe('the host service over its socket', () => {
     const stateDir = join(directory, 'state')
     await mkdir(stateDir, { recursive: true })
     await writeFile(join(stateDir, 'host-state.json'), '{"version": 1, "generation": "g", "accounts": [], "launches": {}, "reservations": {}, "challenges": {}, "watermarks": {}}')
-    await expect(runHostAdmission({ stateDir, socketRoot: join(directory, 'sockets'), registration: join(directory, 'r.json'), accounts: [brandString<HostAccountId>('uid:1')] })).rejects.toThrow(/host admission state/)
+    await expect(runHostAdmission({ stateDir, socketRoot: join(directory, 's'), registration: join(directory, 'r.json'), accounts: [brandString<HostAccountId>('uid:1')] })).rejects.toThrow(/host admission state/)
     const store = fileHostStore(join(directory, 'absent', 'state.json'))
     expect(store.load()).toMatchObject({ version: 1 })
     await store.save(emptyHostState('kept'))
@@ -177,10 +178,10 @@ describe('the host service over its socket', () => {
   it('treats every dispatcher defect as an unavailable host and closes cleanly', async () => {
     const directory = await root()
     const server = await serveHost({
-      socketRoot: join(directory, 'sockets'), accounts: [brandString<HostAccountId>('uid:7')], ownerOf: () => undefined,
+      socketRoot: join(directory, 's'), accounts: [brandString<HostAccountId>('uid:7')], ownerOf: () => undefined,
       dispatch: async () => { throw new Error('registry exploded') },
     })
-    const client = new HostClient(socketPath(join(directory, 'sockets'), brandString<HostAccountId>('uid:7')))
+    const client = new HostClient(socketPath(join(directory, 's'), brandString<HostAccountId>('uid:7')))
     expect(await refusalOf(() => client.call('host.status', {}))).toEqual({ reason: 'HOST_UNAVAILABLE', detail: 'registry exploded', retry: 'reconnect' })
     expect(rejectionOf(new Error('x'))).toMatchObject({ reason: 'HOST_UNAVAILABLE' })
     expect(rejectionOf('x')).toMatchObject({ reason: 'HOST_UNAVAILABLE', detail: 'x' })
@@ -193,7 +194,7 @@ describe('the host service over its socket', () => {
 /** A socket server that answers every request with one fixed line. */
 async function garbage(answer: string): Promise<{ client: HostClient; close(): Promise<void> }> {
   const directory = await root()
-  const path = join(directory, 'garbage.sock')
+  const path = join(directory, 'g.sock')
   const server = createServer((socket) => { socket.end(answer) })
   await new Promise<void>((resolve) => { server.listen(path, resolve) })
   return { client: new HostClient(path), close: async () => { server.close() } }
@@ -346,8 +347,9 @@ describe('the execution domain', () => {
   it('is only claimed where the kernel enforces it; where it is, a confined command writes only inside its grants', async () => {
     expect(SYSTEM_GRANTS).toContain('/proc')
     if (!confinementAvailable()) {
-      // Without an enforcing kernel there is nothing to prove here; the Linux CI lane asserts this branch never runs.
-      expect(confinementAvailable()).toBe(false)
+      // Without a launcher nothing is ever run: the status is the launcher's own failure, not the command's.
+      const anywhere = { kind: 'landlock' as const, readOnly: [...SYSTEM_GRANTS], readWrite: ['/dev/null'] }
+      expect(confinedStatus(anywhere, process.env, [process.execPath, '-e', 'process.exit(0)'])).toBe(125)
       return
     }
     const directory = await root()
@@ -376,13 +378,13 @@ describe('the edges of the client surface', () => {
     expect(currentAccount()).toMatch(/^uid:\d+$/u)
     expect(startIdentity(999_999_999)).toBeUndefined()
     const directory = await root()
-    await writeFile(join(directory, 'r.json'), JSON.stringify({ version: 1, socketRoot: join(directory, 'void'), hostKey: 'k', generation: 'g', accounts: ['uid:4242'] }))
+    await writeFile(join(directory, 'r.json'), JSON.stringify({ version: 1, socketRoot: join(directory, 'v'), hostKey: 'k', generation: 'g', accounts: ['uid:4242'] }))
     const ctx = new Context()
     await ctx.plugin(Plugin, { registration: join(directory, 'r.json') })
     expect(ctx.get('networkHostClient')).toBeUndefined()
     await ctx.fiber.dispose()
     const daemon = await runHostAdmission({
-      stateDir: join(directory, 'state'), socketRoot: join(directory, 'sockets'), registration: join(directory, 'r2.json'),
+      stateDir: join(directory, 'state'), socketRoot: join(directory, 's'), registration: join(directory, 'r2.json'),
       accounts: [currentAccount() ?? brandString<HostAccountId>('uid:0')], confined: () => true,
     })
     daemons.push(daemon)
@@ -395,7 +397,7 @@ describe('the edges of the client surface', () => {
     const { directory, account } = await serving()
     const raw = (frame: string) => rawFrame(directory, account, frame)
     expect(JSON.parse(await raw('garbage\n'))).toMatchObject({ ok: false, rejection: { reason: 'INVALID_REQUEST' } })
-    const second = new HostClient(socketPath(join(directory, 'sockets'), account))
+    const second = new HostClient(socketPath(join(directory, 's'), account))
     expect(await second.call('host.status', {})).toMatchObject({ account: { hostAccountId: account } })
     await expect(admitStart({ home: directory, registration: join(directory, 'none'), freeStart: {} })).resolves.toEqual({ kind: 'unmanaged' })
   })
@@ -426,13 +428,13 @@ describe('the service over odd accounts and states', () => {
   it('answers an account it cannot chown for, restarts over an existing key, and accepts a launch without a start identity', async () => {
     const directory = await root()
     const stateDir = join(directory, 'state')
-    const options = { stateDir, socketRoot: join(directory, 'sockets'), registration: join(directory, 'r.json'), accounts: ['sid:5' as HostAccountId], confined: () => true }
+    const options = { stateDir, socketRoot: join(directory, 's'), registration: join(directory, 'r.json'), accounts: ['sid:5' as HostAccountId], confined: () => true }
     const first = await runHostAdmission(options)
     const key = first.registration.hostKey
     await first.close()
     daemons.push(await runHostAdmission(options))
     expect(daemons.at(-1)?.registration.hostKey).toBe(key)
-    const client = new HostClient(socketPath(join(directory, 'sockets'), brandString<HostAccountId>('sid:5')))
+    const client = new HostClient(socketPath(join(directory, 's'), brandString<HostAccountId>('sid:5')))
     const verdict = await client.call('host.start', { canonicalHome: join(directory, 'home'), generation: { pid: process.pid, bootNonce: 'n' } }) as StartVerdict
     expect(verdict.kind).toBe('free')
     const plugin = new Context()

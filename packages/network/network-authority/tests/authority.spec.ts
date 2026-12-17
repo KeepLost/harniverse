@@ -1,6 +1,7 @@
 /** The network authority through a real Loader composition: durable commits, read domains, permits, node projections, and recovery. */
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import { verifyPeerSignature, writeInstanceIdentity } from '@deepseek-ai/dsh-peer-protocol'
 import {
@@ -111,7 +112,7 @@ async function nodeOf(rig: Rig, who: Identity, options: BootOptions = {}): Promi
 
 /** Stop one booted context and boot its home again, as a restart would. */
 async function restart(ctx: Context): Promise<Context> {
-  const home = new URL(ctx.baseUrl ?? '').pathname
+  const home = ctx.baseUrl === undefined ? '' : fileURLToPath(ctx.baseUrl)
   await ctx.fiber.dispose()
   return await boot(home)
 }

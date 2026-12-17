@@ -29,7 +29,8 @@ describe('boot admission', () => {
     expect(GOVERNANCE_ROW).toBe('network-authority')
   })
 
-  it('refuses a start whose registered provider cannot be reached, before any lease exists', async () => {
+  // The registration names this process's numeric account; Windows has no numeric identity to match.
+  it.skipIf(process.platform === 'win32')('refuses a start whose registered provider cannot be reached, before any lease exists', async () => {
     const home = await mkdtemp(join(tmpdir(), 'boot-admission-'))
     directories.push(home)
     const registration = join(home, 'host-admission.json')

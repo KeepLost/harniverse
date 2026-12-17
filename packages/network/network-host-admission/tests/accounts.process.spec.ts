@@ -121,11 +121,12 @@ describe.skipIf(!canSwitch)('two OS accounts against the host admission service'
   }
 
   async function serving(): Promise<{ directory: string; node: string; socket: (uid: number) => string; client: HostClient }> {
-    const directory = await mkdtemp(join(tmpdir(), 'host-admission-accounts-'))
+    // Short on purpose: a unix socket path is capped at 104 bytes on macOS, whose temp dir is already long.
+    const directory = await mkdtemp(join(tmpdir(), 'hp-'))
     roots.push(directory)
     await chmod(directory, 0o755)
     const node = await nodeFor(directory)
-    const socketRoot = join(directory, 'sockets')
+    const socketRoot = join(directory, 's')
     daemons.push(await runHostAdmission({ stateDir: join(directory, 'state'), socketRoot, registration: join(directory, 'r.json'), accounts: [accountOf(MANAGED), accountOf(FREE)] }))
     const socket = (uid: number) => socketPath(socketRoot, accountOf(uid))
     return { directory, node, socket, client: new HostClient(socket(MANAGED)) }
