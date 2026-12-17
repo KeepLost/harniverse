@@ -2,17 +2,19 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import { acquireHomeOwnership, admitBoot, assertGovernanceComposed, bindAdmission, boot, composeEntries, healProfilesModuleFallback } from '@deepseek-ai/dsh-app-boot'
+import { acquireHomeOwnership, admitBoot, assertGovernanceComposed, bindAdmission, boot, composeEntries, composeGovernance, healProfilesModuleFallback } from '@deepseek-ai/dsh-app-boot'
 import { provideCmdline } from '@deepseek-ai/dsh-cmdline'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { installOutboundTransport } from '@deepseek-ai/dsh-http-proxy'
 import { createLaunchEnvironmentSnapshot, DSH_LAUNCH_ENVIRONMENT_KEY } from '@deepseek-ai/dsh-launch-environment'
+import { registrationPath } from '@deepseek-ai/dsh-network-host-admission/boot'
 import type {} from '@deepseek-ai/dsh-remote-runtime'
 import { composeRemoteServer, INSTALL_ANCHOR } from './composition.ts'
 
 /**
  * Boot the fixed remote composition. Process signals belong to the executable.
  * Uses DSH_HOME and inherited environment only; no discovered .env supplies credentials.
+ * A start the host admits as `managed` mounts the governance rows beside the bundles.
  * @returns the settled tree; disposing it releases all process-owned resources.
  */
 export async function runRemoteServer(): Promise<Context> {
@@ -41,8 +43,9 @@ export async function runRemoteServer(): Promise<Context> {
     const values = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined))
     const environment = createLaunchEnvironmentSnapshot([{ source: 'process', values }])
     releases.push(await installOutboundTransport(environment, (message) => { process.stderr.write(`${message}\n`) }))
-    const rows = new Set(composeEntries([patches]).map(row => row.id).filter((id): id is string => typeof id === 'string'))
-    assertGovernanceComposed(admission, rows)
+    const standing = composeEntries([patches])
+    composeGovernance(patches, admission, home, registrationPath(), standing)
+    assertGovernanceComposed(admission, composeEntries([patches]))
     return await boot('dsh-remote-server', config, patches, (ctx) => {
       bindAdmission(ctx, admission)
       // Registered before child plugins: reverse teardown releases the lease last.

@@ -21,6 +21,9 @@
       "path": "../../packages/boot/app-boot"
     },
     {
+      "path": "../../packages/network/network-authority"
+    },
+    {
       "path": "../../packages/network/network-host-admission"
     },
     {

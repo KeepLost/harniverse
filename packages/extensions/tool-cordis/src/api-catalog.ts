@@ -1960,9 +1960,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the cursor now recorded, or the typed rejection.',
       },
       {
-        signature: '@Remote({ requiredCapability: \'harniverse.administer\' }) async create(): Promise<AuthorityStatus>',
+        signature: '@Remote({ requiredCapability: \'harniverse.administer\' }) async create(input: NetworkCreateRequest): Promise<AuthorityStatus>',
         description: 'Register this home as the root of a new network; the owner\'s explicit act, idempotent once done.',
-        parameters: [],
+        parameters: [{ name: 'input', description: 'the host admission services whose reservations the root honors from the first decision on.' }],
         returns: 'the authority\'s status.',
       },
       {
@@ -2004,9 +2004,39 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   },
   {
     key: 'networkHost',
-    summary: 'The host\'s binding of this process: the kernel account it runs under.',
-    description: 'The host\'s binding of this process: the kernel account it runs under.',
-    methods: [],
+    summary: 'The host\'s binding of this process: the kernel account it runs under and how the host admitted this start.',
+    description: 'The host\'s binding of this process: the kernel account it runs under and how the host admitted this start.',
+    methods: [
+      {
+        signature: 'readonly launch: \'free\' | \'managed\' | \'exception\'',
+        description: '`managed` is the governed launch of the pinned identity, `exception` one more launch under a ticket, `free` an ungoverned account.',
+        parameters: [],
+      },
+      {
+        signature: 'readonly slot?: { readonly networkId: NetworkId; readonly rootId: NetworkNodeId; readonly rootKey: string }',
+        description: 'A managed launch: the network slot the host holds for this identity, from which the authority binds this home as a node.',
+        parameters: [],
+      },
+    ],
+  },
+  {
+    key: 'networkHostClient',
+    summary: 'A client bound to one account\'s socket; every call is one connection.',
+    description: 'A client bound to one account\'s socket; every call is one connection.',
+    methods: [
+      {
+        signature: 'close(): void',
+        description: 'Refuse further calls; in-flight calls settle.',
+        parameters: [],
+      },
+      {
+        signature: 'async call(method: HostMethod, params: unknown): Promise<unknown>',
+        description: 'Call one method.',
+        parameters: [{ name: 'method', description: 'the host method.' }, { name: 'params', description: 'its untrusted parameters as the service expects them.' }],
+        returns: 'the service\'s answer.',
+        throws: ['`Error` naming `HOST_UNAVAILABLE` when the socket cannot be reached, and `HostRefused` for a typed refusal.'],
+      },
+    ],
   },
   {
     key: 'networkWatermark',
@@ -5383,6 +5413,10 @@ export const EVENT_API: readonly EventApiEntry[] = [
 /** Shapes of every exported type the Service and Event signatures reference (transitively), sorted by name. */
 export const TYPE_API: readonly TypeApiEntry[] = [
   {
+    name: 'AccountException',
+    declaration: 'export interface AccountException {\n    readonly instanceId: NetworkNodeId;\n    readonly identityKey: string;\n    readonly canonicalHome: string;\n    readonly launchId: string;\n}',
+  },
+  {
     name: 'AckRecord',
     declaration: 'export interface AckRecord {\n    readonly nodeId: NetworkNodeId;\n    readonly throughRevision: number;\n    readonly at: number;\n}',
   },
@@ -6288,7 +6322,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'DecisionDelta',
-    declaration: 'export type DecisionDelta = {\n    readonly kind: \'admission.opened\';\n    readonly edge: ParentEdge;\n    readonly admission: Admission;\n    readonly node?: NetworkNode;\n} | {\n    readonly kind: \'admission.closed\';\n    readonly admission: Admission;\n} | {\n    readonly kind: \'admission.modeChanged\';\n    readonly rule: NetworkRule;\n    readonly changed: readonly AdmissionChange[];\n} | {\n    readonly kind: \'rule.issued\';\n    readonly rule: NetworkRule;\n} | {\n    readonly kind: \'rule.revoked\';\n    readonly rule: NetworkRule;\n} | {\n    readonly kind: \'edge.ended\';\n    readonly edge: ParentEdge;\n    readonly admissions: readonly Admission[];\n} | {\n    readonly kind: \'node.destroyed\';\n    readonly nodes: readonly NetworkNode[];\n    readonly edges: readonly ParentEdge[];\n    readonly admissions: readonly Admission[];\n};',
+    declaration: 'export type DecisionDelta = {\n    readonly kind: \'admission.opened\';\n    readonly edge: ParentEdge;\n    readonly admission: Admission;\n    readonly node?: NetworkNode;\n    readonly exceptions?: readonly AccountException[];\n    readonly reservation?: {\n        readonly reservationId: string;\n        readonly hostGeneration: string;\n    };\n} | {\n    readonly kind: \'admission.closed\';\n    readonly admission: Admission;\n} | {\n    readonly kind: \'admission.modeChanged\';\n    readonly rule: NetworkRule;\n    readonly changed: readonly AdmissionChange[];\n} | {\n    readonly kind: \'rule.issued\';\n    readonly rule: NetworkRule;\n} | {\n    readonly kind: \'rule.revoked\';\n    readonly rule: NetworkRule;\n} | {\n    readonly kind: \'edge.ended\';\n    readonly edge: ParentEdge;\n    readonly admissions: readonly Admission[];\n} | {\n    readonly kind: \'host.bound\';\n    readonly host: HostBinding;\n} | {\n    readonly kind: \'op.aborted\';\n    readonly opId: NetworkOpId;\n} | {\n    readonly kind: \'node.destroyed\';\n    readonly nodes: readonly NetworkNode[];\n    readonly edges: readonly ParentEdge[];\n    readonly admissions: readonly Admission[];\n};',
   },
   {
     name: 'DeepseekChatImportLimits',
@@ -6687,6 +6721,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type HostAuthentication = {\n    kind: \'password\';\n    passwordRef?: string;\n} | {\n    kind: \'key\';\n    privateKeyRef?: string;\n    keyPath?: string;\n    passphraseRef?: string;\n} | {\n    kind: \'agent\';\n    socket: string;\n};',
   },
   {
+    name: 'HostBinding',
+    declaration: 'export interface HostBinding extends HostKey {\n    readonly boundRevision: number;\n}',
+  },
+  {
     name: 'HostBrowserEnvironment',
     declaration: 'export interface HostBrowserEnvironment {\n    readonly available: boolean;\n    readonly unavailableReason?: string;\n    readonly maxPages: number;\n    readonly maxWidth: number;\n    readonly maxHeight: number;\n    readonly allowedHosts: readonly string[];\n    readonly allowPrivateAddresses: boolean;\n}',
   },
@@ -6707,8 +6745,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface HostDescription {\n    bootId: string;\n    version?: string;\n    cwd?: string;\n}',
   },
   {
+    name: 'HostKey',
+    declaration: 'export interface HostKey {\n    readonly hostAccountId: HostAccountId;\n    readonly hostKey: string;\n}',
+  },
+  {
     name: 'HostLoopView',
     declaration: 'export interface HostLoopView {\n    readonly maxStallMs: number;\n    readonly stalledMs: number;\n    readonly stalls: readonly HostStallRecord[];\n}',
+  },
+  {
+    name: 'HostMethod',
+    declaration: 'export type HostMethod = \'host.status\' | \'host.running\' | \'host.start\' | \'host.prepareJoin\' | \'host.reserve\' | \'host.abortReservation\' | \'host.activate\' | \'host.confirmJoin\' | \'host.challenge\' | \'host.release\' | \'host.watermark\' | \'host.observe\';',
   },
   {
     name: 'HostProjection',
@@ -6721,6 +6767,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'HostRecord',
     declaration: 'export interface HostRecord extends HostConfig {\n    id: RemoteHostId;\n}',
+  },
+  {
+    name: 'HostReservation',
+    declaration: 'export interface HostReservation {\n    readonly reservationId: string;\n    readonly networkId: NetworkId;\n    readonly opId: NetworkOpId;\n    readonly actorId: NetworkNodeId;\n    readonly parentKey: string;\n    readonly rootId: NetworkNodeId;\n    readonly rootKey: string;\n    readonly commandDigest: string;\n    readonly childId: NetworkNodeId;\n    readonly childKey: string;\n    readonly hostAccountId: HostAccountId;\n    readonly canonicalHome: string;\n    readonly runningSetDigest: string;\n    readonly hostGeneration: string;\n    readonly expiresAt: number;\n}',
   },
   {
     name: 'HostStallRecord',
@@ -6773,6 +6823,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'InboxTarget',
     declaration: 'export type InboxTarget = \'next-turn\' | \'next-step\';',
+  },
+  {
+    name: 'Initiation',
+    declaration: 'export interface Initiation {\n    readonly entry: \'session\' | \'caller\';\n    readonly session?: {\n        readonly id: string;\n        readonly seq: number;\n    };\n}',
   },
   {
     name: 'InstallArtifactInput',
@@ -7320,11 +7374,15 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'NetworkCommand',
-    declaration: 'export interface NetworkCommand {\n    readonly v: 1;\n    readonly networkId: NetworkId;\n    readonly opId: NetworkOpId;\n    readonly expectedRevision: number;\n    readonly actorId: NetworkNodeId;\n    readonly audience: NetworkId;\n    readonly operation: NetworkOperation;\n}',
+    declaration: 'export interface NetworkCommand {\n    readonly v: 1;\n    readonly networkId: NetworkId;\n    readonly opId: NetworkOpId;\n    readonly expectedRevision: number;\n    readonly actorId: NetworkNodeId;\n    readonly audience: NetworkId;\n    readonly initiation: Initiation;\n    readonly operation: NetworkOperation;\n}',
+  },
+  {
+    name: 'NetworkCreateRequest',
+    declaration: 'export interface NetworkCreateRequest {\n    readonly hosts?: readonly HostKey[];\n}',
   },
   {
     name: 'NetworkDecision',
-    declaration: 'export interface NetworkDecision {\n    readonly networkId: NetworkId;\n    readonly revision: number;\n    readonly opId: NetworkOpId;\n    readonly commandDigest: string;\n    readonly actor: NetworkNodeId;\n    readonly operation: NetworkOperationName;\n    readonly subject: string;\n    readonly basis: RuleBasis;\n    readonly affectedIds: readonly string[];\n    readonly recipients: readonly NetworkNodeId[];\n    readonly reason?: string;\n    readonly consumedApprovals: readonly string[];\n    readonly delta: DecisionDelta;\n}',
+    declaration: 'export interface NetworkDecision {\n    readonly networkId: NetworkId;\n    readonly revision: number;\n    readonly committedAt: number;\n    readonly opId: NetworkOpId;\n    readonly commandDigest: string;\n    readonly actor: NetworkNodeId;\n    readonly initiation: Initiation;\n    readonly operation: NetworkOperationName;\n    readonly subject: string;\n    readonly basis: RuleBasis;\n    readonly affectedIds: readonly string[];\n    readonly recipients: readonly NetworkNodeId[];\n    readonly reason?: string;\n    readonly consumedApprovals: readonly string[];\n    readonly delta: DecisionDelta;\n}',
   },
   {
     name: 'NetworkEdgeId',
@@ -7332,7 +7390,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'NetworkEnvelope',
-    declaration: 'export interface NetworkEnvelope {\n    readonly command: NetworkCommand;\n    readonly proof: {\n        readonly signature: string;\n    };\n}',
+    declaration: 'export interface NetworkEnvelope {\n    readonly command: NetworkCommand;\n    readonly proof: {\n        readonly signature: string;\n    };\n    readonly reservation?: ReservationTicket;\n}',
   },
   {
     name: 'NetworkErrorReason',
@@ -7360,7 +7418,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'NetworkOperation',
-    declaration: 'export type NetworkOperation = {\n    readonly type: \'child.create\';\n    readonly edgeId: NetworkEdgeId;\n    readonly admissionId: NetworkAdmissionId;\n    readonly parent: NetworkNodeId;\n    readonly child: NetworkNodeId;\n    readonly childKey: string;\n    readonly hostAccountId: HostAccountId;\n    readonly parentDeath: \'survive\' | \'cascade\';\n    readonly basis: RuleBasis;\n    readonly approvals: readonly ApprovalProof[];\n} | {\n    readonly type: \'child.join\';\n    readonly edgeId: NetworkEdgeId;\n    readonly admissionId: NetworkAdmissionId;\n    readonly parent: NetworkNodeId;\n    readonly child: NetworkNodeId;\n    readonly childKey: string;\n    readonly hostAccountId: HostAccountId;\n    readonly basis: RuleBasis;\n    readonly consent: ApprovalProof;\n    readonly approvals: readonly ApprovalProof[];\n} | {\n    readonly type: \'rule.delegate\';\n    readonly rule: RuleSpec;\n    readonly basis: RuleBasis;\n} | {\n    readonly type: \'rule.revoke\';\n    readonly ruleId: NetworkRuleId;\n    readonly reason: string;\n} | {\n    readonly type: \'admission.withdraw\';\n    readonly admissionId: NetworkAdmissionId;\n    readonly reason: string;\n} | {\n    readonly type: \'admission.changeMode\';\n    readonly basis: RuleBasis;\n    readonly rule: RuleSpec;\n    readonly existing: readonly NetworkAdmissionId[];\n    readonly reason: string;\n} | {\n    readonly type: \'admission.readmit\';\n    readonly admissionId: NetworkAdmissionId;\n    readonly edgeId: NetworkEdgeId;\n    readonly basis: RuleBasis;\n    readonl /* …truncated — full shape in source */',
+    declaration: 'export type NetworkOperation = {\n    readonly type: \'child.create\';\n    readonly edgeId: NetworkEdgeId;\n    readonly admissionId: NetworkAdmissionId;\n    readonly parent: NetworkNodeId;\n    readonly child: NetworkNodeId;\n    readonly childKey: string;\n    readonly hostAccountId: HostAccountId;\n    readonly parentDeath: \'survive\' | \'cascade\';\n    readonly basis: RuleBasis;\n    readonly approvals: readonly ApprovalProof[];\n    readonly freeExceptions: readonly AccountException[];\n} | {\n    readonly type: \'child.join\';\n    readonly edgeId: NetworkEdgeId;\n    readonly admissionId: NetworkAdmissionId;\n    readonly parent: NetworkNodeId;\n    readonly child: NetworkNodeId;\n    readonly childKey: string;\n    readonly hostAccountId: HostAccountId;\n    readonly basis: RuleBasis;\n    readonly consent: ApprovalProof;\n    readonly approvals: readonly ApprovalProof[];\n    readonly freeExceptions: readonly AccountException[];\n} | {\n    readonly type: \'host.bind\';\n    readonly hostAccountId: HostAccountId;\n    readonly hostKey: string;\n} | {\n    readonly type: \'op.abort\';\n    readonly reason: string;\n} | {\n    readonly type: \'rule.delegate\';\n    readonly rule: RuleSpec;\n    readonly basis: RuleBasis;\n} | {\n    readonly type: \'rule.revoke\';\n    readonly ruleId: NetworkRuleId;\n    readonly reason: string;\n} | {\n    readonly type: \'admission.withdraw\';\n    readonly admissionId: NetworkAdmissionId;\n    readonly reason: string;\n} | {\n    readonly type: \'admission.changeMode\';\n    readonly basis:  /* …truncated — full shape in source */',
   },
   {
     name: 'NetworkOperationName',
@@ -7993,6 +8051,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'RequestRunOutcome',
     declaration: 'export type RequestRunOutcome = \'approved\' | \'completed\' | \'rejected\' | \'cancelled\' | \'failed\';',
+  },
+  {
+    name: 'ReservationTicket',
+    declaration: 'export interface ReservationTicket {\n    readonly reservation: HostReservation;\n    readonly signature: string;\n}',
   },
   {
     name: 'ResetId',

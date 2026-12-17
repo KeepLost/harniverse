@@ -51,6 +51,7 @@ export { REGION_BEGIN, REGION_END }
  */
 export const SERVICE_PAGE: Record<string, string> = {
   networkAuthority: 'network.md',
+  networkHostClient: 'network.md',
   networkHost: 'network.md',
   networkWatermark: 'network.md',
   peerHost: 'peer.md',
@@ -174,7 +175,6 @@ export const SERVICE_PAGE: Record<string, string> = {
  * to a model as `cordis_runtime_inspect what:"client"`).
  */
 export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
-  networkHostClient: 'class-typed (HostClient) transport client of the separate host admission process — packages/network/network-host-admission/README.md owns the API',
   agent: 'not a service: the DX accessor field on Agent.ctx (root accessor defaulting to undefined) — docs/subsystems/core.md owns the Agent handle',
   appExit: 'not a service: launcher-provided bounded process-exit callback — packages/boot/cmdline/README.md owns the launcher contract',
   cmdlineArgs: 'not a service: launcher-provided immutable app argument accessor — packages/boot/cmdline/README.md owns the launcher contract',
@@ -318,6 +318,7 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   NetworkAckRequest: 'network.md',
   NetworkAckResult: 'network.md',
   NetworkApplyRequest: 'network.md',
+  NetworkCreateRequest: 'network.md',
   NetworkApplyResult: 'network.md',
   NetworkChangePage: 'network.md',
   NetworkChangesRequest: 'network.md',
@@ -857,6 +858,7 @@ export const FOUNDATION_TYPE_NAMES: ReadonlySet<string> = new Set([
 
 /** Project types deliberately documented outside the subsystems catalog. */
 export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
+  HostMethod: 'the host admission IPC methods are owned by packages/network/network-host-admission/README.md',
   DeepseekChatImportLimits: 'the export upload limits are owned by packages/host/deepseek-chat-import/README.md',
   SettleConvertedEventsOptions: 'the converted-events settle contract is owned by packages/session/session-import/README.md',
   HarniverseMux: 'the chat client event stream is owned by packages/chat/chat-harniverse-client/README.md',

@@ -691,7 +691,16 @@ const SERVICE_ROLES: ServiceRole[] = [
     mode: 'seam',
     implementations: ['network-host-admission'],
     consumers: ['network-authority'],
-    note: 'The kernel account a boot was admitted under, published by the entry before any plugin mounts; the network authority pins its root to it.',
+    note: 'The kernel account and the launch kind a boot was admitted under, published by the entry before any plugin mounts; the network authority pins its root to the account and binds a managed start from the slot it names.',
+  },
+  {
+    key: 'networkHostClient',
+    pkg: 'network-host-admission',
+    title: 'Host admission client',
+    mode: 'seam',
+    implementations: ['network-host-admission'],
+    consumers: [],
+    note: 'The restricted client through which a governed instance asks its own account\'s host admission service; it reaches no other account.',
   },
   {
     key: 'networkWatermark',

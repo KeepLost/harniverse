@@ -1,0 +1,644 @@
+/**
+ * The birth path: `createChild` refuses before any side effect, then drives the account's host admission service through
+ * the carrier in the order the sequence fixes — against the real registry, and against a root over the pure reducer that
+ * answers on the surface the real authority does.
+ */
+import { createPublicKey, generateKeyPairSync, randomUUID, verify } from 'node:crypto'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { AuthorityStatus } from '@deepseek-ai/dsh-network-authority'
+import {
+  applyNetworkCommand,
+  commandDigest,
+  commandMessage,
+  createNetwork,
+  decisionMessage,
+  reservationMessage,
+  revisionOf,
+  signMessage,
+  type HostReservation,
+  type JoinRequest,
+  type NetworkCommand,
+  type NetworkEnvelope,
+  type NetworkId,
+  type NetworkNodeId,
+  type NetworkOpId,
+  type NetworkRuleId,
+  type NetworkState,
+  type ReserveRequest,
+  type ReservationTicket,
+  type SignedDecision,
+} from '@deepseek-ai/dsh-network-governance'
+import type { HostAccountId } from '@deepseek-ai/dsh-network-host-admission'
+import { HostRefused } from '@deepseek-ai/dsh-network-host-admission/boot'
+import { HostRegistry, type HostRegistryDependencies } from '../../../network/network-host-admission/src/registry.ts'
+import type { RemoteHostSshConnection, RemoteHostSshExecResult } from '@deepseek-ai/dsh-remote-hosts-ssh'
+import { afterEach, describe, expect, it } from 'vitest'
+import { attachmentOf, homeIdentityKey, rootPortOf, slotPortOf, type RootAuthority } from '../src/birth.ts'
+import { RemoteHosts } from '../src/index.ts'
+import { hostSlotCommand } from '../src/platform.ts'
+import type { CreateChildInput, HostRecord } from '../src/types.ts'
+import { RemoteHostRefused, remoteHostId } from '../src/validation.ts'
+import { fixture, fixturePlatform, hostInput } from './fixture.ts'
+
+/** The verifier's clock for every host transaction and every root decision. */
+const NOW = 1_800_000_000_000
+/** A reservation deadline well after that clock. */
+const LATER = NOW + 3_600_000
+/** The kernel account the child will run under: the one the host's SSH login already is. */
+const ACCOUNT = brandString<HostAccountId>('uid:9000')
+/** The canonical home the child will run under. */
+const CHILD_HOME = '/srv/agent/child'
+const HOME = '/home/runner/.dsh'
+const RELEASE = `${HOME}/server/releases/aaaa`
+const CLI = `${RELEASE}/app/node_modules/@deepseek-ai/dsh/lib/bin.js`
+/** The `dsh host-slot` operations, spelled as the command spells them. */
+const OPERATIONS = ['reserve', 'abort', 'activate', 'prepare-join', 'confirm-join', 'release'] as const
+type Operation = (typeof OPERATIONS)[number]
+
+const directories: string[] = []
+
+afterEach(async () => {
+  while (directories.length) await rm(directories.pop() as string, { recursive: true, force: true })
+})
+
+/** One instance: a node id with its P-256 key pair. */
+interface Identity {
+  readonly nodeId: NetworkNodeId
+  readonly publicKey: string
+  readonly privateKeyPem: string
+}
+
+/** Mint one instance identity. */
+function identity(): Identity {
+  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+  return {
+    nodeId: brandString<NetworkNodeId>(randomUUID()),
+    publicKey: publicKey.export({ type: 'spki', format: 'der' }).toString('base64url'),
+    privateKeyPem: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+  }
+}
+
+/** The one item of a list that a test knows to hold exactly one. */
+function sole<T>(items: readonly T[]): T {
+  const [only] = items
+  if (only === undefined || items.length !== 1) throw new Error(`expected exactly one item, got ${String(items.length)}`)
+  return only
+}
+
+/** One birth request: a fresh child under the account, resting on the root's own authority. */
+function request(init: Partial<CreateChildInput> = {}): CreateChildInput {
+  const child = identity()
+  return {
+    childId: child.nodeId, childKey: child.publicKey, hostAccountId: ACCOUNT, canonicalHome: CHILD_HOME,
+    parentDeath: 'survive', basis: 'root', approvals: [], freeExceptions: [], ...init,
+  }
+}
+
+/** One network whose only member is its root and whose one host service is registered for the birth account. */
+function networkOf(root: Identity, hostService: Identity): NetworkState {
+  return createNetwork({
+    networkId: brandString<NetworkId>(randomUUID()), rootId: root.nodeId, rootKey: root.publicKey,
+    hostAccountId: brandString<HostAccountId>('uid:1000'), hosts: [{ hostAccountId: ACCOUNT, hostKey: hostService.publicKey }],
+  })
+}
+
+/** What this home is in its network, as its authority reports it. */
+type Standing = 'root' | 'read-only' | 'node' | 'none'
+
+/** The serving mode of one standing. */
+function modeOf(standing: Standing): AuthorityStatus['mode'] {
+  if (standing === 'none') return 'none'
+  if (standing === 'read-only') return 'read-only'
+  return 'normal'
+}
+
+/** The identity a standing home reports as its own; a home that registered no network reports none. */
+function selfOf(standing: Standing, root: Identity, node: Identity): NetworkNodeId | undefined {
+  if (standing === 'none') return undefined
+  if (standing === 'node') return node.nodeId
+  return root.nodeId
+}
+
+/** A root over the pure reducer, on the surface `rootOf` and `rootPortOf` read of the real authority. */
+function fakeRoot(state: NetworkState, root: Identity, init: { standing?: Standing; events?: string[] } = {}) {
+  const standing = init.standing ?? 'root'
+  const node = identity()
+  const records = new Map<number, SignedDecision>()
+  const envelopes: NetworkEnvelope[] = []
+  const script: { beforeApply?: (envelope: NetworkEnvelope) => Promise<void> } = {}
+  const authority: RootAuthority = {
+    get self() { return selfOf(standing, root, node) },
+    get revision() { return revisionOf(state) },
+    view: () => ({
+      mode: modeOf(standing), revision: revisionOf(state), acks: [], offlineLeaseMaxMs: 0,
+      ...(standing === 'none' ? {} : { networkId: state.network.networkId, rootId: state.network.rootId }),
+    }),
+    apply: async ({ envelope }) => {
+      init.events?.push('root:apply')
+      envelopes.push(envelope)
+      await script.beforeApply?.(envelope)
+      const outcome = applyNetworkCommand(state, envelope, NOW)
+      if (!outcome.ok) return { ok: false as const, rejection: outcome.rejection }
+      state = outcome.state
+      const decision = sole(state.decisions.filter(record => record.opId === outcome.receipt.opId))
+      const record = { decision, signature: signMessage(root.privateKeyPem, decisionMessage(decision)) }
+      records.set(decision.revision, record)
+      return { ok: true as const, replayed: outcome.replayed, receipt: outcome.receipt }
+    },
+    recordAt: revision => records.get(revision),
+  }
+  return { authority, envelopes, records, script, state: () => state }
+}
+
+type HostStore = HostRegistryDependencies['store']
+type HostState = ReturnType<HostStore['load']>
+
+/** The account's host admission service: the real registry over an in-memory medium. */
+function hostService(hostKey: Identity, init: { confined?: boolean } = {}): HostRegistry {
+  let stored: HostState = {
+    version: 1, generation: 'boot-1', accounts: {}, launches: {}, reservations: {}, challenges: {}, watermarks: {},
+  }
+  const store: HostStore = { load: () => stored, save: async (state) => { stored = state } }
+  return new HostRegistry({
+    store, now: () => NOW, confined: () => init.confined ?? true, hostKey: hostKey.publicKey,
+    sign: message => signMessage(hostKey.privateKeyPem, message), alive: () => false, systemGrants: [],
+  })
+}
+
+/** One `dsh host-slot` call the carrier made, with the document its standard input carried. */
+interface SlotCall {
+  readonly operation: Operation
+  readonly document: unknown
+  readonly command: string
+}
+
+/** The parameters each operation sends its host method, routed as the daemon routes them for the account it answers. */
+async function perform(registry: HostRegistry, operation: Operation, document: unknown): Promise<unknown> {
+  const value = document as Record<string, unknown>
+  switch (operation) {
+    case 'reserve': return await registry.reserve(ACCOUNT, value.request as never)
+    case 'abort': return await registry.abortReservation(value)
+    case 'activate': return await registry.activate(value.ticket, value.decision as SignedDecision)
+    case 'prepare-join': return await registry.prepareJoin(ACCOUNT, value as never)
+    case 'confirm-join': return await registry.confirmJoin(ACCOUNT, value.decision as SignedDecision)
+    default: return await registry.release(ACCOUNT, { decision: value.decision as SignedDecision })
+  }
+}
+
+/**
+ * `dsh host-slot` as the real command answers: one JSON document on stdin, one on stdout, exit 2 with the refusal on
+ * stderr, and exit 1 for anything else; `hooks.before` runs before the host is asked, so a test can move the host first.
+ */
+function hostSlot(registry: HostRegistry, events: string[]) {
+  const calls: SlotCall[] = []
+  const answers: unknown[] = []
+  const hooks: { before?: (operation: Operation, document: unknown) => Promise<void> } = {}
+  const answer = async (command: string, stdin: string | undefined): Promise<RemoteHostSshExecResult | undefined> => {
+    const operation = OPERATIONS.find(name => command.endsWith(`host-slot '${name}'`))
+    if (operation === undefined) return undefined
+    const document: unknown = stdin === undefined ? undefined : JSON.parse(stdin)
+    calls.push({ operation, document, command })
+    events.push(`slot:${operation}`)
+    await hooks.before?.(operation, document)
+    try {
+      const value = await perform(registry, operation, document)
+      answers.push(value)
+      return { stdout: Buffer.from(`${JSON.stringify(value)}\n`), stderr: Buffer.alloc(0), exitCode: 0, signal: null }
+    } catch (error) {
+      if (error instanceof HostRefused) {
+        return { stdout: Buffer.alloc(0), stderr: Buffer.from(`${JSON.stringify(error.rejection)}\n`), exitCode: 2, signal: null }
+      }
+      return {
+        stdout: Buffer.alloc(0), stderr: Buffer.from(`dsh host-slot: ${error instanceof Error ? error.message : String(error)}\n`),
+        exitCode: 1, signal: null,
+      }
+    }
+  }
+  return { calls, answers, hooks, answer }
+}
+
+/** A fixture whose local composition binds a fake root over this home's identity and whose host answers `dsh host-slot`. */
+async function birth(init: { standing?: Standing; confined?: boolean; connect?: boolean } = {}) {
+  const root = identity()
+  const admission = identity()
+  const events: string[] = []
+  const standing = init.standing === undefined ? {} : { standing: init.standing }
+  const network = fakeRoot(networkOf(root, admission), root, { ...standing, events })
+  const registry = hostService(admission, init)
+  const slot = hostSlot(registry, events)
+  const f = await fixture({ authority: network.authority, answer: slot.answer })
+  await mkdir(join(f.local, 'peers'), { recursive: true })
+  await writeFile(join(f.local, 'peers', 'identity.pem'), root.privateKeyPem)
+  const host = await f.ctx.remoteHosts.upsert({ ...hostInput, dshHome: f.remote,
+    secrets: { kind: 'password', password: 'ssh-secret' }, storeCredentials: true })
+  if (init.connect !== false) await f.ctx.remoteHosts.connect({ id: host.id })
+  return { f, host, root, network, registry, slot, events, hosts: f.ctx.remoteHosts as RemoteHosts }
+}
+
+/** The remote commands the fixture's SSH carrier received for `dsh host-slot`. */
+const slotCommands = (f: Awaited<ReturnType<typeof fixture>>): string[] =>
+  f.observations.commands.filter(command => command.includes('host-slot'))
+
+describe('what createChild refuses before anything reaches the host', () => {
+  it('refuses a malformed request or host identity as INVALID_INPUT, with no authority and no connection in play', async () => {
+    const f = await fixture()
+    try {
+      const who = identity()
+      // A well-formed key of another family and a base64url value that is no DER encoding are both refused.
+      const notEc = generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'der' }).toString('base64url')
+      const malformed: unknown[] = [
+        { ...request(), childId: 'not-a-uuid' }, { ...request(), childKey: 'not base64url!' }, { ...request(), extra: true },
+        { ...request(), childKey: 'AAAA' }, { ...request(), childKey: notEc },
+        { ...request(), hostAccountId: 'has a space' }, { ...request(), parentDeath: 'detach' }, { ...request(), basis: 'no rule' },
+        { ...request(), freeExceptions: [{ instanceId: who.nodeId, identityKey: who.publicKey, canonicalHome: '/h', launchId: '' }] },
+        { ...request(), freeExceptions: [{ instanceId: who.nodeId, identityKey: notEc, canonicalHome: '/h', launchId: '7:boot' }] },
+        { ...request(), approvals: [{ approverId: who.nodeId, role: 'root', expiresAt: NOW, signature: 'sig' }] },
+        { ...request(), approvals: [{ approverId: who.nodeId, role: 'approver', expiresAt: -1, signature: 'sig' }] },
+        { ...request(), initiation: { entry: 'session' } },
+        { ...request(), initiation: { entry: 'caller', session: { id: 's-1', seq: 7 } } },
+        { ...request(), initiation: { entry: 'session', session: { id: 's-1', seq: 7 }, stray: true } },
+      ]
+      for (const bad of malformed) {
+        await expect((f.ctx.remoteHosts as RemoteHosts).createChild(remoteHostId(randomUUID()), bad as never), JSON.stringify(bad))
+          .rejects.toThrow('INVALID_INPUT')
+      }
+      await expect((f.ctx.remoteHosts as RemoteHosts).createChild('not-an-id' as never, request())).rejects.toThrow('INVALID_INPUT')
+      expect(f.observations.opens).toEqual([])
+    } finally { await f.cleanup() }
+  }, 30_000)
+
+  it('refuses with NOT_ROOT while this home is no root that commits: no authority, none registered, a node, or read-only', async () => {
+    const bare = await fixture()
+    try {
+      const host = await bare.ctx.remoteHosts.upsert(hostInput)
+      await expect((bare.ctx.remoteHosts as RemoteHosts).createChild(host.id, request())).rejects.toThrow('NOT_ROOT')
+      expect(bare.observations.commands).toEqual([])
+    } finally { await bare.cleanup() }
+    for (const standing of ['none', 'node', 'read-only'] as const) {
+      const { f, host, events, hosts } = await birth({ standing, connect: false })
+      try {
+        await expect(hosts.createChild(host.id, request()), standing).rejects.toThrow('NOT_ROOT')
+        expect(events, standing).toEqual([])
+        expect(slotCommands(f), standing).toEqual([])
+      } finally { await f.cleanup() }
+    }
+  }, 60_000)
+
+  it('refuses with HOST_NOT_FOUND for an unknown host and NOT_CONNECTED for one that is not connected', async () => {
+    const { f, host, events, hosts } = await birth({ connect: false })
+    try {
+      await expect(hosts.createChild(remoteHostId(randomUUID()), request())).rejects.toThrow('HOST_NOT_FOUND')
+      await expect(hosts.createChild(host.id, request())).rejects.toThrow('NOT_CONNECTED')
+      expect(events).toEqual([])
+      expect(slotCommands(f)).toEqual([])
+    } finally { await f.cleanup() }
+  }, 30_000)
+
+  it('refuses with IDENTITY_UNAVAILABLE, before any reservation, when the home carries no usable identity key', async () => {
+    const root = identity()
+    const network = fakeRoot(networkOf(root, identity()), root)
+    const f = await fixture({ authority: network.authority })
+    try {
+      const host = await f.ctx.remoteHosts.upsert({ ...hostInput, dshHome: f.remote,
+        secrets: { kind: 'password', password: 'ssh-secret' }, storeCredentials: true })
+      await f.ctx.remoteHosts.connect({ id: host.id })
+      await expect((f.ctx.remoteHosts as RemoteHosts).createChild(host.id, request())).rejects.toThrow('IDENTITY_UNAVAILABLE')
+      expect(slotCommands(f)).toEqual([])
+      expect(network.envelopes).toEqual([])
+    } finally { await f.cleanup() }
+  }, 30_000)
+})
+
+describe('a birth the root drives through the carrier', () => {
+  it('reserves, commits against that reservation, and activates with the exact record, in that order', async () => {
+    const { f, host, root, network, registry, slot, events, hosts } = await birth()
+    try {
+      const input = request()
+      const result = await hosts.createChild(host.id, input)
+      expect(events).toEqual(['slot:reserve', 'root:apply', 'slot:activate'])
+      const envelope = sole(network.envelopes)
+      const opId = envelope.command.opId
+      expect(result.opId).toBe(opId)
+      // The carrier ran the deployed `dsh` of the connected release under its verified Node, once per operation.
+      const release = `${f.remote}/server/releases/${f.artifactDigest}`
+      expect(slot.calls.map(call => call.command)).toEqual([
+        hostSlotCommand(fixturePlatform, release, f.remote, 'reserve'),
+        hostSlotCommand(fixturePlatform, release, f.remote, 'activate'),
+      ])
+      // The reservation names the account outside the request and binds the digest of the command actually submitted.
+      expect(slot.calls[0]?.document).toEqual({
+        account: ACCOUNT,
+        request: {
+          networkId: envelope.command.networkId, rootId: root.nodeId, opId, actorId: root.nodeId, parentKey: root.publicKey,
+          rootKey: root.publicKey, commandDigest: commandDigest(envelope.command), childId: input.childId, childKey: input.childKey,
+          canonicalHome: CHILD_HOME, freeExceptions: [],
+        },
+      })
+      const ticket = envelope.reservation
+      expect(ticket?.reservation.commandDigest).toBe(commandDigest(envelope.command))
+      const record = network.records.get(1)
+      // The slot is activated against exactly the record the root committed, not a copy the carrier rebuilt.
+      expect(slot.calls[1]?.document).toEqual({ ticket, decision: record })
+      expect(record?.decision.operation).toBe('child.create')
+      expect(result).toEqual({ kind: 'born', receipt: { opId, revision: 1, affectedIds: record?.decision.affectedIds }, record, opId })
+      expect(envelope.command).toMatchObject({
+        actorId: root.nodeId, audience: envelope.command.networkId, expectedRevision: 0, initiation: { entry: 'caller' },
+        operation: {
+          type: 'child.create', parent: root.nodeId, child: input.childId, childKey: input.childKey, hostAccountId: ACCOUNT,
+          parentDeath: 'survive', basis: 'root', approvals: [], freeExceptions: [],
+        },
+      })
+      // The account is governed by the born identity, and the network holds it under this root.
+      const { account, reservations } = await registry.view(ACCOUNT)
+      expect(reservations).toMatchObject([{ state: 'activated' }])
+      expect(account).toMatchObject({
+        requiredGovernance: true, placeholder: { instanceId: input.childId, identityKey: input.childKey, parentId: root.nodeId },
+      })
+      expect(account.join).toBeUndefined()
+      expect(network.state().nodes.map(node => node.nodeId)).toEqual([root.nodeId, input.childId])
+    } finally { await f.cleanup() }
+  }, 60_000)
+
+  it('carries the birth terms and the initiation captured at the caller\'s entry into the signed command', async () => {
+    const { f, host, network, hosts } = await birth()
+    try {
+      const initiation = { entry: 'session' as const, session: { id: 's-1', seq: 7 } }
+      const result = await hosts.createChild(host.id, request({ parentDeath: 'cascade', initiation }))
+      expect(result.kind).toBe('born')
+      const { command } = sole(network.envelopes)
+      expect(command.initiation).toEqual(initiation)
+      expect(command.expectedRevision).toBe(0)
+      expect(command.operation).toMatchObject({ parentDeath: 'cascade' })
+    } finally { await f.cleanup() }
+  }, 60_000)
+
+  it('seals the operation at the root and aborts the reservation through the carrier when the root refuses the birth', async () => {
+    const { f, host, network, registry, slot, events, hosts } = await birth()
+    try {
+      // A rule id no tree holds: the root refuses the birth.
+      const result = await hosts.createChild(host.id, request({ basis: brandString<NetworkRuleId>(randomUUID()) }))
+      const [birth, seal] = network.envelopes
+      expect(result).toMatchObject({ kind: 'refused', rejection: { reason: 'DENIED', opId: birth?.command.opId }, sealed: true })
+      expect(events).toEqual(['slot:reserve', 'root:apply', 'root:apply', 'slot:abort'])
+      expect(seal?.command.operation).toEqual({ type: 'op.abort', reason: 'the root refused this operation: DENIED' })
+      expect(sole(slot.calls.filter(call => call.operation === 'abort')).document).toEqual(birth?.reservation)
+      expect(network.state().decisions.map(decision => decision.operation)).toEqual(['op.abort'])
+      const { account, reservations } = await registry.view(ACCOUNT)
+      expect(reservations).toMatchObject([{ state: 'aborted' }])
+      expect(account.requiredGovernance).toBe(false)
+    } finally { await f.cleanup() }
+  }, 60_000)
+
+  it('answers committed with the host\'s refusal when the account\'s service refuses to activate the slot', async () => {
+    const { f, host, network, registry, slot, events, hosts } = await birth()
+    try {
+      // The reservation is aborted while the root decides, so the slot can no longer be activated.
+      network.script.beforeApply = async () => { await registry.abortReservation(sole(slot.answers)) }
+      const result = await hosts.createChild(host.id, request())
+      expect(events).toEqual(['slot:reserve', 'root:apply', 'slot:activate'])
+      expect(result).toMatchObject({
+        kind: 'committed', record: network.records.get(1),
+        refusal: { reason: 'RESERVATION_ABORTED', detail: 'the reservation is no longer pending', retry: 'never' },
+      })
+      // The network holds the birth, and nothing released the reservation afterwards.
+      expect(network.state().decisions).toHaveLength(1)
+      expect(slot.calls.map(call => call.operation)).toEqual(['reserve', 'activate'])
+      expect((await registry.view(ACCOUNT)).reservations).toMatchObject([{ state: 'aborted' }])
+    } finally { await f.cleanup() }
+  }, 60_000)
+
+  it('rejects with RemoteHostRefused carrying the host record when the service refuses to reserve', async () => {
+    const { f, host, network, events, hosts } = await birth({ confined: false })
+    try {
+      const failure: unknown = await hosts.createChild(host.id, request()).catch((error: unknown) => error)
+      expect(failure).toBeInstanceOf(RemoteHostRefused)
+      expect(failure).toMatchObject({ reason: 'HOST_REFUSED', rejection: { reason: 'HOST_NOT_ENFORCED', retry: 'never' } })
+      // Nothing was submitted to the root.
+      expect(events).toEqual(['slot:reserve'])
+      expect(network.envelopes).toEqual([])
+    } finally { await f.cleanup() }
+  }, 60_000)
+
+  it('reports a carrier transport that failed outside any host answer as OPERATION_FAILED', async () => {
+    const { f, host, network, slot, events, hosts } = await birth()
+    try {
+      slot.hooks.before = async () => { throw new Error('transport lost mid-command') }
+      await expect(hosts.createChild(host.id, request())).rejects.toThrow('OPERATION_FAILED')
+      expect(events).toEqual(['slot:reserve'])
+      expect(network.envelopes).toEqual([])
+    } finally { await f.cleanup() }
+  }, 60_000)
+})
+
+const ROOT = identity()
+const ADMISSION = identity()
+const CHILD = identity()
+const NETWORK = brandString<NetworkId>(randomUUID())
+const OPERATION = brandString<NetworkOpId>(randomUUID())
+const HOST: HostRecord = {
+  id: remoteHostId(randomUUID()), name: 'Fixture', host: 'fixture.invalid', port: 22, username: 'runner',
+  fingerprint: 'SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', platform: 'linux', architecture: 'x64',
+  authentication: { kind: 'password' }, reverseMappings: [],
+}
+const RESERVATION: ReserveRequest = {
+  hostAccountId: ACCOUNT, networkId: NETWORK, rootId: ROOT.nodeId, opId: OPERATION, actorId: ROOT.nodeId, parentKey: ROOT.publicKey,
+  rootKey: ROOT.publicKey, commandDigest: 'AAAA', childId: CHILD.nodeId, childKey: CHILD.publicKey, canonicalHome: CHILD_HOME,
+  freeExceptions: [],
+}
+const JOIN: JoinRequest = {
+  placeholder: {
+    hostAccountId: ACCOUNT, networkId: NETWORK, rootId: ROOT.nodeId, instanceId: CHILD.nodeId, identityKey: CHILD.publicKey,
+    canonicalHome: CHILD_HOME, parentId: ROOT.nodeId, parentKey: ROOT.publicKey, rootKey: ROOT.publicKey,
+  },
+  expectedLaunches: ['7:boot'], freeExceptions: [], opId: OPERATION,
+}
+/** A root-signed decision as the carrier would carry it; the slot port passes it through without reading it. */
+const DECISION = { decision: { networkId: NETWORK }, signature: 'sig' } as unknown as SignedDecision
+
+/** A reservation ticket the account's host service signed. */
+function ticket(): ReservationTicket {
+  const reservation: HostReservation = {
+    reservationId: randomUUID(), networkId: NETWORK, opId: OPERATION, actorId: ROOT.nodeId, parentKey: ROOT.publicKey,
+    rootId: ROOT.nodeId, rootKey: ROOT.publicKey, commandDigest: 'AAAA', childId: CHILD.nodeId, childKey: CHILD.publicKey,
+    hostAccountId: ACCOUNT, canonicalHome: CHILD_HOME, runningSetDigest: 'AAAA', hostGeneration: 'boot-1', expiresAt: LATER,
+  }
+  return { reservation, signature: signMessage(ADMISSION.privateKeyPem, reservationMessage(reservation)) }
+}
+
+/** A carrier whose every command answers as `answer` says and leaves what it was asked behind. */
+function carrier(answer: (command: string, stdin: string | undefined) => RemoteHostSshExecResult) {
+  const asked: Array<{ command: string; stdin: string | undefined }> = []
+  const signal = new AbortController().signal
+  const connection = {
+    signal, closed: Promise.resolve(), async dispose() {}, async realpath() { return '/home/runner' },
+    async exec(command: string, input?: string | Buffer) {
+      const stdin = input?.toString()
+      asked.push({ command, stdin })
+      return answer(command, stdin)
+    },
+  } as never as RemoteHostSshConnection
+  return { asked, connection, signal }
+}
+
+/** The slot port over a carrier that answers every command as `answer` says. */
+function slot(answer: Parameters<typeof carrier>[0]) {
+  const wire = carrier(answer)
+  const port = slotPortOf(wire.connection, HOST, HOME, RELEASE, ACCOUNT, wire.signal)
+  return { ...wire, port }
+}
+
+const answerWith = (init: Partial<RemoteHostSshExecResult>): RemoteHostSshExecResult =>
+  ({ stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), exitCode: 0, signal: null, ...init })
+
+describe('the slot port over the carrier', () => {
+  it('runs every operation as `dsh host-slot <operation>` with exactly the request its command documents', async () => {
+    const minted = ticket()
+    // The carrier echoes every request back, and answers a reservation with the ticket the host service signed.
+    const { asked, port } = slot((command, stdin) => answerWith({
+      stdout: Buffer.from(/'reserve'$/u.test(command) ? JSON.stringify(minted) : stdin ?? ''),
+    }))
+    await expect(port.reserve(RESERVATION)).resolves.toEqual(minted)
+    await expect(port.activate(minted, DECISION)).resolves.toEqual({ ticket: minted, decision: DECISION })
+    await expect(port.abort(minted)).resolves.toEqual(minted)
+    await expect(port.prepareJoin(JOIN)).resolves.toEqual(JOIN)
+    await expect(port.confirmJoin(DECISION)).resolves.toEqual({ decision: DECISION })
+    await expect(port.release(DECISION)).resolves.toEqual({ account: ACCOUNT, decision: DECISION })
+    const called = ['reserve', 'activate', 'abort', 'prepare-join', 'confirm-join', 'release'] as const
+    expect(asked.map(item => item.command))
+      .toEqual(called.map(operation => hostSlotCommand('linux', RELEASE, HOME, operation)))
+    // The account leaves the reservation request and stands beside it; a release names its account the same way.
+    expect(asked.map(item => JSON.parse(item.stdin ?? '') as unknown)).toEqual([
+      { account: ACCOUNT, request: { ...RESERVATION, hostAccountId: undefined } },
+      { ticket: minted, decision: DECISION },
+      minted,
+      JOIN,
+      { decision: DECISION },
+      { account: ACCOUNT, decision: DECISION },
+    ])
+  })
+
+  it('turns exit code 2 into the typed refusal and every other failure into HOST_SLOT_FAILED', async () => {
+    const minted = ticket()
+    const refusal = { reason: 'RESERVATION_ABORTED', detail: 'the reservation is no longer pending', retry: 'never' }
+    const refused = slot(() => answerWith({ stderr: Buffer.from(`${JSON.stringify(refusal)}\n`), exitCode: 2 }))
+    await expect(refused.port.reserve(RESERVATION)).rejects.toMatchObject({ name: 'RemoteHostRefused', reason: 'HOST_REFUSED', rejection: refusal })
+    const failure = await refused.port.abort(minted).catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(RemoteHostRefused)
+    expect(failure).toMatchObject({ rejection: refusal, message: 'remote-hosts: HOST_REFUSED' })
+    // Exit code 2 without a well-formed record is no refusal the sequence could read.
+    for (const stderr of ['', 'not json', '"DENIED"', 'null', '[]', JSON.stringify({ reason: 1, detail: 'd', retry: 'never' }),
+      JSON.stringify({ reason: 'DENIED', detail: 2, retry: 'never' }), JSON.stringify({ reason: 'DENIED', detail: 'd' })]) {
+      const odd = slot(() => answerWith({ stderr: Buffer.from(stderr), exitCode: 2 }))
+      await expect(odd.port.abort(minted), stderr).rejects.toThrow('HOST_SLOT_FAILED')
+    }
+    // A refused, killed, or failed command, and one that answered nothing usable.
+    const failed: RemoteHostSshExecResult[] = [
+      answerWith({ stderr: Buffer.from('dsh host-slot: HOST_UNAVAILABLE (the host admission socket is unreachable)\n'), exitCode: 1 }),
+      answerWith({ exitCode: null, signal: 'SIGKILL' }),
+      answerWith({ exitCode: 0, signal: 'SIGTERM' }),
+      answerWith({ stdout: Buffer.from('') }),
+      answerWith({ stdout: Buffer.from('not json') }),
+      answerWith({ stdout: Buffer.from('{} {}') }),
+    ]
+    for (const result of failed) {
+      const wire = slot(() => result)
+      await expect(wire.port.abort(minted)).rejects.toThrow('HOST_SLOT_FAILED')
+      await expect(wire.port.reserve(RESERVATION)).rejects.toThrow('HOST_SLOT_FAILED')
+    }
+    // A reservation answer that is one JSON document but no reservation ticket binds no command.
+    const odd = slot(() => answerWith({ stdout: Buffer.from(JSON.stringify({ reservation: {}, signature: 'sig' })) }))
+    await expect(odd.port.reserve(RESERVATION)).rejects.toThrow('HOST_SLOT_FAILED')
+    await expect(odd.port.activate(minted, DECISION)).resolves.toEqual({ reservation: {}, signature: 'sig' })
+  })
+})
+
+/**
+ * A root's `op.abort` command, signed against the state's revision unless a test names an older one: it needs no
+ * reservation, so it isolates the root port from the slot.
+ */
+function abort(state: NetworkState, root: Identity, init: { expectedRevision?: number } = {}): NetworkEnvelope {
+  const networkId = state.network.networkId
+  const command: NetworkCommand = {
+    v: 1, networkId, opId: brandString<NetworkOpId>(randomUUID()), expectedRevision: init.expectedRevision ?? revisionOf(state),
+    actorId: root.nodeId, audience: networkId, initiation: { entry: 'caller' }, operation: { type: 'op.abort', reason: 'sealed by the test' },
+  }
+  return { command, proof: { signature: signMessage(root.privateKeyPem, commandMessage(command)) } }
+}
+
+describe('the root port over the authority', () => {
+  it('answers a commit with the record under its revision, a replay as one, and a refusal as it came', async () => {
+    const root = identity()
+    const fake = fakeRoot(networkOf(root, identity()), root)
+    const port = rootPortOf(fake.authority)
+    const envelope = abort(fake.state(), root)
+    expect(await port.apply(envelope)).toEqual({
+      ok: true, replayed: false, receipt: { opId: envelope.command.opId, revision: 1, affectedIds: [envelope.command.opId] },
+      record: fake.records.get(1),
+    })
+    expect(await port.apply(envelope)).toMatchObject({ ok: true, replayed: true, record: fake.records.get(1) })
+    const stale = await port.apply(abort(fake.state(), root, { expectedRevision: 0 }))
+    expect(stale).toMatchObject({ ok: false, rejection: { reason: 'STALE_REVISION', observedRevision: 1 } })
+  })
+
+  it('reads the record committed under one operation id and answers none where nothing did', async () => {
+    const root = identity()
+    const fake = fakeRoot(networkOf(root, identity()), root)
+    const port = rootPortOf(fake.authority)
+    expect(await port.committed(OPERATION)).toBeUndefined()
+    const envelope = abort(fake.state(), root)
+    await port.apply(envelope)
+    expect(await port.committed(envelope.command.opId)).toBe(fake.records.get(1))
+    expect(await port.committed(OPERATION)).toBeUndefined()
+  })
+
+  it('rejects a commit whose record the authority does not hold, and reads none from an authority without records', async () => {
+    const root = identity()
+    const fake = fakeRoot(networkOf(root, identity()), root)
+    const authority: RootAuthority = { ...fake.authority, get revision() { return revisionOf(fake.state()) }, recordAt: () => undefined }
+    const port = rootPortOf(authority)
+    await expect(port.apply(abort(fake.state(), root))).rejects.toThrow('remote-hosts: the authority answered')
+    expect(await port.committed(fake.state().decisions[0]?.opId ?? OPERATION)).toBeUndefined()
+  })
+})
+
+describe('what the birth path reads and runs', () => {
+  it('reads the home and the release an attached session carries, and refuses a session that lacks either', () => {
+    expect(attachmentOf({ home: HOME, release: RELEASE })).toEqual({ home: HOME, release: RELEASE })
+    for (const detached of [{}, { home: HOME }, { release: RELEASE }]) {
+      expect(() => { attachmentOf(detached) }).toThrow('NOT_CONNECTED')
+    }
+  })
+
+  it('reads the home\'s EC identity key and refuses a home without a usable one', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'remote-hosts-identity-'))
+    directories.push(home)
+    await expect(homeIdentityKey(home)).rejects.toThrow('IDENTITY_UNAVAILABLE')
+    await mkdir(join(home, 'peers'), { recursive: true })
+    const file = join(home, 'peers', 'identity.pem')
+    await writeFile(file, 'not a pem')
+    await expect(homeIdentityKey(home)).rejects.toThrow('IDENTITY_UNAVAILABLE')
+    await writeFile(file, generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }))
+    await expect(homeIdentityKey(home)).rejects.toThrow('IDENTITY_UNAVAILABLE')
+    await writeFile(file, ROOT.privateKeyPem)
+    const key = await homeIdentityKey(home)
+    expect(key.publicKey).toBe(ROOT.publicKey)
+    expect(verify('sha256', Buffer.from('a message'), { key: createPublicKey(ROOT.privateKeyPem), dsaEncoding: 'ieee-p1363' },
+      Buffer.from(await key.sign('a message'), 'base64url'))).toBe(true)
+  })
+
+  it('runs the deployed `dsh` of the verified release under its own Node, quoting every path and naming only the operation', () => {
+    expect(hostSlotCommand('linux', RELEASE, HOME, 'reserve'))
+      .toBe(`env DSH_HOME='${HOME}' NODE_OPTIONS='' NODE_PATH='' '${RELEASE}/node' '${CLI}' host-slot 'reserve'`)
+    expect(hostSlotCommand('darwin', RELEASE, "/home/it's", 'prepare-join'))
+      .toBe(`env DSH_HOME='/home/it'\\''s' NODE_OPTIONS='' NODE_PATH='' '${RELEASE}/node' '${CLI}' host-slot 'prepare-join'`)
+    const encoded = hostSlotCommand('win32', 'C:/r', 'C:/h', 'confirm-join')
+    expect(encoded).toMatch(/^powershell\.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand [A-Za-z0-9+/=]+$/u)
+    expect(Buffer.from(encoded.slice(encoded.lastIndexOf(' ') + 1), 'base64').toString('utf16le')).toBe(
+      "$ErrorActionPreference='Stop'; $env:DSH_HOME='C:/h'; $env:NODE_OPTIONS=''; $env:NODE_PATH=''; $utf8=New-Object Text.UTF8Encoding($false);"
+      + ' [Console]::InputEncoding=$utf8; [Console]::OutputEncoding=$utf8; $OutputEncoding=$utf8; $data=[Console]::In.ReadToEnd();'
+      + " $data | & 'C:/r/node.exe' 'C:/r/app/node_modules/@deepseek-ai/dsh/lib/bin.js' host-slot 'confirm-join'; exit $LASTEXITCODE")
+  })
+})

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { parseDshArgs } from '../src/args.ts'
+import { HOST_SLOT_OPERATIONS, parseDshArgs } from '../src/args.ts'
 
 const parse = (argv: string[]) => parseDshArgs(argv, '1.2.3')
 
@@ -65,6 +65,18 @@ describe('parseDshArgs', () => {
     // A missing required option is a usage diagnostic, never a service with a guessed path.
     expect(parse(['host-admission', '--state-dir', '/var/lib/dsh-host']).mode).toBe('exit')
     expect(parse(['--profile', 'web', 'host-admission', '--state-dir', '/a', '--socket-root', '/b', '--registration', '/c', '--account', 'uid:1']).mode).toBe('exit')
+  })
+
+  it('routes one host slot operation per invocation and rejects every other shape', () => {
+    for (const operation of HOST_SLOT_OPERATIONS) {
+      expect(parse(['host-slot', operation])).toEqual({ mode: 'host-slot', operation })
+    }
+    // An unknown or missing operation, an extra token, an unknown option, and a parent option are usage diagnostics.
+    expect(exitCode(['host-slot', 'birth'])).toBe(1)
+    expect(exitCode(['host-slot'])).toBe(1)
+    expect(exitCode(['host-slot', 'reserve', 'abort'])).toBe(1)
+    expect(exitCode(['host-slot', 'reserve', '--account', 'uid:1'])).toBe(1)
+    expect(exitCode(['--profile', 'web', 'host-slot', 'reserve'])).toBe(1)
   })
 
   it('routes the auth alias without interpreting the app grammar', () => {

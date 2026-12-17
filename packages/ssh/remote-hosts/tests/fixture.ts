@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { exec as childExec } from 'node:child_process'
-import type { RemoteHostSshAuthentication, RemoteHostSshConnection, RemoteHostSshConfig, RemoteHostSshProvider } from '@deepseek-ai/dsh-remote-hosts-ssh'
+import type { RemoteHostSshAuthentication, RemoteHostSshConnection, RemoteHostSshConfig, RemoteHostSshExecResult, RemoteHostSshProvider } from '@deepseek-ai/dsh-remote-hosts-ssh'
 import * as Hosts from '../src/index.ts'
 import type { Endpoint } from '../src/transport.ts'
 
@@ -73,6 +73,10 @@ export interface FixtureOptions {
   startupTimeoutMs?: number
   /** Extra rows of the remote composition, and modules replacing its defaults, for compositions layered on the fixture runtime. */
   remote?: { modules?: Record<string, object>; rows?: object[] | ((remoteHome: string) => object[]) }
+  /** Answers one remote command itself; a command it answers with `undefined` takes the fixture's own path. */
+  answer?: (command: string, input: string | undefined) => Promise<RemoteHostSshExecResult | undefined>
+  /** A stand-in the local composition binds as `networkAuthority`; absent composes no authority. */
+  authority?: unknown
 }
 
 export async function fixture(options: FixtureOptions = {}) {
@@ -153,6 +157,8 @@ export async function fixture(options: FixtureOptions = {}) {
           async exec(cmd, input) {
             observations.commands.push(cmd)
             if (input !== undefined) observations.stdin.push(input.toString())
+            const answered = await options.answer?.(cmd, input?.toString())
+            if (answered !== undefined) return answered
             if (cmd.includes('server/endpoint.json') && observations.discoveryFail) {
               return { stdout: Buffer.alloc(0), stderr: Buffer.from('discovery failed'), exitCode: 1, signal: null }
             }
@@ -250,10 +256,15 @@ export async function fixture(options: FixtureOptions = {}) {
     }
     await load(ctx, local, { hosts: Hosts, ssh: { default: Ssh }, picker: { default: Picker },
       credentials: LocalCredentials, settings: Settings,
-      authentication: Authentication, webserver: WebServer, gateway: Gateway, typert: Typert, connection: Connection }, [
+      authentication: Authentication, webserver: WebServer, gateway: Gateway, typert: Typert, connection: Connection,
+      // A function plugin: the Loader applies it, and its row's context provides the stand-in the way a service row does.
+      ...(options.authority === undefined ? {} : {
+        authority: { name: 'authority', apply(ctx: Context) { ctx.provide('networkAuthority', options.authority as never) } },
+      }) }, [
       { id: 'credentials', name: 'credentials', config: { dshHome: local, watch: false } },
       { id: 'settings', name: 'settings', config: { dshHome: local, watch: false } },
       { id: 'ssh', name: 'ssh' }, { id: 'picker', name: 'picker' },
+      ...(options.authority === undefined ? [] : [{ id: 'authority', name: 'authority' }]),
       { id: 'hosts', name: 'hosts', config: { dshHome: local, artifactsRoot: join(root, 'artifacts'),
         ...(options.heartbeatIntervalMs === undefined ? {} : { heartbeatIntervalMs: options.heartbeatIntervalMs }),
         ...(options.reconnectDelaysMs === undefined ? {} : { reconnectDelaysMs: options.reconnectDelaysMs }),

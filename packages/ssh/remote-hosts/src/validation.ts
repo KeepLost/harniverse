@@ -1,7 +1,9 @@
+import { createPublicKey } from 'node:crypto'
 import { posix, win32 } from 'node:path'
 import { z } from 'zod'
+import type { SlotRefusal } from '@deepseek-ai/dsh-network-governance'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
-import type { AuthSecrets, HostConfig, HostRecord, RemoteHostId } from './types.ts'
+import type { AuthSecrets, CreateChildInput, HostConfig, HostRecord, RemoteHostId } from './types.ts'
 
 const text = z.string().min(1).max(1024).refine(value => !/[\x00-\x1f\x7f]/.test(value))
 const ref = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/)
@@ -93,12 +95,64 @@ export const grantInputSchema = z.strictObject({
 })
 /** Schema for remote Grant names remembered beside a host's coordinator Grant. */
 export const companionNamesSchema = z.array(grantNameSchema).min(1).max(64)
+/** Whether a base64url value is the SPKI encoding of an EC public key; the network refuses every other key. */
+function isEcKey(value: string): boolean {
+  try {
+    return createPublicKey({ key: Buffer.from(value, 'base64url'), format: 'der', type: 'spki' }).asymmetricKeyType === 'ec'
+  } catch {
+    // Swallows the parser's error only: a value that is no DER encoding is no EC key.
+    return false
+  }
+}
+/** Schema for a network identity or rule id: a lowercase UUID, the only form the network's parsers accept. */
+const networkUuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u)
+/** Schema for a base64url signature. */
+const signedText = z.string().min(1).max(512).regex(/^[A-Za-z0-9_-]+$/u)
+/** Schema for a Unix milliseconds deadline. */
+const instant = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)
+/** Schema for the SPKI encoding of an EC public key, the one key form the network's parsers accept. */
+const ecKey = signedText.refine(isEcKey, { message: 'a base64url SPKI EC public key required' })
+/** Schema for one approval over a proposal: who signed, in which role, until when. */
+const approvalSchema = z.strictObject({
+  approverId: networkUuid, role: z.enum(['approver', 'parent', 'child']), expiresAt: instant, signature: signedText,
+})
+/** Schema for one free instance an approval keeps running under an account. */
+const exceptionSchema = z.strictObject({
+  instanceId: networkUuid, identityKey: ecKey, canonicalHome: z.string().min(1).max(4096), launchId: z.string().min(1).max(256),
+})
+/** Schema for how a command entered this instance; a session position belongs to a session entry alone. */
+const initiationSchema = z.strictObject({
+  entry: z.enum(['session', 'caller']),
+  session: z.strictObject({ id: z.string().min(1).max(256), seq: instant }).optional(),
+}).refine(value => value.entry === 'caller' ? value.session === undefined : value.session !== undefined, {
+  message: 'a session entry carries its position and a caller entry carries none',
+})
+/** Schema for one birth a trusted Consumer asks the root to commit for a remote account. */
+const createChildSchema = z.strictObject({
+  childId: networkUuid,
+  childKey: ecKey,
+  hostAccountId: z.string().min(1).max(128).regex(/^[\x21-\x7e]+$/u),
+  canonicalHome: z.string().min(1).max(4096),
+  parentDeath: z.enum(['survive', 'cascade']),
+  basis: z.union([z.literal('root'), networkUuid]),
+  approvals: z.array(approvalSchema).max(16),
+  freeExceptions: z.array(exceptionSchema).max(64),
+  initiation: initiationSchema.optional(),
+})
 
 /** Parse an untrusted UUID into the local branded identity.
  * @param value - untrusted UUID.
  * @returns stable branded registry identity.
  */
 export function remoteHostId(value: string): RemoteHostId { return idSchema.parse(value) as RemoteHostId }
+/** Parse an untrusted birth request into a detached value.
+ * @param value - untrusted birth request.
+ * @returns validated birth request.
+ */
+export function parseCreateChild(value: unknown): CreateChildInput {
+  // JSON detachment removes explicitly undefined optional fields after schema validation.
+  return JSON.parse(JSON.stringify(createChildSchema.parse(value))) as CreateChildInput
+}
 /** Parse untrusted host fields into a detached configuration.
  * @param value - untrusted host fields.
  * @returns validated nonsecret configuration.
@@ -137,5 +191,19 @@ export class RemoteHostsError extends RemoteError<'remote-host-failed'> {
     super('remote-host-failed', `remote-hosts: ${reason}`, { reason })
     this.name = 'RemoteHostsError'
     this.reason = reason
+  }
+}
+
+/**
+ * A typed refusal of one host admission call on a remote account, exactly as that account's host service reported it.
+ * The reason names the class; `rejection` is the host's own record for a management plane to show.
+ */
+export class RemoteHostRefused extends RemoteHostsError {
+  /** The host service's refusal: its reason, a short detail, and what the author may do next. */
+  readonly rejection: SlotRefusal
+  constructor(rejection: SlotRefusal) {
+    super('HOST_REFUSED')
+    this.name = 'RemoteHostRefused'
+    this.rejection = rejection
   }
 }

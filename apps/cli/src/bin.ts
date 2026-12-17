@@ -59,6 +59,11 @@ switch (invocation.mode) {
     await runHostAdmissionCommand(invocation)
     break
   }
+  case 'host-slot': {
+    const { runHostSlotCommand } = await import('./host-slot.ts')
+    process.exitCode = await runHostSlotCommand(invocation.operation)
+    break
+  }
   case 'dump-config-schema': {
     const { runDumpConfigSchema } = await import('./dump-config-schema.ts')
     await runDumpConfigSchema(invocation.profile, invocation.patches)

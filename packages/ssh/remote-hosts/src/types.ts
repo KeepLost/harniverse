@@ -1,4 +1,14 @@
 import type { Branded } from '@deepseek-ai/dsh-brand'
+import type {
+  AccountException,
+  ApprovalProof,
+  BirthResult,
+  HostAccountId,
+  Initiation,
+  NetworkNodeId,
+  NetworkOpId,
+  RuleBasis,
+} from '@deepseek-ai/dsh-network-governance'
 /** Stable local registry identity, independent of host name or address. */
 export type RemoteHostId = Branded<'RemoteHostId'>
 /** Supported operating-system labels for a deployed remote artifact. */
@@ -203,6 +213,37 @@ export interface Config {
    */
   reconnectDelaysMs?: number[]
 }
+
+/** What a trusted same-process Consumer supplies to birth a child instance under the account of one connected remote host. */
+export interface CreateChildInput {
+  /** Identity of the instance that becomes the child. */
+  readonly childId: NetworkNodeId
+  /** Base64url DER SubjectPublicKeyInfo of the child's P-256 key. */
+  readonly childKey: string
+  /** The kernel account the child will run under: the account the host's SSH login already is. */
+  readonly hostAccountId: HostAccountId
+  /** Canonical home the child runs under, as the target kernel names it. */
+  readonly canonicalHome: string
+  /** What happens to the child when its parent identity is destroyed; a born edge never detaches. */
+  readonly parentDeath: 'survive' | 'cascade'
+  /** The rule the parent rests on, or `root`. */
+  readonly basis: RuleBasis
+  /** Approvals the birth needs under an `individual` rule; empty for the root and for a `delegated` rule. */
+  readonly approvals: readonly ApprovalProof[]
+  /** Free instances the same approval keeps running under the account; the command carries them and the host checks them. */
+  readonly freeExceptions: readonly AccountException[]
+  /**
+   * How the request entered this instance, captured at the caller's trusted entry right before the call and never read
+   * from the wire. Absent means a local caller outside any agent run.
+   */
+  readonly initiation?: Initiation
+}
+
+/** The outcomes of a sequence, each tagged with the operation id the network holds it under. */
+type EachWithOpId<Outcomes> = Outcomes extends unknown ? Outcomes & { readonly opId: NetworkOpId } : never
+
+/** How one birth ended: an outcome of the birth sequence beside the minted operation id a management plane can look up. */
+export type CreateChildResult = EachWithOpId<BirthResult>
 
 /** Deterministic name of the coordinator grant one host bootstraps on its remote runtime.
  * @param id - local host identity.

@@ -308,6 +308,9 @@ importers:
       '@deepseek-ai/dsh-mcp-user-config':
         specifier: workspace:^
         version: link:../../packages/mcp/mcp-user-config
+      '@deepseek-ai/dsh-network-authority':
+        specifier: workspace:^
+        version: link:../../packages/network/network-authority
       '@deepseek-ai/dsh-network-host-admission':
         specifier: workspace:^
         version: link:../../packages/network/network-host-admission
@@ -643,6 +646,12 @@ importers:
       '@deepseek-ai/dsh-launch-environment':
         specifier: workspace:^
         version: link:../../packages/util/launch-environment
+      '@deepseek-ai/dsh-network-authority':
+        specifier: workspace:^
+        version: link:../../packages/network/network-authority
+      '@deepseek-ai/dsh-network-host-admission':
+        specifier: workspace:^
+        version: link:../../packages/network/network-host-admission
       '@deepseek-ai/dsh-remote-runtime':
         specifier: workspace:^
         version: link:../../packages/ssh/remote-runtime
@@ -12235,6 +12244,9 @@ importers:
 
   packages/ssh/remote-hosts:
     dependencies:
+      '@deepseek-ai/dsh-network-governance':
+        specifier: workspace:^
+        version: link:../../network/network-governance
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12293,6 +12305,9 @@ importers:
       '@deepseek-ai/dsh-invariants':
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
+      '@deepseek-ai/dsh-network-authority':
+        specifier: workspace:^
+        version: link:../../network/network-authority
       '@deepseek-ai/dsh-remote-hosts-ssh':
         specifier: workspace:^
         version: link:../remote-hosts-ssh

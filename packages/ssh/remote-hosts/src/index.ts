@@ -11,7 +11,9 @@ import type { RemoteHostSshConnection } from '@deepseek-ai/dsh-remote-hosts-ssh'
 // Side-effect type import: resolves `ctx.get('directoryPicker')` for the key-file and artifact picking interactions.
 import type {} from '@deepseek-ai/dsh-host-directory-picker'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import { enrollBirth } from '@deepseek-ai/dsh-network-governance'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { attachmentOf, birthPlan, homeIdentityKey, rootOf, rootPortOf, slotPortOf } from './birth.ts'
 import { HostRegistry } from './registry.ts'
 import { authentication, resolveKeySecrets, storeAuthentication } from './secrets.ts'
 import { detect } from './detect.ts'
@@ -21,11 +23,11 @@ import { bootstrapGrant, isDeployed } from './deploy.ts'
 import { establish, HostSession, synchronize, upgrade } from './session.ts'
 import { installArtifact } from './install.ts'
 import { listSshConfigHosts } from './sshconfig.ts'
-import { absolutePath, authSecrets, companionNamesSchema, connectSchema, grantInputSchema, installArtifactSchema, listKeyFilesSchema, parseHostInput, remoteHostId, RemoteHostsError, upsertSchema, verifySchema } from './validation.ts'
-import { grantName, type ActiveReverseMapping, type Config, type ConnectHostInput, type ConnectivityResult, type GrantBootstrapInput, type HostRecord, type InstalledArtifact, type InstallArtifactInput, type KeyFileListing, type KeyFilePicker, type ListKeyFilesInput, type PickKeyFileResult, type RemoteHostId, type RemoteHostsProvider, type RemoteHostState, type RemoteHostView, type SshConfigHost, type UpsertHostInput, type VerifyHostInput, type RemoteHostProgress } from './types.ts'
+import { absolutePath, authSecrets, companionNamesSchema, connectSchema, grantInputSchema, installArtifactSchema, listKeyFilesSchema, parseCreateChild, parseHostInput, remoteHostId, RemoteHostsError, upsertSchema, verifySchema } from './validation.ts'
+import { grantName, type ActiveReverseMapping, type Config, type ConnectHostInput, type ConnectivityResult, type CreateChildInput, type CreateChildResult, type GrantBootstrapInput, type HostRecord, type InstalledArtifact, type InstallArtifactInput, type KeyFileListing, type KeyFilePicker, type ListKeyFilesInput, type PickKeyFileResult, type RemoteHostId, type RemoteHostsProvider, type RemoteHostState, type RemoteHostView, type SshConfigHost, type UpsertHostInput, type VerifyHostInput, type RemoteHostProgress } from './types.ts'
 
 export type * from './types.ts'
-export { remoteHostId, RemoteHostsError } from './validation.ts'
+export { remoteHostId, RemoteHostsError, RemoteHostRefused } from './validation.ts'
 declare module '@deepseek-ai/cordis' { interface Context { remoteHosts: RemoteHostsProvider } }
 
 /** Delays before successive reconnect attempts after a lost established connection. */
@@ -60,6 +62,8 @@ export class RemoteHosts extends TypertRemoteService implements RemoteHostsProvi
   private readonly verifications = new Set<Promise<unknown>>()
   private readonly heartbeatIntervalMs: number
   private readonly reconnectDelaysMs: readonly number[]
+  /** The resolved Harness home this coordinator serves: its registry and its identity key live here. */
+  private readonly home: string
 
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'remoteHosts')
@@ -72,7 +76,8 @@ export class RemoteHosts extends TypertRemoteService implements RemoteHostsProvi
       || this.reconnectDelaysMs.some(delay => !Number.isSafeInteger(delay) || delay < 1 || delay > 2147483647)) {
       throw new RemoteHostsError('INVALID_TIMEOUT')
     }
-    this.registry = new HostRegistry(resolveDshHome(config.dshHome))
+    this.home = resolveDshHome(config.dshHome)
+    this.registry = new HostRegistry(this.home)
     this.heartbeatIntervalMs = config.heartbeatIntervalMs ?? 10_000
     this.ready = this.registry.load()
   }
@@ -381,6 +386,40 @@ export class RemoteHosts extends TypertRemoteService implements RemoteHostsProvi
 
   /** @param id - connected host. @returns explicit mapping ports for the runtime gateway Consumer. */
   reverseMappings(id: RemoteHostId): readonly ActiveReverseMapping[] { return structuredClone(this.connected(id).mappings) }
+
+  /**
+   * Birth a child instance under the account of one connected remote host, this home being the root of its network.
+   * Nothing reaches the host before the request, the root, the connection, and this home's identity key are in hand.
+   * SSH is only the carrier: the account's own host admission service takes the slot, this home's authority commits
+   * `child.create` against it, and the service activates the slot against that root-signed record.
+   * @param id - connected host whose SSH login is the account the child will run under.
+   * @param input - the child, its account and home, the birth terms, and the initiation captured at the caller's entry.
+   * @returns how the birth ended, beside the operation id the network holds it under.
+   * @throws `RemoteHostsError` naming the cause: `INVALID_INPUT`, `HOST_NOT_FOUND`, `NOT_ROOT` when this home is not the
+   *   root of a network that commits, `NOT_CONNECTED`, `IDENTITY_UNAVAILABLE` when the home carries no readable EC
+   *   identity key, `HOST_SLOT_FAILED` when the carrier's command failed outside a typed refusal, or `OPERATION_FAILED`.
+   *   A typed refusal of the host service rejects with `RemoteHostRefused`, whose `rejection` is the host's own record.
+   */
+  async createChild(id: RemoteHostId, input: CreateChildInput): Promise<CreateChildResult> {
+    const hostId = this.validate(() => remoteHostId(id))
+    const birth = this.validate(() => parseCreateChild(input))
+    return this.serial(hostId, async () => {
+      const host = this.registry.get(hostId)
+      const root = rootOf(this.ctx.get('networkAuthority'))
+      const session = await this.reachable(hostId)
+      const attachment = attachmentOf(session)
+      const plan = birthPlan(root, await homeIdentityKey(this.home), birth)
+      const signal = AbortSignal.any([session.controller.signal, session.connection.signal, this.lifetime.signal])
+      const slot = slotPortOf(session.connection, host, attachment.home, attachment.release, birth.hostAccountId, signal)
+      const outcome = await enrollBirth(rootPortOf(root.authority), slot, plan).catch((error: unknown) => {
+        // A sequence that rejects may leave a reservation held or a birth committed; the operation id reconciles either.
+        const reason = error instanceof RemoteHostsError ? error.reason : 'OPERATION_FAILED'
+        this.ctx.logger('remote-hosts').warn('a birth ended without an answer; reconcile under operation %s (%s)', plan.opId, reason)
+        throw error
+      })
+      return { ...outcome, opId: plan.opId }
+    })
+  }
 
   /**
    * @param config - client configuration file; defaults to the operator's `~/.ssh/config`.

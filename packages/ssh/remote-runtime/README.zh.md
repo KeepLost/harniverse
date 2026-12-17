@@ -27,6 +27,13 @@
 
 每次通过认证的 Remote 调用都会刷新所有者存活租约。当 `Config.ownerlessExitMs`（默认 `45_000`）内没有任何所有者 RPC 到达时，运行时进入无主状态。无主运行时在 `status().busy` 为真期间继续服务，让 Agent 跑完缺席所有者发起的回合；一旦没有任何 Agent 在运行回合或持有待处理输入，它按饥饿周期发出一次 `remote-runtime/ownerless`；自最后一次所有者接触起超过 `Config.ownerlessMaxMs`（默认 `86_400_000`，不得短于退出窗口）则无论是否仍有活动都会发出。之后的所有者接触会重新武装下一周期。remote-server 应用订阅该事件并通过可执行文件的优雅停止自行退出，因此本地实例死亡不会留下持有独占 home 租约、以 `REMOTE_RPC_REJECTED` 拒绝后继者的孤儿进程；重连的协调方则会发现同一次启动仍在运行。协调方会话通过周期性 `status` 保活（`remoteHosts.heartbeatIntervalMs`，默认 `10_000`）维持租约。
 
+## 受管服务
+
+当宿主准入绑定 `networkHost` 报告 `launch: 'managed'` 时，运行时作为受管服务运行：本进程是其 OS 账号下受管的实例，以自主服务的方式运行，从不依赖 SSH 所有者保持连接。它不武装无主看门狗，也绝不发出 `remote-runtime/ownerless`。端点发布、设置同步、授权吊销、关停与凭据替换的行为与附着运行时一致；`free` 或 `exception` 启动，以及未安装宿主准入的环境，保持上一节的附着契约。
+
+启动时，运行时读取 `DSH_REMOTE_LOCAL_KEY_FILE` 指定的文件，去掉密钥两侧的空白，并通过加密提供者自身的 `unlock` 打开凭据存储。该文件保存与 `unlock(key)` 所接受的相同的 32 字节随机数的规范无填充 base64url 编码；运行时只读取其前 4 KiB，因此过大或无限长的文件只会让服务保持锁定，而不会耗尽内存。服务账号必须能读到该文件，且文件须位于受限启动的执行域之内。尚不存在的存储对任何格式正确的密钥都以空存储打开；已存在的存储只被加密它的那把密钥打开。
+
+当环境变量未设置、文件无法读取，或密钥打不开存储时，服务保持运行并处于锁定状态，并以稳定代码 `LOCAL_CREDENTIALS_LOCKED` 报告。启动时的一条警告给出该代码与原因；`assertUnlocked()` 以同时包含二者的错误拒绝准入，直到协调方下一次成功的 `unlock(key)` 调用清除该状态。该锁只约束 Agent 准入以及 `replaceCredentials` 与 `syncSettings` 两个 Remote：`status`、`unlock`、`revokeGrant`、`shutdown` 与端点发现保持可用，且没有其他插件读取本运行时的锁状态，因此治理流量从不依赖凭据。
 
 ## 设置同步
 

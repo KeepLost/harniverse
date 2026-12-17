@@ -52,6 +52,18 @@ interface HostAdmissionInvocation {
   accounts: string[]
 }
 
+/** The one host call each `dsh host-slot <operation>` makes. */
+export const HOST_SLOT_OPERATIONS = ['reserve', 'abort', 'activate', 'prepare-join', 'confirm-join', 'release'] as const
+
+/** One `dsh host-slot` operation. */
+export type HostSlot = (typeof HOST_SLOT_OPERATIONS)[number]
+
+/** Perform one host admission call for the account this process runs under. */
+interface HostSlotInvocation {
+  mode: 'host-slot'
+  operation: HostSlot
+}
+
 /** Manage a profile's plugins: forward `args` to pnpm inside the profile directory. */
 /** `export` and `export-manifest` are handled by `dsh` itself and never reach pnpm. */
 interface PluginInvocation {
@@ -73,7 +85,8 @@ interface ExitInvocation {
 
 /** The resolved `dsh` invocation. */
 export type DshInvocation =
-  | ProfileInvocation | DumpConfigInvocation | DumpConfigSchemaInvocation | PluginInvocation | HostAdmissionInvocation | ExitInvocation
+  | ProfileInvocation | DumpConfigInvocation | DumpConfigSchemaInvocation | PluginInvocation
+  | HostAdmissionInvocation | HostSlotInvocation | ExitInvocation
 
 /** Launcher flags shared by the default command and the `web` alias. */
 interface BootOptions {
@@ -105,6 +118,7 @@ Examples:
   dsh host-admission --state-dir /var/lib/dsh-host --socket-root /run/dsh-host \
        --registration /etc/dsh/host-admission.json --account uid:1001
                                                run the host account admission service
+  dsh host-slot reserve < request.json        make one host admission call as the target OS account
 `
 
 /**
@@ -195,6 +209,9 @@ export function parseDshArgs(argv: readonly string[], version: string): DshInvoc
     }
   }
 
+  /** Whether `value` names one host slot operation. */
+  const isHostSlot = (value: string): value is HostSlot => HOST_SLOT_OPERATIONS.some(operation => operation === value)
+
   const web = program.command('web').description('boot the web profile (alias of --profile web); the web app\'s own flags follow')
   web
     .helpOption(false)
@@ -269,6 +286,15 @@ export function parseDshArgs(argv: readonly string[], version: string): DshInvoc
     .action((options: { stateDir: string; socketRoot: string; registration: string; account: string[] }) => {
       rejectParentOptions('host-admission')
       resolved = { mode: 'host-admission', stateDir: options.stateDir, socketRoot: options.socketRoot, registration: options.registration, accounts: options.account }
+    })
+
+  program.command('host-slot')
+    .description('perform one host account admission call for the account this command runs under; the request is one JSON document on stdin')
+    .argument('<operation>', `the call to make: ${HOST_SLOT_OPERATIONS.join(', ')}`)
+    .action((operation: string) => {
+      rejectParentOptions('host-slot')
+      if (!isHostSlot(operation)) program.error(`error: unknown host-slot operation ${JSON.stringify(operation)}; expected one of ${HOST_SLOT_OPERATIONS.join(', ')}`)
+      resolved = { mode: 'host-slot', operation }
     })
 
   try {

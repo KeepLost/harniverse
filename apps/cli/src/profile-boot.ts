@@ -22,6 +22,7 @@ import {
   boot,
   acquireHomeOwnership,
   composeEntries,
+  composeGovernance,
   healProfilesModuleFallback,
   installFailLoud,
   loadOptionalPatches,
@@ -36,6 +37,7 @@ import {
   type Profile,
 } from '@deepseek-ai/dsh-app-boot'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import { registrationPath } from '@deepseek-ai/dsh-network-host-admission/boot'
 
 /** Shipped agent-preset root: beside this app's own config, in both source and built layouts. */
 const SHIPPED_PRESET_ROOT = fileURLToPath(new URL('../config/agent-presets/', import.meta.url))
@@ -126,22 +128,28 @@ function allPatches(composed: ComposedProfile): PatchOptions[] {
  * platform on its own rows), the profile's user layer, the home-level user
  * layer (`$DSH_HOME/cordis.patch.yml` — machine-local preferences that apply
  * to every profile, so it outranks the per-profile layer), `--patch` overlays,
- * then the telemetry switch.
+ * and, for a start the host admits as `managed`, the governance rows above
+ * every other layer.
  * @param name - the profile name.
  * @param patchFiles - `--patch` overlay paths, in argv order.
+ * @param homeOwnership - whether this launch shares the home with its owner.
+ * @param admission - the host's verdict for this start.
  * @returns the profile, its patch layers, and the composed row index.
  */
 function composeProfile(
   name: string,
   patchFiles: readonly string[],
   homeOwnership: Profile['homeOwnership'],
+  admission: BootAdmission,
 ): ComposedProfile {
   const profile = prepareProfile(name, true, homeOwnership)
   const homePatches = loadOptionalPatches(NAME, homePatchPath()) ?? []
   const overlays = patchFiles.flatMap(file => loadOverlayPatches(NAME, resolve(file)))
   const bundlePatches = profile.layers.flatMap(layer => layer.patches)
+  const layers = [bundlePatches, profile.patches, homePatches, overlays]
+  composeGovernance(overlays, admission, resolveDshHome(), registrationPath(), composeEntries(layers))
   const rows = new Map<string, EntryOptions>()
-  for (const row of composeEntries([bundlePatches, profile.patches, homePatches, overlays])) {
+  for (const row of composeEntries(layers)) {
     if (typeof row.id === 'string') rows.set(row.id, row)
   }
   const composedOverlays = [...overlays]
@@ -269,8 +277,8 @@ async function runOwnedProfile(
   process.on('SIGINT', onInt)
 
   const start = async (): Promise<{ ctx: Context; shutdown: ProcessShutdown }> => {
-    const composed = composeProfile(options.profile, options.patchFiles, homeOwnership)
-    assertGovernanceComposed(admission, new Set(composed.rows.keys()))
+    const composed = composeProfile(options.profile, options.patchFiles, homeOwnership, admission)
+    assertGovernanceComposed(admission, [...composed.rows.values()])
 
     // Publish the session-shell capability BEFORE the tree mounts: the agent
     // presets' shell tool rows read this flag in their `disabled` expressions
