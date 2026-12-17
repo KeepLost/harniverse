@@ -54,10 +54,10 @@ jobs:
           NO_COLOR: 1
         run: |
           set -u +e -o pipefail
-          out=$(sudo -E env PATH="$PATH" DSH_REQUIRE_ACCOUNT_LANE=1 NALR_REQUIRE_LANDLOCK=1 \
+          out=$(sudo env PATH="$PATH" NO_COLOR=1 DSH_REQUIRE_ACCOUNT_LANE=1 NALR_REQUIRE_LANDLOCK=1 \
             node_modules/.bin/vitest run packages/network/network-host-admission 2>&1); status=$?
           echo "$out"
           if [ "$status" -ne 0 ]; then exit "$status"; fi
-            # Every file must have RUN: a self-skip is a failure here, not a pass. The answer is read
-            # from a here-string: with pipefail, a large log and `grep -q` would fail the step on SIGPIPE.
-            grep -qE 'Test Files[[:space:]]+3 passed \(3\)' <<<"$out"
+          # Every file must have RUN: a self-skip is a failure here, not a pass. sudo strips the
+          # step's environment, so the plain-text flag rides on the command itself.
+          grep -qE 'Test Files[[:space:]]+3 passed \(3\)' <<<"$out"
