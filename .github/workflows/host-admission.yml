@@ -52,11 +52,11 @@ jobs:
       - name: Account boundary (two uids, Landlock enforced)
         env:
           NO_COLOR: 1
-          run: |
-            set -u +e -o pipefail
-            out=$(sudo -E env PATH="$PATH" DSH_REQUIRE_ACCOUNT_LANE=1 NALR_REQUIRE_LANDLOCK=1 \
-              node_modules/.bin/vitest run packages/network/network-host-admission 2>&1); status=$?
-            echo "$out"
-            if [ "$status" -ne 0 ]; then exit "$status"; fi
-            # Every file must have RUN: a self-skip is a failure here, not a pass.
-            echo "$out" | grep -qE 'Test Files[[:space:]]+3 passed \(3\)'
+        run: |
+          set -u +e -o pipefail
+          out=$(sudo -E env PATH="$PATH" DSH_REQUIRE_ACCOUNT_LANE=1 NALR_REQUIRE_LANDLOCK=1 \
+            node_modules/.bin/vitest run packages/network/network-host-admission 2>&1); status=$?
+          echo "$out"
+          if [ "$status" -ne 0 ]; then exit "$status"; fi
+          # Every file must have RUN: a self-skip is a failure here, not a pass.
+          echo "$out" | grep -qE 'Test Files[[:space:]]+3 passed \(3\)'
