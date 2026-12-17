@@ -198,12 +198,12 @@
     # Instance network authority: the durable root committer behind the
     # capability-gated network Remote, each node's projection of the root's
     # records, and the permit ledger its executors settle in. A VM execution
-    # world composes no network authority.
+    # world composes no network authority. The home resolves from $DSH_HOME at
+    # mount: the row injects storageDomain, and an injected row cannot read
+    # dshHomePath while its config is evaluated.
     - id: network-authority
       name: '@deepseek-ai/dsh-network-authority'
       disabled: !!js "(process.env.DSH_EXEC_WORLD ?? 'local') === 'vm'"
-      config:
-        dshHome: !!js dshHomePath()
 
     # Initiator side of instance pairing: the durable settlement ledger that
     # watches accepted delegated turns past the tool budget and delivers the

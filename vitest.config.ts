@@ -83,6 +83,12 @@ const windowsUnsupportedTests = process.platform === 'win32'
       'packages/subprocess/subprocess-local/tests/process-inspector.spec.ts',
       'packages/subprocess/subprocess-local/tests/spawn.spec.ts',
       'packages/subprocess/subprocess-local/tests/terminal.spec.ts',
+      // Both suites drive the host admission service over per-account socket
+      // directories and switch to unprivileged uids; Windows has no numeric
+      // account identity and no directory ownership. The pure registry suite
+      // stays on the Windows lane, and the Linux lanes own these two.
+      'packages/network/network-host-admission/tests/admission.spec.ts',
+      'packages/network/network-host-admission/tests/accounts.process.spec.ts',
     ]
   : []
 

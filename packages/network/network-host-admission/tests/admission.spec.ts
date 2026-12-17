@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 import { connect, createServer } from 'node:net'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -35,7 +36,7 @@ afterEach(async () => {
 })
 
 async function root(): Promise<string> {
-  const directory = await mkdtemp(join('/tmp', 'host-admission-ipc-'))
+  const directory = await mkdtemp(join(tmpdir(), 'host-admission-ipc-'))
   roots.push(directory)
   return directory
 }
@@ -55,7 +56,8 @@ async function serving(): Promise<{ directory: string; registration: string; cli
   const directory = await root()
   const account = currentAccount() ?? brandString<HostAccountId>('uid:0')
   const registration = join(directory, 'registration.json')
-  daemons.push(await runHostAdmission({ stateDir: join(directory, 'state'), socketRoot: join(directory, 'sockets'), registration, accounts: [account] }))
+  // The suites below prove the registry's decisions; only the execution-domain suite asks the real kernel.
+  daemons.push(await runHostAdmission({ stateDir: join(directory, 'state'), socketRoot: join(directory, 'sockets'), registration, accounts: [account], confined: () => true }))
   return { directory, registration, client: new HostClient(socketPath(join(directory, 'sockets'), account)), account }
 }
 
@@ -379,7 +381,10 @@ describe('the edges of the client surface', () => {
     await ctx.plugin(Plugin, { registration: join(directory, 'r.json') })
     expect(ctx.get('networkHostClient')).toBeUndefined()
     await ctx.fiber.dispose()
-    const daemon = await runHostAdmission({ stateDir: join(directory, 'state'), socketRoot: join(directory, 'sockets'), registration: join(directory, 'r2.json'), accounts: [currentAccount() ?? brandString<HostAccountId>('uid:0')] })
+    const daemon = await runHostAdmission({
+      stateDir: join(directory, 'state'), socketRoot: join(directory, 'sockets'), registration: join(directory, 'r2.json'),
+      accounts: [currentAccount() ?? brandString<HostAccountId>('uid:0')], confined: () => true,
+    })
     daemons.push(daemon)
     expect(daemon.state().version).toBe(1)
     expect(daemon.registration.accounts).toEqual([currentAccount()])
@@ -421,7 +426,7 @@ describe('the service over odd accounts and states', () => {
   it('answers an account it cannot chown for, restarts over an existing key, and accepts a launch without a start identity', async () => {
     const directory = await root()
     const stateDir = join(directory, 'state')
-    const options = { stateDir, socketRoot: join(directory, 'sockets'), registration: join(directory, 'r.json'), accounts: ['sid:5' as HostAccountId] }
+    const options = { stateDir, socketRoot: join(directory, 'sockets'), registration: join(directory, 'r.json'), accounts: ['sid:5' as HostAccountId], confined: () => true }
     const first = await runHostAdmission(options)
     const key = first.registration.hostKey
     await first.close()

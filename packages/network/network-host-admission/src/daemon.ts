@@ -22,6 +22,11 @@ export interface HostDaemonOptions {
   readonly registration: string
   /** Accounts the service answers, as `uid:<n>`; one socket directory each. */
   readonly accounts: readonly HostAccountId[]
+  /**
+   * Whether this host can confine an execution domain; defaults to the Landlock launcher probe.
+   * Set it only when another confinement backend already holds the account.
+   */
+  readonly confined?: () => boolean
 }
 
 /** A running host admission service. */
@@ -45,7 +50,7 @@ export async function runHostAdmission(options: HostDaemonOptions): Promise<Host
   const registry = new HostRegistry({
     store,
     now: Date.now,
-    confined: confinementAvailable,
+    confined: options.confined ?? confinementAvailable,
     hostKey: key.publicKey,
     sign: key.sign,
     alive: isAlive,
