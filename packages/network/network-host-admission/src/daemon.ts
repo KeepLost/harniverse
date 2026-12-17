@@ -7,10 +7,11 @@ import type { HostAccountId, NetworkId } from '@deepseek-ai/dsh-network-governan
 import { isAlive } from './admit.ts'
 import type { HostRegistration } from './admit.ts'
 import { confinementAvailable, SYSTEM_GRANTS } from './landlock.ts'
+import { canonicalizeWatchPath } from '@deepseek-ai/dsh-home-paths'
 import { serveHost } from './protocol.ts'
 import { HostRefused, HostRegistry } from './registry.ts'
 import { fileHostStore } from './state.ts'
-import type { HostMethod, HostState, JoinRequest, ReleaseRequest, ReserveRequest, StartRequest } from './types.ts'
+import type { FreeInstance, HostMethod, HostState, JoinRequest, Placeholder, ReleaseRequest, ReserveRequest, StartRequest } from './types.ts'
 
 /** Where the service keeps its key, its state, and its sockets. */
 export interface HostDaemonOptions {
@@ -115,9 +116,9 @@ async function dispatch(registry: HostRegistry, hostAccountId: HostAccountId, me
     case 'host.status': return await registry.view(hostAccountId)
     case 'host.running': return await registry.running(hostAccountId)
     case 'host.challenge': return await registry.challenge(hostAccountId)
-    case 'host.start': return await registry.admitStart(hostAccountId, startOf(params))
-    case 'host.prepareJoin': return await registry.prepareJoin(hostAccountId, record(params) as unknown as JoinRequest)
-    case 'host.reserve': return await registry.reserve(targetOf(params), record(record(params).request) as unknown as ReserveRequest)
+    case 'host.start': return await registry.admitStart(hostAccountId, await startOf(params))
+    case 'host.prepareJoin': return await registry.prepareJoin(hostAccountId, await joinOf(params))
+    case 'host.reserve': return await registry.reserve(targetOf(params), await reserveOf(record(params).request))
     case 'host.abortReservation': return await registry.abortReservation(record(params).ticket)
     case 'host.activate': return await registry.activate(record(params).ticket)
     case 'host.release': return await registry.release(targetOf(params), { decision: record(record(params).decision) as unknown as ReleaseRequest['decision'] })
@@ -126,15 +127,58 @@ async function dispatch(registry: HostRegistry, hostAccountId: HostAccountId, me
   }
 }
 
-function startOf(value: unknown): StartRequest {
+/** Resolve one home the way the kernel names it, so an alias never becomes a second home. */
+async function canonicalHome(value: unknown): Promise<string> {
+  return await canonicalizeWatchPath(text(value))
+}
+
+async function startOf(value: unknown): Promise<StartRequest> {
   const params = record(value)
   const generation = record(params.generation)
   return {
-    canonicalHome: text(params.canonicalHome),
+    canonicalHome: await canonicalHome(params.canonicalHome),
     generation: { pid: whole(generation.pid), bootNonce: text(generation.bootNonce), ...startIdentityOf(generation) },
     ...(params.identity === undefined ? {} : { identity: identityOf(params.identity) }),
     ...(params.freeStart === undefined ? {} : { freeStart: params.freeStart }),
     ...(params.process === undefined ? {} : { process: processOf(params.process) }),
+  }
+}
+
+async function joinOf(value: unknown): Promise<JoinRequest> {
+  const request = record(value)
+  const placeholder = record(request.placeholder)
+  const exceptions = request.freeExceptions
+  if (!Array.isArray(exceptions)) throw new HostRefused('INVALID_REQUEST', 'freeExceptions must be an array')
+  const freeExceptions = []
+  for (const exception of exceptions) {
+    const entry = record(exception)
+    freeExceptions.push({
+      instanceId: entry.instanceId as FreeInstance['instanceId'],
+      identityKey: text(entry.identityKey),
+      canonicalHome: await canonicalHome(entry.canonicalHome),
+      launchId: text(entry.launchId),
+    })
+  }
+  if (!Array.isArray(request.expectedLaunches)) throw new HostRefused('INVALID_REQUEST', 'expectedLaunches must be an array')
+  return {
+    placeholder: { ...placeholder, canonicalHome: await canonicalHome(placeholder.canonicalHome) } as unknown as Placeholder,
+    expectedLaunches: request.expectedLaunches.map(id => text(id)),
+    freeExceptions,
+  }
+}
+
+async function reserveOf(value: unknown): Promise<ReserveRequest> {
+  const request = record(value)
+  return {
+    networkId: text(request.networkId) as ReserveRequest['networkId'],
+    opId: text(request.opId) as ReserveRequest['opId'],
+    actorId: text(request.actorId) as ReserveRequest['actorId'],
+    parentKey: text(request.parentKey),
+    rootKey: text(request.rootKey),
+    commandDigest: text(request.commandDigest),
+    childId: text(request.childId) as ReserveRequest['childId'],
+    childKey: text(request.childKey),
+    canonicalHome: await canonicalHome(request.canonicalHome),
   }
 }
 

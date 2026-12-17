@@ -1,4 +1,5 @@
 /** The boot-time client: find the host admission provider, ask it about this start, and confine the process when it says so. */
+import { execFileSync } from 'node:child_process'
 import { createPublicKey, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -83,8 +84,13 @@ export function currentAccount(): HostAccountId | undefined {
   return brandString<HostAccountId>(`uid:${String(process.getuid())}`)
 }
 
-/** The kernel's start identity of one pid where it publishes one; absent where it does not. */
+/**
+ * The kernel's start identity of one pid: its start time on the proc filesystem or, on macOS, from `ps`.
+ * Absent where the kernel publishes neither, or where the pid is gone.
+ */
 export function startIdentity(pid: number): string | undefined {
+  /* v8 ignore next 2 -- only macOS reads the start time from ps */
+  if (process.platform === 'darwin') return macStartIdentity(pid)
   /* v8 ignore next -- only a platform without a proc filesystem takes this branch */
   if (process.platform !== 'linux') return undefined
   try {
@@ -94,6 +100,12 @@ export function startIdentity(pid: number): string | undefined {
     // Swallows the missing proc entry only: a pid without one has no start identity.
     return undefined
   }
+}
+
+/* v8 ignore next -- the start time macOS publishes for one pid */
+function macStartIdentity(pid: number): string | undefined {
+  const started = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' }).trim()
+  return started.length === 0 ? undefined : started
 }
 
 /**

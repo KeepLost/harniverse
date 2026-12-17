@@ -246,6 +246,13 @@ describe('a governed account', () => {
     await symlink(managed, alias)
     expect((await admitStart({ home: alias, registration }))).toMatchObject({ kind: 'admitted', verdict: { kind: 'managed' } })
     await expect(admitStart({ home: join(directory, 'unmanaged'), registration })).rejects.toThrow(/FREE_INSTANCE_CONFLICT/)
+    // A caller may name homes through aliases; the service records them the way the kernel does.
+    const aliased = { ...placeholder, canonicalHome: join(directory, 'nowhere') }
+    expect(await refusalOf(() => client.call('host.prepareJoin', {
+      placeholder: aliased, expectedLaunches: ['never-seen'], freeExceptions: [{ instanceId: identity().nodeId, identityKey: identity().publicKey, canonicalHome: join(directory, 'nowhere'), launchId: 'never-seen' }],
+    }))).toMatchObject({ reason: 'HOST_STATE_CHANGED' })
+    expect(await refusalOf(() => client.call('host.prepareJoin', { placeholder: aliased, expectedLaunches: [], freeExceptions: 'none' }))).toMatchObject({ reason: 'INVALID_REQUEST' })
+    expect(await refusalOf(() => client.call('host.prepareJoin', { placeholder: aliased, expectedLaunches: 'none', freeExceptions: [] }))).toMatchObject({ reason: 'INVALID_REQUEST' })
     await writeFile(join(managed, 'peers', 'identity.pem'), identity().privateKeyPem)
     await expect(admitStart({ home: managed, registration })).rejects.toThrow(/IDENTITY_MISMATCH/)
   })
