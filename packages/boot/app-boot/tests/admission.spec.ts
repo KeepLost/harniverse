@@ -21,6 +21,8 @@ describe('boot admission', () => {
     directories.push(home)
     process.env[REGISTRATION_ENV] = join(home, 'absent.json')
     expect(await admitBoot({ home })).toEqual({ kind: 'unmanaged' })
+    expect(await admitBoot({ home, registration: join(home, 'absent.json'), installAnchor: join(home, 'package.json') })).toEqual({ kind: 'unmanaged' })
+    expect(await admitBoot()).toEqual({ kind: 'unmanaged' })
     const ctx = new Context()
     expect(() =>{  bindAdmission(ctx, { kind: 'unmanaged' }) }).not.toThrow()
     expect(ctx.get('networkHost')).toBeUndefined()

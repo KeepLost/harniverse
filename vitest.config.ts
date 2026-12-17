@@ -164,6 +164,22 @@ const windowsPosixCoverageExclusions = process.platform === 'win32'
   ? ['packages/credentials/credentials-encrypted/src/storage.ts']
   : []
 
+// Both suites that drive the admission service over its per-account socket
+// directories are excluded on win32 (windowsUnsupportedTests above), and no
+// other suite reaches these files there. The pure registry suite stays on the
+// Windows lane and owns registry.ts at the full bar; the Linux lanes own the rest.
+const windowsAdmissionCoverageExclusions = process.platform === 'win32'
+  ? [
+      'packages/network/network-host-admission/src/admit.ts',
+      'packages/network/network-host-admission/src/boot.ts',
+      'packages/network/network-host-admission/src/daemon.ts',
+      'packages/network/network-host-admission/src/index.ts',
+      'packages/network/network-host-admission/src/landlock.ts',
+      'packages/network/network-host-admission/src/protocol.ts',
+      'packages/network/network-host-admission/src/state.ts',
+    ]
+  : []
+
 // pwsh-local's run/start/lifecycle suites self-skip without a real pwsh
 // (executor.spec.ts hasPwsh), leaving this file
 // far below per-file 100% on pwsh-less hosts; the exemption keeps those hosts
@@ -414,6 +430,7 @@ export default defineConfig({
         ...windowsVmCoverageExclusions,
         ...governorProcDefaultsWindowsExclusions,
         ...windowsPosixCoverageExclusions,
+        ...windowsAdmissionCoverageExclusions,
         ...pwshCoverageExclusions,
       ],
       // 100% or it doesn't merge (docs/testing.md: excessive tests are welcome).

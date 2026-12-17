@@ -71,6 +71,11 @@ describe('a governed account', () => {
     rig.live.add(31)
     const managed = await rig.registry.admitStart(account(7), start('/srv/agent/managed', 31, { identity: identityOf(child) }))
     expect(managed).toEqual({ kind: 'managed', placeholder, executionDomain: { kind: 'landlock', readOnly: ['/usr', '/lib'], readWrite: ['/srv/agent/managed', '/dev/null'] } })
+    rig.live.add(34)
+    const withOrigin = start('/srv/agent/managed', 34, { identity: identityOf(child), process: { node: '/opt/node/bin/node', anchor: '/opt/install/package.json', directory: '/srv/work' } })
+    expect(await rig.registry.admitStart(account(7), withOrigin)).toEqual({
+      kind: 'managed', placeholder, executionDomain: { kind: 'landlock', readOnly: ['/usr', '/lib', '/opt/node/bin', '/opt/install/package.json'], readWrite: ['/srv/agent/managed', '/srv/work', '/dev/null'] },
+    })
     expect(await refusalOf(() => rig.registry.admitStart(account(7), start('/srv/agent/managed', 32, { identity: identityOf(identity()) })))).toMatchObject({ reason: 'IDENTITY_MISMATCH' })
     expect(await refusalOf(() => rig.registry.admitStart(account(7), start('/srv/agent/managed', 32)))).toMatchObject({ reason: 'IDENTITY_MISMATCH' })
     expect(await refusalOf(() => rig.registry.admitStart(account(7), start('/srv/agent/other', 33)))).toMatchObject({ reason: 'FREE_INSTANCE_CONFLICT' })

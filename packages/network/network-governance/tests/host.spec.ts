@@ -41,6 +41,7 @@ describe('host-issued proofs', () => {
     expect(failure(() => verifyReservation(admission.publicKey, { ...ticket, reservation: { ...reservation, canonicalHome: '/srv/agents/other' } }))).toBe('INVALID_PROOF')
     expect(failure(() => verifyReservation(parent.publicKey, ticket))).toBe('INVALID_PROOF')
     expect(failure(() => verifyReservation(admission.publicKey, { reservation, signature: 'AAAA' }))).toBe('INVALID_PROOF')
+    expect(failure(() => verifyReservation(admission.publicKey, 'not-a-ticket'))).toBe('INVALID_PROOF')
     const body = {
       ticketId: '11111111-2222-4333-8444-555555555556',
       challenge: '11111111-2222-4333-8444-555555555557',
