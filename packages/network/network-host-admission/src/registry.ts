@@ -14,9 +14,11 @@ import {
   type FreeStartTicket,
   type HostAccountId,
   type HostReservation,
+  type NetworkDecision,
   type NetworkId,
   type NetworkNodeId,
   type ReservationTicket,
+  type SignedDecision,
 } from '@deepseek-ai/dsh-network-governance'
 import { verifyPeerSignature } from '@deepseek-ai/dsh-peer-protocol'
 import type { HostStore } from './state.ts'
@@ -64,6 +66,7 @@ export interface HostRegistryDependencies {
 
 /** A typed refusal raised inside a transaction; the transaction then leaves the state untouched. */
 export class HostRefused extends Error {
+  /** The typed refusal this error carries: the host's reason, detail, and retry advice. */
   readonly rejection: HostRejection
   constructor(reason: HostRefusal, detail: string, retry: HostRetry = 'never') {
     super(`host admission: ${reason} (${detail})`)
@@ -144,10 +147,10 @@ export class HostRegistry {
   }
 
   /**
-   * Place an account under governance.
-   * Every free instance live under the account must be one of the same approval's standing exceptions.
+   * Place an account under governance for a join.
+   * Every free instance live under the account must be one of the same approval's standing exceptions; the slot then waits on the join.
    * @param hostAccountId - the account to govern.
-   * @param request - the slot, the launches the requester saw, and the exceptions it keeps.
+   * @param request - the slot, the launches the requester saw, the exceptions it keeps, and the join it will submit.
    * @returns the placed slot.
    */
   async prepareJoin(hostAccountId: HostAccountId, request: JoinRequest): Promise<Placeholder> {
@@ -160,11 +163,7 @@ export class HostRegistry {
       if (JSON.stringify(seen) !== JSON.stringify([...request.expectedLaunches].sort())) {
         throw new HostRefused('HOST_STATE_CHANGED', 'the running set changed since it was read; read it again')
       }
-      const unapproved = live.find(launch => !hasIdentity(launch)
-        || !request.freeExceptions.some(exception => sameInstance(exception, launch)))
-      if (unapproved !== undefined) {
-        throw new HostRefused('FREE_INSTANCE_CONFLICT', `the free instance at ${unapproved.canonicalHome} is not among the approved exceptions`)
-      }
+      refuseUnapproved(live, request.freeExceptions)
       const account = this.accountOf(draft, hostAccountId)
       if (account.placeholder !== undefined || this.pendingOf(draft, hostAccountId).length > 0) {
         throw new HostRefused('ALREADY_PLACEHELD', 'the account already holds a governed slot or a pending reservation')
@@ -173,6 +172,7 @@ export class HostRegistry {
       draft.accounts[hostAccountId] = {
         ...account,
         placeholder,
+        join: { opId: request.opId, confirmed: false },
         requiredGovernance: true,
         exceptions: request.freeExceptions.map(exception => exception.instanceId),
       }
@@ -182,8 +182,9 @@ export class HostRegistry {
 
   /**
    * Reserve the account's slot for a birth that has not committed at the root; the ticket binds the exact command.
+   * Every live free instance must be among the same approval's exceptions; an identical repeat answers with the same ticket.
    * @param hostAccountId - the account the new identity will run under.
-   * @param request - the birth the reservation covers.
+   * @param request - the birth the reservation covers and the free instances it keeps.
    * @returns the signed ticket.
    */
   async reserve(hostAccountId: HostAccountId, request: ReserveRequest): Promise<ReservationTicket> {
@@ -191,19 +192,21 @@ export class HostRegistry {
       if (!this.deps.confined()) {
         throw new HostRefused('HOST_NOT_ENFORCED', 'this host has no execution-isolation backend and cannot hold a governed account')
       }
-      const account = this.accountOf(draft, hostAccountId)
-      if (account.placeholder !== undefined) throw new HostRefused('ALREADY_PLACEHELD', 'the account already holds a governed slot')
+      if (this.accountOf(draft, hostAccountId).placeholder !== undefined) throw new HostRefused('ALREADY_PLACEHELD', 'the account already holds a governed slot')
+      const live = this.prune(draft, hostAccountId)
+      refuseUnapproved(live, request.freeExceptions)
       const prior = this.pendingOf(draft, hostAccountId)[0]
       if (prior !== undefined) {
-        if (prior.reservation.opId !== request.opId || prior.reservation.commandDigest !== request.commandDigest) {
+        if (prior.reservation.opId !== request.opId || prior.reservation.commandDigest !== request.commandDigest
+          || !sameExceptions(prior.exceptions, request.freeExceptions)) {
           throw new HostRefused('FREE_INSTANCE_CONFLICT', 'another birth reservation is pending on this account')
         }
         return { reservation: prior.reservation, signature: this.deps.sign(reservationMessage(prior.reservation)) }
       }
-      const running = this.prune(draft, hostAccountId).map(launch => launch.launchId).sort()
       const reservation: HostReservation = {
         reservationId: randomUUID(),
         networkId: request.networkId,
+        rootId: request.rootId,
         opId: request.opId,
         actorId: request.actorId,
         parentKey: request.parentKey,
@@ -213,11 +216,11 @@ export class HostRegistry {
         childKey: request.childKey,
         hostAccountId,
         canonicalHome: request.canonicalHome,
-        runningSetDigest: resourceDigestOf(running),
+        runningSetDigest: resourceDigestOf(live.map(launch => launch.launchId).sort()),
         hostGeneration: draft.generation,
         expiresAt: this.deps.now() + RESERVATION_TTL_MS,
       }
-      draft.reservations[reservation.reservationId] = { reservation, state: 'pending', createdAt: this.deps.now() }
+      draft.reservations[reservation.reservationId] = { reservation, exceptions: request.freeExceptions, state: 'pending', createdAt: this.deps.now() }
       return { reservation, signature: this.deps.sign(reservationMessage(reservation)) }
     })
   }
@@ -238,19 +241,27 @@ export class HostRegistry {
 
   /**
    * Turn a pending reservation into the account's slot once the root committed the birth.
+   * The decision must be the root's own signed `child.create` decision for exactly this reservation,
+   * and every live free instance must still be among the reservation's exceptions.
    * @param ticket - the reservation ticket the requester holds.
+   * @param decision - the root's signed decision that committed the birth.
    * @returns the placed slot.
    */
-  async activate(ticket: unknown): Promise<Placeholder> {
+  async activate(ticket: unknown, decision: SignedDecision): Promise<Placeholder> {
     return await this.transact((draft) => {
       const record = this.heldReservation(draft, ticket)
       if (record.state !== 'pending') throw new HostRefused('RESERVATION_ABORTED', 'the reservation is no longer pending')
       const { reservation } = record
       const hostAccountId = reservation.hostAccountId
-      if (this.accountOf(draft, hostAccountId).placeholder !== undefined) throw new HostRefused('ALREADY_PLACEHELD', 'the account already holds a governed slot')
+      const account = this.accountOf(draft, hostAccountId)
+      if (account.placeholder !== undefined) throw new HostRefused('ALREADY_PLACEHELD', 'the account already holds a governed slot')
+      const committed = this.rootDecision(reservation.rootKey, decision)
+      if (!isBirthOf(committed, reservation)) throw new HostRefused('INVALID_PROOF', 'the decision is not the root\'s committed birth of this reservation')
+      refuseUnapproved(this.prune(draft, hostAccountId), record.exceptions)
       const placeholder: Placeholder = {
         hostAccountId,
         networkId: reservation.networkId,
+        rootId: reservation.rootId,
         instanceId: reservation.childId,
         identityKey: reservation.childKey,
         canonicalHome: reservation.canonicalHome,
@@ -260,31 +271,62 @@ export class HostRegistry {
         since: this.deps.now(),
       }
       draft.reservations[reservation.reservationId] = { ...record, state: 'activated' }
-      draft.accounts[hostAccountId] = { ...this.accountOf(draft, hostAccountId), placeholder, requiredGovernance: true, exceptions: [] }
+      draft.accounts[hostAccountId] = {
+        ...withoutSlot(account),
+        placeholder,
+        requiredGovernance: true,
+        exceptions: record.exceptions.map(exception => exception.instanceId),
+      }
       return placeholder
     })
   }
 
   /**
-   * Release the account's slot once the root ended the relation or destroyed the identity.
+   * Mark the account's slot as joined once the root committed the join it was placed for.
+   * The decision must be the root's own signed `child.join` decision for that operation, naming the slot's instance;
+   * presenting it again answers the same.
    * @param hostAccountId - the account holding the slot.
-   * @param request - the root-signed decision that ends it.
+   * @param decision - the root's signed decision that committed the join.
+   * @returns that the slot is confirmed.
+   */
+  async confirmJoin(hostAccountId: HostAccountId, decision: SignedDecision): Promise<{ readonly confirmed: true }> {
+    return await this.transact((draft) => {
+      const account = this.accountOf(draft, hostAccountId)
+      const { placeholder, join } = account
+      if (placeholder === undefined || join === undefined) throw new HostRefused('NOT_PLACEHELD', 'only a slot placed for a join confirms one')
+      const committed = this.rootDecision(placeholder.rootKey, decision)
+      const { delta } = committed
+      if (committed.networkId !== placeholder.networkId || committed.opId !== join.opId || committed.operation !== 'child.join'
+        || delta.kind !== 'admission.opened' || delta.edge.childId !== placeholder.instanceId) {
+        throw new HostRefused('INVALID_PROOF', 'the decision is not the root\'s committed join of this slot')
+      }
+      draft.accounts[hostAccountId] = { ...account, join: { opId: join.opId, confirmed: true } }
+      return { confirmed: true }
+    })
+  }
+
+  /**
+   * Release the account's slot.
+   * A root-signed decision that ended the relation or destroyed the identity always suffices; while the slot's join is unconfirmed,
+   * a root-signed abort of that join does too, because the root can no longer commit it.
+   * @param hostAccountId - the account holding the slot.
+   * @param request - the root-signed decision that ends the slot.
    * @returns whether a slot was released.
    */
   async release(hostAccountId: HostAccountId, request: ReleaseRequest): Promise<{ readonly released: boolean }> {
     return await this.transact((draft) => {
       const account = this.accountOf(draft, hostAccountId)
-      const { placeholder } = account
+      const { placeholder, join } = account
       if (placeholder === undefined) return { released: false }
-      const { decision, signature } = request.decision
-      const committed = this.parsedDecision(decision)
-      const ends = committed.delta.kind === 'edge.ended' && committed.delta.edge.childId === placeholder.instanceId
-        || committed.delta.kind === 'node.destroyed' && committed.delta.nodes.some(node => node.nodeId === placeholder.instanceId)
-      const signed = verifyPeerSignature(placeholder.rootKey, decisionMessage(committed), signature)
-      if (!ends || committed.networkId !== placeholder.networkId || !signed) {
-        throw new HostRefused('INVALID_PROOF', 'the decision does not end this slot\'s relation, or is not the root\'s signature')
+      const committed = this.rootDecision(placeholder.rootKey, request.decision)
+      const { delta } = committed
+      const ends = delta.kind === 'edge.ended' && delta.edge.childId === placeholder.instanceId
+        || delta.kind === 'node.destroyed' && delta.nodes.some(node => node.nodeId === placeholder.instanceId)
+      const aborts = join !== undefined && !join.confirmed && committed.operation === 'op.abort' && committed.opId === join.opId
+      if (committed.networkId !== placeholder.networkId || (!ends && !aborts)) {
+        throw new HostRefused('INVALID_PROOF', 'the decision neither ends this slot\'s relation nor aborts its unconfirmed join')
       }
-      draft.accounts[hostAccountId] = { ...withoutPlaceholder(account), requiredGovernance: false, exceptions: [] }
+      draft.accounts[hostAccountId] = { ...withoutSlot(account), requiredGovernance: false, exceptions: [] }
       return { released: true }
     })
   }
@@ -390,6 +432,17 @@ export class HostRegistry {
     return ticket
   }
 
+  /**
+   * The decision the network's root signed: parsed by the governance parser and verified against a root key the host holds.
+   */
+  private rootDecision(rootKey: string, decision: SignedDecision): NetworkDecision {
+    const committed = this.parsedDecision(decision.decision)
+    if (!verifyPeerSignature(rootKey, decisionMessage(committed), decision.signature)) {
+      throw new HostRefused('INVALID_PROOF', 'the decision is not the root\'s signature')
+    }
+    return committed
+  }
+
   /** The governance parser's view of a presented decision; anything it refuses is not a proof. */
   private parsedDecision(value: unknown): ReturnType<typeof parseDecision> {
     try {
@@ -415,12 +468,40 @@ function hasIdentity(launch: LaunchRecord): launch is LaunchRecord & { instanceI
   return launch.instanceId !== undefined && launch.identityKey !== undefined
 }
 
-/** An account record without its slot. */
-function withoutPlaceholder(account: AccountRecord): AccountRecord {
-  return Object.fromEntries(Object.entries(account).filter(([key]) => key !== 'placeholder')) as AccountRecord
+/** Refuse unless every live launch is one of the approved exceptions. */
+function refuseUnapproved(live: readonly LaunchRecord[], exceptions: readonly FreeInstance[]): void {
+  const unapproved = live.find(launch => !hasIdentity(launch) || !exceptions.some(exception => sameInstance(exception, launch)))
+  if (unapproved !== undefined) {
+    throw new HostRefused('FREE_INSTANCE_CONFLICT', `the free instance at ${unapproved.canonicalHome} is not among the approved exceptions`)
+  }
+}
+
+/** An account record without its slot: neither the placeholder nor the join it waited on. */
+function withoutSlot(account: AccountRecord): AccountRecord {
+  return Object.fromEntries(Object.entries(account).filter(([key]) => key !== 'placeholder' && key !== 'join')) as AccountRecord
+}
+
+/** Whether a verified decision is the root's committed `child.create` of exactly this reservation. */
+function isBirthOf(committed: NetworkDecision, reservation: HostReservation): boolean {
+  const { delta } = committed
+  if (committed.networkId !== reservation.networkId || committed.opId !== reservation.opId
+    || committed.commandDigest !== reservation.commandDigest || committed.operation !== 'child.create' || delta.kind !== 'admission.opened') {
+    return false
+  }
+  const { node, reservation: held } = delta
+  return node !== undefined && node.nodeId === reservation.childId && node.identityKey === reservation.childKey
+    && held !== undefined && held.reservationId === reservation.reservationId
 }
 
 function sameInstance(exception: FreeInstance, launch: LaunchRecord & { instanceId: NetworkNodeId; identityKey: string }): boolean {
   return exception.instanceId === launch.instanceId && exception.identityKey === launch.identityKey
-    && exception.canonicalHome === launch.canonicalHome
+    && exception.canonicalHome === launch.canonicalHome && exception.launchId === launch.launchId
+}
+
+/** Whether two exception lists name the same free instances, whatever their order. */
+function sameExceptions(left: readonly FreeInstance[], right: readonly FreeInstance[]): boolean {
+  const keys = (list: readonly FreeInstance[]): string[] => list
+    .map(exception => JSON.stringify([exception.launchId, exception.instanceId, exception.identityKey, exception.canonicalHome]))
+    .sort()
+  return JSON.stringify(keys(left)) === JSON.stringify(keys(right))
 }

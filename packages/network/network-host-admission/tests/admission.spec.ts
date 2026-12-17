@@ -10,10 +10,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { freeStartMessage, NetworkError, signMessage, type HostAccountId, type NetworkId, type NetworkOpId } from '@deepseek-ai/dsh-network-governance'
+import { freeStartMessage, NetworkError, signMessage, type HostAccountId, type NetworkId, type ReservationTicket } from '@deepseek-ai/dsh-network-governance'
 import { writeInstanceIdentity } from '@deepseek-ai/dsh-peer-protocol'
 import { afterEach, describe, expect, it } from 'vitest'
-import { identity } from '../../network-governance/tests/harness.ts'
+import { command, detach, identity, join as joinOperation, newOpId } from '../../network-governance/tests/harness.ts'
+import { birthOf, commit, commitBirth, slotFor, tree } from './harness.ts'
 import { admitStart, currentAccount, isAlive, parseRegistration, processGeneration, readRegistration, REGISTRATION_ENV, registrationPath, startIdentity, startRequest } from '../src/admit.ts'
 import { assertGovernanceComposed, bindAdmission } from '../src/boot.ts'
 import { confineIfNeeded, executionDomainOf } from '../src/admit.ts'
@@ -53,13 +54,23 @@ async function homeWith(directory: string, who: ReturnType<typeof identity>): Pr
 }
 
 /** A running service over a fresh root, answering this process's own account. */
-async function serving(): Promise<{ directory: string; registration: string; client: HostClient; account: HostAccountId }> {
+interface Serving {
+  readonly directory: string
+  readonly registration: string
+  /** The service's public key: a tree's owner registers it so that its root honors the service's tickets. */
+  readonly hostKey: string
+  readonly client: HostClient
+  readonly account: HostAccountId
+}
+
+async function serving(): Promise<Serving> {
   const directory = await root()
   const account = currentAccount() ?? brandString<HostAccountId>('uid:0')
   const registration = join(directory, 'registration.json')
   // The suites below prove the registry's decisions; only the execution-domain suite asks the real kernel.
-  daemons.push(await runHostAdmission({ stateDir: join(directory, 'state'), socketRoot: join(directory, 's'), registration, accounts: [account], confined: () => true }))
-  return { directory, registration, client: new HostClient(socketPath(join(directory, 's'), account)), account }
+  const daemon = await runHostAdmission({ stateDir: join(directory, 'state'), socketRoot: join(directory, 's'), registration, accounts: [account], confined: () => true })
+  daemons.push(daemon)
+  return { directory, registration, hostKey: daemon.registration.hostKey, client: new HostClient(socketPath(join(directory, 's'), account)), account }
 }
 
 /** Send one raw frame from this process and resolve with everything the service answers before it closes. */
@@ -73,13 +84,13 @@ function rawFrame(directory: string, account: HostAccountId, frame: string): Pro
   })
 }
 
-/** A slot under a parent and a root for `who`. */
+/** A slot for `who` under a parent that is also its tree's root. */
 function slot(who: ReturnType<typeof identity>, canonicalHome: string, account: HostAccountId): Placeholder {
-  const parent = identity()
+  const root = identity()
   const networkId = brandString<NetworkId>(randomUUID())
   return {
-    hostAccountId: account, networkId, instanceId: who.nodeId, identityKey: who.publicKey, canonicalHome,
-    parentId: parent.nodeId, parentKey: parent.publicKey, rootKey: parent.publicKey, since: 0,
+    hostAccountId: account, networkId, rootId: root.nodeId, instanceId: who.nodeId, identityKey: who.publicKey, canonicalHome,
+    parentId: root.nodeId, parentKey: root.publicKey, rootKey: root.publicKey, since: 0,
   }
 }
 
@@ -227,7 +238,7 @@ describe('a governed account', () => {
     const who = identity()
     const managed = await homeWith(join(directory, 'managed'), who)
     const placeholder = slot(who, managed, account)
-    const placed = await client.call('host.prepareJoin', { placeholder, expectedLaunches: [], freeExceptions: [] }) as Placeholder
+    const placed = await client.call('host.prepareJoin', { placeholder, expectedLaunches: [], freeExceptions: [], opId: newOpId() }) as Placeholder
     expect(placed).toEqual({ ...placeholder, canonicalHome: await realpath(managed), since: placed.since })
     expect(typeof placed.since).toBe('number')
     const admitted = await admitStart({ home: managed, registration })
@@ -249,10 +260,10 @@ describe('a governed account', () => {
     // A caller may name homes through aliases; the service records them the way the kernel does.
     const aliased = { ...placeholder, canonicalHome: join(directory, 'nowhere') }
     expect(await refusalOf(() => client.call('host.prepareJoin', {
-      placeholder: aliased, expectedLaunches: ['never-seen'], freeExceptions: [{ instanceId: identity().nodeId, identityKey: identity().publicKey, canonicalHome: join(directory, 'nowhere'), launchId: 'never-seen' }],
+      placeholder: aliased, expectedLaunches: ['never-seen'], freeExceptions: [{ instanceId: identity().nodeId, identityKey: identity().publicKey, canonicalHome: join(directory, 'nowhere'), launchId: 'never-seen' }], opId: newOpId(),
     }))).toMatchObject({ reason: 'HOST_STATE_CHANGED' })
-    expect(await refusalOf(() => client.call('host.prepareJoin', { placeholder: aliased, expectedLaunches: [], freeExceptions: 'none' }))).toMatchObject({ reason: 'INVALID_REQUEST' })
-    expect(await refusalOf(() => client.call('host.prepareJoin', { placeholder: aliased, expectedLaunches: 'none', freeExceptions: [] }))).toMatchObject({ reason: 'INVALID_REQUEST' })
+    expect(await refusalOf(() => client.call('host.prepareJoin', { placeholder: aliased, expectedLaunches: [], freeExceptions: 'none', opId: newOpId() }))).toMatchObject({ reason: 'INVALID_REQUEST' })
+    expect(await refusalOf(() => client.call('host.prepareJoin', { placeholder: aliased, expectedLaunches: 'none', freeExceptions: [], opId: newOpId() }))).toMatchObject({ reason: 'INVALID_REQUEST' })
     await writeFile(join(managed, 'peers', 'identity.pem'), identity().privateKeyPem)
     await expect(admitStart({ home: managed, registration })).rejects.toThrow(/IDENTITY_MISMATCH/)
   })
@@ -264,7 +275,7 @@ describe('a governed account', () => {
     const parent = identity()
     const managed = await homeWith(join(directory, 'managed'), who)
     const placeholder = { ...slot(who, managed, account), parentKey: parent.publicKey }
-    await client.call('host.prepareJoin', { placeholder, expectedLaunches: [], freeExceptions: [] })
+    await client.call('host.prepareJoin', { placeholder, expectedLaunches: [], freeExceptions: [], opId: newOpId() })
     const free = identity()
     const freeHome = await homeWith(join(directory, 'free'), free)
     await expect(admitStart({ home: freeHome, registration })).rejects.toThrow(/FREE_INSTANCE_CONFLICT/)
@@ -290,25 +301,81 @@ describe('a governed account', () => {
     expect(view.launches).toHaveLength(1)
   })
 
-  it('holds, aborts, activates, and releases a birth reservation through the socket', async () => {
-    const { directory, client, account } = await serving()
-    const parent = identity()
-    const request = {
-      networkId: brandString<NetworkId>(randomUUID()), opId: brandString<NetworkOpId>(randomUUID()), actorId: parent.nodeId,
-      parentKey: parent.publicKey,
-      rootKey: parent.publicKey, commandDigest: 'AAAA', childId: parent.nodeId, childKey: parent.publicKey, canonicalHome: join(directory, 'born'),
-    }
-    const ticket = await client.call('host.reserve', { account, request }) as { reservation: { reservationId: string }; signature: string }
-    expect(await refusalOf(() => client.call('host.activate', { ticket: { ...ticket, signature: 'AAAA' } }))).toMatchObject({ reason: 'INVALID_PROOF' })
+  it('holds, aborts, activates, and releases a birth reservation through the socket once the root committed it', async () => {
+    const { directory, client, account, hostKey } = await serving()
+    const birth = birthOf(tree([{ hostAccountId: account, hostKey }]), account)
+    const request = { ...birth.request, canonicalHome: join(directory, 'born') }
+    expect(await refusalOf(() => client.call('host.reserve', { account, request: { ...request, rootId: 'the-root' } }))).toMatchObject({ reason: 'INVALID_REQUEST' })
+    expect(await refusalOf(() => client.call('host.reserve', { account, request: { ...request, freeExceptions: undefined } }))).toMatchObject({ reason: 'INVALID_REQUEST' })
+    expect(await refusalOf(() => client.call('host.reserve', { account, request: { ...request, freeExceptions: [{ instanceId: birth.child.nodeId }] } }))).toMatchObject({ reason: 'INVALID_REQUEST' })
+    const ticket = await client.call('host.reserve', { account, request }) as ReservationTicket
+    // The service keeps the wall clock: its ticket expires ten real minutes after, so the root verifies against the same clock.
+    const decision = commitBirth({ ...birth, ticket }, Date.now())
+    expect(await refusalOf(() => client.call('host.activate', { ticket }))).toMatchObject({ reason: 'INVALID_REQUEST' })
+    expect(await refusalOf(() => client.call('host.activate', { ticket, decision: {} }))).toMatchObject({ reason: 'INVALID_REQUEST' })
+    expect(await refusalOf(() => client.call('host.activate', { decision }))).toMatchObject({ reason: 'INVALID_PROOF' })
+    expect(await refusalOf(() => client.call('host.activate', { ticket: { ...ticket, signature: 'AAAA' }, decision }))).toMatchObject({ reason: 'INVALID_PROOF' })
+    expect(await refusalOf(() => client.call('host.activate', { ticket, decision: { decision: ticket, signature: 'AAAA' } }))).toMatchObject({ reason: 'INVALID_PROOF' })
     expect(await client.call('host.abortReservation', { ticket })).toEqual({ state: 'aborted' })
-    expect(await refusalOf(() => client.call('host.activate', { ticket }))).toMatchObject({ reason: 'RESERVATION_ABORTED' })
-    const fresh = await client.call('host.reserve', { account, request }) as typeof ticket
+    expect(await refusalOf(() => client.call('host.activate', { ticket, decision }))).toMatchObject({ reason: 'RESERVATION_ABORTED' })
+    const fresh = await client.call('host.reserve', { account, request }) as ReservationTicket
     expect(fresh.reservation.reservationId).not.toBe(ticket.reservation.reservationId)
-    const placeholder = await client.call('host.activate', { ticket: fresh }) as Placeholder
-    expect(placeholder).toMatchObject({ hostAccountId: account, instanceId: parent.nodeId, parentId: parent.nodeId })
+    const placeholder = await client.call('host.activate', { ticket: fresh, decision: commitBirth({ ...birth, ticket: fresh }, Date.now()) }) as Placeholder
+    expect(placeholder).toMatchObject({
+      hostAccountId: account, rootId: birth.root.nodeId, instanceId: birth.child.nodeId, parentId: birth.root.nodeId,
+    })
+    expect(await refusalOf(() => client.call('host.confirmJoin', { decision }))).toMatchObject({ reason: 'NOT_PLACEHELD' })
     expect(await refusalOf(() => client.call('host.release', { account, decision: { decision: {}, signature: 'x' } }))).toMatchObject({ reason: 'INVALID_PROOF' })
+    expect(await refusalOf(() => client.call('host.release', { account, decision: { decision: {}, signature: 7 } }))).toMatchObject({ reason: 'INVALID_REQUEST' })
     expect(await client.call('host.release', { account: 'uid:4242', decision: { decision: {}, signature: 'x' } })).toEqual({ released: false })
     expect(await refusalOf(() => client.call('host.observe', { networkId: request.networkId, revision: 1.5 }))).toMatchObject({ reason: 'INVALID_REQUEST' })
+  })
+
+  it('confirms a placed slot through the socket once the root committed its join, and clears it on the decision that ends the relation', async () => {
+    const { directory, client, account, hostKey } = await serving()
+    const base = tree([{ hostAccountId: account, hostKey }])
+    const child = identity()
+    const managed = await homeWith(join(directory, 'managed'), child)
+    const placeholder = slotFor(child, base.root, base.root, managed, base.state.network.networkId, account)
+    const opId = newOpId()
+    const op = joinOperation(base.state, base.root, base.root, child)
+    const joined = commit(base.state, base.root, command(base.state, base.root, op, { opId }))
+    const request = { placeholder, expectedLaunches: [], freeExceptions: [], opId }
+    expect(await refusalOf(() => client.call('host.confirmJoin', { decision: joined.decision }))).toMatchObject({ reason: 'NOT_PLACEHELD' })
+    expect(await refusalOf(() => client.call('host.prepareJoin', { ...request, opId: 'not-an-operation-id' }))).toMatchObject({ reason: 'INVALID_REQUEST' })
+    expect(await refusalOf(() => client.call('host.prepareJoin', { ...request, placeholder: { ...placeholder, rootId: base.root.publicKey } }))).toMatchObject({ reason: 'INVALID_REQUEST' })
+    expect(await refusalOf(() => client.call('host.prepareJoin', { ...request, freeExceptions: [{ instanceId: child.nodeId, identityKey: child.publicKey, canonicalHome: managed }] }))).toMatchObject({ reason: 'INVALID_REQUEST' })
+    const placed = await client.call('host.prepareJoin', request) as Placeholder
+    expect(placed).toMatchObject({ rootId: base.root.nodeId, canonicalHome: await realpath(managed) })
+    for (const malformed of [{}, { decision: 'x' }, { decision: { decision: joined.decision.decision } }, { decision: { decision: 7, signature: 'x' } }]) {
+      expect(await refusalOf(() => client.call('host.confirmJoin', malformed))).toMatchObject({ reason: 'INVALID_REQUEST' })
+    }
+    expect(await refusalOf(() => client.call('host.confirmJoin', { decision: { ...joined.decision, signature: 'AAAA' } }))).toMatchObject({ reason: 'INVALID_PROOF' })
+    expect(await client.call('host.confirmJoin', { decision: joined.decision })).toEqual({ confirmed: true })
+    expect(await client.call('host.confirmJoin', { decision: joined.decision })).toEqual({ confirmed: true })
+    const view = await client.call('host.status', {}) as { account: { join: unknown } }
+    expect(view.account.join).toEqual({ opId, confirmed: true })
+    // The root sealed the operation id only before it committed the join: that record says nothing about this slot any more.
+    const abort = commit(base.state, base.root, command(base.state, base.root, { type: 'op.abort', reason: 'given up' }, { opId })).decision
+    expect(await refusalOf(() => client.call('host.release', { account, decision: abort }))).toMatchObject({ reason: 'INVALID_PROOF' })
+    const left = commit(joined.state, base.root, command(joined.state, base.root, detach(op.edgeId))).decision
+    expect(await client.call('host.release', { account, decision: left })).toEqual({ released: true })
+    expect(await refusalOf(() => client.call('host.confirmJoin', { decision: joined.decision }))).toMatchObject({ reason: 'NOT_PLACEHELD' })
+  })
+
+  it('frees a placed slot through the socket on the root\'s abort of the join it waits on', async () => {
+    const { directory, client, account, hostKey } = await serving()
+    const base = tree([{ hostAccountId: account, hostKey }])
+    const child = identity()
+    const managed = await homeWith(join(directory, 'managed'), child)
+    const placeholder = slotFor(child, base.root, base.root, managed, base.state.network.networkId, account)
+    const opId = newOpId()
+    await client.call('host.prepareJoin', { placeholder, expectedLaunches: [], freeExceptions: [], opId })
+    const abort = commit(base.state, base.root, command(base.state, base.root, { type: 'op.abort', reason: 'given up' }, { opId })).decision
+    expect(await client.call('host.release', { account: 'uid:4242', decision: abort })).toEqual({ released: false })
+    expect(await client.call('host.release', { account, decision: abort })).toEqual({ released: true })
+    const view = await client.call('host.status', {}) as { account: Record<string, unknown> }
+    expect(view.account).toEqual({ hostAccountId: account, requiredGovernance: false, exceptions: [] })
   })
 })
 
@@ -321,12 +388,20 @@ describe('what a boot publishes', () => {
     const admitted = await admitStart({ home: join(directory, 'home'), registration })
     if (admitted.kind !== 'admitted') throw new Error('expected an admitted start')
     const domain = { kind: 'landlock' as const, readOnly: [], readWrite: [] }
-    const governed = { kind: 'admitted' as const, verdict: { kind: 'managed' as const, placeholder: {} as Placeholder, executionDomain: domain }, client: admitted.client, registration: admitted.registration }
-    expect(() =>{  assertGovernanceComposed(admitted, new Set()) }).not.toThrow()
-    expect(() =>{  assertGovernanceComposed(governed, new Set(['other'])) }).toThrow(/network-authority/)
-    expect(() =>{  assertGovernanceComposed(governed, new Set(['network-authority'])) }).not.toThrow()
+    const parent = identity()
+    const who = identity()
+    const placeholder: Placeholder = {
+      hostAccountId: currentAccount() ?? brandString<HostAccountId>('uid:0'), networkId: brandString<NetworkId>(randomUUID()),
+      instanceId: who.nodeId, identityKey: who.publicKey, canonicalHome: join(directory, 'home'),
+      parentId: parent.nodeId, parentKey: parent.publicKey, rootId: parent.nodeId, rootKey: parent.publicKey, since: 0,
+    }
+    const governed = { kind: 'admitted' as const, verdict: { kind: 'managed' as const, placeholder, executionDomain: domain }, client: admitted.client, registration: admitted.registration }
+    expect(() =>{  assertGovernanceComposed(admitted, []) }).not.toThrow()
+    expect(() =>{  assertGovernanceComposed(governed, [{ id: 'other' }]) }).toThrow(/network-authority/)
+    expect(() =>{  assertGovernanceComposed(governed, [{ id: 'network-authority', disabled: true }]) }).toThrow(/network-authority/)
+    expect(() =>{  assertGovernanceComposed(governed, [{ id: 'network-authority' }]) }).not.toThrow()
     bindAdmission(ctx, admitted)
-    expect(ctx.get('networkHost')).toEqual({ hostAccountId: currentAccount() })
+    expect(ctx.get('networkHost')).toEqual({ hostAccountId: currentAccount(), launch: 'free' })
     const watermark = ctx.get('networkWatermark')
     const networkId = brandString<NetworkId>(randomUUID())
     if (watermark === undefined) throw new Error('no revision memory was published')
@@ -334,6 +409,13 @@ describe('what a boot publishes', () => {
     expect(await watermark.highestRevision(networkId)).toBe(2)
     await ctx.fiber.dispose()
     await expect(admitted.client.call('host.status', {})).rejects.toThrow(/closed/)
+    // A managed start also publishes the network its slot names, from which its authority binds the home.
+    const managed = new Context()
+    bindAdmission(managed, governed)
+    expect(managed.get('networkHost')).toEqual({
+      hostAccountId: currentAccount(), launch: 'managed', slot: { networkId: placeholder.networkId, rootId: placeholder.rootId, rootKey: placeholder.rootKey },
+    })
+    await managed.fiber.dispose()
   })
 
   it('is a restricted client plugin when a provider is installed for this account, and nothing otherwise', async () => {
@@ -469,6 +551,39 @@ describe('the service over odd accounts and states', () => {
     expect(parseHostState({ ...emptyHostState('g'), watermarks: { a: 3 } }).watermarks.a).toBe(3)
     expect(() => parseHostState({ ...emptyHostState('g'), challenges: { a: { challenge: 'b', expiresAt: 1 } } })).toThrow(/host admission state/)
     expect(parseHostState({ ...emptyHostState('g'), challenges: { a: { challenge: 'a', expiresAt: 1 } } }).challenges.a?.expiresAt).toBe(1)
+  })
+
+  it('refuses a stored slot whose root, join, or reservation exceptions are malformed, and reads whole ones back', () => {
+    const rootId = '11111111-2222-4333-8444-555555555555'
+    const opId = '11111111-2222-4333-8444-666666666666'
+    const held = { rootId: rootId }
+    const account = (extra: Record<string, unknown>): Record<string, unknown> => ({ hostAccountId: 'a', requiredGovernance: true, exceptions: [], ...extra })
+    const reservation = (extra: Record<string, unknown>): Record<string, unknown> => ({ state: 'pending', ...extra })
+    const kept = { instanceId: 'i', identityKey: 'k', canonicalHome: '/h' }
+    for (const malformed of [
+      { ...emptyHostState('g'), accounts: { a: account({ placeholder: 'x' }) } },
+      { ...emptyHostState('g'), accounts: { a: account({ placeholder: {} }) } },
+      { ...emptyHostState('g'), accounts: { a: account({ join: { opId: opId, confirmed: false } }) } },
+      { ...emptyHostState('g'), accounts: { a: account({ placeholder: { rootId: 'root' } }) } },
+      { ...emptyHostState('g'), accounts: { a: account({ placeholder: held, join: 'x' }) } },
+      { ...emptyHostState('g'), accounts: { a: account({ placeholder: held, join: { opId: 'no', confirmed: false } }) } },
+      { ...emptyHostState('g'), accounts: { a: account({ placeholder: held, join: { opId: opId, confirmed: 'yes' } }) } },
+      { ...emptyHostState('g'), reservations: { r: reservation({ reservation: { reservationId: 'r' } }) } },
+      { ...emptyHostState('g'), reservations: { r: reservation({ reservation: { reservationId: 'r', rootId: 'root' }, exceptions: [] }) } },
+      { ...emptyHostState('g'), reservations: { r: reservation({ reservation: { reservationId: 'r', rootId: rootId }, exceptions: 'none' }) } },
+      { ...emptyHostState('g'), reservations: { r: reservation({ reservation: { reservationId: 'r', rootId: rootId }, exceptions: ['x', null] }) } },
+      { ...emptyHostState('g'), reservations: { r: reservation({ reservation: { reservationId: 'r', rootId: rootId }, exceptions: [kept] }) } },
+    ]) {
+      expect(() => parseHostState(malformed)).toThrow(/host admission state/)
+    }
+    const whole = parseHostState({
+      ...emptyHostState('g'),
+      accounts: { a: account({ placeholder: held, join: { opId: opId, confirmed: true } }) },
+      reservations: { r: reservation({ reservation: { reservationId: 'r', rootId: rootId }, exceptions: [{ ...kept, launchId: '7:boot' }] }) },
+    })
+    expect(whole.accounts.a?.join).toEqual({ opId: opId, confirmed: true })
+    expect(whole.accounts.a?.placeholder).toEqual({ rootId: rootId })
+    expect(whole.reservations.r?.exceptions).toEqual([{ ...kept, launchId: '7:boot' }])
   })
 
   it('keeps answering after a frame with two requests and drops one that is oversized', async () => {

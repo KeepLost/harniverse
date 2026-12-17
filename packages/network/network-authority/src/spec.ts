@@ -2,6 +2,7 @@
 import { brandString } from '@deepseek-ai/dsh-brand'
 import {
   parseDecision,
+  parseHostKeys,
   parseLease,
   parsePermit,
   type HostAccountId,
@@ -67,7 +68,7 @@ export function parseAuthorityRecord(value: unknown): AuthorityRecord {
   const node = (value as { kind?: unknown }).kind === 'node'
   const record = exact(value, 'authority record', [
     'kind', 'networkId', 'rootId', 'rootKey', 'hostAccountId', node ? 'nodeId' : 'createdAt',
-  ], node ? ['joinedAt'] : [])
+  ], node ? ['joinedAt'] : ['hosts'])
   const identity = {
     networkId: networkId(record.networkId, 'networkId'),
     rootId: nodeId(record.rootId, 'rootId'),
@@ -77,7 +78,7 @@ export function parseAuthorityRecord(value: unknown): AuthorityRecord {
   if (node) {
     return { kind: 'node', ...identity, nodeId: nodeId(record.nodeId, 'nodeId'), joinedAt: integer(record.joinedAt, 'joinedAt') }
   }
-  return { kind: 'root', ...identity, createdAt: integer(record.createdAt, 'createdAt') }
+  return { kind: 'root', ...identity, createdAt: integer(record.createdAt, 'createdAt'), hosts: parseHostKeys(record.hosts ?? []) }
 }
 
 /**

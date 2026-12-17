@@ -17,6 +17,7 @@ import {
   issueLease,
   issuePermit,
   NetworkError,
+  parseHostKeys,
   parsePermit,
   retryOf,
   revisionOf,
@@ -53,6 +54,7 @@ import type {
   NetworkApplyResult,
   NetworkChangePage,
   NetworkChangesRequest,
+  NetworkCreateRequest,
   NetworkAuthorityConfig,
   NetworkHostBinding,
   NetworkOperationRequest,
@@ -140,6 +142,7 @@ export class NetworkAuthority extends TypertRemoteService {
   protected async [Service.init](): Promise<void> {
     await this.store.mount()
     if (this.store.record.kind === 'root') this.key = await ensureIdentityKey(this.home)
+    if (this.store.record.kind === 'none') await this.bindManagedBoot()
     this.ownerCtx.effect(() => async () => {
       await this.tail
       this.key = undefined
@@ -279,13 +282,15 @@ export class NetworkAuthority extends TypertRemoteService {
 
   /**
    * Register this home as the root of a new network; the owner's explicit act, idempotent once done.
+   * @param input - the host admission services whose reservations the root honors from the first decision on.
    * @returns the authority's status.
    */
   @Remote({ requiredCapability: 'harniverse.administer' })
-  async create(): Promise<AuthorityStatus> {
+  async create(input: NetworkCreateRequest): Promise<AuthorityStatus> {
     return await this.guard(async () => await this.enqueue(async () => {
       if (this.store.record.kind !== 'none') return this.view()
       if (this.store.recovery !== undefined) throw new NetworkError('STATE_CORRUPT', this.store.recovery.detail)
+      const hosts = parseHostKeys(input.hosts ?? [])
       const [identity, key] = await Promise.all([readOrMintInstanceIdentity(this.home), ensureIdentityKey(this.home)])
       await this.store.register({
         kind: 'root',
@@ -294,6 +299,7 @@ export class NetworkAuthority extends TypertRemoteService {
         rootKey: key.publicKey,
         hostAccountId: this.hostAccountId(),
         createdAt: this.now(),
+        hosts,
       })
       this.key = key
       return this.view()
@@ -358,6 +364,18 @@ export class NetworkAuthority extends TypertRemoteService {
     if (isPermit(token)) return await this.spend(state, token, request.expected, run)
     evaluateLease(state, token, request.expected, request.clock ?? { now: this.now(), trusted: true })
     return await run()
+  }
+
+  /**
+   * Bind a managed start to its network from the slot the host holds for it.
+   * The host places a slot only against a root-signed decision, so the slot names the root this home trusts.
+   */
+  private async bindManagedBoot(): Promise<void> {
+    const binding = this.ctx.get('networkHost')
+    if (binding?.launch !== 'managed' || binding.slot === undefined) return
+    await this.bindNode({
+      networkId: binding.slot.networkId, rootId: binding.slot.rootId, rootKey: binding.slot.rootKey, hostAccountId: binding.hostAccountId,
+    })
   }
 
   /**

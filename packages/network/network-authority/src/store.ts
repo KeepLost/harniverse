@@ -160,5 +160,7 @@ export type NetworkRecord = Exclude<AuthorityRecord, { readonly kind: 'none' }>
 
 /** The seed a home's records fold over. */
 function seedOf(record: NetworkRecord): NetworkSeed {
-  return { networkId: record.networkId, rootId: record.rootId, rootKey: record.rootKey, hostAccountId: record.hostAccountId }
+  const base = { networkId: record.networkId, rootId: record.rootId, rootKey: record.rootKey, hostAccountId: record.hostAccountId }
+  // A node projects decisions without the seed: nothing it verifies reads the registered hosts.
+  return record.kind === 'root' ? { ...base, hosts: record.hosts } : base
 }

@@ -13,6 +13,17 @@ export interface HostStore {
   save(state: HostState): Promise<void>
 }
 
+const CANONICAL_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u
+
+/**
+ * Whether a network identity or operation id carries the form the governance parsers accept: a lowercase UUID.
+ * @param value - an id from the wire or the stored state.
+ * @returns whether the id is canonical.
+ */
+export function isCanonicalId(value: unknown): value is string {
+  return typeof value === 'string' && CANONICAL_ID.test(value)
+}
+
 /** A state that holds nothing yet. */
 export function emptyHostState(generation: string = randomUUID()): HostState {
   return { version: 1, generation, accounts: {}, launches: {}, reservations: {}, challenges: {}, watermarks: {} }
@@ -37,6 +48,16 @@ export function parseHostState(value: unknown): HostState {
     if (account.hostAccountId !== key || typeof account.requiredGovernance !== 'boolean' || !Array.isArray(account.exceptions)) {
       throw new Error(`host admission state: account ${key} is malformed`)
     }
+    if (account.placeholder !== undefined && !isCanonicalId(object(account.placeholder, `account ${key} placeholder`).rootId)) {
+      throw new Error(`host admission state: the placeholder of account ${key} is malformed`)
+    }
+    const { join } = account
+    if (join !== undefined) {
+      const marker = object(join, `account ${key} join`)
+      if (account.placeholder === undefined || !isCanonicalId(marker.opId) || typeof marker.confirmed !== 'boolean') {
+        throw new Error(`host admission state: the join of account ${key} is malformed`)
+      }
+    }
   }
   for (const [key, entry] of Object.entries(launches)) {
     const launch = object(entry, `launch ${key}`)
@@ -48,7 +69,8 @@ export function parseHostState(value: unknown): HostState {
   for (const [key, entry] of Object.entries(reservations)) {
     const reservation = object(entry, `reservation ${key}`)
     const body = object(reservation.reservation, `reservation ${key} body`)
-    if (body.reservationId !== key || !['pending', 'aborted', 'activated'].includes(String(reservation.state))) {
+    if (body.reservationId !== key || !isCanonicalId(body.rootId) || !['pending', 'aborted', 'activated'].includes(String(reservation.state))
+      || !Array.isArray(reservation.exceptions) || reservation.exceptions.some(isMalformedException)) {
       throw new Error(`host admission state: reservation ${key} is malformed`)
     }
   }
@@ -71,6 +93,13 @@ function record(value: unknown, label: string): Record<string, unknown> {
   const map = object(value, label)
   if (Object.values(map).some(entry => typeof entry !== 'object' || entry === null)) throw new Error(`host admission state: ${label} holds a malformed entry`)
   return map
+}
+
+/** Whether a stored free exception lacks one of its four text fields. */
+function isMalformedException(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return true
+  const exception = value as Record<string, unknown>
+  return ['instanceId', 'identityKey', 'canonicalHome', 'launchId'].some(field => typeof exception[field] !== 'string')
 }
 
 /**

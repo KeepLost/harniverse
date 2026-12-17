@@ -1,12 +1,27 @@
-/** The host registry through its public transactions: starts, joins, reservations, releases, and the revision memory. */
+/** The host registry through its public transactions: starts, joins, reservations, confirmations, releases, and the revision memory. */
 import { randomUUID } from 'node:crypto'
-import { decisionMessage, freeStartMessage, reservationMessage, resourceDigestOf, signMessage, verifyReservation, type NetworkDecision, type NetworkEdgeId, type NetworkOpId } from '@deepseek-ai/dsh-network-governance'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import {
+  decisionMessage,
+  freeStartMessage,
+  reservationMessage,
+  resourceDigestOf,
+  signMessage,
+  verifyReservation,
+  type DecisionDelta,
+  type NetworkDecision,
+  type NetworkEdgeId,
+  type NetworkOperation,
+  type NetworkOpId,
+  type SignedDecision,
+} from '@deepseek-ai/dsh-network-governance'
 import { afterEach, describe, expect, it } from 'vitest'
-import { identity } from '../../network-governance/tests/harness.ts'
-import { account, cleanup, freeLaunch, freeStart, govern, identityOf, launchIdOf, network, newRig, NOW, slotFor, start } from './harness.ts'
-import { HostRefused } from '../src/registry.ts'
-import { RESERVATION_TTL_MS } from '../src/registry.ts'
+import { BIRTH_ACCOUNT, command, identity, join, newOpId, type Identity } from '../../network-governance/tests/harness.ts'
+import {
+  account, birthOf, cleanup, commit, commitBirth, freeLaunch, freeStart, govern, identityOf, launchIdOf, network, newRig, NOW, reopened,
+  reservedBirth, slotFor, start, tree,
+} from './harness.ts'
+import { HostRefused, RESERVATION_TTL_MS } from '../src/registry.ts'
 
 afterEach(cleanup)
 
@@ -19,6 +34,47 @@ async function refusalOf(body: () => Promise<unknown>): Promise<{ reason: string
     throw error
   }
   throw new Error('expected the host to refuse')
+}
+
+/** Assert that a transaction refuses with a reason and a detail text; throws naming any other outcome. */
+async function expectRefusal(reason: string, detail: RegExp, body: () => Promise<unknown>): Promise<void> {
+  const refusal = await refusalOf(body)
+  expect(refusal.reason).toBe(reason)
+  expect(refusal.detail).toMatch(detail)
+}
+
+/** A record the root never committed but did sign: the decision with fields replaced, signed again by the root. */
+function resignedBy(root: Identity, decision: NetworkDecision, changed: Partial<NetworkDecision>): SignedDecision {
+  const edited = { ...decision, ...changed }
+  return { decision: edited, signature: signMessage(root.privateKeyPem, decisionMessage(edited)) }
+}
+
+/** The delta of a decision that opened an admission. */
+function openedDelta(decision: SignedDecision): Extract<DecisionDelta, { readonly kind: 'admission.opened' }> {
+  const { delta } = decision.decision
+  if (delta.kind !== 'admission.opened') throw new Error('expected a decision that opened an admission')
+  return delta
+}
+
+/** An account whose slot is placed and waits on a join the root has not committed. */
+async function placed() {
+  const rig = newRig()
+  const root = identity()
+  const child = identity()
+  const placeholder = slotFor(child, root, root, '/srv/agent/managed', network(), account(7))
+  const opId = await govern(rig, placeholder)
+  return { rig, root, parent: root, child, placeholder, opId }
+}
+
+/** An account placed for a join its tree's root may commit, seal, or end. */
+async function joining() {
+  const rig = newRig()
+  const base = tree()
+  const child = identity()
+  const placeholder = slotFor(child, base.root, base.root, '/srv/agent/managed', base.state.network.networkId, account(7))
+  const opId = await govern(rig, placeholder)
+  const value = command(base.state, base.root, join(base.state, base.root, base.root, child), { opId })
+  return { rig, root: base.root, state: base.state, placeholder, opId, value }
 }
 
 describe('a free account', () => {
@@ -40,30 +96,18 @@ describe('a free account', () => {
     const rig = newRig()
     rig.live.add(21)
     await rig.registry.admitStart(account(7), start('/home/agent/a', 21))
-    const reopened = new (rig.registry.constructor as new (deps: never) => typeof rig.registry)(rig.deps as never)
-    expect((await reopened.running(account(7))).map(launch => launch.launchId)).toEqual([launchIdOf(21)])
+    const after = reopened(rig)
+    expect((await after.running(account(7))).map(launch => launch.launchId)).toEqual([launchIdOf(21)])
   })
 
   it('cannot be placed under governance where no execution domain can be confined', async () => {
     const rig = newRig({ confined: false })
     const child = identity()
-    const request = { placeholder: slotFor(child, identity(), identity(), '/home/agent/a', network(), account(7)), expectedLaunches: [], freeExceptions: [] }
+    const request = { placeholder: slotFor(child, identity(), identity(), '/home/agent/a', network(), account(7)), expectedLaunches: [], freeExceptions: [], opId: newOpId() }
     expect(await refusalOf(() => rig.registry.prepareJoin(account(7), request))).toMatchObject({ reason: 'HOST_NOT_ENFORCED' })
     expect((await rig.registry.view(account(7))).account.requiredGovernance).toBe(false)
   })
 })
-
-/** An account whose slot is already placed. */
-async function placed() {
-  const rig = newRig()
-  const root = identity()
-  const parent = identity()
-  const child = identity()
-  const placeholder = slotFor(child, parent, root, '/srv/agent/managed', network(), account(7))
-  await govern(rig, placeholder)
-  return { rig, root, parent, child, placeholder }
-}
-
 
 describe('a governed account', () => {
   it('admits its pinned identity, confined, and nobody else under any other home', async () => {
@@ -107,16 +151,19 @@ describe('a governed account', () => {
 
   it('is placed only when every live free instance is among the approved exceptions and the running set did not change', async () => {
     const rig = newRig()
+    const root = identity()
     const child = identity()
-    const placeholder = slotFor(child, identity(), identity(), '/srv/agent/managed', network(), account(7))
+    const placeholder = slotFor(child, root, root, '/srv/agent/managed', network(), account(7))
     const kept = identity()
     const standing = await freeLaunch(rig, account(7), kept, '/home/agent/kept', 51)
-    const request = { placeholder, expectedLaunches: [standing.launchId], freeExceptions: [standing] }
+    const request = { placeholder, expectedLaunches: [standing.launchId], freeExceptions: [standing], opId: newOpId() }
     expect(await refusalOf(() => rig.registry.prepareJoin(account(7), { ...request, freeExceptions: [] }))).toMatchObject({ reason: 'FREE_INSTANCE_CONFLICT' })
     expect(await refusalOf(() => rig.registry.prepareJoin(account(7), { ...request, expectedLaunches: [] }))).toMatchObject({ reason: 'HOST_STATE_CHANGED' })
     expect(await refusalOf(() => rig.registry.prepareJoin(account(7), { ...request, freeExceptions: [{ ...standing, identityKey: 'another-key' }] }))).toMatchObject({ reason: 'FREE_INSTANCE_CONFLICT' })
+    expect(await refusalOf(() => rig.registry.prepareJoin(account(7), { ...request, freeExceptions: [{ ...standing, launchId: 'another-launch' }] }))).toMatchObject({ reason: 'FREE_INSTANCE_CONFLICT' })
     expect(await rig.registry.prepareJoin(account(7), request)).toEqual(placeholder)
-    expect((await rig.registry.view(account(7))).account).toMatchObject({ placeholder, exceptions: [kept.nodeId] })
+    const viewed = (await rig.registry.view(account(7))).account
+    expect(viewed).toMatchObject({ placeholder, exceptions: [kept.nodeId], join: { opId: request.opId, confirmed: false } })
     expect(await refusalOf(() => rig.registry.prepareJoin(account(7), request))).toMatchObject({ reason: 'ALREADY_PLACEHELD' })
   })
 
@@ -124,15 +171,17 @@ describe('a governed account', () => {
     const rig = newRig()
     const marked = { hostAccountId: account(7), requiredGovernance: true, exceptions: [] }
     await rig.store.save({ ...rig.store.load(), accounts: { [account(7)]: marked } })
-    const broken = new (rig.registry.constructor as new (deps: never) => typeof rig.registry)(rig.deps as never)
+    const broken = reopened(rig)
     expect(await refusalOf(() => broken.admitStart(account(7), start('/home/agent/a', 61)))).toMatchObject({ reason: 'HOST_STATE_CHANGED' })
   })
 
-  it('releases its slot only to a root-signed decision that ends the relation, and goes free again', async () => {
-    const { rig, root, child, placeholder } = await placed()
+  it('releases its slot only to a root-signed decision that ends the relation, clears the join it waited on, and goes free again', async () => {
+    const { rig, root, child, placeholder, opId } = await placed()
     const ended: NetworkDecision = {
       networkId: placeholder.networkId,
       revision: 1,
+      committedAt: NOW,
+      initiation: { entry: 'caller' },
       opId: brandString<NetworkOpId>(randomUUID()),
       commandDigest: 'AAAA',
       actor: placeholder.parentId,
@@ -152,6 +201,7 @@ describe('a governed account', () => {
       },
     }
     const signature = signMessage(root.privateKeyPem, decisionMessage(ended))
+    expect((await rig.registry.view(account(7))).account.join).toEqual({ opId, confirmed: false })
     expect(await refusalOf(() => rig.registry.release(account(7), { decision: { decision: ended, signature: 'AAAA' } }))).toMatchObject({ reason: 'INVALID_PROOF' })
     expect(await refusalOf(() => rig.registry.release(account(7), { decision: { decision: 'not a decision' as unknown as NetworkDecision, signature } }))).toMatchObject({ reason: 'INVALID_PROOF' })
     expect(await rig.registry.release(account(8), { decision: { decision: ended, signature } })).toEqual({ released: false })
@@ -162,45 +212,189 @@ describe('a governed account', () => {
   })
 })
 
-
 describe('birth reservations', () => {
-  it('hold the slot for one exact command, abort idempotently, and activate once', async () => {
+  it('hold the slot for one exact command, answer an identical repeat with the same ticket, abort idempotently, and activate once against the root\'s birth', async () => {
     const rig = newRig()
-    const root = identity()
-    const parent = identity()
-    const child = identity()
-    const networkId = network()
-    const request = { networkId, opId: brandString<NetworkOpId>(randomUUID()), actorId: parent.nodeId, parentKey: parent.publicKey, rootKey: root.publicKey, commandDigest: 'AAAA', childId: child.nodeId, childKey: child.publicKey, canonicalHome: '/srv/agent/new' }
-    const ticket = await rig.registry.reserve(account(7), request)
+    const birth = await reservedBirth(rig, BIRTH_ACCOUNT)
+    const { request, ticket } = birth
     expect(verifyReservation(rig.deps.hostKey, ticket)).toEqual(ticket.reservation)
-    expect(ticket.reservation).toMatchObject({ ...request, hostAccountId: account(7) })
+    const { freeExceptions, ...bound } = request
+    expect(ticket.reservation).toMatchObject({ ...bound, hostAccountId: BIRTH_ACCOUNT })
     expect(typeof ticket.reservation.hostGeneration).toBe('string')
     expect(typeof ticket.reservation.runningSetDigest).toBe('string')
-    expect((await rig.registry.reserve(account(7), request)).reservation).toEqual(ticket.reservation)
-    expect(await refusalOf(() => rig.registry.reserve(account(7), { ...request, commandDigest: 'BBBB' }))).toMatchObject({ reason: 'FREE_INSTANCE_CONFLICT' })
+    expect((await rig.registry.view(BIRTH_ACCOUNT)).reservations[0]?.exceptions).toEqual(freeExceptions)
+    expect((await rig.registry.reserve(BIRTH_ACCOUNT, request)).reservation).toEqual(ticket.reservation)
+    expect(await refusalOf(() => rig.registry.reserve(BIRTH_ACCOUNT, { ...request, commandDigest: 'BBBB' }))).toMatchObject({ reason: 'FREE_INSTANCE_CONFLICT' })
     rig.live.add(81)
-    expect(await refusalOf(() => rig.registry.admitStart(account(7), start('/home/agent/free', 81)))).toMatchObject({ reason: 'FREE_INSTANCE_CONFLICT' })
-    expect(await refusalOf(() => rig.registry.activate({ ...ticket, signature: 'AAAA' }))).toMatchObject({ reason: 'INVALID_PROOF' })
+    expect(await refusalOf(() => rig.registry.admitStart(BIRTH_ACCOUNT, start('/home/agent/free', 81)))).toMatchObject({ reason: 'FREE_INSTANCE_CONFLICT' })
+    const decision = commitBirth(birth)
+    expect(await refusalOf(() => rig.registry.activate({ ...ticket, signature: 'AAAA' }, decision))).toMatchObject({ reason: 'INVALID_PROOF' })
     expect(await rig.registry.abortReservation(ticket)).toEqual({ state: 'aborted' })
     expect(await rig.registry.abortReservation(ticket)).toEqual({ state: 'aborted' })
-    expect(await refusalOf(() => rig.registry.activate(ticket))).toMatchObject({ reason: 'RESERVATION_ABORTED' })
-    const again = await rig.registry.reserve(account(7), request)
+    expect(await refusalOf(() => rig.registry.activate(ticket, decision))).toMatchObject({ reason: 'RESERVATION_ABORTED' })
+    const again = await rig.registry.reserve(BIRTH_ACCOUNT, request)
     expect(again.reservation.reservationId).not.toBe(ticket.reservation.reservationId)
-    const placeholder = await rig.registry.activate(again)
-    expect(placeholder).toMatchObject({ hostAccountId: account(7), instanceId: child.nodeId, identityKey: child.publicKey, canonicalHome: '/srv/agent/new', parentId: parent.nodeId })
-    expect(await refusalOf(() => rig.registry.activate(again))).toMatchObject({ reason: 'RESERVATION_ABORTED' })
+    const placeholder = await rig.registry.activate(again, commitBirth({ ...birth, ticket: again }))
+    expect(placeholder).toMatchObject({
+      hostAccountId: BIRTH_ACCOUNT, rootId: birth.root.nodeId, instanceId: birth.child.nodeId, identityKey: birth.child.publicKey,
+      canonicalHome: '/srv/agent/new', parentId: birth.root.nodeId, parentKey: birth.root.publicKey, rootKey: birth.root.publicKey,
+    })
+    expect(await refusalOf(() => rig.registry.activate(again, commitBirth({ ...birth, ticket: again })))).toMatchObject({ reason: 'RESERVATION_ABORTED' })
+    const { account: record } = await rig.registry.view(BIRTH_ACCOUNT)
+    expect(record).toMatchObject({ placeholder, requiredGovernance: true, exceptions: [] })
+    expect(record.join).toBeUndefined()
     rig.live.add(82)
-    expect((await rig.registry.admitStart(account(7), start('/srv/agent/new', 82, { identity: identityOf(child) }))).kind).toBe('managed')
+    expect((await rig.registry.admitStart(BIRTH_ACCOUNT, start('/srv/agent/new', 82, { identity: identityOf(birth.child) }))).kind).toBe('managed')
   })
 
   it('stop holding the slot once they lapse', async () => {
     const rig = newRig()
-    const parent = identity()
-    const request = { networkId: network(), opId: brandString<NetworkOpId>(randomUUID()), actorId: parent.nodeId, parentKey: parent.publicKey, rootKey: parent.publicKey, commandDigest: 'AAAA', childId: parent.nodeId, childKey: parent.publicKey, canonicalHome: '/srv/agent/new' }
-    await rig.registry.reserve(account(7), request)
+    const { request } = birthOf(tree(), BIRTH_ACCOUNT)
+    await rig.registry.reserve(BIRTH_ACCOUNT, request)
     rig.clock.now += RESERVATION_TTL_MS
     rig.live.add(91)
-    expect(await rig.registry.admitStart(account(7), start('/home/agent/free', 91))).toEqual({ kind: 'free', launchId: launchIdOf(91) })
+    expect(await rig.registry.admitStart(BIRTH_ACCOUNT, start('/home/agent/free', 91))).toEqual({ kind: 'free', launchId: launchIdOf(91) })
+  })
+
+  it('refuse an unapproved live free instance, and treat a changed exceptions list under the same operation id as another pending reservation', async () => {
+    const rig = newRig()
+    const kept = identity()
+    const standing = await freeLaunch(rig, BIRTH_ACCOUNT, kept, '/home/agent/kept', 101)
+    const { request } = birthOf(tree(), BIRTH_ACCOUNT, [standing])
+    const unapproved = /not among the approved exceptions/u
+    await expectRefusal('FREE_INSTANCE_CONFLICT', unapproved, () => rig.registry.reserve(BIRTH_ACCOUNT, { ...request, freeExceptions: [] }))
+    await expectRefusal('FREE_INSTANCE_CONFLICT', unapproved, () => rig.registry.reserve(BIRTH_ACCOUNT, { ...request, freeExceptions: [{ ...standing, launchId: 'another-launch' }] }))
+    expect((await rig.registry.view(BIRTH_ACCOUNT)).reservations).toHaveLength(0)
+    const ticket = await rig.registry.reserve(BIRTH_ACCOUNT, request)
+    // The kept instance is gone: nothing live needs an exception, so only the pending reservation answers a changed list.
+    rig.live.delete(101)
+    expect((await rig.registry.reserve(BIRTH_ACCOUNT, request)).reservation).toEqual(ticket.reservation)
+    await expectRefusal('FREE_INSTANCE_CONFLICT', /another birth reservation is pending/u, () => rig.registry.reserve(BIRTH_ACCOUNT, { ...request, freeExceptions: [] }))
+  })
+
+  it('activate only against the root\'s own signed birth decision of exactly this reservation, leaving the slot untouched otherwise', async () => {
+    const rig = newRig()
+    const birth = await reservedBirth(rig, BIRTH_ACCOUNT)
+    const committed = commitBirth(birth)
+    const { root, state } = birth
+    const { decision: record } = committed
+    const { node, reservation: held, ...bare } = openedDelta(committed)
+    if (node === undefined || held === undefined) throw new Error('a birth records its child and its reservation')
+    const stranger = identity()
+    const foreign = (changed: Partial<NetworkDecision>): SignedDecision => resignedBy(root, record, changed)
+    const instead = (operation: NetworkOperation): SignedDecision => commit(state, root, command(state, root, operation)).decision
+    for (const wrong of [
+      { decision: 'not a decision' as unknown as NetworkDecision, signature: committed.signature },
+      { decision: record, signature: 'AAAA' },
+      { decision: record, signature: signMessage(stranger.privateKeyPem, decisionMessage(record)) },
+      foreign({ networkId: network() }),
+      foreign({ opId: newOpId() }),
+      foreign({ commandDigest: 'BBBB' }),
+      instead(join(state, root, root, stranger)),
+      instead({ type: 'op.abort', reason: 'cancelled' }),
+      foreign({ delta: { ...bare, node: { ...node, nodeId: stranger.nodeId }, reservation: held } }),
+      foreign({ delta: { ...bare, node: { ...node, identityKey: stranger.publicKey }, reservation: held } }),
+      foreign({ delta: { ...bare, reservation: held } }),
+      foreign({ delta: { ...bare, node } }),
+      foreign({ delta: { ...bare, node, reservation: { ...held, reservationId: randomUUID() } } }),
+    ]) {
+      expect(await refusalOf(() => rig.registry.activate(birth.ticket, wrong))).toMatchObject({ reason: 'INVALID_PROOF' })
+    }
+    expect(await rig.registry.view(BIRTH_ACCOUNT)).toMatchObject({ account: { requiredGovernance: false }, reservations: [{ state: 'pending' }] })
+    expect((await rig.registry.view(BIRTH_ACCOUNT)).account).not.toHaveProperty('placeholder')
+  })
+
+  it('refuse to activate while a free instance the reservation does not keep is live under the account', async () => {
+    const rig = newRig()
+    const birth = await reservedBirth(rig, BIRTH_ACCOUNT)
+    const decision = commitBirth(birth)
+    // A lapsed reservation no longer holds the account, so a free instance may have started since it was made.
+    rig.clock.now += RESERVATION_TTL_MS
+    await freeLaunch(rig, BIRTH_ACCOUNT, identity(), '/home/agent/late', 111)
+    await expectRefusal('FREE_INSTANCE_CONFLICT', /not among the approved exceptions/u, () => rig.registry.activate(birth.ticket, decision))
+    expect(await rig.registry.view(BIRTH_ACCOUNT)).toMatchObject({ account: { requiredGovernance: false }, reservations: [{ state: 'pending' }] })
+    // The refusal left everything as it was: once that instance is gone, the same decision activates the reservation.
+    rig.live.delete(111)
+    expect(await rig.registry.activate(birth.ticket, decision)).toMatchObject({ instanceId: birth.child.nodeId })
+  })
+})
+
+describe('a slot that waits on a join', () => {
+  it('confirms once the root commits that join, and answers the same decision the same again', async () => {
+    const { rig, root, state, value, placeholder, opId } = await joining()
+    const joined = commit(state, root, value).decision
+    expect((await rig.registry.view(account(7))).account.join).toEqual({ opId, confirmed: false })
+    expect(await rig.registry.confirmJoin(account(7), joined)).toEqual({ confirmed: true })
+    expect(await rig.registry.confirmJoin(account(7), joined)).toEqual({ confirmed: true })
+    expect((await rig.registry.view(account(7))).account).toMatchObject({ placeholder, join: { opId, confirmed: true } })
+  })
+
+  it('refuses a slot that is not placed for a join, and a decision that is not the root\'s committed join of that slot', async () => {
+    const { rig, root, state, value, opId } = await joining()
+    const joined = commit(state, root, value).decision
+    const { decision: record } = joined
+    const stranger = identity()
+    const foreign = (changed: Partial<NetworkDecision>): SignedDecision => resignedBy(root, record, changed)
+    const { edge } = openedDelta(joined)
+    for (const wrong of [
+      { decision: 'not a decision' as unknown as NetworkDecision, signature: joined.signature },
+      { decision: record, signature: 'AAAA' },
+      { decision: record, signature: signMessage(stranger.privateKeyPem, decisionMessage(record)) },
+      foreign({ networkId: network() }),
+      foreign({ opId: newOpId() }),
+      foreign({ operation: 'child.create' }),
+      foreign({ delta: { kind: 'op.aborted', opId } }),
+      foreign({ delta: { ...openedDelta(joined), edge: { ...edge, childId: stranger.nodeId } } }),
+      commit(state, root, command(state, root, { type: 'op.abort', reason: 'cancelled' }, { opId })).decision,
+      commit(state, root, command(state, root, join(state, root, root, stranger))).decision,
+    ]) {
+      expect(await refusalOf(() => rig.registry.confirmJoin(account(7), wrong))).toMatchObject({ reason: 'INVALID_PROOF' })
+    }
+    expect((await rig.registry.view(account(7))).account.join).toEqual({ opId, confirmed: false })
+    expect(await refusalOf(() => rig.registry.confirmJoin(account(8), joined))).toMatchObject({ reason: 'NOT_PLACEHELD' })
+    const birth = await reservedBirth(rig, account(9))
+    await rig.registry.activate(birth.ticket, commitBirth(birth))
+    expect(await refusalOf(() => rig.registry.confirmJoin(account(9), joined))).toMatchObject({ reason: 'NOT_PLACEHELD' })
+  })
+})
+
+describe('releasing a slot that waits on a join', () => {
+  it('free an unconfirmed slot on the root\'s abort of the join it waits on, and leave the account free to be placed again', async () => {
+    const { rig, root, state, placeholder, opId } = await joining()
+    const abort = commit(state, root, command(state, root, { type: 'op.abort', reason: 'the join was given up' }, { opId })).decision
+    expect(await rig.registry.release(account(8), { decision: abort })).toEqual({ released: false })
+    expect(await rig.registry.release(account(7), { decision: abort })).toEqual({ released: true })
+    expect((await rig.registry.view(account(7))).account).toEqual({ hostAccountId: account(7), requiredGovernance: false, exceptions: [] })
+    rig.live.add(131)
+    expect(await rig.registry.admitStart(account(7), start('/home/agent/free', 131))).toEqual({ kind: 'free', launchId: launchIdOf(131) })
+    rig.live.delete(131)
+    const next = await govern(rig, placeholder)
+    expect(next).not.toBe(opId)
+    expect((await rig.registry.view(account(7))).account.join).toEqual({ opId: next, confirmed: false })
+  })
+
+  it('refuse an abort of another operation, one from another root or network, and every abort once the slot is confirmed or came from a birth', async () => {
+    const { rig, root, state, value, placeholder, opId } = await joining()
+    const stranger = identity()
+    const { decision: record } = commit(state, root, command(state, root, { type: 'op.abort', reason: 'cancelled' }, { opId }))
+    const intact = { placeholder, join: { opId, confirmed: false } }
+    for (const wrong of [
+      commit(state, root, command(state, root, { type: 'op.abort', reason: 'another join' }, { opId: newOpId() })).decision,
+      { decision: record, signature: signMessage(stranger.privateKeyPem, decisionMessage(record)) },
+      resignedBy(root, record, { networkId: network() }),
+    ]) {
+      expect(await refusalOf(() => rig.registry.release(account(7), { decision: wrong }))).toMatchObject({ reason: 'INVALID_PROOF' })
+      expect((await rig.registry.view(account(7))).account).toMatchObject(intact)
+    }
+    // The root committed the join: sealing its operation id afterwards says nothing about this slot.
+    await rig.registry.confirmJoin(account(7), commit(state, root, value).decision)
+    expect(await refusalOf(() => rig.registry.release(account(7), { decision: record }))).toMatchObject({ reason: 'INVALID_PROOF' })
+    expect((await rig.registry.view(account(7))).account.join).toEqual({ opId, confirmed: true })
+    const birth = await reservedBirth(rig, account(9))
+    const born = await rig.registry.activate(birth.ticket, commitBirth(birth))
+    const sealed = commit(birth.state, birth.root, command(birth.state, birth.root, { type: 'op.abort', reason: 'cancelled' }, { opId: birth.request.opId })).decision
+    expect(await refusalOf(() => rig.registry.release(account(9), { decision: sealed }))).toMatchObject({ reason: 'INVALID_PROOF' })
+    expect((await rig.registry.view(account(9))).account).toMatchObject({ placeholder: born })
   })
 })
 
@@ -219,25 +413,25 @@ describe('the revision memory', () => {
 
 describe('refusals that keep a slot honest', () => {
   it('never reserve a governed slot, nor any slot without confinement, and never activate over one', async () => {
-    const { rig, child, placeholder } = await placed()
-    const parent = identity()
-    const request = { networkId: placeholder.networkId, opId: brandString<NetworkOpId>(randomUUID()), actorId: parent.nodeId, parentKey: parent.publicKey, rootKey: parent.publicKey, commandDigest: 'AAAA', childId: child.nodeId, childKey: child.publicKey, canonicalHome: '/srv/agent/new' }
+    const { rig } = await placed()
+    const { request } = birthOf(tree(), account(7))
     expect(await refusalOf(() => rig.registry.reserve(account(7), request))).toMatchObject({ reason: 'ALREADY_PLACEHELD' })
     const loose = newRig({ confined: false })
     expect(await refusalOf(() => loose.registry.reserve(account(7), request))).toMatchObject({ reason: 'HOST_NOT_ENFORCED' })
     const open = newRig()
-    const ticket = await open.registry.reserve(account(7), request)
+    const held = await reservedBirth(open, account(7))
     expect((await open.registry.view(account(7))).reservations).toHaveLength(1)
-    await open.registry.activate(ticket)
-    expect(await refusalOf(() => open.registry.activate(ticket))).toMatchObject({ reason: 'RESERVATION_ABORTED' })
-    expect(await refusalOf(() => open.registry.reserve(account(7), request))).toMatchObject({ reason: 'ALREADY_PLACEHELD' })
-    expect(await open.registry.abortReservation(ticket)).toEqual({ state: 'activated' })
+    const decision = commitBirth(held)
+    await open.registry.activate(held.ticket, decision)
+    expect(await refusalOf(() => open.registry.activate(held.ticket, decision))).toMatchObject({ reason: 'RESERVATION_ABORTED' })
+    expect(await refusalOf(() => open.registry.reserve(account(7), held.request))).toMatchObject({ reason: 'ALREADY_PLACEHELD' })
+    expect(await open.registry.abortReservation(held.ticket)).toEqual({ state: 'activated' })
     expect((await open.registry.view(account(7))).reservations).toHaveLength(1)
   })
 
   it('refuse a ticket this host never issued and one that names another account or home', async () => {
     const { rig, parent, child, placeholder } = await placed()
-    const forged = { reservation: { reservationId: randomUUID(), networkId: placeholder.networkId, opId: brandString<NetworkOpId>(randomUUID()), actorId: parent.nodeId, parentKey: parent.publicKey, rootKey: parent.publicKey, commandDigest: 'AAAA', childId: child.nodeId, childKey: child.publicKey, hostAccountId: account(7), canonicalHome: '/srv/agent/new', runningSetDigest: 'AAAA', hostGeneration: 'g', expiresAt: NOW }, signature: 'AAAA' }
+    const forged = { reservation: { reservationId: randomUUID(), networkId: placeholder.networkId, opId: brandString<NetworkOpId>(randomUUID()), actorId: parent.nodeId, parentKey: parent.publicKey, rootKey: parent.publicKey, commandDigest: 'AAAA', childId: child.nodeId, childKey: child.publicKey, hostAccountId: account(7), canonicalHome: '/home/agent/new', runningSetDigest: 'AAAA', hostGeneration: 'g', expiresAt: NOW }, signature: 'AAAA' }
     expect(await refusalOf(() => rig.registry.abortReservation({ ...forged, signature: signMessage(parent.privateKeyPem, reservationMessage(forged.reservation)) }))).toMatchObject({ reason: 'INVALID_PROOF' })
     expect(await refusalOf(() => rig.registry.abortReservation(forged))).toMatchObject({ reason: 'INVALID_PROOF' })
     const { challenge } = await rig.registry.challenge(account(7))
@@ -255,30 +449,58 @@ describe('refusals that keep a slot honest', () => {
 describe('the remaining edges of the registry', () => {
   it('digest the running set into a reservation, refuse to activate over an existing slot, and know its own unknown tickets', async () => {
     const rig = newRig()
-    const parent = identity()
     const kept = identity()
-    const standing = await freeLaunch(rig, account(7), kept, '/home/agent/kept', 91)
-    const request = { networkId: network(), opId: brandString<NetworkOpId>(randomUUID()), actorId: parent.nodeId, parentKey: parent.publicKey, rootKey: parent.publicKey, commandDigest: 'AAAA', childId: parent.nodeId, childKey: parent.publicKey, canonicalHome: '/srv/agent/new' }
-    const ticket = await rig.registry.reserve(account(7), request)
-    expect(ticket.reservation.runningSetDigest).toBe(resourceDigestOf([standing.launchId]))
-    const { child, placeholder } = await placed()
-    const held = { hostAccountId: account(7), placeholder, requiredGovernance: true, exceptions: [] }
-    await rig.store.save({ ...rig.store.load(), accounts: { [account(7)]: held } })
-    const reloaded = new (rig.registry.constructor as new (deps: never) => typeof rig.registry)(rig.deps as never)
-    expect(await refusalOf(() => reloaded.activate(ticket))).toMatchObject({ reason: 'ALREADY_PLACEHELD' })
-    const stranger = { ...ticket.reservation, reservationId: randomUUID() }
+    const standing = await freeLaunch(rig, BIRTH_ACCOUNT, kept, '/home/agent/kept', 91)
+    const birth = await reservedBirth(rig, BIRTH_ACCOUNT, [standing])
+    expect(birth.ticket.reservation.runningSetDigest).toBe(resourceDigestOf([standing.launchId]))
+    const decision = commitBirth(birth)
+    const { placeholder } = await placed()
+    const held = { hostAccountId: BIRTH_ACCOUNT, placeholder, requiredGovernance: true, exceptions: [] }
+    await rig.store.save({ ...rig.store.load(), accounts: { [BIRTH_ACCOUNT]: held } })
+    const reloaded = reopened(rig)
+    expect(await refusalOf(() => reloaded.activate(birth.ticket, decision))).toMatchObject({ reason: 'ALREADY_PLACEHELD' })
+    const stranger = { ...birth.ticket.reservation, reservationId: randomUUID() }
     expect(await refusalOf(() => rig.registry.abortReservation({ reservation: stranger, signature: rig.deps.sign(reservationMessage(stranger)) }))).toMatchObject({ reason: 'INVALID_PROOF' })
-    void child
   })
 
   it('release a slot to a root-signed destroy as readily as to a detach', async () => {
     const { rig, root, child, placeholder } = await placed()
     const destroyed: NetworkDecision = {
-      networkId: placeholder.networkId, revision: 1, opId: brandString<NetworkOpId>(randomUUID()), commandDigest: 'AAAA', actor: root.nodeId,
+      networkId: placeholder.networkId, revision: 1, committedAt: NOW, opId: brandString<NetworkOpId>(randomUUID()), commandDigest: 'AAAA', actor: root.nodeId,
+      initiation: { entry: 'caller' },
       operation: 'node.destroy', subject: 'x', basis: 'root', affectedIds: [], recipients: [], consumedApprovals: [],
       delta: { kind: 'node.destroyed', nodes: [{ nodeId: child.nodeId, identityKey: child.publicKey, hostAccountId: account(7), life: 'destroyed' }], edges: [], admissions: [] },
     }
     const signature = signMessage(root.privateKeyPem, decisionMessage(destroyed))
     expect(await rig.registry.release(account(7), { decision: { decision: destroyed, signature } })).toEqual({ released: true })
+  })
+})
+
+describe('the durable state', () => {
+  it('carries a waiting join and its confirmation across a reopen', async () => {
+    const { rig, root, state, value, placeholder, opId } = await joining()
+    const joined = commit(state, root, value).decision
+    const waiting = reopened(rig)
+    expect((await waiting.view(account(7))).account).toMatchObject({ placeholder, join: { opId, confirmed: false } })
+    expect(await waiting.confirmJoin(account(7), joined)).toEqual({ confirmed: true })
+    const confirmed = reopened(rig)
+    expect((await confirmed.view(account(7))).account.join).toEqual({ opId, confirmed: true })
+    const abort = commit(state, root, command(state, root, { type: 'op.abort', reason: 'late' }, { opId })).decision
+    expect(await refusalOf(() => confirmed.release(account(7), { decision: abort }))).toMatchObject({ reason: 'INVALID_PROOF' })
+    expect((await confirmed.view(account(7))).account.join).toEqual({ opId, confirmed: true })
+  })
+
+  it('carries a reservation\'s exceptions across a reopen, into an identical repeat and into the slot', async () => {
+    const rig = newRig()
+    const kept = identity()
+    const standing = await freeLaunch(rig, BIRTH_ACCOUNT, kept, '/home/agent/kept', 141)
+    const birth = await reservedBirth(rig, BIRTH_ACCOUNT, [standing])
+    const again = reopened(rig)
+    expect((await again.reserve(BIRTH_ACCOUNT, birth.request)).reservation).toEqual(birth.ticket.reservation)
+    // The kept instance is gone: nothing live needs an exception, so the reopened record's own exceptions answer.
+    rig.live.delete(141)
+    await expectRefusal('FREE_INSTANCE_CONFLICT', /another birth reservation is pending/u, () => again.reserve(BIRTH_ACCOUNT, { ...birth.request, freeExceptions: [] }))
+    expect(await again.activate(birth.ticket, commitBirth(birth))).toMatchObject({ rootId: birth.root.nodeId })
+    expect((await again.view(BIRTH_ACCOUNT)).account).toMatchObject({ exceptions: [kept.nodeId] })
   })
 })

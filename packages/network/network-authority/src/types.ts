@@ -3,6 +3,7 @@ import type {
   ChangePage,
   ConsumeExpectation,
   HostAccountId,
+  HostKey,
   LeaseClock,
   NetworkId,
   NetworkLease,
@@ -36,6 +37,8 @@ export type AuthorityRecord =
     readonly rootKey: string
     readonly hostAccountId: HostAccountId
     readonly createdAt: number
+    /** Host admission services the owner registered when the network was created. */
+    readonly hosts: readonly HostKey[]
   }
   | {
     readonly kind: 'node'
@@ -115,9 +118,14 @@ export type NetworkOperationResult =
 /** One viewer's acknowledgement after it is durable. */
 export type NetworkAckResult = { readonly ok: true; readonly throughRevision: number } | NetworkRefusal
 
-/** One submitted envelope: the command plus the actor's detached signature; the authority rebuilds it field by field. */
+/** One submitted envelope: the command, the actor's detached signature, and a birth's host reservation; rebuilt field by field. */
 export interface NetworkApplyRequest {
   readonly envelope: NetworkEnvelope
+}
+
+/** The owner's act of creating a network: the host admission services whose reservations the root will honor from the first decision on. */
+export interface NetworkCreateRequest {
+  readonly hosts?: readonly HostKey[]
 }
 
 /** A request carrying the viewer's signature over its exact parameters; the authority verifies it against a pinned key. */
@@ -175,9 +183,13 @@ export interface AuthorizeOptions {
   readonly executorId?: NetworkNodeId
 }
 
-/** The host's binding of this process: the kernel account it runs under. */
+/** The host's binding of this process: the kernel account it runs under and how the host admitted this start. */
 export interface NetworkHostBinding {
   readonly hostAccountId: HostAccountId
+  /** `managed` is the governed launch of the pinned identity, `exception` one more launch under a ticket, `free` an ungoverned account. */
+  readonly launch: 'free' | 'managed' | 'exception'
+  /** A managed launch: the network slot the host holds for this identity, from which the authority binds this home as a node. */
+  readonly slot?: { readonly networkId: NetworkId; readonly rootId: NetworkNodeId; readonly rootKey: string }
 }
 
 /** The network a home is bound to as a node. */

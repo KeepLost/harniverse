@@ -3,15 +3,15 @@ import { createPublicKey, generateKeyPairSync, sign } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { HostAccountId, NetworkId } from '@deepseek-ai/dsh-network-governance'
+import type { HostAccountId, NetworkId, NetworkOpId, SignedDecision } from '@deepseek-ai/dsh-network-governance'
 import { isAlive } from './admit.ts'
 import type { HostRegistration } from './admit.ts'
 import { confinementAvailable, SYSTEM_GRANTS } from './landlock.ts'
 import { canonicalizeWatchPath } from '@deepseek-ai/dsh-home-paths'
 import { serveHost } from './protocol.ts'
 import { HostRefused, HostRegistry } from './registry.ts'
-import { fileHostStore } from './state.ts'
-import type { FreeInstance, HostMethod, HostState, JoinRequest, Placeholder, ReleaseRequest, ReserveRequest, StartRequest } from './types.ts'
+import { fileHostStore, isCanonicalId } from './state.ts'
+import type { FreeInstance, HostMethod, HostState, JoinRequest, Placeholder, ReserveRequest, StartRequest } from './types.ts'
 
 /** Where the service keeps its key, its state, and its sockets. */
 export interface HostDaemonOptions {
@@ -120,8 +120,9 @@ async function dispatch(registry: HostRegistry, hostAccountId: HostAccountId, me
     case 'host.prepareJoin': return await registry.prepareJoin(hostAccountId, await joinOf(params))
     case 'host.reserve': return await registry.reserve(targetOf(params), await reserveOf(record(params).request))
     case 'host.abortReservation': return await registry.abortReservation(record(params).ticket)
-    case 'host.activate': return await registry.activate(record(params).ticket)
-    case 'host.release': return await registry.release(targetOf(params), { decision: record(record(params).decision) as unknown as ReleaseRequest['decision'] })
+    case 'host.activate': return await registry.activate(record(params).ticket, decisionOf(record(params).decision))
+    case 'host.confirmJoin': return await registry.confirmJoin(hostAccountId, decisionOf(record(params).decision))
+    case 'host.release': return await registry.release(targetOf(params), { decision: decisionOf(record(params).decision) })
     case 'host.watermark': return registry.watermark(text(record(params).networkId) as NetworkId)
     default: {  await registry.observe(text(record(params).networkId) as NetworkId, whole(record(params).revision)); return }
   }
@@ -147,23 +148,17 @@ async function startOf(value: unknown): Promise<StartRequest> {
 async function joinOf(value: unknown): Promise<JoinRequest> {
   const request = record(value)
   const placeholder = record(request.placeholder)
-  const exceptions = request.freeExceptions
-  if (!Array.isArray(exceptions)) throw new HostRefused('INVALID_REQUEST', 'freeExceptions must be an array')
-  const freeExceptions = []
-  for (const exception of exceptions) {
-    const entry = record(exception)
-    freeExceptions.push({
-      instanceId: entry.instanceId as FreeInstance['instanceId'],
-      identityKey: text(entry.identityKey),
-      canonicalHome: await canonicalHome(entry.canonicalHome),
-      launchId: text(entry.launchId),
-    })
-  }
+  const freeExceptions = await exceptionsOf(request.freeExceptions)
   if (!Array.isArray(request.expectedLaunches)) throw new HostRefused('INVALID_REQUEST', 'expectedLaunches must be an array')
   return {
-    placeholder: { ...placeholder, canonicalHome: await canonicalHome(placeholder.canonicalHome) } as unknown as Placeholder,
+    placeholder: {
+      ...placeholder,
+      rootId: idOf(placeholder.rootId),
+      canonicalHome: await canonicalHome(placeholder.canonicalHome),
+    } as unknown as Placeholder,
     expectedLaunches: request.expectedLaunches.map(id => text(id)),
     freeExceptions,
+    opId: idOf(request.opId) as NetworkOpId,
   }
 }
 
@@ -171,6 +166,7 @@ async function reserveOf(value: unknown): Promise<ReserveRequest> {
   const request = record(value)
   return {
     networkId: text(request.networkId) as ReserveRequest['networkId'],
+    rootId: idOf(request.rootId) as ReserveRequest['rootId'],
     opId: text(request.opId) as ReserveRequest['opId'],
     actorId: text(request.actorId) as ReserveRequest['actorId'],
     parentKey: text(request.parentKey),
@@ -179,7 +175,30 @@ async function reserveOf(value: unknown): Promise<ReserveRequest> {
     childId: text(request.childId) as ReserveRequest['childId'],
     childKey: text(request.childKey),
     canonicalHome: await canonicalHome(request.canonicalHome),
+    freeExceptions: await exceptionsOf(request.freeExceptions),
   }
+}
+
+/** The free exceptions of one request: each entry's instance, key, canonical home, and launch id. */
+async function exceptionsOf(value: unknown): Promise<FreeInstance[]> {
+  if (!Array.isArray(value)) throw new HostRefused('INVALID_REQUEST', 'freeExceptions must be an array')
+  const freeExceptions: FreeInstance[] = []
+  for (const exception of value) {
+    const entry = record(exception)
+    freeExceptions.push({
+      instanceId: text(entry.instanceId) as FreeInstance['instanceId'],
+      identityKey: text(entry.identityKey),
+      canonicalHome: await canonicalHome(entry.canonicalHome),
+      launchId: text(entry.launchId),
+    })
+  }
+  return freeExceptions
+}
+
+/** One root-signed decision off the wire: the record beside its signature; whether the root signed it is the registry's to verify. */
+function decisionOf(value: unknown): SignedDecision {
+  const signed = record(value)
+  return { decision: record(signed.decision) as unknown as SignedDecision['decision'], signature: text(signed.signature) }
 }
 
 function identityOf(value: unknown): NonNullable<StartRequest['identity']> {
@@ -205,6 +224,12 @@ function record(value: unknown): Record<string, unknown> {
 
 function text(value: unknown): string {
   if (typeof value !== 'string' || value.length === 0 || value.length > 4096) throw new HostRefused('INVALID_REQUEST', 'a text field is missing or malformed')
+  return value
+}
+
+/** One network identity or operation id off the wire: the canonical form, the only one the stored state accepts. */
+function idOf(value: unknown): string {
+  if (!isCanonicalId(value)) throw new HostRefused('INVALID_REQUEST', 'a network id is missing or malformed')
   return value
 }
 
