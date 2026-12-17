@@ -101,7 +101,7 @@ function governanceOf(patches: readonly PatchOptions[]): PatchOptions[] {
 
 /** The rows a captured composition mounts, by id. */
 const rowsOf = (patches: readonly PatchOptions[]) => new Map(
-  composeEntries([structuredClone(patches)]).map(row => [row.id, row] as const),
+  composeEntries([structuredClone(patches) as PatchOptions[]]).map(row => [row.id, row] as const),
 )
 
 const AUTHORITY = '@deepseek-ai/dsh-network-authority'

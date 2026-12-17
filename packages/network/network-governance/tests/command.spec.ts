@@ -163,8 +163,9 @@ describe('replay and revision', () => {
   it('reports STALE_REVISION with the current revision before any transition', () => {
     const root = identity()
     const state = network(root)
-    const value = command(state, root, birth(root.nodeId, identity()), { expectedRevision: 5 })
-    const stale = no(resubmit(root, state, value))
+    const op = birth(root.nodeId, identity())
+    const value = command(state, root, op, { expectedRevision: 5 })
+    const stale = no(resubmit(root, state, value, reservation(state, value, op)))
     expect(stale).toMatchObject({ reason: 'STALE_REVISION', retry: 'refresh', opId: value.opId, observedRevision: 0 })
     expect(typeof stale.detail).toBe('string')
   })

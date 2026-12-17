@@ -380,8 +380,8 @@ describe('releasing a slot that waits on a join', () => {
     const intact = { placeholder, join: { opId, confirmed: false } }
     for (const wrong of [
       commit(state, root, command(state, root, { type: 'op.abort', reason: 'another join' }, { opId: newOpId() })).decision,
-      { decision: record, signature: signMessage(stranger.privateKeyPem, decisionMessage(record)) },
-      resignedBy(root, record, { networkId: network() }),
+      { decision: record.decision, signature: signMessage(stranger.privateKeyPem, decisionMessage(record.decision)) },
+      resignedBy(root, record.decision, { networkId: network() }),
     ]) {
       expect(await refusalOf(() => rig.registry.release(account(7), { decision: wrong }))).toMatchObject({ reason: 'INVALID_PROOF' })
       expect((await rig.registry.view(account(7))).account).toMatchObject(intact)
@@ -431,7 +431,7 @@ describe('refusals that keep a slot honest', () => {
 
   it('refuse a ticket this host never issued and one that names another account or home', async () => {
     const { rig, parent, child, placeholder } = await placed()
-    const forged = { reservation: { reservationId: randomUUID(), networkId: placeholder.networkId, opId: brandString<NetworkOpId>(randomUUID()), actorId: parent.nodeId, parentKey: parent.publicKey, rootKey: parent.publicKey, commandDigest: 'AAAA', childId: child.nodeId, childKey: child.publicKey, hostAccountId: account(7), canonicalHome: '/home/agent/new', runningSetDigest: 'AAAA', hostGeneration: 'g', expiresAt: NOW }, signature: 'AAAA' }
+    const forged = { reservation: { reservationId: randomUUID(), networkId: placeholder.networkId, opId: brandString<NetworkOpId>(randomUUID()), actorId: parent.nodeId, parentKey: parent.publicKey, rootId: child.nodeId, rootKey: parent.publicKey, commandDigest: 'AAAA', childId: child.nodeId, childKey: child.publicKey, hostAccountId: account(7), canonicalHome: '/home/agent/new', runningSetDigest: 'AAAA', hostGeneration: 'g', expiresAt: NOW }, signature: 'AAAA' }
     expect(await refusalOf(() => rig.registry.abortReservation({ ...forged, signature: signMessage(parent.privateKeyPem, reservationMessage(forged.reservation)) }))).toMatchObject({ reason: 'INVALID_PROOF' })
     expect(await refusalOf(() => rig.registry.abortReservation(forged))).toMatchObject({ reason: 'INVALID_PROOF' })
     const { challenge } = await rig.registry.challenge(account(7))

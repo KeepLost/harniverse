@@ -81,7 +81,7 @@ describe('the network Remote behind the gateway', () => {
     expect(status.mode).toBe('normal')
     expect(await ctx.networkAuthority.status()).toMatchObject({ networkId: status.networkId })
     const key = await ensureIdentityKey(home)
-    rememberRoot(status.networkId, status.rootId, key.publicKey)
+    rememberRoot(status.networkId as never, status.rootId as never, key.publicKey)
     const root = {
       nodeId: brandString<NetworkNodeId>(status.rootId),
       publicKey: key.publicKey,

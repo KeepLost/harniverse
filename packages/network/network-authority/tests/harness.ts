@@ -23,6 +23,7 @@ import {
   type NetworkEnvelope,
   type NetworkId,
   type NetworkNode,
+  type NetworkNodeId,
   type NetworkOpId,
   type NetworkOperation,
   type NetworkReadProof,
@@ -127,7 +128,7 @@ export async function cleanup(): Promise<void> {
 }
 
 /** The root key of every network the harness created, which each reservation names. */
-const rootKeys = new Map<NetworkId, { readonly nodeId: string; readonly publicKey: string }>()
+const rootKeys = new Map<NetworkId, { readonly nodeId: NetworkNodeId; readonly publicKey: string }>()
 
 /** Register the root of one home with the harness host bound to the default birth account, so its births reserve against it. */
 export async function register(home: string, ctx: Context): Promise<AuthorityStatus> {
@@ -138,7 +139,7 @@ export async function register(home: string, ctx: Context): Promise<AuthoritySta
 }
 
 /** Note the root key of a network its test created another way, so births in it can still reserve. */
-export function rememberRoot(networkId: NetworkId, nodeId: string, publicKey: string): void {
+export function rememberRoot(networkId: NetworkId, nodeId: NetworkNodeId, publicKey: string): void {
   rootKeys.set(networkId, { nodeId, publicKey })
 }
 
@@ -147,6 +148,7 @@ export async function rooted(options: BootOptions = {}): Promise<Rig> {
   const home = await temporary()
   const ctx = await boot(home, { ...options, authority: { hostAccountId: 'uid:1000', ...options.authority } })
   const status = await register(home, ctx)
+  if (status.rootId === undefined || status.networkId === undefined) throw new Error('registering the root left no network')
   const key = await ensureIdentityKey(home)
   const root: Identity = {
     nodeId: status.rootId,
