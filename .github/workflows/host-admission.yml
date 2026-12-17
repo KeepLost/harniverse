@@ -7,16 +7,9 @@ name: Host Admission
 
 on:
   pull_request:
-    paths:
-      - '.github/workflows/host-admission.yml'
-      - 'packages/network/**'
-      - 'pnpm-lock.yaml'
   push:
     branches: [master]
-    paths:
-      - '.github/workflows/host-admission.yml'
-      - 'packages/network/**'
-      - 'pnpm-lock.yaml'
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
