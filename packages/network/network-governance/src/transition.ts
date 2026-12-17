@@ -3,6 +3,7 @@ import { verifyPeerSignature } from '@deepseek-ai/dsh-peer-protocol'
 import { admit, audienceOf, childCount, childQuota, issuedRule, refused, verifyConsent, type Refusal } from './admission.ts'
 import { NetworkError, retryOf } from './errors.ts'
 import { commandDigest, commandMessage } from './proof.ts'
+import { closed, withAdmission, withEdge, withNode, withRule } from './records.ts'
 import { targetCovers } from './rules.ts'
 import { admissionOf, admissionPathOpen, admissionWithEdgeOf, edgeChildOf, edgeOf, nodeOf, openAdmissionOf, parentEdgeOf, revisionOf, ruleOf, subtreeOf } from './topology.ts'
 import type {
@@ -153,30 +154,6 @@ function accepted(next: NetworkState, change: Change): Reduction {
   return { next, change }
 }
 
-function upsert<T>(items: readonly T[], item: T, same: (item: T) => boolean): readonly T[] {
-  return items.some(same) ? items.map(candidate => (same(candidate) ? item : candidate)) : [...items, item]
-}
-
-function withNode(state: NetworkState, node: NetworkNode): NetworkState {
-  return { ...state, nodes: upsert(state.nodes, node, candidate => candidate.nodeId === node.nodeId) }
-}
-
-function withEdge(state: NetworkState, edge: ParentEdge): NetworkState {
-  return { ...state, edges: upsert(state.edges, edge, candidate => candidate.edgeId === edge.edgeId) }
-}
-
-function withAdmission(state: NetworkState, admission: Admission): NetworkState {
-  return { ...state, admissions: upsert(state.admissions, admission, candidate => candidate.admissionId === admission.admissionId) }
-}
-
-function withRule(state: NetworkState, rule: NetworkRule): NetworkState {
-  return { ...state, rules: upsert(state.rules, rule, candidate => candidate.ruleId === rule.ruleId) }
-}
-
-function closed(admission: Admission, revision: number): Admission {
-  return { ...admission, closedRevision: revision }
-}
-
 function reduce(state: NetworkState, command: NetworkCommand, now: number): Reduction {
   const op = command.operation
   switch (op.type) {
@@ -228,13 +205,14 @@ function createChild(state: NetworkState, command: NetworkCommand, op: BirthOper
     affectedIds: [op.child, op.edgeId, op.admissionId],
     recipients: [op.child],
     consumedApprovals: admitted.consumed,
-    delta: { kind: 'admission.opened', edge, admission },
+    delta: { kind: 'admission.opened', edge, admission, node },
   })
 }
 
 function joinChild(state: NetworkState, command: NetworkCommand, op: JoinOperation, now: number): Reduction {
   const { opId } = command
   const registered = nodeOf(state, op.child)
+  const born: NetworkNode = { nodeId: op.child, identityKey: op.childKey, hostAccountId: op.hostAccountId, life: 'live' }
   if (registered?.life === 'destroyed') return refused(opId, 'DENIED', 'a destroyed identity never joins again')
   if (registered !== undefined && registered.identityKey !== op.childKey) return refused(opId, 'INVALID_PROOF', 'another key claims a registered identity')
   const actorIsParent = command.actorId === op.parent
@@ -243,9 +221,7 @@ function joinChild(state: NetworkState, command: NetworkCommand, op: JoinOperati
   const parent = nodeOf(state, op.parent)
   if (parent === undefined) return refused(opId, 'NOT_FOUND', 'the parent identity is not registered')
   if (parent.life !== 'live' || !admissionPathOpen(state, op.parent)) return refused(opId, 'DENIED', 'the parent has no open admission path')
-  const base = registered === undefined
-    ? withNode(state, { nodeId: op.child, identityKey: op.childKey, hostAccountId: op.hostAccountId, life: 'live' })
-    : state
+  const base = registered === undefined ? withNode(state, born) : state
   const endpoint = actorIsParent ? op.child : op.parent
   const role = actorIsParent ? 'child' : 'parent'
   const consent = verifyConsent(base, command, op, op.consent, endpoint, role, now)
@@ -282,7 +258,9 @@ function joinChild(state: NetworkState, command: NetworkCommand, op: JoinOperati
     affectedIds: [op.child, op.edgeId, op.admissionId],
     recipients: [op.parent, op.child],
     consumedApprovals: admitted.consumed,
-    delta: { kind: 'admission.opened', edge, admission },
+    delta: registered === undefined
+      ? { kind: 'admission.opened', edge, admission, node: born }
+      : { kind: 'admission.opened', edge, admission },
   })
 }
 

@@ -3,19 +3,33 @@ import { createPublicKey } from 'node:crypto'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { NetworkError } from './errors.ts'
 import type {
+  Admission,
+  AdmissionChange,
   ApprovalProof,
   ApprovalRole,
+  DecisionDelta,
+  FreeStartTicket,
   HostAccountId,
   NetworkAction,
   NetworkAdmissionId,
   NetworkCommand,
+  NetworkDecision,
   NetworkEdgeId,
   NetworkId,
+  NetworkLease,
+  NetworkLeaseId,
+  NetworkNode,
   NetworkNodeId,
   NetworkOperation,
   NetworkOperationName,
   NetworkOpId,
+  NetworkPermit,
+  NetworkPermitId,
+  NetworkReadProof,
+  NetworkRule,
+  ReservationTicket,
   NetworkRuleId,
+  ParentEdge,
   RuleBasis,
   RuleLimits,
   RuleScope,
@@ -189,7 +203,10 @@ function scope(value: unknown): RuleScope {
 }
 
 function ruleSpec(value: unknown): RuleSpec {
-  const record = shape(value, 'rule', ['ruleId', 'holder', 'effect', 'scope', 'mode', 'limits', 'validUntil', 'redelegable'])
+  return ruleFields(shape(value, 'rule', ['ruleId', 'holder', 'effect', 'scope', 'mode', 'limits', 'validUntil', 'redelegable']))
+}
+
+function ruleFields(record: Record<string, unknown>): RuleSpec {
   if (typeof record.redelegable !== 'boolean') throw new NetworkError('INVALID_COMMAND', 'rule.redelegable must be a boolean')
   return {
     ruleId: asRuleId(record.ruleId, 'rule.ruleId'),
@@ -309,5 +326,265 @@ function operation(value: unknown): NetworkOperation {
       const record = shape(value, 'node.destroy', ['type', 'nodeId', 'reason'])
       return { type: 'node.destroy', nodeId: asNodeId(record.nodeId, 'node.destroy.nodeId'), reason: text(record.reason, 'reason', 512) }
     }
+  }
+}
+
+function optionalShape(value: unknown, label: string, required: readonly string[], optional: readonly string[]): Record<string, unknown> {
+  if (!isRecord(value) || Object.keys(value).some(key => !required.includes(key) && !optional.includes(key))
+    || required.some(key => !(key in value))) {
+    throw new NetworkError('INVALID_COMMAND', `${label} must carry ${required.join(', ')} and only ${optional.join(', ')}`)
+  }
+  return value
+}
+
+function digest(value: unknown, label: string): string {
+  return signature(value, label)
+}
+
+function idList(
+  value: unknown, label: string, brand: (value: unknown, label: string) => NetworkNodeId, max: number,
+): readonly NetworkNodeId[] {
+  return array(value, label, max).map(id => brand(id, label))
+}
+
+function networkNode(value: unknown): NetworkNode {
+  const record = shape(value, 'node', ['nodeId', 'identityKey', 'hostAccountId', 'life'])
+  return {
+    nodeId: asNodeId(record.nodeId, 'node.nodeId'),
+    identityKey: ecKey(record.identityKey, 'node.identityKey'),
+    hostAccountId: host(record.hostAccountId, 'node.hostAccountId'),
+    life: oneOf(record.life, ['live', 'destroyed'], 'node.life'),
+  }
+}
+
+function parentEdge(value: unknown): ParentEdge {
+  const record = optionalShape(value, 'edge', ['edgeId', 'parentId', 'childId', 'kind', 'parentDeath', 'evidence', 'state'], ['endedAt'])
+  const evidence = shape(record.evidence, 'edge.evidence', ['kind', 'revision', 'signatures'])
+  return {
+    edgeId: asEdgeId(record.edgeId, 'edge.edgeId'),
+    parentId: asNodeId(record.parentId, 'edge.parentId'),
+    childId: asNodeId(record.childId, 'edge.childId'),
+    kind: oneOf(record.kind, ['born', 'joined'], 'edge.kind'),
+    parentDeath: oneOf(record.parentDeath, ['survive', 'cascade', 'detach'], 'edge.parentDeath'),
+    evidence: {
+      kind: oneOf(evidence.kind, ['birth', 'consent'], 'edge.evidence.kind'),
+      revision: integer(evidence.revision, 'edge.evidence.revision'),
+      signatures: array(evidence.signatures, 'edge.evidence.signatures', 16).map(item => signature(item, 'edge.evidence.signature')),
+    },
+    state: oneOf(record.state, ['attached', 'ended'], 'edge.state'),
+    ...(record.endedAt === undefined ? {} : { endedAt: integer(record.endedAt, 'edge.endedAt') }),
+  }
+}
+
+function admission(value: unknown): Admission {
+  const record = optionalShape(value, 'admission', ['admissionId', 'edgeId', 'deciderId', 'basis', 'approvers', 'openedRevision'], ['closedRevision'])
+  return {
+    admissionId: asAdmissionId(record.admissionId, 'admission.admissionId'),
+    edgeId: asEdgeId(record.edgeId, 'admission.edgeId'),
+    deciderId: asNodeId(record.deciderId, 'admission.deciderId'),
+    basis: basis(record.basis),
+    approvers: idList(record.approvers, 'admission.approver', asNodeId, 16),
+    openedRevision: integer(record.openedRevision, 'admission.openedRevision'),
+    ...(record.closedRevision === undefined ? {} : { closedRevision: integer(record.closedRevision, 'admission.closedRevision') }),
+  }
+}
+
+function networkRule(value: unknown): NetworkRule {
+  const record = optionalShape(value, 'rule', ['ruleId', 'holder', 'effect', 'scope', 'mode', 'limits', 'validUntil', 'redelegable', 'issuer', 'basis'], ['revokedAt'])
+  return {
+    ...ruleFields(record),
+    issuer: asNodeId(record.issuer, 'rule.issuer'),
+    basis: basis(record.basis),
+    ...(record.revokedAt === undefined ? {} : { revokedAt: integer(record.revokedAt, 'rule.revokedAt') }),
+  }
+}
+
+function admissionChange(value: unknown): AdmissionChange {
+  const record = shape(value, 'change', ['before', 'after'])
+  return { before: admission(record.before), after: admission(record.after) }
+}
+
+function delta(value: unknown): DecisionDelta {
+  if (!isRecord(value)) throw new NetworkError('INVALID_COMMAND', 'delta must be an object')
+  const kind = oneOf(value.kind, ['admission.opened', 'admission.closed', 'admission.modeChanged', 'rule.issued', 'rule.revoked', 'edge.ended', 'node.destroyed'], 'delta.kind')
+  switch (kind) {
+    case 'admission.opened': {
+      const record = optionalShape(value, 'delta', ['kind', 'edge', 'admission'], ['node'])
+      const node = record.node === undefined ? {} : { node: networkNode(record.node) }
+      return { kind, edge: parentEdge(record.edge), admission: admission(record.admission), ...node }
+    }
+    case 'admission.closed': return { kind, admission: admission(shape(value, 'delta', ['kind', 'admission']).admission) }
+    case 'admission.modeChanged': {
+      const record = shape(value, 'delta', ['kind', 'rule', 'changed'])
+      return { kind, rule: networkRule(record.rule), changed: array(record.changed, 'delta.changed', 256).map(admissionChange) }
+    }
+    case 'rule.issued':
+    case 'rule.revoked': return { kind, rule: networkRule(shape(value, 'delta', ['kind', 'rule']).rule) }
+    case 'edge.ended': {
+      const record = shape(value, 'delta', ['kind', 'edge', 'admissions'])
+      return { kind, edge: parentEdge(record.edge), admissions: array(record.admissions, 'delta.admissions', 16).map(admission) }
+    }
+    default: {
+      const record = shape(value, 'delta', ['kind', 'nodes', 'edges', 'admissions'])
+      return {
+        kind,
+        nodes: array(record.nodes, 'delta.nodes', 1024).map(networkNode),
+        edges: array(record.edges, 'delta.edges', 1024).map(parentEdge),
+        admissions: array(record.admissions, 'delta.admissions', 1024).map(admission),
+      }
+    }
+  }
+}
+
+/**
+ * Rebuild one committed decision from untrusted JSON, wire or medium.
+ * @param value - the decision record.
+ * @returns the validated decision.
+ * @throws a {@link NetworkError} with `INVALID_COMMAND` for any unknown field, enum, or malformed value.
+ */
+export function parseDecision(value: unknown): NetworkDecision {
+  const record = optionalShape(value, 'decision', [
+    'networkId', 'revision', 'opId', 'commandDigest', 'actor', 'operation', 'subject', 'basis', 'affectedIds', 'recipients', 'consumedApprovals', 'delta',
+  ], ['reason'])
+  return {
+    networkId: asNetworkId(record.networkId, 'decision.networkId'),
+    revision: integer(record.revision, 'decision.revision'),
+    opId: asOperationId(record.opId, 'decision.opId'),
+    commandDigest: digest(record.commandDigest, 'decision.commandDigest'),
+    actor: asNodeId(record.actor, 'decision.actor'),
+    operation: oneOf(record.operation, OPERATION_NAMES, 'decision.operation'),
+    subject: text(record.subject, 'decision.subject', 128),
+    basis: basis(record.basis),
+    affectedIds: array(record.affectedIds, 'decision.affectedIds', 4096).map(id => text(id, 'decision.affectedId', 128)),
+    recipients: idList(record.recipients, 'decision.recipient', asNodeId, 4096),
+    ...(record.reason === undefined ? {} : { reason: text(record.reason, 'decision.reason', 512) }),
+    consumedApprovals: array(record.consumedApprovals, 'decision.consumedApprovals', 16).map(item => signature(item, 'decision.consumedApproval')),
+    delta: delta(record.delta),
+  }
+}
+
+/** One token's bound fields, shared by the permit and the lease parsers. */
+interface TokenFields {
+  readonly issuer: NetworkNodeId
+  readonly audience: NetworkId
+  readonly executorId: NetworkNodeId
+  readonly action: NetworkAction
+  readonly resourceDigest: string
+  readonly pathAdmissionIds: readonly NetworkAdmissionId[]
+  readonly revision: number
+  readonly expiresAt: number
+}
+
+function tokenFields(record: Record<string, unknown>, issuerLabel: string): TokenFields {
+  return {
+    issuer: asNodeId(record[issuerLabel], issuerLabel),
+    audience: asNetworkId(record.audience, 'audience'),
+    executorId: asNodeId(record.executorId, 'executorId'),
+    action: oneOf(record.action, ACTIONS, 'action'),
+    resourceDigest: digest(record.resourceDigest, 'resourceDigest'),
+    pathAdmissionIds: array(record.pathAdmissionIds, 'pathAdmissionIds', 64).map(id => asAdmissionId(id, 'pathAdmissionId')),
+    revision: integer(record.revision, 'revision'),
+    expiresAt: integer(record.expiresAt, 'expiresAt'),
+  }
+}
+
+const asPermitId = (value: unknown, label: string): NetworkPermitId => brandString<NetworkPermitId>(uuidText(value, label))
+const asLeaseId = (value: unknown, label: string): NetworkLeaseId => brandString<NetworkLeaseId>(uuidText(value, label))
+
+/**
+ * Rebuild one permit from untrusted JSON.
+ * @param value - the token as presented.
+ * @returns the validated permit.
+ * @throws a {@link NetworkError} with `INVALID_COMMAND` for any unknown field, enum, or malformed value.
+ */
+export function parsePermit(value: unknown): NetworkPermit {
+  const record = shape(value, 'permit', ['permitId', 'actorId', 'audience', 'executorId', 'action', 'resourceDigest', 'pathAdmissionIds', 'revision', 'expiresAt', 'signature'])
+  const { issuer: actorId, ...bound } = tokenFields(record, 'actorId')
+  return { permitId: asPermitId(record.permitId, 'permit.permitId'), actorId, ...bound, signature: signature(record.signature, 'permit.signature') }
+}
+
+/**
+ * Rebuild one lease from untrusted JSON.
+ * @param value - the token as presented.
+ * @returns the validated lease.
+ * @throws a {@link NetworkError} with `INVALID_COMMAND` for any unknown field, enum, or malformed value.
+ */
+export function parseLease(value: unknown): NetworkLease {
+  const record = shape(value, 'lease', ['leaseId', 'holder', 'audience', 'executorId', 'action', 'resourceDigest', 'pathAdmissionIds', 'revision', 'issuedAt', 'expiresAt', 'signature'])
+  const { issuer: holder, ...bound } = tokenFields(record, 'holder')
+  return {
+    leaseId: asLeaseId(record.leaseId, 'lease.leaseId'),
+    holder,
+    ...bound,
+    issuedAt: integer(record.issuedAt, 'lease.issuedAt'),
+    signature: signature(record.signature, 'lease.signature'),
+  }
+}
+
+/**
+ * Rebuild one reservation ticket from untrusted JSON.
+ * @param value - the ticket as presented.
+ * @returns the validated ticket.
+ * @throws a {@link NetworkError} with `INVALID_COMMAND` for any unknown field or malformed value.
+ */
+export function parseReservationTicket(value: unknown): ReservationTicket {
+  const record = shape(value, 'ticket', ['reservation', 'signature'])
+  const body = shape(record.reservation, 'reservation', [
+    'reservationId', 'networkId', 'opId', 'actorId', 'parentKey', 'rootKey', 'commandDigest', 'childId', 'childKey', 'hostAccountId',
+    'canonicalHome', 'runningSetDigest', 'hostGeneration', 'expiresAt',
+  ])
+  return {
+    reservation: {
+      reservationId: uuidText(body.reservationId, 'reservation.reservationId'),
+      networkId: asNetworkId(body.networkId, 'reservation.networkId'),
+      opId: asOperationId(body.opId, 'reservation.opId'),
+      actorId: asNodeId(body.actorId, 'reservation.actorId'),
+      parentKey: ecKey(body.parentKey, 'reservation.parentKey'),
+      rootKey: ecKey(body.rootKey, 'reservation.rootKey'),
+      commandDigest: signature(body.commandDigest, 'reservation.commandDigest'),
+      childId: asNodeId(body.childId, 'reservation.childId'),
+      childKey: ecKey(body.childKey, 'reservation.childKey'),
+      hostAccountId: host(body.hostAccountId, 'reservation.hostAccountId'),
+      canonicalHome: text(body.canonicalHome, 'reservation.canonicalHome', 4096),
+      runningSetDigest: signature(body.runningSetDigest, 'reservation.runningSetDigest'),
+      hostGeneration: text(body.hostGeneration, 'reservation.hostGeneration', 128),
+      expiresAt: integer(body.expiresAt, 'reservation.expiresAt'),
+    },
+    signature: signature(record.signature, 'ticket.signature'),
+  }
+}
+
+/**
+ * Rebuild one free-start ticket from untrusted JSON.
+ * @param value - the ticket as presented.
+ * @returns the validated ticket.
+ * @throws a {@link NetworkError} with `INVALID_COMMAND` for any unknown field or malformed value.
+ */
+export function parseFreeStartTicket(value: unknown): FreeStartTicket {
+  const record = shape(value, 'ticket', ['ticketId', 'challenge', 'hostAccountId', 'canonicalHome', 'instanceId', 'expiresAt', 'signature'])
+  return {
+    ticketId: uuidText(record.ticketId, 'ticket.ticketId'),
+    challenge: uuidText(record.challenge, 'ticket.challenge'),
+    hostAccountId: host(record.hostAccountId, 'ticket.hostAccountId'),
+    canonicalHome: text(record.canonicalHome, 'ticket.canonicalHome', 4096),
+    instanceId: asNodeId(record.instanceId, 'ticket.instanceId'),
+    expiresAt: integer(record.expiresAt, 'ticket.expiresAt'),
+    signature: signature(record.signature, 'ticket.signature'),
+  }
+}
+
+/**
+ * Rebuild one read proof from untrusted JSON.
+ * @param value - the proof as presented.
+ * @returns the validated proof.
+ * @throws a {@link NetworkError} with `INVALID_COMMAND` for any unknown field or malformed value.
+ */
+export function parseReadProof(value: unknown): NetworkReadProof {
+  const record = shape(value, 'proof', ['viewerId', 'timestamp', 'nonce', 'signature'])
+  return {
+    viewerId: asNodeId(record.viewerId, 'proof.viewerId'),
+    timestamp: integer(record.timestamp, 'proof.timestamp'),
+    nonce: text(record.nonce, 'proof.nonce', 128),
+    signature: signature(record.signature, 'proof.signature'),
   }
 }

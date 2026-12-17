@@ -21,9 +21,10 @@ export class NetworkError extends Error {
 /**
  * What the author may do next after one rejection.
  * @param reason - the rejection's closed reason.
- * @returns the retry class; only a stale revision is worth a refresh and only a missing approval waits for one.
+ * @returns the retry class: a stale revision is worth a refresh, an unreachable authority a reconnect, and a missing approval a wait.
  */
 export function retryOf(reason: NetworkErrorReason): NetworkRetry {
+  if (reason === 'AUTHORITY_UNAVAILABLE') return 'reconnect'
   if (reason === 'STALE_REVISION') return 'refresh'
   if (reason === 'APPROVAL_REQUIRED') return 'afterApproval'
   return 'never'
