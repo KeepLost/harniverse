@@ -61,6 +61,8 @@ const SENTENCE_MODEL_EXPERIENCE: Readonly<Record<string, SentenceContract>> = {
   'packages/auth/authentication': { kind: 'none', reason: 'The admission seam runs before external callers can reach model-facing operations and registers no model context.' },
   'packages/peer/peer-protocol': { kind: 'none', reason: 'The vocabulary library registers nothing model-facing; pairing surfaces belong to the host and client packages.' },
   'packages/network/network-governance': { kind: 'none', reason: 'The library evaluates signed commands and rules as pure functions; it registers no tools, prompts, or Session events.' },
+  'packages/network/network-authority': { kind: 'none', reason: 'The service commits and serves network records; it registers no tools, prompts, or Session events.' },
+  'packages/network/network-host-admission': { kind: 'none', reason: 'The package admits boots and holds account slots; it registers no tools, prompts, or Session events.' },
   'packages/peer/peer-client': { kind: 'none', reason: 'The pairing library orchestrates enrollment and readback without assembling any model request.' },
   'packages/bundle/peer-app': { kind: 'none', reason: 'The one-shot management app exits after its operation and registers no model-facing surface.' },
   'packages/auth/authentication-local': { kind: 'none', reason: 'The local admission provider stores and verifies network credentials without registering model context.' },

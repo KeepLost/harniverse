@@ -1913,6 +1913,120 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'networkAuthority',
+    summary: 'The network authority; one storage domain holds its records and one queue orders every write.',
+    description: 'The network authority; one storage domain holds its records and one queue orders every write.',
+    methods: [
+      {
+        signature: 'recordAt(revision: number): SignedDecision | undefined',
+        description: 'Read the signed record of one committed revision.',
+        parameters: [{ name: 'revision', description: 'a committed revision.' }],
+        returns: 'the decision with the root\'s signature, or `undefined` for a revision never committed here.',
+      },
+      {
+        signature: 'view(): AuthorityStatus',
+        description: 'Report this authority as its owner sees it.',
+        parameters: [],
+        returns: 'the serving mode, the network and root when registered, the revision, and every acknowledgement.',
+      },
+      {
+        signature: '@Remote({ requiredCapability: \'harniverse.network\' }) async apply(input: NetworkApplyRequest): Promise<NetworkApplyResult>',
+        description: 'Submit one signed envelope at the root. The command commits once its record is durable; a replay returns its original receipt and a refusal names the reason.',
+        parameters: [{ name: 'input', description: 'the untrusted envelope.' }],
+        returns: 'the receipt, or the typed rejection.',
+      },
+      {
+        signature: '@Remote({ requiredCapability: \'harniverse.network\' }) async operation(input: NetworkOperationRequest): Promise<NetworkOperationResult>',
+        description: 'Report whether one operation id ever committed for the viewer.',
+        parameters: [{ name: 'input', description: 'the viewer\'s proof and the operation id.' }],
+        returns: 'the committed receipt, or that nothing committed under that id.',
+      },
+      {
+        signature: '@Remote({ requiredCapability: \'harniverse.network\' }) async topology(input: NetworkTopologyRequest): Promise<NetworkTopologyView | NetworkRefusal>',
+        description: 'Read the committed tree as the viewer may see it.',
+        parameters: [{ name: 'input', description: 'the viewer\'s proof and the optional subtree and revision.' }],
+        returns: 'the visible nodes, edges, admissions, and rules, or the typed rejection.',
+      },
+      {
+        signature: '@Remote({ requiredCapability: \'harniverse.network\' }) async changes(input: NetworkChangesRequest): Promise<NetworkChangePage | NetworkRefusal>',
+        description: 'Cut one page of the committed history for the viewer. The proof covers the effective `{ afterRevision, limit }`; the cursor advances past invisible decisions.',
+        parameters: [{ name: 'input', description: 'the viewer\'s proof, its cursor, and the optional page size.' }],
+        returns: 'the signed decisions the viewer may read and the cursor to advance to.',
+      },
+      {
+        signature: '@Remote({ requiredCapability: \'harniverse.network\' }) async ack(input: NetworkAckRequest): Promise<NetworkAckResult>',
+        description: 'Record how far one viewer has read; acknowledgements are durable, monotone, and refused while the medium is untrusted.',
+        parameters: [{ name: 'input', description: 'the viewer\'s proof and the last revision it holds.' }],
+        returns: 'the cursor now recorded, or the typed rejection.',
+      },
+      {
+        signature: '@Remote({ requiredCapability: \'harniverse.administer\' }) async create(): Promise<AuthorityStatus>',
+        description: 'Register this home as the root of a new network; the owner\'s explicit act, idempotent once done.',
+        parameters: [],
+        returns: 'the authority\'s status.',
+      },
+      {
+        signature: '@Remote({ requiredCapability: \'harniverse.administer\' }) status(): Promise<AuthorityStatus>',
+        description: 'Report this authority to its owner.',
+        parameters: [],
+        returns: 'the status.',
+      },
+      {
+        signature: 'async authorize(input: AuthorizationInput, options: AuthorizeOptions = {}): Promise<AuthorizationResult>',
+        description: 'Ask the root for a permit to run one data operation. The permit is durable before it is returned and expires within five seconds.',
+        parameters: [{ name: 'input', description: 'the request and the approvals it carries.' }, { name: 'options', description: 'the node that will execute it; defaults to this instance.' }],
+        returns: 'the permit, or the typed rejection.',
+      },
+      {
+        signature: 'async lease( input: AuthorizationInput, options: AuthorizeOptions = {}, ): Promise<{ readonly lease: NetworkLease } | { readonly rejection: NetworkRejection }>',
+        description: 'Ask the root for an offline lease on a business action, for the configured term.',
+        parameters: [{ name: 'input', description: 'the request and the approvals it carries.' }, { name: 'options', description: 'the node that will honor it; defaults to this instance.' }],
+        returns: 'the lease, or the typed rejection.',
+      },
+      {
+        signature: 'async consume<T>(token: unknown, request: ConsumeRequest, run: () => Promise<T>): Promise<T>',
+        description: 'Run one operation under a presented permit or lease, only at the token\'s executor. A permit runs its operation once; every later presentation answers with the recorded result or failure.',
+        parameters: [{ name: 'token', description: 'the untrusted permit or lease.' }, { name: 'request', description: 'what the executor was asked to run, and optionally its clock.' }, { name: 'run', description: 'the operation itself; its result must be JSON-serializable.' }],
+        returns: 'the operation\'s result, or the result recorded for a repeated permit.',
+      },
+      {
+        signature: 'async bindNode(binding: NodeBinding): Promise<void>',
+        description: 'Bind this home as a node of a network; its tree starts empty and fills through ingest. The home\'s existing identity names the node: a managed home never mints one here.',
+        parameters: [{ name: 'binding', description: 'the network, its root, the root\'s key, and the account this node runs under.' }],
+      },
+      {
+        signature: 'async ingest(records: readonly SignedDecision[]): Promise<{ readonly throughRevision: number }>',
+        description: 'Verify root-signed records and append them to this node\'s projection.',
+        parameters: [{ name: 'records', description: 'the records as the root published them, next revision first.' }],
+        returns: 'the revision the projection now holds.',
+      },
+    ],
+  },
+  {
+    key: 'networkHost',
+    summary: 'The host\'s binding of this process: the kernel account it runs under.',
+    description: 'The host\'s binding of this process: the kernel account it runs under.',
+    methods: [],
+  },
+  {
+    key: 'networkWatermark',
+    summary: 'The host\'s durable memory of the revisions it has seen for one network, kept outside every home.',
+    description: 'The host\'s durable memory of the revisions it has seen for one network, kept outside every home.',
+    methods: [
+      {
+        signature: 'highestRevision(networkId: NetworkId): Promise<number>',
+        description: 'Read the highest revision the host has seen.',
+        parameters: [{ name: 'networkId', description: 'the network the memory belongs to.' }],
+        returns: 'the revision, zero when the host remembers none.',
+      },
+      {
+        signature: 'observed(networkId: NetworkId, revision: number): Promise<void>',
+        description: 'Record that the host saw one revision.',
+        parameters: [{ name: 'networkId', description: 'the network the revision belongs to.' }, { name: 'revision', description: 'the revision now seen.' }],
+      },
+    ],
+  },
+  {
     key: 'notification',
     summary: 'Loadable notification backend.',
     description: 'Loadable notification backend. The final emit path validates and snapshots every event before provider-specific queueing.',
@@ -4889,6 +5003,22 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [],
   },
   {
+    name: 'network/ack',
+    mode: 'emit',
+    signature: '\'network/ack\'(record: AckRecord): void',
+    summary: 'Emitted after one viewer\'s acknowledgement is durable.',
+    description: 'Emitted after one viewer\'s acknowledgement is durable.',
+    parameters: [{ name: 'record', description: 'the acknowledgement.' }],
+  },
+  {
+    name: 'network/decision',
+    mode: 'emit',
+    signature: '\'network/decision\'(record: SignedDecision): void',
+    summary: 'Emitted after one signed command\'s record is durable; the authority\'s state already holds it.',
+    description: 'Emitted after one signed command\'s record is durable; the authority\'s state already holds it.',
+    parameters: [{ name: 'record', description: 'the committed decision and the root\'s signature.' }],
+  },
+  {
     name: 'peer/paired',
     mode: 'emit',
     signature: '\'peer/paired\'(record: PeerRecord): void',
@@ -5253,6 +5383,10 @@ export const EVENT_API: readonly EventApiEntry[] = [
 /** Shapes of every exported type the Service and Event signatures reference (transitively), sorted by name. */
 export const TYPE_API: readonly TypeApiEntry[] = [
   {
+    name: 'AckRecord',
+    declaration: 'export interface AckRecord {\n    readonly nodeId: NetworkNodeId;\n    readonly throughRevision: number;\n    readonly at: number;\n}',
+  },
+  {
     name: 'ActiveReverseMapping',
     declaration: 'export interface ActiveReverseMapping extends ReverseMapping {\n    remotePort: number;\n}',
   },
@@ -5271,6 +5405,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'AddChatBotInput',
     declaration: 'export interface AddChatBotInput {\n    platform: string;\n    alias?: string;\n    values: Record<string, string>;\n}',
+  },
+  {
+    name: 'Admission',
+    declaration: 'export interface Admission {\n    readonly admissionId: NetworkAdmissionId;\n    readonly edgeId: NetworkEdgeId;\n    readonly deciderId: NetworkNodeId;\n    readonly basis: RuleBasis;\n    readonly approvers: readonly NetworkNodeId[];\n    readonly openedRevision: number;\n    readonly closedRevision?: number;\n}',
+  },
+  {
+    name: 'AdmissionChange',
+    declaration: 'export interface AdmissionChange {\n    readonly before: Admission;\n    readonly after: Admission;\n}',
   },
   {
     name: 'Agent',
@@ -5381,12 +5523,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ApprovalPolicy = \'ask\' | \'never\';',
   },
   {
+    name: 'ApprovalProof',
+    declaration: 'export interface ApprovalProof {\n    readonly approverId: NetworkNodeId;\n    readonly role: ApprovalRole;\n    readonly expiresAt: number;\n    readonly signature: string;\n}',
+  },
+  {
     name: 'ApprovalRequest',
     declaration: 'export interface ApprovalRequest {\n    readonly agent: Agent;\n    readonly toolName: string;\n    readonly callId?: CallId;\n    readonly reason?: string;\n    readonly signal?: AbortSignal;\n    readonly choices?: readonly ApprovalChoice[];\n}',
   },
   {
     name: 'ApprovalRequestedData',
     declaration: 'export interface ApprovalRequestedData {\n    approvalId: ApprovalRequestId;\n    toolName: string;\n    callId?: CallId;\n    turn: number;\n    seq: number;\n}',
+  },
+  {
+    name: 'ApprovalRole',
+    declaration: 'export type ApprovalRole = \'approver\' | \'parent\' | \'child\';',
   },
   {
     name: 'ApprovalService',
@@ -5454,7 +5604,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AuthenticationCapability',
-    declaration: 'export type AuthenticationCapability = \'harniverse.observe\' | \'harniverse.operate\' | \'harniverse.administer\' | \'harniverse.authorize\' | \'harniverse.peer\';',
+    declaration: 'export type AuthenticationCapability = \'harniverse.observe\' | \'harniverse.operate\' | \'harniverse.administer\' | \'harniverse.authorize\' | \'harniverse.peer\' | \'harniverse.network\';',
   },
   {
     name: 'AuthenticationChallenge',
@@ -5545,6 +5695,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface AuthenticationStatus {\n    mode: AuthenticationMode;\n    sealed: boolean;\n}',
   },
   {
+    name: 'AuthorityStatus',
+    declaration: 'export interface AuthorityStatus {\n    readonly mode: \'none\' | \'normal\' | \'read-only\';\n    readonly recovery?: RecoveryState;\n    readonly networkId?: NetworkId;\n    readonly rootId?: NetworkNodeId;\n    readonly revision: number;\n    readonly acks: readonly AckRecord[];\n    readonly offlineLeaseMaxMs: number;\n}',
+  },
+  {
+    name: 'AuthorizationInput',
+    declaration: 'export interface AuthorizationInput {\n    readonly actorId: NetworkNodeId;\n    readonly action: NetworkAction;\n    readonly targets: readonly ScopeTarget[];\n    readonly resource: CanonicalValue;\n    readonly approvals: readonly RequestApproval[];\n}',
+  },
+  {
+    name: 'AuthorizationResult',
+    declaration: 'export type AuthorizationResult = {\n    readonly kind: \'permit\';\n    readonly permit: NetworkPermit;\n} | {\n    readonly kind: \'rejected\';\n    readonly rejection: NetworkRejection;\n};',
+  },
+  {
+    name: 'AuthorizeOptions',
+    declaration: 'export interface AuthorizeOptions {\n    readonly executorId?: NetworkNodeId;\n}',
+  },
+  {
     name: 'AuthSecrets',
     declaration: 'export type AuthSecrets = {\n    kind: \'password\';\n    password: string;\n} | {\n    kind: \'key\';\n    privateKey: string;\n    privateKeyPath?: undefined;\n    passphrase?: string;\n} | {\n    kind: \'key\';\n    privateKey?: undefined;\n    privateKeyPath: string;\n    passphrase?: string;\n};',
   },
@@ -5615,6 +5781,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CancelOptions',
     declaration: 'export interface CancelOptions {\n    keepInbox?: boolean | undefined;\n}',
+  },
+  {
+    name: 'CanonicalValue',
+    declaration: 'export type CanonicalValue = string | boolean | number | null | readonly CanonicalValue[] | object;',
   },
   {
     name: 'CapabilityAdapter',
@@ -5719,6 +5889,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CapturedRemoteProfile',
     declaration: 'export type CapturedRemoteProfile = z.infer<typeof capturedProfileSchema>;',
+  },
+  {
+    name: 'ChangePage',
+    declaration: 'export interface ChangePage extends ChangeCursor {\n    readonly decisions: readonly SignedDecision[];\n}',
   },
   {
     name: 'ChatAdapter',
@@ -5997,6 +6171,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ConnectivityResult {\n    fingerprint: string;\n    platform: RemotePlatform;\n    architecture: RemoteArchitecture;\n}',
   },
   {
+    name: 'ConsumeExpectation',
+    declaration: 'export interface ConsumeExpectation {\n    readonly executorId: NetworkNodeId;\n    readonly actorId: NetworkNodeId;\n    readonly action: NetworkAction;\n    readonly resourceDigest: string;\n}',
+  },
+  {
+    name: 'ConsumeRequest',
+    declaration: 'export interface ConsumeRequest {\n    readonly expected: ConsumeExpectation;\n    readonly clock?: LeaseClock;\n}',
+  },
+  {
     name: 'ContentBlock',
     declaration: 'export type ContentBlock = ContentBlockMap[ContentBlockType];',
   },
@@ -6103,6 +6285,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CredentialRef',
     declaration: 'export type CredentialRef = Branded<\'CredentialRef\'>;',
+  },
+  {
+    name: 'DecisionDelta',
+    declaration: 'export type DecisionDelta = {\n    readonly kind: \'admission.opened\';\n    readonly edge: ParentEdge;\n    readonly admission: Admission;\n    readonly node?: NetworkNode;\n} | {\n    readonly kind: \'admission.closed\';\n    readonly admission: Admission;\n} | {\n    readonly kind: \'admission.modeChanged\';\n    readonly rule: NetworkRule;\n    readonly changed: readonly AdmissionChange[];\n} | {\n    readonly kind: \'rule.issued\';\n    readonly rule: NetworkRule;\n} | {\n    readonly kind: \'rule.revoked\';\n    readonly rule: NetworkRule;\n} | {\n    readonly kind: \'edge.ended\';\n    readonly edge: ParentEdge;\n    readonly admissions: readonly Admission[];\n} | {\n    readonly kind: \'node.destroyed\';\n    readonly nodes: readonly NetworkNode[];\n    readonly edges: readonly ParentEdge[];\n    readonly admissions: readonly Admission[];\n};',
   },
   {
     name: 'DeepseekChatImportLimits',
@@ -6223,6 +6409,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'DynamicCordisRunRequest',
     declaration: 'export interface DynamicCordisRunRequest {\n    requestId: ApprovalRequestId;\n    agentId: SessionId;\n    pluginId: CordisDynamicPluginId;\n    packageId: CordisDynamicPackageId;\n    mode: CordisDynamicRunMode;\n    name: string;\n    purpose: string;\n    requiresApproval: boolean;\n}',
+  },
+  {
+    name: 'EdgeEvidence',
+    declaration: 'export interface EdgeEvidence {\n    readonly kind: \'birth\' | \'consent\';\n    readonly revision: number;\n    readonly signatures: readonly string[];\n}',
+  },
+  {
+    name: 'EdgeKind',
+    declaration: 'export type EdgeKind = \'born\' | \'joined\';',
+  },
+  {
+    name: 'EdgeState',
+    declaration: 'export type EdgeState = \'attached\' | \'ended\';',
   },
   {
     name: 'EditGoalRequest',
@@ -6481,6 +6679,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type Hello = z.infer<typeof helloSchema>;',
   },
   {
+    name: 'HostAccountId',
+    declaration: 'export type HostAccountId = Branded<\'HostAccountId\'>;',
+  },
+  {
     name: 'HostAuthentication',
     declaration: 'export type HostAuthentication = {\n    kind: \'password\';\n    passwordRef?: string;\n} | {\n    kind: \'key\';\n    privateKeyRef?: string;\n    keyPath?: string;\n    passphraseRef?: string;\n} | {\n    kind: \'agent\';\n    socket: string;\n};',
   },
@@ -6723,6 +6925,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'KvUnitDescriptor',
     declaration: 'export interface KvUnitDescriptor {\n    readonly name: string;\n    readonly version: number;\n    readonly migrateFrom?: readonly number[];\n    readonly tables: readonly string[];\n    readonly hasGlobal: boolean;\n}',
+  },
+  {
+    name: 'LeaseClock',
+    declaration: 'export interface LeaseClock {\n    readonly now: number;\n    readonly trusted: boolean;\n}',
   },
   {
     name: 'ListKeyFilesInput',
@@ -7081,6 +7287,154 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface MuxTiming {\n    muxRenewAfterMs: number;\n    reconnectMinMs: number;\n    reconnectMaxMs: number;\n}',
   },
   {
+    name: 'NetworkAckRequest',
+    declaration: 'export interface NetworkAckRequest extends NetworkProofRequest {\n    readonly throughRevision: number;\n}',
+  },
+  {
+    name: 'NetworkAckResult',
+    declaration: 'export type NetworkAckResult = {\n    readonly ok: true;\n    readonly throughRevision: number;\n} | NetworkRefusal;',
+  },
+  {
+    name: 'NetworkAction',
+    declaration: 'export type NetworkAction = \'child.create\' | \'child.join\' | \'free.start\' | \'peer.open\' | \'peer.use\' | \'queue.publish\' | \'queue.read\' | \'queue.subscribe\' | \'queue.audit\' | \'rest.call\' | \'file.export\' | \'file.import\';',
+  },
+  {
+    name: 'NetworkAdmissionId',
+    declaration: 'export type NetworkAdmissionId = Branded<\'NetworkAdmissionId\'>;',
+  },
+  {
+    name: 'NetworkApplyRequest',
+    declaration: 'export interface NetworkApplyRequest {\n    readonly envelope: NetworkEnvelope;\n}',
+  },
+  {
+    name: 'NetworkApplyResult',
+    declaration: 'export type NetworkApplyResult = {\n    readonly ok: true;\n    readonly replayed: boolean;\n    readonly receipt: NetworkReceipt;\n} | NetworkRefusal;',
+  },
+  {
+    name: 'NetworkChangePage',
+    declaration: 'export interface NetworkChangePage extends ChangePage {\n    readonly recovery?: RecoveryState;\n}',
+  },
+  {
+    name: 'NetworkChangesRequest',
+    declaration: 'export interface NetworkChangesRequest extends NetworkProofRequest {\n    readonly afterRevision: number;\n    readonly limit?: number;\n}',
+  },
+  {
+    name: 'NetworkCommand',
+    declaration: 'export interface NetworkCommand {\n    readonly v: 1;\n    readonly networkId: NetworkId;\n    readonly opId: NetworkOpId;\n    readonly expectedRevision: number;\n    readonly actorId: NetworkNodeId;\n    readonly audience: NetworkId;\n    readonly operation: NetworkOperation;\n}',
+  },
+  {
+    name: 'NetworkDecision',
+    declaration: 'export interface NetworkDecision {\n    readonly networkId: NetworkId;\n    readonly revision: number;\n    readonly opId: NetworkOpId;\n    readonly commandDigest: string;\n    readonly actor: NetworkNodeId;\n    readonly operation: NetworkOperationName;\n    readonly subject: string;\n    readonly basis: RuleBasis;\n    readonly affectedIds: readonly string[];\n    readonly recipients: readonly NetworkNodeId[];\n    readonly reason?: string;\n    readonly consumedApprovals: readonly string[];\n    readonly delta: DecisionDelta;\n}',
+  },
+  {
+    name: 'NetworkEdgeId',
+    declaration: 'export type NetworkEdgeId = Branded<\'NetworkEdgeId\'>;',
+  },
+  {
+    name: 'NetworkEnvelope',
+    declaration: 'export interface NetworkEnvelope {\n    readonly command: NetworkCommand;\n    readonly proof: {\n        readonly signature: string;\n    };\n}',
+  },
+  {
+    name: 'NetworkErrorReason',
+    declaration: 'export type NetworkErrorReason = \'INVALID_COMMAND\' | \'INVALID_PROOF\' | \'EXPIRED\' | \'STALE_REVISION\' | \'OP_ID_CONFLICT\' | \'PARENT_CONFLICT\' | \'CYCLE\' | \'HAS_SUBTREE\' | \'EXISTING_IDENTITY\' | \'BIRTH_IMMUTABLE\' | \'ALREADY_DESTROYED\' | \'NOT_FOUND\' | \'NOT_DECIDER\' | \'ADMISSION_CLOSED\' | \'DENIED\' | \'APPROVAL_REQUIRED\' | \'SCOPE_VIOLATION\' | \'QUOTA_EXCEEDED\' | \'STATE_CORRUPT\' | \'AUTHORITY_UNAVAILABLE\' | \'OUTCOME_UNKNOWN\';',
+  },
+  {
+    name: 'NetworkId',
+    declaration: 'export type NetworkId = Branded<\'NetworkId\'>;',
+  },
+  {
+    name: 'NetworkLease',
+    declaration: 'export interface NetworkLease {\n    readonly leaseId: NetworkLeaseId;\n    readonly holder: NetworkNodeId;\n    readonly audience: NetworkId;\n    readonly executorId: NetworkNodeId;\n    readonly action: NetworkAction;\n    readonly resourceDigest: string;\n    readonly pathAdmissionIds: readonly NetworkAdmissionId[];\n    readonly revision: number;\n    readonly issuedAt: number;\n    readonly expiresAt: number;\n    readonly signature: string;\n}',
+  },
+  {
+    name: 'NetworkLeaseId',
+    declaration: 'export type NetworkLeaseId = Branded<\'NetworkLeaseId\'>;',
+  },
+  {
+    name: 'NetworkNode',
+    declaration: 'export interface NetworkNode {\n    readonly nodeId: NetworkNodeId;\n    readonly identityKey: string;\n    readonly hostAccountId: HostAccountId;\n    readonly life: NodeLife;\n}',
+  },
+  {
+    name: 'NetworkNodeId',
+    declaration: 'export type NetworkNodeId = Branded<\'NetworkNodeId\'>;',
+  },
+  {
+    name: 'NetworkOperation',
+    declaration: 'export type NetworkOperation = {\n    readonly type: \'child.create\';\n    readonly edgeId: NetworkEdgeId;\n    readonly admissionId: NetworkAdmissionId;\n    readonly parent: NetworkNodeId;\n    readonly child: NetworkNodeId;\n    readonly childKey: string;\n    readonly hostAccountId: HostAccountId;\n    readonly parentDeath: \'survive\' | \'cascade\';\n    readonly basis: RuleBasis;\n    readonly approvals: readonly ApprovalProof[];\n} | {\n    readonly type: \'child.join\';\n    readonly edgeId: NetworkEdgeId;\n    readonly admissionId: NetworkAdmissionId;\n    readonly parent: NetworkNodeId;\n    readonly child: NetworkNodeId;\n    readonly childKey: string;\n    readonly hostAccountId: HostAccountId;\n    readonly basis: RuleBasis;\n    readonly consent: ApprovalProof;\n    readonly approvals: readonly ApprovalProof[];\n} | {\n    readonly type: \'rule.delegate\';\n    readonly rule: RuleSpec;\n    readonly basis: RuleBasis;\n} | {\n    readonly type: \'rule.revoke\';\n    readonly ruleId: NetworkRuleId;\n    readonly reason: string;\n} | {\n    readonly type: \'admission.withdraw\';\n    readonly admissionId: NetworkAdmissionId;\n    readonly reason: string;\n} | {\n    readonly type: \'admission.changeMode\';\n    readonly basis: RuleBasis;\n    readonly rule: RuleSpec;\n    readonly existing: readonly NetworkAdmissionId[];\n    readonly reason: string;\n} | {\n    readonly type: \'admission.readmit\';\n    readonly admissionId: NetworkAdmissionId;\n    readonly edgeId: NetworkEdgeId;\n    readonly basis: RuleBasis;\n    readonl /* …truncated — full shape in source */',
+  },
+  {
+    name: 'NetworkOperationName',
+    declaration: 'export type NetworkOperationName = NetworkOperation[\'type\'];',
+  },
+  {
+    name: 'NetworkOperationRequest',
+    declaration: 'export interface NetworkOperationRequest extends NetworkProofRequest {\n    readonly opId: string;\n}',
+  },
+  {
+    name: 'NetworkOperationResult',
+    declaration: 'export type NetworkOperationResult = {\n    readonly ok: true;\n    readonly status: \'committed\';\n    readonly receipt: NetworkReceipt;\n} | {\n    readonly ok: true;\n    readonly status: \'absent\';\n} | NetworkRefusal;',
+  },
+  {
+    name: 'NetworkOpId',
+    declaration: 'export type NetworkOpId = Branded<\'NetworkOpId\'>;',
+  },
+  {
+    name: 'NetworkPermit',
+    declaration: 'export interface NetworkPermit {\n    readonly permitId: NetworkPermitId;\n    readonly actorId: NetworkNodeId;\n    readonly audience: NetworkId;\n    readonly executorId: NetworkNodeId;\n    readonly action: NetworkAction;\n    readonly resourceDigest: string;\n    readonly pathAdmissionIds: readonly NetworkAdmissionId[];\n    readonly revision: number;\n    readonly expiresAt: number;\n    readonly signature: string;\n}',
+  },
+  {
+    name: 'NetworkPermitId',
+    declaration: 'export type NetworkPermitId = Branded<\'NetworkPermitId\'>;',
+  },
+  {
+    name: 'NetworkProofRequest',
+    declaration: 'export interface NetworkProofRequest {\n    readonly proof: NetworkReadProof;\n}',
+  },
+  {
+    name: 'NetworkReadProof',
+    declaration: 'export interface NetworkReadProof {\n    readonly viewerId: NetworkNodeId;\n    readonly timestamp: number;\n    readonly nonce: string;\n    readonly signature: string;\n}',
+  },
+  {
+    name: 'NetworkReceipt',
+    declaration: 'export interface NetworkReceipt {\n    readonly opId: NetworkOpId;\n    readonly revision: number;\n    readonly affectedIds: readonly string[];\n}',
+  },
+  {
+    name: 'NetworkRefusal',
+    declaration: 'export interface NetworkRefusal {\n    readonly ok: false;\n    readonly rejection: NetworkRejection;\n}',
+  },
+  {
+    name: 'NetworkRejection',
+    declaration: 'export interface NetworkRejection {\n    readonly reason: NetworkErrorReason;\n    readonly opId?: NetworkOpId;\n    readonly observedRevision?: number;\n    readonly retry: NetworkRetry;\n    readonly detail: string;\n}',
+  },
+  {
+    name: 'NetworkRetry',
+    declaration: 'export type NetworkRetry = \'never\' | \'refresh\' | \'reconnect\' | \'afterApproval\';',
+  },
+  {
+    name: 'NetworkRule',
+    declaration: 'export interface NetworkRule extends RuleSpec {\n    readonly issuer: NetworkNodeId;\n    readonly basis: RuleBasis;\n    readonly revokedAt?: number;\n}',
+  },
+  {
+    name: 'NetworkRuleId',
+    declaration: 'export type NetworkRuleId = Branded<\'NetworkRuleId\'>;',
+  },
+  {
+    name: 'NetworkTopologyRequest',
+    declaration: 'export interface NetworkTopologyRequest extends NetworkProofRequest {\n    readonly subtree?: string;\n    readonly atRevision?: number;\n}',
+  },
+  {
+    name: 'NetworkTopologyView',
+    declaration: 'export interface NetworkTopologyView extends TopologyView {\n    readonly recovery?: RecoveryState;\n}',
+  },
+  {
+    name: 'NodeBinding',
+    declaration: 'export interface NodeBinding {\n    readonly networkId: NetworkId;\n    readonly rootId: NetworkNodeId;\n    readonly rootKey: string;\n    readonly hostAccountId: HostAccountId;\n}',
+  },
+  {
+    name: 'NodeLife',
+    declaration: 'export type NodeLife = \'live\' | \'destroyed\';',
+  },
+  {
     name: 'NotificationEnvelope',
     declaration: 'export type NotificationEnvelope<K extends NotificationEventType = NotificationEventType> = {\n    [P in K]: {\n        specVersion: 1;\n        eventId: NotificationEventId;\n        type: P;\n        occurredAt: string;\n        subject: NotificationSubject;\n        data: NotificationEventMap[P];\n    };\n}[K];',
   },
@@ -7135,6 +7489,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'OwnerView',
     declaration: 'export interface OwnerView {\n    key: string;\n    platform: string;\n    userId: string;\n    displayName?: string;\n    pairedAt: number;\n}',
+  },
+  {
+    name: 'ParentDeath',
+    declaration: 'export type ParentDeath = \'survive\' | \'cascade\' | \'detach\';',
+  },
+  {
+    name: 'ParentEdge',
+    declaration: 'export interface ParentEdge {\n    readonly edgeId: NetworkEdgeId;\n    readonly parentId: NetworkNodeId;\n    readonly childId: NetworkNodeId;\n    readonly kind: EdgeKind;\n    readonly parentDeath: ParentDeath;\n    readonly evidence: EdgeEvidence;\n    readonly state: EdgeState;\n    readonly endedAt?: number;\n}',
   },
   {
     name: 'PeerAdminView',
@@ -7517,6 +7879,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ReconnectConfig {\n    enabled?: boolean;\n    initialDelayMs?: number;\n    maxDelayMs?: number;\n    maxAttempts?: number;\n}',
   },
   {
+    name: 'RecoveryState',
+    declaration: 'export interface RecoveryState {\n    readonly reason: \'STATE_CORRUPT\' | \'WATERMARK_BEHIND\';\n    readonly detail: string;\n}',
+  },
+  {
     name: 'RedactedSecret',
     declaration: 'export interface RedactedSecret {\n    path: string[];\n    set: boolean;\n}',
   },
@@ -7599,6 +7965,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ReplayEnvelope',
     declaration: 'export interface ReplayEnvelope {\n    response: unknown;\n    blocks?: readonly unknown[];\n}',
+  },
+  {
+    name: 'RequestApproval',
+    declaration: 'export interface RequestApproval {\n    readonly approverId: NetworkNodeId;\n    readonly expiresAt: number;\n    readonly signature: string;\n}',
   },
   {
     name: 'RequestContext',
@@ -7717,6 +8087,26 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type RpcResult<T> = {\n    ok: true;\n    value: T;\n} | {\n    ok: false;\n    error: RpcError;\n};',
   },
   {
+    name: 'RuleBasis',
+    declaration: 'export type RuleBasis = NetworkRuleId | \'root\';',
+  },
+  {
+    name: 'RuleLimits',
+    declaration: 'export interface RuleLimits {\n    readonly maxChildren?: number;\n}',
+  },
+  {
+    name: 'RuleMode',
+    declaration: 'export type RuleMode = \'delegated\' | \'individual\';',
+  },
+  {
+    name: 'RuleScope',
+    declaration: 'export interface RuleScope {\n    readonly actions: readonly NetworkAction[];\n    readonly targets: readonly ScopeTarget[];\n}',
+  },
+  {
+    name: 'RuleSpec',
+    declaration: 'export interface RuleSpec {\n    readonly ruleId: NetworkRuleId;\n    readonly holder: NetworkNodeId;\n    readonly effect: \'allow\' | \'deny\';\n    readonly scope: RuleScope;\n    readonly mode: RuleMode;\n    readonly limits: RuleLimits;\n    readonly validUntil: number;\n    readonly redelegable: boolean;\n}',
+  },
+  {
     name: 'RunnerFailureRule',
     declaration: 'export interface RunnerFailureRule {\n    allowedExitCodes?: readonly number[];\n    fatalSignatures: readonly string[];\n    informationalLines?: readonly string[];\n}',
   },
@@ -7811,6 +8201,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ScopeKey',
     declaration: 'export type ScopeKey = object;',
+  },
+  {
+    name: 'ScopeTarget',
+    declaration: 'export type ScopeTarget = {\n    readonly kind: \'node\';\n    readonly id: NetworkNodeId;\n} | {\n    readonly kind: \'subtree\';\n    readonly id: NetworkNodeId;\n} | {\n    readonly kind: \'host\';\n    readonly id: HostAccountId;\n};',
   },
   {
     name: 'SearchFileMatches',
@@ -8331,6 +8725,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ShellTimeoutLimits',
     declaration: 'export interface ShellTimeoutLimits {\n    defaultMs: number;\n    maxMs: number;\n}',
+  },
+  {
+    name: 'SignedDecision',
+    declaration: 'export interface SignedDecision {\n    readonly decision: NetworkDecision;\n    readonly signature: string;\n}',
   },
   {
     name: 'SkillCandidate',
@@ -8975,6 +9373,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ToolSettledData',
     declaration: 'export interface ToolSettledData {\n    callId: CallId;\n    toolName: string;\n    turn: number;\n    step: number;\n    seq: number;\n    ok: boolean;\n    error?: NotificationErrorDetail;\n}',
+  },
+  {
+    name: 'TopologyView',
+    declaration: 'export interface TopologyView {\n    readonly networkId: NetworkId;\n    readonly asOfRevision: number;\n    readonly nodes: readonly NetworkNode[];\n    readonly edges: readonly ParentEdge[];\n    readonly admissions: readonly Admission[];\n    readonly rules: readonly NetworkRule[];\n}',
   },
   {
     name: 'TurnEndCancelCause',

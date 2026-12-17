@@ -43,6 +43,9 @@
     },
     {
       "path": "../../util/home-paths"
+    },
+    {
+      "path": "../../network/network-host-admission"
     }
   ]
 }

@@ -39,6 +39,7 @@ import type {} from '@deepseek-ai/dsh-hmr-coordination'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 
 export { acquireHomeOwnership } from './home-ownership.ts'
+export { admitBoot, assertGovernanceComposed, bindAdmission, GOVERNANCE_ROW, type BootAdmission, type BootAdmissionOptions } from './admission.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {

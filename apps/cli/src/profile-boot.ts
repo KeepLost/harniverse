@@ -26,9 +26,13 @@ import {
   installFailLoud,
   loadOptionalPatches,
   loadOverlayPatches,
+  admitBoot,
+  assertGovernanceComposed,
+  bindAdmission,
   loadProfile,
   PROFILE_PATCH_FILENAME,
   watchUserPatches,
+  type BootAdmission,
   type Profile,
 } from '@deepseek-ai/dsh-app-boot'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
@@ -192,6 +196,8 @@ function suppressShutdownError(ctx: Context, signal: AbortSignal, error: unknown
  * @returns the settled root context and the shutdown controller.
  */
 export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Context; shutdown: ProcessShutdown }> {
+  // The host admission provider decides this start before any lease is taken; a refused start never owns a home.
+  const admission = await admitBoot({ installAnchor: INSTALL_ANCHOR })
   const { homeOwnership } = loadProfile(NAME, options.profile, INSTALL_ANCHOR, undefined, { readOnly: true, userLayer: false })
   const homeOwner = homeOwnership === 'exclusive' ? await acquireHomeOwnership() : undefined
   let profileOwner: Awaited<ReturnType<typeof acquireHomeOwnership>>
@@ -222,12 +228,13 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
     await owner.release()
     throw error
   }
-  return runOwnedProfile(options, owner, disposeTransport, homeOwnership)
+  return runOwnedProfile(options, owner, disposeTransport, homeOwnership, admission)
 }
 
 async function runOwnedProfile(
   options: RunProfileOptions, owner: { release(): Promise<void> },
   disposeTransport: Awaited<ReturnType<typeof installOutboundTransport>>, homeOwnership: Profile['homeOwnership'],
+  admission: BootAdmission,
 ): Promise<{ ctx: Context; shutdown: ProcessShutdown }> {
   const app: { current?: Context } = {}
   const shutdown = createProcessShutdown(async () => {
@@ -263,6 +270,7 @@ async function runOwnedProfile(
 
   const start = async (): Promise<{ ctx: Context; shutdown: ProcessShutdown }> => {
     const composed = composeProfile(options.profile, options.patchFiles, homeOwnership)
+    assertGovernanceComposed(admission, new Set(composed.rows.keys()))
 
     // Publish the session-shell capability BEFORE the tree mounts: the agent
     // presets' shell tool rows read this flag in their `disabled` expressions
@@ -306,6 +314,7 @@ async function runOwnedProfile(
         args: options.args,
         exit: code => void shutdown.shutdown(code),
       })
+      bindAdmission(hostCtx, admission)
     }, homeOwnership === 'shared' ? pathToFileURL(INSTALL_ANCHOR).href : undefined, INSTALL_ANCHOR)
     app.current = ctx
     // A surface can dispose the whole tree while boot or this post-boot watcher

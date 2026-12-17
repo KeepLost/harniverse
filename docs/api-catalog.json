@@ -678,6 +678,7 @@
     "remote-host-failed",
     "chat-bot-failed",
     "peer-failed",
+    "network-failed",
     "workspace-unknown",
     "path-invalid",
     "not-found",

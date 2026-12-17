@@ -2490,6 +2490,416 @@
       "doc": "docs/subsystems/network.md",
       "symbol": "CanonicalValue",
       "source": "packages/network/network-governance/src/canonical.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkPermitId",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkLeaseId",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "SignedDecision",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "AuthorizationInput",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkPermit",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkLease",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "AuthorizationResult",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkReadProof",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "ChangePage",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "TopologyView",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkSigner",
+      "source": "packages/network/network-governance/src/token.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "ConsumeExpectation",
+      "source": "packages/network/network-governance/src/token.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "LeaseClock",
+      "source": "packages/network/network-governance/src/token.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "AckRecord",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "RecoveryState",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkRefusal",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkApplyResult",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkOperationResult",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkAckResult",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkApplyRequest",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkProofRequest",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkOperationRequest",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkTopologyRequest",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkChangesRequest",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkAckRequest",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkTopologyView",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkChangePage",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "AuthorityStatus",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "AuthorizeOptions",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NodeBinding",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "ConsumeRequest",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkId",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkNodeId",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkEdgeId",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkAdmissionId",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkRuleId",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkOpId",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "HostAccountId",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkAction",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "ScopeTarget",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "RuleBasis",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkRule",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkPermitId",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkLeaseId",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkNode",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "ParentEdge",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "Admission",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkEnvelope",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkDecision",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkRejection",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkReceipt",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "AuthorizationVerdict",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "SignedDecision",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "AuthorizationInput",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkPermit",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkLease",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "AuthorizationResult",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkReadProof",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "ChangePage",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "TopologyView",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "CanonicalValue",
+      "source": "packages/network/network-governance/src/canonical.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkSigner",
+      "source": "packages/network/network-governance/src/token.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "ConsumeExpectation",
+      "source": "packages/network/network-governance/src/token.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "LeaseClock",
+      "source": "packages/network/network-governance/src/token.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "AckRecord",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "RecoveryState",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkRefusal",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkApplyResult",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkOperationResult",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkAckResult",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkApplyRequest",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkProofRequest",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkOperationRequest",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkTopologyRequest",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkChangesRequest",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkAckRequest",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkTopologyView",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NetworkChangePage",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "AuthorityStatus",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "AuthorizeOptions",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "NodeBinding",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.zh.md",
+      "symbol": "ConsumeRequest",
+      "source": "packages/network/network-authority/src/types.ts"
     }
   ]
 }
