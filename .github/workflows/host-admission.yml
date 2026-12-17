@@ -60,4 +60,10 @@ jobs:
           if [ "$status" -ne 0 ]; then exit "$status"; fi
           # Every file must have RUN: a self-skip is a failure here, not a pass. sudo strips the
           # step's environment, so the plain-text flag rides on the command itself.
-          grep -qE 'Test Files[[:space:]]+3 passed \(3\)' <<<"$out"
+          summary=$(grep -E 'Test Files' <<<"$out" | tail -1)
+          passed=$(sed -E 's/.*Test Files[[:space:]]+([0-9]+) passed.*/\1/' <<<"$summary")
+          case "$passed" in ''|*[!0-9]*) passed=0 ;; esac
+          if [ "$passed" -lt 3 ] || grep -qE 'skipped|failed' <<<"$summary"; then
+            echo "::error::the account lane did not run every suite: $summary"
+            exit 1
+          fi
