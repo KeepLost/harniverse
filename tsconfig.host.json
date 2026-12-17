@@ -362,6 +362,7 @@
     { "path": "./packages/peer/tool-peer" },
     { "path": "./packages/peer/remote-peers" },
     { "path": "./packages/bundle/peer-app" },
+    { "path": "./packages/network/network-governance" },
     { "path": "./packages/bundle/chat-app" },
     { "path": "./packages/bundle/headless" },
     { "path": "./packages/bundle/web-app" },

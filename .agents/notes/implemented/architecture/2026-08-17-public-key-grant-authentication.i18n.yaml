@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-08-17-public-key-grant-authentication.md
-2026-08-17-public-key-grant-authentication.md: fe4a71e0608a15c65a3275e6fb496b95aabbeb78
-2026-08-17-public-key-grant-authentication.zh.md: 0192e756045014f5d0cd233deaec74ecd3702e87
+2026-08-17-public-key-grant-authentication.md: 7f40d921c3d5c9ee103b251b801dcc58cd378bc1
+2026-08-17-public-key-grant-authentication.zh.md: bb4d7d075b3b201674e529647ad24060179425fe

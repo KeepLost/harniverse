@@ -341,6 +341,9 @@ flowchart TD
   subgraph group_monitor["packages/monitor"]
     pkg_governor["governor"]
   end
+  subgraph group_network["packages/network"]
+    pkg_network_governance["network-governance"]
+  end
   subgraph group_peer["packages/peer"]
     pkg_peer_client["peer-client"]
     pkg_peer_host["peer-host"]
@@ -555,6 +558,9 @@ flowchart TD
   pkg_host_plugin_inventory --> pkg_invariants
   pkg_host_plugin_inventory --> pkg_plugin_diagnostics
   pkg_host_plugin_inventory --> pkg_typert_protocol
+  pkg_network_governance --> pkg_brand
+  pkg_network_governance --> pkg_invariants
+  pkg_network_governance --> pkg_peer_protocol
   pkg_peer_client --> pkg_invariants
   pkg_peer_client --> pkg_remote_hosts_ssh
   pkg_settings --> pkg_brand
@@ -2483,6 +2489,7 @@ flowchart TD
 | [`credentials`](../packages/credentials/credentials) | `credentials` | [`brand`](../packages/util/brand), [`invariants`](../packages/runtime-diagnostics/invariants) |
 | [`host-frontend-static`](../packages/host/frontend-static) | `host` | [`host-webserver`](../packages/host/webserver), [`invariants`](../packages/runtime-diagnostics/invariants) |
 | [`host-plugin-inventory`](../packages/host/plugin-inventory) | `host` | [`brand`](../packages/util/brand), [`invariants`](../packages/runtime-diagnostics/invariants), [`plugin-diagnostics`](../packages/runtime-diagnostics/plugin-diagnostics), [`typert-protocol`](../packages/typert/protocol) |
+| [`network-governance`](../packages/network/network-governance) | `network` | [`brand`](../packages/util/brand), [`invariants`](../packages/runtime-diagnostics/invariants), [`peer-protocol`](../packages/peer/peer-protocol) |
 | [`peer-client`](../packages/peer/peer-client) | `peer` | [`invariants`](../packages/runtime-diagnostics/invariants), [`remote-hosts-ssh`](../packages/ssh/remote-hosts-ssh) |
 | [`settings`](../packages/settings/settings) | `settings` | [`brand`](../packages/util/brand), [`invariants`](../packages/runtime-diagnostics/invariants) |
 | [`speech-openai`](../packages/speech/speech-openai) | `speech` | [`invariants`](../packages/runtime-diagnostics/invariants), [`speech`](../packages/speech/speech) |

@@ -48,3 +48,7 @@ Fail-closed 规则:每个 `peer/*` Remote 都要求 `harniverse.peer`;VM 执行�
 ## 后果
 
 Grant 类别映射、能力词表、typert 装载器列表、desktop Grant 校验器与覆盖 lane 各自新增了配对条目;未来每个新能力或 enrollment 类别都必须同步这五处镜像。hello 记录信任"邀请持有 + 注册表名字唯一性"而非密码学调用方绑定——今天的 Remote 边界表达不了它;委派与消息 Remote 在下一个里程碑交付其 durable 发件箱之前保持不挂载。
+
+## 相关
+
+[实例网络提案](../../proposed/architecture/2026-12-16-instance-network-authority-and-gating.md)是本 Note 留待的后续里程碑：它在 peer 各面上叠加准入决定，并用带签名的命令绑定调用者，而不再等待 principal 可见。

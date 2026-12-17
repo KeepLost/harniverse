@@ -2285,6 +2285,211 @@
       "doc": "docs/subsystems/peer.md",
       "symbol": "PeerTransport",
       "source": "packages/peer/peer-protocol/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkId",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkNodeId",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkEdgeId",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkAdmissionId",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkRuleId",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkOpId",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "HostAccountId",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "Network",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NodeLife",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkNode",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "EdgeKind",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "ParentDeath",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "EdgeState",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "EdgeEvidence",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "ParentEdge",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "Admission",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkAction",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "ScopeTarget",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "RuleScope",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "RuleMode",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "RuleLimits",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "RuleBasis",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "RuleSpec",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkRule",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "ApprovalRole",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "ApprovalProof",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkOperation",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkCommand",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkEnvelope",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "AdmissionChange",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "DecisionDelta",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkDecision",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkState",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkRetry",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkErrorReason",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkRejection",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkReceipt",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkOutcome",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "AuthorizationRequest",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "AuthorizationVerdict",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "CanonicalValue",
+      "source": "packages/network/network-governance/src/canonical.ts"
     }
   ]
 }
