@@ -26,6 +26,7 @@ describe('host-issued proofs', () => {
       opId: brandString<NetworkOpId>('00000000-0000-4000-8000-000000000001'),
       actorId: parent.nodeId,
       parentKey: parent.publicKey,
+      rootId: admission.nodeId,
       rootKey: admission.publicKey,
       commandDigest: 'AAAA',
       childId: child.nodeId,

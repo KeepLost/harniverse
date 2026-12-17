@@ -13,6 +13,7 @@ function reordered(value: NetworkCommand): NetworkCommand {
     opId: value.opId,
     networkId: value.networkId,
     v: 1,
+    initiation: value.initiation,
   }
 }
 

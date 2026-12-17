@@ -6,20 +6,26 @@ import {
   NetworkError,
   approvalMessage,
   commandMessage,
+  commandDigest,
   createNetwork,
+  hostOf,
   openAdmissionOf,
+  reservationMessage,
   revisionOf,
   signMessage,
   type Admission,
   type AdmissionOperation,
   type ChangeModeOperation,
   type ApprovalProof,
+  type AccountException,
   type ApprovalRole,
   type BirthOperation,
   type DelegateOperation,
   type DestroyOperation,
   type DetachOperation,
   type HostAccountId,
+  type HostReservation,
+  type Initiation,
   type JoinOperation,
   type NetworkAction,
   type NetworkAdmissionId,
@@ -36,6 +42,7 @@ import {
   type NetworkState,
   type ParentEdge,
   type ReadmitOperation,
+  type ReservationTicket,
   type RuleBasis,
   type RuleLimits,
   type RuleMode,
@@ -61,6 +68,8 @@ export interface CommandInit {
   readonly expectedRevision?: number
   readonly audience?: NetworkId
   readonly actorId?: NetworkNodeId
+  /** Defaults to a local caller outside any agent run. */
+  readonly initiation?: Initiation
 }
 
 /** Fresh identifiers of each branded kind. */
@@ -77,24 +86,55 @@ export function host(): HostAccountId {
   return brandString<HostAccountId>(`uid:${String(hostCounter)}`)
 }
 
+/** Every identity this process minted, so a tree's root can still sign after a test kept only the state. */
+const keys = new Map<NetworkNodeId, Identity>()
+
 /** Mint one instance identity. */
 export function identity(): Identity {
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
-  return {
+  const minted: Identity = {
     nodeId: brandString<NetworkNodeId>(randomUUID()),
     publicKey: publicKey.export({ type: 'spki', format: 'der' }).toString('base64url'),
     privateKeyPem: privateKey.export({ type: 'pkcs8', format: 'pem' }),
   }
+  keys.set(minted.nodeId, minted)
+  return minted
 }
 
-/** One network whose root is the given identity. */
+/** The account every birth names unless a test says otherwise, so one registered host serves a whole tree. */
+export const BIRTH_ACCOUNT = brandString<HostAccountId>('uid:9000')
+
+let admission: Identity | undefined
+
+/** The host admission service whose key every tree registers at creation and whose signature every reservation ticket carries. */
+export function admissionHost(): Identity {
+  return admission ??= identity()
+}
+
+/** Sign one reservation as the harness host service does. */
+export function ticket(reservation: HostReservation): ReservationTicket {
+  return { reservation, signature: signMessage(admissionHost().privateKeyPem, reservationMessage(reservation)) }
+}
+
+/** One network whose root is the given identity; its owner registered the default birth account's host service at creation. */
 export function network(root: Identity): NetworkState {
   return createNetwork({
     networkId: brandString<NetworkId>(randomUUID()),
     rootId: root.nodeId,
     rootKey: root.publicKey,
     hostAccountId: host(),
+    hosts: [{ hostAccountId: BIRTH_ACCOUNT, hostKey: admissionHost().publicKey }],
   })
+}
+
+/** Register the harness host service for one more account; the root signs one `host.bind` decision. */
+export function withHost(state: NetworkState, hostAccountId: HostAccountId): NetworkState {
+  const root = keys.get(state.network.rootId)
+  if (root === undefined) throw new Error('this tree lost the identity of its root')
+  const binding = command(state, root, { type: 'host.bind', hostAccountId, hostKey: admissionHost().publicKey })
+  const outcome = applyNetworkCommand(state, signed(root, binding), NOW)
+  if (!outcome.ok) throw new Error(outcome.rejection.detail)
+  return outcome.state
 }
 
 /** Author one command against the state's current revision. */
@@ -106,18 +146,50 @@ export function command(state: NetworkState, actor: Identity, operation: Network
     expectedRevision: init.expectedRevision ?? revisionOf(state),
     actorId: init.actorId ?? actor.nodeId,
     audience: init.audience ?? state.network.networkId,
+    initiation: init.initiation ?? { entry: 'caller' },
     operation,
   }
 }
 
-/** Sign one command with the actor's identity key. */
-export function signed(actor: Identity, value: NetworkCommand): NetworkEnvelope {
-  return { command: value, proof: { signature: signMessage(actor.privateKeyPem, commandMessage(value)) } }
+/** The harness host's reservation of the account one birth names, binding exactly that command. */
+export function reservation(state: NetworkState, value: NetworkCommand, op: BirthOperation): ReservationTicket {
+  const keyOf = (nodeId: NetworkNodeId): string => {
+    const node = state.nodes.find(entry => entry.nodeId === nodeId)
+    if (node === undefined) throw new Error('no registered identity carries this key')
+    return node.identityKey
+  }
+  return ticket({
+    reservationId: randomUUID(),
+    networkId: state.network.networkId,
+    opId: value.opId,
+    actorId: value.actorId,
+    parentKey: keyOf(op.parent),
+    rootId: state.network.rootId,
+    rootKey: keyOf(state.network.rootId),
+    commandDigest: commandDigest(value),
+    childId: op.child,
+    childKey: op.childKey,
+    hostAccountId: op.hostAccountId,
+    canonicalHome: '/srv/agents/managed',
+    runningSetDigest: 'AAAA',
+    hostGeneration: 'boot-1',
+    expiresAt: LATER,
+  })
 }
 
-/** Author, sign, and submit one operation in a single step. */
+/** Sign one command with the actor's identity key, beside the host reservation a birth carries. */
+export function signed(actor: Identity, value: NetworkCommand, reserved?: ReservationTicket): NetworkEnvelope {
+  const proof = { signature: signMessage(actor.privateKeyPem, commandMessage(value)) }
+  return reserved === undefined ? { command: value, proof } : { command: value, proof, reservation: reserved }
+}
+
+/** Author, sign, and submit one operation in a single step; a birth carries its account's reservation. */
 export function send(state: NetworkState, actor: Identity, operation: NetworkOperation, init: CommandInit = {}): NetworkOutcome {
-  return applyNetworkCommand(state, signed(actor, command(state, actor, operation, init)), NOW)
+  // A birth on an account the owner did not register at creation registers the harness host first.
+  const base = operation.type === 'child.create' && hostOf(state, operation.hostAccountId) === undefined ? withHost(state, operation.hostAccountId) : state
+  const value = command(base, actor, operation, init)
+  const reserved = operation.type === 'child.create' ? reservation(base, value, operation) : undefined
+  return applyNetworkCommand(base, signed(actor, value, reserved), NOW)
 }
 
 /** The state after a successful submission; throws naming the rejection otherwise. */
@@ -180,6 +252,7 @@ export interface BirthInit {
   readonly basis?: RuleBasis
   readonly approvals?: readonly ApprovalProof[]
   readonly hostAccountId?: HostAccountId
+  readonly freeExceptions?: readonly AccountException[]
   readonly edgeId?: NetworkEdgeId
   readonly admissionId?: NetworkAdmissionId
 }
@@ -193,10 +266,11 @@ export function birth(parent: NetworkNodeId, child: Identity, init: BirthInit = 
     parent,
     child: child.nodeId,
     childKey: child.publicKey,
-    hostAccountId: init.hostAccountId ?? host(),
+    hostAccountId: init.hostAccountId ?? BIRTH_ACCOUNT,
     parentDeath: init.parentDeath ?? 'survive',
     basis: init.basis ?? 'root',
     approvals: [...init.approvals ?? []],
+    freeExceptions: [...init.freeExceptions ?? []],
   }
 }
 
@@ -215,6 +289,7 @@ export function create(
 export interface JoinInit {
   readonly basis?: RuleBasis
   readonly approvals?: readonly ApprovalProof[]
+  readonly freeExceptions?: readonly AccountException[]
 }
 
 /** A `child.join` operation whose consent comes from the endpoint opposite `actor`. */
@@ -234,6 +309,7 @@ export function join(state: NetworkState, actor: Identity, parent: Identity, chi
     basis,
     consent: { approverId: other.nodeId, role: consentRole, expiresAt: LATER, signature: '' },
     approvals: [],
+    freeExceptions: [...init.freeExceptions ?? []],
   }
   return { ...draft, consent: approve(other, state, draft, consentRole), approvals: [...init.approvals ?? []] }
 }
@@ -352,7 +428,7 @@ export function failure(body: () => unknown): NetworkError {
   throw new Error('expected a NetworkError')
 }
 
-/** One tree exercising every delta kind; twelve decisions stand. The seed carries the root, so no delta kind creates a lone node. */
+/** One tree exercising every delta kind; fourteen decisions stand. The seed carries the root, so no delta kind creates a lone node. */
 export function fullTree(): NetworkState {
   const { root, a, state: granted, ruleId } = delegated({ redelegable: true })
   const underA = create(granted, a, identity(), { basis: ruleId })
@@ -384,5 +460,7 @@ export function fullTree(): NetworkState {
   const approvedChild = identity()
   const proposal = birth(a.nodeId, approvedChild, { basis: mode.rule.ruleId })
   const approved = perform(changed.state, a, { ...proposal, approvals: [approve(root, changed.state, proposal)] })
-  return perform(approved.state, root, { type: 'rule.revoke', ruleId, reason: 'retired' }).state
+  const elsewhere = perform(approved.state, root, { type: 'host.bind', hostAccountId: brandString<HostAccountId>('uid:4242'), hostKey: admissionHost().publicKey })
+  const sealed = perform(elsewhere.state, a, { type: 'op.abort', reason: 'cancelled' })
+  return perform(sealed.state, root, { type: 'rule.revoke', ruleId, reason: 'retired' }).state
 }

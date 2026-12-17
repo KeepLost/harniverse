@@ -17,6 +17,38 @@ export type NetworkOpId = Branded<'NetworkOpId'>
 /** Kernel-provided OS account identifier of a host slot, such as `uid:1000` or a Windows SID. */
 export type HostAccountId = Branded<'HostAccountId'>
 
+/** A free instance an approval keeps running under an account it reserves or places; the host binds it to a live launch. */
+export interface AccountException {
+  readonly instanceId: NetworkNodeId
+  /** Base64url DER SubjectPublicKeyInfo of the instance's P-256 key. */
+  readonly identityKey: string
+  /** Canonical home the free instance runs under. */
+  readonly canonicalHome: string
+  /** The host's id of the live launch. */
+  readonly launchId: string
+}
+
+/** How a command entered its signing instance and where that instance's own session log stood at signing. */
+export interface Initiation {
+  /** `session` is the instance's own agent run; `caller` a local caller outside any run. */
+  readonly entry: 'session' | 'caller'
+  /** `session`: the run's session and the log position at signing; a reader reconstructs the run's inputs from there. */
+  readonly session?: { readonly id: string; readonly seq: number }
+}
+
+/** The public key of one account's host admission service, which the root verifies reservation tickets against. */
+export interface HostKey {
+  readonly hostAccountId: HostAccountId
+  /** Base64url DER SubjectPublicKeyInfo of the host service's P-256 key. */
+  readonly hostKey: string
+}
+
+/** A host key the network honors: one its owner registered at creation, or one a `host.bind` decision bound later. */
+export interface HostBinding extends HostKey {
+  /** Revision of the `host.bind` decision; zero for a key registered at creation. */
+  readonly boundRevision: number
+}
+
 /** Closed vocabulary of gated network actions; a rule names the subset it covers. */
 export type NetworkAction =
   | 'child.create'
@@ -80,10 +112,12 @@ export interface NetworkRule extends RuleSpec {
   readonly revokedAt?: number
 }
 
-/** The governed tree; the root identity never transfers. */
+/** The governed tree; the root identity never transfers and the host keys its owner registered at creation stay its seed. */
 export interface Network {
   readonly networkId: NetworkId
   readonly rootId: NetworkNodeId
+  /** Host admission services the owner registered when the network was created; a later binding is a decision. */
+  readonly hosts: readonly HostKey[]
 }
 
 /** `destroyed` is a tombstone: the id is never born twice and never joins again. */
@@ -172,6 +206,8 @@ export type NetworkOperation =
     readonly parentDeath: 'survive' | 'cascade'
     readonly basis: RuleBasis
     readonly approvals: readonly ApprovalProof[]
+    /** Free instances the same approval keeps running under the account; the host checks them when it reserves. */
+    readonly freeExceptions: readonly AccountException[]
   }
   | {
     readonly type: 'child.join'
@@ -187,7 +223,11 @@ export type NetworkOperation =
     /** The endpoint that did not sign the command consents here. */
     readonly consent: ApprovalProof
     readonly approvals: readonly ApprovalProof[]
+    /** Free instances the same approval keeps running under the joining identity's account. */
+    readonly freeExceptions: readonly AccountException[]
   }
+  | { readonly type: 'host.bind'; readonly hostAccountId: HostAccountId; readonly hostKey: string }
+  | { readonly type: 'op.abort'; readonly reason: string }
   | { readonly type: 'rule.delegate'; readonly rule: RuleSpec; readonly basis: RuleBasis }
   | { readonly type: 'rule.revoke'; readonly ruleId: NetworkRuleId; readonly reason: string }
   | { readonly type: 'admission.withdraw'; readonly admissionId: NetworkAdmissionId; readonly reason: string }
@@ -231,6 +271,10 @@ export type ReadmitOperation = Extract<NetworkOperation, { readonly type: 'admis
 export type DetachOperation = Extract<NetworkOperation, { readonly type: 'edge.detach' }>
 /** The `node.destroy` operation. */
 export type DestroyOperation = Extract<NetworkOperation, { readonly type: 'node.destroy' }>
+/** The `host.bind` operation. */
+export type HostBindOperation = Extract<NetworkOperation, { readonly type: 'host.bind' }>
+/** The `op.abort` operation. */
+export type AbortOperation = Extract<NetworkOperation, { readonly type: 'op.abort' }>
 
 /** The operations that open an admission and therefore carry signatures over their proposal. */
 export type AdmissionOperation = BirthOperation | JoinOperation | ReadmitOperation
@@ -245,13 +289,17 @@ export interface NetworkCommand {
   readonly actorId: NetworkNodeId
   /** The network the author declares as recipient. */
   readonly audience: NetworkId
+  /** How this command entered the signing instance; taken from the trusted entry, never from the caller. */
+  readonly initiation: Initiation
   readonly operation: NetworkOperation
 }
 
-/** Wire form of one submission: the command plus the actor's detached signature. */
+/** Wire form of one submission: the command plus the actor's detached signature, and a birth's host reservation. */
 export interface NetworkEnvelope {
   readonly command: NetworkCommand
   readonly proof: { readonly signature: string }
+  /** A birth carries the host's reservation of the account slot; it binds the command's digest from outside the command. */
+  readonly reservation?: ReservationTicket
 }
 
 /** Before and after of one admission whose decider changed. */
@@ -268,6 +316,10 @@ export type DecisionDelta =
     readonly admission: Admission
     /** The identity this decision registered: every birth, and a join whose child was unknown. */
     readonly node?: NetworkNode
+    /** The free instances the same approval kept running; absent for a re-admission. */
+    readonly exceptions?: readonly AccountException[]
+    /** The host reservation a birth was committed against. */
+    readonly reservation?: { readonly reservationId: string; readonly hostGeneration: string }
   }
   | { readonly kind: 'admission.closed'; readonly admission: Admission }
   | {
@@ -278,6 +330,9 @@ export type DecisionDelta =
   | { readonly kind: 'rule.issued'; readonly rule: NetworkRule }
   | { readonly kind: 'rule.revoked'; readonly rule: NetworkRule }
   | { readonly kind: 'edge.ended'; readonly edge: ParentEdge; readonly admissions: readonly Admission[] }
+  | { readonly kind: 'host.bound'; readonly host: HostBinding }
+  /** The record that seals one operation id: nothing may commit under it afterwards. */
+  | { readonly kind: 'op.aborted'; readonly opId: NetworkOpId }
   | {
     readonly kind: 'node.destroyed'
     readonly nodes: readonly NetworkNode[]
@@ -290,10 +345,14 @@ export interface NetworkDecision {
   readonly networkId: NetworkId
   /** One-based position in the history. */
   readonly revision: number
+  /** Unix milliseconds by the root's clock when the record became durable; a fact for audit, never an order. */
+  readonly committedAt: number
   readonly opId: NetworkOpId
   /** Digest of the exact command bytes this decision committed. */
   readonly commandDigest: string
   readonly actor: NetworkNodeId
+  /** How the committed command entered its signing instance; it is part of the signed command. */
+  readonly initiation: Initiation
   readonly operation: NetworkOperationName
   /** Id of the primary object the decision touched. */
   readonly subject: string
@@ -315,6 +374,8 @@ export interface NetworkState {
   readonly edges: readonly ParentEdge[]
   readonly admissions: readonly Admission[]
   readonly rules: readonly NetworkRule[]
+  /** Host admission services whose reservation tickets the root honors, by account. */
+  readonly hosts: readonly HostBinding[]
   readonly decisions: readonly NetworkDecision[]
 }
 
@@ -422,6 +483,8 @@ export interface HostReservation {
   readonly actorId: NetworkNodeId
   /** Base64url DER SubjectPublicKeyInfo of the submitting parent's key. */
   readonly parentKey: string
+  /** The network's root identity. */
+  readonly rootId: NetworkNodeId
   /** Base64url DER SubjectPublicKeyInfo of the network's root. */
   readonly rootKey: string
   /** Digest of the exact command the reservation covers. */

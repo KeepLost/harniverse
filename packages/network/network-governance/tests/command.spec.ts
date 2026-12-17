@@ -7,9 +7,10 @@ import {
   type DestroyOperation,
   type NetworkCommand,
   type NetworkOperation,
+  type ReservationTicket,
   type RuleSpec,
 } from '../src/index.ts'
-import { NOW, birth, command, grant, identity, join, network, newRuleId, no, ok, send, signed } from './harness.ts'
+import { NOW, birth, command, grant, identity, join, network, newRuleId, no, ok, reservation, send, signed } from './harness.ts'
 
 type Path = readonly string[]
 
@@ -120,16 +121,19 @@ describe('wire parsing', () => {
 })
 
 describe('replay and revision', () => {
-  const resubmit = (root: ReturnType<typeof identity>, state: ReturnType<typeof network>, value: ReturnType<typeof command>) =>
-    applyNetworkCommand(state, signed(root, value), NOW)
+  const resubmit = (
+    root: ReturnType<typeof identity>, state: ReturnType<typeof network>, value: ReturnType<typeof command>, reserved: ReservationTicket,
+  ) => applyNetworkCommand(state, signed(root, value, reserved), NOW)
 
   it('returns the original receipt for an identical resubmission', () => {
     const root = identity()
     const state = network(root)
-    const value = command(state, root, birth(root.nodeId, identity()))
-    const first = resubmit(root, state, value)
+    const op = birth(root.nodeId, identity())
+    const value = command(state, root, op)
+    const reserved = reservation(state, value, op)
+    const first = resubmit(root, state, value, reserved)
     if (!first.ok) throw new Error(first.rejection.detail)
-    const second = resubmit(root, first.state, value)
+    const second = resubmit(root, first.state, value, reserved)
     expect(second).toMatchObject({ ok: true, replayed: true, receipt: first.receipt })
     if (!second.ok) throw new Error(second.rejection.detail)
     expect(second.state.decisions).toHaveLength(revisionOf(first.state))

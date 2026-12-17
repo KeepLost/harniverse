@@ -66,6 +66,9 @@ export function decisionVisibleTo(state: NetworkState, domain: ReadDomain, decis
     case 'rule.issued':
     case 'rule.revoked': return ruleVisibleTo(domain, delta.rule)
     case 'edge.ended': return domain.members.has(delta.edge.parentId) || domain.members.has(delta.edge.childId)
+    // A binding or a sealed operation id reaches its recipients only.
+    case 'host.bound':
+    case 'op.aborted': return false
     default: {
       return delta.nodes.some(node => domain.members.has(node.nodeId))
         || delta.edges.some(edge => domain.members.has(edge.parentId) || domain.members.has(edge.childId))

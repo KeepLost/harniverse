@@ -5,8 +5,8 @@ import { create, failure, fullTree, identity, join, network, ok, send, type Iden
 describe('folding committed records', () => {
   it('rebuilds every projection and the history itself from the records alone', () => {
     const state = fullTree()
-    expect(revisionOf(state)).toBe(12)
-    expect(new Set(state.decisions.map(decision => decision.delta.kind)).size).toBe(7)
+    expect(revisionOf(state)).toBe(14)
+    expect(new Set(state.decisions.map(decision => decision.delta.kind)).size).toBe(9)
     expect(foldDecisions(seedOf(state), state.decisions)).toEqual(state)
   })
 
