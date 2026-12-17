@@ -17,7 +17,7 @@ Host account admission: the registry that holds each OS account's governed slot,
 | `release` | Clears the slot on a root-signed decision that ended the relation or destroyed the identity. | `INVALID_PROOF` |
 | `watermark` / `observe` | Reads, or advances, the highest revision the host has seen; never backwards. | `INVALID_REQUEST` |
 
-A free-start ticket binds the challenge, the account, the home, and the instance; the boot must present the very identity the ticket names, and the challenge is redeemed once. A launch the host can no longer verify — a start identity it cannot read, or a pid that now belongs to another process — never counts as alive.
+A free-start ticket binds the challenge, the account, the home, and the instance; the boot must present the very identity the ticket names, and the challenge is redeemed once. A launch the host can no longer verify — a start identity it cannot read, or a pid that now belongs to another process — never counts as alive. The service records every home as the kernel names it, whichever way a caller spelled it, so a directory alias is never a second home; a ticket is signed content that the host does not rewrite, so its issuer names the home exactly as a boot reports it. The start identity is the process start time: read from the proc filesystem on Linux and from `ps` on macOS; a platform with neither has no enforcement backend either, so it holds no governed account.
 
 ## The service
 
@@ -40,7 +40,7 @@ From the repository root:
 node_modules/.bin/vitest run packages/network/network-host-admission
 ```
 
-The account lane runs the same suite as root with `DSH_REQUIRE_ACCOUNT_LANE=1`; it spawns real processes under two unprivileged uids.
+The account lane runs the same suite as root with `DSH_REQUIRE_ACCOUNT_LANE=1`; it spawns real processes under two unprivileged uids. The two socket suites need a directory an account can own, so they run on Linux and macOS only; the pure registry suite runs on every lane, and the Linux coverage lane holds the other files to the full bar.
 
 ## Model Experience
 

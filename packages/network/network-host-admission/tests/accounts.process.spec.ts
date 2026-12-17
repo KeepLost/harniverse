@@ -4,7 +4,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { copyFileSync } from 'node:fs'
-import { chmod, mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -12,6 +12,7 @@ import type { HostAccountId, NetworkId, NetworkNodeId } from '@deepseek-ai/dsh-n
 import { writeInstanceIdentity } from '@deepseek-ai/dsh-peer-protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import { identity } from '../../network-governance/tests/harness.ts'
+import { startRequest } from '../src/admit.ts'
 import { runHostAdmission, type HostDaemon } from '../src/daemon.ts'
 import { HostClient, socketPath } from '../src/protocol.ts'
 import type { Placeholder, StartVerdict } from '../src/types.ts'
@@ -153,7 +154,7 @@ describe.skipIf(!canSwitch)('two OS accounts against the host admission service'
       canonicalHome: managed, parentId: brandString<NetworkNodeId>('11111111-2222-4333-8444-666666666666'), parentKey: who.publicKey, rootKey: who.publicKey, since: 0,
     }
     const placed = await client.call('host.prepareJoin', { placeholder, expectedLaunches: [], freeExceptions: [] }) as Placeholder
-    expect(placed.canonicalHome).toBe(managed)
+    expect(placed.canonicalHome).toBe(await realpath(managed))
     const verdict = (answer: Record<string, unknown>) => answer as unknown as StartVerdict | { rejection: { reason: string } }
     const speak = (id: number, params: unknown) => asUid(node, MANAGED, socket(MANAGED), { id, method: 'host.start', params }).answer
     expect((verdict(await speak(1, startOf(managed, who))) as StartVerdict).kind).toBe('managed')
@@ -177,7 +178,7 @@ describe.skipIf(!canSwitch)('two OS accounts against the host admission service'
     await expect(place()).rejects.toMatchObject({ rejection: { reason: 'HOST_STATE_CHANGED' } })
     await Promise.all(held.map(child => child.exited))
     // Once they are gone the join wins, and every later start of that account loses.
-    expect((await place() as Placeholder).canonicalHome).toBe(join(directory, 'slot'))
+    expect((await place() as Placeholder).canonicalHome).toBe((await startRequest(join(directory, 'slot'))).canonicalHome)
     expect(await asUid(node, FREE, socket(FREE), { id: 1, method: 'host.start', params: startOf(join(directory, 'three')) }).answer).toMatchObject({ rejection: { reason: 'FREE_INSTANCE_CONFLICT' } })
   }, 20_000)
 })

@@ -3,7 +3,7 @@
  * and the execution domain.
  */
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 import { connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -130,7 +130,7 @@ describe('the host service over its socket', () => {
     expect(admitted.verdict.kind).toBe('free')
     const running = await client.call('host.running', {}) as Array<{ instanceId?: string; identityKey?: string; canonicalHome: string; kind: string }>
     expect(running).toHaveLength(1)
-    expect(running[0]).toMatchObject({ kind: 'free', instanceId: who.nodeId, identityKey: who.publicKey, canonicalHome: home })
+    expect(running[0]).toMatchObject({ kind: 'free', instanceId: who.nodeId, identityKey: who.publicKey, canonicalHome: await realpath(home) })
     const bare = join(directory, 'home-b')
     await mkdir(bare, { recursive: true })
     await admitStart({ home: bare, registration })
@@ -142,7 +142,7 @@ describe('the host service over its socket', () => {
     expect(isAlive({ pid: process.pid, bootNonce: 'n' })).toBe(false)
     const status = await client.call('host.status', {}) as { launches: Array<{ canonicalHome: string }> }
     expect(status.launches).toHaveLength(1)
-    expect(status.launches[0]?.canonicalHome).toBe(bare)
+    expect(status.launches[0]?.canonicalHome).toBe(await realpath(bare))
     expect(socketDirName('uid:1000')).toBe('uid_1000')
   })
 
@@ -228,19 +228,19 @@ describe('a governed account', () => {
     const managed = await homeWith(join(directory, 'managed'), who)
     const placeholder = slot(who, managed, account)
     const placed = await client.call('host.prepareJoin', { placeholder, expectedLaunches: [], freeExceptions: [] }) as Placeholder
-    expect(placed).toEqual({ ...placeholder, since: placed.since })
+    expect(placed).toEqual({ ...placeholder, canonicalHome: await realpath(managed), since: placed.since })
     expect(typeof placed.since).toBe('number')
     const admitted = await admitStart({ home: managed, registration })
     if (admitted.kind !== 'admitted' || admitted.verdict.kind !== 'managed') throw new Error('expected a managed start')
     expect(admitted.verdict.placeholder).toEqual(placed)
     expect(admitted.verdict.executionDomain.readOnly).toEqual(expect.arrayContaining([...SYSTEM_GRANTS]))
-    expect(admitted.verdict.executionDomain.readWrite).toEqual([managed, '/dev/null'])
+    expect(admitted.verdict.executionDomain.readWrite).toEqual([await realpath(managed), '/dev/null'])
     const withOrigin = await admitStart({ home: managed, registration, process: { node: process.execPath, anchor: join(directory, 'install'), directory: join(directory, 'work') } })
     if (withOrigin.kind !== 'admitted' || withOrigin.verdict.kind !== 'managed') throw new Error('expected a managed start')
     expect(withOrigin.verdict.executionDomain).toEqual({
       kind: 'landlock',
       readOnly: [...SYSTEM_GRANTS, process.execPath.replace(/\/[^/]+$/u, ''), join(directory, 'install')],
-      readWrite: [managed, join(directory, 'work'), '/dev/null'],
+      readWrite: [await realpath(managed), join(directory, 'work'), '/dev/null'],
     })
     const alias = join(directory, 'alias')
     await symlink(managed, alias)
@@ -270,13 +270,15 @@ describe('a governed account', () => {
     await expect(admitStart({ home: freeHome, registration })).rejects.toThrow(/FREE_INSTANCE_CONFLICT/)
     const { challenge } = await client.call('host.challenge', {}) as { challenge: string; expiresAt: number }
     const body = {
-      ticketId: randomUUID(), challenge, hostAccountId: account, canonicalHome: freeHome, instanceId: free.nodeId,
+      ticketId: randomUUID(), challenge, hostAccountId: account, instanceId: free.nodeId,
+      // The issuer names the home exactly as a boot reports it: the ticket is signed content the host never rewrites.
+      canonicalHome: (await startRequest(freeHome)).canonicalHome,
       expiresAt: Date.now() + CHALLENGE_TTL_MS / 2,
     }
     const ticket = { ...body, signature: signMessage(parent.privateKeyPem, freeStartMessage(body)) }
     const exception = await admitStart({ home: freeHome, registration, freeStart: ticket })
     if (exception.kind !== 'admitted' || exception.verdict.kind !== 'exception') throw new Error('expected an exception start')
-    expect(exception.verdict.executionDomain.readWrite).toContain(freeHome)
+    expect(exception.verdict.executionDomain.readWrite).toContain(await realpath(freeHome))
     await expect(admitStart({ home: freeHome, registration, freeStart: ticket })).rejects.toThrow(/DENIED/)
     const networkId = placeholder.networkId
     expect(await client.call('host.watermark', { networkId })).toBe(0)

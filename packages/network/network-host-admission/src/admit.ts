@@ -104,8 +104,19 @@ export function startIdentity(pid: number): string | undefined {
 
 /* v8 ignore next -- the start time macOS publishes for one pid */
 function macStartIdentity(pid: number): string | undefined {
-  const started = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' }).trim()
+  const started = psStart(pid)
   return started.length === 0 ? undefined : started
+}
+
+/* v8 ignore next 3 -- the ps lookup; a pid out of the kernel's range makes ps fail */
+function psStart(pid: number): string {
+  try {
+    // `LC_ALL` fixes the spelling of the date: the reader and the host need not share a locale.
+    return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } }).trim()
+  } catch {
+    // Swallows the failed lookup only: a pid ps cannot list has no start identity.
+    return ''
+  }
 }
 
 /**

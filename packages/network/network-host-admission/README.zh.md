@@ -17,7 +17,7 @@
 | `release` | 凭结束关系或销毁身份的根签名决定清除占位。 | `INVALID_PROOF` |
 | `watermark` / `observe` | 读取或推进宿主已见的最高版本；绝不倒退。 | `INVALID_REQUEST` |
 
-自由启动票据绑定挑战、账号、home 与实例；启动必须出示票据点名的那个身份，挑战只兑换一次。宿主无法再核实的启动——读不到启动身份，或 pid 已属于另一个进程——绝不算存活。
+自由启动票据绑定挑战、账号、home 与实例；启动必须出示票据点名的那个身份，挑战只兑换一次。宿主无法再核实的启动——读不到启动身份，或 pid 已属于另一个进程——绝不算存活。服务按内核的拼写记录每个 home，不论调用方怎样拼写，所以目录别名绝不会成为第二个 home；票据是被签名的内容，宿主不改写它，签发方必须按启动所报告的拼写命名 home。启动身份就是进程的启动时间：Linux 上读自 proc 文件系统，macOS 上读自 `ps`；两者都没有的平台也没有强制后端，因此不持有受管账号。
 
 ## 服务
 
@@ -40,7 +40,7 @@ dsh host-admission --state-dir /var/lib/dsh-host --socket-root /run/dsh-host \
 node_modules/.bin/vitest run packages/network/network-host-admission
 ```
 
-账号车道以 root 身份、带 `DSH_REQUIRE_ACCOUNT_LANE=1` 运行同一套测试；它在两个非特权 uid 下派生真实进程。
+账号车道以 root 身份、带 `DSH_REQUIRE_ACCOUNT_LANE=1` 运行同一套测试；它在两个非特权 uid 下派生真实进程。两个 socket 套件需要一个能归账号所有的目录，所以只在 Linux 与 macOS 上运行；纯登记处套件在每条车道上都运行，其余文件的覆盖率由 Linux 覆盖车道以满额标准负责。
 
 ## Model Experience
 
