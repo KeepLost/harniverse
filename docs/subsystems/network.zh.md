@@ -2,13 +2,15 @@
 
 [English](network.md) | 中文
 
-实例网络是一棵受管 Harniverse 实例树所服从的权威：哪些身份存在、它们如何关联、谁可以准入或撤出谁，以及每条事实由哪条带签名的命令提交。[dsh-network-governance](../../packages/network/network-governance/README.md) 是它的纯库：验证带签名的命令、求值规则并应用状态转移，不触及存储，也不挂载插件。家锚定的身份及其 P-256 密钥来自 [peer 子系统](peer.md)；仅凭配对不会在这里建立任何关系。设计理由见[实例网络 Agent Note](../../.agents/notes/proposed/architecture/2026-12-16-instance-network-authority-and-gating.md)。
+实例网络是一棵受管 Harniverse 实例树所服从的权威：哪些身份存在、它们如何关联、谁可以准入或撤出谁，以及每条事实由哪条带签名的命令提交。[dsh-network-governance](../../packages/network/network-governance/README.md) 是它的纯库：验证带签名的命令、求值规则并应用状态转移，不触及存储，也不挂载插件。家锚定的身份及其 P-256 密钥来自 [peer 子系统](peer.md)；仅凭配对不会在这里建立任何关系。设计理由见[实例网络 Agent Note](../../.agents/notes/proposed/architecture/2026-12-16-instance-network-authority-and-gating.md)。该库还持有纳管（enrollment）序列，在宿主与根两处提交一次出生或一次 join。
 
-来源：[`types.ts`](../../packages/network/network-governance/src/types.ts)、[`canonical.ts`](../../packages/network/network-governance/src/canonical.ts)、[`rules.ts`](../../packages/network/network-governance/src/rules.ts)、[`topology.ts`](../../packages/network/network-governance/src/topology.ts)、[`transition.ts`](../../packages/network/network-governance/src/transition.ts)
+来源：[`types.ts`](../../packages/network/network-governance/src/types.ts)、[`canonical.ts`](../../packages/network/network-governance/src/canonical.ts)、[`rules.ts`](../../packages/network/network-governance/src/rules.ts)、[`topology.ts`](../../packages/network/network-governance/src/topology.ts)、[`transition.ts`](../../packages/network/network-governance/src/transition.ts)、[`host.ts`](../../packages/network/network-governance/src/host.ts)、[`enroll.ts`](../../packages/network/network-governance/src/enroll.ts)
 
 ## 记录
 
 一个实例是一个 `NetworkNode`；`ParentEdge` 关联父与子，分为 `born` 或 `joined`；`Admission` 为一条边开放网络访问，它属于网络而不属于身份。一个节点至多有一条 attached 边，根没有，树中永不出现环。销毁一个身份会留下墓碑并结束它触及的每条边；每条子边的出生约定决定该子节点随之一同销毁还是存活。关闭准入从不删除边、节点或决定。
+
+根只认可它所认识的宿主准入服务出具的预留票据。`HostKey` 以 P-256 公钥指明某个账号的宿主准入服务：owner 在创建网络时登记这些密钥，`Network.hosts` 把它们作为种子保存，此后的 `host.bind` 决定则以一条 `HostBinding` 绑定或轮换一个密钥，并记下绑定它的版本。`NetworkState.hosts` 保存每个账号被认可的密钥，创建时登记的密钥计为版本零；在没有绑定的账号下出生会被以 `NOT_FOUND` 拒绝。
 
 ```ts type-equiv
 /** Random identifier of one governed tree; never a root's name or port. */
@@ -46,10 +48,29 @@ type HostAccountId = Branded<'HostAccountId'>
 ```
 
 ```ts type-equiv
-/** The governed tree; the root identity never transfers. */
+/** The governed tree; the root identity never transfers and the host keys its owner registered at creation stay its seed. */
 interface Network {
   readonly networkId: NetworkId
   readonly rootId: NetworkNodeId
+  /** Host admission services the owner registered when the network was created; a later binding is a decision. */
+  readonly hosts: readonly HostKey[]
+}
+```
+
+```ts type-equiv
+/** The public key of one account's host admission service, which the root verifies reservation tickets against. */
+interface HostKey {
+  readonly hostAccountId: HostAccountId
+  /** Base64url DER SubjectPublicKeyInfo of the host service's P-256 key. */
+  readonly hostKey: string
+}
+```
+
+```ts type-equiv
+/** A host key the network honors: one its owner registered at creation, or one a `host.bind` decision bound later. */
+interface HostBinding extends HostKey {
+  /** Revision of the `host.bind` decision; zero for a key registered at creation. */
+  readonly boundRevision: number
 }
 ```
 
@@ -210,6 +231,14 @@ interface NetworkRule extends RuleSpec {
 
 每次变更都是一条带签名的命令。签名覆盖整个命令在 `harniverse-network-command/1:` 标签下的规范摘要；批准或 join 同意覆盖操作提案字段在 `harniverse-network-approval/1:` 下的摘要，并连同角色和截止时刻。摘要取自 `CanonicalValue`，即下面的 JSON 子集。
 
+每条命令都携带一个 `Initiation`：命令经其签名实例自身的 agent 运行进入时，`entry` 为 `session`，并同时记下会话以及签名时的日志位置；经任何运行之外的本地调用方进入时，`entry` 为 `caller`。作者从其可信入口取得这条记录，绝不取自调用方；解析器拒绝不带日志位置的 `session` 条目，也拒绝带有日志位置的 `caller` 条目。它是带签名命令的一部分，决定会复制它，网络只把它作为供审计的事实保存：它不把任何一方标记为人或 agent，读者从会话与日志位置重建该运行的输入。
+
+`child.create` 与 `child.join` 携带 `freeExceptions`，即同一次批准保留在该账号下继续运行的自由实例；每个例外是一个 `AccountException`，指明实例、其密钥、其规范 home 以及宿主的启动 id。这份列表属于批准者签署的提案，决定会记录它；除非每个存活的自由实例都在其中，否则宿主准入服务拒绝为该账号预留或放置占位（[dsh-network-host-admission](../../packages/network/network-host-admission/README.md)）。一次出生不能把它自己的子节点列为例外。
+
+`host.bind` 仅限根；其他行动者会被以 `DENIED` 拒绝。`op.abort` 封存一个操作 id：它不改变任何投影，只追加一条决定，其唯一的接收者是封存者。封存复用其所终止操作的操作 id，并由同一行动者签署；操作 id 在每个行动者之下唯一，因此二者之中先提交的一个使另一个成为 `OP_ID_CONFLICT`。
+
+出生在命令之外携带宿主的预留。`NetworkEnvelope.reservation` 是宿主准入服务对 `reservationMessage` 签署的 `ReservationTicket`；它位于带签名的命令之外，却绑定了恰好这条命令的摘要。根以绑定到该操作 `hostAccountId` 的密钥验证签名；票据若未指明本网络、根、操作 id、行动者、子节点、子节点密钥、账号、上级密钥与命令摘要，则以 `INVALID_PROOF` 拒绝，过期的则以 `EXPIRED` 拒绝。
+
 ```ts type-equiv
 /** Who signed a proposal: the designated approver, or the other endpoint of a join. */
 type ApprovalRole = 'approver' | 'parent' | 'child'
@@ -228,6 +257,29 @@ interface ApprovalProof {
 ```
 
 ```ts type-equiv
+/** How a command entered its signing instance and where that instance's own session log stood at signing. */
+interface Initiation {
+  /** `session` is the instance's own agent run; `caller` a local caller outside any run. */
+  readonly entry: 'session' | 'caller'
+  /** `session`: the run's session and the log position at signing; a reader reconstructs the run's inputs from there. */
+  readonly session?: { readonly id: string; readonly seq: number }
+}
+```
+
+```ts type-equiv
+/** A free instance an approval keeps running under an account it reserves or places; the host binds it to a live launch. */
+interface AccountException {
+  readonly instanceId: NetworkNodeId
+  /** Base64url DER SubjectPublicKeyInfo of the instance's P-256 key. */
+  readonly identityKey: string
+  /** Canonical home the free instance runs under. */
+  readonly canonicalHome: string
+  /** The host's id of the live launch. */
+  readonly launchId: string
+}
+```
+
+```ts type-equiv
 /** Closed set of state-changing operations. */
 type NetworkOperation =
   | {
@@ -242,6 +294,8 @@ type NetworkOperation =
     readonly parentDeath: 'survive' | 'cascade'
     readonly basis: RuleBasis
     readonly approvals: readonly ApprovalProof[]
+    /** Free instances the same approval keeps running under the account; the host checks them when it reserves. */
+    readonly freeExceptions: readonly AccountException[]
   }
   | {
     readonly type: 'child.join'
@@ -257,7 +311,11 @@ type NetworkOperation =
     /** The endpoint that did not sign the command consents here. */
     readonly consent: ApprovalProof
     readonly approvals: readonly ApprovalProof[]
+    /** Free instances the same approval keeps running under the joining identity's account. */
+    readonly freeExceptions: readonly AccountException[]
   }
+  | { readonly type: 'host.bind'; readonly hostAccountId: HostAccountId; readonly hostKey: string }
+  | { readonly type: 'op.abort'; readonly reason: string }
   | { readonly type: 'rule.delegate'; readonly rule: RuleSpec; readonly basis: RuleBasis }
   | { readonly type: 'rule.revoke'; readonly ruleId: NetworkRuleId; readonly reason: string }
   | { readonly type: 'admission.withdraw'; readonly admissionId: NetworkAdmissionId; readonly reason: string }
@@ -292,15 +350,59 @@ interface NetworkCommand {
   readonly actorId: NetworkNodeId
   /** The network the author declares as recipient. */
   readonly audience: NetworkId
+  /** How this command entered the signing instance; taken from the trusted entry, never from the caller. */
+  readonly initiation: Initiation
   readonly operation: NetworkOperation
 }
 ```
 
 ```ts type-equiv
-/** Wire form of one submission: the command plus the actor's detached signature. */
+/** Wire form of one submission: the command plus the actor's detached signature, and a birth's host reservation. */
 interface NetworkEnvelope {
   readonly command: NetworkCommand
   readonly proof: { readonly signature: string }
+  /** A birth carries the host's reservation of the account slot; it binds the command's digest from outside the command. */
+  readonly reservation?: ReservationTicket
+}
+```
+
+```ts type-equiv
+/** A host's durable reservation of one account slot for a birth that has not committed at the root yet. */
+interface HostReservation {
+  /** Random identifier of the reservation. */
+  readonly reservationId: string
+  readonly networkId: NetworkId
+  /** The operation the reservation is held for. */
+  readonly opId: NetworkOpId
+  /** The node that will submit the birth. */
+  readonly actorId: NetworkNodeId
+  /** Base64url DER SubjectPublicKeyInfo of the submitting parent's key. */
+  readonly parentKey: string
+  /** The network's root identity. */
+  readonly rootId: NetworkNodeId
+  /** Base64url DER SubjectPublicKeyInfo of the network's root. */
+  readonly rootKey: string
+  /** Digest of the exact command the reservation covers. */
+  readonly commandDigest: string
+  readonly childId: NetworkNodeId
+  readonly childKey: string
+  readonly hostAccountId: HostAccountId
+  /** Canonical home the host reserved for the new identity. */
+  readonly canonicalHome: string
+  /** Digest of the account's running instance set when the reservation was made. */
+  readonly runningSetDigest: string
+  /** Generation of the admitting host service. */
+  readonly hostGeneration: string
+  /** Unix milliseconds; the reservation is void once `now >= expiresAt`. */
+  readonly expiresAt: number
+}
+```
+
+```ts type-equiv
+/** One reservation with the host admission service's signature over {@link reservationMessage}. */
+interface ReservationTicket {
+  readonly reservation: HostReservation
+  readonly signature: string
 }
 ```
 
@@ -319,6 +421,10 @@ type CanonicalValue =
 
 每条被应用的命令恰好追加一条决定。历史是唯一的权威：节点、边、准入和规则都是它的投影，投影通过按顺序折叠决定重建。
 
+`NetworkDecision.committedAt` 是决定提交时根的时钟。它是供审计的事实；只有 `revision` 为历史排序。决定还复制它所提交命令的 `initiation`。
+
+`admission.opened` 增量记录该决定保留继续运行的自由实例；对一次出生，还记录出生所依据的预留的预留 id 与宿主代次。`host.bind` 决定以 `host.bound` 增量保存其 `HostBinding`；`op.aborted` 增量指明被封存的操作 id，且不改变任何投影。
+
 ```ts type-equiv
 /** Before and after of one admission whose decider changed. */
 interface AdmissionChange {
@@ -336,6 +442,10 @@ type DecisionDelta =
     readonly admission: Admission
     /** The identity this decision registered: every birth, and a join whose child was unknown. */
     readonly node?: NetworkNode
+    /** The free instances the same approval kept running; absent for a re-admission. */
+    readonly exceptions?: readonly AccountException[]
+    /** The host reservation a birth was committed against. */
+    readonly reservation?: { readonly reservationId: string; readonly hostGeneration: string }
   }
   | { readonly kind: 'admission.closed'; readonly admission: Admission }
   | {
@@ -346,6 +456,9 @@ type DecisionDelta =
   | { readonly kind: 'rule.issued'; readonly rule: NetworkRule }
   | { readonly kind: 'rule.revoked'; readonly rule: NetworkRule }
   | { readonly kind: 'edge.ended'; readonly edge: ParentEdge; readonly admissions: readonly Admission[] }
+  | { readonly kind: 'host.bound'; readonly host: HostBinding }
+  /** The record that seals one operation id: nothing may commit under it afterwards. */
+  | { readonly kind: 'op.aborted'; readonly opId: NetworkOpId }
   | {
     readonly kind: 'node.destroyed'
     readonly nodes: readonly NetworkNode[]
@@ -360,10 +473,14 @@ interface NetworkDecision {
   readonly networkId: NetworkId
   /** One-based position in the history. */
   readonly revision: number
+  /** Unix milliseconds by the root's clock when the record became durable; a fact for audit, never an order. */
+  readonly committedAt: number
   readonly opId: NetworkOpId
   /** Digest of the exact command bytes this decision committed. */
   readonly commandDigest: string
   readonly actor: NetworkNodeId
+  /** How the committed command entered its signing instance; it is part of the signed command. */
+  readonly initiation: Initiation
   readonly operation: NetworkOperationName
   /** Id of the primary object the decision touched. */
   readonly subject: string
@@ -387,6 +504,8 @@ interface NetworkState {
   readonly edges: readonly ParentEdge[]
   readonly admissions: readonly Admission[]
   readonly rules: readonly NetworkRule[]
+  /** Host admission services whose reservation tickets the root honors, by account. */
+  readonly hosts: readonly HostBinding[]
   readonly decisions: readonly NetworkDecision[]
 }
 ```
@@ -483,7 +602,7 @@ type AuthorizationVerdict =
 ```
 ## 已提交记录与读域
 
-Every applied command is one root-signed `SignedDecision`; nodes, edges, admissions, and rules are folded back from these records alone. A reader proves its identity with a `NetworkReadProof` over its exact request and sees only its ancestor path, its own subtree, and the decisions that touch them. A data operation needs a `NetworkPermit` from the root, which is bound to one request and expires within five seconds, or a `NetworkLease` for a configured offline term.
+每条被应用的命令都是一条根签名的 `SignedDecision`；节点、边、准入和规则仅凭这些记录折叠回来，宿主绑定则凭这些记录以及创建时登记的密钥。读者用针对其确切请求的 `NetworkReadProof` 证明自己的身份，只能看到自己的祖先路径、自己的子树以及触及它们的决定；`host.bound` 或 `op.aborted` 决定只到达其接收者。一次数据操作需要根签发的 `NetworkPermit`（绑定一个请求，五秒内过期），或一份按配置的离线期限签发的 `NetworkLease`。
 
 ```ts type-equiv
 /** One committed decision as the root stores and publishes it; a node verifies the signature before folding. */
@@ -635,9 +754,184 @@ interface LeaseClock {
 }
 ```
 
+## 纳管
+
+出生与 join 各在两处提交：账号的宿主准入服务占住占位，根在此期间提交决定，宿主只认根签名记录。[dsh-network-governance](../../packages/network/network-governance/README.md) 把这两个序列持有为注入端口之上的纯函数，`RootPort` 代表根，`SlotPort` 代表账号的宿主服务，因此同一顺序既服务于进程内的权威，也服务于经载体到达的宿主。
+
+`enrollBirth` 先签署 `child.create` 命令，使无法签名的密钥不会占住任何占位；随后宿主 `reserve` 该账号的占位，并应答一张绑定了命令摘要的票据；随后根凭该票据提交 `child.create`；随后宿主仅凭根签名记录 `activate` 占位。
+
+出生的恢复取决于根做了什么。提交的传输失败由根对操作 id 的记录裁决：有记录则继续激活，没有记录则应答 `unknown`，且什么都不释放。`STALE_REVISION` 释放预留，不封存任何东西。其他任何拒绝都先封存操作 id，再释放预留。宿主拒绝激活的已提交出生以 `committed` 应答，交由调用方收尾。
+
+`enrollJoin` 同样先签名；随后宿主 `prepareJoin`，该账号自此受管；随后根提交 `child.join`；随后宿主仅凭根签名记录 `confirmJoin` 已放置的占位。放好的占位记着它所等待的操作 id。
+
+join 的每次拒绝都先以同一行动者封存操作 id，再把封存记录交给宿主的 `release`（两步都是尽力而为），使该账号不再无处可归却仍处于受管；只有 `refused` 应答报告宿主是否接受了释放。未知的结果让占位保持已放置。宿主拒绝确认的已提交 join 以 `committed` 应答。
+
+`BirthResult` 与 `JoinResult` 为这些结果命名。`reserve`、`prepareJoin`、`sign` 或 `abort` 调用被拒绝，以及并非宿主类型化拒绝的 `activate` 或 `confirmJoin` 拒绝，会使序列 reject 且不给出任何结果；宿主服务的类型化拒绝是一个 `SlotRefusal`。
+
+[dsh-remote-hosts](../../packages/ssh/remote-hosts/README.md#birthing-a-child-under-a-remote-account) 中的 `RemoteHosts.createChild(id, input)` 是显式的出生路径，升级、`connect` 与 Grant 引导都不会创建边：本 home 必须是其网络的根，已连接主机的 SSH 登录必须是目标账号，结果是出生结果加上新铸的 `opId`。SSH 只是载体；占位端口在该主机上以该账号运行 `dsh host-slot <operation>`，这是唯一能进入该账号 socket 目录的账号，详见 [`dsh`](../../apps/cli/README.md#host-account-admission)。
+
+```ts type-equiv
+/** The network root as an enrollment reaches it. */
+interface RootPort {
+  /** Submit one signed envelope; a transport failure rejects the promise. */
+  apply(envelope: NetworkEnvelope): Promise<RootAnswer>
+  /** The record committed under one operation id, or `undefined` when nothing did. */
+  committed(opId: NetworkOpId): Promise<SignedDecision | undefined>
+}
+```
+
+```ts type-equiv
+/** The root's answer to one envelope: the committed record beside its original receipt, or the typed rejection. */
+type RootAnswer =
+  | { readonly ok: true; readonly replayed: boolean; readonly receipt: NetworkReceipt; readonly record: SignedDecision }
+  | { readonly ok: false; readonly rejection: NetworkRejection }
+```
+
+```ts type-equiv
+/** The typed refusal of one host admission call, exactly as the host service reported it. */
+interface SlotRefusal {
+  /** The host service's closed refusal reason. */
+  readonly reason: string
+  /** Short non-secret context. */
+  readonly detail: string
+  /** What the author may do next. */
+  readonly retry: string
+}
+```
+
+```ts type-equiv
+/** One endpoint of the edge an enrollment opens. */
+interface Endpoint {
+  readonly nodeId: NetworkNodeId
+  /** Base64url DER SubjectPublicKeyInfo of the instance's P-256 key. */
+  readonly publicKey: string
+}
+```
+
+```ts type-equiv
+/**
+ * What a birth and a join share.
+ * A sequence derives its command, its request to the host, and the seal of a refused operation id from these fields alone.
+ */
+interface EnrollmentPlan {
+  readonly networkId: NetworkId
+  /** The network's root identity. */
+  readonly rootId: NetworkNodeId
+  /** Base64url DER SubjectPublicKeyInfo of the network's root. */
+  readonly rootKey: string
+  /** Revision the author read before planning; the command carries it, and a mismatch is answered as stale. */
+  readonly revision: number
+  /** Client-minted idempotency key of the command, and of the seal when the root refuses it. */
+  readonly opId: NetworkOpId
+  readonly edgeId: NetworkEdgeId
+  readonly admissionId: NetworkAdmissionId
+  /** The node whose child the other endpoint becomes. */
+  readonly parent: Endpoint
+  /** The node that becomes the child. */
+  readonly child: Endpoint
+  /** The account the child runs under. */
+  readonly hostAccountId: HostAccountId
+  /** Canonical home the child runs under. */
+  readonly canonicalHome: string
+  /** The rule the parent rests on, or `root`. */
+  readonly basis: RuleBasis
+  readonly approvals: readonly ApprovalProof[]
+  /** Free instances the same approval keeps running under the account; the command carries them and the host checks them. */
+  readonly freeExceptions: readonly AccountException[]
+  /**
+   * How the command entered the signing instance, captured by the caller at its trusted entry right before;
+   * never read from the wire.
+   */
+  readonly initiation: Initiation
+  /** Signs one message with the identity key of the node that authors the command. */
+  readonly sign: (message: string) => Promise<string>
+}
+```
+
+```ts type-equiv
+/** Everything the birth sequence needs. */
+interface BirthPlan extends EnrollmentPlan {
+  /** What happens to the child when its parent identity is destroyed; a born edge never detaches. */
+  readonly parentDeath: 'survive' | 'cascade'
+}
+```
+
+```ts type-equiv
+/** Everything the join sequence needs. */
+interface JoinPlan extends EnrollmentPlan {
+  /** The endpoint that signs the command; the other endpoint consents. */
+  readonly signer: 'parent' | 'child'
+  /** The consent of the endpoint that does not sign the command. */
+  readonly consent: ApprovalProof
+  /** Launch ids of every free instance the requester saw under the account; the host refuses when the set moved. */
+  readonly expectedLaunches: readonly string[]
+}
+```
+
+```ts type-equiv
+/**
+ * How one birth ended.
+ * `born`: the account is governed by the new identity.
+ * `committed`: the network holds the birth but the host refused to activate the slot.
+ * `refused`: the root refused the command; `sealed` says whether its operation id was sealed afterwards.
+ * `stale`: the author read an older revision and the reservation is released; `observedRevision` is the revision the
+ * root reported, when its rejection named one.
+ * `unknown`: the root could not be asked whether it committed, so the reservation stays.
+ */
+type BirthResult =
+  | { readonly kind: 'born'; readonly receipt: NetworkReceipt; readonly record: SignedDecision }
+  | { readonly kind: 'committed'; readonly record: SignedDecision; readonly refusal: SlotRefusal }
+  | { readonly kind: 'refused'; readonly rejection: NetworkRejection; readonly sealed: boolean }
+  | { readonly kind: 'stale'; readonly observedRevision: number | undefined }
+  | { readonly kind: 'unknown'; readonly committed: false }
+```
+
+```ts type-equiv
+/**
+ * How one join ended.
+ * `joined`: the slot is confirmed.
+ * `committed`: the network holds the join but the host refused to confirm the slot.
+ * `refused`: the root refused the command; `released` says whether the host took the placed slot back afterwards.
+ * `stale`: the author read an older revision, reported as the root gave it; the slot was released the same way.
+ * `unknown`: the root could not be asked whether it committed, and the slot stays.
+ */
+type JoinResult =
+  | { readonly kind: 'joined'; readonly receipt: NetworkReceipt; readonly record: SignedDecision }
+  | { readonly kind: 'committed'; readonly record: SignedDecision; readonly refusal: SlotRefusal }
+  | { readonly kind: 'refused'; readonly rejection: NetworkRejection; readonly released: boolean }
+  | { readonly kind: 'stale'; readonly observedRevision: number | undefined }
+  | { readonly kind: 'unknown'; readonly committed: false }
+```
+
+```ts type-equiv
+/**
+ * The account's host admission service as an enrollment reaches it.
+ * A host refusal rejects the promise with a {@link SlotRefusal}, or with an error that exposes it as `rejection`;
+ * every other rejection is a transport failure of the service.
+ */
+interface SlotPort {
+  /** Reserve the account's slot for a birth that has not committed, and answer the ticket binding the command's digest. */
+  reserve(request: ReserveRequest): Promise<ReservationTicket>
+  /** Turn a pending reservation into the account's slot against the root-signed decision that committed the birth. */
+  activate(ticket: ReservationTicket, decision: SignedDecision): Promise<unknown>
+  /** Abort a pending reservation; a later activation with the same ticket is refused. */
+  abort(ticket: ReservationTicket): Promise<unknown>
+  /** Place the account under governance for a join; the slot waits on that join until it is confirmed. */
+  prepareJoin(request: JoinRequest): Promise<unknown>
+  /** Mark the placed slot as joined against the root-signed decision that committed its join. */
+  confirmJoin(decision: SignedDecision): Promise<unknown>
+  /** Release the placed slot against the root-signed decision that ended its relation or aborted its unconfirmed join. */
+  release(decision: SignedDecision): Promise<unknown>
+}
+```
+
 ## 权威服务
 
-The `networkAuthority` service commits commands durably before it answers them, exposes them through the capability-gated `network` Remote, and keeps the ledger its executors settle permits in. The records below are its wire shapes and its owner's view.
+`networkAuthority` 服务在应答之前持久提交命令，经能力门控的 `network` Remote 暴露它们，并保管其执行器结算许可所用的账本。下列记录是它的协议格式（wire format）形状及其 owner 的视图。
+
+`network.create` 是 owner 的动作，由 `harniverse.administer` 能力把守：它把本 home 登记为一个新网络的根（完成后幂等），并接收一个 `NetworkCreateRequest`，其 `hosts` 是自第一条决定起其预留票据即被根认可的宿主准入服务。
+
+被宿主准入服务以 `managed` 接纳的启动，就是其 OS 账号下的受管实例。启动时发布带 `launch: 'managed'` 的 `networkHost`，以及该次启动被接纳时所依据的占位；权威在挂载且尚无记录时，随即把本 home 绑定为该占位所属网络的一个节点。启动器叠加治理行以及权威注入的存储行（[dsh-app-boot](../../packages/boot/app-boot/README.md) 中的 `composeGovernance`）；`assertGovernanceComposed` 拒绝 `network-authority` 行缺失或被禁用的受管启动；[dsh-remote-runtime](../../packages/ssh/remote-runtime/README.md#managed-service) 随后作为受管服务运行：没有无主看门狗，从 `DSH_REMOTE_LOCAL_KEY_FILE` 解锁，无法解锁时以 `LOCAL_CREDENTIALS_LOCKED` 保持锁定。
 
 ```ts type-equiv
 /** One viewer's highest acknowledged revision. */
@@ -685,9 +979,16 @@ type NetworkAckResult = { readonly ok: true; readonly throughRevision: number } 
 ```
 
 ```ts type-equiv
-/** One submitted envelope: the command plus the actor's detached signature; the authority rebuilds it field by field. */
+/** One submitted envelope: the command, the actor's detached signature, and a birth's host reservation; rebuilt field by field. */
 interface NetworkApplyRequest {
   readonly envelope: NetworkEnvelope
+}
+```
+
+```ts type-equiv
+/** The owner's act of creating a network: the host admission services whose reservations the root will honor from the first decision on. */
+interface NetworkCreateRequest {
+  readonly hosts?: readonly HostKey[]
 }
 ```
 
@@ -783,6 +1084,17 @@ interface ConsumeRequest {
 }
 ```
 
+```ts type-equiv
+/** The host's binding of this process: the kernel account it runs under and how the host admitted this start. */
+interface NetworkHostBinding {
+  readonly hostAccountId: HostAccountId
+  /** `managed` is the governed launch of the pinned identity, `exception` one more launch under a ticket, `free` an ungoverned account. */
+  readonly launch: 'free' | 'managed' | 'exception'
+  /** A managed launch: the network slot the host holds for this identity, from which the authority binds this home as a node. */
+  readonly slot?: { readonly networkId: NetworkId; readonly rootId: NetworkNodeId; readonly rootKey: string }
+}
+```
+
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -851,9 +1163,10 @@ view(): AuthorityStatus
 
 /**
  * Register this home as the root of a new network; the owner's explicit act, idempotent once done.
+ * @param input - the host admission services whose reservations the root honors from the first decision on.
  * @returns the authority's status.
  */
-@Remote({ requiredCapability: 'harniverse.administer' }) async create(): Promise<AuthorityStatus>
+@Remote({ requiredCapability: 'harniverse.administer' }) async create(input: NetworkCreateRequest): Promise<AuthorityStatus>
 
 /**
  * Report this authority to its owner.
@@ -903,15 +1216,37 @@ async bindNode(binding: NodeBinding): Promise<void>
 async ingest(records: readonly SignedDecision[]): Promise<{ readonly throughRevision: number }>
 ```
 
-Source: [`packages/network/network-authority/src/index.ts:102`](../../packages/network/network-authority/src/index.ts)
+Source: [`packages/network/network-authority/src/index.ts:104`](../../packages/network/network-authority/src/index.ts)
 
 <a id="ctxnetworkhost--networkhostbinding"></a>
 
 ### `ctx.networkHost` — `NetworkHostBinding`
 
-The host's binding of this process: the kernel account it runs under.
+The host's binding of this process: the kernel account it runs under and how the host admitted this start.
 
-Source: [`packages/network/network-authority/src/types.ts:179`](../../packages/network/network-authority/src/types.ts)
+Source: [`packages/network/network-authority/src/types.ts:187`](../../packages/network/network-authority/src/types.ts)
+
+<a id="ctxnetworkhostclient--hostclient"></a>
+
+### `ctx.networkHostClient` — `HostClient`
+
+A client bound to one account's socket; every call is one connection.
+
+```ts cordis-catalog
+/** Refuse further calls; in-flight calls settle. */
+close(): void
+
+/**
+ * Call one method.
+ * @param method - the host method.
+ * @param params - its untrusted parameters as the service expects them.
+ * @returns the service's answer.
+ * @throws `Error` naming `HOST_UNAVAILABLE` when the socket cannot be reached, and `HostRefused` for a typed refusal.
+ */
+async call(method: HostMethod, params: unknown): Promise<unknown>
+```
+
+Source: [`packages/network/network-host-admission/src/protocol.ts:31`](../../packages/network/network-host-admission/src/protocol.ts)
 
 <a id="ctxnetworkwatermark--networkwatermark"></a>
 
@@ -935,7 +1270,7 @@ highestRevision(networkId: NetworkId): Promise<number>
 observed(networkId: NetworkId, revision: number): Promise<void>
 ```
 
-Source: [`packages/network/network-authority/src/types.ts:83`](../../packages/network/network-authority/src/types.ts)
+Source: [`packages/network/network-authority/src/types.ts:86`](../../packages/network/network-authority/src/types.ts)
 
 <a id="network-events"></a>
 
@@ -956,7 +1291,7 @@ Emitted after one viewer's acknowledgement is durable.
 'network/ack'(record: AckRecord): void
 ```
 
-Source: [`packages/network/network-authority/src/index.ts:97`](../../packages/network/network-authority/src/index.ts)
+Source: [`packages/network/network-authority/src/index.ts:99`](../../packages/network/network-authority/src/index.ts)
 
 <a id="networkdecision--emit"></a>
 
@@ -973,5 +1308,5 @@ Emitted after one signed command's record is durable; the authority's state alre
 'network/decision'(record: SignedDecision): void
 ```
 
-Source: [`packages/network/network-authority/src/index.ts:91`](../../packages/network/network-authority/src/index.ts)
+Source: [`packages/network/network-authority/src/index.ts:93`](../../packages/network/network-authority/src/index.ts)
 <!-- END GENERATED cordis-surface -->

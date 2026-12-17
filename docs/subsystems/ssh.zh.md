@@ -53,7 +53,7 @@ interface RemoteHostProgress {
 
 同步发送完整的仅限 Host 物化设置快照（`ctx.settings.materialize(ns)`，owner 钩子解析诸如环境凭据引用之类的主机环境事实），并经凭据服务解析 schema 选中的凭据引用；主机进程环境绝不复制，超出可引用密钥形态的提供方原生凭据体系也不会跨过该边界。远端凭据存储是当前连接协调方的镜像而非独占租约：重连或后继协调方呈上不同会话密钥即接管镜像，并由其完整快照重建，因此崩溃的协调方绝不会把后来的实例锁在远端 home 之外。部署、授权与同步的完整契约见[协调器 README](../../packages/ssh/remote-hosts/README.md)。
 
-受信任的同进程 Consumer 无需浏览器代理即可触达已连接的主机:`ctx.remoteHosts.origin(id)` 是活跃转发的回环 origin,`ctx.remoteHosts.grant(id, input)` 经与协调器自身授权相同的已验证 Node 脚本在运行时上再引导一条 API 客户端 Grant——[远程 peer 配对服务](peer.md)正是经这条通道让它的 home 在彼端成为 peer。协调器记住它引导的每一条 Grant,因此 `revoke` 在忘记自身授权的同时忘记它们;运行时的 `revokeGrant` 同时接受 `remote-host-<uuid>` 与 `peer-<uuid>` 两类名称。
+受信任的同进程 Consumer 无需浏览器代理即可触达已连接的主机:`ctx.remoteHosts.origin(id)` 是活跃转发的回环 origin,`ctx.remoteHosts.grant(id, input)` 经与协调器自身授权相同的已验证 Node 脚本在运行时上再引导一条 API 客户端 Grant——[远程 peer 配对服务](peer.md)正是经这条通道让它的 home 在彼端成为 peer。协调器记住它引导的每一条 Grant,因此 `revoke` 在忘记自身授权的同时忘记它们;运行时的 `revokeGrant` 同时接受 `remote-host-<uuid>` 与 `peer-<uuid>` 两类名称。`ctx.remoteHosts.createChild(id, input)` 是通向[实例网络](network.md#enrollment)的显式出生路径；升级、`connect` 与 Grant 引导都不会创建网络边。
 
 ## 连接 API
 
@@ -296,7 +296,7 @@ upgrade(id: RemoteHostId): Promise<RemoteHostView>
 revoke(id: RemoteHostId): Promise<void>
 ```
 
-Source: [`packages/ssh/remote-hosts/src/types.ts:214`](../../packages/ssh/remote-hosts/src/types.ts)
+Source: [`packages/ssh/remote-hosts/src/types.ts:255`](../../packages/ssh/remote-hosts/src/types.ts)
 
 <a id="ctxremotehostssh--remotehostsshprovider"></a>
 
@@ -365,7 +365,7 @@ Remote control provider. Browser and SSH connections never own its decrypted lif
 assertUnlocked(): void
 ```
 
-Source: [`packages/ssh/remote-runtime/src/index.ts:59`](../../packages/ssh/remote-runtime/src/index.ts)
+Source: [`packages/ssh/remote-runtime/src/index.ts:64`](../../packages/ssh/remote-runtime/src/index.ts)
 
 <a id="ctxssh--sshconnection"></a>
 
@@ -417,7 +417,7 @@ Emitted once per starvation episode when no owner RPC arrived within the configu
 'remote-runtime/ownerless'(): void
 ```
 
-Source: [`packages/ssh/remote-runtime/src/index.ts:43`](../../packages/ssh/remote-runtime/src/index.ts)
+Source: [`packages/ssh/remote-runtime/src/index.ts:44`](../../packages/ssh/remote-runtime/src/index.ts)
 
 <a id="remote-runtimeshutdown--emit"></a>
 
@@ -433,5 +433,5 @@ Emitted after an authorized owner asked the runtime to stop.
 'remote-runtime/shutdown'(): void
 ```
 
-Source: [`packages/ssh/remote-runtime/src/index.ts:48`](../../packages/ssh/remote-runtime/src/index.ts)
+Source: [`packages/ssh/remote-runtime/src/index.ts:49`](../../packages/ssh/remote-runtime/src/index.ts)
 <!-- END GENERATED cordis-surface -->

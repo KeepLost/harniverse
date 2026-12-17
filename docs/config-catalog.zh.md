@@ -2376,7 +2376,7 @@ export interface NetworkAuthorityConfig {
 }
 ```
 
-Source: [`packages/network/network-authority/src/types.ts:19`](../packages/network/network-authority/src/types.ts)
+Source: [`packages/network/network-authority/src/types.ts:20`](../packages/network/network-authority/src/types.ts)
 
 <a id="deepseek-aidsh-network-host-admission"></a>
 
@@ -2897,7 +2897,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/ssh/remote-hosts/src/types.ts:189`](../packages/ssh/remote-hosts/src/types.ts)
+Source: [`packages/ssh/remote-hosts/src/types.ts:199`](../packages/ssh/remote-hosts/src/types.ts)
 
 <a id="deepseek-aidsh-remote-hosts-ssh"></a>
 
@@ -2952,7 +2952,7 @@ Requires: `credentials` · `settings` · `webServer` · `authentication` · `age
 export interface Config {
   /** Local home used for remote endpoint discovery and encrypted credentials. */
   dshHome?: string
-  /** Exit an ownerless runtime after this long without an authenticated owner RPC (default 45s). */
+  /** Exit an attached runtime after this long without an authenticated owner RPC (default 45s); a managed service arms none. */
   ownerlessExitMs?: number
   /** Keep serving running agents without an owner for at most this long, then exit anyway (default 24h). */
   ownerlessMaxMs?: number
@@ -2961,7 +2961,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/ssh/remote-runtime/src/index.ts:23`](../packages/ssh/remote-runtime/src/index.ts)
+Source: [`packages/ssh/remote-runtime/src/index.ts:24`](../packages/ssh/remote-runtime/src/index.ts)
 
 <a id="deepseek-aidsh-repeat-tool-reminder"></a>
 
@@ -4000,7 +4000,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/core/system-prompt/src/index.ts:202`](../packages/core/system-prompt/src/index.ts)
+Source: [`packages/core/system-prompt/src/index.ts:211`](../packages/core/system-prompt/src/index.ts)
 
 <a id="deepseek-aidsh-terminal-bash"></a>
 

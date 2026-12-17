@@ -12,7 +12,7 @@ Status: implemented
 
 所有者存活是一条由认证 RPC 流量刷新的租约，应用把租约到期转化为优雅自退出。
 
-- `dsh-remote-runtime` 记录 `lastOwnerContact`，每个 `@Remote` 方法（`status`、`unlock`、`replaceCredentials`、`syncSettings`）都会刷新。看门狗以 `ownerlessExitMs / 5`（下限 50ms）为周期跳动；当 `Config.ownerlessExitMs`（默认 45 秒）内没有任何所有者 RPC 到达时，按饥饿周期发出一次 `remote-runtime/ownerless`。之后的所有者接触会清除本周期并重新武装下一周期——启动后未接触的服务器发一次信号，所有者到达时仍能转为有主。
+- `dsh-remote-runtime` 记录 `lastOwnerContact`，每个 `@Remote` 方法（`status`、`unlock`、`replaceCredentials`、`syncSettings`）都会刷新。看门狗以 `ownerlessExitMs / 5`（下限 50ms）为周期跳动；当 `Config.ownerlessExitMs`（默认 45 秒）内没有任何所有者 RPC 到达时，按饥饿周期发出一次 `remote-runtime/ownerless`。之后的所有者接触会清除本周期并重新武装下一周期——启动后未接触的服务器发一次信号，所有者到达时仍能转为有主。受管服务——被宿主准入服务以 `managed` 接纳的启动——不武装无主看门狗，并从 `DSH_REMOTE_LOCAL_KEY_FILE` 所指的密钥文件解锁。
 - `dsh-remote-hosts` 运行会话级保活：`establish` 完成后，会话每 `heartbeatIntervalMs`（默认 10 秒）调用一次 `rpc('status')`。定时器在会话释放与 SSH 连接中止时清除。保活失败被吞掉——连接丢失检测负责失败上报。
 - remote-server 应用在其 boot 回调中订阅该事件并向自身发送 `SIGTERM`，走可执行文件既有的优雅停止（树释放、端点撤除、租约释放、10 秒硬期限）。检测留在协议插件；退出动作留在应用。
 
