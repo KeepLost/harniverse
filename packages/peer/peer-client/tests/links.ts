@@ -9,7 +9,7 @@ import type { IdentityKey, PeerHelloRequest, PeerInstanceId, PeerLink, PeerLinkC
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u
 
 /** One freshly generated P-256 identity key, in the shape the shared protocol signs and verifies with. */
-export function linkKey(): IdentityKey {
+function linkKey(): IdentityKey {
   const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
   return {
     publicKey: createPublicKey(privateKey).export({ type: 'spki', format: 'der' }).toString('base64url'),

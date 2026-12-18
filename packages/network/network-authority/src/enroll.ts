@@ -36,7 +36,7 @@ const NONCE_TTL_MS = 2 * READ_PROOF_SKEW_MS
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u
 
 /** One node's proof of possession at the enrollment route. */
-export interface ControlEnrollProof {
+interface ControlEnrollProof {
   readonly instanceId: NetworkNodeId
   /** Unix milliseconds; the proof is stale outside {@link READ_PROOF_SKEW_MS}. */
   readonly timestamp: number

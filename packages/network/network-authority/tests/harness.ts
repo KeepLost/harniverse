@@ -1,5 +1,5 @@
 /** Shared fixtures of the authority suites: a real Loader composition over JSON storage, signed envelopes, and read proofs. */
-import { generateKeyPairSync, randomUUID } from 'node:crypto'
+import { generateKeyPairSync } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -321,26 +321,6 @@ export interface WireBody {
     readonly value?: unknown
     readonly error?: { readonly code?: string; readonly message?: string; readonly details?: { readonly reason?: string } }
   }
-}
-
-/** One Connection RPC over HTTP as a caller sends it, with an optional bearer token. */
-export async function rpc(
-  origin: string, token: string | undefined, method: string, input: unknown,
-): Promise<{ status: number; body: WireBody; text: string }> {
-  const authorization = token === undefined ? {} : { authorization: `Bearer ${token}` }
-  const response = await fetch(`${origin}/api/${method}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', ...authorization },
-    body: JSON.stringify({ type: 'client-request', rpcId: randomUUID(), method, payload: { args: { input } } }),
-  })
-  const text = await response.text()
-  let body: WireBody = {}
-  try {
-    body = JSON.parse(text) as WireBody
-  } catch {
-    // A refused request answers with a plain word, not a result envelope.
-  }
-  return { status: response.status, body, text }
 }
 
 /** One data request `actor` may run under a rule on its own node. */
