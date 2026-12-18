@@ -733,9 +733,10 @@ it('fails an entry whose read the link or the root refused, and keeps watching w
   const refusing: PeerCallGate = {
     linkRequired: true, authorize: async () => { throw new PeerError('GOVERNANCE_DENIED', 'no rule allows it') },
   }
-  cleanups.push(installPeerCallGate(governed.home, refusing))
+  const stopRefusing = installPeerCallGate(governed.home, refusing)
+  cleanups.push(async () => { stopRefusing() })
   const refused = await governed.track({ messageId: 'governed' })
-  await waitFor(async () => {
+  await waitFor(() => {
     expect(governed.outbox.list().find(candidate => candidate.id === refused.id)).toMatchObject({ state: 'failed', failureReason: 'GOVERNANCE_REFUSED' })
   })
   expect(governed.target.reads).toEqual([])
@@ -751,12 +752,13 @@ it('fails an entry whose read the link or the root refused, and keeps watching w
   expect(unreachable.outbox.list().find(candidate => candidate.id === waiting.id)).toMatchObject({ state: 'watching' })
   expect(unreachable.target.reads).toEqual([])
   offline()
-  cleanups.push(installPeerCallGate(unreachable.home, { linkRequired: true, authorize: async () => 'permit' }))
+  const stopPermitting = installPeerCallGate(unreachable.home, { linkRequired: true, authorize: async () => 'permit' })
+  cleanups.push(async () => { stopPermitting() })
   unreachable.target.results = [{
     sessionId: 'peer-01234567-89ab-cdef-0123-456789abcdef', messageId: 'unreachable', state: 'settled',
     reply: 'after the root returned', endReason: 'completed',
   }]
-  await waitFor(async () => {
+  await waitFor(() => {
     expect(unreachable.outbox.list().find(candidate => candidate.id === waiting.id)).toMatchObject({ state: 'settled', reply: 'after the root returned' })
   })
 })

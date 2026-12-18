@@ -38,7 +38,7 @@ async function controlled(
 async function restart(ctx: Context, bind?: (ctx: Context) => void): Promise<Context> {
   const home = fileURLToPath(ctx.baseUrl as string)
   await ctx.fiber.dispose()
-  return await boot(home, { bind })
+  return await boot(home, bind === undefined ? {} : { bind })
 }
 
 /** Bind one more account to the harness host service: a decision at the next revision that the root alone reads. */

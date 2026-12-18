@@ -44,6 +44,8 @@ describe('invariant companion', () => {
       link: { linkId, consent },
     })
     const closed = await ctx.peerHost.revokePeer(peerInstanceId('3f2a8f9e-1111-4222-8333-444455556666'))
+    const closedLink = closed.link
+    if (closedLink === undefined) throw new Error('the revoked peer kept no link')
     // A violation throws InvariantError out of emit; each fail path is covered by one emission.
     expect(() => { ctx.emit('peer/paired', { instanceId: 'nope', displayName: 'x', platform: 'linux', arch: 'x64', version: '1',
       surface: { delegate: true, message: true, list: true, artifacts: true }, pairedVia: 'invitation', status: 'active',
@@ -54,10 +56,13 @@ describe('invariant companion', () => {
     expect(() => { ctx.emit('peer/removed', { instanceId: 'nope', displayName: 'x', platform: 'linux', arch: 'x64', version: '1',
       surface: { delegate: true, message: true, list: true, artifacts: true }, pairedVia: 'invitation', status: 'active',
       firstSeenAt: '2026-11-18T08:00:00.000Z', lastSeenAt: '2026-11-18T08:00:00.000Z' }) }).toThrow(/canonical identity/)
-    const tombstone = (patch: Partial<PeerRecord>): PeerRecord => ({ ...closed, ...patch })
+    type Patch = { readonly [K in keyof PeerRecord]?: PeerRecord[K] | undefined }
+    const tombstone = (patch: Patch): PeerRecord => ({ ...closed, ...patch } as PeerRecord)
     expect(() => { ctx.emit('peer/revoked', tombstone({ instanceId: 'nope' })) }).toThrow(/revoked holder/)
     expect(() => { ctx.emit('peer/revoked', tombstone({ status: 'active' })) }).toThrow(/revoked holder/)
-    expect(() => { ctx.emit('peer/revoked', tombstone({ link: { ...closed.link, state: 'open' } })) }).toThrow(/revoked holder/)
+    expect(() => {
+      ctx.emit('peer/revoked', tombstone({ link: { ...closedLink, state: 'open' } }))
+    }).toThrow(/revoked holder/)
     expect(() => { ctx.emit('peer/revoked', tombstone({ link: undefined })) }).toThrow(/revoked holder/)
     await ctx.fiber.dispose()
     await rm(home, { recursive: true, force: true })

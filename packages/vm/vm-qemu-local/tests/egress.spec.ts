@@ -276,7 +276,7 @@ describe('vm-qemu-local egress relay under an outbound policy', () => {
   }
 
   /** A dial seam nothing may reach. */
-  function unreachable(): ReturnType<typeof vi.fn> {
+  function unreachable() {
     return vi.fn<(request: EgressRequest) => Promise<EgressSocket>>(async () => { throw new Error('no socket may open') })
   }
 

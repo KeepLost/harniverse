@@ -172,7 +172,7 @@ describe('a node whose root went away', () => {
     const again = await restart(ctx, rig, first.decision)
     expect(again.networkAuthority.heldLease(expected, issued.lease.issuedAt + 5_000)).toEqual(issued.lease)
     expect(again.networkAuthority.heldLease(expected, issued.lease.expiresAt)).toBeUndefined()
-    expect((await storedTables(home)).leases[issued.lease.leaseId]?.lease).toMatchObject({ expiresAt: issued.lease.expiresAt })
+    expect((await storedTables(home)).leases?.[issued.lease.leaseId]?.lease).toMatchObject({ expiresAt: issued.lease.expiresAt })
     vi.setSystemTime(issued.lease.issuedAt + 5_000)
     expect(await again.networkAuthority.consume(issued.lease, { expected }, async () => 'again')).toBe('again')
   })
