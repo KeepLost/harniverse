@@ -43,7 +43,7 @@ export function isControlOrigin(value: unknown): value is string {
 }
 
 /** A state that holds nothing yet. */
-export function emptyHostState(generation: string = randomUUID()): HostState {
+export function emptyHostState(generation: string): HostState {
   return { version: 1, generation, accounts: {}, launches: {}, reservations: {}, challenges: {}, watermarks: {} }
 }
 
@@ -143,7 +143,7 @@ export function fileHostStore(path: string): HostStore {
       try {
         return parseHostState(JSON.parse(readFileSync(path, 'utf8')))
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return emptyHostState()
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return emptyHostState(randomUUID())
         throw error
       }
     },

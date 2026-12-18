@@ -278,6 +278,7 @@ describe('peer.open', () => {
       expect(outcome.state).toBe(ready)
     }
     refusal(send(opened, c, opening(c, b, { basis: openRule, linkId: op.linkId })), 'INVALID_COMMAND', 'link id already used')
+    refusal(send(ready, c, opening(c, c, { basis: openRule })), 'INVALID_COMMAND', 'the two endpoints of a link differ')
   })
 
   it('refuses a link with an endpoint on a closed admission path, whichever end submits', () => {

@@ -50,12 +50,6 @@ export class HostTransport {
     return response
   }
 
-  /**
-   * The instance identity of the remote runtime, once its status reported it.
-   * @returns the reported instance id, or `undefined` until one settled.
-   */
-  instance(): string | undefined { return this.instanceId }
-
   /** Stable identity returned by the remote carrier, when one has settled.
    * @returns the last secret-free remote identity, when available.
    */
@@ -104,7 +98,10 @@ export class HostTransport {
     return url
   }
 
-  /** Remember the remote runtime's instance identity from the status that carries it; the first status settles it. */
+  /**
+   * Remember the remote runtime's instance identity from the status that carries it; the first one that does settles it.
+   * Every later forward names that instance to the outbound policy, which never treats a forward as loopback traffic.
+   */
   private async captureInstance(path: string, response: Response): Promise<void> {
     if (this.instanceId !== undefined || path !== '/api/remoteRuntime/status' || !response.ok) return
     try {
