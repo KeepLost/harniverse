@@ -8,7 +8,7 @@ const wire = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 describe('committed records on the wire', () => {
   it('rebuild every decision of every delta kind from JSON unchanged', () => {
     const decisions = fullTree().decisions
-    expect(new Set(decisions.map(decision => decision.delta.kind)).size).toBe(7)
+    expect(new Set(decisions.map(decision => decision.delta.kind)).size).toBe(9)
     for (const decision of decisions) expect(parseDecision(wire(decision))).toEqual(decision)
   })
 

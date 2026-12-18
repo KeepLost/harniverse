@@ -116,11 +116,15 @@ describe('read domains', () => {
     const a = state.edges[0]?.childId
     const under = state.edges[1]?.childId
     if (a === undefined || under === undefined) throw new Error('the tree lost its first edges')
+    // A host binding reaches the root alone and a sealed operation id its actor alone, so a node sees every other decision.
+    const sharedWith = (viewer: NetworkNodeId) => state.decisions.filter(decision => decision.delta.kind !== 'host.bound'
+      && (decision.delta.kind !== 'op.aborted' || decision.recipients.includes(viewer)))
     for (const viewer of [a, under]) {
+      const shared = sharedWith(viewer)
       const page = visibleChanges(state, viewer, 0, CHANGE_PAGE_MAX)
-      expect(page.decisions).toHaveLength(revisionOf(state))
+      expect(page.decisions).toHaveLength(shared.length)
       const kinds = (decisions: readonly NetworkDecision[]) => new Set(decisions.map(decision => decision.delta.kind))
-      expect(kinds(page.decisions)).toEqual(kinds(state.decisions))
+      expect(kinds(page.decisions)).toEqual(kinds(shared))
     }
     expect(topologyView(state, under).rules.map(rule => rule.holder)).toEqual([a, a])
     expect(topologyView(state, under).nodes.map(node => node.life)).toEqual(['live', 'live', 'live'])

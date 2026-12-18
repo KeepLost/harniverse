@@ -10,6 +10,8 @@
 
 该层禁用本地凭据、harness-source、自动目录选择器和客户端 HMR，并插入加密凭据、浏览式目录选择器与 [`remote-runtime`](../../packages/ssh/remote-runtime/README.md)。Web 界面上下文被禁用。AgentLoop 额外等待 `remoteRuntime`，因此其工厂无法在锁定准入策略安装前变为可用。应用不加载自动发现的 `.env` 文件，而是使用继承的启动环境快照和现有 HTTP 代理安装器。应用从制品目录运行时，把该制品 `manifest.json` 的 SHA-256 作为 release 传给 `remote-runtime`，协调器由此得知运行时运行的是哪个 release；运行时发出 `remote-runtime/shutdown` 时，应用自行优雅停止。
 
+组合挂载之前，应用通过 `admitBoot` 询问宿主准入服务。被接纳为 `managed` 的启动是其 OS 账号下受管的实例：此时应用用解析出的 home 配置 web-app bundle 自带的 `network-authority` 行，插入绑定到启动所读登记文件的 `network-host-admission` 客户端行，并在缺少该 authority 行时拒绝启动。`free` 或 `exception` 启动，以及未安装宿主准入的环境，组合的恰好是上述各行。在受管启动中，[`remote-runtime`](../../packages/ssh/remote-runtime/README.md#managed-service) 作为受管服务运行：它以 `DSH_REMOTE_LOCAL_KEY_FILE` 解锁，绝不因所有者缺席而退出；而附着运行时仍会在 `remote-runtime/ownerless` 时让应用自行停止。
+
 对 `@deepseek-ai/dsh` 的依赖保留其构建后的 CLI、完整的 `config/agent-presets` 文件树及这些预设需要的插件依赖。应用将 `agent-presets` 指向该安装目录，不导入 CLI 源码或未公开的 `profile-boot` 导出。启动后通过 `DSH_HOME/server/endpoint.json` 发现实际端点；其格式与控制接口由运行时参考定义。
 
 ## 产物与构建命令

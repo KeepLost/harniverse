@@ -23,7 +23,7 @@ describe('stored records', () => {
   it('rebuild the home\'s network record and refuse every malformed shape', () => {
     const identity = { networkId: ID, rootId: OTHER, rootKey: 'AAAA', hostAccountId: 'uid:1000' }
     expect(parseAuthorityRecord({ kind: 'none' })).toEqual({ kind: 'none' })
-    expect(parseAuthorityRecord({ kind: 'root', ...identity, createdAt: 7 })).toEqual({ kind: 'root', ...identity, createdAt: 7 })
+    expect(parseAuthorityRecord({ kind: 'root', ...identity, createdAt: 7 })).toEqual({ kind: 'root', ...identity, createdAt: 7, hosts: [] })
     expect(parseAuthorityRecord({ kind: 'node', ...identity, nodeId: ID, joinedAt: 8 })).toEqual({ kind: 'node', ...identity, nodeId: ID, joinedAt: 8 })
     expect(refusal(() => parseAuthorityRecord('x'))).toMatch(/must be an object/)
     expect(refusal(() => parseAuthorityRecord({ kind: 'root' }))).toMatch(/must carry exactly/)

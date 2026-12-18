@@ -9,9 +9,9 @@ import * as Typert from '@deepseek-ai/dsh-typert-registry'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { NetworkNodeId } from '@deepseek-ai/dsh-network-governance'
 import { afterEach, describe, expect, it } from 'vitest'
-import { birth, identity } from '../../network-governance/tests/harness.ts'
+import { BIRTH_ACCOUNT, admissionHost, birth, identity } from '../../network-governance/tests/harness.ts'
 import { ensureIdentityKey } from '../src/keys.ts'
-import { boot, cleanup, envelope, temporary, type BootOptions } from './harness.ts'
+import { boot, cleanup, envelope, rememberRoot, temporary, type BootOptions } from './harness.ts'
 import FakeAuthentication from './support/fake-authentication.ts'
 
 afterEach(cleanup)
@@ -74,12 +74,14 @@ describe('the network Remote behind the gateway', () => {
     const { ctx, origin, home } = await serving({ hostAccountId: 'uid:1000' })
     expect((await call(origin, undefined, 'network/status', {})).status).toBe(401)
     expect((await call(origin, 'observer', 'network/status', {})).status).toBe(403)
-    expect((await call(origin, 'network', 'network/create', {})).status).toBe(403)
+    expect((await call(origin, 'network', 'network/create', { input: {} })).status).toBe(403)
     expect((await call(origin, 'owner', 'network/status', {})).body.result?.ok).toBe(true)
-    const status = (await call(origin, 'owner', 'network/create', {})).body.result?.value as { mode: string; rootId: string; networkId: string }
+    const hosts = [{ hostAccountId: BIRTH_ACCOUNT, hostKey: admissionHost().publicKey }]
+    const status = (await call(origin, 'owner', 'network/create', { input: { hosts } })).body.result?.value as { mode: string; rootId: string; networkId: string }
     expect(status.mode).toBe('normal')
     expect(await ctx.networkAuthority.status()).toMatchObject({ networkId: status.networkId })
     const key = await ensureIdentityKey(home)
+    rememberRoot(status.networkId as never, status.rootId as never, key.publicKey)
     const root = {
       nodeId: brandString<NetworkNodeId>(status.rootId),
       publicKey: key.publicKey,
@@ -99,7 +101,7 @@ describe('the network Remote behind the gateway', () => {
 
   it('carries the authority\'s typed failures onto the wire as network failures with their reason', async () => {
     const { origin } = await serving()
-    const answer = await call(origin, 'owner', 'network/create', {})
+    const answer = await call(origin, 'owner', 'network/create', { input: {} })
     expect(answer.body.result?.ok).toBe(false)
     expect(answer.body.result?.error).toMatchObject({ code: 'network-failed', details: { reason: 'DENIED' } })
   })

@@ -5,11 +5,28 @@
  * @module @deepseek-ai/dsh-app-boot/admission
  */
 
+import { join } from 'node:path'
+import type { PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
-import { admitStart, confineIfNeeded, type BootAdmission } from '@deepseek-ai/dsh-network-host-admission/boot'
+import { admitStart, confineIfNeeded, GOVERNANCE_ROW, type BootAdmission, type ComposedRow } from '@deepseek-ai/dsh-network-host-admission/boot'
 
 export { assertGovernanceComposed, bindAdmission, GOVERNANCE_ROW } from '@deepseek-ai/dsh-network-host-admission/boot'
-export type { BootAdmission } from '@deepseek-ai/dsh-network-host-admission/boot'
+export type { BootAdmission, ComposedRow } from '@deepseek-ai/dsh-network-host-admission/boot'
+
+/** Id of the row that binds the restricted host admission client of a managed start. */
+const HOST_ADMISSION_ROW = 'network-host-admission'
+
+/** One row a managed start layers over the composition: its id, its plugin, and the config it is given. */
+interface LayeredRow {
+  readonly id: string
+  readonly name: string
+  readonly config?: Record<string, string>
+}
+
+/** One governance row a managed start configures in place where the composition already holds it. */
+interface GovernanceRow extends LayeredRow {
+  readonly config: Record<string, string>
+}
 
 /** What the entry knows about itself when it asks the host. */
 export interface BootAdmissionOptions {
@@ -37,4 +54,50 @@ export async function admitBoot(options: BootAdmissionOptions = {}): Promise<Boo
   })
   confineIfNeeded(admission)
   return admission
+}
+
+/**
+ * Layer the rows a managed start must mount over the composition patches.
+ * A managed start is the governed instance of its OS account: its network authority serves the resolved home, and
+ * its restricted host client reads the registration file the boot was adjudicated against.
+ * The authority injects `storageDomain`, so the storage rows the web-app bundle composes are layered first where the
+ * composition holds none: `storage`, `storage-json` with its root under the home, and `storage-domain` over the `json` backend.
+ * A governance row the composition already holds is configured in place, a storage row it already holds stays untouched,
+ * and an absent one is inserted, so the layer never duplicates a row.
+ * @param patches - composition patches of the entry, extended in place.
+ * @param admission - the host's verdict for this start.
+ * @param home - the resolved Harness home.
+ * @param registration - the registration file the boot read.
+ * @param rows - the composition as it stands before this layer.
+ * @returns the patches the Loader receives; every start but a managed one gets them back unchanged.
+ */
+export function composeGovernance(
+  patches: PatchOptions[], admission: BootAdmission, home: string, registration: string, rows: readonly ComposedRow[],
+): PatchOptions[] {
+  if (admission.kind !== 'admitted' || admission.verdict.kind !== 'managed') return patches
+  for (const { id, name, config } of storageRows(home)) {
+    if (rows.some(row => row.id === id)) continue
+    patches.push({ insert: [{ id, name, ...(config === undefined ? {} : { config }) }] })
+  }
+  const governed: readonly GovernanceRow[] = [
+    { id: GOVERNANCE_ROW, name: '@deepseek-ai/dsh-network-authority', config: { dshHome: home } },
+    { id: HOST_ADMISSION_ROW, name: '@deepseek-ai/dsh-network-host-admission', config: { registration } },
+  ]
+  for (const { id, name, config } of governed) {
+    patches.push(rows.some(row => row.id === id) ? { id, config } : { insert: [{ id, name, config }] })
+  }
+  return patches
+}
+
+/**
+ * The storage rows a managed start layers where its composition holds none, in the order the web-app bundle composes them.
+ * @param home - the resolved Harness home, whose `storages` directory holds the JSON backend's records.
+ * @returns the rows by id, each with the config the bundle gives it.
+ */
+function storageRows(home: string): readonly LayeredRow[] {
+  return [
+    { id: 'storage', name: '@deepseek-ai/dsh-storage' },
+    { id: 'storage-json', name: '@deepseek-ai/dsh-storage-json', config: { root: join(home, 'storages') } },
+    { id: 'storage-domain', name: '@deepseek-ai/dsh-storage-domain', config: { backend: 'json' } },
+  ]
 }

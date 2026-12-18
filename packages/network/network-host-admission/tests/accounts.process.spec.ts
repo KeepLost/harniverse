@@ -8,14 +8,15 @@ import { chmod, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { HostAccountId, NetworkId, NetworkNodeId } from '@deepseek-ai/dsh-network-governance'
+import type { HostAccountId, NetworkId, NetworkNodeId, NetworkOpId } from '@deepseek-ai/dsh-network-governance'
 import { writeInstanceIdentity } from '@deepseek-ai/dsh-peer-protocol'
 import { afterEach, describe, expect, it } from 'vitest'
-import { identity } from '../../network-governance/tests/harness.ts'
+import { command, detach, identity, join as joinOperation, newOpId } from '../../network-governance/tests/harness.ts'
 import { startRequest } from '../src/admit.ts'
 import { runHostAdmission, type HostDaemon } from '../src/daemon.ts'
 import { HostClient, socketPath } from '../src/protocol.ts'
 import type { Placeholder, StartVerdict } from '../src/types.ts'
+import { commit, slotFor, tree } from './harness.ts'
 
 const MANAGED = 61_001
 const FREE = 61_002
@@ -150,10 +151,13 @@ describe.skipIf(!canSwitch)('two OS accounts against the host admission service'
     const who = identity()
     const managed = await homeUnder(directory, 'managed', who)
     const placeholder: Placeholder = {
-      hostAccountId: accountOf(MANAGED), networkId: brandString<NetworkId>('11111111-2222-4333-8444-555555555555'), instanceId: who.nodeId, identityKey: who.publicKey,
-      canonicalHome: managed, parentId: brandString<NetworkNodeId>('11111111-2222-4333-8444-666666666666'), parentKey: who.publicKey, rootKey: who.publicKey, since: 0,
+      hostAccountId: accountOf(MANAGED), networkId: brandString<NetworkId>('11111111-2222-4333-8444-555555555555'), rootId: brandString<NetworkNodeId>('11111111-2222-4333-8444-666666666666'),
+      instanceId: who.nodeId, identityKey: who.publicKey,
+      canonicalHome: managed, parentId: brandString<NetworkNodeId>('11111111-2222-4333-8444-777777777777'), parentKey: who.publicKey, rootKey: who.publicKey, since: 0,
     }
-    const placed = await client.call('host.prepareJoin', { placeholder, expectedLaunches: [], freeExceptions: [] }) as Placeholder
+    const placed = await client.call('host.prepareJoin', {
+      placeholder, expectedLaunches: [], freeExceptions: [], opId: brandString<NetworkOpId>('11111111-2222-4333-8444-888888888888'),
+    }) as Placeholder
     expect(placed.canonicalHome).toBe(await realpath(managed))
     const verdict = (answer: Record<string, unknown>) => answer as unknown as StartVerdict | { rejection: { reason: string } }
     const speak = (id: number, params: unknown) => asUid(node, MANAGED, socket(MANAGED), { id, method: 'host.start', params }).answer
@@ -167,10 +171,11 @@ describe.skipIf(!canSwitch)('two OS accounts against the host admission service'
     const { directory, node, socket } = await serving()
     const client = clientFor(socket, FREE)
     const slot: Placeholder = {
-      hostAccountId: accountOf(FREE), networkId: brandString<NetworkId>('11111111-2222-4333-8444-777777777777'), instanceId: brandString<NetworkNodeId>(identity().nodeId),
-      identityKey: identity().publicKey, canonicalHome: join(directory, 'slot'), parentId: brandString<NetworkNodeId>(identity().nodeId), parentKey: identity().publicKey, rootKey: identity().publicKey, since: 0,
+      hostAccountId: accountOf(FREE), networkId: brandString<NetworkId>('11111111-2222-4333-8444-777777777777'), rootId: brandString<NetworkNodeId>(identity().nodeId),
+      instanceId: brandString<NetworkNodeId>(identity().nodeId), identityKey: identity().publicKey, canonicalHome: join(directory, 'slot'),
+      parentId: brandString<NetworkNodeId>(identity().nodeId), parentKey: identity().publicKey, rootKey: identity().publicKey, since: 0,
     }
-    const place = () => client.call('host.prepareJoin', { placeholder: slot, expectedLaunches: [], freeExceptions: [] })
+    const place = () => client.call('host.prepareJoin', { placeholder: slot, expectedLaunches: [], freeExceptions: [], opId: newOpId() })
     const homes = [await homeUnder(directory, 'one', identity()), await homeUnder(directory, 'two', identity())]
     const held = homes.map(home => asUid(node, FREE, socket(FREE), { id: 1, method: 'host.start', params: startOf(home) }, 2_000))
     expect((await Promise.all(held.map(child => child.answer)))).toMatchObject([{ kind: 'free' }, { kind: 'free' }])
@@ -180,5 +185,31 @@ describe.skipIf(!canSwitch)('two OS accounts against the host admission service'
     // Once they are gone the join wins, and every later start of that account loses.
     expect((await place() as Placeholder).canonicalHome).toBe((await startRequest(join(directory, 'slot'))).canonicalHome)
     expect(await asUid(node, FREE, socket(FREE), { id: 1, method: 'host.start', params: startOf(join(directory, 'three')) }).answer).toMatchObject({ rejection: { reason: 'FREE_INSTANCE_CONFLICT' } })
+  }, 20_000)
+
+  it('let an account confirm the join of its own slot once the root committed it, and free the slot on the root\'s abort of that join', async () => {
+    const { directory, node, socket, client } = await serving()
+    const base = tree()
+    const child = identity()
+    const managed = await homeUnder(directory, 'managed', child)
+    const placeholder = slotFor(child, base.root, base.root, managed, base.state.network.networkId, accountOf(MANAGED))
+    const speak = (id: number, method: string, params: unknown) => asUid(node, MANAGED, socket(MANAGED), { id, method, params }).answer
+    const first = newOpId()
+    const op = joinOperation(base.state, base.root, base.root, child)
+    const joined = commit(base.state, base.root, command(base.state, base.root, op, { opId: first }))
+    await client.call('host.prepareJoin', { placeholder, expectedLaunches: [], freeExceptions: [], opId: first })
+    expect(await speak(1, 'host.confirmJoin', { decision: joined.decision })).toEqual({ confirmed: true })
+    expect(await speak(2, 'host.confirmJoin', { decision: joined.decision })).toEqual({ confirmed: true })
+    const confirmed = await client.call('host.status', {}) as { account: { join: unknown } }
+    expect(confirmed.account.join).toEqual({ opId: first, confirmed: true })
+    const left = commit(joined.state, base.root, command(joined.state, base.root, detach(op.edgeId))).decision
+    expect(await client.call('host.release', { account: accountOf(MANAGED), decision: left })).toEqual({ released: true })
+    // A join the root seals instead of committing frees the slot through the same account's socket.
+    const second = newOpId()
+    await client.call('host.prepareJoin', { placeholder, expectedLaunches: [], freeExceptions: [], opId: second })
+    const abort = commit(base.state, base.root, command(base.state, base.root, { type: 'op.abort', reason: 'given up' }, { opId: second })).decision
+    expect(await speak(3, 'host.release', { account: accountOf(MANAGED), decision: abort })).toEqual({ released: true })
+    const freed = await client.call('host.status', {}) as { account: Record<string, unknown> }
+    expect(freed.account).toEqual({ hostAccountId: accountOf(MANAGED), requiredGovernance: false, exceptions: [] })
   }, 20_000)
 })

@@ -13,6 +13,7 @@ import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-terminal'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { publishEndpoint } from './endpoint.ts'
+import { unlockLocally } from './local-key.ts'
 import { syncSettings } from './settings.ts'
 import type { RemoteRuntimeStatus } from './types.ts'
 
@@ -23,7 +24,7 @@ export { SYNC_SETTINGS_NAMESPACES } from './settings.ts'
 export interface Config {
   /** Local home used for remote endpoint discovery and encrypted credentials. */
   dshHome?: string
-  /** Exit an ownerless runtime after this long without an authenticated owner RPC (default 45s). */
+  /** Exit an attached runtime after this long without an authenticated owner RPC (default 45s); a managed service arms none. */
   ownerlessExitMs?: number
   /** Keep serving running agents without an owner for at most this long, then exit anyway (default 24h). */
   ownerlessMaxMs?: number
@@ -54,6 +55,10 @@ const OWNERLESS_TICK_FLOOR_MS = 50
 const RELEASE_DIGEST = /^[0-9a-f]{64}$/u
 /** Grant names a coordinator derives from its local host identities, and the peer Grants it bootstraps beside them. */
 const COORDINATOR_GRANT = /^(?:remote-host|peer)-[0-9a-f-]{36}$/u
+/** The part of the host admission binding the runtime reads; it imports no network package for it. */
+type HostLaunch = { readonly launch: 'free' | 'managed' | 'exception' }
+/** Stable code of a managed service whose local key left its credentials locked. */
+const LOCAL_CREDENTIALS_LOCKED = 'LOCAL_CREDENTIALS_LOCKED'
 
 /** Remote control provider. Browser and SSH connections never own its decrypted lifetime. */
 export class RemoteRuntime extends TypertRemoteService {
@@ -64,6 +69,11 @@ export class RemoteRuntime extends TypertRemoteService {
   private readonly ownerlessExitMs: number
   private readonly ownerlessMaxMs: number
   private readonly release: string | undefined
+  /** Whether host admission launched this process as the managed instance of its account: no watchdog, local unlock. */
+  private readonly managed: boolean
+  /** Why a managed service could not open its credentials locally; while set, `assertUnlocked()` names `LOCAL_CREDENTIALS_LOCKED`
+   * until the coordinator's next successful unlock clears it. */
+  private localLock: string | undefined
   private settingsTail: Promise<void> = Promise.resolve()
   private stopped = false
   private ownerless = false
@@ -94,14 +104,19 @@ export class RemoteRuntime extends TypertRemoteService {
     if (ctx.webServer.host !== '127.0.0.1') throw new Error('remote-runtime: listener must bind strictly to 127.0.0.1')
     if (ctx.authentication.mode !== 'authenticated') throw new Error('remote-runtime: authentication is required')
     ctx.agents.registerAdmission(() => { this.assertUnlocked() })
+    this.managed = (ctx.get('networkHost') as HostLaunch | undefined)?.launch === 'managed'
   }
 
   async* [Service.init](): AsyncGenerator<() => Promise<void>, void, void> {
     yield async () => { this.stopped = true; clearInterval(this.watchdog); await this.settingsTail }
-    const tick = Math.max(OWNERLESS_TICK_FLOOR_MS, Math.floor(this.ownerlessExitMs / 5))
-    const watchdog: NodeJS.Timeout = setInterval(() => { this.checkOwner() }, tick)
-    watchdog.unref()
-    this.watchdog = watchdog
+    if (this.managed) {
+      await this.unlockLocal()
+    } else {
+      const tick = Math.max(OWNERLESS_TICK_FLOOR_MS, Math.floor(this.ownerlessExitMs / 5))
+      const watchdog: NodeJS.Timeout = setInterval(() => { this.checkOwner() }, tick)
+      watchdog.unref()
+      this.watchdog = watchdog
+    }
     const server = this.ctx.webServer
     yield await publishEndpoint(this.home, {
       version: 1, host: '127.0.0.1', port: server.port, protocol: server.protocol,
@@ -147,6 +162,7 @@ export class RemoteRuntime extends TypertRemoteService {
   async unlock(key: string): Promise<void> {
     this.touch()
     await this.provider().takeover(key)
+    this.localLock = undefined
   }
 
   /** Replace the complete encrypted credential map.
@@ -177,7 +193,18 @@ export class RemoteRuntime extends TypertRemoteService {
 
   /** Synchronous admission check for same-process consumers; never waits for a connection. */
   assertUnlocked(): void {
-    if (this.provider().status().locked) throw new Error('remote-runtime: locked; reconnect and unlock before admitting agents')
+    if (!this.provider().status().locked) return
+    throw new Error(this.localLock === undefined
+      ? 'remote-runtime: locked; reconnect and unlock before admitting agents'
+      : `remote-runtime: ${LOCAL_CREDENTIALS_LOCKED}; ${this.localLock}`)
+  }
+
+  /** Boot a managed service from its local key file; any failure leaves it locked and reports the reason once. */
+  private async unlockLocal(): Promise<void> {
+    const reason = await unlockLocally(this.provider(), process.env)
+    if (reason === undefined) return
+    this.localLock = reason
+    this.ctx.logger.warn(`remote-runtime: ${LOCAL_CREDENTIALS_LOCKED}; ${reason}`)
   }
 
   /** Refresh the owner-liveness lease; every authenticated Remote call re-arms the watchdog. */

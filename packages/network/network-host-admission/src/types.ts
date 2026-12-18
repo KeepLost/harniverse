@@ -1,5 +1,5 @@
 /** Host account admission vocabulary: what the host service durably holds and what a booting process asks of it. */
-import type { HostAccountId, HostReservation, NetworkId, NetworkNodeId, SignedDecision } from '@deepseek-ai/dsh-network-governance'
+import type { HostAccountId, HostReservation, NetworkId, NetworkNodeId, NetworkOpId, SignedDecision } from '@deepseek-ai/dsh-network-governance'
 
 export type { HostAccountId, NetworkId }
 
@@ -49,6 +49,8 @@ export interface FreeInstance {
 export interface Placeholder {
   readonly hostAccountId: HostAccountId
   readonly networkId: NetworkId
+  /** The network's root identity. */
+  readonly rootId: NetworkNodeId
   readonly instanceId: NetworkNodeId
   readonly identityKey: string
   readonly canonicalHome: string
@@ -66,6 +68,11 @@ export interface AccountRecord {
   readonly hostAccountId: HostAccountId
   /** The account's governed slot; absent while the account is free. */
   readonly placeholder?: Placeholder
+  /**
+   * The join the slot waits on: the `child.join` operation the slot was placed for, and whether the host saw the root commit it.
+   * A slot born from a reservation carries none.
+   */
+  readonly join?: { readonly opId: NetworkOpId; readonly confirmed: boolean }
   /** Whether this account may start only with the governance provider composed. */
   readonly requiredGovernance: boolean
   /** Standing free exceptions, by instance id. */
@@ -87,6 +94,8 @@ export interface LaunchRecord {
 /** One reserved birth slot. */
 export interface ReservationRecord {
   readonly reservation: HostReservation
+  /** The free instances the same approval keeps running under the reserved account. */
+  readonly exceptions: readonly FreeInstance[]
   readonly state: 'pending' | 'aborted' | 'activated'
   readonly createdAt: number
 }
@@ -144,14 +153,18 @@ export interface JoinRequest {
   readonly expectedLaunches: readonly string[]
   /** The free instances the same approval keeps running. */
   readonly freeExceptions: readonly FreeInstance[]
+  /** The `child.join` command the requester submits once the slot is placed; the slot stays unconfirmed until the root commits it. */
+  readonly opId: NetworkOpId
 }
 
 /** A request to reserve an account slot for a birth that has not committed at the root. */
 export interface ReserveRequest {
   readonly networkId: NetworkId
+  /** The network's root identity. */
+  readonly rootId: NetworkNodeId
   readonly opId: HostReservation['opId']
   readonly actorId: NetworkNodeId
-  /** Base64url SPKI key of the parent that submits the birth; only it may later activate the slot. */
+  /** Base64url SPKI key of the parent that submits the birth. */
   readonly parentKey: string
   /** Base64url SPKI key of the network's root. */
   readonly rootKey: string
@@ -159,9 +172,14 @@ export interface ReserveRequest {
   readonly childId: NetworkNodeId
   readonly childKey: string
   readonly canonicalHome: string
+  /** The free instances the same approval keeps running under the account. */
+  readonly freeExceptions: readonly FreeInstance[]
 }
 
-/** A request to release the account's slot because the root ended the relation or destroyed the identity. */
+/**
+ * A request to release the account's slot: the root ended the relation, destroyed the identity,
+ * or aborted the join an unconfirmed slot waits on.
+ */
 export interface ReleaseRequest {
   readonly decision: SignedDecision
 }
@@ -182,6 +200,7 @@ export type HostMethod =
   | 'host.reserve'
   | 'host.abortReservation'
   | 'host.activate'
+  | 'host.confirmJoin'
   | 'host.challenge'
   | 'host.release'
   | 'host.watermark'

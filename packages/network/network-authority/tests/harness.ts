@@ -9,19 +9,25 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import {
+  commandDigest,
   commandMessage,
   readRequestMessage,
+  reservationMessage,
   resourceDigestOf,
   signMessage,
+  type BirthOperation,
   type CanonicalValue,
   type ChangePage,
+  type HostReservation,
   type NetworkCommand,
   type NetworkEnvelope,
   type NetworkId,
   type NetworkNode,
+  type NetworkNodeId,
   type NetworkOpId,
   type NetworkOperation,
   type NetworkReadProof,
+  type ReservationTicket,
   type TopologyView,
 } from '@deepseek-ai/dsh-network-governance'
 import * as Storage from '@deepseek-ai/dsh-storage'
@@ -30,7 +36,7 @@ import * as StorageJson from '@deepseek-ai/dsh-storage-json'
 import type { AuthorityStatus, NetworkRefusal } from '../src/types.ts'
 import * as Authority from '../src/index.ts'
 import { ensureIdentityKey } from '../src/keys.ts'
-import type { Identity } from '../../network-governance/tests/harness.ts'
+import { BIRTH_ACCOUNT, admissionHost, type Identity } from '../../network-governance/tests/harness.ts'
 import Faulty from './support/faulty-json.ts'
 
 /** A running root: its context, home, signing identity, and the owner's view of it. */
@@ -121,11 +127,27 @@ export async function cleanup(): Promise<void> {
   while (homes.length) await rm(homes.pop() as string, { recursive: true, force: true })
 }
 
+/** The root key of every network the harness created, which each reservation names. */
+const rootKeys = new Map<NetworkId, { readonly nodeId: NetworkNodeId; readonly publicKey: string }>()
+
+/** Register the root of one home with the harness host bound to the default birth account, so its births reserve against it. */
+export async function register(home: string, ctx: Context): Promise<AuthorityStatus> {
+  const status = await ctx.networkAuthority.create({ hosts: [{ hostAccountId: BIRTH_ACCOUNT, hostKey: admissionHost().publicKey }] })
+  if (status.rootId === undefined || status.networkId === undefined) throw new Error('registering the root left no network')
+  rootKeys.set(status.networkId, { nodeId: status.rootId, publicKey: (await ensureIdentityKey(home)).publicKey })
+  return status
+}
+
+/** Note the root key of a network its test created another way, so births in it can still reserve. */
+export function rememberRoot(networkId: NetworkId, nodeId: NetworkNodeId, publicKey: string): void {
+  rootKeys.set(networkId, { nodeId, publicKey })
+}
+
 /** Boot a fresh home, register its root, and return the running rig. */
 export async function rooted(options: BootOptions = {}): Promise<Rig> {
   const home = await temporary()
   const ctx = await boot(home, { ...options, authority: { hostAccountId: 'uid:1000', ...options.authority } })
-  const status = await ctx.networkAuthority.create()
+  const status = await register(home, ctx)
   if (status.rootId === undefined || status.networkId === undefined) throw new Error('registering the root left no network')
   const key = await ensureIdentityKey(home)
   const root: Identity = {
@@ -166,9 +188,36 @@ export function envelope(
     expectedRevision: init.expectedRevision ?? revision,
     actorId: actor.nodeId,
     audience: networkId,
+    initiation: { entry: 'caller' },
     operation,
   }
-  return { command, proof: { signature: signMessage(actor.privateKeyPem, commandMessage(command)) } }
+  const proof = { signature: signMessage(actor.privateKeyPem, commandMessage(command)) }
+  // A birth carries the harness host's reservation of its account, exactly as the service signs it.
+  return operation.type === 'child.create' ? { command, proof, reservation: reserved(command, operation, actor.publicKey) } : { command, proof }
+}
+
+/** The harness host's reservation of the account one birth names. */
+function reserved(command: NetworkCommand, op: BirthOperation, parentKey: string): ReservationTicket {
+  const root = rootKeys.get(command.networkId)
+  if (root === undefined) throw new Error('this network was not created by the harness')
+  const reservation: HostReservation = {
+    reservationId: newOperationId(),
+    networkId: command.networkId,
+    opId: command.opId,
+    actorId: command.actorId,
+    parentKey,
+    rootId: root.nodeId,
+    rootKey: root.publicKey,
+    commandDigest: commandDigest(command),
+    childId: op.child,
+    childKey: op.childKey,
+    hostAccountId: op.hostAccountId,
+    canonicalHome: '/srv/agents/managed',
+    runningSetDigest: 'AAAA',
+    hostGeneration: 'boot-1',
+    expiresAt: Date.now() + 3_600_000,
+  }
+  return { reservation, signature: signMessage(admissionHost().privateKeyPem, reservationMessage(reservation)) }
 }
 
 let operationCounter = 0

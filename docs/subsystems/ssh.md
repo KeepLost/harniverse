@@ -53,7 +53,7 @@ An established session that loses its connection enters the `reconnecting` state
 
 Synchronization sends complete host-only materialized settings snapshots (`ctx.settings.materialize(ns)`, owner hooks resolving host-environment facts such as ambient credential references) with schema-selected credential references resolved through the credential service; the host process environment is never copied, and provider-native credential systems beyond a referenceable key do not cross. The remote credential store is the connecting coordinator's mirror, not an exclusive lease: a reconnecting or successor coordinator that presents a different session key takes the mirror over, and its complete snapshot rebuilds it, so a crashed coordinator never locks later instances out of the remote home. The [coordinator README](../../packages/ssh/remote-hosts/README.md) owns the deployment, grant, and synchronization contracts.
 
-Trusted same-process Consumers reach a connected host without the browser proxy: `ctx.remoteHosts.origin(id)` is the loopback origin of the live forward, and `ctx.remoteHosts.grant(id, input)` bootstraps one more API-client Grant on the runtime through the same verified-Node script as the coordinator's own — the channel the [remote-peer pairing service](peer.md) uses to admit its home as a peer there. The coordinator remembers every Grant it bootstrapped, so `revoke` forgets them beside its own, and the runtime's `revokeGrant` accepts both the `remote-host-<uuid>` and the `peer-<uuid>` names.
+Trusted same-process Consumers reach a connected host without the browser proxy: `ctx.remoteHosts.origin(id)` is the loopback origin of the live forward, and `ctx.remoteHosts.grant(id, input)` bootstraps one more API-client Grant on the runtime through the same verified-Node script as the coordinator's own — the channel the [remote-peer pairing service](peer.md) uses to admit its home as a peer there. The coordinator remembers every Grant it bootstrapped, so `revoke` forgets them beside its own, and the runtime's `revokeGrant` accepts both the `remote-host-<uuid>` and the `peer-<uuid>` names. `ctx.remoteHosts.createChild(id, input)` is the explicit birth path into the [instance network](network.md#enrollment); an upgrade, a `connect`, and a Grant bootstrap never create a network edge.
 
 ## Connection API
 
@@ -296,7 +296,7 @@ upgrade(id: RemoteHostId): Promise<RemoteHostView>
 revoke(id: RemoteHostId): Promise<void>
 ```
 
-Source: [`packages/ssh/remote-hosts/src/types.ts:214`](../../packages/ssh/remote-hosts/src/types.ts)
+Source: [`packages/ssh/remote-hosts/src/types.ts:255`](../../packages/ssh/remote-hosts/src/types.ts)
 
 <a id="ctxremotehostssh--remotehostsshprovider"></a>
 
@@ -365,7 +365,7 @@ Remote control provider. Browser and SSH connections never own its decrypted lif
 assertUnlocked(): void
 ```
 
-Source: [`packages/ssh/remote-runtime/src/index.ts:59`](../../packages/ssh/remote-runtime/src/index.ts)
+Source: [`packages/ssh/remote-runtime/src/index.ts:64`](../../packages/ssh/remote-runtime/src/index.ts)
 
 <a id="ctxssh--sshconnection"></a>
 
@@ -417,7 +417,7 @@ Emitted once per starvation episode when no owner RPC arrived within the configu
 'remote-runtime/ownerless'(): void
 ```
 
-Source: [`packages/ssh/remote-runtime/src/index.ts:43`](../../packages/ssh/remote-runtime/src/index.ts)
+Source: [`packages/ssh/remote-runtime/src/index.ts:44`](../../packages/ssh/remote-runtime/src/index.ts)
 
 <a id="remote-runtimeshutdown--emit"></a>
 
@@ -433,5 +433,5 @@ Emitted after an authorized owner asked the runtime to stop.
 'remote-runtime/shutdown'(): void
 ```
 
-Source: [`packages/ssh/remote-runtime/src/index.ts:48`](../../packages/ssh/remote-runtime/src/index.ts)
+Source: [`packages/ssh/remote-runtime/src/index.ts:49`](../../packages/ssh/remote-runtime/src/index.ts)
 <!-- END GENERATED cordis-surface -->

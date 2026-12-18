@@ -1,14 +1,34 @@
-/** Shared fixtures of the host admission suites: a registry over a temporary state file with a controlled clock and liveness. */
+/**
+ * Shared fixtures of the host admission suites: a registry over a temporary state file with a controlled clock and liveness,
+ * and root-signed decisions built with the governance library for the trees whose host service is the registry under test.
+ */
 import { randomUUID } from 'node:crypto'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { freeStartMessage, signMessage, type HostAccountId, type NetworkId, type NetworkNodeId } from '@deepseek-ai/dsh-network-governance'
-import { identity, type Identity } from '../../network-governance/tests/harness.ts'
+import {
+  applyNetworkCommand,
+  commandDigest,
+  createNetwork,
+  decisionMessage,
+  freeStartMessage,
+  hostOf,
+  signMessage,
+  type HostAccountId,
+  type HostKey,
+  type NetworkCommand,
+  type NetworkId,
+  type NetworkNodeId,
+  type NetworkOpId,
+  type NetworkState,
+  type ReservationTicket,
+  type SignedDecision,
+} from '@deepseek-ai/dsh-network-governance'
+import { BIRTH_ACCOUNT, admissionHost, birth, command, identity, network as rootNetwork, newOpId, signed, withHost, type Identity } from '../../network-governance/tests/harness.ts'
 import { fileHostStore, type HostStore } from '../src/state.ts'
 import { CHALLENGE_TTL_MS, HostRegistry, type HostRegistryDependencies } from '../src/registry.ts'
-import type { FreeInstance, Placeholder, ProcessGeneration, StartRequest } from '../src/types.ts'
+import type { FreeInstance, Placeholder, ProcessGeneration, ReserveRequest, StartRequest } from '../src/types.ts'
 
 const directories: string[] = []
 
@@ -26,27 +46,35 @@ export interface Rig {
   readonly deps: HostRegistryDependencies
 }
 
-/** The verifier's clock for every admission. */
+/** The verifier's clock for every admission and every root decision. */
 export const NOW = 1_800_000_000_000
 
-/** Build a registry over a fresh state file. */
-export function newRig(init: { confined?: boolean; key?: Identity } = {}): Rig {
+/**
+ * Build a registry over a fresh state file.
+ * The host key is the governance harness's own host service, so a tree the harness builds honors the registry's tickets.
+ */
+export function newRig(init: { confined?: boolean } = {}): Rig {
   const directory = join(tmpdir(), `host-admission-state-${randomUUID()}`, 'state.json')
   directories.push(join(directory, '..'))
   const store = fileHostStore(directory)
   const clock = { now: NOW }
   const live = new Set<number>()
-  const key = init.key ?? identity()
+  const host = admissionHost()
   const deps: HostRegistryDependencies = {
     store,
     now: () => clock.now,
     confined: () => init.confined ?? true,
-    hostKey: key.publicKey,
-    sign: message => signMessage(key.privateKeyPem, message),
+    hostKey: host.publicKey,
+    sign: message => signMessage(host.privateKeyPem, message),
     alive: generation => live.has(generation.pid),
     systemGrants: ['/usr', '/lib'],
   }
   return { registry: new HostRegistry(deps), store, clock, live, deps }
+}
+
+/** The registry over the same state file a rig already wrote, as a host service sees it after a restart. */
+export function reopened(rig: Rig): HostRegistry {
+  return new HostRegistry(rig.deps)
 }
 
 /** A kernel-style account id. */
@@ -76,6 +104,7 @@ export function slotFor(
   return {
     hostAccountId,
     networkId,
+    rootId: root.nodeId,
     instanceId: who.nodeId,
     identityKey: who.publicKey,
     canonicalHome,
@@ -90,7 +119,6 @@ export function slotFor(
 export function network(): NetworkId {
   return brandString<NetworkId>(crypto.randomUUID())
 }
-
 
 /** Place a free instance under an account and keep it live. */
 export async function freeLaunch(
@@ -115,9 +143,101 @@ export function freeStart(
   return { ...body, expiresAt, signature: signMessage(parent.privateKeyPem, freeStartMessage({ ...body, expiresAt })) }
 }
 
-/** Place an account under governance with the given free exceptions. */
+/** Place an account under governance for a join; returns the operation id of the join the slot waits on. */
 export async function govern(
   rig: Rig, placeholder: Placeholder, expectedLaunches: readonly string[] = [], freeExceptions: readonly FreeInstance[] = [],
-): Promise<void> {
-  await rig.registry.prepareJoin(placeholder.hostAccountId, { placeholder, expectedLaunches, freeExceptions })
+): Promise<NetworkOpId> {
+  const opId = newOpId()
+  await rig.registry.prepareJoin(placeholder.hostAccountId, { placeholder, expectedLaunches, freeExceptions, opId })
+  return opId
+}
+
+/** A network before its first command, with the one identity that may act in it without a rule. */
+export interface Tree {
+  readonly root: Identity
+  readonly state: NetworkState
+}
+
+/**
+ * A fresh network whose root is its only actor; its owner registered the given host services,
+ * or else the governance harness's own for the birth account.
+ */
+export function tree(hosts?: readonly HostKey[]): Tree {
+  const root = identity()
+  const state = hosts === undefined
+    ? rootNetwork(root)
+    : createNetwork({
+      networkId: brandString<NetworkId>(randomUUID()), rootId: root.nodeId, rootKey: root.publicKey,
+      hostAccountId: BIRTH_ACCOUNT, hosts: hosts ?? [],
+    })
+  return { root, state }
+}
+
+/** What one committed command left behind: the next state, and the decision signed the way the root publishes it. */
+export interface Committed {
+  readonly state: NetworkState
+  readonly decision: SignedDecision
+}
+
+/** Commit one root-authored command against a state at its current revision, verified at `now`, and sign the decision the root produced. */
+export function commit(
+  state: NetworkState, root: Identity, value: NetworkCommand, reserved?: ReservationTicket, now: number = NOW,
+): Committed {
+  const outcome = applyNetworkCommand(state, signed(root, value, reserved), now)
+  if (!outcome.ok) throw new Error(`the root refused the command: ${outcome.rejection.reason} (${outcome.rejection.detail})`)
+  const decision = outcome.state.decisions.at(-1)
+  if (decision === undefined) throw new Error('the committed command appended no decision')
+  return { state: outcome.state, decision: { decision, signature: signMessage(root.privateKeyPem, decisionMessage(decision)) } }
+}
+
+/**
+ * A birth its root authors: the tree whose host service is the one under test, the command a reservation must bind,
+ * and the request that asks for it.
+ */
+export interface Birth {
+  readonly root: Identity
+  readonly child: Identity
+  readonly state: NetworkState
+  readonly value: NetworkCommand
+  readonly request: ReserveRequest
+}
+
+/** Author a birth under an account, binding the harness host service to the account first when the tree does not know it. */
+export function birthOf(base: Tree, hostAccountId: HostAccountId, freeExceptions: readonly FreeInstance[] = []): Birth {
+  const { root } = base
+  const child = identity()
+  const state = hostOf(base.state, hostAccountId) === undefined ? withHost(base.state, hostAccountId) : base.state
+  const value = command(state, root, birth(root.nodeId, child, { hostAccountId, freeExceptions }))
+  const request: ReserveRequest = {
+    networkId: state.network.networkId,
+    rootId: root.nodeId,
+    opId: value.opId,
+    actorId: root.nodeId,
+    parentKey: root.publicKey,
+    rootKey: root.publicKey,
+    commandDigest: commandDigest(value),
+    childId: child.nodeId,
+    childKey: child.publicKey,
+    canonicalHome: '/srv/agent/new',
+    freeExceptions,
+  }
+  return { root, child, state, value, request }
+}
+
+/** A birth whose reservation the registry holds. */
+export interface ReservedBirth extends Birth {
+  readonly ticket: ReservationTicket
+}
+
+/** Reserve an account for a birth its root authors, the way a parent does before it submits the command. */
+export async function reservedBirth(
+  rig: Rig, hostAccountId: HostAccountId, freeExceptions: readonly FreeInstance[] = [],
+): Promise<ReservedBirth> {
+  const birth = birthOf(tree(), hostAccountId, freeExceptions)
+  return { ...birth, ticket: await rig.registry.reserve(hostAccountId, birth.request) }
+}
+
+/** The root's signed decision committing a birth against the ticket the host issued for it. */
+export function commitBirth(birth: ReservedBirth, now: number = NOW): SignedDecision {
+  return commit(birth.state, birth.root, birth.value, birth.ticket, now).decision
 }

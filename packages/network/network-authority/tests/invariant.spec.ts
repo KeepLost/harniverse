@@ -13,7 +13,7 @@ import { birth, identity } from '../../network-governance/tests/harness.ts'
 import { ensureIdentityKey } from '../src/keys.ts'
 import * as Invariant from '../src/invariant.ts'
 import Authority from '../src/index.ts'
-import { accepted, cleanup, envelope, temporary } from './harness.ts'
+import { accepted, cleanup, envelope, register, temporary } from './harness.ts'
 
 afterEach(cleanup)
 
@@ -31,7 +31,7 @@ describe('invariant companion', () => {
       await ctx.plugin(StorageJson, { root: join(home, 'storages') })
       await ctx.plugin(StorageDomain, { backend: 'json' })
       await ctx.plugin(Authority, { dshHome: home, hostAccountId: 'uid:1000' })
-      const status = await ctx.networkAuthority.create()
+      const status = await register(home, ctx)
       if (status.rootId === undefined || status.networkId === undefined) throw new Error('no root was registered')
       const key = await ensureIdentityKey(home)
       const root = { nodeId: status.rootId, publicKey: key.publicKey, privateKeyPem: readFileSync(join(home, 'peers', 'identity.pem'), 'utf8') }

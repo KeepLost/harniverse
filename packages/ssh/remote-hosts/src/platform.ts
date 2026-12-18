@@ -65,6 +65,27 @@ export function nodeCommand(platform: RemotePlatform, release: string, home: str
     : `cd ${q(app ? `${release}/app` : release)} && env DSH_HOME=${q(home)} NODE_OPTIONS='' NODE_PATH='' ${q(node)} --input-type=module -e ${q(script)}`)
 }
 
+/** The `dsh host-slot` operations a slot goes through, spelled as the command spells them. */
+export type HostSlotOperation = 'reserve' | 'abort' | 'activate' | 'prepare-join' | 'confirm-join' | 'release'
+
+/** The `dsh` CLI inside a verified release: hoisted beside the app, where the artifact build requires its `lib/bin.js`. */
+const DEPLOYED_CLI = 'node_modules/@deepseek-ai/dsh/lib/bin.js'
+
+/** Build a command that runs one `dsh host-slot` operation of a verified release under the release's own verified Node.
+ * The request travels on stdin as one JSON document, so nothing a caller supplies enters the command line.
+ * @param platform - target remote platform.
+ * @param release - verified release directory.
+ * @param home - remote Harness home.
+ * @param operation - the closed `dsh host-slot` operation to perform.
+ * @returns executable command text.
+ */
+export function hostSlotCommand(platform: RemotePlatform, release: string, home: string, operation: HostSlotOperation): string {
+  const q = (value: string) => quote(platform, value)
+  const invocation = `${q(`${release}/${platform === 'win32' ? 'node.exe' : 'node'}`)} ${q(`${release}/app/${DEPLOYED_CLI}`)} host-slot ${q(operation)}`
+  if (platform !== 'win32') return command(platform, `env DSH_HOME=${q(home)} NODE_OPTIONS='' NODE_PATH='' ${invocation}`)
+  return command(platform, `$env:DSH_HOME=${q(home)}; $env:NODE_OPTIONS=''; $env:NODE_PATH=''; $utf8=New-Object Text.UTF8Encoding($false); [Console]::InputEncoding=$utf8; [Console]::OutputEncoding=$utf8; $OutputEncoding=$utf8; $data=[Console]::In.ReadToEnd(); $data | & ${invocation}; exit $LASTEXITCODE`)
+}
+
 /** Build a command whose stdin and stdout join one remote loopback port under the verified Node binary.
  * It serves where sshd prohibits TCP forwarding, so only an exec channel is available.
  * @param platform - target remote platform.

@@ -16,6 +16,8 @@
     { "path": "../../packages/util/home-paths" },
     { "path": "../../packages/util/http-proxy" },
     { "path": "../../packages/util/launch-environment" },
+    { "path": "../../packages/network/network-authority" },
+    { "path": "../../packages/network/network-host-admission" },
     { "path": "../../packages/runtime-diagnostics/invariants" },
     { "path": "../../packages/credentials/credentials-encrypted" },
     { "path": "../../packages/ssh/remote-runtime" },

@@ -63,7 +63,7 @@ it('generates one executable strict Remote schema for the network namespace with
     const state = network(rootActor)
     const command = {
       v: 1 as const, networkId: state.network.networkId, opId: brandString<NetworkOpId>('00000000-0000-4000-8000-000000000001'), expectedRevision: 0,
-      actorId: rootActor.nodeId, audience: state.network.networkId, operation: birth(rootActor.nodeId, child),
+      actorId: rootActor.nodeId, audience: state.network.networkId, initiation: { entry: 'caller' as const }, operation: birth(rootActor.nodeId, child),
     }
     const proof = { signature: signMessage(rootActor.privateKeyPem, commandMessage(command)) }
     expect(schema.safeParse({ envelope: { command, proof } }).success).toBe(true)

@@ -6,14 +6,20 @@ import { nodeOf } from './topology.ts'
 import type { NetworkDecision, NetworkState } from './types.ts'
 
 /**
- * The seed a tree's records fold over: its network record and its root identity.
+ * The seed a tree's records fold over: its network record, its root identity, and the host services registered at creation.
  * @param state - the committed state.
  * @returns the seed that reproduces the empty tree before its first decision.
  */
 export function seedOf(state: NetworkState): NetworkSeed {
   const root = nodeOf(state, state.network.rootId)
   if (root === undefined) throw new NetworkError('STATE_CORRUPT', 'the root identity is missing')
-  return { networkId: state.network.networkId, rootId: root.nodeId, rootKey: root.identityKey, hostAccountId: root.hostAccountId }
+  return {
+    networkId: state.network.networkId,
+    rootId: root.nodeId,
+    rootKey: root.identityKey,
+    hostAccountId: root.hostAccountId,
+    hosts: state.network.hosts,
+  }
 }
 
 /**

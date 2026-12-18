@@ -27,6 +27,14 @@ Every authenticated Remote call refreshes an owner-liveness lease. When no owner
 
 `assertUnlocked(): void` is a concrete same-process admission check for consumers. It throws while locked or disposed and does not wait for reconnect. The plugin installs it through `ctx.agents.registerAdmission()`; disposing the plugin removes that policy. New creation, restoration, and fork operations are subject to the driver's admission check. Disconnecting a browser or SSH transport does not lock credentials or dispose agents. The encrypted provider owns key erasure on its own disposal, and a new process starts locked even when encrypted storage exists.
 
+## Managed service
+
+The runtime is a managed service when the host admission binding `networkHost` reports `launch: 'managed'`: this process is the governed instance of its OS account and runs as an autonomous service that never depends on an SSH owner being connected. It arms no ownerless watchdog and never emits `remote-runtime/ownerless`. Endpoint publication, settings synchronization, grant revocation, shutdown, and credential replacement behave as in the attached runtime; a `free` or `exception` launch, and an installation without host admission, keep the attached contract of the previous section.
+
+At startup the runtime reads the file named by `DSH_REMOTE_LOCAL_KEY_FILE`, trims the whitespace around the key, and opens the credential store with it through the encrypted provider's own `unlock`. The file holds the same canonical unpadded base64url of 32 random bytes that `unlock(key)` accepts, and only its first 4 KiB are read, so a larger or endless file leaves the service locked instead of exhausting memory. The service account must be able to read the file, inside the execution domain of a confined start. A store that does not exist yet opens empty for any well-formed key; a present one opens only for the key that encrypted it.
+
+When the variable is unset, the file cannot be read, or the key does not open the store, the service keeps running locked under the stable code `LOCAL_CREDENTIALS_LOCKED`. One warning at startup names the code and the reason, and `assertUnlocked()` rejects admission with an error that names both until the coordinator's next successful `unlock(key)` call clears the state. The lock gates agent admission and the `replaceCredentials` and `syncSettings` Remotes alone: `status`, `unlock`, `revokeGrant`, `shutdown`, and the endpoint stay available, and no other plugin consults this runtime's lock, so governance traffic never depends on credentials.
+
 ## Settings synchronization
 
 The snapshot contains complete, unredacted local **user sections**, keyed by namespace. The supported names are `llm-deepseek`, `llm-pi-ai`, `agent-default-model`, `model-profiles`, `model-routes`, `web`, `web-deepseek-api`, `web-search-exa`, `web-search-perplexity`, `web-search-tavily`, `web-search-brave`, `web-search-kagi`, `web-search-cloudflare`, and `web-firecrawl`.

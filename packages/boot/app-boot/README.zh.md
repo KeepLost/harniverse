@@ -14,6 +14,7 @@
 | `acquireHomeOwnership(configured?, options?)` | 获取规范化后 Harness home 的独占租约，或独立获取 `options.profile` 的独占租约；同一范围已有存活持有者时拒绝启动，可回收已退出进程的租约；返回可重复调用的异步释放函数 |
 | `admitBoot(options?)` | 在取得任何租约之前向宿主准入 provider 询问本次启动；未登记 provider 时为非受管，宿主拒绝时停止，裁决带执行域时在其执行域内重新运行 |
 | `assertGovernanceComposed(admission, rows)`、`bindAdmission(ctx, admission)` | 拒绝树中缺少 `network-authority` 行的受管启动；为已接纳的启动发布 `networkHost` 与 `networkWatermark` |
+| `composeGovernance(patches, admission, home, registration, rows)` | 在组合 patch 之上叠加被接纳为 `managed` 的启动必须挂载的行：治理行，以及组合未持有存储行时由网络权威注入的存储行 |
 | `FAIL_LOUD_RELEASE_TIMEOUT_MS` | `installFailLoud` 等待其 `release` 回调的时长；卡死的 disposer 只会延迟致命退出，而不会取消它 |
 | `assertEntriesLoaded(ctx, binName)` | 树结算后，如果其中存在已启用但没有 fiber 的条目，则抛出异常，并以 Cordis 启动故障的形式报告每个未解析插件的名称 |
 | `assertEntriesActivated(ctx, binName)` | 先执行 `assertEntriesLoaded` 检查，再在 Loader 结算后等待每个已启用配置项；抛出的错误包含每个失败插件的原始错误堆栈，或每个等待中插件尚未解析的服务 |
@@ -27,6 +28,8 @@
 | `renderConfigDump(binName, absoluteConfigPath, layers, warn?)` | 使用 include 自己的解析器和补丁算法（`entryListSchema`/`applyEntryPatches`）离线合成基础配置与带标签的覆盖层，使结果与 `boot()` 挂载的内容一致，再渲染为 YAML，并原样保留 `!!js` 表达式；每段来源于同一文件且由相同补丁层修改的连续行之前都有一条 `# ==` 注释，标明该文件和这些补丁层，输出仍是一份可加载的文档；未匹配到行的补丁连同其层标签交给 `warn`（默认：一行 stderr），读取、解析或字段验证失败则抛出 |
 | `generateConfigSchema(profile, layers)` | 将已准备 profile 的有序 patch 层组合起来，把每个已声明插件的 `Config` 收集为一份 JSON Schema 2020-12 文档——全程不启动、不应用插件，也不对 `!!js` 求值（见[配置 schema 导出](#config-schema-export)） |
 | `createConfigProjector` / `LOADER_EXPRESSION_SCHEMA` / `isNativeConfigSchema` | 配置 schema 的构建块：原生 Schemastery 图投影器、共享的惰性 `!!js` 值定义、原生身份检查；`ConfigSchemaDump` / `NativeConfigSchema` / `ConfigProjection` 是配套类型 |
+
+被宿主接纳为 `managed` 的启动，就是其 OS 账号下的受管实例。`composeGovernance` 在其他所有 patch 之上叠加它必须挂载的行：以解析后的 home 配置的 `network-authority` 行，绑定到启动所读登记文件的 `network-host-admission` 行，以及在组合未持有存储行时叠加的、网络权威经 `storageDomain` 注入的存储行——其名称、配置与顺序都与 web-app bundle 的组合一致：`storage`、根目录位于 home 下 `storages` 的 `storage-json`，以及基于 `json` 后端的 `storage-domain`——这样，自身不组合任何存储的受管账号也能启动 `headless`、`auth` 或仅含 base 的 profile 之类的组合。组合已持有的治理行会原地配置，已持有的存储行保持不动，缺失的行才会插入，因此这一层绝不会重复一行；free、exception 与非受管的启动会原样拿回自己的 patch。
 
 Loader 结算会在导入或生命周期失败时返回拒绝结果，并携带失败的配置项与阶段；`boot()` 会 dispose 部分构造的上下文，并用 bin 名称包装该失败。结算后遗留的配置项由独立审计处理：`assertEntriesLoaded` 将已启用却没有 fiber 的配置项转换为 rejection 并列出每个未解析插件；`assertEntriesActivated` 会显式等待每个失败的 fiber，把原始错误堆栈写入启动 rejection，并列出每个等待中配置项尚未解析的服务。抛出错误前，审计会通过一个进程级检查点标记这些 rejection 的确切原因，从而让 `installFailLoud` 将 Loader 的重复通知合并为一次，而所有无关的未处理 rejection 与未捕获异常仍然致命。
 

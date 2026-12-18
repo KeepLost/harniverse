@@ -16,6 +16,7 @@ import {
   newRuleId,
   no,
   perform,
+  reservation,
   send,
   signed,
   sole,
@@ -113,8 +114,9 @@ describe('rule effect over time', () => {
     const revoked = perform(tree.state, tree.root, { type: 'rule.revoke', ruleId: tree.ruleId, reason: 'withdrawn' }).state
     expect(no(send(revoked, tree.a, birth(tree.a.nodeId, fresh, { basis: tree.ruleId }))).reason).toBe('DENIED')
     const brief = issue(tree.state, tree.root, tree.a.nodeId, { actions: ['child.create'], targets: [{ kind: 'node', id: tree.a.nodeId }], validUntil: NOW + 1 })
-    const expiring = command(brief.state, tree.a, birth(tree.a.nodeId, fresh, { basis: brief.ruleId }))
-    const late = applyNetworkCommand(brief.state, signed(tree.a, expiring), NOW + 1)
+    const proposal = birth(tree.a.nodeId, fresh, { basis: brief.ruleId })
+    const expiring = command(brief.state, tree.a, proposal)
+    const late = applyNetworkCommand(brief.state, signed(tree.a, expiring, reservation(brief.state, expiring, proposal)), NOW + 1)
     expect(no(late).reason).toBe('DENIED')
     const chain = delegated({ redelegable: true, subtree: true })
     const b = identity()

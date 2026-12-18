@@ -9,11 +9,12 @@ import SessionStore from '@deepseek-ai/dsh-session'
 import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
 import z from '@deepseek-ai/schemastery'
 import { generateKeyPairSync, randomBytes } from 'node:crypto'
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import RemoteRuntime from '../src/index.ts'
+import { LOCAL_KEY_FILE_ENV } from '../src/local-key.ts'
 import type { RuntimeEndpoint } from '../src/types.ts'
 
 class MemorySettings extends SettingsProvider {
@@ -23,7 +24,10 @@ class MemorySettings extends SettingsProvider {
 }
 
 const cleanups: Array<() => Promise<unknown>> = []
-afterEach(async () => { while (cleanups.length) await cleanups.pop()!() })
+afterEach(async () => {
+  Reflect.deleteProperty(process.env, LOCAL_KEY_FILE_ENV)
+  while (cleanups.length) await cleanups.pop()!()
+})
 
 type Deployment = {
   host?: string
@@ -32,6 +36,7 @@ type Deployment = {
   ownerlessExitMs?: number
   ownerlessMaxMs?: number
   release?: string
+  launch?: 'free' | 'managed' | 'exception'
 }
 
 async function mount(home?: string, deployment: Deployment = {}) {
@@ -44,6 +49,7 @@ async function mount(home?: string, deployment: Deployment = {}) {
   cleanups.push(() => ctx.fiber.dispose())
   ctx.provide('webServer', { host: deployment.host ?? '127.0.0.1', port: 42001, protocol: 'http:' })
   ctx.provide('authentication', { mode: deployment.mode ?? 'authenticated' })
+  if (deployment.launch !== undefined) ctx.provide('networkHost', { hostAccountId: 'uid:1001', launch: deployment.launch })
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(MemorySettings)
   if (deployment.encrypted === false) ctx.provide('credentials', { status: () => ({ locked: true }) })
@@ -312,3 +318,112 @@ it('forgets exactly the named coordinator or peer grant and refuses other grant 
   expect(await runtime.revokeGrant(peer)).toBe(true)
   expect(await runtime.revokeGrant(peer)).toBe(false)
 })
+
+/** Leave an encrypted store that only `key` opens, as a coordinator leaves its mirror after the first sync. */
+async function seedStore(): Promise<{ home: string; key: string }> {
+  const { ctx, home, runtime } = await mount()
+  const key = randomBytes(32).toString('base64url')
+  await runtime.unlock(key)
+  await runtime.replaceCredentials({ KEEP: 'value' })
+  await ctx.fiber.dispose()
+  return { home, key }
+}
+
+/** The warnings the context logged that report a locally locked managed service. */
+function localLockWarnings(ctx: Context): string[] {
+  return ctx.logger.buffer
+    .filter(message => message.type === 'warn')
+    .map(message => message.args.map((arg: unknown) => String(arg)).join(' '))
+    .filter(text => text.includes('LOCAL_CREDENTIALS_LOCKED'))
+}
+
+it('serves a managed service without an owner: boots unlocked from its local key file and never signals ownerless', async () => {
+  const { home, key } = await seedStore()
+  const file = join(home, 'local-key')
+  await writeFile(file, ` ${key}\n`)
+  process.env[LOCAL_KEY_FILE_ENV] = file
+  const { ctx, runtime } = await mount(home, { launch: 'managed', ownerlessExitMs: 250 })
+  expect(runtime.status()).toMatchObject({ locked: false, busy: false })
+  expect(await ctx.credentials.resolve(credentialRef('KEEP'))).toEqual({ value: 'value', source: 'encrypted' })
+  expect(() => { ctx.agents.assertAdmission({} as never) }).not.toThrow()
+  expect(localLockWarnings(ctx)).toEqual([])
+  let episodes = 0
+  ctx.on('remote-runtime/ownerless', () => { episodes++ })
+  await new Promise(resolve => setTimeout(resolve, 600))
+  // No owner ever contacted the runtime: a managed service has no ownerless episode to signal.
+  expect(episodes).toBe(0)
+  expect(JSON.parse(await readFile(join(home, 'server', 'endpoint.json'), 'utf8'))).toMatchObject({ bootId: runtime.status().bootId })
+  await runtime.replaceCredentials({ KEEP: 'next' })
+  expect(await ctx.credentials.resolve(credentialRef('KEEP'))).toEqual({ value: 'next', source: 'encrypted' })
+  let stops = 0
+  ctx.on('remote-runtime/shutdown', () => { stops++ })
+  runtime.shutdown()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  expect(stops).toBe(1)
+}, 10_000)
+
+it.each([
+  ['a missing key file', undefined, /local-key cannot be read: .*ENOENT/u],
+  ['an unreadable key file', null, /local-key cannot be read: .*EISDIR/u],
+  ['a malformed key', 'not-a-key', /local-key does not open the credential store: .*32-byte key/u],
+  ['a wrong key', randomBytes(32).toString('base64url'), /local-key does not open the credential store: .*unlock failed/u],
+] as const)('keeps a managed service locked under LOCAL_CREDENTIALS_LOCKED for %s until the coordinator unlocks', async (_case, text, reason) => {
+  const { home, key } = await seedStore()
+  const file = join(home, 'local-key')
+  // `null` names a directory, which no process can read as a file.
+  if (text === null) await mkdir(file)
+  else if (text !== undefined) await writeFile(file, text)
+  process.env[LOCAL_KEY_FILE_ENV] = file
+  const { ctx, runtime } = await mount(home, { launch: 'managed' })
+  const admission = () => { ctx.agents.assertAdmission({} as never) }
+  expect(runtime.status().locked).toBe(true)
+  expect(admission).toThrow('LOCAL_CREDENTIALS_LOCKED')
+  expect(admission).toThrow(reason)
+  expect(localLockWarnings(ctx)).toEqual([expect.stringMatching(reason)])
+  await expect(runtime.replaceCredentials({ KEEP: 'next' })).rejects.toThrow('LOCAL_CREDENTIALS_LOCKED')
+  await runtime.unlock(key)
+  expect(runtime.status().locked).toBe(false)
+  expect(admission).not.toThrow()
+  // One warning reports the local lock at startup; the coordinator's unlock clears the state silently.
+  expect(localLockWarnings(ctx)).toHaveLength(1)
+}, 10_000)
+
+it('reads a bounded prefix of the local key file, so an endless file leaves the managed service locked and serving', async () => {
+  const { home, key } = await seedStore()
+  process.env[LOCAL_KEY_FILE_ENV] = '/dev/zero'
+  const { ctx, runtime } = await mount(home, { launch: 'managed' })
+  expect(runtime.status().locked).toBe(true)
+  expect(() => { ctx.agents.assertAdmission({} as never) }).toThrow('LOCAL_CREDENTIALS_LOCKED; /dev/zero does not open the credential store')
+  await runtime.unlock(key)
+  expect(runtime.status().locked).toBe(false)
+})
+
+it('keeps a managed service locked under LOCAL_CREDENTIALS_LOCKED when no local key file is configured', async () => {
+  const { home, key } = await seedStore()
+  Reflect.deleteProperty(process.env, LOCAL_KEY_FILE_ENV)
+  const { ctx, runtime } = await mount(home, { launch: 'managed' })
+  const admission = () => { ctx.agents.assertAdmission({} as never) }
+  expect(runtime.status().locked).toBe(true)
+  // The reason names the variable an operator sets, by its documented name.
+  expect(admission).toThrow('LOCAL_CREDENTIALS_LOCKED; DSH_REMOTE_LOCAL_KEY_FILE is not set')
+  expect(localLockWarnings(ctx)).toEqual([expect.stringContaining('DSH_REMOTE_LOCAL_KEY_FILE is not set')])
+  await runtime.unlock(key)
+  expect(runtime.status().locked).toBe(false)
+  expect(admission).not.toThrow()
+})
+
+it.each(['free', 'exception'] as const)('keeps the attached contract for a %s launch', async (launch) => {
+  const { home, key } = await seedStore()
+  const file = join(home, 'local-key')
+  await writeFile(file, `${key}\n`)
+  process.env[LOCAL_KEY_FILE_ENV] = file
+  const { ctx, runtime } = await mount(home, { launch, ownerlessExitMs: 250 })
+  // The local key file serves managed services only: an attached runtime unlocks by the coordinator alone.
+  expect(runtime.status().locked).toBe(true)
+  expect(() => { ctx.agents.assertAdmission({} as never) }).toThrow('locked; reconnect and unlock before admitting agents')
+  let episodes = 0
+  ctx.on('remote-runtime/ownerless', () => { episodes++ })
+  await new Promise(resolve => setTimeout(resolve, 600))
+  // The same window starves an unbound runtime into exactly one episode.
+  expect(episodes).toBe(1)
+}, 10_000)

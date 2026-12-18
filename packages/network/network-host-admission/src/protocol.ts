@@ -17,7 +17,12 @@ export function socketDirName(hostAccountId: string): string {
   return hostAccountId.replace(/[^A-Za-z0-9_-]/gu, '_')
 }
 
-/** The socket a process under one account connects to. */
+/**
+ * The socket a process under one account connects to.
+ * @param socketRoot - directory the host admission service keeps one owner-only socket directory per account under.
+ * @param hostAccountId - the kernel account the process runs under.
+ * @returns the path of that account's admission socket.
+ */
 export function socketPath(socketRoot: string, hostAccountId: HostAccountId): string {
   return join(socketRoot, socketDirName(hostAccountId), SOCKET_NAME)
 }

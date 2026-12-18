@@ -2,16 +2,21 @@
 import { verifyPeerSignature } from '@deepseek-ai/dsh-peer-protocol'
 import { admit, audienceOf, childCount, childQuota, issuedRule, refused, verifyConsent, type Refusal } from './admission.ts'
 import { NetworkError, retryOf } from './errors.ts'
+import { reservationMessage } from './host.ts'
 import { commandDigest, commandMessage } from './proof.ts'
-import { closed, withAdmission, withEdge, withNode, withRule } from './records.ts'
+import { closed, withAdmission, withEdge, withHost, withNode, withRule } from './records.ts'
 import { targetCovers } from './rules.ts'
-import { admissionOf, admissionPathOpen, admissionWithEdgeOf, edgeChildOf, edgeOf, nodeOf, openAdmissionOf, parentEdgeOf, revisionOf, ruleOf, subtreeOf } from './topology.ts'
+import { admissionOf, admissionPathOpen, admissionWithEdgeOf, edgeChildOf, edgeOf, hostOf, nodeOf, openAdmissionOf, parentEdgeOf, revisionOf, ruleOf, subtreeOf } from './topology.ts'
 import type {
+  AbortOperation,
   Admission,
   AdmissionChange,
   BirthOperation,
   DecisionDelta,
   HostAccountId,
+  HostBinding,
+  HostBindOperation,
+  HostKey,
   NetworkAdmissionId,
   NetworkCommand,
   NetworkDecision,
@@ -30,6 +35,7 @@ import type {
   ReadmitOperation,
   JoinOperation,
   ParentEdge,
+  ReservationTicket,
   RuleBasis,
   RuleSpec,
   ScopeTarget,
@@ -46,20 +52,24 @@ export interface NetworkSeed {
   readonly rootKey: string
   /** Kernel-provided account the root runs under. */
   readonly hostAccountId: HostAccountId
+  /** Host admission services the owner registered at creation; they honor reservation tickets from the first decision on. */
+  readonly hosts?: readonly HostKey[]
 }
 
 /**
  * Create one network's state before its first command.
- * @param seed - the network id, the root identity, its pinned key, and its host account.
+ * @param seed - the network id, the root identity, its pinned key, its host account, and the host services registered at creation.
  * @returns the state holding only the live root and no decisions.
  */
 export function createNetwork(seed: NetworkSeed): NetworkState {
+  const hosts = seed.hosts ?? []
   return {
-    network: { networkId: seed.networkId, rootId: seed.rootId },
+    network: { networkId: seed.networkId, rootId: seed.rootId, hosts },
     nodes: [{ nodeId: seed.rootId, identityKey: seed.rootKey, hostAccountId: seed.hostAccountId, life: 'live' }],
     edges: [],
     admissions: [],
     rules: [],
+    hosts: hosts.map(host => ({ ...host, boundRevision: 0 })),
     decisions: [],
   }
 }
@@ -82,10 +92,12 @@ function reject(state: NetworkState, reason: NetworkErrorReason, detail: string,
 export function applyNetworkCommand(state: NetworkState, envelope: unknown, now: number): NetworkOutcome {
   let command: NetworkCommand
   let actorSignature: string
+  let reservation: ReservationTicket | undefined
   try {
     const parsed = parseEnvelope(envelope)
     command = parsed.command
     actorSignature = parsed.signature
+    reservation = parsed.reservation
   } catch (error) {
     // The parser reports every malformed value as NetworkError and throws nothing else.
     const failure = error as NetworkError
@@ -109,15 +121,17 @@ export function applyNetworkCommand(state: NetworkState, envelope: unknown, now:
   if (command.expectedRevision !== revisionOf(state)) {
     return reject(state, 'STALE_REVISION', 'the author read an older revision', { opId: command.opId, observedRevision: revisionOf(state) })
   }
-  const result = reduce(state, command, now)
+  const result = reduce(state, command, now, reservation)
   if ('rejection' in result) return { ok: false, rejection: result.rejection, state }
   const revision = revisionOf(result.next) + 1
   const decision: NetworkDecision = {
     networkId: state.network.networkId,
     revision,
+    committedAt: now,
     opId: command.opId,
     commandDigest: digest,
     actor: command.actorId,
+    initiation: command.initiation,
     operation: command.operation.type,
     subject: result.change.subject,
     basis: result.change.basis,
@@ -154,10 +168,10 @@ function accepted(next: NetworkState, change: Change): Reduction {
   return { next, change }
 }
 
-function reduce(state: NetworkState, command: NetworkCommand, now: number): Reduction {
+function reduce(state: NetworkState, command: NetworkCommand, now: number, reservation: ReservationTicket | undefined): Reduction {
   const op = command.operation
   switch (op.type) {
-    case 'child.create': return createChild(state, command, op, now)
+    case 'child.create': return createChild(state, command, op, now, reservation)
     case 'child.join': return joinChild(state, command, op, now)
     case 'rule.delegate': return issueRule(state, command, op.rule, op.basis, now)
     case 'rule.revoke': return revokeRule(state, command, op.ruleId, op.reason, now)
@@ -165,18 +179,25 @@ function reduce(state: NetworkState, command: NetworkCommand, now: number): Redu
     case 'admission.changeMode': return changeMode(state, command, op, now)
     case 'admission.readmit': return readmit(state, command, op, now)
     case 'edge.detach': return detach(state, command, op.edgeId, op.reason, now)
+    case 'host.bind': return bindHost(state, command, op)
+    case 'op.abort': return abortOperation(state, command, op)
     default: return destroy(state, command, op.nodeId, op.reason, now)
   }
 }
 
-function createChild(state: NetworkState, command: NetworkCommand, op: BirthOperation, now: number): Reduction {
+function createChild(
+  state: NetworkState, command: NetworkCommand, op: BirthOperation, now: number, reservation: ReservationTicket | undefined,
+): Reduction {
   const { opId } = command
   if (nodeOf(state, op.child) !== undefined) return refused(opId, 'EXISTING_IDENTITY', 'the identity is already registered; join it instead')
   if (command.actorId !== op.parent) return refused(opId, 'DENIED', 'only the parent creates a child')
   if (edgeOf(state, op.edgeId) !== undefined || admissionOf(state, op.admissionId) !== undefined) return refused(opId, 'INVALID_COMMAND', 'edge or admission id already used')
   if (!admissionPathOpen(state, op.parent)) return refused(opId, 'DENIED', 'the parent has no open admission path')
+  if (op.freeExceptions.some(exception => exception.instanceId === op.child)) return refused(opId, 'INVALID_COMMAND', 'the new identity cannot be one of its own exceptions')
   const quota = childQuota(state, op.basis)
   if (quota !== undefined && childCount(state, op.parent) >= quota) return refused(opId, 'QUOTA_EXCEEDED', `the parent already has ${String(quota)} attached children`)
+  const verified = reservationFailure(state, command, op, reservation, now)
+  if (!('reservation' in verified)) return verified
   const targets: readonly ScopeTarget[] = [{ kind: 'node', id: op.parent }, { kind: 'host', id: op.hostAccountId }]
   const admitted = admit(state, command, op, op.parent, op.basis, op.approvals, 'child.create', targets, now)
   if ('rejection' in admitted) return admitted
@@ -205,8 +226,42 @@ function createChild(state: NetworkState, command: NetworkCommand, op: BirthOper
     affectedIds: [op.child, op.edgeId, op.admissionId],
     recipients: [op.child],
     consumedApprovals: admitted.consumed,
-    delta: { kind: 'admission.opened', edge, admission, node },
+    delta: {
+      kind: 'admission.opened', edge, admission, node, exceptions: op.freeExceptions,
+      reservation: { reservationId: verified.reservation.reservationId, hostGeneration: verified.reservation.hostGeneration },
+    },
   })
+}
+
+/**
+ * Refuse a birth whose reservation is absent, expired, or not the bound host's signature over exactly this command.
+ * @param state - the committed state.
+ * @param command - the birth command.
+ * @param op - its operation.
+ * @param reservation - the ticket carried beside the command.
+ * @param now - the verifier's clock in Unix milliseconds.
+ * @returns the refusal, or the verified ticket once the reservation stands.
+ */
+function reservationFailure(
+  state: NetworkState, command: NetworkCommand, op: BirthOperation, reservation: ReservationTicket | undefined, now: number,
+): Reduction | ReservationTicket {
+  const { opId } = command
+  if (reservation === undefined) return refused(opId, 'INVALID_PROOF', 'a birth carries no host reservation')
+  const bound = hostOf(state, op.hostAccountId)
+  if (bound === undefined) return refused(opId, 'NOT_FOUND', 'no host admission service is bound to this account')
+  const { reservation: held } = reservation
+  const parent = nodeOf(state, op.parent)
+  const root = nodeOf(state, state.network.rootId)
+  const own = held.networkId === command.networkId && held.opId === command.opId && held.actorId === command.actorId
+    && held.childId === op.child && held.childKey === op.childKey && held.hostAccountId === op.hostAccountId
+    && held.commandDigest === commandDigest(command)
+    && parent !== undefined && held.parentKey === parent.identityKey && root !== undefined && held.rootKey === root.identityKey
+    && held.rootId === state.network.rootId
+  if (!own || !verifyPeerSignature(bound.hostKey, reservationMessage(held), reservation.signature)) {
+    return refused(opId, 'INVALID_PROOF', 'the reservation is not the bound host\'s signature over this birth')
+  }
+  if (now >= held.expiresAt) return refused(opId, 'EXPIRED', 'the host reservation expired')
+  return reservation
 }
 
 function joinChild(state: NetworkState, command: NetworkCommand, op: JoinOperation, now: number): Reduction {
@@ -259,8 +314,34 @@ function joinChild(state: NetworkState, command: NetworkCommand, op: JoinOperati
     recipients: [op.parent, op.child],
     consumedApprovals: admitted.consumed,
     delta: registered === undefined
-      ? { kind: 'admission.opened', edge, admission, node: born }
-      : { kind: 'admission.opened', edge, admission },
+      ? { kind: 'admission.opened', edge, admission, node: born, exceptions: op.freeExceptions }
+      : { kind: 'admission.opened', edge, admission, exceptions: op.freeExceptions },
+  })
+}
+
+function bindHost(state: NetworkState, command: NetworkCommand, op: HostBindOperation): Reduction {
+  const { opId } = command
+  if (command.actorId !== state.network.rootId) return refused(opId, 'DENIED', 'only the root binds a host admission service')
+  const host: HostBinding = { hostAccountId: op.hostAccountId, hostKey: op.hostKey, boundRevision: revisionOf(state) + 1 }
+  return accepted(withHost(state, host), {
+    subject: op.hostAccountId,
+    basis: 'root',
+    affectedIds: [op.hostAccountId],
+    recipients: [state.network.rootId],
+    consumedApprovals: [],
+    delta: { kind: 'host.bound', host },
+  })
+}
+
+function abortOperation(state: NetworkState, command: NetworkCommand, op: AbortOperation): Reduction {
+  return accepted(state, {
+    subject: command.opId,
+    basis: 'root',
+    affectedIds: [command.opId],
+    recipients: [command.actorId],
+    reason: op.reason,
+    consumedApprovals: [],
+    delta: { kind: 'op.aborted', opId: command.opId },
   })
 }
 

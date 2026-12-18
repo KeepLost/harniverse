@@ -3,6 +3,7 @@ import { createPublicKey } from 'node:crypto'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { NetworkError } from './errors.ts'
 import type {
+  AccountException,
   Admission,
   AdmissionChange,
   ApprovalProof,
@@ -10,6 +11,9 @@ import type {
   DecisionDelta,
   FreeStartTicket,
   HostAccountId,
+  HostBinding,
+  HostKey,
+  Initiation,
   NetworkAction,
   NetworkAdmissionId,
   NetworkCommand,
@@ -66,16 +70,20 @@ const OPERATION_NAMES = [
   'admission.readmit',
   'edge.detach',
   'node.destroy',
+  'host.bind',
+  'op.abort',
 ] as const satisfies readonly NetworkOperationName[]
 
 const ROLES = ['approver', 'parent', 'child'] as const satisfies readonly ApprovalRole[]
 
-/** One parsed envelope: the rebuilt command and the actor's detached signature. */
+/** One parsed envelope: the rebuilt command, the actor's detached signature, and a birth's reservation. */
 export interface ParsedEnvelope {
   /** The command, rebuilt from validated fields only. */
   readonly command: NetworkCommand
   /** The actor's base64url signature over the command message. */
   readonly signature: string
+  /** The host's reservation a birth carries beside its command; absent for every other operation. */
+  readonly reservation?: ReservationTicket
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -227,9 +235,9 @@ function ruleFields(record: Record<string, unknown>): RuleSpec {
  * @throws a {@link NetworkError} with `INVALID_COMMAND` for any unknown field, enum, or malformed value.
  */
 export function parseEnvelope(value: unknown): ParsedEnvelope {
-  const envelope = shape(value, 'envelope', ['command', 'proof'])
+  const envelope = optionalShape(value, 'envelope', ['command', 'proof'], ['reservation'])
   const proof = shape(envelope.proof, 'proof', ['signature'])
-  const record = shape(envelope.command, 'command', ['v', 'networkId', 'opId', 'expectedRevision', 'actorId', 'audience', 'operation'])
+  const record = shape(envelope.command, 'command', ['v', 'networkId', 'opId', 'expectedRevision', 'actorId', 'audience', 'initiation', 'operation'])
   if (record.v !== 1) throw new NetworkError('INVALID_COMMAND', 'unsupported command version')
   return {
     command: {
@@ -239,9 +247,11 @@ export function parseEnvelope(value: unknown): ParsedEnvelope {
       expectedRevision: integer(record.expectedRevision, 'command.expectedRevision'),
       actorId: asNodeId(record.actorId, 'command.actorId'),
       audience: asNetworkId(record.audience, 'command.audience'),
+      initiation: initiation(record.initiation),
       operation: operation(record.operation),
     },
     signature: signature(proof.signature, 'proof.signature'),
+    ...(envelope.reservation === undefined ? {} : { reservation: parseReservationTicket(envelope.reservation) }),
   }
 }
 
@@ -250,7 +260,7 @@ function operation(value: unknown): NetworkOperation {
   switch (oneOf(value.type, OPERATION_NAMES, 'operation.type')) {
     case 'child.create': {
       const record = shape(value, 'child.create', [
-        'type', 'edgeId', 'admissionId', 'parent', 'child', 'childKey', 'hostAccountId', 'parentDeath', 'basis', 'approvals',
+        'type', 'edgeId', 'admissionId', 'parent', 'child', 'childKey', 'hostAccountId', 'parentDeath', 'basis', 'approvals', 'freeExceptions',
       ])
       return {
         type: 'child.create',
@@ -263,11 +273,12 @@ function operation(value: unknown): NetworkOperation {
         parentDeath: oneOf(record.parentDeath, ['survive', 'cascade'], 'child.create.parentDeath'),
         basis: basis(record.basis),
         approvals: approvals(record.approvals),
+        freeExceptions: exceptions(record.freeExceptions),
       }
     }
     case 'child.join': {
       const record = shape(value, 'child.join', [
-        'type', 'edgeId', 'admissionId', 'parent', 'child', 'childKey', 'hostAccountId', 'basis', 'consent', 'approvals',
+        'type', 'edgeId', 'admissionId', 'parent', 'child', 'childKey', 'hostAccountId', 'basis', 'consent', 'approvals', 'freeExceptions',
       ])
       return {
         type: 'child.join',
@@ -280,6 +291,7 @@ function operation(value: unknown): NetworkOperation {
         basis: basis(record.basis),
         consent: approval(record.consent),
         approvals: approvals(record.approvals),
+        freeExceptions: exceptions(record.freeExceptions),
       }
     }
     case 'rule.delegate': {
@@ -322,6 +334,14 @@ function operation(value: unknown): NetworkOperation {
       const record = shape(value, 'edge.detach', ['type', 'edgeId', 'reason'])
       return { type: 'edge.detach', edgeId: asEdgeId(record.edgeId, 'edge.detach.edgeId'), reason: text(record.reason, 'reason', 512) }
     }
+    case 'host.bind': {
+      const record = shape(value, 'host.bind', ['type', 'hostAccountId', 'hostKey'])
+      return { type: 'host.bind', hostAccountId: host(record.hostAccountId, 'host.bind.hostAccountId'), hostKey: ecKey(record.hostKey, 'host.bind.hostKey') }
+    }
+    case 'op.abort': {
+      const record = shape(value, 'op.abort', ['type', 'reason'])
+      return { type: 'op.abort', reason: text(record.reason, 'reason', 512) }
+    }
     default: {
       const record = shape(value, 'node.destroy', ['type', 'nodeId', 'reason'])
       return { type: 'node.destroy', nodeId: asNodeId(record.nodeId, 'node.destroy.nodeId'), reason: text(record.reason, 'reason', 512) }
@@ -335,6 +355,57 @@ function optionalShape(value: unknown, label: string, required: readonly string[
     throw new NetworkError('INVALID_COMMAND', `${label} must carry ${required.join(', ')} and only ${optional.join(', ')}`)
   }
   return value
+}
+
+function initiation(value: unknown): Initiation {
+  const record = optionalShape(value, 'initiation', ['entry'], ['session'])
+  const entry = oneOf(record.entry, ['session', 'caller'], 'initiation.entry')
+  if (record.session === undefined) {
+    if (entry === 'session') throw new NetworkError('INVALID_COMMAND', 'initiation.session is required for a session entry')
+    return { entry }
+  }
+  if (entry !== 'session') throw new NetworkError('INVALID_COMMAND', 'initiation.session belongs to a session entry only')
+  const session = shape(record.session, 'initiation.session', ['id', 'seq'])
+  return { entry, session: { id: text(session.id, 'initiation.session.id', 256), seq: integer(session.seq, 'initiation.session.seq') } }
+}
+
+function exception(value: unknown): AccountException {
+  const record = shape(value, 'exception', ['instanceId', 'identityKey', 'canonicalHome', 'launchId'])
+  return {
+    instanceId: asNodeId(record.instanceId, 'exception.instanceId'),
+    identityKey: ecKey(record.identityKey, 'exception.identityKey'),
+    canonicalHome: text(record.canonicalHome, 'exception.canonicalHome', 4096),
+    launchId: text(record.launchId, 'exception.launchId', 256),
+  }
+}
+
+function exceptions(value: unknown): readonly AccountException[] {
+  return array(value, 'freeExceptions', 64).map(exception)
+}
+
+function reservationEvidence(value: unknown): NonNullable<Extract<DecisionDelta, { readonly kind: 'admission.opened' }>['reservation']> {
+  const record = shape(value, 'delta.reservation', ['reservationId', 'hostGeneration'])
+  return { reservationId: text(record.reservationId, 'delta.reservation.reservationId', 128), hostGeneration: text(record.hostGeneration, 'delta.reservation.hostGeneration', 128) }
+}
+
+function hostBinding(value: unknown): HostBinding {
+  const record = shape(value, 'host', ['hostAccountId', 'hostKey', 'boundRevision'])
+  return { hostAccountId: host(record.hostAccountId, 'host.hostAccountId'), hostKey: ecKey(record.hostKey, 'host.hostKey'), boundRevision: integer(record.boundRevision, 'host.boundRevision') }
+}
+
+function hostKey(value: unknown): HostKey {
+  const record = shape(value, 'host', ['hostAccountId', 'hostKey'])
+  return { hostAccountId: host(record.hostAccountId, 'host.hostAccountId'), hostKey: ecKey(record.hostKey, 'host.hostKey') }
+}
+
+/**
+ * Rebuild the host services a network's owner registers from untrusted JSON.
+ * @param value - the list of account and public key pairs.
+ * @returns the validated host keys.
+ * @throws a {@link NetworkError} with `INVALID_COMMAND` for any malformed account or key.
+ */
+export function parseHostKeys(value: unknown): readonly HostKey[] {
+  return array(value, 'hosts', 64).map(hostKey)
 }
 
 function digest(value: unknown, label: string): string {
@@ -406,12 +477,16 @@ function admissionChange(value: unknown): AdmissionChange {
 
 function delta(value: unknown): DecisionDelta {
   if (!isRecord(value)) throw new NetworkError('INVALID_COMMAND', 'delta must be an object')
-  const kind = oneOf(value.kind, ['admission.opened', 'admission.closed', 'admission.modeChanged', 'rule.issued', 'rule.revoked', 'edge.ended', 'node.destroyed'], 'delta.kind')
+  const kind = oneOf(value.kind, [
+    'admission.opened', 'admission.closed', 'admission.modeChanged', 'rule.issued', 'rule.revoked', 'edge.ended', 'node.destroyed', 'host.bound', 'op.aborted',
+  ], 'delta.kind')
   switch (kind) {
     case 'admission.opened': {
-      const record = optionalShape(value, 'delta', ['kind', 'edge', 'admission'], ['node'])
+      const record = optionalShape(value, 'delta', ['kind', 'edge', 'admission'], ['node', 'exceptions', 'reservation'])
       const node = record.node === undefined ? {} : { node: networkNode(record.node) }
-      return { kind, edge: parentEdge(record.edge), admission: admission(record.admission), ...node }
+      const kept = record.exceptions === undefined ? {} : { exceptions: exceptions(record.exceptions) }
+      const reserved = record.reservation === undefined ? {} : { reservation: reservationEvidence(record.reservation) }
+      return { kind, edge: parentEdge(record.edge), admission: admission(record.admission), ...node, ...kept, ...reserved }
     }
     case 'admission.closed': return { kind, admission: admission(shape(value, 'delta', ['kind', 'admission']).admission) }
     case 'admission.modeChanged': {
@@ -423,6 +498,11 @@ function delta(value: unknown): DecisionDelta {
     case 'edge.ended': {
       const record = shape(value, 'delta', ['kind', 'edge', 'admissions'])
       return { kind, edge: parentEdge(record.edge), admissions: array(record.admissions, 'delta.admissions', 16).map(admission) }
+    }
+    case 'host.bound': return { kind, host: hostBinding(shape(value, 'delta', ['kind', 'host']).host) }
+    case 'op.aborted': {
+      const record = shape(value, 'delta', ['kind', 'opId'])
+      return { kind, opId: asOperationId(record.opId, 'delta.opId') }
     }
     default: {
       const record = shape(value, 'delta', ['kind', 'nodes', 'edges', 'admissions'])
@@ -444,14 +524,16 @@ function delta(value: unknown): DecisionDelta {
  */
 export function parseDecision(value: unknown): NetworkDecision {
   const record = optionalShape(value, 'decision', [
-    'networkId', 'revision', 'opId', 'commandDigest', 'actor', 'operation', 'subject', 'basis', 'affectedIds', 'recipients', 'consumedApprovals', 'delta',
+    'networkId', 'revision', 'committedAt', 'opId', 'commandDigest', 'actor', 'initiation', 'operation', 'subject', 'basis', 'affectedIds', 'recipients', 'consumedApprovals', 'delta',
   ], ['reason'])
   return {
     networkId: asNetworkId(record.networkId, 'decision.networkId'),
     revision: integer(record.revision, 'decision.revision'),
+    committedAt: integer(record.committedAt, 'decision.committedAt'),
     opId: asOperationId(record.opId, 'decision.opId'),
     commandDigest: digest(record.commandDigest, 'decision.commandDigest'),
     actor: asNodeId(record.actor, 'decision.actor'),
+    initiation: initiation(record.initiation),
     operation: oneOf(record.operation, OPERATION_NAMES, 'decision.operation'),
     subject: text(record.subject, 'decision.subject', 128),
     basis: basis(record.basis),
@@ -530,7 +612,7 @@ export function parseLease(value: unknown): NetworkLease {
 export function parseReservationTicket(value: unknown): ReservationTicket {
   const record = shape(value, 'ticket', ['reservation', 'signature'])
   const body = shape(record.reservation, 'reservation', [
-    'reservationId', 'networkId', 'opId', 'actorId', 'parentKey', 'rootKey', 'commandDigest', 'childId', 'childKey', 'hostAccountId',
+    'reservationId', 'networkId', 'opId', 'actorId', 'parentKey', 'rootId', 'rootKey', 'commandDigest', 'childId', 'childKey', 'hostAccountId',
     'canonicalHome', 'runningSetDigest', 'hostGeneration', 'expiresAt',
   ])
   return {
@@ -540,6 +622,7 @@ export function parseReservationTicket(value: unknown): ReservationTicket {
       opId: asOperationId(body.opId, 'reservation.opId'),
       actorId: asNodeId(body.actorId, 'reservation.actorId'),
       parentKey: ecKey(body.parentKey, 'reservation.parentKey'),
+      rootId: asNodeId(body.rootId, 'reservation.rootId'),
       rootKey: ecKey(body.rootKey, 'reservation.rootKey'),
       commandDigest: signature(body.commandDigest, 'reservation.commandDigest'),
       childId: asNodeId(body.childId, 'reservation.childId'),

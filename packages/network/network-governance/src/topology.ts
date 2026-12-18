@@ -1,6 +1,6 @@
 /** Derived views over the committed tree; nothing here is stored a second time. */
 import { canonicalJson, sha256Base64Url } from './canonical.ts'
-import type { Admission, NetworkAdmissionId, NetworkEdgeId, NetworkNode, NetworkNodeId, NetworkRule, NetworkRuleId, NetworkState, ParentEdge } from './types.ts'
+import type { Admission, HostAccountId, HostBinding, NetworkAdmissionId, NetworkEdgeId, NetworkNode, NetworkNodeId, NetworkRule, NetworkRuleId, NetworkState, ParentEdge } from './types.ts'
 
 /**
  * The network's current revision.
@@ -49,6 +49,16 @@ export function admissionOf(state: NetworkState, admissionId: NetworkAdmissionId
  */
 export function ruleOf(state: NetworkState, ruleId: NetworkRuleId): NetworkRule | undefined {
   return state.rules.find(rule => rule.ruleId === ruleId)
+}
+
+/**
+ * Find the host admission service bound to one account.
+ * @param state - the committed state.
+ * @param hostAccountId - the kernel account.
+ * @returns its binding, or `undefined` when the root never bound a service to that account.
+ */
+export function hostOf(state: NetworkState, hostAccountId: HostAccountId): HostBinding | undefined {
+  return state.hosts.find(host => host.hostAccountId === hostAccountId)
 }
 
 /**

@@ -2328,6 +2328,16 @@
     },
     {
       "doc": "docs/subsystems/network.md",
+      "symbol": "HostKey",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "HostBinding",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
       "symbol": "NodeLife",
       "source": "packages/network/network-governance/src/types.ts"
     },
@@ -2418,6 +2428,16 @@
     },
     {
       "doc": "docs/subsystems/network.md",
+      "symbol": "Initiation",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "AccountException",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
       "symbol": "NetworkOperation",
       "source": "packages/network/network-governance/src/types.ts"
     },
@@ -2429,6 +2449,16 @@
     {
       "doc": "docs/subsystems/network.md",
       "symbol": "NetworkEnvelope",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "HostReservation",
+      "source": "packages/network/network-governance/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "ReservationTicket",
       "source": "packages/network/network-governance/src/types.ts"
     },
     {
@@ -2558,6 +2588,56 @@
     },
     {
       "doc": "docs/subsystems/network.md",
+      "symbol": "RootPort",
+      "source": "packages/network/network-governance/src/enroll.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "RootAnswer",
+      "source": "packages/network/network-governance/src/enroll.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "SlotRefusal",
+      "source": "packages/network/network-governance/src/enroll.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "Endpoint",
+      "source": "packages/network/network-governance/src/enroll.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "EnrollmentPlan",
+      "source": "packages/network/network-governance/src/enroll.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "BirthPlan",
+      "source": "packages/network/network-governance/src/enroll.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "JoinPlan",
+      "source": "packages/network/network-governance/src/enroll.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "BirthResult",
+      "source": "packages/network/network-governance/src/enroll.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "JoinResult",
+      "source": "packages/network/network-governance/src/enroll.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "SlotPort",
+      "source": "packages/network/network-governance/src/enroll.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
       "symbol": "AckRecord",
       "source": "packages/network/network-authority/src/types.ts"
     },
@@ -2589,6 +2669,11 @@
     {
       "doc": "docs/subsystems/network.md",
       "symbol": "NetworkApplyRequest",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkCreateRequest",
       "source": "packages/network/network-authority/src/types.ts"
     },
     {
@@ -2644,6 +2729,11 @@
     {
       "doc": "docs/subsystems/network.md",
       "symbol": "ConsumeRequest",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkHostBinding",
       "source": "packages/network/network-authority/src/types.ts"
     }
   ]

@@ -31,6 +31,7 @@ describe('the durable store', () => {
       expect(store.recordAt(1)).toBeUndefined()
       await store.register({
         kind: 'root', networkId: brandString<NetworkId>(ID), rootId: brandString<NetworkNodeId>(ID), rootKey: 'AAAA', hostAccountId: brandString<HostAccountId>('uid:1'), createdAt: 0,
+        hosts: [],
       })
       expect(store.recordAt(1)).toBeUndefined()
       await store.close()

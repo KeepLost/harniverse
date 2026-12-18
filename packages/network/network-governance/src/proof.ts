@@ -65,6 +65,7 @@ function proposalOf(operation: AdmissionOperation): CanonicalValue {
         hostAccountId: operation.hostAccountId,
         parentDeath: operation.parentDeath,
         basis: operation.basis,
+        freeExceptions: operation.freeExceptions,
       }
     }
     case 'child.join': {
@@ -77,6 +78,7 @@ function proposalOf(operation: AdmissionOperation): CanonicalValue {
         childKey: operation.childKey,
         hostAccountId: operation.hostAccountId,
         basis: operation.basis,
+        freeExceptions: operation.freeExceptions,
       }
     }
     case 'admission.readmit': {

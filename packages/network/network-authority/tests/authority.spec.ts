@@ -1,4 +1,5 @@
 /** The network authority through a real Loader composition: durable commits, read domains, permits, node projections, and recovery. */
+import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -14,6 +15,8 @@ import {
   type NetworkOperation,
   type NetworkPermit,
   type NetworkReceipt,
+  type NetworkId,
+  type NetworkNodeId,
   type NetworkRuleId,
   type SignedDecision,
   PERMIT_MAX_LIFETIME_MS,
@@ -157,10 +160,10 @@ describe('a root nobody registered yet', () => {
     expect(refused(apply)).toMatchObject({ reason: 'AUTHORITY_UNAVAILABLE', retry: 'reconnect' })
     const read = await ctx.networkAuthority.topology({ proof: proofOf(identity(), 'network/topology', {}) })
     expect(refused(read)).toMatchObject({ reason: 'AUTHORITY_UNAVAILABLE' })
-    const created = await ctx.networkAuthority.create()
+    const created = await ctx.networkAuthority.create({})
     expect(created).toMatchObject({ mode: 'normal', revision: 0 })
     expect(created.networkId).toBeDefined()
-    expect(await ctx.networkAuthority.create()).toEqual(created)
+    expect(await ctx.networkAuthority.create({})).toEqual(created)
     ctx = await restart(ctx)
     expect(await ctx.networkAuthority.status()).toEqual(created)
     expect(ctx.networkAuthority.self).toBe(created.rootId)
@@ -168,9 +171,9 @@ describe('a root nobody registered yet', () => {
 
   it('refuses to register a root without a kernel account to pin it to, and takes the account from a bound host', async () => {
     const bare = await boot(await temporary())
-    await expect(bare.networkAuthority.create()).rejects.toThrow(/kernel account/)
-    const bound = await boot(await temporary(), { bind: ctx => ctx.provide('networkHost', { hostAccountId: 'uid:4242' }) })
-    expect((await bound.networkAuthority.create()).rootId).toBeDefined()
+    await expect(bare.networkAuthority.create({})).rejects.toThrow(/kernel account/)
+    const bound = await boot(await temporary(), { bind: ctx => ctx.provide('networkHost', { hostAccountId: 'uid:4242', launch: 'free' }) })
+    expect((await bound.networkAuthority.create({})).rootId).toBeDefined()
   })
 })
 
@@ -411,6 +414,20 @@ describe('permits and leases at the executors', () => {
 })
 
 describe('a node', () => {
+  it('binds a managed start to the network its host slot names, and leaves every other start unbound', async () => {
+    const home = await temporary()
+    const who = identity()
+    await writeInstanceIdentity(home, {
+      version: 1, instanceId: who.nodeId, displayName: 'managed-node', platform: 'test', arch: 'test', createdAt: new Date(0).toISOString(),
+    })
+    const slot = { networkId: brandString<NetworkId>(randomUUID()), rootId: brandString<NetworkNodeId>(randomUUID()), rootKey: 'AAAA' }
+    const managed = await boot(home, { bind: ctx => ctx.provide('networkHost', { hostAccountId: 'uid:4242', launch: 'managed', slot }) })
+    expect(await managed.networkAuthority.status()).toMatchObject({ mode: 'normal', networkId: slot.networkId, rootId: slot.rootId, revision: 0 })
+    expect(managed.networkAuthority.self).toBe(who.nodeId)
+    const free = await boot(await temporary(), { bind: ctx => ctx.provide('networkHost', { hostAccountId: 'uid:4242', launch: 'free', slot }) })
+    expect((await free.networkAuthority.status()).mode).toBe('none')
+  })
+
   it('binds only to an existing identity and projects only the root\'s own next record', async () => {
     const rig = await rooted()
     const { child } = await childOf(rig)
@@ -479,7 +496,7 @@ describe('a medium that cannot be trusted', () => {
     await damage(rig.home, (document) => { document.global = { kind: 'none' } })
     ctx = await boot(rig.home)
     expect(await ctx.networkAuthority.status()).toMatchObject({ mode: 'read-only', recovery: { reason: 'STATE_CORRUPT' } })
-    await expect(ctx.networkAuthority.create()).rejects.toThrow(/STATE_CORRUPT/)
+    await expect(ctx.networkAuthority.create({})).rejects.toThrow(/STATE_CORRUPT/)
   })
 
   it('refuses to continue while the host has seen a revision the medium lost, until the host\'s memory is restored', async () => {
@@ -539,7 +556,7 @@ describe('an authority without a network', () => {
     const configured = await boot(await temporary(), { authority: { hostAccountId: 'uid:1000' } })
     const authority = configured.networkAuthority
     await configured.fiber.dispose()
-    await expect(authority.create()).rejects.toThrow(/medium is not open/)
+    await expect(authority.create({})).rejects.toThrow(/medium is not open/)
   })
 
   it('binds a node only to canonical identifiers and never lets a node issue a permit', async () => {

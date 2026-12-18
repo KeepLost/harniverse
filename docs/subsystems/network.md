@@ -2,13 +2,15 @@
 
 English | [中文](network.zh.md)
 
-The instance network is the authority a governed tree of Harniverse instances answers to: which identities exist, how they are related, who may admit or withdraw whom, and which signed command committed each fact. [dsh-network-governance](../../packages/network/network-governance/README.md) is its pure library: it verifies signed commands, evaluates rules, and applies transitions without touching storage or mounting a plugin. A home-anchored identity and its P-256 key come from [the peer subsystem](peer.md); pairing alone creates no relation here. Design rationale lives in [the instance network Agent Note](../../.agents/notes/proposed/architecture/2026-12-16-instance-network-authority-and-gating.md).
+The instance network is the authority a governed tree of Harniverse instances answers to: which identities exist, how they are related, who may admit or withdraw whom, and which signed command committed each fact. [dsh-network-governance](../../packages/network/network-governance/README.md) is its pure library: it verifies signed commands, evaluates rules, and applies transitions without touching storage or mounting a plugin. A home-anchored identity and its P-256 key come from [the peer subsystem](peer.md); pairing alone creates no relation here. Design rationale lives in [the instance network Agent Note](../../.agents/notes/proposed/architecture/2026-12-16-instance-network-authority-and-gating.md). The library also holds the enrollment sequences that commit a birth or a join at the host and at the root.
 
-Sources: [`types.ts`](../../packages/network/network-governance/src/types.ts), [`canonical.ts`](../../packages/network/network-governance/src/canonical.ts), [`rules.ts`](../../packages/network/network-governance/src/rules.ts), [`topology.ts`](../../packages/network/network-governance/src/topology.ts), [`transition.ts`](../../packages/network/network-governance/src/transition.ts)
+Sources: [`types.ts`](../../packages/network/network-governance/src/types.ts), [`canonical.ts`](../../packages/network/network-governance/src/canonical.ts), [`rules.ts`](../../packages/network/network-governance/src/rules.ts), [`topology.ts`](../../packages/network/network-governance/src/topology.ts), [`transition.ts`](../../packages/network/network-governance/src/transition.ts), [`host.ts`](../../packages/network/network-governance/src/host.ts), [`enroll.ts`](../../packages/network/network-governance/src/enroll.ts)
 
 ## Records
 
 An instance is a `NetworkNode`; a `ParentEdge` relates a parent to a child and is `born` or `joined`; an `Admission` opens one edge for network access and belongs to the network, not to the identity. A node has at most one attached edge, the root has none, and the tree never contains a cycle. Destroying an identity leaves a tombstone and ends every edge it touches; the birth term of each child edge decides whether that child is destroyed with it or survives. Closing an admission never deletes an edge, a node, or a decision.
+
+The root honors a reservation ticket only from a host admission service it knows. A `HostKey` names one account's service by its P-256 public key: the owner registers these keys when the network is created, `Network.hosts` keeps them as the seed, and a `host.bind` decision binds or rotates one later as a `HostBinding` that carries the revision which bound it. `NetworkState.hosts` holds the honored key of each account, a key registered at creation included at revision zero; a birth under an account that has no binding is refused with `NOT_FOUND`.
 
 ```ts type-equiv
 /** Random identifier of one governed tree; never a root's name or port. */
@@ -46,10 +48,29 @@ type HostAccountId = Branded<'HostAccountId'>
 ```
 
 ```ts type-equiv
-/** The governed tree; the root identity never transfers. */
+/** The governed tree; the root identity never transfers and the host keys its owner registered at creation stay its seed. */
 interface Network {
   readonly networkId: NetworkId
   readonly rootId: NetworkNodeId
+  /** Host admission services the owner registered when the network was created; a later binding is a decision. */
+  readonly hosts: readonly HostKey[]
+}
+```
+
+```ts type-equiv
+/** The public key of one account's host admission service, which the root verifies reservation tickets against. */
+interface HostKey {
+  readonly hostAccountId: HostAccountId
+  /** Base64url DER SubjectPublicKeyInfo of the host service's P-256 key. */
+  readonly hostKey: string
+}
+```
+
+```ts type-equiv
+/** A host key the network honors: one its owner registered at creation, or one a `host.bind` decision bound later. */
+interface HostBinding extends HostKey {
+  /** Revision of the `host.bind` decision; zero for a key registered at creation. */
+  readonly boundRevision: number
 }
 ```
 
@@ -210,6 +231,14 @@ interface NetworkRule extends RuleSpec {
 
 Every change is one signed command. Its signature covers the canonical digest of the whole command under the `harniverse-network-command/1:` label; an approval or a join consent covers the digest of the operation's proposal fields under `harniverse-network-approval/1:` together with its role and deadline. A digest is taken over `CanonicalValue`, the JSON subset below.
 
+Every command carries an `Initiation`: `entry` is `session` when it entered its signing instance through the instance's own agent run, which also names the session and the log position at signing, or `caller` for a local caller outside any run. The author takes the record from its trusted entry, never from the caller; the parser refuses a `session` entry that carries no position and a `caller` entry that carries one. It is part of the signed command, the decision copies it, and the network keeps it as a fact for audit: it labels no human and no agent, and a reader reconstructs the run's inputs from the session and the log position.
+
+`child.create` and `child.join` carry `freeExceptions`, the free instances the same approval keeps running under the account, each an `AccountException` naming the instance, its key, its canonical home, and the host's launch id. The list is part of the proposal an approver signs and the decision records it; the host admission service refuses to reserve or place the account's slot unless every live free instance is among it ([dsh-network-host-admission](../../packages/network/network-host-admission/README.md)). A birth cannot name its own child among its exceptions.
+
+`host.bind` is root-only; another actor is refused with `DENIED`. `op.abort` seals one operation id: it changes no projection and appends one decision whose only recipient is the sealing actor. A seal reuses the operation id of the operation it terminates and is signed by the same actor; an operation id is unique per actor, so whichever of the two commits first makes the other `OP_ID_CONFLICT`.
+
+A birth carries the host's reservation beside its command. `NetworkEnvelope.reservation` is the `ReservationTicket` the host admission service signed over `reservationMessage`; it stays outside the signed command while binding the digest of exactly that command. The root verifies the signature against the key bound to the operation's `hostAccountId`, refuses with `INVALID_PROOF` a ticket that does not name this network, root, operation id, actor, child, child key, account, parent key, and command digest, and refuses an expired one with `EXPIRED`.
+
 ```ts type-equiv
 /** Who signed a proposal: the designated approver, or the other endpoint of a join. */
 type ApprovalRole = 'approver' | 'parent' | 'child'
@@ -228,6 +257,29 @@ interface ApprovalProof {
 ```
 
 ```ts type-equiv
+/** How a command entered its signing instance and where that instance's own session log stood at signing. */
+interface Initiation {
+  /** `session` is the instance's own agent run; `caller` a local caller outside any run. */
+  readonly entry: 'session' | 'caller'
+  /** `session`: the run's session and the log position at signing; a reader reconstructs the run's inputs from there. */
+  readonly session?: { readonly id: string; readonly seq: number }
+}
+```
+
+```ts type-equiv
+/** A free instance an approval keeps running under an account it reserves or places; the host binds it to a live launch. */
+interface AccountException {
+  readonly instanceId: NetworkNodeId
+  /** Base64url DER SubjectPublicKeyInfo of the instance's P-256 key. */
+  readonly identityKey: string
+  /** Canonical home the free instance runs under. */
+  readonly canonicalHome: string
+  /** The host's id of the live launch. */
+  readonly launchId: string
+}
+```
+
+```ts type-equiv
 /** Closed set of state-changing operations. */
 type NetworkOperation =
   | {
@@ -242,6 +294,8 @@ type NetworkOperation =
     readonly parentDeath: 'survive' | 'cascade'
     readonly basis: RuleBasis
     readonly approvals: readonly ApprovalProof[]
+    /** Free instances the same approval keeps running under the account; the host checks them when it reserves. */
+    readonly freeExceptions: readonly AccountException[]
   }
   | {
     readonly type: 'child.join'
@@ -257,7 +311,11 @@ type NetworkOperation =
     /** The endpoint that did not sign the command consents here. */
     readonly consent: ApprovalProof
     readonly approvals: readonly ApprovalProof[]
+    /** Free instances the same approval keeps running under the joining identity's account. */
+    readonly freeExceptions: readonly AccountException[]
   }
+  | { readonly type: 'host.bind'; readonly hostAccountId: HostAccountId; readonly hostKey: string }
+  | { readonly type: 'op.abort'; readonly reason: string }
   | { readonly type: 'rule.delegate'; readonly rule: RuleSpec; readonly basis: RuleBasis }
   | { readonly type: 'rule.revoke'; readonly ruleId: NetworkRuleId; readonly reason: string }
   | { readonly type: 'admission.withdraw'; readonly admissionId: NetworkAdmissionId; readonly reason: string }
@@ -292,15 +350,59 @@ interface NetworkCommand {
   readonly actorId: NetworkNodeId
   /** The network the author declares as recipient. */
   readonly audience: NetworkId
+  /** How this command entered the signing instance; taken from the trusted entry, never from the caller. */
+  readonly initiation: Initiation
   readonly operation: NetworkOperation
 }
 ```
 
 ```ts type-equiv
-/** Wire form of one submission: the command plus the actor's detached signature. */
+/** Wire form of one submission: the command plus the actor's detached signature, and a birth's host reservation. */
 interface NetworkEnvelope {
   readonly command: NetworkCommand
   readonly proof: { readonly signature: string }
+  /** A birth carries the host's reservation of the account slot; it binds the command's digest from outside the command. */
+  readonly reservation?: ReservationTicket
+}
+```
+
+```ts type-equiv
+/** A host's durable reservation of one account slot for a birth that has not committed at the root yet. */
+interface HostReservation {
+  /** Random identifier of the reservation. */
+  readonly reservationId: string
+  readonly networkId: NetworkId
+  /** The operation the reservation is held for. */
+  readonly opId: NetworkOpId
+  /** The node that will submit the birth. */
+  readonly actorId: NetworkNodeId
+  /** Base64url DER SubjectPublicKeyInfo of the submitting parent's key. */
+  readonly parentKey: string
+  /** The network's root identity. */
+  readonly rootId: NetworkNodeId
+  /** Base64url DER SubjectPublicKeyInfo of the network's root. */
+  readonly rootKey: string
+  /** Digest of the exact command the reservation covers. */
+  readonly commandDigest: string
+  readonly childId: NetworkNodeId
+  readonly childKey: string
+  readonly hostAccountId: HostAccountId
+  /** Canonical home the host reserved for the new identity. */
+  readonly canonicalHome: string
+  /** Digest of the account's running instance set when the reservation was made. */
+  readonly runningSetDigest: string
+  /** Generation of the admitting host service. */
+  readonly hostGeneration: string
+  /** Unix milliseconds; the reservation is void once `now >= expiresAt`. */
+  readonly expiresAt: number
+}
+```
+
+```ts type-equiv
+/** One reservation with the host admission service's signature over {@link reservationMessage}. */
+interface ReservationTicket {
+  readonly reservation: HostReservation
+  readonly signature: string
 }
 ```
 
@@ -319,6 +421,10 @@ type CanonicalValue =
 
 Every applied command appends exactly one decision. The history is the only authority: nodes, edges, admissions, and rules are projections of it, and a projection is rebuilt by folding the decisions in order.
 
+`NetworkDecision.committedAt` is the root's clock when the decision committed. It is a fact for audit; `revision` alone orders the history. The decision also copies the `initiation` of the command it committed.
+
+An `admission.opened` delta records the free instances the decision kept running and, for a birth, the reservation id and host generation of the reservation the birth was committed against. A `host.bind` decision stores its `HostBinding` in a `host.bound` delta; an `op.aborted` delta names the sealed operation id and changes no projection.
+
 ```ts type-equiv
 /** Before and after of one admission whose decider changed. */
 interface AdmissionChange {
@@ -336,6 +442,10 @@ type DecisionDelta =
     readonly admission: Admission
     /** The identity this decision registered: every birth, and a join whose child was unknown. */
     readonly node?: NetworkNode
+    /** The free instances the same approval kept running; absent for a re-admission. */
+    readonly exceptions?: readonly AccountException[]
+    /** The host reservation a birth was committed against. */
+    readonly reservation?: { readonly reservationId: string; readonly hostGeneration: string }
   }
   | { readonly kind: 'admission.closed'; readonly admission: Admission }
   | {
@@ -346,6 +456,9 @@ type DecisionDelta =
   | { readonly kind: 'rule.issued'; readonly rule: NetworkRule }
   | { readonly kind: 'rule.revoked'; readonly rule: NetworkRule }
   | { readonly kind: 'edge.ended'; readonly edge: ParentEdge; readonly admissions: readonly Admission[] }
+  | { readonly kind: 'host.bound'; readonly host: HostBinding }
+  /** The record that seals one operation id: nothing may commit under it afterwards. */
+  | { readonly kind: 'op.aborted'; readonly opId: NetworkOpId }
   | {
     readonly kind: 'node.destroyed'
     readonly nodes: readonly NetworkNode[]
@@ -360,10 +473,14 @@ interface NetworkDecision {
   readonly networkId: NetworkId
   /** One-based position in the history. */
   readonly revision: number
+  /** Unix milliseconds by the root's clock when the record became durable; a fact for audit, never an order. */
+  readonly committedAt: number
   readonly opId: NetworkOpId
   /** Digest of the exact command bytes this decision committed. */
   readonly commandDigest: string
   readonly actor: NetworkNodeId
+  /** How the committed command entered its signing instance; it is part of the signed command. */
+  readonly initiation: Initiation
   readonly operation: NetworkOperationName
   /** Id of the primary object the decision touched. */
   readonly subject: string
@@ -387,6 +504,8 @@ interface NetworkState {
   readonly edges: readonly ParentEdge[]
   readonly admissions: readonly Admission[]
   readonly rules: readonly NetworkRule[]
+  /** Host admission services whose reservation tickets the root honors, by account. */
+  readonly hosts: readonly HostBinding[]
   readonly decisions: readonly NetworkDecision[]
 }
 ```
@@ -484,7 +603,7 @@ type AuthorizationVerdict =
 
 ## Committed records and read domains
 
-Every applied command is one root-signed `SignedDecision`; nodes, edges, admissions, and rules are folded back from these records alone. A reader proves its identity with a `NetworkReadProof` over its exact request and sees only its ancestor path, its own subtree, and the decisions that touch them. A data operation needs a `NetworkPermit` from the root, which is bound to one request and expires within five seconds, or a `NetworkLease` for a configured offline term.
+Every applied command is one root-signed `SignedDecision`; nodes, edges, admissions, and rules are folded back from these records alone, and host bindings from them and the keys registered at creation. A reader proves its identity with a `NetworkReadProof` over its exact request and sees only its ancestor path, its own subtree, and the decisions that touch them; a `host.bound` or `op.aborted` decision reaches its recipients alone. A data operation needs a `NetworkPermit` from the root, which is bound to one request and expires within five seconds, or a `NetworkLease` for a configured offline term.
 
 ```ts type-equiv
 /** One committed decision as the root stores and publishes it; a node verifies the signature before folding. */
@@ -636,9 +755,184 @@ interface LeaseClock {
 }
 ```
 
+## Enrollment
+
+A birth and a join each commit in two places: the account's host admission service holds the slot while the root commits the decision, and the host honors only the root-signed record. [dsh-network-governance](../../packages/network/network-governance/README.md) holds both sequences as pure functions over injected ports, `RootPort` for the root and `SlotPort` for the account's host service, so the same order serves an in-process authority and a host reached through a carrier.
+
+`enrollBirth` signs the `child.create` command first, so a key that cannot sign holds no slot; the host then `reserve`s the account's slot and answers a ticket binding the command's digest; the root then commits `child.create` against that ticket; the host then `activate`s the slot only against the root-signed record.
+
+The birth's recovery follows what the root did. A transport failure of the submission is settled by the root's record of the operation id: a record continues to the activation, and no record answers `unknown` and releases nothing. `STALE_REVISION` releases the reservation and seals nothing. Any other refusal seals the operation id first and releases the reservation afterwards. A committed birth whose activation the host refused is answered as `committed` for the caller to finish.
+
+`enrollJoin` signs first as well; the host then `prepareJoin`s and governs the account from that step on; the root then commits `child.join`; the host then `confirmJoin`s the placed slot only against the root-signed record. The placed slot remembers the operation id it waits on.
+
+Every refusal of a join seals the operation id under the same actor first and then hands the sealed record to the host's `release`, both steps best effort, so the account stops being governed with nowhere to belong; only the `refused` answer reports whether the host took the release. An unknown outcome leaves the slot placed. A committed join whose confirmation the host refused is answered as `committed`.
+
+`BirthResult` and `JoinResult` name these outcomes. A rejected `reserve`, `prepareJoin`, `sign`, or `abort` call, and an `activate` or `confirmJoin` rejection that is not a typed host refusal, reject the sequence with no answer; a typed refusal of the host service is a `SlotRefusal`.
+
+`RemoteHosts.createChild(id, input)` in [dsh-remote-hosts](../../packages/ssh/remote-hosts/README.md#birthing-a-child-under-a-remote-account) is the explicit birth path, and an upgrade, a `connect`, and a Grant bootstrap never create an edge: this home must be the root of its network, the connected host's SSH login must be the target account, and the result is the birth outcome beside the minted `opId`. SSH is only the carrier; the slot port runs `dsh host-slot <operation>` on the host under that account, the one account able to enter its socket directory, as [`dsh`](../../apps/cli/README.md#host-account-admission) documents.
+
+```ts type-equiv
+/** The network root as an enrollment reaches it. */
+interface RootPort {
+  /** Submit one signed envelope; a transport failure rejects the promise. */
+  apply(envelope: NetworkEnvelope): Promise<RootAnswer>
+  /** The record committed under one operation id, or `undefined` when nothing did. */
+  committed(opId: NetworkOpId): Promise<SignedDecision | undefined>
+}
+```
+
+```ts type-equiv
+/** The root's answer to one envelope: the committed record beside its original receipt, or the typed rejection. */
+type RootAnswer =
+  | { readonly ok: true; readonly replayed: boolean; readonly receipt: NetworkReceipt; readonly record: SignedDecision }
+  | { readonly ok: false; readonly rejection: NetworkRejection }
+```
+
+```ts type-equiv
+/** The typed refusal of one host admission call, exactly as the host service reported it. */
+interface SlotRefusal {
+  /** The host service's closed refusal reason. */
+  readonly reason: string
+  /** Short non-secret context. */
+  readonly detail: string
+  /** What the author may do next. */
+  readonly retry: string
+}
+```
+
+```ts type-equiv
+/** One endpoint of the edge an enrollment opens. */
+interface Endpoint {
+  readonly nodeId: NetworkNodeId
+  /** Base64url DER SubjectPublicKeyInfo of the instance's P-256 key. */
+  readonly publicKey: string
+}
+```
+
+```ts type-equiv
+/**
+ * What a birth and a join share.
+ * A sequence derives its command, its request to the host, and the seal of a refused operation id from these fields alone.
+ */
+interface EnrollmentPlan {
+  readonly networkId: NetworkId
+  /** The network's root identity. */
+  readonly rootId: NetworkNodeId
+  /** Base64url DER SubjectPublicKeyInfo of the network's root. */
+  readonly rootKey: string
+  /** Revision the author read before planning; the command carries it, and a mismatch is answered as stale. */
+  readonly revision: number
+  /** Client-minted idempotency key of the command, and of the seal when the root refuses it. */
+  readonly opId: NetworkOpId
+  readonly edgeId: NetworkEdgeId
+  readonly admissionId: NetworkAdmissionId
+  /** The node whose child the other endpoint becomes. */
+  readonly parent: Endpoint
+  /** The node that becomes the child. */
+  readonly child: Endpoint
+  /** The account the child runs under. */
+  readonly hostAccountId: HostAccountId
+  /** Canonical home the child runs under. */
+  readonly canonicalHome: string
+  /** The rule the parent rests on, or `root`. */
+  readonly basis: RuleBasis
+  readonly approvals: readonly ApprovalProof[]
+  /** Free instances the same approval keeps running under the account; the command carries them and the host checks them. */
+  readonly freeExceptions: readonly AccountException[]
+  /**
+   * How the command entered the signing instance, captured by the caller at its trusted entry right before;
+   * never read from the wire.
+   */
+  readonly initiation: Initiation
+  /** Signs one message with the identity key of the node that authors the command. */
+  readonly sign: (message: string) => Promise<string>
+}
+```
+
+```ts type-equiv
+/** Everything the birth sequence needs. */
+interface BirthPlan extends EnrollmentPlan {
+  /** What happens to the child when its parent identity is destroyed; a born edge never detaches. */
+  readonly parentDeath: 'survive' | 'cascade'
+}
+```
+
+```ts type-equiv
+/** Everything the join sequence needs. */
+interface JoinPlan extends EnrollmentPlan {
+  /** The endpoint that signs the command; the other endpoint consents. */
+  readonly signer: 'parent' | 'child'
+  /** The consent of the endpoint that does not sign the command. */
+  readonly consent: ApprovalProof
+  /** Launch ids of every free instance the requester saw under the account; the host refuses when the set moved. */
+  readonly expectedLaunches: readonly string[]
+}
+```
+
+```ts type-equiv
+/**
+ * How one birth ended.
+ * `born`: the account is governed by the new identity.
+ * `committed`: the network holds the birth but the host refused to activate the slot.
+ * `refused`: the root refused the command; `sealed` says whether its operation id was sealed afterwards.
+ * `stale`: the author read an older revision and the reservation is released; `observedRevision` is the revision the
+ * root reported, when its rejection named one.
+ * `unknown`: the root could not be asked whether it committed, so the reservation stays.
+ */
+type BirthResult =
+  | { readonly kind: 'born'; readonly receipt: NetworkReceipt; readonly record: SignedDecision }
+  | { readonly kind: 'committed'; readonly record: SignedDecision; readonly refusal: SlotRefusal }
+  | { readonly kind: 'refused'; readonly rejection: NetworkRejection; readonly sealed: boolean }
+  | { readonly kind: 'stale'; readonly observedRevision: number | undefined }
+  | { readonly kind: 'unknown'; readonly committed: false }
+```
+
+```ts type-equiv
+/**
+ * How one join ended.
+ * `joined`: the slot is confirmed.
+ * `committed`: the network holds the join but the host refused to confirm the slot.
+ * `refused`: the root refused the command; `released` says whether the host took the placed slot back afterwards.
+ * `stale`: the author read an older revision, reported as the root gave it; the slot was released the same way.
+ * `unknown`: the root could not be asked whether it committed, and the slot stays.
+ */
+type JoinResult =
+  | { readonly kind: 'joined'; readonly receipt: NetworkReceipt; readonly record: SignedDecision }
+  | { readonly kind: 'committed'; readonly record: SignedDecision; readonly refusal: SlotRefusal }
+  | { readonly kind: 'refused'; readonly rejection: NetworkRejection; readonly released: boolean }
+  | { readonly kind: 'stale'; readonly observedRevision: number | undefined }
+  | { readonly kind: 'unknown'; readonly committed: false }
+```
+
+```ts type-equiv
+/**
+ * The account's host admission service as an enrollment reaches it.
+ * A host refusal rejects the promise with a {@link SlotRefusal}, or with an error that exposes it as `rejection`;
+ * every other rejection is a transport failure of the service.
+ */
+interface SlotPort {
+  /** Reserve the account's slot for a birth that has not committed, and answer the ticket binding the command's digest. */
+  reserve(request: ReserveRequest): Promise<ReservationTicket>
+  /** Turn a pending reservation into the account's slot against the root-signed decision that committed the birth. */
+  activate(ticket: ReservationTicket, decision: SignedDecision): Promise<unknown>
+  /** Abort a pending reservation; a later activation with the same ticket is refused. */
+  abort(ticket: ReservationTicket): Promise<unknown>
+  /** Place the account under governance for a join; the slot waits on that join until it is confirmed. */
+  prepareJoin(request: JoinRequest): Promise<unknown>
+  /** Mark the placed slot as joined against the root-signed decision that committed its join. */
+  confirmJoin(decision: SignedDecision): Promise<unknown>
+  /** Release the placed slot against the root-signed decision that ended its relation or aborted its unconfirmed join. */
+  release(decision: SignedDecision): Promise<unknown>
+}
+```
+
 ## The authority service
 
 The `networkAuthority` service commits commands durably before it answers them, exposes them through the capability-gated `network` Remote, and keeps the ledger its executors settle permits in. The records below are its wire shapes and its owner's view.
+
+`network.create` is the owner's act behind the `harniverse.administer` capability: it registers this home as the root of a new network, idempotent once done, and takes a `NetworkCreateRequest`, whose `hosts` are the host admission services whose reservation tickets the root honors from the first decision on.
+
+A start the host admission service admits as `managed` is the governed instance of its OS account. The boot publishes `networkHost` with `launch: 'managed'` and the slot the start was admitted against; the authority then binds the home as a node of the slot's network when it mounts with no record. The launcher layers the governance rows and the storage rows the authority injects (`composeGovernance` in [dsh-app-boot](../../packages/boot/app-boot/README.md)), `assertGovernanceComposed` refuses a governed start whose `network-authority` row is absent or disabled, and [dsh-remote-runtime](../../packages/ssh/remote-runtime/README.md#managed-service) runs as a managed service: no ownerless watchdog, unlocked from `DSH_REMOTE_LOCAL_KEY_FILE`, and locked under `LOCAL_CREDENTIALS_LOCKED` when it cannot.
 
 ```ts type-equiv
 /** One viewer's highest acknowledged revision. */
@@ -686,9 +980,16 @@ type NetworkAckResult = { readonly ok: true; readonly throughRevision: number } 
 ```
 
 ```ts type-equiv
-/** One submitted envelope: the command plus the actor's detached signature; the authority rebuilds it field by field. */
+/** One submitted envelope: the command, the actor's detached signature, and a birth's host reservation; rebuilt field by field. */
 interface NetworkApplyRequest {
   readonly envelope: NetworkEnvelope
+}
+```
+
+```ts type-equiv
+/** The owner's act of creating a network: the host admission services whose reservations the root will honor from the first decision on. */
+interface NetworkCreateRequest {
+  readonly hosts?: readonly HostKey[]
 }
 ```
 
@@ -784,6 +1085,17 @@ interface ConsumeRequest {
 }
 ```
 
+```ts type-equiv
+/** The host's binding of this process: the kernel account it runs under and how the host admitted this start. */
+interface NetworkHostBinding {
+  readonly hostAccountId: HostAccountId
+  /** `managed` is the governed launch of the pinned identity, `exception` one more launch under a ticket, `free` an ungoverned account. */
+  readonly launch: 'free' | 'managed' | 'exception'
+  /** A managed launch: the network slot the host holds for this identity, from which the authority binds this home as a node. */
+  readonly slot?: { readonly networkId: NetworkId; readonly rootId: NetworkNodeId; readonly rootKey: string }
+}
+```
+
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -852,9 +1164,10 @@ view(): AuthorityStatus
 
 /**
  * Register this home as the root of a new network; the owner's explicit act, idempotent once done.
+ * @param input - the host admission services whose reservations the root honors from the first decision on.
  * @returns the authority's status.
  */
-@Remote({ requiredCapability: 'harniverse.administer' }) async create(): Promise<AuthorityStatus>
+@Remote({ requiredCapability: 'harniverse.administer' }) async create(input: NetworkCreateRequest): Promise<AuthorityStatus>
 
 /**
  * Report this authority to its owner.
@@ -904,15 +1217,37 @@ async bindNode(binding: NodeBinding): Promise<void>
 async ingest(records: readonly SignedDecision[]): Promise<{ readonly throughRevision: number }>
 ```
 
-Source: [`packages/network/network-authority/src/index.ts:102`](../../packages/network/network-authority/src/index.ts)
+Source: [`packages/network/network-authority/src/index.ts:104`](../../packages/network/network-authority/src/index.ts)
 
 <a id="ctxnetworkhost--networkhostbinding"></a>
 
 ### `ctx.networkHost` — `NetworkHostBinding`
 
-The host's binding of this process: the kernel account it runs under.
+The host's binding of this process: the kernel account it runs under and how the host admitted this start.
 
-Source: [`packages/network/network-authority/src/types.ts:179`](../../packages/network/network-authority/src/types.ts)
+Source: [`packages/network/network-authority/src/types.ts:187`](../../packages/network/network-authority/src/types.ts)
+
+<a id="ctxnetworkhostclient--hostclient"></a>
+
+### `ctx.networkHostClient` — `HostClient`
+
+A client bound to one account's socket; every call is one connection.
+
+```ts cordis-catalog
+/** Refuse further calls; in-flight calls settle. */
+close(): void
+
+/**
+ * Call one method.
+ * @param method - the host method.
+ * @param params - its untrusted parameters as the service expects them.
+ * @returns the service's answer.
+ * @throws `Error` naming `HOST_UNAVAILABLE` when the socket cannot be reached, and `HostRefused` for a typed refusal.
+ */
+async call(method: HostMethod, params: unknown): Promise<unknown>
+```
+
+Source: [`packages/network/network-host-admission/src/protocol.ts:31`](../../packages/network/network-host-admission/src/protocol.ts)
 
 <a id="ctxnetworkwatermark--networkwatermark"></a>
 
@@ -936,7 +1271,7 @@ highestRevision(networkId: NetworkId): Promise<number>
 observed(networkId: NetworkId, revision: number): Promise<void>
 ```
 
-Source: [`packages/network/network-authority/src/types.ts:83`](../../packages/network/network-authority/src/types.ts)
+Source: [`packages/network/network-authority/src/types.ts:86`](../../packages/network/network-authority/src/types.ts)
 
 <a id="network-events"></a>
 
@@ -957,7 +1292,7 @@ Emitted after one viewer's acknowledgement is durable.
 'network/ack'(record: AckRecord): void
 ```
 
-Source: [`packages/network/network-authority/src/index.ts:97`](../../packages/network/network-authority/src/index.ts)
+Source: [`packages/network/network-authority/src/index.ts:99`](../../packages/network/network-authority/src/index.ts)
 
 <a id="networkdecision--emit"></a>
 
@@ -974,5 +1309,5 @@ Emitted after one signed command's record is durable; the authority's state alre
 'network/decision'(record: SignedDecision): void
 ```
 
-Source: [`packages/network/network-authority/src/index.ts:91`](../../packages/network/network-authority/src/index.ts)
+Source: [`packages/network/network-authority/src/index.ts:93`](../../packages/network/network-authority/src/index.ts)
 <!-- END GENERATED cordis-surface -->
