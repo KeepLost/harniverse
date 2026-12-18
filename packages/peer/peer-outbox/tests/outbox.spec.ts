@@ -253,6 +253,9 @@ async function removeHome(path: string): Promise<void> {
   }
 }
 
+/** The limit of a poll-driven case: an explicit value would otherwise cut the Windows lane below its global ceiling. */
+const outboxTestTimeoutMs = process.platform === 'win32' ? 600_000 : 20_000
+
 /** Await one poll-driven assertion. */
 function waitFor(assertion: () => void | Promise<void>): Promise<void> {
   return vi.waitFor(assertion, { timeout: 10_000, interval: 20 })
@@ -493,7 +496,7 @@ it('resumes watching after a restart from the durable ledger', async () => {
   }, { timeout: 10_000, interval: 20 })
 })
 
-it('prunes terminal entries beyond the retention bound', { timeout: 20_000 }, async () => {
+it('prunes terminal entries beyond the retention bound', { timeout: outboxTestTimeoutMs }, async () => {
   const rig = await harness()
   cleanups.push(() => rig.ctx.fiber.dispose(), () => rig.target.stop(), () => removeHome(rig.home))
   rig.target.wireError = { reason: 'SESSION_NOT_FOUND' }
@@ -629,7 +632,7 @@ it('stops polling with its context, including mid-cycle', async () => {
   expect(midcycle.target.reads.length).toBe(midReads)
 })
 
-it('wakes an immediate poll from a settlement push frame', { timeout: 20_000 }, async () => {
+it('wakes an immediate poll from a settlement push frame', { timeout: outboxTestTimeoutMs }, async () => {
   const rig = await harness({ pollIntervalMs: 5000 })
   cleanups.push(() => rig.ctx.fiber.dispose(), () => rig.target.stop(), () => removeHome(rig.home))
   rig.target.results = [
@@ -650,7 +653,7 @@ it('wakes an immediate poll from a settlement push frame', { timeout: 20_000 }, 
   expect(rig.script.followups).toHaveLength(1)
 })
 
-it('keeps polling entries when the event stream is refused', { timeout: 20_000 }, async () => {
+it('keeps polling entries when the event stream is refused', { timeout: outboxTestTimeoutMs }, async () => {
   const rig = await harness({ pollIntervalMs: 100 })
   cleanups.push(() => rig.ctx.fiber.dispose(), () => rig.target.stop(), () => removeHome(rig.home))
   rig.target.subscribeStatus = 503
@@ -667,7 +670,7 @@ it('keeps polling entries when the event stream is refused', { timeout: 20_000 }
   expect(rig.target.streamOpened).toBe(false)
 })
 
-it('tears the event stream down once no entry is watching', { timeout: 20_000 }, async () => {
+it('tears the event stream down once no entry is watching', { timeout: outboxTestTimeoutMs }, async () => {
   const rig = await harness({ pollIntervalMs: 100 })
   cleanups.push(() => rig.ctx.fiber.dispose(), () => rig.target.stop(), () => removeHome(rig.home))
   rig.target.results = [
@@ -682,7 +685,7 @@ it('tears the event stream down once no entry is watching', { timeout: 20_000 },
   })
 })
 
-it('picks up a push that lands while a cycle is already polling', { timeout: 20_000 }, async () => {
+it('picks up a push that lands while a cycle is already polling', { timeout: outboxTestTimeoutMs }, async () => {
   const rig = await harness({ pollIntervalMs: 5000 })
   cleanups.push(() => rig.ctx.fiber.dispose(), () => rig.target.stop(), () => removeHome(rig.home))
   rig.target.readDelayMs = 300
