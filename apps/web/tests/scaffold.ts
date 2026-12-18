@@ -870,7 +870,6 @@ export async function captureStableAria(
 ): Promise<string> {
   const region = page.locator(selector).first()
   await waitForSettledModelTrigger(region)
-  await waitForSettledCredentialHint(region)
   const settle = async (): Promise<string> => normalizeAriaStrip(await region.ariaSnapshot(), workspaceCwd, strip)
   let previous = await settle()
   await expect.poll(async () => {
@@ -907,10 +906,12 @@ async function waitForSettledModelTrigger(region: Locator): Promise<void> {
  * answer. The hint reports the environment credential as unconfirmed until an
  * asynchronous read lands, and two equal frames do not prove it did — under
  * CI load a stable frame can pin the unconfirmed copy into a golden that
- * records the answer. Regions without a hint wait on nothing.
+ * records the answer. Regions without a hint wait on nothing; a capture of a
+ * region that may hold one calls this first, since every other capture keeps
+ * its own timing.
  * @param region - the locator whose subtree the caller is about to capture.
  */
-async function waitForSettledCredentialHint(region: Locator): Promise<void> {
+export async function waitForSettledCredentialHint(region: Locator): Promise<void> {
   const hint = region.locator('[data-credential-state]').first()
   if (await hint.count() === 0) return
   await expect
