@@ -447,6 +447,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
           {credentialHint === undefined ? null : (
             <p
               id={`${props.provider}-credential-hint`}
+              data-credential-state={keyState === undefined ? 'unchecked' : keyState.configured ? 'configured' : 'missing'}
               className={styles[typeof keyDraft === 'object' || keyState?.configured === false ? 'notice' : keyText.length > 0 || keyState === undefined ? 'advancedHint' : 'savedNotice']}
             >
               {credentialHint}
