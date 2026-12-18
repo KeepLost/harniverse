@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/peer.md
-peer.md: 3b35b0c82dc6e9b45fed2166bfe4f29e6c3f6c1b
-peer.zh.md: a8598b3aa1cc74728513d24fa2068446172048fb
+peer.md: 30bac295052c2e34ce80269364cd9506a903282f
+peer.zh.md: 6bdc6df529a6a65ff408d657cbff34230d4d5867
