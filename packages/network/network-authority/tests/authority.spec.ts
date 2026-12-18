@@ -679,3 +679,13 @@ async function callerAndExecutorFor() {
   const { child: b } = await childOf(rig)
   return { rig, a, b, node: await nodeOf(rig, b, { faulty: true }) }
 }
+
+it('accounts for no cursor on a node that holds no control channel', async () => {
+  const rig = await rooted()
+  const { child } = await childOf(rig)
+  const node = await nodeOf(rig, child)
+  await sync(node.ctx, rig)
+  await expect(node.ctx.networkAuthority.ingest([], 1)).rejects.toMatchObject({
+    reason: 'DENIED', detail: 'a node without a control channel accounts for no cursor',
+  })
+})

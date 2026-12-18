@@ -192,7 +192,7 @@ async function helloAndRecord(run: HelloRun): Promise<PeerPairingResult> {
       version: CLIENT_VERSION,
     }, key, {
       ...(run.pairedVia === undefined ? {} : { pairedVia: run.pairedVia }),
-      ...(run.instanceId === undefined ? {} : { link: { targetInstanceId: run.instanceId, ...linkIdOf(home, stored, run.invited) } }),
+      ...(run.instanceId === undefined ? {} : { link: { targetInstanceId: run.instanceId, ...linkIdOf(home, stored) } }),
     })
   } catch (error) {
     if (!(error instanceof PeerError) || error.reason !== 'PEER_LINK_CLOSED' || stored === undefined || storedLink?.state !== 'open') throw error
@@ -236,13 +236,14 @@ async function helloAndRecord(run: HelloRun): Promise<PeerPairingResult> {
 /**
  * Decide which link id one hello proposes.
  * @param home - the initiating Harness home, whose gate decides whether a link is required.
- * @param stored - the target record already stored for the instance the hello expects, when it holds one.
- * @param invited - whether the target's owner invited this pairing, the only way a closed link is replaced.
- * @returns the stored open link's own id, a minted id for an invited replacement or a governed home that holds none,
- *   or no id for a legacy hello.
+ * @param stored - the target record this home already holds, when it holds one; a closed link reaches this point only
+ *   behind its owner's invitation, the one way a closed link is replaced.
+ * @returns the stored open link's own id, a minted id for a closed link the invitation reopened or for a governed home
+ *   that holds none, or no id for a legacy hello.
  */
-function linkIdOf(home: string, stored: PeerTarget | undefined, invited: boolean): { readonly linkId?: string } {
-  if (stored?.link !== undefined) return stored.link.state === 'open' ? { linkId: stored.link.linkId } : invited ? { linkId: newPeerLinkId() } : {}
+function linkIdOf(home: string, stored: PeerTarget | undefined): { readonly linkId?: string } {
+  const link = stored?.link
+  if (link !== undefined) return { linkId: link.state === 'open' ? link.linkId : newPeerLinkId() }
   return peerCallGateFor(home)?.linkRequired === true ? { linkId: newPeerLinkId() } : {}
 }
 
