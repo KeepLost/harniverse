@@ -151,7 +151,7 @@ describe('web-app runtime glue', () => {
       dependencies?: Record<string, string>
     }
     const patch = readFileSync(join(root, 'cordis.patch.yml'), 'utf8')
-    const row = (id: string): string => patch.slice(patch.indexOf(`    - id: ${id}\n`)).split(/\n    (?:- id: |# )/)[0]
+    const row = (id: string): string => (patch.split('\n    - id: ').find(chunk => chunk.startsWith(`${id}\n`)) ?? '').split('\n    # ')[0]
 
     // Both rows inject nothing, and the help route mounts them where `dshHomePath()` is not readable.
     expect(row('peer-host')).toContain("name: '@deepseek-ai/dsh-peer-host'")
