@@ -2,8 +2,8 @@
 
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { PeerError } from '@deepseek-ai/dsh-peer-protocol'
-import type { PeerInstanceId, PeerRecord, PeerStoreFile, PeerSurface } from '@deepseek-ai/dsh-peer-protocol'
+import { PeerError, closePeerLink, parsePeerLink } from '@deepseek-ai/dsh-peer-protocol'
+import type { PeerInstanceId, PeerLink, PeerRecord, PeerStoreFile, PeerSurface } from '@deepseek-ai/dsh-peer-protocol'
 import { writeFileAtomic, writeFailureName } from './atomic-file.ts'
 
 /**
@@ -45,12 +45,6 @@ export async function readPeerStore(home: string): Promise<PeerRecord[]> {
   return record.peers.map(peer => parsePeerRecord(peer))
 }
 
-/**
- * Parse and validate one stored peer record.
- * @param value - candidate record value.
- * @returns the validated record.
- * @throws a {@link PeerError} with `CORRUPT_INSTANCE` for malformed records.
- */
 /** Validate one surface object; a three-field pre-artifact surface reads back with `artifacts` defaulted off.
  * @param value - untrusted surface object.
  * @param detail - corruption detail label naming the containing field.
@@ -80,7 +74,7 @@ export function parsePeerRecord(value: unknown): PeerRecord {
   }
   const record = value as unknown as Record<string, unknown>
   const keys = ['instanceId', 'displayName', 'platform', 'arch', 'version', 'surface', 'pairedVia', 'status', 'firstSeenAt', 'lastSeenAt']
-  const optional = ['identityPublicKey', 'pendingSurface']
+  const optional = ['identityPublicKey', 'pendingSurface', 'link']
   const present = Object.keys(record)
   const extras = present.filter(key => !keys.includes(key))
   if (keys.some(key => !(key in record)) || extras.some(key => !optional.includes(key))) {
@@ -111,6 +105,7 @@ export function parsePeerRecord(value: unknown): PeerRecord {
     }
     record.pendingSurface = parsePeerSurface(pending as Record<string, unknown>, 'peer record pending surface fields')
   }
+  if ('link' in record) record.link = parsePeerLink(record.link)
   if ((record.pairedVia !== 'invitation' && record.pairedVia !== 'coordinator') || (record.status !== 'active' && record.status !== 'revoked')) {
     throw new PeerError('CORRUPT_INSTANCE', 'peer record admission fields')
   }
@@ -144,4 +139,63 @@ export async function writePeerStore(home: string, peers: readonly PeerRecord[])
  */
 export function findPeer(peers: readonly PeerRecord[], instanceId: PeerInstanceId): PeerRecord | undefined {
   return peers.find(peer => peer.instanceId === instanceId)
+}
+
+/** A paired-peer record that holds a link; every revoked record does. */
+type LinkedRecord = PeerRecord & { readonly link: PeerLink }
+
+/**
+ * Close one paired peer's link from the accepting endpoint and mark the peer `revoked` in one durable write.
+ * The closed record stays in the store as the tombstone that keeps the closed link id refused.
+ * @param home - absolute Harness home directory.
+ * @param instanceId - the peer whose link closes.
+ * @param now - the closing moment.
+ * @returns the closed record.
+ * @throws a {@link PeerError} with `RECORD_NOT_FOUND` when no such peer is stored.
+ * @throws a {@link PeerError} with `PEER_LINK_REQUIRED` when the record holds no link, or `PEER_LINK_CLOSED` when its link
+ *   is already closed.
+ */
+export async function revokeStoredPeer(home: string, instanceId: PeerInstanceId, now: Date): Promise<LinkedRecord> {
+  const peers = await readPeerStore(home)
+  const record = findPeer(peers, instanceId)
+  if (record === undefined) throw new PeerError('RECORD_NOT_FOUND')
+  const link = record.link
+  // This home accepted every link it stores, so it is the accepting endpoint; a closed link never closes twice.
+  if (link === undefined) throw new PeerError('PEER_LINK_REQUIRED')
+  return await commitRevocation(home, peers, record, closePeerLink(link, link.right, now))
+}
+
+/**
+ * Close the stored link a root decision closed and mark its peer `revoked` in one durable write.
+ * This home only learned of the closure, so the stored link names no closing endpoint; a link already closed is answered as stored.
+ * @param home - absolute Harness home directory.
+ * @param linkId - the relation id of the closed link.
+ * @param now - the closing moment.
+ * @returns the closed record and whether this call closed it, or `undefined` when no stored link has that id.
+ */
+export async function closeStoredPeerLink(
+  home: string,
+  linkId: string,
+  now: Date,
+): Promise<{ readonly record: LinkedRecord; readonly closed: boolean } | undefined> {
+  const peers = await readPeerStore(home)
+  const record = peers.find((peer): peer is LinkedRecord => peer.link?.linkId === linkId)
+  if (record === undefined) return undefined
+  if (record.link.state === 'closed') return { record, closed: false }
+  const link: PeerLink = { ...record.link, state: 'closed', closedAt: now.toISOString() }
+  return { record: await commitRevocation(home, peers, record, link), closed: true }
+}
+
+/**
+ * Commit one closed link and the `revoked` status together, replacing the record among the records read before the close.
+ * @param home - absolute Harness home directory.
+ * @param peers - the records read before the close; the write keeps every other record as read.
+ * @param record - the record being closed.
+ * @param link - its closed link.
+ * @returns the committed record.
+ */
+async function commitRevocation(home: string, peers: readonly PeerRecord[], record: PeerRecord, link: PeerLink): Promise<LinkedRecord> {
+  const revoked: LinkedRecord = { ...record, link, status: 'revoked' }
+  await writePeerStore(home, peers.map(peer => peer.instanceId === record.instanceId ? revoked : peer))
+  return revoked
 }

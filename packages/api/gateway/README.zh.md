@@ -14,6 +14,10 @@ Connection 可用时，Host 入口会在 Connection 共享的 `/api` FetchHandle
 
 支持取消的 Remote 方法会把 `signal: AbortSignal` 声明为最后一个 Host 参数。signal 是 descriptor 元数据，而不是 wire 参数：Connection 将它提供给 Gateway，Gateway 则在已解码的业务参数之后注入它。SRC 识别这个保留的末位参数名，严格生成还要求它具有全局 `AbortSignal` 类型。
 
+治理插件可以用 `ctx.provide` 提供可选的 Context 服务 `typertGatewayReviewer`（`TypertGatewayReviewer`）；Gateway 在每次 `invoke()` 时用 `ctx.get('typertGatewayReviewer')` 读取它，绝不注入，未提供该服务的组合不经审查直接分发。`invoke()` 先解析描述符并检查声明的 capability，此后才调用 `review(request, endpoint, proceed)`，并返回审查返回的值。治理只会收紧：被声明的 capability 拒绝的 principal 绝不会咨询 reviewer。
+
+`proceed` 就是调用的其余部分——参数校验、业务方法调用和结果校验——因此 Gateway 运行调用的次数恰好等于 reviewer 调用 `proceed` 的次数：reviewer 消耗一次性凭据后调用一次 `proceed`，从不调用 `proceed` 的审查什么也不运行。调用经 HTTP 到达时，请求携带 `headers`，即 Connection 交给 Gateway 的 HTTP 请求头的只读快照；自行构造 `InvokeRemoteRequest` 的进程内调用方可以提供该成员，也可以省略它。拒绝就是 reviewer 自己的 `TypertGatewayError`，code 为 `authorization-denied`，`invoke()` 拒绝时抛出的正是同一个对象。
+
 ## Client 服务：`ClientRemote`（ctx key：`remote`）
 
 `ctx.remote.$mount()` 会校验并注册生成的 Host-for-Client 贡献项，然后为发起调用的 Cordis fiber 安装具体的直接方法和作用域方法。每个 namespace 都是可追踪的 `remote.<namespace>` 子 Service，并在最后一个方法撤回后卸载。重复端点、命名空间冲突，以及缺少生成的严格编解码器的描述符，都会在方法可调用前报错。
@@ -34,7 +38,7 @@ Connection 可用时，Host 入口会在 Connection 共享的 `/api` FetchHandle
 
 ## 已知限制与延期工作
 
-- Connection 适配器将普通分发故障和业务异常映射为 RPC 的 `internal` 代码，且不附带详细信息；`TypertLookupFailure` 携带的 lookup 策略错误会原样返回。结构化的 `TypertGatewayError` 类别仅供同进程调用方使用。
+- Connection 适配器将普通分发故障、reviewer 拒绝和业务异常映射为 RPC 的 `internal` 代码，且不附带详细信息；`TypertLookupFailure` 携带的 lookup 策略错误会原样返回。结构化的 `TypertGatewayError` 类别仅供同进程调用方使用。
 - SRC 模式仅支持名称唯一的标识符参数，不支持解构、默认值或剩余参数。它只校验值能否安全表示为 JSON，不校验生成的业务类型，也绝不会推断可选字段。
 - Client 侧只能挂载严格模式生成的贡献项。SRC 标记不具备 Client 编解码器或类型投影。
 - 该包只分发一元方法。增量会话数据通过同一个 Connection 上独立的具名流协议传输。

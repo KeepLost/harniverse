@@ -25,6 +25,13 @@ describe('stored records', () => {
     expect(parseAuthorityRecord({ kind: 'none' })).toEqual({ kind: 'none' })
     expect(parseAuthorityRecord({ kind: 'root', ...identity, createdAt: 7 })).toEqual({ kind: 'root', ...identity, createdAt: 7, hosts: [] })
     expect(parseAuthorityRecord({ kind: 'node', ...identity, nodeId: ID, joinedAt: 8 })).toEqual({ kind: 'node', ...identity, nodeId: ID, joinedAt: 8 })
+    const control = { origin: 'https://root.example:8443', grantId: 'grant-1' }
+    expect(parseAuthorityRecord({ kind: 'node', ...identity, nodeId: ID, joinedAt: 8, control })).toEqual({ kind: 'node', ...identity, nodeId: ID, joinedAt: 8, control })
+    expect(parseAuthorityRecord({ kind: 'node', ...identity, nodeId: ID, joinedAt: 8, control: { origin: 'http://127.0.0.1:80' } })).toMatchObject({ control: { origin: 'http://127.0.0.1' } })
+    expect(refusal(() => parseAuthorityRecord({ kind: 'node', ...identity, nodeId: ID, joinedAt: 8, control: { origin: 'https://root.example', extra: 1 } }))).toMatch(/must carry exactly/)
+    expect(refusal(() => parseAuthorityRecord({ kind: 'node', ...identity, nodeId: ID, joinedAt: 8, control: { origin: 'https://root.example/path' } }))).toMatch(/control.origin/)
+    expect(refusal(() => parseAuthorityRecord({ kind: 'node', ...identity, nodeId: ID, joinedAt: 8, control: { origin: 7 } }))).toMatch(/control.origin/)
+    expect(refusal(() => parseAuthorityRecord({ kind: 'node', ...identity, nodeId: ID, joinedAt: 8, control: { origin: 'https://root.example', grantId: 1 } }))).toMatch(/control.grantId/)
     expect(refusal(() => parseAuthorityRecord('x'))).toMatch(/must be an object/)
     expect(refusal(() => parseAuthorityRecord({ kind: 'root' }))).toMatch(/must carry exactly/)
     expect(refusal(() => parseAuthorityRecord({ kind: 'node', ...identity }))).toMatch(/must carry exactly/)

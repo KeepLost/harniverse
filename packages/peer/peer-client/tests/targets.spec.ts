@@ -2,9 +2,10 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { PeerError } from '@deepseek-ai/dsh-peer-protocol'
+import { PeerError, closePeerLink } from '@deepseek-ai/dsh-peer-protocol'
 import type { PeerTarget } from '@deepseek-ai/dsh-peer-protocol'
-import { findPeerTarget, findPeerTargetBySelector, parsePeerTarget, peerTargetsPath, readPeerTargets, writePeerTargets } from '../src/index.ts'
+import { closePeerTargetLink, findPeerTarget, findPeerTargetBySelector, parsePeerTarget, peerTargetsPath, readPeerTargets, writePeerTargets } from '../src/index.ts'
+import { linkBetween } from './links.ts'
 
 const directories: string[] = []
 afterEach(async () => { await Promise.all(directories.splice(0).map(path => rm(path, { recursive: true, force: true }))) })
@@ -123,4 +124,40 @@ it('maps store write failures onto the closed reason', async () => {
   const block = join(root, 'block')
   await writeFile(block, 'a plain file blocks recursive directory creation')
   await expect(writePeerTargets(join(block, 'under'), [])).rejects.toThrowError(PeerError)
+})
+
+/** The initiating endpoint of the links the target records below carry. */
+const INITIATOR = '7c1d2e3f-4444-5555-8666-777788889999'
+
+it('round-trips a target with its open or closed link and refuses a malformed one', async () => {
+  const link = await linkBetween(INITIATOR, target.targetInstanceId, '11111111-1111-4111-8111-111111111111')
+  const linked: PeerTarget = { ...target, link }
+  expect(parsePeerTarget({ ...linked as unknown as Record<string, unknown> })).toEqual(linked)
+  const closed: PeerTarget = { ...linked, link: closePeerLink(link, INITIATOR, new Date('2026-12-02T00:00:00.000Z')) }
+  const root = await home()
+  await writePeerTargets(root, [linked])
+  expect(await readPeerTargets(root)).toEqual([linked])
+  await writePeerTargets(root, [closed])
+  expect(await readPeerTargets(root)).toEqual([closed])
+  const record = { ...linked as unknown as Record<string, unknown> }
+  for (const bad of ['not a link', { ...link, extra: 1 }, { ...link, consents: [link.consents[0]] }, { ...link, state: 'half' }]) {
+    expect(() => parsePeerTarget({ ...record, link: bad })).toThrowError(/CORRUPT_INSTANCE/)
+  }
+})
+
+it('closes the stored target link from the initiating side once, and names an unknown target and a closed link', async () => {
+  const root = await home()
+  await expect(closePeerTargetLink(root, target.targetInstanceId, INITIATOR, new Date())).rejects.toThrowError(/RECORD_NOT_FOUND/)
+  // A record that holds no link has nothing to close and stays as stored.
+  await writePeerTargets(root, [target])
+  expect(await closePeerTargetLink(root, target.targetInstanceId, INITIATOR, new Date())).toEqual(target)
+  expect(await readPeerTargets(root)).toEqual([target])
+  const link = await linkBetween(INITIATOR, target.targetInstanceId, '22222222-2222-4222-8222-222222222222')
+  const other: PeerTarget = { ...target, targetInstanceId: '99999999-1111-4222-8333-444455556666', displayName: 'Another endpoint' }
+  await writePeerTargets(root, [other, { ...target, link }])
+  const closed = await closePeerTargetLink(root, target.targetInstanceId, INITIATOR, new Date('2026-12-02T00:00:00.000Z'))
+  expect(closed.link).toEqual({ ...link, state: 'closed', closedAt: '2026-12-02T00:00:00.000Z', closedBy: INITIATOR })
+  expect(await readPeerTargets(root)).toEqual([other, closed])
+  await expect(closePeerTargetLink(root, target.targetInstanceId, INITIATOR, new Date())).rejects.toThrowError(/PEER_LINK_CLOSED/)
+  expect(await readPeerTargets(root)).toEqual([other, closed])
 })

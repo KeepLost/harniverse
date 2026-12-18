@@ -12,6 +12,7 @@ import {
 import { authenticationGrantId } from '@deepseek-ai/dsh-authentication'
 import type {} from '@deepseek-ai/dsh-cmdline'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import type { NetworkAuthority } from '@deepseek-ai/dsh-network-authority'
 import {
   PEER_CAPABILITY,
   PEER_ENROLLMENT_KIND,
@@ -44,9 +45,12 @@ import {
 import { peerOutboxDomainSpec } from '@deepseek-ai/dsh-peer-outbox/spec'
 // Declaration merge only: makes ctx.storageDomain visible for the outbox read.
 import type {} from '@deepseek-ai/dsh-storage-domain'
-import { findPeer, readPeerStore, writePeerStore } from '@deepseek-ai/dsh-peer-host/store'
+import { findPeer, readPeerStore, revokeStoredPeer, writePeerStore } from '@deepseek-ai/dsh-peer-host/store'
 import { internals } from './internals.ts'
 import type { PeerOperation, PeerStartupValues } from './startup.ts'
+
+/** The root's `peer.close` operation, as the composed authority's `command` submits it. */
+type PeerCloseOperation = Extract<Parameters<NetworkAuthority['command']>[0], { readonly type: 'peer.close' }>
 
 /** Stable Cordis plugin name. */
 export const name = 'peer-runner'
@@ -64,7 +68,7 @@ export interface Config extends PeerStartupValues {
 export const Config: z<Config> = z.object({
   operation: z.union([
     z.const('invite'), z.const('add'), z.const('list'),
-    z.const('remove'), z.const('targets'), z.const('forget'),
+    z.const('remove'), z.const('revoke'), z.const('targets'), z.const('forget'),
     z.const('cancel'), z.const('run'), z.const('send'), z.const('sessions'),
     z.const('result'), z.const('surface'), z.const('fetch'), z.const('outbox'),
   ]).required(),
@@ -184,6 +188,13 @@ async function run(config: Config, ctx: Context, exit: (code: number) => void): 
       const grant = grants.find(entry => entry.name === peerGrantName(id))
       if (grant !== undefined) await revokeAuthenticationGrant(authenticationGrantId(grant.id), { dshHome: home })
       internals.stdout.write(`removed\t${id}\n`)
+      break
+    }
+    case 'revoke': {
+      const id = peerInstanceId(required(config.instanceId, config.operation, 'an instance id'))
+      const closed = await revokeStoredPeer(home, id, new Date())
+      await reportClosedLink(ctx, closed.link.linkId)
+      internals.stdout.write(`revoked\t${id}\t${closed.link.linkId}\n`)
       break
     }
     case 'targets': {
@@ -338,6 +349,22 @@ function carriedBy(transport: PeerTarget['transport']): string {
   /* v8 ignore next -- the store parser guarantees the transport kind */
   if (transport.kind !== 'remote-host') throw new Error('peer-runner: a target without an endpoint names a remote host')
   return transport.host
+}
+
+/** Report one closed link to the root of a governed home, best effort: the close is already durable in this home.
+ * @param ctx - runner context, where the composed `networkAuthority` is an optional service.
+ * @param linkId - relation id of the closed link.
+ */
+async function reportClosedLink(ctx: Context, linkId: string): Promise<void> {
+  const authority = ctx.get('networkAuthority')
+  if (authority?.governed !== true) return
+  try {
+    await authority.command({
+      type: 'peer.close', linkId: linkId as PeerCloseOperation['linkId'], reason: 'revoked by the accepting endpoint',
+    })
+  } catch {
+    // Swallows the root's refusal or unreachability only: the close is already durable in this home.
+  }
 }
 
 /** Resolve the paired target record one delegation operation addresses.

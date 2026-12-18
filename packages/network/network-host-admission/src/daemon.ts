@@ -176,6 +176,8 @@ async function reserveOf(value: unknown): Promise<ReserveRequest> {
     childKey: text(request.childKey),
     canonicalHome: await canonicalHome(request.canonicalHome),
     freeExceptions: await exceptionsOf(request.freeExceptions),
+    // The origin is text on the wire; whether it is an origin at all is the registry's to decide.
+    ...(request.controlOrigin === undefined ? {} : { controlOrigin: text(request.controlOrigin) }),
   }
 }
 

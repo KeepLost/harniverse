@@ -183,6 +183,7 @@ export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
   dshHomePath: 'not a service: boot-provided root accessor function (typeof dshHomePath | undefined) for Loader !!js config expressions — packages/boot/app-boot/README.md owns the boot contract',
   launchEnvironment: 'not a service: launcher-provided root accessor value (LaunchEnvironmentSnapshot | undefined) — packages/util/launch-environment/README.md owns this launcher contract',
   connection: 'interface-typed (HostConnectionHandle); implementing class HostConnectionService is declared in rpc-host.ts — packages/client/connection/README.md owns the API',
+  typertGatewayReviewer: 'optional interface-typed (TypertGatewayReviewer | undefined) reviewer the network-gate plugin provides with ctx.provide and the Gateway reads with ctx.get — packages/api/gateway/README.md owns the API',
   fileActions: 'interface-typed (FileActions); the capability proxies caller-captured originals to the platform saver and clipboard — packages/client/ui-file-actions/README.md owns the API',
   contextMenus: 'interface-typed (ContextMenus); the window-local popup capability owns contribution lifetimes and cancellation — packages/client/ui-context-menu/README.md owns the API',
   appShell: 'client-side interface-typed browser service — packages/client/web/README.md owns the API',

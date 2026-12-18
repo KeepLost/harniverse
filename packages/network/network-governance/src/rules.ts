@@ -1,4 +1,5 @@
 /** Rule evaluation: which effective rules match one request, and in which order they decide. */
+import { prefixCovers } from './endpoint.ts'
 import { ancestorsOf, admissionPathOpen, nodeOf, ruleOf, subtreeOf } from './topology.ts'
 import type {
   AuthorizationRequest,
@@ -13,7 +14,8 @@ import type {
 
 /**
  * Test whether one scope target covers another.
- * A subtree covers its members; a host or a node covers only itself.
+ * A subtree covers its members; a host or a node covers only itself; an endpoint covers the same origin inside its
+ * method and path-prefix bounds.
  * @param state - the committed state.
  * @param target - the covering target.
  * @param other - the target to test.
@@ -21,7 +23,17 @@ import type {
  */
 export function targetCovers(state: NetworkState, target: ScopeTarget, other: ScopeTarget): boolean {
   if (target.kind === 'subtree') return subtreeOf(state, target.id).some(member => member === other.id)
+  if (target.kind === 'endpoint' || other.kind === 'endpoint') return endpointCovers(target, other)
   return target.kind === other.kind && target.id === other.id
+}
+
+/** Whether one endpoint target covers another; a narrowed bound covers only a request that carries that same bound. */
+function endpointCovers(outer: ScopeTarget, inner: ScopeTarget): boolean {
+  if (outer.kind !== 'endpoint' || inner.kind !== 'endpoint' || outer.id !== inner.id) return false
+  if (outer.method !== undefined && outer.method !== inner.method) return false
+  if (outer.prefix === undefined) return true
+  const path = inner.path ?? inner.prefix
+  return path !== undefined && prefixCovers(outer.prefix, path)
 }
 
 /**

@@ -6,7 +6,8 @@
  * symbol any imported copy of `undici` can redefine. This client keeps what a server-side harness
  * needs of the `fetch` contract — redirects, content codings, timeouts, aborts, streaming bodies —
  * and sends every request by the active proxy policy's own hops, so no URL is refused before it
- * leaves and no installed library can reroute it. The launcher mounts it as the process `fetch`.
+ * leaves and no installed library can reroute it. Each hop asks the outbound policy before it is
+ * sent. The launcher mounts it as the process `fetch`.
  * @module @deepseek-ai/dsh-http-proxy/fetch
  */
 
@@ -15,6 +16,7 @@ import { pipeline, Readable } from 'node:stream'
 import type { Transform } from 'node:stream'
 import type { ReadableStream as WebStream } from 'node:stream/web'
 import { createBrotliDecompress, createGunzip, createInflate, createZstdDecompress } from 'node:zlib'
+import { admit, httpOutboundRequest, mergeGrantedOptions } from './admit.ts'
 import { requestDirect, requestViaProxy, type ProxyHop, type ProxyRequestOptions } from './dispatcher.ts'
 import { proxyRouteFor, type ProxyRoute } from './route.ts'
 
@@ -97,9 +99,11 @@ const DECODERS: Readonly<Record<string, (() => Transform) | undefined>> = {
 /**
  * The `fetch` every caller in the process uses once it is mounted: it parses a request exactly as
  * `fetch` does, follows redirects by `fetch`'s rules, decodes the content codings it knows, bounds
- * the wait for the answer, and sends every hop by the active proxy policy — through the proxy the
- * policy names, or straight to the origin. A URL outside HTTP(S) never reaches a network and goes
- * to Node's own `fetch` untouched.
+ * the wait for the answer, asks the outbound policy before every hop, and sends every hop by the
+ * active proxy policy — through the proxy the policy names, or straight to the origin. A hop the
+ * outbound policy denies fails the call as a transport failure does, with the policy's refusal as
+ * the cause, and nothing is sent. A URL outside HTTP(S) never reaches a network and goes to Node's
+ * own `fetch` untouched.
  * @param input - the request target, as `fetch` takes it.
  * @param init - method, headers, body, redirect mode, and abort signal, as `fetch` takes them.
  * @returns the final answer.
@@ -188,7 +192,11 @@ async function parse(request: Request, init: PolicyFetchInit | undefined, signal
   return { ...common, body: { bytes } }
 }
 
-/** Send one request by the active policy and keep its answer pending. */
+/**
+ * Send one hop, once the outbound policy allows it, by the active proxy policy and keep its answer
+ * pending. The policy is asked inside the hop's own bounds: an abort or the status-line timeout
+ * that lands while it decides is honored before anything is sent.
+ */
 async function exchange(outgoing: Outgoing, url: URL, timeouts: FetchTimeouts, route: ProxyRoute): Promise<Answer> {
   // The caller may have aborted while a body was being read: nothing leaves for a dead request.
   outgoing.signal.throwIfAborted()
@@ -212,7 +220,14 @@ async function exchange(outgoing: Outgoing, url: URL, timeouts: FetchTimeouts, r
         : { body: 'bytes' in outgoing.body ? [outgoing.body.bytes] : Readable.fromWeb(outgoing.body.stream) }),
       ...(outgoing.agent === undefined ? {} : { agent: outgoing.agent, tls: outgoing.agent.options }),
     }
-    hop = route.proxied ? await requestViaProxy(route.proxy, url, options) : await requestDirect(url, options)
+    // Every hop is judged on its own — a redirect's target is another destination — and the headers
+    // an allow grants ride this hop alone. The transports ask again as they send.
+    hop = await admit(httpOutboundRequest(url, outgoing.method), (granted) => {
+      // The caller or the clock may have given up while the policy decided: nothing leaves for a dead request.
+      pending.signal.throwIfAborted()
+      const hopOptions = mergeGrantedOptions(options, granted)
+      return route.proxied ? requestViaProxy(route.proxy, url, hopOptions) : requestDirect(url, hopOptions)
+    })
   } catch (error: unknown) {
     throw outgoing.signal.aborted
       ? outgoing.signal.reason

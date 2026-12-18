@@ -2,7 +2,7 @@
 import { NetworkError } from './errors.ts'
 import { projectDelta } from './records.ts'
 import { createNetwork, type NetworkSeed } from './transition.ts'
-import { nodeOf } from './topology.ts'
+import { nodeOf, revisionOf } from './topology.ts'
 import type { NetworkDecision, NetworkState } from './types.ts'
 
 /**
@@ -51,15 +51,49 @@ export function appendDecision(state: NetworkState, decision: NetworkDecision): 
 }
 
 /**
+ * Project one record a node may read, whatever revisions its read domain hid before it.
+ * The record must be later than anything the node holds and belong to its network; anything else is corrupt.
+ * @param state - the node's projection.
+ * @param decision - the next record the node may read.
+ * @returns the projection holding it.
+ * @throws a {@link NetworkError} with `STATE_CORRUPT` for a record that is not later or belongs to another network.
+ */
+export function projectRecord(state: NetworkState, decision: NetworkDecision): NetworkState {
+  const next = decision.revision
+  if (next <= revisionOf(state) || decision.networkId !== state.network.networkId) {
+    throw new NetworkError('STATE_CORRUPT', `record ${String(next)} is not a later decision of this network`)
+  }
+  return { ...projectDelta(state, decision.delta), decisions: [...state.decisions, decision] }
+}
+
+/**
+ * Account for every decision up to one revision, the ones a read domain hid included.
+ * @param state - the holder's projection.
+ * @param through - the cursor the root reported.
+ * @returns the state whose revision is that cursor.
+ * @throws a {@link NetworkError} with `STATE_CORRUPT` for a cursor behind a decision the holder already holds.
+ */
+export function throughRevision(state: NetworkState, through: number): NetworkState {
+  if (!Number.isSafeInteger(through) || through < (state.decisions.at(-1)?.revision ?? 0) || through < revisionOf(state)) {
+    throw new NetworkError('STATE_CORRUPT', 'the cursor names a revision behind the ones held')
+  }
+  return through === state.throughRevision ? state : { ...state, throughRevision: through }
+}
+
+/**
  * The tree as it stood at one committed revision.
  * @param state - the committed state.
  * @param revision - a revision between zero and the current one.
- * @returns the state holding exactly the first `revision` decisions.
+ * @returns the state holding the decisions up to that revision.
  * @throws a {@link NetworkError} with `INVALID_COMMAND` for a revision that was never committed.
  */
 export function atRevision(state: NetworkState, revision: number): NetworkState {
-  if (!Number.isSafeInteger(revision) || revision < 0 || revision > state.decisions.length) {
+  if (!Number.isSafeInteger(revision) || revision < 0 || revision > revisionOf(state)) {
     throw new NetworkError('INVALID_COMMAND', 'the revision was never committed')
   }
-  return revision === state.decisions.length ? state : foldDecisions(seedOf(state), state.decisions.slice(0, revision))
+  if (revision === revisionOf(state)) return state
+  const held = state.decisions.filter(decision => decision.revision <= revision)
+  let view = createNetwork(seedOf(state))
+  for (const decision of held) view = { ...projectDelta(view, decision.delta), decisions: [...view.decisions, decision] }
+  return view
 }

@@ -1,9 +1,13 @@
 /** Durable state of one authority: the committed history, what each viewer acknowledged, and the token ledger. */
 import {
   appendDecision,
+  canonicalJson,
   createNetwork,
   decisionMessage,
+  projectRecord,
   revisionOf,
+  throughRevision,
+  type NetworkError,
   type NetworkSeed,
   type NetworkState,
   type SignedDecision,
@@ -98,6 +102,24 @@ export class AuthorityStore {
     this.state = createNetwork(seedOf(record))
   }
 
+  /**
+   * Durably change what this home is without touching its projection.
+   * Only a field the seed does not read may change this way, the control channel of a bound node; a record that names
+   * another network, root, or node than the registered one is refused and nothing is written.
+   * @param record - the record to hold.
+   * @throws an `Error` naming the mismatch.
+   */
+  async attach(record: NetworkRecord): Promise<void> {
+    const current = this.record
+    const sameNode = record.kind !== 'node' || current.kind !== 'node' || record.nodeId === current.nodeId
+    if (current.kind === 'none' || record.kind !== current.kind
+      || canonicalJson(seedOf(record)) !== canonicalJson(seedOf(current)) || !sameNode) {
+      throw new Error('network-authority: the record names another network, root, or node than the one registered')
+    }
+    await this.require().global.set(record)
+    this.record = record
+  }
+
   /** The signed record of one committed revision. */
   recordAt(revision: number): SignedDecision | undefined {
     const decision = this.state?.decisions.find(entry => entry.revision === revision)
@@ -110,12 +132,27 @@ export class AuthorityStore {
     await this.decisions().put(String(record.decision.revision), record)
   }
 
-  /** Hold one durable record in memory: the state advances by exactly that decision. */
+  /** Hold one durable record in memory: a root's state advances by exactly the next decision, a node's by any later one. */
   adopt(record: SignedDecision): void {
     const current = this.state
     if (current === undefined) throw new Error('network-authority: no network is registered')
-    this.state = appendDecision(current, record.decision)
+    this.state = this.record.kind === 'node' ? projectRecord(current, record.decision) : appendDecision(current, record.decision)
     this.signatures.set(record.decision.revision, record.signature)
+  }
+
+  /**
+   * Account for every decision up to one cursor, the ones this node's read domain hid included, and make the cursor durable.
+   * @param through - the cursor the root reported.
+   * @throws a `NetworkError` with `STATE_CORRUPT` for a cursor behind a decision the node holds.
+   */
+  async advance(through: number): Promise<void> {
+    const current = this.state
+    const control = this.record.control
+    if (current === undefined || this.record.kind !== 'node' || control === undefined) {
+      throw new Error('network-authority: only a node with a control channel advances a cursor')
+    }
+    this.state = throughRevision(current, through)
+    await this.attach({ ...this.record, control: { ...control, throughRevision: through } })
   }
 
   /** Rebuild every projection from the records; a damaged history leaves the valid prefix readable and nothing writable. */
@@ -131,20 +168,35 @@ export class AuthorityStore {
       return
     }
     const { record } = this
+    const node = record.kind === 'node'
     let state = createNetwork(seedOf(record))
     for (const [index, [key, stored]] of entries.entries()) {
       const expected = index + 1
-      if (Number(key) !== expected || stored.decision.revision !== expected || !this.authentic(stored)) {
-        this.recovery = { reason: 'STATE_CORRUPT', detail: `record ${String(expected)} is missing, misnumbered, or not signed by the root` }
+      // A root holds every decision, so each record is the next one; a node skips what its read domain hid and holds later ones.
+      const numbered = node
+        ? stored.decision.revision > revisionOf(state)
+        : Number(key) === expected && stored.decision.revision === expected
+      if (!numbered || Number(key) !== stored.decision.revision || !this.authentic(stored)) {
+        this.recovery = { reason: 'STATE_CORRUPT', detail: `record ${String(stored.decision.revision)} is missing, misnumbered, or not signed by the root` }
         break
       }
-      state = appendDecision(state, stored.decision)
-      this.signatures.set(expected, stored.signature)
+      state = node ? projectRecord(state, stored.decision) : appendDecision(state, stored.decision)
+      this.signatures.set(stored.decision.revision, stored.signature)
+    }
+    this.state = state
+    const cursor = record.control?.throughRevision
+    if (this.recovery === undefined && node && cursor !== undefined) {
+      try {
+        state = throughRevision(state, cursor)
+      } catch (error) {
+        // A cursor behind a held record is a damaged medium like a misnumbered record: readable, never writable.
+        this.recovery = { reason: 'STATE_CORRUPT', detail: (error as NetworkError).detail }
+      }
     }
     this.state = state
     const seen = await this.watermark()?.highestRevision(record.networkId)
-    if (this.recovery === undefined && seen !== undefined && seen > revisionOf(state)) {
-      this.recovery = { reason: 'WATERMARK_BEHIND', detail: `the host has seen revision ${String(seen)} but the medium holds ${String(revisionOf(state))}` }
+    if (this.recovery === undefined && seen !== undefined && seen > revisionOf(this.state)) {
+      this.recovery = { reason: 'WATERMARK_BEHIND', detail: `the host has seen revision ${String(seen)} but the medium holds ${String(revisionOf(this.state))}` }
     }
   }
 

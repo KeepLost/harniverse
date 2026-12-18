@@ -2,13 +2,20 @@
 
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto'
 import { Context, Service } from '@deepseek-ai/cordis'
+import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import { mkdir, mkdtemp, open, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { AttachmentError } from '@deepseek-ai/dsh-attachment'
-import { ensureInstanceIdentity, peerInstanceId, peerRequestMessage, PEER_SETTLE_MAX_MS } from '@deepseek-ai/dsh-peer-protocol'
-import type { PeerRecord, PeerRequestProof } from '@deepseek-ai/dsh-peer-protocol'
+import {
+  PEER_SETTLE_MAX_MS, consentToPeerLink, ensureInstanceIdentity, newPeerLinkId, peerHelloMessage, peerInstanceId, peerRequestMessage,
+  peerUseResource,
+} from '@deepseek-ai/dsh-peer-protocol'
+import type {
+  PeerLink, PeerRecord, PeerRequestProof, PeerRunResult, PeerUploadBeginResult, PeerUseMethod,
+} from '@deepseek-ai/dsh-peer-protocol'
+import { NetworkError, resourceDigestOf } from '@deepseek-ai/dsh-network-governance'
 import PeerHost from '../src/index.ts'
 import { readPeerSessions, writePeerSessions } from '../src/session-registry.ts'
 import { periodOf, readPeerGovernance, writePeerGovernance } from '../src/governance.ts'
@@ -179,14 +186,54 @@ class FakeDefaultModel extends Service {
   }
 }
 
+/** A scripted network authority standing in for the optional `networkAuthority` service. */
+class FakeAuthority {
+  /** Whether a network is registered here. */
+  governed = false
+  /** This instance's node id in its network. */
+  self: string | undefined = undefined
+  /** When set, every presentation is refused with this refusal before its operation runs. */
+  refusal: NetworkError | undefined = undefined
+  /** When set, `consume` fails with a failure outside the authority's own vocabulary. */
+  defect: Error | undefined = undefined
+  /** Every permit presentation: the token and what it was expected to cover. */
+  readonly consumed: Array<{
+    token: unknown
+    expected: { executorId: string | undefined; actorId: string; action: string; resourceDigest: string }
+  }> = []
+  /** How many operations ran under a presentation. */
+  ran = 0
+
+  async consume<T>(
+    token: unknown,
+    request: { expected: { executorId: string | undefined; actorId: string; action: string; resourceDigest: string } },
+    run: () => Promise<T>,
+  ): Promise<T> {
+    this.consumed.push({ token, expected: request.expected })
+    if (this.defect !== undefined) throw this.defect
+    if (this.refusal !== undefined) throw this.refusal
+    const result = await run()
+    this.ran += 1
+    return result
+  }
+}
+
 /** Mount the host with a scripted registry and one pinned active caller record.
  * @param surface - the caller's approved surface.
- * @param extras - optional presets, default-model, and registry wiring.
+ * @param extras - optional presets, default-model, registry, and authority wiring.
  */
 async function rig(
   surface: { delegate: boolean; message: boolean; list: boolean; artifacts: boolean }
     = { delegate: true, message: true, list: true, artifacts: true },
-  extras: { presets?: boolean; defaultModel?: boolean; modelPolicy?: boolean; agents?: boolean; attachments?: boolean } = {},
+  extras: {
+    presets?: boolean
+    defaultModel?: boolean
+    modelPolicy?: boolean
+    agents?: boolean
+    attachments?: boolean
+    requireLink?: boolean
+    authority?: FakeAuthority
+  } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'peer-delegate-'))
   directories.push(root)
@@ -198,7 +245,8 @@ async function rig(
   if (extras.defaultModel === true) await ctx.plugin(FakeDefaultModel)
   if (extras.modelPolicy === true) await ctx.plugin(FakeModelPolicy)
   if (extras.attachments === true) await ctx.plugin(FakeAttachmentStore)
-  await ctx.plugin(PeerHost, { dshHome: root })
+  if (extras.authority !== undefined) ctx.provide('networkAuthority', extras.authority as never)
+  await ctx.plugin(PeerHost, { dshHome: root, ...(extras.requireLink === undefined ? {} : { requireLink: extras.requireLink }) })
   const key = identityKey()
   const record: PeerRecord = {
     instanceId: caller,
@@ -209,7 +257,7 @@ async function rig(
   }
   await writePeerStore(root, [record])
   return {
-    root, ctx, host: ctx.peerHost, key,
+    root, ctx, host: ctx.peerHost, key, authority: extras.authority,
     registry: ctx.get('agents') as unknown as FakeAgentRegistry,
     presets: ctx.get('agentPresets') as unknown as FakePresets | undefined,
     attachments: ctx.get('attachments') as unknown as FakeAttachmentStore | undefined,
@@ -223,6 +271,85 @@ function proofFor(key: ReturnType<typeof identityKey>): PeerRequestProof {
   const timestamp = Date.now()
   const nonce = randomUUID()
   return { instanceId: caller, timestamp, nonce, signature: key.sign(peerRequestMessage(caller, timestamp, nonce)) }
+}
+
+/** Pair the pinned caller through a hello that proposes a link, so the handshake stores the link open.
+ * @param host - the mounted peer host.
+ * @param key - the caller's signing identity.
+ * @returns the link the host stored.
+ */
+async function linkCaller(host: PeerHost, key: ReturnType<typeof identityKey>): Promise<PeerLink> {
+  const self = (await ensureInstanceIdentity(host.home)).instanceId
+  const linkId = newPeerLinkId()
+  const consent = await consentToPeerLink(
+    { publicKey: key.publicKey, sign: async payload => key.sign(payload) }, linkId, caller, self, caller, Date.now())
+  const challenge = (await host.challenge()).challenge
+  await host.hello({
+    challenge,
+    identity: { instanceId: caller, displayName: 'Laptop', platform: 'darwin', arch: 'arm64', version: '1.0.0-rc.3' },
+    proof: { publicKey: key.publicKey, signature: key.sign(peerHelloMessage(caller, challenge)) },
+    link: { linkId, consent },
+  })
+  return (await readPeerStore(host.home)).find(peer => peer.instanceId === caller)!.link!
+}
+
+/** The full surface, as one complete desired surface. */
+const FULL_SURFACE = { delegate: true, message: true, list: true, artifacts: true }
+
+/** One syntactically valid session id no delegated session holds. */
+const ABSENT_SESSION = 'peer-01234567-89ab-cdef-0123-456789abcdef'
+
+/** One manifest of four bytes, with the digest of those bytes. */
+const MANIFEST = { name: 'a.bin', bytes: 4, sha256: createHash('sha256').update(new Uint8Array(4)).digest('base64url') }
+
+/** One request for every business Remote, shaped so that nothing but a refusal of the use itself can stop it.
+ * @param key - the caller's signing identity.
+ */
+function useRefusals(key: ReturnType<typeof identityKey>): Array<[PeerUseMethod, Record<string, unknown>]> {
+  const proof = (): PeerRequestProof => proofFor(key)
+  return [
+    ['delegate', { proof: proof(), prompt: 'p' }],
+    ['followup', { proof: proof(), sessionId: ABSENT_SESSION, prompt: 'p' }],
+    ['result', { proof: proof(), sessionId: ABSENT_SESSION, messageId: 'm' }],
+    ['sessions', { proof: proof() }],
+    ['cancel', { proof: proof(), sessionId: ABSENT_SESSION }],
+    ['subscribe', { proof: proof() }],
+    ['surface', { proof: proof(), surface: FULL_SURFACE }],
+    ['upload', { proof: proof(), manifest: MANIFEST }],
+    ['append', { proof: proof(), uploadId: '00000000-0000-4000-8000-00000000000a', offset: 0, dataBase64: 'YQ==' }],
+    ['download', { proof: proof(), path: 'report.txt' }],
+  ]
+}
+
+/** Call one business Remote of the host with the request built for it.
+ * @param host - the mounted peer host.
+ * @param method - the business method.
+ * @param request - its request, carrying a permit when the caller obtained one.
+ */
+function callUse(host: PeerHost, method: PeerUseMethod, request: Record<string, unknown>): Promise<unknown> {
+  switch (method) {
+    case 'delegate': return host.delegate(request as never)
+    case 'followup': return host.followup(request as never)
+    case 'result': return host.result(request as never)
+    case 'sessions': return host.sessions(request as never)
+    case 'cancel': return host.cancel(request as never)
+    case 'subscribe': return host.subscribe(request as never)
+    case 'surface': return host.surface(request as never)
+    case 'upload': return host.upload(request as never)
+    case 'append': return host.append(request as never)
+    case 'download': return host.download(request as never)
+    default: throw new Error(`no business Remote named ${method}`)
+  }
+}
+
+/** The peer reason one business call refused with, or `undefined` when it answered.
+ * @param call - the call to make.
+ */
+async function refusalOf(call: () => Promise<unknown>): Promise<string | undefined> {
+  return await call().then(() => undefined, (error: unknown) => {
+    const failure = remoteErrorOf(error)
+    return failure?.code === 'peer-failed' ? String((failure.details as { reason?: unknown }).reason) : `not a peer refusal: ${String(error)}`
+  })
 }
 
 it('rejects capped peers before minting artifacts and counts accepted turns', async () => {
@@ -743,4 +870,113 @@ it('rejects malformed upload references and artifact Remotes with the closed rea
   attachments!.handleFailsWith = 'FILE_TOO_LARGE'
   await expect(host.delegate({ proof: proofFor(key), prompt: 'x', uploads: [{ uploadId: handled.uploadId, sha256 }] }))
     .rejects.toThrowError(/ATTACHMENT_TOO_LARGE/)
+})
+
+it('requireLink refuses business use of an unlinked peer and admits a linked one without a permit', async () => {
+  const { host, key } = await rig(undefined, { requireLink: true })
+  for (const [method, request] of useRefusals(key)) {
+    expect(await refusalOf(() => callUse(host, method, request)), method).toBe('PEER_LINK_REQUIRED')
+  }
+  await linkCaller(host, key)
+  expect(await host.delegate({ proof: proofFor(key), prompt: 'linked' })).toMatchObject({ state: 'settled', reply: 'done: linked' })
+  expect(await host.sessions({ proof: proofFor(key) })).toEqual({ sessions: [expect.objectContaining({ label: 'linked' })] })
+})
+
+it('refuses every business use of a governed host without a permit and runs each once under the permit presented', async () => {
+  const authority = new FakeAuthority()
+  authority.governed = true
+  const { root, host, key, registry } = await rig(undefined, { attachments: true, authority })
+  authority.self = (await ensureInstanceIdentity(root)).instanceId
+  await linkCaller(host, key)
+  await mkdir(join(root, 'peer-work', caller), { recursive: true })
+  await writeFile(join(root, 'peer-work', caller, 'report.txt'), 'results')
+
+  // Without a permit nothing reaches an operation: no session, no delivered turn, no staged slot, no stored change.
+  for (const [method, request] of useRefusals(key)) {
+    expect(await refusalOf(() => callUse(host, method, request)), method).toBe('GOVERNANCE_DENIED')
+  }
+  expect(authority.consumed).toEqual([])
+  expect(authority.ran).toBe(0)
+  expect(await readPeerSessions(root)).toEqual([])
+  expect(registry.delivered).toEqual([])
+  expect(await readPeerStore(root)).toMatchObject([{ surface: FULL_SURFACE }])
+  expect('pendingSurface' in (await readPeerStore(root))[0]!).toBe(false)
+
+  // Under a permit each use runs exactly once, and the authority is asked to cover exactly that use.
+  const permit = { permitId: 'permit-of-the-caller', pathAdmissionIds: [], revision: 1 }
+  const under = async (method: PeerUseMethod, request: Record<string, unknown>): Promise<unknown> => {
+    const carried = { ...request, permit }
+    const outcome = await callUse(host, method, carried)
+    expect(authority.consumed.at(-1), method).toEqual({
+      token: permit,
+      expected: {
+        executorId: authority.self, actorId: caller, action: 'peer.use',
+        resourceDigest: resourceDigestOf(peerUseResource(method, carried)),
+      },
+    })
+    return outcome
+  }
+  const proof = (): PeerRequestProof => proofFor(key)
+  const first = await under('delegate', { proof: proof(), prompt: 'first' }) as PeerRunResult
+  expect(first.state).toBe('settled')
+  const second = await under('followup', { proof: proof(), sessionId: first.sessionId, prompt: 'second' }) as PeerRunResult
+  expect(second.reply).toBe('done: second')
+  expect(await under('result', { proof: proof(), sessionId: first.sessionId, messageId: first.messageId })).toMatchObject({ state: 'settled', reply: 'done: first' })
+  expect(await under('sessions', { proof: proof() })).toMatchObject({ sessions: [expect.objectContaining({ sessionId: first.sessionId, label: 'first' })] })
+  expect(await under('cancel', { proof: proof(), sessionId: first.sessionId })).toMatchObject({ sessionId: first.sessionId, state: 'settled' })
+  const granted = await under('subscribe', { proof: proof() }) as { streamToken: string; heartbeatMs: number }
+  expect(granted.streamToken.length).toBeGreaterThan(0)
+  expect(granted.heartbeatMs).toBeGreaterThan(0)
+  const begin = await under('upload', { proof: proof(), manifest: MANIFEST }) as PeerUploadBeginResult
+  await under('append', { proof: proof(), uploadId: begin.uploadId, offset: 0, dataBase64: Buffer.from(new Uint8Array(4)).toString('base64') })
+  expect(await under('download', { proof: proof(), path: 'report.txt' })).toMatchObject({ name: 'report.txt', bytes: 7 })
+  const narrowed = { delegate: true, message: true, list: false, artifacts: true }
+  expect(await under('surface', { proof: proof(), surface: narrowed })).toEqual({ surface: narrowed, pending: false })
+  expect(authority.consumed).toHaveLength(10)
+  expect(authority.ran).toBe(10)
+  expect((await readPeerStore(root))[0]!.surface).toEqual(narrowed)
+})
+
+it("maps the authority's refusal onto GOVERNANCE_DENIED and lets any other failure through", async () => {
+  const authority = new FakeAuthority()
+  authority.governed = true
+  const { host, key } = await rig(undefined, { authority })
+  await linkCaller(host, key)
+  const spent = (): PeerRequestProof => proofFor(key)
+  const permit = { permitId: 'spent' }
+  authority.refusal = new NetworkError('EXPIRED', 'the permit has expired')
+  await expect(host.sessions({ proof: spent(), permit })).rejects.toMatchObject({
+    code: 'peer-failed', details: { reason: 'GOVERNANCE_DENIED' }, message: 'peer: GOVERNANCE_DENIED (EXPIRED: the permit has expired)',
+  })
+  // A malformed permit is the authority's to refuse; the host never interprets one.
+  authority.refusal = new NetworkError('INVALID_PROOF', 'the permit is malformed')
+  await expect(host.sessions({ proof: spent(), permit: 'not-a-permit' as never })).rejects.toMatchObject({
+    message: 'peer: GOVERNANCE_DENIED (INVALID_PROOF: the permit is malformed)',
+  })
+  // A failure outside the authority's vocabulary is a defect, and it reaches the caller as it is.
+  authority.refusal = undefined
+  authority.defect = new Error('the ledger is unreadable')
+  await expect(host.sessions({ proof: spent(), permit })).rejects.toThrowError('the ledger is unreadable')
+  expect(authority.ran).toBe(0)
+})
+
+it('requires the link before the permit on a governed host', async () => {
+  const authority = new FakeAuthority()
+  authority.governed = true
+  const { host, key } = await rig(undefined, { authority })
+  for (const [method, request] of useRefusals(key)) {
+    expect(await refusalOf(() => callUse(host, method, { ...request, permit: { permitId: 'p' } })), method).toBe('PEER_LINK_REQUIRED')
+  }
+  expect(authority.consumed).toEqual([])
+  await linkCaller(host, key)
+  expect(await refusalOf(() => host.sessions({ proof: proofFor(key) }))).toBe('GOVERNANCE_DENIED')
+})
+
+it('runs an ungoverned host with an unlinked record as before, permit or not', async () => {
+  const { ctx, host, key } = await rig()
+  expect(ctx.get('networkAuthority')).toBeUndefined()
+  const permit = { permitId: 'ignored' }
+  expect(await host.delegate({ proof: proofFor(key), prompt: 'bare' })).toMatchObject({ state: 'settled' })
+  expect(await host.sessions({ proof: proofFor(key), permit })).toMatchObject({ sessions: [expect.objectContaining({ label: 'bare' })] })
+  expect(await host.surface({ proof: proofFor(key), permit, surface: FULL_SURFACE })).toEqual({ surface: FULL_SURFACE, pending: false })
 })

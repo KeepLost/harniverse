@@ -15,13 +15,24 @@ import {
   type NetworkOpId,
   type SignedDecision,
 } from '@deepseek-ai/dsh-network-governance'
+import { verifyPeerSignature } from '@deepseek-ai/dsh-peer-protocol'
 import { afterEach, describe, expect, it } from 'vitest'
-import { BIRTH_ACCOUNT, command, identity, join, newOpId, type Identity } from '../../network-governance/tests/harness.ts'
+import { BIRTH_ACCOUNT, command, detach, identity, join, newOpId, type Identity } from '../../network-governance/tests/harness.ts'
 import {
   account, birthOf, cleanup, commit, commitBirth, freeLaunch, freeStart, govern, identityOf, launchIdOf, network, newRig, NOW, reopened,
-  reservedBirth, slotFor, start, tree,
+  reservedBirth, slotFor, start, tree, type Rig,
 } from './harness.ts'
-import { HostRefused, RESERVATION_TTL_MS } from '../src/registry.ts'
+import { HostRefused, HostRegistry, RESERVATION_TTL_MS } from '../src/registry.ts'
+import type { HostState } from '../src/types.ts'
+
+/** The origin a network's root serves its control channel on, as the instance placing a slot knows it. */
+const CONTROL_ORIGIN = 'https://root.example:8443'
+
+/** Every spelling but a bare `http` or `https` origin. */
+const NOT_ORIGINS: readonly unknown[] = [
+  '', 'root.example', 'ftp://root.example', 'https://user:secret@root.example', 'https://root.example/control',
+  'https://root.example/?since=1', 'https://root.example/#top', 7, null, {},
+]
 
 afterEach(cleanup)
 
@@ -355,6 +366,133 @@ describe('a slot that waits on a join', () => {
     const birth = await reservedBirth(rig, account(9))
     await rig.registry.activate(birth.ticket, commitBirth(birth))
     expect(await refusalOf(() => rig.registry.confirmJoin(account(9), joined))).toMatchObject({ reason: 'NOT_PLACEHELD' })
+  })
+})
+
+/**
+ * Place, on the given registry's account, a slot that carries the root's control origin and waits on a join its tree's
+ * root may commit or end.
+ */
+async function placedForControl(rig: Rig, hostAccountId = account(7)) {
+  const base = tree()
+  const child = identity()
+  const placeholder = { ...slotFor(child, base.root, base.root, '/srv/agent/managed', base.state.network.networkId, hostAccountId), controlOrigin: CONTROL_ORIGIN }
+  const opId = await govern(rig, placeholder)
+  const op = join(base.state, base.root, base.root, child)
+  return {
+    child, state: base.state, root: base.root, placeholder, opId, edgeId: op.edgeId, value: command(base.state, base.root, op, { opId }),
+  }
+}
+
+/** A birth whose reservation carries the root's control origin, with the ticket the host issued and the decision that commits it. */
+async function reservedForControl() {
+  const rig = newRig()
+  const birth = birthOf(tree(), BIRTH_ACCOUNT)
+  const ticket = await rig.registry.reserve(BIRTH_ACCOUNT, { ...birth.request, controlOrigin: CONTROL_ORIGIN })
+  return { rig, birth, ticket, decision: commitBirth({ ...birth, ticket }) }
+}
+
+describe('the control channel a slot provisions', () => {
+  it('carry the control origin a join names into the slot, and no enrollment credential until the join is confirmed', async () => {
+    const rig = newRig()
+    const root = identity()
+    const child = identity()
+    const placed = slotFor(child, root, root, '/srv/agent/managed', network(), account(7))
+    // A request may call a decision root-signed; only the host's own verification ever puts one on a slot.
+    const forged = { decision: { opId: 'forged' }, signature: 'AAAA' } as unknown as SignedDecision
+    const request = {
+      placeholder: { ...placed, controlOrigin: CONTROL_ORIGIN, admission: forged },
+      expectedLaunches: [], freeExceptions: [], opId: newOpId(),
+    }
+    const slot = { ...placed, controlOrigin: CONTROL_ORIGIN }
+    expect(await rig.registry.prepareJoin(account(7), request)).toEqual(slot)
+    expect((await rig.registry.view(account(7))).account).toEqual({
+      hostAccountId: account(7), placeholder: slot, join: { opId: request.opId, confirmed: false },
+      requiredGovernance: true, exceptions: [],
+    })
+    rig.live.add(171)
+    expect(await rig.registry.admitStart(account(7), start('/srv/agent/managed', 171, { identity: identityOf(child) })))
+      .toEqual({ kind: 'managed', placeholder: slot, executionDomain: { kind: 'landlock', readOnly: ['/usr', '/lib'], readWrite: ['/srv/agent/managed', '/dev/null'] } })
+  })
+
+  it('keep the decision that confirmed a join as the slot\'s enrollment credential beside its control origin, until the slot is released', async () => {
+    const rig = newRig()
+    const { root, child, state, value, placeholder, opId, edgeId } = await placedForControl(rig)
+    const joined = commit(state, root, value)
+    expect(await rig.registry.confirmJoin(account(7), joined.decision)).toEqual({ confirmed: true })
+    const slot = { ...placeholder, admission: joined.decision }
+    const governed = {
+      hostAccountId: account(7), placeholder: slot, join: { opId, confirmed: true }, requiredGovernance: true, exceptions: [],
+    }
+    expect((await rig.registry.view(account(7))).account).toEqual(governed)
+    // Both members survive the state file.
+    expect((await reopened(rig).view(account(7))).account).toEqual(governed)
+    rig.live.add(172)
+    expect(await rig.registry.admitStart(account(7), start('/srv/agent/managed', 172, { identity: identityOf(child) }))).toMatchObject({ kind: 'managed', placeholder: slot })
+    // The credential is the very record the root signed for that join.
+    const { admission } = slot
+    if (admission === undefined) throw new Error('expected the slot to carry its enrollment credential')
+    expect(admission.decision.opId).toBe(opId)
+    expect(verifyPeerSignature(root.publicKey, decisionMessage(admission.decision), admission.signature)).toBe(true)
+    const left = commit(joined.state, root, command(joined.state, root, detach(edgeId))).decision
+    expect(await rig.registry.release(account(7), { decision: left })).toEqual({ released: true })
+    // The credential belongs to the slot: a released account holds neither.
+    expect((await rig.registry.view(account(7))).account).toEqual({ hostAccountId: account(7), requiredGovernance: false, exceptions: [] })
+  })
+
+  it('keep the control origin a reservation names beside it, and carry it with the activating decision into the slot', async () => {
+    const { rig, birth, ticket, decision } = await reservedForControl()
+    // The origin is the host's own record: the ticket the root verifies does not carry it.
+    expect(ticket.reservation).not.toHaveProperty('controlOrigin')
+    expect(await rig.registry.view(BIRTH_ACCOUNT)).toMatchObject({ reservations: [{ state: 'pending', controlOrigin: CONTROL_ORIGIN }] })
+    // An identical repeat answers the same reservation and leaves the origin the first request named.
+    const repeat = await rig.registry.reserve(BIRTH_ACCOUNT, { ...birth.request, controlOrigin: 'http://127.0.0.1:8080' })
+    expect(repeat.reservation).toEqual(ticket.reservation)
+    expect(await rig.registry.view(BIRTH_ACCOUNT)).toMatchObject({ reservations: [{ controlOrigin: CONTROL_ORIGIN }] })
+    const slot = {
+      hostAccountId: BIRTH_ACCOUNT, networkId: birth.request.networkId, rootId: birth.root.nodeId, instanceId: birth.child.nodeId,
+      identityKey: birth.child.publicKey, canonicalHome: '/srv/agent/new', parentId: birth.root.nodeId, parentKey: birth.root.publicKey,
+      rootKey: birth.root.publicKey, since: NOW, controlOrigin: CONTROL_ORIGIN, admission: decision,
+    }
+    expect(await rig.registry.activate(ticket, decision)).toEqual(slot)
+    expect((await reopened(rig).view(BIRTH_ACCOUNT)).account).toMatchObject({ placeholder: slot, requiredGovernance: true })
+  })
+
+  it('refuse a control origin that is not a bare http or https origin before anything is reserved or placed', async () => {
+    const rig = newRig()
+    const { request } = birthOf(tree(), BIRTH_ACCOUNT)
+    const placeholder = slotFor(identity(), identity(), identity(), '/srv/agent/managed', network(), account(8))
+    const joinRequest = { placeholder, expectedLaunches: [], freeExceptions: [], opId: newOpId() }
+    for (const malformed of NOT_ORIGINS) {
+      await expectRefusal('INVALID_REQUEST', /control origin/u, () => rig.registry.reserve(BIRTH_ACCOUNT, { ...request, controlOrigin: malformed as never }))
+      await expectRefusal('INVALID_REQUEST', /control origin/u, () => rig.registry.prepareJoin(account(8), { ...joinRequest, placeholder: { ...placeholder, controlOrigin: malformed as never } }))
+    }
+    expect((await rig.registry.view(BIRTH_ACCOUNT)).reservations).toEqual([])
+    expect((await rig.registry.view(account(8))).account).toEqual({ hostAccountId: account(8), requiredGovernance: false, exceptions: [] })
+    // Without one, both requests stand as before: the host stores no origin it was not told.
+    await rig.registry.reserve(BIRTH_ACCOUNT, request)
+    expect((await rig.registry.view(BIRTH_ACCOUNT)).reservations[0]).not.toHaveProperty('controlOrigin')
+    expect(await rig.registry.prepareJoin(account(8), joinRequest)).toEqual(placeholder)
+    expect((await rig.registry.view(account(8))).account.placeholder).not.toHaveProperty('controlOrigin')
+  })
+
+  it('refuse to activate or confirm a slot whose stored control origin is malformed', async () => {
+    const { rig, ticket, decision } = await reservedForControl()
+    const { placeholder, opId, state, root, value } = await placedForControl(rig)
+    // A medium no transaction of this host wrote: each stored origin is corrupted after the fact.
+    const sound = rig.store.load()
+    const corrupted: HostState = {
+      ...sound,
+      reservations: Object.fromEntries(Object.entries(sound.reservations).map(([id, entry]) => [id, { ...entry, controlOrigin: 'not an origin' }])),
+      accounts: Object.fromEntries(Object.entries(sound.accounts).map(([id, entry]) =>
+        [id, entry.placeholder === undefined ? entry : { ...entry, placeholder: { ...entry.placeholder, controlOrigin: 7 as never } }])),
+    }
+    const broken = new HostRegistry({ ...rig.deps, store: { load: () => corrupted, save: async () => {} } })
+    await expectRefusal('INVALID_REQUEST', /control origin/u, () => broken.activate(ticket, decision))
+    await expectRefusal('INVALID_REQUEST', /control origin/u, () => broken.confirmJoin(placeholder.hostAccountId, commit(state, root, value).decision))
+    // The sound registry still holds what its own transactions wrote: the corrupted copies refused before anything was read into them.
+    expect((await rig.registry.view(BIRTH_ACCOUNT)).account).not.toHaveProperty('placeholder')
+    expect((await rig.registry.view(placeholder.hostAccountId)).account.join).toEqual({ opId, confirmed: false })
   })
 })
 

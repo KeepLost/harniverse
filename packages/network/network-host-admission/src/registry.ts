@@ -21,7 +21,7 @@ import {
   type SignedDecision,
 } from '@deepseek-ai/dsh-network-governance'
 import { verifyPeerSignature } from '@deepseek-ai/dsh-peer-protocol'
-import type { HostStore } from './state.ts'
+import { isControlOrigin, type HostStore } from './state.ts'
 import type {
   AccountRecord,
   AccountView,
@@ -149,12 +149,15 @@ export class HostRegistry {
   /**
    * Place an account under governance for a join.
    * Every free instance live under the account must be one of the same approval's standing exceptions; the slot then waits on the join.
+   * The slot carries the control origin the request names, and no enrollment credential until {@link HostRegistry.confirmJoin} confirms it.
    * @param hostAccountId - the account to govern.
    * @param request - the slot, the launches the requester saw, the exceptions it keeps, and the join it will submit.
    * @returns the placed slot.
    */
   async prepareJoin(hostAccountId: HostAccountId, request: JoinRequest): Promise<Placeholder> {
     return await this.transact((draft) => {
+      const { controlOrigin: named, ...slot } = request.placeholder
+      const controlOrigin = controlOriginOf(named)
       if (!this.deps.confined()) {
         throw new HostRefused('HOST_NOT_ENFORCED', 'this host has no execution-isolation backend and cannot hold a governed account')
       }
@@ -168,7 +171,19 @@ export class HostRegistry {
       if (account.placeholder !== undefined || this.pendingOf(draft, hostAccountId).length > 0) {
         throw new HostRefused('ALREADY_PLACEHELD', 'the account already holds a governed slot or a pending reservation')
       }
-      const placeholder: Placeholder = { ...request.placeholder, hostAccountId, since: this.deps.now() }
+      const placeholder: Placeholder = {
+        networkId: slot.networkId,
+        rootId: slot.rootId,
+        instanceId: slot.instanceId,
+        identityKey: slot.identityKey,
+        canonicalHome: slot.canonicalHome,
+        parentId: slot.parentId,
+        parentKey: slot.parentKey,
+        rootKey: slot.rootKey,
+        hostAccountId,
+        since: this.deps.now(),
+        ...(controlOrigin === undefined ? {} : { controlOrigin }),
+      }
       draft.accounts[hostAccountId] = {
         ...account,
         placeholder,
@@ -183,12 +198,15 @@ export class HostRegistry {
   /**
    * Reserve the account's slot for a birth that has not committed at the root; the ticket binds the exact command.
    * Every live free instance must be among the same approval's exceptions; an identical repeat answers with the same ticket.
+   * The reservation keeps the control origin the request names — an identical repeat leaves it as it is — and the slot
+   * it activates carries it.
    * @param hostAccountId - the account the new identity will run under.
-   * @param request - the birth the reservation covers and the free instances it keeps.
+   * @param request - the birth the reservation covers, the free instances it keeps, and the root's control origin when known.
    * @returns the signed ticket.
    */
   async reserve(hostAccountId: HostAccountId, request: ReserveRequest): Promise<ReservationTicket> {
     return await this.transact((draft) => {
+      const controlOrigin = controlOriginOf(request.controlOrigin)
       if (!this.deps.confined()) {
         throw new HostRefused('HOST_NOT_ENFORCED', 'this host has no execution-isolation backend and cannot hold a governed account')
       }
@@ -220,7 +238,10 @@ export class HostRegistry {
         hostGeneration: draft.generation,
         expiresAt: this.deps.now() + RESERVATION_TTL_MS,
       }
-      draft.reservations[reservation.reservationId] = { reservation, exceptions: request.freeExceptions, state: 'pending', createdAt: this.deps.now() }
+      draft.reservations[reservation.reservationId] = {
+        reservation, exceptions: request.freeExceptions, state: 'pending', createdAt: this.deps.now(),
+        ...(controlOrigin === undefined ? {} : { controlOrigin }),
+      }
       return { reservation, signature: this.deps.sign(reservationMessage(reservation)) }
     })
   }
@@ -243,6 +264,7 @@ export class HostRegistry {
    * Turn a pending reservation into the account's slot once the root committed the birth.
    * The decision must be the root's own signed `child.create` decision for exactly this reservation,
    * and every live free instance must still be among the reservation's exceptions.
+   * The placed slot carries the reservation's control origin and the verified decision as its enrollment credential.
    * @param ticket - the reservation ticket the requester holds.
    * @param decision - the root's signed decision that committed the birth.
    * @returns the placed slot.
@@ -250,6 +272,7 @@ export class HostRegistry {
   async activate(ticket: unknown, decision: SignedDecision): Promise<Placeholder> {
     return await this.transact((draft) => {
       const record = this.heldReservation(draft, ticket)
+      const controlOrigin = controlOriginOf(record.controlOrigin)
       if (record.state !== 'pending') throw new HostRefused('RESERVATION_ABORTED', 'the reservation is no longer pending')
       const { reservation } = record
       const hostAccountId = reservation.hostAccountId
@@ -269,6 +292,8 @@ export class HostRegistry {
         parentKey: reservation.parentKey,
         rootKey: reservation.rootKey,
         since: this.deps.now(),
+        ...(controlOrigin === undefined ? {} : { controlOrigin }),
+        admission: { decision: committed, signature: decision.signature },
       }
       draft.reservations[reservation.reservationId] = { ...record, state: 'activated' }
       draft.accounts[hostAccountId] = {
@@ -284,7 +309,7 @@ export class HostRegistry {
   /**
    * Mark the account's slot as joined once the root committed the join it was placed for.
    * The decision must be the root's own signed `child.join` decision for that operation, naming the slot's instance;
-   * presenting it again answers the same.
+   * presenting it again answers the same. The slot then keeps the verified decision as its enrollment credential.
    * @param hostAccountId - the account holding the slot.
    * @param decision - the root's signed decision that committed the join.
    * @returns that the slot is confirmed.
@@ -294,13 +319,16 @@ export class HostRegistry {
       const account = this.accountOf(draft, hostAccountId)
       const { placeholder, join } = account
       if (placeholder === undefined || join === undefined) throw new HostRefused('NOT_PLACEHELD', 'only a slot placed for a join confirms one')
+      // The slot's stored origin is judged before anything is confirmed: a malformed one is corruption, never a slot.
+      controlOriginOf(placeholder.controlOrigin)
       const committed = this.rootDecision(placeholder.rootKey, decision)
       const { delta } = committed
       if (committed.networkId !== placeholder.networkId || committed.opId !== join.opId || committed.operation !== 'child.join'
         || delta.kind !== 'admission.opened' || delta.edge.childId !== placeholder.instanceId) {
         throw new HostRefused('INVALID_PROOF', 'the decision is not the root\'s committed join of this slot')
       }
-      draft.accounts[hostAccountId] = { ...account, join: { opId: join.opId, confirmed: true } }
+      const admission = { decision: committed, signature: decision.signature }
+      draft.accounts[hostAccountId] = { ...account, placeholder: { ...placeholder, admission }, join: { opId: join.opId, confirmed: true } }
       return { confirmed: true }
     })
   }
@@ -479,6 +507,21 @@ function refuseUnapproved(live: readonly LaunchRecord[], exceptions: readonly Fr
 /** An account record without its slot: neither the placeholder nor the join it waited on. */
 function withoutSlot(account: AccountRecord): AccountRecord {
   return Object.fromEntries(Object.entries(account).filter(([key]) => key !== 'placeholder' && key !== 'join')) as AccountRecord
+}
+
+/**
+ * The control origin a request or a stored record carries.
+ * @param value - the origin as it arrived, or `undefined` when none did.
+ * @returns the origin as given, or `undefined` when none came.
+ * @throws `HostRefused` (`INVALID_REQUEST`) for anything but an absolute `http` or `https` origin without a path,
+ *   a query, a fragment, or credentials.
+ */
+function controlOriginOf(value: unknown): string | undefined {
+  if (value === undefined) return undefined
+  if (!isControlOrigin(value)) {
+    throw new HostRefused('INVALID_REQUEST', 'the control origin must be an absolute http or https origin without a path, a query, a fragment, or credentials')
+  }
+  return value
 }
 
 /** Whether a verified decision is the root's committed `child.create` of exactly this reservation. */

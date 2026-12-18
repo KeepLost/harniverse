@@ -1,12 +1,10 @@
 /**
- * The birth path: this home, as the root of its network, births a child instance under the account of one connected
- * remote host. SSH is only the carrier — `dsh host-slot` under that account reaches the account's host admission
- * service, which its owner-only socket directory keeps from every other account — and `enrollBirth` owns the order
- * of the two places and the outcome.
+ * The birth path: this home, the root of its network or a node under it, births a child instance under the account
+ * of one connected remote host. SSH is only the carrier — `dsh host-slot` under that account reaches the account's
+ * host admission service, which its owner-only socket directory keeps from every other account — and `enrollBirth`
+ * owns the order of the two places and the outcome.
  */
-import { createPrivateKey, createPublicKey, randomUUID, sign, type KeyObject } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
 import type { NetworkAuthority } from '@deepseek-ai/dsh-network-authority'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import {
@@ -20,31 +18,36 @@ import {
   type NetworkNodeId,
   type NetworkOpId,
   type ReservationTicket,
-  type RootPort,
-  type SignedDecision,
   type SlotPort,
   type SlotRefusal,
 } from '@deepseek-ai/dsh-network-governance'
+import { PeerError, readIdentityKey, type IdentityKey } from '@deepseek-ai/dsh-peer-protocol'
 import type { RemoteHostSshConnection } from '@deepseek-ai/dsh-remote-hosts-ssh'
 import { hostSlotCommand, type HostSlotOperation } from './platform.ts'
 import type { HostSession } from './session.ts'
 import type { CreateChildInput, HostRecord } from './types.ts'
 import { RemoteHostRefused, RemoteHostsError } from './validation.ts'
 
-/** What a birth reads of the network authority: its owner's view, the revision, the committed records, and the root's commit. */
-export type RootAuthority = Pick<NetworkAuthority, 'self' | 'revision' | 'view' | 'apply' | 'recordAt'>
+/**
+ * What a birth reads of the network authority: whether a network is registered here, this home's identity in it,
+ * the revision it holds, its owner's view, and the port that reaches the root.
+ */
+export type RootAuthority = Pick<NetworkAuthority, 'governed' | 'self' | 'revision' | 'view' | 'rootPort'>
 
-/** A root this home is: the authority that commits, the network it registered, and its own identity. */
+/**
+ * The network a birth submits into, as this home's authority reports it: the authority itself, the network and its
+ * root, and this home as the parent every child it births gets.
+ */
 export interface Root {
   readonly authority: RootAuthority
   readonly networkId: NetworkId
   readonly rootId: NetworkNodeId
-}
-
-/** This home's identity key: the public key the network pins for this instance and the signer its commands carry. */
-export interface HomeIdentity {
-  readonly publicKey: string
-  readonly sign: (message: string) => Promise<string>
+  /** Base64url DER SubjectPublicKeyInfo of the network's root, as this home pinned it: its own key for a root. */
+  readonly rootKey: string
+  /** This home's own identity in the network. */
+  readonly parentId: NetworkNodeId
+  /** The origin the root serves its control channel on; absent when the authority reports none. */
+  readonly controlOrigin?: string
 }
 
 /** Where the carrier runs `dsh`: the remote home and the verified release an attached session carries. */
@@ -65,20 +68,27 @@ export function attachmentOf(session: Pick<HostSession, 'home' | 'release'>): At
 }
 
 /**
- * The root this home is. No birth leaves a home that registered no network, is a node of one, or serves reads only.
+ * The network a birth submits into. No birth leaves a home that registered no network or serves reads only;
+ * the root and a node alike birth, the root committing in place and the node submitting through its link.
  * @param authority - the network authority this composition mounts, when it mounts one.
- * @returns the authority, the network, and the root identity.
- * @throws `RemoteHostsError` (`NOT_ROOT`) when this home is not the root of a network that commits.
+ * @returns the authority, the network, the root, and this home as the parent.
+ * @throws `RemoteHostsError` (`NOT_ROOT`) when no network is registered here or the network serves reads only.
  */
 export function rootOf(authority: RootAuthority | undefined): Root {
-  if (authority === undefined) throw new RemoteHostsError('NOT_ROOT')
+  if (authority === undefined || !authority.governed) throw new RemoteHostsError('NOT_ROOT')
   const status = authority.view()
-  const rootId = authority.self
-  if (rootId === undefined || rootId !== status.rootId) throw new RemoteHostsError('NOT_ROOT')
+  const parentId = authority.self
+  const { networkId, rootId, rootKey, controlOrigin } = status
+  if (parentId === undefined || networkId === undefined || rootId === undefined || rootKey === undefined) throw new RemoteHostsError('NOT_ROOT')
   if (status.mode !== 'normal') throw new RemoteHostsError('NOT_ROOT')
-  /* v8 ignore next -- an authority that is a network's root names that network in the same view */
-  if (status.networkId === undefined) throw new RemoteHostsError('NOT_ROOT')
-  return { authority, networkId: status.networkId, rootId }
+  return {
+    authority,
+    networkId,
+    rootId,
+    rootKey,
+    parentId,
+    ...(controlOrigin === undefined ? {} : { controlOrigin }),
+  }
 }
 
 /**
@@ -88,74 +98,49 @@ export function rootOf(authority: RootAuthority | undefined): Root {
  * @returns the public key and the signer.
  * @throws `RemoteHostsError` (`IDENTITY_UNAVAILABLE`) when the home carries no readable EC identity key.
  */
-export async function homeIdentityKey(home: string): Promise<HomeIdentity> {
-  const key = await identityKeyOf(home)
-  if (key === undefined) throw new RemoteHostsError('IDENTITY_UNAVAILABLE')
-  return {
-    publicKey: createPublicKey(key).export({ type: 'spki', format: 'der' }).toString('base64url'),
-    sign: message => Promise.resolve(sign('sha256', Buffer.from(message, 'utf8'), { key, dsaEncoding: 'ieee-p1363' }).toString('base64url')),
+export async function homeIdentityKey(home: string): Promise<IdentityKey> {
+  let key: IdentityKey | undefined
+  try {
+    key = await readIdentityKey(home)
+  } catch (error) {
+    // Swallows the shared reader's own refusal only: a key it cannot read, or that is no EC key, leaves the home without one.
+    if (!(error instanceof PeerError)) throw error
   }
+  if (key === undefined) throw new RemoteHostsError('IDENTITY_UNAVAILABLE')
+  return key
 }
 
 /**
- * Everything one birth needs: what the root and this home supply, and what the caller decided.
- * The network, the root, the parent, the revision, and the three fresh ids come from the root and this home's identity;
- * the child, its account and home, the birth terms, and the initiation come from the caller.
- * @param root - the root this home is.
+ * Everything one birth needs: what the authority and this home supply, and what the caller decided.
+ * The network, the root and its pinned key, and the revision come from the authority; the parent is this home under
+ * its own identity and key; the child, its account and home, the birth terms, and the initiation come from the caller.
+ * The root's control origin, when the authority reports one, travels to the host with the reservation and in no command.
+ * @param root - the network a birth submits into.
  * @param identity - this home's identity key.
  * @param input - the caller's validated request.
  * @returns the plan the birth sequence derives its command, its reservation, and its seal from.
  */
-export function birthPlan(root: Root, identity: HomeIdentity, input: CreateChildInput): BirthPlan {
+export function birthPlan(root: Root, identity: IdentityKey, input: CreateChildInput): BirthPlan {
   return {
     networkId: root.networkId,
     rootId: root.rootId,
-    rootKey: identity.publicKey,
+    rootKey: root.rootKey,
     revision: root.authority.revision,
     opId: brandString<NetworkOpId>(randomUUID()),
     edgeId: brandString<NetworkEdgeId>(randomUUID()),
     admissionId: brandString<NetworkAdmissionId>(randomUUID()),
-    parent: { nodeId: root.rootId, publicKey: identity.publicKey },
+    parent: { nodeId: root.parentId, publicKey: identity.publicKey },
     child: { nodeId: input.childId, publicKey: input.childKey },
     hostAccountId: input.hostAccountId,
     canonicalHome: input.canonicalHome,
     basis: input.basis,
     approvals: input.approvals,
     freeExceptions: input.freeExceptions,
+    ...(root.controlOrigin === undefined ? {} : { controlOrigin: root.controlOrigin }),
     initiation: input.initiation ?? callerInitiation(),
-    sign: identity.sign,
+    sign: message => identity.sign(message),
     parentDeath: input.parentDeath,
   }
-}
-
-/**
- * The network root over this home's own authority.
- * `apply` answers with the record the authority committed under the receipt's revision, and a refusal passes through as
- * it came; `committed` searches the committed records for one operation id, newest first.
- * @param authority - the authority of this home, which is the root.
- * @returns the port the birth sequence submits to.
- */
-export function rootPortOf(authority: RootAuthority): RootPort {
-  return {
-    async apply(envelope) {
-      const answer = await authority.apply({ envelope })
-      if (!answer.ok) return { ok: false, rejection: answer.rejection }
-      const record = authority.recordAt(answer.receipt.revision)
-      // A receipt without its record is a failed read, not an answer: the sequence settles it through `committed`.
-      if (record === undefined) throw new Error('remote-hosts: the authority answered with a revision it holds no record for')
-      return { ok: true, replayed: answer.replayed, receipt: answer.receipt, record }
-    },
-    committed: opId => Promise.resolve(committedOf(authority, opId)),
-  }
-}
-
-/** The record the authority committed under one operation id, newest first; `undefined` when nothing did. */
-function committedOf(authority: RootAuthority, opId: NetworkOpId): SignedDecision | undefined {
-  for (let revision = authority.revision; revision > 0; revision--) {
-    const record = authority.recordAt(revision)
-    if (record !== undefined && record.decision.opId === opId) return record
-  }
-  return undefined
 }
 
 /**
@@ -189,17 +174,6 @@ export function slotPortOf(
     prepareJoin: request => run('prepare-join', request),
     confirmJoin: decision => run('confirm-join', { decision }),
     release: decision => run('release', { account: hostAccountId, decision }),
-  }
-}
-
-/** The home's EC private key, or `undefined` when the home carries none that is readable. */
-async function identityKeyOf(home: string): Promise<KeyObject | undefined> {
-  try {
-    const key = createPrivateKey(await readFile(join(home, 'peers', 'identity.pem'), 'utf8'))
-    return key.asymmetricKeyType === 'ec' ? key : undefined
-  } catch {
-    // Swallows the read and the parse failure only: either leaves the home without an identity key.
-    return undefined
   }
 }
 

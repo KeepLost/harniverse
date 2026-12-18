@@ -13,6 +13,7 @@ const failureSchema = z.enum([
   'SESSION_DROPPED',
   'OWNER_SESSION_NOT_LIVE',
   'READ_FAILED',
+  'GOVERNANCE_REFUSED',
 ])
 
 const entrySchema = z.object({

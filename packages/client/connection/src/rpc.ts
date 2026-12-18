@@ -47,6 +47,8 @@ export interface ConnectionRpcInvocation {
   readonly payload: unknown
   readonly signal: AbortSignal
   readonly principal: AuthenticationPrincipal
+  /** Read-only snapshot of the headers of the HTTP request that carried the envelope; `append`, `delete`, and `set` throw. */
+  readonly headers?: Readonly<Headers>
 }
 
 /** Handler invoked after Connection has authenticated and decoded the transport envelope. */

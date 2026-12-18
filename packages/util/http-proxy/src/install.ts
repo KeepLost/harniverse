@@ -5,14 +5,18 @@
  *
  * Harniverse carries this natively — Node bundles no importable `undici` — so the installed
  * dispatcher is {@link ProxyDispatcher} and the swap happens through the dispatcher symbol itself.
+ * Every change behind the symbol ends with {@link syncOutboundDispatcher}, which keeps the outbound
+ * policy's own layer there exactly while a policy is set and no proxy dispatcher is installed.
  * @module @deepseek-ai/dsh-http-proxy/install
  */
 
 import {
   GLOBAL_DISPATCHER_SYMBOL,
+  PolicyDispatcher,
   ProxyDispatcher,
   type Dispatcher,
 } from './dispatcher.ts'
+import { outboundPolicy } from './admit.ts'
 import {
   DIRECT_POLICY,
   resolveProxyPolicy,
@@ -45,10 +49,39 @@ function currentGlobalDispatcher(): Dispatcher | undefined {
 /** Install `dispatcher` as the global one `fetch` resolves; `undefined` restores Node's default. */
 function setGlobalDispatcher(dispatcher: Dispatcher | undefined): void {
   /* v8 ignore next -- Node exposes its default dispatcher from process boot and re-materializes
-     the symbol after a deletion, so the clearing arm is a defensive restore no install flow can
-     reach; only the assignment arm is observable. */
+     the symbol after a deletion, so the clearing arm only undoes a symbol the outbound policy's
+     layer created where no dispatcher was in place; a process that already read its dispatcher,
+     as every test process has, never shows that arm. */
   if (dispatcher === undefined) Reflect.deleteProperty(globalThis, GLOBAL_DISPATCHER_SYMBOL)
   else (globalThis as Record<symbol, unknown>)[GLOBAL_DISPATCHER_SYMBOL] = dispatcher
+}
+
+/**
+ * The dispatcher an install stands on, with the outbound policy's own layer left out. The layer is
+ * put behind the symbol and taken away again on its own; what displaces it must remember what was
+ * beneath it.
+ * @param dispatcher - the dispatcher behind the symbol now.
+ * @returns the dispatcher without the policy layer, which is `dispatcher` itself when it is none.
+ */
+function withoutPolicyLayer(dispatcher: Dispatcher | undefined): Dispatcher | undefined {
+  return dispatcher instanceof PolicyDispatcher ? dispatcher.delegate : dispatcher
+}
+
+/**
+ * Put the outbound policy's layer in step with the dispatcher symbol. While a policy is set and no
+ * proxy dispatcher is installed, {@link PolicyDispatcher} stands behind the symbol: it is the only
+ * thing between a `WebSocket` upgrade and the network. An installed proxy dispatcher judges every
+ * dispatch itself and needs no layer beneath it, and a cleared policy takes the layer away,
+ * restoring the dispatcher the layer displaced.
+ */
+export function syncOutboundDispatcher(): void {
+  const current = currentGlobalDispatcher()
+  const layer = current instanceof PolicyDispatcher ? current : undefined
+  if (outboundPolicy() === undefined || installed !== undefined) {
+    if (layer !== undefined) setGlobalDispatcher(layer.delegate)
+    return
+  }
+  if (layer === undefined) setGlobalDispatcher(new PolicyDispatcher(current))
 }
 
 /**
@@ -57,9 +90,9 @@ function setGlobalDispatcher(dispatcher: Dispatcher | undefined): void {
  * Requests are covered by the mounted `policyFetch`, which reads the policy per hop; installing
  * replaces the dispatcher behind the symbol as well, so every `WebSocket` upgrade follows the
  * policy without knowing this package exists. A policy that proxies nothing installs nothing:
- * with no proxy exported, nothing stands behind the symbol. The process environment is never
- * rewritten — children get the user's own variables or none (see {@link clearedProxyEnv}), never a
- * normalization derived here.
+ * with no proxy exported, no proxy dispatcher stands behind the symbol. The process environment is
+ * never rewritten — children get the user's own variables or none (see {@link clearedProxyEnv}),
+ * never a normalization derived here.
  *
  * @param policy - the resolved policy to install.
  * @returns a disposer restoring the previous dispatcher and policy, then closing the agent.
@@ -84,23 +117,27 @@ function installGlobalProxy(policy: ProxyPolicy): Promise<() => Promise<void>> {
     setGlobalDispatcher(previousInstalled?.delegate)
     activatePolicy(policy)
     installed = undefined
+    syncOutboundDispatcher()
     return Promise.resolve(() => {
       setGlobalDispatcher(previousInstalled)
       activatePolicy(previousPolicy)
       installed = previousInstalled
+      syncOutboundDispatcher()
       return Promise.resolve()
     })
   }
-  const previousDispatcher = currentGlobalDispatcher()
+  const previousDispatcher = withoutPolicyLayer(currentGlobalDispatcher())
   const previousInstalled = installed
   const agent = new ProxyDispatcher(policy, previousDispatcher)
   setGlobalDispatcher(agent)
   activatePolicy(policy)
   installed = agent
+  syncOutboundDispatcher()
   return Promise.resolve(async () => {
     setGlobalDispatcher(previousDispatcher)
     activatePolicy(previousPolicy)
     installed = previousInstalled
+    syncOutboundDispatcher()
     await agent.close()
   })
 }
@@ -126,7 +163,7 @@ export async function installProxyFromEnvironment(
 ): Promise<() => Promise<void>> {
   const { policy, diagnostics } = resolveProxyPolicy(env)
   for (const diagnostic of diagnostics) report(diagnostic.message)
-  const preLaunch = currentGlobalDispatcher()
+  const preLaunch = withoutPolicyLayer(currentGlobalDispatcher())
   const dispose = await installGlobalProxy(policy)
   launchDelegate = preLaunch
   launchPolicy = policy
@@ -186,6 +223,7 @@ export async function setProxyOverride(policy: ProxyPolicy | null): Promise<void
     activatePolicy(next)
     installed = agent
   }
+  syncOutboundDispatcher()
   if (previousAgent !== undefined && previousAgent !== launchAgent) await previousAgent.close()
 }
 

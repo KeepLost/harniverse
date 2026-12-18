@@ -13,7 +13,7 @@ import type {} from '@deepseek-ai/dsh-host-directory-picker'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { enrollBirth } from '@deepseek-ai/dsh-network-governance'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import { attachmentOf, birthPlan, homeIdentityKey, rootOf, rootPortOf, slotPortOf } from './birth.ts'
+import { attachmentOf, birthPlan, homeIdentityKey, rootOf, slotPortOf } from './birth.ts'
 import { HostRegistry } from './registry.ts'
 import { authentication, resolveKeySecrets, storeAuthentication } from './secrets.ts'
 import { detect } from './detect.ts'
@@ -388,17 +388,20 @@ export class RemoteHosts extends TypertRemoteService implements RemoteHostsProvi
   reverseMappings(id: RemoteHostId): readonly ActiveReverseMapping[] { return structuredClone(this.connected(id).mappings) }
 
   /**
-   * Birth a child instance under the account of one connected remote host, this home being the root of its network.
-   * Nothing reaches the host before the request, the root, the connection, and this home's identity key are in hand.
-   * SSH is only the carrier: the account's own host admission service takes the slot, this home's authority commits
-   * `child.create` against it, and the service activates the slot against that root-signed record.
+   * Birth a child instance under the account of one connected remote host, this home being the root of its network or
+   * a node under it.
+   * Nothing reaches the host before the request, the network, the connection, and this home's identity key are in hand.
+   * SSH is only the carrier: the account's own host admission service takes the slot, carrying the root's control origin
+   * when the authority reports one, the authority's root port submits `child.create` against it, and the service
+   * activates the slot against that root-signed record.
    * @param id - connected host whose SSH login is the account the child will run under.
    * @param input - the child, its account and home, the birth terms, and the initiation captured at the caller's entry.
    * @returns how the birth ended, beside the operation id the network holds it under.
-   * @throws `RemoteHostsError` naming the cause: `INVALID_INPUT`, `HOST_NOT_FOUND`, `NOT_ROOT` when this home is not the
-   *   root of a network that commits, `NOT_CONNECTED`, `IDENTITY_UNAVAILABLE` when the home carries no readable EC
-   *   identity key, `HOST_SLOT_FAILED` when the carrier's command failed outside a typed refusal, or `OPERATION_FAILED`.
-   *   A typed refusal of the host service rejects with `RemoteHostRefused`, whose `rejection` is the host's own record.
+   * @throws `RemoteHostsError` naming the cause: `INVALID_INPUT`, `HOST_NOT_FOUND`, `NOT_ROOT` when no network is
+   *   registered here or it serves reads only, `NOT_CONNECTED`, `IDENTITY_UNAVAILABLE` when the home carries no readable
+   *   EC identity key, `HOST_SLOT_FAILED` when the carrier's command failed outside a typed refusal, or
+   *   `OPERATION_FAILED`. A typed refusal of the host service rejects with `RemoteHostRefused`, whose `rejection` is
+   *   the host's own record.
    */
   async createChild(id: RemoteHostId, input: CreateChildInput): Promise<CreateChildResult> {
     const hostId = this.validate(() => remoteHostId(id))
@@ -411,7 +414,7 @@ export class RemoteHosts extends TypertRemoteService implements RemoteHostsProvi
       const plan = birthPlan(root, await homeIdentityKey(this.home), birth)
       const signal = AbortSignal.any([session.controller.signal, session.connection.signal, this.lifetime.signal])
       const slot = slotPortOf(session.connection, host, attachment.home, attachment.release, birth.hostAccountId, signal)
-      const outcome = await enrollBirth(rootPortOf(root.authority), slot, plan).catch((error: unknown) => {
+      const outcome = await enrollBirth(root.authority.rootPort(), slot, plan).catch((error: unknown) => {
         // A sequence that rejects may leave a reservation held or a birth committed; the operation id reconciles either.
         const reason = error instanceof RemoteHostsError ? error.reason : 'OPERATION_FAILED'
         this.ctx.logger('remote-hosts').warn('a birth ended without an answer; reconcile under operation %s (%s)', plan.opId, reason)

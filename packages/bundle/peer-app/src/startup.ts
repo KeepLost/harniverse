@@ -15,7 +15,7 @@ export const inject = ['cmdlineArgs']
 export const PEER_STARTUP_SERVICE = 'peerStartup'
 
 /** Supported peer pairing operations. */
-export type PeerOperation = 'invite' | 'add' | 'list' | 'remove' | 'targets' | 'forget' | 'cancel' | 'run' | 'send' | 'sessions' | 'result' | 'surface' | 'fetch' | 'outbox'
+export type PeerOperation = 'invite' | 'add' | 'list' | 'remove' | 'revoke' | 'targets' | 'forget' | 'cancel' | 'run' | 'send' | 'sessions' | 'result' | 'surface' | 'fetch' | 'outbox'
 
 /** Options the run command collects from its flags. */
 interface RunOptions {
@@ -123,6 +123,10 @@ function peerCommand(ctx: Context): Command {
     .description('remove one paired peer and revoke its Grant')
     .argument('<instance-id>')
     .action((instanceId: string) => { publish('remove', { instanceId }) })
+  program.command('revoke')
+    .description('close the link with one paired peer and keep its record as the tombstone that refuses the old link')
+    .argument('<instance-id>')
+    .action((instanceId: string) => { publish('revoke', { instanceId }) })
   program.command('targets')
     .description('list pairing targets this instance initiated')
     .action(() => { publish('targets') })

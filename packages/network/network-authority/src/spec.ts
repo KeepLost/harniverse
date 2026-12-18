@@ -1,6 +1,7 @@
 /** Storage domain of the network authority: the committed decisions, viewer acknowledgements, and the token ledger. */
 import { brandString } from '@deepseek-ai/dsh-brand'
 import {
+  normalizeOrigin,
   parseDecision,
   parseHostKeys,
   parseLease,
@@ -14,7 +15,7 @@ import {
 } from '@deepseek-ai/dsh-network-governance'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { z } from 'zod'
-import type { AckRecord, AuthorityRecord, LeaseRecord, PermitRecord, PermitSettlement } from './types.ts'
+import type { AckRecord, AuthorityRecord, LeaseRecord, NodeControl, PermitRecord, PermitSettlement } from './types.ts'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u
 const BASE64URL = /^[A-Za-z0-9_-]+$/u
@@ -68,7 +69,7 @@ export function parseAuthorityRecord(value: unknown): AuthorityRecord {
   const node = (value as { kind?: unknown }).kind === 'node'
   const record = exact(value, 'authority record', [
     'kind', 'networkId', 'rootId', 'rootKey', 'hostAccountId', node ? 'nodeId' : 'createdAt',
-  ], node ? ['joinedAt'] : ['hosts'])
+  ], node ? ['joinedAt', 'control'] : ['hosts'])
   const identity = {
     networkId: networkId(record.networkId, 'networkId'),
     rootId: nodeId(record.rootId, 'rootId'),
@@ -76,9 +77,29 @@ export function parseAuthorityRecord(value: unknown): AuthorityRecord {
     hostAccountId: brandString<HostAccountId>(text(record.hostAccountId, 'hostAccountId', 128)),
   }
   if (node) {
-    return { kind: 'node', ...identity, nodeId: nodeId(record.nodeId, 'nodeId'), joinedAt: integer(record.joinedAt, 'joinedAt') }
+    return {
+      kind: 'node', ...identity, nodeId: nodeId(record.nodeId, 'nodeId'), joinedAt: integer(record.joinedAt, 'joinedAt'),
+      ...(record.control === undefined ? {} : { control: control(record.control) }),
+    }
   }
   return { kind: 'root', ...identity, createdAt: integer(record.createdAt, 'createdAt'), hosts: parseHostKeys(record.hosts ?? []) }
+}
+
+/** Rebuild a node's control channel; the origin is stored as {@link normalizeOrigin} wrote it. */
+function control(value: unknown): NodeControl {
+  const record = exact(value, 'control', ['origin'], ['grantId', 'throughRevision'])
+  let origin: string
+  try {
+    origin = normalizeOrigin(text(record.origin, 'control.origin', 2048))
+  } catch {
+    // The normalizer reports a malformed origin as NetworkError; the medium reports every malformed field as an Error.
+    throw new Error('control.origin must be a bare http or https origin')
+  }
+  return {
+    origin,
+    ...(record.grantId === undefined ? {} : { grantId: text(record.grantId, 'control.grantId', 256) }),
+    ...(record.throughRevision === undefined ? {} : { throughRevision: integer(record.throughRevision, 'control.throughRevision') }),
+  }
 }
 
 /**

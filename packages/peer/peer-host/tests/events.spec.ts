@@ -51,6 +51,18 @@ it('mints single-use stream tokens that expire and evict beyond the cap', () => 
   expect(tokens.redeem(minted[256]!, now)).toBe('bbbbbbbb-1111-4222-8333-444455556666')
 })
 
+it('revokes every outstanding token of one peer and leaves another peer\'s tokens redeemable', () => {
+  const tokens = new PeerStreamTokens()
+  const now = 1_000_000
+  const revoked = 'aaaaaaaa-1111-4222-8333-444455556666'
+  const other = 'eeeeeeee-1111-4222-8333-444455556666'
+  const held = [tokens.mint(revoked, now).streamToken, tokens.mint(revoked, now).streamToken]
+  const kept = tokens.mint(other, now).streamToken
+  tokens.revoke(revoked)
+  expect(held.map(token => tokens.redeem(token, now))).toEqual([undefined, undefined])
+  expect(tokens.redeem(kept, now)).toBe(other)
+})
+
 it('consumes proof nonces once, prunes past the retention horizon, and bounds the bucket', () => {
   const ledger = new PeerNonceLedger()
   const now = 1_000_000

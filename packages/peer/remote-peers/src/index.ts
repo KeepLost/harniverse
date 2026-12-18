@@ -70,6 +70,8 @@ function viewOf(host: RemoteHostView, paired?: PeerInstanceId, state = host.stat
 
 /**
  * Remote-peer pairing service; the target store file is the authority for recorded pairings.
+ * A host whose active pairing holds a closed link is refused with `PEER_LINK_CLOSED` before any dial, deployment,
+ * Grant bootstrap, or hello: a closed link never reopens, and only a new link both endpoints sign restores the pairing.
  * The coordinator is resolved per call rather than injected: a static injection would hold the
  * service, and every tool that needs it, back until the coordinator's own asynchronous
  * dependencies activate, so a session created at boot would miss the tool.
@@ -212,10 +214,13 @@ export class RemotePeers extends Service implements RemotePeersProvider {
   }
 
   /** Connect a host whose session is not live, then pair this home with the runtime its session reaches.
+   * A host whose stored pairing holds a closed link is refused before anything dials toward it.
    * @param host - coordinator view of the remote-hosts record.
    * @returns the coordinator view beside the active target record addressed as that host.
+   * @throws a {@link PeerError} with `PEER_LINK_CLOSED` when an active pairing of the host carries a closed link.
    */
   private async pair(host: RemoteHostView): Promise<Pairing> {
+    await this.refuseClosedLink(host)
     const live = (await this.coordinator().list()).find(view => view.id === host.id)
     if (live?.state !== 'connected') {
       await this.coordinated(host, () => this.coordinator().connect({ id: host.id }))
@@ -224,6 +229,18 @@ export class RemotePeers extends Service implements RemotePeersProvider {
     const grantName = peerGrantName((await ensureInstanceIdentity(this.home)).instanceId)
     const key = await ensurePeerIdentityKey(this.home)
     return { host, target: await this.admit(host, origin, grantName, key.publicKey) }
+  }
+
+  /**
+   * Refuse a host whose active pairing holds a closed link: a closed link never reopens, and only a new link both
+   * endpoints sign restores the pairing, which is never a side effect of a connect.
+   * @param host - coordinator view of the remote-hosts record.
+   * @throws a {@link PeerError} with `PEER_LINK_CLOSED` when an active pairing of the host carries a closed link.
+   */
+  private async refuseClosedLink(host: RemoteHostView): Promise<void> {
+    const closed = (await this.storedTargets())
+      .some(target => target.transport.host === host.id && target.link?.state === 'closed')
+    if (closed) throw new PeerError('PEER_LINK_CLOSED')
   }
 
   /**

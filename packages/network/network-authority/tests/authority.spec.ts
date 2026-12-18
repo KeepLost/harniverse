@@ -195,11 +195,19 @@ describe('committing commands', () => {
     expect((await treeOf(rig)).nodes.map(node => node.nodeId)).toEqual([rig.root.nodeId, child.nodeId])
   })
 
-  it('answers a replay with its original receipt and refuses a reused operation id, a stale revision, and a forged proof', async () => {
+  it('answers a replay with its original receipt and the record it committed, and refuses a reused operation id, a stale revision, and a forged proof', async () => {
     const rig = await rooted()
     const first = envelope(rig.networkId, 0, rig.root, birth(rig.root.nodeId, identity()))
-    const receipt = accepted(await rig.ctx.networkAuthority.apply({ envelope: first })).receipt
-    expect(accepted(await rig.ctx.networkAuthority.apply({ envelope: first }))).toEqual({ ok: true, replayed: true, receipt })
+    const committed = accepted(await rig.ctx.networkAuthority.apply({ envelope: first }))
+    const stored = rig.ctx.networkAuthority.recordAt(1)
+    if (stored === undefined) throw new Error('revision one is not held')
+    // A committed command answers with the record the root signed; a replay answers with that record beside its original receipt.
+    expect(committed).toEqual({
+      ok: true, replayed: false, receipt: { opId: first.command.opId, revision: 1, affectedIds: stored.decision.affectedIds },
+      record: stored,
+    })
+    const replayed = accepted(await rig.ctx.networkAuthority.apply({ envelope: first }))
+    expect(replayed).toEqual({ ok: true, replayed: true, receipt: committed.receipt, record: stored })
     const reused = envelope(rig.networkId, 1, rig.root, birth(rig.root.nodeId, identity()), { opId: first.command.opId })
     expect(refused(await rig.ctx.networkAuthority.apply({ envelope: reused }))).toMatchObject({ reason: 'OP_ID_CONFLICT', retry: 'never', opId: first.command.opId })
     const stale = envelope(rig.networkId, 0, rig.root, birth(rig.root.nodeId, identity()))
@@ -219,7 +227,7 @@ describe('committing commands', () => {
     const ask = async (viewer: Identity, method: string, id: string) =>
       await rig.ctx.networkAuthority.operation({ proof: proofOf(viewer, method, { opId: id }), opId: id })
     const unknown = '00000000-0000-4000-8000-000000000000'
-    expect(accepted(await ask(rig.root, 'network/operation', opId))).toEqual({ ok: true, status: 'committed', receipt })
+    expect(accepted(await ask(rig.root, 'network/operation', opId))).toEqual({ ok: true, status: 'committed', receipt, record: rig.ctx.networkAuthority.recordAt(2) })
     expect(accepted(await ask(rig.root, 'network/operation', unknown))).toEqual({ ok: true, status: 'absent' })
     expect(accepted(await ask(child, 'network/operation', opId))).toEqual({ ok: true, status: 'absent' })
     expect(refused(await ask(rig.root, 'network/topology', opId)).reason).toBe('INVALID_PROOF')
@@ -243,7 +251,7 @@ describe('committing commands', () => {
     }
     const authority = ctx.networkAuthority
     await ctx.fiber.dispose()
-    expect(await authority.status()).toEqual({ mode: 'normal', networkId: rig.networkId, rootId: status.rootId, revision: 0, offlineLeaseMaxMs: 0, acks: [] })
+    expect(await authority.status()).toEqual({ mode: 'normal', networkId: rig.networkId, rootId: status.rootId, rootKey: rig.root.publicKey, revision: 0, offlineLeaseMaxMs: 0, acks: [] })
   })
 })
 
@@ -428,26 +436,53 @@ describe('a node', () => {
     expect((await free.networkAuthority.status()).mode).toBe('none')
   })
 
-  it('binds only to an existing identity and projects only the root\'s own next record', async () => {
+  it('binds only to an existing identity and projects only the root\'s own later records', async () => {
     const rig = await rooted()
     const { child } = await childOf(rig)
     const bare = await boot(await temporary('network-authority-node-'))
     const binding: NodeBinding = { networkId: rig.networkId, rootId: rig.root.nodeId, rootKey: rig.root.publicKey, hostAccountId: accountOf('2000') }
     await expect(bare.networkAuthority.bindNode(binding)).rejects.toThrow()
     const node = await nodeOf(rig, child)
-    expect(await node.ctx.networkAuthority.status()).toMatchObject({ mode: 'normal', revision: 1, rootId: rig.root.nodeId })
-    expect(node.ctx.networkAuthority.self).toBe(child.nodeId)
-    await expect(node.ctx.networkAuthority.bindNode(binding)).rejects.toThrow(/already bound/)
+    const authority = node.ctx.networkAuthority
+    expect(await authority.status()).toMatchObject({ mode: 'normal', revision: 1, rootId: rig.root.nodeId })
+    expect(authority.self).toBe(child.nodeId)
+    await expect(authority.bindNode(binding)).rejects.toThrow(/already bound/)
     await childOf(rig)
     await childOf(rig)
     const [first, second, third] = (await pageOf(rig, rig.root)).decisions as [SignedDecision, SignedDecision, SignedDecision]
-    await expect(node.ctx.networkAuthority.ingest([{ ...first, signature: 'AAAA' }])).rejects.toMatchObject({ reason: 'INVALID_PROOF' })
-    await expect(node.ctx.networkAuthority.ingest([third])).rejects.toMatchObject({ reason: 'INVALID_PROOF' })
-    expect(node.ctx.networkAuthority.revision).toBe(1)
-    expect(await node.ctx.networkAuthority.ingest([second])).toEqual({ throughRevision: 2 })
+    const later = 'is not a later decision signed by this network\'s root'
+    const refused = (revision: number) => ({ reason: 'INVALID_PROOF', detail: `record ${String(revision)} ${later}` })
+    // A forged signature is no record of the root, and a record the node already holds is not a later one.
+    await expect(authority.ingest([{ ...first, signature: 'AAAA' }])).rejects.toMatchObject(refused(1))
+    await expect(authority.ingest([first])).rejects.toMatchObject(refused(1))
+    // Another network's record is not this network's, whatever revision it carries.
+    const abroad = await rooted()
+    await childOf(abroad)
+    await childOf(abroad)
+    const foreign = (await pageOf(abroad, abroad.root)).decisions[1]
+    if (foreign === undefined) throw new Error('the other network committed no second record')
+    await expect(authority.ingest([foreign])).rejects.toMatchObject(refused(2))
+    expect(authority.revision).toBe(1)
+    // A node reads only what its read domain shows, so a later record may skip the revisions it hid.
+    expect(await authority.ingest([third])).toEqual({ throughRevision: 3 })
+    expect(authority.revision).toBe(3)
+    expect(authority.recordAt(3)).toEqual(third)
+    expect(authority.recordAt(2)).toBeUndefined()
+    // The record it skipped lies behind it now: it is not a later decision.
+    await expect(authority.ingest([second])).rejects.toMatchObject(refused(2))
+    expect(authority.revision).toBe(3)
+    // A record beyond the cursor it was handed with is refused, and nothing reaches the projection.
+    await childOf(rig)
+    const [fourth] = (await pageOf(rig, rig.root, 3)).decisions
+    if (fourth === undefined) throw new Error('the root committed no fourth record')
+    await expect(authority.ingest([fourth], 3)).rejects.toMatchObject({ reason: 'INVALID_PROOF', detail: 'record 4 lies beyond the cursor the root reported' })
+    expect(authority.recordAt(4)).toBeUndefined()
+    expect(authority.revision).toBe(3)
     const restarted = await restart(node.ctx)
-    expect(restarted.networkAuthority.revision).toBe(2)
-    expect(await restarted.networkAuthority.ingest([third])).toEqual({ throughRevision: 3 })
+    expect(restarted.networkAuthority.revision).toBe(3)
+    expect(restarted.networkAuthority.recordAt(3)).toEqual(third)
+    expect(restarted.networkAuthority.recordAt(2)).toBeUndefined()
+    expect(await restarted.networkAuthority.ingest([fourth])).toEqual({ throughRevision: 4 })
     await expect(bare.networkAuthority.ingest([third])).rejects.toMatchObject({ reason: 'DENIED' })
   })
 })
@@ -526,10 +561,16 @@ describe('a medium that cannot be trusted', () => {
     const child = identity()
     const cut = envelope(rig.networkId, 0, rig.root, birth(rig.root.nodeId, child))
     process.env[FAULT_ENV] = 'fail-after'
-    const landed = await rig.ctx.networkAuthority.apply({ envelope: cut })
-    expect(accepted(landed)).toMatchObject({ ok: true, replayed: false, receipt: { revision: 1 } })
-    expect(announced).toHaveLength(1)
-    expect(accepted(await rig.ctx.networkAuthority.apply({ envelope: cut }))).toMatchObject({ ok: true, replayed: true })
+    const landed = accepted(await rig.ctx.networkAuthority.apply({ envelope: cut }))
+    const record = rig.ctx.networkAuthority.recordAt(1)
+    if (record === undefined) throw new Error('the write that reached the medium left no record')
+    // The reopened records answer the write whose outcome was lost exactly as a clean commit is answered.
+    expect(landed).toEqual({
+      ok: true, replayed: false, receipt: { opId: cut.command.opId, revision: 1, affectedIds: record.decision.affectedIds }, record,
+    })
+    expect(announced).toEqual([record])
+    const replayed = accepted(await rig.ctx.networkAuthority.apply({ envelope: cut }))
+    expect(replayed).toEqual({ ok: true, replayed: true, receipt: landed.receipt, record })
     const next = await childOf(rig)
     expect((await rig.status()).revision).toBe(2)
     expect((await treeOf(rig)).nodes.map(node => node.nodeId)).toEqual([rig.root.nodeId, child.nodeId, next.child.nodeId])
@@ -567,7 +608,8 @@ describe('an authority without a network', () => {
     const fresh = await boot(await temporary('network-authority-node-'))
     const binding = { networkId: 'not-a-network', rootId: rig.root.nodeId, rootKey: rig.root.publicKey, hostAccountId: accountOf('2000') } as unknown as NodeBinding
     await expect(fresh.networkAuthority.bindNode(binding)).rejects.toMatchObject({ reason: 'INVALID_COMMAND' })
-    await expect(node.ctx.networkAuthority.authorize(rest(identity()))).rejects.toMatchObject({ reason: 'AUTHORITY_UNAVAILABLE' })
+    // A node issues nothing itself: with no control channel to ask its root over, the answer is the unreachable authority.
+    await expect(node.ctx.networkAuthority.authorize(rest(identity()))).resolves.toMatchObject({ kind: 'rejected', rejection: { reason: 'AUTHORITY_UNAVAILABLE', retry: 'reconnect' } })
   })
 })
 

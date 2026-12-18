@@ -196,15 +196,16 @@ it('surfaces malformed frames through the sink contract', async () => {
 })
 
 it('classifies Grant rejections, transport faults, and hello faults on fetch throws', async () => {
+  const options = { target, home: await home(), origin: 'http://127.0.0.1:42001' }
   const revoked = { fetch: (async () => { throw new Error('GrantAccess: token exchange rejected (401)') }) as typeof globalThis.fetch }
-  await expect(callPeerRemote(revoked as never, 'http://127.0.0.1:42001', 'result', {}))
+  await expect(callPeerRemote(revoked as never, options, 'result', {}))
     .rejects.toThrowError(/EXCHANGE_FAILED \(grant rejected; remove the stale target record and re-pair with a fresh invitation\)/)
   const refused = { fetch: (async () => { throw new TypeError('fetch failed') }) as typeof globalThis.fetch }
-  await expect(callPeerRemote(refused as never, 'http://127.0.0.1:42001', 'result', {}))
+  await expect(callPeerRemote(refused as never, options, 'result', {}))
     .rejects.toThrowError(/TRANSPORT_FAILED/)
-  await expect(callPeerRemote(refused as never, 'http://127.0.0.1:42001', 'hello', {}))
+  await expect(callPeerRemote(refused as never, options, 'hello', {}))
     .rejects.toThrowError(/HELLO_REJECTED/)
   const nonError = { fetch: (() => { throw 'raw failure' }) as unknown as typeof globalThis.fetch }
-  await expect(callPeerRemote(nonError as never, 'http://127.0.0.1:42001', 'result', {}))
+  await expect(callPeerRemote(nonError as never, options, 'result', {}))
     .rejects.toThrowError(/TRANSPORT_FAILED \(raw failure\)/)
 })

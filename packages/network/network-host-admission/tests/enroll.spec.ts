@@ -32,6 +32,9 @@ import {
 
 afterEach(cleanup)
 
+/** The origin a network's root serves its control channel on, as the authoring instance knows it. */
+const CONTROL_ORIGIN = 'https://root.example:8443'
+
 /**
  * An in-memory root over the pure reducer: it verifies every envelope and signs what it commits.
  * `whileDeciding` runs before each verification, so a test can move the host while the root decides.
@@ -153,6 +156,18 @@ describe('a birth enrolled against the real registry', () => {
     await expect(rig.registry.admitStart(BIRTH_ACCOUNT, start('/home/agent/other', 72))).rejects.toMatchObject({ rejection: { reason: 'FREE_INSTANCE_CONFLICT' } })
   })
 
+  it('ends with the slot carrying the root\'s control origin and the decision that activated it', async () => {
+    const rig = newRig()
+    const base = tree()
+    const child = identity()
+    const plan: BirthPlan = { ...fields(base, child, BIRTH_ACCOUNT), parentDeath: 'survive', controlOrigin: CONTROL_ORIGIN }
+    const result = await enrollBirth(rootOf(base.state, base.root), slotOf(rig, BIRTH_ACCOUNT), plan)
+    if (result.kind !== 'born') throw new Error(`expected the birth to be born, got ${result.kind}`)
+    const { account: record } = await rig.registry.view(BIRTH_ACCOUNT)
+    // The credential is the record the sequence handed the host: the root-signed decision that committed the birth.
+    expect(record).toMatchObject({ placeholder: { controlOrigin: CONTROL_ORIGIN, admission: result.record } })
+  })
+
   it('ends with the account free again once the root refuses the birth', async () => {
     const rig = newRig()
     const base = tree()
@@ -201,6 +216,21 @@ describe('a join enrolled against the real registry', () => {
     rig.live.add(75)
     const pinned = start('/srv/agent/new', 75, { identity: identityOf(child) })
     await expect(rig.registry.admitStart(target, pinned)).resolves.toMatchObject({ kind: 'managed' })
+  })
+
+  it('ends with the slot carrying the root\'s control origin and the decision that confirmed it', async () => {
+    const rig = newRig()
+    const base = tree()
+    const child = identity()
+    const target = account(7)
+    const plan: JoinPlan = { ...joinPlan(base, child, target), controlOrigin: CONTROL_ORIGIN }
+    const result = await enrollJoin(rootOf(base.state, base.root), slotOf(rig, target), plan)
+    if (result.kind !== 'joined') throw new Error(`expected the join to be joined, got ${result.kind}`)
+    const { account: record } = await rig.registry.view(target)
+    // The credential is the record the sequence handed the host: the root-signed decision that committed the join.
+    expect(record).toMatchObject({
+      placeholder: { controlOrigin: CONTROL_ORIGIN, admission: result.record }, join: { opId: plan.opId, confirmed: true },
+    })
   })
 
   it('ends with the account free again once the root refuses the join', async () => {

@@ -36,6 +36,8 @@ import {
 const INVALID_REQUEST_RPC_ID = RpcId('invalid-request')
 const CHANNEL_PATTERN = /^\/[A-Za-z0-9._~-]+$/
 const ENDPOINT_SEGMENT_PATTERN = /^[A-Za-z0-9_$.-]+$/
+/** The three `Headers` methods that change a header set. */
+const HEADER_MUTATORS = ['append', 'delete', 'set'] as const
 
 interface ConnectionRpcInterceptor {
   readonly resolveEndpoint: ConnectionRpcEndpointResolver
@@ -388,7 +390,13 @@ function rpcFetchHandler(
       const idempotencyKey = request.headers.get('idempotency-key')?.trim()
       const run = async (): Promise<Response> => {
         try {
-          const result = await handler({ endpoint, payload: message.payload, signal: request.signal, principal })
+          const result = await handler({
+            endpoint,
+            payload: message.payload,
+            signal: request.signal,
+            principal,
+            headers: readOnlyHeaders(request.headers),
+          })
           return fullResponse(message.rpcId, result, authentication, message.requestId)
         } catch (error) {
           reportFailure(endpoint, error)
@@ -426,7 +434,13 @@ function rpcFetchHandler(
         return body === undefined ? response : replayResponse(body, message)
       }
       try {
-        const result = await handler({ endpoint, payload: message.payload, signal: request.signal, principal })
+        const result = await handler({
+          endpoint,
+          payload: message.payload,
+          signal: request.signal,
+          principal,
+          headers: readOnlyHeaders(request.headers),
+        })
         return fullResponse(message.rpcId, result, authentication, message.requestId)
       } catch (error) {
         reportFailure(endpoint, error)
@@ -434,6 +448,26 @@ function rpcFetchHandler(
       }
     },
   }
+}
+
+/**
+ * Detach one request's headers as the read-only snapshot handed to an RPC
+ * handler: reads answer the request exactly as the bridge handed it on, and
+ * the mutators throw instead of reaching the carrier's own request.
+ * @param headers - headers of the request that carried the envelope.
+ * @returns a frozen copy whose `append`, `delete`, and `set` throw a `TypeError`.
+ */
+function readOnlyHeaders(headers: Headers): Readonly<Headers> {
+  const snapshot = new Headers(headers)
+  for (const mutator of HEADER_MUTATORS) {
+    Object.defineProperty(snapshot, mutator, { value: refuseHeaderMutation })
+  }
+  return Object.freeze(snapshot)
+}
+
+/** Refuse one mutation attempt on a read-only header snapshot. */
+function refuseHeaderMutation(): never {
+  throw new TypeError('client-connection: RPC request headers are read-only')
 }
 
 function invalidEnvelopeResponse(

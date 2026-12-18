@@ -15,6 +15,7 @@
     { "path": "../../auth/authentication" },
     { "path": "../../auth/authentication-local" },
     { "path": "../../boot/cmdline" },
+    { "path": "../../network/network-authority" },
     { "path": "../../ssh/remote-hosts" },
     { "path": "../../ssh/remote-hosts-ssh" },
     { "path": "../../util/home-paths" },

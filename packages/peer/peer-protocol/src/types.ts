@@ -34,6 +34,43 @@ export type PeerTransport =
 /** How the accepting instance admitted one initiator. */
 export type PeerAdmission = 'invitation' | 'coordinator'
 
+/** One endpoint's consent to one bilateral peer link: a signature over the same relation id both endpoints sign. */
+export interface PeerLinkConsent {
+  /** The consenting instance. */
+  instanceId: PeerInstanceId
+  /** Base64url DER SubjectPublicKeyInfo of the consenting instance's P-256 key. */
+  publicKey: string
+  /** Unix milliseconds; the consent is stale once `now >= expiresAt`. */
+  expiresAt: number
+  /** Base64url IEEE-P1363 ECDSA/SHA-256 signature over the canonical link message. */
+  signature: string
+}
+
+/** A bilateral peer link: both endpoints signed the same relation id; either endpoint may close it, and a closed link never reopens. */
+export interface PeerLink {
+  /** Random UUID minted by the endpoint that proposed the link. */
+  linkId: string
+  /** The endpoint that proposed the link. */
+  left: PeerInstanceId
+  /** The endpoint that accepted it. */
+  right: PeerInstanceId
+  /** The proposing endpoint's consent first, then the accepting endpoint's. */
+  consents: readonly [PeerLinkConsent, PeerLinkConsent]
+  /** ISO time the accepting endpoint committed both consents. */
+  openedAt: string
+  state: 'open' | 'closed'
+  /** ISO time the link was closed. */
+  closedAt?: string
+  /** The endpoint that closed it; absent when the closing side did not record one. */
+  closedBy?: PeerInstanceId
+}
+
+/** The initiator's link proposal inside `peer/hello`: the relation id and its own consent to it. */
+export interface PeerLinkProposal {
+  linkId: string
+  consent: PeerLinkConsent
+}
+
 /** Invitation payload minted by `peer invite` and pasted to the initiator. */
 export interface PeerInvitePayload {
   version: 1
@@ -74,6 +111,8 @@ export interface PeerHelloRequest {
   proof: PeerHelloProof
   /** Declared admission channel of a first hello; absent means the invitation token. An existing record keeps its recorded admission. */
   pairedVia?: Extract<PeerAdmission, 'coordinator'>
+  /** The bilateral link this hello proposes or resumes; absent for a legacy hello. */
+  link?: PeerLinkProposal
 }
 
 /** Timestamp-windowed signature authenticating one peer Remote request. */
@@ -91,6 +130,8 @@ export interface PeerRequestProof {
 /** Delegation request: start one peer-owned session with an initial prompt. */
 export interface PeerDelegateRequest {
   proof: PeerRequestProof
+  /** The network root's one-time permit for this use; absent for an ungoverned peer. */
+  permit?: unknown
   /** Initial user prompt delivered as the session's first turn. */
   prompt: string
   /** Working directory relative to the caller's peer root; absent means the root itself. */
@@ -106,6 +147,8 @@ export interface PeerDelegateRequest {
 /** Follow-up request: deliver the next turn into one session the caller owns. */
 export interface PeerFollowupRequest {
   proof: PeerRequestProof
+  /** The network root's one-time permit for this use; absent for an ungoverned peer. */
+  permit?: unknown
   /** Session id of the caller's own delegated session. */
   sessionId: string
   /** User prompt delivered as the session's next FIFO turn. */
@@ -119,11 +162,15 @@ export interface PeerFollowupRequest {
 /** Enumeration request for the caller's own delegated sessions. */
 export interface PeerSessionsRequest {
   proof: PeerRequestProof
+  /** The network root's one-time permit for this use; absent for an ungoverned peer. */
+  permit?: unknown
 }
 
 /** Settlement-read request for one turn the caller owns. */
 export interface PeerResultRequest {
   proof: PeerRequestProof
+  /** The network root's one-time permit for this use; absent for an ungoverned peer. */
+  permit?: unknown
   /** Session id of the caller's own delegated session. */
   sessionId: string
   /** Message id of the accepted turn whose settlement is read. */
@@ -133,6 +180,8 @@ export interface PeerResultRequest {
 /** Cancellation request for the current turn of one session the caller owns. */
 export interface PeerCancelRequest {
   proof: PeerRequestProof
+  /** The network root's one-time permit for this use; absent for an ungoverned peer. */
+  permit?: unknown
   /** Session id of the caller's own delegated session. */
   sessionId: string
 }
@@ -140,6 +189,8 @@ export interface PeerCancelRequest {
 /** Surface-change request: the caller states a complete desired surface. */
 export interface PeerSurfaceRequest {
   proof: PeerRequestProof
+  /** The network root's one-time permit for this use; absent for an ungoverned peer. */
+  permit?: unknown
   /** Complete desired surface; a pure narrowing commits immediately, any expansion awaits owner approval. */
   surface: PeerSurface
 }
@@ -175,6 +226,8 @@ export interface PeerUploadManifest {
 /** Upload-begin request: reserve one transient staging slot for one artifact. */
 export interface PeerUploadBeginRequest {
   proof: PeerRequestProof
+  /** The network root's one-time permit for this use; absent for an ungoverned peer. */
+  permit?: unknown
   /** Complete upload manifest. */
   manifest: PeerUploadManifest
 }
@@ -192,6 +245,8 @@ export interface PeerUploadBeginResult {
 /** Upload-append request: extend one staging slot with the next ordered chunk. */
 export interface PeerUploadAppendRequest {
   proof: PeerRequestProof
+  /** The network root's one-time permit for this use; absent for an ungoverned peer. */
+  permit?: unknown
   /** Staging slot id from the begin result. */
   uploadId: string
   /** Absolute byte offset this chunk must extend; out-of-order appends reject. */
@@ -219,6 +274,8 @@ export interface PeerUploadRef {
 /** Workspace-file download request: read one bounded file from the caller's peer root. */
 export interface PeerDownloadRequest {
   proof: PeerRequestProof
+  /** The network root's one-time permit for this use; absent for an ungoverned peer. */
+  permit?: unknown
   /** File path relative to the caller's peer root; absolute or escaping paths reject. */
   path: string
 }
@@ -277,6 +334,8 @@ export interface PeerHello {
   arch: string
   version: string
   surface: PeerSurface
+  /** The accepting endpoint's countersignature to the link the hello proposed; absent for a legacy hello. */
+  link?: PeerLinkConsent
 }
 
 /** Paired-peer record persisted by the accepting instance. */
@@ -296,6 +355,8 @@ export interface PeerRecord {
   status: 'active' | 'revoked'
   /** Base64url SPKI pinned at the first proof-bearing hello; absent only in pre-proof records. */
   identityPublicKey?: string
+  /** The bilateral link with this peer; absent until a v1 hello, and kept after it closes so the old link stays refused. */
+  link?: PeerLink
   firstSeenAt: string
   lastSeenAt: string
 }
@@ -316,6 +377,8 @@ export interface PeerTarget {
   tlsFingerprint?: string
   status: 'active' | 'revoked'
   addedAt: string
+  /** This end's copy of the bilateral link; absent until a v1 hello, and kept after it closes. */
+  link?: PeerLink
 }
 
 /** Durable file shape of the initiating instance's target store. */

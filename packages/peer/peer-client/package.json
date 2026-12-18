@@ -44,11 +44,13 @@
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:^",
     "@deepseek-ai/dsh-invariants": "workspace:^",
-    "@deepseek-ai/dsh-remote-hosts-ssh": "workspace:^"
+    "@deepseek-ai/dsh-remote-hosts-ssh": "workspace:^",
+    "@deepseek-ai/dsh-home-paths": "workspace:^"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:^",
     "@deepseek-ai/dsh-invariants": "workspace:^",
-    "@deepseek-ai/dsh-remote-hosts-ssh": "workspace:^"
+    "@deepseek-ai/dsh-remote-hosts-ssh": "workspace:^",
+    "@deepseek-ai/dsh-home-paths": "workspace:^"
   }
 }

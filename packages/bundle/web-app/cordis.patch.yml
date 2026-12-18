@@ -205,6 +205,16 @@
       name: '@deepseek-ai/dsh-network-authority'
       disabled: !!js "(process.env.DSH_EXEC_WORLD ?? 'local') === 'vm'"
 
+    # The network gate of this home, mounted wherever the authority is: the
+    # peer call gate, the outbound policy, and the gateway reviewer that decide
+    # through that authority, and the local close of the peer links it closes.
+    # A VM execution world composes no authority, so it composes no gate.
+    - id: network-gate
+      name: '@deepseek-ai/dsh-network-gate'
+      disabled: !!js "(process.env.DSH_EXEC_WORLD ?? 'local') === 'vm'"
+      config:
+        dshHome: !!js dshHomePath()
+
     # Initiator side of instance pairing: the durable settlement ledger that
     # watches accepted delegated turns past the tool budget and delivers the
     # settled reply into the initiating session. Same pairing contract: an

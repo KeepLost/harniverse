@@ -10,7 +10,7 @@
     { "path": "../../util/home-paths" }, { "path": "../../runtime-diagnostics/invariants" },
     { "path": "../remote-hosts-ssh" }, { "path": "../remote-runtime" }, { "path": "../../sdk/client" },
     { "path": "../../network/network-authority" }, { "path": "../../network/network-governance" },
-    { "path": "../../network/network-host-admission" },
+    { "path": "../../network/network-host-admission" }, { "path": "../../peer/peer-protocol" },
     { "path": "../../core/session" }, { "path": "../../core/agent" },
     { "path": "../../settings/settings" }, { "path": "../../settings/settings-file" },
     { "path": "../../typert/protocol" }, { "path": "../../typert/generator" }, { "path": "../../typert/registry" },

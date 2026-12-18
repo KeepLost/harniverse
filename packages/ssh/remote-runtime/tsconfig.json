@@ -15,6 +15,7 @@
     { "path": "../../settings/settings" },
     { "path": "../../util/home-paths" },
     { "path": "../../typert/protocol" },
-    { "path": "../../runtime-diagnostics/invariants" }
+    { "path": "../../runtime-diagnostics/invariants" },
+    { "path": "../../peer/peer-protocol" }
   ]
 }

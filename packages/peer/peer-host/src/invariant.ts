@@ -10,7 +10,8 @@ export const inject = ['invariants']
 /**
  * Asserts the coherence of emitted peer records: a `peer/paired` record is a
  * first-sighting (identical first/last seen timestamps, active, invitation-
- * admitted), and every emitted record carries a canonical instance id.
+ * admitted), a `peer/revoked` record is a revoked holder of a closed link, and
+ * every emitted record carries a canonical instance id.
  */
 const install: InvariantInstaller = (ctx: Context, fail: InvariantFailure): void => {
   ctx.on('peer/paired', (record: PeerRecord) => {
@@ -21,6 +22,11 @@ const install: InvariantInstaller = (ctx: Context, fail: InvariantFailure): void
   ctx.on('peer/removed', (record: PeerRecord) => {
     if (!canonical(record)) {
       fail(`peer/removed emitted a record without a canonical identity for ${record.instanceId}`)
+    }
+  })
+  ctx.on('peer/revoked', (record: PeerRecord) => {
+    if (!canonical(record) || record.status !== 'revoked' || record.link?.state !== 'closed') {
+      fail(`peer/revoked emitted a record that is not a revoked holder of a closed link for ${record.instanceId}`)
     }
   })
 }

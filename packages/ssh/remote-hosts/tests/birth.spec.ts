@@ -1,7 +1,7 @@
 /**
  * The birth path: `createChild` refuses before any side effect, then drives the account's host admission service through
- * the carrier in the order the sequence fixes — against the real registry, and against a root over the pure reducer that
- * answers on the surface the real authority does.
+ * the carrier in the order the sequence fixes — against the real registry, and against an authority over the pure
+ * reducer whose root port answers on the surface the real authority's does.
  */
 import { createPublicKey, generateKeyPairSync, randomUUID, verify } from 'node:crypto'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -12,7 +12,6 @@ import type { AuthorityStatus } from '@deepseek-ai/dsh-network-authority'
 import {
   applyNetworkCommand,
   commandDigest,
-  commandMessage,
   createNetwork,
   decisionMessage,
   reservationMessage,
@@ -20,7 +19,6 @@ import {
   signMessage,
   type HostReservation,
   type JoinRequest,
-  type NetworkCommand,
   type NetworkEnvelope,
   type NetworkId,
   type NetworkNodeId,
@@ -29,24 +27,35 @@ import {
   type NetworkState,
   type ReserveRequest,
   type ReservationTicket,
+  type RootPort,
   type SignedDecision,
 } from '@deepseek-ai/dsh-network-governance'
 import type { HostAccountId } from '@deepseek-ai/dsh-network-host-admission'
 import { HostRefused } from '@deepseek-ai/dsh-network-host-admission/boot'
 import { HostRegistry, type HostRegistryDependencies } from '../../../network/network-host-admission/src/registry.ts'
+import { readIdentityKey } from '@deepseek-ai/dsh-peer-protocol'
 import type { RemoteHostSshConnection, RemoteHostSshExecResult } from '@deepseek-ai/dsh-remote-hosts-ssh'
-import { afterEach, describe, expect, it } from 'vitest'
-import { attachmentOf, homeIdentityKey, rootPortOf, slotPortOf, type RootAuthority } from '../src/birth.ts'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { admissionHost, delegated } from '../../../network/network-governance/tests/harness.ts'
+import { attachmentOf, homeIdentityKey, rootOf, slotPortOf, type RootAuthority } from '../src/birth.ts'
 import { RemoteHosts } from '../src/index.ts'
 import { hostSlotCommand } from '../src/platform.ts'
 import type { CreateChildInput, HostRecord } from '../src/types.ts'
 import { RemoteHostRefused, remoteHostId } from '../src/validation.ts'
 import { fixture, fixturePlatform, hostInput } from './fixture.ts'
 
+// The shared key reader stands in for itself, wrapped so one test can make it fail the way a defect would.
+vi.mock('@deepseek-ai/dsh-peer-protocol', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@deepseek-ai/dsh-peer-protocol')>()
+  return { ...actual, readIdentityKey: vi.fn(actual.readIdentityKey) }
+})
+
 /** The verifier's clock for every host transaction and every root decision. */
 const NOW = 1_800_000_000_000
 /** A reservation deadline well after that clock. */
 const LATER = NOW + 3_600_000
+/** The origin a network's root serves its control channel on, as the authority reports it. */
+const CONTROL_ORIGIN = 'https://root.example:8443'
 /** The kernel account the child will run under: the one the host's SSH login already is. */
 const ACCOUNT = brandString<HostAccountId>('uid:9000')
 /** The canonical home the child will run under. */
@@ -122,35 +131,51 @@ function selfOf(standing: Standing, root: Identity, node: Identity): NetworkNode
   return root.nodeId
 }
 
-/** A root over the pure reducer, on the surface `rootOf` and `rootPortOf` read of the real authority. */
-function fakeRoot(state: NetworkState, root: Identity, init: { standing?: Standing; events?: string[] } = {}) {
+/** What a test varies in one fake authority: its standing, the identity it reports when it is a node, and the root's control origin. */
+interface AuthorityInit {
+  readonly standing?: Standing
+  readonly node?: Identity
+  readonly events?: string[]
+  readonly controlOrigin?: string
+}
+
+/** An authority over the pure reducer, on the surface `rootOf` reads and with a root port that answers as the real authority's does. */
+function fakeRoot(state: NetworkState, root: Identity, init: AuthorityInit = {}) {
   const standing = init.standing ?? 'root'
-  const node = identity()
+  const node = init.node ?? identity()
   const records = new Map<number, SignedDecision>()
   const envelopes: NetworkEnvelope[] = []
   const script: { beforeApply?: (envelope: NetworkEnvelope) => Promise<void> } = {}
-  const authority: RootAuthority = {
-    get self() { return selfOf(standing, root, node) },
-    get revision() { return revisionOf(state) },
-    view: () => ({
-      mode: modeOf(standing), revision: revisionOf(state), acks: [], offlineLeaseMaxMs: 0,
-      ...(standing === 'none' ? {} : { networkId: state.network.networkId, rootId: state.network.rootId }),
-    }),
-    apply: async ({ envelope }) => {
+  // The root's port: local commits at a root and the link at a node both reach the root's own verifier, which this is.
+  const port: RootPort = {
+    async apply(envelope) {
       init.events?.push('root:apply')
       envelopes.push(envelope)
       await script.beforeApply?.(envelope)
       const outcome = applyNetworkCommand(state, envelope, NOW)
-      if (!outcome.ok) return { ok: false as const, rejection: outcome.rejection }
+      if (!outcome.ok) return { ok: false, rejection: outcome.rejection }
       state = outcome.state
       const decision = sole(state.decisions.filter(record => record.opId === outcome.receipt.opId))
       const record = { decision, signature: signMessage(root.privateKeyPem, decisionMessage(decision)) }
       records.set(decision.revision, record)
-      return { ok: true as const, replayed: outcome.replayed, receipt: outcome.receipt }
+      return { ok: true, replayed: outcome.replayed, receipt: outcome.receipt, record }
     },
-    recordAt: revision => records.get(revision),
+    committed: opId => Promise.resolve([...records.values()].find(record => record.decision.opId === opId)),
   }
-  return { authority, envelopes, records, script, state: () => state }
+  const authority: RootAuthority = {
+    get governed() { return standing !== 'none' },
+    get self() { return selfOf(standing, root, node) },
+    get revision() { return revisionOf(state) },
+    view: () => ({
+      mode: modeOf(standing), revision: revisionOf(state), acks: [], offlineLeaseMaxMs: 0,
+      ...(standing === 'none' ? {} : {
+        networkId: state.network.networkId, rootId: state.network.rootId, rootKey: root.publicKey,
+        ...(init.controlOrigin === undefined ? {} : { controlOrigin: init.controlOrigin }),
+      }),
+    }),
+    rootPort: () => port,
+  }
+  return { authority, port, envelopes, records, script, state: () => state }
 }
 
 type HostStore = HostRegistryDependencies['store']
@@ -220,13 +245,16 @@ function hostSlot(registry: HostRegistry, events: string[]) {
   return { calls, answers, hooks, answer }
 }
 
-/** A fixture whose local composition binds a fake root over this home's identity and whose host answers `dsh host-slot`. */
-async function birth(init: { standing?: Standing; confined?: boolean; connect?: boolean } = {}) {
+/** A fixture whose local composition binds a fake authority over this home's identity and whose host answers `dsh host-slot`. */
+async function birth(init: { standing?: Standing; confined?: boolean; connect?: boolean; controlOrigin?: string } = {}) {
   const root = identity()
   const admission = identity()
   const events: string[] = []
-  const standing = init.standing === undefined ? {} : { standing: init.standing }
-  const network = fakeRoot(networkOf(root, admission), root, { ...standing, events })
+  const network = fakeRoot(networkOf(root, admission), root, {
+    ...(init.standing === undefined ? {} : { standing: init.standing }),
+    ...(init.controlOrigin === undefined ? {} : { controlOrigin: init.controlOrigin }),
+    events,
+  })
   const registry = hostService(admission, init)
   const slot = hostSlot(registry, events)
   const f = await fixture({ authority: network.authority, answer: slot.answer })
@@ -270,14 +298,14 @@ describe('what createChild refuses before anything reaches the host', () => {
     } finally { await f.cleanup() }
   }, 30_000)
 
-  it('refuses with NOT_ROOT while this home is no root that commits: no authority, none registered, a node, or read-only', async () => {
+  it('refuses with NOT_ROOT while no network is registered here or it serves reads only: no authority, none registered, or read-only', async () => {
     const bare = await fixture()
     try {
       const host = await bare.ctx.remoteHosts.upsert(hostInput)
       await expect((bare.ctx.remoteHosts as RemoteHosts).createChild(host.id, request())).rejects.toThrow('NOT_ROOT')
       expect(bare.observations.commands).toEqual([])
     } finally { await bare.cleanup() }
-    for (const standing of ['none', 'node', 'read-only'] as const) {
+    for (const standing of ['none', 'read-only'] as const) {
       const { f, host, events, hosts } = await birth({ standing, connect: false })
       try {
         await expect(hosts.createChild(host.id, request()), standing).rejects.toThrow('NOT_ROOT')
@@ -312,7 +340,7 @@ describe('what createChild refuses before anything reaches the host', () => {
   }, 30_000)
 })
 
-describe('a birth the root drives through the carrier', () => {
+describe('a birth the authority drives through the carrier', () => {
   it('reserves, commits against that reservation, and activates with the exact record, in that order', async () => {
     const { f, host, root, network, registry, slot, events, hosts } = await birth()
     try {
@@ -337,6 +365,8 @@ describe('a birth the root drives through the carrier', () => {
           canonicalHome: CHILD_HOME, freeExceptions: [],
         },
       })
+      // A root that published no control origin sends none: the host is told nothing about one.
+      expect(Object.keys((slot.calls[0]?.document as { request: Record<string, unknown> }).request)).not.toContain('controlOrigin')
       const ticket = envelope.reservation
       expect(ticket?.reservation.commandDigest).toBe(commandDigest(envelope.command))
       const record = network.records.get(1)
@@ -359,6 +389,71 @@ describe('a birth the root drives through the carrier', () => {
       })
       expect(account.join).toBeUndefined()
       expect(network.state().nodes.map(node => node.nodeId)).toEqual([root.nodeId, input.childId])
+    } finally { await f.cleanup() }
+  }, 60_000)
+
+  it('hands the root\'s control origin to the host with the reservation, and sends it in no command', async () => {
+    const { f, host, network, registry, slot, hosts } = await birth({ controlOrigin: CONTROL_ORIGIN })
+    try {
+      expect((await hosts.createChild(host.id, request())).kind).toBe('born')
+      const envelope = sole(network.envelopes)
+      expect(sole(slot.calls.filter(call => call.operation === 'reserve')).document).toMatchObject({ request: { controlOrigin: CONTROL_ORIGIN } })
+      // The origin is the host's to keep: neither the command nor the ticket the root verifies carries a trace of it.
+      expect(JSON.stringify(envelope)).not.toContain(CONTROL_ORIGIN)
+      // The activated slot carries it beside the root-signed decision, so the born identity can provision its control channel.
+      const { account } = await registry.view(ACCOUNT)
+      expect(account).toMatchObject({ placeholder: { controlOrigin: CONTROL_ORIGIN, admission: network.records.get(1) } })
+    } finally { await f.cleanup() }
+  }, 60_000)
+
+  it('lets a node parent birth through its authority\'s root port under its own identity, pinning the root\'s key', async () => {
+    // R with a born child A that holds a delegated rule to create children: this home is A, a node under R.
+    const standing = delegated()
+    const events: string[] = []
+    const network = fakeRoot(standing.state, standing.root, { standing: 'node', node: standing.a, events, controlOrigin: CONTROL_ORIGIN })
+    // The tree registered the governance harness's own host service for the account, so that service signs the reservation.
+    const registry = hostService(admissionHost())
+    const slot = hostSlot(registry, events)
+    const f = await fixture({ authority: network.authority, answer: slot.answer })
+    try {
+      await mkdir(join(f.local, 'peers'), { recursive: true })
+      await writeFile(join(f.local, 'peers', 'identity.pem'), standing.a.privateKeyPem)
+      const host = await f.ctx.remoteHosts.upsert({ ...hostInput, dshHome: f.remote,
+        secrets: { kind: 'password', password: 'ssh-secret' }, storeCredentials: true })
+      await f.ctx.remoteHosts.connect({ id: host.id })
+      const input = request({ basis: standing.ruleId })
+      const result = await (f.ctx.remoteHosts as RemoteHosts).createChild(host.id, input)
+      expect(result).toMatchObject({ kind: 'born' })
+      // The slot is taken, the command goes through the root port, and the slot is activated, in that order.
+      expect(events).toEqual(['slot:reserve', 'root:apply', 'slot:activate'])
+      const envelope = sole(network.envelopes)
+      // The parent is this node under its own key; the network facts, the root's pinned key among them, come from the
+      // authority's view.
+      expect(envelope.command).toMatchObject({
+        networkId: standing.state.network.networkId, audience: standing.state.network.networkId, actorId: standing.a.nodeId,
+        expectedRevision: revisionOf(standing.state),
+        operation: { parent: standing.a.nodeId, child: input.childId, basis: standing.ruleId },
+      })
+      expect(sole(slot.calls.filter(call => call.operation === 'reserve')).document).toEqual({
+        account: ACCOUNT,
+        request: {
+          networkId: standing.state.network.networkId, rootId: standing.root.nodeId, opId: envelope.command.opId,
+          actorId: standing.a.nodeId,
+          parentKey: standing.a.publicKey, rootKey: standing.root.publicKey, commandDigest: commandDigest(envelope.command),
+          childId: input.childId, childKey: input.childKey, canonicalHome: CHILD_HOME, freeExceptions: [], controlOrigin: CONTROL_ORIGIN,
+        },
+      })
+      const record = network.records.get(revisionOf(network.state()))
+      const activations = slot.calls.filter(call => call.operation === 'activate').map(call => call.document)
+      expect(activations).toEqual([{ ticket: envelope.reservation, decision: record }])
+      const { account } = await registry.view(ACCOUNT)
+      expect(account).toMatchObject({
+        placeholder: {
+          parentId: standing.a.nodeId, parentKey: standing.a.publicKey, rootKey: standing.root.publicKey,
+          controlOrigin: CONTROL_ORIGIN, admission: record,
+        },
+      })
+      expect(network.state().nodes.map(node => node.nodeId)).toEqual([standing.root.nodeId, standing.a.nodeId, input.childId])
     } finally { await f.cleanup() }
   }, 60_000)
 
@@ -555,55 +650,6 @@ describe('the slot port over the carrier', () => {
   })
 })
 
-/**
- * A root's `op.abort` command, signed against the state's revision unless a test names an older one: it needs no
- * reservation, so it isolates the root port from the slot.
- */
-function abort(state: NetworkState, root: Identity, init: { expectedRevision?: number } = {}): NetworkEnvelope {
-  const networkId = state.network.networkId
-  const command: NetworkCommand = {
-    v: 1, networkId, opId: brandString<NetworkOpId>(randomUUID()), expectedRevision: init.expectedRevision ?? revisionOf(state),
-    actorId: root.nodeId, audience: networkId, initiation: { entry: 'caller' }, operation: { type: 'op.abort', reason: 'sealed by the test' },
-  }
-  return { command, proof: { signature: signMessage(root.privateKeyPem, commandMessage(command)) } }
-}
-
-describe('the root port over the authority', () => {
-  it('answers a commit with the record under its revision, a replay as one, and a refusal as it came', async () => {
-    const root = identity()
-    const fake = fakeRoot(networkOf(root, identity()), root)
-    const port = rootPortOf(fake.authority)
-    const envelope = abort(fake.state(), root)
-    expect(await port.apply(envelope)).toEqual({
-      ok: true, replayed: false, receipt: { opId: envelope.command.opId, revision: 1, affectedIds: [envelope.command.opId] },
-      record: fake.records.get(1),
-    })
-    expect(await port.apply(envelope)).toMatchObject({ ok: true, replayed: true, record: fake.records.get(1) })
-    const stale = await port.apply(abort(fake.state(), root, { expectedRevision: 0 }))
-    expect(stale).toMatchObject({ ok: false, rejection: { reason: 'STALE_REVISION', observedRevision: 1 } })
-  })
-
-  it('reads the record committed under one operation id and answers none where nothing did', async () => {
-    const root = identity()
-    const fake = fakeRoot(networkOf(root, identity()), root)
-    const port = rootPortOf(fake.authority)
-    expect(await port.committed(OPERATION)).toBeUndefined()
-    const envelope = abort(fake.state(), root)
-    await port.apply(envelope)
-    expect(await port.committed(envelope.command.opId)).toBe(fake.records.get(1))
-    expect(await port.committed(OPERATION)).toBeUndefined()
-  })
-
-  it('rejects a commit whose record the authority does not hold, and reads none from an authority without records', async () => {
-    const root = identity()
-    const fake = fakeRoot(networkOf(root, identity()), root)
-    const authority: RootAuthority = { ...fake.authority, get revision() { return revisionOf(fake.state()) }, recordAt: () => undefined }
-    const port = rootPortOf(authority)
-    await expect(port.apply(abort(fake.state(), root))).rejects.toThrow('remote-hosts: the authority answered')
-    expect(await port.committed(fake.state().decisions[0]?.opId ?? OPERATION)).toBeUndefined()
-  })
-})
-
 describe('what the birth path reads and runs', () => {
   it('reads the home and the release an attached session carries, and refuses a session that lacks either', () => {
     expect(attachmentOf({ home: HOME, release: RELEASE })).toEqual({ home: HOME, release: RELEASE })
@@ -612,9 +658,44 @@ describe('what the birth path reads and runs', () => {
     }
   })
 
-  it('reads the home\'s EC identity key and refuses a home without a usable one', async () => {
+  it('reads the network from a governed authority for a root and a node alike, and refuses one that names no network, root, root key, or identity of its own', () => {
+    const root = identity()
+    const node = identity()
+    const full = fakeRoot(networkOf(root, identity()), root, { controlOrigin: CONTROL_ORIGIN })
+    // A root: its own identity is the root, and the root's key is its own.
+    expect(rootOf(full.authority)).toEqual({
+      authority: full.authority, networkId: full.state().network.networkId, rootId: root.nodeId, rootKey: root.publicKey,
+      parentId: root.nodeId, controlOrigin: CONTROL_ORIGIN,
+    })
+    // A node: the root and its key come from the view, and the parent is the node itself; no origin reported, no member.
+    const asNode = fakeRoot(networkOf(root, identity()), root, { standing: 'node', node })
+    expect(rootOf(asNode.authority)).toEqual({
+      authority: asNode.authority, networkId: asNode.state().network.networkId, rootId: root.nodeId, rootKey: root.publicKey,
+      parentId: node.nodeId,
+    })
+    // One fact withheld at a time: an authority that reports none of its own identity, network, root, or the root's key.
+    const { networkId: _networkId, ...noNetwork } = full.authority.view()
+    const { rootId: _rootId, ...noRoot } = full.authority.view()
+    const { rootKey: _rootKey, ...noKey } = full.authority.view()
+    const blinded: readonly [string, RootAuthority][] = [
+      ['self', { ...full.authority, self: undefined }],
+      ['networkId', { ...full.authority, view: () => noNetwork }],
+      ['rootId', { ...full.authority, view: () => noRoot }],
+      ['rootKey', { ...full.authority, view: () => noKey }],
+    ]
+    for (const [withheld, authority] of blinded) {
+      expect(() => rootOf(authority), withheld).toThrow('NOT_ROOT')
+    }
+    expect(() => rootOf(undefined)).toThrow('NOT_ROOT')
+    for (const standing of ['none', 'read-only'] as const) {
+      expect(() => rootOf(fakeRoot(networkOf(root, identity()), root, { standing }).authority), standing).toThrow('NOT_ROOT')
+    }
+  })
+
+  it('reads the home\'s EC identity key with the shared reader and refuses a home without a usable one', async () => {
     const home = await mkdtemp(join(tmpdir(), 'remote-hosts-identity-'))
     directories.push(home)
+    // No key file, a key file that is no PEM, one that holds no EC key, and one the reader cannot read at all.
     await expect(homeIdentityKey(home)).rejects.toThrow('IDENTITY_UNAVAILABLE')
     await mkdir(join(home, 'peers'), { recursive: true })
     const file = join(home, 'peers', 'identity.pem')
@@ -622,11 +703,22 @@ describe('what the birth path reads and runs', () => {
     await expect(homeIdentityKey(home)).rejects.toThrow('IDENTITY_UNAVAILABLE')
     await writeFile(file, generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }))
     await expect(homeIdentityKey(home)).rejects.toThrow('IDENTITY_UNAVAILABLE')
+    await rm(file)
+    await mkdir(file)
+    await expect(homeIdentityKey(home)).rejects.toThrow('IDENTITY_UNAVAILABLE')
+    await rm(file, { recursive: true })
+    // The home is never given a key: nothing above left one behind.
+    expect(await readIdentityKey(home)).toBeUndefined()
     await writeFile(file, ROOT.privateKeyPem)
     const key = await homeIdentityKey(home)
     expect(key.publicKey).toBe(ROOT.publicKey)
     expect(verify('sha256', Buffer.from('a message'), { key: createPublicKey(ROOT.privateKeyPem), dsaEncoding: 'ieee-p1363' },
       Buffer.from(await key.sign('a message'), 'base64url'))).toBe(true)
+    // A failure that is not the reader's own refusal is no verdict on the home: it propagates for the caller to see.
+    vi.mocked(readIdentityKey).mockRejectedValueOnce(new Error('a defect inside the reader'))
+    await expect(homeIdentityKey(home)).rejects.toThrow('a defect inside the reader')
+    vi.mocked(readIdentityKey).mockRestore()
+    expect((await homeIdentityKey(home)).publicKey).toBe(ROOT.publicKey)
   })
 
   it('runs the deployed `dsh` of the verified release under its own Node, quoting every path and naming only the operation', () => {

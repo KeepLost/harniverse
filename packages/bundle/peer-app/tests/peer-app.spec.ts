@@ -20,7 +20,7 @@ import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
 import * as StorageJson from '@deepseek-ai/dsh-storage-json'
 import PeerOutboxService from '@deepseek-ai/dsh-peer-outbox'
 import { createAuthenticationClientGrant, issueEnrollmentInvitation } from '@deepseek-ai/dsh-authentication-local'
-import { ensureInstanceIdentity, readInstanceIdentity } from '@deepseek-ai/dsh-peer-protocol'
+import { PeerError, ensureInstanceIdentity, readInstanceIdentity } from '@deepseek-ai/dsh-peer-protocol'
 import type { InstanceIdentity } from '@deepseek-ai/dsh-peer-protocol'
 import * as PeerHost from '@deepseek-ai/dsh-peer-host'
 import { apply as applyRunner } from '../src/index.ts'
@@ -30,12 +30,20 @@ import type { RemoteHostSshProvider } from '@deepseek-ai/dsh-remote-hosts-ssh'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 import type { PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import * as yaml from 'js-yaml'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
+
+/** The durable close the `revoke` verb delegates to; scripted, so the verb is proven apart from the peer host's own suite. */
+const { revokeStoredPeer } = vi.hoisted(() => ({ revokeStoredPeer: vi.fn() }))
+vi.mock('@deepseek-ai/dsh-peer-host/store', async importOriginal => ({
+  ...await importOriginal<typeof import('@deepseek-ai/dsh-peer-host/store')>(),
+  revokeStoredPeer,
+}))
 
 const directories: string[] = []
 const contexts: Context[] = []
 
 afterEach(async () => {
+  revokeStoredPeer.mockReset()
   cmdlineInternals.stdout = process.stdout
   cmdlineInternals.stderr = process.stderr
   runnerInternals.stdout = process.stdout
@@ -77,9 +85,15 @@ const shippedModules: Record<string, object> = {
  * Boot one entry tree through the Loader over an empty root and run one command line to exit.
  * The home is published the way app boot publishes it — the `dshHomePath` expression service and
  * `$DSH_HOME` — so the shipped rows resolve against `dshHome` for exactly this invocation.
+ * @param args - the command line to run.
+ * @param tree - the Loader entry tree, with its patch layers.
+ * @param modules - the modules the tree's rows resolve to, keyed by bare name.
+ * @param dshHome - the home this invocation runs under.
+ * @param services - optional services a composition would mount, published on the root before the tree loads.
  */
 async function boot(
   args: string[], tree: { root: string; patches?: PatchOptions[] }, modules: Record<string, object>, dshHome: string,
+  services: Record<string, unknown> = {},
 ): Promise<InvocationResult> {
   let out = ''
   let err = ''
@@ -96,6 +110,7 @@ async function boot(
     contexts.push(ctx)
     ctx.baseUrl = pathToFileURL(dirname(tree.root)).href + '/'
     ctx.provide('dshHomePath', dshHomePath)
+    for (const [name, service] of Object.entries(services)) ctx.provide(name, service as never)
     await ctx.plugin(Loader)
     ctx.loader.builtins.include = Include
     ctx.loader.internal = { version: 'v2', async import(specifier: string) {
@@ -116,15 +131,18 @@ async function boot(
 
 /**
  * Run one command line through the shipped composition on an empty tree, as `dsh peer` mounts it.
+ * @param args - the command line to run.
+ * @param dshHome - the home this invocation runs under.
  * @param stubs - shipped modules a test replaces, keyed by the bare name of the row they stand in for.
+ * @param services - optional services a composition would mount, published before the tree loads.
  */
 async function invoke(
-  args: string[], dshHome: string, stubs: Record<string, object> = {},
+  args: string[], dshHome: string, stubs: Record<string, object> = {}, services: Record<string, unknown> = {},
 ): Promise<InvocationResult> {
   const root = join(await temporary('dsh-peer-app-loader-'), 'cordis.yml')
   await writeFile(root, '[]\n')
   // Fresh copies per invocation: the include keeps insert rows by reference.
-  return boot(args, { root, patches: structuredClone(await shippedPatch()) }, { ...shippedModules, ...stubs }, dshHome)
+  return boot(args, { root, patches: structuredClone(await shippedPatch()) }, { ...shippedModules, ...stubs }, dshHome, services)
 }
 
 /** One freshly issued invitation payload against a bootstrapped target. */
@@ -589,6 +607,42 @@ it('rejects unknown ids on remove and forget, and removes a grant-less record', 
   }] }))
   const grantless = await invoke(['remove', craftedIdentity.instanceId], target.home)
   expect(grantless.code).toBe(0)
+})
+
+it('revokes one paired peer: tombstones its link through the durable close, and reports it to a governed root best effort', async () => {
+  const home = await temporary('peer-app-revoke-')
+  const id = '3f2a8f9e-1111-4222-8333-444455556666'
+  const linkId = '44444444-4444-4444-8444-444444444444'
+  revokeStoredPeer.mockResolvedValue({ instanceId: id, status: 'revoked', link: { linkId, state: 'closed' } })
+  // Without a composed authority nothing is submitted: the durable close is the whole verb, and the verb writes no store itself.
+  const plain = await invoke(['revoke', id], home)
+  expect(plain).toMatchObject({ code: 0, err: '' })
+  expect(plain.out).toBe(`revoked\t${id}\t${linkId}\n`)
+  expect(revokeStoredPeer).toHaveBeenLastCalledWith(home, id, expect.any(Date))
+  await expect(readFile(join(home, 'peers.json'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+  // A governed home reports the closed link to its root once.
+  const command = vi.fn(async () => ({}))
+  const governed = await invoke(['revoke', id], home, {}, { networkAuthority: { governed: true, command } })
+  expect(governed).toMatchObject({ code: 0, err: '' })
+  expect(command.mock.calls).toEqual([[{ type: 'peer.close', linkId, reason: 'revoked by the accepting endpoint' }]])
+  // A root that refuses or cannot be reached changes nothing: the close already stands in this home.
+  command.mockRejectedValueOnce(new Error('root unreachable'))
+  const unheard = await invoke(['revoke', id], home, {}, { networkAuthority: { governed: true, command } })
+  expect(unheard).toMatchObject({ code: 0, err: '' })
+  expect(unheard.out).toBe(`revoked\t${id}\t${linkId}\n`)
+  // A composed authority that governs no network reports nothing.
+  const idle = vi.fn(async () => ({}))
+  await invoke(['revoke', id], home, {}, { networkAuthority: { governed: false, command: idle } })
+  expect(idle).not.toHaveBeenCalled()
+  // The durable close's own refusals are the verb's.
+  revokeStoredPeer.mockRejectedValueOnce(new PeerError('PEER_LINK_CLOSED'))
+  const closed = await invoke(['revoke', id], home)
+  expect(closed.code).toBe(1)
+  expect(closed.err).toContain('PEER_LINK_CLOSED')
+  revokeStoredPeer.mockRejectedValueOnce(new PeerError('RECORD_NOT_FOUND'))
+  const missing = await invoke(['revoke', '99999999-1111-4222-8333-999999999999'], home)
+  expect(missing.code).toBe(1)
+  expect(missing.err).toContain('RECORD_NOT_FOUND')
 })
 
 it('covers the direct runner paths for missing fields and default lifetimes', async () => {

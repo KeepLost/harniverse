@@ -18,7 +18,8 @@
 
 - 只接受 `http:` 和 `https:` URL；拒绝 URL 中的凭据（`WEB_BLOCKED_URL`）以及过长／格式错误的 URL（`WEB_INVALID_URL`）。
 - 拒绝字面量或 DNS 解析得到的非公共 IPv4／IPv6 地址，包括 loopback、私有、link-local、保留、multicast、metadata 和 IPv4-mapped IPv6 地址；除非运营者的 `no_proxy` 旁路名单显式点名了该目的地（主机、IP 或 IPv4 CIDR 网段）——这是运营者的豁免，直连钉死路径保持不变、仅放行被点名的私有范围。DNS 错误、空答案、无效答案以及公共／非公共混合答案依旧 fail closed。
-- 在每次请求前解析主机名，并把 socket 直接连接到已验证的地址，同时保留 URL 主机名作为 HTTP `Host` 标头和 HTTPS TLS server name。当进程级出站代理策略让该 URL 走代理时，该跳改走策略的共享隧道且不做本地地址解析——由代理解析源站——回环与旁路名单中的 URL 仍走固定的直连路径。
+- 在每次请求前解析主机名，并把 socket 直接连接到已验证的地址，同时保留 URL 主机名作为 HTTP `Host` 标头和 HTTPS TLS server name。当进程级出站代理策略让该 URL 走代理时，该跳改走策略的共享隧道且不做本地地址解析——由代理解析源站——回环与旁路名单中的 URL 仍走固定的直连路径。两条路径都经由 `dsh-http-proxy` 受门控的传输发送。
+- 每一跳之前询问进程的出站策略，与 `dsh-http-proxy` 对其每条传输的门控一致：被拒绝的跳从不连接，并以 `WEB_PROVIDER_ERROR` 失败，其 `cause` 为策略的 `OutboundDeniedError`；放行所授予的 header 随该跳同行。未设置策略时不询问任何东西。
 - 强制执行 URL 最大长度、响应字节上限（`WEB_FETCH_TOO_LARGE`）、解码主体字符上限、超时（`WEB_FETCH_TIMEOUT`）以及有界的重定向预算。
 - 把调用方的中止信号（`WEB_ABORTED`）传播到网络请求与流式读取。
 - 跟随 HTTP 重定向（包括跨源——请求是匿名的，没有可转发的凭证），不超过 `maxRedirects` 跳数预算；每一跳都重新执行完整的 URL 卫生与公共地址验证，超预算时报 `WEB_REDIRECT_BLOCKED`，抓取结果如实报告最终落地的 URL。

@@ -53,6 +53,16 @@ export class PeerStreamTokens {
     this.pending.delete(streamToken)
     return entry.expiresAt > now ? entry.instanceId : undefined
   }
+
+  /**
+   * Drop every outstanding token of one peer; none of them redeems afterwards.
+   * @param instanceId - the peer whose streams end.
+   */
+  revoke(instanceId: PeerInstanceId): void {
+    for (const [token, entry] of this.pending) {
+      if (entry.instanceId === instanceId) this.pending.delete(token)
+    }
+  }
 }
 
 /** Replay guard for request-proof nonces: first use wins, replays inside the skew window reject. */

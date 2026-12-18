@@ -84,6 +84,9 @@ function proposalOf(operation: AdmissionOperation): CanonicalValue {
     case 'admission.readmit': {
       return { type: operation.type, admissionId: operation.admissionId, edgeId: operation.edgeId, basis: operation.basis }
     }
+    case 'peer.open': {
+      return { type: operation.type, linkId: operation.linkId, left: operation.left, right: operation.right, basis: operation.basis }
+    }
   }
 }
 

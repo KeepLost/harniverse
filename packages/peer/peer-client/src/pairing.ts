@@ -1,18 +1,22 @@
-/** Pairing orchestration: enroll, redeem the invitation, exchange, and verify `peer/hello`. */
+/** Pairing orchestration: enroll, redeem the invitation, exchange, and verify `peer/hello` with its link proposal. */
 
 import { createRequire } from 'node:module'
 import { GrantAccess } from '@deepseek-ai/dsh-sdk-client'
 import {
   PEER_ENROLLMENT_KIND,
   PeerError,
+  acceptPeerLink,
   ensureInstanceIdentity,
+  newPeerLinkId,
   peerGrantName,
+  verifyPeerLinkConsent,
 } from '@deepseek-ai/dsh-peer-protocol'
-import type { PeerAdmission, PeerErrorReason, PeerInvitePayload, PeerInstanceId, PeerTarget } from '@deepseek-ai/dsh-peer-protocol'
+import type { PeerAdmission, PeerErrorReason, PeerHello, PeerInstanceId, PeerInvitePayload, PeerLink, PeerLinkConsent, PeerLinkProposal, PeerTarget } from '@deepseek-ai/dsh-peer-protocol'
+import { peerCallGateFor } from './gate.ts'
 import { ensurePeerIdentityKey } from './keys.ts'
-import { provenHello, validatePeerHello } from './remote.ts'
+import { provenHello, validatePeerHello, type ProvenHello } from './remote.ts'
 import { pinnedFetchFor } from './transport.ts'
-import { findPeerTarget, readPeerTargets, writePeerTargets } from './targets.ts'
+import { closePeerTargetLink, findPeerTarget, readPeerTargets, writePeerTargets } from './targets.ts'
 import type { PeerPairingResult } from './types.ts'
 
 const { version: CLIENT_VERSION } = createRequire(import.meta.url)('../package.json') as { version: string }
@@ -63,6 +67,8 @@ interface HelloRun {
   tlsFingerprint?: string
   /** Declared admission channel of a first hello; absent means the invitation token. */
   pairedVia?: Extract<PeerAdmission, 'coordinator'>
+  /** The target's owner invited this pairing: a stored closed link is then replaced by a new link both endpoints sign. */
+  invited: boolean
 }
 
 /** Inputs of one pairing run; the caller owns transport establishment. */
@@ -130,6 +136,7 @@ export async function pairWithPeer(options: PairOptions): Promise<PeerPairingRes
     // The invitation's origin stays the recorded endpoint even when this run dialed a tunnel to reach it.
     endpointOrigin: invite.endpoint.origin,
     ...(invite.tlsFingerprint !== undefined && { tlsFingerprint: invite.tlsFingerprint }),
+    invited: true,
   })
 }
 
@@ -150,30 +157,58 @@ export async function pairWithGrant(options: AdmitOptions): Promise<PeerPairingR
     endpointOrigin: options.origin,
     fetch: bounded(pinnedFetchFor(undefined, options.origin,
       options.fetch ?? ((input, init) => globalThis.fetch(input, init))), options.timeoutMs ?? 30_000),
+    invited: false,
   })
 }
 
 /**
  * Run one challenge/hello exchange and persist the confirmed target record.
+ * The link follows the hello handshake: a stored link resumes under its own id with a fresh consent of this end, a governed
+ * home without one mints the link it proposes, and every other hello is legacy. A new link is handed to the home's gate
+ * once it is stored.
  * @param run - Grant, identity, transport, and limits of the exchange.
  * @returns the verified readback, Grant id, and persisted target record.
- * @throws a {@link PeerError} with `IDENTITY_MISMATCH` when the readback names another instance.
+ * @throws a {@link PeerError} with `IDENTITY_MISMATCH` when the readback names another instance; with `PEER_LINK_CLOSED`
+ *   when the stored link is closed; with `HELLO_REJECTED` when the target does not countersign a proposed link.
  */
 async function helloAndRecord(run: HelloRun): Promise<PeerPairingResult> {
   const { home, origin, grantId } = run
   const identity = await ensureInstanceIdentity(home)
   const key = await ensurePeerIdentityKey(home)
+  const targets = await readPeerTargets(home)
+  const stored = run.instanceId === undefined ? undefined : findPeerTarget(targets, run.instanceId)
+  const storedLink = stored?.link
+  // An owner-invited pairing of a revoked link proposes a new link both endpoints sign again; nothing else reopens one.
+  if (storedLink?.state === 'closed' && !run.invited) throw new PeerError('PEER_LINK_CLOSED')
   const access = new GrantAccess({ origin, grantId,
     signChallenge: payload => key.signChallenge(payload), fetch: run.fetch })
-  const hello = validatePeerHello(await provenHello(access, origin, {
-    instanceId: identity.instanceId,
-    displayName: identity.displayName,
-    platform: identity.platform,
-    arch: identity.arch,
-    version: CLIENT_VERSION,
-  }, key, run.pairedVia))
+  let exchange: ProvenHello
+  try {
+    exchange = await provenHello(access, origin, {
+      instanceId: identity.instanceId,
+      displayName: identity.displayName,
+      platform: identity.platform,
+      arch: identity.arch,
+      version: CLIENT_VERSION,
+    }, key, {
+      ...(run.pairedVia === undefined ? {} : { pairedVia: run.pairedVia }),
+      ...(run.instanceId === undefined ? {} : { link: { targetInstanceId: run.instanceId, ...linkIdOf(home, stored, run.invited) } }),
+    })
+  } catch (error) {
+    if (!(error instanceof PeerError) || error.reason !== 'PEER_LINK_CLOSED' || storedLink?.state !== 'open') throw error
+    try {
+      // The accepting endpoint closed the link this end still held open; its refusal is the only notice there is.
+      await closePeerTargetLink(home, stored.targetInstanceId, storedLink.right, new Date())
+    } catch {
+      // The stored link then stays as it is: the refusal itself already keeps every later call from being sent.
+    }
+    throw error
+  }
+  const { readback, proposal } = exchange
+  const hello = validatePeerHello(readback)
   if (run.instanceId !== undefined && hello.instanceId !== run.instanceId) throw new PeerError('IDENTITY_MISMATCH')
 
+  const established = linkOf(identity.instanceId, hello, proposal)
   const target: PeerTarget = {
     targetInstanceId: hello.instanceId,
     // An invitation pairing records the name the target reports now; a Grant-admitted pairing records the name its provisioner chose.
@@ -185,9 +220,61 @@ async function helloAndRecord(run: HelloRun): Promise<PeerPairingResult> {
     ...(run.tlsFingerprint === undefined ? {} : { tlsFingerprint: run.tlsFingerprint }),
     status: 'active',
     addedAt: run.addedAt,
+    ...(established === undefined ? {} : { link: established.link }),
   }
-  await writePeerTargets(home, [...(await readPeerTargets(home)).filter(entry => entry.targetInstanceId !== hello.instanceId), target])
+  await writePeerTargets(home, [...targets.filter(entry => entry.targetInstanceId !== hello.instanceId), target])
+  if (established !== undefined && stored?.link?.linkId !== established.link.linkId) {
+    try {
+      await peerCallGateFor(home)?.linkOpened?.(established.link, established.counter)
+    } catch {
+      // The link is durable on both sides; only its registration at the root failed, which the gate records itself.
+    }
+  }
   return { hello, grantId, target }
+}
+
+/**
+ * Decide which link id one hello proposes.
+ * @param home - the initiating Harness home, whose gate decides whether a link is required.
+ * @param stored - the target record already stored for the instance the hello expects, when it holds one.
+ * @param invited - whether the target's owner invited this pairing, the only way a closed link is replaced.
+ * @returns the stored open link's own id, a minted id for an invited replacement or a governed home that holds none,
+ *   or no id for a legacy hello.
+ */
+function linkIdOf(home: string, stored: PeerTarget | undefined, invited: boolean): { readonly linkId?: string } {
+  if (stored?.link !== undefined) return stored.link.state === 'open' ? { linkId: stored.link.linkId } : invited ? { linkId: newPeerLinkId() } : {}
+  return peerCallGateFor(home)?.linkRequired === true ? { linkId: newPeerLinkId() } : {}
+}
+
+/**
+ * Complete the link the accepted hello proposed, verifying the target's countersignature against the proposed link id,
+ * the expected instance, and the same endpoints.
+ * @param self - this endpoint, the one that proposed.
+ * @param hello - the validated readback naming the accepting endpoint.
+ * @param proposal - the link proposal the accepted hello carried.
+ * @returns the open link both endpoints consented to, beside the target's countersignature; `undefined` for a legacy hello.
+ * @throws a {@link PeerError} with `HELLO_REJECTED` when the readback countersigns nothing or anything but the proposal.
+ */
+function linkOf(
+  self: PeerInstanceId,
+  hello: PeerHello,
+  proposal: PeerLinkProposal | undefined,
+): { readonly link: PeerLink; readonly counter: PeerLinkConsent } | undefined {
+  if (proposal === undefined) return undefined
+  let counter: PeerLinkConsent
+  try {
+    counter = verifyPeerLinkConsent(hello.link, {
+      linkId: proposal.linkId, left: self, right: hello.instanceId, instanceId: hello.instanceId,
+    }, Date.now())
+  } catch {
+    // A missing, malformed, foreign, or stale countersignature is the only throw this catches; nothing of it is stored.
+    throw new PeerError('HELLO_REJECTED', 'the target did not countersign the proposed link')
+  }
+  return {
+    link: acceptPeerLink(proposal.linkId,
+      { instanceId: self, consent: proposal.consent }, { instanceId: hello.instanceId, consent: counter }, new Date()),
+    counter,
+  }
 }
 
 /** Post one JSON body and decode a JSON response, mapping rejection statuses to one closed reason.

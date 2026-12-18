@@ -1,4 +1,4 @@
-/** Pairing against a real Loader-composed serving stack over loopback HTTP. */
+/** Pairing against a real Loader-composed serving stack, and the link handshake against a scripted accepting endpoint. */
 
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
@@ -16,24 +16,45 @@ import {
 import {
   PEER_CAPABILITY,
   PeerError,
+  acceptPeerLink,
+  closePeerLink,
   encodePeerInvite,
   ensureInstanceIdentity,
+  newPeerLinkId,
   peerGrantName,
   peerInstanceId,
+  verifyPeerLinkConsent,
 } from '@deepseek-ai/dsh-peer-protocol'
-import type { PeerInvitePayload, PeerRecord } from '@deepseek-ai/dsh-peer-protocol'
+import type { PeerInvitePayload, PeerInstanceId, PeerLink, PeerRecord, PeerTarget } from '@deepseek-ai/dsh-peer-protocol'
 import * as PeerHost from '@deepseek-ai/dsh-peer-host'
-import { ensurePeerIdentityKey, pairWithGrant, pairWithPeer, readPeerTargets } from '../src/index.ts'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import {
+  ensurePeerIdentityKey,
+  installPeerCallGate,
+  pairWithGrant,
+  pairWithPeer,
+  peerIdentityKeyPath,
+  readPeerTargets,
+  runPeerSurface,
+  writePeerTargets,
+} from '../src/index.ts'
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { generateKeyPairSync } from 'node:crypto'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
+import { LinkTarget, UUID, consentOf, linkBetween } from './links.ts'
+import type { Countersign } from './links.ts'
 
 const directories: string[] = []
 const contexts: Context[] = []
+/** Scripted accepting endpoints, stopped with the suite. */
+const linkTargets: LinkTarget[] = []
+/** Gate installations, removed with the suite. */
+const disposers: Array<() => void> = []
 afterEach(async () => {
+  while (disposers.length) disposers.pop()!()
+  await Promise.all(linkTargets.splice(0).map(target => target.stop()))
   while (contexts.length) await contexts.pop()!.fiber.dispose()
   await Promise.all(directories.splice(0).map(path => rm(path, { recursive: true, force: true })))
 })
@@ -49,10 +70,15 @@ interface Serving {
   home: string
   identity: Awaited<ReturnType<typeof ensureInstanceIdentity>>
   invite: () => Promise<PeerInvitePayload>
+  /** Revoke one paired peer from the accepting side, as its owner does. */
+  revoke: (instanceId: PeerInstanceId) => Promise<PeerRecord>
 }
 
-/** Boot the accepting stack — authentication, web server, gateway, connection, peer-host — through the Loader. */
-async function serving(): Promise<Serving> {
+/**
+ * Boot the accepting stack — authentication, web server, gateway, connection, peer-host — through the Loader.
+ * A stack booted with `requireLink` admits a peer only over an open link.
+ */
+async function serving(options: { requireLink?: boolean } = {}): Promise<Serving> {
   const home = await temporary('peer-target-')
   const identity = await ensureInstanceIdentity(home)
   const ctx = new Context()
@@ -62,7 +88,7 @@ async function serving(): Promise<Serving> {
   await writeFile(config, JSON.stringify([
     { id: 'authentication', name: 'authentication', config: { dshHome: home, watch: false } },
     { id: 'webserver', name: 'webserver', inject: ['authentication'], config: { host: '127.0.0.1', port: 0 } },
-    { id: 'peer-host', name: 'peer-host', config: { dshHome: home } },
+    { id: 'peer-host', name: 'peer-host', config: { dshHome: home, requireLink: options.requireLink === true } },
     { id: 'typert', name: 'typert' },
     { id: 'gateway', name: 'gateway' },
     { id: 'connection', name: 'connection' },
@@ -96,7 +122,10 @@ async function serving(): Promise<Serving> {
       token: invitation.token,
     }
   }
-  return { origin, home, identity, invite }
+  return {
+    origin, home, identity, invite,
+    revoke: async instanceId => await ctx.peerHost.revokePeer(instanceId),
+  }
 }
 
 it('pairs an initiator with a real serving target end to end', async () => {
@@ -411,4 +440,279 @@ it('records a pinned target through a completed HTTPS pairing', async () => {
   expect(result.target.tlsFingerprint).toBe(pin)
   expect(result.target.endpoint?.origin).toBe(origin)
   expect(result.grantId).toBe('grant-9')
+})
+
+/** Identity of the scripted accepting endpoint every link handshake below pairs with. */
+const LINK_TARGET = peerInstanceId('5b1d6c2e-7777-4888-9999-aaaabbbbcccc')
+
+/** Another instance a countersignature may wrongly name. */
+const OTHER_INSTANCE = peerInstanceId('99999999-1111-4222-8333-444455556666')
+
+/** Boot one scripted accepting endpoint and return it beside an invitation to it. */
+async function linkServing(): Promise<{ target: LinkTarget; origin: string; invite: PeerInvitePayload }> {
+  const target = new LinkTarget(LINK_TARGET)
+  linkTargets.push(target)
+  const origin = await target.start()
+  return {
+    target, origin,
+    invite: { version: 1, instanceId: LINK_TARGET, displayName: 'Link target', endpoint: { origin }, token: `dshi1_${'A'.repeat(27)}` },
+  }
+}
+
+/** Store the record of an earlier pairing with the scripted endpoint, carrying `link` when it holds one. */
+async function storedTarget(home: string, origin: string, link?: PeerLink): Promise<PeerTarget> {
+  const identity = await ensureInstanceIdentity(home)
+  const target: PeerTarget = {
+    targetInstanceId: LINK_TARGET, displayName: 'Link target', endpoint: { origin }, transport: { kind: 'direct' },
+    grantName: peerGrantName(identity.instanceId), grantId: 'grant-link', status: 'active', addedAt: '2026-12-01T00:00:00.000Z',
+    ...(link === undefined ? {} : { link }),
+  }
+  await writePeerTargets(home, [target])
+  return target
+}
+
+it('leaves a legacy pairing untouched: no link is proposed, returned, or stored', async () => {
+  const far = await linkServing()
+  const home = await temporary('peer-legacy-')
+  const legacy = await pairWithPeer({ invite: far.invite, home, origin: far.origin })
+  expect(Object.keys(far.target.hellos[0]!)).toEqual(['challenge', 'identity', 'proof'])
+  expect(legacy.hello).not.toHaveProperty('link')
+  expect(legacy.target).not.toHaveProperty('link')
+  expect(await readPeerTargets(home)).toEqual([legacy.target])
+  // A gate that requires no link keeps the hello legacy as well.
+  const gated = await temporary('peer-legacy-gated-')
+  const linkOpened = vi.fn(async () => {})
+  disposers.push(installPeerCallGate(gated, { linkRequired: false, authorize: async () => 'permit', linkOpened }))
+  const result = await pairWithPeer({ invite: far.invite, home: gated, origin: far.origin })
+  expect(Object.keys(far.target.hellos[1]!)).toEqual(['challenge', 'identity', 'proof'])
+  expect(result.hello).not.toHaveProperty('link')
+  expect(result.target).not.toHaveProperty('link')
+  expect(linkOpened).not.toHaveBeenCalled()
+})
+
+it('proposes a link from a governed home, stores both consents, and hands the new link to the gate', async () => {
+  const far = await linkServing()
+  far.target.requireLink = true
+  const home = await temporary('peer-governed-')
+  const linkOpened = vi.fn(async () => {})
+  const authorize = vi.fn(async () => 'permit')
+  disposers.push(installPeerCallGate(home, { linkRequired: true, authorize, linkOpened }))
+  const { hello, target } = await pairWithPeer({ invite: far.invite, home, origin: far.origin })
+  const identity = await ensureInstanceIdentity(home)
+  const proposal = far.target.hellos[0]!.link!
+  expect(far.target.hellos).toHaveLength(1)
+  expect(proposal.linkId).toMatch(UUID)
+  expect(proposal.consent.publicKey).toBe((await ensurePeerIdentityKey(home)).publicKey)
+  expect(proposal.consent).toEqual(verifyPeerLinkConsent(proposal.consent, {
+    linkId: proposal.linkId, left: identity.instanceId, right: LINK_TARGET, instanceId: identity.instanceId,
+  }, Date.now()))
+  const counter = far.target.counters[0]!
+  expect(hello.link).toEqual(counter)
+  expect(target.link).toEqual(acceptPeerLink(proposal.linkId,
+    { instanceId: identity.instanceId, consent: proposal.consent },
+    { instanceId: LINK_TARGET, consent: counter }, new Date(target.link!.openedAt)))
+  expect(target.link?.consents.map(consent => consent.instanceId)).toEqual([identity.instanceId, LINK_TARGET])
+  expect(linkOpened).toHaveBeenCalledOnce()
+  expect(linkOpened).toHaveBeenCalledWith(target.link, counter)
+  // Pairing is no business use: the gate authorizes nothing here.
+  expect(authorize).not.toHaveBeenCalled()
+  expect(await readPeerTargets(home)).toEqual([target])
+})
+
+it('retries a legacy hello once behind a fresh challenge when the target requires a link', async () => {
+  const far = await linkServing()
+  far.target.requireLink = true
+  const home = await temporary('peer-required-')
+  const identity = await ensureInstanceIdentity(home)
+  const { target } = await pairWithPeer({ invite: far.invite, home, origin: far.origin })
+  expect(far.target.challenges).toHaveLength(2)
+  expect(far.target.challenges[0]).not.toBe(far.target.challenges[1])
+  expect(far.target.hellos.map(request => request.challenge)).toEqual(far.target.challenges)
+  expect(far.target.hellos[0]).not.toHaveProperty('link')
+  const proposal = far.target.hellos[1]!.link!
+  expect(proposal.linkId).toMatch(UUID)
+  expect(proposal.consent.instanceId).toBe(identity.instanceId)
+  expect(target.link).toMatchObject({ linkId: proposal.linkId, left: identity.instanceId, right: LINK_TARGET, state: 'open' })
+  // A target that keeps refusing is asked exactly twice.
+  far.target.refuseAlways = true
+  const refused = await temporary('peer-refused-')
+  await expect(pairWithPeer({ invite: far.invite, home: refused, origin: far.origin })).rejects.toThrowError(/PEER_LINK_REQUIRED/)
+  expect(far.target.hellos).toHaveLength(4)
+  expect(await readPeerTargets(refused)).toEqual([])
+  // A hello that expects no identity cannot bind a consent, so it has nothing to retry with.
+  const unpinned = await temporary('peer-unpinned-')
+  const unanchored = await ensureInstanceIdentity(unpinned)
+  await expect(pairWithGrant({
+    displayName: 'Link target', grantName: peerGrantName(unanchored.instanceId), grantId: 'grant-link', home: unpinned, origin: far.origin,
+  })).rejects.toThrowError(/PEER_LINK_REQUIRED/)
+  expect(far.target.hellos).toHaveLength(5)
+  expect(far.target.hellos[4]).not.toHaveProperty('link')
+  expect(await readPeerTargets(unpinned)).toEqual([])
+})
+
+it('rejects a hello whose countersignature names another instance or link, carries a garbage key, or is absent', async () => {
+  const serving = await linkServing()
+  const far = serving.target
+  far.requireLink = true
+  const cases: Array<{ label: string; countersign: Countersign }> = [
+    { label: 'another instance', countersign: async proposal =>
+      await consentOf(far.key, proposal.linkId, proposal.consent.instanceId, OTHER_INSTANCE, OTHER_INSTANCE, Date.now()) },
+    { label: 'another link', countersign: async (proposal, initiator) => await far.consent(newPeerLinkId(), initiator) },
+    { label: 'a garbage key', countersign: async (proposal, initiator) =>
+      ({ ...await far.consent(proposal.linkId, initiator), publicKey: 'AAAA' }) },
+    { label: 'no countersignature', countersign: async () => undefined },
+  ]
+  for (const [index, testCase] of cases.entries()) {
+    far.countersign = testCase.countersign
+    const home = await temporary(`peer-counter-${String(index)}-`)
+    disposers.push(installPeerCallGate(home, { linkRequired: true, authorize: async () => 'permit' }))
+    await expect(pairWithPeer({ invite: serving.invite, home, origin: serving.origin }), testCase.label)
+      .rejects.toThrowError(/HELLO_REJECTED/)
+    expect(await readPeerTargets(home), testCase.label).toEqual([])
+  }
+  expect(far.hellos).toHaveLength(4)
+})
+
+it('resumes a stored link under its own id with a fresh consent, which is no new link to the gate', async () => {
+  const serving = await linkServing()
+  const home = await temporary('peer-resume-')
+  const identity = await ensureInstanceIdentity(home)
+  const linkId = newPeerLinkId()
+  const stored = await storedTarget(home, serving.origin,
+    await linkBetween(identity.instanceId, LINK_TARGET, linkId, Date.now() - 60_000))
+  const linkOpened = vi.fn(async () => {})
+  disposers.push(installPeerCallGate(home, { linkRequired: true, authorize: async () => 'permit', linkOpened }))
+  const { target } = await pairWithPeer({ invite: serving.invite, home, origin: serving.origin })
+  expect(serving.target.hellos).toHaveLength(1)
+  const proposal = serving.target.hellos[0]!.link!
+  expect(proposal.linkId).toBe(linkId)
+  // The consent is this run's: fresher than the one the stored link kept.
+  expect(proposal.consent.expiresAt).toBeGreaterThan(stored.link!.consents[0].expiresAt)
+  expect(proposal.consent).toEqual(verifyPeerLinkConsent(proposal.consent, {
+    linkId, left: identity.instanceId, right: LINK_TARGET, instanceId: identity.instanceId,
+  }, Date.now()))
+  expect(target.link).toMatchObject({
+    linkId, state: 'open', left: identity.instanceId, right: LINK_TARGET,
+    consents: [proposal.consent, serving.target.counters[0]],
+  })
+  expect(target.link?.openedAt).not.toBe(stored.link!.openedAt)
+  expect(linkOpened).not.toHaveBeenCalled()
+  expect(await readPeerTargets(home)).toEqual([target])
+})
+
+it('refuses a stored closed link before anything reaches the target when no invitation reopened it', async () => {
+  const serving = await linkServing()
+  const home = await temporary('peer-closed-')
+  const identity = await ensureInstanceIdentity(home)
+  const closed = closePeerLink(await linkBetween(identity.instanceId, LINK_TARGET, newPeerLinkId()), LINK_TARGET, new Date())
+  await storedTarget(home, serving.origin, closed)
+  await expect(pairWithGrant({
+    instanceId: LINK_TARGET, displayName: 'Link target', grantName: peerGrantName(identity.instanceId), grantId: 'grant-link',
+    home, origin: serving.origin, transport: { kind: 'direct' },
+  })).rejects.toThrowError(/PEER_LINK_CLOSED/)
+  expect(serving.target.requests).toEqual([])
+  expect(await readPeerTargets(home)).toMatchObject([{ link: closed }])
+})
+
+it('replaces a stored closed link with a new link both endpoints sign when the owner invites the pairing again', async () => {
+  const serving = await linkServing()
+  const home = await temporary('peer-reinvited-')
+  const identity = await ensureInstanceIdentity(home)
+  const closed = closePeerLink(await linkBetween(identity.instanceId, LINK_TARGET, newPeerLinkId()), LINK_TARGET, new Date())
+  await storedTarget(home, serving.origin, closed)
+  const { target } = await pairWithPeer({ invite: serving.invite, home, origin: serving.origin })
+  expect(target.link).toMatchObject({ state: 'open', left: identity.instanceId, right: LINK_TARGET })
+  expect(target.link?.linkId).not.toBe(closed.linkId)
+  expect(serving.target.hellos[0]).toMatchObject({ link: { linkId: target.link?.linkId } })
+  expect(await readPeerTargets(home)).toEqual([target])
+})
+
+it('closes its own copy of a link the accepting endpoint already closed, and refuses it from then on', async () => {
+  const serving = await linkServing()
+  const home = await temporary('peer-remote-closed-')
+  const identity = await ensureInstanceIdentity(home)
+  const open = await linkBetween(identity.instanceId, LINK_TARGET, newPeerLinkId())
+  await storedTarget(home, serving.origin, open)
+  serving.target.closedLink = open.linkId
+  await expect(pairWithGrant({
+    instanceId: LINK_TARGET, displayName: 'Link target', grantName: peerGrantName(identity.instanceId), grantId: 'grant-link',
+    home, origin: serving.origin, transport: { kind: 'direct' },
+  })).rejects.toThrowError(/PEER_LINK_CLOSED/)
+  expect(await readPeerTargets(home)).toMatchObject([{ link: { state: 'closed', closedBy: LINK_TARGET } }])
+})
+
+it('keeps a link both sides consented to when the gate cannot register it', async () => {
+  const serving = await linkServing()
+  const home = await temporary('peer-unregistered-')
+  disposers.push(installPeerCallGate(home, {
+    linkRequired: true, authorize: async () => 'permit', linkOpened: async () => { throw new Error('root unreachable') },
+  }))
+  const { target } = await pairWithPeer({ invite: serving.invite, home, origin: serving.origin })
+  expect(target.link?.state).toBe('open')
+  expect(await readPeerTargets(home)).toEqual([target])
+})
+
+it('leaves a present but unusable identity key exactly as it is', async () => {
+  const home = await temporary('peer-malformed-')
+  const path = peerIdentityKeyPath(home)
+  await mkdir(dirname(path), { recursive: true })
+  await writeFile(path, 'not a pem')
+  await expect(ensurePeerIdentityKey(home)).rejects.toThrowError(/CORRUPT_INSTANCE/)
+  expect(await readFile(path, 'utf8')).toBe('not a pem')
+  expect(await readdir(dirname(path))).toEqual(['identity.pem'])
+})
+
+it('T01: two free instances requiring links hold a peer only over a link both signed, stop at either end\'s refusal, and resume over a new link', async () => {
+  const target = await serving({ requireLink: true })
+  const home = await temporary('peer-t01-')
+  const authorize = vi.fn(async () => 'permit')
+  disposers.push(installPeerCallGate(home, { linkRequired: true, authorize }))
+  const self = (await ensureInstanceIdentity(home)).instanceId
+  const identity = { instanceId: self, key: await ensurePeerIdentityKey(home) }
+  const surface = { delegate: true, message: true, list: true, artifacts: true } as const
+  const grantsBefore = async () => (await listAuthenticationGrants({ dshHome: target.home })).map(grant => grant.id).sort()
+
+  // Both consent: the governed initiator signs a proposal, the accepting side countersigns it, and the first use runs.
+  const paired = await pairWithPeer({ invite: await target.invite(), home, origin: target.origin })
+  const call = (record: PeerTarget, fetch?: typeof globalThis.fetch) =>
+    runPeerSurface({ target: record, home, origin: target.origin, ...(fetch === undefined ? {} : { fetch }) }, identity, surface)
+  expect(paired.target.link).toMatchObject({ state: 'open', left: self, right: target.identity.instanceId })
+  expect(await call(paired.target)).toEqual({ pending: false, surface })
+  expect(authorize).toHaveBeenCalledOnce()
+
+  // One side alone establishes nothing: a paired record without a link both endpoints signed is no peer to use.
+  // The refusal is the initiator's own: no byte leaves the home and no authorization is asked for.
+  const unlinked: PeerTarget = { ...paired.target, link: undefined } as PeerTarget
+  await writePeerTargets(home, [unlinked])
+  const first = vi.fn(globalThis.fetch)
+  await expect(call(unlinked, first)).rejects.toThrowError(/LINK_REQUIRED/)
+  expect(first).not.toHaveBeenCalled()
+  expect(authorize).toHaveBeenCalledOnce()
+  await writePeerTargets(home, [paired.target])
+
+  // The accepting side revokes. The initiator reconnects with the old carrier — the same Grant and the same link id —
+  // and is refused without a new remote session.
+  await target.revoke(self)
+  const grants = await grantsBefore()
+  await expect(pairWithGrant({
+    instanceId: target.identity.instanceId, displayName: target.identity.displayName, grantName: peerGrantName(self),
+    grantId: paired.grantId, home, origin: target.origin, transport: { kind: 'direct' },
+  })).rejects.toThrowError(/PEER_LINK_CLOSED/)
+  expect(await grantsBefore()).toEqual(grants)
+
+  // The initiating side refuses too, and nothing of it reaches the target.
+  const [stored] = await readPeerTargets(home)
+  expect(stored).toMatchObject({ link: { linkId: paired.target.link?.linkId, state: 'closed', closedBy: target.identity.instanceId } })
+  const third = vi.fn(globalThis.fetch)
+  await expect(call(stored as PeerTarget, third)).rejects.toThrowError(/PEER_LINK_CLOSED/)
+  expect(third).not.toHaveBeenCalled()
+  // The refusal comes before any authorization: the closed link is the initiator's own knowledge.
+  expect(authorize).toHaveBeenCalledOnce()
+
+  // A new link both endpoints sign restores the peer, under its own id.
+  const again = await pairWithPeer({ invite: await target.invite(), home, origin: target.origin })
+  expect(again.target.link).toMatchObject({ state: 'open', left: self, right: target.identity.instanceId })
+  expect(await call(again.target)).toEqual({ pending: false, surface })
+  expect(again.target.link?.linkId).not.toBe(paired.target.link?.linkId)
+  expect(authorize).toHaveBeenCalledTimes(2)
 })

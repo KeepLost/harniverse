@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { freeStartMessage, NetworkError, signMessage, type HostAccountId, type NetworkId, type ReservationTicket } from '@deepseek-ai/dsh-network-governance'
+import { freeStartMessage, NetworkError, signMessage, type HostAccountId, type NetworkId, type ReservationTicket, type SignedDecision } from '@deepseek-ai/dsh-network-governance'
 import { writeInstanceIdentity } from '@deepseek-ai/dsh-peer-protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import { command, detach, identity, join as joinOperation, newOpId } from '../../network-governance/tests/harness.ts'
@@ -29,6 +29,10 @@ import { CHALLENGE_TTL_MS } from '../src/registry.ts'
 
 const roots: string[] = []
 const daemons: HostDaemon[] = []
+/** The origin a network's root serves its control channel on, as the instance placing a slot knows it. */
+const CONTROL_ORIGIN = 'https://root.example:8443'
+/** The registry's refusal of a control origin that is not a bare `http` or `https` origin. */
+const ORIGIN_DETAIL = 'the control origin must be an absolute http or https origin without a path, a query, a fragment, or credentials'
 
 afterEach(async () => {
   while (daemons.length) await daemons.pop()?.close()
@@ -377,6 +381,45 @@ describe('a governed account', () => {
     const view = await client.call('host.status', {}) as { account: Record<string, unknown> }
     expect(view.account).toEqual({ hostAccountId: account, requiredGovernance: false, exceptions: [] })
   })
+
+  it('carries a control origin from the wire into the slot beside the decision that confirmed or activated it, and refuses one that is not an origin', async () => {
+    const { directory, client, account, hostKey } = await serving()
+    const base = tree([{ hostAccountId: account, hostKey }])
+    // A join: the placed slot carries the origin, and the confirmed slot keeps the root's decision beside it.
+    const child = identity()
+    const managed = await homeWith(join(directory, 'managed'), child)
+    const originSlot = slotFor(child, base.root, base.root, managed, base.state.network.networkId, account)
+    const placeholder = { ...originSlot, controlOrigin: CONTROL_ORIGIN }
+    const opId = newOpId()
+    const op = joinOperation(base.state, base.root, base.root, child)
+    const joined = commit(base.state, base.root, command(base.state, base.root, op, { opId }))
+    const request = { placeholder, expectedLaunches: [], freeExceptions: [], opId }
+    for (const malformed of ['', 'root.example', 'https://user:secret@root.example', 'https://root.example/control', 7]) {
+      expect(await refusalOf(() => client.call('host.prepareJoin', { ...request, placeholder: { ...placeholder, controlOrigin: malformed } })))
+        .toEqual({ reason: 'INVALID_REQUEST', detail: ORIGIN_DETAIL, retry: 'never' })
+    }
+    const placed = await client.call('host.prepareJoin', request) as Placeholder
+    expect(placed).toEqual({ ...placeholder, canonicalHome: await realpath(managed), since: placed.since })
+    expect(await client.call('host.confirmJoin', { decision: joined.decision })).toEqual({ confirmed: true })
+    const confirmed = await client.call('host.status', {}) as { account: { placeholder: Placeholder } }
+    expect(confirmed.account.placeholder).toEqual({ ...placed, admission: joined.decision })
+    const left = commit(joined.state, base.root, command(joined.state, base.root, detach(op.edgeId))).decision
+    expect(await client.call('host.release', { account, decision: left })).toEqual({ released: true })
+    // A birth: the reservation keeps the origin beside its ticket, and the activated slot carries it with the decision.
+    const birth = birthOf(tree([{ hostAccountId: account, hostKey }]), account)
+    const reserve = { ...birth.request, canonicalHome: join(directory, 'born'), controlOrigin: CONTROL_ORIGIN }
+    expect(await refusalOf(() => client.call('host.reserve', { account, request: { ...reserve, controlOrigin: 'https://root.example/?since=1' } })))
+      .toEqual({ reason: 'INVALID_REQUEST', detail: ORIGIN_DETAIL, retry: 'never' })
+    expect((await client.call('host.status', {}) as { reservations: unknown[] }).reservations).toEqual([])
+    const ticket = await client.call('host.reserve', { account, request: reserve }) as ReservationTicket
+    expect(await client.call('host.status', {}) as { reservations: Array<{ controlOrigin?: string }> }).toMatchObject({ reservations: [{ controlOrigin: CONTROL_ORIGIN }] })
+    const decision = commitBirth({ ...birth, ticket }, Date.now())
+    const activated = await client.call('host.activate', { ticket, decision }) as Placeholder
+    expect(activated).toMatchObject({
+      hostAccountId: account, rootId: birth.root.nodeId, instanceId: birth.child.nodeId, parentId: birth.root.nodeId,
+      controlOrigin: CONTROL_ORIGIN, admission: decision,
+    })
+  })
 })
 
 describe('what a boot publishes', () => {
@@ -416,6 +459,20 @@ describe('what a boot publishes', () => {
       hostAccountId: currentAccount(), launch: 'managed', slot: { networkId: placeholder.networkId, rootId: placeholder.rootId, rootKey: placeholder.rootKey },
     })
     await managed.fiber.dispose()
+    // A slot that carries the root's control origin and the identity's enrollment credential publishes both.
+    const credential = { decision: { opId: 'a-root-decision' }, signature: 'sig' } as unknown as SignedDecision
+    const provisioned = new Context()
+    bindAdmission(provisioned, {
+      ...governed, verdict: { ...governed.verdict, placeholder: { ...placeholder, controlOrigin: CONTROL_ORIGIN, admission: credential } },
+    })
+    expect(provisioned.get('networkHost')).toEqual({
+      hostAccountId: currentAccount(), launch: 'managed',
+      slot: {
+        networkId: placeholder.networkId, rootId: placeholder.rootId, rootKey: placeholder.rootKey,
+        controlOrigin: CONTROL_ORIGIN, admission: credential,
+      },
+    })
+    await provisioned.fiber.dispose()
   })
 
   it('is a restricted client plugin when a provider is installed for this account, and nothing otherwise', async () => {
@@ -573,17 +630,40 @@ describe('the service over odd accounts and states', () => {
       { ...emptyHostState('g'), reservations: { r: reservation({ reservation: { reservationId: 'r', rootId: rootId }, exceptions: 'none' }) } },
       { ...emptyHostState('g'), reservations: { r: reservation({ reservation: { reservationId: 'r', rootId: rootId }, exceptions: ['x', null] }) } },
       { ...emptyHostState('g'), reservations: { r: reservation({ reservation: { reservationId: 'r', rootId: rootId }, exceptions: [kept] }) } },
+      { ...emptyHostState('g'), accounts: { a: account({ placeholder: { ...held, controlOrigin: 'root' } }) } },
+      { ...emptyHostState('g'), accounts: { a: account({ placeholder: { ...held, controlOrigin: 7 } }) } },
+      { ...emptyHostState('g'), accounts: { a: account({ placeholder: { ...held, controlOrigin: 'https://root.example/control' } }) } },
+      { ...emptyHostState('g'), accounts: { a: account({ placeholder: { ...held, admission: 'x' } }) } },
+      { ...emptyHostState('g'), accounts: { a: account({ placeholder: { ...held, admission: null } }) } },
+      { ...emptyHostState('g'), accounts: { a: account({ placeholder: { ...held, admission: [] } }) } },
+      { ...emptyHostState('g'), accounts: { a: account({ placeholder: { ...held, admission: { decision: 'x', signature: 'sig' } } }) } },
+      { ...emptyHostState('g'), accounts: { a: account({ placeholder: { ...held, admission: { decision: null, signature: 'sig' } } }) } },
+      { ...emptyHostState('g'), accounts: { a: account({ placeholder: { ...held, admission: { decision: [], signature: 'sig' } } }) } },
+      { ...emptyHostState('g'), accounts: { a: account({ placeholder: { ...held, admission: { decision: {}, signature: 7 } } }) } },
+      { ...emptyHostState('g'), reservations: { r: reservation({ reservation: { reservationId: 'r', rootId: rootId }, exceptions: [], controlOrigin: 'root' }) } },
     ]) {
       expect(() => parseHostState(malformed)).toThrow(/host admission state/)
     }
+    // An older file carries neither member; a newer one carries both, and each loads as it was written.
+    const credential = { decision: { opId: 'a-root-decision' }, signature: 'sig' }
     const whole = parseHostState({
       ...emptyHostState('g'),
-      accounts: { a: account({ placeholder: held, join: { opId: opId, confirmed: true } }) },
-      reservations: { r: reservation({ reservation: { reservationId: 'r', rootId: rootId }, exceptions: [{ ...kept, launchId: '7:boot' }] }) },
+      accounts: { a: account({ placeholder: { ...held, controlOrigin: 'https://root.example', admission: credential }, join: { opId: opId, confirmed: true } }) },
+      reservations: {
+        r: reservation({ reservation: { reservationId: 'r', rootId: rootId }, exceptions: [{ ...kept, launchId: '7:boot' }], controlOrigin: 'http://127.0.0.1:8080' }),
+      },
     })
     expect(whole.accounts.a?.join).toEqual({ opId: opId, confirmed: true })
-    expect(whole.accounts.a?.placeholder).toEqual({ rootId: rootId })
+    expect(whole.accounts.a?.placeholder).toEqual({ rootId: rootId, controlOrigin: 'https://root.example', admission: credential })
+    expect(whole.reservations.r?.controlOrigin).toBe('http://127.0.0.1:8080')
     expect(whole.reservations.r?.exceptions).toEqual([{ ...kept, launchId: '7:boot' }])
+    const older = parseHostState({
+      ...emptyHostState('g'),
+      accounts: { a: account({ placeholder: held, join: { opId: opId, confirmed: false } }) },
+      reservations: { r: reservation({ reservation: { reservationId: 'r', rootId: rootId }, exceptions: [] }) },
+    })
+    expect(older.accounts.a?.placeholder).toEqual({ rootId: rootId })
+    expect(older.reservations.r).not.toHaveProperty('controlOrigin')
   })
 
   it('keeps answering after a frame with two requests and drops one that is oversized', async () => {

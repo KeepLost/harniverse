@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/vm/vm-qemu-local/README.md
-README.md: e3af524f5e5bb5ef7eac5060f13f66d5d814c3c7
-README.zh.md: 8c3ddeeb5910d641208cab25bf57d095cbdc19bd
+README.md: ca7155fabfc4fed936caebcc44afed5cd031067c
+README.zh.md: bb8d9fc7de3f5e83fa21e501caca6537cce706ff

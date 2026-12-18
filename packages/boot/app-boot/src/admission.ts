@@ -16,6 +16,9 @@ export type { BootAdmission, ComposedRow } from '@deepseek-ai/dsh-network-host-a
 /** Id of the row that binds the restricted host admission client of a managed start. */
 const HOST_ADMISSION_ROW = 'network-host-admission'
 
+/** Id of the row that mounts the network gate beside the authority of a managed start. */
+const GATE_ROW = 'network-gate'
+
 /** One row a managed start layers over the composition: its id, its plugin, and the config it is given. */
 interface LayeredRow {
   readonly id: string
@@ -58,8 +61,9 @@ export async function admitBoot(options: BootAdmissionOptions = {}): Promise<Boo
 
 /**
  * Layer the rows a managed start must mount over the composition patches.
- * A managed start is the governed instance of its OS account: its network authority serves the resolved home, and
- * its restricted host client reads the registration file the boot was adjudicated against.
+ * A managed start is the governed instance of its OS account: its network authority serves the resolved home, its
+ * network gate enforces that authority where the process sends and receives, and its restricted host client reads the
+ * registration file the boot was adjudicated against.
  * The authority injects `storageDomain`, so the storage rows the web-app bundle composes are layered first where the
  * composition holds none: `storage`, `storage-json` with its root under the home, and `storage-domain` over the `json` backend.
  * A governance row the composition already holds is configured in place, a storage row it already holds stays untouched,
@@ -81,6 +85,7 @@ export function composeGovernance(
   }
   const governed: readonly GovernanceRow[] = [
     { id: GOVERNANCE_ROW, name: '@deepseek-ai/dsh-network-authority', config: { dshHome: home } },
+    { id: GATE_ROW, name: '@deepseek-ai/dsh-network-gate', config: { dshHome: home } },
     { id: HOST_ADMISSION_ROW, name: '@deepseek-ai/dsh-network-host-admission', config: { registration } },
   ]
   for (const { id, name, config } of governed) {

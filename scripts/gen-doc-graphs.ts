@@ -663,7 +663,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     title: 'Instance pairing host',
     mode: 'seam',
     implementations: ['peer-host'],
-    consumers: ['peer-app'],
+    consumers: ['peer-app', 'network-gate'],
     note: 'The accepting side of home-to-home pairing owns the capability-gated peer/hello Remote, the home-anchored identity readback, and the authoritative paired-peer store; the management app and future delegation consumers reach it through the peer namespace.',
   },
   {
@@ -681,7 +681,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     title: 'Instance network authority',
     mode: 'seam',
     implementations: ['network-authority'],
-    consumers: ['web-app'],
+    consumers: ['web-app', 'network-gate'],
     note: 'The durable root committer of an instance network: it folds signed commands into decisions, serves them through the capability-gated network Remote, keeps each node\'s projection, and settles the one-time permits its executors consume.',
   },
   {

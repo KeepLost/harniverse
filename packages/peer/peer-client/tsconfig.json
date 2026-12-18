@@ -8,6 +8,7 @@
     { "path": "../../ssh/remote-hosts" },
     { "path": "../../ssh/remote-hosts-ssh" },
     { "path": "../../sdk/client" },
+    { "path": "../../util/home-paths" },
     { "path": "../../runtime-diagnostics/invariants" }
   ]
 }

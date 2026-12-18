@@ -12,6 +12,8 @@ export type NetworkEdgeId = Branded<'NetworkEdgeId'>
 export type NetworkAdmissionId = Branded<'NetworkAdmissionId'>
 /** Identity of one rule. */
 export type NetworkRuleId = Branded<'NetworkRuleId'>
+/** Identity of one bilateral peer link; a new link between the same endpoints always mints a new one. */
+export type NetworkPeerLinkId = Branded<'NetworkPeerLinkId'>
 /** Client-minted idempotency key of one command. */
 export type NetworkOpId = Branded<'NetworkOpId'>
 /** Kernel-provided OS account identifier of a host slot, such as `uid:1000` or a Windows SID. */
@@ -69,6 +71,18 @@ export type ScopeTarget =
   | { readonly kind: 'node'; readonly id: NetworkNodeId }
   | { readonly kind: 'subtree'; readonly id: NetworkNodeId }
   | { readonly kind: 'host'; readonly id: HostAccountId }
+  | {
+    /** A network destination: an outbound request, or an API call forwarded to the instance behind it. */
+    readonly kind: 'endpoint'
+    /** Normalized origin: lowercase scheme and host, a port only when it is not the scheme's default, no path. */
+    readonly id: string
+    /** The only HTTP method the target covers; absent covers every method. */
+    readonly method?: string
+    /** Path-segment prefix the target covers, a leading slash and no trailing slash except for the root `/`; absent covers every path. */
+    readonly prefix?: string
+    /** The concrete request path; only an authorization request carries it, never a rule. */
+    readonly path?: string
+  }
 
 /** Actions and objects one rule covers. */
 export interface RuleScope {
@@ -182,6 +196,16 @@ export interface Admission {
 /** Who signed a proposal: the designated approver, or the other endpoint of a join. */
 export type ApprovalRole = 'approver' | 'parent' | 'child'
 
+/** The endpoint of a peer link that did not sign the `peer.open` command; its consent was given at pairing. */
+export interface LinkConsent {
+  /** The registered node that consented; it must be the endpoint opposite the command's actor. */
+  readonly endpointId: NetworkNodeId
+  /** Unix milliseconds; the consent is stale once `now >= expiresAt`. */
+  readonly expiresAt: number
+  /** Base64url IEEE-P1363 signature over the peer link message, made with the endpoint's pinned key. */
+  readonly signature: string
+}
+
 /** Detached signature over one proposal's digest, its role, and its deadline. */
 export interface ApprovalProof {
   readonly approverId: NetworkNodeId
@@ -249,6 +273,19 @@ export type NetworkOperation =
   }
   | { readonly type: 'edge.detach'; readonly edgeId: NetworkEdgeId; readonly reason: string }
   | { readonly type: 'node.destroy'; readonly nodeId: NetworkNodeId; readonly reason: string }
+  | {
+    readonly type: 'peer.open'
+    readonly linkId: NetworkPeerLinkId
+    /** The endpoint that proposed the link. */
+    readonly left: NetworkNodeId
+    /** The endpoint that accepted it. */
+    readonly right: NetworkNodeId
+    readonly basis: RuleBasis
+    readonly approvals: readonly ApprovalProof[]
+    /** The endpoint opposite the actor consents here; the actor's own command signature is its consent. */
+    readonly consent: LinkConsent
+  }
+  | { readonly type: 'peer.close'; readonly linkId: NetworkPeerLinkId; readonly reason: string }
 
 /** Operation name of one {@link NetworkOperation}. */
 export type NetworkOperationName = NetworkOperation['type']
@@ -275,9 +312,26 @@ export type DestroyOperation = Extract<NetworkOperation, { readonly type: 'node.
 export type HostBindOperation = Extract<NetworkOperation, { readonly type: 'host.bind' }>
 /** The `op.abort` operation. */
 export type AbortOperation = Extract<NetworkOperation, { readonly type: 'op.abort' }>
+/** The `peer.open` operation. */
+export type PeerOpenOperation = Extract<NetworkOperation, { readonly type: 'peer.open' }>
+/** The `peer.close` operation. */
+export type PeerCloseOperation = Extract<NetworkOperation, { readonly type: 'peer.close' }>
 
-/** The operations that open an admission and therefore carry signatures over their proposal. */
-export type AdmissionOperation = BirthOperation | JoinOperation | ReadmitOperation
+/** The operations that open an admission or a peer link and therefore carry signatures over their proposal. */
+export type AdmissionOperation = BirthOperation | JoinOperation | ReadmitOperation | PeerOpenOperation
+
+/** One bilateral peer link between two registered nodes; either endpoint may close it, and a closed link never reopens. */
+export interface NetworkPeerLink {
+  readonly linkId: NetworkPeerLinkId
+  readonly left: NetworkNodeId
+  readonly right: NetworkNodeId
+  readonly openedRevision: number
+  /** The consent the opening decision carried: the signature of the endpoint that did not sign the command. */
+  readonly consent: LinkConsent
+  readonly closedRevision?: number
+  /** The endpoint that closed it. */
+  readonly closedBy?: NetworkNodeId
+}
 
 /** One signed request; unknown fields, foreign networks, and unknown versions are rejected without retry. */
 export interface NetworkCommand {
@@ -339,6 +393,8 @@ export type DecisionDelta =
     readonly edges: readonly ParentEdge[]
     readonly admissions: readonly Admission[]
   }
+  | { readonly kind: 'peerLink.opened'; readonly link: NetworkPeerLink }
+  | { readonly kind: 'peerLink.closed'; readonly link: NetworkPeerLink }
 
 /** One immutable committed record; the sequence of decisions is the network's history. */
 export interface NetworkDecision {
@@ -376,7 +432,14 @@ export interface NetworkState {
   readonly rules: readonly NetworkRule[]
   /** Host admission services whose reservation tickets the root honors, by account. */
   readonly hosts: readonly HostBinding[]
+  /** Bilateral peer links between registered nodes; a projection of the decisions that opened and closed them. */
+  readonly peerLinks: readonly NetworkPeerLink[]
   readonly decisions: readonly NetworkDecision[]
+  /**
+   * The highest revision this holder has accounted for, visible or not. A root holds every decision, so it is the last
+   * one's revision; a node skips the decisions its read domain hides and still advances to the cursor the root reported.
+   */
+  readonly throughRevision?: number
 }
 
 /** What the author of a rejected command may do next. */
@@ -611,4 +674,6 @@ export interface TopologyView {
   readonly edges: readonly ParentEdge[]
   readonly admissions: readonly Admission[]
   readonly rules: readonly NetworkRule[]
+  /** Peer links with an endpoint among the visible nodes. */
+  readonly peerLinks: readonly NetworkPeerLink[]
 }
