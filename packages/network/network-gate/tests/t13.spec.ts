@@ -32,10 +32,10 @@ interface Node {
   readonly origin: string
 }
 
-/** The body of one wire answer as the connection bridge writes it. */
+/** One answer as the connection bridge wrote it: the HTTP status and the result envelope, when one came. */
 interface Answer {
   readonly status: number
-  readonly result?: { readonly ok?: boolean; readonly value?: unknown; readonly error?: { readonly code?: string } }
+  readonly result?: WireBody['result']
 }
 
 /** Scripted control channels, stopped with the suite. */
@@ -89,7 +89,7 @@ async function liveRoot(rig: Rig, decisions: readonly unknown[]): Promise<Script
       case 'network/authorize':
         void rig.ctx.networkAuthority.authorizeOverLink(inputOf(call) as never).then((answer) => {
           if (isRefusal(answer)) {
-            reply(call, failed('network-failed', `network: ${answer.rejection.reason} (${answer.rejection.detail})`, answer.rejection))
+            reply(call, failed('network-failed', `network: ${answer.rejection.reason} (${answer.rejection.detail})`, { ...answer.rejection }))
           } else {
             reply(call, answer)
           }
@@ -153,7 +153,7 @@ async function call(
   } catch {
     // A refused request answers with a plain word, not a result envelope.
   }
-  return { status: response.status, result: body.result }
+  return { status: response.status, ...(body.result === undefined ? {} : { result: body.result }) }
 }
 
 /** How an answer refused the call: the status, or the code of a failed result. */
