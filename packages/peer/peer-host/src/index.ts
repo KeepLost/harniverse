@@ -6,8 +6,6 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Service } from '@deepseek-ai/cordis'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
-// The authority package's `Context` declaration types the optional service every `ctx.get('networkAuthority')` reads.
-import type {} from '@deepseek-ai/dsh-network-authority'
 import { NetworkError, resourceDigestOf } from '@deepseek-ai/dsh-network-governance'
 import {
   FULL_PEER_SURFACE,
@@ -103,6 +101,16 @@ interface PeerCloseOperation {
   readonly type: 'peer.close'
   readonly linkId: string
   readonly reason: string
+}
+
+/**
+ * An optional service read by its name as a plain string, typed as nothing until its caller narrows it.
+ * @param ctx - the context to read.
+ * @param name - the service name.
+ * @returns the mounted service, or `undefined`.
+ */
+function optionalService(ctx: Context, name: string): unknown {
+  return ctx.get(name)
 }
 
 /**
@@ -406,10 +414,12 @@ export class PeerHost extends TypertRemoteService {
     await dropPeerSessions(this.ctx, this.home, instanceId)
   }
 
-  /** The network authority mounted at the moment of the call, or `undefined` where the composition mounts none. */
+  /**
+   * The network authority mounted at the moment of the call, or `undefined` where the composition mounts none.
+   * The service is read by its name alone: this package takes no project reference to the package that declares it.
+   */
   private authority(): PeerAuthority | undefined {
-    const mounted: unknown = this.ctx.get('networkAuthority')
-    return mounted as PeerAuthority | undefined
+    return optionalService(this.ctx, 'networkAuthority') as PeerAuthority | undefined
   }
 
   /** Whether this host requires an open link from every peer: by its own configuration, or because a network is registered here. */

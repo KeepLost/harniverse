@@ -36,9 +36,6 @@
       "path": "../../llm/llm"
     },
     {
-      "path": "../../network/network-authority"
-    },
-    {
       "path": "../../network/network-governance"
     },
     {

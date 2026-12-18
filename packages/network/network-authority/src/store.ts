@@ -147,12 +147,13 @@ export class AuthorityStore {
    */
   async advance(through: number): Promise<void> {
     const current = this.state
-    const control = this.record.control
-    if (current === undefined || this.record.kind !== 'node' || control === undefined) {
+    const { record } = this
+    const control = record.kind === 'node' ? record.control : undefined
+    if (current === undefined || record.kind !== 'node' || control === undefined) {
       throw new Error('network-authority: only a node with a control channel advances a cursor')
     }
     this.state = throughRevision(current, through)
-    await this.attach({ ...this.record, control: { ...control, throughRevision: through } })
+    await this.attach({ ...record, control: { ...control, throughRevision: through } })
   }
 
   /** Rebuild every projection from the records; a damaged history leaves the valid prefix readable and nothing writable. */
@@ -184,7 +185,7 @@ export class AuthorityStore {
       this.signatures.set(stored.decision.revision, stored.signature)
     }
     this.state = state
-    const cursor = record.control?.throughRevision
+    const cursor = record.kind === 'node' ? record.control?.throughRevision : undefined
     if (this.recovery === undefined && node && cursor !== undefined) {
       try {
         state = throughRevision(state, cursor)

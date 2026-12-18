@@ -7,7 +7,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import type { InboundAuthentication } from '@deepseek-ai/dsh-authentication'
-import type {} from '@deepseek-ai/dsh-client-connection'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import {
@@ -68,6 +67,22 @@ export function controlGrantName(instanceId: NetworkNodeId): string {
   return `network-node-${instanceId}`
 }
 
+/** The members of the connection service the enrollment route consults. */
+interface EnrollTrustFence {
+  isTrustedWebOrigin(origin: string): boolean
+}
+
+/**
+ * An optional service read by its name as a plain string, typed as nothing until its caller narrows it.
+ * The authority takes no project reference to the connection, which already depends on packages that depend on it.
+ * @param ctx - the context to read.
+ * @param name - the service name.
+ * @returns the mounted service, or `undefined`.
+ */
+function optionalService(ctx: Context, name: string): unknown {
+  return ctx.get(name)
+}
+
 /**
  * Whether one request passes the request trust fence the management API uses.
  * The Host fence is the deployment's own, read through its connection service: the Host must name a loopback or a
@@ -79,7 +94,7 @@ export function controlGrantName(instanceId: NetworkNodeId): string {
  */
 export function trustedEnrollRequest(
   req: IncomingMessage,
-  connection: { isTrustedWebOrigin(origin: string): boolean } | undefined,
+  connection: EnrollTrustFence | undefined,
 ): boolean {
   const host = req.headers.host
   if (host === undefined || connection === undefined || req.headers.origin !== undefined || req.headers['sec-fetch-site'] !== undefined) {
@@ -164,7 +179,7 @@ export class ControlEnrollment {
    * @returns the refusal the request earned, or the answer the root gives: the Grant it minted, or none in `bypass` mode.
    */
   private async enroll(req: IncomingMessage, body: unknown): Promise<string | { readonly grantId?: string }> {
-    if (!trustedEnrollRequest(req, this.ctx.get('connection'))) return 'forbidden'
+    if (!trustedEnrollRequest(req, optionalService(this.ctx, 'connection') as EnrollTrustFence | undefined)) return 'forbidden'
     if (!isRecord(body) || Object.keys(body).length !== 2) return 'the enrollment request is malformed'
     const proof = enrollProof(body.proof)
     if (proof === undefined) return 'the enrollment request is malformed'
