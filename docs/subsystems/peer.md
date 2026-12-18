@@ -36,6 +36,8 @@ interface PeerRecord {
   status: 'active' | 'revoked'
   /** Base64url SPKI pinned at the first proof-bearing hello; absent only in pre-proof records. */
   identityPublicKey?: string
+  /** The bilateral link with this peer; absent until a v1 hello, and kept after it closes so the old link stays refused. */
+  link?: PeerLink
   firstSeenAt: string
   lastSeenAt: string
 }
@@ -124,6 +126,8 @@ interface PeerTarget {
   tlsFingerprint?: string
   status: 'active' | 'revoked'
   addedAt: string
+  /** This end's copy of the bilateral link; absent until a v1 hello, and kept after it closes. */
+  link?: PeerLink
 }
 ```
 
@@ -141,6 +145,22 @@ The initiating side's model reaches the same channel through the first-party `pe
 `peer/result` is the read-only settlement companion: it re-derives one owned turn's terminal state, reply, and end reason from the live session log — or, for a cold session, the persisted events — without delivering another prompt, answering `state: 'running'` while the turn is still outstanding. It gates on the `list` surface and exists so settlement reads never need a throwaway model turn. `peer/cancel` (`delegate` surface) closes the loop on the initiator's side: it aborts the current turn of one owned, resident session with the user cause and returns its terminal state — an idle session reports its newest claim's settlement unchanged, and a non-resident session answers `SESSION_NOT_FOUND`, so cancellation never fabricates work.
 
 Every request proof now carries a single-use nonce covered by the signature: the host consumes the nonce on first use and rejects any replay inside the skew window, closing the ±90s capture-replay window the timestamp-only proof left open.
+
+## Bilateral links
+
+Two paired instances may bind their pairing into a peer link: one link id that both endpoints sign. A hello that carries a link proposal makes the accepting side countersign it and store both consents as the record's open link; the initiator verifies the countersignature and stores its own copy. A home requires links when its configuration says so or when a network is registered in it: there a legacy hello that proposes no link is refused with `PEER_LINK_REQUIRED`, business use of an unlinked record is refused the same way, and the link an old carrier resumes must be open — a closed link id answers `PEER_LINK_CLOSED` and an open one under another id `PEER_LINK_OPEN`. Either endpoint closes the link alone: the accepting side's `revokePeer` and the initiator's local close both leave a tombstone, so the old carrier — the same Grant under the same link id — is refused without a new remote session, and only a new link both endpoints sign restores the peer.
+
+On a governed instance every business use rides an open link and a permit the root signed for exactly that use. The initiator's call gate asks for the permit (`peer.use`, bound to the resource of the method) and carries it on the request; the accepting side spends it before the method runs, refusing an unlinked peer before any permit and mapping the authority's refusal onto `GOVERNANCE_DENIED`. An ungoverned instance keeps its earlier behaviour.
+
+```ts type-equiv
+/**
+ * One business request at the Remote boundary: the protocol's request with its permit typed as the JSON object it
+ * travels as, because a Remote boundary carries no unconstrained `unknown` data.
+ * @template T - the protocol's request type.
+ */
+type PeerCarriedRequest<T extends { permit?: unknown }> =
+  Omit<T, 'permit'> & { readonly permit?: Record<string, JsonValue> }
+```
 
 ## Coordinator-paired remote hosts
 
@@ -199,87 +219,126 @@ Peer acceptance service; the store file is the authority and events are live-pro
 @Remote({ requiredCapability: 'harniverse.peer' }) async challenge(): Promise<{ challenge: string }>
 
 /** Answer one authenticated peer's identity readback and commit its pinned paired record.
- * @param request - the initiator's identity plus its challenge signature.
- * @returns this instance's identity and the approved surface.
+ * A hello that proposes or resumes a link is answered with this endpoint's countersignature once the proposal verifies.
+ * @param request - the initiator's identity, its challenge signature, and the link it proposes or resumes.
+ * @returns this instance's identity, the approved surface, and the countersignature of the link the hello proposed.
+ * @throws a {@link PeerError} with `PEER_LINK_REQUIRED` when links are required here and the hello proposes none, or `HELLO_REJECTED`
+ *   for a revoked peer or for a hello without a proposal to a closed link.
+ * @throws a {@link PeerError} with `PEER_LINK_CLOSED` for a closed link id, or `PEER_LINK_OPEN` for another link id beside an open link.
  */
 @Remote({ requiredCapability: 'harniverse.peer' }) async hello(request: PeerHelloRequest): Promise<PeerHello>
 
-/** Remove one paired-peer record, end its delegated sessions, and report the removed record.
+/** Remove one paired-peer record that holds no open link, end its delegated sessions, and report the removed record.
  * @param instanceId - exact instance id to remove.
  * @returns the removed record.
  * @throws a {@link PeerError} with `RECORD_NOT_FOUND` when no such peer is stored.
+ * @throws a {@link PeerError} with `PEER_LINK_OPEN` when the record holds an open link: a linked peer is revoked, never deleted.
  */
 async removePeer(instanceId: PeerInstanceId): Promise<PeerRecord>
+
+/**
+ * Revoke one paired peer: close its link and mark it `revoked` durably, then end its live use and, where a network is
+ * registered, report the closure to the root. The root's refusal of the report is swallowed: the local close is already
+ * durable, and the report is best effort.
+ * @param instanceId - exact instance id to revoke.
+ * @returns the closed record, kept in the store as the tombstone that keeps the old link id refused.
+ * @throws a {@link PeerError} with `RECORD_NOT_FOUND` when no such peer is stored.
+ * @throws a {@link PeerError} with `PEER_LINK_REQUIRED` when it holds no link, or `PEER_LINK_CLOSED` when its link is already closed.
+ */
+async revokePeer(instanceId: PeerInstanceId): Promise<PeerRecord>
+
+/** Close the local copy of a link a root decision closed, when this instance is its accepting endpoint.
+ * The peer's sessions, stream tokens, and live streams end as after a local revocation; a link already closed is answered as stored.
+ * @param linkId - the relation id of the closed link.
+ * @returns the closed record, or `undefined` when no stored link has that id.
+ */
+async closeLink(linkId: string): Promise<PeerRecord | undefined>
 
 /** Start one delegated session for the calling peer and await its first settlement.
  * @param request - proof, prompt, and optional working directory, profile, and budget.
  * @returns the minted session and its first turn's terminal state.
+ * @throws a {@link PeerError} with `PEER_LINK_REQUIRED` or `GOVERNANCE_DENIED` where this host requires a link or a permit it lacks.
  */
-@Remote({ requiredCapability: 'harniverse.peer' }) async delegate(request: PeerDelegateRequest): Promise<PeerRunResult>
+@Remote({ requiredCapability: 'harniverse.peer' }) async delegate(request: PeerCarriedRequest<PeerDelegateRequest>): Promise<PeerRunResult>
 
 /** Deliver the next turn into one session the calling peer owns.
  * @param request - proof, session id, prompt, and optional budget.
  * @returns the delivered turn's terminal state.
+ * @throws a {@link PeerError} with `PEER_LINK_REQUIRED` or `GOVERNANCE_DENIED` where this host requires a link or a permit it lacks.
  */
-@Remote({ requiredCapability: 'harniverse.peer' }) async followup(request: PeerFollowupRequest): Promise<PeerRunResult>
+@Remote({ requiredCapability: 'harniverse.peer' }) async followup(request: PeerCarriedRequest<PeerFollowupRequest>): Promise<PeerRunResult>
 
 /** Read one owned turn's settlement without delivering another prompt.
  * @param request - proof, session id, and the accepted turn's message id.
  * @returns the observed turn state, reply, and end reason.
+ * @throws a {@link PeerError} with `PEER_LINK_REQUIRED` or `GOVERNANCE_DENIED` where this host requires a link or a permit it lacks.
  */
-@Remote({ requiredCapability: 'harniverse.peer' }) async result(request: PeerResultRequest): Promise<PeerRunResult>
+@Remote({ requiredCapability: 'harniverse.peer' }) async result(request: PeerCarriedRequest<PeerResultRequest>): Promise<PeerRunResult>
 
 /** Enumerate the calling peer's own delegated sessions.
  * @param request - proof of the calling peer.
  * @returns the caller's session summaries, newest activity first.
+ * @throws a {@link PeerError} with `PEER_LINK_REQUIRED` or `GOVERNANCE_DENIED` where this host requires a link or a permit it lacks.
  */
-@Remote({ requiredCapability: 'harniverse.peer' }) async sessions(request: { proof: PeerRequestProof }): Promise<{ sessions: PeerSessionSummary[] }>
+@Remote({ requiredCapability: 'harniverse.peer' }) async sessions(request: PeerCarriedRequest<PeerSessionsRequest>): Promise<{ sessions: PeerSessionSummary[] }>
 
 /** Cancel the current turn of one session the calling peer owns.
  * @param request - proof and the caller's own session id.
  * @returns the cancelled turn's terminal state.
+ * @throws a {@link PeerError} with `PEER_LINK_REQUIRED` or `GOVERNANCE_DENIED` where this host requires a link or a permit it lacks.
  */
-@Remote({ requiredCapability: 'harniverse.peer' }) async cancel(request: PeerCancelRequest): Promise<PeerRunResult>
+@Remote({ requiredCapability: 'harniverse.peer' }) async cancel(request: PeerCarriedRequest<PeerCancelRequest>): Promise<PeerRunResult>
 
-/** Mint one single-use event-stream token for the calling peer.
+/** Mint one single-use event-stream token for the calling peer; a closed link revokes the token and ends the stream it opened.
  * @param request - proof of the calling peer.
  * @returns the stream token and the heartbeat cadence.
+ * @throws a {@link PeerError} with `PEER_LINK_REQUIRED` or `GOVERNANCE_DENIED` where this host requires a link or a permit it lacks.
  */
-@Remote({ requiredCapability: 'harniverse.peer' }) async subscribe(request: { proof: PeerRequestProof }): Promise<PeerSubscribeResult>
+@Remote({ requiredCapability: 'harniverse.peer' }) async subscribe(request: PeerCarriedRequest<PeerSessionsRequest>): Promise<PeerSubscribeResult>
 
 /** Request one surface change: a pure narrowing commits immediately, any widening parks for owner approval.
  * @param request - proof plus the complete desired surface.
  * @returns the surface in force and whether the desire is pending owner approval.
+ * @throws a {@link PeerError} with `PEER_LINK_REQUIRED` or `GOVERNANCE_DENIED` where this host requires a link or a permit it lacks.
  */
-@Remote({ requiredCapability: 'harniverse.peer' }) async surface(request: PeerSurfaceRequest): Promise<PeerSurfaceResult>
+@Remote({ requiredCapability: 'harniverse.peer' }) async surface(request: PeerCarriedRequest<PeerSurfaceRequest>): Promise<PeerSurfaceResult>
 
 /** Reserve one transient staging slot for one artifact upload.
  * @param request - proof plus the complete upload manifest.
  * @returns the staging slot id and this deployment's own chunk and file caps.
+ * @throws a {@link PeerError} with `PEER_LINK_REQUIRED` or `GOVERNANCE_DENIED` where this host requires a link or a permit it lacks.
  */
-@Remote({ requiredCapability: 'harniverse.peer' }) async upload(request: PeerUploadBeginRequest): Promise<PeerUploadBeginResult>
+@Remote({ requiredCapability: 'harniverse.peer' }) async upload(request: PeerCarriedRequest<PeerUploadBeginRequest>): Promise<PeerUploadBeginResult>
 
 /** Append one ordered chunk to a staged upload, metering the carried bytes against the peer's budget.
  * @param request - proof, slot id, absolute offset, and canonical base64 chunk.
  * @returns bytes held after the append and whether the slot sealed against its digest.
+ * @throws a {@link PeerError} with `PEER_LINK_REQUIRED` or `GOVERNANCE_DENIED` where this host requires a link or a permit it lacks.
  */
-@Remote({ requiredCapability: 'harniverse.peer' }) async append(request: PeerUploadAppendRequest): Promise<PeerUploadAppendResult>
+@Remote({ requiredCapability: 'harniverse.peer' }) async append(request: PeerCarriedRequest<PeerUploadAppendRequest>): Promise<PeerUploadAppendResult>
 
 /** Read one bounded workspace file from the caller's peer root in a single frame.
  * @param request - proof plus the relative path inside the caller's workspace.
  * @returns the file's digest-bearing readback; the carried bytes count against the peer's budget.
+ * @throws a {@link PeerError} with `PEER_LINK_REQUIRED` or `GOVERNANCE_DENIED` where this host requires a link or a permit it lacks.
  */
-@Remote({ requiredCapability: 'harniverse.peer' }) async download(request: PeerDownloadRequest): Promise<PeerDownloadResult>
+@Remote({ requiredCapability: 'harniverse.peer' }) async download(request: PeerCarriedRequest<PeerDownloadRequest>): Promise<PeerDownloadResult>
 
 /** List every paired peer with its governance state for the owner admin surface.
  * @returns admin views, newest activity first.
  */
 @Remote({ requiredCapability: 'harniverse.administer' }) async list(): Promise<{ peers: PeerAdminView[] }>
 
-/** Remove one paired peer, end its delegated sessions, and drop its governance entry.
+/** Remove one paired peer that holds no open link, end its delegated sessions, and drop its governance entry.
  * @param input - exact instance id to remove.
  */
 @Remote({ requiredCapability: 'harniverse.administer', exportName: 'removePeer' }) async remove(input: { instanceId: PeerInstanceId }): Promise<void>
+
+/** Revoke one paired peer: close its link durably, end its delegated sessions and event streams, and report the closure to the root.
+ * @param input - exact instance id to revoke.
+ * @returns the closed record.
+ */
+@Remote({ requiredCapability: 'harniverse.administer' }) async revoke(input: { instanceId: PeerInstanceId }): Promise<PeerRecord>
 
 /** Set the granted surface directly; the owner's own decision needs no approval step.
  * @param input - exact instance id and the complete new surface.
@@ -312,7 +371,7 @@ async removePeer(instanceId: PeerInstanceId): Promise<PeerRecord>
 @Remote({ requiredCapability: 'harniverse.administer' }) async audit(input: { instanceId: PeerInstanceId }): Promise<{ sessions: PeerSessionSummary[] }>
 ```
 
-Source: [`packages/peer/peer-host/src/index.ts:70`](../../packages/peer/peer-host/src/index.ts)
+Source: [`packages/peer/peer-host/src/index.ts:131`](../../packages/peer/peer-host/src/index.ts)
 
 <a id="ctxpeeroutbox--peeroutbox"></a>
 
@@ -336,7 +395,7 @@ list(): PeerOutboxEntry[]
 async track(input: PeerOutboxTrackInput): Promise<PeerOutboxEntry>
 ```
 
-Source: [`packages/peer/peer-outbox/src/index.ts:60`](../../packages/peer/peer-outbox/src/index.ts)
+Source: [`packages/peer/peer-outbox/src/index.ts:63`](../../packages/peer/peer-outbox/src/index.ts)
 
 <a id="ctxremotepeers--remotepeersprovider"></a>
 
@@ -355,6 +414,7 @@ list(): Promise<RemotePeerView[]>
  * Connect one remote host on demand, pair this home with its runtime, and return the paired target.
  * @param selector - remote-hosts record name or exact identity.
  * @returns the active target record addressed as that host.
+ * @throws a `PeerError` with `PEER_LINK_CLOSED`, before anything dials toward the host, when its stored pairing holds a closed link.
  */
 resolve(selector: string): Promise<PeerTarget>
 
@@ -362,6 +422,7 @@ resolve(selector: string): Promise<PeerTarget>
  * Connect one remote host on demand, pair this home with its runtime, and report the connected host.
  * @param selector - remote-hosts record name or exact identity.
  * @returns the connected host's view, carrying the paired runtime identity.
+ * @throws a `PeerError` with `PEER_LINK_CLOSED`, before anything dials toward the host, when its stored pairing holds a closed link.
  */
 connect(selector: string): Promise<RemotePeerView>
 
@@ -408,7 +469,7 @@ Emitted after one peer's first `peer/hello` appended its record.
 'peer/paired'(record: PeerRecord): void
 ```
 
-Source: [`packages/peer/peer-host/src/types.ts:11`](../../packages/peer/peer-host/src/types.ts)
+Source: [`packages/peer/peer-host/src/types.ts:12`](../../packages/peer/peer-host/src/types.ts)
 
 <a id="peerremoved--emit"></a>
 
@@ -425,5 +486,22 @@ Emitted after one paired-peer record was removed from the store.
 'peer/removed'(record: PeerRecord): void
 ```
 
-Source: [`packages/peer/peer-host/src/types.ts:17`](../../packages/peer/peer-host/src/types.ts)
+Source: [`packages/peer/peer-host/src/types.ts:18`](../../packages/peer/peer-host/src/types.ts)
+
+<a id="peerrevoked--emit"></a>
+
+#### `peer/revoked` — emit
+
+Emitted after one paired peer's link was closed and its record set `revoked`, by this instance or by a root decision.
+
+```ts cordis-catalog
+/**
+ * Emitted after one paired peer's link was closed and its record set `revoked`, by this instance or by a root decision.
+ * @mode emit
+ * @param record - the committed record carrying the closed link.
+ */
+'peer/revoked'(record: PeerRecord): void
+```
+
+Source: [`packages/peer/peer-host/src/types.ts:24`](../../packages/peer/peer-host/src/types.ts)
 <!-- END GENERATED cordis-surface -->

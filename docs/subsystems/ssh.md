@@ -55,6 +55,8 @@ Synchronization sends complete host-only materialized settings snapshots (`ctx.s
 
 Trusted same-process Consumers reach a connected host without the browser proxy: `ctx.remoteHosts.origin(id)` is the loopback origin of the live forward, and `ctx.remoteHosts.grant(id, input)` bootstraps one more API-client Grant on the runtime through the same verified-Node script as the coordinator's own — the channel the [remote-peer pairing service](peer.md) uses to admit its home as a peer there. The coordinator remembers every Grant it bootstrapped, so `revoke` forgets them beside its own, and the runtime's `revokeGrant` accepts both the `remote-host-<uuid>` and the `peer-<uuid>` names. `ctx.remoteHosts.createChild(id, input)` is the explicit birth path into the [instance network](network.md#enrollment); an upgrade, a `connect`, and a Grant bootstrap never create a network edge.
 
+An API call the coordinator forwards to the instance behind an SSH forward is judged as egress of the instance it comes from, never as loopback traffic: every forwarded request runs in an outbound scope that names the final instance and the action it carries, so a home with an outbound policy asks that policy for each request and, where a network governs the home, carries the permit the policy obtained in `x-dsh-network-permit`. The receiving side reads the same scope through its gateway reviewer: on a governed instance a coordinator Grant reaches a business endpoint only with a valid permit, which is spent with that invocation, while the remote runtime's own control endpoints, the network's governance, and peer pairing are exempt. `remoteRuntime.status` reports the instance id the runtime settled on, which is what a forward is attributed to.
+
 ## Connection API
 
 ```ts type-equiv
@@ -365,7 +367,7 @@ Remote control provider. Browser and SSH connections never own its decrypted lif
 assertUnlocked(): void
 ```
 
-Source: [`packages/ssh/remote-runtime/src/index.ts:64`](../../packages/ssh/remote-runtime/src/index.ts)
+Source: [`packages/ssh/remote-runtime/src/index.ts:65`](../../packages/ssh/remote-runtime/src/index.ts)
 
 <a id="ctxssh--sshconnection"></a>
 
@@ -417,7 +419,7 @@ Emitted once per starvation episode when no owner RPC arrived within the configu
 'remote-runtime/ownerless'(): void
 ```
 
-Source: [`packages/ssh/remote-runtime/src/index.ts:44`](../../packages/ssh/remote-runtime/src/index.ts)
+Source: [`packages/ssh/remote-runtime/src/index.ts:45`](../../packages/ssh/remote-runtime/src/index.ts)
 
 <a id="remote-runtimeshutdown--emit"></a>
 
@@ -433,5 +435,5 @@ Emitted after an authorized owner asked the runtime to stop.
 'remote-runtime/shutdown'(): void
 ```
 
-Source: [`packages/ssh/remote-runtime/src/index.ts:49`](../../packages/ssh/remote-runtime/src/index.ts)
+Source: [`packages/ssh/remote-runtime/src/index.ts:50`](../../packages/ssh/remote-runtime/src/index.ts)
 <!-- END GENERATED cordis-surface -->

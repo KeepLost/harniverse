@@ -82,7 +82,6 @@ const INSTANCE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 const HELLO_KEYS = ['challenge', 'identity', 'proof', 'pairedVia', 'link']
 
 export type * from './types.ts'
-export { revokeStoredPeer } from './store.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context { peerHost: PeerHost }

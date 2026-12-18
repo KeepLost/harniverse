@@ -2371,10 +2371,34 @@ export interface NetworkAuthorityConfig {
   readonly offlineLeaseMaxMs?: number
   /** Kernel-provided account this root runs under, when no host admission binding supplies it. */
   readonly hostAccountId?: string
+  /**
+   * Origin nodes reach this root's governance API on: a bare `http:` or `https:` origin without a path.
+   * A root reports it in its status and hands it to the nodes it admits.
+   */
+  readonly controlOrigin?: string
+  /**
+   * How often a node pulls its root's decisions, in milliseconds; `15000` by default.
+   * Zero disables the timer, so the node pulls only when asked.
+   */
+  readonly syncIntervalMs?: number
 }
 ```
 
-Source: [`packages/network/network-authority/src/types.ts:20`](../packages/network/network-authority/src/types.ts)
+Source: [`packages/network/network-authority/src/types.ts:23`](../packages/network/network-authority/src/types.ts)
+
+<a id="deepseek-aidsh-network-gate"></a>
+
+## `@deepseek-ai/dsh-network-gate`
+
+```ts config-catalog
+/** Plugin configuration. */
+export interface Config {
+  /** Harness home whose peer targets the gate closes when the root closes their link; absent means standard `DSH_HOME` resolution. */
+  readonly dshHome?: string
+}
+```
+
+Source: [`packages/network/network-gate/src/index.ts:24`](../packages/network/network-gate/src/index.ts)
 
 <a id="deepseek-aidsh-network-host-admission"></a>
 
@@ -2562,10 +2586,10 @@ export interface PeerStartupValues {
 }
 
 /** Supported peer pairing operations. */
-export type PeerOperation = 'invite' | 'add' | 'list' | 'remove' | 'targets' | 'forget' | 'cancel' | 'run' | 'send' | 'sessions' | 'result' | 'surface' | 'fetch' | 'outbox'
+export type PeerOperation = 'invite' | 'add' | 'list' | 'remove' | 'revoke' | 'targets' | 'forget' | 'cancel' | 'run' | 'send' | 'sessions' | 'result' | 'surface' | 'fetch' | 'outbox'
 ```
 
-Source: [`packages/bundle/peer-app/src/index.ts:58`](../packages/bundle/peer-app/src/index.ts)
+Source: [`packages/bundle/peer-app/src/index.ts:62`](../packages/bundle/peer-app/src/index.ts)
 
 <a id="deepseek-aidsh-peer-host"></a>
 
@@ -2576,10 +2600,15 @@ Source: [`packages/bundle/peer-app/src/index.ts:58`](../packages/bundle/peer-app
 export interface PeerHostConfig {
   /** Harness home holding `instance.json` and `peers.json`; defaults to standard resolution. */
   dshHome?: string
+  /**
+   * Whether every peer needs an open bilateral link for `peer/hello` and for business use; `false` by default.
+   * A governed instance requires links whatever this says.
+   */
+  requireLink?: boolean
 }
 ```
 
-Source: [`packages/peer/peer-host/src/types.ts:23`](../packages/peer/peer-host/src/types.ts)
+Source: [`packages/peer/peer-host/src/types.ts:38`](../packages/peer/peer-host/src/types.ts)
 
 <a id="deepseek-aidsh-peer-outbox"></a>
 
@@ -2599,7 +2628,7 @@ export interface PeerOutboxConfig {
 }
 ```
 
-Source: [`packages/peer/peer-outbox/src/index.ts:44`](../packages/peer/peer-outbox/src/index.ts)
+Source: [`packages/peer/peer-outbox/src/index.ts:47`](../packages/peer/peer-outbox/src/index.ts)
 
 <a id="deepseek-aidsh-permission-presets"></a>
 
@@ -2959,7 +2988,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/ssh/remote-runtime/src/index.ts:24`](../packages/ssh/remote-runtime/src/index.ts)
+Source: [`packages/ssh/remote-runtime/src/index.ts:25`](../packages/ssh/remote-runtime/src/index.ts)
 
 <a id="deepseek-aidsh-repeat-tool-reminder"></a>
 

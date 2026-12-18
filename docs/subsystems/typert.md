@@ -333,12 +333,16 @@ Resolve strict generated definitions or conservative SRC markers against current
 ```ts cordis-catalog
 /**
  * Invoke one live Remote method through strict generated reflection or SRC markers.
+ * The descriptor is resolved and the declared capability checked first; the
+ * optional `typertGatewayReviewer` service then receives the invocation, or
+ * the invocation continues directly when none is provided.
  * @param request - decoded endpoint and exact named wire arguments.
- * @returns the validated business result.
- * @throws {@link TypertGatewayError} for dispatch, provider, or boundary failures; lookup-policy and business errors retain identity.
+ * @returns the validated business result, or what the optional reviewer returns for the invocation.
+ * @throws {@link TypertGatewayError} for dispatch, provider, boundary, and reviewer-refused invocations;
+ *   lookup-policy and business errors retain identity.
  */
 async invoke(request: InvokeRemoteRequest): Promise<unknown>
 ```
 
-Source: [`packages/api/gateway/src/index.ts:95`](../../packages/api/gateway/src/index.ts)
+Source: [`packages/api/gateway/src/index.ts:96`](../../packages/api/gateway/src/index.ts)
 <!-- END GENERATED cordis-surface -->

@@ -50,7 +50,10 @@ export class HostTransport {
     return response
   }
 
-  /** The instance identity of the remote runtime, once its status reported it. */
+  /**
+   * The instance identity of the remote runtime, once its status reported it.
+   * @returns the reported instance id, or `undefined` until one settled.
+   */
   instance(): string | undefined { return this.instanceId }
 
   /** Stable identity returned by the remote carrier, when one has settled.

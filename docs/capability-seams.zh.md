@@ -228,6 +228,7 @@ flowchart LR
   pkg_peer_host["peer-host"]
   svc_peerHost["ctx.peerHost<br/>Instance pairing host"]
   pkg_peer_app["peer-app"]
+  pkg_network_gate["network-gate"]
   pkg_peer_outbox["peer-outbox"]
   svc_peerOutbox["ctx.peerOutbox<br/>Peer settlement ledger"]
   pkg_tool_peer["tool-peer"]
@@ -567,10 +568,12 @@ flowchart LR
   svc_modelPolicy --> pkg_model_policy_fallback
   svc_modelPolicy --> pkg_session_title_llm
   svc_modelPolicy --> pkg_ui_model_selection
+  svc_networkAuthority --> pkg_network_gate
   svc_networkAuthority --> pkg_web_app
   svc_networkHost --> pkg_network_authority
   svc_networkWatermark --> pkg_network_authority
   svc_notification --> pkg_notification
+  svc_peerHost --> pkg_network_gate
   svc_peerHost --> pkg_peer_app
   svc_peerOutbox --> pkg_peer_app
   svc_peerOutbox --> pkg_tool_peer
@@ -775,9 +778,9 @@ flowchart LR
 | `ctx.remoteHostSsh` | `seam` | [`remote-hosts-ssh`](../packages/ssh/remote-hosts-ssh) | [`remote-hosts-ssh`](../packages/ssh/remote-hosts-ssh) | [`remote-hosts`](../packages/ssh/remote-hosts) | - | The replaceable transport verifies the independently approved host pin before authentication and owns SSH channels, uploads, forwards, reverse mappings, and teardown for one remote Harniverse connection. |
 | `ctx.remoteHosts` | `seam` | [`remote-hosts`](../packages/ssh/remote-hosts) | [`remote-hosts`](../packages/ssh/remote-hosts) | [`client-ui-remote-hosts`](../packages/client/ui-remote-hosts), [`client-connection`](../packages/client/connection), [`remote-peers`](../packages/peer/remote-peers), [`peer-client`](../packages/peer/peer-client) | - | The local coordinator owns secret-free host records, credential references, artifact verification, remote deployment, settings synchronization, browser proxy boundaries, and connection state; the UI, the trusted Host proxy, the remote-peer pairing service, and the peer transport consume its capabilities. |
 | `ctx.remoteRuntime` | `seam` | [`remote-runtime`](../packages/ssh/remote-runtime) | [`remote-runtime`](../packages/ssh/remote-runtime) | [`remote-hosts`](../packages/ssh/remote-hosts) | - | The remote process owns loopback endpoint discovery, encrypted credential unlock, complete credential replacement, and model/search settings synchronization behind authenticated capability-gated Remote methods. |
-| `ctx.peerHost` | `seam` | [`peer-host`](../packages/peer/peer-host) | [`peer-host`](../packages/peer/peer-host) | [`peer-app`](../packages/bundle/peer-app) | - | The accepting side of home-to-home pairing owns the capability-gated peer/hello Remote, the home-anchored identity readback, and the authoritative paired-peer store; the management app and future delegation consumers reach it through the peer namespace. |
+| `ctx.peerHost` | `seam` | [`peer-host`](../packages/peer/peer-host) | [`peer-host`](../packages/peer/peer-host) | [`peer-app`](../packages/bundle/peer-app), [`network-gate`](../packages/network/network-gate) | - | 家庭间配对的接受方：拥有能力门控的 peer/hello Remote、以 home 为锚的身份回读，以及权威的已配对 peer 存储；管理应用与未来的委派消费者经 peer 命名空间访问它。 |
 | `ctx.peerOutbox` | `seam` | [`peer-outbox`](../packages/peer/peer-outbox) | [`peer-outbox`](../packages/peer/peer-outbox) | [`tool-peer`](../packages/peer/tool-peer), [`peer-app`](../packages/bundle/peer-app) | - | The initiator side of home-to-home pairing owns the durable ledger of accepted-but-running delegated turns, polls their settlement read-only with one immediate re-probe, and delivers settled replies into the initiating session; unreachable targets fail entries instead of retrying. |
-| `ctx.networkAuthority` | `seam` | [`network-authority`](../packages/network/network-authority) | [`network-authority`](../packages/network/network-authority) | [`web-app`](../packages/bundle/web-app) | - | 实例网络的持久根提交器：把带签名的命令折叠成决定，经能力门控的 network Remote 提供它们，保存每个节点的投影，并结算其执行器消费的一次性许可。 |
+| `ctx.networkAuthority` | `seam` | [`network-authority`](../packages/network/network-authority) | [`network-authority`](../packages/network/network-authority) | [`web-app`](../packages/bundle/web-app), [`network-gate`](../packages/network/network-gate) | - | 实例网络的持久根提交器：把带签名的命令折叠成决定，经能力门控的 network Remote 提供它们，保存每个节点的投影，并结算其执行器消费的一次性许可。 |
 | `ctx.networkHost` | `seam` | [`network-host-admission`](../packages/network/network-host-admission) | [`network-host-admission`](../packages/network/network-host-admission) | [`network-authority`](../packages/network/network-authority) | - | 启动被接纳时所在的内核账号与启动种类，由入口在任何插件挂载前发布；网络权威把自身的根钉在该账号上，并按它命名的占位绑定受管启动。 |
 | `ctx.networkHostClient` | `seam` | [`network-host-admission`](../packages/network/network-host-admission) | [`network-host-admission`](../packages/network/network-host-admission) | - | - | 受管实例经它询问自身账号的宿主准入服务的受限客户端；它触达不到任何其他账号。 |
 | `ctx.networkWatermark` | `seam` | [`network-host-admission`](../packages/network/network-host-admission) | [`network-host-admission`](../packages/network/network-host-admission) | [`network-authority`](../packages/network/network-authority) | - | 宿主准入服务已见的最高网络版本，保存在所有 home 之外；介质持有更少版本的根只提供读取。 |

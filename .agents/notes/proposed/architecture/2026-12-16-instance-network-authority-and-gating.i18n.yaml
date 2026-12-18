@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/proposed/architecture/2026-12-16-instance-network-authority-and-gating.md
-2026-12-16-instance-network-authority-and-gating.md: c0ab79ccef6d434370e7c95b0365042260fb28f9
-2026-12-16-instance-network-authority-and-gating.zh.md: 1a83cfc4a19877202873c9611a8f1e0fe6c01c0b
+2026-12-16-instance-network-authority-and-gating.md: c9bf17235602ee7c353655a344636e1f78f40686
+2026-12-16-instance-network-authority-and-gating.zh.md: 4adb4d06cefe7f2d19a95dd9a9db0e4cefa7b1ca

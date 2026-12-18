@@ -1927,7 +1927,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'view(): AuthorityStatus',
         description: 'Report this authority as its owner sees it.',
         parameters: [],
-        returns: 'the serving mode, the network and root when registered, the revision, and every acknowledgement.',
+        returns: 'the serving mode; the network, its root, the root\'s pinned key, and the control origin when registered; the revision, the lease term, and every acknowledgement.',
       },
       {
         signature: '@Remote({ requiredCapability: \'harniverse.network\' }) async apply(input: NetworkApplyRequest): Promise<NetworkApplyResult>',
@@ -1937,9 +1937,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote({ requiredCapability: \'harniverse.network\' }) async operation(input: NetworkOperationRequest): Promise<NetworkOperationResult>',
-        description: 'Report whether one operation id ever committed for the viewer.',
+        description: 'Report whether one operation id ever committed for the viewer. A committed operation answers with its signed record beside the original receipt; a node settles a lost answer with it.',
         parameters: [{ name: 'input', description: 'the viewer\'s proof and the operation id.' }],
-        returns: 'the committed receipt, or that nothing committed under that id.',
+        returns: 'the committed record with its receipt, or that nothing committed under that id.',
       },
       {
         signature: '@Remote({ requiredCapability: \'harniverse.network\' }) async topology(input: NetworkTopologyRequest): Promise<NetworkTopologyView | NetworkRefusal>',
@@ -1960,6 +1960,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the cursor now recorded, or the typed rejection.',
       },
       {
+        signature: '@Remote({ requiredCapability: \'harniverse.network\', exportName: \'authorize\' }) async authorizeOverLink(input: NetworkAuthorizeRequest): Promise<NetworkAuthorizeResult>',
+        description: 'Ask this root for a permit, or for a lease, on behalf of the signing node. The proof must cover `network/authorize` and the exact `{ input, executorId?, lease? }` the node signed, and its viewer must be the asking actor: a node asks only for itself. The request is then judged and answered as the local `authorize` and `lease` answer it, the ledger writes included.',
+        parameters: [{ name: 'input', description: 'the node\'s proof, its request, the optional executor, and whether it asks for a lease.' }],
+        returns: 'the permit, the lease, the typed rejection, or the typed refusal.',
+      },
+      {
         signature: '@Remote({ requiredCapability: \'harniverse.administer\' }) async create(input: NetworkCreateRequest): Promise<AuthorityStatus>',
         description: 'Register this home as the root of a new network; the owner\'s explicit act, idempotent once done.',
         parameters: [{ name: 'input', description: 'the host admission services whose reservations the root honors from the first decision on.' }],
@@ -1973,15 +1979,21 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async authorize(input: AuthorizationInput, options: AuthorizeOptions = {}): Promise<AuthorizationResult>',
-        description: 'Ask the root for a permit to run one data operation. The permit is durable before it is returned and expires within five seconds.',
+        description: 'Ask the root for a permit to run one data operation. The permit is durable before it is returned and expires within five seconds. A root issues locally; a node asks over its control channel, and a root it cannot reach answers `{ kind: \'rejected\', rejection: { reason: \'AUTHORITY_UNAVAILABLE\', retry: \'reconnect\' } }`.',
         parameters: [{ name: 'input', description: 'the request and the approvals it carries.' }, { name: 'options', description: 'the node that will execute it; defaults to this instance.' }],
         returns: 'the permit, or the typed rejection.',
       },
       {
-        signature: 'async lease( input: AuthorizationInput, options: AuthorizeOptions = {}, ): Promise<{ readonly lease: NetworkLease } | { readonly rejection: NetworkRejection }>',
-        description: 'Ask the root for an offline lease on a business action, for the configured term.',
+        signature: 'async lease(input: AuthorizationInput, options: AuthorizeOptions = {}): Promise<LeaseAnswer>',
+        description: 'Ask the root for an offline lease on a business action, for the configured term. A root issues locally; a node asks over its control channel and keeps the lease it is issued, with its original deadline, so heldLease finds it while the root is unreachable.',
         parameters: [{ name: 'input', description: 'the request and the approvals it carries.' }, { name: 'options', description: 'the node that will honor it; defaults to this instance.' }],
         returns: 'the lease, or the typed rejection.',
+      },
+      {
+        signature: 'heldLease(expected: ConsumeExpectation, now: number): NetworkLease | undefined',
+        description: 'Find a lease the root issued to this node that an executor may present while the root is unreachable. The lease is returned as it was issued; whether it still holds is judged where it is consumed.',
+        parameters: [{ name: 'expected', description: 'what the executor was asked to run.' }, { name: 'now', description: 'the caller\'s clock in Unix milliseconds.' }],
+        returns: 'the newest unexpired lease matching the executor, the holder, the action, and the resource digest.',
       },
       {
         signature: 'async consume<T>(token: unknown, request: ConsumeRequest, run: () => Promise<T>): Promise<T>',
@@ -1991,14 +2003,34 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async bindNode(binding: NodeBinding): Promise<void>',
-        description: 'Bind this home as a node of a network; its tree starts empty and fills through ingest. The home\'s existing identity names the node: a managed home never mints one here.',
-        parameters: [{ name: 'binding', description: 'the network, its root, the root\'s key, and the account this node runs under.' }],
+        description: 'Bind this home as a node of a network; its tree starts empty and fills through ingest. The home\'s existing identity names the node: a managed home never mints one here. A binding with a control origin gives the node its control channel: it enrolls at the root unless a Grant was handed directly, and from then on it pulls the root\'s decisions on the sync timer.',
+        parameters: [{ name: 'binding', description: 'the network, its root, the root\'s key, the account this node runs under, and its control channel.' }],
+        throws: ['a `NetworkError` naming an already bound home, identifiers that are not lowercase UUIDs, or an admission decision that is not this root\'s admission of this node.'],
       },
       {
-        signature: 'async ingest(records: readonly SignedDecision[]): Promise<{ readonly throughRevision: number }>',
-        description: 'Verify root-signed records and append them to this node\'s projection.',
-        parameters: [{ name: 'records', description: 'the records as the root published them, next revision first.' }],
-        returns: 'the revision the projection now holds.',
+        signature: 'async ingest(records: readonly SignedDecision[], through?: number): Promise<{ readonly throughRevision: number }>',
+        description: 'Verify root-signed records and append them to this node\'s projection. A node reads only what its read domain shows, so each record must simply be later than anything held; the cursor the root reported is then accounted for, hidden decisions included, and made durable with the node\'s record. Each record becomes durable before it is published as a `network/decision`.',
+        parameters: [{ name: 'records', description: 'the records as the root published them, earliest first.' }, { name: 'through', description: 'the cursor the root reported for the page they came from.' }],
+        returns: 'the cursor the node now accounts for.',
+      },
+      {
+        signature: 'async command(operation: NetworkOperation, initiation?: Initiation): Promise<NetworkApplyResult>',
+        description: 'Submit one operation as this home through rootPort. The signed command is built here: a fresh operation id, the held revision, this instance as the actor, its network as the audience, and an initiation taken from the process\'s initiator context at signing unless the caller holds one. A stale revision is answered once: the home syncs and submits a fresh command.',
+        parameters: [{ name: 'operation', description: 'the operation to commit.' }, { name: 'initiation', description: 'the initiation an in-process caller already holds; absent derives it at signing.' }],
+        returns: 'the receipt, or the typed refusal.',
+      },
+      {
+        signature: 'rootPort(): RootPort',
+        description: 'The port an enrollment submits to: this root\'s own committer at a root, the control link on a node. A transport failure of the link rejects the promise; the root\'s refusal comes back as the typed answer.',
+        parameters: [],
+        returns: 'the root port.',
+        throws: ['a `NetworkError` with `AUTHORITY_UNAVAILABLE` where no network is registered.'],
+      },
+      {
+        signature: 'async sync(): Promise<{ readonly throughRevision: number }>',
+        description: 'Pull the root\'s decisions as far as it committed them. A node pages `network/changes` from its held revision, projects every record it may read, acknowledges the cursor it advanced to, and reports the revision it holds to the host watermark; every projected record was published as a `network/decision`. A root only reports the revision it holds. A pull that fails leaves the projection untouched.',
+        parameters: [],
+        returns: 'the cursor the node advanced to; the held revision at a root.',
       },
     ],
   },
@@ -2013,8 +2045,8 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [],
       },
       {
-        signature: 'readonly slot?: { readonly networkId: NetworkId; readonly rootId: NetworkNodeId; readonly rootKey: string }',
-        description: 'A managed launch: the network slot the host holds for this identity, from which the authority binds this home as a node.',
+        signature: 'readonly slot?: { readonly networkId: NetworkId readonly rootId: NetworkNodeId readonly rootKey: string readonly controlOrigin?: string readonly admission?: SignedDecision }',
+        description: 'A managed launch: the network slot the host holds for this identity, from which the authority binds this home as a node. The slot carries the control origin and the root-signed decision that activated it, so a managed start enrolls.',
         parameters: [],
       },
     ],
@@ -2092,76 +2124,100 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote({ requiredCapability: \'harniverse.peer\' }) async hello(request: PeerHelloRequest): Promise<PeerHello>',
-        description: 'Answer one authenticated peer\'s identity readback and commit its pinned paired record.',
-        parameters: [{ name: 'request', description: 'the initiator\'s identity plus its challenge signature.' }],
-        returns: 'this instance\'s identity and the approved surface.',
+        description: 'Answer one authenticated peer\'s identity readback and commit its pinned paired record. A hello that proposes or resumes a link is answered with this endpoint\'s countersignature once the proposal verifies.',
+        parameters: [{ name: 'request', description: 'the initiator\'s identity, its challenge signature, and the link it proposes or resumes.' }],
+        returns: 'this instance\'s identity, the approved surface, and the countersignature of the link the hello proposed.',
+        throws: ['a {@link PeerError} with `PEER_LINK_REQUIRED` when links are required here and the hello proposes none, or `HELLO_REJECTED` for a revoked peer or for a hello without a proposal to a closed link.', 'a {@link PeerError} with `PEER_LINK_CLOSED` for a closed link id, or `PEER_LINK_OPEN` for another link id beside an open link.'],
       },
       {
         signature: 'async removePeer(instanceId: PeerInstanceId): Promise<PeerRecord>',
-        description: 'Remove one paired-peer record, end its delegated sessions, and report the removed record.',
+        description: 'Remove one paired-peer record that holds no open link, end its delegated sessions, and report the removed record.',
         parameters: [{ name: 'instanceId', description: 'exact instance id to remove.' }],
         returns: 'the removed record.',
-        throws: ['a {@link PeerError} with `RECORD_NOT_FOUND` when no such peer is stored.'],
+        throws: ['a {@link PeerError} with `RECORD_NOT_FOUND` when no such peer is stored.', 'a {@link PeerError} with `PEER_LINK_OPEN` when the record holds an open link: a linked peer is revoked, never deleted.'],
       },
       {
-        signature: '@Remote({ requiredCapability: \'harniverse.peer\' }) async delegate(request: PeerDelegateRequest): Promise<PeerRunResult>',
+        signature: 'async revokePeer(instanceId: PeerInstanceId): Promise<PeerRecord>',
+        description: 'Revoke one paired peer: close its link and mark it `revoked` durably, then end its live use and, where a network is registered, report the closure to the root. The root\'s refusal of the report is swallowed: the local close is already durable, and the report is best effort.',
+        parameters: [{ name: 'instanceId', description: 'exact instance id to revoke.' }],
+        returns: 'the closed record, kept in the store as the tombstone that keeps the old link id refused.',
+        throws: ['a {@link PeerError} with `RECORD_NOT_FOUND` when no such peer is stored.', 'a {@link PeerError} with `PEER_LINK_REQUIRED` when it holds no link, or `PEER_LINK_CLOSED` when its link is already closed.'],
+      },
+      {
+        signature: 'async closeLink(linkId: string): Promise<PeerRecord | undefined>',
+        description: 'Close the local copy of a link a root decision closed, when this instance is its accepting endpoint. The peer\'s sessions, stream tokens, and live streams end as after a local revocation; a link already closed is answered as stored.',
+        parameters: [{ name: 'linkId', description: 'the relation id of the closed link.' }],
+        returns: 'the closed record, or `undefined` when no stored link has that id.',
+      },
+      {
+        signature: '@Remote({ requiredCapability: \'harniverse.peer\' }) async delegate(request: PeerCarriedRequest<PeerDelegateRequest>): Promise<PeerRunResult>',
         description: 'Start one delegated session for the calling peer and await its first settlement.',
         parameters: [{ name: 'request', description: 'proof, prompt, and optional working directory, profile, and budget.' }],
         returns: 'the minted session and its first turn\'s terminal state.',
+        throws: ['a {@link PeerError} with `PEER_LINK_REQUIRED` or `GOVERNANCE_DENIED` where this host requires a link or a permit it lacks.'],
       },
       {
-        signature: '@Remote({ requiredCapability: \'harniverse.peer\' }) async followup(request: PeerFollowupRequest): Promise<PeerRunResult>',
+        signature: '@Remote({ requiredCapability: \'harniverse.peer\' }) async followup(request: PeerCarriedRequest<PeerFollowupRequest>): Promise<PeerRunResult>',
         description: 'Deliver the next turn into one session the calling peer owns.',
         parameters: [{ name: 'request', description: 'proof, session id, prompt, and optional budget.' }],
         returns: 'the delivered turn\'s terminal state.',
+        throws: ['a {@link PeerError} with `PEER_LINK_REQUIRED` or `GOVERNANCE_DENIED` where this host requires a link or a permit it lacks.'],
       },
       {
-        signature: '@Remote({ requiredCapability: \'harniverse.peer\' }) async result(request: PeerResultRequest): Promise<PeerRunResult>',
+        signature: '@Remote({ requiredCapability: \'harniverse.peer\' }) async result(request: PeerCarriedRequest<PeerResultRequest>): Promise<PeerRunResult>',
         description: 'Read one owned turn\'s settlement without delivering another prompt.',
         parameters: [{ name: 'request', description: 'proof, session id, and the accepted turn\'s message id.' }],
         returns: 'the observed turn state, reply, and end reason.',
+        throws: ['a {@link PeerError} with `PEER_LINK_REQUIRED` or `GOVERNANCE_DENIED` where this host requires a link or a permit it lacks.'],
       },
       {
-        signature: '@Remote({ requiredCapability: \'harniverse.peer\' }) async sessions(request: { proof: PeerRequestProof }): Promise<{ sessions: PeerSessionSummary[] }>',
+        signature: '@Remote({ requiredCapability: \'harniverse.peer\' }) async sessions(request: PeerCarriedRequest<PeerSessionsRequest>): Promise<{ sessions: PeerSessionSummary[] }>',
         description: 'Enumerate the calling peer\'s own delegated sessions.',
         parameters: [{ name: 'request', description: 'proof of the calling peer.' }],
         returns: 'the caller\'s session summaries, newest activity first.',
+        throws: ['a {@link PeerError} with `PEER_LINK_REQUIRED` or `GOVERNANCE_DENIED` where this host requires a link or a permit it lacks.'],
       },
       {
-        signature: '@Remote({ requiredCapability: \'harniverse.peer\' }) async cancel(request: PeerCancelRequest): Promise<PeerRunResult>',
+        signature: '@Remote({ requiredCapability: \'harniverse.peer\' }) async cancel(request: PeerCarriedRequest<PeerCancelRequest>): Promise<PeerRunResult>',
         description: 'Cancel the current turn of one session the calling peer owns.',
         parameters: [{ name: 'request', description: 'proof and the caller\'s own session id.' }],
         returns: 'the cancelled turn\'s terminal state.',
+        throws: ['a {@link PeerError} with `PEER_LINK_REQUIRED` or `GOVERNANCE_DENIED` where this host requires a link or a permit it lacks.'],
       },
       {
-        signature: '@Remote({ requiredCapability: \'harniverse.peer\' }) async subscribe(request: { proof: PeerRequestProof }): Promise<PeerSubscribeResult>',
-        description: 'Mint one single-use event-stream token for the calling peer.',
+        signature: '@Remote({ requiredCapability: \'harniverse.peer\' }) async subscribe(request: PeerCarriedRequest<PeerSessionsRequest>): Promise<PeerSubscribeResult>',
+        description: 'Mint one single-use event-stream token for the calling peer; a closed link revokes the token and ends the stream it opened.',
         parameters: [{ name: 'request', description: 'proof of the calling peer.' }],
         returns: 'the stream token and the heartbeat cadence.',
+        throws: ['a {@link PeerError} with `PEER_LINK_REQUIRED` or `GOVERNANCE_DENIED` where this host requires a link or a permit it lacks.'],
       },
       {
-        signature: '@Remote({ requiredCapability: \'harniverse.peer\' }) async surface(request: PeerSurfaceRequest): Promise<PeerSurfaceResult>',
+        signature: '@Remote({ requiredCapability: \'harniverse.peer\' }) async surface(request: PeerCarriedRequest<PeerSurfaceRequest>): Promise<PeerSurfaceResult>',
         description: 'Request one surface change: a pure narrowing commits immediately, any widening parks for owner approval.',
         parameters: [{ name: 'request', description: 'proof plus the complete desired surface.' }],
         returns: 'the surface in force and whether the desire is pending owner approval.',
+        throws: ['a {@link PeerError} with `PEER_LINK_REQUIRED` or `GOVERNANCE_DENIED` where this host requires a link or a permit it lacks.'],
       },
       {
-        signature: '@Remote({ requiredCapability: \'harniverse.peer\' }) async upload(request: PeerUploadBeginRequest): Promise<PeerUploadBeginResult>',
+        signature: '@Remote({ requiredCapability: \'harniverse.peer\' }) async upload(request: PeerCarriedRequest<PeerUploadBeginRequest>): Promise<PeerUploadBeginResult>',
         description: 'Reserve one transient staging slot for one artifact upload.',
         parameters: [{ name: 'request', description: 'proof plus the complete upload manifest.' }],
         returns: 'the staging slot id and this deployment\'s own chunk and file caps.',
+        throws: ['a {@link PeerError} with `PEER_LINK_REQUIRED` or `GOVERNANCE_DENIED` where this host requires a link or a permit it lacks.'],
       },
       {
-        signature: '@Remote({ requiredCapability: \'harniverse.peer\' }) async append(request: PeerUploadAppendRequest): Promise<PeerUploadAppendResult>',
+        signature: '@Remote({ requiredCapability: \'harniverse.peer\' }) async append(request: PeerCarriedRequest<PeerUploadAppendRequest>): Promise<PeerUploadAppendResult>',
         description: 'Append one ordered chunk to a staged upload, metering the carried bytes against the peer\'s budget.',
         parameters: [{ name: 'request', description: 'proof, slot id, absolute offset, and canonical base64 chunk.' }],
         returns: 'bytes held after the append and whether the slot sealed against its digest.',
+        throws: ['a {@link PeerError} with `PEER_LINK_REQUIRED` or `GOVERNANCE_DENIED` where this host requires a link or a permit it lacks.'],
       },
       {
-        signature: '@Remote({ requiredCapability: \'harniverse.peer\' }) async download(request: PeerDownloadRequest): Promise<PeerDownloadResult>',
+        signature: '@Remote({ requiredCapability: \'harniverse.peer\' }) async download(request: PeerCarriedRequest<PeerDownloadRequest>): Promise<PeerDownloadResult>',
         description: 'Read one bounded workspace file from the caller\'s peer root in a single frame.',
         parameters: [{ name: 'request', description: 'proof plus the relative path inside the caller\'s workspace.' }],
         returns: 'the file\'s digest-bearing readback; the carried bytes count against the peer\'s budget.',
+        throws: ['a {@link PeerError} with `PEER_LINK_REQUIRED` or `GOVERNANCE_DENIED` where this host requires a link or a permit it lacks.'],
       },
       {
         signature: '@Remote({ requiredCapability: \'harniverse.administer\' }) async list(): Promise<{ peers: PeerAdminView[] }>',
@@ -2171,8 +2227,14 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote({ requiredCapability: \'harniverse.administer\', exportName: \'removePeer\' }) async remove(input: { instanceId: PeerInstanceId }): Promise<void>',
-        description: 'Remove one paired peer, end its delegated sessions, and drop its governance entry.',
+        description: 'Remove one paired peer that holds no open link, end its delegated sessions, and drop its governance entry.',
         parameters: [{ name: 'input', description: 'exact instance id to remove.' }],
+      },
+      {
+        signature: '@Remote({ requiredCapability: \'harniverse.administer\' }) async revoke(input: { instanceId: PeerInstanceId }): Promise<PeerRecord>',
+        description: 'Revoke one paired peer: close its link durably, end its delegated sessions and event streams, and report the closure to the root.',
+        parameters: [{ name: 'input', description: 'exact instance id to revoke.' }],
+        returns: 'the closed record.',
       },
       {
         signature: '@Remote({ requiredCapability: \'harniverse.administer\' }) async setSurface(input: { instanceId: PeerInstanceId; surface: PeerSurface }): Promise<PeerAdminView>',
@@ -2604,12 +2666,14 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Connect one remote host on demand, pair this home with its runtime, and return the paired target.',
         parameters: [{ name: 'selector', description: 'remote-hosts record name or exact identity.' }],
         returns: 'the active target record addressed as that host.',
+        throws: ['a `PeerError` with `PEER_LINK_CLOSED`, before anything dials toward the host, when its stored pairing holds a closed link.'],
       },
       {
         signature: 'connect(selector: string): Promise<RemotePeerView>',
         description: 'Connect one remote host on demand, pair this home with its runtime, and report the connected host.',
         parameters: [{ name: 'selector', description: 'remote-hosts record name or exact identity.' }],
         returns: 'the connected host\'s view, carrying the paired runtime identity.',
+        throws: ['a `PeerError` with `PEER_LINK_CLOSED`, before anything dials toward the host, when its stored pairing holds a closed link.'],
       },
       {
         signature: 'disconnect(selector: string): Promise<RemotePeerView>',
@@ -4330,10 +4394,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     methods: [
       {
         signature: 'async invoke(request: InvokeRemoteRequest): Promise<unknown>',
-        description: 'Invoke one live Remote method through strict generated reflection or SRC markers.',
+        description: 'Invoke one live Remote method through strict generated reflection or SRC markers. The descriptor is resolved and the declared capability checked first; the optional `typertGatewayReviewer` service then receives the invocation, or the invocation continues directly when none is provided.',
         parameters: [{ name: 'request', description: 'decoded endpoint and exact named wire arguments.' }],
-        returns: 'the validated business result.',
-        throws: ['{@link TypertGatewayError} for dispatch, provider, or boundary failures; lookup-policy and business errors retain identity.'],
+        returns: 'the validated business result, or what the optional reviewer returns for the invocation.',
+        throws: ['{@link TypertGatewayError} for dispatch, provider, boundary, and reviewer-refused invocations; lookup-policy and business errors retain identity.'],
       },
     ],
   },
@@ -5065,6 +5129,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'record', description: 'the removed record\'s final state.' }],
   },
   {
+    name: 'peer/revoked',
+    mode: 'emit',
+    signature: '\'peer/revoked\'(record: PeerRecord): void',
+    summary: 'Emitted after one paired peer\'s link was closed and its record set `revoked`, by this instance or by a root decision.',
+    description: 'Emitted after one paired peer\'s link was closed and its record set `revoked`, by this instance or by a root decision.',
+    parameters: [{ name: 'record', description: 'the committed record carrying the closed link.' }],
+  },
+  {
     name: 'ptc-runtime/state-lost',
     mode: 'emit',
     signature: '\'ptc-runtime/state-lost\'(loss: { runtime: PtcRuntime; owner: object }): void',
@@ -5730,7 +5802,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AuthorityStatus',
-    declaration: 'export interface AuthorityStatus {\n    readonly mode: \'none\' | \'normal\' | \'read-only\';\n    readonly recovery?: RecoveryState;\n    readonly networkId?: NetworkId;\n    readonly rootId?: NetworkNodeId;\n    readonly revision: number;\n    readonly acks: readonly AckRecord[];\n    readonly offlineLeaseMaxMs: number;\n}',
+    declaration: 'export interface AuthorityStatus {\n    readonly mode: \'none\' | \'normal\' | \'read-only\';\n    readonly recovery?: RecoveryState;\n    readonly networkId?: NetworkId;\n    readonly rootId?: NetworkNodeId;\n    readonly controlOrigin?: string;\n    readonly rootKey?: string;\n    readonly revision: number;\n    readonly acks: readonly AckRecord[];\n    readonly offlineLeaseMaxMs: number;\n}',
   },
   {
     name: 'AuthorizationInput',
@@ -6322,7 +6394,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'DecisionDelta',
-    declaration: 'export type DecisionDelta = {\n    readonly kind: \'admission.opened\';\n    readonly edge: ParentEdge;\n    readonly admission: Admission;\n    readonly node?: NetworkNode;\n    readonly exceptions?: readonly AccountException[];\n    readonly reservation?: {\n        readonly reservationId: string;\n        readonly hostGeneration: string;\n    };\n} | {\n    readonly kind: \'admission.closed\';\n    readonly admission: Admission;\n} | {\n    readonly kind: \'admission.modeChanged\';\n    readonly rule: NetworkRule;\n    readonly changed: readonly AdmissionChange[];\n} | {\n    readonly kind: \'rule.issued\';\n    readonly rule: NetworkRule;\n} | {\n    readonly kind: \'rule.revoked\';\n    readonly rule: NetworkRule;\n} | {\n    readonly kind: \'edge.ended\';\n    readonly edge: ParentEdge;\n    readonly admissions: readonly Admission[];\n} | {\n    readonly kind: \'host.bound\';\n    readonly host: HostBinding;\n} | {\n    readonly kind: \'op.aborted\';\n    readonly opId: NetworkOpId;\n} | {\n    readonly kind: \'node.destroyed\';\n    readonly nodes: readonly NetworkNode[];\n    readonly edges: readonly ParentEdge[];\n    readonly admissions: readonly Admission[];\n};',
+    declaration: 'export type DecisionDelta = {\n    readonly kind: \'admission.opened\';\n    readonly edge: ParentEdge;\n    readonly admission: Admission;\n    readonly node?: NetworkNode;\n    readonly exceptions?: readonly AccountException[];\n    readonly reservation?: {\n        readonly reservationId: string;\n        readonly hostGeneration: string;\n    };\n} | {\n    readonly kind: \'admission.closed\';\n    readonly admission: Admission;\n} | {\n    readonly kind: \'admission.modeChanged\';\n    readonly rule: NetworkRule;\n    readonly changed: readonly AdmissionChange[];\n} | {\n    readonly kind: \'rule.issued\';\n    readonly rule: NetworkRule;\n} | {\n    readonly kind: \'rule.revoked\';\n    readonly rule: NetworkRule;\n} | {\n    readonly kind: \'edge.ended\';\n    readonly edge: ParentEdge;\n    readonly admissions: readonly Admission[];\n} | {\n    readonly kind: \'host.bound\';\n    readonly host: HostBinding;\n} | {\n    readonly kind: \'op.aborted\';\n    readonly opId: NetworkOpId;\n} | {\n    readonly kind: \'node.destroyed\';\n    readonly nodes: readonly NetworkNode[];\n    readonly edges: readonly ParentEdge[];\n    readonly admissions: readonly Admission[];\n} | {\n    readonly kind: \'peerLink.opened\';\n    readonly link: NetworkPeerLink;\n} | {\n    readonly kind: \'peerLink.closed\';\n    readonly link: NetworkPeerLink;\n};',
   },
   {
     name: 'DeepseekChatImportLimits',
@@ -6866,7 +6938,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'InvokeRemoteRequest',
-    declaration: 'export interface InvokeRemoteRequest {\n    readonly namespace: string;\n    readonly method: string;\n    readonly args: Readonly<Record<string, unknown>>;\n    readonly signal?: AbortSignal;\n    readonly principal?: AuthenticationPrincipal;\n}',
+    declaration: 'export interface InvokeRemoteRequest {\n    readonly namespace: string;\n    readonly method: string;\n    readonly args: Readonly<Record<string, unknown>>;\n    readonly signal?: AbortSignal;\n    readonly principal?: AuthenticationPrincipal;\n    readonly headers?: Readonly<Headers>;\n}',
   },
   {
     name: 'JobDoneListener',
@@ -6981,8 +7053,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface KvUnitDescriptor {\n    readonly name: string;\n    readonly version: number;\n    readonly migrateFrom?: readonly number[];\n    readonly tables: readonly string[];\n    readonly hasGlobal: boolean;\n}',
   },
   {
+    name: 'LeaseAnswer',
+    declaration: 'export type LeaseAnswer = {\n    readonly lease: NetworkLease;\n} | {\n    readonly rejection: NetworkRejection;\n};',
+  },
+  {
     name: 'LeaseClock',
     declaration: 'export interface LeaseClock {\n    readonly now: number;\n    readonly trusted: boolean;\n}',
+  },
+  {
+    name: 'LinkConsent',
+    declaration: 'export interface LinkConsent {\n    readonly endpointId: NetworkNodeId;\n    readonly expiresAt: number;\n    readonly signature: string;\n}',
   },
   {
     name: 'ListKeyFilesInput',
@@ -7362,7 +7442,19 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'NetworkApplyResult',
-    declaration: 'export type NetworkApplyResult = {\n    readonly ok: true;\n    readonly replayed: boolean;\n    readonly receipt: NetworkReceipt;\n} | NetworkRefusal;',
+    declaration: 'export type NetworkApplyResult = {\n    readonly ok: true;\n    readonly replayed: boolean;\n    readonly receipt: NetworkReceipt;\n    readonly record: SignedDecision;\n} | NetworkRefusal;',
+  },
+  {
+    name: 'NetworkAuthorizeInput',
+    declaration: 'export type NetworkAuthorizeInput = Omit<AuthorizationInput, \'resource\'> & {\n    readonly resource: NetworkResource;\n};',
+  },
+  {
+    name: 'NetworkAuthorizeRequest',
+    declaration: 'export interface NetworkAuthorizeRequest extends NetworkProofRequest {\n    readonly input: NetworkAuthorizeInput;\n    readonly executorId?: NetworkNodeId;\n    readonly lease?: boolean;\n}',
+  },
+  {
+    name: 'NetworkAuthorizeResult',
+    declaration: 'export type NetworkAuthorizeResult = AuthorizationResult | {\n    readonly kind: \'lease\';\n    readonly lease: NetworkLease;\n} | NetworkRefusal;',
   },
   {
     name: 'NetworkChangePage',
@@ -7430,11 +7522,19 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'NetworkOperationResult',
-    declaration: 'export type NetworkOperationResult = {\n    readonly ok: true;\n    readonly status: \'committed\';\n    readonly receipt: NetworkReceipt;\n} | {\n    readonly ok: true;\n    readonly status: \'absent\';\n} | NetworkRefusal;',
+    declaration: 'export type NetworkOperationResult = {\n    readonly ok: true;\n    readonly status: \'committed\';\n    readonly receipt: NetworkReceipt;\n    readonly record: SignedDecision;\n} | {\n    readonly ok: true;\n    readonly status: \'absent\';\n} | NetworkRefusal;',
   },
   {
     name: 'NetworkOpId',
     declaration: 'export type NetworkOpId = Branded<\'NetworkOpId\'>;',
+  },
+  {
+    name: 'NetworkPeerLink',
+    declaration: 'export interface NetworkPeerLink {\n    readonly linkId: NetworkPeerLinkId;\n    readonly left: NetworkNodeId;\n    readonly right: NetworkNodeId;\n    readonly openedRevision: number;\n    readonly consent: LinkConsent;\n    readonly closedRevision?: number;\n    readonly closedBy?: NetworkNodeId;\n}',
+  },
+  {
+    name: 'NetworkPeerLinkId',
+    declaration: 'export type NetworkPeerLinkId = Branded<\'NetworkPeerLinkId\'>;',
   },
   {
     name: 'NetworkPermit',
@@ -7465,6 +7565,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface NetworkRejection {\n    readonly reason: NetworkErrorReason;\n    readonly opId?: NetworkOpId;\n    readonly observedRevision?: number;\n    readonly retry: NetworkRetry;\n    readonly detail: string;\n}',
   },
   {
+    name: 'NetworkResource',
+    declaration: 'export type NetworkResource = string | boolean | number | null | readonly NetworkResource[] | {\n    readonly [key: string]: NetworkResource;\n};',
+  },
+  {
     name: 'NetworkRetry',
     declaration: 'export type NetworkRetry = \'never\' | \'refresh\' | \'reconnect\' | \'afterApproval\';',
   },
@@ -7486,7 +7590,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'NodeBinding',
-    declaration: 'export interface NodeBinding {\n    readonly networkId: NetworkId;\n    readonly rootId: NetworkNodeId;\n    readonly rootKey: string;\n    readonly hostAccountId: HostAccountId;\n}',
+    declaration: 'export interface NodeBinding {\n    readonly networkId: NetworkId;\n    readonly rootId: NetworkNodeId;\n    readonly rootKey: string;\n    readonly hostAccountId: HostAccountId;\n    readonly controlOrigin?: string;\n    readonly grantId?: string;\n    readonly admission?: SignedDecision;\n}',
   },
   {
     name: 'NodeLife',
@@ -7566,15 +7670,19 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PeerCancelRequest',
-    declaration: 'export interface PeerCancelRequest {\n    proof: PeerRequestProof;\n    sessionId: string;\n}',
+    declaration: 'export interface PeerCancelRequest {\n    proof: PeerRequestProof;\n    permit?: unknown;\n    sessionId: string;\n}',
+  },
+  {
+    name: 'PeerCarriedRequest',
+    declaration: 'export type PeerCarriedRequest<T extends {\n    permit?: unknown;\n}> = Omit<T, \'permit\'> & {\n    readonly permit?: Record<string, JsonValue>;\n};',
   },
   {
     name: 'PeerDelegateRequest',
-    declaration: 'export interface PeerDelegateRequest {\n    proof: PeerRequestProof;\n    prompt: string;\n    cwd?: string;\n    profile?: string;\n    timeoutMs?: number;\n    uploads?: readonly PeerUploadRef[];\n}',
+    declaration: 'export interface PeerDelegateRequest {\n    proof: PeerRequestProof;\n    permit?: unknown;\n    prompt: string;\n    cwd?: string;\n    profile?: string;\n    timeoutMs?: number;\n    uploads?: readonly PeerUploadRef[];\n}',
   },
   {
     name: 'PeerDownloadRequest',
-    declaration: 'export interface PeerDownloadRequest {\n    proof: PeerRequestProof;\n    path: string;\n}',
+    declaration: 'export interface PeerDownloadRequest {\n    proof: PeerRequestProof;\n    permit?: unknown;\n    path: string;\n}',
   },
   {
     name: 'PeerDownloadResult',
@@ -7586,11 +7694,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PeerFollowupRequest',
-    declaration: 'export interface PeerFollowupRequest {\n    proof: PeerRequestProof;\n    sessionId: string;\n    prompt: string;\n    timeoutMs?: number;\n    uploads?: readonly PeerUploadRef[];\n}',
+    declaration: 'export interface PeerFollowupRequest {\n    proof: PeerRequestProof;\n    permit?: unknown;\n    sessionId: string;\n    prompt: string;\n    timeoutMs?: number;\n    uploads?: readonly PeerUploadRef[];\n}',
   },
   {
     name: 'PeerHello',
-    declaration: 'export interface PeerHello {\n    instanceId: PeerInstanceId;\n    displayName: string;\n    platform: string;\n    arch: string;\n    version: string;\n    surface: PeerSurface;\n}',
+    declaration: 'export interface PeerHello {\n    instanceId: PeerInstanceId;\n    displayName: string;\n    platform: string;\n    arch: string;\n    version: string;\n    surface: PeerSurface;\n    link?: PeerLinkConsent;\n}',
   },
   {
     name: 'PeerHelloInput',
@@ -7602,11 +7710,23 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PeerHelloRequest',
-    declaration: 'export interface PeerHelloRequest {\n    challenge: string;\n    identity: PeerHelloInput;\n    proof: PeerHelloProof;\n    pairedVia?: Extract<PeerAdmission, \'coordinator\'>;\n}',
+    declaration: 'export interface PeerHelloRequest {\n    challenge: string;\n    identity: PeerHelloInput;\n    proof: PeerHelloProof;\n    pairedVia?: Extract<PeerAdmission, \'coordinator\'>;\n    link?: PeerLinkProposal;\n}',
   },
   {
     name: 'PeerInstanceId',
     declaration: 'export type PeerInstanceId = string;',
+  },
+  {
+    name: 'PeerLink',
+    declaration: 'export interface PeerLink {\n    linkId: string;\n    left: PeerInstanceId;\n    right: PeerInstanceId;\n    consents: readonly [\n        PeerLinkConsent,\n        PeerLinkConsent\n    ];\n    openedAt: string;\n    state: \'open\' | \'closed\';\n    closedAt?: string;\n    closedBy?: PeerInstanceId;\n}',
+  },
+  {
+    name: 'PeerLinkConsent',
+    declaration: 'export interface PeerLinkConsent {\n    instanceId: PeerInstanceId;\n    publicKey: string;\n    expiresAt: number;\n    signature: string;\n}',
+  },
+  {
+    name: 'PeerLinkProposal',
+    declaration: 'export interface PeerLinkProposal {\n    linkId: string;\n    consent: PeerLinkConsent;\n}',
   },
   {
     name: 'PeerOutboxEntry',
@@ -7614,7 +7734,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PeerOutboxFailure',
-    declaration: 'export type PeerOutboxFailure = \'TARGET_UNREACHABLE\' | \'TARGET_RECORD_NOT_FOUND\' | \'SESSION_DROPPED\' | \'OWNER_SESSION_NOT_LIVE\' | \'READ_FAILED\';',
+    declaration: 'export type PeerOutboxFailure = \'TARGET_UNREACHABLE\' | \'TARGET_RECORD_NOT_FOUND\' | \'SESSION_DROPPED\' | \'OWNER_SESSION_NOT_LIVE\' | \'READ_FAILED\' | \'GOVERNANCE_REFUSED\';',
   },
   {
     name: 'PeerOutboxState',
@@ -7626,7 +7746,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PeerRecord',
-    declaration: 'export interface PeerRecord {\n    instanceId: PeerInstanceId;\n    displayName: string;\n    platform: string;\n    arch: string;\n    version: string;\n    surface: PeerSurface;\n    pendingSurface?: PeerSurface;\n    pairedVia: PeerAdmission;\n    status: \'active\' | \'revoked\';\n    identityPublicKey?: string;\n    firstSeenAt: string;\n    lastSeenAt: string;\n}',
+    declaration: 'export interface PeerRecord {\n    instanceId: PeerInstanceId;\n    displayName: string;\n    platform: string;\n    arch: string;\n    version: string;\n    surface: PeerSurface;\n    pendingSurface?: PeerSurface;\n    pairedVia: PeerAdmission;\n    status: \'active\' | \'revoked\';\n    identityPublicKey?: string;\n    link?: PeerLink;\n    firstSeenAt: string;\n    lastSeenAt: string;\n}',
   },
   {
     name: 'PeerRequestProof',
@@ -7634,7 +7754,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PeerResultRequest',
-    declaration: 'export interface PeerResultRequest {\n    proof: PeerRequestProof;\n    sessionId: string;\n    messageId: string;\n}',
+    declaration: 'export interface PeerResultRequest {\n    proof: PeerRequestProof;\n    permit?: unknown;\n    sessionId: string;\n    messageId: string;\n}',
   },
   {
     name: 'PeerRunResult',
@@ -7643,6 +7763,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PeerRunState',
     declaration: 'export type PeerRunState = \'settled\' | \'running\';',
+  },
+  {
+    name: 'PeerSessionsRequest',
+    declaration: 'export interface PeerSessionsRequest {\n    proof: PeerRequestProof;\n    permit?: unknown;\n}',
   },
   {
     name: 'PeerSessionState',
@@ -7662,7 +7786,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PeerSurfaceRequest',
-    declaration: 'export interface PeerSurfaceRequest {\n    proof: PeerRequestProof;\n    surface: PeerSurface;\n}',
+    declaration: 'export interface PeerSurfaceRequest {\n    proof: PeerRequestProof;\n    permit?: unknown;\n    surface: PeerSurface;\n}',
   },
   {
     name: 'PeerSurfaceResult',
@@ -7670,7 +7794,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PeerTarget',
-    declaration: 'export interface PeerTarget {\n    targetInstanceId: PeerInstanceId;\n    displayName: string;\n    endpoint?: PeerEndpoint;\n    transport: PeerTransport;\n    grantName: string;\n    grantId: string;\n    tlsFingerprint?: string;\n    status: \'active\' | \'revoked\';\n    addedAt: string;\n}',
+    declaration: 'export interface PeerTarget {\n    targetInstanceId: PeerInstanceId;\n    displayName: string;\n    endpoint?: PeerEndpoint;\n    transport: PeerTransport;\n    grantName: string;\n    grantId: string;\n    tlsFingerprint?: string;\n    status: \'active\' | \'revoked\';\n    addedAt: string;\n    link?: PeerLink;\n}',
   },
   {
     name: 'PeerTransport',
@@ -7678,7 +7802,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PeerUploadAppendRequest',
-    declaration: 'export interface PeerUploadAppendRequest {\n    proof: PeerRequestProof;\n    uploadId: string;\n    offset: number;\n    dataBase64: string;\n}',
+    declaration: 'export interface PeerUploadAppendRequest {\n    proof: PeerRequestProof;\n    permit?: unknown;\n    uploadId: string;\n    offset: number;\n    dataBase64: string;\n}',
   },
   {
     name: 'PeerUploadAppendResult',
@@ -7686,7 +7810,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PeerUploadBeginRequest',
-    declaration: 'export interface PeerUploadBeginRequest {\n    proof: PeerRequestProof;\n    manifest: PeerUploadManifest;\n}',
+    declaration: 'export interface PeerUploadBeginRequest {\n    proof: PeerRequestProof;\n    permit?: unknown;\n    manifest: PeerUploadManifest;\n}',
   },
   {
     name: 'PeerUploadBeginResult',
@@ -8018,7 +8142,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'RemoteRuntimeStatus',
-    declaration: 'export interface RemoteRuntimeStatus {\n    locked: boolean;\n    bootId: string;\n    platform: string;\n    arch: string;\n    busy: boolean;\n    release?: string;\n}',
+    declaration: 'export interface RemoteRuntimeStatus {\n    locked: boolean;\n    bootId: string;\n    platform: string;\n    arch: string;\n    busy: boolean;\n    release?: string;\n    instanceId?: string;\n}',
   },
   {
     name: 'ReplayEnvelope',
@@ -8111,6 +8235,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ReverseMapping',
     declaration: 'export interface ReverseMapping {\n    localHost: string;\n    localPort: number;\n    remoteOriginalOrigin: string;\n}',
+  },
+  {
+    name: 'RootAnswer',
+    declaration: 'export type RootAnswer = {\n    readonly ok: true;\n    readonly replayed: boolean;\n    readonly receipt: NetworkReceipt;\n    readonly record: SignedDecision;\n} | {\n    readonly ok: false;\n    readonly rejection: NetworkRejection;\n};',
+  },
+  {
+    name: 'RootPort',
+    declaration: 'export interface RootPort {\n    apply(envelope: NetworkEnvelope): Promise<RootAnswer>;\n    committed(opId: NetworkOpId): Promise<SignedDecision | undefined>;\n}',
   },
   {
     name: 'RpcError',
@@ -8266,7 +8398,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ScopeTarget',
-    declaration: 'export type ScopeTarget = {\n    readonly kind: \'node\';\n    readonly id: NetworkNodeId;\n} | {\n    readonly kind: \'subtree\';\n    readonly id: NetworkNodeId;\n} | {\n    readonly kind: \'host\';\n    readonly id: HostAccountId;\n};',
+    declaration: 'export type ScopeTarget = {\n    readonly kind: \'node\';\n    readonly id: NetworkNodeId;\n} | {\n    readonly kind: \'subtree\';\n    readonly id: NetworkNodeId;\n} | {\n    readonly kind: \'host\';\n    readonly id: HostAccountId;\n} | {\n    readonly kind: \'endpoint\';\n    readonly id: string;\n    readonly method?: string;\n    readonly prefix?: string;\n    readonly path?: string;\n};',
   },
   {
     name: 'SearchFileMatches',
@@ -9438,7 +9570,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'TopologyView',
-    declaration: 'export interface TopologyView {\n    readonly networkId: NetworkId;\n    readonly asOfRevision: number;\n    readonly nodes: readonly NetworkNode[];\n    readonly edges: readonly ParentEdge[];\n    readonly admissions: readonly Admission[];\n    readonly rules: readonly NetworkRule[];\n}',
+    declaration: 'export interface TopologyView {\n    readonly networkId: NetworkId;\n    readonly asOfRevision: number;\n    readonly nodes: readonly NetworkNode[];\n    readonly edges: readonly ParentEdge[];\n    readonly admissions: readonly Admission[];\n    readonly rules: readonly NetworkRule[];\n    readonly peerLinks: readonly NetworkPeerLink[];\n}',
   },
   {
     name: 'TurnEndCancelCause',

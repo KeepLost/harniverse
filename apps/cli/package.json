@@ -66,6 +66,7 @@
     "@deepseek-ai/dsh-mcp-client": "workspace:^",
     "@deepseek-ai/dsh-mcp-user-config": "workspace:^",
     "@deepseek-ai/dsh-network-authority": "workspace:^",
+    "@deepseek-ai/dsh-network-gate": "workspace:^",
     "@deepseek-ai/dsh-network-host-admission": "workspace:^",
     "@deepseek-ai/dsh-peer-app": "workspace:^",
     "@deepseek-ai/dsh-persona": "workspace:^",
