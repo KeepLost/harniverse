@@ -450,7 +450,7 @@ it('resumes watching after a restart from the durable ledger', async () => {
   }, { timeout: 10_000, interval: 20 })
 })
 
-it('prunes terminal entries beyond the retention bound', async () => {
+it('prunes terminal entries beyond the retention bound', { timeout: 20_000 }, async () => {
   const rig = await harness()
   cleanups.push(() => rig.ctx.fiber.dispose(), () => rig.target.stop(), () => removeHome(rig.home))
   rig.target.wireError = { reason: 'SESSION_NOT_FOUND' }

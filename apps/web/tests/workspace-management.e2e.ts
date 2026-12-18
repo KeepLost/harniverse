@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url'
 import { join, sep } from 'node:path'
 import type { Browser, Locator, Page } from 'playwright'
 import { chromium } from 'playwright'
-import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import {
   acknowledgeReloadConnectionLoss, assertFixtureInventory, captureStableAria, compareGoldenWhenSettled,
@@ -56,8 +56,9 @@ describe('web e2e: workspace management (create / rename / flat view / hover aff
     const dialog = page.getByRole('dialog', { name: 'Select Workspace Directory' })
     await dialog.waitFor({ timeout: 10_000 })
     await dialog.getByRole('button', { name: 'Edit path' }).click()
-    await dialog.getByLabel('Edit path').fill(path)
-    await dialog.getByLabel('Edit path').press('Enter')
+    const pathInput = dialog.getByRole('textbox', { name: 'Edit path' })
+    await pathInput.fill(path)
+    await pathInput.press('Enter')
     return dialog
   }
 
@@ -141,6 +142,18 @@ describe('web e2e: workspace management (create / rename / flat view / hover aff
     await page.goto(scaffold.baseUrl, { waitUntil: 'load' })
     await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
   }, 120_000)
+
+  afterEach(async () => {
+    // A dialog a failed scenario left open keeps its mask over the page, and
+    // every later click would wait out its timeout behind it. Escape peels
+    // one layer at a time: the path editor, the create dialog, the picker.
+    // The shot is taken first: the per-test failure shots run after this hook.
+    if (await page.getByRole('dialog').count() > 0) await saveFailureShot(page, 'web-e2e-ws-leftover-dialog')
+    await expect.poll(async () => {
+      if (await page.getByRole('dialog').count() > 0) await page.keyboard.press('Escape')
+      return page.getByRole('dialog').count()
+    }, { timeout: 10_000 }).toBe(0)
+  })
 
   afterAll(async () => {
     await browser?.close()
@@ -452,7 +465,7 @@ describe('web e2e: workspace management (create / rename / flat view / hover aff
     const dialog = await browseTo(staged)
     await expect.poll(() => dialog.getByText('alpha', { exact: true }).count(), { timeout: 10_000 }).toBe(1)
     await dialog.getByRole('button', { name: 'Edit path' }).click()
-    const path = dialog.getByLabel('Edit path')
+    const path = dialog.getByRole('textbox', { name: 'Edit path' })
     // A directory part no pane lists: the panes walk to it, landing the
     // ordinary two-pane Miller view (level | its children) with the editor
     // still up and the draft intact.

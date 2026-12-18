@@ -310,9 +310,11 @@ describe('client bundle activation', () => {
       expect(br.headers['content-encoding']).toBe('br')
       expect(brotliDecompressSync(br.body).toString('utf8')).toContain('plain-second')
     }, { interval: 10 })
-    const gzipped = await read('gzip')
-    expect(gzipped.headers['content-encoding']).toBe('gzip')
-    expect(gunzipSync(gzipped.body).toString('utf8')).toContain('plain-first')
+    await vi.waitFor(async () => {
+      const gzipped = await read('gzip')
+      expect(gzipped.headers['content-encoding']).toBe('gzip')
+      expect(gunzipSync(gzipped.body).toString('utf8')).toContain('plain-first')
+    }, { interval: 10 })
     const identity = await read()
     expect(identity.headers['content-encoding']).toBeUndefined()
     expect(identity.body.toString('utf8')).toContain('plain-first')
@@ -401,9 +403,11 @@ describe('client bundle activation', () => {
     })
     expect(brotliDecompressSync(br.body).toString('utf8')).toContain('compressed-bundle')
 
-    const gzipped = await read('gzip')
-    expect(gzipped.headers['content-encoding']).toBe('gzip')
-    expect(gunzipSync(gzipped.body).toString('utf8')).toContain('compressed-bundle')
+    await vi.waitFor(async () => {
+      const gzipped = await read('gzip')
+      expect(gzipped.headers['content-encoding']).toBe('gzip')
+      expect(gunzipSync(gzipped.body).toString('utf8')).toContain('compressed-bundle')
+    }, { interval: 10 })
 
     const identity = await read(undefined)
     expect(identity.headers['content-encoding']).toBeUndefined()

@@ -32,6 +32,9 @@ const fs = require('node:fs')
 const { createHash, generateKeyPairSync } = require('node:crypto')
 const args = process.argv.slice(2)
 const directory = process.env.FAKE_DIR
+const { dirname } = require('node:path')
+// Readiness is marked per connection: both the master and a check carry the connection's ControlPath directory.
+const connection = () => dirname(args.find((arg) => arg.startsWith('ControlPath=')).slice('ControlPath='.length))
 const blob = directory + '/blob'
 if (!fs.existsSync(blob)) {
   const field = (value) => { const length = Buffer.alloc(4); length.writeUInt32BE(value.length); return Buffer.concat([length, value]) }
@@ -49,7 +52,7 @@ if (request === 'master') {
   const known = process.env.FAKE_KNOWN
   fs.writeFileSync(args.find((arg) => arg.startsWith('UserKnownHostsFile=')).slice('UserKnownHostsFile='.length),
     known === 'empty' ? '' : known === 'foreign' ? line + '[127.0.0.1]:22 ssh-ed25519 ' + other + '\\n' : line)
-  fs.writeFileSync(directory + '/fingerprint', 'recorded')
+  fs.writeFileSync(connection() + '/known_hosts.ready', 'recorded')
   if (process.env.FAKE_STUBBORN === '1') process.on('SIGTERM', () => {})
   setInterval(() => {}, 1000)
 }
@@ -57,7 +60,7 @@ if (request === 'master') {
 process.stdout.write(request === 'fingerprint'
   ? 'SHA256:' + createHash('sha256').update(Buffer.from(blobText, 'base64')).digest('base64').replace(/=+$/, '')
   : '')
-process.exitCode = request === 'check' && !fs.existsSync(directory + '/fingerprint') ? 255 : 0
+process.exitCode = request === 'check' && !fs.existsSync(connection() + '/known_hosts.ready') ? 255 : 0
 `
 
 /** Put the standing client first on the path, with nothing else but what the test links beside it. */
