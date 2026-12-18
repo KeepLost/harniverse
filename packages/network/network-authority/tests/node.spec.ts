@@ -22,6 +22,7 @@ import {
 } from '@deepseek-ai/dsh-network-governance'
 import { verifyPeerSignature } from '@deepseek-ai/dsh-peer-protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { NetworkAuthorizeInput } from '../src/types.ts'
 import { grant, identity, ticket } from '../../network-governance/tests/harness.ts'
 import {
   admit, boot, cleanup, commit, controlBinding, nodeHome, proofOf, rest, rooted, storedGlobal, storedTables, type BootOptions, type Rig,
@@ -54,7 +55,7 @@ type Plan = Record<string, (call: ScriptedCall) => Handling>
 async function scripted(rig: Rig, plan: Plan = {}): Promise<ScriptedRoot> {
   const root = await scriptedRoot((call) => {
     const handled = plan[call.path]?.(call)
-    if (handled !== undefined) return handled
+    if (handled !== undefined) return 'hold'
     if (call.path === 'network/control-enroll') {
       call.response.writeHead(200, { 'content-type': 'application/json' })
       call.response.end('{}')
@@ -81,10 +82,10 @@ function paths(root: ScriptedRoot): string[] {
 
 /** Boot the home of one admitted child as a node of the rig, with the sync timer off. */
 async function bootNode(
-  rig: Rig, admitted: Awaited<ReturnType<typeof admit>>, authority: Record<string, unknown> = {}, bind?: (ctx: Context) => void,
+  _rig: Rig, admitted: Awaited<ReturnType<typeof admit>>, authority: Record<string, unknown> = {}, bind?: (ctx: Context) => void,
 ): Promise<{ ctx: Context; home: string }> {
   const home = await nodeHome(admitted.child)
-  const ctx = await boot(home, { authority: { syncIntervalMs: 0, ...authority }, bind })
+  const ctx = await boot(home, { authority: { syncIntervalMs: 0, ...authority }, ...(bind === undefined ? {} : { bind }) })
   return { ctx, home }
 }
 
@@ -405,9 +406,9 @@ describe('a node over its control channel', () => {
     const refused = {
       ok: false, rejection: { reason: 'AUTHORITY_UNAVAILABLE', retry: 'reconnect', detail: 'this home is not the root; the root issues permits' },
     }
-    const input = rest(rig.root)
-    expect(await ctx.networkAuthority.authorizeOverLink({ input, lease: false, proof: proofOf(rig.root, 'network/authorize', { input, lease: false }) })).toEqual(refused)
-    expect(await ctx.networkAuthority.authorizeOverLink({ input, lease: true, proof: proofOf(rig.root, 'network/authorize', { input, lease: true }) })).toEqual(refused)
+    const wire: NetworkAuthorizeInput = { ...rest(rig.root), resource: { origin: 'https://orders.example', method: 'GET', path: '/orders/1' } }
+    expect(await ctx.networkAuthority.authorizeOverLink({ input: wire, lease: false, proof: proofOf(rig.root, 'network/authorize', { input: wire, lease: false }) })).toEqual(refused)
+    expect(await ctx.networkAuthority.authorizeOverLink({ input: wire, lease: true, proof: proofOf(rig.root, 'network/authorize', { input: wire, lease: true }) })).toEqual(refused)
   })
 
   it('ports a node to its root: a submission and an operation lookup ride the link, as the root answers them', async () => {

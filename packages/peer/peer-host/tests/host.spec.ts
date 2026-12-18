@@ -1001,7 +1001,7 @@ it('closes locally under an authority that only projects, submitting nothing', a
   const authority: ScriptedAuthority = {
     governed: true,
     self: (await ensureInstanceIdentity(root)).instanceId,
-    consume: async (_token: unknown, _request: unknown, run: () => Promise<unknown>) => await run(),
+    consume: async <T>(_token: unknown, _request: unknown, run: () => Promise<T>): Promise<T> => await run(),
   }
   const { peerHost: host } = await mount(root, { authority })
   await linkHandshake(host)

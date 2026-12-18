@@ -253,7 +253,7 @@ describe('the outbound policy', () => {
     // The authority reaches its root through this same policy: its request is the control channel, and the answer to
     // that request decides the request the gate is judging.
     authority.authorize = async (input, options) => {
-      authority.asked.push({ input, executorId: options.executorId })
+      authority.asked.push({ input, executorId: options?.executorId })
       const channel = await policy().decide(http(`${CONTROL}/api/network/authorize`, 'POST'))
       return channel.kind === 'allow'
         ? { kind: 'permit', permit: PERMIT }

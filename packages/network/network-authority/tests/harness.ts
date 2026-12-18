@@ -276,7 +276,7 @@ export async function nodeHome(who: Identity): Promise<string> {
  * @returns the binding.
  */
 export function controlBinding(
-  rig: Rig, who: Identity, decision: SignedDecision, control: { readonly controlOrigin: string; readonly grantId?: string },
+  rig: Rig, _who: Identity, decision: SignedDecision, control: { readonly controlOrigin: string; readonly grantId?: string },
 ): NodeBinding {
   return {
     networkId: rig.networkId,

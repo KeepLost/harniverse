@@ -220,7 +220,7 @@ describe('peer.open', () => {
     expect(openPeerLinkBetween(opened, c.nodeId, b.nodeId)).toBe(link)
     expect(openPeerLinkBetween(opened, b.nodeId, c.nodeId)).toBe(link)
     expect(openPeerLinkBetween(ready, c.nodeId, b.nodeId)).toBeUndefined()
-    const seen = (viewer: Identity): NetworkPeerLink[] => topologyView(opened, viewer.nodeId).peerLinks
+    const seen = (viewer: Identity): readonly NetworkPeerLink[] => topologyView(opened, viewer.nodeId).peerLinks
     expect(seen(r)).toStrictEqual([link])
     expect(seen(c)).toStrictEqual([link])
     expect(seen(b)).toStrictEqual([link])
@@ -347,7 +347,7 @@ describe('peer.open', () => {
 
   it('needs each issuer\'s approval under an individual rule, records it, and takes none under a delegated one', () => {
     const base = tree()
-    const own = { actions: ['peer.open'], targets: [{ kind: 'node', id: base.c.nodeId }] }
+    const own = { actions: ['peer.open' as const], targets: [{ kind: 'node' as const, id: base.c.nodeId }] }
     const individual = issue(base.state, base.r, base.c.nodeId, { ...own, mode: 'individual' })
     const op = opening(base.c, base.b, { basis: individual.ruleId })
     const submit = (approvals: readonly ApprovalProof[]): NetworkOutcome => send(individual.state, base.c, { ...op, approvals })
@@ -474,7 +474,7 @@ describe('peer.use over a link', () => {
     const unknownActor = { ...useOf(base.c, base.b), actorId: stranger.nodeId }
     expect(refuseData(opened, unknownActor, base.b.nodeId, NOW))
       .toMatchObject({ reason: 'DENIED', retry: 'never', detail: 'a deny rule matches, or the actor has no open admission path' })
-    const unknownExecutor = { ...useOf(base.c, base.b), targets: [{ kind: 'node', id: stranger.nodeId }] }
+    const unknownExecutor: AuthorizationInput = { ...useOf(base.c, base.b), targets: [{ kind: 'node', id: stranger.nodeId }] }
     expect(refuseData(opened, unknownExecutor, stranger.nodeId, NOW))
       .toMatchObject({ reason: 'DENIED', retry: 'never', detail: 'the execution node is not live on an open path' })
   })

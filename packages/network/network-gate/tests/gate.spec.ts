@@ -26,7 +26,7 @@ describe('the network gate plugin', () => {
     expect(Object.keys(Gate).sort()).toEqual(['Config', 'apply', 'name'])
     expect(Gate.Config({ dshHome: '/home/agent/.dsh' })).toEqual({ dshHome: '/home/agent/.dsh' })
     expect(Gate.Config({})).toEqual({})
-    expect(() => { Gate.Config({ dshHome: 5 }) }).toThrow()
+    expect(() => { Gate.Config({ dshHome: 5 } as never) }).toThrow()
   })
 
   it('installs the peer call gate, the outbound policy, and the gateway reviewer for the home it is configured with', async () => {

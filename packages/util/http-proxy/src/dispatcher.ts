@@ -131,7 +131,8 @@ export interface ProxyRequestOptions {
  * @returns the final response and the handle that aborts the whole hop.
  */
 export function requestViaProxy(proxyUrl: string, url: URL, options: ProxyRequestOptions): Promise<ProxyHop> {
-  return admit(httpOutboundRequest(url, options.method), granted => sendViaProxy(proxyUrl, url, mergeGrantedOptions(options, granted)))
+  return admit(httpOutboundRequest(url, options.method),
+    granted => sendViaProxy(proxyUrl, url, mergeGrantedOptions(options, granted))) as Promise<ProxyHop>
 }
 
 /** The proxied hop itself: an absolute-form request for `http:`, CONNECT and TLS for `https:`. */
@@ -224,7 +225,8 @@ const pools: Record<'http:' | 'https:', HttpAgent> = {
  * @returns the response and the handle that aborts the hop.
  */
 export function requestDirect(url: URL, options: ProxyRequestOptions): Promise<ProxyHop> {
-  return admit(httpOutboundRequest(url, options.method), granted => sendDirect(url, mergeGrantedOptions(options, granted)))
+  return admit(httpOutboundRequest(url, options.method),
+    granted => sendDirect(url, mergeGrantedOptions(options, granted))) as Promise<ProxyHop>
 }
 
 /** The direct hop itself: one keep-alive pooled request, or a connection of its own when pinned to an address. */
@@ -474,7 +476,7 @@ interface UpgradeHop {
 
 /** Own every connection until the HTTP upgrade succeeds, once the outbound policy allows it; the recipient then owns the socket. */
 function requestUpgrade(proxyUrl: string | undefined, url: URL, options: DispatchOptions, signal: AbortSignal): Promise<UpgradeHop> {
-  return admit(httpOutboundRequest(url, options.method), granted => upgrade(proxyUrl, url, options, granted, signal))
+  return admit(httpOutboundRequest(url, options.method), granted => upgrade(proxyUrl, url, options, granted, signal)) as Promise<UpgradeHop>
 }
 
 /** The upgrade itself: CONNECT when a proxy carries it, then the HTTP upgrade request over the connection. */

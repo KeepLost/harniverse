@@ -544,7 +544,7 @@ it('retries a legacy hello once behind a fresh challenge when the target require
   const unanchored = await ensureInstanceIdentity(unpinned)
   await expect(pairWithGrant({
     displayName: 'Link target', grantName: peerGrantName(unanchored.instanceId), grantId: 'grant-link', home: unpinned, origin: far.origin,
-  })).rejects.toThrowError(/PEER_LINK_REQUIRED/)
+  } as never)).rejects.toThrowError(/PEER_LINK_REQUIRED/)
   expect(far.target.hellos).toHaveLength(5)
   expect(far.target.hellos[4]).not.toHaveProperty('link')
   expect(await readPeerTargets(unpinned)).toEqual([])
@@ -557,7 +557,7 @@ it('rejects a hello whose countersignature names another instance or link, carri
   const cases: Array<{ label: string; countersign: Countersign }> = [
     { label: 'another instance', countersign: async proposal =>
       await consentOf(far.key, proposal.linkId, proposal.consent.instanceId, OTHER_INSTANCE, OTHER_INSTANCE, Date.now()) },
-    { label: 'another link', countersign: async (proposal, initiator) => await far.consent(newPeerLinkId(), initiator) },
+    { label: 'another link', countersign: async (_proposal, initiator) => await far.consent(newPeerLinkId(), initiator) },
     { label: 'a garbage key', countersign: async (proposal, initiator) =>
       ({ ...await far.consent(proposal.linkId, initiator), publicKey: 'AAAA' }) },
     { label: 'no countersignature', countersign: async () => undefined },
@@ -682,7 +682,9 @@ it('T01: two free instances requiring links hold a peer only over a link both si
 
   // One side alone establishes nothing: a paired record without a link both endpoints signed is no peer to use.
   // The refusal is the initiator's own: no byte leaves the home and no authorization is asked for.
-  const unlinked: PeerTarget = { ...paired.target, link: undefined } as PeerTarget
+  const { link: opened, ...withoutLink } = paired.target
+  expect(opened?.state).toBe('open')
+  const unlinked: PeerTarget = withoutLink
   await writePeerTargets(home, [unlinked])
   const first = vi.fn(globalThis.fetch)
   await expect(call(unlinked, first)).rejects.toThrowError(/LINK_REQUIRED/)

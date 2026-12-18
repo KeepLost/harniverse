@@ -5,7 +5,7 @@ import InvariantRegistry from '@deepseek-ai/dsh-invariants'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { consentToPeerLink, ensureInstanceIdentity, newPeerLinkId, peerHelloMessage, peerInstanceId } from '@deepseek-ai/dsh-peer-protocol'
+import { consentToPeerLink, ensureInstanceIdentity, newPeerLinkId, peerHelloMessage, peerInstanceId, type PeerRecord } from '@deepseek-ai/dsh-peer-protocol'
 import PeerHost from '../src/index.ts'
 import * as PeerHostInvariant from '../src/invariant.ts'
 
@@ -54,7 +54,7 @@ describe('invariant companion', () => {
     expect(() => { ctx.emit('peer/removed', { instanceId: 'nope', displayName: 'x', platform: 'linux', arch: 'x64', version: '1',
       surface: { delegate: true, message: true, list: true, artifacts: true }, pairedVia: 'invitation', status: 'active',
       firstSeenAt: '2026-11-18T08:00:00.000Z', lastSeenAt: '2026-11-18T08:00:00.000Z' }) }).toThrow(/canonical identity/)
-    const tombstone = (patch: Record<string, unknown>): Record<string, unknown> => ({ ...closed, ...patch })
+    const tombstone = (patch: Partial<PeerRecord>): PeerRecord => ({ ...closed, ...patch })
     expect(() => { ctx.emit('peer/revoked', tombstone({ instanceId: 'nope' })) }).toThrow(/revoked holder/)
     expect(() => { ctx.emit('peer/revoked', tombstone({ status: 'active' })) }).toThrow(/revoked holder/)
     expect(() => { ctx.emit('peer/revoked', tombstone({ link: { ...closed.link, state: 'open' } })) }).toThrow(/revoked holder/)

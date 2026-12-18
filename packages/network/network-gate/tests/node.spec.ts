@@ -46,7 +46,12 @@ async function gatedNode(rig: Rig, admitted: Awaited<ReturnType<typeof admit>>):
 
 /** The refusal a peer call ended with. */
 async function refusalOf(run: () => Promise<unknown>): Promise<PeerError> {
-  return await run().catch((error: unknown) => error as PeerError)
+  try {
+    await run()
+  } catch (error) {
+    return error as PeerError
+  }
+  throw new Error('the call was not refused')
 }
 
 describe('a governed node over its control channel', () => {

@@ -29,7 +29,7 @@ async function controlled(
   rig: Rig, admitted: Awaited<ReturnType<typeof admit>>, bind?: (ctx: Context) => void,
 ): Promise<{ ctx: Context; home: string }> {
   const home = await nodeHome(admitted.child)
-  const ctx = await boot(home, { authority: { syncIntervalMs: 0 }, bind })
+  const ctx = await boot(home, { authority: { syncIntervalMs: 0 }, ...(bind === undefined ? {} : { bind }) })
   await ctx.networkAuthority.bindNode(controlBinding(rig, admitted.child, admitted.decision, { controlOrigin: rig.origin as string }))
   return { ctx, home }
 }

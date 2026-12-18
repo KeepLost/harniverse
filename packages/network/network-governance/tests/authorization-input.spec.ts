@@ -15,6 +15,7 @@ import {
   type AuthorizationInput,
   type AuthorizationVerdict,
   type NetworkAction,
+  type NetworkNodeId,
   type NetworkEnvelope,
   type NetworkOutcome,
   type NetworkSigner,
@@ -64,7 +65,7 @@ function request(): AuthorizationInput {
 
 /** One well-formed request as untrusted JSON that a test corrupts field by field. */
 function shape(): Record<string, unknown> {
-  return wire(request())
+  return { ...wire(request()) }
 }
 
 /** The well-formed request with some members replaced. */
@@ -156,7 +157,7 @@ describe('parseAuthorizationInput', () => {
   })
 
   it('refuses more than sixty-four targets or more than sixteen approvals', () => {
-    const node: ScopeTarget = { kind: 'node', id: unique() }
+    const node: ScopeTarget = { kind: 'node', id: unique() as NetworkNodeId }
     const many = <T>(item: T, count: number): T[] => Array.from({ length: count }, () => item)
     refuses(corrupted({ targets: many(node, 65) }), 'targets must be an array of at most 64 items')
     expect(parseAuthorizationInput(wire({ ...shape(), targets: many(node, 64) })).targets).toHaveLength(64)
@@ -171,7 +172,7 @@ describe('parseAuthorizationInput', () => {
 
   it('refuses an approval in any shape but its own three fields', () => {
     const exactly = 'approval must carry exactly approverId, expiresAt, signature'
-    const approval = (patch: Record<string, unknown>): unknown => ({ ...shape(), approvals: [patch] })
+    const approval = (patch: unknown): unknown => ({ ...shape(), approvals: [patch] })
     refuses(approval({ approverId: unique(), expiresAt: LATER, signature: 'AAAA', role: 'approver' }), exactly)
     refuses(approval({ expiresAt: LATER, signature: 'AAAA' }), exactly)
     refuses(approval({ approverId: 'me', expiresAt: LATER, signature: 'AAAA' }), 'approval.approverId must be a lowercase UUID')

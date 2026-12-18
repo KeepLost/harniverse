@@ -22,12 +22,9 @@ afterEach(async () => {
   await cleanup()
 })
 
-/** The refusal of the root authority as the RPC envelope of its Remote carries it. */
-function refusalOf(
-  answer: { ok: false; rejection: NetworkRejection },
-): { ok: false; error: { code: string; message: string; details: NetworkRejection } } {
-  const { rejection } = answer
-  return failed('network-failed', `network: ${rejection.reason} (${rejection.detail})`, rejection)
+/** Whether the root authority answered a node's ask with a typed refusal. */
+function isRefusal(answer: unknown): answer is { ok: false; rejection: NetworkRejection } {
+  return typeof answer === 'object' && answer !== null && (answer as { ok?: unknown }).ok === false
 }
 
 /**
@@ -43,7 +40,12 @@ async function liveRoot(rig: Rig, decisions: readonly SignedDecision[]): Promise
         return 'hold'
       case 'network/authorize':
         void rig.ctx.networkAuthority.authorizeOverLink(inputOf(call) as never).then((answer) => {
-          reply(call, answer.ok === false ? refusalOf(answer) : answer)
+          if (!isRefusal(answer)) {
+            reply(call, answer)
+            return
+          }
+          const { rejection } = answer
+          reply(call, failed('network-failed', `network: ${rejection.reason} (${rejection.detail})`, { ...rejection }))
         })
         return 'hold'
       default: {
@@ -170,7 +172,7 @@ describe('a node whose root went away', () => {
     const again = await restart(ctx, rig, first.decision)
     expect(again.networkAuthority.heldLease(expected, issued.lease.issuedAt + 5_000)).toEqual(issued.lease)
     expect(again.networkAuthority.heldLease(expected, issued.lease.expiresAt)).toBeUndefined()
-    expect((await storedTables(home)).leases[issued.lease.leaseId]).toMatchObject({ lease: { expiresAt: issued.lease.expiresAt } })
+    expect((await storedTables(home)).leases[issued.lease.leaseId]?.lease).toMatchObject({ expiresAt: issued.lease.expiresAt })
     vi.setSystemTime(issued.lease.issuedAt + 5_000)
     expect(await again.networkAuthority.consume(issued.lease, { expected }, async () => 'again')).toBe('again')
   })

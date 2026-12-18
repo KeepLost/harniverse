@@ -41,7 +41,12 @@ function reviewerOf(ctx: Awaited<ReturnType<typeof mountGate>>['ctx']): TypertGa
 
 /** The refusal a review ended with; throws naming the case when it did not. */
 async function refusalOf(run: () => Promise<unknown>): Promise<TypertGatewayError> {
-  return await run().catch((error: unknown) => error as TypertGatewayError)
+  try {
+    await run()
+  } catch (error) {
+    return error as TypertGatewayError
+  }
+  throw new Error('the review was not refused')
 }
 
 describe('the gateway reviewer', () => {

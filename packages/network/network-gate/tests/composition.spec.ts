@@ -99,7 +99,12 @@ async function boot(): Promise<Rig> {
 
 /** The failure a denied send surfaces as; the policy fetch rejects where nothing was sent. */
 async function failureOf(send: () => Promise<unknown>): Promise<Error & { cause?: unknown }> {
-  return await send().catch((error: unknown) => error as Error & { cause?: unknown })
+  try {
+    await send()
+  } catch (error) {
+    return error as Error & { cause?: unknown }
+  }
+  throw new Error('the send was not refused')
 }
 
 describe('the gate in a real composition', () => {

@@ -195,7 +195,7 @@ async function helloAndRecord(run: HelloRun): Promise<PeerPairingResult> {
       ...(run.instanceId === undefined ? {} : { link: { targetInstanceId: run.instanceId, ...linkIdOf(home, stored, run.invited) } }),
     })
   } catch (error) {
-    if (!(error instanceof PeerError) || error.reason !== 'PEER_LINK_CLOSED' || storedLink?.state !== 'open') throw error
+    if (!(error instanceof PeerError) || error.reason !== 'PEER_LINK_CLOSED' || stored === undefined || storedLink?.state !== 'open') throw error
     try {
       // The accepting endpoint closed the link this end still held open; its refusal is the only notice there is.
       await closePeerTargetLink(home, stored.targetInstanceId, storedLink.right, new Date())
