@@ -84,7 +84,6 @@
     "@deepseek-ai/dsh-http-proxy": "workspace:^",
     "@deepseek-ai/dsh-invariants": "workspace:^",
     "@deepseek-ai/dsh-network-authority": "workspace:^",
-    "@deepseek-ai/dsh-peer-protocol": "workspace:^",
     "@deepseek-ai/dsh-remote-hosts-ssh": "workspace:^",
     "@deepseek-ai/dsh-sdk-client": "workspace:^",
     "@deepseek-ai/dsh-session": "workspace:^",

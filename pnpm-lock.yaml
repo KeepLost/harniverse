@@ -9902,9 +9902,6 @@ importers:
       '@deepseek-ai/dsh-model-policy':
         specifier: workspace:^
         version: link:../../core/model-policy
-      '@deepseek-ai/dsh-network-authority':
-        specifier: workspace:^
-        version: link:../../network/network-authority
       '@deepseek-ai/dsh-peer-protocol':
         specifier: workspace:^
         version: link:../peer-protocol
