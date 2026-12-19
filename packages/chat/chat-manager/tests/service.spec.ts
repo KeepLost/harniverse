@@ -56,7 +56,7 @@ async function failure(promise: Promise<unknown>, reason: string, message?: stri
 }
 
 describe('Remote declaration', () => {
-  it('exposes the chatBots namespace with one observation and administrations for everything that stores, mounts, or pairs', async () => {
+  it('exposes the chatBots namespace with one observation, one operate call for the bot-side pairing, and administrations for everything that stores or mounts', async () => {
     const w = await up()
     expect(w.manager.typertRemote).toMatchObject({ serviceKey: 'chatManager', namespace: 'chatBots' })
     expect(Object.fromEntries(remoteMethods(w.manager).map(marker => [marker.method, marker.requiredCapability]))).toEqual({
@@ -68,7 +68,64 @@ describe('Remote declaration', () => {
       removeBot: 'harniverse.administer',
       issueOwnerCode: 'harniverse.administer',
       unpairOwner: 'harniverse.administer',
+      redeemOwnerCode: 'harniverse.operate',
     })
+  })
+})
+
+describe('owner identity', () => {
+  const DANA = { platform: 'stub', userId: '9', displayName: 'Dana' }
+
+  it('issues a code the Settings page shows once and that binds its redeemer, with no bridge running', async () => {
+    const w = await up()
+    const issued = await w.manager.issueOwnerCode()
+    expect(issued.code).toMatch(/^[0-9A-Z]{5}-[0-9A-Z]{5}$/u)
+    expect(issued.expiresAt - Date.now()).toBeGreaterThan(14 * 60_000)
+    const redeemed = await w.manager.redeemOwnerCode({ code: issued.code, ...DANA })
+    expect(redeemed.binding).toMatchObject({ key: 'stub:9', platform: 'stub', userId: '9', displayName: 'Dana' })
+    expect(redeemed.binding.pairedAt).toBeGreaterThanOrEqual(issued.expiresAt - 15 * 60_000)
+    expect((await w.manager.snapshot()).owners).toEqual([redeemed.binding])
+    expect(stubs.bridges).toEqual([])
+    expect((await w.manager.snapshot()).bridge).toBe('stopped')
+  })
+
+  it('fails a redemption with its own codes: an unknown or used code, an expired one', async () => {
+    const w = await up()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const issued = await w.manager.issueOwnerCode()
+      await expect(w.manager.redeemOwnerCode({ code: 'AAAAA-AAAAA', ...DANA }))
+        .rejects.toMatchObject({ code: 'invalid-code', details: {} })
+      await w.manager.redeemOwnerCode({ code: issued.code, ...DANA })
+      await expect(w.manager.redeemOwnerCode({ code: issued.code, ...DANA })).rejects.toMatchObject({ code: 'invalid-code' })
+
+      vi.setSystemTime(Date.now() + 16 * 60_000)
+      const later = await w.manager.issueOwnerCode()
+      vi.setSystemTime(later.expiresAt)
+      await expect(w.manager.redeemOwnerCode({ code: later.code, ...DANA })).rejects.toMatchObject({ code: 'expired-code' })
+      expect((await w.manager.snapshot()).owners).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('rejects a malformed identity as an admin-page input error and leaves the code unredeemed', async () => {
+    const w = await up()
+    const issued = await w.manager.issueOwnerCode()
+    await failure(w.manager.redeemOwnerCode({ code: issued.code, platform: '', userId: '9' }), 'invalid-input', '平台 ID')
+    await failure(w.manager.redeemOwnerCode({ code: issued.code, platform: 'stub', userId: 'x'.repeat(257) }), 'invalid-input', '平台用户 ID')
+    expect((await w.manager.snapshot()).owners).toEqual([])
+    expect(await w.manager.redeemOwnerCode({ code: issued.code, ...DANA })).toMatchObject({ binding: { key: 'stub:9' } })
+  })
+
+  it('unpairs an owner through the same record and reports an absent key', async () => {
+    const w = await up()
+    const { code } = await w.manager.issueOwnerCode()
+    await w.manager.redeemOwnerCode({ code, ...DANA })
+    expect(await w.manager.unpairOwner({ key: 'stub:9' })).toBe(true)
+    expect(await w.manager.unpairOwner({ key: 'stub:9' })).toBe(false)
+    expect((await w.manager.snapshot()).owners).toEqual([])
+    expect(stubs.bridges).toEqual([])
   })
 })
 

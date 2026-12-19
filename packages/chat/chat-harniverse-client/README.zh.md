@@ -24,12 +24,12 @@
 
 | 类别 | 条目 |
 |---|---|
-| Unary 读 | `api.describe`、`host.describe`、`session.list`、`session.history`、`session.workStatus`、`session.models` |
+| Unary 读 | `api.describe`、`host.describe`、`session.list`、`workspace.list`、`session.history`、`session.workStatus`、`session.models` |
 | Unary 变更 | `session.create`、`session.selectModel`、`session.selectModelTarget`、`session.rename`、`session.prompt`、`session.updateQueue`、`session.cancel` |
-| Typert | `commands/execute` |
+| Typert | `commands/execute`、`chatBots/snapshot`、`chatBots/redeemOwnerCode` |
 | 载体 | `POST /api/respond`、`POST /api/attachment/upload`、`GET /api/events.mux`（WebSocket） |
 
-每一行都会校验桥所读取的响应值字段；线路形状漂移会以 `protocol-violation` 失败。
+每一行都带有桥所读取的响应值 schema，`call` 和 `typert` 会据此校验返回值；线路形状漂移会以 `protocol-violation` 失败。`UnaryValue<M>` 与 `TypertValue<M>` 是校验后的值类型。`commands/execute` 的值保持宽泛，因为未解析的命令会返回 `undefined`。
 
 ## 认证与身份
 

@@ -5,7 +5,7 @@ import { FakeChatAdapter } from '@deepseek-ai/dsh-chat-adapter-fake'
 import { HarniverseError } from '@deepseek-ai/dsh-chat-harniverse-client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ChatBotSettings } from '../src/index.ts'
-import { boot, cleanup, member, message, seedState, type Harness } from './helpers.ts'
+import { boot, cleanup, member, message, workspace, type Harness } from './helpers.ts'
 
 afterEach(async () => {
   vi.restoreAllMocks()
@@ -74,24 +74,20 @@ describe('bot defaults for owner sessions', () => {
     expect(h.client.of('session.selectModelTarget')).toHaveLength(0)
   })
 
-  it('keeps an owner own Agent Preset and configured workspace alias ahead of the bot defaults', async () => {
-    const h = await boot({
-      config: {
-        owners: [{ platform: 'fake', userId: '100', agentProfile: 'owner-own', workspaces: ['proj'] }],
-        workspaceAliases: { proj: '/srv/proj' },
-      },
-    })
-    h.ctx.chatBridge.useBotSettings(() => FULL)
+  it('keep the IM root ahead of a registered workspace at another path', async () => {
+    const h = await boot()
+    h.client.workspaces = [workspace({ path: '/srv/other', title: 'other' })]
+    h.ctx.chatBridge.useBotSettings(() => ({ agentProfile: 'bot-profile' }))
     await h.say('100', 'hello')
-    expect(h.client.of('session.create')[0]!.payload).toMatchObject({ cwd: '/srv/proj', agentProfile: 'owner-own' })
-    expect(h.client.of('session.selectModelTarget')).toHaveLength(1)
+    const create = h.client.of('session.create')[0]!
+    expect(create.payload).toEqual({ sessionId: create.payload.sessionId, cwd: join(h.root, 'im', 'owner'), agentProfile: 'bot-profile' })
   })
 
-  it('applies to an owner paired through a code', async () => {
+  it('apply to an owner the Host bound through a pairing code', async () => {
     const h = await boot({ owners: [] })
-    const { code } = await h.ctx.chatBridge.issueOwnerCode()
+    h.client.acceptOwnerCode('ABCDE-FGHJK')
     h.ctx.chatBridge.useBotSettings(() => FULL)
-    await h.say('500', `/pair ${code}`)
+    await h.say('500', '/pair ABCDE-FGHJK')
     await h.say('500', 'hello')
     expect(h.client.of('session.create')[0]!.payload).toMatchObject({ cwd: '/srv/bot', agentProfile: 'bot-profile' })
   })
@@ -106,8 +102,7 @@ describe('bot defaults for owner sessions', () => {
     expect(bob!.payload).toMatchObject({ cwd: join(h.root, 'im', 'members', 'bob') })
     expect(bob!.payload).not.toHaveProperty('agentProfile')
     expect(h.client.of('session.selectModelTarget')).toHaveLength(0)
-    await h.say('300', '/whoami')
-    expect(h.sent().at(-1)).toContain('Profile: (default)')
+    expect(h.client.calls.map(call => call.method)).not.toContain('workspace.list')
   })
 
   it('consults the settings of the bot that received the message', async () => {
@@ -204,34 +199,13 @@ describe('changing bot defaults while a conversation is bound', () => {
     expect(h.client.of('session.create').map(call => call.payload.agentProfile)).toEqual([undefined, 'profile-one', 'profile-two'])
   })
 
-  it('still starts a new session for an owner whose configured Preset differs from the session', async () => {
-    const root = await seedState(async (state) => {
-      await state.table('sessions').put('chat-old', {
-        sessionId: 'chat-old', ownerKey: 'fake:100', botId: 'fake-bot', platform: 'fake',
-        route: { kind: 'direct', chatId: '100' }, cwd: '/x', createdAt: 1, agentProfile: 'stale',
-      })
-      await state.table('bindings').put('fake-bot:direct:100', { sessionId: 'chat-old' })
-    })
-    const h = await boot({
-      root,
-      config: { owners: [{ platform: 'fake', userId: '100', agentProfile: 'owner-own', workspaces: [] }] },
-    })
-    h.ctx.chatBridge.useBotSettings(() => ({ agentProfile: 'bot-profile' }))
-    await h.say('100', 'hello')
-    expect(h.client.of('session.create')[0]!.payload).toMatchObject({ agentProfile: 'owner-own' })
-  })
-
-  it('shows the effective Preset in /whoami and accepts it in /new', async () => {
+  it('accept only the default Preset in /new', async () => {
     const h = await boot()
-    await h.say('100', '/whoami')
     h.ctx.chatBridge.useBotSettings(() => ({ agentProfile: 'bot-profile' }))
-    await h.say('100', '/whoami')
     await h.say('100', '/new other')
+    expect(h.sent()).toEqual(['That profile is not available to you.'])
     await h.say('100', '/new bot-profile')
-    expect(h.sent()[0]).toContain('Profile: (default)')
-    expect(h.sent()[1]).toContain('Profile: bot-profile')
-    expect(h.sent()[2]).toBe('That profile is not available to you.')
-    expect(h.sent()[3]).toMatch(/^Started a new session/)
+    expect(h.sent().at(-1)).toMatch(/^Started a new session/)
     expect(h.client.of('session.create')[0]!.payload).toMatchObject({ agentProfile: 'bot-profile' })
   })
 })

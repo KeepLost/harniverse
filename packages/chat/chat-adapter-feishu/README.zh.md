@@ -65,7 +65,7 @@ None; the adapter performs no model request.
 
 ## Known Limitations and Deferred Work
 
-- 不消费表情回应、语音、视频、贴纸和聊天历史读取，也不解析发送者的显示名，因此群 prompt 的前缀使用 open id。
+- 不消费表情回应、语音、视频、贴纸和聊天历史读取，也不解析发送者的显示名，因此 owner 绑定和记录的提示词来源使用 open id。
 - 卡片 markdown 遵循飞书的 `lark_md` 方言；它不渲染的模型 Markdown 会按字面显示。
 - 卡片回调不带聊天类型，因此按钮点击被报告为私聊交互。
 - 只有应用拥有接收提及它的群消息的权限时，群聊提及才会到达机器人。

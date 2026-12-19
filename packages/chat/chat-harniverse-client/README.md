@@ -24,12 +24,12 @@ Only these endpoints can reach `/api`. Any other method or Typert endpoint throw
 
 | Kind | Entries |
 |---|---|
-| Unary reads | `api.describe`, `host.describe`, `session.list`, `session.history`, `session.workStatus`, `session.models` |
+| Unary reads | `api.describe`, `host.describe`, `session.list`, `workspace.list`, `session.history`, `session.workStatus`, `session.models` |
 | Unary mutations | `session.create`, `session.selectModel`, `session.selectModelTarget`, `session.rename`, `session.prompt`, `session.updateQueue`, `session.cancel` |
-| Typert | `commands/execute` |
+| Typert | `commands/execute`, `chatBots/snapshot`, `chatBots/redeemOwnerCode` |
 | Carrier | `POST /api/respond`, `POST /api/attachment/upload`, `GET /api/events.mux` (WebSocket) |
 
-Each row validates the response value fields the bridge reads; a drifted wire shape fails as `protocol-violation`.
+Each row carries the response-value schema the bridge reads, and `call` and `typert` validate the value against it; a drifted wire shape fails as `protocol-violation`. `UnaryValue<M>` and `TypertValue<M>` are the validated value types. `commands/execute` keeps its value wide, because an unresolved command answers `undefined`.
 
 ## Authentication and identity
 

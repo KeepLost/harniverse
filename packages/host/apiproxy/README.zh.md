@@ -54,6 +54,8 @@ Settings 分节中的 `reasoningEffort` 在 agent-default-model 插件配置中�
 
 `session.prompt` 和 `subagent.prompt` 接受可选的请求本地 `clientTimeZone` 来源信息。若提供该值，Host 会在进入 Agent 前校验 `UTC` 或 IANA Area/Location 并将其规范化；无效输入以 `invalid-time-zone` 拒绝，规范值则与 `rpcId` 一起记录在这条确切的 `user-rpc` 消息上。该值不属于 Session、连接、create、resume 或 fork 状态；非浏览器调用方可以省略它。
 
+`session.prompt` 还接受可选的 `origin`，用来说明提示词从哪个渠道进入：`{ channel: 'web' }`、`{ channel: 'cli' }`，或由 IM 机器人转发的提示词所用的 `{ channel: 'bot', platform, platformUserId }`。`bot` 来源必须带 `platform`（匹配 `[a-z][a-z0-9_-]{0,63}`）和 `platformUserId`（1 到 256 个字符，不含空白、方括号或控制字符），`web` 和 `cli` 不得带这两项，`modelVisible` 这类由 Host 决定的其他字段会被丢弃，格式错误的来源以 `bad-request` 拒绝。随后 Host 携带调用方的 principal、会话和声明的来源询问 `llm/prompt-origin` waterfall。最内层的解析把 `web` 和 `cli` 按声明记录并拒绝 `bot`；为调用方担保的监听器返回持久化的来源（其中可以带有由 Host 决定的字段），拒绝则让提示词以已注册的错误码 `origin-not-allowed` 失败。解析后的来源作为持久 JSON 记录在该 `user-rpc` 消息的 source 上，从不作为字段到达模型。未声明来源的调用方记录时不带来源。已注册的错误码 `invalid-code` 和 `expired-code` 承载 `chatBots` 的配对码拒绝；为桥的 Grant 接受 `bot` 的监听器见 [chat-manager README](../../chat/chat-manager/README.md#prompt-origin)。
+
 `session.prompt` 返回确切获准消息的 `MessageId`；斜杠命令使用独立的 command API，绝不会进入该方法。`session.workStatus({sessionId, messageId})` 是直接针对单条消息的生命周期查询：它从持久 inbox 与轮次记录折叠出 `unknown`、`queued`、`claimed`、`discarded` 或 `settled`，并在可用时为每个已知状态携带实际生效的 `delivery`（`queue` 或 `steer`）。claimed/settled 值还携带轮次，settled 还携带持久 `turn/end` 原因。调用方不需要读取整个 Session 历史。这是工作生命周期关联，不是 assistant 输出归因：多条消息可以共用一个轮次，API 绝不会把某条 assistant 消息命名为某次 prompt 的结果。
 
 被接纳的 `session.prompt` 和 `subagent.prompt` 回执还会携带 `operationId`。`operation.get` 根据持久化消息进度解析这些 id，并把可见的后台 job 映射为 `job:<jobId>` operation id。Operation 查询只暴露生命周期状态，不重复承载领域结果。

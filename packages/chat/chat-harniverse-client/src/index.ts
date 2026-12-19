@@ -14,7 +14,7 @@ export { HarniverseError, type HarniverseErrorCode, type HarniverseErrorDetails 
 export { internals } from './internals.ts'
 export {
   CARRIER_ENDPOINTS, isTypertEndpoint, isUnaryMethod, TYPERT_ENDPOINTS, UNARY_ENDPOINTS,
-  type TypertEndpoint, type UnaryMethod, type UnaryValue,
+  type TypertEndpoint, type TypertValue, type UnaryMethod, type UnaryValue,
 } from './endpoints.ts'
 export type {
   CallOptions, HarniversePrincipal, HostDescription, MuxDelivery, MuxFrame, MuxOptions, MuxSocket,

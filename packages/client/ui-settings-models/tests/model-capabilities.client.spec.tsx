@@ -270,6 +270,44 @@ describe('ModelCapabilities', () => {
     expect(screen.queryByText(t('modelKwargAdd'))).toBeNull()
   })
 
+  it('hides the thinking-drop switch under every protocol but anthropic-messages', () => {
+    mount({ compat: { supportsMidConvoEffort: true } }, 'openai-completions')
+    expect(screen.queryByLabelText(t('modelDropStaleThinking'))).toBeNull()
+
+    cleanup()
+    mount({ compat: { supportsMidConvoEffort: true } })
+    expect(screen.queryByLabelText(t('modelDropStaleThinking'))).toBeNull()
+  })
+
+  it('reads the stored thinking-drop switch back, with its hint beside it', () => {
+    mount({ compat: { supportsMidConvoEffort: true } }, 'anthropic-messages')
+    expect(screen.getByLabelText<HTMLInputElement>(t('modelDropStaleThinking')).checked).toBe(true)
+    expect(screen.getByLabelText(t('modelDropStaleThinking')).getAttribute('aria-describedby'))
+      .toBe(screen.getByText(t('modelDropStaleThinkingHint')).id)
+
+    cleanup()
+    mount({ compat: {} }, 'anthropic-messages')
+    expect(screen.getByLabelText<HTMLInputElement>(t('modelDropStaleThinking')).checked).toBe(false)
+  })
+
+  it('writes true when the thinking-drop switch is checked and an explicit false when it is cleared', () => {
+    const { patch } = mount({}, 'anthropic-messages')
+
+    fireEvent.click(screen.getByLabelText(t('modelDropStaleThinking')))
+    expect(lastPatch(patch)).toEqual({ compat: { supportsMidConvoEffort: true } })
+
+    // An explicit false overrides an installed entry or route default; only an absent key inherits.
+    fireEvent.click(screen.getByLabelText(t('modelDropStaleThinking')))
+    expect(lastPatch(patch)).toEqual({ compat: { supportsMidConvoEffort: false } })
+  })
+
+  it('leaves the compat keys the thinking-drop switch does not name untouched', () => {
+    const { patch } = mount({ compat: { supportsMidConvoEffort: false, maxTokens: 4096 } }, 'anthropic-messages')
+
+    fireEvent.click(screen.getByLabelText(t('modelDropStaleThinking')))
+    expect(lastPatch(patch)).toEqual({ compat: { supportsMidConvoEffort: true, maxTokens: 4096 } })
+  })
+
   it('hides the effort editor while reasoning is undeclared', () => {
     mount({})
 

@@ -12,9 +12,9 @@ Status: implemented
 
 ## Decision
 
-聊天桥是 `/api` 的客户端，作为独立进程 `dsh chat` 运行。它不给 `/api` 增加 endpoint。多用户行为只存在于桥内部：谁可以和它对话、每个人可以运行哪些命令、审批发往何处。认证桥的[公钥 Grant](2026-08-17-public-key-grant-authentication.md)是普通的 operator Grant，只有 `harniverse.observe` 和 `harniverse.operate`。
+聊天桥是 `/api` 的客户端，作为独立进程 `dsh chat` 运行。它不给 `/api` 增加 endpoint。成员行为只存在于桥内部：每个成员可以运行哪些命令、审批发往何处；谁是 owner 是 Host 侧的记录，见[机器人身份 Agent Note](2026-12-19-im-bot-identity-and-prompt-origin.md)。认证桥的[公钥 Grant](2026-08-17-public-key-grant-authentication.md)是普通的 operator Grant，只有 `harniverse.observe` 和 `harniverse.operate`。
 
-web 组合也在 Host 进程内承载桥，并由设置页管理。该部署由[内嵌桥 Agent Note](2026-10-08-im-settings-embedded-bridge.md)负责记录，并取代本 Agent Note 中“桥不向 web 组合增加插件”的表述。桥本身、它的安全姿态以及下文所述的无界面 `dsh chat` 进程保持不变。
+web 组合也在 Host 进程内承载桥，并由设置页管理。该部署由[内嵌桥 Agent Note](2026-10-08-im-settings-embedded-bridge.md)负责记录，并取代本 Agent Note 中“桥不向 web 组合增加插件”的表述。owner 身份、只接纳私聊和提示词来源的记录由[机器人身份 Agent Note](2026-12-19-im-bot-identity-and-prompt-origin.md)负责。除此之外，桥本身、它的安全姿态以及下文所述的无界面 `dsh chat` 进程保持不变。
 
 ### 包拓扑
 
@@ -24,9 +24,9 @@ web 组合也在 Host 进程内承载桥，并由设置页管理。该部署由[
 | `packages/chat/chat-harniverse-client` | `ctx.harniverseClient`：唯一调用 `/api` 的代码，endpoint 表封闭 |
 | `packages/chat/chat-bridge` | Consumer：准入、配对、封闭命令表、审批路由、流式回复、持久状态 |
 | `packages/chat/chat-adapter-telegram`、`packages/chat/chat-adapter-feishu` | 平台 provider |
-| `packages/chat/chat-manager` | Host 插件，在 web Host 进程内运行桥并提供设置页，见[内嵌桥 Agent Note](2026-10-08-im-settings-embedded-bridge.md) |
+| `packages/chat/chat-manager` | Host 插件，拥有 owner 身份记录，在 web Host 进程内运行桥并提供设置页，见[内嵌桥 Agent Note](2026-10-08-im-settings-embedded-bridge.md) |
 | `packages/test-support/chat-adapter-fake` | 供桥测试和无密钥 e2e 使用的脚本化平台 |
-| `packages/bundle/chat-app` | `chat` profile：随附的 patch、`dsh chat` 命令、`init`、`status` 和 `rotate-key` |
+| `packages/bundle/chat-app` | `chat` profile：随附的 patch、`dsh chat` 命令、`init`、`status`、`bindings` 和 `rotate-key` |
 
 类型、语义和生成的 Cordis API 见[聊天桥子系统页面](../../../../docs/subsystems/chat-bridge.md)。
 
@@ -36,11 +36,11 @@ web 组合也在 Host 进程内承载桥，并由设置页管理。该部署由[
 
 ### 安全姿态
 
-- **默认拒绝。** 既不是配置的 owner、配置的成员，也没有有效配对码的发送者会被忽略，每小时最多收到一次配对提示。配对码是十位 Crockford base32 字符，只以 SHA-256 哈希存储，只能用一次，并在兑换时绑定兑换者的身份。`dsh chat init` 打印 owner 配对码；owner 用 `/invite` 签发成员配对码。
+- **默认拒绝，只接纳私聊。** 既不是 Host 绑定的 owner、配置的成员，也没有有效配对码的发送者会被忽略；对不为人所知的发送者只回答 `/id`、`/help`、`/whoami`、`/status` 和 `/pair <code>`，路由不是私聊的消息被丢弃。配对码是十位 Crockford base32 字符，只以 SHA-256 哈希存储，只能用一次，并在兑换时绑定兑换者的身份。设置页签发 owner 配对码；owner 用 `/invite` 签发成员配对码。
 - **封闭命令表。** 以 `/` 开头却不在表中的文本会被拒绝，从不到达模型。没有 permission、context、export 或通用 `/api` 命令，因此聊天无法触达 `danger-full-access` 预设。
-- **按成员授权。** 成员只能运行配置列出的命令，只能使用配置列出的 workspace 别名，聊天文本只显示别名，不显示路径。
+- **按成员授权。** 成员只能运行配置列出的命令；切换工作区和会话仅 owner 可用，聊天文本以标题称呼工作区，从不显示路径。
 - **审批发往 owner。** 工具审批卡片发送到 owner 的私聊，内容包含工具名、参数和请求的成员。只有设置了 `answerOwnApprovals` 时，成员才会收到卡片并能回答；超过 `approvalTimeoutMs` 未回答的审批会被拒绝。通过聊天只有 `allowed-once` 和 `rejected` 两种结果。
-- **模型可见记录标明说话者。** 群聊 prompt 会加上平台和发送者名称前缀，因此会话日志记录了谁说了话。
+- **记录标明渠道。** 桥发送的每个 prompt 都声明带发送者平台用户 id 的 `bot` 来源，因此会话日志记录了它由机器人发出；模型只在面向 bot 的工作区里看到发送者标识（见[机器人身份 Agent Note](2026-12-19-im-bot-identity-and-prompt-origin.md)）。
 - **文件只从 workspace 发出。** 展示的文件只有真实路径位于会话 workspace 之内才会回传。
 - **幂等接收。** 每个变更调用都带有由平台消息 id 派生的 `Idempotency-Key`，桥还保留已处理的消息 id，因此重复投递的消息只启动一个 turn。
 
@@ -56,13 +56,13 @@ Telegram 使用 `fetch` 调用 Bot API，采用长轮询，不用 SDK。飞书�
 
 `dsh chat` 是类似 `dsh auth` 的别名：`PROFILE_TEMPLATES.chat` 为 `['@deepseek-ai/dsh-chat-app']`，组合包声明 `homeOwnership: "shared"`，因此 Web 持有 home 租约时，桥及其维护命令仍可运行（[profile home 所有权](2026-09-27-profile-home-ownership.md)）。
 
-`dsh chat init` 创建 P-256 密钥，注册 `chat-bridge` Grant，把两者作为凭据保存在 `$DSH_HOME/chat-bridge/` 下，把配置模板写入 `$DSH_HOME/profiles/chat/patch.yml`，并打印有效期 15 分钟的 owner 配对码。`rotate-key` 替换密钥和 Grant 并撤销旧 Grant。`status` 报告密钥、Grant、Harniverse 可达性和存储计数。
+`dsh chat init` 创建 P-256 密钥，注册 `chat-bridge` Grant，把两者作为凭据保存在 `$DSH_HOME/chat-bridge/` 下，把配置模板写入 `$DSH_HOME/profiles/chat/patch.yml`，并说明 owner 在哪里配对。`status` 报告密钥、Grant、Harniverse 可达性和存储计数。`bindings` 列出 Host 记录的 owner 绑定。`rotate-key` 替换密钥和 Grant 并撤销旧 Grant。
 
-桥的各行只在 `dsh chat` 和 `dsh chat run` 时挂载。Loader 在创建行时只对 `disabled` 求值一次，此时兄弟插件还来不及发布服务；patch 又会替换行的整个 `config`，所以服务值和 config 标志都无法用来控制这些行。随附的 patch 因此在 `disabled` 表达式中读取启动器的 `cmdlineArgs` 快照，`src/startup.ts` 保存与之对应的默认运行规则。
+桥的各行只在 `dsh chat` 和 `dsh chat run` 时挂载；客户端行另外还为 `dsh chat bindings` 挂载。Loader 在创建行时只对 `disabled` 求值一次，此时兄弟插件还来不及发布服务；patch 又会替换行的整个 `config`，所以服务值和 config 标志都无法用来控制这些行。随附的 patch 因此在 `disabled` 表达式中读取启动器的 `cmdlineArgs` 快照，`src/startup.ts` 保存与之对应的默认运行规则。
 
 ### Testing
 
-桥核心对照 `chat-adapter-fake` 和脚本化客户端运行，每个源文件都有覆盖。每个 provider 都对照脚本化的平台服务器测试，飞书 socket 通过真实的 `ws` 回环来演练。真实 Loader 组合测试为组合包、桥、客户端和各 provider 挂载随附的 patch。`apps/web/tests` 中的无密钥 e2e 启动带 Grant 认证和回放模型的真实 web 组合，通过 Loader 以假平台运行 `dsh chat init` 与 `dsh chat`，并驱动：一次性配对且忽略未知发送者、拒绝未知命令、把流式回复记录为 golden 转录、重复投递、Grant 撤销、`/stop`、回传展示的文件、只有 owner 能回答的审批、审批超时，以及在聊天中回答提问。
+桥核心对照 `chat-adapter-fake` 和脚本化客户端运行，每个源文件都有覆盖。每个 provider 都对照脚本化的平台服务器测试，飞书 socket 通过真实的 `ws` 回环来演练。真实 Loader 组合测试为组合包、桥、客户端和各 provider 挂载随附的 patch。`apps/web/tests` 中的无密钥 e2e 启动带 Grant 认证和回放模型的真实 web 组合，通过 Loader 以假平台运行 `dsh chat init` 与 `dsh chat`，并驱动：一次性配对且未知发送者只会得到 `/id` 的回答、拒绝未知命令、把流式回复记录为 golden 转录、重复投递、Grant 撤销、`/stop`、回传展示的文件、只有 owner 能回答的审批、审批超时，以及在聊天中回答提问。
 
 ## Alternatives considered
 
@@ -84,7 +84,7 @@ Telegram 使用 `fetch` 调用 Bot API，采用长轮询，不用 SDK。飞书�
 
 ## Consequences
 
-桥的交付不改动 `/api`，新平台只需一个实现 `ChatAdapter` 的包。chat profile 与 Web 共存，Grant 丢失或轮换后用两条命令即可恢复。
+桥不给 `/api` 增加 endpoint；它给这一约定增加的唯一字段是 `session.prompt` 的可选 `origin`（见[机器人身份 Agent Note](2026-12-19-im-bot-identity-and-prompt-origin.md)）。新平台只需一个实现 `ChatAdapter` 的包。chat profile 与 Web 共存，Grant 丢失或轮换后用两条命令即可恢复。
 
 Telegram 和飞书只对照脚本化的服务器验证过。尚无运行使用过真实的 bot token 或飞书应用，所以首次在真实平台上使用时，群隐私设置、编辑窗口或事件载荷的差异可能暴露出 fixture 没有覆盖的问题。
 

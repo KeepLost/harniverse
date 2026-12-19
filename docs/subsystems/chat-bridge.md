@@ -2,7 +2,7 @@
 
 English | [中文](chat-bridge.zh.md)
 
-The chat bridge connects messaging platforms to a running Harniverse. The [adapter Service Definition](../../packages/chat/chat-adapter) owns the one platform-neutral contract; [`chat-adapter-telegram`](../../packages/chat/chat-adapter-telegram), [`chat-adapter-feishu`](../../packages/chat/chat-adapter-feishu), and [`chat-adapter-qq`](../../packages/chat/chat-adapter-qq) implement it, and [`chat-adapter-fake`](../../packages/test-support/chat-adapter-fake) is the scripted platform tests use. The [`chat-harniverse-client`](../../packages/chat/chat-harniverse-client) is the only package that calls `/api`, and the [`chat-bridge`](../../packages/chat/chat-bridge) consumer joins the two sides. The [`chat-app`](../../packages/bundle/chat-app) bundle composes them into `dsh chat`. The bridge is a client of `/api`, authenticated by one operator Grant; it adds no endpoint and no multi-user concept to Harniverse. In the web Host, the [`chat-manager`](../../packages/chat/chat-manager) plugin runs the same bridge in-process for the Settings section "IM 机器人" of [`ui-settings-im`](../../packages/client/ui-settings-im); its registry, `chatBots` Remote, and lifecycle are under Chat manager below.
+The chat bridge connects messaging platforms to a running Harniverse. The [adapter Service Definition](../../packages/chat/chat-adapter) owns the one platform-neutral contract; [`chat-adapter-telegram`](../../packages/chat/chat-adapter-telegram), [`chat-adapter-feishu`](../../packages/chat/chat-adapter-feishu), and [`chat-adapter-qq`](../../packages/chat/chat-adapter-qq) implement it, and [`chat-adapter-fake`](../../packages/test-support/chat-adapter-fake) is the scripted platform tests use. The [`chat-harniverse-client`](../../packages/chat/chat-harniverse-client) is the only package that calls `/api`, and the [`chat-bridge`](../../packages/chat/chat-bridge) consumer joins the two sides. The [`chat-app`](../../packages/bundle/chat-app) bundle composes them into `dsh chat`. The bridge is a client of `/api`, authenticated by one operator Grant; it adds no endpoint to Harniverse, and the one fact about IM senders the Host keeps is the owner identity record. In the web Host, the [`chat-manager`](../../packages/chat/chat-manager) plugin runs the same bridge in-process for the Settings section "IM 机器人" of [`ui-settings-im`](../../packages/client/ui-settings-im); its registry, `chatBots` Remote, and lifecycle are under Chat manager below.
 
 Source: [`packages/chat/chat-adapter/src/types.ts`](../../packages/chat/chat-adapter/src/types.ts)
 
@@ -201,11 +201,11 @@ A platform provider also registers a `ChatPlatformDescriptor`, which tells a hos
 
 | Kind | Endpoints |
 | --- | --- |
-| Unary | `api.describe`, `host.describe`, `session.list`, `session.create`, `session.history`, `session.workStatus`, `session.models`, `session.selectModel`, `session.selectModelTarget`, `session.rename`, `session.prompt`, `session.updateQueue`, `session.cancel` |
-| Typert | `commands/execute` |
+| Unary | `api.describe`, `host.describe`, `session.list`, `workspace.list`, `session.create`, `session.history`, `session.workStatus`, `session.models`, `session.selectModel`, `session.selectModelTarget`, `session.rename`, `session.prompt`, `session.updateQueue`, `session.cancel` |
+| Typert | `commands/execute`, `chatBots/snapshot`, `chatBots/redeemOwnerCode` |
 | Carrier | `respond`, `attachment/upload`, `events.mux` |
 
-`session.selectModelTarget` selects a model for one session and, unlike `session.selectModel`, does not save it as the Host's default model.
+`session.selectModelTarget` selects a model for one session and, unlike `session.selectModel`, does not save it as the Host's default model. `chatBots/snapshot` lists the owner bindings and `chatBots/redeemOwnerCode` binds the platform user who typed a pairing code; `typert` validates each response value against its endpoint's row (`TypertValue<M>`).
 
 Calls share one options type, and the few values that leave the client are typed.
 
@@ -269,93 +269,104 @@ Every mutating call carries an `Idempotency-Key` derived from the platform messa
 
 ## Bridge
 
-`chat-bridge` decides who may do what. It stores its state in the `chat_bridge` storage domain, whose tables are `members` (paired identities), `codes` (one-time pairing codes, stored as SHA-256 hashes), `groups` (bound group chats), `bindings` (the session and workspace alias a conversation uses), `sessions` (sessions the bridge created, written before `session.create`), `seen` (processed message ids), and `cursors` (event-stream positions). A `members` row of an owner also keeps the display name the owner had when redeeming a code.
+`chat-bridge` decides who may do what. It stores its state in the `chat_bridge` storage domain (version 2), whose tables are `members` (paired member identities), `codes` (one-time member pairing codes, stored as SHA-256 hashes), `bindings` (the session and the picked workspace of a conversation), `sessions` (sessions the bridge can talk to, written before `session.create`), `seen` (processed message ids), and `cursors` (event-stream positions). The domain declares no groups and no owner identity: when it opens, the owner rows and owner codes that version 1 stored are deleted.
 
-Access is default-deny. Owners come from configuration or from a one-time code: the one `dsh chat init` prints, or one a host requests through `ctx.chatBridge`. A member joins by a configured static id or by a one-time code an owner issues with `/invite`. A sender outside both sets receives at most one pairing hint per hour. A member runs only the commands the configuration grants, in only the workspace aliases it lists; chat text never contains an absolute path.
+Access is default-deny, and only a message whose `route.kind` is `direct` is admitted; adapters still report group routes and `addressed`, and the bridge drops everything else before deduplication or any Host call. An owner is a platform user the Host's owner identity record binds (under Chat manager below), read through `chatBots/snapshot` and cached for 30 seconds, refreshed right after a successful pairing and on a miss for an unknown sender. A member joins by a configured static id or by a one-time code an owner issues with `/invite`. A sender outside both sets gets no pairing hint: `/id`, `/help`, `/whoami`, `/status`, and `/pair <code>` are answered and anything else is dropped. `/id` replies with the sender's own platform and platform user id, without a Host call and outside every session log. `/pair <code>` redeems a member code locally and any other code through `chatBots/redeemOwnerCode`, so an owner binding lives on the Host and the embedded and the standalone bridge share it. A member runs only the commands the configuration grants, and a workspace appears in chat by its title, never its path.
 
-The command table is closed. Text that starts with `/` and names a command outside it is refused and never reaches the model, and no command changes permissions, exports data, or passes through to `/api`.
+The command table is closed. Text that starts with `/` and names a command outside it is refused and never reaches the model, and no command changes permissions or bindings, exports data, or passes through to `/api`.
 
 | Scope | Commands |
 | --- | --- |
 | pairing | `/pair` |
-| base | `/help`, `/whoami`, `/status` |
-| grantable | `/new`, `/ask`, `/stop`, `/steer`, `/queue`, `/unqueue`, `/sessions`, `/session`, `/ws`, `/model`, `/title`, `/compact`, `/plan` |
+| everyone | `/id`, `/help`, `/whoami`, `/status` |
+| grantable | `/new`, `/ask`, `/stop`, `/steer`, `/queue`, `/unqueue`, `/model`, `/title`, `/compact`, `/plan` |
 | answer | `/approve`, `/reject`, `/answer` |
-| owner | `/invite`, `/members`, `/revoke`, `/pair-group`, `/unpair-group` |
+| owner | `/sessions`, `/session`, `/ws`, `/reset`, `/invite`, `/members`, `/revoke` |
+
+`/whoami` and `/status` show only the sender's own state: the role, the connection state, and for an owner the conversation's current workspace and session. An owner switches workspace and session on Host data. `/ws` lists the workspaces of `workspace.list` with an index and a title, marking the current one, and `/ws <n>` binds the conversation to one; `/sessions` lists the sessions the current workspace accounts for, skipping blank ones, and `/session <n>` binds the conversation to one of them, registering a session the bridge did not create. A new session is created with `session.create { sessionId, workspaceId, agentProfile? }` inside a registered workspace and with `{ sessionId, cwd, agentProfile? }` otherwise; a fresh conversation starts in the bot's default workspace. `/reset` runs the Host's `/reset` command through `commands/execute`. Every `session.prompt` the bridge sends declares `origin: { channel: 'bot', platform, platformUserId }` with the sender's platform user id, never the display name.
 
 A tool approval is sent to the owners' private chats, with the tool name, its arguments, and the member who caused it. A member receives the card and can answer it only when the configuration sets `answerOwnApprovals`; an unanswered approval is rejected after `approvalTimeoutMs`, and an approval with no reachable owner is rejected at once. A question goes to the chat that asked, and owners may also answer it. Only `allowed-once` and `rejected` exist over chat.
 
-Replies stream into one edited message where the platform allows edits and arrive as one message otherwise. A group chat prefixes each prompt with the platform and sender name, so the model-visible text records who spoke. A file the model presents is sent back only when its real path lies inside the session workspace.
+Replies stream into one edited message where the platform allows edits and arrive as one message otherwise. A file the model presents is sent back only when its real path lies inside the session workspace.
 
 The deployment fields are catalogued in the [config catalog](../config-catalog.md#deepseek-aidsh-chat-bridge).
 
 ### Embedding and the management service
 
-`Config.embedded` (default `false`) marks a bridge that runs inside another host process: a poll conflict then only sets the adapter status, and the bridge never reads `appExit` or asks the process to exit. While the bridge is mounted it provides `ctx.chatBridge`, which a host plugin uses to read and manage it.
+`Config.embedded` (default `false`) marks a bridge that runs inside another host process: a poll conflict then only sets the adapter status, and the bridge never reads `appExit` or asks the process to exit. While the bridge is mounted it provides `ctx.chatBridge`, which a host plugin uses to read it. The service carries no owner management: owners are the Host's bindings.
 
 | Method | Behavior |
 | --- | --- |
 | `adapterState(platform, botId)` | `{ state, message? }` of a mounted adapter, or `undefined` while none is attached; `state` is `running`, `reconnecting`, `credential-rejected`, `conflict`, or `stopped` |
-| `issueOwnerCode()` | A one-time owner pairing code and its absolute expiry, valid for the configured owner code lifetime |
-| `owners()` | Configured owners first, then paired owners, each with `key` (`platform:userId`), `platform`, `userId`, `displayName`, and `pairedAt` (`0` for an owner that exists only in configuration) |
-| `unpairOwner(key)` | Deletes a paired owner binding; `false` for an absent key, a member binding, or a configured owner |
 | `useBotSettings(provider)` | Registers per-bot defaults and returns the disposer of that registration |
 
 A `BotSettingsProvider` maps `(platform, botId)` to `ChatBotSettings` or `undefined`, and the first provider that answers for the bot wins. `ChatBotSettings` has `workspace` (an absolute path), `model` (`provider`, `model`, and optional `reasoningEffort`), and `agentProfile` (an Agent Preset id). The bridge reads the defaults when it creates a session for an owner, never for a member, and they shape only sessions created afterwards.
 
-A relative `workspace` is ignored with a warning. A valid one replaces the `imRoot` owner directory, but an owner's configured workspace alias still wins. `agentProfile` applies when the owner has none configured. The model is selected with `session.selectModelTarget` right after `session.create` succeeds; a failed selection is logged and leaves the session on its own model.
+A relative `workspace` is ignored with a warning. A valid one is where a fresh conversation starts when the Host registered it; a workspace picked with `/ws` takes precedence, and a conversation that picked none uses `imRoot/owner` while the bot names no default. `agentProfile` is the Preset of every new owner session. The model is selected with `session.selectModelTarget` right after `session.create` succeeds; a failed selection is logged and leaves the session on its own model.
 
 ## The `dsh chat` app
 
-The [`chat-app`](../../packages/bundle/chat-app) bundle mounts the adapter registry, the client, the Telegram, Feishu, and QQ providers, storage, and the bridge for `dsh chat` and `dsh chat run`. `dsh chat init` registers the bridge Grant and prints an owner code, `dsh chat status` reports its health, and `dsh chat rotate-key` replaces the signing key and Grant; these three mount only the storage, credentials, and runner rows. The bundle declares shared home ownership, so all four work while Web runs. The web Host can run the same bridge in-process, described under Chat manager; `dsh chat run` and the embedded bridge must not poll the same bot.
+The [`chat-app`](../../packages/bundle/chat-app) bundle mounts the adapter registry, the client, the Telegram, Feishu, and QQ providers, storage, and the bridge for `dsh chat` and `dsh chat run`. `dsh chat init` registers the bridge Grant and writes a config template that configures neither owners nor workspace aliases, `dsh chat status` reports its health, `dsh chat bindings` lists the owner bindings the Host records, and `dsh chat rotate-key` replaces the signing key and Grant; these four mount only the storage, credentials, and runner rows, plus the client row for `bindings`. The bundle declares shared home ownership, so all five work while Web runs. The web Host can run the same bridge in-process, described under Chat manager; `dsh chat run` and the embedded bridge must not poll the same bot.
 
 ## Chat manager
 
-[`chat-manager`](../../packages/chat/chat-manager) is the Host plugin behind the Settings section "IM 机器人". It provides `ctx.chatManager`, owns the registry of managed bots and their secrets, runs the bridge inside the web Host process, and serves the `chatBots` Typert Remote that [`ui-settings-im`](../../packages/client/ui-settings-im) calls. Payload shapes, the secret view, and the remaining limits are in the [package README](../../packages/chat/chat-manager/README.md).
+[`chat-manager`](../../packages/chat/chat-manager) is the Host plugin behind the Settings section "IM 机器人". It provides `ctx.chatManager`, owns the registry of managed bots, their secrets, and the owner identity record, runs the bridge inside the web Host process, and serves the `chatBots` Typert Remote that [`ui-settings-im`](../../packages/client/ui-settings-im) calls. Payload shapes, the secret view, and the remaining limits are in the [package README](../../packages/chat/chat-manager/README.md).
 
 ### Registry and secrets
 
 `$DSH_HOME/chat-bots.json` is a schema-validated document (`version: 1`, at most 32 bots) written atomically with mode `0600`. An entry holds the bot id (`bot_` and eight hexadecimal digits), platform, alias, the identity the platform reported, the non-secret field values, the keys of the secret fields, `enabled`, the defaults for owner sessions, and the creation and last check times. A secret field is stored in the credential store as `DSH_CHAT_BOT_<BOT ID>_<FIELD>`. Secrets are write-only: the registry, every response, every log line, and every error message omit them, and a bot view shows only whether a secret is configured and, for a long one, its last four characters.
 
+### Owner identity record
+
+The storage domain `chat_owner_identity` holds the table `bindings`, one row per `platform:userId` with the platform, the platform user id, an optional display name, and the pairing time, and the table `codes` of outstanding pairing codes. A code is ten Crockford base32 characters (50 bits), single-use, valid for fifteen minutes, and stored only as a SHA-256 hash. The embedded bridge and the standalone `dsh chat` read the same record through `chatBots/snapshot`, and `/pair <code>` writes it through `chatBots/redeemOwnerCode`, so an owner paired through either is an owner to both. The Settings page issues and revokes; the bridge Grant, which holds observe and operate, can only redeem.
+
 ### Remote namespace
 
-`snapshot` requires `harniverse.observe`. Every other call requires `harniverse.administer`, the capability that also guards `credentials.set` and the remote-host registry, because adding a bot stores credentials and opens an inbound control channel to the Host.
+`snapshot` requires `harniverse.observe` and `redeemOwnerCode` requires `harniverse.operate`. Every other call requires `harniverse.administer`, the capability that also guards `credentials.set` and the remote-host registry, because adding a bot stores credentials and opens an inbound control channel to the Host.
 
 | Call | Behavior |
 | --- | --- |
-| `snapshot()` | The connectable platforms with their fields, every bot with its live state, the paired owners, and the bridge state; it does not wait for a running mutation |
+| `snapshot()` | The connectable platforms with their fields, every bot with its live state, the owner bindings, and the bridge state; it does not wait for a running mutation and lists the owners whether or not the bridge runs |
 | `addBot({ platform, alias?, values })` | Validates the values against the platform descriptor, verifies them with one `probe` call, rejects a platform and `botId` that are already registered, stores the secrets, writes the entry, and starts the bot |
 | `updateBot({ id, alias?, enabled?, settings? })` | Renames a bot, enables or disables it, or changes its owner-session defaults; enabling or disabling mounts or unmounts only that bot |
 | `checkBot({ id })` | Probes the stored credentials and returns `{ ok, message?, checkedAt }`; a platform failure is `ok: false`, not an error |
 | `retryBot({ id })` | Mounts an enabled bot again and retries a failed bridge start |
 | `removeBot({ id })` | Unmounts the bot, deletes its credentials, and removes its entry |
-| `issueOwnerCode()` | A one-time owner pairing code and its expiry; the owner sends `/pair <code>` to a bot in a private chat |
-| `unpairOwner({ key })` | Removes a paired owner; `false` for an absent key or a configured owner |
+| `issueOwnerCode()` | A one-time owner pairing code and its expiry from the owner identity record; issuing it starts no bridge |
+| `unpairOwner({ key })` | Revokes the owner binding with that key; `false` when no binding has it |
+| `redeemOwnerCode({ code, platform, userId, displayName? })` | Binds the platform user who typed the code and returns `{ binding }`; possession of the code is the whole authority, so `harniverse.operate` suffices |
 
 ### Errors
 
-Every failure is a `RemoteError` with the wire code `chat-bot-failed`. The stable `details.reason` is one of the following, and the Chinese `message` carries neither a secret nor a platform's own text.
+Every bot administration failure is a `RemoteError` with the wire code `chat-bot-failed`. The stable `details.reason` is one of the following, and the Chinese `message` carries neither a secret nor a platform's own text.
 
 | Reason | Cause |
 | --- | --- |
-| `invalid-input` | Unknown platform, invalid field, alias, or settings value, a relative workspace path, the bot limit, or retrying a disabled bot |
+| `invalid-input` | Unknown platform, invalid field, alias, or settings value, a relative workspace path, the bot limit, retrying a disabled bot, or a malformed platform, user id, or display name in a redemption |
 | `invalid-credentials` | The probe failed with `auth-failed` |
 | `unreachable` | Any other probe failure, including the 15-second timeout |
 | `duplicate-bot` | The same platform and `botId` is already registered |
 | `not-found` | No bot has that id |
-| `bridge-unavailable` | An owner call needed the bridge and it cannot start |
+
+A refused pairing code reports its own registered wire code: `invalid-code` for a malformed, unknown, or already used code, `expired-code` for one past its expiry. `bridge-unavailable` remains in `ChatBotErrorCode`; no call raises it.
 
 ### Lifecycle
 
-The manager mounts `chat-harniverse-client` and then `chat-bridge` with `embedded: true` as child plugin scopes, and one more child scope per enabled bot that calls the platform descriptor's `mount`. The bridge starts when the Host starts with an enabled bot, when a bot is added or enabled, and when `issueOwnerCode` or `unpairOwner` needs it. It stops, bots first, then the bridge, then the client, when the last enabled bot is disabled or removed. A bridge started only for an owner call stays up until a bot has been enabled and the last enabled bot later goes away, or the Host stops.
+The manager mounts `chat-harniverse-client` and then `chat-bridge` with `embedded: true` as child plugin scopes, and one more child scope per enabled bot that calls the platform descriptor's `mount`. The bridge starts when the Host starts with an enabled bot and when a bot is added or enabled; the owner calls read and write the identity record without starting it. It stops, bots first, then the bridge, then the client, when the last enabled bot is disabled or removed.
 
-A bot whose mount throws is in state `error` without affecting another bot. A failed bridge start shows every enabled bot as `error` until the next mutation, owner call, or `retryBot` tries again. A bot's state is one of `disabled`, `starting`, `online`, `reconnecting`, or `error`, derived at every `snapshot` from the bridge's adapter state, so the Settings section polls and needs no event.
+A bot whose mount throws is in state `error` without affecting another bot. A failed bridge start shows every enabled bot as `error` until the next mutation or `retryBot` tries again. A bot's state is one of `disabled`, `starting`, `online`, `reconnecting`, or `error`, derived at every `snapshot` from the bridge's adapter state, so the Settings section polls and needs no event.
 
 The bridge signs in with the API-client Grant `chat-bridge`, which holds `harniverse.observe` and `harniverse.operate` only and appears in the user's Grants list. The manager provisions it, with a P-256 key in the credential `DSH_CHAT_BRIDGE_SIGNING`, on the first start and reuses both afterwards. The client origin is `http://127.0.0.1:<port>` for an HTTP web server and `https://localhost:<port>` for HTTPS. An instance that runs with authentication bypass cannot host the bridge, and the manager reports that as a bridge error.
 
+### Prompt origin
+
+The manager listens on the `llm/prompt-origin` waterfall and accepts a `bot` origin only for a grant whose id is the embedded bridge's Grant, or an API-client Grant named `chat-bridge` or `chat-bridge-<timestamp>`. Any other Grant, a `bypass` principal, and a caller without a principal are refused with `origin-not-allowed`. For an accepted origin it sets `modelVisible: true` when the session's working directory is a bot-facing workspace: the configured default workspace of at least one bot, compared by realpath when both paths exist and as strings otherwise. The decision is made at admission and logged with the origin; a later workspace change never rewrites it.
+
+The manager's `user/message` message projection opens the first text block of such a message with `[User <platformUserId> from <Platform>]\n`, the platform named by its descriptor's display title, and gives a message without a text block one trailing text block. The marker opens the first block because a block of its own would shift positions, and the `image/offload` projection locates images by durable position. The raw logged message is unchanged, and the origin never reaches the model as a field. The waterfall's contract is on the [Sessions page](llm-streaming.md#llmprompt-origin--waterfall).
+
 ### Composition
 
-The web composition mounts `chat-adapters`, `chat-telegram` with `bots: []`, `chat-feishu` with `apps: []`, `chat-qq` with `apps: []`, and `chat-manager`, and its browser roster mounts `ui-settings-im`. The provider rows only register their platform descriptors; the bots live in the registry. There is no row for `chat-harniverse-client` or `chat-bridge`. The embedded bridge keeps its pairings in the web Host's storage, apart from the `dsh chat` profile's, so an owner paired in one pairs again in the other.
+The web composition mounts `chat-adapters`, `chat-telegram` with `bots: []`, `chat-feishu` with `apps: []`, `chat-qq` with `apps: []`, and `chat-manager`, and its browser roster mounts `ui-settings-im`. The provider rows only register their platform descriptors; the bots live in the registry. There is no row for `chat-harniverse-client` or `chat-bridge`. The embedded bridge keeps its conversation state in the web Host's storage, apart from the `dsh chat` profile's; the owner bindings are the Host's record, shared by both.
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -426,7 +437,7 @@ Source: [`packages/chat/chat-adapter/src/index.ts:75`](../../packages/chat/chat-
 
 ### `ctx.chatBridge` — `ChatBridgeService`
 
-What a host plugin may read and manage on the running chat bridge.
+What a host plugin may read on the running chat bridge.
 
 ```ts cordis-catalog
 /**
@@ -438,25 +449,6 @@ What a host plugin may read and manage on the running chat bridge.
 adapterState(platform: string, botId: string): AdapterStatus | undefined
 
 /**
- * Issue a one-time owner pairing code, the way `dsh chat init` does.
- * @returns the plaintext code, shown once, and its absolute expiry in ms since the epoch.
- */
-issueOwnerCode(): Promise<{ code: string; expiresAt: number }>
-
-/**
- * Paired owners (bridge state `members` rows with role owner) plus configured owners.
- * @returns one view per owner identity, configured owners first.
- */
-owners(): readonly OwnerView[]
-
-/**
- * Remove a paired owner binding.
- * @param key - an {@link OwnerView.key}.
- * @returns false when the key is absent, not an owner, or an owner of the static configuration.
- */
-unpairOwner(key: string): Promise<boolean>
-
-/**
  * Provide per-bot defaults, consulted whenever a new session of an owner is created; the first provider
  * that returns settings for the bot wins.
  * @param provider - settings of the bot `(platform, botId)`, or undefined for none.
@@ -465,18 +457,18 @@ unpairOwner(key: string): Promise<boolean>
 useBotSettings(provider: BotSettingsProvider): () => void
 ```
 
-Source: [`packages/chat/chat-bridge/src/types.ts:45`](../../packages/chat/chat-bridge/src/types.ts)
+Source: [`packages/chat/chat-bridge/src/types.ts:34`](../../packages/chat/chat-bridge/src/types.ts)
 
 <a id="ctxchatmanager--chatmanager"></a>
 
 ### `ctx.chatManager` — `ChatManager`
 
-The chat-bot manager. Mutations and the owner operations run one at a time; `snapshot` reads without waiting for them.
+The chat-bot manager. Mutations run one at a time; `snapshot` reads without waiting for them.
 
 ```ts cordis-catalog
 /**
- * Everything the Settings page renders: the connectable platforms, every bot with its live state, the paired
- * owners, and the embedded bridge's state. Owners are listed only while the bridge runs.
+ * Everything the Settings page renders: the connectable platforms, every bot with its live state, the owner
+ * bindings, and the embedded bridge's state.
  * @returns the snapshot; it carries no secret value.
  */
 @Remote({ requiredCapability: 'harniverse.observe' }) async snapshot(): Promise<ChatBotsSnapshot>
@@ -525,23 +517,31 @@ The chat-bot manager. Mutations and the owner operations run one at a time; `sna
 @Remote({ requiredCapability: 'harniverse.administer' }) removeBot(input: ChatBotIdInput): Promise<void>
 
 /**
- * Issue a one-time owner pairing code. The bridge starts on demand, because an owner needs a code before the
- * first bot is useful, and it then runs until a later change finds no enabled bot.
- * @returns the plaintext code, shown once, and its expiry.
- * @throws {ChatBotError} `bridge-unavailable` when the bridge cannot start.
+ * Issue a one-time owner pairing code from the Host's owner identity record. The code is shown once and lives
+ * for fifteen minutes; redeeming it needs an online bot, which issuing the code does not start.
+ * @returns the plaintext code and its expiry.
  */
 @Remote({ requiredCapability: 'harniverse.administer' }) issueOwnerCode(): Promise<ChatOwnerCode>
 
 /**
- * Remove a paired owner. The bridge starts on demand like {@link issueOwnerCode}.
+ * Revoke an owner binding.
  * @param input - the owner key from the snapshot.
- * @returns false when the key is absent or belongs to an owner of the static configuration.
- * @throws {ChatBotError} `bridge-unavailable` when the bridge cannot start.
+ * @returns false when no binding has that key.
  */
 @Remote({ requiredCapability: 'harniverse.administer' }) unpairOwner(input: UnpairOwnerInput): Promise<boolean>
+
+/**
+ * Bind the platform user who typed a pairing code. Possession of the code is the whole authority, the way the
+ * bridge's own pairing works, so the call needs no more than the bridge Grant already holds.
+ * @param input - the code as typed, and the platform user it binds.
+ * @returns the binding.
+ * @throws {OwnerCodeError} `invalid-code` for a malformed, unknown, or already used code, `expired-code` for one past its expiry.
+ * @throws {ChatBotError} `invalid-input` for a malformed platform, user id, or display name.
+ */
+@Remote({ requiredCapability: 'harniverse.operate' }) redeemOwnerCode(input: RedeemOwnerCodeInput): Promise<{ binding: ChatOwnerView }>
 ```
 
-Source: [`packages/chat/chat-manager/src/index.ts:175`](../../packages/chat/chat-manager/src/index.ts)
+Source: [`packages/chat/chat-manager/src/index.ts:192`](../../packages/chat/chat-manager/src/index.ts)
 
 <a id="ctxharniverseclient--harniverseclient"></a>
 
@@ -562,12 +562,14 @@ async call<M extends UnaryMethod>(method: M, payload: unknown, options: CallOpti
 
 /**
  * Call one endpoint of the closed Typert table.
- * @param endpoint - `commands/execute`; any other endpoint is refused locally.
+ * @param endpoint - a key of `TYPERT_ENDPOINTS`; any other endpoint is refused locally.
  * @param args - the Typert `args` object.
  * @param options - remote host, idempotency key, cancellation.
- * @returns the raw response value.
+ * @returns the response value, validated against the endpoint's row.
+ * @throws {HarniverseError} `endpoint-denied` for an endpoint outside the table, `rpc-rejected` for a business error,
+ * `protocol-violation` for a value of an unexpected shape.
  */
-async typert(endpoint: TypertEndpoint, args: Record<string, unknown>, options: CallOptions = {}): Promise<unknown>
+async typert<M extends TypertEndpoint>(endpoint: M, args: Record<string, unknown>, options: CallOptions = {}): Promise<TypertValue<M>>
 
 /**
  * Describe the Host behind this client (or one remote runtime).
@@ -689,7 +691,7 @@ A queued conversation task started or finished. Tasks of one conversation key ne
 'chat-bridge/dispatch'(info: { phase: 'start' | 'end'; key: string }): void
 ```
 
-Source: [`packages/chat/chat-bridge/src/index.ts:42`](../../packages/chat/chat-bridge/src/index.ts)
+Source: [`packages/chat/chat-bridge/src/index.ts:44`](../../packages/chat/chat-bridge/src/index.ts)
 
 <a id="chat-harniverse-events"></a>
 

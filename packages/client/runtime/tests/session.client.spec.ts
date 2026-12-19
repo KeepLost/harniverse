@@ -770,6 +770,18 @@ describe('prompt and cancel errors', () => {
     expect(session.getSnapshot().composerPhase).toBe('active')
   })
 
+  it('declares the web channel, and no platform identity, on the prompt it sends', async () => {
+    const { api, session } = makeSession()
+    expect(await session.prompt([{ type: 'text', text: '网页发的' }], 'steer')).toMatchObject({ ok: true })
+    expect(api.callsOf('session.prompt')).toEqual([{
+      sessionId: SID,
+      mode: 'steer',
+      content: [{ type: 'text', text: '网页发的' }],
+      clientTimeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone,
+      origin: { channel: 'web' },
+    }])
+  })
+
   it('business failure lands in promptError with op=send; the phase stays engaging (retry, no hero bounce)', async () => {
     const { api, session } = makeSession()
     session.handleBlank(true)

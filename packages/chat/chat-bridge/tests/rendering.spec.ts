@@ -336,12 +336,11 @@ describe('file delivery', () => {
 
   it('threads keep their route', async () => {
     const h = await boot({ config: { members: [member()] } })
-    await h.say('100', '/pair-group', { kind: 'group', threadId: 't1' })
-    await h.say('200', 'hello', { kind: 'group', threadId: 't1' })
+    await h.say('200', 'hello', { threadId: 't1' })
     const dir = await workspace(h)
     await writeFile(join(dir, 'f.txt'), 'x')
     const sessionId = String(h.client.of('session.create')[0]?.payload.sessionId)
     await h.client.mux().event(sessionId, 0, 'deliverables/presented', { files: [{ path: 'f.txt' }] })
-    expect(h.adapter.transcript.at(-1)).toMatchObject({ kind: 'file', route: { kind: 'group', chatId: 'group-1', threadId: 't1' } })
+    expect(h.adapter.transcript.at(-1)).toMatchObject({ kind: 'file', route: { kind: 'direct', chatId: '200', threadId: 't1' } })
   })
 })

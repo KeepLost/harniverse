@@ -249,6 +249,16 @@ export interface RpcErrorDetailsMap {
   'global-rules-read-failed': {}
   /** Writing the rules file failed at the filesystem. */
   'global-rules-write-failed': {}
+  /**
+   * A `session.prompt` declared an origin its caller may not declare: a `bot`
+   * origin that no listener vouches for. The innermost resolution logs `web`
+   * and `cli` as declared and refuses `bot`.
+   */
+  'origin-not-allowed': {}
+  /** An owner pairing code is malformed, unknown, or already used. */
+  'invalid-code': {}
+  /** An owner pairing code is past its expiry. */
+  'expired-code': {}
 }
 
 /** Closed error-code union (the keys of RpcErrorDetailsMap). */
@@ -359,6 +369,9 @@ export const RPC_ERROR_CODES = [
   'global-rules-too-large',
   'global-rules-read-failed',
   'global-rules-write-failed',
+  'origin-not-allowed',
+  'invalid-code',
+  'expired-code',
 ] as const satisfies readonly RpcErrorCode[]
 
 /** Compile-time exhaustiveness: a missing registry entry names itself here. */

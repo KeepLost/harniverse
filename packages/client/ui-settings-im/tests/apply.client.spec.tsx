@@ -12,7 +12,7 @@ import { SlotRegistry } from '@deepseek-ai/dsh-client-runtime/client'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { SlotTestRuntime, usePinnedBrowserLanguages } from '@deepseek-ai/dsh-client-test-runtime'
 import InvariantRegistry from '@deepseek-ai/dsh-invariants'
-import type { ChatBotView, ChatBotsSnapshot } from '@deepseek-ai/dsh-api-remotes/client'
+import type { ChatBotView, ChatBotsSnapshot, ChatOwnerView } from '@deepseek-ai/dsh-api-remotes/client'
 import type { ChatBotsRemote } from '../src/client/controller.ts'
 import { apply, inject } from '../src/client/index.ts'
 import { en, zh } from '../src/client/locales.ts'
@@ -39,6 +39,14 @@ const BOT: ChatBotView = {
   createdAt: 1,
 }
 
+const OWNER: ChatOwnerView = {
+  key: 'telegram:123456789',
+  platform: 'telegram',
+  userId: '123456789',
+  displayName: 'Owner',
+  pairedAt: 2,
+}
+
 const SNAPSHOT: ChatBotsSnapshot = {
   platforms: [{
     platform: 'telegram',
@@ -59,6 +67,7 @@ function remoteDouble(snapshot: () => ChatBotsSnapshot = () => SNAPSHOT) {
     retryBot: vi.fn(async () => ok(BOT)),
     removeBot: vi.fn(async () => ok(undefined)),
     issueOwnerCode: vi.fn(async () => ok({ code: 'K7Q2', expiresAt: Date.now() + 120_000 })),
+    redeemOwnerCode: vi.fn(async () => ok({ binding: OWNER })),
     unpairOwner: vi.fn(async () => ok(true)),
   } satisfies ChatBotsRemote
 }

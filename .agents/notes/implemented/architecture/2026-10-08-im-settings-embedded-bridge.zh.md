@@ -14,13 +14,13 @@ Status: implemented
 
 web 组合承载聊天桥。Host 插件 `chat-manager` 拥有受管机器人的注册表，并在 web Host 进程内运行桥（“内嵌”）；浏览器插件 `ui-settings-im` 通过管理器提供的 `chatBots` Typert Remote 渲染设置分区“IM 机器人”。`dsh chat` 仍是以无界面方式运行同一个桥的途径。
 
-本 Agent Note 取代[聊天桥 Agent Note](2026-10-06-im-chat-bridge.md) 的两处表述：其 Decision 中“桥不向 web 组合增加插件”，以及对“作为 web 组合中的插件”的否决。该 Agent Note 的其余部分依然成立。内嵌桥仍是 `/api` 的客户端，由一个 operator Grant 认证，准入仍默认拒绝，命令表仍是封闭的，聊天仍可通过 `dsh chat` 脱离 web UI 运行。
+本 Agent Note 取代[聊天桥 Agent Note](2026-10-06-im-chat-bridge.md) 的两处表述：其 Decision 中“桥不向 web 组合增加插件”，以及对“作为 web 组合中的插件”的否决。该 Agent Note 的其余部分依然成立。内嵌桥仍是 `/api` 的客户端，由一个 operator Grant 认证，准入仍默认拒绝，命令表仍是封闭的，聊天仍可通过 `dsh chat` 脱离 web UI 运行。[机器人身份 Agent Note](2026-12-19-im-bot-identity-and-prompt-origin.md) 把 owner 配对记录移到 Host 侧的记录中，并把准入收窄为私聊。
 
 ### 桥为什么运行在 Host 内
 
-页面展示的是运行中的桥所掌握的信息：每个适配器是正在运行、重连、被拒绝还是冲突；桥状态中的配对码和已配对的 owner；以及创建 owner 会话时读取的每个机器人的默认值。桥把它们以 `ctx.chatBridge`（`adapterState`、`issueOwnerCode`、`owners`、`unpairOwner`、`useBotSettings`）的形式提供给同一进程内的插件。
+页面展示每个适配器是正在运行、重连、被拒绝还是冲突，owner 绑定，以及创建 owner 会话时读取的每个机器人的默认值。桥把适配器状态和默认值以 `ctx.chatBridge`（`adapterState`、`useBotSettings`）的形式提供给同一进程内的插件；owner 绑定保存在管理器自己的记录中。
 
-web 组合中没有 `chat-harniverse-client` 或 `chat-bridge` 的行。当机器人或 owner 调用需要它们时，管理器把二者作为子插件作用域挂载，并为每个已启用的机器人再挂载一个子作用域，因此桥只在有工作时存在。
+web 组合中没有 `chat-harniverse-client` 或 `chat-bridge` 的行。当机器人需要它们时，管理器把二者作为子插件作用域挂载，并为每个已启用的机器人再挂载一个子作用域，因此桥只在有工作时存在。
 
 ### 平台描述符
 
@@ -36,9 +36,9 @@ web 组合中没有 `chat-harniverse-client` 或 `chat-bridge` 的行。当机�
 | `packages/chat/chat-adapter-telegram`、`packages/chat/chat-adapter-feishu` | 导出带有 `probe` 和 `mount` 的描述符并注册它 |
 | `packages/chat/chat-bridge` | 配置项 `embedded`、`ctx.chatBridge` 服务，以及 owner 会话的每机器人默认值 |
 | `packages/chat/chat-harniverse-client` | 封闭的 endpoint 表包含 `session.selectModelTarget` |
-| `packages/chat/chat-manager` | Host 插件 `ctx.chatManager`：注册表、只写密钥、桥 Grant、内嵌生命周期和 `chatBots` Remote |
+| `packages/chat/chat-manager` | Host 插件 `ctx.chatManager`：注册表、只写密钥、owner 身份记录、桥 Grant、内嵌生命周期和 `chatBots` Remote |
 | `packages/client/ui-settings-im` | 设置分区 `im`（order 21）：渠道列表、机器人卡片、已配对 owner、配对码 |
-| `packages/host/apiproxy` | 注册线路错误码 `chat-bot-failed` |
+| `packages/host/apiproxy` | 注册线路错误码 `chat-bot-failed`、`invalid-code`、`expired-code` 和 `origin-not-allowed`，并声明 `llm/prompt-origin` 事件 |
 | `packages/bundle/web-app` | 行 `chat-adapters`、`chat-telegram`、`chat-feishu`、`chat-manager`，以及浏览器行 `ui-settings-im` |
 
 页面、Remote 和注册表见 [chat-manager README](../../../../packages/chat/chat-manager/README.md) 与 [ui-settings-im README](../../../../packages/client/ui-settings-im/README.md)；类型、方法表和错误映射见[聊天桥子系统页面](../../../../docs/subsystems/chat-bridge.md#chat-manager)。
@@ -46,21 +46,21 @@ web 组合中没有 `chat-harniverse-client` 或 `chat-bridge` 的行。当机�
 ### 生命周期
 
 - 注册表 `$DSH_HOME/chat-bots.json`（权限 `0600`，经 schema 校验，最多 32 个机器人）在插件启动时加载，此时 web 服务器已开始监听。
-- Host 启动时存在已启用的机器人、添加或启用机器人，以及 `issueOwnerCode` 或 `unpairOwner` 需要桥时，桥就会启动，因为 owner 在第一个机器人可用之前就需要配对码。
-- 最后一个已启用的机器人被停用或移除时，桥按先机器人、再桥、最后其客户端的顺序停止。只为 owner 调用而启动的桥会一直运行，直到某个机器人被启用过、且最后一个已启用的机器人随后消失，或 Host 停止。
-- 挂载时抛出错误的机器人处于 `error` 状态，不影响其他机器人。桥启动失败时，每个已启用的机器人和桥都显示为 `error`；下一次变更、owner 调用或 `retryBot` 会再次尝试。
+- Host 启动时存在已启用的机器人、添加或启用机器人时，桥就会启动；owner 相关的调用只读写 owner 身份记录，不会启动桥。
+- 最后一个已启用的机器人被停用或移除时，桥按先机器人、再桥、最后其客户端的顺序停止。
+- 挂载时抛出错误的机器人处于 `error` 状态，不影响其他机器人。桥启动失败时，每个已启用的机器人和桥都显示为 `error`；下一次变更或 `retryBot` 会再次尝试。
 - 另一个进程轮询同一个机器人时，该机器人变为 `error`。内嵌桥从不要求 Host 进程退出。
-- 机器人的状态在每次 `snapshot` 时推导，因此页面每 3 秒轮询一次，无需事件。变更和 owner 调用一次执行一个；`snapshot` 不等待它们。
+- 机器人的状态在每次 `snapshot` 时推导，因此页面每 3 秒轮询一次，无需事件。变更一次执行一个；`snapshot` 不等待它们。
 
 ### 安全姿态
 
-- **administer 能力。** `snapshot` 需要 `harniverse.observe`。其余所有 `chatBots` 调用都需要 `harniverse.administer`，它与已经保护 `credentials.set` 和远程主机注册表的是同一项能力，因为添加机器人会保存凭据，并打开一条通向 Host 的入站控制通道。
+- **administer 能力。** `snapshot` 需要 `harniverse.observe`，`redeemOwnerCode` 需要 `harniverse.operate`。其余所有 `chatBots` 调用都需要 `harniverse.administer`，它与已经保护 `credentials.set` 和远程主机注册表的是同一项能力，因为添加机器人会保存凭据，并打开一条通向 Host 的入站控制通道。
 - **只写密钥。** 密钥字段保存为凭据 `DSH_CHAT_BOT_<BOT ID>_<FIELD>`，注册表只保存字段键。机器人视图携带 `{ configured, tail }`，其中 `tail` 是长度至少 16 个字符的密钥的最后四个字符，其他情况为空。任何响应、日志行、错误消息或注册表文件都不携带密钥值，也从不回显平台自己的错误文本。
-- **封闭的失败原因。** 每个失败都是 RPC 错误码 `chat-bot-failed`，带有不含密钥的中文消息，`details.reason` 为 `invalid-input`、`invalid-credentials`、`unreachable`、`duplicate-bot`、`not-found` 或 `bridge-unavailable` 之一。
+- **封闭的失败原因。** 机器人管理调用失败是 RPC 错误码 `chat-bot-failed`，带有不含密钥的中文消息，`details.reason` 为 `invalid-input`、`invalid-credentials`、`unreachable`、`duplicate-bot` 或 `not-found` 之一；被拒绝的配对码报告 `invalid-code` 或 `expired-code`。
 - **最小权限 Grant。** 首次启动时，管理器以幂等方式创建一把 P-256 签名密钥和一个名为 `chat-bridge` 的 API 客户端 Grant（已有 `dsh chat init` 写入的产物则复用），该 Grant 只持有 `harniverse.observe` 和 `harniverse.operate`。这个 Grant 与用户的其他 Grant 一起列出，用户可以在那里撤销它。
 - **回环 origin。** 客户端 origin 由正在监听的 web 服务器推导：`http://127.0.0.1:<port>`，HTTPS 时为 `https://localhost:<port>`。它不可配置，所以签名后的挑战只会发往运行桥的那个 Host。
 - **不支持旁路。** 以认证旁路运行的实例无法承载桥：管理器报告桥错误，且不创建 Grant。
-- **仅 owner，默认拒绝。** 内嵌桥只配置 `embedded: true`。它没有配置的成员、workspace 别名或访问策略，所以只有通过一次性配对码完成配对的 owner 可以使用它，其他所有发送者都被忽略。
+- **仅 owner，默认拒绝。** 内嵌桥只配置 `embedded: true`。它没有配置的成员或访问策略，所以只有 Host 绑定的 owner 可以使用它，其他所有发送者都被忽略，并且只接纳私聊。
 - **有界输入。** 管理器拒绝未知字段、超过 4096 个字符或含控制字符的值、不在封闭选项列表内的值，以及键以 `Url` 结尾的非密钥字段，除非它是不带用户名和密码的 `http:` 或 `https:` 地址。一次 probe 的时限为 15 秒。
 
 ### owner 会话的机器人默认值
@@ -71,7 +71,7 @@ web 组合中没有 `chat-harniverse-client` 或 `chat-bridge` 的行。当机�
 
 ### Testing
 
-管理器的单元测试对照脚本化平台、内存凭据以及桥及其客户端的替身，运行真实的管理器。真实 Loader 组合测试启动真实的 web 服务器、认证提供方、凭据、存储域、适配器注册表、Telegram 提供方、管理器、内嵌桥和 HTTP 客户端；它对照脚本化的 Bot API 添加机器人、配对 owner，并把 owner 的第一条 prompt 转发给脚本化的 `/api`，由后者用真实挑战校验已配置的 Grant。
+管理器的单元测试对照脚本化平台、内存凭据以及桥及其客户端的替身，运行真实的管理器。真实 Loader 组合测试启动真实的 web 服务器、认证提供方、凭据、存储域、适配器注册表、Telegram 提供方、管理器、内嵌桥和 HTTP 客户端；它对照脚本化的 Bot API 添加机器人、经真实 HTTP 路径绑定一位 owner，并把 owner 的第一条 prompt 转发给脚本化的 `/api`，由后者用真实挑战校验已配置的 Grant。
 
 桥的测试固定服务方法、机器人默认值只对 owner 生效，以及会话级的模型选择。每个提供方的描述符都对照脚本化的平台服务器测试。`apps/web/tests/settings-im.e2e.ts` 在带 Grant 认证和回放模型的随附 web 组合上驱动浏览器设置页：先被拒绝、后被接受的接入、别名与 workspace 编辑、配对、送达平台的一轮对话、取消配对，以及移除。
 
@@ -87,17 +87,16 @@ web 组合中没有 `chat-harniverse-client` 或 `chat-bridge` 的行。当机�
 
 ## Consequences
 
-用户可以在设置中接入、检查、重试、停用和移除 Telegram 与飞书机器人，调整每个机器人的默认值，并配对 owner 账号；新平台的提供方注册描述符后，就会出现在页面中。
+用户可以在设置中接入、检查、重试、停用和移除 Telegram 与飞书机器人，调整每个机器人的默认值，并签发 owner 配对码；新平台的提供方注册描述符后，就会出现在页面中。
 
 web Host 进程持有机器人凭据和长期的出站平台连接，而[聊天桥 Agent Note](2026-10-06-im-chat-bridge.md) 曾把它们挡在这个进程之外。只写密钥、每个变更都要求 administer 能力、最小权限 Grant 以及按机器人隔离的失败，限制了暴露面，但没有消除它：任何能够管理 Host 的人都可以添加机器人，从而为他们配对的账号打开一条通向 Harniverse 会话的聊天通路。
 
 - 桥需要 Grant 认证和已完成的 owner 设备登录。使用旁路的实例无法使用 IM 机器人，撤销 `chat-bridge` Grant 会使运行中的桥无法登录，直到下一次桥启动注册新的 Grant。
 - 当 HTTPS 监听器的证书不包含 `localhost` 时，内嵌客户端无法校验它，经桥转发的 prompt 会失败；不支持自定义 CA。
-- 内嵌桥仅限 owner。成员、群聊、workspace 别名和访问策略仍是 `dsh chat` 的配置，页面没有群聊或成员管理。
-- 配对记录与 `dsh chat` 相互独立：内嵌桥把它们保存在 web Host 的存储中，所以在一处完成配对的 owner 需要在另一处重新配对。`dsh chat run` 与内嵌桥不得轮询同一个机器人；桥会把冲突报告为机器人状态 `error`。
-- 凭据不能原地轮换。用户需要移除机器人再重新添加；owner 配对记录得以保留，因为桥状态以平台和用户作为其键。
+- 内嵌桥仅限 owner。成员和访问策略仍是 `dsh chat` 的配置，页面没有成员管理。
+- owner 绑定是 Host 的记录，与 `dsh chat` 共用（见[机器人身份 Agent Note](2026-12-19-im-bot-identity-and-prompt-origin.md)）。`dsh chat run` 与内嵌桥不得轮询同一个机器人；桥会把冲突报告为机器人状态 `error`。
+- 凭据不能原地轮换。用户需要移除机器人再重新添加；owner 绑定得以保留，因为 owner 身份记录以平台和用户作为其键。
 - 不包含飞书扫码创建机器人的接入流程（dsh-im 有此功能）；飞书机器人通过手工填写 App ID 和 App Secret 添加。
-- 只有桥运行时才会列出 owner，所以所有机器人都停用时，已配对的 owner 不会列出，直到某个机器人被启用或某次 owner 调用启动了桥。
 - Telegram 和飞书只对照脚本化的服务器验证过；尚无运行使用过真实的 bot token 或飞书应用。
 
 chat-manager README 列出其余包级限制。

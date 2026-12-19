@@ -14,8 +14,8 @@ import z from '@deepseek-ai/schemastery'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { GrantAccess } from '@deepseek-ai/dsh-sdk-client'
 import {
-  CARRIER_ENDPOINTS, isTypertEndpoint, isUnaryMethod, UNARY_ENDPOINTS,
-  type TypertEndpoint, type UnaryMethod, type UnaryValue,
+  CARRIER_ENDPOINTS, isTypertEndpoint, isUnaryMethod, TYPERT_ENDPOINTS, UNARY_ENDPOINTS,
+  type TypertEndpoint, type TypertValue, type UnaryMethod, type UnaryValue,
 } from './endpoints.ts'
 import { describeError, HarniverseError } from './errors.ts'
 import { internals } from './internals.ts'
@@ -139,18 +139,21 @@ export default class HarniverseClient extends Service implements MuxHost {
 
   /**
    * Call one endpoint of the closed Typert table.
-   * @param endpoint - `commands/execute`; any other endpoint is refused locally.
+   * @param endpoint - a key of `TYPERT_ENDPOINTS`; any other endpoint is refused locally.
    * @param args - the Typert `args` object.
    * @param options - remote host, idempotency key, cancellation.
-   * @returns the raw response value.
+   * @returns the response value, validated against the endpoint's row.
+   * @throws {HarniverseError} `endpoint-denied` for an endpoint outside the table, `rpc-rejected` for a business error,
+   * `protocol-violation` for a value of an unexpected shape.
    */
-  async typert(endpoint: TypertEndpoint, args: Record<string, unknown>, options: CallOptions = {}): Promise<unknown> {
+  async typert<M extends TypertEndpoint>(endpoint: M, args: Record<string, unknown>, options: CallOptions = {}): Promise<TypertValue<M>> {
     if (!isTypertEndpoint(endpoint)) throw this.denied(`endpoint ${JSON.stringify(endpoint)}`)
     this.checkRemoteHost(options.remoteHost)
     this.ctx.emit('chat-harniverse/request', { kind: 'typert', target: endpoint })
-    return this.envelope({
+    const value = await this.envelope({
       path: `/api/${endpoint}`, method: endpoint, payload: { args }, expectPrincipal: false, idempotent: true,
     }, options)
+    return this.parseValue<unknown>(TYPERT_ENDPOINTS[endpoint], value, endpoint) as TypertValue<M>
   }
 
   /**

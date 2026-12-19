@@ -19,13 +19,14 @@ import * as TelegramPlugin from '@deepseek-ai/dsh-chat-adapter-telegram'
 import * as FeishuPlugin from '@deepseek-ai/dsh-chat-adapter-feishu'
 import * as QqPlugin from '@deepseek-ai/dsh-chat-adapter-qq'
 import * as BridgePlugin from '@deepseek-ai/dsh-chat-bridge'
-import HarniverseClient from '@deepseek-ai/dsh-chat-harniverse-client'
+import HarniverseClient, { internals as clientInternals } from '@deepseek-ai/dsh-chat-harniverse-client'
 import { internals as cmdlineInternals, provideCmdline } from '@deepseek-ai/dsh-cmdline'
 import CredentialsLocal from '@deepseek-ai/dsh-credentials-local'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 import Storage from '@deepseek-ai/dsh-storage'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
 import * as StorageJson from '@deepseek-ai/dsh-storage-json'
+import { FakeCarrier } from '../../../chat/chat-harniverse-client/tests/fixtures/carrier.ts'
 import * as Runner from '../src/index.ts'
 import * as Startup from '../src/startup.ts'
 
@@ -143,18 +144,17 @@ async function credentialsOf(home: string): Promise<string> {
   return readFile(join(home, 'chat-bridge', 'credentials.yaml'), 'utf8')
 }
 
-function ownerCode(out: string): string {
-  return /pairing code \(valid 15 minutes\): ([0-9A-Z]{5}-[0-9A-Z]{5})/.exec(out)![1]!
-}
+const PAIRING_HINT = 'owner pairing: generate a pairing code on the Harniverse Settings page and send "/pair <code>" to your bot in a private chat'
 
 describe('dsh chat init', () => {
-  it('creates the key, registers the Grant, writes a template, and prints an owner code', async () => {
+  it('creates the key, registers the Grant, and writes a template that configures neither owners nor workspace aliases', async () => {
     const home = await homeWithOwner()
     const result = await invoke(['init'], home)
     expect(result).toMatchObject({ code: 0, err: '' })
     expect(result.out).toContain('signing key: created (DSH_CHAT_BRIDGE_SIGNING)')
     expect(result.out).toContain('grant: registered')
     expect(result.out).toContain(`config: wrote a template to ${join(resolveProfileDir('chat', home), 'patch.yml')}`)
+    expect(result.out.split('\n')).toContain(PAIRING_HINT)
     const grants = await listAuthenticationGrants({ dshHome: home })
     const grant = grants.find(candidate => candidate.name === 'chat-bridge')!
     expect(grant).toMatchObject({ kind: 'api-client', capabilities: ['harniverse.observe', 'harniverse.operate'] })
@@ -163,21 +163,24 @@ describe('dsh chat init', () => {
     expect(credentials).toContain('DSH_CHAT_BRIDGE_SIGNING:')
     // POSIX permission bits do not exist on Windows (ACLs own access there).
     if (process.platform !== 'win32') expect((await stat(join(home, 'chat-bridge', 'credentials.yaml'))).mode & 0o077).toBe(0)
-    expect(await readFile(join(resolveProfileDir('chat', home), 'patch.yml'), 'utf8')).toContain('- id: chat-bridge')
-    expect(ownerCode(result.out)).toMatch(/^[0-9A-Z]{5}-[0-9A-Z]{5}$/)
+    const patch = await readFile(join(resolveProfileDir('chat', home), 'patch.yml'), 'utf8')
+    expect(patch).toContain('- id: chat-bridge')
+    expect(patch).toContain('members: []')
+    expect(patch).not.toMatch(/\nowners:|workspaceAliases:/)
   })
 
-  it('is idempotent: it reuses the key and Grant, keeps an edited patch, and issues another code', async () => {
+  it('is idempotent: it reuses the key and Grant, and keeps an edited patch', async () => {
     const home = await homeWithOwner()
     const first = await invoke(['init'], home)
     const patchPath = join(resolveProfileDir('chat', home), 'patch.yml')
-    await writeFile(patchPath, '- id: chat-bridge\n  config:\n    owners: [{ platform: fake, userId: "1" }]\n')
+    await writeFile(patchPath, '- id: chat-bridge\n  config:\n    members: [{ id: alice, platform: fake, userId: "1" }]\n')
     const second = await invoke(['init'], home)
     expect(second).toMatchObject({ code: 0, err: '' })
     expect(second.out).toContain('signing key: reused')
     expect(second.out).toContain('grant: reused')
     expect(second.out).toContain(`config: kept ${patchPath}`)
-    expect(ownerCode(second.out)).not.toBe(ownerCode(first.out))
+    expect(second.out.split('\n')).toContain(PAIRING_HINT)
+    expect(first.out).not.toContain('pairing code (valid')
     expect((await listAuthenticationGrants({ dshHome: home })).filter(grant => grant.name.startsWith('chat-bridge'))).toHaveLength(1)
     expect(await readFile(patchPath, 'utf8')).toContain('userId: "1"')
     await writeFile(patchPath, '# notes\n[]\n')
@@ -294,7 +297,7 @@ describe('dsh chat status', () => {
     expect(result.out).toContain('signing key: missing')
     expect(result.out).toContain('grant: missing')
     expect(result.out).toContain('harniverse http://127.0.0.1:3080: unreachable (connect ECONNREFUSED)')
-    expect(result.out).toContain('state: 0 paired identities, 0 sessions, 0 groups')
+    expect(result.out).toContain('state: 0 paired identities, 0 sessions')
     expect(JSON.stringify(await listAuthenticationGrants({ dshHome: home }))).toBe(before)
   })
 
@@ -332,11 +335,12 @@ describe('dsh chat status', () => {
 })
 
 describe('dsh chat run', () => {
-  it('serves a bridge over the shipped rows: an owner code from init pairs an owner and the bridge answers', async () => {
+  it('serves a bridge over the shipped rows: the Host decides who is an owner, and a code it accepts pairs one', async () => {
     const home = await homeWithOwner()
-    const init = await invoke(['init'], home)
+    await invoke(['init'], home)
     const { FakeClient } = await import('../../../chat/chat-bridge/tests/fixtures/fake-client.ts')
     const client = new FakeClient()
+    client.acceptOwnerCode('ABCDE-FGHJK')
     const { ctx, capture } = await mount(['run'], home, [
       { id: 'chat-client', disabled: true },
       { id: 'chat-bridge', config: { streamIntervalMs: 0 } },
@@ -349,30 +353,95 @@ describe('dsh chat run', () => {
       expect(capture().out).toContain('the bridge is running')
       const adapter = ctx.chatAdapters.get('fake', 'run-bot') as FakeChatAdapter
       await vi.waitFor(() => { expect(adapter.running).toBe(true) })
-      const say = (text: string, id: string): Promise<void> => adapter.enqueue({
-        type: 'message', messageId: id, route: { kind: 'direct', chatId: '42' }, sender: { userId: '42', isBot: false },
+      const say = (userId: string, text: string, id: string): Promise<void> => adapter.enqueue({
+        type: 'message', messageId: id, route: { kind: 'direct', chatId: userId }, sender: { userId, isBot: false },
         addressed: true, text, controlText: text, attachments: [], platformTime: 1,
       })
-      await say('/help', 'm0')
-      await say(`/pair ${ownerCode(init.out)}`, 'm1')
-      await say('/help', 'm2')
+      await say('42', 'hello', 'm0')
+      await say('43', '/help', 'm1')
+      await say('42', '/pair ABCDE-FGHJK', 'm2')
+      await say('42', '/help', 'm3')
+      await say('43', 'anything', 'm4')
       const texts = adapter.transcript.flatMap(entry => entry.kind === 'send' ? [entry.message.text] : [])
-      expect(texts[0]).toContain('Send /pair <code> to join')
+      expect(texts).toHaveLength(3)
+      expect(texts[0]).toContain('Anything else you send is ignored until you are paired.')
       expect(texts[1]).toBe('Paired as owner. Send /help for the commands.')
       expect(texts[2]).toContain('/invite <member>')
+      expect(client.of('chatBots/redeemOwnerCode')[0]?.payload).toEqual({ input: { code: 'ABCDE-FGHJK', platform: 'fake', userId: '42' } })
       expect(ctx.chatAdapters.list().map(entry => `${entry.platform}:${entry.botId}`)).toEqual(['fake:run-bot'])
     } finally {
       await ctx.fiber.dispose()
     }
   })
 
-  it('does not mount the bridge, client, adapters, or runner side effects for one-shot operations', async () => {
+  it('does not mount the bridge, adapters, or runner side effects for one-shot operations', async () => {
     const home = await homeWithOwner()
     const { ctx, exited } = await mount(['status'], home)
     Runner.internals.fetch = () => Promise.reject(new Error('down'))
     await exited
     expect(ctx.get('chatAdapters')).toBeUndefined()
     expect(ctx.get('harniverseClient')).toBeUndefined()
+    await ctx.fiber.dispose()
+  })
+})
+
+describe('dsh chat bindings', () => {
+  const OWNERS = [
+    { key: 'telegram:42', platform: 'telegram', userId: '42', displayName: 'Alice', pairedAt: Date.UTC(2026, 11, 19, 10) },
+    { key: 'feishu:ou_9', platform: 'feishu', userId: 'ou_9', pairedAt: 0 },
+  ]
+
+  /** Store the key the fake carrier can verify, so the client authenticates against it. */
+  async function carrierFor(home: string): Promise<FakeCarrier> {
+    const carrier = new FakeCarrier()
+    const credentials = await credentialsOf(home)
+    await writeFile(join(home, 'chat-bridge', 'credentials.yaml'),
+      credentials.replace(/DSH_CHAT_BRIDGE_SIGNING: .*/, () => `DSH_CHAT_BRIDGE_SIGNING: ${carrier.signingKey}`), { mode: 0o600 })
+    return carrier
+  }
+
+  it('lists the owner bindings the Host records with the stored credentials, and no key, token, or Grant', async () => {
+    const home = await homeWithOwner()
+    await invoke(['init'], home)
+    const carrier = await carrierFor(home)
+    carrier.ok('POST /api/chatBots/snapshot', { owners: OWNERS, platforms: [], bots: [], bridge: 'running' })
+    const delegate = clientInternals.fetch
+    clientInternals.fetch = carrier.fetch
+    try {
+      const result = await invoke(['bindings'], home)
+      expect(result).toMatchObject({ code: 0, err: '' })
+      expect(result.out).toBe('owners: 2\ntelegram 42 Alice paired 2026-12-19T10:00:00.000Z\nfeishu ou_9 paired 1970-01-01T00:00:00.000Z\n')
+      const grantId = /DSH_CHAT_BRIDGE_GRANT_ID: (\S+)/.exec(await credentialsOf(home))![1]!
+      for (const secret of [carrier.signingKey, 'DSH_CHAT_BRIDGE', grantId]) expect(result.out).not.toContain(secret)
+    } finally {
+      clientInternals.fetch = delegate
+    }
+    const requests = carrier.to('/api/chatBots/snapshot')
+    expect(requests).toHaveLength(1)
+    expect(requests[0]?.body).toMatchObject({ method: 'chatBots/snapshot', payload: { args: {} } })
+  })
+
+  it('says so when the Host holds no owner binding', async () => {
+    const home = await homeWithOwner()
+    await invoke(['init'], home)
+    const carrier = await carrierFor(home)
+    carrier.ok('POST /api/chatBots/snapshot', { owners: [] })
+    const delegate = clientInternals.fetch
+    clientInternals.fetch = carrier.fetch
+    try {
+      expect((await invoke(['bindings'], home)).out).toBe('owners: none\n')
+    } finally {
+      clientInternals.fetch = delegate
+    }
+  })
+
+  it('mounts the client and neither the bridge nor the adapters, and fails before init', async () => {
+    const home = await homeWithOwner()
+    const { ctx, exited, capture } = await mount(['bindings'], home)
+    await exited
+    expect(ctx.get('harniverseClient')).toBeDefined()
+    expect(ctx.get('chatAdapters')).toBeUndefined()
+    expect(capture().err).toContain('dsh chat init')
     await ctx.fiber.dispose()
   })
 })
@@ -392,6 +461,7 @@ describe('command line', () => {
     expect(await operation([], home)).toEqual({ operation: 'run' })
     expect(await operation(['run'], home)).toEqual({ operation: 'run' })
     expect(await operation(['status', '--origin', 'http://127.0.0.1:1'], home)).toEqual({ operation: 'status', origin: 'http://127.0.0.1:1' })
+    expect(await operation(['bindings'], home)).toEqual({ operation: 'bindings' })
   })
 
   it('prints help without mounting the bridge', async () => {
@@ -400,13 +470,14 @@ describe('command line', () => {
     expect(await exited).toBe(0)
     expect(capture().out).toContain('rotate-key')
     expect(capture().out).toContain('init')
+    expect(capture().out).toContain('bindings')
     await ctx.fiber.dispose()
   })
 
   it('bridges every startup field into the runner row of the shipped patch', async () => {
     const home = await homeWithOwner()
     const fields = new Set<string>()
-    for (const args of [[], ['status']]) {
+    for (const args of [[], ['status'], ['bindings']]) {
       const values = await operation(args, home)
       for (const key of Object.keys(values)) fields.add(key)
     }
@@ -422,7 +493,22 @@ describe('runner without a Loader', () => {
 
   it('refuses a one-shot operation when the launcher provided no exit request', () => {
     const ctx = { get: () => undefined } as unknown as Context
-    expect(() =>{  Runner.apply(ctx, config) }).toThrow('the launcher must provide ctx.appExit')
+    expect(() => { Runner.apply(ctx, config) }).toThrow('the launcher must provide ctx.appExit')
+  })
+
+  it('waits for the Harniverse client before listing the bindings', async () => {
+    const codes: number[] = []
+    let out = ''
+    Runner.internals.stdout = { write: (chunk: string) => { out += chunk; return true } }
+    const ctx = new Context()
+    ctx.provide('appExit', (code: number) => { codes.push(code) })
+    Runner.apply(ctx, { operation: 'bindings' })
+    await Promise.resolve()
+    expect(codes).toEqual([])
+    ctx.provide('harniverseClient', { typert: () => Promise.resolve({ owners: [{ key: 'fake:7', platform: 'fake', userId: '7', pairedAt: 3 }] }) } as never)
+    await vi.waitFor(() => { expect(codes).toEqual([0]) })
+    expect(out).toBe('owners: 1\nfake 7 paired 1970-01-01T00:00:00.003Z\n')
+    await ctx.fiber.dispose()
   })
 
   it('reports a rejection that is not an Error and exits non-zero', async () => {

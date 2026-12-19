@@ -10,8 +10,9 @@ export const inject = ['invariants']
 
 /**
  * No runtime invariant: the manager publishes no event of its own, and every
- * state it reports is derived on read from the bridge's adapter status and
- * the registry file, so no second observable owner exists to cross-check.
+ * state it reports is derived on read from the bridge's adapter status, the
+ * registry file, and the owner identity record, so no second observable owner
+ * exists to cross-check.
  */
 const install: InvariantInstaller = () => {}
 export const apply = (ctx: Context): Promise<() => void> =>

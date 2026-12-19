@@ -142,18 +142,6 @@ export class EditableStream {
 }
 
 /**
- * Prefix a group prompt with its sender so the model can tell speakers apart.
- * @param platform - platform id.
- * @param displayName - the sender's display name or id.
- * @param text - the prompt text.
- * @returns `[platform·name] text` with the name sanitized.
- */
-export function withSenderPrefix(platform: string, displayName: string, text: string): string {
-  const name = displayName.replace(/[\][\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40)
-  return `[${platform}·${name === '' ? 'unknown' : name}] ${text}`
-}
-
-/**
  * Shorten text to at most `max` characters.
  * @param text - input text.
  * @param max - maximum length including the ellipsis.

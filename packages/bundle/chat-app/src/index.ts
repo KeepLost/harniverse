@@ -1,7 +1,8 @@
 /**
  * The chat profile runner. `run` leaves the mounted bridge to serve until the
- * process stops; `init`, `status`, and `rotate-key` are one-shot maintenance
- * over the profile's credentials and storage, then request a bounded exit.
+ * process stops; `init`, `status`, `bindings`, and `rotate-key` are one-shot
+ * maintenance over the profile's credentials and storage, then request a
+ * bounded exit.
  */
 
 import { createPrivateKey, createPublicKey, generateKeyPairSync } from 'node:crypto'
@@ -14,7 +15,7 @@ import {
   type AuthenticationGrant,
 } from '@deepseek-ai/dsh-authentication-local'
 import { authenticationGrantId } from '@deepseek-ai/dsh-authentication'
-import { bridgeDomainSpec, DEFAULT_OWNER_CODE_TTL_MS, issueCode } from '@deepseek-ai/dsh-chat-bridge'
+import { bridgeDomainSpec } from '@deepseek-ai/dsh-chat-bridge'
 import { DEFAULT_GRANT_ID_REF, DEFAULT_SIGNING_KEY_REF } from '@deepseek-ai/dsh-chat-harniverse-client'
 import type {} from '@deepseek-ai/dsh-cmdline'
 import { credentialRef, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
@@ -26,7 +27,7 @@ import type { ChatOperation } from './startup.ts'
 /** Stable Cordis plugin name. */
 export const name = 'chat-runner'
 
-/** Parsed app invocation, credentials, and storage required before the runner starts. */
+/** Services required before the runner starts; `bindings` additionally waits for `harniverseClient`. */
 export const inject = ['chatStartup', 'credentials', 'storageDomain']
 
 /** Grant name the first `init` registers. */
@@ -47,7 +48,7 @@ export interface Config {
 
 /** Loader validation for the runner row. */
 export const Config: z<Config> = z.object({
-  operation: z.union([z.const('run'), z.const('init'), z.const('status'), z.const('rotate-key')]).required(),
+  operation: z.union([z.const('run'), z.const('init'), z.const('status'), z.const('bindings'), z.const('rotate-key')]).required(),
   origin: z.string(),
   dshHome: z.string(),
 })
@@ -73,24 +74,21 @@ export const internals: {
 export const PATCH_TEMPLATE = `# Your dsh chat configuration. Edit it, then restart \`dsh chat\`.
 # A patch replaces a row's whole config, so keep every key you want.
 #
-# owners act with full command access and receive every approval. members are
-# default-deny: each listed command, workspace alias, and Agent Profile is an
-# explicit grant. A member without userId joins with a pairing code from
-# /invite; set dshRemoteHost to forward that member's sessions to a remote runtime.
+# Owners are not listed here: the Harniverse Settings page issues a pairing
+# code, and the owner sends it to the bot as /pair <code>. members are
+# default-deny: each listed command and Agent Profile is an explicit grant.
+# A member without userId joins with a pairing code from /invite; set
+# dshRemoteHost to forward that member's sessions to a remote runtime.
 - id: chat-bridge
   config:
-    owners: []
-    # - { platform: telegram, userId: "123456789" }
     members: []
     # - id: alice
     #   platform: telegram
-    #   commands: [new, ask, stop, steer, sessions, session, ws, model, title, compact, plan]
-    #   workspaces: [alice]
+    #   commands: [new, ask, stop, steer, queue, unqueue, model, title, compact, plan]
     #   agentProfile: chat-code
     #   answerOwnApprovals: false
-    workspaceAliases: {}
-    # alice: /home/owner/HarniverseIM/members/alice
     imRoot: ~/HarniverseIM
+    # sessions of members run under ~/HarniverseIM/members/<id>
 
 # Telegram: store the bot token with the credentials provider, then list it here.
 - id: chat-telegram
@@ -185,20 +183,11 @@ async function init(ctx: Context, config: Config): Promise<string[]> {
   if (grantId !== grant.id) await ctx.credentials.set(credentialRef(DEFAULT_GRANT_ID_REF), grant.id)
   const patchPath = join(resolveDshHome(config.dshHome), 'profiles', 'chat', 'patch.yml')
   const wrote = await writeTemplate(patchPath)
-  const ttl = DEFAULT_OWNER_CODE_TTL_MS
-  const state = await ctx.storageDomain.open(bridgeDomainSpec)
-  let code: string
-  try {
-    code = await issueCode(state.table('codes'), { kind: 'owner', expiresAt: Date.now() + ttl })
-  } finally {
-    await state.close()
-  }
   return [
     `signing key: ${stored === undefined ? 'created' : 'reused'} (${DEFAULT_SIGNING_KEY_REF})`,
     `grant: ${existing === undefined ? 'registered' : 'reused'} ${describeGrant(grant)}`,
     `config: ${wrote ? 'wrote a template to' : 'kept'} ${patchPath}`,
-    `owner pairing code (valid ${String(Math.round(ttl / 60_000))} minutes): ${code}`,
-    'Send "/pair <code>" to your bot in a private chat to become the owner.',
+    'owner pairing: generate a pairing code on the Harniverse Settings page and send "/pair <code>" to your bot in a private chat',
   ]
 }
 
@@ -241,11 +230,21 @@ async function status(ctx: Context, config: Config): Promise<string[]> {
   }
   const state = await ctx.storageDomain.open(bridgeDomainSpec)
   try {
-    lines.push(`state: ${String(state.table('members').size)} paired identities, ${String(state.table('sessions').size)} sessions, ${String(state.table('groups').size)} groups`)
+    lines.push(`state: ${String(state.table('members').size)} paired identities, ${String(state.table('sessions').size)} sessions`)
   } finally {
     await state.close()
   }
   return lines
+}
+
+/** List the owner bindings the Harniverse host records, one line each; it prints no signing key, token, or Grant id. */
+async function bindings(ctx: Context): Promise<string[]> {
+  const { owners } = await ctx.harniverseClient.typert('chatBots/snapshot', {})
+  if (owners.length === 0) return ['owners: none']
+  return [
+    `owners: ${String(owners.length)}`,
+    ...owners.map(owner => `${owner.platform} ${owner.userId}${owner.displayName === undefined ? '' : ` ${owner.displayName}`} paired ${new Date(owner.pairedAt).toISOString()}`),
+  ]
 }
 
 /** Execute one maintenance operation and return the lines to print. */
@@ -254,6 +253,7 @@ async function execute(ctx: Context, config: Config): Promise<string[]> {
     case 'init': return init(ctx, config)
     case 'rotate-key': return rotate(ctx, config)
     case 'status': return status(ctx, config)
+    case 'bindings': return bindings(ctx)
     /* v8 ignore next 2 -- run is handled before execute; Loader validation and the closed union exclude the rest */
     default: throw new Error(`chat-runner: unsupported operation ${config.operation}`)
   }
@@ -271,11 +271,19 @@ export function apply(ctx: Context, config: Config): void {
   }
   const exit = ctx.get('appExit')
   if (exit === undefined) throw new Error('chat-runner: the launcher must provide ctx.appExit before the tree mounts')
-  void execute(ctx, config).then((lines) => {
-    for (const line of lines) internals.stdout.write(`${line}\n`)
-    exit(0)
-  }, (error: unknown) => {
-    internals.stderr.write(`dsh: ${error instanceof Error ? error.message : String(error)}\n`)
-    exit(1)
-  })
+  const settle = (operation: Promise<string[]>): void => {
+    void operation.then((lines) => {
+      for (const line of lines) internals.stdout.write(`${line}\n`)
+      exit(0)
+    }, (error: unknown) => {
+      internals.stderr.write(`dsh: ${error instanceof Error ? error.message : String(error)}\n`)
+      exit(1)
+    })
+  }
+  // The client row mounts for `bindings` alone, so that operation waits for its service instead of injecting it.
+  if (config.operation === 'bindings') {
+    void ctx.inject(['harniverseClient'], (clientCtx) => { settle(execute(clientCtx, config)) })
+    return
+  }
+  settle(execute(ctx, config))
 }

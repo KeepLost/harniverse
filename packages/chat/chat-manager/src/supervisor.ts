@@ -67,7 +67,6 @@ export class Supervisor {
   private status: BridgeStateView = { bridge: 'stopped', message: '' }
   private infra: Infra | undefined
   private readonly bots = new Map<string, BotRuntime>()
-  private pinned = false
 
   constructor(private readonly host: SupervisorHost) {}
 
@@ -77,14 +76,6 @@ export class Supervisor {
    */
   bridge(): BridgeStateView {
     return this.status
-  }
-
-  /**
-   * Read the bridge's management service.
-   * @returns the service while the bridge runs, otherwise undefined.
-   */
-  service(): ChatBridgeService | undefined {
-    return this.status.bridge === 'running' ? this.host.ctx.get('chatBridge') : undefined
   }
 
   /**
@@ -110,23 +101,18 @@ export class Supervisor {
   }
 
   /**
-   * Bring the running set in line with the registry: unmount bots that are gone or disabled, start the bridge
-   * when any bot is enabled (or an owner operation demands it), mount the enabled bots that are not mounted, and
-   * tear the bridge down once no bot is enabled and nothing demands it. A bot whose mount failed stays failed
-   * until {@link restart}.
+   * Bring the running set in line with the registry: unmount bots that are gone or disabled, start the bridge when
+   * any bot is enabled, mount the enabled bots that are not mounted, and tear the bridge down once no bot is
+   * enabled. A bot whose mount failed stays failed until {@link restart}.
    * @param records - every registered bot.
-   * @param demand - an owner operation needs the bridge even with no enabled bot; the bridge then stays up until
-   * a bot has been enabled and the last enabled bot later goes away, or the Host stops.
    */
-  async sync(records: readonly BotRecord[], demand: boolean): Promise<void> {
+  async sync(records: readonly BotRecord[]): Promise<void> {
     const enabled = records.filter(record => record.enabled)
     const wanted = new Set(enabled.map(record => record.id))
     for (const id of [...this.bots.keys()]) {
       if (!wanted.has(id)) await this.unmount(id)
     }
-    if (enabled.length > 0) this.pinned = false
-    else if (demand) this.pinned = true
-    if (enabled.length === 0 && !this.pinned) {
+    if (enabled.length === 0) {
       await this.stopInfra()
       return
     }
@@ -187,7 +173,8 @@ export class Supervisor {
   /** @returns the running bridge's service, starting the bridge first when it is not up; undefined when it cannot start. */
   private async ensureInfra(): Promise<ChatBridgeService | undefined> {
     const { ctx } = this.host
-    if (this.status.bridge === 'running') return this.service()
+    const running = ctx.get('chatBridge')
+    if (running !== undefined) return running
     this.status = { bridge: 'starting', message: '' }
     const infra: Partial<Infra> = {}
     try {

@@ -54,7 +54,7 @@ export interface ScriptedToolTurn {
 
 /** Options for {@link mountChatWorld}. */
 export interface ChatWorldOptions {
-  /** Config of the shipped `chat-bridge` row; owners default to none because the owner pairs with the printed code. */
+  /** Config of the shipped `chat-bridge` row; no owners are configured here: an owner pairs with a code issued on the Harniverse side. */
   bridge?: Record<string, unknown>
 }
 
@@ -66,8 +66,10 @@ export interface ChatWorld {
   adapter: FakeChatAdapter
   /** Grant name `dsh chat init` registered for the bridge. */
   grantName: string
-  /** The one-time owner pairing code `dsh chat init` printed. */
-  ownerCode: string
+  /** Issue one owner pairing code on the Harniverse side; the Settings page calls the same service. */
+  issueOwnerCode: () => Promise<string>
+  /** Pair the owner with a fresh code and wait for the bridge's confirmation. */
+  pairOwner: () => Promise<void>
   /** Everything `dsh chat init` wrote to stdout. */
   initOutput: string
   /** Deliver one direct message from `userId` and wait for the bridge to accept it. */
@@ -152,14 +154,12 @@ export async function mountChatWorld(scaffold: WebScaffold, options: ChatWorldOp
   await mkdir(profileRoot, { recursive: true })
   await writeFile(join(profileRoot, 'cordis.yml'), '[]\n')
 
-  // `dsh chat init`: the signing key, the Grant, the template, and the owner code.
+  // `dsh chat init`: the signing key, the Grant, and the template. It prints no owner code:
+  // codes come from the Harniverse Settings page, and this world issues them the same way.
   const init = await bootChat(profileRoot, ['init'], [])
   const initCode = await init.exited
   await init.ctx.fiber.dispose()
   expect(initCode, init.err()).toBe(0)
-  const ownerCode = /owner pairing code \(valid \d+ minutes\): (\S+)/.exec(init.out())?.[1]
-  if (ownerCode === undefined) throw new Error(`chat e2e: init printed no owner code:\n${init.out()}`)
-
   // Bare `dsh chat`: the shipped bridge rows with the fake platform in place of Telegram and Feishu.
   const imRoot = join(scaffold.workspaceCwd, 'im')
   await mkdir(imRoot, { recursive: true })
@@ -167,7 +167,7 @@ export async function mountChatWorld(scaffold: WebScaffold, options: ChatWorldOp
     { id: 'chat-client', config: { origin: scaffold.baseUrl, reconnectMinMs: 100, reconnectMaxMs: 1_000 } },
     {
       id: 'chat-bridge',
-      config: { workspaceAliases: { work: scaffold.workspaceCwd }, imRoot, streamIntervalMs: 0, ...options.bridge },
+      config: { imRoot, streamIntervalMs: 0, ...options.bridge },
     },
     { insert: [{ id: 'chat-fake', name: FAKE_ADAPTER_ENTRY, config: { platform: 'fake', botId: 'e2e-bot' } }] },
   ])
@@ -178,7 +178,16 @@ export async function mountChatWorld(scaffold: WebScaffold, options: ChatWorldOp
   let messages = 0
   const route = (userId: string): { kind: 'direct'; chatId: string } => ({ kind: 'direct', chatId: userId })
   const world: ChatWorld = {
-    chat, adapter, grantName: 'chat-bridge', ownerCode, initOutput: init.out(),
+    chat, adapter, grantName: 'chat-bridge', initOutput: init.out(),
+    async issueOwnerCode() {
+      const manager = scaffold.ctx.get('chatManager') as unknown as { issueOwnerCode(): Promise<{ code: string }> }
+      return (await manager.issueOwnerCode()).code
+    },
+    async pairOwner() {
+      const before = adapter.transcript.length
+      await world.say(OWNER_ID, `/pair ${await world.issueOwnerCode()}`)
+      await vi.waitFor(() => { expect(world.textsFor(OWNER_ID, before).at(-1)).toBe('Paired as owner. Send /help for the commands.') }, { timeout: 20_000 })
+    },
     say(userId, text) {
       messages += 1
       return adapter.enqueue({

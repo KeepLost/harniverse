@@ -1,4 +1,4 @@
-- fake-1: "Send /pair <code> to join. Ask an owner for a pairing code."
+- fake-1: "Platform: fake\nUser ID: 2002"
 - fake-2: "That pairing code is not valid or has expired."
 - fake-3: "Paired as owner. Send /help for the commands."
 - fake-4: "That pairing code is not valid or has expired."

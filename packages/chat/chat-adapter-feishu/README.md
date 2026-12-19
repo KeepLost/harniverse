@@ -65,7 +65,7 @@ None; the adapter performs no model request.
 
 ## Known Limitations and Deferred Work
 
-- Reactions, voice, video, stickers, and chat history reads are not consumed, and display names of senders are not resolved, so group prompts prefix the open id.
+- Reactions, voice, video, stickers, and chat history reads are not consumed, and display names of senders are not resolved, so the owner binding and the logged prompt origin use the open id.
 - Card markdown follows Feishu's `lark_md` dialect; model Markdown that it does not render appears literally.
 - A card callback carries no chat type, so a button press is reported as a direct interaction.
 - Group mentions reach the bot only while the app has the permission to receive group messages that mention it.

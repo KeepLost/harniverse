@@ -187,6 +187,9 @@ export const rpcErrorSchema: z.ZodType<RpcError> = z.discriminatedUnion('code', 
   z.object({ code: z.literal('global-rules-too-large'), message: z.string(), details: z.object({ maxBytes: z.number().int().min(1) }) }),
   z.object({ code: z.literal('global-rules-read-failed'), message: z.string(), details: z.object({}) }),
   z.object({ code: z.literal('global-rules-write-failed'), message: z.string(), details: z.object({}) }),
+  z.object({ code: z.literal('origin-not-allowed'), message: z.string(), details: z.object({}) }),
+  z.object({ code: z.literal('invalid-code'), message: z.string(), details: z.object({}) }),
+  z.object({ code: z.literal('expired-code'), message: z.string(), details: z.object({}) }),
 ]) as unknown as z.ZodType<RpcError>
 
 /**

@@ -1,11 +1,15 @@
 /**
  * Host-side manager of IM chat bots (`ctx.chatManager`, Remote namespace
  * `chatBots`). It owns the managed-bot registry (`$DSH_HOME/chat-bots.json`),
- * the write-only bot secrets in the credential store, and the lifecycle of the
- * chat bridge embedded in this process: the bridge infrastructure starts when
- * a bot is enabled (or an owner operation needs it), and each enabled bot is
+ * the write-only bot secrets in the credential store, the owner identity
+ * record (which platform users are owners, and the pairing codes that make
+ * one), and the lifecycle of the chat bridge embedded in this process: the
+ * bridge infrastructure starts when a bot is enabled, and each enabled bot is
  * one child plugin fiber mounted through its platform descriptor. A Settings
- * page drives it through the Remote methods below; `snapshot` is the only read.
+ * page drives it through the Remote methods below; `snapshot` is its only
+ * read. The manager also resolves the origin a `session.prompt` declares and
+ * names a bot's sender to the model where the session runs in a bot-facing
+ * workspace.
  * @module @deepseek-ai/dsh-chat-manager
  */
 
@@ -24,19 +28,21 @@ import type {} from '@deepseek-ai/dsh-storage-domain'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { ChatBotError } from './errors.ts'
+import { bindingKey, OwnerIdentityStore, type OwnerBinding } from './identity.ts'
+import { registerPromptOrigin } from './prompt-origin.ts'
 import { BotRegistry, MAX_BOTS, type BotRecord } from './registry.ts'
 import { readSecrets, removeSecrets, secretView, storeSecrets } from './secrets.ts'
 import { Supervisor } from './supervisor.ts'
 import type {
   AddChatBotInput, ChatBotIdInput, ChatBotModelView, ChatBotsSnapshot, ChatBotSettingsPatch, ChatBotSettingsView,
-  ChatBotView, ChatOwnerCode, CheckChatBotResult, UnpairOwnerInput, UpdateChatBotInput,
+  ChatBotView, ChatOwnerCode, ChatOwnerView, CheckChatBotResult, RedeemOwnerCodeInput, UnpairOwnerInput, UpdateChatBotInput,
 } from './types.ts'
 
 export type {
   AddChatBotInput, ChatBotErrorCode, ChatBotFailure, ChatBotIdInput, ChatBotModelView, ChatBotSecretView,
   ChatBotSettingsPatch, ChatBotSettingsView, ChatBotState, ChatBotsSnapshot, ChatBotView, ChatBridgeStatus,
-  ChatOwnerCode, ChatOwnerView, ChatPlatformField, ChatPlatformView, CheckChatBotResult, UnpairOwnerInput,
-  UpdateChatBotInput,
+  ChatOwnerCode, ChatOwnerView, ChatPlatformField, ChatPlatformView, CheckChatBotResult, RedeemOwnerCodeInput,
+  UnpairOwnerInput, UpdateChatBotInput,
 } from './types.ts'
 export { BridgeUnavailableError, ChatBotError } from './errors.ts'
 export { GRANT_CAPABILITIES, GRANT_NAME } from './grant.ts'
@@ -168,15 +174,27 @@ function splitFields(descriptor: ChatPlatformDescriptor, input: Readonly<Record<
   return fields
 }
 
+/** The Settings-page view of one owner binding. */
+function ownerView(binding: OwnerBinding): ChatOwnerView {
+  return {
+    key: bindingKey(binding.platform, binding.userId),
+    platform: binding.platform,
+    userId: binding.userId,
+    ...(binding.displayName === undefined ? {} : { displayName: binding.displayName }),
+    pairedAt: binding.boundAt,
+  }
+}
+
 /**
- * The chat-bot manager. Mutations and the owner operations run one at a time;
- * `snapshot` reads without waiting for them.
+ * The chat-bot manager. Mutations run one at a time; `snapshot` reads without
+ * waiting for them.
  */
 export class ChatManager extends TypertRemoteService {
-  static inject = ['chatAdapters', 'credentials', 'webServer', 'authentication', 'storageDomain']
+  static inject = ['chatAdapters', 'credentials', 'webServer', 'authentication', 'storageDomain', 'sessions']
   static Config: z<Config> = z.object({ dshHome: z.string() })
 
   private readonly registry: BotRegistry
+  private readonly identity = new OwnerIdentityStore()
   private readonly supervisor: Supervisor
   private queue: Promise<unknown> = Promise.resolve()
 
@@ -185,32 +203,34 @@ export class ChatManager extends TypertRemoteService {
     const dshHome = resolveDshHome(config.dshHome)
     this.registry = new BotRegistry(dshHome)
     this.supervisor = new Supervisor({ ctx, dshHome, settingsFor: (platform, botId) => this.settingsFor(platform, botId) })
+    registerPromptOrigin(ctx, { botWorkspaces: () => this.botWorkspaces() })
   }
 
   async* [Service.init](): AsyncGenerator<() => Promise<void>, void, void> {
     yield async () => {
       await this.queue
       await this.supervisor.close()
+      await this.identity.close()
     }
     await this.registry.load()
-    await this.serial(() => this.supervisor.sync(this.registry.list(), false))
+    await this.identity.open(this.ctx.storageDomain)
+    await this.serial(() => this.supervisor.sync(this.registry.list()))
   }
 
   /**
-   * Everything the Settings page renders: the connectable platforms, every bot with its live state, the paired
-   * owners, and the embedded bridge's state. Owners are listed only while the bridge runs.
+   * Everything the Settings page renders: the connectable platforms, every bot with its live state, the owner
+   * bindings, and the embedded bridge's state.
    * @returns the snapshot; it carries no secret value.
    */
   @Remote({ requiredCapability: 'harniverse.observe' })
   async snapshot(): Promise<ChatBotsSnapshot> {
-    const owners = this.supervisor.service()?.owners() ?? []
     const { bridge, message } = this.supervisor.bridge()
     return {
       platforms: this.ctx.chatAdapters.platforms().map(({ platform, label, fields }) => (
         { platform, label, fields: structuredClone([...fields]) }
       )),
       bots: await Promise.all(this.registry.list().map(record => this.view(record))),
-      owners: owners.map(owner => ({ ...owner })),
+      owners: this.identity.list().map(ownerView),
       bridge,
       ...message === '' ? {} : { bridgeMessage: message },
     }
@@ -256,7 +276,7 @@ export class ChatManager extends TypertRemoteService {
         await removeSecrets(this.ctx.credentials, id, record.secretKeys)
         throw error
       }
-      await this.supervisor.sync(this.registry.list(), false)
+      await this.supervisor.sync(this.registry.list())
       return this.view(record)
     })
   }
@@ -277,7 +297,7 @@ export class ChatManager extends TypertRemoteService {
       if (input.enabled !== undefined) next.enabled = input.enabled
       if (input.settings !== undefined) next.settings = applySettings(record.settings, input.settings)
       await this.registry.put(next)
-      await this.supervisor.sync(this.registry.list(), false)
+      await this.supervisor.sync(this.registry.list())
       return this.view(next)
     })
   }
@@ -318,7 +338,7 @@ export class ChatManager extends TypertRemoteService {
       const record = this.require(input.id)
       if (!record.enabled) throw invalid('机器人已停用，请先启用')
       await this.supervisor.restart(record.id)
-      await this.supervisor.sync(this.registry.list(), false)
+      await this.supervisor.sync(this.registry.list())
       return this.view(record)
     })
   }
@@ -338,38 +358,43 @@ export class ChatManager extends TypertRemoteService {
         await removeSecrets(this.ctx.credentials, record.id, record.secretKeys)
         await this.registry.remove(record.id)
       } finally {
-        await this.supervisor.sync(this.registry.list(), false)
+        await this.supervisor.sync(this.registry.list())
       }
     })
   }
 
   /**
-   * Issue a one-time owner pairing code. The bridge starts on demand, because an owner needs a code before the
-   * first bot is useful, and it then runs until a later change finds no enabled bot.
-   * @returns the plaintext code, shown once, and its expiry.
-   * @throws {ChatBotError} `bridge-unavailable` when the bridge cannot start.
+   * Issue a one-time owner pairing code from the Host's owner identity record. The code is shown once and lives
+   * for fifteen minutes; redeeming it needs an online bot, which issuing the code does not start.
+   * @returns the plaintext code and its expiry.
    */
   @Remote({ requiredCapability: 'harniverse.administer' })
   issueOwnerCode(): Promise<ChatOwnerCode> {
-    return this.serial(async () => (await this.demandBridge()).issueOwnerCode())
+    return this.serial(() => this.identity.issueCode())
   }
 
   /**
-   * Remove a paired owner. The bridge starts on demand like {@link issueOwnerCode}.
+   * Revoke an owner binding.
    * @param input - the owner key from the snapshot.
-   * @returns false when the key is absent or belongs to an owner of the static configuration.
-   * @throws {ChatBotError} `bridge-unavailable` when the bridge cannot start.
+   * @returns false when no binding has that key.
    */
   @Remote({ requiredCapability: 'harniverse.administer' })
   unpairOwner(input: UnpairOwnerInput): Promise<boolean> {
-    return this.serial(async () => (await this.demandBridge()).unpairOwner(input.key))
+    return this.serial(() => this.identity.revoke(input.key))
   }
 
-  private async demandBridge(): Promise<NonNullable<ReturnType<Supervisor['service']>>> {
-    await this.supervisor.sync(this.registry.list(), true)
-    const bridge = this.supervisor.service()
-    if (bridge === undefined) throw new ChatBotError('bridge-unavailable', this.supervisor.bridge().message)
-    return bridge
+  /**
+   * Bind the platform user who typed a pairing code. Possession of the code is the whole authority, the way the
+   * bridge's own pairing works, so the call needs no more than the bridge Grant already holds.
+   * @param input - the code as typed, and the platform user it binds.
+   * @returns the binding.
+   * @throws {OwnerCodeError} `invalid-code` for a malformed, unknown, or already used code, `expired-code` for one past its expiry.
+   * @throws {ChatBotError} `invalid-input` for a malformed platform, user id, or display name.
+   */
+  @Remote({ requiredCapability: 'harniverse.operate' })
+  redeemOwnerCode(input: RedeemOwnerCodeInput): Promise<{ binding: ChatOwnerView }> {
+    const { code, ...identity } = input
+    return this.serial(async () => ({ binding: ownerView(await this.identity.redeem(code, identity)) }))
   }
 
   private serial<T>(operation: () => Promise<T>): Promise<T> {
@@ -415,6 +440,11 @@ export class ChatManager extends TypertRemoteService {
     const record = this.registry.list().find(bot => bot.platform === platform && bot.identity.botId === botId)
     if (record === undefined || Object.keys(record.settings).length === 0) return undefined
     return record.settings
+  }
+
+  /** The default workspace of every bot that names one: the bot-facing workspaces. */
+  private botWorkspaces(): string[] {
+    return this.registry.list().flatMap(bot => bot.settings.workspace === undefined ? [] : [bot.settings.workspace])
   }
 
   private async view(record: BotRecord): Promise<ChatBotView> {

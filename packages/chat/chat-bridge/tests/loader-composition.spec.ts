@@ -98,22 +98,17 @@ function inbound(adapter: FakeChatAdapter, userId: string, text: string, id: str
 }
 
 const BRIDGE_ROW = [
-  '    owners:',
-  '      - platform: fake',
-  '        userId: "1"',
+  '    imRoot: /srv/im',
   '    members:',
   '      - id: alice',
   '        platform: fake',
   '        commands: [new, ask, stop]',
-  '        workspaces: [home]',
   '        agentProfile: chat-code',
-  '    workspaceAliases:',
-  '      home: /srv/alice',
   '    streamIntervalMs: 0',
 ]
 
 describe('real Loader composition', () => {
-  it('mounts from yaml, pairs a member with a one-time code, and answers a prompt end to end', async () => {
+  it('mounts from yaml, stays silent for a stranger, pairs a member with a one-time code, and answers a prompt end to end', async () => {
     const client = new FakeClient()
     const loaded = await load(client, BRIDGE_ROW)
     const unloaded = [...loaded.loader.entries()]
@@ -124,12 +119,16 @@ describe('real Loader composition', () => {
     await vi.waitFor(() => { expect(adapter.running).toBe(true) })
     const say = (userId: string, text: string, id: string): Promise<void> => inbound(adapter, userId, text, id)
     await say('9', 'hello?', 'm0')
-    expect(adapter.transcript).toHaveLength(1)
+    expect(adapter.transcript).toHaveLength(0)
     const state = loaded.storageDomain.get(bridgeDomainSpec.name) as unknown as BridgeState
     const code = await issueCode(state.table('codes'), { kind: 'member', memberId: 'alice', expiresAt: Date.now() + 60_000 })
     await say('9', `/pair ${code}`, 'm1')
     await say('9', 'what is new?', 'm2')
-    expect(client.of('session.create')[0]?.payload).toMatchObject({ cwd: '/srv/alice', agentProfile: 'chat-code' })
+    expect(adapter.transcript.map(entry => entry.kind === 'send' ? entry.message.text : undefined)).toEqual(['Paired as alice. Send /help for the commands.'])
+    const create = client.of('session.create')[0]!
+    expect(create.payload).toEqual({ sessionId: create.payload.sessionId, cwd: '/srv/im/members/alice', agentProfile: 'chat-code' })
+    expect(String(create.payload.sessionId)).toMatch(/^chat-[0-9a-f-]{36}$/)
+    expect(client.of('session.prompt')[0]?.payload).toMatchObject({ origin: { channel: 'bot', platform: 'fake', platformUserId: '9' } })
     const prompt = client.of('session.prompt')[0]!
     const sessionId = String(prompt.payload.sessionId)
     const mux = client.mux()
@@ -144,28 +143,28 @@ describe('real Loader composition', () => {
     expect(Object.keys(persisted.tables.sessions)).toEqual([sessionId])
   })
 
-  it('provides ctx.chatBridge once the row mounts, and an issued owner code pairs through the platform', async () => {
-    const loaded = await load(new FakeClient(), [...BRIDGE_ROW, '    embedded: true'])
+  it('provides ctx.chatBridge once the row mounts, and a code the Host accepts pairs an owner through the platform', async () => {
+    const client = new FakeClient()
+    client.acceptOwnerCode('ABCDE-FGHJK')
+    const loaded = await load(client, [...BRIDGE_ROW, '    embedded: true'])
     const service = loaded.chatBridge
     expect(service).toBeDefined()
     expect(loaded.get('chatBridge')).toBe(service)
     const adapter = loaded.chatAdapters.get('fake', 'loader-bot') as FakeChatAdapter
     await vi.waitFor(() => { expect(service.adapterState('fake', 'loader-bot')).toEqual({ state: 'running' }) })
-    const { code } = await service.issueOwnerCode()
-    await inbound(adapter, '9', `/pair ${code}`, 'p1', 'Dana')
-    expect(adapter.transcript.map(entry => entry.kind === 'send' ? entry.message.text : undefined)).toContain('Paired as owner. Send /help for the commands.')
-    const owners = service.owners()
-    expect(owners.map(({ key, displayName, pairedAt }) => [key, displayName, pairedAt > 0])).toEqual([['fake:1', undefined, false], ['fake:9', 'Dana', true]])
-    expect(await service.unpairOwner('fake:9')).toBe(true)
-    expect(service.owners().map(owner => owner.key)).toEqual(['fake:1'])
+    await inbound(adapter, '9', '/pair ABCDE-FGHJK', 'p1', 'Dana')
+    await inbound(adapter, '9', '/members', 'p2')
+    const texts = adapter.transcript.map(entry => entry.kind === 'send' ? entry.message.text : undefined)
+    expect(texts).toEqual(['Paired as owner. Send /help for the commands.', 'alice (fake): not paired; new,ask,stop'])
+    expect(client.of('chatBots/redeemOwnerCode')[0]?.payload).toEqual({ input: { code: 'ABCDE-FGHJK', platform: 'fake', userId: '9', displayName: 'Dana' } })
     await context!.fiber.dispose()
     expect(loaded.get('chatBridge')).toBeUndefined()
   })
 
-  it('refuses a configuration that names an unknown workspace alias at load time', async () => {
+  it('refuses a member id that is configured twice at load time', async () => {
     await expect(load(new FakeClient(), [
-      '    members:', '      - id: alice', '        platform: fake', '        workspaces: [nowhere]',
-    ])).rejects.toThrow('unknown workspace alias')
+      '    members:', '      - id: alice', '        platform: fake', '      - id: alice', '        platform: fake',
+    ])).rejects.toThrow('configured more than once')
   })
 
   it('refuses an unknown command grant at load time', async () => {

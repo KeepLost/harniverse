@@ -1,9 +1,9 @@
 /**
- * Approval and question routing. Approvals go to the owners' private chats; a
- * member may also answer their own session's approvals only when the config
- * grants it. Only `allowed-once` and `rejected` exist over IM. Questions go to
- * the chat that started the turn. Every request times out into a rejection or
- * cancellation.
+ * Approval and question routing. Approvals go to the private chats of the
+ * owners the Host binds; a member may also answer their own session's
+ * approvals only when the config grants it. Only `allowed-once` and `rejected`
+ * exist over IM. Questions go to the chat that started the turn. Every request
+ * times out into a rejection or cancellation.
  * @module @deepseek-ai/dsh-chat-bridge/interactions
  */
 
@@ -30,7 +30,8 @@ export interface InteractionDeps {
   messenger: Messenger
   client: Pick<BridgeClient, 'respond'>
   session(sessionId: string): LiveSession | undefined
-  owners(): OwnerRoute[]
+  /** The owners of the last Host read, each with the private chat it is reachable on. */
+  owners(): Promise<OwnerRoute[]>
   actor(key: string): Actor | undefined
   log: Log
 }
@@ -57,7 +58,7 @@ export class Interactions {
     const live = this.deps.session(frame.sessionId)
     if (live === undefined) return
     const origin = live.turn?.origin
-    const owners = this.deps.owners()
+    const owners = await this.deps.owners()
     const initiator = origin === undefined ? undefined : this.deps.actor(origin.actorKey)
     const mayAnswer = initiator !== undefined && initiator.role === 'member' && initiator.answerOwnApprovals
     const targets = owners.flatMap(owner => owner.target === undefined ? [] : [owner.target])
@@ -103,7 +104,7 @@ export class Interactions {
     const live = this.deps.session(frame.sessionId)
     if (live === undefined) return
     const origin = live.turn?.origin
-    const owners = this.deps.owners()
+    const owners = await this.deps.owners()
     const targets: Target[] = origin === undefined
       ? owners.flatMap(owner => owner.target === undefined ? [] : [owner.target])
       : [{ platform: origin.platform, botId: origin.botId, route: origin.route }]

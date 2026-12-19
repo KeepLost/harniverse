@@ -132,6 +132,19 @@ describe('headless runner', () => {
     await test.ctx.fiber.dispose()
   })
 
+  it('records the CLI channel on the prompt it sends', async () => {
+    let sent: UserMessage | undefined
+    const test = await bench({
+      afterPrompt(session, message) {
+        sent = message
+        appendTurn(session, 1, message, 'cli answer', true)
+      },
+    })
+    expect(await test.run()).toMatchObject({ code: 0, out: 'cli answer\n', err: '' })
+    expect(sent?.source).toEqual({ kind: 'user', origin: { channel: 'cli' } })
+    await test.ctx.fiber.dispose()
+  })
+
   it('waits for asynchronously appended events instead of racing Agent idleness', async () => {
     const test = await bench({
       afterPrompt: async (session, message) => {

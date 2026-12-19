@@ -112,7 +112,7 @@ Examples:
   dsh --profile web --help                   the web app's own flags and help
   dsh auth device approve <request> --profile owner
                                                approve the first owner device
-  dsh chat init                              register the chat bridge Grant and print an owner pairing code
+  dsh chat init                              create the signing key, register the chat bridge Grant, and write a config template
   dsh plugin --profile tui add <package>     install a plugin into the tui profile
   dsh plugin --profile tui export <package>  pack an installed plugin into a shareable tarball
   dsh host-admission --state-dir /var/lib/dsh-host --socket-root /run/dsh-host \
