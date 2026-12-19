@@ -703,6 +703,9 @@
     "global-rules-conflict",
     "global-rules-too-large",
     "global-rules-read-failed",
-    "global-rules-write-failed"
+    "global-rules-write-failed",
+    "origin-not-allowed",
+    "invalid-code",
+    "expired-code"
   ]
 }

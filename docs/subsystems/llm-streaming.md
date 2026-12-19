@@ -76,8 +76,10 @@ interface MessageSourceMap {
    * A direct human prompt. `files` carries the durable generic-file
    * references admitted alongside this prompt (each also rendered as a
    * handle text block in the message content); absent for text-only prompts.
+   * `origin` records the channel the prompt entered through; absent for a
+   * prompt whose producer declares none.
    */
-  user: { kind: 'user'; files?: readonly FileAttachmentRef[] }
+  user: { kind: 'user'; files?: readonly FileAttachmentRef[]; origin?: DurablePromptOrigin }
   plugin: { kind: 'plugin'; plugin: string } & ContextFormed
   model: ModelMessageSource
   tool: ToolMessageSource
@@ -534,6 +536,8 @@ interface GenerateOptions {
   wireExchangeId?: string
   /** Runtime-only observer for one completed provider-wire attempt. */
   onWireAttempt?: (attempt: LlmWireAttempt) => void
+  /** Runtime-only observer for one reasoning-chain drop observed while serving this request. */
+  onReasoningDrop?: (drop: LlmReasoningDrop) => void
   /**
    * Commit provider-pressure omissions before serialization and return the
    * resulting message projection. Coordinates refer to the current request:
@@ -546,7 +550,35 @@ interface GenerateOptions {
 }
 ```
 
-The agent loop supplies the runtime-only wire fields when a provider attempt must be correlated with the append-only Session log. Adapters report compact request and response facts through `onWireAttempt`; the resulting `llm/wire-attempt` event cites the request snapshots and history cut instead of copying conversation messages, system text, or tools.
+```ts type-equiv
+/**
+ * One reasoning-chain drop observed while an adapter served a request: an
+ * earlier assistant reasoning chain that did not reach the model as reasoning.
+ * A runtime observation only; it carries no conversation content.
+ */
+interface LlmReasoningDrop {
+  /**
+   * Who dropped the reasoning. `route`: the adapter could not replay it on
+   * this request's route and sent it as plain assistant text. `provider`:
+   * the provider removed it and reported the removal in its response.
+   */
+  readonly origin: 'route' | 'provider'
+  /**
+   * How many reasoning chains were dropped: assistant messages that carry
+   * reasoning for `route`, reasoning items or blocks for `provider`.
+   */
+  readonly count: number
+  /**
+   * The provider's reason code per dropped item that named one, verbatim.
+   * Absent for a route drop and when the provider named none.
+   */
+  readonly reasons?: readonly string[]
+  /** Adapter protocol identifier, such as `openai-responses`, when the reporting adapter has one. */
+  readonly api?: string
+}
+```
+
+The agent loop supplies the runtime-only wire fields when a provider attempt must be correlated with the append-only Session log. Adapters report compact request and response facts through `onWireAttempt`; the resulting `llm/wire-attempt` event cites the request snapshots and history cut instead of copying conversation messages, system text, or tools. Adapters report each reasoning chain that did not reach the model as reasoning through `onReasoningDrop`: a `route` drop when the request's route could not replay it, a `provider` drop when the provider removed it and said so. The loop appends each report as the log-only `llm/reasoning-drop` event and derives a note for the next request from a provider drop ([dsh-agent-loop](../../packages/core/agent-loop/README.md#provider-drop-note)).
 
 Why a model response stopped is a merge-extensible reason. Terminal provider failures carry the streaming contract's [`LlmFailure`](#llmfailure):
 
@@ -656,7 +688,7 @@ The loop builds each request from logged state. `EpochHeader` records call confi
 
 `agent/request` receives a frozen call-config seed and may return a replacement to switch provider, model, reasoning effort, or sampling. Before the waterfall, the loop removes values marked as adapter defaults so exact-model preparation materializes the selected route's current values; unmarked explicit settings remain in the proposal. After the waterfall, preparation rejects unsupported explicit effort ids without clamping and logs the effective config plus the fields supplied by adapter defaults under the turn signal. The prepared call keeps one adapter registration through dispatch. Requests reaching `llm/stream` are deep-frozen, so mutation throws, and carry a process-local loop identity so observers do not confuse separately logged frozen auxiliary calls with conversation requests.
 
-On the wire, a loop-built request reads the `system` slot (the rendered prompt assembly) followed by the derived history. The logged request snapshot ends with the newest `user/message` on a turn's first step and the previous step's tool results on later steps. The dev invariant recomputes exactly this equation against every loop-built request.
+On the wire, a loop-built request reads the `system` slot (the rendered prompt assembly) followed by the derived history and, when the log owes the model a provider-drop note, that note as the last message ([dsh-agent-loop](../../packages/core/agent-loop/README.md#provider-drop-note)). The logged request snapshot ends with the newest `user/message` on a turn's first step and the previous step's tool results on later steps. The dev invariant recomputes exactly this equation against every loop-built request.
 
 FIXME(call-config-shape): revisit which remaining fields are genuinely epoch-level for cache purposes (`model` and the model-owned reasoning effort are explicit; the sampling scalars sit here out of caution).
 
@@ -944,6 +976,32 @@ Synchronous durable request projection before stream observers run. Consumers co
 ```
 
 Source: [`packages/llm/llm/src/index.ts:62`](../../packages/llm/llm/src/index.ts)
+
+<a id="llmprompt-origin--waterfall"></a>
+
+#### `llm/prompt-origin` — waterfall
+
+Decide what a `session.prompt` logs for the origin its caller declared. A listener that vouches for the declared channel returns the durable origin, which may add Host-decided fields such as `modelVisible`; returning `undefined` refuses the prompt with `origin-not-allowed`, and every other listener returns `next()`. The innermost resolution logs a `web` or `cli` origin as declared and refuses a `bot` origin, so a bot origin is logged only when a listener accepts it.
+
+```ts cordis-catalog
+/**
+ * Decide what a `session.prompt` logs for the origin its caller declared.
+ * A listener that vouches for the declared channel returns the durable
+ * origin, which may add Host-decided fields such as `modelVisible`;
+ * returning `undefined` refuses the prompt with `origin-not-allowed`, and
+ * every other listener returns `next()`. The innermost resolution logs a
+ * `web` or `cli` origin as declared and refuses a `bot` origin, so a bot
+ * origin is logged only when a listener accepts it.
+ * @param request - the caller's principal, the session addressed, and the declared origin.
+ * @param next - delegates to the remaining listeners.
+ * @mode waterfall
+ */
+'llm/prompt-origin'( request: PromptOriginRequest, next: () => Promise<DurablePromptOrigin | undefined>, ): Promise<DurablePromptOrigin | undefined>
+```
+
+Types: [DurablePromptOrigin](session.md) · [PromptOriginRequest](session.md)
+
+Source: [`packages/llm/llm/src/types.ts:36`](../../packages/llm/llm/src/types.ts)
 
 <a id="llmstream--waterfall"></a>
 
