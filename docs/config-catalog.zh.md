@@ -818,10 +818,10 @@ export interface Config {
 }
 
 /** What one `dsh chat` invocation does. */
-export type ChatOperation = 'run' | 'init' | 'status' | 'rotate-key'
+export type ChatOperation = 'run' | 'init' | 'status' | 'bindings' | 'rotate-key'
 ```
 
-Source: [`packages/bundle/chat-app/src/index.ts:39`](../packages/bundle/chat-app/src/index.ts)
+Source: [`packages/bundle/chat-app/src/index.ts:40`](../packages/bundle/chat-app/src/index.ts)
 
 <a id="deepseek-aidsh-chat-bridge"></a>
 
@@ -832,20 +832,14 @@ Requires: `chatAdapters` · `harniverseClient` · `storageDomain`
 ```ts config-catalog
 /** Bridge deployment configuration. */
 export interface Config {
-  /** Static owner identities; further owners join with the one-time code `dsh chat init` prints. */
-  owners: OwnerConfig[]
-  /** The member whitelist; a sender outside it (and outside `owners`) is ignored. */
+  /** The member whitelist; a sender outside it is an owner or nobody. */
   members: MemberConfig[]
-  /** Alias to absolute workspace root; aliases, never paths, appear in chat. */
-  workspaceAliases: Record<string, string>
-  /** Root for sessions that use no alias; `~` expands to the user's home. */
+  /** Root for sessions that use no bot default workspace; `~` expands to the user's home. */
   imRoot: string
   /** Lifetimes of one-time pairing codes. */
   pairing: {
     /** Lifetime of a member code issued by `/invite`. */
     memberCodeTtlMs: number
-    /** Lifetime of an owner code printed by `dsh chat init`. */
-    ownerCodeTtlMs: number
   }
   /** Time an approval card waits for an answer before it is rejected. */
   approvalTimeoutMs: number
@@ -873,18 +867,6 @@ export interface Config {
   embedded: boolean
 }
 
-/** One owner identity. Owners hold every grantable command. */
-export interface OwnerConfig {
-  /** Platform id of the adapter the owner writes through (`telegram`, `feishu`, ...). */
-  platform: string
-  /** Platform user id of the owner. */
-  userId: string
-  /** Agent Profile owner sessions start with; the Harniverse default when omitted. */
-  agentProfile?: string
-  /** Workspace aliases owner sessions may use; the IM root when empty. */
-  workspaces: string[]
-}
-
 /** One whitelisted member. */
 export interface MemberConfig {
   /** Stable name used by `/invite`, logs, and the IM-root subdirectory. */
@@ -895,8 +877,6 @@ export interface MemberConfig {
   userId?: string
   /** Grantable commands the member may use; everything else is refused. */
   commands: GrantableCommand[]
-  /** Workspace aliases (keys of `workspaceAliases`) the member may use. */
-  workspaces: string[]
   /** Agent Profile every session of this member starts with. */
   agentProfile?: string
   /** Forward all of this member's requests to this remote runtime (lowercase v4 UUID). */
@@ -909,13 +889,13 @@ export interface MemberConfig {
 export type GrantableCommand = (typeof GRANTABLE_COMMANDS)[number]
 ```
 
-Source: [`packages/chat/chat-bridge/src/members.ts:53`](../packages/chat/chat-bridge/src/members.ts)
+Source: [`packages/chat/chat-bridge/src/members.ts:40`](../packages/chat/chat-bridge/src/members.ts)
 
 <a id="deepseek-aidsh-chat-manager"></a>
 
 ## `@deepseek-ai/dsh-chat-manager`
 
-Requires: `chatAdapters` · `credentials` · `webServer` · `authentication` · `storageDomain`
+Requires: `chatAdapters` · `credentials` · `webServer` · `authentication` · `storageDomain` · `sessions`
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -925,7 +905,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/chat/chat-manager/src/index.ts:54`](../packages/chat/chat-manager/src/index.ts)
+Source: [`packages/chat/chat-manager/src/index.ts:60`](../packages/chat/chat-manager/src/index.ts)
 
 <a id="deepseek-aidsh-client-connection"></a>
 
@@ -1781,10 +1761,10 @@ export interface PiAiProviderProfile {
    */
   modelOverrides?: Record<string, PiAiModelOverride>
   /**
-   * Reasoning-dispatch switches for every `openai-completions` model on this
-   * route; each model's own `compat` overrides per field. What neither sets
-   * keeps the installed catalog entry's value, then pi-ai's baseURL-derived
-   * detection.
+   * Reasoning-dispatch switches for this route's models, each landing on the
+   * protocol it belongs to; each model's own `compat` overrides per field.
+   * What neither sets keeps the installed catalog entry's value, then pi-ai's
+   * baseURL-derived detection.
    */
   compat?: PiAiCompatProfile
   /**
@@ -1923,10 +1903,12 @@ export type PiAiModelOverride = Omit<PiAiModelProfile, 'id'>
  * Reasoning-dispatch compatibility switches, set on the route (its models'
  * default) or per model (winning over the route). Only the switches pi-ai's
  * reasoning dispatch reads are offered; the rest of pi-ai's compat surface
- * keeps its baseURL-derived auto-detection. pi-ai types both fields only on
- * `OpenAICompletionsCompat` — the other wire protocols define their reasoning
- * fields in the protocol itself — so resolution rejects a model-level switch
- * anywhere else, while a route-level default skips past models it cannot fit.
+ * keeps its baseURL-derived auto-detection. Each switch belongs to one wire
+ * protocol — pi-ai types `thinkingFormat`, `supportsReasoningEffort`, and
+ * `chatTemplateKwargs` only on `OpenAICompletionsCompat`, and
+ * `supportsMidConvoEffort` only on `AnthropicMessagesCompat` — so resolution
+ * rejects a model-level switch anywhere else, while a route-level default
+ * skips past models it cannot fit.
  */
 export interface PiAiCompatProfile {
   /** Reasoning parameter format the endpoint expects; absent keeps the catalog entry's, then pi-ai's baseURL-derived guess. */
@@ -1941,6 +1923,24 @@ export interface PiAiCompatProfile {
    * per-model entries win over the route.
    */
   chatTemplateKwargs?: Record<string, ChatTemplateKwargValue>
+  /**
+   * Whether the model's transport accepts Anthropic's thinking binding
+   * controls, under pi-ai's own `compat.supportsMidConvoEffort` name;
+   * `anthropic-messages` only. Set, pi-ai sends
+   * `thinking.block_binding.prefix_mismatch_behavior: "drop_block"` with the
+   * `mid-conversation-output-config-2026-07-01` and
+   * `thinking-binding-controls-2026-08-01` betas, so an earlier thinking block
+   * that no longer matches its conversation is dropped instead of failing the
+   * request with 400; the provider then reports each removal, which the
+   * session records as a `llm/reasoning-drop` event and the next request
+   * tells the model about. pi-ai then always sends adaptive thinking, so
+   * `off` no longer disables it, and drops a selected temperature. It also
+   * fixes the request-level effort to `high`: a model without adaptive
+   * thinking sends no other effort, so its selected reasoning effort is
+   * ignored. Absent keeps the installed catalog entry's value, then pi-ai's
+   * default of not sending the controls.
+   */
+  supportsMidConvoEffort?: boolean
 }
 
 /** One request modality a pi-ai model may accept. */

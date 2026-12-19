@@ -75,7 +75,7 @@ turn/start
      step/start
      append entered messages as user/message
      derive model history from the log
-      agent/request -> llm/project-request -> llm/stream -> llm/wire-attempt + assistant/chunk* -> assistant/message
+      agent/request -> llm/project-request -> llm/stream -> llm/wire-attempt + llm/reasoning-drop* + assistant/chunk* -> assistant/message
      a reply cut off at the output cap -> agent/max-tokens   inject | continue | fail
         inject queues the continuation notice as next-step input
      tool/call* -> tools/pre-execute -> tools/execute -> tools/post-execute -> tools/finalize-result -> tool/result*
@@ -85,7 +85,7 @@ turn/start
 turn/end
 ```
 
-`turn/*`、`step/*`、`user/message`、`assistant/*` 和 `tool/*` 是持久会话事件；其余是分属三个事件域的实时扩展点。`agent/pre-step`、`agent/request`、`agent/max-tokens`、`llm/stream` 和四个可转换的 `tools/*` 事件是 waterfall（瀑布式事件），其监听器必须调用 `next()` 才能委托下去；`agent/turn-stopping` 是 serial 事件，没有 `next()`。
+`turn/*`、`step/*`、`user/message`、`assistant/*`、`tool/*`，以及只记日志的 `llm/wire-attempt` 和 `llm/reasoning-drop`，是持久会话事件；其余是分属三个事件域的实时扩展点。`agent/pre-step`、`agent/request`、`agent/max-tokens`、`llm/stream` 和四个可转换的 `tools/*` 事件是 waterfall（瀑布式事件），其监听器必须调用 `next()` 才能委托下去；`agent/turn-stopping` 是 serial 事件，没有 `next()`。
 
 输入通过同一个 inbox 到达驱动器。有些消息会立即唤醒它；注入的上下文会留在 inbox 中，直到另一条消息将其唤醒。为某个从未开启的步骤领取的批次，会在轮次于 `step/start` 之前失败时回到 `next-turn` 队首；进程被中断而轮次仍打开时，恢复也会把它放回。它在下一次唤醒时运行。
 
@@ -101,7 +101,7 @@ Agent teardown 由 AgentLoop 的单一完全停稳边界持有。它依次拒绝
 
 ## 会话日志
 
-会话日志是模型所见上下文的来源。`deriveMessages()` 从中投影出模型历史，原始 `assistant/chunk` 事件则保证回放和 UI 保真。fork、恢复、transcript（文本记录）、遥测和持久化都派生自该事件流。非 surface 的 `llm/wire-attempt` 事件补充适配器传输事实，但不复制对话内容。窗口化恢复保留绝对事件标识和请求边界；检查点恢复归持久化和投影插件所有，不归 agent loop 所有。
+会话日志是模型所见上下文的来源。`deriveMessages()` 从中投影出模型历史，原始 `assistant/chunk` 事件则保证回放和 UI 保真。fork、恢复、transcript（文本记录）、遥测和持久化都派生自该事件流。非 surface 的 `llm/wire-attempt` 事件补充适配器传输事实，但不复制对话内容。非 surface 的 `llm/reasoning-drop` 事件记录路由无法回放或提供方移除的每一条推理链；提供方丢弃之后，agent loop 的下一次请求会以一条派生且不记入日志的说明作为最后一条消息，让模型得知记录并不完整（见 [Sessions](subsystems/session.md#the-reasoning-drop-event-llmreasoning-drop)）。窗口化恢复保留绝对事件标识和请求边界；检查点恢复归持久化和投影插件所有，不归 agent loop 所有。
 
 **模型可见即已记录。** 抵达模型请求的一切都必须能从日志重建，并由一项运行时不变量断言这一点。因此，新增一项模型可见输入就需要新增一个会话事件：扩展 `SessionEventMap` 并从日志渲染。
 
@@ -133,6 +133,7 @@ seam 正是替换一个提供方就能改变整个产品的原因。文件系统
 | 添加 Web Client Chat 节点 | 注册 `ConversationNodeDefinition` + keyed renderer |
 | 添加持久会话状态 | 扩展 `SessionEventMap`；从日志渲染和回放 |
 | 从请求中投影移除已保留的图片 | 注册 Session 消息投影，并通过 `llm/project-request` 持久记录省略结果 |
+| 判定 `session.prompt` 声明的来源 | 监听 `llm/prompt-origin`；[chat-manager](../packages/chat/chat-manager/README.md#prompt-origin) 为桥的 Grant 接受 `bot` 渠道，并标记面向 bot 的提示词 |
 | 限制活跃 Agent 准入 | 通过 `ctx.agents.registerAdmission()` 注册策略 |
 | 用外部引擎驱动 agent | 从预设行通过 `ctx.agents.registerDriver()` 贡献一个[步骤驱动器](subsystems/core.md#step-drivers)；[`acp/agent-acp`](../packages/acp/agent-acp/README.md) 就是为 ACP agent 这样做的 |
 | 生成会话标题 | 注册唯一的 `ctx.sessionTitle` 提供方 |

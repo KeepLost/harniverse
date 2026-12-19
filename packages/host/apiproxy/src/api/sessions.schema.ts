@@ -435,12 +435,39 @@ export const promptContentPartSchema = z.discriminatedUnion('type', [
   }),
 ])
 
-/** session.prompt request payload, including optional browser-local request provenance. */
+/** Platform id of a declared bot origin: the identifier an adapter registers under. */
+const ORIGIN_PLATFORM_PATTERN = /^[a-z][a-z0-9_-]{0,63}$/u
+
+/**
+ * Platform user id of a declared bot origin. The Host renders the id into a
+ * model-visible marker, so it cannot carry whitespace, brackets, or control
+ * characters.
+ */
+const ORIGIN_PLATFORM_USER_ID_PATTERN = /^[^\s[\]\p{Cc}]{1,256}$/u
+
+/**
+ * One `session.prompt` origin as declared on the wire. A `bot` channel carries
+ * `platform` and `platformUserId`; `web` and `cli` carry neither. A field the
+ * request may not carry, such as the Host-decided `modelVisible`, is dropped.
+ */
+export const promptOriginSchema = z.object({
+  channel: z.enum(['web', 'cli', 'bot']),
+  platform: z.string().regex(ORIGIN_PLATFORM_PATTERN).optional(),
+  platformUserId: z.string().regex(ORIGIN_PLATFORM_USER_ID_PATTERN).optional(),
+}).refine(
+  origin => origin.channel === 'bot'
+    ? origin.platform !== undefined && origin.platformUserId !== undefined
+    : origin.platform === undefined && origin.platformUserId === undefined,
+  { message: 'origin: a bot channel carries platform and platformUserId; web and cli carry neither' },
+)
+
+/** session.prompt request payload, including optional browser-local request provenance and the declared origin. */
 export const sessionPromptRequestSchema = z.object({
   sessionId: sessionIdSchema,
   mode: z.union([z.literal('queue'), z.literal('steer')]),
   content: z.array(promptContentPartSchema),
   clientTimeZone: z.string().optional(),
+  origin: promptOriginSchema.optional(),
 }) as unknown as z.ZodType<RequestPayload<'session.prompt'>>
 
 /** session.prompt response value: the exact durable inbox identity. */

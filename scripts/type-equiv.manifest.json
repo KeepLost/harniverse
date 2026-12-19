@@ -735,6 +735,11 @@
     },
     {
       "doc": "docs/subsystems/llm-streaming.md",
+      "symbol": "LlmReasoningDrop",
+      "source": "packages/llm/llm/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/llm-streaming.md",
       "symbol": "LlmConfigurableProvider",
       "source": "packages/llm/llm/src/types.ts"
     },
@@ -1372,13 +1377,38 @@
     },
     {
       "doc": "docs/subsystems/session.md",
+      "symbol": "DurablePromptOrigin",
+      "source": "packages/llm/llm/src/message.ts"
+    },
+    {
+      "doc": "docs/subsystems/session.md",
       "symbol": "EpochHeader",
+      "source": "packages/core/session/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/session.md",
+      "symbol": "LlmReasoningDropEventData",
       "source": "packages/core/session/src/types.ts"
     },
     {
       "doc": "docs/subsystems/session.md",
       "symbol": "LlmWireAttemptEventData",
       "source": "packages/core/session/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/session.md",
+      "symbol": "PromptOrigin",
+      "source": "packages/llm/llm/src/message.ts"
+    },
+    {
+      "doc": "docs/subsystems/session.md",
+      "symbol": "PromptOriginPrincipal",
+      "source": "packages/llm/llm/src/message.ts"
+    },
+    {
+      "doc": "docs/subsystems/session.md",
+      "symbol": "PromptOriginRequest",
+      "source": "packages/llm/llm/src/message.ts"
     },
     {
       "doc": "docs/subsystems/session.md",

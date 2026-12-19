@@ -120,6 +120,13 @@ interface SessionEventMap {
   /** Provider-wire facts for one adapter attempt; conversation content stays in the session log. */
   'llm/wire-attempt': LlmWireAttemptEventData
   /**
+   * One reasoning-chain drop an adapter reported while serving a request:
+   * the route could not replay earlier reasoning, or the provider removed it
+   * and said so. Log-only: it never becomes history itself, and the note the
+   * next request derives from a provider drop is not logged as a message.
+   */
+  'llm/reasoning-drop': LlmReasoningDropEventData
+  /**
    * Marks the end of a constructor seed. Events before it have smaller seq
    * values and came from the seed (resume, fork, or replay); this lifecycle
    * produced none of them. This log-only event is the durable projection of
@@ -233,6 +240,29 @@ interface LlmWireAttemptEventData extends LlmWireAttempt {
   readonly requestContextSeq?: number
 }
 ```
+
+<a id="the-reasoning-drop-event-llmreasoning-drop"></a>
+
+### 推理链丢弃事件：`llm/reasoning-drop`
+
+`llm/reasoning-drop` 记录适配器在服务一次请求期间上报的一次推理链丢弃，由 agent loop 在打开的步骤内追加。请求的路由无法回放更早的 assistant 推理、只能把它作为普通 assistant 文本发送时，`origin` 为 `'route'`；提供方移除了推理并在响应中说明时，`origin` 为 `'provider'`。`count` 是被丢弃的推理链条数，`reasons` 是逐字保留的提供方原因码，`api` 是上报的协议。载荷 `LlmReasoningDrop` 见 [LLM 流式页面](llm-streaming.md#the-model-request-and-result)，适配器一侧见[推理链丢弃 Agent Note](../../.agents/notes/implemented/feature/2026-12-19-reasoning-drop-visibility.md)。
+
+```ts type-equiv
+/** Session index fields that bind one reasoning drop to the request that reported it. */
+interface LlmReasoningDropEventData extends LlmReasoningDrop {
+  /** Turn and step containing the logical model request. */
+  readonly turn: number
+  readonly step: number
+  /** Registered provider route the request resolved. */
+  readonly provider: string
+  /** Provider-owned model id the request resolved. */
+  readonly model: string
+}
+```
+
+该事件只记日志且读取时必需：它从不进入 surface，会话不变量 companion 要求它命名的轮次和步骤处于打开状态，与 `llm/wire-attempt` 的规则相同。它之所以是必需而不是 `ignorable`，是因为下一次请求的说明由这条记录派生，跳过它的读取方就无法兑现日志对模型的承诺。
+
+提供方丢弃之后，agent loop 构建的下一次请求会以一条派生的说明作为最后一条消息。当且仅当有一次提供方丢弃记录在最后一次已派发请求组装所依据的日志快照之后，日志才欠模型这条说明；该快照即最后一条 `llm/wire-attempt` 的 `historyCutSeq`。因此比较读取的是序号而不是事件顺序；没有历史截点的网络尝试是从空日志组装的，所以任何丢弃都在它之后。提供方报告的每一次移除都会被告知，多次未告知的丢弃合并为一条说明，路由丢弃从不触发说明，因为适配器自己的降级说明已经随携带它的请求发出。说明是一条 `user` 角色消息，source 为 `plugin`。它每次构建时从日志派生，从不记入日志，因此只存在于一次请求中，恢复的会话会派生出同样的说明。
 
 ## `SessionEvent<T>`：一条日志条目
 
@@ -638,11 +668,64 @@ declare class Session {
 - `tool/result` → 一条携带 `tool-result` 块的 user 消息。
 - `user/message`（注入上下文，即非 `user` 来源）→ 按时间顺序在相应位置生成一条 user-role 消息，并原样承载其 `content`；其类型化 source 标明生产方，并携带所有生产方专用数据。
 
-其余所有事件（`turn/*`、`step/*`、插件所属的 `llm/retry`）均为结构信息，不会投影为消息。token 记账读取每个步骤的 `assistant/chunk { type: 'usage' }` 记录；如果没有用量分片，则将 `assistant/message.usage` 作为已提交步骤的后备。失败的模型请求尝试没有 assistant 消息，因此其用量分片是持久化的记账记录。由于这一尚未发布的格式有意不提供兼容性承诺，seed/load 校验会拒绝没有提供方／模型的请求头和 assistant 消息，而不会猜测历史数据应走的提供方路由。
+其余所有事件（`turn/*`、`step/*`、只记日志的 `llm/wire-attempt` 和 `llm/reasoning-drop`、插件所属的 `llm/retry`）均为结构信息，不会投影为消息。token 记账读取每个步骤的 `assistant/chunk { type: 'usage' }` 记录；如果没有用量分片，则将 `assistant/message.usage` 作为已提交步骤的后备。失败的模型请求尝试没有 assistant 消息，因此其用量分片是持久化的记账记录。由于这一尚未发布的格式有意不提供兼容性承诺，seed/load 校验会拒绝没有提供方／模型的请求头和 assistant 消息，而不会猜测历史数据应走的提供方路由。
 
 ### 消息投影
 
 `Session.create`/`Session.fromRestore` 接受一个可选的 [`SessionMessageProjection`](#ctxsessions--sessionstore) 列表 —— `{ type, project(event, context) }` —— 在构造时固定。基础折叠记录每个节点的派生消息后，各投影针对自己的事件类型重新走一遍日志尾部，可返回按节点 seq 键控的替换消息；替换发生变化时从组合后的映射重建派生数组，surface 重写会重放整个投影历史。`SessionStore.registerMessageProjection(type, …)` 为 store 创建的会话注册投影（类型重复会抛错；disposer 负责注销）。[`dsh-compaction-image-offload`](../../packages/compaction/compaction-image-offload/README.md) 是当前的所有者：其 `image/offload` 投影在目标图片块的位置渲染持久化的卸载占位文本，其余块位置 —— 因而 KV-cache 前缀 —— 保持稳定。投影只改变 `deriveMessages()` 的返回；`deriveEventMessage(event)` 与展示面保留原始消息。
+
+<a id="prompt-origin"></a>
+
+## 提示词来源
+
+人工提示词的 `user/message` source 可以带一个 `origin`，用来说明提示词从哪个渠道进入。生产方各自声明自己的渠道：Web 客户端发送 `web`，headless CLI runner 为进程内构建的消息声明 `cli`，聊天桥发送 `bot` 并带上 IM 平台和发送者的平台用户 id（从不使用显示名）。ACP、subagent 和 `commands/execute` 不声明来源，因此它们的消息记录时不带来源。
+
+```ts type-equiv
+/**
+ * The channel a prompt declares it entered through: a browser, a terminal
+ * command line, or an IM bot. A `bot` origin names the IM platform and the
+ * platform's unique id of the sender; that id is all the model may ever learn
+ * of the sender, and a display name never rides here.
+ */
+interface PromptOrigin {
+  channel: 'web' | 'cli' | 'bot'
+  platform?: string
+  platformUserId?: string
+}
+```
+
+`session.prompt` 校验声明的形状（`bot` 来源带 `platform` 和 `platformUserId`，`web` 和 `cli` 两者都不带），然后携带调用方的 principal、会话和声明的来源询问 [`llm/prompt-origin`](llm-streaming.md#llmprompt-origin--waterfall) waterfall。最内层的解析把 `web` 和 `cli` 按声明记录并拒绝 `bot`，因此只有当有监听器为其调用方担保时，`bot` 来源才会被记录；拒绝会让提示词以 `origin-not-allowed` 失败。[`chat-manager`](../../packages/chat/chat-manager/README.md#prompt-origin) 就是这样的监听器：它只为桥的 Grant 接受 `bot`，并决定模型是否可以得知发送者。
+
+```ts type-equiv
+/**
+ * The origin logged on a user message. `modelVisible` is decided by the Host
+ * when the prompt is admitted and is the only condition under which a request
+ * projection may name the sender to the model; the field itself never reaches
+ * the model as a field.
+ */
+type DurablePromptOrigin = PromptOrigin & { modelVisible?: boolean }
+```
+
+```ts type-equiv
+/**
+ * The caller behind one declared prompt origin: an authenticated grant or the
+ * loopback bypass, reduced to what an origin resolver may read.
+ */
+type PromptOriginPrincipal = { readonly kind: 'grant'; readonly grantId: string } | { readonly kind: 'bypass' }
+```
+
+```ts type-equiv
+/** One declared origin the Host is about to log, with the caller that declared it. */
+interface PromptOriginRequest {
+  /** Host-verified identity of a network caller; absent for an in-process caller. */
+  readonly principal?: PromptOriginPrincipal
+  readonly sessionId: Branded<'SessionId'>
+  /** The declared origin, after its request shape was validated. */
+  readonly origin: PromptOrigin
+}
+```
+
+监听器返回的来源以只增的持久 JSON 保存在已记录的用户消息的 source 上：`SESSION_FORMAT_VERSION` 保持为 `0`，`user/message` 的载荷文本不变，决定在准入时固定，之后的变更不会改写已记录的消息。来源本身从不作为字段到达模型。`modelVisible` 为 `true` 时，管理器的 `user/message` 消息投影让该消息的第一个文本块以 `[User <platformUserId> from <Platform>]\n` 开头；原始的已记录消息保持不变，`deriveEventMessage(event)` 返回的消息不带标识，投影注册时已在运行的会话保留构造时的投影。
 
 ## 活跃会话 fork API
 

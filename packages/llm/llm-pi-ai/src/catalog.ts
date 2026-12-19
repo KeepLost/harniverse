@@ -15,6 +15,7 @@
 import { builtinProviders, getBuiltinModels, getBuiltinProviders } from '@earendil-works/pi-ai/providers/all'
 import type { BuiltinProvider } from '@earendil-works/pi-ai/providers/all'
 import type {
+  AnthropicMessagesCompat,
   Api,
   ChatTemplateKwargValue,
   Model,
@@ -192,10 +193,12 @@ export type PiAiReasoningEfforts = Partial<Record<ModelThinkingLevel, string | n
  * Reasoning-dispatch compatibility switches, set on the route (its models'
  * default) or per model (winning over the route). Only the switches pi-ai's
  * reasoning dispatch reads are offered; the rest of pi-ai's compat surface
- * keeps its baseURL-derived auto-detection. pi-ai types both fields only on
- * `OpenAICompletionsCompat` — the other wire protocols define their reasoning
- * fields in the protocol itself — so resolution rejects a model-level switch
- * anywhere else, while a route-level default skips past models it cannot fit.
+ * keeps its baseURL-derived auto-detection. Each switch belongs to one wire
+ * protocol — pi-ai types `thinkingFormat`, `supportsReasoningEffort`, and
+ * `chatTemplateKwargs` only on `OpenAICompletionsCompat`, and
+ * `supportsMidConvoEffort` only on `AnthropicMessagesCompat` — so resolution
+ * rejects a model-level switch anywhere else, while a route-level default
+ * skips past models it cannot fit.
  */
 export interface PiAiCompatProfile {
   /** Reasoning parameter format the endpoint expects; absent keeps the catalog entry's, then pi-ai's baseURL-derived guess. */
@@ -210,6 +213,24 @@ export interface PiAiCompatProfile {
    * per-model entries win over the route.
    */
   chatTemplateKwargs?: Record<string, ChatTemplateKwargValue>
+  /**
+   * Whether the model's transport accepts Anthropic's thinking binding
+   * controls, under pi-ai's own `compat.supportsMidConvoEffort` name;
+   * `anthropic-messages` only. Set, pi-ai sends
+   * `thinking.block_binding.prefix_mismatch_behavior: "drop_block"` with the
+   * `mid-conversation-output-config-2026-07-01` and
+   * `thinking-binding-controls-2026-08-01` betas, so an earlier thinking block
+   * that no longer matches its conversation is dropped instead of failing the
+   * request with 400; the provider then reports each removal, which the
+   * session records as a `llm/reasoning-drop` event and the next request
+   * tells the model about. pi-ai then always sends adaptive thinking, so
+   * `off` no longer disables it, and drops a selected temperature. It also
+   * fixes the request-level effort to `high`: a model without adaptive
+   * thinking sends no other effort, so its selected reasoning effort is
+   * ignored. Absent keeps the installed catalog entry's value, then pi-ai's
+   * default of not sending the controls.
+   */
+  supportsMidConvoEffort?: boolean
 }
 
 /** One configured model entry: an id plus the catalog fields it overrides. */
@@ -302,7 +323,10 @@ export interface RouteCatalogRequest {
   models?: readonly PiAiModelProfile[]
   /** Installed-catalog customizations by model id; only meaningful while `models` is absent. */
   modelOverrides?: Readonly<Record<string, PiAiModelOverride>>
-  /** Reasoning-dispatch switches for every `openai-completions` model on the route; entries override per field. */
+  /**
+   * Reasoning-dispatch switches for the route's models, each landing on the
+   * protocol it belongs to; entries override per field.
+   */
   compat?: PiAiCompatProfile
   /** Context capacity for a model neither the entry nor the catalog sizes. */
   defaultContextWindow: number
@@ -415,6 +439,43 @@ function resolveModelReasoning(
 /**
  * Resolve one model's compat block from the profile's reasoning switches.
  *
+ * A model speaks one wire protocol and each switch family belongs to one
+ * protocol, so at most one family lands on a model and the other returns
+ * nothing.
+ * @param provider - provider route key, for diagnostics.
+ * @param entry - the configured model entry.
+ * @param route - the route-level switches, when any.
+ * @param base - the installed catalog entry of the same id, when one exists.
+ * @param api - the model's resolved wire protocol.
+ * @returns a `compat` field to spread into the model, or nothing.
+ */
+function resolveModelCompat(
+  provider: string,
+  entry: PiAiModelProfile,
+  route: PiAiCompatProfile | undefined,
+  base: Model<Api> | undefined,
+  api: string,
+): { compat: OpenAICompletionsCompat | AnthropicMessagesCompat } | Record<string, never> {
+  return {
+    ...resolveCompletionsCompat(provider, entry, route, base, api),
+    ...resolveMessagesCompat(provider, entry, route, base, api),
+  }
+}
+
+/**
+ * A compat profile's kwargs, or `undefined` when none carry a key. The config
+ * schema materializes an absent dict as `{}`, so emptiness — not presence —
+ * is the "not set here" the entry/route precedence reads.
+ */
+function declaredKwargs(kwargs: Record<string, ChatTemplateKwargValue> | undefined):
+  | Record<string, ChatTemplateKwargValue>
+  | undefined {
+  return kwargs !== undefined && Object.keys(kwargs).length > 0 ? kwargs : undefined
+}
+
+/**
+ * Resolve the `openai-completions` switches of one model's compat block.
+ *
  * A model switch wins over the route switch; whatever neither sets keeps the
  * installed entry's value, and a field no layer decides falls through to
  * pi-ai's baseURL-derived detection. Only an `openai-completions` model takes
@@ -429,18 +490,7 @@ function resolveModelReasoning(
  * @param api - the model's resolved wire protocol.
  * @returns a `compat` field to spread into the model, or nothing.
  */
-/**
- * A compat profile's kwargs, or `undefined` when none carry a key. The config
- * schema materializes an absent dict as `{}`, so emptiness — not presence —
- * is the "not set here" the entry/route precedence reads.
- */
-function declaredKwargs(kwargs: Record<string, ChatTemplateKwargValue> | undefined):
-  | Record<string, ChatTemplateKwargValue>
-  | undefined {
-  return kwargs !== undefined && Object.keys(kwargs).length > 0 ? kwargs : undefined
-}
-
-function resolveModelCompat(
+function resolveCompletionsCompat(
   provider: string,
   entry: PiAiModelProfile,
   route: PiAiCompatProfile | undefined,
@@ -485,6 +535,42 @@ function resolveModelCompat(
       ...chatTemplateKwargs === undefined ? {} : { chatTemplateKwargs },
     },
   }
+}
+
+/**
+ * Resolve the `anthropic-messages` switch of one model's compat block, under
+ * the entry-over-route precedence and protocol rule of the
+ * `openai-completions` switches.
+ * @param provider - provider route key, for diagnostics.
+ * @param entry - the configured model entry.
+ * @param route - the route-level switches, when any.
+ * @param base - the installed catalog entry of the same id, when one exists.
+ * @param api - the model's resolved wire protocol.
+ * @returns a `compat` field to spread into the model, or nothing.
+ */
+function resolveMessagesCompat(
+  provider: string,
+  entry: PiAiModelProfile,
+  route: PiAiCompatProfile | undefined,
+  base: Model<Api> | undefined,
+  api: string,
+): { compat: AnthropicMessagesCompat } | Record<string, never> {
+  const supportsMidConvoEffort = entry.compat?.supportsMidConvoEffort ?? route?.supportsMidConvoEffort
+  if (supportsMidConvoEffort === undefined) return {}
+  if (api !== 'anthropic-messages') {
+    if (entry.compat?.supportsMidConvoEffort !== undefined) {
+      invalid(provider, `model "${entry.id}" sets compat.supportsMidConvoEffort, but its api is "${api}";`
+        + ' supportsMidConvoEffort exists only on anthropic-messages')
+    }
+    return {}
+  }
+  // The installed entry's compat is inherited under the same OWN-api rule as
+  // the `openai-completions` switches; the equality above has already
+  // established that the entry speaks this model's protocol.
+  const inherited: AnthropicMessagesCompat | undefined = base?.api === api
+    ? base.compat as AnthropicMessagesCompat | undefined
+    : undefined
+  return { compat: { ...inherited, supportsMidConvoEffort } }
 }
 
 /** One route's materialized catalog, plus the request caps its profile chose. */
@@ -670,6 +756,10 @@ export function resolveRouteModels(request: RouteCatalogRequest): RouteCatalog {
   if (routeCompatDefined && !models.some(model => model.api === 'openai-completions')) {
     invalid(provider, 'sets compat reasoning switches, but no model on the route speaks openai-completions;'
       + ' thinkingFormat and supportsReasoningEffort exist only on that protocol')
+  }
+  if (request.compat?.supportsMidConvoEffort !== undefined && !models.some(model => model.api === 'anthropic-messages')) {
+    invalid(provider, 'sets compat.supportsMidConvoEffort, but no model on the route speaks anthropic-messages;'
+      + ' supportsMidConvoEffort exists only on that protocol')
   }
   return { models, configuredMaxTokens, configuredDefaultEffort, configuredImageBudgets }
 }

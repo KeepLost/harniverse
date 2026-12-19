@@ -12,9 +12,9 @@ The first platforms are Telegram and Feishu. Both can be reached by outbound con
 
 ## Decision
 
-The chat bridge is a client of `/api` that runs as the separate process `dsh chat`. It adds no endpoint to `/api`. Multi-user behavior exists only inside the bridge: who may talk to it, which commands each person may run, and where approvals go. The [public-key Grant](2026-08-17-public-key-grant-authentication.md) that authenticates the bridge is an ordinary operator Grant with `harniverse.observe` and `harniverse.operate` and nothing more.
+The chat bridge is a client of `/api` that runs as the separate process `dsh chat`. It adds no endpoint to `/api`. Member behavior exists only inside the bridge: which commands each member may run and where approvals go; who is the owner is a Host-side record, see the [bot identity note](2026-12-19-im-bot-identity-and-prompt-origin.md). The [public-key Grant](2026-08-17-public-key-grant-authentication.md) that authenticates the bridge is an ordinary operator Grant with `harniverse.observe` and `harniverse.operate` and nothing more.
 
-The web composition also hosts the bridge inside the Host process, managed from the Settings page. The [embedded bridge note](2026-10-08-im-settings-embedded-bridge.md) owns that deployment and supersedes this note's statement that the bridge adds no plugin to the web composition. The bridge itself, its security posture, and the headless `dsh chat` process described below are unchanged.
+The web composition also hosts the bridge inside the Host process, managed from the Settings page. The [embedded bridge note](2026-10-08-im-settings-embedded-bridge.md) owns that deployment and supersedes this note's statement that the bridge adds no plugin to the web composition. The [bot identity note](2026-12-19-im-bot-identity-and-prompt-origin.md) owns owner identity, private-only admission, and the recorded prompt origin. The bridge itself, its security posture, and the headless `dsh chat` process described below are otherwise unchanged.
 
 ### Package topology
 
@@ -24,9 +24,9 @@ The web composition also hosts the bridge inside the Host process, managed from 
 | `packages/chat/chat-harniverse-client` | `ctx.harniverseClient`: the only code that calls `/api`, with a closed endpoint table |
 | `packages/chat/chat-bridge` | Consumer: admission, pairing, the closed command table, approval routing, streaming replies, durable state |
 | `packages/chat/chat-adapter-telegram`, `packages/chat/chat-adapter-feishu` | Platform providers |
-| `packages/chat/chat-manager` | Host plugin that runs the bridge inside the web Host process and serves the Settings page, see the [embedded bridge note](2026-10-08-im-settings-embedded-bridge.md) |
+| `packages/chat/chat-manager` | Host plugin that owns the owner identity record, runs the bridge inside the web Host process, and serves the Settings page, see the [embedded bridge note](2026-10-08-im-settings-embedded-bridge.md) |
 | `packages/test-support/chat-adapter-fake` | Scripted platform for bridge tests and the keyless e2e |
-| `packages/bundle/chat-app` | The `chat` profile: the shipped patch, the `dsh chat` command, `init`, `status`, and `rotate-key` |
+| `packages/bundle/chat-app` | The `chat` profile: the shipped patch, the `dsh chat` command, `init`, `status`, `bindings`, and `rotate-key` |
 
 Types, semantics, and the generated Cordis API are on the [chat bridge subsystem page](../../../../docs/subsystems/chat-bridge.md).
 
@@ -36,11 +36,11 @@ Every platform implements the same `ChatAdapter`. Differences are declared as `c
 
 ### Security posture
 
-- **Default deny.** A sender who is neither a configured owner, a configured member, nor holding a valid pairing code is ignored, with at most one pairing hint per hour. Pairing codes are ten Crockford base32 characters, stored only as SHA-256 hashes, valid once, and bound to the redeeming identity at redemption. `dsh chat init` prints the owner code; an owner issues member codes with `/invite`.
+- **Default deny, private chats only.** A sender who is neither an owner the Host binds, a configured member, nor holding a valid pairing code is ignored; a sender nobody knows is answered only for `/id`, `/help`, `/whoami`, `/status`, and `/pair <code>`, and a message whose route is not a direct chat is dropped. Pairing codes are ten Crockford base32 characters, stored only as SHA-256 hashes, valid once, and bound to the redeeming identity at redemption. The Settings page issues owner codes; an owner issues member codes with `/invite`.
 - **Closed command table.** Text starting with `/` that names a command outside the table is refused and never reaches the model. There is no permission, context, export, or generic `/api` command, so the `danger-full-access` preset cannot be reached from chat.
-- **Per-member grants.** A member runs only the commands the configuration lists, in only the workspace aliases it lists, and chat text shows aliases, never paths.
+- **Per-member grants.** A member runs only the commands the configuration lists; switching workspace and session is owner-only, and chat text names a workspace by its title, never its path.
 - **Approvals go to owners.** A tool approval card is sent to the owners' private chats with the tool name, arguments, and requesting member. A member receives the card and may answer only when `answerOwnApprovals` is set, and an unanswered approval is rejected after `approvalTimeoutMs`. Over chat, outcomes are `allowed-once` and `rejected` only.
-- **The model-visible record names the speaker.** A group prompt is prefixed with the platform and sender name, so the session log records who spoke.
+- **The record names the channel.** Every prompt the bridge sends declares its `bot` origin with the sender's platform user id, so the session log records that a bot sent it; the model sees a sender marker only in a bot-facing workspace ([bot identity note](2026-12-19-im-bot-identity-and-prompt-origin.md)).
 - **Files leave only from the workspace.** A presented file is sent back only when its real path is inside the session workspace.
 - **Idempotent intake.** Every mutating call carries an `Idempotency-Key` derived from the platform message id, and the bridge keeps processed message ids, so a redelivered message starts one turn.
 
@@ -56,13 +56,13 @@ Telegram uses `fetch` against the Bot API with long polling and no SDK. Feishu u
 
 `dsh chat` is a `dsh auth`-style alias: `PROFILE_TEMPLATES.chat` is `['@deepseek-ai/dsh-chat-app']`, and the bundle declares `homeOwnership: "shared"`, so the bridge and its maintenance commands run while Web holds the home lease ([profile home ownership](2026-09-27-profile-home-ownership.md)).
 
-`dsh chat init` creates a P-256 key, registers the `chat-bridge` Grant, stores both as credentials under `$DSH_HOME/chat-bridge/`, writes a configuration template to `$DSH_HOME/profiles/chat/patch.yml`, and prints a 15-minute owner code. `rotate-key` replaces the key and Grant and revokes the old Grant. `status` reports the key, Grant, Harniverse reachability, and stored counts.
+`dsh chat init` creates a P-256 key, registers the `chat-bridge` Grant, stores both as credentials under `$DSH_HOME/chat-bridge/`, writes a configuration template to `$DSH_HOME/profiles/chat/patch.yml`, and says where the owner pairs. `status` reports the key, Grant, Harniverse reachability, and stored counts. `bindings` lists the owner bindings the Host records. `rotate-key` replaces the key and Grant and revokes the old Grant.
 
-The bridge rows mount only for `dsh chat` and `dsh chat run`. The Loader evaluates a row's `disabled` once, when the row is created, before a sibling plugin can publish a service, and a patch replaces a row's whole `config`, so neither a service value nor a config flag can gate the rows. The shipped patch instead reads the launcher's `cmdlineArgs` snapshot in the `disabled` expression, and `src/startup.ts` holds the matching default-to-run rule.
+The bridge rows mount only for `dsh chat` and `dsh chat run`; the client row also mounts for `dsh chat bindings`. The Loader evaluates a row's `disabled` once, when the row is created, before a sibling plugin can publish a service, and a patch replaces a row's whole `config`, so neither a service value nor a config flag can gate the rows. The shipped patch instead reads the launcher's `cmdlineArgs` snapshot in the `disabled` expression, and `src/startup.ts` holds the matching default-to-run rule.
 
 ### Testing
 
-The bridge core runs against `chat-adapter-fake` and a scripted client with coverage of every source file. Each provider is tested against a scripted platform server, with the Feishu socket exercised through a real `ws` loopback. Real-Loader composition tests mount the shipped patch for the bundle, the bridge, the client, and each provider. A keyless e2e in `apps/web/tests` boots the real web composition with Grant authentication and a replayed model, runs `dsh chat init` and `dsh chat` through the Loader with the fake platform, and drives: one-time pairing with unknown senders ignored, unknown commands refused, a streamed reply recorded as a golden transcript, duplicate delivery, Grant revocation, `/stop`, a presented file sent back, an approval that only the owner can answer, approval timeout, and a question answered from chat.
+The bridge core runs against `chat-adapter-fake` and a scripted client with coverage of every source file. Each provider is tested against a scripted platform server, with the Feishu socket exercised through a real `ws` loopback. Real-Loader composition tests mount the shipped patch for the bundle, the bridge, the client, and each provider. A keyless e2e in `apps/web/tests` boots the real web composition with Grant authentication and a replayed model, runs `dsh chat init` and `dsh chat` through the Loader with the fake platform, and drives: one-time pairing with an unknown sender answered only for `/id`, unknown commands refused, a streamed reply recorded as a golden transcript, duplicate delivery, Grant revocation, `/stop`, a presented file sent back, an approval that only the owner can answer, approval timeout, and a question answered from chat.
 
 ## Alternatives considered
 
@@ -84,7 +84,7 @@ The [embedded bridge note](2026-10-08-im-settings-embedded-bridge.md) supersedes
 
 ## Consequences
 
-The bridge ships without any change to `/api`, and a new platform costs one package implementing `ChatAdapter`. The chat profile coexists with Web, and a lost or rotated Grant is recoverable with two commands.
+The bridge adds no endpoint to `/api`; the one field it adds to that contract is the optional `origin` of `session.prompt` ([bot identity note](2026-12-19-im-bot-identity-and-prompt-origin.md)). A new platform costs one package implementing `ChatAdapter`. The chat profile coexists with Web, and a lost or rotated Grant is recoverable with two commands.
 
 Telegram and Feishu are verified only against scripted servers. No run has used a real bot token or Feishu app, so first use on a real platform may surface differences in group privacy settings, edit windows, or event payloads that fixtures do not model.
 

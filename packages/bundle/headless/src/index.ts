@@ -121,7 +121,7 @@ async function run(ctx: Context, task: string, io: HeadlessIo): Promise<void> {
   const firstSeq = agent.session.seq
   agent.followup(createUserMessage({
     content: [{ type: 'text', text: task }],
-    source: { kind: 'user' },
+    source: { kind: 'user', origin: { channel: 'cli' } },
   }))
   await agent.whenIdle()
   await sessions.flush(agent.session)

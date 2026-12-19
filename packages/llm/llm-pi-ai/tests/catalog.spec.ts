@@ -11,7 +11,7 @@ import * as LlmPiAi from '@deepseek-ai/dsh-llm-pi-ai'
 import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
 import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
 import { createModels, getSupportedThinkingLevels } from '@earendil-works/pi-ai'
-import type { Api, Model, OpenAICompletionsCompat, Provider, TranscriptContext } from '@earendil-works/pi-ai'
+import type { AnthropicMessagesCompat, Api, Model, OpenAICompletionsCompat, Provider, TranscriptContext } from '@earendil-works/pi-ai'
 import { resolveProfiles } from '../src/config.ts'
 import { buildProvider, supportedProtocols } from '../src/provider.ts'
 import { assemble } from './assemble.ts'
@@ -1061,6 +1061,94 @@ describe('reasoning-dispatch compat switches', () => {
     expect(() => resolveProfiles({
       anthropic: { compat: { thinkingFormat: 'openai' } },
     })).toThrow(/no model on the route speaks openai-completions/)
+  })
+
+  /** The installed catalog models with and without pi-ai's own mid-conversation-effort flag. */
+  function catalogModelsBySwitch(): readonly [Model<Api>, Model<Api>] {
+    const catalog = getBuiltinModels('anthropic') as readonly Model<Api>[]
+    const managed = catalog.find(model => (model.compat as AnthropicMessagesCompat | undefined)?.supportsMidConvoEffort === true)
+    const plain = catalog.find(model => model.api === 'anthropic-messages' && model !== managed)
+    if (managed === undefined || plain === undefined) throw new Error('the installed catalog no longer ships both kinds of anthropic model')
+    return [plain, managed]
+  }
+
+  it('applies the anthropic-messages switch to every such model on the route, entries winning over the route', () => {
+    const models = modelsOf({
+      'acme-claude': {
+        api: 'anthropic-messages',
+        baseURL: 'https://acme.test',
+        compat: { supportsMidConvoEffort: true },
+        models: [
+          { id: 'route-default' },
+          { id: 'entry-off', compat: { supportsMidConvoEffort: false } },
+          { id: 'completions-sibling', api: 'openai-completions', compat: { thinkingFormat: 'openai' } },
+        ],
+      },
+    }, 'acme-claude')
+
+    expect(models.get('route-default')?.compat).toEqual({ supportsMidConvoEffort: true })
+    expect(models.get('entry-off')?.compat).toEqual({ supportsMidConvoEffort: false })
+    // The route's anthropic-messages switch is no more a fault for a sibling
+    // of another protocol than a route-level trio switch is.
+    expect(models.get('completions-sibling')?.compat).toEqual({ thinkingFormat: 'openai' })
+  })
+
+  it('merges the anthropic-messages switch over the catalog entry’s own compat, on or off', () => {
+    const [plain, managed] = catalogModelsBySwitch()
+    const on = modelsOf({ anthropic: { models: [{ id: plain.id, compat: { supportsMidConvoEffort: true } }] } }, 'anthropic')
+    const off = modelsOf({ anthropic: { models: [{ id: managed.id, compat: { supportsMidConvoEffort: false } }] } }, 'anthropic')
+
+    expect(on.get(plain.id)?.compat).toEqual({ ...plain.compat, supportsMidConvoEffort: true })
+    // `false` is a real override: a gateway behind a flagged catalog model
+    // may not carry the betas.
+    expect(off.get(managed.id)?.compat).toEqual({ ...managed.compat, supportsMidConvoEffort: false })
+  })
+
+  it('skips models of other protocols for the anthropic-messages switch instead of failing them', () => {
+    const catalog = getBuiltinModels('openrouter') as readonly Model<Api>[]
+    const completions = catalog.find(model => model.api === 'openai-completions')
+    const other = catalog.find(model => model.api === 'anthropic-messages')
+    if (completions === undefined || other === undefined) throw new Error('openrouter no longer ships a mixed catalog')
+
+    const models = modelsOf({
+      openrouter: {
+        compat: { supportsMidConvoEffort: true },
+        models: [{ id: completions.id }, { id: other.id }],
+      },
+    }, 'openrouter')
+
+    expect(models.get(completions.id)?.compat).toEqual(completions.compat)
+    expect(models.get(other.id)?.compat).toEqual({ ...other.compat, supportsMidConvoEffort: true })
+  })
+
+  it.each(['openai-completions', 'openai-responses', 'google-generative-ai'] as const)(
+    'rejects a model-level anthropic-messages switch on %s, naming the protocol it exists on',
+    (api) => {
+      expect(() => resolveProfiles({
+        'acme-gateway': { api, baseURL: 'https://acme.test', models: [{ id: 'm', compat: { supportsMidConvoEffort: true } }] },
+      })).toThrow(/model "m" sets compat.supportsMidConvoEffort.*exists only on anthropic-messages/)
+    },
+  )
+
+  it('still refuses the openai-completions switches on an anthropic-messages model that also sets the new switch', () => {
+    expect(() => resolveProfiles({
+      anthropic: {
+        models: [{ id: 'claude-sonnet-4-5', compat: { thinkingFormat: 'openai', supportsMidConvoEffort: true } }],
+      },
+    })).toThrow(/exist only on openai-completions/)
+  })
+
+  it('rejects a route-level anthropic-messages switch no model on the route can take', () => {
+    expect(() => resolveProfiles({
+      'acme-gateway': {
+        api: 'openai-completions',
+        baseURL: 'https://acme.test',
+        compat: { supportsMidConvoEffort: true },
+        models: [{ id: 'm' }],
+      },
+    })).toThrow(/no model on the route speaks anthropic-messages; supportsMidConvoEffort exists only on that protocol/)
+    expect(() => resolveProfiles({ deepseek: { compat: { supportsMidConvoEffort: true } } }))
+      .toThrow(/no model on the route speaks anthropic-messages/)
   })
 })
 

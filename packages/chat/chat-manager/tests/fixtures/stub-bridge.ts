@@ -11,14 +11,6 @@ import type { ChatAdapter } from '@deepseek-ai/dsh-chat-adapter'
 
 type SettingsProvider = (platform: string, botId: string) => unknown
 
-interface OwnerRow {
-  key: string
-  platform: string
-  userId: string
-  displayName?: string
-  pairedAt: number
-}
-
 /** Shared observable state of the stand-ins. */
 export const stubs = {
   /** Config of every client mount. */
@@ -30,8 +22,6 @@ export const stubs = {
   /** Adapter status by `platform:botId`; set automatically when an adapter registers. */
   states: new Map<string, { state: string; message?: string }>(),
   providers: new Set<SettingsProvider>(),
-  owners: [] as OwnerRow[],
-  codes: 0,
   /** Make the next bridge mounts throw. */
   failBridge: undefined as Error | undefined,
   /** Make the next client mounts throw. */
@@ -44,8 +34,6 @@ export const stubs = {
     this.order.length = 0
     this.states.clear()
     this.providers.clear()
-    this.owners.length = 0
-    this.codes = 0
     this.failBridge = undefined
     this.failClient = undefined
     this.silentBridge = false
@@ -72,16 +60,6 @@ export const bridgeModule = {
     if (stubs.silentBridge) return
     ctx.provide('chatBridge', {
       adapterState: (platform: string, botId: string) => stubs.states.get(`${platform}:${botId}`),
-      issueOwnerCode: () => {
-        stubs.codes += 1
-        return Promise.resolve({ code: `CODE${String(stubs.codes)}`, expiresAt: 1_800_000_000_000 })
-      },
-      owners: () => stubs.owners,
-      unpairOwner: (ownerKey: string) => {
-        const index = stubs.owners.findIndex(owner => owner.key === ownerKey)
-        if (index >= 0) stubs.owners.splice(index, 1)
-        return Promise.resolve(index >= 0)
-      },
       useBotSettings: (provider: SettingsProvider) => {
         stubs.providers.add(provider)
         return () => { stubs.providers.delete(provider) }

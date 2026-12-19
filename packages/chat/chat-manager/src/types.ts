@@ -82,14 +82,15 @@ export interface ChatBotView {
   createdAt: number
 }
 
-/** One paired owner identity. */
+/** One owner binding: a platform user that is the owner. */
 export interface ChatOwnerView {
   /** `platform:userId`; the argument of `unpairOwner`. */
   key: string
   platform: string
   userId: string
+  /** Display name the owner had when the binding was made. */
   displayName?: string
-  /** Pairing time in ms since the epoch; `0` for an owner that exists only in configuration. */
+  /** Binding time in ms since the epoch. */
   pairedAt: number
 }
 
@@ -100,7 +101,7 @@ export type ChatBridgeStatus = 'stopped' | 'starting' | 'running' | 'error'
 export interface ChatBotsSnapshot {
   platforms: ChatPlatformView[]
   bots: ChatBotView[]
-  /** Paired owners; empty while the bridge is not running. */
+  /** The owner bindings, oldest first; read from the Host's record, with or without a running bridge. */
   owners: ChatOwnerView[]
   bridge: ChatBridgeStatus
   /** Chinese explanation of `bridge: 'error'`. */
@@ -160,6 +161,16 @@ export interface UnpairOwnerInput {
   key: string
 }
 
+/** Input of `redeemOwnerCode`: the code a person typed in a private chat, and the platform user who typed it. */
+export interface RedeemOwnerCodeInput {
+  code: string
+  /** Adapter platform id of the sender. */
+  platform: string
+  /** Platform user id of the sender. */
+  userId: string
+  displayName?: string
+}
+
 /** Stable reasons a `chatBots` call fails. */
 export type ChatBotErrorCode =
   | 'invalid-input'
@@ -170,10 +181,11 @@ export type ChatBotErrorCode =
   | 'bridge-unavailable'
 
 /**
- * The failure every `chatBots` call reports. The carrier's error vocabulary is
- * closed, so the wire code is the registered `chat-bot-failed` and the
- * {@link ChatBotErrorCode} travels in `details.reason`; `message` is Chinese
- * and carries no secret.
+ * The failure a `chatBots` call that administers bots reports. The carrier's
+ * error vocabulary is closed, so the wire code is the registered
+ * `chat-bot-failed` and the {@link ChatBotErrorCode} travels in
+ * `details.reason`; `message` is Chinese and carries no secret. Pairing-code
+ * redemptions report their own codes instead.
  */
 export interface ChatBotFailure {
   readonly code: 'chat-bot-failed'

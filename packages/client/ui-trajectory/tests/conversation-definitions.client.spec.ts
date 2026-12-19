@@ -482,4 +482,70 @@ describe('Trajectory conversation Definitions', () => {
       ? request.promptChange?.kind
       : undefined)).toEqual(['initial', undefined])
   })
+
+  it('keeps every reasoning drop of a step for its request, across a retry', () => {
+    const current = snapshot(assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      at(3, 'llm/reasoning-drop', {
+        origin: 'route', count: 2, api: 'openai-responses', turn: 1, step: 1, provider: 'test', model: 'test',
+      }),
+      at(4, 'assistant/message', {
+        turn: 1,
+        step: 1,
+        message: assistantMessage('assistant-drop', 'done'),
+      }),
+      at(5, 'step/end', { turn: 1, step: 1 }),
+      at(6, 'step/start', { turn: 1, step: 2 }),
+      at(7, 'llm/reasoning-drop', {
+        origin: 'provider', count: 1, reasons: ['model_mismatch'], turn: 1, step: 2, provider: 'test', model: 'test',
+      }),
+      at(8, 'llm/retry', {
+        retryId: 'retry-drop',
+        turn: 1,
+        step: 2,
+        provider: 'test',
+        mode: 'normal',
+        policyKey: 'test-normal',
+        retry: 1,
+        maxRetries: 2,
+        delayMs: 5,
+        failure: { code: 'TRANSPORT', message: 'temporary failure' },
+      }),
+      at(9, 'llm/reasoning-drop', {
+        origin: 'provider', count: 1, reasons: ['turn_boundary'], turn: 1, step: 2, provider: 'test', model: 'test',
+      }),
+      at(10, 'assistant/message', {
+        turn: 1,
+        step: 2,
+        message: assistantMessage('assistant-drop-retry', 'recovered'),
+      }),
+      at(11, 'step/end', { turn: 1, step: 2 }),
+    ]))
+
+    expect(current.reasoningDrops).toEqual([
+      { seq: 3, turn: 1, step: 1, origin: 'route', count: 2 },
+      { seq: 7, turn: 1, step: 2, origin: 'provider', count: 1, reasons: ['model_mismatch'] },
+      { seq: 9, turn: 1, step: 2, origin: 'provider', count: 1, reasons: ['turn_boundary'] },
+    ])
+    expect(current.requests.map(request => request.status)).toEqual(['complete', 'complete'])
+  })
+
+  it('recovers the reasoning drops of a step whose start lies outside the window', () => {
+    const current = snapshot(assembler([
+      at(20, 'llm/reasoning-drop', {
+        origin: 'route', count: 1, turn: 2, step: 1, provider: 'test', model: 'test',
+      }),
+      at(21, 'assistant/chunk', {
+        turn: 2, step: 1, chunk: { type: 'text-delta', index: 0, text: 'first token' },
+      }),
+    ], true))
+
+    expect(current.reasoningDrops).toEqual([
+      { seq: 20, turn: 2, step: 1, origin: 'route', count: 1 },
+    ])
+    // Without its start the step materializes as the streaming partial, not as a request.
+    expect(current.partial?.blocks).toEqual([{ kind: 'text', text: 'first token' }])
+    expect(current.requests).toEqual([])
+  })
 })

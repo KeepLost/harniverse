@@ -1,14 +1,16 @@
 /**
  * The capability declaration of one model row: whether it accepts images,
  * whether it reasons, which thinking levels it offers, the level a selection
- * starts from, and — for an OpenAI-compatible endpoint — how the thinking
- * switch is spelled on the wire.
+ * starts from, how the thinking switch is spelled on the wire for an
+ * OpenAI-compatible endpoint, and whether an Anthropic endpoint drops stale
+ * thinking instead of failing the request.
  *
  * Every control writes a profile field the adapter's schema already owns, so
  * the declaration is servable the moment it is saved; nothing here invents a
  * client-side capability that the host does not enforce.
  */
 
+import { useId } from 'react'
 import type { ReactNode } from 'react'
 import { Select } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ModelDraft } from './ModelListEditor.tsx'
@@ -46,11 +48,19 @@ export interface ModelCapabilitiesProps {
   /** Disable every control. */
   disabled: boolean
   /**
-   * Wire protocol the form's provider names, when it names one. Compat
-   * switches exist only on `openai-completions`, so the dispatch controls
-   * stay hidden for a protocol whose reasoning lives in the protocol itself.
+   * Wire protocol the form's provider names, when it names one. Each compat
+   * switch belongs to one wire protocol — the dispatch controls exist only on
+   * `openai-completions` and the thinking-drop switch only on
+   * `anthropic-messages` — so each stays hidden under every other protocol,
+   * where the host would refuse it as dead configuration.
    */
   api?: string | undefined
+}
+
+/** The row's `compat` object, or undefined when it stores none. */
+function compatOf(model: ModelDraft): Record<string, unknown> | undefined {
+  const compat = model['compat']
+  return typeof compat === 'object' && compat !== null ? compat as Record<string, unknown> : undefined
 }
 
 /** The row's `input` field as the checkbox reads it. */
@@ -101,15 +111,16 @@ export function ModelCapabilities(props: ModelCapabilitiesProps): ReactNode {
   const { model, patch, t, disabled } = props
   const efforts = effortsOf(model)
   const declared = efforts !== undefined
-  const storedFormat = typeof model['compat'] === 'object' && model['compat'] !== null
-    ? (model['compat'] as Record<string, unknown>)['thinkingFormat']
-    : undefined
+  const compat = compatOf(model)
+  const storedFormat = compat?.['thinkingFormat']
   const format = typeof storedFormat === 'string' ? storedFormat : ''
   const defaultEffort = typeof model['defaultReasoningEffort'] === 'string'
     ? model['defaultReasoningEffort']
     : ''
   const kwargs = kwargsOf(model)
   const dispatchable = props.api === 'openai-completions'
+  const dropsStaleThinking = props.api === 'anthropic-messages'
+  const dropHintId = useId()
   // A protocol the wire narrows (Gemini) offers only its levels, each sent
   // under its own name: no Off row, no fixed wire text.
   const reasoning = protocolReasoningLevels(props.api, LEVELS)
@@ -147,9 +158,7 @@ export function ModelCapabilities(props: ModelCapabilitiesProps): ReactNode {
   }
 
   const patchCompat = (next: Record<string, unknown>): void => {
-    const current = typeof model['compat'] === 'object' && model['compat'] !== null
-      ? model['compat'] as Record<string, unknown>
-      : {}
+    const current = compatOf(model) ?? {}
     const compat: Record<string, unknown> = {}
     for (const [key, value] of Object.entries(current)) {
       // A key the patch names — even with undefined, its drop spelling — is
@@ -261,6 +270,26 @@ export function ModelCapabilities(props: ModelCapabilitiesProps): ReactNode {
                 ))}
               </Select>
             </label>
+          </div>
+        )
+        : null}
+      {dropsStaleThinking
+        ? (
+          <div className={styles['capabilityBlock']}>
+            <label className={styles['capabilityCheck']}>
+              <input
+                type="checkbox"
+                checked={compat?.['supportsMidConvoEffort'] === true}
+                aria-describedby={dropHintId}
+                disabled={disabled}
+                /* Cleared stores an explicit false: the host lets it override
+                   an installed entry or route default, and only an absent key
+                   inherits, so dropping the key would not express "off". */
+                onChange={(event) => { patchCompat({ supportsMidConvoEffort: event.target.checked }) }}
+              />
+              {t('modelDropStaleThinking')}
+            </label>
+            <p id={dropHintId} className={styles['advancedHint']}>{t('modelDropStaleThinkingHint')}</p>
           </div>
         )
         : null}

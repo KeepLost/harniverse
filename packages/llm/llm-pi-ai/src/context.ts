@@ -9,7 +9,7 @@ import { limitRequestImages, projectImageOmissions } from '@deepseek-ai/dsh-llm/
 import type { ImageWireLocation, RequestImageBudgetLimits, RequestImageOccurrence } from '@deepseek-ai/dsh-llm/request-images'
 import type { ContentBlock, GenerateOptions, Message } from '@deepseek-ai/dsh-llm'
 import type { AttachmentStore, ImageAttachmentRef, ImageRequestPolicy, RequestImageAttachment } from '@deepseek-ai/dsh-attachment'
-import type { Context as PiContext, ImageContent, Message as PiMessage, TextContent, Tool as PiTool } from '@earendil-works/pi-ai'
+import type { AssistantMessage, Context as PiContext, ImageContent, Message as PiMessage, TextContent, Tool as PiTool } from '@earendil-works/pi-ai'
 import { toPiAssistant } from './replay.ts'
 
 /** Join the text blocks of a harness message. */
@@ -96,7 +96,8 @@ type ReplayDegradeHandler = (reason: string) => void
  * One bounded model-visible notice, appended to the request history when an
  * earlier assistant reasoning chain could not be carried onto this route.
  * Deterministically derived from logged message sources, so the request stays
- * reconstructable from the Session log.
+ * reconstructable from the Session log. Appending it is also what reports the
+ * drop, through {@link GenerateOptions.onReasoningDrop}.
  */
 const REASONING_DEGRADE_NOTICE = [
   '<system-reminder>',
@@ -120,25 +121,52 @@ function reasoningUnreplayableOnRoute(message: Message, options: GenerateOptions
 
 /**
  * Wrap the caller's degrade handler for one assistant message: a reasoning
- * message that degrades — either because it has no replay metadata or because
- * its stored route no longer matches — records that this request carries an
- * unreplayable chain. Non-reasoning degrades still report through unchanged.
+ * message that degrades because its stored replay state is unusable records
+ * that this request drops a reasoning chain. Non-reasoning degrades still
+ * report through unchanged.
  */
 function degradeTrackerFor(
   message: Message,
   onReplayDegrade: ReplayDegradeHandler | undefined,
-  record: (degraded: boolean) => void,
+  record: () => void,
 ): ReplayDegradeHandler {
   return (reason: string) => {
-    if (hasReasoning(message)) record(true)
+    if (hasReasoning(message)) record()
     onReplayDegrade?.(reason)
+  }
+}
+
+/**
+ * The route drops of one request: the assistant messages whose reasoning
+ * cannot reach the model as reasoning on the request's route.
+ */
+class RouteDrops {
+  private dropped = 0
+
+  /**
+   * Convert one assistant message, counting it when its reasoning is dropped:
+   * its stored route differs from the request's, or its replay state was
+   * rejected as unusable.
+   */
+  convert(message: Message, options: GenerateOptions, onReplayDegrade: ReplayDegradeHandler | undefined): AssistantMessage {
+    let dropped = hasReasoning(message) && reasoningUnreplayableOnRoute(message, options)
+    const assistant = toPiAssistant(message, degradeTrackerFor(message, onReplayDegrade, () => { dropped = true }))
+    if (dropped) this.dropped += 1
+    return assistant
+  }
+
+  /** Append the degrade notice and report one drop when any reasoning was dropped. */
+  settle(options: GenerateOptions, messages: PiMessage[]): void {
+    if (this.dropped === 0) return
+    messages.push({ role: 'user', content: REASONING_DEGRADE_NOTICE, timestamp: 0 })
+    options.onReasoningDrop?.({ origin: 'route', count: this.dropped })
   }
 }
 
 function textOnlyContext(options: GenerateOptions, onReplayDegrade?: ReplayDegradeHandler): PiContext {
   const toolNames = new Map<CallId, string>()
   const messages: PiMessage[] = []
-  let degradedReasoning = false
+  const routeDrops = new RouteDrops()
   for (const message of options.messages) {
     if (contentHasImage(message.content)) {
       throw new LlmError('pi-ai image conversion requires the durable attachment service', 'UNSUPPORTED_CONTENT')
@@ -148,9 +176,7 @@ function textOnlyContext(options: GenerateOptions, onReplayDegrade?: ReplayDegra
       continue
     }
     if (message.role === 'assistant') {
-      if (hasReasoning(message) && reasoningUnreplayableOnRoute(message, options)) degradedReasoning = true
-      const degrade = degradeTrackerFor(message, onReplayDegrade, (degraded) => { degradedReasoning = degraded })
-      const assistant = toPiAssistant(message, degrade)
+      const assistant = routeDrops.convert(message, options, onReplayDegrade)
       for (const block of assistant.content) if (block.type === 'toolCall') toolNames.set(CallId(block.id), block.name)
       messages.push(assistant)
       continue
@@ -176,14 +202,16 @@ function textOnlyContext(options: GenerateOptions, onReplayDegrade?: ReplayDegra
     }
     if (text.length > 0 || results.length === 0) messages.push({ role: 'user', content: text, timestamp: 0 })
   }
-  if (degradedReasoning) messages.push({ role: 'user', content: REASONING_DEGRADE_NOTICE, timestamp: 0 })
+  routeDrops.settle(options, messages)
   return piContext(options, messages)
 }
 
 /**
  * Convert text-only harness history to a synchronous pi-ai Context while
  * reporting unusable provider replay metadata. Tool result names are recovered
- * from preceding assistant tool calls.
+ * from preceding assistant tool calls. Reasoning that cannot replay on the
+ * request's route appends the degrade notice and reports one `route` drop
+ * through `options.onReasoningDrop`.
  * @param options - the harness request; `options.system` maps to pi-ai's single `systemPrompt` slot.
  * @param onReplayDegrade - called when one assistant message falls back to neutral history.
  * @returns the pi-ai context; `tools` is omitted when the request declares none.
@@ -192,6 +220,8 @@ export function toPiContext(options: GenerateOptions, onReplayDegrade?: ReplayDe
 /**
  * Convert harness history to a pi-ai Context while resolving durable images.
  * Tool result names are recovered from preceding assistant tool calls.
+ * Reasoning that cannot replay on the request's route appends the degrade
+ * notice and reports one `route` drop through `options.onReasoningDrop`.
  * @param options - the harness request; `options.system` maps to pi-ai's single `systemPrompt` slot.
  * @param attachments - durable byte resolver for image references.
  * @param onReplayDegrade - called when one assistant message falls back to neutral history.
@@ -210,6 +240,8 @@ export function toPiContext(
  * settle through the request owner's `onImagesOmitted` hook, or local
  * omission stubs without one.
  * Tool result names are recovered from preceding assistant tool calls.
+ * Reasoning that cannot replay on the request's route appends the degrade
+ * notice and reports one `route` drop through `options.onReasoningDrop`.
  * @param options - the harness request; `options.system` maps to pi-ai's single `systemPrompt` slot.
  * @param attachments - durable byte resolver for image references.
  * @param policy - projection budget applied by `attachments.readImageRequest`.
@@ -296,7 +328,7 @@ async function toPiContextWithImages(
   const prepared = await prepareRequestImages(options, attachments, requestPolicy, budget)
   const toolNames = new Map<CallId, string>()
   const messages: PiMessage[] = []
-  let degradedReasoning = false
+  const routeDrops = new RouteDrops()
 
   for (const message of prepared.options.messages) {
     if (message.role === 'system') {
@@ -310,9 +342,7 @@ async function toPiContextWithImages(
       continue
     }
     if (message.role === 'assistant') {
-      if (hasReasoning(message) && reasoningUnreplayableOnRoute(message, options)) degradedReasoning = true
-      const degrade = degradeTrackerFor(message, onReplayDegrade, (degraded) => { degradedReasoning = degraded })
-      const assistant = toPiAssistant(message, degrade)
+      const assistant = routeDrops.convert(message, options, onReplayDegrade)
       for (const block of assistant.content) {
         if (block.type === 'toolCall') toolNames.set(CallId(block.id), block.name)
       }
@@ -343,7 +373,7 @@ async function toPiContextWithImages(
       messages.push({ role: 'user', content, timestamp: 0 })
     }
   }
-  if (degradedReasoning) messages.push({ role: 'user', content: REASONING_DEGRADE_NOTICE, timestamp: 0 })
+  routeDrops.settle(options, messages)
 
   return piContext(options, messages)
 }

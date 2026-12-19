@@ -1,6 +1,6 @@
 /** Scripted stand-in for the Harniverse client: records calls, answers with defaults, and lets a test push mux frames. */
 
-import type { CallOptions, MuxDelivery, MuxFrame, MuxOptions, RespondReceipt, RespondResult } from '@deepseek-ai/dsh-chat-harniverse-client'
+import { HarniverseError, type CallOptions, type MuxDelivery, type MuxFrame, type MuxOptions, type RespondReceipt, type RespondResult } from '@deepseek-ai/dsh-chat-harniverse-client'
 import type { BridgeClient } from '../../src/ports.ts'
 
 /** One recorded unary or Typert call. */
@@ -8,6 +8,35 @@ export interface Call {
   method: string
   payload: Record<string, unknown>
   options: CallOptions
+}
+
+/** One owner binding as the fake Host records it. */
+export interface FakeOwner {
+  key: string
+  platform: string
+  userId: string
+  displayName?: string
+  pairedAt: number
+}
+
+/** One workspace as the fake Host registered it. */
+export interface FakeWorkspace {
+  workspaceId: string
+  path: string
+  title: string
+  sessionIds: string[]
+  createdAt: string
+  updatedAt: string
+}
+
+/** One session as the fake Host lists it. */
+export interface FakeSession {
+  sessionId: string
+  updatedAt: number
+  running: boolean
+  blank: boolean
+  cwd?: string
+  agentProfile?: string
 }
 
 /** A controllable mux. */
@@ -58,6 +87,12 @@ export class FakeClient {
   readonly responds: Array<{ rpcId: string; result: RespondResult; options: CallOptions }> = []
   readonly uploads: Array<{ bytes: Uint8Array; meta: { name?: string; mediaType?: string }; options: CallOptions }> = []
   readonly muxes: FakeMux[] = []
+  /** Owner bindings the fake Host records; `chatBots/snapshot` reports them. */
+  owners: FakeOwner[] = []
+  /** Workspaces the fake Host registered; `workspace.list` reports them. */
+  workspaces: FakeWorkspace[] = []
+  /** Sessions the fake Host lists; `session.list` reports them. */
+  sessions: FakeSession[] = []
   receipt: RespondReceipt | Error = { accepted: true }
   private readonly handlers = new Map<string, Handler>()
   private counter = 0
@@ -71,6 +106,25 @@ export class FakeClient {
   /** @returns calls of one method. */
   of(method: string): Call[] {
     return this.calls.filter(call => call.method === method)
+  }
+
+  /** Make the fake Host redeem `code` once, recording the sender as an owner; a second redemption fails with `invalid-code`. */
+  acceptOwnerCode(code: string): void {
+    let used = false
+    this.on('chatBots/redeemOwnerCode', (payload) => {
+      const input = (payload.input ?? {}) as Record<string, unknown>
+      if (used || input.code !== code) throw new HarniverseError('rpc-rejected', 'rejected', { rpcCode: 'invalid-code' })
+      used = true
+      const binding: FakeOwner = {
+        key: `${String(input.platform)}:${String(input.userId)}`,
+        platform: String(input.platform),
+        userId: String(input.userId),
+        ...typeof input.displayName === 'string' ? { displayName: input.displayName } : {},
+        pairedAt: 10,
+      }
+      this.owners.push(binding)
+      return { binding }
+    })
   }
 
   /** @returns the mux bound to a remote host (or the local one). */
@@ -95,6 +149,11 @@ export class FakeClient {
         return { target, selected: target.selection }
       }
       case 'session.history': return { events: [], hasMore: false }
+      case 'session.list': return { items: this.sessions }
+      case 'workspace.list': return { items: this.workspaces, archivedSessionIds: [], pinnedSessionIds: [] }
+      // A copy per answer, as a real response is: a test may then add a binding without the bridge noticing.
+      case 'chatBots/snapshot': return { owners: this.owners.map(owner => ({ ...owner })), platforms: [], bots: [], bridge: 'running' }
+      case 'chatBots/redeemOwnerCode': throw new HarniverseError('rpc-rejected', 'unknown code', { rpcCode: 'invalid-code' })
       case 'commands/execute': return { commandId: 'c1', result: { kind: 'success', text: 'Compacted.' } }
       default: throw new Error(`FakeClient: no default answer for ${method}`)
     }

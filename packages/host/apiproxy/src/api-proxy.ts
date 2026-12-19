@@ -37,7 +37,8 @@ import { AttachmentError, AttachmentId, fileHandleText } from '@deepseek-ai/dsh-
 import type { FileAttachmentRef, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { createUserMessage, freezeMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { errorChain } from '@deepseek-ai/dsh-llm'
-import type { ContentBlock, LlmCallConfig, MessageSource } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, LlmCallConfig, MessageSource, PromptOriginRequest } from '@deepseek-ai/dsh-llm'
+import type { DurablePromptOrigin } from '@deepseek-ai/dsh-llm/message'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import { isJsonValue } from '@deepseek-ai/dsh-session'
 import type { JsonValue, Session, SessionEvent, SessionEventMap, SessionHeader, SessionId, UserMessage } from '@deepseek-ai/dsh-session'
@@ -142,7 +143,7 @@ import type { ApprovalChoice, ApprovalDecision, ApprovalRequestId } from '@deeps
 // `ctx.get('approval')` without a value dependency on the seam (optional composition).
 import type {} from '@deepseek-ai/dsh-user-approval'
 import { approvalResponsePayloadSchema } from './api/approvals.schema.ts'
-import { imageLimitsProjectionSchema, sessionListMetadataProjectionSchema } from './api/sessions.schema.ts'
+import { imageLimitsProjectionSchema, promptOriginSchema, sessionListMetadataProjectionSchema } from './api/sessions.schema.ts'
 import { answerableOptionLabels } from './api/questions.ts'
 import { questionResponsePayloadSchema } from './api/questions.schema.ts'
 import type { ClientResponse, RpcError, RpcReceipt, RpcRequest, RpcResponse } from './api/rpc.ts'
@@ -512,6 +513,15 @@ function canonicalClientTimeZone(value: string): string | undefined {
     // Intl rejects unsupported zone names; the RPC maps that parser rejection below.
     return undefined
   }
+}
+
+/**
+ * The innermost `llm/prompt-origin` resolution: a `web` or `cli` origin is
+ * logged as declared, and a `bot` origin is refused, because only a listener
+ * that vouches for the caller may accept one.
+ */
+function resolvePromptOrigin({ origin }: PromptOriginRequest): DurablePromptOrigin | undefined {
+  return origin.channel === 'bot' ? undefined : { channel: origin.channel }
 }
 
 /** Read live abort state across awaits without treating it as synchronously immutable. */
@@ -4362,7 +4372,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       },
 
       async prompt(request) {
-        const { sessionId, mode, content, clientTimeZone } = request.payload
+        const { sessionId, mode, content, clientTimeZone, origin } = request.payload
         const canonicalTimeZone = clientTimeZone === undefined
           ? undefined
           : canonicalClientTimeZone(clientTimeZone)
@@ -4373,14 +4383,40 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             details: { value: clientTimeZone },
           })
         }
+        if (origin !== undefined && !promptOriginSchema.safeParse(origin).success) {
+          return err(request, {
+            code: 'bad-request',
+            message: 'origin must name web, cli, or bot; a bot origin carries platform and platformUserId, and web and cli carry neither',
+            details: { issues: [] },
+          })
+        }
         const resolved = await turnAgentFor<PromptReceipt>(request, sessionId)
         if ('refused' in resolved) return resolved.refused
         const agent = resolved.agent
-        // Request identity and optional browser zone ride the exact durable user message.
+        let loggedOrigin: DurablePromptOrigin | undefined
+        if (origin !== undefined) {
+          const asked: PromptOriginRequest = {
+            ...(request.principal === undefined ? {} : { principal: request.principal }),
+            sessionId,
+            origin,
+          }
+          loggedOrigin = await ctx.waterfall(
+            'llm/prompt-origin', asked, () => Promise.resolve(resolvePromptOrigin(asked)),
+          )
+          if (loggedOrigin === undefined) {
+            return err(request, {
+              code: 'origin-not-allowed',
+              message: 'the declared prompt origin is not allowed for this caller',
+              details: {},
+            })
+          }
+        }
+        // Request identity, the optional browser zone, and the resolved origin ride the exact durable user message.
         const source: MessageSource = {
           kind: 'user',
           rpcId: request.rpcId,
           ...(canonicalTimeZone === undefined ? {} : { clientTimeZone: canonicalTimeZone }),
+          ...(loggedOrigin === undefined ? {} : { origin: loggedOrigin }),
         }
         const admit = async (): Promise<RpcResponse<PromptReceipt>> => {
           try {

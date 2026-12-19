@@ -6,6 +6,8 @@ Trajectory renders a turn-aware event ledger with selectable User, Assistant, To
 
 Delegation result records that carry child-session metadata expose an `Open subagent history` action. The action resolves the runtime's authoritative parent-child address, refreshes the parent's child catalog when necessary, and opens the child session without resuming a cold Agent.
 
+Each `llm/reasoning-drop` event of a loaded request adds one **Reasoning drop** line to the inspector: how many earlier reasoning chains could not be replayed on the request's model route and were sent as plain text, or how many the model provider removed and the reason codes it named.
+
 ## Model Experience
 
 None, as the trajectory views render session data in the browser; nothing here reaches a model request.

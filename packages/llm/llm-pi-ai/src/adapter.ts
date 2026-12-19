@@ -41,6 +41,7 @@ import {
 import type {
   GenerateOptions,
   LlmFailure,
+  LlmReasoningDrop,
   LlmWireAttempt,
   LlmWireAttemptOutcome,
   LlmModelInfo,
@@ -559,19 +560,21 @@ export class PiAiAdapter extends LlmAdapter {
         byteQuantum: profile.imageOffloadByteQuantum,
         countQuantum: profile.imageOffloadCountQuantum,
       }
+      // Every drop this request reports names the protocol that observed it.
+      const onReasoningDrop = options.onReasoningDrop
+      const reportReasoningDrop = onReasoningDrop === undefined
+        ? undefined
+        : (drop: LlmReasoningDrop): void => { onReasoningDrop({ ...drop, api: String(model.api) }) }
+      // The history conversion reads the observer off the request it converts.
+      const contextOptions = reportReasoningDrop === undefined
+        ? options
+        : { ...options, onReasoningDrop: reportReasoningDrop }
+      const onReplayDegrade = this.config.onReplayDegrade === undefined ? undefined : (reason: string): void => {
+        this.config.onReplayDegrade?.({ provider: options.provider, model: options.model, reason })
+      }
       const context = attachments === undefined
-        ? toPiContext(options, this.config.onReplayDegrade === undefined ? undefined : (reason) => {
-          this.config.onReplayDegrade?.({ provider: options.provider, model: options.model, reason })
-        })
-        : await toPiContext(
-          options,
-          attachments,
-          imagePolicy,
-          this.config.onReplayDegrade === undefined ? undefined : (reason) => {
-            this.config.onReplayDegrade?.({ provider: options.provider, model: options.model, reason })
-          },
-          imageBudget,
-        )
+        ? toPiContext(contextOptions, onReplayDegrade)
+        : await toPiContext(contextOptions, attachments, imagePolicy, onReplayDegrade, imageBudget)
       const common = {
         ...profileOptions(profile, credential),
         ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
@@ -605,7 +608,7 @@ export class PiAiAdapter extends LlmAdapter {
           ...options.temperature === undefined ? {} : { temperature: options.temperature },
           ...options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },
         })
-      const iterator = toStreamChunks(events, model.contextWindow, options.signal)[Symbol.asyncIterator]()
+      const iterator = toStreamChunks(events, model.contextWindow, options.signal, reportReasoningDrop)[Symbol.asyncIterator]()
       let exhausted = false
       try {
         while (true) {

@@ -24,6 +24,15 @@
      windows sane. */
   max-width: min(calc(var(--dsh-chat-content-width, 748px) * 0.702), 82%);
 }
+
+/* Origin label of a bot prompt: the assistant provenance line's quiet
+   attribution type (tertiary, riding the Settings content font-size axis),
+   leading the bubble column it describes. */
+.origin {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: calc(12px + var(--dsw-content-font-delta, 0px));
+  line-height: calc(18px + var(--dsw-content-font-delta, 0px));
+}
 .bubble {
   /* 525px cap inside the 736 column; percentage keeps narrow windows sane. */
   max-width: 100%;

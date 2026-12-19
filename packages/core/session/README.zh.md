@@ -72,6 +72,8 @@
 
 `SessionEventMap` 可通过合并扩展：插件使用声明合并添加自身类型（压缩 seam 的 `compaction/*`、有界恢复的非 surface `llm/retry`、网络诊断的 `llm/wire-attempt`、钩子桥接层的 `hook/*`）；合并成员会出现在同一目录中。插件拥有其合并事件的关系不变量，包括是否允许纯日志事件出现在轮次之间。需要持久性的生产方通过 `Session` 追加，再等待 `ctx.sessions.flush(session)`，无需虚构一个执行轮次。
 
+`llm/reasoning-drop` 直接声明在本包中，而不是由插件合并进来。它记录适配器在服务请求期间报告的一次推理链丢弃——路由无法回放较早的推理，或提供方移除了推理并作了报告——内容为适配器的 `LlmReasoningDrop` 加上 `turn`、`step`、`provider` 与 `model`。它是仅写日志的，绝不进入 surface，因此不可能成为历史。它与所有未标记 `ignorable` 的事件一样是读取时必需的：下一次请求从提供方丢弃派生出的面向模型的说明来自这条记录，跳过它的读取方无从知晓日志还欠模型一条说明。不变量配套入口要求它点名的轮次与步骤处于开放状态，与 `llm/wire-attempt` 遵循同一规则：在 `step/start` 之前、在其他步骤内或 `step/end` 之后追加的丢弃会使折叠失败。追加该事件的是 [dsh-agent-loop](../agent-loop/README.md#provider-drop-note)。
+
 此包还定义 `TurnEndReasonMap`，即用于轮次结束、可合并扩展且以 `kind` 为标签的和类型。`turn/start` 只携带轮次编号；随后已进入的 `user/message` 批次记录其输入，`llm/retry` 则记录请求恢复。
 
 被中断的实时轮次以 `{ kind: 'aborted', reason: AgentCancelCause }` 结束，在持久 transcript 中保留类型化取消原因。持久化会将受支持旧格式中的粗粒度中止结果导入为 `{ kind: 'aborted', reason: { kind: 'legacy' } }`，因为该记录没有保留调用方。轮次失败携带 `{ kind: 'error', error }`；只有崩溃恢复会合成 `{ kind: 'interrupted' }`。

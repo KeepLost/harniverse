@@ -1,6 +1,6 @@
 /** Shared boot and event builders for the bridge suites. */
 
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, vi } from 'vitest'
@@ -13,7 +13,7 @@ import * as StorageJson from '@deepseek-ai/dsh-storage-json'
 import * as Bridge from '../src/index.ts'
 import type { ConfigInput } from '../src/index.ts'
 import { bridgeDomainSpec, type BridgeState } from '../src/state.ts'
-import { FakeClient } from './fixtures/fake-client.ts'
+import { FakeClient, type FakeSession, type FakeWorkspace } from './fixtures/fake-client.ts'
 
 export const REMOTE = '3f2a8c6e-1b4d-4e7a-9c05-8d2e6f1a7b39'
 
@@ -92,11 +92,29 @@ export function message(userId: string, text: string, options: MessageOptions = 
 export function member(overrides: Record<string, unknown> = {}): NonNullable<ConfigInput['members']>[number] {
   return {
     id: 'alice', platform: 'fake', userId: '200',
-    commands: ['new', 'ask', 'stop', 'steer', 'queue', 'unqueue', 'sessions', 'session', 'ws', 'model', 'title', 'compact', 'plan'],
-    workspaces: [], answerOwnApprovals: false,
+    commands: ['new', 'ask', 'stop', 'steer', 'queue', 'unqueue', 'model', 'title', 'compact', 'plan'],
+    answerOwnApprovals: false,
     ...overrides,
   }
 }
+
+/** A workspace as the fake Host registered it, with the common defaults. */
+export function workspace(overrides: Partial<FakeWorkspace> = {}): FakeWorkspace {
+  workspaceCounter += 1
+  return {
+    workspaceId: `ws-${String(workspaceCounter)}`, path: '/srv/untitled', title: 'untitled',
+    sessionIds: [], createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+    ...overrides,
+  }
+}
+let workspaceCounter = 0
+
+/** A session as the fake Host lists it, with the common defaults. */
+export function session(overrides: Partial<FakeSession> = {}): FakeSession {
+  sessionCounter += 1
+  return { sessionId: `session-${String(sessionCounter)}`, updatedAt: Date.UTC(2026, 0, 2, 3, 4), running: false, blank: false, ...overrides }
+}
+let sessionCounter = 0
 
 /**
  * Boot a bridge over a real storage stack, the fake adapter, and the fake client.
@@ -108,10 +126,11 @@ export async function boot(options: {
   capabilities?: ConstructorParameters<typeof FakeChatAdapter>[0] extends infer O
     ? NonNullable<O> extends { capabilities?: infer C } ? C : never
     : never
+  /** Platform user ids the fake Host binds as owner. */
   owners?: string[]
   adapter?: FakeChatAdapter
   client?: FakeClient
-  /** Reuse a storage root seeded by {@link seedState}. */
+  /** Reuse a storage root seeded by {@link seedState} or {@link legacyState}. */
   root?: string
 } = {}): Promise<Harness> {
   const root = options.root ?? await mkdtemp(join(tmpdir(), 'dsh-chat-bridge-'))
@@ -119,6 +138,9 @@ export async function boot(options: {
   const ctx = new Context()
   contexts.push(ctx)
   const client = options.client ?? new FakeClient()
+  if (options.client === undefined) {
+    client.owners = (options.owners ?? ['100']).map(userId => ({ key: `fake:${userId}`, platform: 'fake', userId, pairedAt: 1 }))
+  }
   const exits: number[] = []
   await ctx.plugin(ChatAdapters)
   await ctx.plugin(Storage)
@@ -129,7 +151,6 @@ export async function boot(options: {
   const adapter = options.adapter ?? new FakeChatAdapter({ capabilities: options.capabilities })
   const unregister = ctx.chatAdapters.register(adapter)
   const config = Bridge.Config({
-    owners: (options.owners ?? ['100']).map(userId => ({ platform: 'fake', userId })),
     imRoot: join(root, 'im'),
     streamIntervalMs: 0,
     ...options.config,
@@ -179,6 +200,20 @@ async function withState<T>(root: string | undefined, use: (state: BridgeState, 
  */
 export function seedState(seed: (state: BridgeState) => Promise<void>): Promise<string> {
   return withState(undefined, async (state, root) => { await seed(state); return root })
+}
+
+/**
+ * Create a temp root whose bridge state is a version-1 unit, as an install before Host-side owners left it.
+ * @param tables - the unit's tables; a `groups` table is among the rows version 1 could hold.
+ * @returns the root to pass to {@link boot}.
+ */
+export async function legacyState(tables: Record<string, Record<string, unknown>>): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-chat-bridge-'))
+  roots.push(dir)
+  await mkdir(join(dir, 'storage'), { recursive: true })
+  await writeFile(join(dir, 'storage', 'chat_bridge.json'),
+    `${JSON.stringify({ unit: { name: 'chat_bridge', version: 1 }, global: null, tables }, null, 2)}\n`)
+  return dir
 }
 
 /**

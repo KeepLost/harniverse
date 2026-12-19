@@ -1,12 +1,14 @@
 /**
  * Real Loader composition: the real web server, authentication provider,
- * credentials, storage domain, adapter registry, Telegram provider, and the
- * manager, with the real embedded bridge and its real HTTP client. Only the
- * Telegram Bot API and the business endpoints behind `/api` are scripted. A
- * model round trip needs the whole agent stack and belongs to the web e2e.
+ * credentials, storage domain, adapter registry, Telegram provider, session
+ * store, and the manager, with the real embedded bridge and its real HTTP
+ * client. Only the Telegram Bot API and the business endpoints behind `/api`
+ * are scripted; the `chatBots` Remote itself is the real manager. A model
+ * round trip needs the whole agent stack and belongs to the web e2e.
  */
 
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { createPrivateKey, sign } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -14,15 +16,22 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
+import { authenticationGrantId } from '@deepseek-ai/dsh-authentication'
+import type { AuthenticationAccessToken } from '@deepseek-ai/dsh-authentication'
 import AuthenticationLocal, { listAuthenticationGrants } from '@deepseek-ai/dsh-authentication-local'
 import ChatAdapters from '@deepseek-ai/dsh-chat-adapter'
 import * as Telegram from '@deepseek-ai/dsh-chat-adapter-telegram'
 import CredentialsLocal from '@deepseek-ai/dsh-credentials-local'
+import type {} from '@deepseek-ai/dsh-llm'
 import WebServer from '@deepseek-ai/dsh-host-webserver'
+import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import type { UserMessage } from '@deepseek-ai/dsh-session'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import Storage from '@deepseek-ai/dsh-storage'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
 import * as StorageJson from '@deepseek-ai/dsh-storage-json'
 import ChatManager from '../src/index.ts'
+import { embeddedOrigin } from '../src/origin.ts'
 import { ScriptedBotApi } from './fixtures/bot-api.ts'
 import { carrier, carrierCalls } from './fixtures/carrier.ts'
 import { seedOwner } from './fixtures/owner.ts'
@@ -72,6 +81,7 @@ async function load(options: { seedOwner?: boolean; reuseRoot?: boolean } = {}):
     "- name: '@deepseek-ai/dsh-storage-domain'",
     '  config:',
     '    backend: json',
+    "- name: '@deepseek-ai/dsh-session'",
     "- name: '@deepseek-ai/dsh-chat-adapter'",
     "- name: '@deepseek-ai/dsh-chat-adapter-telegram'",
     '  config:',
@@ -94,6 +104,7 @@ async function load(options: { seedOwner?: boolean; reuseRoot?: boolean } = {}):
     ['@deepseek-ai/dsh-storage', Storage],
     ['@deepseek-ai/dsh-storage-json', StorageJson],
     ['@deepseek-ai/dsh-storage-domain', StorageDomain],
+    ['@deepseek-ai/dsh-session', SessionStore],
     ['@deepseek-ai/dsh-chat-adapter', ChatAdapters],
     ['@deepseek-ai/dsh-chat-adapter-telegram', Telegram],
     ['@deepseek-ai/dsh-chat-manager', ChatManager],
@@ -131,8 +142,33 @@ function privateText(updateId: number, text: string): unknown {
 
 const signal = (): AbortSignal => new AbortController().signal
 
+/** A real Access Token for the embedded bridge's Grant: a challenge signed with the provisioned key, exchanged by the real provider. */
+async function bridgeToken(ctx: Context, grantId: string): Promise<AuthenticationAccessToken> {
+  const signing = (await ctx.credentials.resolve('DSH_CHAT_BRIDGE_SIGNING' as never))!.value
+  const challenge = await ctx.authentication.createChallenge(authenticationGrantId(grantId), 'access-token')
+  if (challenge.kind === 'rejected') throw new Error(`the challenge for the bridge Grant was rejected: ${challenge.reason}`)
+  const signature = sign('sha256', Buffer.from(challenge.value.payload), {
+    key: createPrivateKey({ key: Buffer.from(signing, 'base64url'), format: 'der', type: 'pkcs8' }), dsaEncoding: 'ieee-p1363',
+  }).toString('base64url')
+  const token = await ctx.authentication.exchangeAccessToken({ challengeId: challenge.value.id, signature })
+  if (token.kind === 'rejected') throw new Error(`the Access Token for the bridge Grant was rejected: ${token.reason}`)
+  return token.value
+}
+
+/** Call one `chatBots` Remote the way the bridge's client does: `POST /api/<endpoint>` with `{ args }` and a Bearer token. */
+async function callRemote(
+  ctx: Context, token: string, method: string, args: unknown,
+): Promise<{ ok: boolean; value?: unknown; error?: unknown }> {
+  const response = await fetch(`${embeddedOrigin(ctx.webServer)}/api/chatBots/${method}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    body: JSON.stringify({ type: 'client-request', rpcId: 'rpc-remote', method: `chatBots/${method}`, payload: { args } }),
+  })
+  return ((await response.json()) as { result: { ok: boolean; value?: unknown; error?: unknown } }).result
+}
+
 describe('real Loader composition', () => {
-  it('adds a Telegram bot, brings it online, pairs an owner, and relays the owner\'s first prompt through the real bridge and HTTP client', async () => {
+  it('adds a Telegram bot, brings it online, binds an owner over the real HTTP path, and relays the owner\'s first prompt through the real bridge and HTTP client', async () => {
     const telegram = new ScriptedBotApi()
     Telegram.internals.fetch = telegram.fetch
     const { ctx, home } = await load()
@@ -170,21 +206,34 @@ describe('real Loader composition', () => {
     const workspace = join(home, 'owner-workspace')
     await manager.updateBot({ id: bot.id, settings: { workspace, agentProfile: 'bot-profile' } })
 
-    // issueOwnerCode → a scripted /pair update binds the owner.
+    // The owner is bound the way the bridge binds one: `chatBots/redeemOwnerCode` over the real web server,
+    // authenticated as the provisioned Grant, and admitted by the real manager.
     const { code, expiresAt } = await manager.issueOwnerCode()
     expect(code).toMatch(/^[0-9A-Z]{5}-[0-9A-Z]{5}$/u)
     expect(expiresAt).toBeGreaterThan(Date.now())
-    telegram.pending(privateText(2001, `/pair ${code}`))
-    await vi.waitFor(async () => { expect((await manager.snapshot()).owners).toHaveLength(1) })
-    expect((await manager.snapshot()).owners[0]).toMatchObject({ key: 'telegram:1001', platform: 'telegram', userId: '1001', displayName: 'Dana' })
-    await vi.waitFor(() => { expect(telegram.of('sendMessage').at(-1)?.payload.text).toContain('Paired as owner') })
+    const token = (await bridgeToken(ctx, grants[0]!.id)).value
+    expect(await callRemote(ctx, token, 'redeemOwnerCode', { input: { code: 'AAAAA-AAAAA', platform: 'telegram', userId: '1001' } }))
+      .toMatchObject({ ok: false, error: { code: 'invalid-code' } })
+    const redeemed = await callRemote(ctx, token, 'redeemOwnerCode', {
+      input: { code, platform: 'telegram', userId: '1001', displayName: 'Dana' },
+    })
+    expect(redeemed).toMatchObject({
+      ok: true, value: { binding: { key: 'telegram:1001', platform: 'telegram', userId: '1001', displayName: 'Dana' } },
+    })
+    const [owner] = (await manager.snapshot()).owners
+    expect(owner).toMatchObject({ key: 'telegram:1001', platform: 'telegram', userId: '1001', displayName: 'Dana' })
+    expect(await callRemote(ctx, token, 'snapshot', {})).toMatchObject({ ok: true, value: { owners: [owner] } })
 
-    // An owner message creates a session and is accepted as a prompt over real HTTP, authenticated by the provisioned Grant.
+    // An owner message creates a session and is accepted as a prompt over real HTTP, authenticated by the provisioned
+    // Grant, and it declares the bot origin.
     telegram.pending(privateText(2002, 'hello from telegram'))
     await vi.waitFor(() => { expect(carrierCalls.map(call => call.method)).toContain('session.prompt') })
     const create = carrierCalls.find(call => call.method === 'session.create')
     expect(create?.payload).toMatchObject({ cwd: workspace, agentProfile: 'bot-profile' })
-    expect(carrierCalls.find(call => call.method === 'session.prompt')?.payload).toMatchObject({ sessionId: create?.payload.sessionId })
+    expect(carrierCalls.find(call => call.method === 'session.prompt')?.payload).toMatchObject({
+      sessionId: create?.payload.sessionId,
+      origin: { channel: 'bot', platform: 'telegram', platformUserId: '1001' },
+    })
 
     // Unpairing the owner removes the binding.
     expect(await manager.unpairOwner({ key: 'telegram:1001' })).toBe(true)
@@ -229,5 +278,49 @@ describe('real Loader composition', () => {
     expect((await second.ctx.chatManager.snapshot()).bots.map(entry => entry.id)).toEqual([bot.id])
     expect(await listAuthenticationGrants({ dshHome: second.home }).then(grants => grants.filter(candidate => candidate.name.startsWith('chat-bridge')).map(candidate => candidate.id))).toEqual([grant!.id])
     expect(await second.ctx.credentials.resolve('DSH_CHAT_BRIDGE_GRANT_ID' as never)).toMatchObject({ value: grant!.id })
+  }, 30_000)
+
+  it('keeps a binding across a restart with no bridge, and names the bot sender in what the model derives for the bot workspace', async () => {
+    const telegram = new ScriptedBotApi()
+    Telegram.internals.fetch = telegram.fetch
+    const first = await load()
+    const manager = first.ctx.chatManager
+    const bot = await manager.addBot({ platform: 'telegram', values: { token: TOKEN } }, signal())
+    const workspace = join(first.home, 'owner-workspace')
+    await mkdir(workspace)
+    await manager.updateBot({ id: bot.id, settings: { workspace } })
+    const redeemed = await manager.redeemOwnerCode({
+      code: (await manager.issueOwnerCode()).code, platform: 'telegram', userId: '1001', displayName: 'Dana',
+    })
+    await manager.updateBot({ id: bot.id, enabled: false })
+    await first.ctx.fiber.dispose()
+    context = undefined
+
+    // A second Host over the same home lists the binding with no bridge running.
+    const second = await load({ seedOwner: false, reuseRoot: true })
+    expect((await second.ctx.chatManager.snapshot()).owners).toEqual([redeemed.binding])
+    expect((await second.ctx.chatManager.snapshot()).bridge).toBe('stopped')
+
+    // The embedded bridge's Grant, authenticated by the real provider, declares the bot origin of a session that
+    // runs in the bot's default workspace; the logged prompt then names its sender in the derived request.
+    const grantId = (await second.ctx.credentials.resolve('DSH_CHAT_BRIDGE_GRANT_ID' as never))!.value
+    const principal = (await bridgeToken(second.ctx, grantId)).principal
+    const declared = { channel: 'bot', platform: 'telegram', platformUserId: '1001' } as const
+    const ask = (sessionId: SessionId) => second.ctx.waterfall('llm/prompt-origin', { principal, sessionId, origin: declared }, () => Promise.resolve(undefined))
+    const inBotWorkspace = second.ctx.sessions.create(SessionId('session-bot'), { meta: { cwd: workspace } })
+    const visible = await ask(inBotWorkspace.id)
+    if (visible === undefined) throw new Error('the bridge Grant may not declare a bot origin')
+    expect(visible).toEqual({ ...declared, modelVisible: true })
+    inBotWorkspace.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'hello from telegram' }], source: { kind: 'user', origin: visible },
+    }), { surfaceOp: 'append' })
+    const [derived, ...rest] = inBotWorkspace.deriveMessages() as [UserMessage, ...UserMessage[]]
+    expect(rest).toEqual([])
+    expect(derived.content).toEqual([{ type: 'text', text: '[User 1001 from Telegram]\nhello from telegram' }])
+    expect((inBotWorkspace.eventAt(0)!.data as UserMessage).content).toEqual([{ type: 'text', text: 'hello from telegram' }])
+
+    // The same sender in a session of another workspace stays unnamed.
+    const elsewhere = second.ctx.sessions.create(SessionId('session-elsewhere'), { meta: { cwd: first.home } })
+    expect(await ask(elsewhere.id)).toEqual(declared)
   }, 30_000)
 })

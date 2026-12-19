@@ -44,7 +44,7 @@ overrides:
 
 patchedDependencies:
   '@botiverse/oar@0.67.0': 65de2ca1966421e30893d8d4fed6a3d88e4247e131e7575fe791246e594538d6
-  '@earendil-works/pi-ai@0.87.1': 11e1898e67dd11192334e92cdd6f3bb89882af63c9af019e3e8f2ee5470969a2
+  '@earendil-works/pi-ai@0.87.1': fc4c21b6262cffbf370c34de066b3411856f59e23771549affda374e36d75e43
   '@tanstack/virtual-core@3.17.7': a9f83c73c166c7c4d223f99819fdfb7b1a45c3fe766796d2ff667cb31df03f86
   node-pty@1.1.0: bc10e7a69abe47a94dcb3c4d7f7b3204fb18842daf1a925455fb5c3b657d0eae
   openai@6.40.0: 9e555ed9da2a542c987a2fac58efdb532b36575b5876799fef4961eba03f9c37
@@ -2905,6 +2905,9 @@ importers:
       '@deepseek-ai/cordis-plugin-loader':
         specifier: workspace:^
         version: link:../../../vendor/loader
+      '@deepseek-ai/dsh-agent-loop':
+        specifier: workspace:^
+        version: link:../../core/agent-loop
       '@deepseek-ai/dsh-authentication':
         specifier: workspace:^
         version: link:../../auth/authentication
@@ -2926,6 +2929,9 @@ importers:
       '@deepseek-ai/dsh-chat-harniverse-client':
         specifier: workspace:^
         version: link:../chat-harniverse-client
+      '@deepseek-ai/dsh-compaction-image-offload':
+        specifier: workspace:^
+        version: link:../../compaction/compaction-image-offload
       '@deepseek-ai/dsh-credentials':
         specifier: workspace:^
         version: link:../../credentials/credentials
@@ -2941,6 +2947,12 @@ importers:
       '@deepseek-ai/dsh-invariants':
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:^
+        version: link:../../llm/llm
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:^
+        version: link:../../core/session
       '@deepseek-ai/dsh-storage':
         specifier: workspace:^
         version: link:../../storage/storage
@@ -9152,7 +9164,7 @@ importers:
         version: link:../../../vendor/schemastery
       '@earendil-works/pi-ai':
         specifier: ^0.87.1
-        version: 0.87.1(patch_hash=11e1898e67dd11192334e92cdd6f3bb89882af63c9af019e3e8f2ee5470969a2)(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(ws@8.23.1)(zod@4.6.7)
+        version: 0.87.1(patch_hash=fc4c21b6262cffbf370c34de066b3411856f59e23771549affda374e36d75e43)(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(ws@8.23.1)(zod@4.6.7)
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:^
@@ -22314,7 +22326,7 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-ai@0.87.1(patch_hash=11e1898e67dd11192334e92cdd6f3bb89882af63c9af019e3e8f2ee5470969a2)(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(ws@8.23.1)(zod@4.6.7)':
+  '@earendil-works/pi-ai@0.87.1(patch_hash=fc4c21b6262cffbf370c34de066b3411856f59e23771549affda374e36d75e43)(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(ws@8.23.1)(zod@4.6.7)':
     dependencies:
       '@anthropic-ai/sdk': 0.124.0(zod@4.6.7)
       '@aws-sdk/client-bedrock-runtime': 3.1127.0

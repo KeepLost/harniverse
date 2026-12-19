@@ -69,4 +69,4 @@ None; the adapter performs no model request.
 - Voice, video, stickers, locations, reactions, and polls are not consumed.
 - Only one update at a time is delivered to the bridge; a slow handler delays later updates of other chats.
 - Webhook delivery is not implemented; polling requires that no other process polls the same bot.
-- Group mentions reach the bot only as far as the bot's privacy mode allows; disable privacy mode or use commands and replies in groups.
+- Group mentions reach the bot only as far as the bot's privacy mode allows. The bridge admits private chats only, so a group message is dropped either way.

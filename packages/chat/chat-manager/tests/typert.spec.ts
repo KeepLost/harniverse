@@ -44,11 +44,26 @@ it('generates the chatBots contract with its capabilities and schemas that admit
     const { TYPERT_REMOTE } = loaded
     const methods = new Map(TYPERT_REMOTE.descriptors.map(descriptor => [descriptor.method, descriptor]))
 
-    expect([...methods.keys()].sort()).toEqual(['addBot', 'checkBot', 'issueOwnerCode', 'removeBot', 'retryBot', 'snapshot', 'unpairOwner', 'updateBot'])
+    expect([...methods.keys()].sort()).toEqual([
+      'addBot', 'checkBot', 'issueOwnerCode', 'redeemOwnerCode', 'removeBot', 'retryBot', 'snapshot', 'unpairOwner', 'updateBot',
+    ])
     expect(TYPERT_REMOTE.descriptors.every(descriptor => descriptor.namespace === 'chatBots')).toBe(true)
     for (const [method, descriptor] of methods) {
-      expect(descriptor.requiredCapability, method).toBe(method === 'snapshot' ? 'harniverse.observe' : 'harniverse.administer')
+      expect(descriptor.requiredCapability, method).toBe(method === 'snapshot' ? 'harniverse.observe'
+        : method === 'redeemOwnerCode' ? 'harniverse.operate'
+          : 'harniverse.administer')
     }
+
+    const redeem = methods.get('redeemOwnerCode')!.parameters[0]!.codec.schema
+    expect(redeem.safeParse({ code: 'ABCDE-FGHJK', platform: 'telegram', userId: '123456789', displayName: 'Dana' }).success).toBe(true)
+    expect(redeem.safeParse({ code: 'ABCDE-FGHJK', platform: 'telegram', userId: '123456789' }).success).toBe(true)
+    expect(redeem.safeParse({ code: 'ABCDE-FGHJK', platform: 'telegram' }).success).toBe(false)
+    expect(redeem.safeParse({ code: 1, platform: 'telegram', userId: '123456789' }).success).toBe(false)
+    const redeemed = methods.get('redeemOwnerCode')!.result.schema
+    const binding = { key: 'telegram:123456789', platform: 'telegram', userId: '123456789', pairedAt: 1 }
+    expect(redeemed.safeParse({ binding }).success).toBe(true)
+    expect(redeemed.safeParse({ binding: { ...binding, key: 1 } }).success).toBe(false)
+    expect(redeemed.safeParse(binding).success).toBe(false)
 
     const add = methods.get('addBot')!.parameters[0]!.codec.schema
     expect(add.safeParse({ platform: 'telegram', values: { token: 'x' } }).success).toBe(true)

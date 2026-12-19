@@ -20,7 +20,7 @@ OpenAI Responses 推理链的无状态回放只是 pi-ai 内部 `thinkingSignatu
 
 请求侧，`piStreamOptions` 在 OpenAI Responses 上随任何选定的推理强度一并发送 `reasoningSummary: 'auto'`：pi-ai 只有在存在 summary 选项时才发出 `reasoning.summary` 与 `reasoning.encrypted_content` include，而这个 include 正是推理链在该路由无状态回放的关键。未选择强度的模型保持现有的显式关闭思考分发。
 
-路由降级现在对模型可见：当较早的 assistant 轮次携带无法在当前路由回放的推理内容 —— 没有存储回放元数据，或提供方／模型不同 —— `toPiContext` 会在请求历史末尾追加恰好一条 `<system-reminder>` 提示，说明只有已记录的推理文本存留。该提示由已记录的消息来源确定性推导，请求仍可从 Session 日志重建；适配器的 logger 警告保留给运维方。
+路由降级现在对模型可见：当较早的 assistant 轮次携带无法在当前路由回放的推理内容 —— 没有存储回放元数据，或提供方／模型不同 —— `toPiContext` 会在请求历史末尾追加恰好一条 `<system-reminder>` 提示，说明只有已记录的推理文本存留。该提示由已记录的消息来源确定性推导，请求仍可从 Session 日志重建；适配器的 logger 警告保留给运维方。追加提示的同时，丢弃也经 `GenerateOptions.onReasoningDrop` 得到报告；持久的 `llm/reasoning-drop` 记录以及提供方报告移除之后告知的说明，归[推理链丢弃可见性](2026-12-19-reasoning-drop-visibility.md)所有。
 
 UI 通过 `AssistantBlock` 与 trajectory 记录投影 `summary`：推理区块全部为摘要的轮次，其折叠区标签显示 "Reasoning summary" 而非 "Thinking"。导出保留密文，因为持久区块携带它。
 

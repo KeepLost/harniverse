@@ -5,7 +5,7 @@ import type {
   ToolCallBlock,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import type {
-  TrajectoryConversationViewNode, TrajectoryRequestHeaderState,
+  TrajectoryConversationViewNode, TrajectoryReasoningDrop, TrajectoryRequestHeaderState,
   TrajectorySnapshot,
 } from './trajectory-contract.ts'
 
@@ -18,6 +18,7 @@ export const EMPTY_TRAJECTORY_SNAPSHOT: TrajectorySnapshot = {
   eventNodes: EMPTY_LIST,
   eventLocations: new Map(),
   requests: EMPTY_LIST,
+  reasoningDrops: EMPTY_LIST,
   callSchemas: new Map(),
   partial: null,
   runningCalls: EMPTY_LIST,
@@ -182,6 +183,7 @@ export class TrajectorySnapshotBuilder implements ConversationViewBuilder<
     const finalized: ConversationNode[] = []
     const eventLocations = new Map<number, TrajectoryConversationViewNode['location']>()
     const requests: RequestView[] = []
+    const reasoningDrops: TrajectoryReasoningDrop[] = []
     const boundaries: { seq: number; time: number }[] = []
     const turnEndings: { turn: number; time: number; error?: string }[] = []
     const callSchemas = new Map<string, ToolSchema>()
@@ -215,6 +217,7 @@ export class TrajectorySnapshotBuilder implements ConversationViewBuilder<
           requests.push(applyHeader(data.request, header, includeChange))
           if (includeChange) consumedPromptChanges.add(header.seq)
         }
+        if (data.reasoningDrops !== undefined) reasoningDrops.push(...data.reasoningDrops)
         continue
       }
       if (data.kind === 'tool') {
@@ -251,11 +254,13 @@ export class TrajectorySnapshotBuilder implements ConversationViewBuilder<
     interruptCompactions(requests, boundaries)
     applyTurnErrors(requests, turnEndings)
     finalized.sort((left, right) => left.seq - right.seq)
+    reasoningDrops.sort((left, right) => left.seq - right.seq)
     const eventNodes = finalized
     return {
       eventNodes,
       eventLocations,
       requests,
+      reasoningDrops,
       callSchemas,
       partial,
       runningCalls,

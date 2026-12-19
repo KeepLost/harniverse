@@ -31,7 +31,7 @@ agent（智能体）的唯一具体实现插件和循环驱动器。其包内部
 
 ### 不变量配套入口
 
-可选的 `@deepseek-ai/dsh-agent-loop/invariant` 配套入口会向 `ctx.invariants` 注册请求重建。循环会把每个确切的冻结请求记录在 `dsh-llm` 拥有的进程本地身份集合中；随后，配套入口要求存在实时会话，并根据日志独立重建消息边界和折叠后的请求 header。即使调用方冻结直接的一次性调用，或为其附加会话 id，这类调用仍不属于该约定。
+可选的 `@deepseek-ai/dsh-agent-loop/invariant` 配套入口会向 `ctx.invariants` 注册请求重建。循环会把每个确切的冻结请求记录在 `dsh-llm` 拥有的进程本地身份集合中；随后，配套入口要求存在实时会话，并根据日志独立重建消息边界和折叠后的请求 header。重建的消息边界是 `modelRequestMessages(events, history)`——派生历史，加上日志还欠一条时位于末尾的提供方丢弃说明——因此遗漏了应带的说明、重复已退场的说明或携带凭空捏造的说明的请求都会被判定为偏离。即使调用方冻结直接的一次性调用，或为其附加会话 id，这类调用仍不属于该约定。
 
 ### 配置（Schemastery）
 
@@ -70,6 +70,8 @@ interface Config {
 
 在 `agent/request` 返回提供方／模型调用配置后，循环会调用 `ctx.llm.prepareCall()`，在活跃轮次信号的控制下校验由适配器负责的字段，并填入配置的推理（reasoning）强度和输出 token 默认值。准备完成的调用会在这次异步解析、`request/header` 日志记录和最终分派期间保留同一项确切的适配器注册，因此 HMR（热模块替换）不会把某个适配器的能力解析结果与另一适配器的请求混用。请求 header 会记录生效配置以及哪些字段来自适配器。下一次 waterfall（瀑布式事件）前，循环会从提议中移除这些带标记字段，使当前精确路由重新填入自身默认值；未带标记的显式设置会跨步骤和路由变化保留。没有已注册适配器的路由会保留原定配置，使 `llm/stream` 监听器可以接管并短路该请求；最终分派仍会以 `NO_ADAPTER` 拒绝未得到处理的路由。新循环实例在恢复时会遵循同一套适配器默认值标记规则。
 
+loop 构建的每个请求都携带 `onReasoningDrop`，因此适配器报告的每次推理链丢弃都会立即作为仅写日志的 `llm/reasoning-drop` 事件追加到当前开放的步骤内，并在适配器的 `LlmReasoningDrop` 之上加上 `turn`、`step` 以及请求的 `provider` 与 `model`。该事件绝不进入 surface。请求的消息即 `modelRequestMessages(events, history)`：派生历史，加上——当日志还欠模型一条提供方丢弃说明时——位于末尾的这条说明。只有当一次提供方丢弃（`origin: 'provider'`）记录在上一次已分发请求组装所依据的日志快照之后，日志才欠这条说明——该快照即最后一条 `llm/wire-attempt` 的 `historyCutSeq`；因此一个请求携带过说明，当且仅当 `drop.seq <= historyCutSeq`，与丢弃记录和 wire attempt 在日志中的先后顺序无关。没有历史截点的 wire attempt 是从空日志组装的，因此任何丢弃都在它之后。路由丢弃绝不触发说明，因为适配器自己的降级提示已经在请求内解释了它；提供方报告的每次移除都会被告知，`turn_boundary` 的也不例外。多次尚未告知的丢弃合并为一条说明，它至多点名 8 个互不相同的原因码，每个至多 64 个字符。说明在每次构建时从日志派生，绝不作为消息写入日志，因此每个请求都可重建。
+
 插件失败会结束当前轮次，而不是结束循环。最终适配器选择、分发与迭代失败会以终止错误或中止结束的形式由 `ctx.llm` 传来，并进入 `agent/request-error`；middleware、结果处理、工具及其他扩展失败仍会抛出并直接关闭轮次。恢复逻辑会接收请求坐标、不可变的提供方事实、准备完成的适配器注册所捕获的不可变重试策略以及轮次信号；middleware 接管未准备路由时，该策略缺失。处理失败的监听器返回 `{ kind: 'retry' }`；未被处理的失败是终态。AgentLoop 为当前准入操作或轮次拥有一个取消信号。有效的 `cancel(cause)` 在未设置 `keepInbox` 时清除待处理工作，并以协作方式中止该信号；空闲取消是空操作。abort 触发后、活动收敛到空闲前到达的唤醒输入会被锁存（`wakeRequested`），并在 driver 自身的收敛边界重放，无需再发一条唤醒 send 即可执行；`disposed` 取消从不锁存，而 agent 已处于空闲时发送的唤醒总是打开自己的 turn 边界（即使消息已被清除，状态也会显示瞬态 `idle → running → idle` 对）。持久 `turn/end` 为 `user` 和 `parent` 记录 `aborted`，dispose 则记录 `disposed`；循环只复制声明的 cause 字段，而不直接记录调用方的对象——传输层可能扩展该对象（Node 的 fetch 会在其上赋值一个 `stack`），复制保证轮次结尾始终可以落盘。未分发的模型工具调用会收到合成的 `tool/call` 与 `ABORTED_BEFORE_DISPATCH` 结果对。取消原因只影响报告方式，不影响如何处理在取消后完成终结的结果上下文。dispose 会在取消前关闭准入，并等待忽略信号的工作完成，随后再撤销 scope、执行最终 Session flush 并从注册表移除。[显式取消决策](../../../.agents/notes/implemented/architecture/2026-07-16-explicit-turn-cancellation.md)与[取消收敛窗口唤醒锁存](../../../.agents/notes/implemented/bug-fix/2026-08-07-cancel-convergence-wake-latch.md)规定生命周期与竞态约定。
 
 在步骤内，独占调用形成屏障；并行安全调用使用有界滚动池，并在启动前重新分类。只有分发和调用主体的执行会发生重叠。策略、持久结果和结果上下文仍保持模型顺序。中止会阻止启动新的调用，等待已启动调用的结果处理完毕，并保留其完成终结后的结果上下文，不区分取消原因。内部调度器故障会停止新的分发，等待已启动的分发；随后所属步骤为未应答的调用记录保守的恢复结果（已记录但无结果的调用为 `TOOL_OUTCOME_UNKNOWN`，从未记录的请求为 `TOOL_NOT_STARTED`），再到达轮次错误边界。
@@ -105,7 +107,7 @@ interface Config {
 
 #### 模型看到的内容
 
-已接纳的 user 消息、assistant 消息、工具调用与结果、注入上下文和 steering（中途引导）都会记录，并在后续步骤中发送。原始流分片、生命周期边界和其他仅写入日志的事件会被排除。
+已接纳的 user 消息、assistant 消息、工具调用与结果、注入上下文和 steering（中途引导）都会记录，并在后续步骤中发送。原始流分片、生命周期边界和其他仅写入日志的事件会被排除。仅写日志的 `llm/reasoning-drop` 事件不添加消息；由它引起的提供方丢弃说明是派生的而非记录的，见下方独立条目。
 
 #### Token 影响
 
@@ -135,6 +137,28 @@ System notice, not a user message: your previous reply was cut off at the output
 
 提示追加在对话末尾；它之前的前缀仍可复用。
 
+### 提供方丢弃说明
+
+#### 模型看到的内容
+
+提供方报告它移除了较早的推理链之后，循环构建的下一次请求以一条 `user` 角色消息结尾，其 source 为 `{ kind: 'plugin', plugin: '@deepseek-ai/dsh-agent-loop', form: 'system-injection' }`，标识为 `reasoning-drop-note-<它所告知的最后一次丢弃的 seq>`。说明写出被移除推理链的数量，以及至多八个互不相同的原因码，每个截断到 64 个字符；提供方未点名任何原因时省略原因子句，多次尚未告知的丢弃合并为这一条说明。说明不写入日志，只搭载一个请求。它针对两次移除、两个原因的文本：
+
+##### 说明模板
+
+```markdown
+<system-reminder>
+The model provider has removed 2 earlier reasoning chains from this conversation (reasons: model_mismatch, turn_boundary). Only the reasoning text above survives; treat it as an incomplete record and do not assume the reasoning behind earlier decisions is fully preserved.
+</system-reminder>
+```
+
+#### Token 影响
+
+说明的短文本每次被报告的移除只消耗一次：它搭载丢弃之后构建的那一个请求，从不被记录，因此不会重发。
+
+#### KV Cache 影响
+
+说明追加在对话末尾，它之前的前缀仍可复用。由于它不写入日志，它之后的请求不再携带它；其 token 只付费一次，其他内容不变。
+
 ### 取消后未分发的调用
 
 #### 模型看到的内容
@@ -155,3 +179,5 @@ System notice, not a user message: your previous reply was cut off at the output
 - **配置 label 默认对应新会话**：省略 `sessionId` 时，每次启动都会创建新的 `${id}-session-<uuid>`；如需确切的恢复或创建行为，必须显式提供稳定的 `sessionId`，而 `resumeSessionId` 要求已有持久化历史。
 - **配置 agent 没有逐 agent persona 字段或 setup 钩子**：它们使用部署 persona；只有编程式 `ctx.agents.create()` / `resume()` 工厂选项支持带作用域的 persona／工具组合。
 - **没有内置轮次预算**：工具调用或 steering 会让当前轮次继续；限制失控轮次的策略必须从既有生命周期扩展点（如 `agent/turn-stopping`）执行取消。输出上限续写预算只约束连续被截断的回复。
+- **已分发的请求会让提供方丢弃说明退场，无论模型是否读到它**：提供方丢弃之后组装的第一个请求携带说明，该请求的 `llm/wire-attempt` 即结清这笔欠账；若该请求随后在线上失败，说明不会重复，这次移除便无人告知。
+- **提供方报告的每次移除都会告知，预期内的也不例外**：每轮都移除较早轮次推理（`turn_boundary`）的提供方，之后的每个请求都带一条说明，每条都消耗自身文本；没有针对部署视为例行的那类移除的过滤。

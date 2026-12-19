@@ -92,7 +92,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 }[T]
 ```
 
-来源：[`packages/core/session/src/types.ts:398`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:405`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:434`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:466`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:417`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:424`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:453`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:485`](../packages/core/session/src/types.ts)
 
 ## 事件
 
@@ -214,7 +214,7 @@ Source: [`packages/acp/agent-acp/src/session.ts:65`](../packages/acp/agent-acp/s
 
 类型：[CallId](subsystems/core.md)
 
-来源：[`packages/interaction/user-approval/src/index.ts:44`](../packages/interaction/user-approval/src/index.ts)
+来源：[`packages/interaction/user-approval/src/index.ts:47`](../packages/interaction/user-approval/src/index.ts)
 
 <a id="approvaldecided--log-only"></a>
 
@@ -234,7 +234,7 @@ Source: [`packages/acp/agent-acp/src/session.ts:65`](../packages/acp/agent-acp/s
 }
 ```
 
-来源：[`packages/interaction/user-approval/src/index.ts:55`](../packages/interaction/user-approval/src/index.ts)
+来源：[`packages/interaction/user-approval/src/index.ts:60`](../packages/interaction/user-approval/src/index.ts)
 
 <a id="approvalpolicy--log-only"></a>
 
@@ -256,7 +256,7 @@ Source: [`packages/acp/agent-acp/src/session.ts:65`](../packages/acp/agent-acp/s
 }
 ```
 
-来源：[`packages/interaction/user-approval/src/index.ts:67`](../packages/interaction/user-approval/src/index.ts)
+来源：[`packages/interaction/user-approval/src/index.ts:73`](../packages/interaction/user-approval/src/index.ts)
 
 ### `assistant/*`
 
@@ -271,7 +271,7 @@ Source: [`packages/acp/agent-acp/src/session.ts:65`](../packages/acp/agent-acp/s
 
 类型：[StreamChunk](subsystems/llm-streaming.md)
 
-来源：[`packages/core/session/src/types.ts:303`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:304`](../packages/core/session/src/types.ts)
 
 <a id="assistantmessage--surface"></a>
 
@@ -296,7 +296,7 @@ Source: [`packages/acp/agent-acp/src/session.ts:65`](../packages/acp/agent-acp/s
 
 类型：[TokenUsage](subsystems/llm-streaming.md)
 
-来源：[`packages/core/session/src/types.ts:310`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:311`](../packages/core/session/src/types.ts)
 
 ### `command/*`
 
@@ -319,7 +319,7 @@ Source: [`packages/acp/agent-acp/src/session.ts:65`](../packages/acp/agent-acp/s
 }
 ```
 
-来源：[`packages/interaction/commands/src/types.ts:95`](../packages/interaction/commands/src/types.ts)
+来源：[`packages/interaction/commands/src/types.ts:113`](../packages/interaction/commands/src/types.ts)
 
 <a id="commandrun--log-only"></a>
 
@@ -339,7 +339,7 @@ Source: [`packages/acp/agent-acp/src/session.ts:65`](../packages/acp/agent-acp/s
 'command/run': { commandId: CommandId; name: string; args?: string; source: CommandSource }
 ```
 
-来源：[`packages/interaction/commands/src/types.ts:88`](../packages/interaction/commands/src/types.ts)
+来源：[`packages/interaction/commands/src/types.ts:106`](../packages/interaction/commands/src/types.ts)
 
 ### `compaction/*`
 
@@ -643,6 +643,22 @@ Source: [`packages/acp/agent-acp/src/session.ts:65`](../packages/acp/agent-acp/s
 
 ### `llm/*`
 
+<a id="llmreasoning-drop--log-only"></a>
+
+#### `llm/reasoning-drop` — log-only
+
+```ts persistence-catalog
+/**
+ * One reasoning-chain drop an adapter reported while serving a request:
+ * the route could not replay earlier reasoning, or the provider removed it
+ * and said so. Log-only: it never becomes history itself, and the note the
+ * next request derives from a provider drop is not logged as a message.
+ */
+'llm/reasoning-drop': LlmReasoningDropEventData
+```
+
+来源：[`packages/core/session/src/types.ts:366`](../packages/core/session/src/types.ts)
+
 <a id="llmretry--log-only"></a>
 
 #### `llm/retry` — log-only
@@ -674,7 +690,7 @@ Source: [`packages/acp/agent-acp/src/session.ts:65`](../packages/acp/agent-acp/s
 'llm/wire-attempt': LlmWireAttemptEventData
 ```
 
-来源：[`packages/core/session/src/types.ts:358`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:359`](../packages/core/session/src/types.ts)
 
 ### `model/*`
 
@@ -760,7 +776,7 @@ Source: [`packages/acp/agent-acp/src/session.ts:65`](../packages/acp/agent-acp/s
 'request/context': RequestContext
 ```
 
-来源：[`packages/core/session/src/types.ts:356`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:357`](../packages/core/session/src/types.ts)
 
 <a id="requestheader--log-only"></a>
 
@@ -774,7 +790,7 @@ Source: [`packages/acp/agent-acp/src/session.ts:65`](../packages/acp/agent-acp/s
 'request/header': { header: EpochHeader; reason: RequestHeaderReason }
 ```
 
-来源：[`packages/core/session/src/types.ts:351`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:352`](../packages/core/session/src/types.ts)
 
 ### `reset/*`
 
@@ -874,7 +890,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 'session/end-seed': Record<string, never>
 ```
 
-来源：[`packages/core/session/src/types.ts:381`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:389`](../packages/core/session/src/types.ts)
 
 <a id="sessiontitle--log-only"></a>
 
@@ -932,7 +948,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 'step/end': { turn: number; step: number }
 ```
 
-来源：[`packages/core/session/src/types.ts:284`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:285`](../packages/core/session/src/types.ts)
 
 <a id="stepstart--log-only"></a>
 
@@ -943,7 +959,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 'step/start': { turn: number; step: number }
 ```
 
-来源：[`packages/core/session/src/types.ts:282`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:283`](../packages/core/session/src/types.ts)
 
 ### `subagent/*`
 
@@ -990,7 +1006,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 
 类型：[TodoItem](subsystems/session.md)
 
-来源：[`packages/core/session/src/types.ts:346`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:347`](../packages/core/session/src/types.ts)
 
 ### `tool/*`
 
@@ -1009,7 +1025,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 
 类型：[CallId](subsystems/core.md)
 
-来源：[`packages/core/session/src/types.ts:323`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:324`](../packages/core/session/src/types.ts)
 
 <a id="toolcode-dispatch--log-only"></a>
 
@@ -1087,7 +1103,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 }
 ```
 
-来源：[`packages/core/session/src/types.ts:336`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:337`](../packages/core/session/src/types.ts)
 
 ### `tool-workflow/*`
 
@@ -1167,7 +1183,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 
 类型：[TurnEndReason](subsystems/session.md)
 
-来源：[`packages/core/session/src/types.ts:280`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:281`](../packages/core/session/src/types.ts)
 
 <a id="turnstart--log-only"></a>
 
@@ -1183,7 +1199,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 'turn/start': { turn: number }
 ```
 
-来源：[`packages/core/session/src/types.ts:271`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:272`](../packages/core/session/src/types.ts)
 
 ### `user/*`
 
@@ -1203,7 +1219,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 'user/file': { files: readonly FileAttachmentRef[] }
 ```
 
-来源：[`packages/core/session/src/types.ts:301`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:302`](../packages/core/session/src/types.ts)
 
 <a id="usermessage--surface"></a>
 
@@ -1220,7 +1236,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 'user/message': UserMessage
 ```
 
-来源：[`packages/core/session/src/types.ts:292`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:293`](../packages/core/session/src/types.ts)
 
 ### `working-directory/*`
 

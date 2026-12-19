@@ -169,7 +169,6 @@ export const EXISTING_PLUGIN_ENTRY_EXPORTS: Readonly<Record<string, readonly str
   ],
   '@deepseek-ai/dsh-chat-bridge': [
     'COMMAND_TABLE',
-    'DEFAULT_OWNER_CODE_TTL_MS',
     'GRANTABLE_COMMANDS',
     'bridgeDomainSpec',
     'generateCode',

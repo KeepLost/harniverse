@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-19-im-bot-identity-and-prompt-origin.md
+2026-12-19-im-bot-identity-and-prompt-origin.md: 4f3847283d3956fd2ee51e4c95023a92b328a33a
+2026-12-19-im-bot-identity-and-prompt-origin.zh.md: bb27e787c8cc6c0a4a0972cdfddc69a9cc796f92

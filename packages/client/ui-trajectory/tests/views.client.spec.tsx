@@ -30,7 +30,7 @@ import {
 import { createChatStore } from '@deepseek-ai/dsh-client-ui-conversation/src/client/stores.ts'
 import { zh as conversationZh } from '@deepseek-ai/dsh-client-ui-conversation/src/client/locales.ts'
 import { apply as localeApply, inject as localeInject } from '@deepseek-ai/dsh-client-locale/client'
-import { stubSettingsScope } from '@deepseek-ai/dsh-client-test-runtime'
+import { stubSettingsScope, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import type { LocaleKeysOf } from '@deepseek-ai/dsh-client-ui-slots'
 import { zh, type TrajectoryKey } from '../src/client/locales.ts'
 import { apply, inject } from '@deepseek-ai/dsh-client-ui-trajectory/client'
@@ -41,7 +41,9 @@ import {
   TrajectoryView, type TrajectoryViewInjected,
 } from '../src/client/TrajectoryView.tsx'
 import { createTrajectoryDurationStore } from '../src/client/duration-store.ts'
-import type { TrajectorySnapshot } from '../src/client/trajectory-contract.ts'
+import type {
+  TrajectoryReasoningDrop, TrajectorySnapshot,
+} from '../src/client/trajectory-contract.ts'
 import { deriveTrajectoryTimeline } from '../src/client/timeline.ts'
 
 const SID = 's1' as SessionId
@@ -99,6 +101,7 @@ function historySnapshot(
     eventNodes: nodes,
     eventLocations: new Map(),
     requests: [],
+    reasoningDrops: [],
     callSchemas: new Map(),
     partial: null,
     runningCalls: [],
@@ -270,7 +273,7 @@ function mount(slots: SlotRegistry, nodes: ConversationSnapshot['nodes'] = NODES
           loadOlder: trajectory.loadOlder,
           setActualDuration: trajectory.setActualDuration,
           useDuration: bindSnapshotSelector(trajectory.hooks.duration),
-          t: (key: TrajectoryKey) => zh[key],
+          t: makeTranslate(zh),
         }
       })()
       : injected
@@ -464,6 +467,30 @@ describe('tab switching in ConversationRoot', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Request #2 · Compaction' }))
     expect(screen.getByText('Compaction · Between turns')).toBeTruthy()
     expect(view.container.textContent).not.toContain('Turn null')
+  })
+
+  it('shows each reasoning drop of a step in its request inspector, localized', async () => {
+    const nodes = [
+      { kind: 'user', seq: 1, time: 1_000, content: [], source: null },
+      {
+        kind: 'assistant', seq: 4, time: 4_000, turn: 1, step: 1,
+        blocks: [{ kind: 'text', text: 'answered' }],
+      },
+    ] as unknown as ConversationSnapshot['nodes']
+    const drops: TrajectoryReasoningDrop[] = [
+      { seq: 2, turn: 1, step: 1, origin: 'route', count: 1 },
+      { seq: 3, turn: 1, step: 1, origin: 'provider', count: 1, reasons: ['model_mismatch'] },
+      // A step whose request lies outside the window contributes no line.
+      { seq: 9, turn: 2, step: 1, origin: 'route', count: 3 },
+    ]
+    const b = await bench(historySnapshot(nodes, { reasoningDrops: drops }))
+    mount(b.slots, nodes)
+    fireEvent.click(screen.getByRole('tab', { name: 'Trajectory' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Request #1' }))
+
+    expect(screen.getAllByText(zh['request.reasoningDrop'])).toHaveLength(2)
+    expect(screen.getByText('1 段更早的推理链未在此线路上回传（已降级为文本）')).toBeTruthy()
+    expect(screen.getByText('提供方移除了 1 段推理链 (model_mismatch)')).toBeTruthy()
   })
 
   it('activates only the selected standalone compaction section', async () => {

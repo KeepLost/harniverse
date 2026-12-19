@@ -26,9 +26,9 @@ const QUESTION_FIXTURE = fileURLToPath(new URL('./snapshots/question-composer/se
 const TOKENS = Array.from({ length: 220 }, (_, index) => `tok${((index + 1) * 7919 % 99991).toString(36)}`).join(' ')
 const WRITE_PROMPT = `Write a file named notes.txt in the workspace containing exactly this text on one line: ${TOKENS}. Use one bash command with the literal text inline. Then reply with the single word DONE and stop.`
 
+/** The member is configured statically; the owner pairs with a code issued on the Harniverse side. */
 const BRIDGE = {
-  owners: [{ platform: 'fake', userId: OWNER_ID, workspaces: ['work'] }],
-  members: [{ id: 'alice', platform: 'fake', userId: MEMBER_ID, commands: ['new', 'ask', 'stop'], workspaces: ['work'] }],
+  members: [{ id: 'alice', platform: 'fake', userId: MEMBER_ID, commands: ['new', 'ask', 'stop'] }],
 }
 
 /** Every event the Harniverse recorded for `sessionId`, across history pages. */
@@ -44,7 +44,6 @@ async function sessionEvents(world: ChatWorld, sessionId: string): Promise<Array
 
 /** Open a session for the member, then confine it to read-only so the write escalates to an approval. */
 async function readOnlyMemberSession(world: ChatWorld): Promise<string> {
-  await world.say(MEMBER_ID, '/ws work')
   await world.say(MEMBER_ID, '/new')
   await vi.waitFor(() => { expect(world.textsFor(MEMBER_ID).at(-1)).toContain('session') }, { timeout: 20_000 })
   const listed = await world.chat.harniverseClient.call('session.list', {})
@@ -62,6 +61,7 @@ describe.skipIf(MODE === 'record')('chat bridge e2e: a member\'s approval goes t
     expect(fixtureUserPrompts(await readFile(APPROVAL_FIXTURE, 'utf8'))).toEqual([WRITE_PROMPT])
     scaffold = await launchWebScaffold({ authentication: 'grant', replayFixture: APPROVAL_FIXTURE, paceMs: 15 })
     world = await mountChatWorld(scaffold, { bridge: BRIDGE })
+    await world.pairOwner()
   }, 120_000)
 
   afterAll(async () => {
@@ -106,6 +106,7 @@ describe.skipIf(MODE === 'record')('chat bridge e2e: an unanswered approval is r
   beforeAll(async () => {
     scaffold = await launchWebScaffold({ authentication: 'grant', replayFixture: APPROVAL_FIXTURE, paceMs: 15 })
     world = await mountChatWorld(scaffold, { bridge: { ...BRIDGE, approvalTimeoutMs: 1_500 } })
+    await world.pairOwner()
   }, 120_000)
 
   afterAll(async () => {
@@ -138,6 +139,7 @@ describe.skipIf(MODE === 'record')('chat bridge e2e: a question is answered from
     prompt = prompts[0]!
     scaffold = await launchWebScaffold({ authentication: 'grant', replayFixture: QUESTION_FIXTURE, paceMs: 15 })
     world = await mountChatWorld(scaffold, { bridge: BRIDGE })
+    await world.pairOwner()
   }, 120_000)
 
   afterAll(async () => {

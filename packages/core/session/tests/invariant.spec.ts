@@ -3,6 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { createScope, scopeTarget } from '@deepseek-ai/dsh-scope'
 import { createUserMessage, CallId, createMessage, createToolResultMessage, freezeMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionId, TOOL_NOT_STARTED } from '@deepseek-ai/dsh-session'
+import type { LlmReasoningDropEventData } from '@deepseek-ai/dsh-session'
 import * as SessionInvariant from '@deepseek-ai/dsh-session/invariant'
 import InvariantRegistry, { InvariantError } from '@deepseek-ai/dsh-invariants'
 
@@ -150,6 +151,29 @@ describe('session-log invariants', () => {
     expect(() => {
       ctx.emit(scopeTarget(session, undefined), 'session/event', session, wire(session.seq + 1, session.seq + 2))
     }).toThrow(/references event seq 3 or a later event/)
+  })
+
+  it('requires a reasoning drop to name the open step', async () => {
+    const { ctx } = await setup()
+    const session = ctx.sessions.create()
+    const drop = (turn: number, step: number): LlmReasoningDropEventData => ({
+      origin: 'provider',
+      count: 1,
+      reasons: ['model_mismatch'],
+      api: 'mock',
+      turn,
+      step,
+      provider: 'mock',
+      model: 'mock',
+    })
+    session.append('turn/start', { turn: 1 })
+    expect(() => session.append('llm/reasoning-drop', drop(1, 1))).toThrow(/open is turn 1\/step null/)
+    session.append('step/start', { turn: 1, step: 1 })
+    expect(() => session.append('llm/reasoning-drop', drop(1, 2))).toThrow(/open is turn 1\/step 1/)
+    expect(() => session.append('llm/reasoning-drop', drop(1, 1))).not.toThrow()
+    session.append('step/end', { turn: 1, step: 1 })
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    expect(() => session.append('llm/reasoning-drop', drop(1, 1))).toThrow(/open is turn null\/step null/)
   })
 
   it('enforces turn numbering and core execution enclosure', async () => {

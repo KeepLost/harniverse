@@ -237,6 +237,7 @@ export class Session implements SessionFace {
           mode,
           content,
           clientTimeZone: resolvedClientTimeZone(),
+          origin: { channel: 'web' },
         }, signal)).result
       } else if (this.address.mode === 'one-shot') {
         result = {

@@ -1,13 +1,14 @@
 /**
- * One-time pairing codes. A code is ten Crockford base32 characters (50 bits)
- * drawn from the system CSPRNG; only its SHA-256 is stored, and redemption
- * deletes it, so a code works once and only until its expiry.
+ * One-time member pairing codes. A code is ten Crockford base32 characters
+ * (50 bits) drawn from the system CSPRNG; only its SHA-256 is stored, and
+ * redemption deletes it, so a code works once and only until its expiry.
+ * Owner pairing codes belong to the Host and are never stored here.
  * @module @deepseek-ai/dsh-chat-bridge/pairing
  */
 
 import { createHash, randomBytes } from 'node:crypto'
 import type { KvTable } from '@deepseek-ai/dsh-storage-domain'
-import type { CodeRecord } from './state.ts'
+import type { CodeRecord, MemberCodeRecord } from './state.ts'
 
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 
@@ -43,10 +44,10 @@ export function generateCode(): string {
 /**
  * Issue a code and persist its hash.
  * @param table - the `codes` table.
- * @param record - what redeeming the code grants, with its absolute expiry.
+ * @param record - the member the code binds and its absolute expiry.
  * @returns the plaintext code, shown exactly once.
  */
-export async function issueCode(table: KvTable<string, CodeRecord>, record: CodeRecord): Promise<string> {
+export async function issueCode(table: KvTable<string, CodeRecord>, record: MemberCodeRecord): Promise<string> {
   const code = generateCode()
   await table.put(hashCode(code), record)
   return code

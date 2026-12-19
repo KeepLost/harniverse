@@ -9,6 +9,7 @@ import type { AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions/types'
 import type { ApprovalRequestId } from '@deepseek-ai/dsh-user-approval/types'
 import type { AttachmentIdType, ImageAttachmentLimits, ImageAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm/types'
+import type { DurablePromptOrigin, PromptOrigin } from '@deepseek-ai/dsh-llm/message'
 import type { CallId } from '@deepseek-ai/dsh-llm/brand'
 import type { SessionEvent, SessionId, TurnEndReason } from '@deepseek-ai/dsh-session/types'
 // The pure-type outlet: api/ is browser-importable, and the package root's
@@ -55,9 +56,10 @@ declare module '@deepseek-ai/dsh-llm' {
      * (the client uses it to reconcile the optimistically
      * echoed provisional message with the event stream). kind stays `'user'` — the model face
      * carries no transport vocabulary; rpcId and the optional Host-validated browser zone are
-     * durable JSON fields passed back to the client with the event.
-     */
-    'user-rpc': { kind: 'user'; rpcId: RpcId; clientTimeZone?: string }
+     * durable JSON fields passed back to the client with the event. `origin` is the resolved
+     * channel the prompt declared (`llm/prompt-origin`); absent when the caller declared none.
+    */
+    'user-rpc': { kind: 'user'; rpcId: RpcId; clientTimeZone?: string; origin?: DurablePromptOrigin }
   }
 }
 
@@ -545,7 +547,11 @@ export interface SessionsApi {
    * `POST /api/attachment/upload-image`, which the Host verifies against
    * storage instead of re-admitting. Browser callers attach their current IANA
    * zone; the Host validates, canonicalizes, and records it on that exact user
-   * message. Omission remains valid for non-browser callers. Session-backed
+   * message. `origin` declares the channel the prompt entered through; the
+   * `llm/prompt-origin` waterfall decides what is logged, a `bot` origin is
+   * refused with `origin-not-allowed` unless a listener vouches for its
+   * caller, and a malformed origin is rejected like any invalid payload.
+   * Omission of both remains valid for non-browser callers. Session-backed
    * subagents reject with `agent-busy` and use `subagent.prompt`. The response
    * identifies the exact admitted inbox message; slash commands use the
    * separate command API and never enter this method.
@@ -555,6 +561,7 @@ export interface SessionsApi {
     mode: 'queue' | 'steer'
     content: PromptContentPart[]
     clientTimeZone?: string
+    origin?: PromptOrigin
   }>):
   Promise<RpcResponse<PromptReceipt>>
 

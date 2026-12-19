@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/chat/chat-harniverse-client/README.md
-README.md: 60e1f02838224cfada965b63e61be11933fdbe43
-README.zh.md: 64a2adb02a9389c91b0e4dd640098a04c9cf5ce2
+README.md: e3525df08c1f1fc2a35458b2650320bbb49c057c
+README.zh.md: f6bb24294324958bc31a2b4556b8596980c389b5

@@ -7,12 +7,13 @@
  * platform sees is the replayed model's answer streamed back over the real
  * `events.mux` WebSocket. No browser is involved: the bridge is itself a client.
  *
- * Scenarios: one-time owner pairing with unpaired senders ignored, unknown
- * commands refused (including `/permission`), a streamed private reply with a
+ * Scenarios: unpaired senders answered only by `/id` and a wrong or reused
+ * pairing code refused, unknown commands refused (including `/permission`), a
+ * streamed private reply whose logged prompt names the bot origin, with a
  * golden transcript, duplicate deliveries answered once, Grant revocation,
  * `/stop` on a parked turn, and a presented file sent back as a platform file.
  */
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
@@ -65,20 +66,24 @@ describe.skipIf(MODE === 'record')('chat bridge e2e: pairing, streaming, duplica
     await rm(dir, { recursive: true, force: true })
   })
 
-  it('hints once to an unpaired sender and refuses a wrong or reused pairing code', async () => {
-    const { say, texts, ownerCode } = world
+  it('answers an unpaired sender only for /id and refuses a wrong or reused pairing code', async () => {
+    const { say, texts } = world
+    // No pairing hint: plain text from an unpaired sender stays unanswered.
     await say(STRANGER_ID, 'hello?')
-    expect(texts()).toEqual(['Send /pair <code> to join. Ask an owner for a pairing code.'])
     await say(STRANGER_ID, 'anyone there?')
-    expect(texts()).toHaveLength(1)
+    expect(texts()).toEqual([])
+    await say(STRANGER_ID, '/id')
+    expect(texts()).toEqual([`Platform: fake\nUser ID: ${STRANGER_ID}`])
     await say(STRANGER_ID, '/pair WRONGCODE1')
     expect(texts().at(-1)).toBe('That pairing code is not valid or has expired.')
+    const ownerCode = await world.issueOwnerCode()
     await say(OWNER_ID, `/pair ${ownerCode}`)
     expect(texts().at(-1)).toBe('Paired as owner. Send /help for the commands.')
     await say(STRANGER_ID, `/pair ${ownerCode}`)
     expect(texts().at(-1)).toBe('That pairing code is not valid or has expired.')
+    const answered = texts().length
     await say(STRANGER_ID, PROMPT)
-    expect(texts().at(-1)).not.toContain('LIGHTHOUSE')
+    expect(texts()).toHaveLength(answered)
   })
 
   it('refuses unknown commands, never forwarding them, and has no permission command', async () => {
@@ -104,6 +109,11 @@ describe.skipIf(MODE === 'record')('chat bridge e2e: pairing, streaming, duplica
     const history = await chat.harniverseClient.call('session.history', { sessionId: listed.items[0]!.sessionId, afterSeq: 0, maxEvents: 200 })
     const types = history.events.map(entry => entry.event.type)
     expect(types).toContain('user/message')
+    // The logged prompt names the channel it entered through; the sender is the platform user id, never a display name.
+    const prompts = history.events.filter(entry => entry.event.type === 'user/message')
+      .map(entry => (entry.event.data as { source?: { kind?: string; origin?: unknown } }).source)
+    expect(prompts.find(source => source?.kind === 'user')?.origin)
+      .toEqual({ channel: 'bot', platform: 'fake', platformUserId: OWNER_ID })
     expect(types.at(-1)).toBe('turn/end')
     await compareOrRefreshGolden(GOLDEN, finalTranscript(adapter.transcript), MODE)
   })
@@ -149,7 +159,7 @@ describe.skipIf(MODE === 'record')('chat bridge e2e: /stop cancels a parked turn
     dir = scripted.dir
     scaffold = await launchWebScaffold({ authentication: 'grant', replayFixture: FIXTURE, replayOverride: scripted.path })
     world = await mountChatWorld(scaffold)
-    await world.say(OWNER_ID, `/pair ${world.ownerCode}`)
+    await world.pairOwner()
   }, 120_000)
 
   afterAll(async () => {
@@ -182,9 +192,12 @@ describe.skipIf(MODE === 'record')('chat bridge e2e: a presented file comes back
     ])
     dir = scripted.dir
     scaffold = await launchWebScaffold({ authentication: 'grant', replayFixture: FIXTURE, replayOverride: scripted.path, paceMs: 5 })
-    await writeFile(join(scaffold.workspaceCwd, 'report.txt'), 'quarterly numbers\n')
-    // A configured owner may use the `work` alias; the file is presented from that workspace.
-    world = await mountChatWorld(scaffold, { bridge: { owners: [{ platform: 'fake', userId: OWNER_ID, workspaces: ['work'] }] } })
+    // With no bot default workspace and no picked workspace, an owner's session runs under the bridge's own root.
+    const imRoot = join(scaffold.workspaceCwd, 'im')
+    world = await mountChatWorld(scaffold)
+    await world.pairOwner()
+    await mkdir(join(imRoot, 'owner'), { recursive: true })
+    await writeFile(join(imRoot, 'owner', 'report.txt'), 'quarterly numbers\n')
   }, 120_000)
 
   afterAll(async () => {
@@ -195,8 +208,9 @@ describe.skipIf(MODE === 'record')('chat bridge e2e: a presented file comes back
 
   it('sends only a file that lies inside the session workspace', async () => {
     const { adapter, say, texts } = world
-    await say(OWNER_ID, '/ws work')
-    expect(texts().at(-1)).not.toBe('That workspace is not available to you.')
+    // Workspaces are no longer YAML aliases: an owner picks one by its number in the Harniverse list.
+    await say(OWNER_ID, '/ws 99')
+    expect(texts().at(-1)).toBe('Send /ws <n> with a number from /ws.')
     const settled = scaffold.whenTurnSettled()
     await say(OWNER_ID, 'Make the report and present it.')
     await settled

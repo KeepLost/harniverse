@@ -15,6 +15,7 @@ import { FileBadgeList, ImageGallery, type ImageLoader } from '@deepseek-ai/dsh-
 import type { FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { fileBadgeLabels, messageImageLabels } from '../image-labels.ts'
 import { splitFileHandleText } from './file-badges.ts'
+import { botPromptOrigin, type BotPromptOrigin } from './prompt-origin.ts'
 import { CompactionItem } from './CompactionItem.tsx'
 import { ContextInjectionRow } from './ContextInjectionRow.tsx'
 import { MessageIconActions } from './MessageIconActions.tsx'
@@ -236,7 +237,7 @@ function projectUserText(text: string, rules: readonly SentUserTextRule[], inter
 
 /** Right-aligned bubble shared by user and steering rows. */
 function UserStyleBubble({
-  content, files, imageLoader, actions, pending = false, renderImages, t,
+  content, files, imageLoader, actions, pending = false, renderImages, origin, t,
 }: {
   content: readonly unknown[]
   /** Admitted file receipts (event association); absent rows fall back to handle-text recovery. */
@@ -248,6 +249,8 @@ function UserStyleBubble({
   pending?: boolean
   /** Seat-bound gallery renderer for the user-images position; omitted renders the shared gallery directly. */
   renderImages?: ((owner: ChatImagesOwnerProps) => ReactNode) | undefined
+  /** The IM platform a model-visible bot prompt came from; omitted for every other prompt. */
+  origin?: BotPromptOrigin | undefined
   t: ChatViewSlotProps['t']
 }): ReactNode {
   // Handle-text blocks leave the visible text (the badge row is their
@@ -270,6 +273,11 @@ function UserStyleBubble({
   return (
     <div className={css.userRow} data-pending-steering={pending || undefined} data-time-hover-root>
       <div className={css.userStack}>
+        {origin !== undefined && (
+          <span className={css.origin} data-prompt-origin="bot">
+            {t('message.botOrigin', { platform: origin.platform, id: origin.platformUserId })}
+          </span>
+        )}
         <FileBadgeList files={badges} labels={fileBadgeLabels(t)} />
         {gallery}
         {showBubble && <div className={css.bubble}>
@@ -348,6 +356,7 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
       {...data.files !== undefined ? { files: data.files } : {}}
       imageLoader={loadImage}
       renderImages={renderImages}
+      origin={botPromptOrigin(data.source)}
       t={t}
       actions={text => (
         <MessageIconActions

@@ -28,7 +28,9 @@
 |---|---|
 | `web` | `--host`、`--port`、可重复的 `--trusted-host`、`--dangerously-skip-authentication` |
 | `headless` | 任务文本，作为位置参数 |
-| `chat` | `run`（默认）、`init`、`status [--origin <url>]`、`rotate-key` |
+| `chat` | `run`（默认）、`init`、`status [--origin <url>]`、`bindings`、`rotate-key` |
+
+`dsh chat init` 注册桥的 Grant 并写入配置模板；owner 使用在 Harniverse 设置页生成的一次性配对码配对，在私聊中向机器人发送 `/pair <code>`。`dsh chat bindings` 列出 Harniverse 主机记录的 owner 绑定，从不输出密钥、令牌或 Grant。
 
 一次性任务（`dsh --profile headless "run the tests"`）通过核心注册表创建一个全新的持久化 Agent（智能体），提交任务、等待完全停稳并对会话执行 flush，再从其持久化事件区间中推导最后一个非空 assistant 文本与最终 `turn/end` 原因。它在 stdout 打印文本，并在原因为 `completed` 时以 0 退出，否则以 1 退出。没有任务的调用是该应用的用法错误。随附 headless profile 不挂载 ApiProxy、Host、HTTP 服务器、Web 运行时或浏览器客户端；成功运行不会向 stderr 写入任何内容，也不会打开监听端口。
 

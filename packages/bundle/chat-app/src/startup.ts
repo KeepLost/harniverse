@@ -1,4 +1,4 @@
-/** Chat bridge command-line provider: `dsh chat [run|init|status|rotate-key]`. */
+/** Chat bridge command-line provider: `dsh chat [run|init|status|bindings|rotate-key]`. */
 
 import { Command } from 'commander'
 import type { Context } from '@deepseek-ai/cordis'
@@ -14,7 +14,7 @@ export const inject = ['cmdlineArgs']
 export const CHAT_STARTUP_SERVICE = 'chatStartup'
 
 /** What one `dsh chat` invocation does. */
-export type ChatOperation = 'run' | 'init' | 'status' | 'rotate-key'
+export type ChatOperation = 'run' | 'init' | 'status' | 'bindings' | 'rotate-key'
 
 /** One parsed `dsh chat` invocation. */
 export interface ChatStartupValues {
@@ -38,15 +38,18 @@ function chatCommand(ctx: Context): Command {
     ctx.provide(CHAT_STARTUP_SERVICE, values satisfies ChatStartupValues)
   }
   program.command('run').description('run the bridge until stopped (the default)').action(() => { publish({ operation: 'run' }) })
-  program.command('init').description('create the signing key, register the Grant, write a config template, and print an owner pairing code')
+  program.command('init').description('create the signing key, register the Grant, and write a config template')
     .action(() => { publish({ operation: 'init' }) })
   program.command('status').description('show the key, Grant, Harniverse reachability, and stored state (read only)')
     .option('--origin <url>', 'Harniverse origin to probe', 'http://127.0.0.1:3080')
     .action((options: { origin: string }) => { publish({ operation: 'status', origin: options.origin }) })
+  program.command('bindings').description('list the owner identities bound to the bots, as the Harniverse host records them (read only)')
+    .action(() => { publish({ operation: 'bindings' }) })
   program.command('rotate-key').description('replace the signing key and Grant, then revoke the old Grant')
     .action(() => { publish({ operation: 'rotate-key' }) })
   // A bare `dsh chat` runs. cordis.patch.yml mounts the run-only rows for
-  // exactly `[]` and `['run']`; keep that `disabled` expression in step with this.
+  // exactly `[]` and `['run']`, and the client row also for `['bindings']`;
+  // keep those `disabled` expressions in step with this.
   program.action(() => { publish({ operation: 'run' }) })
   return program
 }

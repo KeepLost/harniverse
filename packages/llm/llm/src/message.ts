@@ -1,6 +1,7 @@
 /** Message value types, identity, and immutable construction helpers. */
 
 import type { FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import type { Branded } from '@deepseek-ai/dsh-brand'
 import { MessageId, type CallId } from './brand.ts'
 import { deepFreeze } from './call-config.ts'
 import type { ContentBlock, StreamChunk, ToolResultBlock } from './types.ts'
@@ -104,6 +105,41 @@ export type ContextFormed =
   | { readonly form: 'system-injection' }
 
 /**
+ * The channel a prompt declares it entered through: a browser, a terminal
+ * command line, or an IM bot. A `bot` origin names the IM platform and the
+ * platform's unique id of the sender; that id is all the model may ever learn
+ * of the sender, and a display name never rides here.
+ */
+export interface PromptOrigin {
+  channel: 'web' | 'cli' | 'bot'
+  platform?: string
+  platformUserId?: string
+}
+
+/**
+ * The origin logged on a user message. `modelVisible` is decided by the Host
+ * when the prompt is admitted and is the only condition under which a request
+ * projection may name the sender to the model; the field itself never reaches
+ * the model as a field.
+ */
+export type DurablePromptOrigin = PromptOrigin & { modelVisible?: boolean }
+
+/**
+ * The caller behind one declared prompt origin: an authenticated grant or the
+ * loopback bypass, reduced to what an origin resolver may read.
+ */
+export type PromptOriginPrincipal = { readonly kind: 'grant'; readonly grantId: string } | { readonly kind: 'bypass' }
+
+/** One declared origin the Host is about to log, with the caller that declared it. */
+export interface PromptOriginRequest {
+  /** Host-verified identity of a network caller; absent for an in-process caller. */
+  readonly principal?: PromptOriginPrincipal
+  readonly sessionId: Branded<'SessionId'>
+  /** The declared origin, after its request shape was validated. */
+  readonly origin: PromptOrigin
+}
+
+/**
  * Where a message (or injected content) came from.
  * Merge-extensible sum type — plugins add their own `kind`s.
  */
@@ -112,8 +148,10 @@ export interface MessageSourceMap {
    * A direct human prompt. `files` carries the durable generic-file
    * references admitted alongside this prompt (each also rendered as a
    * handle text block in the message content); absent for text-only prompts.
+   * `origin` records the channel the prompt entered through; absent for a
+   * prompt whose producer declares none.
    */
-  user: { kind: 'user'; files?: readonly FileAttachmentRef[] }
+  user: { kind: 'user'; files?: readonly FileAttachmentRef[]; origin?: DurablePromptOrigin }
   plugin: { kind: 'plugin'; plugin: string } & ContextFormed
   model: ModelMessageSource
   tool: ToolMessageSource

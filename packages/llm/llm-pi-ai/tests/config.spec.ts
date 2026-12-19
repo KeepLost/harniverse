@@ -46,6 +46,16 @@ describe('reasoning schema boundary', () => {
     expect(configWith({ compat: { thinkingFormat: 'quantum' } })).toThrow(/expected/)
   })
 
+  it('types supportsMidConvoEffort as a boolean, leaving its protocol fit to resolution', () => {
+    // The schema is also the shape a configuration surface renders, so it
+    // states the value's type only; which protocols may carry the switch is
+    // decided where the route and model can be named.
+    expect(configWith({ compat: { supportsMidConvoEffort: 'yes' } })).toThrow(/expected/)
+    expect(configWith({ compat: { supportsMidConvoEffort: true } })).not.toThrow()
+    expect(() => { assertServiceable(configWith({ compat: { supportsMidConvoEffort: true } })() as Config) })
+      .toThrow(/model "m" sets compat.supportsMidConvoEffort.*exists only on anthropic-messages/)
+  })
+
   it('rejects a thinking budget the wire would refuse, naming the route and level', () => {
     expect(() => {
       assertServiceable(routeWith({ thinkingBudgets: { low: 1 } })() as Config)

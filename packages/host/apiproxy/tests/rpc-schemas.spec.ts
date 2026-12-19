@@ -132,6 +132,12 @@ describe('rpcErrorSchema', () => {
     expect(() => rpcErrorSchema.parse({ code: 'chat-bot-failed', message: 'm', details: {} })).toThrow()
   })
 
+  it('carries the prompt-origin refusal and the owner pairing code failures on the closed vocabulary', () => {
+    for (const code of ['origin-not-allowed', 'invalid-code', 'expired-code'] as const) {
+      expect(rpcErrorSchema.parse({ code, message: 'm', details: {} })).toEqual({ code, message: 'm', details: {} })
+    }
+  })
+
   it('rejects a known code with missing details', () => {
     expect(() => rpcErrorSchema.parse({ code: 'agent-busy', message: 'm', details: {} })).toThrow()
     expect(() => rpcErrorSchema.parse({ code: 'title-invalid', message: 'm', details: {} })).toThrow()
@@ -351,6 +357,10 @@ describe('sessions domain schemas', () => {
     expect(sessionPromptRequestSchema.parse({
       sessionId: 's1', mode: 'queue', content: [],
     }).clientTimeZone).toBeUndefined()
+    expect(sessionPromptRequestSchema.parse({
+      sessionId: 's1', mode: 'queue', content: [], origin: { channel: 'web' },
+    }).origin).toEqual({ channel: 'web' })
+    expect(() => sessionPromptRequestSchema.parse({ sessionId: 's1', mode: 'queue', content: [], origin: { channel: 'bot' } })).toThrow()
     expect(() => sessionPromptRequestSchema.parse({ sessionId: 's1', mode: 'inject', content: [] })).toThrow()
     expect(sessionPromptValueSchema.parse({ accepted: true, messageId: 'm1', operationId: 'operation:1' })).toEqual({ accepted: true, messageId: 'm1', operationId: 'operation:1' })
     expect(() => sessionPromptValueSchema.parse({ accepted: true })).toThrow()

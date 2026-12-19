@@ -4,6 +4,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ConversationNode } from '@deepseek-ai/dsh-client-runtime/client'
+import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
+import { en } from '../src/client/locales.ts'
 import { deriveRequestContext } from '../src/client/request-context.ts'
 import { ContextStrip, type ContextStripSegment } from '../src/client/ContextStrip.tsx'
 import { TrajectoryTable } from '../src/client/TrajectoryTable.tsx'
@@ -163,6 +165,7 @@ describe('TrajectoryTable inspectSeq handoff', () => {
     onToggleTurn: () => {},
     collapsedAssistants: new Set<string>(),
     onToggleAssistant: () => {},
+    t: makeTranslate(en),
   }
 
   it('opens and scrolls to the record owning the requested seq', async () => {

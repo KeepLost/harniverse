@@ -15,25 +15,41 @@ import ToolRuntime, { defineContentToolFixture } from '@deepseek-ai/dsh-tools'
 import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
 
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import { modelRequestMessages } from '../src/reasoning-drop.ts'
 import { MockAdapter, textResponse, toolCallResponse } from './mock-adapter.ts'
+
+function wireRecord(options: GenerateOptions): LlmWireAttempt {
+  return {
+    exchangeId: options.wireExchangeId ?? 'missing-exchange',
+    attempt: 1,
+    api: 'mock',
+    provider: options.provider,
+    model: options.model,
+    url: 'mock://model',
+    method: 'POST',
+    request: { bytes: 0, fingerprint: 'test' },
+    outcome: 'success',
+    durationMs: 0,
+  }
+}
 
 class WireMockAdapter extends MockAdapter {
   override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     for await (const chunk of super.stream(options)) {
+      if (chunk.type === 'finish') options.onWireAttempt?.(wireRecord(options))
+      yield chunk
+    }
+  }
+}
+
+/** Records each wire attempt, and reports one provider reasoning drop ahead of the first. */
+class DropReportingAdapter extends MockAdapter {
+  override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    const first = this.requests.length === 0
+    for await (const chunk of super.stream(options)) {
       if (chunk.type === 'finish') {
-        const record: LlmWireAttempt = {
-          exchangeId: options.wireExchangeId ?? 'missing-exchange',
-          attempt: 1,
-          api: 'mock',
-          provider: options.provider,
-          model: options.model,
-          url: 'mock://model',
-          method: 'POST',
-          request: { bytes: 0, fingerprint: 'test' },
-          outcome: 'success',
-          durationMs: 0,
-        }
-        options.onWireAttempt?.(record)
+        if (first) options.onReasoningDrop?.({ origin: 'provider', count: 1, reasons: ['model_mismatch'], api: 'mock' })
+        options.onWireAttempt?.(wireRecord(options))
       }
       yield chunk
     }
@@ -673,7 +689,7 @@ describe('request stability across the loop', () => {
       // Messages: the entered batch is logged after step/start, so rebuild the
       // complete dispatch prefix through a completely fresh Session.
       const rebuilt = Session.create(SessionId(`rebuild-${index}`), structuredClone(events.slice(0, firstChunk.seq)))
-      expect(structuredClone(request.messages)).toEqual(rebuilt.deriveMessages())
+      expect(structuredClone(request.messages)).toEqual(modelRequestMessages(rebuilt.events, rebuilt.deriveMessages()))
 
       // Header: the latest request/header snapshot up to this step's dispatch
       // (its header event sits between step/start and the first chunk).
@@ -685,6 +701,38 @@ describe('request stability across the loop', () => {
       expect(request.temperature).toBe(header.config.temperature)
       expect(request.maxTokens).toBe(header.config.maxTokens)
       expect(request.stop).toEqual(header.config.stop)
+    })
+  })
+
+  it('THEOREM: the provider-drop note rebuilds byte-equal from the session log alone', async () => {
+    const adapter = new DropReportingAdapter([
+      toolCallResponse('c1', 'echo', { text: 'one' }, 'calling'),
+      textResponse('done'),
+      textResponse('after the note was told'),
+    ])
+    const ctx = await harness(adapter)
+    registerEcho(ctx)
+    const agent = ctx.agentLoop.create(SessionId('drop-theorem'), { provider: 'mock', model: 'mock' })
+
+    send(agent, 'go')
+    await waitForIdle(ctx, agent)
+    send(agent, 'again')
+    await waitForIdle(ctx, agent)
+
+    expect(adapter.requests).toHaveLength(3)
+    // Only the request after the drop ends with the derived note.
+    expect(adapter.requests.map(request => request.messages.at(-1)?.source.kind)).toEqual(['user', 'plugin', 'user'])
+    const events = agent.session.events
+    const stepStarts = events.filter(e => e.type === 'step/start')
+    adapter.requests.forEach((request, index) => {
+      const stepStart = stepStarts[index]!
+      const firstChunk = events.find(e =>
+        e.type === 'assistant/chunk'
+        && e.data.turn === stepStart.data.turn
+        && e.data.step === stepStart.data.step,
+      )!
+      const rebuilt = Session.create(SessionId(`rebuild-drop-${index}`), structuredClone(events.slice(0, firstChunk.seq)))
+      expect(structuredClone(request.messages)).toEqual(modelRequestMessages(rebuilt.events, rebuilt.deriveMessages()))
     })
   })
 })

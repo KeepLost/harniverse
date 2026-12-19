@@ -5,6 +5,7 @@ import type {
   LlmCallConfig,
   LlmCallConfigAdapterDefaults,
   LlmFailure,
+  LlmReasoningDrop,
   LlmWireAttempt,
   StreamChunk,
   TokenUsage,
@@ -357,6 +358,13 @@ export interface SessionEventMap {
   /** Provider-wire facts for one adapter attempt; conversation content stays in the session log. */
   'llm/wire-attempt': LlmWireAttemptEventData
   /**
+   * One reasoning-chain drop an adapter reported while serving a request:
+   * the route could not replay earlier reasoning, or the provider removed it
+   * and said so. Log-only: it never becomes history itself, and the note the
+   * next request derives from a provider drop is not logged as a message.
+   */
+  'llm/reasoning-drop': LlmReasoningDropEventData
+  /**
    * Marks the end of a constructor seed. Events before it have smaller seq
    * values and came from the seed (resume, fork, or replay); this lifecycle
    * produced none of them. This log-only event is the durable projection of
@@ -392,6 +400,17 @@ export interface LlmWireAttemptEventData extends LlmWireAttempt {
   readonly requestHeaderSeq: number
   /** Route metadata snapshot used by the request, when one was logged. */
   readonly requestContextSeq?: number
+}
+
+/** Session index fields that bind one reasoning drop to the request that reported it. */
+export interface LlmReasoningDropEventData extends LlmReasoningDrop {
+  /** Turn and step containing the logical model request. */
+  readonly turn: number
+  readonly step: number
+  /** Registered provider route the request resolved. */
+  readonly provider: string
+  /** Provider-owned model id the request resolved. */
+  readonly model: string
 }
 
 /** The appendable event-type keys of {@link SessionEventMap}, plugin-merged extensions included. */

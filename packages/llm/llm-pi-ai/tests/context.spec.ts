@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { AttachmentId, ImageVariantId } from '@deepseek-ai/dsh-attachment'
 import type { AttachmentStore, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { CallId, createMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { ContentBlock, GenerateOptions, Message } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, GenerateOptions, LlmReasoningDrop, Message } from '@deepseek-ai/dsh-llm'
 import { toPiContext } from '../src/context.ts'
 import { toPiAssistant } from '../src/replay.ts'
 
@@ -162,6 +162,85 @@ describe('reasoning degrade notices', () => {
     const context = toPiContext(request([staleRoute]))
     expect(context.messages.some(message =>
       typeof message.content === 'string' && message.content.includes('<system-reminder>'))).toBe(true)
+  })
+})
+
+describe('route reasoning drops', () => {
+  /** A reasoning assistant message from one model route, with the given replay envelope. */
+  function reasoningReply(provider: string, model: string, api: string, replay: { version: number } | undefined): Message {
+    return createMessage({
+      role: 'assistant',
+      content: [{ type: 'reasoning', text: 'mull' }],
+      source: {
+        kind: 'model',
+        provider,
+        model,
+        stopReason: { kind: 'stop' },
+        usage: { inputTokens: 1, outputTokens: 1 },
+        ...replay === undefined ? {} : {
+          replayState: {
+            response: { kind: 'pi-ai', version: replay.version, api, provider, model, stopReason: 'stop' },
+            blocks: [{ type: 'reasoning' }],
+          },
+        },
+      },
+    })
+  }
+
+  function observed(messages: Message[]): { options: GenerateOptions; drops: LlmReasoningDrop[] } {
+    const drops: LlmReasoningDrop[] = []
+    return { options: { ...request(messages), onReasoningDrop: (drop) => { drops.push(drop) } }, drops }
+  }
+
+  it('reports one route drop counting each reasoning message the route cannot replay', () => {
+    const { options, drops } = observed([
+      user([{ type: 'text', text: 'hello' }]),
+      history('assistant', [{ type: 'reasoning', text: 'mull' }, { type: 'text', text: 'answer' }]),
+      reasoningReply('anthropic', 'claude-x', 'anthropic-messages', { version: 2 }),
+      reasoningReply('openai', 'gpt-4.1', 'openai-responses', { version: 2 }),
+      history('assistant', [{ type: 'text', text: 'no reasoning here' }]),
+      user([{ type: 'text', text: 'continue' }]),
+    ])
+    const context = toPiContext(options)
+
+    expect(drops).toEqual([{ origin: 'route', count: 2 }])
+    expect(context.messages.filter(message =>
+      typeof message.content === 'string' && message.content.includes('<system-reminder>'))).toHaveLength(1)
+  })
+
+  it('counts a reasoning message whose replay state is rejected as invalid exactly once', () => {
+    const degraded: string[] = []
+    const { options, drops } = observed([
+      // A foreign route whose stored state is also unusable: one message, one drop.
+      reasoningReply('anthropic', 'claude-x', 'anthropic-messages', { version: 99 }),
+      reasoningReply('openai', 'gpt-4.1', 'openai-responses', { version: 99 }),
+    ])
+    toPiContext(options, (reason) => { degraded.push(reason) })
+
+    expect(degraded).toHaveLength(2)
+    expect(drops).toEqual([{ origin: 'route', count: 2 }])
+  })
+
+  it('reports no drop when every reasoning replays or no message reasoned', () => {
+    const { options, drops } = observed([
+      reasoningReply('openai', 'gpt-4.1', 'openai-responses', { version: 2 }),
+      history('assistant', [{ type: 'text', text: 'answer' }]),
+    ])
+    toPiContext(options)
+
+    expect(drops).toEqual([])
+  })
+
+  it('reports the drops of the image-bearing path the same way', async () => {
+    const image = user([{ type: 'image', attachment: ref }])
+    const text = observed([history('assistant', [{ type: 'reasoning', text: 'mull' }]), image])
+    const rejected = observed([reasoningReply('openai', 'gpt-4.1', 'openai-responses', { version: 99 }), image])
+    const foreign = observed([reasoningReply('anthropic', 'claude-x', 'anthropic-messages', { version: 2 }), image])
+    for (const { options } of [text, rejected, foreign]) await toPiContext(options, attachments)
+
+    expect(text.drops).toEqual([{ origin: 'route', count: 1 }])
+    expect(rejected.drops).toEqual([{ origin: 'route', count: 1 }])
+    expect(foreign.drops).toEqual([{ origin: 'route', count: 1 }])
   })
 })
 

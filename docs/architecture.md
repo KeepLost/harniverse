@@ -71,7 +71,7 @@ turn/start
      step/start
      append entered messages as user/message
      derive model history from the log
-      agent/request -> llm/project-request -> llm/stream -> llm/wire-attempt + assistant/chunk* -> assistant/message
+      agent/request -> llm/project-request -> llm/stream -> llm/wire-attempt + llm/reasoning-drop* + assistant/chunk* -> assistant/message
      a reply cut off at the output cap -> agent/max-tokens   inject | continue | fail
         inject queues the continuation notice as next-step input
      tool/call* -> tools/pre-execute -> tools/execute -> tools/post-execute -> tools/finalize-result -> tool/result*
@@ -81,7 +81,7 @@ turn/start
 turn/end
 ```
 
-`turn/*`, `step/*`, `user/message`, `assistant/*`, and `tool/*` are durable session events; the rest are live extension points across three domains. `agent/pre-step`, `agent/request`, `agent/max-tokens`, `llm/stream`, and the four transformable `tools/*` events are waterfalls, whose listeners must call `next()` to delegate; `agent/turn-stopping` is serial and has no `next()`.
+`turn/*`, `step/*`, `user/message`, `assistant/*`, `tool/*`, and the log-only `llm/wire-attempt` and `llm/reasoning-drop` are durable session events; the rest are live extension points across three domains. `agent/pre-step`, `agent/request`, `agent/max-tokens`, `llm/stream`, and the four transformable `tools/*` events are waterfalls, whose listeners must call `next()` to delegate; `agent/turn-stopping` is serial and has no `next()`.
 
 Input reaches the driver through one inbox. Some messages wake it immediately; injected context waits in the inbox until another message does. A batch claimed for a step that never opens returns to the head of `next-turn` when the turn fails before `step/start`, and on resume when an interrupted process left the turn open; it runs at the next wake.
 
@@ -97,7 +97,7 @@ Details: the [sequence diagram](agent-lifecycle.md), the [tool pipeline](tool-ex
 
 ## Session log
 
-The session log is the source of the context the model sees. `deriveMessages()` projects model history from it, and raw `assistant/chunk` events preserve replay and UI fidelity. Fork, resume, transcripts, telemetry, and persistence all derive from this stream. The non-surface `llm/wire-attempt` event adds adapter transport facts without copying conversation content. Windowed restoration preserves absolute event identities and request boundaries; persistence and projection plugins own checkpoint recovery, not the agent loop.
+The session log is the source of the context the model sees. `deriveMessages()` projects model history from it, and raw `assistant/chunk` events preserve replay and UI fidelity. Fork, resume, transcripts, telemetry, and persistence all derive from this stream. The non-surface `llm/wire-attempt` event adds adapter transport facts without copying conversation content. The non-surface `llm/reasoning-drop` event records each reasoning chain the route could not replay or the provider removed; after a provider drop the loop's next request carries one derived, unlogged note as its last message, so the model learns that the record is incomplete ([Sessions](subsystems/session.md#the-reasoning-drop-event-llmreasoning-drop)). Windowed restoration preserves absolute event identities and request boundaries; persistence and projection plugins own checkpoint recovery, not the agent loop.
 
 **Model-visible means logged.** Anything that reaches a model request must be reconstructable from the log, and a runtime invariant asserts it. This is why a new model-visible input requires a new session event: extend `SessionEventMap` and render from the log.
 
@@ -129,6 +129,7 @@ New behavior attaches to a documented extension point. Changing the loop itself 
 | Add a Web Client Chat node | register a `ConversationNodeDefinition` + keyed renderer |
 | Add durable session state | extend `SessionEventMap`; render and replay from the log |
 | Project retained images out of requests | register a Session message projection and settle durable omissions through `llm/project-request` |
+| Resolve the origin a `session.prompt` declares | listen to `llm/prompt-origin`; [chat-manager](../packages/chat/chat-manager/README.md#prompt-origin) accepts the `bot` channel for the bridge Grant and marks bot-facing prompts |
 | Restrict live Agent admission | register a policy on `ctx.agents.registerAdmission()` |
 | Generate session titles | register the sole `ctx.sessionTitle` provider |
 | Manage a same-session objective | use `ctx.goals`; continue through `agent/*` |

@@ -10,11 +10,38 @@ import { z } from 'zod'
 
 const messageState = z.looseObject({ state: z.string() })
 
+/** One owner binding as the `chatBots` Remote reports it; it carries no secret. */
+const ownerView = z.looseObject({
+  key: z.string(),
+  platform: z.string(),
+  userId: z.string(),
+  displayName: z.string().optional(),
+  pairedAt: z.number(),
+})
+
 /** Unary `/api/<method>` rows: whether the method mutates state, and its response-value schema. */
 export const UNARY_ENDPOINTS = {
   'api.describe': { mutating: false, value: z.looseObject({ version: z.number(), methods: z.array(z.looseObject({ method: z.string(), requiredCapability: z.string(), effect: z.string() })) }) },
   'host.describe': { mutating: false, value: z.looseObject({ bootId: z.string(), version: z.string().optional(), cwd: z.string().optional() }) },
-  'session.list': { mutating: false, value: z.looseObject({ items: z.array(z.looseObject({ sessionId: z.string(), updatedAt: z.number(), running: z.boolean() })) }) },
+  'session.list': {
+    mutating: false,
+    value: z.looseObject({
+      items: z.array(z.looseObject({
+        sessionId: z.string(),
+        updatedAt: z.number(),
+        running: z.boolean(),
+        blank: z.boolean(),
+        cwd: z.string().optional(),
+        agentProfile: z.string().optional(),
+      })),
+    }),
+  },
+  'workspace.list': {
+    mutating: false,
+    value: z.looseObject({
+      items: z.array(z.looseObject({ workspaceId: z.string(), path: z.string(), title: z.string(), sessionIds: z.array(z.string()) })),
+    }),
+  },
   'session.create': { mutating: true, value: z.looseObject({ sessionId: z.string() }) },
   'session.history': { mutating: false, value: z.looseObject({ events: z.array(z.looseObject({ event: z.looseObject({ type: z.string(), seq: z.number(), time: z.number(), data: z.unknown() }) })), hasMore: z.boolean() }) },
   'session.workStatus': { mutating: false, value: z.looseObject({ messageId: z.string(), status: messageState }) },
@@ -39,11 +66,21 @@ export type UnaryMethod = keyof typeof UNARY_ENDPOINTS
 /** Response value of one unary method. */
 export type UnaryValue<M extends UnaryMethod> = z.infer<(typeof UNARY_ENDPOINTS)[M]['value']>
 
-/** Typert `/api/<endpoint>` rows: `{ args }` payload, response value stays wide. */
-export const TYPERT_ENDPOINTS = ['commands/execute'] as const
+/**
+ * Typert `/api/<endpoint>` rows: the `{ args }` payload and the response-value schema
+ * the bridge reads. `commands/execute` keeps its value wide: an unresolved command answers `undefined`.
+ */
+export const TYPERT_ENDPOINTS = {
+  'commands/execute': z.unknown(),
+  'chatBots/snapshot': z.looseObject({ owners: z.array(ownerView) }),
+  'chatBots/redeemOwnerCode': z.looseObject({ binding: ownerView }),
+} as const
 
 /** A Typert endpoint the bridge may call. */
-export type TypertEndpoint = (typeof TYPERT_ENDPOINTS)[number]
+export type TypertEndpoint = keyof typeof TYPERT_ENDPOINTS
+
+/** Response value of one Typert endpoint. */
+export type TypertValue<M extends TypertEndpoint> = z.infer<(typeof TYPERT_ENDPOINTS)[M]>
 
 /** Carrier endpoints reached outside the unary table. */
 export const CARRIER_ENDPOINTS = {
@@ -67,5 +104,5 @@ export function isUnaryMethod(method: string): method is UnaryMethod {
  * @returns whether the bridge may call it.
  */
 export function isTypertEndpoint(endpoint: string): endpoint is TypertEndpoint {
-  return (TYPERT_ENDPOINTS as readonly string[]).includes(endpoint)
+  return Object.hasOwn(TYPERT_ENDPOINTS, endpoint)
 }

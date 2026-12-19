@@ -4,14 +4,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChatAdapterError } from '@deepseek-ai/dsh-chat-adapter'
 import type { QuestionItem } from '@deepseek-ai/dsh-chat-harniverse-client'
 import { approvalBody, parseAnswers, PendingTable, questionBody, type PendingApproval } from '../src/approvals.ts'
-import { authorize, COMMAND_TABLE, helpText, parseInput, type CommandName } from '../src/commands.ts'
+import { authorize, COMMAND_TABLE, helpText, parseInput, strangerHelp, type CommandName } from '../src/commands.ts'
 import { GRANTABLE_COMMANDS, Config, identityKey, memberActor, ownerActor, validateConfig } from '../src/members.ts'
 import { timerSleep } from '../src/messenger.ts'
 import { assertNever } from '../src/never.ts'
 import { generateCode, hashCode, issueCode, normalizeCode, redeemCode } from '../src/pairing.ts'
-import { EditableStream, splitMessageText, truncate, withSenderPrefix } from '../src/render.ts'
+import { EditableStream, splitMessageText, truncate } from '../src/render.ts'
 import { conversationKey, KeyedQueue } from '../src/router.ts'
-import type { CodeRecord } from '../src/state.ts'
+import type { MemberCodeRecord } from '../src/state.ts'
 
 afterEach(() => { vi.useRealTimers() })
 
@@ -35,12 +35,6 @@ describe('text helpers', () => {
     expect(truncate('short', 10)).toBe('short')
     expect(truncate('abcdefghij', 5)).toBe('abcd…')
     expect(truncate('abc', 0)).toBe('abc'.slice(0, 0) + '…')
-  })
-
-  it('prefixes a sanitized sender name and never leaves it empty', () => {
-    expect(withSenderPrefix('tg', 'A [b]\nc', 'hi')).toBe('[tg·A b c] hi')
-    expect(withSenderPrefix('tg', ' [] ', 'hi')).toBe('[tg·unknown] hi')
-    expect(withSenderPrefix('tg', 'x'.repeat(100), 'hi')).toBe(`[tg·${'x'.repeat(40)}] hi`)
   })
 })
 
@@ -174,13 +168,13 @@ describe('pairing codes', () => {
   })
 
   it('stores only the hash and redeems exactly once before expiry', async () => {
-    const store = new Map<string, CodeRecord>()
+    const store = new Map<string, MemberCodeRecord>()
     const table = {
       get: (key: string) => store.get(key),
-      put: (key: string, value: CodeRecord) => { store.set(key, value); return Promise.resolve() },
+      put: (key: string, value: MemberCodeRecord) => { store.set(key, value); return Promise.resolve() },
       delete: (key: string) => Promise.resolve(store.delete(key)),
     } as never
-    const record: CodeRecord = { kind: 'owner', expiresAt: 1_000 }
+    const record: MemberCodeRecord = { kind: 'member', memberId: 'alice', expiresAt: 1_000 }
     const code = await issueCode(table, record)
     expect([...store.keys()]).toEqual([hashCode(code)])
     expect(await redeemCode(table, 'nope', 0)).toBeUndefined()
@@ -192,35 +186,34 @@ describe('pairing codes', () => {
   })
 
   it('loses a redemption race to the first deleter', async () => {
-    const table = { get: () => ({ kind: 'owner', expiresAt: 10 }), delete: () => Promise.resolve(false) } as never
+    const table = { get: () => ({ kind: 'member', memberId: 'alice', expiresAt: 10 }), delete: () => Promise.resolve(false) } as never
     expect(await redeemCode(table, 'ABCDE-FGHJK', 0)).toBeUndefined()
   })
 })
 
 describe('configuration', () => {
-  const base = { workspaceAliases: { proj: '/srv/proj' } }
-
   it('fills documented defaults', () => {
     const config = Config({})
     expect(config).toMatchObject({
-      owners: [], members: [], imRoot: '~/HarniverseIM', approvalTimeoutMs: 600_000, questionTimeoutMs: 1_800_000,
-      pairing: { memberCodeTtlMs: 86_400_000, ownerCodeTtlMs: 900_000 },
+      members: [], imRoot: '~/HarniverseIM', approvalTimeoutMs: 600_000, questionTimeoutMs: 1_800_000,
+      pairing: { memberCodeTtlMs: 86_400_000 },
       inbound: { maxFiles: 5, maxFileBytes: 20 * 1024 * 1024, maxInlineImageBytes: 4 * 1024 * 1024 },
       outbound: { maxFileBytes: 20 * 1024 * 1024 }, streamIntervalMs: 800, seenLimit: 2_000, embedded: false,
     })
+    expect(Object.keys(config)).not.toContain('owners')
+    expect(Object.keys(config)).not.toContain('workspaceAliases')
   })
 
   it('accepts a full whitelist entry and defaults answerOwnApprovals to off', () => {
     const config = Config({
-      ...base,
-      owners: [{ platform: 'telegram', userId: '1' }],
-      members: [{ id: 'alice', platform: 'telegram', userId: '2', commands: ['new', 'ask'], workspaces: ['proj'] }],
+      members: [{ id: 'alice', platform: 'telegram', userId: '2', commands: ['new', 'ask'] }],
     })
     validateConfig(config)
     expect(config.members[0]).toMatchObject({ answerOwnApprovals: false, commands: ['new', 'ask'] })
-    expect(ownerActor(config.owners[0]!)).toMatchObject({ role: 'owner', key: 'telegram:1' })
-    expect(ownerActor(config.owners[0]!).commands.size).toBe(GRANTABLE_COMMANDS.length)
-    expect(memberActor(config.members[0]!, 'telegram', '2')).toMatchObject({ role: 'member', memberId: 'alice', workspaces: ['proj'] })
+    expect(ownerActor('telegram', '1')).toMatchObject({ role: 'owner', key: 'telegram:1', answerOwnApprovals: true })
+    expect(ownerActor('telegram', '1').commands.size).toBe(GRANTABLE_COMMANDS.length)
+    expect(memberActor(config.members[0]!, 'telegram', '2')).toMatchObject({ role: 'member', memberId: 'alice' })
+    expect(memberActor(config.members[0]!, 'telegram', '2').commands).toEqual(new Set(['new', 'ask']))
     expect(identityKey('a', 'b')).toBe('a:b')
   })
 
@@ -230,12 +223,8 @@ describe('configuration', () => {
   })
 
   it.each([
-    [{ workspaceAliases: { a: 'relative' } }, 'absolute path'],
-    [{ owners: [{ platform: 'x', userId: '1' }, { platform: 'x', userId: '1' }] }, 'more than once'],
-    [{ owners: [{ platform: 'x', userId: '1', workspaces: ['ghost'] }] }, 'unknown workspace alias'],
     [{ members: [{ id: 'a', platform: 'x' }, { id: 'a', platform: 'x' }] }, 'member id a is configured more than once'],
-    [{ members: [{ id: 'a', platform: 'x', userId: '1' }], owners: [{ platform: 'x', userId: '1' }] }, 'identity x:1'],
-    [{ members: [{ id: 'a', platform: 'x', workspaces: ['ghost'] }] }, 'unknown workspace alias'],
+    [{ members: [{ id: 'a', platform: 'x', userId: '1' }, { id: 'b', platform: 'x', userId: '1' }] }, 'identity x:1'],
     [{ members: [{ id: 'a', platform: 'x', dshRemoteHost: 'not-a-uuid' }] }, 'lowercase v4 UUID'],
   ])('refuses invalid configuration %j', (input, message) => {
     expect(() => { validateConfig(Config(input)) }).toThrow(message)
@@ -248,7 +237,7 @@ describe('command table', () => {
     expect(parseInput('  hello  ')).toEqual({ kind: 'text', text: 'hello' })
     expect(parseInput('/HELP')).toEqual({ kind: 'command', name: 'help', args: '' })
     expect(parseInput('/ask   two\nlines ')).toEqual({ kind: 'command', name: 'ask', args: 'two\nlines' })
-    expect(parseInput('/pair-group')).toEqual({ kind: 'command', name: 'pair-group', args: '' })
+    expect(parseInput('/ID')).toEqual({ kind: 'command', name: 'id', args: '' })
     expect(parseInput('/etc/passwd please')).toEqual({ kind: 'unknown', name: 'etc/passwd' })
     expect(parseInput('/')).toEqual({ kind: 'unknown', name: '' })
     expect(parseInput('/toString')).toEqual({ kind: 'unknown', name: 'tostring' })
@@ -258,21 +247,41 @@ describe('command table', () => {
   it('keeps the grantable rows and the configuration vocabulary identical', () => {
     const grantable = (Object.keys(COMMAND_TABLE) as CommandName[]).filter(name => COMMAND_TABLE[name].scope === 'grantable')
     expect(grantable.sort()).toEqual([...GRANTABLE_COMMANDS].sort())
-    for (const forbidden of ['permission', 'context', 'export', 'supervision', 'reset', 'goal']) expect(Object.keys(COMMAND_TABLE)).not.toContain(forbidden)
+    for (const forbidden of ['permission', 'context', 'export', 'supervision', 'goal', 'pair-group', 'unpair-group']) expect(Object.keys(COMMAND_TABLE)).not.toContain(forbidden)
+    for (const ownerOnly of ['sessions', 'session', 'ws', 'reset', 'invite', 'members', 'revoke']) expect(GRANTABLE_COMMANDS).not.toContain(ownerOnly)
   })
 
   it('authorizes by scope', () => {
-    const owner = ownerActor({ platform: 'x', userId: '1', workspaces: [] })
-    const grant = memberActor({ id: 'a', platform: 'x', commands: ['ask'], workspaces: [], answerOwnApprovals: false }, 'x', '2')
+    const owner = ownerActor('x', '1')
+    const grant = memberActor({ id: 'a', platform: 'x', commands: ['ask'], answerOwnApprovals: false }, 'x', '2')
     expect(authorize(owner, 'invite')).toBeUndefined()
+    expect(authorize(owner, 'reset')).toBeUndefined()
     expect(authorize(grant, 'invite')).toBe('owner-only')
+    expect(authorize(grant, 'ws')).toBe('owner-only')
+    expect(authorize(grant, 'id')).toBeUndefined()
     expect(authorize(grant, 'ask')).toBeUndefined()
     expect(authorize(grant, 'new')).toBe('not-granted')
     expect(authorize(grant, 'help')).toBeUndefined()
     expect(authorize(grant, 'approve')).toBeUndefined()
     expect(authorize(owner, 'pair')).toBe('already-paired')
-    expect(helpText(owner)).toContain('/revoke <member>')
+    const help = helpText(owner)
+    expect(help).toContain('/id - ')
+    expect(help).toContain('/revoke <member>')
+    expect(help).toContain('/reset - ')
+    expect(help).not.toContain('/pair ')
     expect(helpText(grant)).not.toContain('/revoke')
+  })
+
+  it('offers a sender nobody knows the pairing command and the commands everyone has', () => {
+    expect(strangerHelp()).toBe([
+      'Commands you can use:',
+      '/id - show your platform and platform user id',
+      '/help - list the commands you can use',
+      '/whoami - show your role; an owner also sees the workspace and session of this chat',
+      '/status - show the connection state of the bridge',
+      '/pair <code> - pair as owner with a one-time pairing code',
+      'Anything else you send is ignored until you are paired.',
+    ].join('\n'))
   })
 })
 

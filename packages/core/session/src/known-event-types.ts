@@ -42,6 +42,7 @@ export const KNOWN_SESSION_EVENT_TYPES: ReadonlySet<string> = new Set([
   'hook/result',
   'image/offload',
   'import/record',
+  'llm/reasoning-drop',
   'llm/retry',
   'llm/retry-started',
   'llm/wire-attempt',

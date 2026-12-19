@@ -101,13 +101,33 @@ describe('authentication', () => {
 describe('unary calls', () => {
   it('sends a read without expectedPrincipal or Idempotency-Key and validates the value', async () => {
     const { client, carrier } = await boot()
-    carrier.ok('POST /api/session.list', { items: [{ sessionId: 's1', updatedAt: 1, running: false }] })
+    carrier.ok('POST /api/session.list', { items: [{ sessionId: 's1', updatedAt: 1, running: false, blank: true }] })
     const value = await client.call('session.list', {}, { idempotencyKey: 'ignored' })
-    expect(value.items[0]?.sessionId).toBe('s1')
+    expect(value.items[0]).toMatchObject({ sessionId: 's1', blank: true })
     const request = carrier.requests[0]!
     expect(request.headers.get('idempotency-key')).toBeNull()
     expect(envelope(request)).not.toHaveProperty('expectedPrincipal')
     expect(envelope(request)).toMatchObject({ type: 'client-request', method: 'session.list', payload: {} })
+  })
+
+  it('requires the blank bit of a session row and the account of a workspace row', async () => {
+    const { client, carrier } = await boot()
+    carrier.ok('POST /api/session.list', { items: [{ sessionId: 's1', updatedAt: 1, running: false }] })
+    expect(await failure(client.call('session.list', {}))).toMatchObject({ code: 'protocol-violation' })
+    carrier.ok('POST /api/workspace.list', { items: [{ workspaceId: 'ws-1', path: '/srv/proj', title: 'proj' }] })
+    expect(await failure(client.call('workspace.list', {}))).toMatchObject({ code: 'protocol-violation' })
+  })
+
+  it('lists the workspaces the Host registered, with their session account', async () => {
+    const { client, carrier } = await boot()
+    carrier.ok('POST /api/workspace.list', {
+      items: [{ workspaceId: 'ws-1', path: '/srv/proj', title: 'proj', sessionIds: ['s1', 's2'], createdAt: 'c', updatedAt: 'u' }],
+      archivedSessionIds: [],
+      pinnedSessionIds: [],
+    })
+    const value = await client.call('workspace.list', {})
+    expect(value.items[0]).toMatchObject({ workspaceId: 'ws-1', path: '/srv/proj', title: 'proj', sessionIds: ['s1', 's2'] })
+    expect(envelope(carrier.to('/api/workspace.list')[0]!)).toMatchObject({ method: 'workspace.list', payload: {} })
   })
 
   it('learns the identity with a read before the first mutation and reuses it afterwards', async () => {
@@ -308,6 +328,8 @@ describe('remote host', () => {
 })
 
 describe('Typert calls', () => {
+  const OWNER = { key: 'telegram:1', platform: 'telegram', userId: '1', displayName: 'Ada', pairedAt: 5 }
+
   it('posts the args object under the endpoint path and forwards the idempotency key', async () => {
     const { client, carrier } = await boot()
     carrier.ok('POST /api/commands/execute', { commandId: 'c1', result: { kind: 'text', text: 'done' } })
@@ -323,6 +345,22 @@ describe('Typert calls', () => {
     const { client, carrier } = await boot()
     carrier.ok('POST /api/commands/execute', undefined)
     await expect(client.typert('commands/execute', { agentId: 's1', line: '/nope', images: [] })).resolves.toBeUndefined()
+  })
+
+  it('reads the owner bindings of chatBots and rejects a drifted shape', async () => {
+    const { client, carrier } = await boot()
+    carrier.ok('POST /api/chatBots/snapshot', { owners: [OWNER], platforms: [], bots: [], bridge: 'running' })
+    expect((await client.typert('chatBots/snapshot', {})).owners).toEqual([OWNER])
+    const args = { code: 'ABCDE-FGHJK', platform: 'telegram', userId: '1', displayName: 'Ada' }
+    carrier.ok('POST /api/chatBots/redeemOwnerCode', { binding: OWNER })
+    expect(await client.typert('chatBots/redeemOwnerCode', args)).toEqual({ binding: OWNER })
+    expect(envelope(carrier.to('/api/chatBots/redeemOwnerCode')[0]!)).toMatchObject({ method: 'chatBots/redeemOwnerCode', payload: { args } })
+    carrier.script('POST /api/chatBots/snapshot', request => carrier.rpcError(request, 'chat-bot-failed'))
+    expect(await failure(client.typert('chatBots/snapshot', {}))).toMatchObject({ code: 'rpc-rejected', rpcCode: 'chat-bot-failed' })
+    carrier.script('POST /api/chatBots/redeemOwnerCode', request => carrier.rpcError(request, 'expired-code'))
+    expect(await failure(client.typert('chatBots/redeemOwnerCode', args))).toMatchObject({ code: 'rpc-rejected', rpcCode: 'expired-code' })
+    carrier.ok('POST /api/chatBots/redeemOwnerCode', { binding: { platform: 'telegram' } })
+    expect(await failure(client.typert('chatBots/redeemOwnerCode', args))).toMatchObject({ code: 'protocol-violation' })
   })
 })
 

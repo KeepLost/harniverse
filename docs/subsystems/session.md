@@ -120,6 +120,13 @@ interface SessionEventMap {
   /** Provider-wire facts for one adapter attempt; conversation content stays in the session log. */
   'llm/wire-attempt': LlmWireAttemptEventData
   /**
+   * One reasoning-chain drop an adapter reported while serving a request:
+   * the route could not replay earlier reasoning, or the provider removed it
+   * and said so. Log-only: it never becomes history itself, and the note the
+   * next request derives from a provider drop is not logged as a message.
+   */
+  'llm/reasoning-drop': LlmReasoningDropEventData
+  /**
    * Marks the end of a constructor seed. Events before it have smaller seq
    * values and came from the seed (resume, fork, or replay); this lifecycle
    * produced none of them. This log-only event is the durable projection of
@@ -233,6 +240,29 @@ interface LlmWireAttemptEventData extends LlmWireAttempt {
   readonly requestContextSeq?: number
 }
 ```
+
+<a id="the-reasoning-drop-event-llmreasoning-drop"></a>
+
+### The reasoning-drop event: `llm/reasoning-drop`
+
+`llm/reasoning-drop` records one reasoning-chain drop an adapter reported while serving a request, appended by the agent loop inside the open step. `origin` is `'route'` when the request's route could not replay earlier assistant reasoning and sent it as plain assistant text, and `'provider'` when the provider removed reasoning and said so in its response; `count` is the number of dropped chains, `reasons` the provider's codes verbatim, and `api` the reporting protocol. The payload `LlmReasoningDrop` is on the [LLM streaming page](llm-streaming.md#the-model-request-and-result), and the adapter side is in the [reasoning-drop Agent Note](../../.agents/notes/implemented/feature/2026-12-19-reasoning-drop-visibility.md).
+
+```ts type-equiv
+/** Session index fields that bind one reasoning drop to the request that reported it. */
+interface LlmReasoningDropEventData extends LlmReasoningDrop {
+  /** Turn and step containing the logical model request. */
+  readonly turn: number
+  readonly step: number
+  /** Registered provider route the request resolved. */
+  readonly provider: string
+  /** Provider-owned model id the request resolved. */
+  readonly model: string
+}
+```
+
+The event is log-only and required-on-read: it never enters the surface, and the session invariant companion requires the open turn and step it names, as it does for `llm/wire-attempt`. It is required rather than `ignorable` because the next request's note is derived from the record, so a reader that skipped it could not honor what the log owes the model.
+
+After a provider drop, the next request the loop builds carries one derived note as its last message. The log owes the model that note exactly while a provider drop is recorded after the log snapshot the last dispatched request was assembled from, which is the `historyCutSeq` of the last `llm/wire-attempt`; the comparison therefore reads sequence numbers, never event order, and a wire attempt without a history cut was assembled from an empty log, so every drop follows it. Every removal a provider reports is told, several untold drops merge into one note, and route drops never trigger the note, because the adapter's own degrade notice rides the request that carries them. The note is a `user`-role message with a `plugin` source. It is derived from the log on every build and never logged, so it lives for one request and a resumed session derives the same note.
 
 ## `SessionEvent<T>` — one log entry
 
@@ -638,11 +668,64 @@ declare class Session {
 - `tool/result` → a user message carrying a `tool-result` block.
 - `user/message` (injected context, i.e. non-`user` source) → a user-role message carrying its `content` verbatim at its chronological position; its typed source names the producer and carries any producer-specific data.
 
-Everything else (`turn/*`, `step/*`, plugin-owned `llm/retry`) is structural and does not project into a message. Token accounting reads per-step `assistant/chunk { type: 'usage' }` records and treats `assistant/message.usage` as the committed-step fallback when no usage chunk exists; failed model-request attempts have no assistant message, so their usage chunk is the durable accounting record. Because this unreleased format intentionally has no compatibility promise, seed/load validation rejects request headers and assistant messages that omit provider/model instead of guessing a route for historical data.
+Everything else (`turn/*`, `step/*`, the log-only `llm/wire-attempt` and `llm/reasoning-drop`, plugin-owned `llm/retry`) is structural and does not project into a message. Token accounting reads per-step `assistant/chunk { type: 'usage' }` records and treats `assistant/message.usage` as the committed-step fallback when no usage chunk exists; failed model-request attempts have no assistant message, so their usage chunk is the durable accounting record. Because this unreleased format intentionally has no compatibility promise, seed/load validation rejects request headers and assistant messages that omit provider/model instead of guessing a route for historical data.
 
 ### Message projections
 
 `Session.create`/`Session.fromRestore` accept an optional list of [`SessionMessageProjection`](#ctxsessions--sessionstore) objects — `{ type, project(event, context) }` — fixed at construction. After the base fold records each node's derived message, each projection re-walks the log tail for its own event type and may return replacement messages keyed by node seq; a changed replacement rebuilds the derived array from the composed map, and a surface rewrite replays the whole projection history. `SessionStore.registerMessageProjection(type, …)` registers projections for store-created sessions (duplicate types throw; the disposer unregisters). [`dsh-compaction-image-offload`](../../packages/compaction/compaction-image-offload/README.md) is the current owner: its `image/offload` projection renders the durable offload stub in place of the targeted image blocks, keeping every other block position — and therefore the KV-cache prefix — stable. Projections change only what `deriveMessages()` returns; `deriveEventMessage(event)` and display surfaces keep the original messages.
+
+<a id="prompt-origin"></a>
+
+## Prompt origin
+
+A human prompt's `user/message` source may carry an `origin` that names the channel the prompt entered through. The producers declare their own channel: the web client sends `web`, the headless CLI runner builds its in-process message with `cli`, and the chat bridge sends `bot` with the IM platform and the sender's platform user id, never a display name. ACP, subagents, and `commands/execute` declare none, so their messages are logged without an origin.
+
+```ts type-equiv
+/**
+ * The channel a prompt declares it entered through: a browser, a terminal
+ * command line, or an IM bot. A `bot` origin names the IM platform and the
+ * platform's unique id of the sender; that id is all the model may ever learn
+ * of the sender, and a display name never rides here.
+ */
+interface PromptOrigin {
+  channel: 'web' | 'cli' | 'bot'
+  platform?: string
+  platformUserId?: string
+}
+```
+
+`session.prompt` validates the declared shape (a `bot` origin carries `platform` and `platformUserId`, `web` and `cli` carry neither) and asks the [`llm/prompt-origin`](llm-streaming.md#llmprompt-origin--waterfall) waterfall with the caller's principal, the session, and the declared origin. The innermost resolution logs `web` and `cli` as declared and refuses `bot`, so a `bot` origin is logged only when a listener vouches for its caller; a refusal answers the prompt with `origin-not-allowed`. [`chat-manager`](../../packages/chat/chat-manager/README.md#prompt-origin) is that listener: it accepts `bot` for the bridge Grant alone and decides whether the model may learn the sender.
+
+```ts type-equiv
+/**
+ * The origin logged on a user message. `modelVisible` is decided by the Host
+ * when the prompt is admitted and is the only condition under which a request
+ * projection may name the sender to the model; the field itself never reaches
+ * the model as a field.
+ */
+type DurablePromptOrigin = PromptOrigin & { modelVisible?: boolean }
+```
+
+```ts type-equiv
+/**
+ * The caller behind one declared prompt origin: an authenticated grant or the
+ * loopback bypass, reduced to what an origin resolver may read.
+ */
+type PromptOriginPrincipal = { readonly kind: 'grant'; readonly grantId: string } | { readonly kind: 'bypass' }
+```
+
+```ts type-equiv
+/** One declared origin the Host is about to log, with the caller that declared it. */
+interface PromptOriginRequest {
+  /** Host-verified identity of a network caller; absent for an in-process caller. */
+  readonly principal?: PromptOriginPrincipal
+  readonly sessionId: Branded<'SessionId'>
+  /** The declared origin, after its request shape was validated. */
+  readonly origin: PromptOrigin
+}
+```
+
+What the listener returns is stored on the logged user message's source as additive durable JSON: `SESSION_FORMAT_VERSION` stays `0`, the `user/message` payload text is unchanged, and the decision is fixed at admission, so a later change never rewrites a logged message. The origin never reaches the model as a field. When `modelVisible` is `true`, the manager's `user/message` message projection opens the first text block of that message with `[User <platformUserId> from <Platform>]\n`; the raw logged message stays unchanged, `deriveEventMessage(event)` returns it unmarked, and sessions that were live when the projection registered keep the projections they were constructed with.
 
 ## Live-session fork API
 

@@ -6,7 +6,7 @@ English | [中文](2026-11-30-qq-chat-adapter.zh.md)
 
 ## Problem
 
-The chat bridge reached two platforms, Telegram and Feishu, through one platform-neutral adapter contract. The wave-9 absorption review listed a QQ adapter as a product choice: the official harness ships one inside its experimental IM line (a vendored Satori-derived adapter under `vendor/im/adapter-qq`), and the review recorded three facts about the platform that shape any port. QQ official bots receive events only over an outbound WebSocket gateway, so no public ingress is needed; a reply is accepted without the active-message quota only while it carries the id of the message it answers (`msg_id`), inside a window and a reply budget; and the platform has no message update at all. The one contract gap the review named was that the bridge's send path does not carry a passive-reply id: `replyToMessageId` is set only on the first chunk of a group reply, and never for a direct chat.
+The chat bridge reached two platforms, Telegram and Feishu, through one platform-neutral adapter contract. The wave-9 absorption review listed a QQ adapter as a product choice: the official harness ships one inside its experimental IM line (a vendored Satori-derived adapter under `vendor/im/adapter-qq`), and the review recorded three facts about the platform that shape any port. QQ official bots receive events only over an outbound WebSocket gateway, so no public ingress is needed; a reply is accepted without the active-message quota only while it carries the id of the message it answers (`msg_id`), inside a window and a reply budget; and the platform has no message update at all. The one contract gap the review named was that the bridge's send path does not carry a passive-reply id: the bridge sets `replyToMessageId` nowhere, not even for a direct chat (while group chats were still admitted, only the first chunk of a group reply carried it).
 
 ## Decision
 
@@ -30,6 +30,7 @@ The chat bridge reached two platforms, Telegram and Feishu, through one platform
 
 - A QQ bot behind a home network works without port forwarding or a webhook URL; the gateway session survives the bridge's reconnects through `RESUME`, and an invalidated session identifies again.
 - Every message spends one passive reply of the message it answers. A reply split at 2,000 characters, a file, and a prompt can exhaust the five (group) or four (direct) replies a message grants; the rest goes out as quota-limited active messages or fails with the platform's refusal.
+- The bridge admits private chats only, so the group events the adapter normalizes never reach a model and the bridge replies only in direct chats ([bot identity note](../architecture/2026-12-19-im-bot-identity-and-prompt-origin.md)).
 - Two instances on one AppID compete for the gateway session. The adapter identifies again on `INVALID_SESSION` instead of reporting a conflict, so one instance per app is an operating rule, not an enforced one.
 - The Settings page lists QQ through the descriptor with a QQ-specific empty-state sentence; no client package other than `ui-settings-im` changed.
 - The platform's text-length and file-size limits are unpublished; 2,000 characters and 10 MiB are choices kept under the reported refusals.

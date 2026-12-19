@@ -67,31 +67,23 @@ export class Messenger {
    * @param adapter - the sending adapter.
    * @param route - destination.
    * @param text - message text.
-   * @param replyToMessageId - message to reply to on the first chunk.
    * @returns the first sent reference, when any chunk was delivered.
    */
-  async reply(adapter: ChatAdapter, route: ChatRoute, text: string, replyToMessageId?: string): Promise<SentRef | undefined> {
+  async reply(adapter: ChatAdapter, route: ChatRoute, text: string): Promise<SentRef | undefined> {
     const chunks = splitMessageText(text, adapter.capabilities.maxTextLength)
     let first: SentRef | undefined
-    for (const [index, chunk] of chunks.entries()) {
-      const ref = await this.sendOnce(adapter, route, {
-        text: chunk,
-        ...index === 0 && replyToMessageId !== undefined ? { replyToMessageId } : {},
-      })
+    for (const chunk of chunks) {
+      const ref = await this.sendOnce(adapter, route, chunk)
       if (ref === undefined) return first
       first ??= ref
     }
     return first
   }
 
-  private async sendOnce(
-    adapter: ChatAdapter,
-    route: ChatRoute,
-    message: { text: string; replyToMessageId?: string },
-  ): Promise<SentRef | undefined> {
+  private async sendOnce(adapter: ChatAdapter, route: ChatRoute, text: string): Promise<SentRef | undefined> {
     for (let attempt = 0; ; attempt += 1) {
       try {
-        return await adapter.send(route, message)
+        return await adapter.send(route, { text })
       } catch (error) {
         if (error instanceof ChatAdapterError && error.code === 'rate-limited' && attempt === 0) {
           await this.sleep(error.retryAfterMs ?? 0)

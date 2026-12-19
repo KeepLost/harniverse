@@ -1,11 +1,13 @@
 /** Adapter run loops, event-stream resume, cursor persistence, catch-up, and host restarts. */
 
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChatAdapterError } from '@deepseek-ai/dsh-chat-adapter'
 import { FakeChatAdapter } from '@deepseek-ai/dsh-chat-adapter-fake'
 import { DomainError } from '@deepseek-ai/dsh-storage-domain'
 import { TurnRenderer } from '../src/turns.ts'
-import { boot, cleanup, member, readState, REMOTE, seedState } from './helpers.ts'
+import { boot, cleanup, legacyState, member, readState, REMOTE, seedState } from './helpers.ts'
 import { begin, delta, finish } from './turn.ts'
 
 afterEach(async () => {
@@ -346,5 +348,38 @@ describe('event streams', () => {
     const h = await boot({ config: { members: [member()] } })
     expect(h.client.muxes).toHaveLength(1)
     expect(h.client.mux().options.remoteHost).toBeUndefined()
+  })
+})
+
+describe('durable state of domain version 1', () => {
+  it('opens in place, drops the bound groups, and deletes the owner rows so that nobody stays an owner through them', async () => {
+    const root = await legacyState({
+      members: { 'fake:500': { role: 'owner', pairedAt: 1, displayName: 'Dana' }, 'fake:201': { role: 'member', memberId: 'alice', pairedAt: 2 } },
+      codes: { 'owner-hash': { kind: 'owner', expiresAt: 9 }, 'member-hash': { kind: 'member', memberId: 'alice', expiresAt: 1_800_000_000_000 } },
+      groups: { 'fake-bot:group:g1': { boundBy: 'fake:500', boundAt: 3 } },
+      bindings: { 'fake-bot:direct:500': { sessionId: 'chat-old', workspace: 'proj' } },
+      sessions: {
+        'chat-old': { sessionId: 'chat-old', ownerKey: 'fake:500', botId: 'fake-bot', platform: 'fake', route: { kind: 'direct', chatId: '500' }, cwd: '/x', workspace: 'proj', createdAt: 1 },
+      },
+    })
+    const h = await boot({ root, owners: [], config: { members: [member({ userId: undefined })] } })
+    expect([...h.state().table('members').entries()]).toEqual([['fake:201', { role: 'member', memberId: 'alice', pairedAt: 2 }]])
+    expect([...h.state().table('codes').entries()]).toEqual([['member-hash', { kind: 'member', memberId: 'alice', expiresAt: 1_800_000_000_000 }]])
+    expect(h.state().table('bindings').get('fake-bot:direct:500')).toEqual({ sessionId: 'chat-old' })
+    expect(h.state().table('sessions').get('chat-old')).toEqual({
+      sessionId: 'chat-old', ownerKey: 'fake:500', botId: 'fake-bot', platform: 'fake', route: { kind: 'direct', chatId: '500' }, cwd: '/x', createdAt: 1,
+    })
+    await h.say('500', 'hello')
+    expect(h.adapter.transcript).toHaveLength(0)
+    await h.say('201', '/whoami')
+    expect(h.sent()).toEqual(['fake:201 - member alice'])
+    const persisted = JSON.parse(await readFile(join(root, 'storage', 'chat_bridge.json'), 'utf8')) as {
+      unit: { version: number }
+      tables: Record<string, Record<string, unknown>>
+    }
+    expect(persisted.unit.version).toBe(2)
+    expect(persisted.tables.groups).toBeUndefined()
+    expect(Object.keys(persisted.tables.members ?? {})).toEqual(['fake:201'])
+    expect(Object.keys(persisted.tables.codes ?? {})).toEqual(['member-hash'])
   })
 })

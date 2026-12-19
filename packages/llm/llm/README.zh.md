@@ -26,6 +26,8 @@
 
 agent loop 构造的请求会携带仅限运行时使用的 `wireExchangeId` 与 `onWireAttempt` 字段。适配器通过回调报告紧凑的传输事实；loop 将其作为 `llm/wire-attempt` 追加到会话，并引用会话的请求快照与历史截点。对话内容仍由 Session 日志负责，网络记录只保存适配器参数、请求 fingerprint 与大小、响应状态和诊断 header、耗时以及可用于比较回放的归一化错误。
 
+`GenerateOptions.onReasoningDrop` 是第二个仅限运行时使用的观察器，针对未能以推理形式抵达模型的推理链。适配器在服务请求期间每观察到一次丢弃就调用它一次。`origin: 'route'` 表示较早的 assistant 推理无法在当前请求的模型路由上回放，已作为普通 assistant 文本发送；`count` 为被降级的、携带推理的 assistant 消息数。`origin: 'provider'` 表示提供方移除了推理并报告了移除；`count` 为被移除的 item 或块数，`reasons` 原样保存提供方的原因码（每个点名了原因的被丢弃 item 对应一个），`api` 在适配器有时标明适配器协议，例如 `openai-responses`。丢弃只是一项运行时观察，不携带任何对话内容。loop 把每条报告作为仅写日志的 `llm/reasoning-drop` 事件追加到当前开放的步骤内；调用方未提供观察器的请求按原样服务。
+
 `LlmRuntime` 将最终适配器选择、同步分发、迭代器构造和迭代期间的失败，统一转换为流协议唯一的终止形式：`finish { kind: 'error' | 'aborted', failure }`。部分增量输出后发生失败时，内容块可能仍未闭合；消费方会丢弃这些不完整输出。`llm/stream` middleware、嵌套调用、适配器清理和下游消费方的错误仍会抛出，因为它们属于插件或消费方失败，而非模型请求结果。已准备调用会暴露随其确切适配器注册一同捕获的不可变重试策略；完全由 middleware 处理的路由没有服务策略。
 
 询问端点属于配置期针对**草稿**的操作，以 settings namespace 而非提供方路由为键——界面正在新增的提供方还不存在，也就没有路由可点名。但请求仍可**点名**它正在编辑的路由，而已经描述该路由的适配器会用自己的知识作答，无需联网；路由名称和 `baseURL` 至少需要提供一项。除此之外，请求携带端点、协议，以及一条 harness 只用于这一次询问、绝不存储的凭据。这里既不读取也不写入 settings 或 credentials；返回内容是界面可以提供给用户采纳的候选元数据，而不是已注册的 catalog。`LlmDiscoveredModel` 除 `id` 外每个字段都是可选的，因为大多数提供方列表只公布 id；采纳其中一条的界面仍要补上其适配器所需的容量。重复与不可用的 id 会被丢弃，无人服务的 namespace 以 `NO_DISCOVERY` 失败，既不点名路由也不给端点的请求以 `INVALID_DISCOVERY` 失败。
@@ -45,6 +47,7 @@ agent loop 构造的请求会携带仅限运行时使用的 `wireExchangeId` 与
 | `llm/stream` | waterfall | 拦截／包装每次流式模型调用，用于缓存、日志或路由 |
 | `llm/project-request` | waterfall | 在适配器序列化前提交提供方无关的持久请求投影 |
 | `llm/wire-attempt` | 回调／会话事件 | 在不重复对话历史的情况下记录一次适配器传输尝试 |
+| `llm/reasoning-drop` | 回调／会话事件 | 记录适配器报告的一次推理链丢弃：无法回放较早推理的路由，或提供方报告的移除 |
 
 ### 扩展点
 
@@ -104,3 +107,4 @@ agent loop 构造的请求会携带仅限运行时使用的 `wireExchangeId` 与
 - **`BlockAssembler` 只处理核心块类型**：如果插件添加块类型的流从未由 `block-end` 关闭，`blocks()` 会抛出异常。
 - **`APP_IDENTITY.url` 指向一个尚不存在的仓库**：该公开主页必须在发布前可访问。
 - **`GenerateOptions.sessionId` 是本地声明的品牌类型**：导入 dsh-session 的 `SessionId` 会产生循环；未来拥有 id 的包可以消除该权宜之计。
+- **推理丢弃的报告由适配器负责**：`onReasoningDrop` 是可选的，从不调用它的适配器两种来源的丢弃都不会记录；随产品交付的两个适配器中只有 `dsh-llm-pi-ai` 报告。

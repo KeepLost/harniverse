@@ -114,20 +114,6 @@ describe('approvals', () => {
     expect(h.sent().join('\n')).not.toContain('forwarded')
   })
 
-  it('routes a group-started approval to the owner chat and tells the group', async () => {
-    const h = await boot({ config: { members } })
-    await h.say('100', '/pair-group', { kind: 'group' })
-    await h.say('200', 'go', { kind: 'group' })
-    const sessionId = String(h.client.of('session.create')[0]?.payload.sessionId)
-    const rpcId = String(h.client.of('session.prompt')[0]?.options.rpcId)
-    await h.client.mux().event(sessionId, 0, 'turn/start', { turn: 1 })
-    await h.client.mux().event(sessionId, 1, 'user/message', { source: { rpcId } })
-    await h.client.mux().push({ type: 'approval/requested', sessionId, approvalId: 'ap1', toolName: 'bash' }, 'rpc-a1')
-    expect(interactions(h).map(card => card.route)).toEqual([{ kind: 'direct', chatId: '100' }])
-    const notice = h.adapter.transcript.at(-1)
-    expect(notice).toMatchObject({ kind: 'send', route: { kind: 'group', chatId: 'group-1' } })
-  })
-
   it('falls back to typed commands on platforms without buttons and never reads approval words', async () => {
     const h = await boot({ config: { members }, capabilities: { interactionButtons: false } })
     const turn = await begin(h)
@@ -260,7 +246,7 @@ describe('approvals', () => {
       } as never,
       client: { respond: async (rpcId: string) => { await gate; responds.push(rpcId); return { accepted: true } } } as never,
       session: () => liveSession({ sessionId: 's', ownerKey: 'fake:200', botId: 'b', platform: 'fake', route: { kind: 'direct', chatId: '200' }, cwd: '/x', createdAt: 1 }),
-      owners: () => [{ key: 'fake:100', target: { platform: 'fake', botId: 'b', route: { kind: 'direct', chatId: '100' } } }],
+      owners: async () => [{ key: 'fake:100', target: { platform: 'fake', botId: 'b', route: { kind: 'direct', chatId: '100' } } }],
       actor: () => undefined,
       log: { info: () => undefined, warn: () => undefined },
     })
@@ -292,14 +278,17 @@ describe('approvals', () => {
 })
 
 describe('approval edge cases', () => {
-  it('routes to an owner that paired through a code', async () => {
+  it('reads the owner bindings before routing an approval that arrives before any message', async () => {
     const root = await seedState(async (state) => {
-      await state.table('members').put('fake:500', { role: 'owner', pairedAt: 1 })
-      await state.table('members').put('fake:501', { role: 'member', memberId: 'alice', pairedAt: 1 })
+      await state.table('sessions').put('chat-old', {
+        sessionId: 'chat-old', ownerKey: 'fake:200', botId: 'fake-bot', platform: 'fake',
+        route: { kind: 'direct', chatId: '200' }, cwd: '/x', createdAt: 1,
+      })
     })
-    const h = await boot({ root, owners: [], config: { members } })
-    const turn = await begin(h)
-    await approval(turn)
+    const h = await boot({ root, owners: ['500'], config: { members } })
+    expect(h.client.of('chatBots/snapshot')).toHaveLength(0)
+    await h.client.mux().push({ type: 'approval/requested', sessionId: 'chat-old', approvalId: 'ap1', toolName: 'bash' }, 'rpc-a1')
+    expect(h.client.of('chatBots/snapshot')).toHaveLength(1)
     expect(interactions(h).map(card => card.route.chatId)).toEqual(['500'])
     await h.send(click('500', `approve:${pendingId(h)}`))
     expect(h.client.responds).toHaveLength(1)
@@ -333,7 +322,7 @@ describe('approval edge cases', () => {
       } as never,
       client: { respond: async (rpcId: string) => { await gate; responds.push(rpcId); return { accepted: true } } } as never,
       session: () => live,
-      owners: () => [{ key: 'fake:100', target: { platform: 'fake', botId: 'b', route: { kind: 'direct', chatId: '100' } } }],
+      owners: async () => [{ key: 'fake:100', target: { platform: 'fake', botId: 'b', route: { kind: 'direct', chatId: '100' } } }],
       actor: () => undefined,
       log: { info: () => undefined, warn: () => undefined },
     })

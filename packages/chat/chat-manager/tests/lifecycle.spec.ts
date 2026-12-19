@@ -1,5 +1,6 @@
 /** Bridge infrastructure and per-bot lifecycle: state mapping, isolation, on-demand start, startup, and disposal. */
 
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -227,55 +228,32 @@ describe('bot defaults', () => {
 })
 
 describe('owner operations', () => {
-  it('start the bridge on demand with no bot, and it stays up until a bot has come and gone', async () => {
+  it('read and write the identity record without starting the bridge', async () => {
     const w = await up()
-    expect(await w.manager.issueOwnerCode()).toEqual({ code: 'CODE1', expiresAt: 1_800_000_000_000 })
-    expect((await w.manager.snapshot()).bridge).toBe('running')
-    expect(stubs.bridges).toHaveLength(1)
-    expect(await w.manager.issueOwnerCode()).toMatchObject({ code: 'CODE2' })
-    expect(stubs.bridges).toHaveLength(1)
-
-    const bot = await add(w)
-    expect(stubs.bridges).toHaveLength(1)
-    await w.manager.updateBot({ id: bot.id, enabled: false })
+    const { code } = await w.manager.issueOwnerCode()
+    const redeemed = await w.manager.redeemOwnerCode({ code, platform: 'stub', userId: '9', displayName: 'Dana' })
+    expect((await w.manager.snapshot()).owners).toEqual([redeemed.binding])
     expect((await w.manager.snapshot()).bridge).toBe('stopped')
-  })
-
-  it('stay up across an unrelated change while demanded with no enabled bot', async () => {
-    const w = await up()
-    const bot = await add(w)
-    await w.manager.updateBot({ id: bot.id, enabled: false })
-    await w.manager.issueOwnerCode()
-    await w.manager.updateBot({ id: bot.id, alias: 'still here' })
-    expect((await w.manager.snapshot()).bridge).toBe('running')
-  })
-
-  it('list paired owners while the bridge runs and unpair one', async () => {
-    const w = await up()
-    stubs.owners.push({ key: 'stub:9', platform: 'stub', userId: '9', displayName: 'Dana', pairedAt: 5 }, { key: 'stub:1', platform: 'stub', userId: '1', pairedAt: 0 })
-    expect((await w.manager.snapshot()).owners).toEqual([])
-    await add(w)
-    expect((await w.manager.snapshot()).owners).toEqual([
-      { key: 'stub:9', platform: 'stub', userId: '9', displayName: 'Dana', pairedAt: 5 },
-      { key: 'stub:1', platform: 'stub', userId: '1', pairedAt: 0 },
-    ])
+    expect(stubs.order).toEqual([])
     expect(await w.manager.unpairOwner({ key: 'stub:9' })).toBe(true)
-    expect(await w.manager.unpairOwner({ key: 'stub:9' })).toBe(false)
-    expect((await w.manager.snapshot()).owners.map(owner => owner.key)).toEqual(['stub:1'])
+    expect((await w.manager.snapshot()).owners).toEqual([])
+    expect(stubs.order).toEqual([])
   })
 
-  it('unpairing starts the bridge on demand too', async () => {
+  it('keep a binding across a Host restart and list it while the bridge is stopped', async () => {
     const w = await up()
-    expect(await w.manager.unpairOwner({ key: 'stub:404' })).toBe(false)
-    expect((await w.manager.snapshot()).bridge).toBe('running')
-  })
-
-  it('fail with bridge-unavailable and the reason when the bridge cannot start', async () => {
-    const w = await up({ authentication: 'bypass' })
-    const failed = await reason(w.manager.issueOwnerCode())
-    expect(failed.reason).toBe('bridge-unavailable')
-    expect(failed.message).toContain('旁路模式')
-    expect(await reason(w.manager.unpairOwner({ key: 'stub:1' }))).toMatchObject({ reason: 'bridge-unavailable' })
+    await w.manager.redeemOwnerCode({ code: (await w.manager.issueOwnerCode()).code, platform: 'stub', userId: '9' })
+    const { dshHome, credentials } = w
+    await w.ctx.fiber.dispose()
+    const again = await boot({ dshHome, owner: false, credentials: Object.fromEntries(credentials.values) })
+    try {
+      expect((await again.manager.snapshot()).owners).toMatchObject([{ key: 'stub:9', platform: 'stub', userId: '9' }])
+      expect((await again.manager.snapshot()).bridge).toBe('stopped')
+    } finally {
+      await again.ctx.fiber.dispose()
+    }
+    world = undefined
+    await rm(dshHome, { recursive: true, force: true })
   })
 })
 
@@ -346,7 +324,7 @@ describe('grant provisioning at the service level', () => {
       await again.ctx.fiber.dispose()
     }
     world = undefined
-    await import('node:fs/promises').then(({ rm }) => rm(dshHome, { recursive: true, force: true }))
+    await rm(dshHome, { recursive: true, force: true })
   })
 })
 

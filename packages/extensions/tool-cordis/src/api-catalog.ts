@@ -794,32 +794,14 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   },
   {
     key: 'chatBridge',
-    summary: 'What a host plugin may read and manage on the running chat bridge.',
-    description: 'What a host plugin may read and manage on the running chat bridge.',
+    summary: 'What a host plugin may read on the running chat bridge.',
+    description: 'What a host plugin may read on the running chat bridge.',
     methods: [
       {
         signature: 'adapterState(platform: string, botId: string): AdapterStatus | undefined',
         description: 'Run state of one mounted adapter.',
         parameters: [{ name: 'platform', description: 'platform id of the adapter.' }, { name: 'botId', description: 'bot id of the adapter.' }],
         returns: 'the state, or undefined while the adapter is not attached.',
-      },
-      {
-        signature: 'issueOwnerCode(): Promise<{ code: string; expiresAt: number }>',
-        description: 'Issue a one-time owner pairing code, the way `dsh chat init` does.',
-        parameters: [],
-        returns: 'the plaintext code, shown once, and its absolute expiry in ms since the epoch.',
-      },
-      {
-        signature: 'owners(): readonly OwnerView[]',
-        description: 'Paired owners (bridge state `members` rows with role owner) plus configured owners.',
-        parameters: [],
-        returns: 'one view per owner identity, configured owners first.',
-      },
-      {
-        signature: 'unpairOwner(key: string): Promise<boolean>',
-        description: 'Remove a paired owner binding.',
-        parameters: [{ name: 'key', description: 'an {@link OwnerView.key}.' }],
-        returns: 'false when the key is absent, not an owner, or an owner of the static configuration.',
       },
       {
         signature: 'useBotSettings(provider: BotSettingsProvider): () => void',
@@ -832,11 +814,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   {
     key: 'chatManager',
     summary: 'The chat-bot manager.',
-    description: 'The chat-bot manager. Mutations and the owner operations run one at a time; `snapshot` reads without waiting for them.',
+    description: 'The chat-bot manager. Mutations run one at a time; `snapshot` reads without waiting for them.',
     methods: [
       {
         signature: '@Remote({ requiredCapability: \'harniverse.observe\' }) async snapshot(): Promise<ChatBotsSnapshot>',
-        description: 'Everything the Settings page renders: the connectable platforms, every bot with its live state, the paired owners, and the embedded bridge\'s state. Owners are listed only while the bridge runs.',
+        description: 'Everything the Settings page renders: the connectable platforms, every bot with its live state, the owner bindings, and the embedded bridge\'s state.',
         parameters: [],
         returns: 'the snapshot; it carries no secret value.',
       },
@@ -876,17 +858,22 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote({ requiredCapability: \'harniverse.administer\' }) issueOwnerCode(): Promise<ChatOwnerCode>',
-        description: 'Issue a one-time owner pairing code. The bridge starts on demand, because an owner needs a code before the first bot is useful, and it then runs until a later change finds no enabled bot.',
+        description: 'Issue a one-time owner pairing code from the Host\'s owner identity record. The code is shown once and lives for fifteen minutes; redeeming it needs an online bot, which issuing the code does not start.',
         parameters: [],
-        returns: 'the plaintext code, shown once, and its expiry.',
-        throws: ['{ChatBotError} `bridge-unavailable` when the bridge cannot start.'],
+        returns: 'the plaintext code and its expiry.',
       },
       {
         signature: '@Remote({ requiredCapability: \'harniverse.administer\' }) unpairOwner(input: UnpairOwnerInput): Promise<boolean>',
-        description: 'Remove a paired owner. The bridge starts on demand like issueOwnerCode.',
+        description: 'Revoke an owner binding.',
         parameters: [{ name: 'input', description: 'the owner key from the snapshot.' }],
-        returns: 'false when the key is absent or belongs to an owner of the static configuration.',
-        throws: ['{ChatBotError} `bridge-unavailable` when the bridge cannot start.'],
+        returns: 'false when no binding has that key.',
+      },
+      {
+        signature: '@Remote({ requiredCapability: \'harniverse.operate\' }) redeemOwnerCode(input: RedeemOwnerCodeInput): Promise<{ binding: ChatOwnerView }>',
+        description: 'Bind the platform user who typed a pairing code. Possession of the code is the whole authority, the way the bridge\'s own pairing works, so the call needs no more than the bridge Grant already holds.',
+        parameters: [{ name: 'input', description: 'the code as typed, and the platform user it binds.' }],
+        returns: 'the binding.',
+        throws: ['{OwnerCodeError} `invalid-code` for a malformed, unknown, or already used code, `expired-code` for one past its expiry.', '{ChatBotError} `invalid-input` for a malformed platform, user id, or display name.'],
       },
     ],
   },
@@ -1438,10 +1425,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['{HarniverseError} `endpoint-denied` for a method outside the table, `rpc-rejected` for a business error.'],
       },
       {
-        signature: 'async typert(endpoint: TypertEndpoint, args: Record<string, unknown>, options: CallOptions = {}): Promise<unknown>',
+        signature: 'async typert<M extends TypertEndpoint>(endpoint: M, args: Record<string, unknown>, options: CallOptions = {}): Promise<TypertValue<M>>',
         description: 'Call one endpoint of the closed Typert table.',
-        parameters: [{ name: 'endpoint', description: '`commands/execute`; any other endpoint is refused locally.' }, { name: 'args', description: 'the Typert `args` object.' }, { name: 'options', description: 'remote host, idempotency key, cancellation.' }],
-        returns: 'the raw response value.',
+        parameters: [{ name: 'endpoint', description: 'a key of `TYPERT_ENDPOINTS`; any other endpoint is refused locally.' }, { name: 'args', description: 'the Typert `args` object.' }, { name: 'options', description: 'remote host, idempotency key, cancellation.' }],
+        returns: 'the response value, validated against the endpoint\'s row.',
+        throws: ['{HarniverseError} `endpoint-denied` for an endpoint outside the table, `rpc-rejected` for a business error, `protocol-violation` for a value of an unexpected shape.'],
       },
       {
         signature: 'describeHost(options: CallOptions = {}): Promise<HostDescription>',
@@ -5081,6 +5069,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'options', description: 'the immutable request whose messages are projected from durable history.' }],
   },
   {
+    name: 'llm/prompt-origin',
+    mode: 'waterfall',
+    signature: '\'llm/prompt-origin\'( request: PromptOriginRequest, next: () => Promise<DurablePromptOrigin | undefined>, ): Promise<DurablePromptOrigin | undefined>',
+    summary: 'Decide what a `session.prompt` logs for the origin its caller declared.',
+    description: 'Decide what a `session.prompt` logs for the origin its caller declared. A listener that vouches for the declared channel returns the durable origin, which may add Host-decided fields such as `modelVisible`; returning `undefined` refuses the prompt with `origin-not-allowed`, and every other listener returns `next()`. The innermost resolution logs a `web` or `cli` origin as declared and refuses a `bot` origin, so a bot origin is logged only when a listener accepts it.',
+    parameters: [{ name: 'request', description: 'the caller\'s principal, the session addressed, and the declared origin.' }, { name: 'next', description: 'delegates to the remaining listeners.' }],
+  },
+  {
     name: 'llm/stream',
     mode: 'waterfall',
     signature: '\'llm/stream\'(this: LlmRuntime, options: GenerateOptions, next: () => AsyncIterable<StreamChunk>): AsyncIterable<StreamChunk>',
@@ -6501,6 +6497,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type DshEnvironmentKey = `${typeof DSH_ENV_PREFIX}${string}`;',
   },
   {
+    name: 'DurablePromptOrigin',
+    declaration: 'export type DurablePromptOrigin = PromptOrigin & {\n    modelVisible?: boolean;\n};',
+  },
+  {
     name: 'DynamicCordisPackage',
     declaration: 'export interface DynamicCordisPackage {\n    pluginId: CordisDynamicPluginId;\n    packageId: CordisDynamicPackageId;\n    pluginRunId: CordisDynamicPluginRunId;\n    name: string;\n}',
   },
@@ -6678,7 +6678,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GenerateOptions',
-    declaration: 'export interface GenerateOptions {\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    messages: Message[];\n    system?: string;\n    tools?: ToolSchema[];\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n    signal?: AbortSignal;\n    sessionId?: Branded<\'SessionId\'>;\n    purpose?: \'compaction\' | \'session-title\';\n    wireExchangeId?: string;\n    onWireAttempt?: (attempt: LlmWireAttempt) => void;\n    onImagesOmitted?: (targets: readonly {\n        message: number;\n        image: number;\n    }[]) => Message[];\n}',
+    declaration: 'export interface GenerateOptions {\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    messages: Message[];\n    system?: string;\n    tools?: ToolSchema[];\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n    signal?: AbortSignal;\n    sessionId?: Branded<\'SessionId\'>;\n    purpose?: \'compaction\' | \'session-title\';\n    wireExchangeId?: string;\n    onWireAttempt?: (attempt: LlmWireAttempt) => void;\n    onReasoningDrop?: (drop: LlmReasoningDrop) => void;\n    onImagesOmitted?: (targets: readonly {\n        message: number;\n        image: number;\n    }[]) => Message[];\n}',
   },
   {
     name: 'GenericCallView',
@@ -7113,6 +7113,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface LlmProviderInfo {\n    id: string;\n    name: string;\n}',
   },
   {
+    name: 'LlmReasoningDrop',
+    declaration: 'export interface LlmReasoningDrop {\n    readonly origin: \'route\' | \'provider\';\n    readonly count: number;\n    readonly reasons?: readonly string[];\n    readonly api?: string;\n}',
+  },
+  {
+    name: 'LlmReasoningDropEventData',
+    declaration: 'export interface LlmReasoningDropEventData extends LlmReasoningDrop {\n    readonly turn: number;\n    readonly step: number;\n    readonly provider: string;\n    readonly model: string;\n}',
+  },
+  {
     name: 'LlmReasoningEffortInfo',
     declaration: 'export interface LlmReasoningEffortInfo {\n    id: ReasoningEffortId;\n    name: string;\n    description?: string;\n}',
   },
@@ -7346,7 +7354,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MessageSourceMap',
-    declaration: 'export interface MessageSourceMap {\n    user: {\n        kind: \'user\';\n        files?: readonly FileAttachmentRef[];\n    };\n    plugin: {\n        kind: \'plugin\';\n        plugin: string;\n    } & ContextFormed;\n    model: ModelMessageSource;\n    tool: ToolMessageSource;\n}',
+    declaration: 'export interface MessageSourceMap {\n    user: {\n        kind: \'user\';\n        files?: readonly FileAttachmentRef[];\n        origin?: DurablePromptOrigin;\n    };\n    plugin: {\n        kind: \'plugin\';\n        plugin: string;\n    } & ContextFormed;\n    model: ModelMessageSource;\n    tool: ToolMessageSource;\n}',
   },
   {
     name: 'ModelMessageSource',
@@ -7649,10 +7657,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface OutboundMessage {\n    text: string;\n    replyToMessageId?: string;\n}',
   },
   {
-    name: 'OwnerView',
-    declaration: 'export interface OwnerView {\n    key: string;\n    platform: string;\n    userId: string;\n    displayName?: string;\n    pairedAt: number;\n}',
-  },
-  {
     name: 'ParentDeath',
     declaration: 'export type ParentDeath = \'survive\' | \'cascade\' | \'detach\';',
   },
@@ -7929,6 +7933,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface PromptContext {\n    readonly name: string;\n    readonly order: number;\n    readonly text: string | ((context: AssembleContext) => string);\n    readonly interpolate?: boolean;\n}',
   },
   {
+    name: 'PromptOrigin',
+    declaration: 'export interface PromptOrigin {\n    channel: \'web\' | \'cli\' | \'bot\';\n    platform?: string;\n    platformUserId?: string;\n}',
+  },
+  {
+    name: 'PromptOriginPrincipal',
+    declaration: 'export type PromptOriginPrincipal = {\n    readonly kind: \'grant\';\n    readonly grantId: string;\n} | {\n    readonly kind: \'bypass\';\n};',
+  },
+  {
+    name: 'PromptOriginRequest',
+    declaration: 'export interface PromptOriginRequest {\n    readonly principal?: PromptOriginPrincipal;\n    readonly sessionId: Branded<\'SessionId\'>;\n    readonly origin: PromptOrigin;\n}',
+  },
+  {
     name: 'PromptSection',
     declaration: 'export interface PromptSection {\n    readonly name: string;\n    readonly order: number;\n    readonly text: string | ((context: AssembleContext) => string);\n    readonly interpolate?: boolean;\n    readonly complete?: boolean;\n}',
   },
@@ -8067,6 +8083,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'RedactedSecret',
     declaration: 'export interface RedactedSecret {\n    path: string[];\n    set: boolean;\n}',
+  },
+  {
+    name: 'RedeemOwnerCodeInput',
+    declaration: 'export interface RedeemOwnerCodeInput {\n    code: string;\n    platform: string;\n    userId: string;\n    displayName?: string;\n}',
   },
   {
     name: 'RemoteArchitecture',
@@ -8514,7 +8534,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionEventMap',
-    declaration: 'export interface SessionEventMap {\n    \'turn/start\': {\n        turn: number;\n    };\n    \'turn/end\': {\n        turn: number;\n        reason: TurnEndReason;\n    };\n    \'step/start\': {\n        turn: number;\n        step: number;\n    };\n    \'step/end\': {\n        turn: number;\n        step: number;\n    };\n    \'user/message\': UserMessage;\n    \'user/file\': {\n        files: readonly FileAttachmentRef[];\n    };\n    \'assistant/chunk\': {\n        turn: number;\n        step: number;\n        chunk: StreamChunk;\n    };\n    \'assistant/message\': {\n        turn: number;\n        step: number;\n        message: AssistantMessage;\n        usage?: TokenUsage;\n        interrupted?: true;\n    };\n    \'tool/call\': {\n        turn: number;\n        step: number;\n        callId: CallId;\n        name: string;\n        arguments: string;\n    };\n    \'tool/result\': {\n        turn: number;\n        step: number;\n        message: ToolResultMessage;\n        error?: {\n            name: string;\n            code: string;\n        };\n        originalError?: {\n            name: string;\n            code: string;\n        };\n        meta?: JsonValue;\n        artifact?: ToolResultArtifact;\n    };\n    \'todo/write\': {\n        todos: TodoItem[];\n    };\n    \'request/header\': {\n        header: EpochHeader;\n        reason: RequestHeaderReason;\n    };\n    \'request/context\': RequestContext;\n    \'llm/wire-attempt\': LlmWireAttemptEventData;\n    \'session/end-seed\': Record<string, never>;\n}',
+    declaration: 'export interface SessionEventMap {\n    \'turn/start\': {\n        turn: number;\n    };\n    \'turn/end\': {\n        turn: number;\n        reason: TurnEndReason;\n    };\n    \'step/start\': {\n        turn: number;\n        step: number;\n    };\n    \'step/end\': {\n        turn: number;\n        step: number;\n    };\n    \'user/message\': UserMessage;\n    \'user/file\': {\n        files: readonly FileAttachmentRef[];\n    };\n    \'assistant/chunk\': {\n        turn: number;\n        step: number;\n        chunk: StreamChunk;\n    };\n    \'assistant/message\': {\n        turn: number;\n        step: number;\n        message: AssistantMessage;\n        usage?: TokenUsage;\n        interrupted?: true;\n    };\n    \'tool/call\': {\n        turn: number;\n        step: number;\n        callId: CallId;\n        name: string;\n        arguments: string;\n    };\n    \'tool/result\': {\n        turn: number;\n        step: number;\n        message: ToolResultMessage;\n        error?: {\n            name: string;\n            code: string;\n        };\n        originalError?: {\n            name: string;\n            code: string;\n        };\n        meta?: JsonValue;\n        artifact?: ToolResultArtifact;\n    };\n    \'todo/write\': {\n        todos: TodoItem[];\n    };\n    \'request/header\': {\n        header: EpochHeader;\n        reason: RequestHeaderReason;\n    };\n    \'request/context\': RequestContext;\n    \'llm/wire-attempt\': LlmWireAttemptEventData;\n    \'llm/reasoning-drop\': LlmReasoningDropEventData;\n    \'session/end-seed\': Record<string, neve /* …truncated — full shape in source */',
   },
   {
     name: 'SessionEventMetadataFilter',
@@ -9606,7 +9626,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'TypertEndpoint',
-    declaration: 'export type TypertEndpoint = (typeof TYPERT_ENDPOINTS)[number];',
+    declaration: 'export type TypertEndpoint = keyof typeof TYPERT_ENDPOINTS;',
   },
   {
     name: 'TypertEventModel',
@@ -9651,6 +9671,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'TypertTypeModel',
     declaration: 'export interface TypertTypeModel {\n    readonly name: string;\n    readonly declaration: string;\n}',
+  },
+  {
+    name: 'TypertValue',
+    declaration: 'export type TypertValue<M extends TypertEndpoint> = z.infer<(typeof TYPERT_ENDPOINTS)[M]>;',
   },
   {
     name: 'UnaryMethod',

@@ -6,32 +6,53 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto'
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import {
   ChatAdapterError, chatAdapterKey,
-  type ChatAdapter, type ChatInbound, type ChatInboundSink, type ChatRoute,
+  type ChatAdapter, type ChatIdentity, type ChatInbound, type ChatInboundSink,
 } from '@deepseek-ai/dsh-chat-adapter'
-import { HarniverseError, type HarniverseMux, type MuxDelivery, type MuxState } from '@deepseek-ai/dsh-chat-harniverse-client'
+import {
+  HarniverseError, type HarniverseMux, type MuxDelivery, type MuxState, type UnaryValue,
+} from '@deepseek-ai/dsh-chat-harniverse-client'
 import { expandHomePath } from '@deepseek-ai/dsh-home-paths'
 import { DomainError } from '@deepseek-ai/dsh-storage-domain'
 import { Interactions, type OwnerRoute } from './interactions.ts'
-import { authorize, helpText, parseInput, type CommandName } from './commands.ts'
+import { authorize, helpText, parseInput, strangerHelp, type CommandName, type ParsedInput } from './commands.ts'
 import { liveSession, type LiveSession, type Origin } from './live.ts'
-import {
-  identityKey, memberActor, ownerActor, type Actor, type Config,
-} from './members.ts'
+import { identityKey, memberActor, ownerActor, type Actor, type Config, type MemberConfig, type OwnerActor } from './members.ts'
 import { Messenger, type AdapterDirectory, type Log, type Sleeper } from './messenger.ts'
+import { OwnerBindings, type OwnerBinding } from './owners.ts'
 import { issueCode, redeemCode } from './pairing.ts'
 import type { BridgeClient } from './ports.ts'
 import { KeyedQueue, conversationKey } from './router.ts'
-import type { BridgeState, BridgeSessionRecord } from './state.ts'
+import { pickedWorkspace, type BridgeSessionRecord, type BridgeState, type MemberBinding, type MemberRow } from './state.ts'
 import { TurnRenderer } from './turns.ts'
-import type { AdapterStatus, BotSettingsProvider, ChatBotSettings, ChatBridgeService, OwnerView } from './types.ts'
+import type { AdapterStatus, BotSettingsProvider, ChatBotSettings, ChatBridgeService } from './types.ts'
 import { assertNever } from './never.ts'
-import { truncate, withSenderPrefix } from './render.ts'
+import { truncate } from './render.ts'
 
 type MessageEvent = Extract<ChatInbound, { type: 'message' }>
 type InteractionEvent = Extract<ChatInbound, { type: 'interaction' }>
+
+/** One workspace as `workspace.list` reports it. */
+type HostWorkspace = UnaryValue<'workspace.list'>['items'][number]
+/** One session as `session.list` reports it. */
+type HostSession = UnaryValue<'session.list'>['items'][number]
+
+/** What redeeming a pairing code granted: an owner binding the Host recorded, or a configured member. */
+type Pairing = { kind: 'owner'; binding: OwnerBinding } | { kind: 'member'; memberId: string }
+
+/** Where a new session lives: the Host workspace it is accounted under, or only its working directory. */
+interface Placement {
+  cwd: string
+  workspaceId?: string
+}
+
+/** One row of `/sessions`: a session the conversation's workspace accounts for. */
+interface SessionRow {
+  session: HostSession
+  current: boolean
+}
 
 /** Everything the bridge is built from. */
 export interface BridgeOptions {
@@ -47,21 +68,53 @@ export interface BridgeOptions {
   exit?: (code: number) => void
 }
 
-/** One inbound message being handled. */
-interface Handling {
+/** Where a reply to one inbound message goes. */
+interface Reply {
   adapter: ChatAdapter
   event: MessageEvent
+}
+
+/** One inbound message being handled on behalf of an identified sender. */
+interface Handling extends Reply {
   actor: Actor
   conversation: string
 }
 
-/** Longest a stale `/pair` hint is suppressed. */
-const HINT_INTERVAL_MS = 3_600_000
+/** One inbound message from an owner. */
+type OwnerHandling = Handling & { actor: OwnerActor }
+
+/** One inbound message the bridge may answer without knowing who sent it. */
+type Asker = Pick<Handling, 'adapter' | 'event' | 'conversation'> & { actor?: undefined }
+
+/** Whether the message comes from an owner. */
+function isOwner(h: Handling | Asker): h is OwnerHandling {
+  return h.actor?.role === 'owner'
+}
+
+/** Longest display name a binding records, as the Host limits it. */
+const MAX_DISPLAY_NAME = 256
+
+/**
+ * The display name an owner binding may record: one line of at most {@link MAX_DISPLAY_NAME} characters,
+ * absent when the sender has none.
+ */
+function recordedName(sender: ChatIdentity): { displayName?: string } {
+  const name = sender.displayName?.replace(/[\u0000-\u001f\u007f]/g, ' ').trim()
+  if (name === undefined || name === '') return {}
+  return { displayName: name.slice(0, MAX_DISPLAY_NAME).trim() }
+}
+
+/** Whether the message is `/id`, the one command answered without reading the owner bindings. */
+function isId(parsed: ParsedInput): boolean {
+  return parsed.kind === 'command' && parsed.name === 'id'
+}
+
 /** Cursor write debounce. */
 const CURSOR_FLUSH_MS = 1_000
 /** Run time after which an adapter failure resets its backoff. */
 const HEALTHY_RUN_MS = 30_000
 const IMAGE_TYPES: ReadonlySet<string> = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+const NO_WORKSPACE = 'This chat has no workspace registered with Harniverse. Send /ws to pick one.'
 
 /**
  * Render a failure for the person who sent the message.
@@ -97,7 +150,10 @@ export class Bridge {
   private readonly cursors = new Map<string, Record<string, number>>()
   private readonly dirtyCursors = new Set<string>()
   private readonly lastBot = new Map<string, string>()
-  private readonly hinted = new Map<string, number>()
+  private readonly owners = new OwnerBindings({
+    fetch: async () => (await this.o.client.typert('chatBots/snapshot', {})).owners,
+    warn: (message, error) => { this.o.log.warn(message, error) },
+  })
   private cursorTimer: ReturnType<typeof setTimeout> | undefined
   private stopped = false
 
@@ -113,7 +169,7 @@ export class Bridge {
       messenger: this.messenger,
       client: o.client,
       session: sessionId => this.live.get(sessionId),
-      owners: () => this.owners(),
+      owners: () => this.ownerRoutes(),
       actor: key => this.actorByKey(key),
       log: o.log,
     })
@@ -314,30 +370,42 @@ export class Bridge {
 
   private actorByKey(key: string): Actor | undefined {
     const split = key.indexOf(':')
-    return this.actorFor(key.slice(0, split), key.slice(split + 1))
+    return this.cachedActor(key.slice(0, split), key.slice(split + 1))
   }
 
-  private actorFor(platform: string, userId: string): Actor | undefined {
-    const { config, state } = this.o
-    const owner = config.owners.find(entry => entry.platform === platform && entry.userId === userId)
-    if (owner !== undefined) return ownerActor(owner)
-    const bound = state.table('members').get(identityKey(platform, userId))
-    if (bound?.role === 'owner') return ownerActor({ platform, userId, workspaces: [] })
-    const member = config.members.find(entry => entry.platform === platform && (entry.userId === userId || (bound?.role === 'member' && entry.id === bound.memberId)))
+  /**
+   * Identify a sender: an owner the Host binds, else a configured member, else nobody. The owner bindings are
+   * read when the cache is stale, and read again when a sender nobody knows may have been bound since.
+   */
+  private async identify(platform: string, userId: string): Promise<Actor | undefined> {
+    if (!this.owners.fresh || this.cachedActor(platform, userId) === undefined) await this.owners.latest()
+    return this.cachedActor(platform, userId)
+  }
+
+  /** The sender's actor from what the bridge holds right now: a cached owner binding first, then a configured member. */
+  private cachedActor(platform: string, userId: string): Actor | undefined {
+    if (this.owners.get(platform, userId) !== undefined) return ownerActor(platform, userId)
+    const bound = this.o.state.table('members').get(identityKey(platform, userId))
+    const member = this.memberFor(platform, userId, bound)
     return member === undefined ? undefined : memberActor(member, platform, userId)
   }
 
-  private owners(): OwnerRoute[] {
-    const identities = new Map<string, { platform: string; userId: string }>()
-    for (const owner of this.o.config.owners) identities.set(identityKey(owner.platform, owner.userId), owner)
-    for (const [key, binding] of this.o.state.table('members').entries()) {
-      if (binding.role === 'owner') identities.set(key, { platform: key.slice(0, key.indexOf(':')), userId: key.slice(key.indexOf(':') + 1) })
-    }
-    return [...identities].map(([key, who]) => ({ key, target: this.directTarget(who.platform, who.userId, key) }))
+  private memberFor(platform: string, userId: string, bound: MemberBinding | undefined): MemberConfig | undefined {
+    const memberId = bound?.role === 'member' ? bound.memberId : undefined
+    return this.o.config.members.find(entry => entry.platform === platform && (entry.userId === userId || entry.id === memberId))
   }
 
-  private directTarget(platform: string, userId: string, key: string): OwnerRoute['target'] {
-    const remembered = this.lastBot.get(key)
+  /** The cached owners and the private chat each is reachable on. */
+  private async ownerRoutes(): Promise<OwnerRoute[]> {
+    if (!this.owners.fresh) await this.owners.latest()
+    return this.owners.all.map((owner) => {
+      const { platform, userId } = owner
+      return { key: identityKey(platform, userId), target: this.directTarget(platform, userId) }
+    })
+  }
+
+  private directTarget(platform: string, userId: string): OwnerRoute['target'] {
+    const remembered = this.lastBot.get(identityKey(platform, userId))
     const adapter = (remembered === undefined ? undefined : this.o.adapters.get(platform, remembered))
       ?? this.o.adapters.list().find(candidate => candidate.platform === platform)
     const route = adapter?.directRoute(userId)
@@ -347,6 +415,8 @@ export class Bridge {
   // ---- inbound ----
 
   private async inbound(adapter: ChatAdapter, event: ChatInbound): Promise<void> {
+    // Adapters still report group routes and `addressed`; the bridge admits private chats only.
+    if (event.route.kind !== 'direct') return
     switch (event.type) {
       case 'message': {
         const conversation = conversationKey(adapter.botId, event.route)
@@ -383,14 +453,15 @@ export class Bridge {
 
   private async admit(adapter: ChatAdapter, event: MessageEvent, conversation: string): Promise<void> {
     if (event.sender.isBot) return
-    if (event.route.kind === 'group' && !event.addressed) return
     const parsed = parseInput(event.controlText)
-    const actor = this.actorFor(adapter.platform, event.sender.userId)
-    if (actor === undefined) return this.unpaired(adapter, event, parsed)
+    const reply: Reply = { adapter, event }
+    // /id needs neither the Host nor a session, so it never reads the owner bindings.
+    let actor: Actor | undefined
+    if (isId(parsed)) actor = this.cachedActor(adapter.platform, event.sender.userId)
+    else actor = await this.identify(adapter.platform, event.sender.userId)
+    if (actor === undefined) return this.stranger({ ...reply, conversation }, parsed)
     this.lastBot.set(actor.key, adapter.botId)
-    if (event.route.kind === 'group' && this.o.state.table('groups').get(this.groupKey(adapter, event.route)) === undefined
-      && !(parsed.kind === 'command' && parsed.name === 'pair-group' && actor.role === 'owner')) return
-    const handling: Handling = { adapter, event, actor, conversation }
+    const handling: Handling = { ...reply, actor, conversation }
     switch (parsed.kind) {
       case 'text': {
         if (!actor.commands.has('ask')) return void await this.say(handling, 'You cannot send prompts here.')
@@ -408,52 +479,70 @@ export class Bridge {
     }
   }
 
-  private groupKey(adapter: ChatAdapter, route: ChatRoute): string {
-    return conversationKey(adapter.botId, route)
+  /** A sender the bridge knows nobody about gets `/id`, `/help`, `/whoami`, `/status`, and `/pair`; everything else is dropped. */
+  private async stranger(asker: Asker, parsed: ParsedInput): Promise<void> {
+    if (parsed.kind !== 'command') return
+    switch (parsed.name) {
+      case 'id': return void await this.say(asker, this.idText(asker))
+      case 'help': return void await this.say(asker, strangerHelp())
+      case 'whoami': return void await this.say(asker, await this.whoami(asker))
+      case 'status': return void await this.say(asker, await this.status(asker))
+      case 'pair': return this.pair(asker, parsed.args)
+      default: return
+    }
   }
 
-  private say(handling: Handling, text: string): Promise<unknown> {
-    const { adapter, event } = handling
-    return this.messenger.reply(adapter, event.route, text, event.route.kind === 'group' ? event.messageId : undefined)
+  /** `/id`: the platform and platform user id the bridge puts in the origin of this sender's prompts. */
+  private idText(target: Reply): string {
+    return `Platform: ${target.adapter.platform}\nUser ID: ${target.event.sender.userId}`
   }
 
-  private async unpaired(adapter: ChatAdapter, event: MessageEvent, parsed: ReturnType<typeof parseInput>): Promise<void> {
-    if (event.route.kind !== 'direct') return
-    if (parsed.kind === 'command' && parsed.name === 'pair') return this.pair(adapter, event, parsed.args)
-    const key = identityKey(adapter.platform, event.sender.userId)
-    const last = this.hinted.get(key)
-    if (last !== undefined && Date.now() - last < HINT_INTERVAL_MS) return
-    this.hinted.set(key, Date.now())
-    await this.messenger.reply(adapter, event.route, 'Send /pair <code> to join. Ask an owner for a pairing code.')
+  private say(target: Reply, text: string): Promise<unknown> {
+    return this.messenger.reply(target.adapter, target.event.route, text)
   }
 
-  private async pair(adapter: ChatAdapter, event: MessageEvent, code: string): Promise<void> {
-    const { config, state } = this.o
-    const grant = code === '' ? undefined : await redeemCode(state.table('codes'), code, Date.now())
-    const key = identityKey(adapter.platform, event.sender.userId)
-    const members = state.table('members')
-    const member = grant?.kind === 'member' ? config.members.find(entry => entry.id === grant.memberId) : undefined
-    const taken = member !== undefined && [...members.entries()].some(([, binding]) => binding.memberId === member.id)
-    if (grant === undefined) {
-      await this.messenger.reply(adapter, event.route, 'That pairing code is not valid or has expired.')
-    } else if (grant.kind === 'owner') {
-      await members.put(key, {
-        role: 'owner', pairedAt: Date.now(),
-        ...event.sender.displayName === undefined ? {} : { displayName: event.sender.displayName },
+  private async redeem(target: Reply, code: string): Promise<Pairing | undefined> {
+    if (code === '') return undefined
+    const member = await redeemCode(this.o.state.table('codes'), code, Date.now())
+    if (member?.kind === 'member') return { kind: 'member', memberId: member.memberId }
+    const { adapter, event } = target
+    try {
+      const { binding } = await this.o.client.typert('chatBots/redeemOwnerCode', {
+        input: { code, platform: adapter.platform, userId: event.sender.userId, ...recordedName(event.sender) },
       })
+      return { kind: 'owner', binding }
+    } catch (error) {
+      if (error instanceof HarniverseError && error.code === 'rpc-rejected'
+        && (error.rpcCode === 'invalid-code' || error.rpcCode === 'expired-code')) return undefined
+      throw error
+    }
+  }
+
+  private async pair(target: Reply, code: string): Promise<void> {
+    const { adapter, event } = target
+    const { config, state } = this.o
+    const grant = await this.redeem(target, code)
+    const key = identityKey(adapter.platform, event.sender.userId)
+    const member = grant?.kind === 'member' ? config.members.find(entry => entry.id === grant.memberId) : undefined
+    const members = state.table('members')
+    const taken = member !== undefined && [...members.entries()].some(([, binding]) => binding.role === 'member' && binding.memberId === member.id)
+    if (grant === undefined) {
+      await this.say(target, 'That pairing code is not valid or has expired.')
+    } else if (grant.kind === 'owner') {
+      await this.owners.latest()
       this.o.log.info(`chat-bridge: ${key} paired as owner`)
-      await this.messenger.reply(adapter, event.route, 'Paired as owner. Send /help for the commands.')
+      await this.say(target, 'Paired as owner. Send /help for the commands.')
     } else if (member === undefined || member.platform !== adapter.platform || member.userId !== undefined || taken) {
-      await this.messenger.reply(adapter, event.route, 'That pairing code cannot be used here.')
+      await this.say(target, 'That pairing code cannot be used here.')
     } else {
       await members.put(key, { role: 'member', memberId: member.id, pairedAt: Date.now() })
       this.o.log.info(`chat-bridge: ${key} paired as member ${member.id}`)
-      await this.messenger.reply(adapter, event.route, `Paired as ${member.id}. Send /help for the commands.`)
+      await this.say(target, `Paired as ${member.id}. Send /help for the commands.`)
     }
   }
 
   private async onInteraction(adapter: ChatAdapter, event: InteractionEvent): Promise<void> {
-    const actor = this.actorFor(adapter.platform, event.sender.userId)
+    const actor = this.cachedActor(adapter.platform, event.sender.userId)
     if (actor === undefined || event.sender.isBot) return
     const [kind, id, option] = event.actionId.split(':')
     let reply: string | undefined
@@ -470,8 +559,9 @@ export class Bridge {
   private async command(h: Handling, name: Exclude<CommandName, 'pair'>, args: string): Promise<void> {
     const { actor } = h
     switch (name) {
+      case 'id': return void await this.say(h, this.idText(h))
       case 'help': return void await this.say(h, helpText(actor))
-      case 'whoami': return void await this.say(h, this.whoami(h))
+      case 'whoami': return void await this.say(h, await this.whoami(h))
       case 'status': return void await this.say(h, await this.status(h))
       case 'new': return void await this.say(h, await this.newCommand(h, args))
       case 'ask':
@@ -482,76 +572,112 @@ export class Bridge {
       case 'stop': return void await this.say(h, await this.stopTurn(h))
       case 'queue': return void await this.say(h, this.queued(h))
       case 'unqueue': return void await this.say(h, await this.unqueue(h, args))
-      case 'sessions': return void await this.say(h, this.sessionList(h))
+      case 'sessions': return void await this.say(h, await this.sessionList(h))
       case 'session': return void await this.say(h, await this.switchSession(h, args))
       case 'ws': return void await this.say(h, await this.workspace(h, args))
       case 'model': return void await this.say(h, await this.model(h, args))
       case 'title': return void await this.say(h, await this.title(h, args))
       case 'compact':
-      case 'plan': return void await this.say(h, await this.slash(h, name, args))
+      case 'plan':
+      case 'reset': return void await this.say(h, await this.slash(h, name, args))
       case 'approve':
       case 'reject': return void await this.say(h, await this.interactions.answerApproval(args.split(/\s+/, 1).join(''), name === 'approve', actor.key))
       case 'answer': return void await this.say(h, await this.answer(h, args))
       case 'invite': return void await this.say(h, await this.invite(args))
       case 'members': return void await this.say(h, this.memberList())
       case 'revoke': return void await this.say(h, await this.revoke(args))
-      case 'pair-group': return void await this.say(h, await this.groupCommand(h, true))
-      case 'unpair-group': return void await this.say(h, await this.groupCommand(h, false))
       /* v8 ignore next 2 -- CommandName is a closed union */
       default: return assertNever(name)
     }
   }
 
-  private whoami(h: Handling): string {
-    const { actor } = h
-    const binding = this.o.state.table('bindings').get(h.conversation)
-    return [
-      `${actor.key} - ${actor.role}${actor.memberId === undefined ? '' : ` ${actor.memberId}`}`,
-      `Workspace: ${binding?.workspace ?? actor.workspaces[0] ?? '(default)'}`,
-      `Profile: ${this.profileFor(h) ?? '(default)'}`,
-      `Isolation: ${actor.remoteHost === undefined ? 'this host' : 'remote host'}`,
-    ].join('\n')
+  /** `/whoami`: who the sender is to the bridge, and for an owner the workspace and session of the conversation. */
+  private async whoami(h: Handling | Asker): Promise<string> {
+    const lines = [this.roleLine(h)]
+    if (isOwner(h)) lines.push(...await this.ownerLines(h))
+    return lines.join('\n')
   }
 
-  private async status(h: Handling): Promise<string> {
-    const lines = [...this.adapterStatus].map(([key, status]) => `Platform ${key}: ${status.message ?? status.state}`)
-    for (const [stream, state] of this.muxStates) lines.push(`Harniverse events (${stream}): ${state}`)
+  private roleLine(h: Handling | Asker): string {
+    const { actor } = h
+    if (actor === undefined) return `${identityKey(h.adapter.platform, h.event.sender.userId)} - not paired`
+    if (actor.role === 'owner') return `${actor.key} - owner`
+    return `${actor.key} - member ${actor.memberId}`
+  }
+
+  /**
+   * `/status`: whether the bridge reaches the Host and its event stream, and for an owner the platform adapters,
+   * the workspace and session of the conversation, and the state of the owner's latest prompt.
+   */
+  private async status(h: Handling | Asker): Promise<string> {
+    const lines: string[] = []
+    const remote = h.actor?.remoteHost
+    const owner = isOwner(h) ? h : undefined
+    if (owner !== undefined) lines.push(...[...this.adapterStatus].map(([key, status]) => `Platform ${key}: ${status.message ?? status.state}`))
+    const events = this.muxStates.get(remote ?? 'local')
+    if (events !== undefined) lines.push(`Harniverse events: ${events}`)
+    let reachable = false
     try {
-      const host = await this.o.client.describeHost(h.actor.remoteHost === undefined ? {} : { remoteHost: h.actor.remoteHost })
-      lines.push(`Harniverse host: boot ${host.bootId}`)
+      await this.o.client.describeHost(remote === undefined ? {} : { remoteHost: remote })
+      reachable = true
     } catch {
-      // The report below says the host is unreachable, which is the whole answer to this probe.
-      lines.push('Harniverse host: unreachable')
+      // The line below says the host is unreachable, which is the whole answer to this probe.
     }
-    const live = this.boundSession(h)
+    lines.push(reachable ? 'Harniverse host: connected' : 'Harniverse host: unreachable')
+    if (owner === undefined) return lines.join('\n')
+    lines.push(...await this.ownerLines(owner))
+    const live = this.boundSession(owner.conversation)
     const latest = live === undefined
       ? undefined
-      : [...live.prompts.values()].filter(prompt => prompt.actorKey === h.actor.key && prompt.messageId !== undefined).at(-1)
-    if (live !== undefined && latest?.messageId !== undefined) {
-      const status = await this.o.client.call('session.workStatus', { sessionId: live.record.sessionId, messageId: latest.messageId }, this.remote(live))
-      lines.push(`Last prompt: ${status.status.state}`)
+      : [...live.prompts.values()].filter(prompt => prompt.actorKey === owner.actor.key && prompt.messageId !== undefined).at(-1)
+    if (reachable && live !== undefined && latest !== undefined) {
+      const work = await this.o.client.call('session.workStatus', { sessionId: live.record.sessionId, messageId: latest.messageId }, this.remote(live))
+      lines.push(`Last prompt: ${work.status.state}`)
     }
-    lines.push(live === undefined ? 'Session: none' : `Session: ...${live.record.sessionId.slice(-8)}${live.turn === undefined ? '' : ' (running)'}`)
     return lines.join('\n')
+  }
+
+  /** The workspace and session of an owner's conversation. */
+  private async ownerLines(h: Handling): Promise<string[]> {
+    const workspace = `Workspace: ${await this.workspaceTitle(h)}`
+    const live = this.boundSession(h.conversation)
+    if (live === undefined) return [workspace, 'Session: none']
+    const running = live.turn === undefined ? '' : ' (running)'
+    return [workspace, `Session: ...${live.record.sessionId.slice(-8)}${running}`]
+  }
+
+  /**
+   * The title of the conversation's workspace: `(default)` for the bot default, or `(unavailable)` when the Host
+   * cannot list workspaces.
+   */
+  private async workspaceTitle(h: Handling): Promise<string> {
+    try {
+      const current = this.currentWorkspace(h, await this.workspaces())
+      return current === undefined ? '(default)' : current.title
+    } catch {
+      // An unreachable Host must not hide the rest of /whoami and /status.
+      return '(unavailable)'
+    }
   }
 
   private remote(live: LiveSession): { remoteHost?: string } {
     return live.record.remoteHost === undefined ? {} : { remoteHost: live.record.remoteHost }
   }
 
-  private boundSession(h: Handling): LiveSession | undefined {
-    const sessionId = this.o.state.table('bindings').get(h.conversation)?.sessionId
+  private boundSession(conversation: string): LiveSession | undefined {
+    const sessionId = this.o.state.table('bindings').get(conversation)?.sessionId
     return sessionId === undefined ? undefined : this.live.get(sessionId)
   }
 
   // ---- sessions ----
 
+  /** Whether the conversation keeps talking to `record` instead of starting a new session. */
   private isolated(h: Handling, record: BridgeSessionRecord): boolean {
     const { actor } = h
-    // Bot defaults only shape sessions created later, so an owner without a configured Preset accepts any session Preset.
-    const presetFree = actor.role === 'owner' && actor.agentProfile === undefined
-    return (presetFree || record.agentProfile === actor.agentProfile) && record.remoteHost === actor.remoteHost
-      && (record.workspace === undefined || actor.workspaces.includes(record.workspace))
+    if (record.remoteHost !== actor.remoteHost) return false
+    // Bot defaults only shape sessions created later, so an owner accepts a bound session whatever its Preset.
+    if (actor.role === 'owner') return true
+    return record.agentProfile === actor.agentProfile && record.workspaceId === undefined
   }
 
   /** Bot defaults for the adapter that received the message; members never read them. */
@@ -582,33 +708,55 @@ export class Bridge {
     return `Started a new session (...${live.record.sessionId.slice(-8)}).`
   }
 
+  /** Every workspace the Host registered, in its display order. */
+  private workspaces(): Promise<HostWorkspace[]> {
+    return this.o.client.call('workspace.list', {}).then(list => list.items)
+  }
+
+  /** The workspace an owner's next session is created in: the one `/ws` picked, else the registered workspace at the bot default path. */
+  private currentWorkspace(h: Handling, items: readonly HostWorkspace[]): HostWorkspace | undefined {
+    const picked = pickedWorkspace(this.o.state.table('bindings').get(h.conversation))
+    if (picked !== undefined) return items.find(item => item.workspaceId === picked.workspaceId)
+    const cwd = this.botWorkspace(this.botSettings(h)) ?? this.ownerDirectory()
+    return items.find(item => resolve(item.path) === resolve(cwd))
+  }
+
+  private ownerDirectory(): string {
+    return join(expandHomePath(this.o.config.imRoot), 'owner')
+  }
+
+  /** Where a new session of this sender is created: a member's own directory, or an owner's current workspace. */
+  private async placement(h: Handling): Promise<Placement> {
+    if (h.actor.role === 'member') return { cwd: join(expandHomePath(this.o.config.imRoot), 'members', h.actor.label) }
+    const items = await this.workspaces()
+    const current = this.currentWorkspace(h, items)
+    if (current !== undefined) return { cwd: current.path, workspaceId: current.workspaceId }
+    return { cwd: this.botWorkspace(this.botSettings(h)) ?? this.ownerDirectory() }
+  }
+
   private async createSession(h: Handling): Promise<LiveSession> {
     const { actor, adapter, event } = h
-    const { config, state } = this.o
+    const { state } = this.o
     const settings = this.botSettings(h)
-    const profile = actor.agentProfile ?? settings?.agentProfile
+    const profile = this.profileFor(h)
     const bindings = state.table('bindings')
     const previous = bindings.get(h.conversation)
-    const workspace = previous?.workspace !== undefined && actor.workspaces.includes(previous.workspace)
-      ? previous.workspace
-      : actor.workspaces[0]
-    // Every alias an actor may use was validated against `workspaceAliases` at load time.
-    const aliased = workspace === undefined ? undefined : config.workspaceAliases[workspace]
-    const cwd = aliased ?? this.botWorkspace(settings) ?? join(expandHomePath(config.imRoot), actor.role === 'owner' ? 'owner' : join('members', actor.label))
+    const { cwd, workspaceId } = await this.placement(h)
     const sessionId = `chat-${randomUUID()}`
     const record: BridgeSessionRecord = {
       sessionId, ownerKey: actor.key, botId: adapter.botId, platform: adapter.platform,
       route: event.route, cwd, createdAt: Date.now(),
-      ...workspace === undefined ? {} : { workspace },
+      ...workspaceId === undefined ? {} : { workspaceId },
       ...actor.remoteHost === undefined ? {} : { remoteHost: actor.remoteHost },
       ...profile === undefined ? {} : { agentProfile: profile },
     }
     // The bridge state is written before the API call so a crash in between can be replayed with the same id.
     await state.table('sessions').put(sessionId, record)
-    await bindings.put(h.conversation, { sessionId, ...workspace === undefined ? {} : { workspace } })
+    await bindings.put(h.conversation, { sessionId, ...pickedWorkspace(previous) })
     try {
+      // The Host takes a workspace or a working directory, never both.
       await this.o.client.call('session.create', {
-        sessionId, cwd, ...profile === undefined ? {} : { agentProfile: profile },
+        sessionId, ...workspaceId === undefined ? { cwd } : { workspaceId }, ...profile === undefined ? {} : { agentProfile: profile },
       }, {
         idempotencyKey: this.idempotencyKey(adapter, event.messageId),
         ...actor.remoteHost === undefined ? {} : { remoteHost: actor.remoteHost },
@@ -644,50 +792,76 @@ export class Bridge {
 
   /** The session this conversation talks to, creating one when none fits. */
   private async sessionFor(h: Handling): Promise<LiveSession> {
-    const existing = this.boundSession(h)
+    const existing = this.boundSession(h.conversation)
     if (existing !== undefined && this.isolated(h, existing.record)) return existing
-    if (existing !== undefined && h.event.route.kind === 'group') {
-      throw new Error('the group session runs under a different access profile')
-    }
     return this.createSession(h)
   }
 
-  private sessionRows(h: Handling): BridgeSessionRecord[] {
-    return [...this.live.values()].map(live => live.record)
-      .filter(record => h.actor.role === 'owner' || record.ownerKey === h.actor.key)
-      .sort((left, right) => right.createdAt - left.createdAt || left.sessionId.localeCompare(right.sessionId))
-  }
-
-  private sessionList(h: Handling): string {
+  /**
+   * The sessions `/sessions` lists: those the conversation's workspace accounts for, blank ones left out, in the
+   * workspace's order. Undefined when the Host lists no workspace for this chat.
+   */
+  private async sessionRows(h: Handling): Promise<{ workspace: HostWorkspace; rows: SessionRow[] } | undefined> {
+    const workspace = this.currentWorkspace(h, await this.workspaces())
+    if (workspace === undefined) return undefined
+    const { items } = await this.o.client.call('session.list', {})
     const current = this.o.state.table('bindings').get(h.conversation)?.sessionId
-    const rows = this.sessionRows(h).map((record, index) =>
-      `${String(index + 1)}. ...${record.sessionId.slice(-8)} ${record.workspace ?? '-'}${record.sessionId === current ? ' (current)' : ''}`)
-    return rows.length === 0 ? 'You have no sessions yet.' : rows.join('\n')
+    const rows = workspace.sessionIds.flatMap((sessionId) => {
+      const session = items.find(item => item.sessionId === sessionId)
+      return session === undefined || session.blank ? [] : [{ session, current: sessionId === current }]
+    })
+    return { workspace, rows }
   }
 
+  private async sessionList(h: Handling): Promise<string> {
+    const listed = await this.sessionRows(h)
+    if (listed === undefined) return NO_WORKSPACE
+    const rows = listed.rows.map(({ session, current }, index) => {
+      const updated = new Date(session.updatedAt).toISOString().slice(0, 16).replace('T', ' ')
+      return `${String(index + 1)}. ...${session.sessionId.slice(-8)} ${updated} UTC${session.running ? ' (running)' : ''}${current ? ' (current)' : ''}`
+    })
+    return rows.length === 0 ? 'This workspace has no sessions yet.' : rows.join('\n')
+  }
+
+  /** Bind the conversation to a session the Host already holds, registering it with the bridge when it did not create it. */
   private async switchSession(h: Handling, args: string): Promise<string> {
-    const record = this.sessionRows(h)[Number(args) - 1]
-    if (!/^\d+$/.test(args) || record === undefined) return 'Send /session <n> with a number from /sessions.'
-    if (!this.isolated(h, record) && h.actor.role !== 'owner') return 'That session is not available in this chat.'
+    const listed = await this.sessionRows(h)
+    if (listed === undefined) return NO_WORKSPACE
+    const picked = listed.rows[Number(args) - 1]
+    if (!/^\d+$/.test(args) || picked === undefined) return 'Send /session <n> with a number from /sessions.'
+    const { session } = picked
+    const { adapter, event } = h
+    if (!this.live.has(session.sessionId)) {
+      const record: BridgeSessionRecord = {
+        sessionId: session.sessionId, ownerKey: h.actor.key, botId: adapter.botId, platform: adapter.platform,
+        route: event.route, cwd: session.cwd ?? listed.workspace.path, createdAt: Date.now(), workspaceId: listed.workspace.workspaceId,
+        ...session.agentProfile === undefined ? {} : { agentProfile: session.agentProfile },
+      }
+      await this.o.state.table('sessions').put(session.sessionId, record)
+      this.live.set(session.sessionId, liveSession(record))
+    }
     const bindings = this.o.state.table('bindings')
-    await bindings.put(h.conversation, { ...bindings.get(h.conversation), sessionId: record.sessionId })
-    return `Switched to session ...${record.sessionId.slice(-8)}.`
+    await bindings.put(h.conversation, { ...bindings.get(h.conversation), sessionId: session.sessionId })
+    return `Switched to session ...${session.sessionId.slice(-8)}.`
   }
 
-  private async workspace(h: Handling, alias: string): Promise<string> {
-    const { actor } = h
-    const bindings = this.o.state.table('bindings')
-    if (alias === '') {
-      const current = bindings.get(h.conversation)?.workspace ?? actor.workspaces[0]
-      return `Workspaces: ${actor.workspaces.length === 0 ? '(none, using the default)' : actor.workspaces.join(', ')}. Current: ${current ?? '(default)'}.`
+  /** `/ws`: list the Host's workspaces, marking the one this chat uses, or pick one by its number for the next `/new`. */
+  private async workspace(h: Handling, args: string): Promise<string> {
+    const items = await this.workspaces()
+    if (args === '') {
+      const current = this.currentWorkspace(h, items)?.workspaceId
+      const rows = items.map((item, index) => `${String(index + 1)}. ${item.title}${item.workspaceId === current ? ' (current)' : ''}`)
+      return rows.length === 0 ? 'Harniverse has no workspace. New sessions use the bot default.' : `Workspaces:\n${rows.join('\n')}`
     }
-    if (!actor.workspaces.includes(alias)) return 'That workspace is not available to you.'
-    await bindings.put(h.conversation, { ...bindings.get(h.conversation), workspace: alias })
-    return `New sessions will use ${alias}. Send /new to start one.`
+    const picked = items[Number(args) - 1]
+    if (!/^\d+$/.test(args) || picked === undefined) return 'Send /ws <n> with a number from /ws.'
+    const bindings = this.o.state.table('bindings')
+    await bindings.put(h.conversation, { ...bindings.get(h.conversation), workspaceId: picked.workspaceId, workspacePath: picked.path })
+    return `New sessions will use ${picked.title}. Send /new to start one.`
   }
 
   private async model(h: Handling, choice: string): Promise<string> {
-    const live = this.boundSession(h)
+    const live = this.boundSession(h.conversation)
     if (live === undefined) return 'No session yet. Send a message or /new first.'
     const sessionId = live.record.sessionId
     const models = await this.o.client.call('session.models', { sessionId }, this.remote(live))
@@ -701,7 +875,7 @@ export class Bridge {
   }
 
   private async title(h: Handling, title: string): Promise<string> {
-    const live = this.boundSession(h)
+    const live = this.boundSession(h.conversation)
     if (live === undefined) return 'No session yet. Send a message or /new first.'
     if (title === '') return 'Send /title <text>.'
     const renamed = await this.o.client.call('session.rename', { sessionId: live.record.sessionId, title },
@@ -709,8 +883,8 @@ export class Bridge {
     return `Title set to "${renamed.title}".`
   }
 
-  private async slash(h: Handling, name: 'compact' | 'plan', args: string): Promise<string> {
-    const live = this.boundSession(h)
+  private async slash(h: Handling, name: 'compact' | 'plan' | 'reset', args: string): Promise<string> {
+    const live = this.boundSession(h.conversation)
     if (live === undefined) return 'No session yet. Send a message or /new first.'
     const line = `/${name}${args === '' ? '' : ` ${args}`}`
     const options = { idempotencyKey: this.idempotencyKey(h.adapter, h.event.messageId), ...this.remote(live) }
@@ -721,7 +895,7 @@ export class Bridge {
   }
 
   private async stopTurn(h: Handling): Promise<string> {
-    const live = this.boundSession(h)
+    const live = this.boundSession(h.conversation)
     if (live === undefined) return 'No session yet.'
     const origin = live.turn?.origin
     if (live.turn === undefined) return 'Nothing is running.'
@@ -734,7 +908,7 @@ export class Bridge {
   }
 
   private queuedPrompts(h: Handling): Array<{ live: LiveSession; origin: Origin }> {
-    const live = this.boundSession(h)
+    const live = this.boundSession(h.conversation)
     if (live === undefined) return []
     return [...live.prompts.values()]
       .filter(origin => origin.messageId !== undefined && (h.actor.role === 'owner' || origin.actorKey === h.actor.key))
@@ -769,7 +943,7 @@ export class Bridge {
     const { config, state } = this.o
     const member = config.members.find(entry => entry.id === memberId)
     if (member === undefined) return 'Send /invite <member> with a configured member id.'
-    if (member.userId !== undefined || [...state.table('members').entries()].some(([, binding]) => binding.memberId === member.id)) {
+    if (member.userId !== undefined || [...state.table('members').entries()].some(([, binding]) => binding.role === 'member' && binding.memberId === member.id)) {
       return `${member.id} is already paired. Use /revoke first to issue a new code.`
     }
     const expiresAt = Date.now() + config.pairing.memberCodeTtlMs
@@ -778,7 +952,9 @@ export class Bridge {
   }
 
   private memberList(): string {
-    const paired = new Map([...this.o.state.table('members').entries()].flatMap(([key, binding]) => binding.memberId === undefined ? [] : [[binding.memberId, key] as const]))
+    const paired = new Map([...this.o.state.table('members').entries()]
+      .filter((entry): entry is [string, MemberRow] => entry[1].role === 'member')
+      .map(([key, row]): [string, string] => [row.memberId, key]))
     const rows = this.o.config.members.map(member =>
       `${member.id} (${member.platform}): ${member.userId !== undefined ? 'static identity' : paired.has(member.id) ? 'paired' : 'not paired'}; ${member.commands.join(',') || 'no commands'}`)
     return rows.length === 0 ? 'No members are configured.' : rows.join('\n')
@@ -790,22 +966,10 @@ export class Bridge {
     if (member === undefined) return 'Send /revoke <member> with a configured member id.'
     if (member.userId !== undefined) return `${member.id} is bound in the configuration; edit the configuration to remove them.`
     const members = state.table('members')
-    const bound = [...members.entries()].filter(([, binding]) => binding.memberId === member.id)
+    const bound = [...members.entries()].filter(([, binding]) => binding.role === 'member' && binding.memberId === member.id)
     if (bound.length === 0) return `${member.id} is not paired.`
     for (const [key] of bound) await members.delete(key)
     return `${member.id} was unbound.`
-  }
-
-  private async groupCommand(h: Handling, bind: boolean): Promise<string> {
-    if (h.event.route.kind !== 'group') return 'Send this command inside the group chat.'
-    const groups = this.o.state.table('groups')
-    const key = this.groupKey(h.adapter, h.event.route)
-    if (bind) {
-      await groups.put(key, { boundBy: h.actor.key, boundAt: Date.now() })
-      return 'This group can now talk to the assistant. Mention the bot or reply to it.'
-    }
-    await groups.delete(key)
-    return 'This group is no longer connected.'
   }
 
   // ---- management service ----
@@ -817,9 +981,6 @@ export class Bridge {
   service(): ChatBridgeService {
     return {
       adapterState: (platform, botId) => this.adapterStatus.get(chatAdapterKey(platform, botId)),
-      issueOwnerCode: () => this.issueOwnerCode(),
-      owners: () => this.ownerViews(),
-      unpairOwner: key => this.unpairOwner(key),
       useBotSettings: provider => this.useBotSettings(provider),
     }
   }
@@ -828,34 +989,6 @@ export class Bridge {
     const entry = { provider }
     this.botSettingProviders.add(entry)
     return () => { this.botSettingProviders.delete(entry) }
-  }
-
-  private async issueOwnerCode(): Promise<{ code: string; expiresAt: number }> {
-    const expiresAt = Date.now() + this.o.config.pairing.ownerCodeTtlMs
-    return { code: await issueCode(this.o.state.table('codes'), { kind: 'owner', expiresAt }), expiresAt }
-  }
-
-  private ownerViews(): OwnerView[] {
-    const configured = this.o.config.owners.map(({ platform, userId }): OwnerView => (
-      { key: identityKey(platform, userId), platform, userId, pairedAt: 0 }
-    ))
-    const taken = new Set(configured.map(view => view.key))
-    const paired = [...this.o.state.table('members').entries()].flatMap(([key, binding]): OwnerView[] => {
-      if (binding.role !== 'owner' || taken.has(key)) return []
-      const split = key.indexOf(':')
-      return [{
-        key, platform: key.slice(0, split), userId: key.slice(split + 1), pairedAt: binding.pairedAt,
-        ...binding.displayName === undefined ? {} : { displayName: binding.displayName },
-      }]
-    })
-    return [...configured, ...paired]
-  }
-
-  private async unpairOwner(key: string): Promise<boolean> {
-    const { config, state } = this.o
-    if (config.owners.some(owner => identityKey(owner.platform, owner.userId) === key)) return false
-    const members = state.table('members')
-    return members.get(key)?.role === 'owner' && await members.delete(key)
   }
 
   // ---- prompts ----
@@ -868,7 +1001,7 @@ export class Bridge {
     const { actor, adapter, event } = h
     let live: LiveSession | undefined
     if (mode === 'steer') {
-      live = this.boundSession(h)
+      live = this.boundSession(h.conversation)
       if (live?.turn === undefined) return void await this.say(h, 'Nothing is running to steer. Send a normal message instead.')
     }
     const content = await this.content(h, text)
@@ -881,8 +1014,11 @@ export class Bridge {
     }
     live.prompts.set(rpcId, origin)
     try {
-      const accepted = await this.o.client.call('session.prompt', { sessionId: live.record.sessionId, mode, content },
-        { rpcId, idempotencyKey: this.idempotencyKey(adapter, event.messageId), ...this.remote(live) })
+      // The origin is what the Host logs for this prompt: a bot channel, never a web or CLI one.
+      const accepted = await this.o.client.call('session.prompt', {
+        sessionId: live.record.sessionId, mode, content,
+        origin: { channel: 'bot', platform: adapter.platform, platformUserId: event.sender.userId },
+      }, { rpcId, idempotencyKey: this.idempotencyKey(adapter, event.messageId), ...this.remote(live) })
       origin.messageId = accepted.messageId
       this.o.log.info(`chat-bridge: prompt sender=${actor.key} member=${actor.label} message=${event.messageId} inbox=${accepted.messageId} session=${live.record.sessionId}`)
     } catch (error) {
@@ -894,12 +1030,7 @@ export class Bridge {
   private async content(h: Handling, text: string): Promise<Array<Record<string, unknown>>> {
     const { adapter, event, actor } = h
     const parts: Array<Record<string, unknown>> = []
-    if (text !== '') {
-      parts.push({
-        type: 'text',
-        text: event.route.kind === 'group' ? withSenderPrefix(adapter.platform, event.sender.displayName ?? event.sender.userId, text) : text,
-      })
-    }
+    if (text !== '') parts.push({ type: 'text', text })
     const { maxFiles, maxFileBytes, maxInlineImageBytes } = this.o.config.inbound
     if (event.attachments.length > maxFiles) await this.say(h, `Only the first ${String(maxFiles)} attachments were used.`)
     for (const ref of event.attachments.slice(0, maxFiles)) {

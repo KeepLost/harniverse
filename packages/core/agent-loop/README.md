@@ -31,7 +31,7 @@ The config-driven `ctx.agentLoop.create()` path keeps its agent owned by the loo
 
 ### Invariant companion
 
-The optional `@deepseek-ai/dsh-agent-loop/invariant` companion registers request reconstruction with `ctx.invariants`. The loop records each exact frozen request in the process-local identity set owned by `dsh-llm`; the companion then requires a live session and independently rebuilds the message boundary and folded request header from the log. Direct one-shot calls remain outside this contract even when callers freeze them or attach a session id.
+The optional `@deepseek-ai/dsh-agent-loop/invariant` companion registers request reconstruction with `ctx.invariants`. The loop records each exact frozen request in the process-local identity set owned by `dsh-llm`; the companion then requires a live session and independently rebuilds the message boundary and folded request header from the log. The rebuilt message boundary is `modelRequestMessages(events, history)` — the derived history plus the provider-drop note as its last message when the log owes one — so a request that omits an owed note, repeats a retired one, or carries an invented one diverges. Direct one-shot calls remain outside this contract even when callers freeze them or attach a session id.
 
 ### Configuration (schemastery)
 
@@ -70,6 +70,8 @@ A `max-tokens` finish appends its anchor and then consults `agent/max-tokens`, a
 
 After `agent/request` returns a provider/model call config, the loop asks `ctx.llm.prepareCall()` to validate adapter-owned fields and materialize configured reasoning-effort and output-token defaults under the active turn signal. The prepared call retains the exact adapter registration across this asynchronous resolution, `request/header` logging, and terminal dispatch, so HMR cannot mix one adapter's capability result with another adapter's request. The header records the effective config and which fields came from the adapter. Before the next waterfall, the loop removes those marked fields from the proposal so the current exact route rematerializes its own defaults; unmarked explicit settings persist across steps and route changes. A route with no registered adapter preserves the proposed config so an `llm/stream` listener can own and short-circuit it; unhandled terminal dispatch still fails with `NO_ADAPTER`. A new loop instance follows the same adapter-default marker rule when resuming.
 
+Each request the loop builds carries `onReasoningDrop`, so every reasoning-chain drop the adapter reports is appended at once as a log-only `llm/reasoning-drop` event inside the open step, with `turn`, `step`, and the request's `provider` and `model` added to the adapter's `LlmReasoningDrop`. The event never enters the surface. The request's messages are `modelRequestMessages(events, history)`: the derived history plus, when the log owes the model a provider-drop note, that note as the last message. A note is owed exactly while a provider drop (`origin: 'provider'`) is recorded after the log snapshot the last dispatched request was assembled from — the `historyCutSeq` of the last `llm/wire-attempt`; a request therefore carried the note iff `drop.seq <= historyCutSeq`, whichever log order the drop record and the wire attempt have. A wire attempt without a history cut was assembled from an empty log, so every drop follows it. Route drops never trigger the note, because the adapter's own degrade notice already explains them inside the request; every removal a provider reports is told, `turn_boundary` ones included. Several untold drops merge into one note, which names at most 8 distinct reason codes of at most 64 characters each. The note is derived from the log on every build and never logged as a message, so every request stays reconstructable.
+
 Plugin failure ends the current turn, not the loop. Final adapter selection, dispatch, and iteration failures arrive from `ctx.llm` as terminal error or aborted finishes and enter `agent/request-error`; middleware, result processing, tools, and other extension failures remain thrown and close directly. Recovery receives request coordinates, immutable provider facts, the immutable retry policy captured by the prepared adapter registration, and the turn signal; the policy is absent when middleware owns an unprepared route. A handling listener returns `{ kind: 'retry' }`; an unhandled failure is terminal. AgentLoop owns one cancellation signal for the current admission or turn. An effective `cancel(cause)` clears pending work unless `keepInbox` is set and cooperatively aborts that signal; idle cancellation is a no-op. Waking input that lands after the abort fires but before the activity converges to idle is latched (`wakeRequested`) and replayed at the driver's own convergence boundary, so it runs without a further waking send; a `disposed` cancel never latches, and a wake submitted while already idle always opens its turn boundary (status shows a transient `idle → running → idle` pair even when the message was cleared). Durable `turn/end` records `aborted` for `user` and `parent`, while disposal records `disposed`; the loop copies the declared cause fields rather than logging the caller's object, which a transport may extend — Node's fetch assigns a `stack` onto it — so the ending stays appendable. Undispatched model tool calls receive synthetic `tool/call` and `ABORTED_BEFORE_DISPATCH` result pairs. The cancellation cause changes reporting, not how result context finalized after cancellation is handled. Disposal closes admission before cancellation and waits for signal-ignoring work before scope teardown, the final Session flush, and registry removal. The [explicit-cancellation decision](../../../.agents/notes/implemented/architecture/2026-07-16-explicit-turn-cancellation.md) and the [cancel-convergence wake latch](../../../.agents/notes/implemented/bug-fix/2026-08-07-cancel-convergence-wake-latch.md) own the lifecycle and race contract.
 
 Within a step, exclusive calls form barriers; parallel-safe calls use a bounded rolling pool and are reclassified before start. Only dispatch/body overlaps. Policy, durable results, and result context remain model-ordered. Abort stops new calls, drains started results, and retains their finalized result context without distinguishing the cancellation cause. An internal scheduler failure stops new dispatches, waits for already-started dispatches, and reaches the turn error boundary after the step records conservative recovery results (`TOOL_OUTCOME_UNKNOWN` for recorded calls without a result, `TOOL_NOT_STARTED` for requests never recorded) for unanswered calls.
@@ -105,7 +107,7 @@ Append-only only while system text, schemas, and earlier history remain byte-ide
 
 #### What the model sees
 
-Accepted user messages, assistant messages, tool calls and results, injected context, and steering are logged and sent on later steps. Raw stream chunks, lifecycle boundaries, and other log-only events are excluded.
+Accepted user messages, assistant messages, tool calls and results, injected context, and steering are logged and sent on later steps. Raw stream chunks, lifecycle boundaries, and other log-only events are excluded. The log-only `llm/reasoning-drop` event adds no message; the provider-drop note it gives rise to is derived, not logged, and has its own entry below.
 
 #### Token effect
 
@@ -135,6 +137,28 @@ The notice costs its own short text once per continued reply, and the continued 
 
 The notice appends at the conversation tail; the prefix before it remains reusable.
 
+### Provider-drop note
+
+#### What the model sees
+
+After the provider reports that it removed earlier reasoning chains, the next request the loop builds ends with one `user`-role message whose source is `{ kind: 'plugin', plugin: '@deepseek-ai/dsh-agent-loop', form: 'system-injection' }` and whose identity is `reasoning-drop-note-<seq of the last drop it tells>`. The note names the number of removed chains and up to eight distinct provider reason codes, each cut to 64 characters; the reasons clause is omitted when the provider named none, and several untold drops merge into the one note. The note is not logged and rides exactly one request. Its text for two removed chains with two reasons:
+
+##### Note template
+
+```markdown
+<system-reminder>
+The model provider has removed 2 earlier reasoning chains from this conversation (reasons: model_mismatch, turn_boundary). Only the reasoning text above survives; treat it as an incomplete record and do not assume the reasoning behind earlier decisions is fully preserved.
+</system-reminder>
+```
+
+#### Token effect
+
+The note costs its own short text once per reported removal: it rides the one request built after the drop and is never recorded, so it is not resent.
+
+#### KV Cache effect
+
+The note appends at the conversation tail, so the prefix before it remains reusable. Because it is not logged, the request after it drops the note; its tokens are paid once and nothing else changes.
+
 ### Undispatched calls after cancellation
 
 #### What the model sees
@@ -155,3 +179,5 @@ Append-only; each synthetic result follows the reusable request prefix and does 
 - **Config labels are fresh by default** — omitting `sessionId` creates a fresh `${id}-session-<uuid>` on every startup; exact resume-or-create behavior requires an explicit stable `sessionId`, while `resumeSessionId` requires existing persisted history.
 - **Config agents have no per-agent persona field or setup hook** — they use the deployment persona; scoped persona/tool composition is available only through the programmatic `ctx.agents.create()` / `resume()` factory options.
 - **No built-in turn budget** — tool calls or steering continue the current turn; a policy that bounds runaway turns must cancel from an existing lifecycle extension point such as `agent/turn-stopping`. The output-cap continuation budget bounds only consecutive cut-off replies.
+- **A dispatched request retires the provider-drop note whether or not the model read it** — the first request assembled after a provider drop carries the note, and that request's `llm/wire-attempt` ends the debt; when the request then fails on the wire, the note is not repeated and the removal goes untold.
+- **Every reported provider removal is told, expected ones included** — a provider that removes earlier-turn reasoning on every turn (`turn_boundary`) gets a note on every later request, each costing its own text; there is no filter for removals a deployment considers routine.

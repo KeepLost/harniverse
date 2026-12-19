@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
-import type { ChatBotView, ChatBotsSnapshot } from '@deepseek-ai/dsh-api-remotes/client'
+import type { ChatBotView, ChatBotsSnapshot, ChatOwnerView } from '@deepseek-ai/dsh-api-remotes/client'
 import type { ChatBotsRemote } from '../src/client/controller.ts'
 import { createImController, POLL_MS } from '../src/client/controller.ts'
 import { createImStore } from '../src/client/stores.ts'
@@ -21,6 +21,14 @@ const BOT: ChatBotView = {
   createdAt: 1,
 }
 
+const OWNER: ChatOwnerView = {
+  key: 'telegram:123456789',
+  platform: 'telegram',
+  userId: '123456789',
+  displayName: 'Owner',
+  pairedAt: 2,
+}
+
 const SNAPSHOT: ChatBotsSnapshot = {
   platforms: [{ platform: 'telegram', label: 'Telegram', fields: [] }],
   bots: [BOT],
@@ -38,6 +46,7 @@ function remoteDouble(overrides: Partial<ChatBotsRemote> = {}) {
     retryBot: vi.fn(async () => ok(BOT)),
     removeBot: vi.fn(async () => ok(undefined)),
     issueOwnerCode: vi.fn(async () => ok({ code: 'K7Q2', expiresAt: 600 })),
+    redeemOwnerCode: vi.fn(async () => ok({ binding: OWNER })),
     unpairOwner: vi.fn(async () => ok(true)),
     ...overrides,
   }

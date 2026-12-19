@@ -1,8 +1,9 @@
 # The dsh chat profile: a standalone bridge between IM platforms and a local
 # Harniverse. It mounts no web server, authentication provider, or agent, and
 # listens on no port. Every row except the startup, storage, credentials, and
-# runner rows mounts only for `run`; init, status, and rotate-key are one-shot
-# maintenance over the same storage and credentials.
+# runner rows mounts only for `run`; init, status, rotate-key, and bindings are
+# one-shot maintenance over the same storage and credentials, and bindings also
+# reads the owner bindings through the client row.
 #
 # `disabled` is evaluated once, when the row is created, and cannot see a
 # service that a sibling plugin publishes later. The run-only rows therefore
@@ -42,9 +43,10 @@
       name: '@deepseek-ai/dsh-chat-adapter'
       disabled: !!js (['', 'run'].includes((ctx.get('cmdlineArgs')?.get() ?? []).join(' ')) === false)
 
+    # `dsh chat bindings` reads the owner bindings through this client.
     - id: chat-client
       name: '@deepseek-ai/dsh-chat-harniverse-client'
-      disabled: !!js (['', 'run'].includes((ctx.get('cmdlineArgs')?.get() ?? []).join(' ')) === false)
+      disabled: !!js (['', 'run', 'bindings'].includes((ctx.get('cmdlineArgs')?.get() ?? []).join(' ')) === false)
 
     - id: chat-telegram
       name: '@deepseek-ai/dsh-chat-adapter-telegram'
