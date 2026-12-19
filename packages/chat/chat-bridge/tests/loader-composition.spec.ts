@@ -126,7 +126,7 @@ describe('real Loader composition', () => {
     await say('9', 'what is new?', 'm2')
     expect(adapter.transcript.map(entry => entry.kind === 'send' ? entry.message.text : undefined)).toEqual(['Paired as alice. Send /help for the commands.'])
     const create = client.of('session.create')[0]!
-    expect(create.payload).toEqual({ sessionId: create.payload.sessionId, cwd: '/srv/im/members/alice', agentProfile: 'chat-code' })
+    expect(create.payload).toEqual({ sessionId: create.payload.sessionId, cwd: join('/srv/im', 'members', 'alice'), agentProfile: 'chat-code' })
     expect(String(create.payload.sessionId)).toMatch(/^chat-[0-9a-f-]{36}$/)
     expect(client.of('session.prompt')[0]?.payload).toMatchObject({ origin: { channel: 'bot', platform: 'fake', platformUserId: '9' } })
     const prompt = client.of('session.prompt')[0]!

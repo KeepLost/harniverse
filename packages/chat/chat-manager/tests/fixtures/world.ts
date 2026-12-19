@@ -35,7 +35,7 @@ export interface BootOptions {
 }
 
 /** The scripted authentication provider: its mode and the Grants it reports. */
-export interface ScriptedAuthentication {
+interface ScriptedAuthentication {
   mode: 'authenticated' | 'bypass'
   /** Approved Grants `listGrants` answers with; a test fills it in. */
   grants: AuthenticationGrantSummary[]
