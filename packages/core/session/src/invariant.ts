@@ -131,6 +131,10 @@ function validateEvent(
       }
       break
     }
+    case 'llm/reasoning-drop': {
+      requireOpenStep(trace, 'llm/reasoning-drop', event.data.turn, event.data.step, fail)
+      break
+    }
     case 'tool/call': {
       requireOpenStep(trace, 'tool/call', event.data.turn, event.data.step, fail)
       pendingCalls = { kind: 'add', callId: event.data.callId }

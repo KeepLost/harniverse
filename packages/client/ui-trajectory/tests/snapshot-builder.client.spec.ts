@@ -109,6 +109,25 @@ describe('TrajectorySnapshotBuilder', () => {
       : undefined)).toEqual(['initial', undefined])
   })
 
+  it('gathers the reasoning drops of every assistant contribution by event sequence', () => {
+    const drop = (seq: number, step: number) => ({
+      seq, turn: 1, step, origin: 'provider' as const, count: 1, reasons: ['model_mismatch'],
+    })
+    const nodes: TrajectoryConversationViewNode[] = [
+      contribution('assistant:2', 5, {
+        kind: 'assistant', partial: null, request: assistantRequest(5, 2), reasoningDrops: [drop(7, 2)],
+      }),
+      contribution('assistant:1', 3, {
+        kind: 'assistant', partial: null, request: assistantRequest(3, 1), reasoningDrops: [drop(4, 1)],
+      }),
+    ]
+
+    const snapshot = new TrajectorySnapshotBuilder().replace({ nodes })
+
+    expect(snapshot.reasoningDrops).toEqual([drop(4, 1), drop(7, 2)])
+    expect(new TrajectorySnapshotBuilder().empty.reasoningDrops).toEqual([])
+  })
+
   it('indexes exact step headers and the active tool schema without backward scans', () => {
     const basePrompt = {
       config: { provider: 'test', model: 'base' },

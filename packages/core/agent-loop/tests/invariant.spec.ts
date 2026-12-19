@@ -4,6 +4,8 @@ import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import InvariantRegistry from '@deepseek-ai/dsh-invariants'
 import * as AgentLoopInvariant from '@deepseek-ai/dsh-agent-loop/invariant'
 import { createUserMessage, markAgentLoopRequest, type GenerateOptions  } from '@deepseek-ai/dsh-llm'
+import type { LlmReasoningDropEventData } from '@deepseek-ai/dsh-session'
+import { modelRequestMessages } from '../src/reasoning-drop.ts'
 
 async function setup(): Promise<Context> {
   const ctx = new Context()
@@ -64,6 +66,67 @@ describe('request-reconstruction invariant', () => {
       .toThrow(/diverges from the dispatch-time durable derivation/)
     expect(() => { dispatch(ctx, loopRequest({ model: 'm', messages: Object.freeze([...boundary, extra]), sessionId: session.id })) })
       .toThrow(/diverges from the dispatch-time durable derivation/)
+  })
+
+  /** A provider drop logged inside the open step of `requestSetup()`. */
+  function providerDrop(): LlmReasoningDropEventData {
+    return { origin: 'provider', count: 2, reasons: ['model_mismatch'], api: 'mock', turn: 1, step: 1, provider: 'mock', model: 'm' }
+  }
+
+  /** A note shaped like the derived one, supplied by hand. */
+  function handMadeNote() {
+    return createUserMessage({
+      content: [{ type: 'text', text: '<system-reminder>The model provider has removed 2 earlier reasoning chains</system-reminder>' }],
+      source: { kind: 'plugin', plugin: '@deepseek-ai/dsh-agent-loop', form: 'system-injection' },
+    })
+  }
+
+  it('requires exactly the provider-drop note the log derives, as the last message', async () => {
+    const { ctx, session } = await requestSetup()
+    // Nothing is owed: the derived request carries no note, and an invented one diverges.
+    expect(() => {
+      dispatch(ctx, loopRequest({ model: 'm', messages: Object.freeze(modelRequestMessages(session.events, session.deriveMessages())), sessionId: session.id }))
+    }).not.toThrow()
+    expect(() => {
+      dispatch(ctx, loopRequest({ model: 'm', messages: Object.freeze([...session.deriveMessages(), handMadeNote()]), sessionId: session.id }))
+    }).toThrow(/diverges from the dispatch-time durable derivation/)
+
+    session.append('llm/reasoning-drop', { ...providerDrop(), origin: 'route' })
+    expect(() => {
+      dispatch(ctx, loopRequest({ model: 'm', messages: Object.freeze(session.deriveMessages()), sessionId: session.id }))
+    }).not.toThrow()
+
+    const drop = session.append('llm/reasoning-drop', providerDrop())
+    const derived = modelRequestMessages(session.events, session.deriveMessages())
+    expect(derived.at(-1)?.id).toBe(`reasoning-drop-note-${drop.seq}`)
+    expect(() => {
+      dispatch(ctx, loopRequest({ model: 'm', messages: Object.freeze(derived), sessionId: session.id }))
+    }).not.toThrow()
+    expect(() => {
+      dispatch(ctx, loopRequest({ model: 'm', messages: Object.freeze(session.deriveMessages()), sessionId: session.id }))
+    }).toThrow(/diverges from the dispatch-time durable derivation/)
+    // A dispatch recorded after the drop retires the note.
+    const headerSeq = session.events.findLast(event => event.type === 'request/header')?.seq
+    if (headerSeq === undefined) throw new Error('request/header was not logged')
+    session.append('llm/wire-attempt', {
+      exchangeId: 'retire',
+      attempt: 1,
+      api: 'mock',
+      provider: 'mock',
+      model: 'm',
+      url: 'mock://model',
+      method: 'POST',
+      request: { bytes: 0, fingerprint: 'test' },
+      outcome: 'success',
+      durationMs: 0,
+      turn: 1,
+      step: 1,
+      historyCutSeq: drop.seq,
+      requestHeaderSeq: headerSeq,
+    })
+    expect(() => {
+      dispatch(ctx, loopRequest({ model: 'm', messages: Object.freeze(derived), sessionId: session.id }))
+    }).toThrow(/diverges from the dispatch-time durable derivation/)
   })
 
   it('rejects message and header divergence', async () => {

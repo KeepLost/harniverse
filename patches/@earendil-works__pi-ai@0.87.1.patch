@@ -91,10 +91,40 @@ index fc8e89382b75f259eb4f041b522840b0d603c033..f5acd00ff7c0e4db054abfcd1b9e5ac4
                              else if (toolCall.custom?.input) {
                                  const nextInput = getCustomToolCallInput(block) + toolCall.custom.input;
 diff --git a/dist/api/openai-responses-shared.js b/dist/api/openai-responses-shared.js
-index 53597d2c3becdd2c03d4fd265c213a36b403f26b..0aa5752a3e4bad3c0c5aa04d0405448e0fa488be 100644
+index 53597d2c3becdd2c03d4fd265c213a36b403f26b..d02e41a904ca22d7683eb93fcfef6b92d3204ee1 100644
 --- a/dist/api/openai-responses-shared.js
 +++ b/dist/api/openai-responses-shared.js
-@@ -546,7 +546,6 @@ export async function processResponsesStream(openaiStream, output, stream, model
+@@ -1,4 +1,5 @@
+ import { calculateCost } from "../models.js";
++import { appendAssistantMessageDiagnostic } from "../utils/diagnostics.js";
+ import { shortHash } from "../utils/hash.js";
+ import { parseStreamingJson } from "../utils/json-parse.js";
+ import { sanitizeSurrogates } from "../utils/sanitize-unicode.js";
+@@ -436,6 +437,23 @@ export async function processResponsesStream(openaiStream, output, stream, model
+         if (response?.id) {
+             output.responseId = response.id;
+         }
++        // The API removes reasoning items that fail its binding checks and
++        // reports each removal on the terminal response. Surface the report as
++        // an assistant-message diagnostic, like Anthropic's input_transformations.
++        const inputTransformations = response?.input_transformations;
++        if (Array.isArray(inputTransformations) && inputTransformations.length > 0) {
++            appendAssistantMessageDiagnostic(output, {
++                type: "openai_input_transformations",
++                timestamp: Date.now(),
++                details: {
++                    transformations: inputTransformations.map((transformation) => ({
++                        id: transformation?.id ?? undefined,
++                        type: transformation?.type ?? undefined,
++                        reason: transformation?.reason ?? undefined,
++                    })),
++                },
++            });
++        }
+         if (response?.usage) {
+             const inputDetails = response.usage.input_tokens_details;
+             const cachedTokens = inputDetails?.cached_tokens || 0;
+@@ -546,7 +564,6 @@ export async function processResponsesStream(openaiStream, output, stream, model
              if (!slot || slot.block.partialJson === undefined)
                  continue;
              slot.block.partialJson += event.delta;

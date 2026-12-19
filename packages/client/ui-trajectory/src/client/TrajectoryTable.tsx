@@ -13,9 +13,14 @@ import {
   Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { structuredPatch } from 'diff'
+import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
   AssistantRequestConfig, ConversationPromptSnapshot, SessionId,
 } from '@deepseek-ai/dsh-client-runtime/client'
+import type { NS, TrajectoryKey } from './locales.ts'
+import type {
+  TrajectoryReasoningDrop,
+} from './trajectory-contract.ts'
 import type {
   AssistantMetricDetail, TrajectoryCellKind, TrajectoryCellProps, TrajectorySourceBlock,
 } from './trajectory-record.ts'
@@ -343,6 +348,27 @@ function AssistantTimingPanel({ metrics }: { metrics: AssistantMetricDetail }) {
   )
 }
 
+/** Locale key of one reasoning drop's line: by who dropped the chains and whether it was one. */
+const REASONING_DROP_LINE = {
+  route: { one: 'request.reasoningDrop.route.one', other: 'request.reasoningDrop.route.other' },
+  provider: { one: 'request.reasoningDrop.provider.one', other: 'request.reasoningDrop.provider.other' },
+} as const satisfies Record<TrajectoryReasoningDrop['origin'], Record<'one' | 'other', TrajectoryKey>>
+
+/**
+ * The inspector line of one reasoning drop: how many chains were dropped and
+ * by whom, naming each provider reason code once in first-seen order.
+ * @param drop - the recorded drop.
+ * @param t - the owning view's locale seat.
+ * @returns the localized line.
+ */
+function reasoningDropLine(drop: TrajectoryReasoningDrop, t: TranslateNS<typeof NS>): string {
+  const named = [...new Set(drop.reasons ?? [])]
+  return t(REASONING_DROP_LINE[drop.origin][drop.count === 1 ? 'one' : 'other'], {
+    count: drop.count,
+    reasons: named.length === 0 ? '' : ` (${named.join(', ')})`,
+  })
+}
+
 /** Props for the trajectory ledger. */
 export interface TrajectoryTableProps {
   /** Session-global request numbers for the request groups visible in this context. */
@@ -391,6 +417,8 @@ export interface TrajectoryTableProps {
   onInspectApplied?: (() => void) | undefined
   /** Open the complete history of a child created by a delegation tool. */
   onOpenSubagent?: ((sessionId: SessionId) => void) | undefined
+  /** The owning view's locale seat, passed down as a plain prop. */
+  t: TranslateNS<typeof NS>
 }
 
 /** Request-inspector fields shared by ordinary generation and compaction. */
@@ -412,6 +440,8 @@ interface TrajectoryRequestNumberBase {
   requestConfig?: AssistantRequestConfig
   usage?: TrajectoryUsage
   cumulativeUsage?: TrajectoryUsage
+  /** Reasoning chains the request reported as dropped, in log order. */
+  reasoningDrops?: readonly TrajectoryReasoningDrop[]
 }
 
 /** One purpose-discriminated request identity paired with its session-global number. */
@@ -1723,6 +1753,7 @@ export function TrajectoryTable({
   inspectSeq = null,
   onInspectApplied,
   onOpenSubagent,
+  t,
 }: TrajectoryTableProps) {
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null)
   const [selectedRequest, setSelectedRequest] = useState<SelectedRequest | null>(null)
@@ -2802,6 +2833,12 @@ export function TrajectoryTable({
                       <dd>{formatDurationMs(selectedRequestInfo.retryDelayMs)}</dd>
                     </div>
                   )}
+                  {(selectedRequestInfo?.reasoningDrops ?? []).map(drop => (
+                    <div key={drop.seq}>
+                      <dt>{t('request.reasoningDrop')}</dt>
+                      <dd>{reasoningDropLine(drop, t)}</dd>
+                    </div>
+                  ))}
                   {selectedRequestResult !== undefined && (
                     <div>
                       <dt>Result</dt>

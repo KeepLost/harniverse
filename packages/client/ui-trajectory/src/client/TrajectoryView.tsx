@@ -28,6 +28,7 @@ import { ContextStrip } from './ContextStrip.tsx'
 import { deriveRequestContext } from './request-context.ts'
 import { TrajectorySearchIndex } from './trajectory-search-index.ts'
 import { EMPTY_TRAJECTORY_SNAPSHOT } from './trajectory-snapshot-builder.ts'
+import type { TrajectoryReasoningDrop } from './trajectory-contract.ts'
 import css from './views.module.css'
 
 const EMPTY_TURN_IDS: ReadonlySet<number> = new Set()
@@ -156,12 +157,18 @@ export function TrajectoryView({
   const partial = inspection.partial
   const runningCalls = inspection.runningCalls
   const requests = inspection.requests
+  const reasoningDrops = inspection.reasoningDrops
   const callSchemas = inspection.callSchemas
   const requestNumbers = useMemo<readonly TrajectoryRequestNumber[]>(() => {
     const assistantsByStep = new Map<string, AssistantMessageNode>()
     for (const node of nodes) {
       if (node.kind !== 'assistant' || node.step <= 0) continue
       assistantsByStep.set(`${node.turn}\u0000${node.step}`, node)
+    }
+    const dropsByStep = new Map<string, TrajectoryReasoningDrop[]>()
+    for (const drop of reasoningDrops) {
+      const key = `${drop.turn}\u0000${drop.step}`
+      dropsByStep.set(key, [...dropsByStep.get(key) ?? [], drop])
     }
     const requestsByStep = new Map(
       requests
@@ -203,6 +210,7 @@ export function TrajectoryView({
         const provider = request?.provenance?.provider ?? node?.provenance?.provider
         const model = request?.provenance?.model ?? node?.provenance?.model
         const requestConfig = request?.requestConfig ?? node?.requestConfig
+        const stepDrops = dropsByStep.get(`${turn}\u0000${step}`)
         numbered.push({
           seq: entry.seq,
           turn,
@@ -222,6 +230,7 @@ export function TrajectoryView({
           ...(provider === undefined ? {} : { provider }),
           ...(model === undefined ? {} : { model }),
           ...(requestConfig === undefined ? {} : { requestConfig }),
+          ...(stepDrops === undefined ? {} : { reasoningDrops: stepDrops }),
           ...(usage === undefined ? {} : { usage }),
           ...(cumulativeUsage === undefined ? {} : { cumulativeUsage }),
         })
@@ -254,7 +263,7 @@ export function TrajectoryView({
 
     return numbered
   }, [
-    nodes, requests,
+    nodes, requests, reasoningDrops,
   ])
   const partialTurn = partial?.turn ?? null
   const partialStep = partial?.step ?? null
@@ -486,6 +495,7 @@ export function TrajectoryView({
         <TrajectoryTable
           requestNumbers={requestNumbers}
           turns={timelineTurns}
+          t={t}
           streamingCells={streamingCells}
           timelineFocusIndexes={timelineFocusIndexes}
           searchMatchIndexes={searchMatchIndexes}

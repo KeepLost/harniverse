@@ -13,6 +13,25 @@ export interface TrajectoryRequestHeaderState {
   readonly location: ConversationLocation
 }
 
+/**
+ * One reasoning-chain drop a request reported, as the `llm/reasoning-drop`
+ * event records it: `route` when the adapter could not replay earlier
+ * reasoning on the request's model route and sent it as plain text,
+ * `provider` when the provider removed reasoning items and said so.
+ */
+export interface TrajectoryReasoningDrop {
+  /** Sequence of the `llm/reasoning-drop` event. */
+  readonly seq: number
+  /** Turn and step of the request that reported the drop. */
+  readonly turn: number
+  readonly step: number
+  readonly origin: 'route' | 'provider'
+  /** How many reasoning chains were dropped. */
+  readonly count: number
+  /** The provider's reason code per dropped item that named one, verbatim; absent for a route drop and when the provider named none. */
+  readonly reasons?: readonly string[]
+}
+
 /** One independently assembled contribution to the legacy Trajectory ledger. */
 export type TrajectoryContribution =
   | {
@@ -24,6 +43,8 @@ export type TrajectoryContribution =
     readonly node?: AssistantMessageNode
     readonly partial: PartialAssistant | null
     readonly request?: Extract<RequestView, { purpose: 'assistant' }>
+    /** Reasoning chains dropped while serving this step's requests, in log order. */
+    readonly reasoningDrops?: readonly TrajectoryReasoningDrop[]
   }
   | {
     readonly kind: 'tool'
@@ -64,6 +85,8 @@ export interface TrajectorySnapshot {
   readonly eventNodes: readonly ConversationNode[]
   readonly eventLocations: ReadonlyMap<number, ConversationLocation>
   readonly requests: readonly RequestView[]
+  /** Every reasoning-chain drop recorded in the loaded window, by event sequence. */
+  readonly reasoningDrops: readonly TrajectoryReasoningDrop[]
   readonly callSchemas: ReadonlyMap<string, ConversationPromptSnapshot['tools'][number]>
   readonly partial: PartialAssistant | null
   readonly runningCalls: readonly RunningToolCall[]

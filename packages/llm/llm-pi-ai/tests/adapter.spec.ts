@@ -1,3 +1,4 @@
+import type { IncomingMessage } from 'node:http'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { AttachmentId, AttachmentStore, ImageVariantId } from '@deepseek-ai/dsh-attachment'
@@ -1228,14 +1229,14 @@ describe('protocol-owned request assembly', () => {
     providers: Record<string, LlmPiAi.PiAiProviderProfile>,
     generate: Omit<GenerateOptions, 'provider'> & { provider: string },
     events: string[] = anthropicTextEvents,
-  ): Promise<{ body: Record<string, unknown>; result: AssembledResult }> {
+  ): Promise<{ body: Record<string, unknown>; headers: IncomingMessage['headers']; result: AssembledResult }> {
     const server = await mockServer([{ events }])
     const ctx = new Context()
     await ctx.plugin(LlmRuntime)
     await ctx.plugin(LlmPiAi, { providers: mapProviders(providers, server.url) })
     const result = await assemble(ctx, generate)
     expect(result.finish).toMatchObject({ kind: 'stop' })
-    return { body: server.requests[0] as Record<string, unknown>, result }
+    return { body: server.requests[0] as Record<string, unknown>, headers: server.headers[0] ?? {}, result }
   }
 
   /** Point every profile at the mock server without repeating the field. */
@@ -1362,6 +1363,78 @@ describe('protocol-owned request assembly', () => {
     const thinking = await responses(ReasoningEffortId('high'), 0.5)
     expect(thinking.body).toMatchObject({ reasoning: { effort: 'high' } })
     expect(thinking.body).not.toHaveProperty('temperature')
+  })
+
+  describe('the supportsMidConvoEffort switch', () => {
+    /** A hand-declared Anthropic Messages route; `compat` is its one reasoning model's. */
+    function declaredClaude(compat?: LlmPiAi.PiAiCompatProfile): Record<string, LlmPiAi.PiAiProviderProfile> {
+      return {
+        'acme-claude': {
+          apiKeyEnv: 'PI_TEST_KEY',
+          api: 'anthropic-messages',
+          models: [{ id: 'claude-gw', reasoningEfforts: { off: null, low: 'low', high: 'high' }, ...compat === undefined ? {} : { compat } }],
+        },
+      }
+    }
+
+    const DROP_BLOCK_THINKING = {
+      type: 'adaptive',
+      display: 'summarized',
+      block_binding: { prefix_mismatch_behavior: 'drop_block' },
+    }
+
+    /** The `anthropic-beta` features of one captured request, split on their separator. */
+    function betasOf(headers: IncomingMessage['headers']): string[] {
+      return String(headers['anthropic-beta'] ?? '').split(',').filter(beta => beta.length > 0)
+    }
+
+    async function claudeWire(compat: LlmPiAi.PiAiCompatProfile | undefined, effort?: 'low' | 'off') {
+      const wire = await oneWireRequest(declaredClaude(compat), {
+        provider: 'acme-claude', model: 'claude-gw', messages: [], temperature: 0.5,
+        ...effort === undefined ? {} : { reasoningEffort: ReasoningEffortId(effort) },
+      })
+      return { body: wire.body, betas: betasOf(wire.headers) }
+    }
+
+    it('drops mismatched thinking instead of failing the request, announcing both betas', async () => {
+      const { body, betas } = await claudeWire({ supportsMidConvoEffort: true }, 'low')
+
+      expect(body.thinking).toEqual(DROP_BLOCK_THINKING)
+      expect(betas).toEqual(expect.arrayContaining([
+        'mid-conversation-output-config-2026-07-01',
+        'thinking-binding-controls-2026-08-01',
+      ]))
+    })
+
+    it('sends effort high whatever the selection, so the selected reasoning effort is ignored', async () => {
+      const low = await claudeWire({ supportsMidConvoEffort: true }, 'low')
+      const off = await claudeWire({ supportsMidConvoEffort: true }, 'off')
+
+      // pi-ai fixes the request-level effort and ends the history with an
+      // effort-only system message carrying the same level; an `off` selection
+      // no longer disables thinking, and its temperature no longer travels.
+      for (const { body } of [low, off]) {
+        expect(body.output_config).toEqual({ effort: 'high' })
+        expect((body.messages as unknown[]).at(-1)).toEqual({ role: 'system', content: [], output_config: { effort: 'high' } })
+        expect(body.thinking).toEqual(DROP_BLOCK_THINKING)
+        expect(body).not.toHaveProperty('temperature')
+      }
+    })
+
+    it('leaves the wire unchanged when the model does not declare the switch, or declares it false', async () => {
+      const low = await claudeWire(undefined, 'low')
+      const off = await claudeWire(undefined, 'off')
+      const explicitFalse = await claudeWire({ supportsMidConvoEffort: false }, 'low')
+
+      expect(low.body.thinking).toEqual({ type: 'enabled', budget_tokens: 2048, display: 'summarized' })
+      expect(low.body).not.toHaveProperty('output_config')
+      expect(low.betas).not.toContain('mid-conversation-output-config-2026-07-01')
+      expect(low.betas).not.toContain('thinking-binding-controls-2026-08-01')
+      expect(explicitFalse.body).toEqual(low.body)
+      expect(explicitFalse.betas).toEqual(low.betas)
+      expect(off.body).toMatchObject({ thinking: { type: 'disabled' }, temperature: 0.5 })
+      expect(off.body).not.toHaveProperty('output_config')
+    })
   })
 })
 

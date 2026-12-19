@@ -8,6 +8,7 @@ import {
   toAssistantBlocks,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import { trajectoryNode } from './trajectory-definition-common.ts'
+import type { TrajectoryReasoningDrop } from './trajectory-contract.ts'
 
 /* jscpd:ignore-start -- Target-owned Definitions intentionally keep their event
  * state machines independent; see ../../../../../.agents/notes/implemented/
@@ -42,6 +43,8 @@ interface AssistantState {
   readonly usage: UsageValue | undefined
   readonly retry: RetryValue | undefined
   readonly stepEnd: ConversationMatch | undefined
+  /** Reasoning chains dropped while serving this step's requests, in log order. */
+  readonly reasoningDrops: readonly TrajectoryReasoningDrop[]
 }
 
 function initialState(
@@ -66,6 +69,7 @@ function initialState(
     usage: undefined,
     retry: undefined,
     stepEnd: undefined,
+    reasoningDrops: [],
   }
 }
 
@@ -176,6 +180,23 @@ function closedBoundary(
   return undefined
 }
 
+/** The reasoning drop one `llm/reasoning-drop` event records, keyed by its own sequence. */
+function reasoningDropOf(match: ConversationMatch): TrajectoryReasoningDrop {
+  const event = match.event
+  if (event.type !== 'llm/reasoning-drop') {
+    throw new Error('trajectory-assistant-step drop requires llm/reasoning-drop')
+  }
+  const { origin, count, reasons } = event.data
+  return {
+    seq: event.seq,
+    turn: event.data.turn,
+    step: event.data.step,
+    origin,
+    count,
+    ...(reasons === undefined ? {} : { reasons }),
+  }
+}
+
 function fallbackState(context: ConversationNodeContext<AssistantState>): AssistantState | undefined {
   let state: AssistantState | undefined
   const skipped = settledAssistantHistoryUpdates(context.matches.map(match => match.event))
@@ -185,6 +206,9 @@ function fallbackState(context: ConversationNodeContext<AssistantState>): Assist
       if (skipped.has(event.seq)) continue
       state ??= initialState(event.data.turn, event.data.step, event.seq, event.time, false)
       state = updateChunk(state, match)
+    } else if (event.type === 'llm/reasoning-drop') {
+      state ??= initialState(event.data.turn, event.data.step, event.seq, event.time, false)
+      state = { ...state, reasoningDrops: [...state.reasoningDrops, reasoningDropOf(match)] }
     } else if (event.type === 'assistant/message') {
       state ??= initialState(event.data.turn, event.data.step, event.seq, event.time, false)
       state = {
@@ -314,6 +338,7 @@ const trajectoryAssistantDefinition: ConversationNodeDefinition<AssistantState> 
     if (event.type === 'assistant/chunk'
       || event.type === 'assistant/message'
       || event.type === 'llm/retry'
+      || event.type === 'llm/reasoning-drop'
       || event.type === 'step/end') {
       return { id: `${event.data.turn}:${event.data.step}`, role: 'update' }
     }
@@ -345,6 +370,9 @@ const trajectoryAssistantDefinition: ConversationNodeDefinition<AssistantState> 
       }
     }
     if (match.event.type === 'step/end') return { ...context.state, stepEnd: match }
+    if (match.event.type === 'llm/reasoning-drop') {
+      return { ...context.state, reasoningDrops: [...context.state.reasoningDrops, reasoningDropOf(match)] }
+    }
     if (match.event.type !== 'llm/retry') return context.state
     const data = match.event.data
     return {
@@ -357,6 +385,8 @@ const trajectoryAssistantDefinition: ConversationNodeDefinition<AssistantState> 
       ),
       firstTokenTime: context.state.firstTokenTime,
       usage: context.state.usage,
+      // A retry restarts the attempt, not the request's record of what was dropped.
+      reasoningDrops: context.state.reasoningDrops,
       retry: {
         message: displayFailureMessage(data.failure),
         retry: data.retry,
@@ -386,6 +416,7 @@ const trajectoryAssistantDefinition: ConversationNodeDefinition<AssistantState> 
       ...(node === undefined ? {} : { node }),
       partial,
       ...(request === undefined ? {} : { request }),
+      ...(state.reasoningDrops.length === 0 ? {} : { reasoningDrops: state.reasoningDrops }),
     })
   },
 }

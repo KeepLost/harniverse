@@ -99,7 +99,7 @@ profile 的 `models` 列表是*替换*该路由已安装 catalog，而不是扩�
 
 ### 推理分派的 compat 开关
 
-思考级别如何在协议中传输——单独一个 `reasoning_effort`、DeepSeek 的 `thinking: {type}` 加上档位、z.ai 的 `thinking` 对象，诸如此类——就是 pi-ai 的 `compat.thinkingFormat`，pi-ai 会从端点 URL 猜测它；私有网关的 URL 什么也说明不了，于是说 DeepSeek 方言的网关只会收到 OpenAI 方言的请求，且无从更正。因此 `compat.thinkingFormat` 与 `compat.supportsReasoningEffort` 既可配置在路由上（作为其模型的默认值），也可按模型配置（逐字段胜出），解析顺序为模型 → 路由 → 已安装 catalog 条目 → pi-ai 按 URL 得出的猜测；设置路由级开关会为路由上的每个模型遮蔽 catalog 条目的值，而且除了重述其值，没有任何写法能把某个字段交还给 catalog。`thinkingFormat` 接受 pi-ai 可分派的各种格式，但不含 `qwen-chat-template`——其 kwargs 由 pi-ai 自行固定。`chat-template` 格式是任意字段的逃生通道：其 `compat.chatTemplateKwargs` 把 `chat_template_kwargs` 下的字段名映射到字面量，或映射到变量 `thinking.enabled`（随开关状态变化的布尔值）与 `thinking.effort`（所选档位的线上拼写），两者都可加 `omitWhenOff`；kwargs 按模型 → 路由解析，且在解析后的格式不是 `chat-template` 时被拒绝，因此绝不会成为死配置。两个开关都只存在于 `openai-completions` 上——其余协议的推理形状由协议本身承载——因此在其他协议的模型上设置模型级开关会使解析失败，路由级开关会跳过其他协议的模型，而完全没有 `openai-completions` 模型的路由则会被拒绝。pi-ai compat 面的其余部分（`supportsStore`、`maxTokensField`……）保持自动检测，特意不在此处开放配置。
+思考级别如何在协议中传输——单独一个 `reasoning_effort`、DeepSeek 的 `thinking: {type}` 加上档位、z.ai 的 `thinking` 对象，诸如此类——就是 pi-ai 的 `compat.thinkingFormat`，pi-ai 会从端点 URL 猜测它；私有网关的 URL 什么也说明不了，于是说 DeepSeek 方言的网关只会收到 OpenAI 方言的请求，且无从更正。因此 `compat.thinkingFormat` 与 `compat.supportsReasoningEffort` 既可配置在路由上（作为其模型的默认值），也可按模型配置（逐字段胜出），解析顺序为模型 → 路由 → 已安装 catalog 条目 → pi-ai 按 URL 得出的猜测；设置路由级开关会为路由上的每个模型遮蔽 catalog 条目的值，而且除了重述其值，没有任何写法能把某个字段交还给 catalog。`thinkingFormat` 接受 pi-ai 可分派的各种格式，但不含 `qwen-chat-template`——其 kwargs 由 pi-ai 自行固定。`chat-template` 格式是任意字段的逃生通道：其 `compat.chatTemplateKwargs` 把 `chat_template_kwargs` 下的字段名映射到字面量，或映射到变量 `thinking.enabled`（随开关状态变化的布尔值）与 `thinking.effort`（所选档位的线上拼写），两者都可加 `omitWhenOff`；kwargs 按模型 → 路由解析，且在解析后的格式不是 `chat-template` 时被拒绝，因此绝不会成为死配置。两个开关都只存在于 `openai-completions` 上——其余协议的推理形状由协议本身承载——因此在其他协议的模型上设置模型级开关会使解析失败，路由级开关会跳过其他协议的模型，而完全没有 `openai-completions` 模型的路由则会被拒绝。`compat.supportsMidConvoEffort` 是另一个协议上唯一的开关：只有 `anthropic-messages` 模型接受它，沿用相同的优先级与协议规则，它发送的内容见下文「Anthropic 思维绑定控制项」一节。pi-ai compat 面的其余部分（`supportsStore`、`maxTokensField`……）保持自动检测，特意不在此处开放配置。
 
 条目与已安装 catalog 都没有给出尺寸的模型，会采用该路由的 `defaultContextWindow`（262,144）与 `defaultMaxTokens`（32,768），因此一份只公布 id 的列表同样能产出可服务的路由。两个回退值本质上都是猜测，这正是它们作为路由字段、供网关服务更小模型的部署一次性更正的原因，而不是埋在适配器里的常量；回退值只用于给模型定尺寸，绝不会变成单次请求上限。
 
@@ -161,11 +161,35 @@ profile 的 `models` 列表是*替换*该路由已安装 catalog，而不是扩�
 - **OpenAI Responses**：`max_output_tokens` 只在调用方点名上限时随行——否则提供方默认生效——而低于该协议 16 token 下限的上限会以 `UNSUPPORTED_OPTION` 拒绝，而不是被悄悄抬高。`reasoning.effort` 只为 `off` 以外的已选档位随行；未作选择的推理模型由 pi-ai 分派一个显式的最低档 effort，即协议层面的思考关闭（见已知限制）。
 - **Temperature**：两个协议都拒绝在思考运行期间携带采样参数，因此调用方的 temperature 只在三种情况下随行：模型不具备思考能力、选择是显式 `off`、或请求是 Responses 且完全未作选择（被分派为 effort 关闭）。任何其他思考请求上的 temperature 会被无声丢弃，与 `streamSimple()` 的处理一致。
 
-其余每个协议都保持 `streamSimple()`，由 pi-ai 自己的分派决定这些字段；`off` 在那里以省略 reasoning 选项表达——那是通用词汇对它的唯一拼写。
+其余每个协议都保持 `streamSimple()`，由 pi-ai 自己的分派决定这些字段；`off` 在那里以省略 reasoning 选项表达——那是通用词汇对它的唯一拼写。携带 `compat.supportsMidConvoEffort` 的 `anthropic-messages` 模型是上述 Anthropic Messages 与 temperature 规则的例外：pi-ai 自行固定该请求的 thinking、effort 与 temperature 字段（见下文「Anthropic 思维绑定控制项」）。
 
 成功的 assistant 响应会将经版本化的无损 JSON 回放状态与生成该响应的提供方和模型一同存储。请求时，`LlmRuntime` 只有在历史提供方路由与目标提供方路由当前由同一个 `PiAiAdapter` 实例拥有时，才会传递回放状态。即使目标提供方或模型改变，适配器也会验证状态并恢复 pi-ai 响应 id 与提供方 signature；随后由 pi-ai 判定目标 API 可以复用哪些元数据。没有回放状态的历史会被转换为外来的、与提供方无关的内容，绝不伪装为原生 pi-ai 响应。
 
 如果 listener 改写已组装 assistant 内容，loop 会在记录消息前丢弃回放状态，因为其提供方元数据不再描述该内容。无效版本、格式错误元数据、消息与回放状态之间的提供方／模型不匹配，以及内容／块不匹配都会显式以 `LlmError('INVALID_REPLAY_STATE')` 失败。
+
+### 推理链丢弃
+
+提供 `GenerateOptions.onReasoningDrop` 的请求会被告知每一段未能以推理形式抵达模型的推理链。本适配器按两种来源报告丢弃，并把 `api` 设为观察到它的协议，例如 `openai-responses`。
+
+- **路由丢弃**（`origin: 'route'`）：assistant 消息携带推理且无法在当前请求的路由上回放时计入——它没有回放状态、其记录的提供方或模型与请求不同，或其回放状态被判为不可用——其推理以普通 assistant 文本随行。每个请求至多报告一次，`count` 等于计入的消息数；只要追加了路由降级提示，就会报告这一次丢弃，两条历史转换路径（纯文本与含图）皆是如此。
+- **提供方丢弃**（`origin: 'provider'`）：在终止 `done` 事件处，适配器读取 pi-ai assistant 消息的 `diagnostics`，对每个点名了被移除推理的诊断报告一次丢弃。`count` 为被移除的 item 或块数；`reasons` 原样保存提供方的原因码，每个点名了原因的被丢弃 item 对应一个。Anthropic 的 `anthropic_input_transformations` 同时列出它移除的 thinking 块（`thinking_dropped`）与它在校验失败后仍保留的块（`thinking_mismatch_allowed`）；只有被移除的计入，因为保留的块会抵达模型。OpenAI Responses 经 `openai_input_transformations` 报告。
+
+提供方丢弃不改变请求的任何内容：适配器只读取提供方在响应中所说的话。未提供观察器的请求按原样服务，也不报告任何内容。agent loop 把每条报告记录为 `llm/reasoning-drop`，并在提供方丢弃之后在下一次请求中告知模型（[dsh-agent-loop](../../core/agent-loop/README.md#provider-drop-note)）。
+
+OpenAI 的报告并不在 pi-ai 0.87.1 自身的输出中。vendored 补丁（`patches/@earendil-works__pi-ai@0.87.1.patch`）为 `dist/api/openai-responses-shared.js` 增加了一个 hunk：当终止的 `response.completed` 或 `response.incomplete` 响应携带非空的 `input_transformations` 数组时，`finalizeResponse` 向 assistant 消息追加一条 `openai_input_transformations` 诊断，形状与 pi-ai 自带的 Anthropic 诊断相同。没有这个 hunk，OpenAI 报告的移除永远不会成为丢弃。
+
+### Anthropic 思维绑定控制项
+
+`compat.supportsMidConvoEffort` 让 pi-ai 为模型发送 Anthropic 的思维绑定控制项。它只存在于 `anthropic-messages` 上：在其他协议的模型上设置模型级值会使解析失败并点名路由与模型；路由级值会跳过其他协议的模型，在路由上没有模型说 `anthropic-messages` 时被拒绝；条目逐字段胜过路由，与上述开关一致。未设置时沿用已安装 catalog 条目的值——Claude Fable 5.1、Opus 5 与 Opus 5.5 携带它——否则取 pi-ai 的默认值，即不发送控制项；显式的 `false` 会覆盖 catalog 模型的标记。
+
+在携带该开关的模型上，pi-ai 自行装配请求：
+
+- `anthropic-beta` 增加 `mid-conversation-output-config-2026-07-01` 与 `thinking-binding-controls-2026-08-01`。
+- `thinking` 变为 `{"type":"adaptive","display":"summarized","block_binding":{"prefix_mismatch_behavior":"drop_block"}}`，取代预算形式，因此不再匹配其对话的较早 thinking 块会被丢弃，而不是让请求以 400 失败。
+- 增加 `output_config`：`{"effort":"high"}`；并追加一条末尾消息 `{"role":"system","content":[],"output_config":{"effort":"high"}}`。
+- 不再发送 temperature，`off` 也不再关闭思考。
+
+因此，手工声明模型上所选的推理强度会被忽略：pi-ai 把请求级 effort 固定为 `high`，不具备自适应思考的模型不会发送其他 effort。在携带该开关的三个 catalog 模型（均为自适应思考模型）上，所选档位仍随末尾那条仅含 effort 的消息传输。Anthropic 随后报告的每次移除都会记录为 `llm/reasoning-drop`，并在下一次请求中告知模型；Anthropic 只为 extended-thinking 模型报告 transformation。
 
 当 agent loop 提供运行时网络观察器时，本适配器会为每次提供方尝试报告一条 `llm/wire-attempt` 记录。记录保存协议、端点、请求大小、规范 fingerprint、非上下文参数、响应状态和诊断 header、耗时以及归一化的提供方错误；消息、工具和系统内容仍通过 Session 日志引用，不会复制到网络记录中。对于没有暴露响应回调的 pi-ai HTTP 错误，适配器会从其带状态行的错误文本中解析返回状态和提供方消息，保证持久记录仍包含这些事实。
 
@@ -174,7 +198,7 @@ profile 的 `models` 列表是*替换*该路由已安装 catalog，而不是扩�
 - pi-ai 工具调用参数是已解析对象；harness 存储原始 JSON 字符串。适配器会解析输入，并将输出重新字符串化。
 - pi-ai 将失败报告为流内错误事件；它们会映射到 `finish {kind:'error'|'aborted', failure}` 分片。提供方特定错误文本会区分终止型 `QUOTA` 与暂时型 `RATE_LIMIT`，针对已解析模型上下文窗口评估的文本与 usage 信号则将溢出规范化为 `CONTEXT_WINDOW_EXCEEDED`。终止时的 `stop` 若消息不含内容块，则会映射为 `finish {kind:'error'}`，code 为 `EMPTY_RESPONSE`（默认策略会重试），而非成功空消息。帧无法按 JSON 解析的响应——SSE 分帧损坏、网关页面顶替了流——映射为 `TRANSPORT`，默认策略会重试。Gemini 原生的 `MALFORMED_RESPONSE` 停止原因映射为 `SERVER`，网关的 `upstream SSE stream failed` 措辞映射为 `TRANSPORT`，默认策略对二者都会重试；Gemini 的 `MALFORMED_FUNCTION_CALL` 停止原因仍为 `PI_AI_ERROR`。
 - pi-ai 将推理 token 折叠到输出 usage 中；没有可映射的独立推理计数。
-- pi-ai 的 `off` 思考级别会原样穿过 Harness 能力 seam。在走 `streamSimple()` 的协议上，它在分派时变为被省略的通用 `reasoning` 选项；在两个被翻译的协议上，它变为该协议自身的显式关闭（Anthropic Messages 上的 `thinking: {type: "disabled"}`），提供方因此无法把它误读为自己的默认。
+- pi-ai 的 `off` 思考级别会原样穿过 Harness 能力 seam。在走 `streamSimple()` 的协议上，它在分派时变为被省略的通用 `reasoning` 选项；在两个被翻译的协议上，它变为该协议自身的显式关闭（Anthropic Messages 上的 `thinking: {type: "disabled"}`），提供方因此无法把它误读为自己的默认。携带 `compat.supportsMidConvoEffort` 的模型是例外：pi-ai 在那里总是发送自适应思考，`off` 关不掉它。
 - 同时携带文本与工具作答的用户轮次，转换时结果先行、文本随后：当任何用户消息插在工具调用与其结果之间时，pi-ai 的历史转换会用一条合成的「No result provided」作答该调用。
 - `GenerateOptions.stop` 会以 `UNSUPPORTED_OPTION` 被拒绝，因为 pi-ai 的通用流式输出接口无法保证所有提供方都支持它。
 
@@ -192,7 +216,7 @@ pi-ai 会安装多个提供方 SDK，并延迟加载 catalog 模型所选的 SDK
 
 #### 模型看到的内容
 
-所选 catalog 模型会收到 `GenerateOptions.system`、历史、工具，以及 pi-ai 通用流式 API 支持的采样字段。只有当适配器验证提供方原生回放元数据与历史内容匹配时，才会恢复这些元数据。在 OpenAI Responses 上，选定的推理强度还会一并请求自动摘要与加密推理链（`reasoning.summary: auto` 及 `reasoning.encrypted_content` include），使该路由上的推理链可以无状态回放。当较早的 assistant 轮次携带无法在当前路由回放的推理内容（没有存储元数据，或提供方／模型不同）时，历史末尾会加入恰好一条提示：
+所选 catalog 模型会收到 `GenerateOptions.system`、历史、工具，以及 pi-ai 通用流式 API 支持的采样字段。只有当适配器验证提供方原生回放元数据与历史内容匹配时，才会恢复这些元数据。在 OpenAI Responses 上，选定的推理强度还会一并请求自动摘要与加密推理链（`reasoning.summary: auto` 及 `reasoning.encrypted_content` include），使该路由上的推理链可以无状态回放。当较早的 assistant 轮次携带无法在当前路由回放的推理内容（没有存储元数据、提供方／模型不同，或回放状态被适配器拒绝）时，历史末尾会加入恰好一条提示。提供方自己移除的推理链不会在报告它的那个请求内得到解释：agent loop 会在它构建的下一次请求末尾追加一条由它拥有的说明（[dsh-agent-loop](../../core/agent-loop/README.md#provider-drop-note)）。
 
 ##### 路由降级提示
 
@@ -204,11 +228,11 @@ An earlier assistant turn in this conversation reasoned under a different model 
 
 #### Token 影响
 
-精确输入取决于提供方 tokenization。在保留图片 fit 路由聚合预算期间，转换不添加模型可见文本；超出预算时，最老的出现以省略占位符离开请求，后续请求携带更少的内联图片，输入按已沉降的图片精确缩减。回放元数据可能让原生 API 复用提供方侧状态。
+精确输入取决于提供方 tokenization。在保留图片 fit 路由聚合预算期间，转换不添加模型可见文本；超出预算时，最老的出现以省略占位符离开请求，后续请求携带更少的内联图片，输入按已沉降的图片精确缩减。回放元数据可能让原生 API 复用提供方侧状态。每个发生路由丢弃的请求都要再次为该提示的文本付费。
 
 #### KV Cache 影响
 
-转换保留逻辑请求顺序，不添加文本；复用取决于所选提供方的序列化与回放状态。更改适配器实例、提供方、模型或任何上游请求 token，都可能使复用从首个出现差异的 token 起失效。
+转换保留逻辑请求顺序，不添加文本；复用取决于所选提供方的序列化与回放状态。更改适配器实例、提供方、模型或任何上游请求 token，都可能使复用从首个出现差异的 token 起失效。路由降级提示与 loop 的提供方丢弃说明都以一条末尾消息的形式追加，它们之前的前缀仍可复用。提供方丢弃说明不写入日志：携带它的那一个请求之后它便离开请求，其 token 只付费一次。
 
 ### 提供方响应
 
@@ -242,3 +266,7 @@ pi-ai 事件会变为 harness 推理、文本、工具调用、usage 与 finish 
 - **历史中的 `system` 消息使用 pi-ai 通用上下文转换**：提供方特定位置由 pi-ai 决定，而非由 harness 拥有的协议覆盖决定。
 - **无法获取提供方 HTTP 状态**：pi-ai 错误事件不会在所有提供方上公开稳定 HTTP 状态；失败只公开稳定 harness 错误 code。
 - **重试策略由提供方持有，而不是 SDK 重试**：每个提供方 profile 都可以配置嵌套的 `retryPolicy`，由 `dsh-llm-retry` 在 agent 的失败步骤扩展点上执行；pi-ai SDK 重试仍保持禁用，因此持久化的 agent 步骤与 `llm/retry` 事件记录每次可见尝试，直接 `ctx.llm.stream()` 调用仍只尝试一次。
+- **每轮都移除较早轮次推理的提供方，每轮都会收到说明**：响应报告的每次移除都会告知模型，`turn_boundary` 移除也不例外（见[决策](../../../.agents/notes/implemented/feature/2026-12-19-reasoning-drop-visibility.md)）；在这类提供方上，之后的每个请求都携带 loop 的提供方丢弃说明，并再次为其文本付费。
+- **即使告知请求失败，提供方丢弃也只告知一次**：说明搭载在丢弃之后组装的第一个请求上，该请求的 `llm/wire-attempt` 会使它退场；若该请求随后在线上失败，模型可能从未读到说明，而说明不会重复。
+- **`supportsMidConvoEffort` 是本适配器无法验证的声明**：设置后，每个请求都携带两个 beta header、`block_binding` 形式的 thinking、`output_config` 以及一条末尾的仅含 effort 的 system 消息，而没有任何环节探测端点或其前面的网关是否接受它们。手工声明模型上所选的强度被忽略，并且适配器仍会为这类模型检查预算路径，尽管并没有预算被发送。
+- **`supportsMidConvoEffort` 下不回放历史思考档位标记**：pi-ai 会在每个它知道思考档位的较早 assistant 消息前放置一条仅含 effort 的 system 消息，但本适配器的回放状态不携带该档位，因此请求只为当前所选的 effort 发送末尾的那一个标记。

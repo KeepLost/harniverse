@@ -3,6 +3,8 @@
 
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
+import { en } from '../src/client/locales.ts'
 import { TrajectoryTable } from '../src/client/TrajectoryTable.tsx'
 import type { TrajectoryTurnModel } from '../src/client/layout.ts'
 
@@ -67,9 +69,64 @@ const FOLD_PROPS = {
   onToggleTurn: () => {},
   collapsedAssistants: new Set<string>(),
   onToggleAssistant: () => {},
+  t: makeTranslate(en),
 }
 
 describe('TrajectoryTable', () => {
+  it('lists each reasoning drop of the selected request as its own line', () => {
+    render(<TrajectoryTable
+      turns={TURNS}
+      requestNumbers={[{
+        turn: 1,
+        step: 1,
+        group: 'Step 1',
+        number: 1,
+        reasoningDrops: [
+          { seq: 3, turn: 1, step: 1, origin: 'route', count: 2 },
+          { seq: 4, turn: 1, step: 1, origin: 'provider', count: 1, reasons: ['model_mismatch'] },
+          { seq: 5, turn: 1, step: 1, origin: 'provider', count: 1, reasons: ['model_mismatch'] },
+        ],
+      }]}
+      {...FOLD_PROPS}
+    />)
+    fireEvent.click(screen.getByRole('button', { name: 'Request #1' }))
+
+    expect(screen.getAllByText('Reasoning drop')).toHaveLength(3)
+    expect(screen.getByText('2 earlier reasoning chains not replayed on this route (sent as plain text)')).toBeTruthy()
+    // Identical drops stay one line each, like every other fact of the request.
+    expect(screen.getAllByText('Provider removed 1 reasoning chain (model_mismatch)')).toHaveLength(2)
+  })
+
+  it('names each provider reason code once and nothing when the provider named none', () => {
+    render(<TrajectoryTable
+      turns={TURNS}
+      requestNumbers={[{
+        turn: 1,
+        step: 1,
+        group: 'Step 1',
+        number: 1,
+        reasoningDrops: [
+          { seq: 3, turn: 1, step: 1, origin: 'route', count: 1 },
+          { seq: 4, turn: 1, step: 1, origin: 'provider', count: 3, reasons: ['model_mismatch', 'turn_boundary', 'model_mismatch'] },
+          { seq: 5, turn: 1, step: 1, origin: 'provider', count: 1 },
+        ],
+      }]}
+      {...FOLD_PROPS}
+    />)
+    fireEvent.click(screen.getByRole('button', { name: 'Request #1' }))
+
+    expect(screen.getByText('1 earlier reasoning chain not replayed on this route (sent as plain text)')).toBeTruthy()
+    expect(screen.getByText('Provider removed 3 reasoning chains (model_mismatch, turn_boundary)')).toBeTruthy()
+    expect(screen.getByText('Provider removed 1 reasoning chain')).toBeTruthy()
+  })
+
+  it('names no reasoning drop for a request that recorded none', () => {
+    render(<TrajectoryTable turns={TURNS} {...FOLD_PROPS} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Request #1' }))
+
+    expect(screen.queryByText('Reasoning drop')).toBeNull()
+  })
+
   it('shows a muted placeholder for an assistant response containing only tool calls', () => {
     const turns: readonly TrajectoryTurnModel[] = [{
       turn: 1,

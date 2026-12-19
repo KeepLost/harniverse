@@ -3,15 +3,17 @@
  *
  * pi-ai tool-call arguments are parsed objects while the Harness keeps their
  * raw JSON representation. pi-ai also reports failures as terminal stream
- * events, which this module maps into Harness finish chunks.
+ * events, which this module maps into Harness finish chunks, and reports
+ * reasoning the provider removed as assistant-message diagnostics, which this
+ * module maps into provider reasoning drops.
  *
  * @module dsh-llm-pi-ai/stream
  */
 
 import { CallId, CONTEXT_WINDOW_EXCEEDED_CODE, EMPTY_RESPONSE_CODE, isContextWindowExceededError, isQuotaExceededError, isRequestBodyTooLargeWording, LlmError, QUOTA_EXCEEDED_CODE, REQUEST_BODY_TOO_LARGE_CODE } from '@deepseek-ai/dsh-llm'
-import type { FinishReason, ReasoningBlock, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
+import type { FinishReason, LlmReasoningDrop, ReasoningBlock, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
 import { isContextOverflow } from '@earendil-works/pi-ai'
-import type { AssistantMessage, AssistantMessageEvent, Usage as PiUsage } from '@earendil-works/pi-ai'
+import type { AssistantMessage, AssistantMessageDiagnostic, AssistantMessageEvent, Usage as PiUsage } from '@earendil-works/pi-ai'
 import { toPiReplayState } from './replay.ts'
 
 /**
@@ -175,6 +177,46 @@ function reasoningBlock(index: number, text: string, message: AssistantMessage):
 }
 
 /**
+ * The transformation entries of one diagnostic that name removed reasoning,
+ * each reduced to the reason code its provider named. Anthropic reports
+ * blocks it kept despite a failed check (`thinking_mismatch_allowed`) beside
+ * the blocks it removed (`thinking_dropped`); only the removed ones count.
+ */
+function removedReasoning(diagnostic: AssistantMessageDiagnostic): { readonly reason?: string }[] {
+  const raw: unknown = diagnostic.details?.transformations
+  if (!Array.isArray(raw)) return []
+  const transformations: readonly unknown[] = raw
+  const reportsKeptBlocks = diagnostic.type === 'anthropic_input_transformations'
+  if (!reportsKeptBlocks && diagnostic.type !== 'openai_input_transformations') return []
+  const removed: { reason?: string }[] = []
+  for (const transformation of transformations) {
+    if (typeof transformation !== 'object' || transformation === null) continue
+    const entry = transformation as { reason?: unknown; type?: unknown }
+    if (reportsKeptBlocks && entry.type !== 'thinking_dropped') continue
+    removed.push(typeof entry.reason === 'string' ? { reason: entry.reason } : {})
+  }
+  return removed
+}
+
+/**
+ * The reasoning a terminal pi-ai assistant message reports as removed by the
+ * provider: one drop per diagnostic that names removed reasoning, in
+ * diagnostic order.
+ * @param message - the assistant message carried by the terminal `done` event.
+ * @returns the drops; empty when the provider reported no removal.
+ */
+export function providerReasoningDrops(message: AssistantMessage): LlmReasoningDrop[] {
+  const drops: LlmReasoningDrop[] = []
+  for (const diagnostic of message.diagnostics ?? []) {
+    const removed = removedReasoning(diagnostic)
+    if (removed.length === 0) continue
+    const reasons = removed.flatMap(entry => entry.reason === undefined ? [] : [entry.reason])
+    drops.push({ origin: 'provider', count: removed.length, ...reasons.length > 0 ? { reasons } : {} })
+  }
+  return drops
+}
+
+/**
  * Translate the pi-ai event stream into StreamChunks. pi-ai never throws
  * mid-stream — failures arrive as `error` events, which become error/aborted
  * `finish` chunks (the harness protocol's other error-delivery style). An
@@ -183,6 +225,8 @@ function reasoningBlock(index: number, text: string, message: AssistantMessage):
  * @param events - one assistant turn's pi-ai event stream.
  * @param contextWindow - resolved catalog capacity for usage-based overflow detection.
  * @param callerSignal - the caller's cancellation signal, when one was given.
+ * @param onReasoningDrop - receives each provider-reported reasoning removal
+ *   once the terminal `done` event arrives, before the `usage` and `finish` chunks.
  * @returns the harness chunks, ending with `usage` then `finish`; throws
  *   `LlmError` (`STREAM_CLOSED`) if the source ends without a terminal event.
  */
@@ -190,6 +234,7 @@ export async function* toStreamChunks(
   events: AsyncIterable<AssistantMessageEvent>,
   contextWindow?: number,
   callerSignal?: AbortSignal,
+  onReasoningDrop?: (drop: LlmReasoningDrop) => void,
 ): AsyncGenerator<StreamChunk> {
   // pi-ai contentIndex ↔ our block index map 1:1 (both count blocks from 0
   // in stream order), but we track ids per index for tool calls.
@@ -261,6 +306,7 @@ export async function* toStreamChunks(
           yield { type: 'block-end', index, block: reasoningBlock(index, text, event.message) }
         }
         openThinking.clear()
+        for (const drop of providerReasoningDrops(event.message)) onReasoningDrop?.(drop)
         yield { type: 'usage', usage: mapUsage(event.message.usage) }
         yield {
           type: 'finish',

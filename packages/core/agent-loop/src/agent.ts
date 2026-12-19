@@ -6,7 +6,7 @@
 
 import { assembleContextFor } from '@deepseek-ai/dsh-agent'
 import type { AgentHost, MaxTokensAction, StepDriver, StepDriverDefinition, StepEndReason, StepPosition } from '@deepseek-ai/dsh-agent'
-import type { GenerateOptions, LlmCallConfig, LlmWireAttempt, Message, PreparedLlmCall, TokenUsage } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, LlmCallConfig, LlmReasoningDrop, LlmWireAttempt, Message, PreparedLlmCall, TokenUsage } from '@deepseek-ai/dsh-llm'
 import {
   BlockAssembler,
   LlmError,
@@ -20,6 +20,7 @@ import { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import type { PromptAssembly } from '@deepseek-ai/dsh-system-prompt'
 import type { RequestErrorAction } from '@deepseek-ai/dsh-agent'
 import { outputCapNotice } from './output-cap.ts'
+import { modelRequestMessages } from './reasoning-drop.ts'
 import { executeToolCalls } from './tool-calls.ts'
 
 /** Remove adapter-derived values before plugins propose the next request config. */
@@ -293,15 +294,21 @@ class ModelLoopDriver implements StepDriver<PromptAssembly> {
         ...requestContextSeq === undefined ? {} : { requestContextSeq },
       })
     }
+    const onReasoningDrop = (drop: LlmReasoningDrop): void => {
+      session.append('llm/reasoning-drop', { ...drop, turn, step, provider: config.provider, model: config.model })
+    }
+    // A provider drop no dispatched request has carried yet is told to the
+    // model as the last message, derived from the log on every build.
     const request = markAgentLoopRequest(deepFreeze({
       ...header.config,
-      messages: requestMessages,
+      messages: modelRequestMessages(session.events, requestMessages),
       ...header.system !== undefined ? { system: header.system } : {},
       ...header.tools !== undefined ? { tools: header.tools } : {},
       sessionId: this.host.session.id,
       signal,
       wireExchangeId,
       onWireAttempt,
+      onReasoningDrop,
     }))
     return { request, ...preparedCall === undefined ? {} : { preparedCall } }
   }

@@ -2,11 +2,11 @@ import { describe, expect, it, vi } from 'vitest'
 import { AttachmentId, ImageVariantId } from '@deepseek-ai/dsh-attachment'
 import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import { createUserMessage, CallId, CONTEXT_WINDOW_EXCEEDED_CODE, EMPTY_RESPONSE_CODE, createMessage, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
-import type { ContentBlock, StreamChunk } from '@deepseek-ai/dsh-llm'
-import type { AssistantMessage, AssistantMessageEvent, Usage } from '@earendil-works/pi-ai'
+import type { ContentBlock, LlmReasoningDrop, StreamChunk } from '@deepseek-ai/dsh-llm'
+import type { AssistantMessage, AssistantMessageDiagnostic, AssistantMessageEvent, JsonObject, Usage } from '@earendil-works/pi-ai'
 import { toPiContext } from '../src/context.ts'
 import { toPiReplayState } from '../src/replay.ts'
-import { mapStopReason, mapUsage, toStreamChunks } from '../src/stream.ts'
+import { mapStopReason, mapUsage, providerReasoningDrops, toStreamChunks } from '../src/stream.ts'
 
 function usage(input = 0, output = 0, cacheRead = 0, cacheWrite = 0): Usage {
   return {
@@ -961,5 +961,112 @@ describe('toStreamChunks defensive branches', () => {
       { type: 'done', reason: 'stop', message: assistant() },
     )))
     expect(chunks[0]).toEqual({ type: 'tool-call-delta', index: 0, id: '', argumentsDelta: '{}' })
+  })
+})
+
+describe('provider reasoning drops', () => {
+  function reported(...diagnostics: AssistantMessageDiagnostic[]): LlmReasoningDrop[] {
+    return providerReasoningDrops(assistant({ diagnostics }))
+  }
+
+  const dropped = (reason: string): JsonObject => ({ type: 'thinking_dropped', reason })
+  const kept = (reason: string): JsonObject => ({ type: 'thinking_mismatch_allowed', reason })
+
+  it('reads nothing from a message that carries no removal report', () => {
+    expect(reported()).toEqual([])
+    expect(reported({ type: 'anthropic_retry', timestamp: 0 })).toEqual([])
+    expect(reported({
+      type: 'anthropic_retry',
+      timestamp: 0,
+      details: { transformations: [{ type: 'thinking_dropped', reason: 'model_binding_mismatch' }] },
+    })).toEqual([])
+    expect(reported({ type: 'anthropic_input_transformations', timestamp: 0 })).toEqual([])
+    expect(reported({
+      type: 'openai_input_transformations',
+      timestamp: 0,
+      details: { transformations: 'none' },
+    })).toEqual([])
+  })
+
+  it('counts only the blocks Anthropic removed, keeping each reason in order', () => {
+    expect(reported({
+      type: 'anthropic_input_transformations',
+      timestamp: 0,
+      details: { transformations: [dropped('model_binding_mismatch'), kept('prefix_binding_mismatch'), { type: 'thinking_dropped' }] },
+    })).toEqual([{ origin: 'provider', count: 2, reasons: ['model_binding_mismatch'] }])
+  })
+
+  it('reports no drop when Anthropic kept every block it flagged', () => {
+    expect(reported({
+      type: 'anthropic_input_transformations',
+      timestamp: 0,
+      details: { transformations: [kept('prefix_binding_mismatch')] },
+    })).toEqual([])
+  })
+
+  it('counts every OpenAI entry that is an object, with the reasons that are strings', () => {
+    expect(reported({
+      type: 'openai_input_transformations',
+      timestamp: 0,
+      details: {
+        transformations: [
+          { id: 'rs_1', type: 'reasoning', reason: 'model_mismatch' },
+          'dropped',
+          null,
+          { id: 'rs_2', reason: 7 },
+        ],
+      },
+    })).toEqual([{ origin: 'provider', count: 2, reasons: ['model_mismatch'] }])
+    expect(reported({
+      type: 'openai_input_transformations',
+      timestamp: 0,
+      details: { transformations: [{ id: 'rs_1' }] },
+    })).toEqual([{ origin: 'provider', count: 1 }])
+  })
+
+  it('yields one drop per reporting diagnostic, in diagnostic order', () => {
+    expect(reported(
+      { type: 'openai_input_transformations', timestamp: 0, details: { transformations: [{ reason: 'turn_boundary' }] } },
+      { type: 'anthropic_input_transformations', timestamp: 0, details: { transformations: [dropped('prefix_binding_mismatch')] } },
+    )).toEqual([
+      { origin: 'provider', count: 1, reasons: ['turn_boundary'] },
+      { origin: 'provider', count: 1, reasons: ['prefix_binding_mismatch'] },
+    ])
+  })
+
+  it('reports a removal at the done event, ahead of the usage and finish chunks', async () => {
+    const order: string[] = []
+    const done = assistant({
+      content: [{ type: 'text', text: 'ok' }],
+      diagnostics: [{
+        type: 'openai_input_transformations',
+        timestamp: 0,
+        details: { transformations: [{ reason: 'model_mismatch' }] },
+      }],
+    })
+    for await (const chunk of toStreamChunks(feed({ type: 'done', reason: 'stop', message: done }), undefined, undefined, (drop) => {
+      order.push(drop.origin)
+    })) order.push(chunk.type)
+
+    expect(order).toEqual(['provider', 'usage', 'finish'])
+  })
+
+  it('reads no removal from an error event', async () => {
+    const error = assistant({
+      stopReason: 'error',
+      errorMessage: 'boom',
+      diagnostics: [{
+        type: 'openai_input_transformations',
+        timestamp: 0,
+        details: { transformations: [{ reason: 'model_mismatch' }] },
+      }],
+    })
+    const drops: LlmReasoningDrop[] = []
+    const chunks = await collect(toStreamChunks(feed({ type: 'error', reason: 'error', error }), undefined, undefined, (drop) => {
+      drops.push(drop)
+    }))
+
+    expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error' } })
+    expect(drops).toEqual([])
   })
 })

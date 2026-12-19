@@ -1,4 +1,4 @@
-/** `trajectory` namespace dictionaries (view tab label + toolbar strings). */
+/** `trajectory` namespace dictionaries (view tab label, toolbar strings, and the request inspector's reasoning-drop lines). */
 
 /** Dictionary namespace owned by this plugin. */
 export const NS = 'trajectory'
@@ -24,6 +24,11 @@ export type TrajectoryKey =
   | 'context.locate'
   | 'context.compaction'
   | 'context.replaced'
+  | 'request.reasoningDrop'
+  | 'request.reasoningDrop.route.one'
+  | 'request.reasoningDrop.route.other'
+  | 'request.reasoningDrop.provider.one'
+  | 'request.reasoningDrop.provider.other'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
@@ -53,6 +58,11 @@ export const zh: Record<TrajectoryKey, string> = {
   'context.locate': '定位消息',
   'context.compaction': '压缩摘要',
   'context.replaced': '覆盖条目',
+  'request.reasoningDrop': '推理链丢弃',
+  'request.reasoningDrop.route.one': '{count} 段更早的推理链未在此线路上回传（已降级为文本）',
+  'request.reasoningDrop.route.other': '{count} 段更早的推理链未在此线路上回传（已降级为文本）',
+  'request.reasoningDrop.provider.one': '提供方移除了 {count} 段推理链{reasons}',
+  'request.reasoningDrop.provider.other': '提供方移除了 {count} 段推理链{reasons}',
 }
 
 /** English dictionary. */
@@ -76,4 +86,9 @@ export const en: Record<TrajectoryKey, string> = {
   'context.locate': 'Locate message',
   'context.compaction': 'Compaction summary',
   'context.replaced': 'replaced items',
+  'request.reasoningDrop': 'Reasoning drop',
+  'request.reasoningDrop.route.one': '{count} earlier reasoning chain not replayed on this route (sent as plain text)',
+  'request.reasoningDrop.route.other': '{count} earlier reasoning chains not replayed on this route (sent as plain text)',
+  'request.reasoningDrop.provider.one': 'Provider removed {count} reasoning chain{reasons}',
+  'request.reasoningDrop.provider.other': 'Provider removed {count} reasoning chains{reasons}',
 }

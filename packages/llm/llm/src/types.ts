@@ -7,7 +7,7 @@
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { ImageAttachmentRef, ImageRequestPolicy } from '@deepseek-ai/dsh-attachment'
 import type { CallId, ProviderRequestId, ReasoningEffortId } from './brand.ts'
-import type { Message } from './message.ts'
+import type { DurablePromptOrigin, Message, PromptOriginRequest } from './message.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
@@ -21,6 +21,22 @@ declare module '@deepseek-ai/cordis' {
      * @mode emit
      */
     'llm/adapters-updated'(): void
+    /**
+     * Decide what a `session.prompt` logs for the origin its caller declared.
+     * A listener that vouches for the declared channel returns the durable
+     * origin, which may add Host-decided fields such as `modelVisible`;
+     * returning `undefined` refuses the prompt with `origin-not-allowed`, and
+     * every other listener returns `next()`. The innermost resolution logs a
+     * `web` or `cli` origin as declared and refuses a `bot` origin, so a bot
+     * origin is logged only when a listener accepts it.
+     * @param request - the caller's principal, the session addressed, and the declared origin.
+     * @param next - delegates to the remaining listeners.
+     * @mode waterfall
+     */
+    'llm/prompt-origin'(
+      request: PromptOriginRequest,
+      next: () => Promise<DurablePromptOrigin | undefined>,
+    ): Promise<DurablePromptOrigin | undefined>
   }
 }
 
@@ -95,6 +111,32 @@ export interface LlmWireAttempt {
   readonly outcome: LlmWireAttemptOutcome
   /** Wall-clock duration from request dispatch to terminal observation. */
   readonly durationMs: number
+}
+
+/**
+ * One reasoning-chain drop observed while an adapter served a request: an
+ * earlier assistant reasoning chain that did not reach the model as reasoning.
+ * A runtime observation only; it carries no conversation content.
+ */
+export interface LlmReasoningDrop {
+  /**
+   * Who dropped the reasoning. `route`: the adapter could not replay it on
+   * this request's route and sent it as plain assistant text. `provider`:
+   * the provider removed it and reported the removal in its response.
+   */
+  readonly origin: 'route' | 'provider'
+  /**
+   * How many reasoning chains were dropped: assistant messages that carry
+   * reasoning for `route`, reasoning items or blocks for `provider`.
+   */
+  readonly count: number
+  /**
+   * The provider's reason code per dropped item that named one, verbatim.
+   * Absent for a route drop and when the provider named none.
+   */
+  readonly reasons?: readonly string[]
+  /** Adapter protocol identifier, such as `openai-responses`, when the reporting adapter has one. */
+  readonly api?: string
 }
 
 /** Plain text visible to the end user. */
@@ -457,6 +499,8 @@ export interface GenerateOptions {
   wireExchangeId?: string
   /** Runtime-only observer for one completed provider-wire attempt. */
   onWireAttempt?: (attempt: LlmWireAttempt) => void
+  /** Runtime-only observer for one reasoning-chain drop observed while serving this request. */
+  onReasoningDrop?: (drop: LlmReasoningDrop) => void
   /**
    * Commit provider-pressure omissions before serialization and return the
    * resulting message projection. Coordinates refer to the current request:
