@@ -199,7 +199,7 @@
     "mermaid": "11.16.1",
     "micromark-extension-gfm": "^3.0.0",
     "oxlint": "1.76.0",
-    "oxlint-tsgolint": "7.0.2001",
+    "oxlint-tsgolint": "7.0.2006",
     "publint": "^0.3.24",
     "smol-toml": "^1.9.1",
     "spdx-expression-parse": "^5.0.0",
