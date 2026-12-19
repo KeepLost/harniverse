@@ -364,6 +364,7 @@
     { "path": "./packages/bundle/peer-app" },
     { "path": "./packages/network/network-governance" },
     { "path": "./packages/network/network-authority" },
+    { "path": "./packages/network/network-gate" },
     { "path": "./packages/network/network-host-admission" },
     { "path": "./packages/bundle/chat-app" },
     { "path": "./packages/bundle/headless" },

@@ -1,5 +1,12 @@
 import { createServer, type Server } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  runWithOutboundScope,
+  setOutboundPolicy,
+  type OutboundDecision,
+  type OutboundPolicy,
+  type OutboundRequest,
+} from '@deepseek-ai/dsh-http-proxy'
 import { GuestEgressBridge, type EgressHostFrame } from '../src/egress-bridge.ts'
 import {
   DEFAULT_EGRESS_CONNECT_TIMEOUT_MS,
@@ -253,6 +260,113 @@ describe('vm-qemu-local egress relay approval gate', () => {
   })
 })
 
+describe('vm-qemu-local egress relay under an outbound policy', () => {
+  /** A policy answering from a script, recording every request it judged. */
+  function scripted(
+    answer: (request: OutboundRequest) => OutboundDecision | Promise<OutboundDecision>,
+  ): OutboundPolicy & { asked: OutboundRequest[] } {
+    const asked: OutboundRequest[] = []
+    return {
+      asked,
+      async decide(request) {
+        asked.push(request)
+        return await answer(request)
+      },
+    }
+  }
+
+  /** A dial seam nothing may reach. */
+  function unreachable() {
+    return vi.fn<(request: EgressRequest) => Promise<EgressSocket>>(async () => { throw new Error('no socket may open') })
+  }
+
+  it('asks the policy after the approver, with the host, the port, and the scope of the run, and opens no socket on a denial', async () => {
+    const connect = unreachable()
+    const egress = new WorldEgress('ask', { connect })
+    const order: string[] = []
+    egress.register('origin-policy', async (request) => {
+      order.push(`approver ${request.host}`)
+      return true
+    })
+    const policy = scripted(() => {
+      order.push('policy')
+      return { kind: 'deny', reason: 'NO_PERMIT', detail: 'no rest.call permit for this endpoint' }
+    })
+    const restore = setOutboundPolicy(policy)
+    try {
+      const dial = runWithOutboundScope({ forward: { instanceId: 'inst-1', action: 'demo.act' } }, () =>
+        egress.open('denied.example', 8443, 'origin-policy'))
+      await expect(dial).rejects.toMatchObject({
+        name: 'EgressDeniedError',
+        detail: 'NO_PERMIT',
+        message: 'egress denied: denied.example:8443 (NO_PERMIT)',
+        request: { host: 'denied.example', port: 8443, origin: 'origin-policy' },
+      })
+    } finally {
+      restore()
+    }
+    expect(connect).not.toHaveBeenCalled()
+    expect(policy.asked).toEqual([{ kind: 'dial', host: 'denied.example', port: 8443, scope: { forward: { instanceId: 'inst-1', action: 'demo.act' } } }])
+    expect(order).toEqual(['approver denied.example', 'policy'])
+  })
+
+  it('dials on an allow, asking about the bare host and port outside any run', async () => {
+    const dialed: EgressRequest[] = []
+    const egress = new WorldEgress('ask', { connect: async (request) => { dialed.push(request); return recordingSocket() } })
+    egress.register('origin-allow', () => true)
+    const policy = scripted(() => ({ kind: 'allow' }))
+    const restore = setOutboundPolicy(policy)
+    try {
+      await expect(egress.open('allowed.example', 8080, 'origin-allow')).resolves.toBeDefined()
+    } finally {
+      restore()
+    }
+    expect(dialed).toEqual([{ host: 'allowed.example', port: 8080, origin: 'origin-allow' }])
+    expect(policy.asked).toEqual([{ kind: 'dial', host: 'allowed.example', port: 8080 }])
+    for (const request of policy.asked) expect(request).not.toHaveProperty('scope')
+  })
+
+  it('asks the policy only once the approver allowed the dial', async () => {
+    const connect = unreachable()
+    const egress = new WorldEgress('ask', { connect })
+    egress.register('origin-declined', () => false)
+    const sealed = new WorldEgress('deny', { connect })
+    sealed.register('origin-sealed', () => true)
+    const policy = scripted(() => ({ kind: 'allow' }))
+    const restore = setOutboundPolicy(policy)
+    try {
+      const declined = await egress.open('declined.example', 80, 'origin-declined').catch((error: unknown) => error)
+      expect(declined).toMatchObject({ name: 'EgressDeniedError', detail: undefined, message: 'egress denied: declined.example:80' })
+      await expect(egress.open('unattributed.example', 80)).rejects.toMatchObject({ name: 'EgressDeniedError' })
+      await expect(sealed.open('sealed.example', 443, 'origin-sealed')).rejects.toMatchObject({ name: 'EgressDeniedError' })
+    } finally {
+      restore()
+    }
+    expect(policy.asked).toEqual([])
+    expect(connect).not.toHaveBeenCalled()
+  })
+
+  it('refuses a policy that fails to answer, or answers anything but an allow', async () => {
+    const connect = unreachable()
+    const egress = new WorldEgress('ask', { connect })
+    egress.register('origin-odd', () => true)
+    const restore = setOutboundPolicy({ decide: async () => { throw new Error('authority unavailable') } })
+    try {
+      await expect(egress.open('unavailable.example', 443, 'origin-odd')).rejects.toMatchObject({ name: 'EgressDeniedError', detail: undefined })
+    } finally {
+      restore()
+    }
+    const keep = setOutboundPolicy({ decide: async () => 'maybe' as unknown as OutboundDecision })
+    try {
+      // A decision outside the union is a broken policy: the dial fails loudly, and still opens nothing.
+      await expect(egress.open('unanswered.example', 443, 'origin-odd')).rejects.toThrow(/unexpected outbound decision/)
+    } finally {
+      keep()
+    }
+    expect(connect).not.toHaveBeenCalled()
+  })
+})
+
 /** Scripted transport capturing host frames; tests emit guest payloads by hand. */
 interface FakeTransport {
   sent: EgressHostFrame[]
@@ -310,6 +424,23 @@ describe('vm-qemu-local guest egress bridge', () => {
     await new Promise((resolve) => { setTimeout(resolve, 5) })
     expect(transport.sent).toEqual([{ t: 'egress.denied', id: 9, code: 'denied' }])
     await bridge.dispose()
+  })
+
+  it('answers an open the outbound policy denies with denied, writing nothing to the target', async () => {
+    const socket = recordingSocket()
+    const egress = new WorldEgress('ask', { connect: async () => socket })
+    egress.register('origin-policy', () => true)
+    const { bridge, transport } = fakeTransport(egress)
+    const restore = setOutboundPolicy({ decide: async () => ({ kind: 'deny', reason: 'NO_PERMIT', detail: '' }) })
+    try {
+      transport.emit(egressOpenFrame(14, 'denied.example', 443, 'origin-policy'))
+      await new Promise((resolve) => { setTimeout(resolve, 5) })
+      expect(transport.sent).toEqual([{ t: 'egress.denied', id: 14, code: 'denied' }])
+    } finally {
+      restore()
+      await bridge.dispose()
+    }
+    expect(socket.written).toEqual([])
   })
 
   it('ignores a duplicate open for a live stream id', async () => {

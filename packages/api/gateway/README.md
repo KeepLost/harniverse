@@ -14,6 +14,10 @@ The Host entry registers a trusted-host interceptor on Connection's shared `/api
 
 A cancellation-aware Remote method declares `signal: AbortSignal` as its final Host parameter. The signal is descriptor metadata rather than a wire argument: Connection supplies it to the Gateway, and the Gateway injects it after decoded business parameters. SRC recognizes the reserved final name, while strict generation additionally requires the global `AbortSignal` type.
 
+A governance plugin may provide the optional Context service `typertGatewayReviewer` (`TypertGatewayReviewer`) with `ctx.provide`; the Gateway reads it with `ctx.get('typertGatewayReviewer')` on every `invoke()` and never injects it, and a composition that provides none dispatches without a review. `invoke()` resolves the descriptor, checks the declared capability, and only then calls `review(request, endpoint, proceed)` and returns what the review returns. Governance only tightens: a reviewer is never consulted for a principal the declared capability refused.
+
+`proceed` is the rest of the invocation itself — argument validation, the business method call, and result validation — so the Gateway runs the invocation exactly as many times as the reviewer calls `proceed`: a reviewer spends a one-time credential and then calls `proceed` once, and a review that never calls it runs nothing. When the call arrived over HTTP, the request carries `headers`, a read-only snapshot of the HTTP request's headers as Connection handed them to the Gateway; an in-process caller that builds its own `InvokeRemoteRequest` supplies the member or omits it. A refusal is the reviewer's own `TypertGatewayError`, code `authorization-denied`, and `invoke()` rejects with that same object.
+
 ## Client service: `ClientRemote` (ctx key: `remote`)
 
 `ctx.remote.$mount()` validates and registers a generated Host-for-Client contribution, then installs concrete direct and scoped methods for the calling Cordis fiber. Each namespace is a traced `remote.<namespace>` child Service and unloads after its last method is withdrawn. Duplicate endpoints, namespace collisions, and descriptors without strict generated codecs fail before methods become callable.
@@ -34,7 +38,7 @@ No direct effect; invoked business Services own any model-visible result.
 
 ## Known Limitations and Deferred Work
 
-- The Connection adapter maps ordinary dispatch failures and business exceptions to the RPC `internal` code with empty details; lookup-policy errors carried by `TypertLookupFailure` are returned unchanged. Structured `TypertGatewayError` categories remain available only to same-process callers.
+- The Connection adapter maps ordinary dispatch failures, reviewer refusals, and business exceptions to the RPC `internal` code with empty details; lookup-policy errors carried by `TypertLookupFailure` are returned unchanged. Structured `TypertGatewayError` categories remain available only to same-process callers.
 - SRC mode supports unique identifier parameters without destructuring, defaults, or rest parameters. It validates JSON safety rather than generated business types and never infers optional fields.
 - Only strict generated contributions can mount on the Client face. SRC markers have no Client codec or type projection.
 - The package dispatches unary methods only. Incremental Session data uses a separate named-stream protocol over the same Connection.

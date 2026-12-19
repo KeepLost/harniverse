@@ -1,14 +1,14 @@
 /** Derived views over the committed tree; nothing here is stored a second time. */
 import { canonicalJson, sha256Base64Url } from './canonical.ts'
-import type { Admission, HostAccountId, HostBinding, NetworkAdmissionId, NetworkEdgeId, NetworkNode, NetworkNodeId, NetworkRule, NetworkRuleId, NetworkState, ParentEdge } from './types.ts'
+import type { Admission, HostAccountId, HostBinding, NetworkAdmissionId, NetworkEdgeId, NetworkNode, NetworkNodeId, NetworkPeerLink, NetworkPeerLinkId, NetworkRule, NetworkRuleId, NetworkState, ParentEdge } from './types.ts'
 
 /**
- * The network's current revision.
+ * The highest revision this holder has accounted for.
  * @param state - the committed state.
- * @returns the number of committed decisions; the first command expects `0`.
+ * @returns the cursor the holder advanced to; a root's equals its number of decisions, and the first command expects `0`.
  */
 export function revisionOf(state: NetworkState): number {
-  return state.decisions.length
+  return state.throughRevision ?? state.decisions.at(-1)?.revision ?? 0
 }
 
 /**
@@ -59,6 +59,28 @@ export function ruleOf(state: NetworkState, ruleId: NetworkRuleId): NetworkRule 
  */
 export function hostOf(state: NetworkState, hostAccountId: HostAccountId): HostBinding | undefined {
   return state.hosts.find(host => host.hostAccountId === hostAccountId)
+}
+
+/**
+ * Find one peer link.
+ * @param state - the committed state.
+ * @param linkId - the link to find.
+ * @returns the link, or `undefined` when no decision opened it.
+ */
+export function peerLinkOf(state: NetworkState, linkId: NetworkPeerLinkId): NetworkPeerLink | undefined {
+  return state.peerLinks.find(link => link.linkId === linkId)
+}
+
+/**
+ * Find the open peer link between two nodes, in either direction.
+ * @param state - the committed state.
+ * @param left - one endpoint.
+ * @param right - the other endpoint.
+ * @returns the open link, or `undefined` when none binds the two.
+ */
+export function openPeerLinkBetween(state: NetworkState, left: NetworkNodeId, right: NetworkNodeId): NetworkPeerLink | undefined {
+  return state.peerLinks.find(link => link.closedRevision === undefined
+    && ((link.left === left && link.right === right) || (link.left === right && link.right === left)))
 }
 
 /**

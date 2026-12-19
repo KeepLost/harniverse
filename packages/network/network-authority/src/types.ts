@@ -1,5 +1,7 @@
 /** Wire and configuration vocabulary of the network authority service. */
 import type {
+  AuthorizationInput,
+  AuthorizationResult,
   ChangePage,
   ConsumeExpectation,
   HostAccountId,
@@ -13,6 +15,7 @@ import type {
   NetworkReadProof,
   NetworkReceipt,
   NetworkRejection,
+  SignedDecision,
   TopologyView,
 } from '@deepseek-ai/dsh-network-governance'
 
@@ -24,6 +27,16 @@ export interface NetworkAuthorityConfig {
   readonly offlineLeaseMaxMs?: number
   /** Kernel-provided account this root runs under, when no host admission binding supplies it. */
   readonly hostAccountId?: string
+  /**
+   * Origin nodes reach this root's governance API on: a bare `http:` or `https:` origin without a path.
+   * A root reports it in its status and hands it to the nodes it admits.
+   */
+  readonly controlOrigin?: string
+  /**
+   * How often a node pulls its root's decisions, in milliseconds; `15000` by default.
+   * Zero disables the timer, so the node pulls only when asked.
+   */
+  readonly syncIntervalMs?: number
 }
 
 /** What one home is in its network; the root record is the seed every decision folds over. */
@@ -48,7 +61,19 @@ export type AuthorityRecord =
     readonly hostAccountId: HostAccountId
     readonly nodeId: NetworkNodeId
     readonly joinedAt: number
+    /** The node's control channel to its root; absent where the node holds none. */
+    readonly control?: NodeControl
   }
+
+/** A node's control channel: the origin it reaches its root on, and the control Grant once the root minted one. */
+export interface NodeControl {
+  /** Normalized origin of the root's governance API. */
+  readonly origin: string
+  /** The root's control Grant for this node; absent until the node enrolled, and always where the root serves `bypass` mode. */
+  readonly grantId?: string
+  /** The highest revision this node accounted for, the decisions its read domain hid included; durable across restarts. */
+  readonly throughRevision?: number
+}
 
 /** One viewer's highest acknowledged revision. */
 export interface AckRecord {
@@ -104,14 +129,14 @@ export interface NetworkRefusal {
   readonly rejection: NetworkRejection
 }
 
-/** The answer to one submitted command. */
+/** The answer to one submitted command: the committed record beside its original receipt, or the typed refusal. */
 export type NetworkApplyResult =
-  | { readonly ok: true; readonly replayed: boolean; readonly receipt: NetworkReceipt }
+  | { readonly ok: true; readonly replayed: boolean; readonly receipt: NetworkReceipt; readonly record: SignedDecision }
   | NetworkRefusal
 
-/** Whether one operation id ever committed. */
+/** Whether one operation id ever committed; a committed operation answers with its record beside the original receipt. */
 export type NetworkOperationResult =
-  | { readonly ok: true; readonly status: 'committed'; readonly receipt: NetworkReceipt }
+  | { readonly ok: true; readonly status: 'committed'; readonly receipt: NetworkReceipt; readonly record: SignedDecision }
   | { readonly ok: true; readonly status: 'absent' }
   | NetworkRefusal
 
@@ -155,6 +180,31 @@ export interface NetworkAckRequest extends NetworkProofRequest {
   readonly throughRevision: number
 }
 
+/** A JSON value as a resource description crosses the wire: every number a safe integer, and no key holding `undefined`. */
+export type NetworkResource =
+  | string
+  | boolean
+  | number
+  | null
+  | readonly NetworkResource[]
+  | { readonly [key: string]: NetworkResource }
+
+/** One authorization request as it crosses the wire: the governance request, with its resource as the JSON value it is. */
+export type NetworkAuthorizeInput = Omit<AuthorizationInput, 'resource'> & { readonly resource: NetworkResource }
+
+/** One authorization a node asks its root for over the link; the proof covers these exact members. */
+export interface NetworkAuthorizeRequest extends NetworkProofRequest {
+  /** The request exactly as the signer presents it; the root rebuilds it field by field. */
+  readonly input: NetworkAuthorizeInput
+  /** The node that will execute the request; absent names the asking node. */
+  readonly executorId?: NetworkNodeId
+  /** Ask for an offline lease instead of a one-time permit. */
+  readonly lease?: boolean
+}
+
+/** The root's answer to one authorization asked over the link: the local answers, a lease beside them, or the typed refusal. */
+export type NetworkAuthorizeResult = AuthorizationResult | { readonly kind: 'lease'; readonly lease: NetworkLease } | NetworkRefusal
+
 /** The topology as one viewer may see it, with the authority's serving mode. */
 export interface NetworkTopologyView extends TopologyView {
   readonly recovery?: RecoveryState
@@ -172,6 +222,10 @@ export interface AuthorityStatus {
   readonly recovery?: RecoveryState
   readonly networkId?: NetworkId
   readonly rootId?: NetworkNodeId
+  /** The origin nodes reach the network's root on: a root's configured control origin, a node's own control channel. */
+  readonly controlOrigin?: string
+  /** Base64url DER SubjectPublicKeyInfo of the network's root: a root's own key, the key a node pins. */
+  readonly rootKey?: string
   readonly revision: number
   readonly acks: readonly AckRecord[]
   readonly offlineLeaseMaxMs: number
@@ -183,13 +237,25 @@ export interface AuthorizeOptions {
   readonly executorId?: NetworkNodeId
 }
 
+/** The answer to one offline lease: the lease, or the typed rejection. */
+export type LeaseAnswer = { readonly lease: NetworkLease } | { readonly rejection: NetworkRejection }
+
 /** The host's binding of this process: the kernel account it runs under and how the host admitted this start. */
 export interface NetworkHostBinding {
   readonly hostAccountId: HostAccountId
   /** `managed` is the governed launch of the pinned identity, `exception` one more launch under a ticket, `free` an ungoverned account. */
   readonly launch: 'free' | 'managed' | 'exception'
-  /** A managed launch: the network slot the host holds for this identity, from which the authority binds this home as a node. */
-  readonly slot?: { readonly networkId: NetworkId; readonly rootId: NetworkNodeId; readonly rootKey: string }
+  /**
+   * A managed launch: the network slot the host holds for this identity, from which the authority binds this home as a node.
+   * The slot carries the control origin and the root-signed decision that activated it, so a managed start enrolls.
+   */
+  readonly slot?: {
+    readonly networkId: NetworkId
+    readonly rootId: NetworkNodeId
+    readonly rootKey: string
+    readonly controlOrigin?: string
+    readonly admission?: SignedDecision
+  }
 }
 
 /** The network a home is bound to as a node. */
@@ -198,6 +264,15 @@ export interface NodeBinding {
   readonly rootId: NetworkNodeId
   readonly rootKey: string
   readonly hostAccountId: HostAccountId
+  /** Origin this node reaches its root's governance API on; absent where the node holds no control channel. */
+  readonly controlOrigin?: string
+  /** The control Grant the root already minted for this node; absent lets the node enroll with `admission`. */
+  readonly grantId?: string
+  /**
+   * The root-signed `admission.opened` decision that admitted this node: the credential it enrolls with
+   * while it holds no Grant.
+   */
+  readonly admission?: SignedDecision
 }
 
 /** What an executor presents with the operation it was asked to run. */

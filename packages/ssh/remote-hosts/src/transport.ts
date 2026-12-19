@@ -1,6 +1,7 @@
 import { randomUUID, sign } from 'node:crypto'
 import { GrantAccess } from '@deepseek-ai/dsh-sdk-client'
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
+import { runWithOutboundScope } from '@deepseek-ai/dsh-http-proxy'
 import WebSocket from 'ws'
 import { z } from 'zod'
 import type { RemoteHostId } from './types.ts'
@@ -12,9 +13,9 @@ export const endpointSchema = z.strictObject({ version: z.literal(1), host: z.li
   port: z.number().int().min(1).max(65535), protocol: z.enum(['http:', 'https:']), pid: z.number().int().positive(), bootId: z.uuid() })
 /** Inferred remote endpoint discovery shape. */
 export type Endpoint = z.infer<typeof endpointSchema>
-/** Schema for the remote runtime status response; a legacy runtime reports neither activity nor release. */
+/** Schema for the remote runtime status response; a legacy runtime reports neither activity, release, nor its instance. */
 export const statusSchema = z.strictObject({ locked: z.boolean(), bootId: z.uuid(), platform: z.string(), arch: z.string(),
-  busy: z.boolean().optional(), release: z.string().regex(/^[0-9a-f]{64}$/u).optional() })
+  busy: z.boolean().optional(), release: z.string().regex(/^[0-9a-f]{64}$/u).optional(), instanceId: z.uuid().optional() })
 /** Inferred remote runtime status shape. */
 export type RuntimeStatus = z.infer<typeof statusSchema>
 
@@ -23,6 +24,7 @@ export class HostTransport {
   private readonly access: GrantAccess
   private readonly origin: string
   private remoteIdentity: unknown
+  private instanceId: string | undefined
   constructor(port: number, grantId: string, provider: CredentialProvider, id: RemoteHostId, signal: AbortSignal, timeout: number) {
     this.origin = `http://127.0.0.1:${port}`
     this.access = new GrantAccess({ origin: this.origin, grantId,
@@ -40,8 +42,11 @@ export class HostTransport {
     const url = this.checkedUrl(path)
     const headers = new Headers(init.headers)
     for (const name of ['authorization', 'cookie', 'host', 'origin', 'referer']) headers.delete(name)
-    const response = await this.access.fetch(url, { ...init, headers, redirect: 'error' })
+    // Every forwarded call names the final instance and the action for the outbound policy, which never treats a forward as loopback.
+    const scope = { forward: { instanceId: this.instanceId ?? '', action: `${init.method ?? 'GET'} ${url.pathname}` } }
+    const response = await runWithOutboundScope(scope, () => this.access.fetch(url, { ...init, headers, redirect: 'error' }))
     await this.captureAuthentication(response)
+    await this.captureInstance(url.pathname, response)
     return response
   }
 
@@ -91,6 +96,20 @@ export class HostTransport {
       throw new RemoteHostsError('INVALID_PROXY_PATH')
     }
     return url
+  }
+
+  /**
+   * Remember the remote runtime's instance identity from the status that carries it; the first one that does settles it.
+   * Every later forward names that instance to the outbound policy, which never treats a forward as loopback traffic.
+   */
+  private async captureInstance(path: string, response: Response): Promise<void> {
+    if (this.instanceId !== undefined || path !== '/api/remoteRuntime/status' || !response.ok) return
+    try {
+      const status = statusSchema.parse(await response.clone().json())
+      if (status.instanceId !== undefined) this.instanceId = status.instanceId
+    } catch {
+      // A runtime that answers status with something else carries no identity to remember.
+    }
   }
 
   private async captureAuthentication(response: Response): Promise<void> {

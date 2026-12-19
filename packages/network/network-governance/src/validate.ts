@@ -1,19 +1,23 @@
 /** Strict wire parsing: every command is rebuilt field by field from untrusted JSON. */
 import { createPublicKey } from 'node:crypto'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { normalizeMethod, normalizeOrigin, normalizePath, normalizePrefix } from './endpoint.ts'
 import { NetworkError } from './errors.ts'
+import type { CanonicalValue } from './canonical.ts'
 import type {
   AccountException,
   Admission,
   AdmissionChange,
   ApprovalProof,
   ApprovalRole,
+  AuthorizationInput,
   DecisionDelta,
   FreeStartTicket,
   HostAccountId,
   HostBinding,
   HostKey,
   Initiation,
+  LinkConsent,
   NetworkAction,
   NetworkAdmissionId,
   NetworkCommand,
@@ -27,10 +31,13 @@ import type {
   NetworkOperation,
   NetworkOperationName,
   NetworkOpId,
+  NetworkPeerLink,
+  NetworkPeerLinkId,
   NetworkPermit,
   NetworkPermitId,
   NetworkReadProof,
   NetworkRule,
+  RequestApproval,
   ReservationTicket,
   NetworkRuleId,
   ParentEdge,
@@ -72,6 +79,8 @@ const OPERATION_NAMES = [
   'node.destroy',
   'host.bind',
   'op.abort',
+  'peer.open',
+  'peer.close',
 ] as const satisfies readonly NetworkOperationName[]
 
 const ROLES = ['approver', 'parent', 'child'] as const satisfies readonly ApprovalRole[]
@@ -139,6 +148,7 @@ const asNetworkId = (value: unknown, label: string): NetworkId => brandString<Ne
 const asNodeId = (value: unknown, label: string): NetworkNodeId => brandString<NetworkNodeId>(uuidText(value, label))
 const asOperationId = (value: unknown, label: string): NetworkOpId => brandString<NetworkOpId>(uuidText(value, label))
 const asRuleId = (value: unknown, label: string): NetworkRuleId => brandString<NetworkRuleId>(uuidText(value, label))
+const asPeerLinkId = (value: unknown, label: string): NetworkPeerLinkId => brandString<NetworkPeerLinkId>(uuidText(value, label))
 
 function host(value: unknown, label: string): HostAccountId {
   const member = text(value, label, 128)
@@ -182,12 +192,27 @@ function approvals(value: unknown): readonly ApprovalProof[] {
   return array(value, 'approvals', 16).map(approval)
 }
 
-function target(value: unknown): ScopeTarget {
+function target(value: unknown, request = false): ScopeTarget {
+  if (!isRecord(value)) throw new NetworkError('INVALID_COMMAND', 'target must be an object')
+  const kind = oneOf(value.kind, ['node', 'subtree', 'host', 'endpoint'], 'target.kind')
+  if (kind === 'endpoint') return endpointTarget(value, request)
   const record = shape(value, 'target', ['kind', 'id'])
-  switch (oneOf(record.kind, ['node', 'subtree', 'host'], 'target.kind')) {
+  switch (kind) {
     case 'host': return { kind: 'host', id: host(record.id, 'target.id') }
     case 'subtree': return { kind: 'subtree', id: asNodeId(record.id, 'target.id') }
     default: return { kind: 'node', id: asNodeId(record.id, 'target.id') }
+  }
+}
+
+/** A request target may name the concrete path it asks for; a rule never does. */
+function endpointTarget(value: unknown, request: boolean): ScopeTarget {
+  const record = optionalShape(value, 'target', ['kind', 'id'], request ? ['method', 'prefix', 'path'] : ['method', 'prefix'])
+  return {
+    kind: 'endpoint',
+    id: normalizeOrigin(text(record.id, 'target.id', 2048)),
+    ...(record.method === undefined ? {} : { method: normalizeMethod(text(record.method, 'target.method', 32)) }),
+    ...(record.prefix === undefined ? {} : { prefix: normalizePrefix(text(record.prefix, 'target.prefix', 2048)) }),
+    ...(record.path === undefined ? {} : { path: normalizePath(text(record.path, 'target.path', 2048)) }),
   }
 }
 
@@ -206,7 +231,7 @@ function scope(value: unknown): RuleScope {
   const record = shape(value, 'scope', ['actions', 'targets'])
   return {
     actions: array(record.actions, 'scope.actions', ACTIONS.length).map(action => oneOf(action, ACTIONS, 'scope.actions')),
-    targets: array(record.targets, 'scope.targets', 64).map(target),
+    targets: array(record.targets, 'scope.targets', 64).map(item => target(item)),
   }
 }
 
@@ -342,6 +367,22 @@ function operation(value: unknown): NetworkOperation {
       const record = shape(value, 'op.abort', ['type', 'reason'])
       return { type: 'op.abort', reason: text(record.reason, 'reason', 512) }
     }
+    case 'peer.open': {
+      const record = shape(value, 'peer.open', ['type', 'linkId', 'left', 'right', 'basis', 'approvals', 'consent'])
+      return {
+        type: 'peer.open',
+        linkId: asPeerLinkId(record.linkId, 'peer.open.linkId'),
+        left: asNodeId(record.left, 'peer.open.left'),
+        right: asNodeId(record.right, 'peer.open.right'),
+        basis: basis(record.basis),
+        approvals: approvals(record.approvals),
+        consent: linkConsent(record.consent),
+      }
+    }
+    case 'peer.close': {
+      const record = shape(value, 'peer.close', ['type', 'linkId', 'reason'])
+      return { type: 'peer.close', linkId: asPeerLinkId(record.linkId, 'peer.close.linkId'), reason: text(record.reason, 'reason', 512) }
+    }
     default: {
       const record = shape(value, 'node.destroy', ['type', 'nodeId', 'reason'])
       return { type: 'node.destroy', nodeId: asNodeId(record.nodeId, 'node.destroy.nodeId'), reason: text(record.reason, 'reason', 512) }
@@ -386,6 +427,69 @@ function exceptions(value: unknown): readonly AccountException[] {
 function reservationEvidence(value: unknown): NonNullable<Extract<DecisionDelta, { readonly kind: 'admission.opened' }>['reservation']> {
   const record = shape(value, 'delta.reservation', ['reservationId', 'hostGeneration'])
   return { reservationId: text(record.reservationId, 'delta.reservation.reservationId', 128), hostGeneration: text(record.hostGeneration, 'delta.reservation.hostGeneration', 128) }
+}
+
+function linkConsent(value: unknown): LinkConsent {
+  const record = shape(value, 'consent', ['endpointId', 'expiresAt', 'signature'])
+  return {
+    endpointId: asNodeId(record.endpointId, 'consent.endpointId'),
+    expiresAt: integer(record.expiresAt, 'consent.expiresAt'),
+    signature: signature(record.signature, 'consent.signature'),
+  }
+}
+
+function peerLink(value: unknown): NetworkPeerLink {
+  const record = optionalShape(value, 'link', ['linkId', 'left', 'right', 'openedRevision', 'consent'], ['closedRevision', 'closedBy'])
+  return {
+    linkId: asPeerLinkId(record.linkId, 'link.linkId'),
+    left: asNodeId(record.left, 'link.left'),
+    right: asNodeId(record.right, 'link.right'),
+    openedRevision: integer(record.openedRevision, 'link.openedRevision'),
+    consent: linkConsent(record.consent),
+    ...(record.closedRevision === undefined ? {} : { closedRevision: integer(record.closedRevision, 'link.closedRevision') }),
+    ...(record.closedBy === undefined ? {} : { closedBy: asNodeId(record.closedBy, 'link.closedBy') }),
+  }
+}
+
+function requestApproval(value: unknown): RequestApproval {
+  const record = shape(value, 'approval', ['approverId', 'expiresAt', 'signature'])
+  return {
+    approverId: asNodeId(record.approverId, 'approval.approverId'),
+    expiresAt: integer(record.expiresAt, 'approval.expiresAt'),
+    signature: signature(record.signature, 'approval.signature'),
+  }
+}
+
+/** Rebuild one JSON value a signature will cover: every number a safe integer, no undefined member, bounded depth. */
+function canonical(value: unknown, label: string, depth = 0): CanonicalValue {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
+  if (typeof value === 'number') {
+    if (!Number.isSafeInteger(value)) throw new NetworkError('INVALID_COMMAND', label + ' must hold safe integers only')
+    return value
+  }
+  if (typeof value !== 'object' || depth >= 16) throw new NetworkError('INVALID_COMMAND', label + ' must be JSON')
+  if (Array.isArray(value)) return array(value, label, 4096).map(item => canonical(item, label, depth + 1))
+  const record = value as Record<string, unknown>
+  return Object.fromEntries(Object.entries(record)
+    .filter(([, member]) => member !== undefined)
+    .map(([key, member]) => [key, canonical(member, label, depth + 1)]))
+}
+
+/**
+ * Rebuild one authorization request from untrusted JSON.
+ * @param value - the request as presented to the root.
+ * @returns the validated request.
+ * @throws a {@link NetworkError} with `INVALID_COMMAND` for any unknown field, enum, or malformed value.
+ */
+export function parseAuthorizationInput(value: unknown): AuthorizationInput {
+  const record = shape(value, 'authorization', ['actorId', 'action', 'targets', 'resource', 'approvals'])
+  return {
+    actorId: asNodeId(record.actorId, 'actorId'),
+    action: oneOf(record.action, ACTIONS, 'action'),
+    targets: array(record.targets, 'targets', 64).map(item => target(item, true)),
+    resource: canonical(record.resource, 'resource'),
+    approvals: array(record.approvals, 'approvals', 16).map(requestApproval),
+  }
 }
 
 function hostBinding(value: unknown): HostBinding {
@@ -479,6 +583,7 @@ function delta(value: unknown): DecisionDelta {
   if (!isRecord(value)) throw new NetworkError('INVALID_COMMAND', 'delta must be an object')
   const kind = oneOf(value.kind, [
     'admission.opened', 'admission.closed', 'admission.modeChanged', 'rule.issued', 'rule.revoked', 'edge.ended', 'node.destroyed', 'host.bound', 'op.aborted',
+    'peerLink.opened', 'peerLink.closed',
   ], 'delta.kind')
   switch (kind) {
     case 'admission.opened': {
@@ -504,6 +609,8 @@ function delta(value: unknown): DecisionDelta {
       const record = shape(value, 'delta', ['kind', 'opId'])
       return { kind, opId: asOperationId(record.opId, 'delta.opId') }
     }
+    case 'peerLink.opened':
+    case 'peerLink.closed': return { kind, link: peerLink(shape(value, 'delta', ['kind', 'link']).link) }
     default: {
       const record = shape(value, 'delta', ['kind', 'nodes', 'edges', 'admissions'])
       return {

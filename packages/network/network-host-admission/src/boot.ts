@@ -5,7 +5,9 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-network-authority'
+import type { NetworkId, NetworkNodeId, SignedDecision } from '@deepseek-ai/dsh-network-governance'
 import { currentAccount, type BootAdmission } from './admit.ts'
+import type { Placeholder } from './types.ts'
 export { admitStart, confineIfNeeded, currentAccount, DEFAULT_REGISTRATION, isAlive, processGeneration, readRegistration, REGISTRATION_ENV, registrationPath, type BootAdmission } from './admit.ts'
 export { HostClient, socketPath } from './protocol.ts'
 export { HostRefused } from './registry.ts'
@@ -17,6 +19,20 @@ export const GOVERNANCE_ROW = 'network-authority'
 export interface ComposedRow {
   readonly id: string
   readonly disabled?: boolean | null
+}
+
+/**
+ * The network slot a managed start publishes, as the host holds it for this identity.
+ * The authority binds the home as a node from the network facts, and provisions its control channel from the rest.
+ */
+export interface SlotBinding {
+  readonly networkId: NetworkId
+  readonly rootId: NetworkNodeId
+  readonly rootKey: string
+  /** The origin the network's root serves its control channel on; absent when the instance that placed the slot knew none. */
+  readonly controlOrigin?: string
+  /** The root-signed decision that activated the slot or confirmed its join: the identity's enrollment credential. */
+  readonly admission?: SignedDecision
 }
 
 /**
@@ -34,6 +50,8 @@ export function assertGovernanceComposed(admission: BootAdmission, rows: readonl
 /**
  * Publish what the host decided for this boot where every plugin can read it.
  * An unmanaged start publishes nothing; an admitted one names its account and reaches the host's revision memory.
+ * A managed start also publishes its network slot: the facts of the placeholder, the root's control origin when the
+ * host holds one, and the root-signed decision that lets the identity enroll.
  * @param ctx - the host context, before any entry mounts.
  * @param admission - the adjudicated start.
  */
@@ -45,13 +63,22 @@ export function bindAdmission(ctx: Context, admission: BootAdmission): void {
   /* v8 ignore next -- only a platform without a numeric identity takes the other branch */
   if (hostAccountId !== undefined) {
     const { verdict } = admission
-    const slot = verdict.kind === 'managed'
-      ? { networkId: verdict.placeholder.networkId, rootId: verdict.placeholder.rootId, rootKey: verdict.placeholder.rootKey }
-      : undefined
+    const slot = verdict.kind === 'managed' ? slotOf(verdict.placeholder) : undefined
     ctx.provide('networkHost', { hostAccountId, launch: verdict.kind, ...(slot === undefined ? {} : { slot }) })
   }
   ctx.provide('networkWatermark', {
     highestRevision: async networkId => Number(await client.call('host.watermark', { networkId })),
     observed: async (networkId, revision) => { await client.call('host.observe', { networkId, revision }) },
   })
+}
+
+/** The slot a managed start publishes from its placeholder: the network facts, then what the host holds for the control channel. */
+function slotOf(placeholder: Placeholder): SlotBinding {
+  return {
+    networkId: placeholder.networkId,
+    rootId: placeholder.rootId,
+    rootKey: placeholder.rootKey,
+    ...(placeholder.controlOrigin === undefined ? {} : { controlOrigin: placeholder.controlOrigin }),
+    ...(placeholder.admission === undefined ? {} : { admission: placeholder.admission }),
+  }
 }

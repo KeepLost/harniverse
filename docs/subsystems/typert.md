@@ -139,7 +139,7 @@ interface TypertRemoteNamespaceMap {}
 
 ## Host Gateway
 
-Connection decodes its carrier envelope before calling `ctx.typertGateway`. The request carries exact named wire fields and the carrier's cancellation signal separately; infrastructure and boundary failures use the Gateway's in-process error taxonomy, ordinary exceptions are folded by the RPC adapter into the transport's `internal` error code, and existing RPC errors carried by lookup policy through `TypertLookupFailure` are returned unchanged.
+Connection decodes its carrier envelope before calling `ctx.typertGateway`. The request carries exact named wire fields and the carrier's cancellation signal separately; infrastructure and boundary failures use the Gateway's in-process error taxonomy, ordinary exceptions are folded by the RPC adapter into the transport's `internal` error code, and existing RPC errors carried by lookup policy through `TypertLookupFailure` are returned unchanged. After the declared capability admits the call, `invoke()` hands the invocation to the optional `typertGatewayReviewer` service when the composition provides one and returns what the review returns; a refusal is `TypertGatewayError('authorization-denied', …)`, so governance only tightens. The request carries the read-only HTTP request headers when the call arrived over HTTP.
 
 ```ts type-equiv
 /** One Remote method request after a carrier has decoded its envelope. */
@@ -154,6 +154,8 @@ interface InvokeRemoteRequest {
   readonly signal?: AbortSignal
   /** Authenticated network identity; absent only for trusted in-process callers. */
   readonly principal?: AuthenticationPrincipal
+  /** Read-only headers of the HTTP request that carried the call; present when it arrived over HTTP. */
+  readonly headers?: Readonly<Headers>
 }
 ```
 
@@ -186,8 +188,9 @@ interface TypertGateway {
   /**
    * Invoke one live Remote method without assuming a carrier or response envelope.
    * @param request - decoded endpoint and named wire arguments.
-   * @returns the validated business result.
-   * @throws {@link TypertGatewayError} for dispatch, provider, or boundary failures; lookup-policy and business errors retain identity.
+   * @returns the validated business result, or what the optional reviewer returns for the invocation.
+   * @throws {@link TypertGatewayError} for dispatch, provider, boundary, and reviewer-refused invocations;
+   *   lookup-policy and business errors retain identity.
    */
   invoke(request: InvokeRemoteRequest): Promise<unknown>
 }
@@ -330,12 +333,16 @@ Resolve strict generated definitions or conservative SRC markers against current
 ```ts cordis-catalog
 /**
  * Invoke one live Remote method through strict generated reflection or SRC markers.
+ * The descriptor is resolved and the declared capability checked first; the
+ * optional `typertGatewayReviewer` service then receives the invocation, or
+ * the invocation continues directly when none is provided.
  * @param request - decoded endpoint and exact named wire arguments.
- * @returns the validated business result.
- * @throws {@link TypertGatewayError} for dispatch, provider, or boundary failures; lookup-policy and business errors retain identity.
+ * @returns the validated business result, or what the optional reviewer returns for the invocation.
+ * @throws {@link TypertGatewayError} for dispatch, provider, boundary, and reviewer-refused invocations;
+ *   lookup-policy and business errors retain identity.
  */
 async invoke(request: InvokeRemoteRequest): Promise<unknown>
 ```
 
-Source: [`packages/api/gateway/src/index.ts:95`](../../packages/api/gateway/src/index.ts)
+Source: [`packages/api/gateway/src/index.ts:96`](../../packages/api/gateway/src/index.ts)
 <!-- END GENERATED cordis-surface -->

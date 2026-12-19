@@ -33,6 +33,7 @@
     "@deepseek-ai/dsh-launch-environment": "workspace:^",
     "@deepseek-ai/dsh-network-authority": "workspace:^",
     "@deepseek-ai/dsh-network-host-admission": "workspace:^",
+    "@deepseek-ai/dsh-network-gate": "workspace:^",
     "@deepseek-ai/dsh-remote-runtime": "workspace:^",
     "@deepseek-ai/dsh-web-app": "workspace:^",
     "node-addon-require-builtin": "^0.1.4"

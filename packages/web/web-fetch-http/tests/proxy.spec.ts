@@ -1,7 +1,12 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { installProxyFromEnvironment } from '@deepseek-ai/dsh-http-proxy'
+import {
+  installProxyFromEnvironment,
+  OutboundDeniedError,
+  setOutboundPolicy,
+  type OutboundRequest,
+} from '@deepseek-ai/dsh-http-proxy'
 import { HttpFetchProvider } from '@deepseek-ai/dsh-web-fetch-http'
 import type { HttpFetchLimits } from '@deepseek-ai/dsh-web-fetch-http'
 
@@ -170,6 +175,81 @@ describe('fetching through a proxy', () => {
 
     await expect(new HttpFetchProvider(limits).fetch({ url: 'ftp://example.com/x' }))
       .rejects.toThrow(expect.objectContaining({ code: 'WEB_INVALID_URL' }))
+    expect(proxied).toEqual([])
+  })
+
+  it('refuses a proxied hop the outbound policy denies before anything reaches the proxy', async () => {
+    disposeProxy = await installProxy()
+    const restore = setOutboundPolicy({
+      decide: async () => ({ kind: 'deny', reason: 'NO_PERMIT', detail: 'no rest.call permit for this endpoint' }),
+    })
+    try {
+      await expect(new HttpFetchProvider(limits).fetch({ url: proxyTarget })).rejects.toThrow(
+        expect.objectContaining({ code: 'WEB_PROVIDER_ERROR', cause: expect.any(OutboundDeniedError) as OutboundDeniedError }),
+      )
+    } finally {
+      restore()
+    }
+    expect(proxied).toEqual([])
+  })
+})
+
+describe('the outbound policy on the pinned direct path', () => {
+  let origin: Server
+  /** The headers of every request the loopback origin received, in arrival order. */
+  let hits: IncomingMessage['headers'][]
+  let url: string
+
+  beforeEach(async () => {
+    hits = []
+    origin = createServer((request, response) => {
+      hits.push(request.headers)
+      respond(request, response, 'from-origin')
+    })
+    const originAddress = await listen(origin)
+    url = `http://127.0.0.1:${String(originAddress.port)}/page`
+  })
+
+  afterEach(async () => {
+    await new Promise<void>((resolve) => { origin.close(() => { resolve() }) })
+  })
+
+  it('reaches the origin as before without a policy, and only on an allow with one', async () => {
+    // The operator's bypass list names the loopback origin, so the provider's public-only scope
+    // admits it; loopback is never proxied, so the hop takes the pinned direct path.
+    const env = { get: (name: string) => (name === 'HTTP_PROXY' || name === 'HTTPS_PROXY' ? { value: proxyUrl } : name === 'NO_PROXY' || name === 'no_proxy' ? { value: '127.0.0.0/8' } : undefined) }
+    disposeProxy = await installProxyFromEnvironment(env, () => undefined)
+    expect((await new HttpFetchProvider(limits).fetch({ url })).body.content).toBe('from-origin')
+    expect(hits).toHaveLength(1)
+    expect(hits[0]).not.toHaveProperty('x-permit')
+
+    const restore = setOutboundPolicy({
+      decide: async () => ({ kind: 'deny', reason: 'NO_PERMIT', detail: 'no rest.call permit for this destination' }),
+    })
+    try {
+      await expect(new HttpFetchProvider(limits).fetch({ url })).rejects.toThrow(
+        expect.objectContaining({ code: 'WEB_PROVIDER_ERROR', cause: expect.any(OutboundDeniedError) as OutboundDeniedError }) as Error,
+      )
+      expect(hits).toHaveLength(1)
+    } finally {
+      restore()
+    }
+
+    const asked: OutboundRequest[] = []
+    const keep = setOutboundPolicy({
+      decide: async (request) => {
+        asked.push(request)
+        return { kind: 'allow', headers: { 'x-permit': 'granted' } }
+      },
+    })
+    try {
+      expect((await new HttpFetchProvider(limits).fetch({ url })).body.content).toBe('from-origin')
+    } finally {
+      keep()
+    }
+    expect(asked.map(request => request.kind === 'http' ? `${request.method} ${request.url.href}` : request.kind)).toEqual([`GET ${url}`])
+    expect(hits).toHaveLength(2)
+    expect(hits[1]).toMatchObject({ host: `127.0.0.1:${new URL(url).port}`, 'user-agent': 'test-agent/1.0', 'x-permit': 'granted' })
     expect(proxied).toEqual([])
   })
 })

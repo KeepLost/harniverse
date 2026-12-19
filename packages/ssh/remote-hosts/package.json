@@ -54,6 +54,7 @@
   ],
   "dependencies": {
     "@deepseek-ai/dsh-network-governance": "workspace:^",
+    "@deepseek-ai/dsh-peer-protocol": "workspace:^",
     "@deepseek-ai/schemastery": "workspace:^",
     "ws": "^8.23.0",
     "zod": "^4.6.6"
@@ -63,9 +64,11 @@
     "@deepseek-ai/cordis": "workspace:^",
     "@deepseek-ai/dsh-credentials": "workspace:^",
     "@deepseek-ai/dsh-home-paths": "workspace:^",
+    "@deepseek-ai/dsh-http-proxy": "workspace:^",
     "@deepseek-ai/dsh-invariants": "workspace:^",
     "@deepseek-ai/dsh-network-authority": "workspace:^",
     "@deepseek-ai/dsh-network-governance": "workspace:^",
+    "@deepseek-ai/dsh-peer-protocol": "workspace:^",
     "@deepseek-ai/dsh-remote-hosts-ssh": "workspace:^",
     "@deepseek-ai/dsh-sdk-client": "workspace:^",
     "@deepseek-ai/dsh-session": "workspace:^",
@@ -78,6 +81,7 @@
     "@deepseek-ai/cordis": "workspace:^",
     "@deepseek-ai/dsh-credentials": "workspace:^",
     "@deepseek-ai/dsh-home-paths": "workspace:^",
+    "@deepseek-ai/dsh-http-proxy": "workspace:^",
     "@deepseek-ai/dsh-invariants": "workspace:^",
     "@deepseek-ai/dsh-network-authority": "workspace:^",
     "@deepseek-ai/dsh-remote-hosts-ssh": "workspace:^",

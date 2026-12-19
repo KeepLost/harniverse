@@ -2248,6 +2248,11 @@
     },
     {
       "doc": "docs/subsystems/peer.md",
+      "symbol": "PeerCarriedRequest",
+      "source": "packages/peer/peer-host/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/peer.md",
       "symbol": "PeerAdmission",
       "source": "packages/peer/peer-protocol/src/types.ts"
     },
@@ -2285,6 +2290,21 @@
       "doc": "docs/subsystems/peer.md",
       "symbol": "PeerTransport",
       "source": "packages/peer/peer-protocol/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkAuthorizeResult",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkAuthorizeRequest",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "LeaseAnswer",
+      "source": "packages/network/network-authority/src/types.ts"
     },
     {
       "doc": "docs/subsystems/network.md",

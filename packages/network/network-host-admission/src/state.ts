@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import { normalizeOrigin } from '@deepseek-ai/dsh-network-governance'
 import type { HostState } from './types.ts'
 
 /** Durable medium of the host state. */
@@ -24,8 +25,25 @@ export function isCanonicalId(value: unknown): value is string {
   return typeof value === 'string' && CANONICAL_ID.test(value)
 }
 
+/**
+ * Whether a value is a control origin the host keeps: an absolute `http` or `https` origin with no path, query,
+ * fragment, or credentials, as the governance parser accepts an endpoint.
+ * @param value - an origin from the wire or the stored state.
+ * @returns whether the value is a control origin.
+ */
+export function isControlOrigin(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  try {
+    normalizeOrigin(value)
+  } catch {
+    // Swallows the governance parser's refusal only: a value it refuses as an origin is not one.
+    return false
+  }
+  return true
+}
+
 /** A state that holds nothing yet. */
-export function emptyHostState(generation: string = randomUUID()): HostState {
+export function emptyHostState(generation: string): HostState {
   return { version: 1, generation, accounts: {}, launches: {}, reservations: {}, challenges: {}, watermarks: {} }
 }
 
@@ -48,8 +66,12 @@ export function parseHostState(value: unknown): HostState {
     if (account.hostAccountId !== key || typeof account.requiredGovernance !== 'boolean' || !Array.isArray(account.exceptions)) {
       throw new Error(`host admission state: account ${key} is malformed`)
     }
-    if (account.placeholder !== undefined && !isCanonicalId(object(account.placeholder, `account ${key} placeholder`).rootId)) {
-      throw new Error(`host admission state: the placeholder of account ${key} is malformed`)
+    if (account.placeholder !== undefined) {
+      const slot = object(account.placeholder, `account ${key} placeholder`)
+      if (!isCanonicalId(slot.rootId) || (slot.controlOrigin !== undefined && !isControlOrigin(slot.controlOrigin))
+        || (slot.admission !== undefined && isMalformedAdmission(slot.admission))) {
+        throw new Error(`host admission state: the placeholder of account ${key} is malformed`)
+      }
     }
     const { join } = account
     if (join !== undefined) {
@@ -70,6 +92,7 @@ export function parseHostState(value: unknown): HostState {
     const reservation = object(entry, `reservation ${key}`)
     const body = object(reservation.reservation, `reservation ${key} body`)
     if (body.reservationId !== key || !isCanonicalId(body.rootId) || !['pending', 'aborted', 'activated'].includes(String(reservation.state))
+      || (reservation.controlOrigin !== undefined && !isControlOrigin(reservation.controlOrigin))
       || !Array.isArray(reservation.exceptions) || reservation.exceptions.some(isMalformedException)) {
       throw new Error(`host admission state: reservation ${key} is malformed`)
     }
@@ -102,6 +125,13 @@ function isMalformedException(value: unknown): boolean {
   return ['instanceId', 'identityKey', 'canonicalHome', 'launchId'].some(field => typeof exception[field] !== 'string')
 }
 
+/** Whether a stored enrollment credential lacks its decision record or the root's signature beside it. */
+function isMalformedAdmission(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return true
+  const { decision, signature } = value as Record<string, unknown>
+  return typeof decision !== 'object' || decision === null || Array.isArray(decision) || typeof signature !== 'string'
+}
+
 /**
  * Keep the state in one owner-only file, published by atomic whole-file rewrite.
  * @param path - the state file.
@@ -113,7 +143,7 @@ export function fileHostStore(path: string): HostStore {
       try {
         return parseHostState(JSON.parse(readFileSync(path, 'utf8')))
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return emptyHostState()
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return emptyHostState(randomUUID())
         throw error
       }
     },

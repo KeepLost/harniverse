@@ -66,6 +66,9 @@ export function decisionVisibleTo(state: NetworkState, domain: ReadDomain, decis
     case 'rule.issued':
     case 'rule.revoked': return ruleVisibleTo(domain, delta.rule)
     case 'edge.ended': return domain.members.has(delta.edge.parentId) || domain.members.has(delta.edge.childId)
+    // A peer link reaches its endpoints and whoever may read both of them.
+    case 'peerLink.opened':
+    case 'peerLink.closed': return domain.members.has(delta.link.left) || domain.members.has(delta.link.right)
     // A binding or a sealed operation id reaches its recipients only.
     case 'host.bound':
     case 'op.aborted': return false
@@ -141,6 +144,9 @@ export function topologyView(state: NetworkState, viewerId: NetworkNodeId, read:
     edges,
     admissions: view.admissions.filter(admission => edgeIds.has(admission.edgeId)),
     rules: view.rules.filter(rule => ruleVisibleTo(domain, rule)),
+    // A viewer always sees its own links; any other link only when both endpoints are readable.
+    peerLinks: view.peerLinks.filter(link => link.left === viewerId || link.right === viewerId
+      || (members.has(link.left) && members.has(link.right))),
   }
 }
 

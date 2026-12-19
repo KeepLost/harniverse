@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { Agent as HttpsAgent } from 'node:https'
 import type { DetailedPeerCertificate } from 'node:tls'
 import { createHash, randomBytes } from 'node:crypto'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { PeerTarget } from '@deepseek-ai/dsh-peer-protocol'
 import { pinnedFetchFor, pinnedIdentityChecker, remoteHostIdOf, verifyTlsFingerprint, withPeerOrigin, withPeerTransport, withRemoteHost } from '../src/transport.ts'
@@ -235,4 +235,12 @@ it('pins fetches onto HTTPS and refuses pinned plain-HTTP origins', async () => 
   const matching = pinnedFetchFor(pin, target, capturing)
   await matching(`${target}/api/peer/result`, { method: 'POST' })
   expect(((seen[1] as { agent?: HttpsAgent } | undefined)?.agent?.options.checkServerIdentity)?.('box.example.org', certificate)).toBeUndefined()
+})
+
+it('falls back to the process fetch when the caller passes no transport fetch', async () => {
+  const landed = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('landed'))
+  const wrapped = pinnedFetchFor(undefined, 'http://127.0.0.1:8080')
+  expect(await (await wrapped('http://127.0.0.1:8080/nowhere')).text()).toBe('landed')
+  expect(landed).toHaveBeenCalledWith('http://127.0.0.1:8080/nowhere', undefined)
+  landed.mockRestore()
 })

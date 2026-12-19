@@ -10,6 +10,8 @@
 
 每次解析都会再次确认配对,因此忘记了这个 peer 或其 Grant 的运行时会在下一次调用时自愈:被遗忘的 Grant 会重新引导,而 home 被重置的运行时——同一 SSH 主机下身份变了——会替换掉过期记录。一次 Grant 引导只服务于一个协调器会话;重连会再次引导。对同一主机的并发解析共用一次连接与一次 hello。
 
+在拨号之前，服务先读取该主机的活跃配对：记录持有已关闭链路的配对，会在任何 SSH 拨号、部署、Grant 引导或 hello 之前，让 `resolve` 与 `connect` 以 `PEER_LINK_CLOSED` 失败，因为已关闭的链路永不重开，只有两端共同签署的新链路才能恢复配对——这绝不是 connect 的副作用。已钉住身份的配对所持有的开放链路由 hello 沿其自身 id 沿用；受治理且尚无链路的家，在配对被钉住之后提出新链路。身份已变的运行时保持原有行为：过期记录被丢弃，其链路的任何内容都不会被继承。`disconnect` 并非指向运行时的拨号，因此仍然允许。
+
 ## 管理面
 
 `list()` 把每条 remote-hosts 记录投影为不含秘密的视图,携带连接状态与活跃配对的身份。`connect(selector)` 解析一台主机并返回连接后的视图。`disconnect(selector)` 关闭协调器会话;远程运行时在空闲后自行退出。`aliases()` 列出操作者的 OpenSSH 客户端配置。`adopt(alias, name?)`(仅在 `allowAdopt` 下)用该别名的第一个身份文件运行协调器的连通性测试,并保存一条密钥登录的主机记录,固定该连接出示的主机密钥;仅依赖 agent 的别名通过“远程主机”界面添加。
@@ -25,7 +27,7 @@
 | `disconnect` | `host` | 关闭本实例与该主机的会话;其运行时在空闲后退出。 |
 | `add` | `alias`,可选 `name` | 把本机 OpenSSH 客户端配置里的一条别名采用为新的主机记录,固定该连接出示的主机密钥。 |
 
-`host` 是一条 remote-hosts 记录的配置名称或精确 id。规范化值携带受影响的主机——`list` 为全部已配置主机,其余动作恰为一台——含 `id`、`name`、`platform`、`architecture`、`state`、可选的 `error` 以及配对的 `instanceId`;渲染文本叙述该动作。`connect` 与 `disconnect` 缺少 `host`、`add` 缺少 `alias` 时调用失败。配对服务的封闭失败会变成恢复指引——未知或有歧义的选择器、缺失的别名、没有身份文件的别名、没有协调器的组合,或被禁用的采用会提示模型去询问用户——而协调器失败则原样透传,点名主机与协调器的原因。
+`host` 是一条 remote-hosts 记录的配置名称或精确 id。规范化值携带受影响的主机——`list` 为全部已配置主机，其余动作恰为一台——含 `id`、`name`、`platform`、`architecture`、`state`、可选的 `error` 以及配对的 `instanceId`；渲染文本叙述该动作。`connect` 与 `disconnect` 缺少 `host`、`add` 缺少 `alias` 时调用失败。配对服务的封闭失败会变成恢复指引——未知或有歧义的选择器、缺失的别名、没有身份文件的别名、没有协调器的组合，或被禁用的采用会提示模型去询问用户——而协调器失败则原样透传，点名主机与协调器的原因；已关闭的链路同样以 `PeerError` `PEER_LINK_CLOSED` 原样透传。
 
 ## 协调器与可用性
 
@@ -47,7 +49,7 @@
 node_modules/.bin/vitest run --config packages/peer/vitest.config.ts packages/peer/remote-peers
 ```
 
-`tests/service.spec.ts` 覆盖按需连接、Grant 引导、配对重试,以及针对真实 Loader 组装的接受端的采用。`tests/tool.spec.ts` 覆盖 preset 插件的参数契约、叙述、失败恢复、卡片与处置。`tests/composition.spec.ts` 在 remote-hosts 夹具之上经真实 Loader 启动本服务与 `peer` 工具:一次以主机名寻址的 `peer` 调用部署并启动真实运行时、配对、委派,并从两端 home 读回持久状态。组装后的请求头是 [acp-agent 示例](../../../examples/acp-agent/README.md)的 `remote-host-tools` keyless 场景,该组合没有 preset 并设置了 `registerTool`。
+`tests/service.spec.ts` 覆盖按需连接、Grant 引导、配对重试，以及针对真实 Loader 组装的接受端的采用，并在脚本化协调器之上覆盖拨号之前对已关闭链路的拒绝。`tests/tool.spec.ts` 覆盖 preset 插件的参数契约、叙述、失败恢复、卡片与处置。`tests/composition.spec.ts` 在 remote-hosts 夹具之上经真实 Loader 启动本服务与 `peer` 工具：一次以主机名寻址的 `peer` 调用部署并启动真实运行时、配对、委派，并从两端 home 读回持久状态。组装后的请求头是 [acp-agent 示例](../../../examples/acp-agent/README.md)的 `remote-host-tools` keyless 场景，该组合没有 preset 并设置了 `registerTool`。
 
 ## 模型体验
 

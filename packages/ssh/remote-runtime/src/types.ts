@@ -8,6 +8,8 @@ export interface RemoteRuntimeStatus {
   busy: boolean
   /** Digest of the running release; absent when the app declares none. */
   release?: string
+  /** Identity of this home's instance; a coordinator names it to its outbound policy when it forwards a call. */
+  instanceId?: string
 }
 
 /** Discovery document consumed locally over SSH, never a credential carrier. */

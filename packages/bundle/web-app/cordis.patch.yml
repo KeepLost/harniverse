@@ -189,11 +189,11 @@
     # Accepting side of instance pairing: the capability-gated peer/hello
     # Remote and the paired-peer store. A VM execution world composes no
     # peer surface, and the service refuses hello from VM homes as well.
+    # The home resolves from $DSH_HOME at mount: the row injects nothing, and
+    # the help route mounts it where `dshHomePath()` is not readable.
     - id: peer-host
       name: '@deepseek-ai/dsh-peer-host'
       disabled: !!js "(process.env.DSH_EXEC_WORLD ?? 'local') === 'vm'"
-      config:
-        dshHome: !!js dshHomePath()
 
     # Instance network authority: the durable root committer behind the
     # capability-gated network Remote, each node's projection of the root's
@@ -203,6 +203,17 @@
     # dshHomePath while its config is evaluated.
     - id: network-authority
       name: '@deepseek-ai/dsh-network-authority'
+      disabled: !!js "(process.env.DSH_EXEC_WORLD ?? 'local') === 'vm'"
+
+    # The network gate of this home, mounted wherever the authority is: the
+    # peer call gate, the outbound policy, and the gateway reviewer that decide
+    # through that authority, and the local close of the peer links it closes.
+    # A VM execution world composes no authority, so it composes no gate. The
+    # home resolves from $DSH_HOME at mount, as the authority's does: the row
+    # injects nothing, and the help route mounts it where `dshHomePath()` is
+    # not readable.
+    - id: network-gate
+      name: '@deepseek-ai/dsh-network-gate'
       disabled: !!js "(process.env.DSH_EXEC_WORLD ?? 'local') === 'vm'"
 
     # Initiator side of instance pairing: the durable settlement ledger that

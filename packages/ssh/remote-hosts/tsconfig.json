@@ -5,9 +5,10 @@
   "references": [
     { "path": "../../util/brand" },
     { "path": "../../../vendor/cordis" }, { "path": "../../../vendor/schemastery" },
-    { "path": "../../credentials/credentials" }, { "path": "../../util/home-paths" },
+    { "path": "../../credentials/credentials" }, { "path": "../../util/home-paths" }, { "path": "../../util/http-proxy" },
     { "path": "../../runtime-diagnostics/invariants" }, { "path": "../remote-hosts-ssh" },
     { "path": "../../network/network-authority" }, { "path": "../../network/network-governance" },
+    { "path": "../../peer/peer-protocol" },
     { "path": "../../sdk/client" }, { "path": "../../core/session" },
     { "path": "../../settings/settings" }, { "path": "../../typert/protocol" },
     { "path": "../../host/directory-picker" }

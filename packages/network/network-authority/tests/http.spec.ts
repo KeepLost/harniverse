@@ -7,11 +7,11 @@ import * as Connection from '@deepseek-ai/dsh-client-connection'
 import * as WebServer from '@deepseek-ai/dsh-host-webserver'
 import * as Typert from '@deepseek-ai/dsh-typert-registry'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { NetworkNodeId } from '@deepseek-ai/dsh-network-governance'
+import type { CanonicalValue, NetworkNodeId } from '@deepseek-ai/dsh-network-governance'
 import { afterEach, describe, expect, it } from 'vitest'
-import { BIRTH_ACCOUNT, admissionHost, birth, identity } from '../../network-governance/tests/harness.ts'
+import { BIRTH_ACCOUNT, admissionHost, birth, grant, identity } from '../../network-governance/tests/harness.ts'
 import { ensureIdentityKey } from '../src/keys.ts'
-import { boot, cleanup, envelope, rememberRoot, temporary, type BootOptions } from './harness.ts'
+import { accepted, boot, cleanup, envelope, proofOf, rememberRoot, rest, storedTables, temporary, type BootOptions } from './harness.ts'
 import FakeAuthentication from './support/fake-authentication.ts'
 
 afterEach(cleanup)
@@ -90,7 +90,10 @@ describe('the network Remote behind the gateway', () => {
     const command = envelope(status.networkId as never, 0, root, birth(root.nodeId, identity()))
     const committed = await call(origin, 'network', 'network/apply', { input: { envelope: command } })
     expect(committed.status).toBe(200)
-    expect(committed.body.result?.value).toMatchObject({ ok: true, replayed: false, receipt: { revision: 1 } })
+    // The wire answer carries the record the root committed beside the receipt.
+    const record = ctx.networkAuthority.recordAt(1)
+    if (record === undefined) throw new Error('revision one is not held')
+    expect(committed.body.result?.value).toMatchObject({ ok: true, replayed: false, receipt: { revision: 1 }, record })
     expect((await call(origin, 'observer', 'network/apply', { input: { envelope: command } })).status).toBe(403)
     const malformed = await call(origin, 'network', 'network/apply', { input: { envelope: { command: { v: 2 }, proof: { signature: 'AAAA' } } } })
     expect(malformed.body.result?.value).toMatchObject({ ok: false, rejection: { reason: 'INVALID_COMMAND', retry: 'never' } })
@@ -104,5 +107,47 @@ describe('the network Remote behind the gateway', () => {
     const answer = await call(origin, 'owner', 'network/create', { input: {} })
     expect(answer.body.result?.ok).toBe(false)
     expect(answer.body.result?.error).toMatchObject({ code: 'network-failed', details: { reason: 'DENIED' } })
+  })
+
+  it('issues a node a permit only for itself and only over the exact parameters it signed, and a lease when it asks for one', async () => {
+    const { ctx, origin, home } = await serving({ hostAccountId: 'uid:1000', offlineLeaseMaxMs: 10_000 })
+    const hosts = [{ hostAccountId: BIRTH_ACCOUNT, hostKey: admissionHost().publicKey }]
+    const status = (await call(origin, 'owner', 'network/create', { input: { hosts } })).body.result?.value as { rootId: string; networkId: string }
+    const key = await ensureIdentityKey(home)
+    rememberRoot(status.networkId as never, status.rootId as never, key.publicKey)
+    const root = { nodeId: brandString<NetworkNodeId>(status.rootId), publicKey: key.publicKey, privateKeyPem: readFileSync(join(home, 'peers', 'identity.pem'), 'utf8') }
+    const child = identity()
+    const rule = { actions: ['rest.call' as const], targets: [{ kind: 'node' as const, id: child.nodeId }] }
+    accepted(await ctx.networkAuthority.apply({ envelope: envelope(status.networkId as never, 0, root, birth(root.nodeId, child)) }))
+    accepted(await ctx.networkAuthority.apply({ envelope: envelope(status.networkId as never, 1, root, grant(child.nodeId, rule)) }))
+    /** Ask as the child, signing `params` exactly; the request carries what it names. */
+    const ask = async (request: Record<string, unknown>, params: CanonicalValue) =>
+      (await call(origin, 'network', 'network/authorize', { input: { ...request, proof: proofOf(child, 'network/authorize', params) } })).body.result?.value
+    const input = rest(child)
+    const own = { input, lease: false }
+    expect(await ask(own, own)).toMatchObject({ kind: 'permit', permit: { actorId: child.nodeId, executorId: child.nodeId, action: 'rest.call' } })
+    // An absent member is omitted from the proof exactly as from the request.
+    expect(await ask({ input }, { input })).toMatchObject({ kind: 'permit', permit: { actorId: child.nodeId, executorId: child.nodeId } })
+    // A proof over other parameters than the request carries is no proof, whoever signed it.
+    expect(await ask(own, { input })).toMatchObject({ ok: false, rejection: { reason: 'INVALID_PROOF' } })
+    expect(await ask(own, { input: rest(child, '/orders/2'), lease: false })).toMatchObject({ ok: false, rejection: { reason: 'INVALID_PROOF' } })
+    expect(await ask({ input, lease: true }, own)).toMatchObject({ ok: false, rejection: { reason: 'INVALID_PROOF' } })
+    // A node asks only for itself; the executor it names is the root's to judge.
+    expect(await ask({ input: rest(root), lease: false }, { input: rest(root), lease: false })).toMatchObject({ ok: false, rejection: { reason: 'INVALID_PROOF' } })
+    const named = { input, executorId: root.nodeId, lease: false }
+    expect(await ask(named, named)).toMatchObject({ kind: 'permit', permit: { actorId: child.nodeId, executorId: root.nodeId } })
+    // A lease is asked the same way and answered with the local refusals.
+    const leased = { input, lease: true }
+    const lease = await ask(leased, leased)
+    expect(lease).toMatchObject({ kind: 'lease', lease: { holder: child.nodeId, executorId: child.nodeId } })
+    const refused = { input: { ...input, action: 'file.export' }, lease: true }
+    expect(await ask(refused, refused)).toMatchObject({ kind: 'rejected', rejection: { reason: 'DENIED' } })
+    const malformed = { input: { ...input, extra: 1 }, lease: false }
+    expect(await ask(malformed, malformed)).toMatchObject({ ok: false, rejection: { reason: 'INVALID_COMMAND' } })
+    expect((await call(origin, 'observer', 'network/authorize', { input: own })).status).toBe(403)
+    // The ledger was written as a local request writes it.
+    const tables = await storedTables(home)
+    expect(Object.keys(tables.permits ?? {})).toHaveLength(3)
+    expect((lease as { lease: { leaseId: string } }).lease.leaseId in (tables.leases ?? {})).toBe(true)
   })
 })

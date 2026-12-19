@@ -1,22 +1,28 @@
 /**
  * Instance network authority service (`ctx.networkAuthority`): the durable root committer behind the
- * capability-gated `network` Remote, the node projection, and the ledger an executor settles permits in.
+ * capability-gated `network` Remote, the node projection, the ledger an executor settles permits in, and the control
+ * channel a node reaches its root on. One service keeps both roles: a root signs, a node projects and asks.
  * A command exists once its record is durable; every projection is folded back from the records alone.
  * @module @deepseek-ai/dsh-network-authority
  */
 
 import { randomUUID } from 'node:crypto'
 import { Service, type Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-agent'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import {
   applyNetworkCommand,
   bindPermit,
+  commandMessage,
   decisionMessage,
   evaluateLease,
   issueLease,
   issuePermit,
+  leaseMessage,
   NetworkError,
+  normalizeOrigin,
+  parseAuthorizationInput,
   parseHostKeys,
   parsePermit,
   retryOf,
@@ -29,29 +35,41 @@ import {
   type CanonicalValue,
   type ConsumeExpectation,
   type HostAccountId,
+  type Initiation,
+  type NetworkCommand,
+  type NetworkEnvelope,
   type NetworkId,
   type NetworkLease,
   type NetworkNodeId,
+  type NetworkOperation,
+  type NetworkOpId,
   type NetworkRejection,
   type NetworkSigner,
   type NetworkState,
+  type RootPort,
   type SignedDecision,
 } from '@deepseek-ai/dsh-network-governance'
-import { readInstanceIdentity, readOrMintInstanceIdentity, verifyPeerSignature } from '@deepseek-ai/dsh-peer-protocol'
+import { readIdentityKey, readInstanceIdentity, readOrMintInstanceIdentity, verifyPeerSignature } from '@deepseek-ai/dsh-peer-protocol'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import z from '@deepseek-ai/schemastery'
-import { networkAuthorityDomainSpec, parseSignedDecision } from './spec.ts'
+import { ControlEnrollment } from './enroll.ts'
 import { ensureIdentityKey, type IdentityKey } from './keys.ts'
+import { ControlLink, enrollControl } from './link.ts'
+import { networkAuthorityDomainSpec, parseSignedDecision } from './spec.ts'
 import { AuthorityStore } from './store.ts'
 import type {
   AckRecord,
+  AuthorityRecord,
   AuthorityStatus,
   AuthorizeOptions,
   ConsumeRequest,
+  LeaseAnswer,
   NetworkAckRequest,
   NetworkAckResult,
   NetworkApplyRequest,
   NetworkApplyResult,
+  NetworkAuthorizeRequest,
+  NetworkAuthorizeResult,
   NetworkChangePage,
   NetworkChangesRequest,
   NetworkCreateRequest,
@@ -64,6 +82,7 @@ import type {
   NetworkTopologyView,
   NetworkWatermark,
   NodeBinding,
+  NodeControl,
   PermitSettlement,
   RecoveryState,
 } from './types.ts'
@@ -74,6 +93,12 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u
 
 /** History page size when a viewer names none. */
 const DEFAULT_PAGE = 64
+
+/** How often a node pulls its root's decisions, in milliseconds. */
+const DEFAULT_SYNC_INTERVAL_MS = 15_000
+
+/** The record of a home bound as a node. */
+type NodeRecord = Extract<AuthorityRecord, { readonly kind: 'node' }>
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -108,25 +133,43 @@ export class NetworkAuthority extends TypertRemoteService {
     dshHome: z.string(),
     offlineLeaseMaxMs: z.natural().default(0),
     hostAccountId: z.string(),
+    controlOrigin: z.string(),
+    syncIntervalMs: z.natural().default(DEFAULT_SYNC_INTERVAL_MS),
   })
 
   private readonly ownerCtx: Context
   private readonly home: string
   private readonly offlineLeaseMaxMs: number
+  private readonly syncIntervalMs: number
+  /** The origin nodes reach this root on, normalized; `undefined` where none is configured. */
+  private readonly controlOrigin: string | undefined
   private readonly configuredAccount: HostAccountId | undefined
   private readonly store: AuthorityStore
   private key: IdentityKey | undefined
+  /** The identity key of a node, read once per start; a node never mints one. */
+  private nodeKey: IdentityKey | undefined
   private tail: Promise<unknown> = Promise.resolve()
   /** Permits an executor is spending right now; a second presentation of one waits on the same result. */
   private readonly spending = new Map<string, Promise<unknown>>()
+  /** The admission decision a node keeps for an enrollment it has not completed. */
+  private admission: SignedDecision | undefined
+  /** An enrollment the root completed without a Grant, as in `bypass` mode; process memory, because a record holds only Grants. */
+  private enrolled = false
+  private enrolling: Promise<NodeControl> | undefined
+  /** The highest revision this node acknowledged in this process. */
+  private acknowledged: number | undefined
+  private syncing: Promise<{ readonly throughRevision: number }> | undefined
+  private linked: ControlLink | undefined
 
   constructor(ctx: Context, config: NetworkAuthorityConfig = {}) {
     super(ctx, 'networkAuthority', { namespace: 'network' })
     this.ownerCtx = ctx
     this.home = resolveDshHome(config.dshHome)
-    // The exported Config schema fills the defaulted term in every Loader mount; the assertion records that resolution.
-    const resolved = config as NetworkAuthorityConfig & Required<Pick<NetworkAuthorityConfig, 'offlineLeaseMaxMs'>>
+    // The exported Config schema fills the defaulted terms in every Loader mount; the assertion records that resolution.
+    const resolved = config as NetworkAuthorityConfig & Required<Pick<NetworkAuthorityConfig, 'offlineLeaseMaxMs' | 'syncIntervalMs'>>
     this.offlineLeaseMaxMs = resolved.offlineLeaseMaxMs
+    this.syncIntervalMs = resolved.syncIntervalMs
+    this.controlOrigin = config.controlOrigin === undefined ? undefined : normalizeOrigin(config.controlOrigin)
     this.configuredAccount = config.hostAccountId === undefined ? undefined : brandString<HostAccountId>(config.hostAccountId)
     this.store = new AuthorityStore(
       () => ctx.storageDomain.open(networkAuthorityDomainSpec),
@@ -143,11 +186,30 @@ export class NetworkAuthority extends TypertRemoteService {
     await this.store.mount()
     if (this.store.record.kind === 'root') this.key = await ensureIdentityKey(this.home)
     if (this.store.record.kind === 'none') await this.bindManagedBoot()
+    else this.openControl()
+    // The enrollment route rides the web server wherever one is mounted; without one there is nothing to serve.
+    this.ownerCtx.inject(['webServer'], (webCtx) => {
+      webCtx.effect(
+        () => webCtx.webServer.register(new ControlEnrollment(this.ownerCtx, this.store, () => this.now()).route),
+        'network-authority: control enroll route',
+      )
+    })
     this.ownerCtx.effect(() => async () => {
       await this.tail
       this.key = undefined
+      this.nodeKey = undefined
       await this.store.close()
     }, 'network-authority lifecycle')
+  }
+
+  /** Whether a network is registered here, as a root or as a node. */
+  get governed(): boolean {
+    return this.store.record.kind !== 'none'
+  }
+
+  /** Whether this home is the root of its network. */
+  get isRoot(): boolean {
+    return this.store.record.kind === 'root'
   }
 
   /** This instance's node id in its network; `undefined` while no network is registered. */
@@ -173,7 +235,8 @@ export class NetworkAuthority extends TypertRemoteService {
 
   /**
    * Report this authority as its owner sees it.
-   * @returns the serving mode, the network and root when registered, the revision, and every acknowledgement.
+   * @returns the serving mode; the network, its root, the root's pinned key, and the control origin when registered;
+   *   the revision, the lease term, and every acknowledgement.
    */
   view(): AuthorityStatus {
     const { record, recovery } = this.store
@@ -185,7 +248,11 @@ export class NetworkAuthority extends TypertRemoteService {
     const common = { revision: this.revision, offlineLeaseMaxMs: this.offlineLeaseMaxMs, ...(recovery === undefined ? {} : { recovery }) }
     const mode = record.kind === 'none' && recovery === undefined ? 'none' : recovery === undefined ? 'normal' : 'read-only'
     if (record.kind === 'none') return { mode, ...common, acks }
-    return { mode, networkId: record.networkId, rootId: record.rootId, ...common, acks }
+    const controlOrigin = record.kind === 'root' ? this.controlOrigin : record.control?.origin
+    return {
+      mode, networkId: record.networkId, rootId: record.rootId, rootKey: record.rootKey,
+      ...(controlOrigin === undefined ? {} : { controlOrigin }), ...common, acks,
+    }
   }
 
   /**
@@ -201,16 +268,19 @@ export class NetworkAuthority extends TypertRemoteService {
 
   /**
    * Report whether one operation id ever committed for the viewer.
+   * A committed operation answers with its signed record beside the original receipt; a node settles a lost answer with it.
    * @param input - the viewer's proof and the operation id.
-   * @returns the committed receipt, or that nothing committed under that id.
+   * @returns the committed record with its receipt, or that nothing committed under that id.
    */
   @Remote({ requiredCapability: 'harniverse.network' })
   async operation(input: NetworkOperationRequest): Promise<NetworkOperationResult> {
     return await this.guard(async () => await this.read((state, viewer) => {
       const decision = state.decisions.find(entry => entry.opId === input.opId && entry.actor === viewer)
-      return decision === undefined
-        ? { ok: true, status: 'absent' }
-        : { ok: true, status: 'committed', receipt: { opId: decision.opId, revision: decision.revision, affectedIds: decision.affectedIds } }
+      if (decision === undefined) return { ok: true, status: 'absent' }
+      const record = this.store.recordAt(decision.revision)
+      /* v8 ignore next -- a held decision always carries the signature it was committed with */
+      if (record === undefined) throw new Error('network-authority: a committed decision is held without its signature')
+      return { ok: true, status: 'committed', receipt: { opId: decision.opId, revision: decision.revision, affectedIds: decision.affectedIds }, record }
     }, 'network/operation', { opId: input.opId }, input.proof))
   }
 
@@ -281,6 +351,31 @@ export class NetworkAuthority extends TypertRemoteService {
   }
 
   /**
+   * Ask this root for a permit, or for a lease, on behalf of the signing node.
+   * The proof must cover `network/authorize` and the exact `{ input, executorId?, lease? }` the node signed, and its
+   * viewer must be the asking actor: a node asks only for itself. The request is then judged and answered as the local
+   * `authorize` and `lease` answer it, the ledger writes included.
+   * @param input - the node's proof, its request, the optional executor, and whether it asks for a lease.
+   * @returns the permit, the lease, the typed rejection, or the typed refusal.
+   */
+  @Remote({ requiredCapability: 'harniverse.network', exportName: 'authorize' })
+  async authorizeOverLink(input: NetworkAuthorizeRequest): Promise<NetworkAuthorizeResult> {
+    const lease = input.lease === true
+    const params = {
+      input: input.input,
+      ...(input.executorId === undefined ? {} : { executorId: input.executorId }),
+      ...(input.lease === undefined ? {} : { lease: input.lease }),
+    }
+    return await this.guard(async () => await this.read(async (_state, viewer) => {
+      if (viewer !== input.input.actorId) return this.refusal('INVALID_PROOF', 'a node asks only for itself')
+      const request = parseAuthorizationInput(input.input)
+      if (!lease) return await this.issuePermit(request, input.executorId ?? viewer)
+      const issued = await this.issueLease(request, input.executorId ?? viewer)
+      return 'lease' in issued ? { kind: 'lease', lease: issued.lease } : { kind: 'rejected', rejection: issued.rejection }
+    }, 'network/authorize', params, input.proof))
+  }
+
+  /**
    * Register this home as the root of a new network; the owner's explicit act, idempotent once done.
    * @param input - the host admission services whose reservations the root honors from the first decision on.
    * @returns the authority's status.
@@ -318,32 +413,103 @@ export class NetworkAuthority extends TypertRemoteService {
   /**
    * Ask the root for a permit to run one data operation.
    * The permit is durable before it is returned and expires within five seconds.
+   * A root issues locally; a node asks over its control channel, and a root it cannot reach answers
+   * `{ kind: 'rejected', rejection: { reason: 'AUTHORITY_UNAVAILABLE', retry: 'reconnect' } }`.
    * @param input - the request and the approvals it carries.
    * @param options - the node that will execute it; defaults to this instance.
    * @returns the permit, or the typed rejection.
    */
   async authorize(input: AuthorizationInput, options: AuthorizeOptions = {}): Promise<AuthorizationResult> {
-    return await this.enqueue(async () => {
+    if (this.nodeRecord() === undefined) return await this.issuePermit(input, options.executorId)
+    const answer = await this.asked(link => link.authorize(input, options.executorId))
+    if ('ok' in answer) return { kind: 'rejected', rejection: answer.rejection }
+    return answer
+  }
+
+  /**
+   * Ask the root for an offline lease on a business action, for the configured term.
+   * A root issues locally; a node asks over its control channel and keeps the lease it is issued, with its original
+   * deadline, so {@link heldLease} finds it while the root is unreachable.
+   * @param input - the request and the approvals it carries.
+   * @param options - the node that will honor it; defaults to this instance.
+   * @returns the lease, or the typed rejection.
+   */
+  async lease(input: AuthorizationInput, options: AuthorizeOptions = {}): Promise<LeaseAnswer> {
+    const node = this.nodeRecord()
+    if (node === undefined) return await this.issueLease(input, options.executorId)
+    const answer = await this.asked(link => link.lease(input, options.executorId))
+    if ('ok' in answer) return { rejection: answer.rejection }
+    if ('lease' in answer) {
+      if (!issuedBy(node, answer.lease)) return { rejection: this.unreachable('the root answered with a lease that is not its signature') }
+      const { lease } = answer
+      await this.enqueue(() => this.store.leases().put(lease.leaseId, { lease, issuedAt: lease.issuedAt }))
+    }
+    return answer
+  }
+
+  /**
+   * Find a lease the root issued to this node that an executor may present while the root is unreachable.
+   * The lease is returned as it was issued; whether it still holds is judged where it is consumed.
+   * @param expected - what the executor was asked to run.
+   * @param now - the caller's clock in Unix milliseconds.
+   * @returns the newest unexpired lease matching the executor, the holder, the action, and the resource digest.
+   */
+  heldLease(expected: ConsumeExpectation, now: number): NetworkLease | undefined {
+    let held: NetworkLease | undefined
+    for (const [, { lease }] of this.store.leases().entries()) {
+      if (lease.executorId !== expected.executorId || lease.holder !== expected.actorId || lease.action !== expected.action
+        || lease.resourceDigest !== expected.resourceDigest || now >= lease.expiresAt) {
+        continue
+      }
+      if (held === undefined || lease.issuedAt > held.issuedAt) held = lease
+    }
+    return held
+  }
+
+  /**
+   * Ask the root over this node's control channel.
+   * A root that cannot be asked, for whatever reason, answers the typed refusal of an unreachable authority.
+   * @param request - one call on the link.
+   * @returns the call's answer, or `AUTHORITY_UNAVAILABLE` with a reconnect.
+   */
+  private async asked<T extends object>(request: (link: ControlLink) => Promise<T | NetworkRefusal>): Promise<T | NetworkRefusal> {
+    try {
+      return await request(await this.link())
+    } catch (error) {
+      // Swallows the link's own failure only: for the caller an authority it cannot ask is unavailable, whatever it said.
+      return { ok: false, rejection: this.unreachable(detailOf(error)) }
+    }
+  }
+
+  private unreachable(detail: string): NetworkRejection {
+    return { reason: 'AUTHORITY_UNAVAILABLE', retry: 'reconnect', detail }
+  }
+
+  /**
+   * Issue one permit on the write queue, exactly as a local request and a request asked over the link are issued.
+   * @param input - the request and the approvals it carries.
+   * @param executorId - the node that will execute it.
+   * @returns the permit, or the typed rejection.
+   */
+  private issuePermit(input: AuthorizationInput, executorId: NetworkNodeId | undefined): Promise<AuthorizationResult> {
+    return this.enqueue(async () => {
       const { state, signer, self } = this.requireAuthority()
-      const executorId = options.executorId ?? self
-      const result = await issuePermit(state, input, executorId, signer, this.now())
+      const result = await issuePermit(state, input, executorId ?? self, signer, this.now())
       if (result.kind === 'permit') await this.store.permits().put(result.permit.permitId, { permit: result.permit, issuedAt: this.now() })
       return result
     })
   }
 
   /**
-   * Ask the root for an offline lease on a business action, for the configured term.
+   * Issue one offline lease on the write queue, exactly as a local request and a request asked over the link are issued.
    * @param input - the request and the approvals it carries.
-   * @param options - the node that will honor it; defaults to this instance.
+   * @param executorId - the node that will honor it.
    * @returns the lease, or the typed rejection.
    */
-  async lease(
-    input: AuthorizationInput, options: AuthorizeOptions = {},
-  ): Promise<{ readonly lease: NetworkLease } | { readonly rejection: NetworkRejection }> {
-    return await this.enqueue(async () => {
+  private issueLease(input: AuthorizationInput, executorId: NetworkNodeId | undefined): Promise<LeaseAnswer> {
+    return this.enqueue(async () => {
       const { state, signer, self } = this.requireAuthority()
-      const issued = await issueLease(state, input, options.executorId ?? self, signer, this.now(), this.offlineLeaseMaxMs)
+      const issued = await issueLease(state, input, executorId ?? self, signer, this.now(), this.offlineLeaseMaxMs)
       if ('lease' in issued) await this.store.leases().put(issued.lease.leaseId, { lease: issued.lease, issuedAt: this.now() })
       return issued
     })
@@ -368,50 +534,341 @@ export class NetworkAuthority extends TypertRemoteService {
 
   /**
    * Bind a managed start to its network from the slot the host holds for it.
-   * The host places a slot only against a root-signed decision, so the slot names the root this home trusts.
+   * The host places a slot only against a root-signed decision, so the slot names the root this home trusts; it also
+   * hands the control origin and that decision, with which the node enrolls.
    */
   private async bindManagedBoot(): Promise<void> {
     const binding = this.ctx.get('networkHost')
     if (binding?.launch !== 'managed' || binding.slot === undefined) return
+    const { slot } = binding
     await this.bindNode({
-      networkId: binding.slot.networkId, rootId: binding.slot.rootId, rootKey: binding.slot.rootKey, hostAccountId: binding.hostAccountId,
+      networkId: slot.networkId, rootId: slot.rootId, rootKey: slot.rootKey, hostAccountId: binding.hostAccountId,
+      ...(slot.controlOrigin === undefined ? {} : { controlOrigin: slot.controlOrigin }),
+      ...(slot.admission === undefined ? {} : { admission: slot.admission }),
     })
+  }
+
+  /**
+   * Re-arm the control channel of a bound node at every start.
+   * A managed start hands the admission decision of its slot again, so an enrollment the node never completed is
+   * retried by its next pull, and the sync timer resumes.
+   */
+  private openControl(): void {
+    const node = this.nodeRecord()
+    if (node?.control === undefined) return
+    const handed = this.ctx.get('networkHost')?.slot?.admission
+    if (handed !== undefined && opensNode(handed, node.networkId, node.rootKey, node.nodeId)) this.admission = handed
+    this.startSync()
   }
 
   /**
    * Bind this home as a node of a network; its tree starts empty and fills through {@link ingest}.
    * The home's existing identity names the node: a managed home never mints one here.
-   * @param binding - the network, its root, the root's key, and the account this node runs under.
+   * A binding with a control origin gives the node its control channel: it enrolls at the root unless a Grant was handed
+   * directly, and from then on it pulls the root's decisions on the sync timer.
+   * @param binding - the network, its root, the root's key, the account this node runs under, and its control channel.
+   * @throws a `NetworkError` naming an already bound home, identifiers that are not lowercase UUIDs, or an admission
+   *   decision that is not this root's admission of this node.
    */
   async bindNode(binding: NodeBinding): Promise<void> {
     await this.enqueue(async () => {
       if (this.store.record.kind !== 'none' || this.store.recovery !== undefined) throw new NetworkError('DENIED', 'this home is already bound to a network')
       if (!UUID.test(binding.rootId) || !UUID.test(binding.networkId)) throw new NetworkError('INVALID_COMMAND', 'network and root ids must be lowercase UUIDs')
       const nodeId = brandString<NetworkNodeId>((await readInstanceIdentity(this.home)).instanceId)
-      await this.store.register({ kind: 'node', ...binding, nodeId, joinedAt: this.now() })
+      if (binding.admission !== undefined && !opensNode(binding.admission, binding.networkId, binding.rootKey, nodeId)) {
+        throw new NetworkError('INVALID_COMMAND', 'the admission decision is not this root\'s admission of this node')
+      }
+      await this.store.register({
+        kind: 'node', networkId: binding.networkId, rootId: binding.rootId, rootKey: binding.rootKey,
+        hostAccountId: binding.hostAccountId, nodeId, joinedAt: this.now(),
+        ...(binding.controlOrigin === undefined ? {} : {
+          control: {
+            origin: normalizeOrigin(binding.controlOrigin),
+            ...(binding.grantId === undefined ? {} : { grantId: binding.grantId }),
+          },
+        }),
+      })
+      this.admission = binding.admission
     })
+    const node = this.nodeRecord()
+    const control = node?.control
+    if (node === undefined || control === undefined) return
+    if (control.grantId === undefined) {
+      try {
+        await this.enroll(node, control)
+      } catch {
+        // Swallows the enrollment's own failure only: the node stays bound, and its next pull asks the root again.
+      }
+    }
+    this.startSync()
   }
 
   /**
    * Verify root-signed records and append them to this node's projection.
-   * @param records - the records as the root published them, next revision first.
-   * @returns the revision the projection now holds.
+   * A node reads only what its read domain shows, so each record must simply be later than anything held; the cursor
+   * the root reported is then accounted for, hidden decisions included, and made durable with the node's record.
+   * Each record becomes durable before it is published as a `network/decision`.
+   * @param records - the records as the root published them, earliest first.
+   * @param through - the cursor the root reported for the page they came from.
+   * @returns the cursor the node now accounts for.
    */
-  async ingest(records: readonly SignedDecision[]): Promise<{ readonly throughRevision: number }> {
+  async ingest(records: readonly SignedDecision[], through?: number): Promise<{ readonly throughRevision: number }> {
     return await this.enqueue(async () => {
       const { record } = this.store
       if (record.kind !== 'node' || this.store.state === undefined) throw new NetworkError('DENIED', 'only a bound node projects decisions')
-      for (const stored of records) {
+      // Every record is verified before the first one is written, so a refused page leaves the projection untouched.
+      let held = this.revision
+      const page = records.map((stored) => {
         const parsed = this.verifiedRecord(stored)
-        if (parsed.decision.revision !== this.revision + 1 || parsed.decision.networkId !== record.networkId
-          || !verifyPeerSignature(record.rootKey, decisionMessage(parsed.decision), parsed.signature)) {
-          throw new NetworkError('INVALID_PROOF', `record ${String(this.revision + 1)} is not this network's next root-signed decision`)
+        if (through !== undefined && parsed.decision.revision > through) {
+          throw new NetworkError('INVALID_PROOF', `record ${String(parsed.decision.revision)} lies beyond the cursor the root reported`)
         }
+        if (parsed.decision.revision <= held || parsed.decision.networkId !== record.networkId
+          || !verifyPeerSignature(record.rootKey, decisionMessage(parsed.decision), parsed.signature)) {
+          throw new NetworkError('INVALID_PROOF', `record ${String(parsed.decision.revision)} is not a later decision signed by this network's root`)
+        }
+        held = parsed.decision.revision
+        return parsed
+      })
+      if (through !== undefined && record.control === undefined) throw new NetworkError('DENIED', 'a node without a control channel accounts for no cursor')
+      for (const parsed of page) {
         await this.store.commit(parsed)
         this.store.adopt(parsed)
+        this.ctx.emit('network/decision', parsed)
       }
+      if (through !== undefined) await this.store.advance(through)
       return { throughRevision: this.revision }
     })
+  }
+
+  /**
+   * Submit one operation as this home through {@link rootPort}.
+   * The signed command is built here: a fresh operation id, the held revision, this instance as the actor, its network
+   * as the audience, and an initiation taken from the process's initiator context at signing unless the caller holds one.
+   * A stale revision is answered once: the home syncs and submits a fresh command.
+   * @param operation - the operation to commit.
+   * @param initiation - the initiation an in-process caller already holds; absent derives it at signing.
+   * @returns the receipt, or the typed refusal.
+   */
+  async command(operation: NetworkOperation, initiation?: Initiation): Promise<NetworkApplyResult> {
+    const port = this.rootPort()
+    const submit = async (): Promise<NetworkApplyResult> => {
+      return await port.apply(await this.signed(operation, initiation))
+    }
+    const first = await submit()
+    if (!first.ok && first.rejection.reason === 'STALE_REVISION') {
+      await this.sync()
+      return await submit()
+    }
+    return first
+  }
+
+  /**
+   * The port an enrollment submits to: this root's own committer at a root, the control link on a node.
+   * A transport failure of the link rejects the promise; the root's refusal comes back as the typed answer.
+   * @returns the root port.
+   * @throws a `NetworkError` with `AUTHORITY_UNAVAILABLE` where no network is registered.
+   */
+  rootPort(): RootPort {
+    if (this.isRoot) {
+      return {
+        apply: async (envelope) => {
+          const answer = await this.apply({ envelope })
+          if (!answer.ok) return answer
+          const record = this.store.recordAt(answer.receipt.revision)
+          /* v8 ignore next -- a committed or replayed decision is always held with its signature */
+          if (record === undefined) throw new Error('network-authority: the committed record is not held')
+          return { ok: true, replayed: answer.replayed, receipt: answer.receipt, record }
+        },
+        committed: (opId) => {
+          const decision = this.store.state?.decisions.find(entry => entry.opId === opId)
+          return Promise.resolve(decision === undefined ? undefined : this.store.recordAt(decision.revision))
+        },
+      }
+    }
+    this.network()
+    return {
+      apply: async envelope => await (await this.link()).apply(envelope),
+      committed: async (opId) => {
+        const answer = await (await this.link()).operation(opId)
+        if (!answer.ok) throw new NetworkError(answer.rejection.reason, answer.rejection.detail)
+        return answer.status === 'committed' ? answer.record : undefined
+      },
+    }
+  }
+
+  /**
+   * Pull the root's decisions as far as it committed them.
+   * A node pages `network/changes` from its held revision, projects every record it may read, acknowledges the cursor
+   * it advanced to, and reports the revision it holds to the host watermark; every projected record was published as a
+   * `network/decision`. A root only reports the revision it holds. A pull that fails leaves the projection untouched.
+   * @returns the cursor the node advanced to; the held revision at a root.
+   */
+  async sync(): Promise<{ readonly throughRevision: number }> {
+    const { record } = this.store
+    if (record.kind !== 'node') {
+      if (record.kind === 'root') await this.ctx.get('networkWatermark')?.observed(record.networkId, this.revision)
+      return { throughRevision: this.revision }
+    }
+    // One pull at a time: a second caller waits for the pull under way instead of racing it.
+    let pending = this.syncing
+    if (pending === undefined) {
+      pending = this.pull(record).finally(() => {
+        this.syncing = undefined
+      })
+      this.syncing = pending
+    }
+    return await pending
+  }
+
+  /** Pull every page the root holds beyond this node's projection, then project and acknowledge them as one step. */
+  private async pull(node: NodeRecord): Promise<{ readonly throughRevision: number }> {
+    const link = await this.reach(() => this.link())
+    const records: SignedDecision[] = []
+    let cursor = this.revision
+    for (;;) {
+      const page = await this.reach(() => link.changes(cursor))
+      if ('ok' in page) throw new NetworkError(page.rejection.reason, page.rejection.detail)
+      records.push(...page.decisions)
+      if (page.throughRevision <= cursor && page.throughRevision < page.asOfRevision) {
+        throw new NetworkError('AUTHORITY_UNAVAILABLE', 'the root\'s history cursor did not advance')
+      }
+      cursor = page.throughRevision
+      if (cursor >= page.asOfRevision) break
+    }
+    const { throughRevision } = await this.ingest(records, cursor)
+    if (cursor !== this.acknowledged) {
+      const ack = await this.reach(() => link.ack(cursor))
+      if (!ack.ok) throw new NetworkError(ack.rejection.reason, ack.rejection.detail)
+      this.acknowledged = cursor
+    }
+    await this.ctx.get('networkWatermark')?.observed(node.networkId, throughRevision)
+    return { throughRevision: cursor }
+  }
+
+  /**
+   * Run one call on the control channel.
+   * A typed refusal keeps the reason the root gave; any other failure is an authority that could not be reached.
+   * @param call - the call to run.
+   * @returns the call's answer.
+   */
+  private async reach<T>(call: () => Promise<T>): Promise<T> {
+    try {
+      return await call()
+    } catch (error) {
+      if (error instanceof NetworkError) throw error
+      throw new NetworkError('AUTHORITY_UNAVAILABLE', detailOf(error))
+    }
+  }
+
+  /** Keep pulling the root's decisions while this node holds a control channel; the effect clears the timer with the service. */
+  private startSync(): void {
+    if (!(this.syncIntervalMs > 0)) return
+    this.ownerCtx.effect(() => {
+      const timer = setInterval(() => {
+        void this.tick()
+      }, this.syncIntervalMs)
+      ;(timer as { unref?: () => void }).unref?.()
+      return () => {
+        clearInterval(timer)
+      }
+    }, 'network-authority: node sync timer')
+  }
+
+  /** One timer tick: a failed pull is the next tick's business, and a direct caller of {@link sync} hears its own. */
+  private async tick(): Promise<void> {
+    try {
+      await this.sync()
+    } catch {
+      // Swallows the pull's own failure only: nothing is retried here, and the projection is left as it was.
+    }
+  }
+
+  /** The record of this home as a node, `undefined` where it is not one. */
+  private nodeRecord(): NodeRecord | undefined {
+    const { record } = this.store
+    return record.kind === 'node' ? record : undefined
+  }
+
+  /**
+   * The control channel of this node, enrolled while it holds no Grant.
+   * One channel serves every call of a process; it is rebuilt only when the node's control channel changes.
+   */
+  private async link(): Promise<ControlLink> {
+    const node = this.nodeRecord()
+    const control = node?.control
+    if (node === undefined || control === undefined) throw new NetworkError('AUTHORITY_UNAVAILABLE', 'this node holds no control channel')
+    const held = this.linked
+    if (held !== undefined && held.origin === control.origin && held.grantId === control.grantId) return held
+    const channel = control.grantId === undefined ? await this.enroll(node, control) : control
+    const link = new ControlLink({
+      origin: channel.origin, ...(channel.grantId === undefined ? {} : { grantId: channel.grantId }),
+      key: await this.signer(), viewerId: node.nodeId, networkId: node.networkId, now: () => this.now(),
+    })
+    this.linked = link
+    return link
+  }
+
+  /** Enroll at the root; a second request while one is under way waits for the same enrollment. */
+  private enroll(node: NodeRecord, control: NodeControl): Promise<NodeControl> {
+    const pending = this.enrolling ??= this.enrollOnce(node, control).finally(() => {
+      this.enrolling = undefined
+    })
+    return pending
+  }
+
+  private async enrollOnce(node: NodeRecord, control: NodeControl): Promise<NodeControl> {
+    if (this.enrolled) return control
+    const admission = this.admission
+    if (admission === undefined) throw new NetworkError('AUTHORITY_UNAVAILABLE', 'this node holds no admission decision to enroll with')
+    const { grantId } = await enrollControl({
+      origin: control.origin, networkId: node.networkId, instanceId: node.nodeId, decision: admission,
+      key: await this.signer(), now: () => this.now(),
+    })
+    if (grantId === undefined) {
+      this.enrolled = true
+      return control
+    }
+    const granted: NodeControl = { origin: control.origin, grantId }
+    await this.enqueue(() => this.store.attach({ ...node, control: granted }))
+    return granted
+  }
+
+  /** The identity key this home signs with: a root's loaded key, or a node's stored key; a node never mints one. */
+  private async signer(): Promise<IdentityKey> {
+    const key = this.isRoot ? this.key : (this.nodeKey ??= await readIdentityKey(this.home))
+    if (key === undefined) throw new NetworkError('AUTHORITY_UNAVAILABLE', 'this home carries no identity key to sign with')
+    return key
+  }
+
+  /** Build and sign one command as this home. */
+  private async signed(operation: NetworkOperation, initiation: Initiation | undefined): Promise<NetworkEnvelope> {
+    const record = this.network()
+    const command: NetworkCommand = {
+      v: 1,
+      networkId: record.networkId,
+      opId: brandString<NetworkOpId>(randomUUID()),
+      expectedRevision: this.revision,
+      actorId: record.kind === 'root' ? record.rootId : record.nodeId,
+      audience: record.networkId,
+      initiation: initiation ?? this.initiation(),
+      operation,
+    }
+    return { command, proof: { signature: await (await this.signer()).sign(commandMessage(command)) } }
+  }
+
+  /** The initiation of this moment: the session log's position when an agent run is active, a local caller otherwise. */
+  private initiation(): Initiation {
+    const agent = this.ctx.get('agents')?.currentInitiator()
+    if (agent === undefined) return { entry: 'caller' }
+    return { entry: 'session', session: { id: agent.session.id, seq: agent.session.seq } }
+  }
+
+  /** The network record this home holds; an unregistered home names no network. */
+  private network(): Exclude<AuthorityRecord, { readonly kind: 'none' }> {
+    const { record } = this.store
+    if (record.kind === 'none') throw new NetworkError('AUTHORITY_UNAVAILABLE', 'no network is registered here')
+    return record
   }
 
   private enqueue<T>(job: () => Promise<T>): Promise<T> {
@@ -472,10 +929,15 @@ export class NetworkAuthority extends TypertRemoteService {
       }
       const outcome = applyNetworkCommand(state, envelope, this.now())
       if (!outcome.ok) return { ok: false, rejection: outcome.rejection }
-      if (outcome.replayed) return { ok: true, replayed: true, receipt: outcome.receipt }
       const decision = outcome.state.decisions.at(-1)
-      /* v8 ignore next -- a non-replayed success always appends exactly one decision */
+      /* v8 ignore next -- a success always holds the decision it committed */
       if (decision === undefined) throw new Error('network-authority: a committed command produced no decision')
+      if (outcome.replayed) {
+        const prior = this.store.recordAt(outcome.receipt.revision)
+        /* v8 ignore next -- a replayed decision is always held with its signature */
+        if (prior === undefined) throw new Error('network-authority: the replayed record is not held')
+        return { ok: true, replayed: true, receipt: outcome.receipt, record: prior }
+      }
       const signed: SignedDecision = { decision, signature: await this.key.sign(decisionMessage(decision)) }
       try {
         await this.store.commit(signed)
@@ -485,7 +947,7 @@ export class NetworkAuthority extends TypertRemoteService {
       }
       this.store.adopt(signed)
       this.ctx.emit('network/decision', signed)
-      return { ok: true, replayed: false, receipt: outcome.receipt }
+      return { ok: true, replayed: false, receipt: outcome.receipt, record: signed }
     })
   }
 
@@ -497,7 +959,7 @@ export class NetworkAuthority extends TypertRemoteService {
     if (committed !== undefined && record !== undefined) {
       this.ctx.emit('network/decision', record)
       const { opId, revision, affectedIds } = committed
-      return { ok: true, replayed: false, receipt: { opId, revision, affectedIds } }
+      return { ok: true, replayed: false, receipt: { opId, revision, affectedIds }, record }
     }
     if (this.store.recovery !== undefined) return this.refusal('STATE_CORRUPT', this.store.recovery.detail)
     return this.refusal('AUTHORITY_UNAVAILABLE', 'the write did not reach the medium; query the operation, then resubmit the same command')
@@ -598,6 +1060,33 @@ export class NetworkAuthority extends TypertRemoteService {
 /** Whether a presented token claims to be a permit; everything else is judged as a lease. */
 function isPermit(token: unknown): boolean {
   return typeof token === 'object' && token !== null && 'permitId' in token
+}
+
+/** Whether one decision is this network's root-signed opening of this node's edge: the credential a node enrolls with. */
+function opensNode(decision: unknown, networkId: NetworkId, rootKey: string, nodeId: NetworkNodeId): decision is SignedDecision {
+  let parsed: SignedDecision
+  try {
+    parsed = parseSignedDecision(decision)
+  } catch {
+    // Swallows the parser's own error only: a decision that does not parse is not the credential.
+    return false
+  }
+  const { delta } = parsed.decision
+  return parsed.decision.networkId === networkId && delta.kind === 'admission.opened' && delta.edge.childId === nodeId
+    && verifyPeerSignature(rootKey, decisionMessage(parsed.decision), parsed.signature)
+}
+
+/** Whether one lease is the signature of the root this node pinned over itself, for this network. */
+function issuedBy(node: NodeRecord, lease: NetworkLease): boolean {
+  return lease.audience === node.networkId && verifyPeerSignature(node.rootKey, leaseMessage(lease), lease.signature)
+}
+
+/** The short non-secret context of one failure. */
+function detailOf(error: unknown): string {
+  if (error instanceof NetworkError) return error.detail
+  // Every failure of the control channel is an Error; a rejection carrying another value has no message to quote.
+  /* v8 ignore next -- no call of the channel rejects with a value that is not an Error */
+  return error instanceof Error ? error.message : 'the root could not be asked'
 }
 
 export default NetworkAuthority

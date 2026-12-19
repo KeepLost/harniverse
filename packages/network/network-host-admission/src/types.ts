@@ -61,6 +61,16 @@ export interface Placeholder {
   /** Base64url DER SubjectPublicKeyInfo of the network's root. */
   readonly rootKey: string
   readonly since: number
+  /**
+   * The origin the network's root serves its control channel on, as the instance that placed the slot knew it;
+   * absent when that instance knew none.
+   */
+  readonly controlOrigin?: string
+  /**
+   * The root-signed decision that activated this slot or confirmed its join; the identity's enrollment credential.
+   * Absent while the slot waits on a join the root has not committed.
+   */
+  readonly admission?: SignedDecision
 }
 
 /** What the host holds about one OS account. */
@@ -96,6 +106,8 @@ export interface ReservationRecord {
   readonly reservation: HostReservation
   /** The free instances the same approval keeps running under the reserved account. */
   readonly exceptions: readonly FreeInstance[]
+  /** The origin the network's root serves its control channel on, as the reservation named it; the slot it activates carries it. */
+  readonly controlOrigin?: string
   readonly state: 'pending' | 'aborted' | 'activated'
   readonly createdAt: number
 }
@@ -174,6 +186,11 @@ export interface ReserveRequest {
   readonly canonicalHome: string
   /** The free instances the same approval keeps running under the account. */
   readonly freeExceptions: readonly FreeInstance[]
+  /**
+   * The origin the network's root serves its control channel on, as the reserving instance knows it;
+   * absent when that instance knows none. The host keeps it beside the reservation and the activated slot carries it.
+   */
+  readonly controlOrigin?: string
 }
 
 /**

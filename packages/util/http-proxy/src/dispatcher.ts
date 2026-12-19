@@ -11,6 +11,9 @@
  * the proxy in absolute form, `https:` targets are tunnelled through `CONNECT` and then spoken
  * over TLS with the origin's server name. WebSocket upgrades use CONNECT for both schemes. No
  * connection is pooled; upgraded sockets belong to callers (see the README's Known Limitations).
+ *
+ * Every transport here asks the outbound policy before it sends, and so does the one hand-off that
+ * sends through another dispatcher: a denied request is refused before any socket opens.
  * @module @deepseek-ai/dsh-http-proxy/dispatcher
  */
 
@@ -22,7 +25,14 @@ import { isIP } from 'node:net'
 import type { Socket } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { connect as tlsConnect } from 'node:tls'
-import { proxyForUrl, type ProxyPolicy } from './policy.ts'
+import {
+  admit,
+  httpOutboundRequest,
+  mergeGrantedHeaders,
+  mergeGrantedOptions,
+  type GrantedHeaders,
+} from './admit.ts'
+import { DIRECT_POLICY, proxyForUrl, type ProxyPolicy } from './policy.ts'
 
 /**
  * The symbol Node's own `fetch` and `WebSocket` read their dispatcher through, once per call. The
@@ -100,12 +110,20 @@ export interface ProxyRequestOptions {
   readonly agent?: HttpsAgent
   /** A caller's options for the TLS handshake of a tunnelled `https:` hop. */
   readonly tls?: TlsOptions
+  /**
+   * The address a direct hop connects to, when the caller resolved the URL's host itself. The hop
+   * opens its own connection to that address; the URL still names the `host` header and the TLS
+   * server name. Proxied hops ignore it: the proxy resolves the origin.
+   */
+  readonly pinnedTo?: { readonly address: string; readonly family: 4 | 6 }
 }
 
 /**
- * Send one request to `url` through the proxy at `proxyUrl`.
+ * Send one request to `url` through the proxy at `proxyUrl`, once the outbound policy allows it.
  *
- * The installed dispatcher and `dsh-web-fetch-http` share this HTTP response transport.
+ * The installed dispatcher and `dsh-web-fetch-http` share this HTTP response transport. The policy
+ * judges the origin the request is for, not the proxy that carries it; a denial rejects with the
+ * `OutboundDeniedError` before anything reaches the proxy.
  *
  * @param proxyUrl - the validated `http(s):` proxy URL the policy resolved.
  * @param url - the request target; `http:` is sent in absolute form, `https:` through CONNECT.
@@ -113,6 +131,12 @@ export interface ProxyRequestOptions {
  * @returns the final response and the handle that aborts the whole hop.
  */
 export function requestViaProxy(proxyUrl: string, url: URL, options: ProxyRequestOptions): Promise<ProxyHop> {
+  return admit(httpOutboundRequest(url, options.method),
+    granted => sendViaProxy(proxyUrl, url, mergeGrantedOptions(options, granted))) as Promise<ProxyHop>
+}
+
+/** The proxied hop itself: an absolute-form request for `http:`, CONNECT and TLS for `https:`. */
+function sendViaProxy(proxyUrl: string, url: URL, options: ProxyRequestOptions): Promise<ProxyHop> {
   const proxy = new URL(proxyUrl)
   if (url.protocol === 'http:') {
     return new Promise<ProxyHop>((resolve, reject) => {
@@ -192,23 +216,32 @@ const pools: Record<'http:' | 'https:', HttpAgent> = {
 }
 
 /**
- * Send one request directly to `url`, for a process whose global dispatcher this package owns but
- * whose policy leaves the URL direct and no displaced dispatcher can serve, and for every request
- * the process `fetch` routes straight to its origin.
+ * Send one request directly to `url`, once the outbound policy allows it, for a process whose
+ * global dispatcher this package owns but whose policy leaves the URL direct and no displaced
+ * dispatcher can serve, and for every request the process `fetch` routes straight to its origin.
  *
  * @param url - the request target.
- * @param options - method, headers, body, and abort signal.
+ * @param options - method, headers, body, and abort signal; `pinnedTo` names the address to connect to.
  * @returns the response and the handle that aborts the hop.
  */
 export function requestDirect(url: URL, options: ProxyRequestOptions): Promise<ProxyHop> {
+  return admit(httpOutboundRequest(url, options.method),
+    granted => sendDirect(url, mergeGrantedOptions(options, granted))) as Promise<ProxyHop>
+}
+
+/** The direct hop itself: one keep-alive pooled request, or a connection of its own when pinned to an address. */
+function sendDirect(url: URL, options: ProxyRequestOptions): Promise<ProxyHop> {
+  const pinned = options.pinnedTo
   return new Promise<ProxyHop>((resolve, reject) => {
     const base = {
       protocol: url.protocol,
-      hostname: stripBrackets(url.hostname),
+      hostname: pinned === undefined ? stripBrackets(url.hostname) : pinned.address,
+      ...(pinned === undefined ? {} : { family: pinned.family }),
       port: url.port === '' ? undefined : url.port,
       path: `${url.pathname}${url.search}`,
       method: options.method,
-      agent: options.agent ?? pools[url.protocol === 'https:' ? 'https:' : 'http:'],
+      // A pinned hop opens its own connection: a pooled one may belong to an earlier resolution of the same name.
+      agent: pinned === undefined ? options.agent ?? pools[url.protocol === 'https:' ? 'https:' : 'http:'] : false,
       headers: { ...foldHeaders(options.headers), host: url.host },
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     }
@@ -226,6 +259,9 @@ export function requestDirect(url: URL, options: ProxyRequestOptions): Promise<P
  * {@link proxyForUrl} every caller consults: a proxied URL takes the native tunnel, a direct URL
  * goes to the dispatcher this one displaced — or, when there was none, to {@link requestDirect} —
  * so a URL never changes route between the answer and the hop.
+ *
+ * The outbound policy judges every route: the transports ask it themselves, and a direct URL handed
+ * to the displaced dispatcher is judged here, since no transport of this package sends it.
  */
 export class ProxyDispatcher implements Dispatcher {
   /** The dispatcher direct URLs are handed to, for the install that layered this one on top. */
@@ -244,16 +280,14 @@ export class ProxyDispatcher implements Dispatcher {
   }
 
   dispatch(options: DispatchOptions, handlers: DispatchHandlers): boolean {
-    let url: URL
-    try {
-      url = new URL(options.path, options.origin)
-    } catch (error: unknown) {
-      queueMicrotask(() => { handlers.onError(toError(error)) })
-      return false
-    }
+    const url = dispatchTarget(options, handlers)
+    if (url === undefined) return false
     const proxy = proxyForUrl(this.#policy, url)
     const delegate = this.delegate
-    if (proxy === undefined && delegate !== undefined) return delegate.dispatch(options, handlers)
+    if (proxy === undefined && delegate !== undefined) {
+      return settleDispatch(admit(httpOutboundRequest(url, options.method), granted =>
+        delegate.dispatch(mergeGrantedOptions(options, granted), handlers)), handlers)
+    }
     if (options.upgrade !== undefined) {
       void this.#serveUpgrade(proxy, url, options, handlers)
       return false
@@ -364,15 +398,97 @@ export class ProxyDispatcher implements Dispatcher {
   }
 }
 
+/**
+ * The dispatcher standing behind the symbol while an outbound policy is set and no proxy
+ * dispatcher is installed, so a `WebSocket` upgrade — or a caller reaching Node's own `fetch` —
+ * cannot leave ungated because no proxy is configured. Every dispatch is judged first: a denial
+ * reaches the caller's handlers as the policy's error and nothing is dispatched; an allow hands the
+ * dispatch, carrying the granted headers, to the dispatcher that was in place, or to the native
+ * direct transport when there was none.
+ */
+export class PolicyDispatcher implements Dispatcher {
+  /** The dispatcher this one displaced, for the clear that takes this layer away again. */
+  readonly delegate: Dispatcher | undefined
+  readonly #target: Dispatcher
+
+  /**
+   * @param delegate - the dispatcher that was in place; `undefined` when there was none.
+   */
+  constructor(delegate: Dispatcher | undefined) {
+    this.delegate = delegate
+    this.#target = delegate ?? new ProxyDispatcher(DIRECT_POLICY, undefined)
+  }
+
+  /** Judge one dispatch against the outbound policy before anything is dispatched. */
+  dispatch(options: DispatchOptions, handlers: DispatchHandlers): boolean {
+    const url = dispatchTarget(options, handlers)
+    if (url === undefined) return false
+    const judged = admit(httpOutboundRequest(url, options.method), granted =>
+      this.#target.dispatch(mergeGrantedOptions(options, granted), handlers))
+    return settleDispatch(judged, handlers)
+  }
+
+  /** Resolve once the dispatcher below settled everything dispatched through this layer. */
+  close(): Promise<void> {
+    return this.#target.close()
+  }
+
+  /** Abort everything the dispatcher below has in flight. */
+  destroy(): void {
+    this.#target.destroy()
+  }
+}
+
+/**
+ * The URL one dispatch targets. A target that is not a URL reaches the caller as an error, and
+ * the dispatch has none.
+ * @param options - the dispatch whose target is resolved.
+ * @param handlers - the callbacks an invalid target is reported to.
+ * @returns the target URL, or `undefined` once the error was reported.
+ */
+function dispatchTarget(options: DispatchOptions, handlers: DispatchHandlers): URL | undefined {
+  try {
+    return new URL(options.path, options.origin)
+  } catch (error: unknown) {
+    queueMicrotask(() => { handlers.onError(toError(error)) })
+    return undefined
+  }
+}
+
+/**
+ * The answer a dispatch gives its caller once the outbound policy has judged it. A dispatch the
+ * policy still holds settles later: a refusal is reported to the handlers exactly once.
+ * @param judged - what the dispatch returned at once, or its promise while a policy is asked.
+ * @param handlers - the callbacks a refusal is reported to.
+ * @returns the dispatch's own answer when it ran at once, otherwise `false`: its callbacks follow.
+ */
+function settleDispatch(judged: boolean | Promise<boolean>, handlers: DispatchHandlers): boolean {
+  if (typeof judged === 'boolean') return judged
+  void judged.catch((error: unknown) => { handlers.onError(toError(error)) })
+  return false
+}
+
 interface UpgradeHop {
   readonly status: number
   readonly rawHeaders: Buffer[]
   readonly socket: Duplex
 }
 
-/** Own every connection until the HTTP upgrade succeeds; the recipient then owns the socket. */
+/** Own every connection until the HTTP upgrade succeeds, once the outbound policy allows it; the recipient then owns the socket. */
 function requestUpgrade(proxyUrl: string | undefined, url: URL, options: DispatchOptions, signal: AbortSignal): Promise<UpgradeHop> {
+  return admit(httpOutboundRequest(url, options.method), granted => upgrade(proxyUrl, url, options, granted, signal)) as Promise<UpgradeHop>
+}
+
+/** The upgrade itself: CONNECT when a proxy carries it, then the HTTP upgrade request over the connection. */
+function upgrade(
+  proxyUrl: string | undefined,
+  url: URL,
+  options: DispatchOptions,
+  granted: GrantedHeaders,
+  signal: AbortSignal,
+): Promise<UpgradeHop> {
   return new Promise<UpgradeHop>((resolve, reject) => {
+    const headers = mergeGrantedHeaders(options.headers, granted)
     let settled = false
     let request: ClientRequest | undefined
     let connect: ClientRequest | undefined
@@ -399,7 +515,7 @@ function requestUpgrade(proxyUrl: string | undefined, url: URL, options: Dispatc
         hostname: stripBrackets(url.hostname), port: effectivePort(url),
         path: `${url.pathname}${url.search}`, method: options.method,
         signal,
-        headers: { ...foldHeaders(options.headers), host: url.host, connection: 'Upgrade', upgrade: String(options.upgrade) },
+        headers: { ...foldHeaders(headers), host: url.host, connection: 'Upgrade', upgrade: String(options.upgrade) },
       }
       // A custom connection must omit `agent`: `agent: false` discards the CONNECT socket.
       request = socket !== undefined

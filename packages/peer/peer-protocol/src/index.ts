@@ -36,6 +36,25 @@ export {
   validatePeerInvite,
 } from './payload.ts'
 export {
+  type IdentityKey,
+  ensureIdentityKey,
+  identityKeyPath,
+  mintIdentityKey,
+  readIdentityKey,
+} from './identity-key.ts'
+export {
+  PEER_LINK_CONSENT_TTL_MS,
+  acceptPeerLink,
+  closePeerLink,
+  consentToPeerLink,
+  newPeerLinkId,
+  parsePeerLink,
+  peerLinkMessage,
+  peerLinkOpen,
+  verifyPeerLinkConsent,
+} from './link.ts'
+export { PEER_USE_METHODS, isPeerUseMethod, peerUseResource, type PeerUseMethod, type PeerUseResource } from './use.ts'
+export {
   type InstanceIdentity,
   ensureInstanceIdentity,
   instanceIdentityPath,

@@ -1,12 +1,13 @@
 /** Durable settlement-ledger types for the initiator-side peer outbox. */
 
-/** Closed reason families that end one ledger entry's watch. */
+/** Closed reason families that end one ledger entry's watch; `GOVERNANCE_REFUSED` names a read the home's link or root refused. */
 export type PeerOutboxFailure =
   | 'TARGET_UNREACHABLE'
   | 'TARGET_RECORD_NOT_FOUND'
   | 'SESSION_DROPPED'
   | 'OWNER_SESSION_NOT_LIVE'
   | 'READ_FAILED'
+  | 'GOVERNANCE_REFUSED'
 
 /** Lifecycle of one ledger entry. */
 export type PeerOutboxState = 'watching' | 'settled' | 'failed'

@@ -1,5 +1,5 @@
 /** Projection upserts shared by the command reducer and the decision fold; every projection derives from the records alone. */
-import type { Admission, DecisionDelta, HostBinding, NetworkNode, NetworkRule, ParentEdge, NetworkState } from './types.ts'
+import type { Admission, DecisionDelta, HostBinding, NetworkNode, NetworkPeerLink, NetworkRule, ParentEdge, NetworkState } from './types.ts'
 
 /** Replace the record `same` accepts, or append; the input is never mutated. */
 function upsert<T>(items: readonly T[], item: T, same: (item: T) => boolean): readonly T[] {
@@ -26,6 +26,10 @@ export function withHost(state: NetworkState, host: HostBinding): NetworkState {
   return { ...state, hosts: upsert(state.hosts, host, candidate => candidate.hostAccountId === host.hostAccountId) }
 }
 
+export function withPeerLink(state: NetworkState, link: NetworkPeerLink): NetworkState {
+  return { ...state, peerLinks: upsert(state.peerLinks, link, candidate => candidate.linkId === link.linkId) }
+}
+
 export function closed(admission: Admission, revision: number): Admission {
   return { ...admission, closedRevision: revision }
 }
@@ -46,6 +50,8 @@ export function projectDelta(state: NetworkState, delta: DecisionDelta): Network
     case 'rule.revoked': return withRule(state, delta.rule)
     case 'edge.ended': return delta.admissions.reduce((current, admission) => withAdmission(current, admission), withEdge(state, delta.edge))
     case 'host.bound': return withHost(state, delta.host)
+    case 'peerLink.opened':
+    case 'peerLink.closed': return withPeerLink(state, delta.link)
     case 'op.aborted': return state
     default: {
       const nodes = delta.nodes.reduce((current, node) => withNode(current, node), state)

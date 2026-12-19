@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { Readable } from 'node:stream'
-import { AddressInfo } from 'node:net'
+import { AddressInfo } from 'net'
 import { Context } from '@deepseek-ai/cordis'
+import { OutboundDeniedError, setOutboundPolicy } from '@deepseek-ai/dsh-http-proxy'
 import WebRuntime, { WebError } from '@deepseek-ai/dsh-web'
 import { HttpFetchProvider, LOCAL_FETCH_PROVIDER_ID } from '@deepseek-ai/dsh-web-fetch-http'
 import type { HttpFetchLimits } from '@deepseek-ai/dsh-web-fetch-http'
@@ -19,7 +21,7 @@ const limits: HttpFetchLimits = {
 }
 
 type RequestStub = {
-  once: (event: 'error', listener: (error: Error) => void) => RequestStub
+  once: (event: string, listener: (value: unknown) => void) => RequestStub
   end: () => void
 }
 type RequestCallback = (response: IncomingMessage) => void
@@ -52,6 +54,14 @@ let base: string
 let port: number
 let handler: Handler
 
+/** The two builtins' CommonJS exports: the `request` property is what an ESM live binding follows after a sync. */
+const builtin = createRequire(import.meta.url) as {
+  (id: 'node:http'): typeof import('node:http')
+  (id: 'node:https'): typeof import('node:https')
+}
+const nativeHttpRequest = builtin('node:http').request
+const nativeHttpsRequest = builtin('node:https').request
+
 beforeEach(async () => {
   vi.clearAllMocks()
   handler = (_req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('default') }
@@ -80,6 +90,18 @@ function provider(overrides: Partial<HttpFetchLimits> = {}): HttpFetchProvider {
       })
     },
   })
+}
+
+/** A request stub that hands `response` to the transport's `response` listener, as Node does once the status line arrived. */
+function answeringWith(response: unknown): RequestStub {
+  const stub: RequestStub = {
+    once: vi.fn((event: string, listener: (value: unknown) => void) => {
+      if (event === 'response') listener(response)
+      return stub
+    }),
+    end: vi.fn(),
+  }
+  return stub
 }
 
 describe('policy helpers', () => {
@@ -231,85 +253,133 @@ describe('HttpFetchProvider success', () => {
     expect(result.body).toEqual({ kind: 'text', content: 'ipv6' })
   })
 
-  it('uses the direct HTTP transport and converts response headers and body', async () => {
-    const request = { once: vi.fn(), end: vi.fn() }
-    const response = Object.assign(Readable.from([new Uint8Array([100, 105, 114, 101, 99, 116])]), {
-      statusCode: 200,
-      headers: { 'content-type': 'text/plain', 'x-test': ['one', 'two'], 'x-empty': undefined },
+  describe('the built-in direct transport', () => {
+    // The suite-wide setup loads the gated transport before this file's module mocks exist: its
+    // live bindings follow the builtins' CommonJS exports, which are swapped for these cases only.
+    beforeEach(() => {
+      builtin('node:http').request = httpRequestMock as unknown as typeof nativeHttpRequest
+      builtin('node:https').request = httpsRequestMock as unknown as typeof nativeHttpsRequest
+      syncBuiltinESMExports()
     })
-    httpRequestMock.mockImplementationOnce((_options, onResponse) => {
-      onResponse(response as unknown as IncomingMessage)
-      return request
-    })
-    const direct = new HttpFetchProvider(limits, {
-      resolveHostname: async () => [{ address: '93.184.216.34', family: 4 }],
-    })
-    const result = await direct.fetch({ url: 'http://public.test/' })
-    expect(result.body).toEqual({ kind: 'text', content: 'direct' })
-    expect(httpRequestMock).toHaveBeenCalledOnce()
-    expect(request.once).toHaveBeenCalledWith('error', expect.any(Function))
-    expect(request.end).toHaveBeenCalledOnce()
-  })
 
-  it('uses the direct HTTPS transport and resumes a no-body response', async () => {
-    const request = { once: vi.fn(), end: vi.fn() }
-    const response = Object.assign(Readable.from([]), {
-      statusCode: 204,
-      headers: { 'content-type': 'text/plain' },
+    afterEach(() => {
+      builtin('node:http').request = nativeHttpRequest
+      builtin('node:https').request = nativeHttpsRequest
+      syncBuiltinESMExports()
     })
-    httpsRequestMock.mockImplementationOnce((_options, onResponse) => {
-      onResponse(response as unknown as IncomingMessage)
-      return request
-    })
-    const direct = new HttpFetchProvider(limits, {
-      resolveHostname: async () => [{ address: '93.184.216.34', family: 4 }],
-    })
-    const result = await direct.fetch({ url: 'https://public.test/' })
-    expect(result.body).toEqual({ kind: 'text', content: '' })
-    expect(httpsRequestMock).toHaveBeenCalledOnce()
-    expect(httpsRequestMock.mock.calls[0]?.[0]).toMatchObject({ servername: 'public.test' })
-    expect(request.end).toHaveBeenCalledOnce()
-  })
 
-  it('omits SNI for an HTTPS IPv4 literal', async () => {
-    const request = { once: vi.fn(), end: vi.fn() }
-    const response = Object.assign(Readable.from([]), {
-      statusCode: 204,
-      headers: { 'content-type': 'text/plain' },
+    it('uses the direct HTTP transport and converts response headers and body', async () => {
+      const response = Object.assign(Readable.from([new Uint8Array([100, 105, 114, 101, 99, 116])]), {
+        statusCode: 200,
+        headers: { 'content-type': 'text/plain', 'x-test': ['one', 'two'], 'x-empty': undefined },
+      })
+      const request = answeringWith(response)
+      httpRequestMock.mockImplementationOnce(() => request)
+      const direct = new HttpFetchProvider(limits, {
+        resolveHostname: async () => [{ address: '93.184.216.34', family: 4 }],
+      })
+      const result = await direct.fetch({ url: 'http://public.test/' })
+      expect(result.body).toEqual({ kind: 'text', content: 'direct' })
+      expect(httpRequestMock).toHaveBeenCalledOnce()
+      expect(request.once).toHaveBeenCalledWith('error', expect.any(Function))
+      expect(request.end).toHaveBeenCalledOnce()
     })
-    httpsRequestMock.mockImplementationOnce((_options, onResponse) => {
-      onResponse(response as unknown as IncomingMessage)
-      return request
-    })
-    const direct = new HttpFetchProvider(limits)
-    const result = await direct.fetch({ url: 'https://93.184.216.34/' })
-    expect(result.body).toEqual({ kind: 'text', content: '' })
-    expect(httpsRequestMock.mock.calls[0]?.[0]).toMatchObject({ servername: undefined })
-  })
 
-  it('translates malformed direct responses and destroys their streams', async () => {
-    const request = { once: vi.fn(), end: vi.fn() }
-    const destroy = vi.fn()
-    const response = { statusCode: undefined, headers: {}, destroy } as unknown as IncomingMessage
-    httpRequestMock.mockImplementationOnce((_options, onResponse) => {
-      onResponse(response)
-      return request
+    it('uses the direct HTTPS transport and resumes a no-body response', async () => {
+      const response = Object.assign(Readable.from([]), {
+        statusCode: 204,
+        headers: { 'content-type': 'text/plain' },
+      })
+      const request = answeringWith(response)
+      httpsRequestMock.mockImplementationOnce(() => request)
+      const direct = new HttpFetchProvider(limits, {
+        resolveHostname: async () => [{ address: '93.184.216.34', family: 4 }],
+      })
+      const result = await direct.fetch({ url: 'https://public.test/' })
+      expect(result.body).toEqual({ kind: 'text', content: '' })
+      expect(httpsRequestMock).toHaveBeenCalledOnce()
+      expect(httpsRequestMock.mock.calls[0]?.[0]).toMatchObject({ servername: 'public.test' })
+      expect(request.end).toHaveBeenCalledOnce()
     })
-    const direct = new HttpFetchProvider(limits, {
-      resolveHostname: async () => [{ address: '93.184.216.34', family: 4 }],
-    })
-    await expect(direct.fetch({ url: 'http://public.test/' }))
-      .rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_ERROR' }))
-    expect(destroy).toHaveBeenCalledOnce()
-  })
 
-  it('translates a direct request construction failure', async () => {
-    httpRequestMock.mockImplementationOnce(() => { throw 'invalid request options' })
-    const direct = new HttpFetchProvider(limits, {
-      resolveHostname: async () => [{ address: '93.184.216.34', family: 4 }],
+    it('omits SNI for an HTTPS IPv4 literal', async () => {
+      const response = Object.assign(Readable.from([]), {
+        statusCode: 204,
+        headers: { 'content-type': 'text/plain' },
+      })
+      const request = answeringWith(response)
+      httpsRequestMock.mockImplementationOnce(() => request)
+      const direct = new HttpFetchProvider(limits)
+      const result = await direct.fetch({ url: 'https://93.184.216.34/' })
+      expect(result.body).toEqual({ kind: 'text', content: '' })
+      expect(httpsRequestMock.mock.calls[0]?.[0]).toMatchObject({ servername: undefined })
     })
-    await expect(direct.fetch({ url: 'http://public.test/' }))
-      .rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_ERROR' }))
+
+    it('translates malformed direct responses and destroys their streams', async () => {
+      const destroy = vi.fn()
+      const response = { statusCode: undefined, headers: {}, destroy } as unknown as IncomingMessage
+      httpRequestMock.mockImplementationOnce(() => answeringWith(response))
+      const direct = new HttpFetchProvider(limits, {
+        resolveHostname: async () => [{ address: '93.184.216.34', family: 4 }],
+      })
+      await expect(direct.fetch({ url: 'http://public.test/' }))
+        .rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_ERROR' }))
+      expect(destroy).toHaveBeenCalledOnce()
+    })
+
+    it('translates a direct request construction failure', async () => {
+      httpRequestMock.mockImplementationOnce(() => { throw 'invalid request options' })
+      const direct = new HttpFetchProvider(limits, {
+        resolveHostname: async () => [{ address: '93.184.216.34', family: 4 }],
+      })
+      await expect(direct.fetch({ url: 'http://public.test/' }))
+        .rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_ERROR' }))
+    })
+
+    describe('under an outbound policy', () => {
+      const direct = (): HttpFetchProvider => new HttpFetchProvider(limits, {
+        resolveHostname: async () => [{ address: '93.184.216.34', family: 4 }],
+      })
+
+      it('refuses a direct hop the policy denies before it connects', async () => {
+        const restore = setOutboundPolicy({
+          decide: async () => ({ kind: 'deny', reason: 'NO_PERMIT', detail: 'no rest.call permit for this destination' }),
+        })
+        try {
+          const failure = await direct().fetch({ url: 'http://public.test/' }).catch((error: unknown) => error)
+          expect(failure).toMatchObject({
+            name: 'WebError',
+            code: 'WEB_PROVIDER_ERROR',
+            cause: expect.objectContaining({ name: 'OutboundDeniedError', reason: 'NO_PERMIT' }) as OutboundDeniedError,
+          })
+        } finally {
+          restore()
+        }
+        expect(httpRequestMock).not.toHaveBeenCalled()
+        expect(httpsRequestMock).not.toHaveBeenCalled()
+      })
+
+      it('sends a direct hop the policy allows, pinned and carrying the granted headers', async () => {
+        const response = Object.assign(Readable.from([new TextEncoder().encode('direct')]), {
+          statusCode: 200,
+          headers: { 'content-type': 'text/plain' },
+        })
+        httpRequestMock.mockImplementationOnce(() => answeringWith(response))
+        const restore = setOutboundPolicy({ decide: async () => ({ kind: 'allow', headers: { 'x-permit': 'granted' } }) })
+        try {
+          const result = await direct().fetch({ url: 'http://public.test/' })
+          expect(result.body.content).toBe('direct')
+        } finally {
+          restore()
+        }
+        expect(httpRequestMock.mock.calls[0]?.[0]).toMatchObject({
+          hostname: '93.184.216.34',
+          family: 4,
+          agent: false,
+          headers: { host: 'public.test', 'user-agent': 'test-agent/1.0', accept: expect.any(String) as string, 'x-permit': 'granted' },
+        })
+      })
+    })
   })
 })
 

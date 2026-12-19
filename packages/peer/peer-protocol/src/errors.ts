@@ -27,6 +27,12 @@ export type PeerErrorReason =
   | 'SESSION_NOT_FOUND'
   | 'SESSION_BUSY'
   | 'PIN_MISMATCH'
+  | 'LINK_REQUIRED'
+  | 'PEER_LINK_REQUIRED'
+  | 'PEER_LINK_CLOSED'
+  | 'PEER_LINK_OPEN'
+  | 'GOVERNANCE_DENIED'
+  | 'AUTHORITY_UNAVAILABLE'
 
 /** One carrier-level peer failure with a closed reason and no secret material. */
 export class PeerError extends Error {

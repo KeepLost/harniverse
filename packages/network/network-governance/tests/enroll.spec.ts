@@ -55,6 +55,9 @@ const REFUSAL: SlotRefusal = { reason: 'DENIED', detail: 'a scripted refusal', r
 /** The message of every scripted wire failure. */
 const OFFLINE = 'the connection was reset'
 
+/** The origin a network's root serves its control channel on, as the authoring instance knows it. */
+const CONTROL_ORIGIN = 'https://root.example:8443'
+
 /** An in-memory host: every call in order, what each call took, and the calls a script fails. */
 function fakeSlot(failures: Partial<Record<SlotCall, Failure>> = {}, calls: string[] = []) {
   const requests: ReserveRequest[] = []
@@ -299,6 +302,22 @@ describe('a birth', () => {
     expect(host.activated[0]?.[1]).toBe(record)
   })
 
+  it('hands the root\'s control origin to the host with the reservation, unchanged, and keeps it out of the command', async () => {
+    const withOrigin = birth({ controlOrigin: CONTROL_ORIGIN })
+    const authority = fakeRoot(withOrigin.base, withOrigin.root)
+    const host = fakeSlot()
+    expect(await enrollBirth(authority.port, host.slot, withOrigin.plan)).toMatchObject({ kind: 'born' })
+    // The host learns the origin exactly as the plan named it; nothing that reaches the root carries it.
+    expect(sole(host.requests).controlOrigin).toBe(CONTROL_ORIGIN)
+    expect(sole(authority.envelopes).command).not.toHaveProperty('controlOrigin')
+    expect(JSON.stringify(sole(authority.envelopes))).not.toContain(CONTROL_ORIGIN)
+    const bare = birth()
+    const bareHost = fakeSlot()
+    expect(await enrollBirth(fakeRoot(bare.base, bare.root).port, bareHost.slot, bare.plan)).toMatchObject({ kind: 'born' })
+    // A plan that carries no origin leaves the member out: the host is told nothing about one.
+    expect(Object.keys(sole(bareHost.requests))).not.toContain('controlOrigin')
+  })
+
   it('activates the slot on a replayed answer as well', async () => {
     const { root, base, plan } = birth()
     const calls: string[] = []
@@ -515,6 +534,23 @@ describe('a join', () => {
     })
     expect(host.confirmed).toEqual([record])
     expect(host.confirmed[0]).toBe(record)
+  })
+
+  it('hands the root\'s control origin to the host with the placed slot, unchanged, and keeps it out of the command', async () => {
+    const withOrigin = aJoin()
+    const plan: JoinPlan = { ...withOrigin.plan, controlOrigin: CONTROL_ORIGIN }
+    const authority = fakeRoot(withOrigin.base, withOrigin.root)
+    const host = fakeSlot()
+    expect(await enrollJoin(authority.port, host.slot, plan)).toMatchObject({ kind: 'joined' })
+    // The host learns the origin exactly as the plan named it; nothing that reaches the root carries it.
+    expect(sole(host.joins)?.placeholder.controlOrigin).toBe(CONTROL_ORIGIN)
+    expect(sole(authority.envelopes).command).not.toHaveProperty('controlOrigin')
+    expect(JSON.stringify(sole(authority.envelopes))).not.toContain(CONTROL_ORIGIN)
+    const bare = aJoin()
+    const bareHost = fakeSlot()
+    expect(await enrollJoin(fakeRoot(bare.base, bare.root).port, bareHost.slot, bare.plan)).toMatchObject({ kind: 'joined' })
+    // A plan that carries no origin leaves the member out: the host is told nothing about one.
+    expect(Object.keys(sole(bareHost.joins)?.placeholder ?? {})).not.toContain('controlOrigin')
   })
 
   it('lets the joining identity sign once it is registered, with the parent consenting', async () => {

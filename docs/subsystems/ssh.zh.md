@@ -55,6 +55,8 @@ interface RemoteHostProgress {
 
 受信任的同进程 Consumer 无需浏览器代理即可触达已连接的主机:`ctx.remoteHosts.origin(id)` 是活跃转发的回环 origin,`ctx.remoteHosts.grant(id, input)` 经与协调器自身授权相同的已验证 Node 脚本在运行时上再引导一条 API 客户端 Grant——[远程 peer 配对服务](peer.md)正是经这条通道让它的 home 在彼端成为 peer。协调器记住它引导的每一条 Grant,因此 `revoke` 在忘记自身授权的同时忘记它们;运行时的 `revokeGrant` 同时接受 `remote-host-<uuid>` 与 `peer-<uuid>` 两类名称。`ctx.remoteHosts.createChild(id, input)` 是通向[实例网络](network.md#enrollment)的显式出生路径；升级、`connect` 与 Grant 引导都不会创建网络边。
 
+协调器经 SSH 转发递给彼端实例的 API 调用,按其来源实例的出站流量裁决,绝不按回环流量裁决:每个被转发的请求都在一个指明最终实例及其所载动作的出站作用域中运行,因此带有出站策略的 home 会就每个请求询问该策略;若该 home 受网络治理,则把策略取得的许可放在 `x-dsh-network-permit` 中。接收侧经其网关审查器读取同一作用域:在受管实例上,协调器 Grant 只有携带有效许可才能到达业务端点,且该许可随该次调用消费;远程运行时自身的控制端点、网络治理与 peer 配对不在其列。`remoteRuntime.status` 报告运行时最终确定的实例 id,转发即归属于它。
+
 ## 连接 API
 
 ```ts type-equiv
@@ -365,7 +367,7 @@ Remote control provider. Browser and SSH connections never own its decrypted lif
 assertUnlocked(): void
 ```
 
-Source: [`packages/ssh/remote-runtime/src/index.ts:64`](../../packages/ssh/remote-runtime/src/index.ts)
+Source: [`packages/ssh/remote-runtime/src/index.ts:65`](../../packages/ssh/remote-runtime/src/index.ts)
 
 <a id="ctxssh--sshconnection"></a>
 
@@ -417,7 +419,7 @@ Emitted once per starvation episode when no owner RPC arrived within the configu
 'remote-runtime/ownerless'(): void
 ```
 
-Source: [`packages/ssh/remote-runtime/src/index.ts:44`](../../packages/ssh/remote-runtime/src/index.ts)
+Source: [`packages/ssh/remote-runtime/src/index.ts:45`](../../packages/ssh/remote-runtime/src/index.ts)
 
 <a id="remote-runtimeshutdown--emit"></a>
 
@@ -433,5 +435,5 @@ Emitted after an authorized owner asked the runtime to stop.
 'remote-runtime/shutdown'(): void
 ```
 
-Source: [`packages/ssh/remote-runtime/src/index.ts:49`](../../packages/ssh/remote-runtime/src/index.ts)
+Source: [`packages/ssh/remote-runtime/src/index.ts:50`](../../packages/ssh/remote-runtime/src/index.ts)
 <!-- END GENERATED cordis-surface -->

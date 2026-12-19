@@ -1,0 +1,177 @@
+/**
+ * The outbound policy of a governed home: what leaves the process needs the root's permit, except what is local, what
+ * the owner's own execution policy decides, and the control channel through which a node reaches its root.
+ * @module @deepseek-ai/dsh-network-gate/outbound
+ */
+
+import type { Context } from '@deepseek-ai/cordis'
+import type { OutboundDecision, OutboundPolicy, OutboundRequest, OutboundScope } from '@deepseek-ai/dsh-http-proxy'
+import type { NetworkAuthority } from '@deepseek-ai/dsh-network-authority'
+import { NetworkError, normalizeOrigin, type CanonicalValue, type NetworkNodeId, type NetworkRejection, type ScopeTarget } from '@deepseek-ai/dsh-network-governance'
+import { isLoopbackHost } from './loopback.ts'
+import { askToken, expectationOf, PERMIT_HEADER, selfOf } from './permit.ts'
+
+/**
+ * The routes of the root a node's control channel dials: the Grant's challenge and token exchanges, the enrollment
+ * route, and the governance RPCs.
+ */
+const CONTROL_PATHS: ReadonlySet<string> = new Set([
+  '/auth/challenge',
+  '/auth/token',
+  '/network/control-enroll',
+  '/api/network/authorize',
+  '/api/network/apply',
+  '/api/network/changes',
+  '/api/network/ack',
+  '/api/network/operation',
+])
+
+const ALLOW: OutboundDecision = { kind: 'allow' }
+
+type Forward = OutboundScope['forward']
+type HttpRequest = Extract<OutboundRequest, { readonly kind: 'http' }>
+type DialRequest = Extract<OutboundRequest, { readonly kind: 'dial' }>
+
+/** One request as a `rest.call` authorization names it: the objects it touches, the resource it binds, and the node that executes it. */
+interface Call {
+  readonly targets: readonly ScopeTarget[]
+  readonly resource: CanonicalValue
+  readonly executorId: NetworkNodeId
+}
+
+/**
+ * Build the outbound policy of the home `ctx` serves. Every request reads the mounted authority at call time; a home
+ * bound to no network sends everything untouched.
+ * @param ctx - owning Cordis Context, where the network authority is an optional service.
+ * @returns the policy every send asks while the plugin is mounted.
+ */
+export function createOutboundPolicy(ctx: Context): OutboundPolicy {
+  return { decide: request => judge(ctx, request) }
+}
+
+/**
+ * Judge one outbound request for a governed home.
+ * The control channel to the root passes first. A run on behalf of a remote instance has no egress. Loopback that is
+ * not a forward is this host. The root's own egress is the owner's to decide. Everything else is a `rest.call` this
+ * instance asks the root for: the token is spent in the same call, or, for a forward, rides the request as its permit
+ * header for the receiving instance to spend.
+ * @param ctx - owning Cordis Context, where the network authority is an optional service.
+ * @param request - the request about to be sent.
+ * @returns the decision; a refusal carries the network reason.
+ * @throws any failure of the authority that is not one of its own refusals.
+ */
+async function judge(ctx: Context, request: OutboundRequest): Promise<OutboundDecision> {
+  const authority = ctx.get('networkAuthority')
+  if (authority === undefined || !authority.governed || isControlChannel(authority, request)) return ALLOW
+  if (request.scope?.origin !== undefined) return denied('DENIED', 'a run on behalf of a remote instance has no egress of its own')
+  const forward = request.scope?.forward
+  const local = request.kind === 'http'
+    ? forward === undefined && (isLoopbackHost(request.url.hostname) || authority.isRoot)
+    : isLoopbackHost(request.host)
+  if (local) return ALLOW
+  const self = selfOf(authority)
+  let call: Call
+  if (request.kind === 'http') {
+    const origin = endpointOf(request.url)
+    if (origin === undefined) return denied('INVALID_COMMAND', 'an endpoint is a bare http or https origin')
+    call = httpCall(request, forward, self, origin)
+  } else {
+    call = dialCall(request, forward, self)
+  }
+  const answer = await askToken(authority, { actorId: self, action: 'rest.call', targets: call.targets, resource: call.resource, approvals: [] }, call.executorId)
+  if (answer.kind === 'rejected') return denied(answer.rejection.reason, answer.rejection.detail)
+  if (forward !== undefined) return { kind: 'allow', headers: { [PERMIT_HEADER]: JSON.stringify(answer.token) } }
+  try {
+    await authority.consume(answer.token, { expected: expectationOf({ actorId: self, action: 'rest.call', resource: call.resource }, self) }, () => Promise.resolve(true))
+  } catch (error) {
+    // The authority reports a refused token as a NetworkError; any other failure belongs to the ledger and propagates.
+    if (!(error instanceof NetworkError)) throw error
+    return denied(error.reason, error.detail)
+  }
+  return ALLOW
+}
+
+/**
+ * Whether a request is the control channel through which this node reaches its root: one of the governance routes,
+ * addressed to the network's control origin. The channel is how a node asks the root for anything, so it cannot
+ * itself wait for a permit; the root's own gates judge every call it carries.
+ * @param authority - the authority of a governed home.
+ * @param request - the request about to be sent.
+ * @returns whether the request is the authority's own traffic.
+ */
+function isControlChannel(authority: NetworkAuthority, request: OutboundRequest): boolean {
+  if (request.kind !== 'http') return false
+  const control = authority.view().controlOrigin
+  return control !== undefined && CONTROL_PATHS.has(request.url.pathname) && endpointOf(request.url) === control
+}
+
+/**
+ * The network endpoint a URL names. `ws:` and `wss:` name the origin their HTTP(S) upgrade rides; any other scheme
+ * than HTTP and HTTPS names none.
+ * @param url - the request target.
+ * @returns the normalized origin, or `undefined` for a URL that is no HTTP(S) destination.
+ */
+function endpointOf(url: URL): string | undefined {
+  const scheme = url.protocol === 'ws:' ? 'http:' : url.protocol === 'wss:' ? 'https:' : url.protocol
+  if (scheme !== 'http:' && scheme !== 'https:') return undefined
+  return normalizeOrigin(`${scheme}//${url.host}`)
+}
+
+/**
+ * Describe one HTTP request as the `rest.call` it needs.
+ * A forward names the instance behind it as the executor and binds the action it carries; its own egress binds the
+ * origin, the method, and the path. A forward to a runtime with no instance id names no node, and the root refuses it.
+ * @param request - the request about to be sent.
+ * @param forward - the forward the request is made for, when it is one.
+ * @param self - this instance's node id.
+ * @param origin - the normalized origin the request targets.
+ * @returns the objects the call touches, the resource it binds, and its executor.
+ */
+function httpCall(request: HttpRequest, forward: Forward, self: NetworkNodeId, origin: string): Call {
+  const method = request.method.toUpperCase()
+  const path = request.url.pathname
+  const nodes: ScopeTarget[] = forward !== undefined && forward.instanceId !== ''
+    ? [{ kind: 'node', id: forward.instanceId as NetworkNodeId }]
+    : []
+  return {
+    targets: [{ kind: 'endpoint', id: origin, method, path }, ...nodes],
+    resource: forward === undefined
+      ? { via: 'http', origin, method, path }
+      : { via: 'ssh-forward', instanceId: forward.instanceId, action: forward.action },
+    executorId: forward === undefined ? self : forward.instanceId as NetworkNodeId,
+  }
+}
+
+/**
+ * Describe one dial as the `rest.call` it needs: the bare endpoint origin, with its default port only when the port
+ * is not that scheme's default.
+ * @param request - the dial about to be made.
+ * @param forward - the forward the dial is made for, when it is one.
+ * @param self - this instance's node id.
+ * @returns the objects the call touches, the resource it binds, and its executor.
+ */
+function dialCall(request: DialRequest, forward: Forward, self: NetworkNodeId): Call {
+  return {
+    targets: [{ kind: 'endpoint', id: dialEndpoint(request.host, request.port) }],
+    resource: { via: 'dial', host: request.host, port: request.port },
+    executorId: forward === undefined ? self : forward.instanceId as NetworkNodeId,
+  }
+}
+
+/**
+ * The endpoint origin of one dial: port 443 is `https://<host>`, port 80 is `http://<host>`, and any other port keeps
+ * its port. An IPv6 host is bracketed as a URL writes it.
+ * @param host - the host to dial.
+ * @param port - the port to dial.
+ * @returns the normalized origin.
+ */
+function dialEndpoint(host: string, port: number): string {
+  const name = host.includes(':') ? `[${host}]` : host
+  const scheme = port === 443 ? 'https:' : 'http:'
+  return normalizeOrigin(port === 443 || port === 80 ? `${scheme}//${name}` : `${scheme}//${name}:${String(port)}`)
+}
+
+/** Refuse the request with the reason the network gives. */
+function denied(reason: NetworkRejection['reason'], detail: string): OutboundDecision {
+  return { kind: 'deny', reason, detail }
+}

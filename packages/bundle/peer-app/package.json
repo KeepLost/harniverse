@@ -49,6 +49,7 @@
     "@deepseek-ai/dsh-authentication-local": "workspace:^",
     "@deepseek-ai/dsh-cmdline": "workspace:^",
     "@deepseek-ai/dsh-home-paths": "workspace:^",
+    "@deepseek-ai/dsh-network-authority": "workspace:^",
     "@deepseek-ai/dsh-peer-client": "workspace:^",
     "@deepseek-ai/dsh-peer-host": "workspace:^",
     "@deepseek-ai/dsh-peer-protocol": "workspace:^",

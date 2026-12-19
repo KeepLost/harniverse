@@ -1,7 +1,8 @@
 /** Peer outbox behavior: ledger durability, settlement polling, and inbox delivery. */
 
+import { createPublicKey, generateKeyPairSync, sign } from 'node:crypto'
 import { createServer, type Server, type ServerResponse } from 'node:http'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -12,9 +13,10 @@ import * as StorageJson from '@deepseek-ai/dsh-storage-json'
 import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
-import { peerInstanceId } from '@deepseek-ai/dsh-peer-protocol'
-import type { PeerRunResult } from '@deepseek-ai/dsh-peer-protocol'
-import { peerIdentityKeyPath, writePeerTargets } from '@deepseek-ai/dsh-peer-client'
+import { PEER_LINK_CONSENT_TTL_MS, PeerError, acceptPeerLink, ensureInstanceIdentity, peerInstanceId, peerLinkMessage } from '@deepseek-ai/dsh-peer-protocol'
+import type { IdentityKey, PeerLink, PeerLinkConsent, PeerRunResult } from '@deepseek-ai/dsh-peer-protocol'
+import { installPeerCallGate, peerIdentityKeyPath, writePeerTargets } from '@deepseek-ai/dsh-peer-client'
+import type { PeerCallGate } from '@deepseek-ai/dsh-peer-client'
 import PeerOutbox from '../src/index.ts'
 import { outboxDeliveryMessage } from '../src/envelope.ts'
 import type { PeerOutboxEntry } from '../src/types.ts'
@@ -154,8 +156,32 @@ function fakeAgent(script: AgentScript): Agent {
   return agent as unknown as Agent
 }
 
+/** Identity of the link the funnel tests store on a home's target record. */
+const LINK_ID = '44444444-4444-4444-8444-444444444444'
+
+/** One open link between a home and the scripted target that survives the store's validation. */
+async function openLinkWith(home: string): Promise<PeerLink> {
+  const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+  const key: IdentityKey = {
+    publicKey: createPublicKey(privateKey).export({ type: 'spki', format: 'der' }).toString('base64url'),
+    sign: async message => sign('sha256', Buffer.from(message, 'utf8'), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url'),
+  }
+  const left = (await ensureInstanceIdentity(home)).instanceId
+  // Both endpoints sign the one canonical message, which names the proposing endpoint first.
+  const consent = async (instanceId: string): Promise<PeerLinkConsent> => {
+    const expiresAt = Date.now() + PEER_LINK_CONSENT_TTL_MS
+    return {
+      instanceId, publicKey: key.publicKey, expiresAt, signature: await key.sign(peerLinkMessage(LINK_ID, left, TARGET_ID, expiresAt)),
+    }
+  }
+  return acceptPeerLink(LINK_ID,
+    { instanceId: left, consent: await consent(left) }, { instanceId: TARGET_ID, consent: await consent(TARGET_ID) }, new Date())
+}
+
 /** The full outbox harness: real storage, real sessions, scripted agents and target. */
-async function harness(options: { pollIntervalMs?: number; maxResultChars?: number; target?: boolean } = {}): Promise<{
+async function harness(
+  options: { pollIntervalMs?: number; maxResultChars?: number; target?: boolean; link?: boolean; origin?: string } = {},
+): Promise<{
   ctx: Context
   outbox: PeerOutbox
   home: string
@@ -171,12 +197,13 @@ async function harness(options: { pollIntervalMs?: number; maxResultChars?: numb
     await writePeerTargets(home, [{
       targetInstanceId: TARGET_ID,
       displayName: 'Build workstation',
-      endpoint: { origin },
+      endpoint: { origin: options.origin ?? origin },
       transport: { kind: 'direct' },
       grantName: `peer-${TARGET_ID}`,
       grantId: 'grant-1',
       status: 'active',
       addedAt: '2026-01-01T00:00:00.000Z',
+      ...(options.link === true ? { link: await openLinkWith(home) } : {}),
     }])
   }
   const ctx = new Context()
@@ -225,6 +252,9 @@ async function removeHome(path: string): Promise<void> {
     await rm(path, { recursive: true, force: true })
   }
 }
+
+/** The limit of a poll-driven case: an explicit value would otherwise cut the Windows lane below its global ceiling. */
+const outboxTestTimeoutMs = process.platform === 'win32' ? 600_000 : 20_000
 
 /** Await one poll-driven assertion. */
 function waitFor(assertion: () => void | Promise<void>): Promise<void> {
@@ -350,9 +380,25 @@ it('maps closed peer reasons and corrupt identities onto read failures', async (
     expect(corrupt.target.reads.length).toBeGreaterThanOrEqual(1)
   })
   await writeFile(peerIdentityKeyPath(corrupt.home), 'not a pem', 'utf8')
+  // A present key that is no key is refused as corrupt and never replaced behind the ledger's back.
   const broken = await corrupt.track({ messageId: 'm2' })
   await waitFor(() => {
-    expect(corrupt.outbox.list().find(candidate => candidate.id === broken.id)).toMatchObject({ state: 'failed', failureReason: 'READ_FAILED' })
+    const stored = corrupt.outbox.list().find(candidate => candidate.id === broken.id)
+    expect(stored).toMatchObject({ state: 'failed', failureReason: 'READ_FAILED' })
+    expect(stored?.failureDetail).toContain('CORRUPT_INSTANCE')
+  })
+  expect(await readFile(peerIdentityKeyPath(corrupt.home), 'utf8')).toBe('not a pem')
+})
+
+it('fails an entry whose settlement read throws outside the closed vocabulary', async () => {
+  // A plain-HTTP remote origin is a valid stored record that the Grant client itself refuses, outside the peer reasons.
+  const foreign = await harness({ origin: 'http://build.example.org:8443' })
+  cleanups.push(() => foreign.ctx.fiber.dispose(), () => foreign.target.stop(), () => removeHome(foreign.home))
+  const unusable = await foreign.track({ messageId: 'foreign' })
+  await waitFor(() => {
+    const stored = foreign.outbox.list().find(candidate => candidate.id === unusable.id)
+    expect(stored).toMatchObject({ state: 'failed', failureReason: 'READ_FAILED' })
+    expect(stored?.failureDetail).toContain('GrantAccess')
   })
 })
 
@@ -450,7 +496,7 @@ it('resumes watching after a restart from the durable ledger', async () => {
   }, { timeout: 10_000, interval: 20 })
 })
 
-it('prunes terminal entries beyond the retention bound', async () => {
+it('prunes terminal entries beyond the retention bound', { timeout: outboxTestTimeoutMs }, async () => {
   const rig = await harness()
   cleanups.push(() => rig.ctx.fiber.dispose(), () => rig.target.stop(), () => removeHome(rig.home))
   rig.target.wireError = { reason: 'SESSION_NOT_FOUND' }
@@ -586,7 +632,7 @@ it('stops polling with its context, including mid-cycle', async () => {
   expect(midcycle.target.reads.length).toBe(midReads)
 })
 
-it('wakes an immediate poll from a settlement push frame', { timeout: 20_000 }, async () => {
+it('wakes an immediate poll from a settlement push frame', { timeout: outboxTestTimeoutMs }, async () => {
   const rig = await harness({ pollIntervalMs: 5000 })
   cleanups.push(() => rig.ctx.fiber.dispose(), () => rig.target.stop(), () => removeHome(rig.home))
   rig.target.results = [
@@ -607,7 +653,7 @@ it('wakes an immediate poll from a settlement push frame', { timeout: 20_000 }, 
   expect(rig.script.followups).toHaveLength(1)
 })
 
-it('keeps polling entries when the event stream is refused', { timeout: 20_000 }, async () => {
+it('keeps polling entries when the event stream is refused', { timeout: outboxTestTimeoutMs }, async () => {
   const rig = await harness({ pollIntervalMs: 100 })
   cleanups.push(() => rig.ctx.fiber.dispose(), () => rig.target.stop(), () => removeHome(rig.home))
   rig.target.subscribeStatus = 503
@@ -624,7 +670,7 @@ it('keeps polling entries when the event stream is refused', { timeout: 20_000 }
   expect(rig.target.streamOpened).toBe(false)
 })
 
-it('tears the event stream down once no entry is watching', { timeout: 20_000 }, async () => {
+it('tears the event stream down once no entry is watching', { timeout: outboxTestTimeoutMs }, async () => {
   const rig = await harness({ pollIntervalMs: 100 })
   cleanups.push(() => rig.ctx.fiber.dispose(), () => rig.target.stop(), () => removeHome(rig.home))
   rig.target.results = [
@@ -639,7 +685,7 @@ it('tears the event stream down once no entry is watching', { timeout: 20_000 },
   })
 })
 
-it('picks up a push that lands while a cycle is already polling', { timeout: 20_000 }, async () => {
+it('picks up a push that lands while a cycle is already polling', { timeout: outboxTestTimeoutMs }, async () => {
   const rig = await harness({ pollIntervalMs: 5000 })
   cleanups.push(() => rig.ctx.fiber.dispose(), () => rig.target.stop(), () => removeHome(rig.home))
   rig.target.readDelayMs = 300
@@ -668,4 +714,54 @@ it('ignores pokes after disposal', async () => {
   await rig.ctx.fiber.dispose()
   ;(rig.outbox as unknown as { poke(): void }).poke.bind(rig.outbox)()
   cleanups.push(() => rig.target.stop(), () => removeHome(rig.home))
+})
+
+it('fails an entry whose read the link or the root refused, and keeps watching while the root is unreachable', async () => {
+  // The target's own refusals arrive as wire reasons.
+  for (const reason of ['LINK_REQUIRED', 'PEER_LINK_CLOSED', 'GOVERNANCE_DENIED']) {
+    const rig = await harness()
+    cleanups.push(() => rig.ctx.fiber.dispose(), () => rig.target.stop(), () => removeHome(rig.home))
+    rig.target.wireError = { reason }
+    const entry = await rig.track({ messageId: reason })
+    await waitFor(() => {
+      const stored = rig.outbox.list().find(candidate => candidate.id === entry.id)
+      expect(stored).toMatchObject({ state: 'failed', failureReason: 'GOVERNANCE_REFUSED' })
+      expect(stored?.failureDetail).toContain(reason)
+    })
+    expect(rig.script.followups).toHaveLength(0)
+  }
+  // The home's own gate refuses before anything reaches the target.
+  const governed = await harness()
+  cleanups.push(() => governed.ctx.fiber.dispose(), () => governed.target.stop(), () => removeHome(governed.home))
+  const refusing: PeerCallGate = {
+    linkRequired: true, authorize: async () => { throw new PeerError('GOVERNANCE_DENIED', 'no rule allows it') },
+  }
+  const stopRefusing = installPeerCallGate(governed.home, refusing)
+  cleanups.push(async () => { stopRefusing() })
+  const refused = await governed.track({ messageId: 'governed' })
+  await waitFor(() => {
+    expect(governed.outbox.list().find(candidate => candidate.id === refused.id)).toMatchObject({ state: 'failed', failureReason: 'GOVERNANCE_REFUSED' })
+  })
+  expect(governed.target.reads).toEqual([])
+  // A root that cannot be reached answers nothing: the entry keeps watching until the root answers again.
+  const unreachable = await harness({ link: true })
+  cleanups.push(() => unreachable.ctx.fiber.dispose(), () => unreachable.target.stop(), () => removeHome(unreachable.home))
+  let asks = 0
+  const offline = installPeerCallGate(unreachable.home, {
+    linkRequired: true, authorize: async () => { asks += 1; throw new PeerError('AUTHORITY_UNAVAILABLE') },
+  })
+  const waiting = await unreachable.track({ messageId: 'unreachable' })
+  await waitFor(() => { expect(asks).toBeGreaterThanOrEqual(2) })
+  expect(unreachable.outbox.list().find(candidate => candidate.id === waiting.id)).toMatchObject({ state: 'watching' })
+  expect(unreachable.target.reads).toEqual([])
+  offline()
+  const stopPermitting = installPeerCallGate(unreachable.home, { linkRequired: true, authorize: async () => 'permit' })
+  cleanups.push(async () => { stopPermitting() })
+  unreachable.target.results = [{
+    sessionId: 'peer-01234567-89ab-cdef-0123-456789abcdef', messageId: 'unreachable', state: 'settled',
+    reply: 'after the root returned', endReason: 'completed',
+  }]
+  await waitFor(() => {
+    expect(unreachable.outbox.list().find(candidate => candidate.id === waiting.id)).toMatchObject({ state: 'settled', reply: 'after the root returned' })
+  })
 })

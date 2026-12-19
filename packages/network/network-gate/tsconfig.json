@@ -1,0 +1,23 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    { "path": "../../../vendor/cordis" },
+    { "path": "../../../vendor/schemastery" },
+    { "path": "../../api/gateway/tsconfig.host.json" },
+    { "path": "../../peer/peer-client" },
+    { "path": "../../peer/peer-host" },
+    { "path": "../../peer/peer-protocol" },
+    { "path": "../../runtime-diagnostics/invariants" },
+    { "path": "../network-authority" },
+    { "path": "../network-governance" },
+    { "path": "../../util/home-paths" },
+    { "path": "../../util/http-proxy" }
+  ]
+}

@@ -7,18 +7,19 @@
  * routes the URL through a proxy, the hop takes that policy's shared tunnel instead of local
  * address resolution — the proxy resolves the origin. A destination the operator's `no_proxy`
  * names explicitly keeps the pinned direct path and its private address scope is the operator's
- * opt-in rather than this provider's default-deny.
+ * opt-in rather than this provider's default-deny. Every hop is sent through the gated
+ * transports of `@deepseek-ai/dsh-http-proxy`, so the process's outbound policy judges a web
+ * fetch as it judges any other request: a denied hop never connects.
  * @module @deepseek-ai/dsh-web-fetch-http/provider
  */
 
 import { WebError } from '@deepseek-ai/dsh-web'
 import type { WebFetchBody, WebFetchProvider, WebFetchRequest, WebFetchResult } from '@deepseek-ai/dsh-web'
-import { operatorBypassed, proxyRouteFor, requestViaProxy } from '@deepseek-ai/dsh-http-proxy'
+import { operatorBypassed, proxyRouteFor, requestDirect as gatedDirect, requestViaProxy } from '@deepseek-ai/dsh-http-proxy'
 import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
-import { request as httpRequest, type ClientRequest, type IncomingMessage, type RequestOptions as HttpRequestOptions } from 'node:http'
-import { request as httpsRequest, type RequestOptions as HttpsRequestOptions } from 'node:https'
+import type { IncomingMessage } from 'node:http'
 import { Readable } from 'node:stream'
 import { assertLiteralScope, classifyContentType, decoderForCharset, isPublicIp, parseCharset, validateFetchUrl } from './policy.ts'
 
@@ -144,7 +145,6 @@ export class HttpFetchProvider implements WebFetchProvider {
       try {
         return await requestProxied(route.proxy, url, { signal, userAgent: this.limits.userAgent })
       } catch (error: unknown) {
-        /* v8 ignore next -- requires a proxy hop to fail after route selection. */
         throw translateAbortOrNetwork(error, signal)
       }
     }
@@ -348,55 +348,42 @@ async function waitForSignal<T>(promise: Promise<T>, signal: AbortSignal): Promi
   })
 }
 
-/** Send one direct request to an already validated address without DNS or proxy resolution. */
+/**
+ * Send one request to an already validated address through the gated direct transport of
+ * `@deepseek-ai/dsh-http-proxy`, so the outbound policy judges it as it judges every other send.
+ * The hop is pinned to the address and opens its own connection, without DNS or proxy
+ * resolution; the URL keeps naming the `host` header and the HTTPS server name.
+ */
 function requestDirect(url: URL, address: ResolvedAddress, options: FetchTransportOptions): Promise<Response> {
   return new Promise<Response>((resolve, reject) => {
-    const onResponse = (response: IncomingMessage): void => {
-      try {
-        resolve(toFetchResponse(response))
-      } catch (error: unknown) {
-        response.destroy()
-        reject(toError(error))
-      }
-    }
-    const requestOptions: HttpRequestOptions = {
-      protocol: url.protocol,
-      hostname: address.address,
-      family: address.family,
-      port: url.port || undefined,
-      path: `${url.pathname}${url.search}`,
+    void gatedDirect(url, {
       method: 'GET',
-      agent: false,
       headers: {
         host: url.host,
         'user-agent': options.userAgent,
         accept: 'text/html,application/xhtml+xml,text/*;q=0.9,application/json;q=0.8',
       },
       signal: options.signal,
-    }
-    let request: ClientRequest
-    try {
-      if (url.protocol === 'https:') {
-        request = httpsRequest({
-          ...requestOptions,
-          servername: isIP(stripIpv6Brackets(url.hostname)) === 0 ? stripIpv6Brackets(url.hostname) : undefined,
-        } as HttpsRequestOptions, onResponse)
-      } else {
-        request = httpRequest(requestOptions, onResponse)
-      }
-    } catch (error: unknown) {
-      reject(toError(error))
-      return
-    }
-    request.once('error', reject)
-    request.end()
+      pinnedTo: { address: address.address, family: address.family },
+    }).then(
+      (hop) => {
+        try {
+          resolve(toFetchResponse(hop.response))
+        } catch (error: unknown) {
+          hop.response.destroy()
+          reject(toError(error))
+        }
+      },
+      (error: unknown) => { reject(toError(error)) },
+    )
   })
 }
 
 /**
- * Send one request through the installed policy's shared proxy tunnel. The origin's DNS happens
- * proxy-side, so no local address is resolved or pinned; URL validation has already refused the
- * literal destinations the address checks exist to catch.
+ * Send one request through the installed policy's shared proxy tunnel, which asks the outbound
+ * policy before anything reaches the proxy. The origin's DNS happens proxy-side, so no local
+ * address is resolved or pinned; URL validation has already refused the literal destinations the
+ * address checks exist to catch.
  */
 function requestProxied(proxy: string, url: URL, options: FetchTransportOptions): Promise<Response> {
   return new Promise<Response>((resolve, reject) => {
@@ -417,7 +404,6 @@ function requestProxied(proxy: string, url: URL, options: FetchTransportOptions)
           reject(toError(error))
         }
       },
-      /* v8 ignore next -- a transport rejection after headers is host-network dependent. */
       (error: unknown) => { reject(toError(error)) },
     )
   })

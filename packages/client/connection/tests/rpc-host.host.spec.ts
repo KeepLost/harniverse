@@ -540,6 +540,74 @@ describe('RPC envelope admission', () => {
   })
 })
 
+describe('RPC invocation headers', () => {
+  /** Every mutation an RPC handler may attempt on its invocation headers. */
+  const MUTATIONS = [
+    (headers: Readonly<Headers> | undefined) => headers?.set('x-dsh-network-permit', 'forged'),
+    (headers: Readonly<Headers> | undefined) => headers?.append('x-added', '1'),
+    (headers: Readonly<Headers> | undefined) => headers?.delete('x-dsh-network-permit'),
+  ]
+
+  it('hands a dedicated-channel handler a read-only snapshot of the request headers', async () => {
+    const harness = await mounted()
+    const seen: (Readonly<Headers> | undefined)[] = []
+    const remove = harness.connection.rpc.handle('/rpc', async ({ headers }) => {
+      seen.push(headers)
+      return { ok: true, value: null }
+    }, { authority: 'trusted-host', requiredCapability: 'harniverse.observe' })
+
+    const state = await callRoute(harness.routes, '/rpc', fakePost('/rpc/probe', envelope('probe', {}), {
+      'x-dsh-network-permit': 'permit-1',
+    }))
+    expect(state.status).toBe(200)
+
+    const headers = seen[0]
+    expect(headers?.get('x-dsh-network-permit')).toBe('permit-1')
+    expect(headers?.get('content-type')).toBe('application/json')
+    expect(headers?.has('idempotency-key')).toBe(false)
+    for (const mutate of MUTATIONS) expect(() => mutate(headers)).toThrow(TypeError)
+    // A refused mutation leaves the snapshot exactly as the request arrived.
+    expect(headers?.get('x-dsh-network-permit')).toBe('permit-1')
+    expect(headers?.has('x-added')).toBe(false)
+    const names: string[] = []
+    headers?.forEach((_value, name) => { names.push(name) })
+    expect(names).toEqual(expect.arrayContaining(['content-type', 'x-dsh-network-permit']))
+
+    await remove()
+    await harness.dispose()
+  })
+
+  it('carries the request headers through the idempotent run of a shared /api interceptor', async () => {
+    const harness = await mounted()
+    const seen: (Readonly<Headers> | undefined)[] = []
+    const remove = harness.connection.rpc.intercept(
+      API_PATH,
+      () => ({ requiredCapability: 'harniverse.observe' }),
+      async ({ headers }) => {
+        seen.push(headers)
+        return { ok: true, value: null }
+      },
+      { authority: 'trusted-host', requiredCapability: 'harniverse.observe' },
+    )
+
+    for (const id of ['rpc-first', 'rpc-replay']) {
+      const state = await callRoute(harness.routes, API_PATH, fakePost(`${API_PATH}/probe`, envelope('probe', {}, id), {
+        'x-dsh-network-permit': 'permit-1',
+        'idempotency-key': 'key-1',
+      }))
+      expect(state.status).toBe(200)
+    }
+    // The replay answers from the ledger, so exactly one invocation ran.
+    expect(seen).toHaveLength(1)
+    expect(seen[0]?.get('x-dsh-network-permit')).toBe('permit-1')
+    expect(seen[0]?.get('idempotency-key')).toBe('key-1')
+    for (const mutate of MUTATIONS) expect(() => mutate(seen[0])).toThrow(TypeError)
+
+    await remove()
+    await harness.dispose()
+  })
+})
+
 describe('idempotency ledger', () => {
   interface Ledger {
     harness: Harness

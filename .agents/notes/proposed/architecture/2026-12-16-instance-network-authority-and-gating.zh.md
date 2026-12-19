@@ -88,7 +88,7 @@ B1 与 B2 先于 B4 和 B5；B3 的契约先于 B4，而它的强制后端可以
 
 ## 交付记录
 
-B1 至 B4 已落地；B5 至 B9 仍为提案。实现确定了提案留待决定的几处：
+B1 至 B5 已落地；B6 至 B9 仍为提案。实现确定了提案留待决定的几处：
 
 - **记录而非快照。** 每个版本一条不可变、由根签名的 `NetworkDecision` 是唯一的持久事实；每个投影都从记录折叠回来。缺号、编号错位、签名不是根的，或版本低于宿主水位，都会让有效前缀仍可读而一切不可写——损坏的介质绝不会被读成空网络。
 - **出生登记的身份随其决定一起传递**，因此一个节点仅凭记录就能存活；网络本身是种子，不是一条决定。
@@ -101,6 +101,10 @@ B1 至 B4 已落地；B5 至 B9 仍为提案。实现确定了提案留待决定
 - **纳管是注入端口之上的纯序列。** [dsh-network-governance](../../../../packages/network/network-governance/README.md) 中的 `enrollBirth` 与 `enrollJoin` 掌管顺序与恢复：未知的结果什么都不释放，陈旧的版本释放预留，拒绝则先封存操作 id。`RemoteHosts.createChild` 是显式的出生路径；SSH 只是载体，在目标账号下运行 `dsh host-slot`，升级、`connect` 与 Grant 引导都不会创建边。
 - **受管启动是自行提供服务的受管实例。** 被宿主以 `managed` 接纳的启动发布 `networkHost.launch = 'managed'` 及其被接纳时所依据的占位，网络权威随即把该 home 绑定为该占位所属网络的节点。`RemoteRuntime` 随后作为受管服务运行：没有无主看门狗，从 `DSH_REMOTE_LOCAL_KEY_FILE` 解锁，无法解锁时报告 `LOCAL_CREDENTIALS_LOCKED`。任何 profile 的受管启动都组合治理行及其注入的存储行，`assertGovernanceComposed` 不接受被禁用的治理行。
 - **覆盖归属能运行该文件的平台。** Windows 覆盖车道把宿主准入包中仅依赖 socket 的文件留给 Linux 车道；纯注册表套件仍留在 Windows 车道。
+- **受管实例在做出决定的执行点门禁业务使用。** `networkAuthority.self` 已设置即"受管"。与权威行同挂的[网络门禁](../../../../packages/network/network-gate/README.md)装上 [dsh-http-proxy](../../../../packages/util/http-proxy/README.md) 的进程级出站策略——进程 `fetch` 的每一跳、代理分发器、`WebSocket` 升级、网页抓取器的直连路径与本地微虚机的出口中继都要询问它——以及 peer 调用门禁和网关审查器：协调器转发的业务调用只有带上放在 `x-dsh-network-permit` 里的根签许可才被放行，且该许可随该次调用消费。非转发的回环与根自身的出站放行；其余都需要 `rest.call` 许可。
+- **peer 链路由两端签署。** 双方签署同一个链路 id：hello 提出它，接受方回签；任一端撤销都会留下墓碑，因此旧载体被拒且不产生新的远端会话，只有双方签署的新链路才能恢复该 peer。在受管实例上，每次 peer 使用都经开放的链路并携带根为恰好该次使用签发的许可；两台自由实例之间的配对把链路存在本地，不捏造拓扑。
+- **节点只经一条控制信道到达它的根。** 根宣布 `controlOrigin`；节点每进程登记一次，带上准入决定与自身密钥的持有证明，从已确认的游标拉取历史（该游标可跳过被读域隐藏的决定），并向根申请每个许可、租约与命令。租约受 `offlineLeaseMaxMs` 约束，只对一个对象有效，按时钟到期，重启不会延长它。推迟到 B6：登记受管节点可向其网络之外转发的端点。
+- **门禁与权威按服务名读取位于自己之上的包，配对的行不读配置表达式。** 项目引用必须无环，因此 `dsh-peer-host` 不引用 `dsh-network-authority`，`dsh-network-authority` 也不引用 `dsh-client-connection`：各自经 `ctx.get` 按自己定义的结构化类型读取服务。web 组合不给 peer host 行与门禁行任何 `!!js` 配置，因为二者都什么也不注入，而帮助路由会在 `dshHomePath()` 不可读的时候挂载它们；两者与权威一样，挂载时从 `$DSH_HOME` 解析自己的家目录。
 
 ## 考虑过的替代方案
 

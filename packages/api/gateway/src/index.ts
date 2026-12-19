@@ -26,6 +26,7 @@ export type {
   InvokeRemoteRequest,
   TypertGateway,
   TypertGatewayErrorCode,
+  TypertGatewayReviewer,
 } from './types.ts'
 
 interface GatewayErrorOptions {
@@ -148,9 +149,13 @@ export class TypertGatewayService extends Service implements TypertGateway {
 
   /**
    * Invoke one live Remote method through strict generated reflection or SRC markers.
+   * The descriptor is resolved and the declared capability checked first; the
+   * optional `typertGatewayReviewer` service then receives the invocation, or
+   * the invocation continues directly when none is provided.
    * @param request - decoded endpoint and exact named wire arguments.
-   * @returns the validated business result.
-   * @throws {@link TypertGatewayError} for dispatch, provider, or boundary failures; lookup-policy and business errors retain identity.
+   * @returns the validated business result, or what the optional reviewer returns for the invocation.
+   * @throws {@link TypertGatewayError} for dispatch, provider, boundary, and reviewer-refused invocations;
+   *   lookup-policy and business errors retain identity.
    */
   async invoke(request: InvokeRemoteRequest): Promise<unknown> {
     const endpoint = endpointOf(request.namespace, request.method)
@@ -163,6 +168,25 @@ export class TypertGatewayService extends Service implements TypertGateway {
         `authenticated principal lacks ${descriptor.requiredCapability}`,
       )
     }
+    const reviewer = this.ctx.get('typertGatewayReviewer')
+    if (reviewer === undefined) return this.proceed(request, descriptor, endpoint)
+    return reviewer.review(request, endpoint, () => this.proceed(request, descriptor, endpoint))
+  }
+
+  /**
+   * Run the part of one admitted invocation a reviewer can start: argument
+   * validation, the business method call, and result validation. Each call
+   * resolves the Service, its providers, and the method again.
+   * @param request - the admitted invocation.
+   * @param descriptor - descriptor the capability check admitted.
+   * @param endpoint - canonical Remote endpoint.
+   * @returns the validated business result.
+   */
+  private async proceed(
+    request: InvokeRemoteRequest,
+    descriptor: InvocationDescriptor,
+    endpoint: string,
+  ): Promise<unknown> {
     assertExactArguments(request.args, descriptor, endpoint)
     const receiverContext = await this.resolveReceiverContext(descriptor, request.args, endpoint)
     const receiver = receiverContext.get(descriptor.service) as unknown
@@ -207,6 +231,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
       invocation.payload,
       invocation.signal,
       invocation.principal,
+      invocation.headers,
     )
   }
 
@@ -215,6 +240,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
     payload: unknown,
     signal: AbortSignal,
     principal?: Parameters<ConnectionRpcHandler>[0]['principal'],
+    headers?: Parameters<ConnectionRpcHandler>[0]['headers'],
   ): Promise<ConnectionRpcResult> {
     try {
       const segments = endpoint.split('/')
@@ -236,6 +262,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
         args: payload.args,
         signal,
         ...(principal !== undefined && { principal }),
+        ...(headers !== undefined && { headers }),
       })
       // A void or explicitly absent business result carries no `value` field;
       // JSON has no `undefined`, and the envelope's optional slot is the one

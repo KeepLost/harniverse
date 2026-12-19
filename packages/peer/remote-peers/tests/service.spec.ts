@@ -1,5 +1,6 @@
-/** Pairing service behavior: on-demand connect, Grant bootstrap, hello, and adoption against a real serving target. */
+/** Pairing service behavior: on-demand connect, Grant bootstrap, hello, adoption, and the closed-link refusal. */
 
+import { createPublicKey, generateKeyPairSync, sign } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
@@ -8,7 +9,8 @@ import { Context } from '@deepseek-ai/cordis'
 import { FiberState as ServiceState } from '@deepseek-ai/cordis'
 import { authenticationGrantId } from '@deepseek-ai/dsh-authentication'
 import { revokeAuthenticationGrant } from '@deepseek-ai/dsh-authentication-local'
-import { ensureInstanceIdentity, peerGrantName } from '@deepseek-ai/dsh-peer-protocol'
+import { PEER_LINK_CONSENT_TTL_MS, acceptPeerLink, closePeerLink, ensureInstanceIdentity, peerGrantName, peerLinkMessage } from '@deepseek-ai/dsh-peer-protocol'
+import type { IdentityKey, PeerLink, PeerLinkConsent } from '@deepseek-ai/dsh-peer-protocol'
 import { readPeerTargets } from '@deepseek-ai/dsh-peer-client'
 import { RemoteHostsError } from '@deepseek-ai/dsh-remote-hosts'
 import type { SshConfigHost } from '@deepseek-ai/dsh-remote-hosts'
@@ -244,4 +246,52 @@ it('leaves pairings of other hosts and of other transports alone when it records
   const { service, home } = await rig({ records: [direct, earlierTarget(STALE, OTHER)] })
   const target = await service.resolve(HOST)
   expect((await readPeerTargets(home)).map(entry => entry.targetInstanceId)).toEqual([KEPT, STALE, target.targetInstanceId])
+})
+
+/** One link between this home's earlier identity and a runtime, signed by both endpoints over the one canonical message. */
+async function linkWith(right: string, closed: boolean): Promise<PeerLink> {
+  const left = KEPT
+  const linkId = '44444444-4444-4444-8444-444444444444'
+  const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+  const key: IdentityKey = {
+    publicKey: createPublicKey(privateKey).export({ type: 'spki', format: 'der' }).toString('base64url'),
+    sign: async message => sign('sha256', Buffer.from(message, 'utf8'), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url'),
+  }
+  const consent = async (instanceId: string): Promise<PeerLinkConsent> => {
+    const expiresAt = Date.now() + PEER_LINK_CONSENT_TTL_MS
+    return { instanceId, publicKey: key.publicKey, expiresAt, signature: await key.sign(peerLinkMessage(linkId, left, right, expiresAt)) }
+  }
+  const link = acceptPeerLink(linkId,
+    { instanceId: left, consent: await consent(left) }, { instanceId: right, consent: await consent(right) }, new Date())
+  return closed ? closePeerLink(link, right, new Date('2026-12-10T00:00:00.000Z')) : link
+}
+
+it('refuses a host whose stored pairing holds a closed link before it dials, bootstraps a Grant, or says hello', async () => {
+  // No runtime is reached anywhere in this test: the scripted coordinator stands alone.
+  const scripted = coordinator({ home: await temporary('remote-peers-target-'), origin: 'http://127.0.0.1:1' }, [hostView()], [])
+  const home = await temporary('remote-peers-home-')
+  const store = join(home, 'peer-targets.json')
+  await writeFile(store, JSON.stringify({ version: 1, targets: [{ ...earlierTarget(STALE), link: await linkWith(STALE, true) }] }))
+  const ctx = new Context()
+  contexts.push(ctx)
+  ctx.provide('remoteHosts', scripted.provider)
+  await ctx.plugin(RemotePeers, { dshHome: home, pairTimeoutMs: 10_000 })
+  await expect(ctx.remotePeers.resolve(HOST)).rejects.toMatchObject({ reason: 'PEER_LINK_CLOSED' })
+  await expect(ctx.remotePeers.connect('Build workstation')).rejects.toMatchObject({ reason: 'PEER_LINK_CLOSED' })
+  expect(scripted.calls.connects).toEqual([])
+  expect(scripted.calls.grants).toEqual([])
+  // Closing this home's coordinator session is no dial toward the runtime, so it stays allowed.
+  expect(await ctx.remotePeers.disconnect(HOST)).toMatchObject({ id: HOST, state: 'offline' })
+  // An open link is no refusal: the connect goes on to the carrier.
+  await writeFile(store, JSON.stringify({ version: 1, targets: [{ ...earlierTarget(STALE), link: await linkWith(STALE, false) }] }))
+  scripted.state.fail = { op: 'connect', error: new RemoteHostsError('CONNECT_FAILED') }
+  await expect(ctx.remotePeers.resolve(HOST)).rejects.toThrow(/remote host "Build workstation": remote-hosts: CONNECT_FAILED/)
+  expect(scripted.calls.connects).toEqual([HOST])
+  // A closed link on another host's pairing, or on a record that is no longer active, refuses nothing here.
+  await writeFile(store, JSON.stringify({ version: 1, targets: [
+    { ...earlierTarget(STALE, OTHER), link: await linkWith(STALE, true) },
+    { ...earlierTarget(KEPT), status: 'revoked', link: await linkWith(KEPT, true) },
+  ] }))
+  await expect(ctx.remotePeers.resolve(HOST)).rejects.toThrow(/remote host "Build workstation": remote-hosts: CONNECT_FAILED/)
+  expect(scripted.calls.connects).toEqual([HOST, HOST])
 })

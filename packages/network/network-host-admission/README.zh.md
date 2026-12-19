@@ -6,13 +6,13 @@
 
 ## 登记处
 
-`HostRegistry` 对每个请求跑一个串行事务，先让每个被接纳的决定落盘再应答；拒绝则不触碰状态。它为每个账号保存一条 `AccountRecord`——其 `Placeholder`、该占位等待的 join、`requiredGovernance` 标志与常设例外——每条带进程代次（使复用的 pid 可见）的存活 `LaunchRecord`、连同各自保留的自由实例的每条 `ReservationRecord`、`ChallengeRecord`，以及宿主已见的最高网络版本。
+`HostRegistry` 对每个请求跑一个串行事务，先让每个被接纳的决定落盘再应答；拒绝则不触碰状态。它为每个账号保存一条 `AccountRecord`——其 `Placeholder`、该占位等待的 join、`requiredGovernance` 标志与常设例外——每条带进程代次（使复用的 pid 可见）的存活 `LaunchRecord`、连同各自保留的自由实例与预留时所带控制 origin 的每条 `ReservationRecord`、`ChallengeRecord`，以及宿主已见的最高网络版本。
 
 | 操作 | 效果 | 主要拒绝 |
 |---|---|---|
 | `admitStart` | 自由账号记录此次启动；受管账号把自己钉住的身份作为 `managed` 接纳，或凭已兑换的票据再接纳一次 `exception` 启动。 | `IDENTITY_MISMATCH`、`FREE_INSTANCE_CONFLICT`、`EXPIRED`、`DENIED` |
-| `prepareJoin` | 当每个存活自由实例都在同一次批准的例外之中且运行集未变时，放置该账号的占位；该占位随后等待所指名的 `child.join` 操作。 | `FREE_INSTANCE_CONFLICT`、`HOST_STATE_CHANGED`、`ALREADY_PLACEHELD`、`HOST_NOT_ENFORCED` |
-| `reserve` / `abortReservation` | 当每个存活自由实例都在同一次批准的例外之中时，为一条确切的出生命令占住占位，或在根提交之前释放它。 | `ALREADY_PLACEHELD`、`FREE_INSTANCE_CONFLICT`、`HOST_NOT_ENFORCED`、`INVALID_PROOF` |
+| `prepareJoin` | 当每个存活自由实例都在同一次批准的例外之中且运行集未变时，放置该账号的占位；该占位随后等待所指名的 `child.join` 操作。 | `FREE_INSTANCE_CONFLICT`、`HOST_STATE_CHANGED`、`ALREADY_PLACEHELD`、`HOST_NOT_ENFORCED`、`INVALID_REQUEST` |
+| `reserve` / `abortReservation` | 当每个存活自由实例都在同一次批准的例外之中时，为一条确切的出生命令占住占位，或在根提交之前释放它。 | `ALREADY_PLACEHELD`、`FREE_INSTANCE_CONFLICT`、`HOST_NOT_ENFORCED`、`INVALID_REQUEST`、`INVALID_PROOF` |
 | `activate` | 仅凭根为该预留签名的 `child.create` 决定，且每个存活自由实例仍在该预留的例外之中时，把预留变成占位。 | `INVALID_PROOF`、`FREE_INSTANCE_CONFLICT`、`RESERVATION_ABORTED`、`ALREADY_PLACEHELD` |
 | `confirmJoin` | 当根为占位所等待的操作签名的 `child.join` 决定点名该占位的实例时，把占位标记为已 join；同一决定再次出示时应答相同。 | `NOT_PLACEHELD`、`INVALID_PROOF` |
 | `challenge` | 为受管实例的上级签发一次自由启动，铸造一个 60 秒的挑战。 | `NOT_PLACEHELD` |
@@ -25,11 +25,13 @@ join 同样发生在两处。`prepareJoin` 在根还不认识该实例时先放�
 
 在根提交该 join 之前，根也可以改为封存这个操作 id。针对未确认占位所等待的 join，一份根签名的 `op.abort` 决定可以经 `release` 释放占位，所以账号绝不会无处可归却仍处于受管，并且可以被再次放置。根已确认的占位，或来自出生的占位，仍然只接受结束其关系或销毁其身份的决定。
 
+占位还携带为新身份的控制通道提供配置的信息。预留或放置它的请求可以指明根的 `controlOrigin`：一个不带路径、查询、片段或凭据的绝对 `http` 或 `https` origin，与提出请求的实例所知道的完全一致；其他一切都是 `INVALID_REQUEST`，且不会预留或放置任何东西。预留把该 origin 记在票据旁边——票据本身不携带它，完全相同的重复请求应答同一张票据并保持已存的 origin 不变——它激活出的占位携带它。`activate` 与 `confirmJoin` 各自把刚刚核验过的根签名决定保存为占位的 `admission`，即该身份的注册凭据：为 join 放置的占位在其 join 确认之前不持有凭据，也没有任何请求能带来它，因为只有宿主自己的核验才能把一份决定放到占位上。`release` 连同这两个成员一起清除占位；状态文件把二者各记为可选成员，因此没有它们的状态文件仍能加载。
+
 自由启动票据绑定挑战、账号、home 与实例；启动必须出示票据点名的那个身份，挑战只兑换一次。宿主无法再核实的启动——读不到启动身份，或 pid 已属于另一个进程——绝不算存活。服务按内核的拼写记录每个 home，不论调用方怎样拼写，所以目录别名绝不会成为第二个 home；票据是被签名的内容，宿主不改写它，签发方必须按启动所报告的拼写命名 home。启动身份就是进程的启动时间：Linux 上读自 proc 文件系统，macOS 上读自 `ps`；两者都没有的平台也没有强制后端，因此不持有受管账号。
 
 ## 服务
 
-`runHostAdmission(options)` 是系统级服务；`dsh host-admission` 运行它。它铸造或加载宿主密钥，发布登记文件，并在 socket 根下为每个账号各监听一个 socket。每个账号的目录仅属主可进且归该账号所有，因此由内核本身决定谁能连接：进程只能到达自己账号的 socket，服务依请求到达的 socket 认定账号。登记文件列出服务应答的账号；其他账号下的进程以非受管方式启动。经 socket 通信时，`host.activate` 携带 `{ ticket, decision }`，`host.confirmJoin` 携带 `{ decision }`；与每个请求一样，二者都依请求到达的 socket 认定自己的账号，格式错误的参数是 `INVALID_REQUEST`。以机器管理员身份运行，例如：
+`runHostAdmission(options)` 是系统级服务；`dsh host-admission` 运行它。它铸造或加载宿主密钥，发布登记文件，并在 socket 根下为每个账号各监听一个 socket。每个账号的目录仅属主可进且归该账号所有，因此由内核本身决定谁能连接：进程只能到达自己账号的 socket，服务依请求到达的 socket 认定账号。登记文件列出服务应答的账号；其他账号下的进程以非受管方式启动。经 socket 通信时，`host.activate` 携带 `{ ticket, decision }`，`host.confirmJoin` 携带 `{ decision }`；与每个请求一样，二者都依请求到达的 socket 认定自己的账号，格式错误的参数是 `INVALID_REQUEST`。`host.reserve` 的 `request` 与 `host.prepareJoin` 的 `placeholder` 都可以携带 `controlOrigin`；该值是否是一个 origin 由登记处判定。以机器管理员身份运行，例如：
 
 ```sh
 dsh host-admission --state-dir /var/lib/dsh-host --socket-root /run/dsh-host \
@@ -38,7 +40,7 @@ dsh host-admission --state-dir /var/lib/dsh-host --socket-root /run/dsh-host \
 
 ## 启动
 
-[dsh-app-boot](../../boot/app-boot/README.md) 的 `admitBoot` 是每个入口在取得 home 租约之前都要跑的那一次裁决。登记文件不存在或指向其他账号时，启动是非受管的，什么都不变。宿主拒绝时，入口在拥有任何东西之前就停下。裁决带执行域时，入口在任何插件挂载之前先在 Landlock 启动器里再运行一次自己：该启动可读系统、自己的 node 与安装目录，只能写自己的 home 与工作目录。出站网络访问不受约束。`assertGovernanceComposed` 拒绝树中缺少 `network-authority` 行的受管启动；`bindAdmission` 为需要它们的插件发布 `networkHost` 与 `networkWatermark`。`network-host-admission` 行为已接纳的实例发布受限的 `networkHostClient`。
+[dsh-app-boot](../../boot/app-boot/README.md) 的 `admitBoot` 是每个入口在取得 home 租约之前都要跑的那一次裁决。登记文件不存在或指向其他账号时，启动是非受管的，什么都不变。宿主拒绝时，入口在拥有任何东西之前就停下。裁决带执行域时，入口在任何插件挂载之前先在 Landlock 启动器里再运行一次自己：该启动可读系统、自己的 node 与安装目录，只能写自己的 home 与工作目录。出站网络访问不受约束。`assertGovernanceComposed` 拒绝树中缺少 `network-authority` 行的受管启动；`bindAdmission` 为需要它们的插件发布 `networkHost` 与 `networkWatermark`。受管启动时，`networkHost.slot` 是宿主为该账号持有的占位：网络、根与根的密钥，其后是根的 `controlOrigin` 与 `admission` 决定（只要占位携带它们）。`network-host-admission` 行为已接纳的实例发布受限的 `networkHostClient`。
 
 ## 验证
 

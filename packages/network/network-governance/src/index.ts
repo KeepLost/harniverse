@@ -18,15 +18,17 @@ export {
   type SlotPort,
   type SlotRefusal,
 } from './enroll.ts'
+export { normalizeMethod, normalizeOrigin, normalizePath, normalizePrefix, prefixCovers } from './endpoint.ts'
 export { NetworkError, retryOf } from './errors.ts'
-export { appendDecision, atRevision, foldDecisions, seedOf } from './fold.ts'
+export { appendDecision, atRevision, foldDecisions, projectRecord, seedOf, throughRevision } from './fold.ts'
 export { approvalMessage, commandDigest, commandMessage, decisionMessage, leaseMessage, permitMessage, readRequestMessage, requestApprovalMessage, resourceDigestOf, signMessage } from './proof.ts'
 export { authorize, ruleEffective, scopeWithin, targetCovers } from './rules.ts'
 export { CHANGE_PAGE_MAX, READ_PROOF_SKEW_MS, decisionVisibleTo, readDomainOf, topologyView, verifyReadProof, visibleChanges, type ReadDomain, type TopologyRead } from './read.ts'
 export { freeStartMessage, reservationMessage, verifyFreeStart, verifyReservation } from './host.ts'
-export { admissionPathOpen, ancestorsOf, hostOf, lowestCommonAncestor, openAdmissionOf, parentEdgeOf, revisionOf, subtreeDigest, subtreeOf } from './topology.ts'
+export { admissionPathOpen, ancestorsOf, hostOf, lowestCommonAncestor, openAdmissionOf, openPeerLinkBetween, parentEdgeOf, peerLinkOf, revisionOf, subtreeDigest, subtreeOf } from './topology.ts'
 export { LEASABLE_ACTIONS, PERMIT_MAX_LIFETIME_MS, bindPermit, evaluateLease, issueLease, issuePermit, openAdmissionsOf, refuseData, verifyPermit, type ConsumeExpectation, type LeaseClock, type NetworkSigner } from './token.ts'
 export {
+  parseAuthorizationInput,
   parseDecision,
   parseEnvelope,
   parseFreeStartTicket,

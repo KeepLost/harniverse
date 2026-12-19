@@ -4,25 +4,35 @@
  *
  * The guest has no network device by construction, so every outbound
  * connection a world's guest asks for is a host decision: a dial consults the
- * approval source registered under the requesting exec's egress-origin token
- * and only then connects to the target, piping bytes through a tracked
- * handle. With no registered approver — or one that declines — the dial
- * denies `EGRESS_DENIED`: deny is the default, not an opt-in. `egress:
- * 'deny'` keeps the whole surface closed regardless of registrations.
- * Handles close with the world.
+ * approval source registered under the requesting exec's egress-origin token,
+ * then the process's outbound policy, and only then connects to the target,
+ * piping bytes through a tracked handle. With no registered approver — or one
+ * that declines — the dial denies `EGRESS_DENIED`: deny is the default, not an
+ * opt-in. A policy the process sets is asked the same way and a denial opens
+ * no socket; with no policy set nothing is asked. `egress: 'deny'` keeps the
+ * whole surface closed regardless of registrations. Handles close with the
+ * world.
  * @module @deepseek-ai/dsh-vm-qemu-local
  */
 
 import { connect as nodeConnect } from 'node:net'
+import { currentOutboundScope, outboundPolicy, type OutboundDecision } from '@deepseek-ai/dsh-http-proxy'
 import type { EgressPolicy, EgressRequest } from '@deepseek-ai/dsh-vm'
 
 export type { EgressPolicy, EgressRequest } from '@deepseek-ai/dsh-vm'
 
-/** The approval callback declined the request (or no approver was registered). */
+/**
+ * The dial was refused: the surface is closed, no approver is registered for
+ * the origin, the approver declined, or the process's outbound policy denied it.
+ */
 export class EgressDeniedError extends Error {
-  constructor(public readonly request: EgressRequest) {
-    super(`egress denied: ${request.host}:${String(request.port)}`)
+  /** The outbound policy's reason when it denied the dial; `undefined` when an approver refused it. */
+  public readonly detail: string | undefined
+
+  constructor(public readonly request: EgressRequest, detail?: string) {
+    super(`egress denied: ${request.host}:${String(request.port)}${detail === undefined ? '' : ` (${detail})`}`)
     this.name = 'EgressDeniedError'
+    this.detail = detail
   }
 }
 
@@ -119,13 +129,15 @@ export class WorldEgress {
   }
 
   /**
-   * Ask the origin's approver and, when approved, dial the target.
+   * Ask the origin's approver, then the process's outbound policy, and, when
+   * both allow it, dial the target.
    * @param host - target hostname.
    * @param port - target port.
    * @param origin - egress-origin token the dialing exec carried.
    * @returns the live relay handle.
    * @throws EgressDeniedError when the surface is closed or in `deny` mode,
-   *   the origin has no registered approver, or the approver declines.
+   *   the origin has no registered approver, the approver declines, or the
+   *   outbound policy denies the dial.
    * @throws EgressConnectError when the dial fails or times out.
    */
   async open(host: string, port: number, origin?: string): Promise<EgressHandle> {
@@ -141,6 +153,26 @@ export class WorldEgress {
       throw new EgressDeniedError(request)
     }
     if (!allowed) throw new EgressDeniedError(request)
+    const policy = outboundPolicy()
+    if (policy !== undefined) {
+      const scope = currentOutboundScope()
+      let decision: OutboundDecision
+      try {
+        decision = await policy.decide({ kind: 'dial', host, port, ...(scope === undefined ? {} : { scope }) })
+      } catch {
+        // A policy that fails to answer denies the dial, as an approver that throws does.
+        throw new EgressDeniedError(request)
+      }
+      // The policy's reason is the denial's detail; anything but an explicit allow refuses.
+      switch (decision.kind) {
+        case 'allow':
+          break
+        case 'deny':
+          throw new EgressDeniedError(request, decision.reason)
+        default:
+          assertNever(decision)
+      }
+    }
 
     const connect = this.deps.connect ?? defaultConnect
     let socket: EgressSocket
@@ -228,4 +260,9 @@ export class WorldEgress {
 function describeErrno(error: unknown): string {
   const code = (error as NodeJS.ErrnoException | undefined)?.code
   return typeof code === 'string' && code.length > 0 ? code : 'EGRESS_CONNECT_FAILED'
+}
+
+/** Fail loudly when a closed union gains a member this code does not handle. */
+function assertNever(value: never): never {
+  throw new Error(`vm-qemu-local: unexpected outbound decision ${JSON.stringify(value)}`)
 }

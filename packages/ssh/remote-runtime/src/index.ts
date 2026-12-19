@@ -7,6 +7,7 @@ import type {} from '@deepseek-ai/dsh-authentication'
 import { listAuthenticationGrants, revokeAuthenticationGrant } from '@deepseek-ai/dsh-authentication-local'
 import { EncryptedCredentialProvider } from '@deepseek-ai/dsh-credentials-encrypted'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import { readOrMintInstanceIdentity } from '@deepseek-ai/dsh-peer-protocol'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { JsonValue } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-settings'
@@ -78,6 +79,7 @@ export class RemoteRuntime extends TypertRemoteService {
   private stopped = false
   private ownerless = false
   private draining = false
+  private instanceId: string | undefined
   private lastOwnerContact = Date.now()
   private watchdog?: NodeJS.Timeout
 
@@ -109,6 +111,7 @@ export class RemoteRuntime extends TypertRemoteService {
 
   async* [Service.init](): AsyncGenerator<() => Promise<void>, void, void> {
     yield async () => { this.stopped = true; clearInterval(this.watchdog); await this.settingsTail }
+    this.instanceId = (await readOrMintInstanceIdentity(this.home)).instanceId
     if (this.managed) {
       await this.unlockLocal()
     } else {
@@ -131,7 +134,9 @@ export class RemoteRuntime extends TypertRemoteService {
   status(): RemoteRuntimeStatus {
     this.touch()
     return { locked: this.provider().status().locked, bootId: this.bootId, platform: process.platform, arch: process.arch,
-      busy: this.busy(), ...(this.release === undefined ? {} : { release: this.release }) }
+      busy: this.busy(), ...(this.release === undefined ? {} : { release: this.release }),
+      /* v8 ignore next -- the instance is read before the service serves its first status */
+      ...(this.instanceId === undefined ? {} : { instanceId: this.instanceId }) }
   }
 
   /** Forget one coordinator grant of this home, so its holder can no longer authenticate here.

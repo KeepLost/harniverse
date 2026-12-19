@@ -69,6 +69,11 @@ export interface ReserveRequest {
   readonly canonicalHome: string
   /** The free instances the same approval keeps running under the account. */
   readonly freeExceptions: readonly AccountException[]
+  /**
+   * The origin the network's root serves its control channel on, as the instance that reserves knows it;
+   * the host keeps it beside the reservation. Absent when that instance knows none.
+   */
+  readonly controlOrigin?: string
 }
 
 /** A request to place one account under governance for a join; the slot waits on that join until the root commits it. */
@@ -89,6 +94,11 @@ export interface JoinRequest {
     readonly parentKey: string
     /** Base64url SPKI key of the network's root. */
     readonly rootKey: string
+    /**
+     * The origin the network's root serves its control channel on, as the instance that places the slot knows it;
+     * the host keeps it with the slot. Absent when that instance knows none.
+     */
+    readonly controlOrigin?: string
   }
   /** Launch ids of every free instance the requester saw under the account. */
   readonly expectedLaunches: readonly string[]
@@ -154,6 +164,11 @@ interface EnrollmentPlan {
   readonly approvals: readonly ApprovalProof[]
   /** Free instances the same approval keeps running under the account; the command carries them and the host checks them. */
   readonly freeExceptions: readonly AccountException[]
+  /**
+   * The origin the network's root serves its control channel on, as the author knows it;
+   * the request to the host carries it, the command never does.
+   */
+  readonly controlOrigin?: string
   /**
    * How the command entered the signing instance, captured by the caller at its trusted entry right before;
    * never read from the wire.
@@ -264,6 +279,7 @@ export async function enrollBirth(root: RootPort, slot: SlotPort, plan: BirthPla
     childKey: child.publicKey,
     canonicalHome: plan.canonicalHome,
     freeExceptions: plan.freeExceptions,
+    ...(plan.controlOrigin === undefined ? {} : { controlOrigin: plan.controlOrigin }),
   })
   const submission = await submit(root, {
     command,
@@ -331,6 +347,7 @@ export async function enrollJoin(root: RootPort, slot: SlotPort, plan: JoinPlan)
       parentId: parent.nodeId,
       parentKey: parent.publicKey,
       rootKey: plan.rootKey,
+      ...(plan.controlOrigin === undefined ? {} : { controlOrigin: plan.controlOrigin }),
     },
     expectedLaunches: plan.expectedLaunches,
     freeExceptions: plan.freeExceptions,

@@ -23,7 +23,11 @@ import {
   type TypertLookupProvider,
 } from '@deepseek-ai/dsh-typert-protocol'
 import TypertRegistry, { type TypertContribution } from '@deepseek-ai/dsh-typert-registry'
-import TypertGatewayService, { TypertGatewayError } from '@deepseek-ai/dsh-api-gateway'
+import TypertGatewayService, {
+  TypertGatewayError,
+  type InvokeRemoteRequest,
+  type TypertGatewayReviewer,
+} from '@deepseek-ai/dsh-api-gateway'
 
 interface FixtureAgent {
   readonly id: string
@@ -122,6 +126,15 @@ const OBSERVER_PRINCIPAL = {
   grantId: authenticationGrantId('observer-grant'),
   grantRevision: 1,
   capabilities: ['harniverse.observe'] as const,
+  expiresAt: '2099-01-01T00:00:00.000Z',
+}
+
+/** A grant principal holding exactly the capability `goals/create` declares. */
+const OPERATOR_PRINCIPAL = {
+  kind: 'grant' as const,
+  grantId: authenticationGrantId('operator-grant'),
+  grantRevision: 1,
+  capabilities: ['harniverse.operate'] as const,
   expiresAt: '2099-01-01T00:00:00.000Z',
 }
 
@@ -1271,6 +1284,262 @@ describe('TypertGatewayService', () => {
     await serviceFiber.dispose()
   })
 })
+
+describe('TypertGatewayReviewer', () => {
+  it('runs an invocation unreviewed while no reviewer is provided and again after one withdraws', async () => {
+    const { ctx, service } = await setup()
+    registerStrict(ctx, [passthroughDescriptor()])
+    expect(ctx.get('typertGatewayReviewer')).toBeUndefined()
+
+    await expect(ctx.typertGateway.invoke({
+      namespace: 'goals', method: 'passthrough', args: { value: 'plain' },
+    })).resolves.toBe('plain')
+
+    const reviewed: string[] = []
+    const withdraw = ctx.provide('typertGatewayReviewer', {
+      review: async (_request, endpoint, proceed) => {
+        reviewed.push(endpoint)
+        return proceed()
+      },
+    })
+    await expect(ctx.typertGateway.invoke({
+      namespace: 'goals', method: 'passthrough', args: { value: 'reviewed' },
+    })).resolves.toBe('reviewed')
+    withdraw()
+
+    expect(ctx.get('typertGatewayReviewer')).toBeUndefined()
+    await expect(ctx.typertGateway.invoke({
+      namespace: 'goals', method: 'passthrough', args: { value: 'again' },
+    })).resolves.toBe('again')
+    expect(reviewed).toEqual(['goals/passthrough'])
+    expect(service.calls).toEqual(['passthrough', 'passthrough', 'passthrough'])
+  })
+
+  it('consults the reviewer once per invocation, after the capability check and before the method', async () => {
+    const { ctx, service } = await setup()
+    registerAgentLookup(ctx, { id: 'agent-1' })
+    registerStrict(ctx, [createDescriptor()])
+    const records: ReviewRecord[] = []
+    ctx.provide('typertGatewayReviewer', recordingReviewer(records, service))
+
+    // A reviewer is never consulted for a principal the declared capability
+    // refused, so governance cannot rescue the call.
+    await expect(ctx.typertGateway.invoke({ ...createRequest(), principal: OBSERVER_PRINCIPAL }))
+      .rejects.toMatchObject({ code: 'authorization-denied' })
+    expect(records).toEqual([])
+    expect(service.calls).toEqual([])
+
+    await expect(ctx.typertGateway.invoke({ ...createRequest(), principal: OPERATOR_PRINCIPAL }))
+      .resolves.toMatchObject({ agentId: 'agent-1', title: 'ship' })
+    expect(records.map(record => record.endpoint)).toEqual(['goals/create'])
+    expect(records[0]?.request).toMatchObject({
+      namespace: 'goals',
+      method: 'create',
+      args: createRequest().args,
+      principal: OPERATOR_PRINCIPAL,
+    })
+    expect(records[0]?.request).not.toHaveProperty('headers')
+    expect(records[0]?.methodCallsAtReview).toEqual([])
+    expect(service.calls).toEqual(['create'])
+  })
+
+  it('passes a refusal through as the reviewer\'s own authorization-denied error and never runs the method', async () => {
+    const ctx = new Context()
+    await ctx.plugin(TypertRegistry)
+    await ctx.plugin(FakeConnectionService)
+    await ctx.plugin(TypertGatewayService)
+    await ctx.plugin(GoalService)
+    registerAgentLookup(ctx, { id: 'agent-1' })
+    registerStrict(ctx, [createDescriptor()])
+    const refusal = new TypertGatewayError('authorization-denied', 'goals/create', 'governance refused the call')
+    ctx.provide('typertGatewayReviewer', {
+      review: async () => { throw refusal },
+    })
+    const service = rawGoalService(ctx)
+
+    await expect(ctx.typertGateway.invoke(createRequest())).rejects.toBe(refusal)
+    expect(service.calls).toEqual([])
+
+    const handler = rawConnection(ctx).handler
+    if (handler === undefined) throw new Error('fixture Connection did not retain the /api interceptor')
+    await expect(invokeConnection(handler, 'goals/create', { args: createRequest().args }, new AbortController().signal))
+      .resolves.toEqual({ ok: false, error: { code: 'internal', message: refusal.message, details: {} } })
+    expect(service.calls).toEqual([])
+  })
+
+  it('runs the method once per proceed call and nothing when the reviewer never proceeds', async () => {
+    const { ctx, service } = await setup()
+    registerStrict(ctx, [passthroughDescriptor()])
+    const twice = ctx.provide('typertGatewayReviewer', {
+      review: async (_request, _endpoint, proceed) => [await proceed(), await proceed()],
+    })
+
+    await expect(ctx.typertGateway.invoke({
+      namespace: 'goals', method: 'passthrough', args: { value: 'ship' },
+    })).resolves.toEqual(['ship', 'ship'])
+    expect(service.calls).toEqual(['passthrough', 'passthrough'])
+    twice()
+
+    ctx.provide('typertGatewayReviewer', {
+      review: async (_request, _endpoint, _proceed) => 'reviewed without running',
+    })
+    // Argument validation belongs to proceed, so an invalid request that is
+    // never proceeded raises nothing.
+    await expect(ctx.typertGateway.invoke({
+      namespace: 'goals', method: 'passthrough', args: { unexpected: true },
+    })).resolves.toBe('reviewed without running')
+    expect(service.calls).toEqual(['passthrough', 'passthrough'])
+  })
+
+  it('lets a reviewer spend a one-time credential exactly once', async () => {
+    const { ctx, service } = await setup()
+    registerAgentLookup(ctx, { id: 'agent-1' })
+    registerStrict(ctx, [createDescriptor()])
+    const permits = new Set(['permit-1'])
+    ctx.provide('typertGatewayReviewer', {
+      review: async (request, endpoint, proceed) => {
+        const permit = request.headers?.get('x-dsh-network-permit') ?? ''
+        if (!permits.delete(permit)) {
+          throw new TypertGatewayError('authorization-denied', endpoint, 'the call carries no unused permit')
+        }
+        return proceed()
+      },
+    })
+    const presented = () => ({ ...createRequest(), headers: new Headers({ 'x-dsh-network-permit': 'permit-1' }) })
+
+    await expect(ctx.typertGateway.invoke(presented())).resolves.toMatchObject({ agentId: 'agent-1' })
+    await expect(ctx.typertGateway.invoke(presented())).rejects.toMatchObject({ code: 'authorization-denied' })
+    expect(permits.size).toBe(0)
+    expect(service.calls).toEqual(['create'])
+  })
+
+  it('surfaces a RemoteError from the method unchanged through the reviewer', async () => {
+    const { ctx, service } = await setup()
+    const failure = new RemoteError('terminal-unavailable', 'Terminal is closing or unavailable', { reason: 'fixture' })
+    service.businessError = failure
+    const observed: unknown[] = []
+    ctx.provide('typertGatewayReviewer', {
+      review: async (_request, _endpoint, proceed) => {
+        try {
+          return await proceed()
+        } catch (error) {
+          observed.push(error)
+          throw error
+        }
+      },
+    })
+
+    await expect(ctx.typertGateway.invoke({
+      namespace: 'goals', method: 'fail', args: { request: null },
+    })).rejects.toBe(failure)
+    expect(observed).toEqual([failure])
+  })
+
+  it('hands the reviewer the principal and the read-only headers of an HTTP call', async () => {
+    const records: ReviewRecord[] = []
+    const harness = await setupReviewedHttp(service => recordingReviewer(records, service))
+    try {
+      const response = await harness.post()
+      expect(response.status).toBe(200)
+      await expect(response.json()).resolves.toMatchObject({
+        type: 'server-response',
+        rpcId: 'rpc-reviewed',
+        result: { ok: true, value: { agentId: 'agent-1', title: 'ship' } },
+      })
+    } finally {
+      await harness.close()
+    }
+
+    expect(records).toHaveLength(1)
+    expect(records[0]?.endpoint).toBe('goals/create')
+    expect(records[0]?.request.principal).toBe(TEST_PRINCIPAL)
+    const headers = records[0]?.request.headers
+    expect(headers?.get('x-dsh-network-permit')).toBe('permit-http')
+    expect(headers?.get('content-type')).toBe('application/json')
+    for (const mutate of [
+      () => headers?.set('x-dsh-network-permit', 'forged'),
+      () => headers?.append('x-added', '1'),
+      () => headers?.delete('x-dsh-network-permit'),
+    ]) {
+      expect(mutate).toThrow(TypeError)
+    }
+    expect(headers?.get('x-dsh-network-permit')).toBe('permit-http')
+    expect(headers?.has('x-added')).toBe(false)
+    expect(harness.service.calls).toEqual(['create'])
+  })
+})
+
+/** What one recording reviewer observed, including the method calls made before it ran. */
+interface ReviewRecord {
+  readonly endpoint: string
+  readonly request: InvokeRemoteRequest
+  readonly methodCallsAtReview: readonly string[]
+}
+
+/** A reviewer that records each review and then lets the invocation continue. */
+function recordingReviewer(records: ReviewRecord[], service: GoalService): TypertGatewayReviewer {
+  return {
+    review: async (request, endpoint, proceed) => {
+      records.push({ endpoint, request, methodCallsAtReview: [...service.calls] })
+      return proceed()
+    },
+  }
+}
+
+/** The one strict `goals/create` request the reviewer suites send. */
+function createRequest(): InvokeRemoteRequest {
+  return { namespace: 'goals', method: 'create', args: { agentId: 'agent-1', request: { title: 'ship' } } }
+}
+
+/** Serve the real `/api` route over a socket with one reviewer installed. */
+async function setupReviewedHttp(review: (service: GoalService) => TypertGatewayReviewer): Promise<{
+  readonly service: GoalService
+  readonly post: () => Promise<Response>
+  readonly close: () => Promise<void>
+}> {
+  const ctx = new Context().extend({ fixtureScope: 'reviewed-caller' })
+  const routes: WebRoute[] = []
+  ctx.provide('webServer', fakeHttpServer(routes) as WebServer)
+  ctx.provide('authentication', {
+    mode: 'authenticated',
+    authenticate: () => Promise.resolve({ kind: 'accepted', principal: TEST_PRINCIPAL }),
+    status: () => Promise.resolve({ mode: 'authenticated', sealed: false }),
+    createBrowserSession: () => Promise.resolve({ kind: 'rejected', reason: 'invalid-credential' }),
+    revokeBrowserSession: () => {},
+  } as unknown as InboundAuthentication)
+  const connectionFiber = ctx.plugin({ inject: [...connectionInject], apply: applyConnection })
+  await connectionFiber
+  await ctx.plugin(TypertRegistry)
+  const gatewayFiber = ctx.plugin(TypertGatewayService)
+  await gatewayFiber
+  const goalFiber = ctx.plugin(GoalService)
+  await goalFiber
+  ctx.provide('typertGatewayReviewer', review(rawGoalService(ctx)))
+  registerAgentLookup(ctx, { id: 'agent-1' })
+  registerStrict(ctx, [createDescriptor()])
+  const apiRoute = routes.find(route => route.kind === 'prefix' && route.path === '/api')
+  if (apiRoute === undefined) throw new Error('fixture Connection did not register /api')
+  const server = await serveRoute(apiRoute)
+  return {
+    service: rawGoalService(ctx),
+    post: () => fetch(`${server.origin}/api/goals/create`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-dsh-network-permit': 'permit-http' },
+      body: JSON.stringify({
+        type: 'client-request',
+        rpcId: 'rpc-reviewed',
+        method: 'goals/create',
+        payload: { args: createRequest().args },
+      }),
+    }),
+    close: async () => {
+      await server.close()
+      await goalFiber.dispose()
+      await gatewayFiber.dispose()
+      await connectionFiber.dispose()
+    },
+  }
+}
 
 async function setup(): Promise<{
   readonly ctx: Context

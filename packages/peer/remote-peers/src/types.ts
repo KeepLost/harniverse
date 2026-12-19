@@ -43,12 +43,14 @@ export interface RemotePeersProvider {
    * Connect one remote host on demand, pair this home with its runtime, and return the paired target.
    * @param selector - remote-hosts record name or exact identity.
    * @returns the active target record addressed as that host.
+   * @throws a `PeerError` with `PEER_LINK_CLOSED`, before anything dials toward the host, when its stored pairing holds a closed link.
    */
   resolve(selector: string): Promise<PeerTarget>
   /**
    * Connect one remote host on demand, pair this home with its runtime, and report the connected host.
    * @param selector - remote-hosts record name or exact identity.
    * @returns the connected host's view, carrying the paired runtime identity.
+   * @throws a `PeerError` with `PEER_LINK_CLOSED`, before anything dials toward the host, when its stored pairing holds a closed link.
    */
   connect(selector: string): Promise<RemotePeerView>
   /**

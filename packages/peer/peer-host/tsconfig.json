@@ -36,6 +36,9 @@
       "path": "../../llm/llm"
     },
     {
+      "path": "../../network/network-governance"
+    },
+    {
       "path": "../../preset/agent-presets"
     },
     {

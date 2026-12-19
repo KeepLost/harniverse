@@ -1,12 +1,12 @@
 /** The command reducer: verify, deduplicate, and apply one signed command to the network state. */
-import { verifyPeerSignature } from '@deepseek-ai/dsh-peer-protocol'
+import { peerLinkMessage, verifyPeerSignature } from '@deepseek-ai/dsh-peer-protocol'
 import { admit, audienceOf, childCount, childQuota, issuedRule, refused, verifyConsent, type Refusal } from './admission.ts'
 import { NetworkError, retryOf } from './errors.ts'
 import { reservationMessage } from './host.ts'
 import { commandDigest, commandMessage } from './proof.ts'
-import { closed, withAdmission, withEdge, withHost, withNode, withRule } from './records.ts'
-import { targetCovers } from './rules.ts'
-import { admissionOf, admissionPathOpen, admissionWithEdgeOf, edgeChildOf, edgeOf, hostOf, nodeOf, openAdmissionOf, parentEdgeOf, revisionOf, ruleOf, subtreeOf } from './topology.ts'
+import { closed, withAdmission, withEdge, withHost, withNode, withPeerLink, withRule } from './records.ts'
+import { authorize, targetCovers } from './rules.ts'
+import { admissionOf, admissionPathOpen, admissionWithEdgeOf, edgeChildOf, edgeOf, hostOf, nodeOf, openAdmissionOf, openPeerLinkBetween, parentEdgeOf, peerLinkOf, revisionOf, ruleOf, subtreeOf } from './topology.ts'
 import type {
   AbortOperation,
   Admission,
@@ -28,6 +28,7 @@ import type {
   ChangeModeOperation,
   NetworkOpId,
   NetworkOutcome,
+  NetworkPeerLink,
   NetworkReceipt,
   NetworkRule,
   NetworkRuleId,
@@ -35,6 +36,8 @@ import type {
   ReadmitOperation,
   JoinOperation,
   ParentEdge,
+  PeerCloseOperation,
+  PeerOpenOperation,
   ReservationTicket,
   RuleBasis,
   RuleSpec,
@@ -70,6 +73,7 @@ export function createNetwork(seed: NetworkSeed): NetworkState {
     admissions: [],
     rules: [],
     hosts: hosts.map(host => ({ ...host, boundRevision: 0 })),
+    peerLinks: [],
     decisions: [],
   }
 }
@@ -181,6 +185,8 @@ function reduce(state: NetworkState, command: NetworkCommand, now: number, reser
     case 'edge.detach': return detach(state, command, op.edgeId, op.reason, now)
     case 'host.bind': return bindHost(state, command, op)
     case 'op.abort': return abortOperation(state, command, op)
+    case 'peer.open': return openPeerLink(state, command, op, now)
+    case 'peer.close': return closePeerLink(state, command, op)
     default: return destroy(state, command, op.nodeId, op.reason, now)
   }
 }
@@ -342,6 +348,68 @@ function abortOperation(state: NetworkState, command: NetworkCommand, op: AbortO
     reason: op.reason,
     consumedApprovals: [],
     delta: { kind: 'op.aborted', opId: command.opId },
+  })
+}
+
+/**
+ * Open one bilateral peer link: the actor's command signature is its consent, the other endpoint's consent rides the operation.
+ * Both endpoints must be live nodes on open paths, each end's gates must allow the link, and no open link may bind them already.
+ */
+function openPeerLink(state: NetworkState, command: NetworkCommand, op: PeerOpenOperation, now: number): Reduction {
+  const { opId } = command
+  const other = command.actorId === op.left ? op.right : command.actorId === op.right ? op.left : undefined
+  if (other === undefined) return refused(opId, 'DENIED', 'only an endpoint opens a peer link')
+  if (peerLinkOf(state, op.linkId) !== undefined) return refused(opId, 'INVALID_COMMAND', 'link id already used')
+  if (op.left === op.right) return refused(opId, 'INVALID_COMMAND', 'the two endpoints of a link differ')
+  if (nodeOf(state, op.left) === undefined || nodeOf(state, op.right) === undefined) {
+    return refused(opId, 'NOT_FOUND', 'both endpoints must be registered nodes')
+  }
+  if (!admissionPathOpen(state, op.left) || !admissionPathOpen(state, op.right)) {
+    return refused(opId, 'DENIED', 'an endpoint has no open admission path')
+  }
+  if (openPeerLinkBetween(state, op.left, op.right) !== undefined) return refused(opId, 'DENIED', 'an open link already binds these endpoints')
+  if (op.consent.endpointId !== other) return refused(opId, 'INVALID_PROOF', 'the consent must come from the endpoint opposite the actor')
+  if (op.consent.expiresAt <= now) return refused(opId, 'EXPIRED', 'the link consent expired')
+  const consentKey = nodeOf(state, other)?.identityKey
+  if (consentKey === undefined
+    || !verifyPeerSignature(consentKey, peerLinkMessage(op.linkId, op.left, op.right, op.consent.expiresAt), op.consent.signature)) {
+    return refused(opId, 'INVALID_PROOF', 'the consent is not the other endpoint\'s signature over this link')
+  }
+  // The other endpoint consented by signature; a deny rule it holds still stops the link.
+  const targets: readonly ScopeTarget[] = [{ kind: 'node', id: op.left }, { kind: 'node', id: op.right }]
+  const opposite = authorize(state, { actorId: other, action: 'peer.open', targets, now })
+  if (opposite.kind === 'deny') return refused(opId, 'DENIED', 'a deny rule blocks the link at the other endpoint')
+  const admitted = admit(state, command, op, command.actorId, op.basis, op.approvals, 'peer.open', targets, now)
+  if ('rejection' in admitted) return admitted
+  const link: NetworkPeerLink = {
+    linkId: op.linkId, left: op.left, right: op.right, openedRevision: revisionOf(state) + 1, consent: op.consent,
+  }
+  return accepted(withPeerLink(state, link), {
+    subject: op.linkId,
+    basis: op.basis,
+    affectedIds: [op.linkId],
+    recipients: audienceOf(state, [op.left, op.right]),
+    consumedApprovals: admitted.consumed,
+    delta: { kind: 'peerLink.opened', link },
+  })
+}
+
+/** Close one peer link from either endpoint alone; the closure is final and the link id is never reused. */
+function closePeerLink(state: NetworkState, command: NetworkCommand, op: PeerCloseOperation): Reduction {
+  const { opId } = command
+  const link = peerLinkOf(state, op.linkId)
+  if (link === undefined) return refused(opId, 'NOT_FOUND', 'unknown peer link')
+  if (link.closedRevision !== undefined) return refused(opId, 'DENIED', 'the peer link is already closed')
+  if (command.actorId !== link.left && command.actorId !== link.right) return refused(opId, 'DENIED', 'only an endpoint closes a peer link')
+  const closedLink: NetworkPeerLink = { ...link, closedRevision: revisionOf(state) + 1, closedBy: command.actorId }
+  return accepted(withPeerLink(state, closedLink), {
+    subject: op.linkId,
+    basis: 'root',
+    affectedIds: [op.linkId],
+    recipients: audienceOf(state, [link.left, link.right]),
+    reason: op.reason,
+    consumedApprovals: [],
+    delta: { kind: 'peerLink.closed', link: closedLink },
   })
 }
 

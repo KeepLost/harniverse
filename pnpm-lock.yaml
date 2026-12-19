@@ -311,6 +311,9 @@ importers:
       '@deepseek-ai/dsh-network-authority':
         specifier: workspace:^
         version: link:../../packages/network/network-authority
+      '@deepseek-ai/dsh-network-gate':
+        specifier: workspace:^
+        version: link:../../packages/network/network-gate
       '@deepseek-ai/dsh-network-host-admission':
         specifier: workspace:^
         version: link:../../packages/network/network-host-admission
@@ -649,6 +652,9 @@ importers:
       '@deepseek-ai/dsh-network-authority':
         specifier: workspace:^
         version: link:../../packages/network/network-authority
+      '@deepseek-ai/dsh-network-gate':
+        specifier: workspace:^
+        version: link:../../packages/network/network-gate
       '@deepseek-ai/dsh-network-host-admission':
         specifier: workspace:^
         version: link:../../packages/network/network-host-admission
@@ -2221,6 +2227,9 @@ importers:
       '@deepseek-ai/dsh-home-paths':
         specifier: workspace:^
         version: link:../../util/home-paths
+      '@deepseek-ai/dsh-network-authority':
+        specifier: workspace:^
+        version: link:../../network/network-authority
       '@deepseek-ai/dsh-peer-client':
         specifier: workspace:^
         version: link:../../peer/peer-client
@@ -2552,6 +2561,9 @@ importers:
       '@deepseek-ai/dsh-network-authority':
         specifier: workspace:^
         version: link:../../network/network-authority
+      '@deepseek-ai/dsh-network-gate':
+        specifier: workspace:^
+        version: link:../../network/network-gate
       '@deepseek-ai/dsh-peer-host':
         specifier: workspace:^
         version: link:../../peer/peer-host
@@ -9578,6 +9590,9 @@ importers:
       '@deepseek-ai/dsh-peer-protocol':
         specifier: workspace:^
         version: link:../../peer/peer-protocol
+      '@deepseek-ai/dsh-sdk-client':
+        specifier: workspace:^
+        version: link:../../sdk/client
       '@deepseek-ai/dsh-storage-domain':
         specifier: workspace:^
         version: link:../../storage/storage-domain
@@ -9597,12 +9612,18 @@ importers:
       '@deepseek-ai/cordis-plugin-loader':
         specifier: workspace:^
         version: link:../../../vendor/loader
+      '@deepseek-ai/dsh-agent':
+        specifier: workspace:^
+        version: link:../../core/agent
       '@deepseek-ai/dsh-api-gateway':
         specifier: workspace:^
         version: link:../../api/gateway
       '@deepseek-ai/dsh-authentication':
         specifier: workspace:^
         version: link:../../auth/authentication
+      '@deepseek-ai/dsh-authentication-local':
+        specifier: workspace:^
+        version: link:../../auth/authentication-local
       '@deepseek-ai/dsh-client-connection':
         specifier: workspace:^
         version: link:../../client/connection
@@ -9621,6 +9642,70 @@ importers:
       '@deepseek-ai/dsh-typert-protocol':
         specifier: workspace:^
         version: link:../../typert/protocol
+      '@deepseek-ai/dsh-typert-registry':
+        specifier: workspace:^
+        version: link:../../typert/registry
+
+  packages/network/network-gate:
+    dependencies:
+      '@deepseek-ai/dsh-api-gateway':
+        specifier: workspace:^
+        version: link:../../api/gateway
+      '@deepseek-ai/dsh-home-paths':
+        specifier: workspace:^
+        version: link:../../util/home-paths
+      '@deepseek-ai/dsh-http-proxy':
+        specifier: workspace:^
+        version: link:../../util/http-proxy
+      '@deepseek-ai/dsh-network-governance':
+        specifier: workspace:^
+        version: link:../network-governance
+      '@deepseek-ai/dsh-peer-client':
+        specifier: workspace:^
+        version: link:../../peer/peer-client
+      '@deepseek-ai/dsh-peer-protocol':
+        specifier: workspace:^
+        version: link:../../peer/peer-protocol
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/cordis-plugin-include':
+        specifier: workspace:^
+        version: link:../../../vendor/include
+      '@deepseek-ai/cordis-plugin-loader':
+        specifier: workspace:^
+        version: link:../../../vendor/loader
+      '@deepseek-ai/dsh-authentication':
+        specifier: workspace:^
+        version: link:../../auth/authentication
+      '@deepseek-ai/dsh-client-connection':
+        specifier: workspace:^
+        version: link:../../client/connection
+      '@deepseek-ai/dsh-host-webserver':
+        specifier: workspace:^
+        version: link:../../host/webserver
+      '@deepseek-ai/dsh-invariants':
+        specifier: workspace:^
+        version: link:../../runtime-diagnostics/invariants
+      '@deepseek-ai/dsh-network-authority':
+        specifier: workspace:^
+        version: link:../network-authority
+      '@deepseek-ai/dsh-peer-host':
+        specifier: workspace:^
+        version: link:../../peer/peer-host
+      '@deepseek-ai/dsh-storage':
+        specifier: workspace:^
+        version: link:../../storage/storage
+      '@deepseek-ai/dsh-storage-domain':
+        specifier: workspace:^
+        version: link:../../storage/storage-domain
+      '@deepseek-ai/dsh-storage-json':
+        specifier: workspace:^
+        version: link:../../storage/storage-json
       '@deepseek-ai/dsh-typert-registry':
         specifier: workspace:^
         version: link:../../typert/registry
@@ -9762,6 +9847,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-home-paths':
+        specifier: workspace:^
+        version: link:../../util/home-paths
       '@deepseek-ai/dsh-invariants':
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
@@ -9777,6 +9865,9 @@ importers:
       '@deepseek-ai/dsh-llm':
         specifier: workspace:^
         version: link:../../llm/llm
+      '@deepseek-ai/dsh-network-governance':
+        specifier: workspace:^
+        version: link:../../network/network-governance
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12247,6 +12338,9 @@ importers:
       '@deepseek-ai/dsh-network-governance':
         specifier: workspace:^
         version: link:../../network/network-governance
+      '@deepseek-ai/dsh-peer-protocol':
+        specifier: workspace:^
+        version: link:../../peer/peer-protocol
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12302,6 +12396,9 @@ importers:
       '@deepseek-ai/dsh-host-webserver':
         specifier: workspace:^
         version: link:../../host/webserver
+      '@deepseek-ai/dsh-http-proxy':
+        specifier: workspace:^
+        version: link:../../util/http-proxy
       '@deepseek-ai/dsh-invariants':
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
@@ -12412,6 +12509,9 @@ importers:
       '@deepseek-ai/dsh-model-policy':
         specifier: workspace:^
         version: link:../../core/model-policy
+      '@deepseek-ai/dsh-peer-protocol':
+        specifier: workspace:^
+        version: link:../../peer/peer-protocol
       '@deepseek-ai/dsh-session':
         specifier: workspace:^
         version: link:../../core/session
@@ -13964,6 +14064,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-http-proxy':
+        specifier: workspace:^
+        version: link:../../util/http-proxy
       '@deepseek-ai/dsh-invariants':
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
@@ -14708,6 +14811,9 @@ importers:
       '@deepseek-ai/dsh-scope':
         specifier: workspace:^
         version: link:../../packages/core/scope
+      '@deepseek-ai/dsh-sdk-client':
+        specifier: workspace:^
+        version: link:../../packages/sdk/client
       '@deepseek-ai/dsh-sdk-jsonrpc-demo':
         specifier: workspace:^
         version: link:../../packages/examples/jsonrpc-demo

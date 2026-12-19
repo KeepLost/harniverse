@@ -19,11 +19,11 @@ import type {
   PeerDownloadResult,
   PeerFollowupRequest,
   PeerInstanceId,
-  PeerRequestProof,
   PeerResultRequest,
   PeerRunResult,
   PeerSessionState,
   PeerSessionSummary,
+  PeerSessionsRequest,
   PeerUploadRef,
 } from '@deepseek-ai/dsh-peer-protocol'
 import type { SessionId, SessionEvent } from '@deepseek-ai/dsh-session'
@@ -172,26 +172,27 @@ export function validateCancelRequest(value: unknown): PeerCancelRequest {
 }
 
 /**
- * Validate one subscription request's shape.
+ * Validate one subscription request's shape; the root's optional permit rides the request untouched.
  * @param value - untrusted wire value.
  * @returns the validated request.
  * @throws a {@link PeerError} with `INVALID_PAYLOAD` for malformed requests.
  */
-export function validateSubscribeRequest(value: unknown): { proof: PeerRequestProof } {
+export function validateSubscribeRequest(value: unknown): PeerSessionsRequest {
   return validateSessionsRequest(value)
 }
 
 /**
- * Validate one sessions-enumeration request's shape.
+ * Validate one sessions-enumeration request's shape; the root's optional permit rides the request untouched.
  * @param value - untrusted wire value.
  * @returns the validated request.
+ * @throws a {@link PeerError} with `INVALID_PAYLOAD` for malformed requests.
  */
-export function validateSessionsRequest(value: unknown): { proof: PeerRequestProof } {
+export function validateSessionsRequest(value: unknown): PeerSessionsRequest {
   if (typeof value !== 'object' || value === null || Array.isArray(value)
     || typeof (value as Record<string, unknown>).proof !== 'object' || (value as Record<string, unknown>).proof === null) {
     throw new PeerError('INVALID_PAYLOAD')
   }
-  return value as { proof: PeerRequestProof }
+  return value as PeerSessionsRequest
 }
 
 /**

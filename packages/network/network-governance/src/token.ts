@@ -5,7 +5,7 @@ import { verifyPeerSignature } from '@deepseek-ai/dsh-peer-protocol'
 import { NetworkError, retryOf } from './errors.ts'
 import { leaseMessage, permitMessage, requestApprovalMessage, resourceDigestOf } from './proof.ts'
 import { authorize } from './rules.ts'
-import { admissionOf, admissionPathOpen, nodeOf, openAdmissionOf, parentEdgeOf, revisionOf } from './topology.ts'
+import { admissionOf, admissionPathOpen, nodeOf, openAdmissionOf, openPeerLinkBetween, parentEdgeOf, revisionOf } from './topology.ts'
 import { parseLease, parsePermit } from './validate.ts'
 import type {
   AuthorizationInput,
@@ -119,6 +119,11 @@ export function refuseData(
   const networkId = state.network.networkId
   const resourceDigest = resourceDigestOf(input.resource)
   if (!admissionPathOpen(state, executorId)) return refused('DENIED', 'the execution node is not live on an open path')
+  // Two registered nodes do business only over a link both consented to at the root.
+  if (input.action === 'peer.use' && nodeOf(state, input.actorId) !== undefined && nodeOf(state, executorId) !== undefined
+    && openPeerLinkBetween(state, input.actorId, executorId) === undefined) {
+    return refused('DENIED', 'no open peer link binds the two endpoints')
+  }
   const verdict = authorize(state, { actorId: input.actorId, action: input.action, targets: input.targets, now })
   if (verdict.kind === 'deny') return refused('DENIED', 'a deny rule matches, or the actor has no open admission path')
   if (verdict.kind === 'none') return refused('DENIED', 'no rule allows this action')

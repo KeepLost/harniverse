@@ -12,11 +12,18 @@ import { afterEach, beforeAll, afterAll, describe, expect, it, vi } from 'vitest
 import {
   clearedProxyEnv,
   installProxyFromEnvironment,
+  OutboundDeniedError,
   operatorBypassed,
+  policyFromManual,
   proxyRouteFor,
+  setOutboundPolicy,
+  setProxyOverride,
+  type OutboundDecision,
+  type OutboundPolicy,
+  type OutboundRequest,
 } from '../src/index.ts'
 import { PROXY_ENV_NAMES, resolveProxyPolicy } from '../src/policy.ts'
-import { ProxyDispatcher, type DispatchHandlers, type DispatchOptions, type Dispatcher } from '../src/dispatcher.ts'
+import { PolicyDispatcher, ProxyDispatcher, type DispatchHandlers, type DispatchOptions, type Dispatcher } from '../src/dispatcher.ts'
 
 /**
  * The symbol Node's global fetch resolves its dispatcher through, re-read per call. `undefined`
@@ -165,6 +172,102 @@ function dispatchUpgrade(dispatcher: Dispatcher, options: DispatchOptions) {
 
 function nativeDispatcher(): ProxyDispatcher {
   return new ProxyDispatcher(resolveProxyPolicy(proxyAll()).policy, undefined)
+}
+
+const DENY: Extract<OutboundDecision, { kind: 'deny' }> = { kind: 'deny', reason: 'NO_PERMIT', detail: 'no rest.call permit for this destination' }
+
+/** A policy answering from a script, recording every request it judged. */
+function scripted(answer: (request: OutboundRequest) => OutboundDecision): OutboundPolicy & { asked: OutboundRequest[] } {
+  const asked: OutboundRequest[] = []
+  return {
+    asked,
+    async decide(request) {
+      asked.push(request)
+      return answer(request)
+    },
+  }
+}
+
+/** The target of a judged request: the URL of an HTTP request, the kind of anything else. */
+function hrefOf(request: OutboundRequest): string {
+  return request.kind === 'http' ? request.url.href : request.kind
+}
+
+/** The URL of the upgrade `upgradeRequest(origin)` targets. */
+function socketUrl(origin: string): string {
+  return new URL('/socket', origin).href
+}
+
+/** One dispatch through a dispatcher, settled by completion, by an upgrade, or by the first error. */
+function settling(body?: Buffer[]): { handlers: DispatchHandlers; outcome: Promise<Error | null> } {
+  let settle!: (value: Error | null) => void
+  const outcome = new Promise<Error | null>((resolve) => { settle = resolve })
+  return {
+    outcome,
+    handlers: {
+      onConnect() {},
+      onHeaders: () => true,
+      onData: (chunk: Buffer) => {
+        body?.push(chunk)
+        return true
+      },
+      onComplete: () => { settle(null) },
+      onUpgrade: () => { settle(null) },
+      onError: (error) => { settle(error) },
+    },
+  }
+}
+
+/** A plain GET to `/probe` of `origin`, settled like any other dispatch. */
+function dispatchPlain(dispatcher: Dispatcher, origin: string, headers: DispatchOptions['headers'], body?: Buffer[]): Promise<Error | null> {
+  const settled = settling(body)
+  dispatcher.dispatch({ path: '/probe', origin, method: 'GET', headers, body: null }, settled.handlers)
+  return settled.outcome
+}
+
+/**
+ * The failure a global `WebSocket` upgrade ended in: the events it raised, in order, with the
+ * close code. Node's `WebSocket` hands scripts a bare `TypeError` for a refused dispatch, not the
+ * dispatcher's own error, and the close follows the error in the same turn.
+ */
+async function webSocketFailure(url: string): Promise<{ events: string[]; code: number }> {
+  const socket = new WebSocket(url)
+  const events: string[] = []
+  const closed = new Promise<number>((resolve) => {
+    socket.addEventListener('error', () => { events.push('error') })
+    socket.addEventListener('close', (event) => { events.push('close'); resolve(event.code) })
+  })
+  let timer: NodeJS.Timeout | undefined
+  try {
+    return { events, code: await Promise.race([
+      closed,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => { reject(new Error('the WebSocket upgrade never settled')) }, 1500)
+      }),
+    ]) }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** A dispatcher recording what it was handed, answering a plain request with a completed empty body. */
+function recordingDelegate(): Dispatcher & { seen: DispatchOptions[]; closed: boolean; destroyed: boolean } {
+  const record = {
+    seen: [] as DispatchOptions[],
+    closed: false,
+    destroyed: false,
+    dispatch(options: DispatchOptions, handlers: DispatchHandlers): boolean {
+      record.seen.push(options)
+      queueMicrotask(() => {
+        handlers.onConnect(() => {})
+        handlers.onComplete()
+      })
+      return false
+    },
+    async close(): Promise<void> { record.closed = true },
+    destroy(): void { record.destroyed = true },
+  }
+  return record
 }
 
 beforeAll(async () => {
@@ -852,5 +955,302 @@ describe('clearedProxyEnv', () => {
     const cleared = clearedProxyEnv()
     expect(Object.keys(cleared).sort()).toEqual([...PROXY_ENV_NAMES].sort())
     expect(Object.values(cleared).every(value => value === undefined)).toBe(true)
+  })
+})
+
+describe('the outbound policy in the dispatchers', () => {
+  const release = async (dispatcher: ProxyDispatcher): Promise<void> => {
+    dispatcher.destroy()
+    await dispatcher.close()
+  }
+
+  it('ProxyDispatcher refuses an upgrade the policy denies before it reaches the origin', async () => {
+    const dispatcher = nativeDispatcher()
+    const policy = scripted(() => DENY)
+    const restore = setOutboundPolicy(policy)
+    try {
+      const request = dispatchUpgrade(dispatcher, upgradeRequest(originUrl))
+      const error = await request.result
+      expect(error).toBeInstanceOf(OutboundDeniedError)
+      expect(request.errors).toEqual([error])
+      expect(upgradeHeaders).toEqual([])
+      expect(policy.asked.map(hrefOf)).toEqual([socketUrl(originUrl)])
+      expect(policy.asked[0]).toMatchObject({ kind: 'http', method: 'GET' })
+    } finally {
+      restore()
+      await release(dispatcher)
+    }
+  })
+
+  it('ProxyDispatcher carries the headers an allow grants onto the upgrade it sends', async () => {
+    const dispatcher = nativeDispatcher()
+    const restore = setOutboundPolicy(scripted(() => ({ kind: 'allow', headers: { 'X-Permit': 'upgrade', 'sec-websocket-version': '13' } })))
+    try {
+      const request = dispatchUpgrade(dispatcher, upgradeRequest(originUrl))
+      const socket = await request.result
+      expect(socket).not.toBeInstanceOf(Error)
+      expect(request.errors).toEqual([])
+      expect(upgradeHeaders[0]).toMatchObject({ 'x-permit': 'upgrade', 'sec-websocket-version': '13' })
+    } finally {
+      restore()
+      await release(dispatcher)
+    }
+  })
+
+  it('ProxyDispatcher hands a direct dispatch over untouched while no policy is set', async () => {
+    const delegate = recordingDelegate()
+    const dispatcher = new ProxyDispatcher(resolveProxyPolicy(proxyAll()).policy, delegate)
+    const options: DispatchOptions = { path: '/probe', origin: new URL(originUrl).origin, method: 'GET', headers: ['accept', '*/*'], body: null }
+    const settled = settling()
+    expect(dispatcher.dispatch(options, settled.handlers)).toBe(false)
+    await expect(settled.outcome).resolves.toBeNull()
+    expect(delegate.seen).toEqual([options])
+    await dispatcher.close()
+  })
+
+  it('ProxyDispatcher judges a direct dispatch before the dispatcher it displaced sees it', async () => {
+    const delegate = recordingDelegate()
+    // Loopback is never proxied, so a loopback target is exactly the dispatch this dispatcher hands over.
+    const dispatcher = new ProxyDispatcher(resolveProxyPolicy(proxyAll()).policy, delegate)
+    const denied = scripted(() => DENY)
+    const restore = setOutboundPolicy(denied)
+    try {
+      const origin = new URL(originUrl).origin
+      expect(await dispatchPlain(dispatcher, origin, ['accept', '*/*'])).toBeInstanceOf(OutboundDeniedError)
+      const upgrade = settling()
+      dispatcher.dispatch(upgradeRequest(originUrl), upgrade.handlers)
+      expect(await upgrade.outcome).toBeInstanceOf(OutboundDeniedError)
+      expect(delegate.seen).toEqual([])
+      expect(denied.asked.map(hrefOf)).toEqual([`${origin}/probe`, socketUrl(originUrl)])
+    } finally {
+      restore()
+    }
+
+    const granted = scripted(() => ({ kind: 'allow', headers: { 'x-permit': 'delegated', ACCEPT: 'granted' } }))
+    const keep = setOutboundPolicy(granted)
+    try {
+      const origin = new URL(originUrl).origin
+      expect(await dispatchPlain(dispatcher, origin, ['Accept', '*/*', 'x-old', 'a'])).toBeNull()
+      const upgrade = settling()
+      dispatcher.dispatch(upgradeRequest(originUrl), upgrade.handlers)
+      await expect(upgrade.outcome).resolves.toBeNull()
+      expect(delegate.seen.map(options => [options.method, options.upgrade, options.headers])).toEqual([
+        ['GET', undefined, ['x-old', 'a', 'x-permit', 'delegated', 'ACCEPT', 'granted']],
+        ['GET', 'websocket', {
+          'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==', 'sec-websocket-version': '13', 'x-permit': 'delegated', ACCEPT: 'granted',
+        }],
+      ])
+    } finally {
+      keep()
+    }
+    await dispatcher.close()
+  })
+
+  it.each([
+    ['ProxyDispatcher', () => nativeDispatcher()],
+    ['PolicyDispatcher', () => new PolicyDispatcher(recordingDelegate())],
+  ] as const)('%s reports a target that is not a URL exactly once', async (_name, make) => {
+    const dispatcher = make()
+    const settled = settling()
+    expect(dispatcher.dispatch({ path: '/probe', origin: 'not a url', method: 'GET', headers: [], body: null }, settled.handlers)).toBe(false)
+    expect(await settled.outcome).toBeInstanceOf(TypeError)
+    await dispatcher.close()
+  })
+
+  it('PolicyDispatcher hands a dispatch to the dispatcher beneath it untouched while no policy is set', async () => {
+    const delegate = recordingDelegate()
+    const layer = new PolicyDispatcher(delegate)
+    const options: DispatchOptions = { path: '/probe', origin: 'http://origin.test', method: 'GET', headers: ['accept', '*/*'], body: null }
+    const settled = settling()
+    expect(layer.dispatch(options, settled.handlers)).toBe(false)
+    await expect(settled.outcome).resolves.toBeNull()
+    expect(delegate.seen).toEqual([options])
+  })
+
+  it('PolicyDispatcher judges every dispatch first: a denial is reported once and nothing is dispatched', async () => {
+    const delegate = recordingDelegate()
+    const layer = new PolicyDispatcher(delegate)
+    const policy = scripted(() => DENY)
+    const restore = setOutboundPolicy(policy)
+    try {
+      const plain = settling()
+      expect(layer.dispatch({ path: '/probe', origin: 'http://origin.test', method: 'POST', headers: ['accept', '*/*'], body: null }, plain.handlers)).toBe(false)
+      expect(await plain.outcome).toBeInstanceOf(OutboundDeniedError)
+      const upgrade = settling()
+      layer.dispatch(upgradeRequest('http://origin.test'), upgrade.handlers)
+      expect(await upgrade.outcome).toBeInstanceOf(OutboundDeniedError)
+      expect(delegate.seen).toEqual([])
+      expect(policy.asked.map(hrefOf)).toEqual(['http://origin.test/probe', 'http://origin.test/socket'])
+    } finally {
+      restore()
+    }
+  })
+
+  it('PolicyDispatcher carries the headers an allow grants, in the form the dispatch came in', async () => {
+    const delegate = recordingDelegate()
+    const layer = new PolicyDispatcher(delegate)
+    const restore = setOutboundPolicy(scripted(() => ({ kind: 'allow', headers: { 'X-Permit': 'granted', accept: 'text/plain' } })))
+    try {
+      expect(await dispatchPlain(layer, 'http://origin.test', ['Accept', '*/*'])).toBeNull()
+      const upgrade = settling()
+      layer.dispatch(upgradeRequest('http://origin.test'), upgrade.handlers)
+      await expect(upgrade.outcome).resolves.toBeNull()
+      expect(delegate.seen.map(options => options.headers)).toEqual([
+        ['X-Permit', 'granted', 'accept', 'text/plain'],
+        {
+          'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==', 'sec-websocket-version': '13', 'X-Permit': 'granted', accept: 'text/plain',
+        },
+      ])
+    } finally {
+      restore()
+    }
+  })
+
+  it('PolicyDispatcher serves an allowed dispatch through the native transport when no dispatcher was beneath it', async () => {
+    const layer = new PolicyDispatcher(undefined)
+    const restore = setOutboundPolicy(scripted(() => ({ kind: 'allow' })))
+    try {
+      const body: Buffer[] = []
+      await expect(dispatchPlain(layer, new URL(originUrl).origin, ['accept', '*/*'], body)).resolves.toBeNull()
+      expect(Buffer.concat(body).toString()).toBe('DIRECT')
+      const socket = await dispatchUpgrade(layer, upgradeRequest(originUrl)).result
+      expect(socket).not.toBeInstanceOf(Error)
+      expect(upgradeHeaders).toHaveLength(1)
+    } finally {
+      restore()
+    }
+    await layer.close()
+  })
+
+  it('PolicyDispatcher closes and destroys the dispatcher beneath it', async () => {
+    const delegate = recordingDelegate()
+    const layer = new PolicyDispatcher(delegate)
+    layer.destroy()
+    await layer.close()
+    expect(delegate.destroyed).toBe(true)
+    expect(delegate.closed).toBe(true)
+  })
+})
+
+describe('the outbound policy behind the dispatcher symbol', () => {
+  it('refuses a global WebSocket upgrade the policy denies before it reaches the origin, and yields the dispatcher that was there once cleared', async () => {
+    const before = currentDispatcher()
+    const policy = scripted(() => DENY)
+    const restore = setOutboundPolicy(policy)
+    try {
+      expect(currentDispatcher()).toBeInstanceOf(PolicyDispatcher)
+      expect(await webSocketFailure(originUrl.replace('http:', 'ws:'))).toEqual({ events: ['error', 'close'], code: 1006 })
+      expect(upgradeHeaders).toEqual([])
+      // Node resolves an upgrade through the symbol as a plain HTTP dispatch: `ws:` reaches the policy as `http:`.
+      expect(policy.asked.map(hrefOf)).toEqual([originUrl])
+      expect(policy.asked[0]).toMatchObject({ kind: 'http', method: 'GET' })
+    } finally {
+      restore()
+    }
+    expect(currentDispatcher()).toBe(before)
+  })
+
+  it('carries an allowed global WebSocket upgrade, with the granted headers, through to the origin', async () => {
+    const restore = setOutboundPolicy(scripted(() => ({ kind: 'allow', headers: { 'x-permit': 'socket' } })))
+    try {
+      await webSocketEcho(originUrl.replace('http:', 'ws:'))
+      expect(upgradeHeaders[0]).toMatchObject({ 'x-permit': 'socket', 'sec-websocket-version': '13' })
+    } finally {
+      restore()
+    }
+  })
+
+  it('stands down while a proxy dispatcher is installed, which judges the dispatch itself, and stands back once it is gone', async () => {
+    const before = currentDispatcher()
+    const policy = scripted(() => DENY)
+    const restore = setOutboundPolicy(policy)
+    const { dispose } = await install(proxyAll())
+    try {
+      const agent = currentDispatcher() as ProxyDispatcher
+      expect(agent).toBeInstanceOf(ProxyDispatcher)
+      // The proxy dispatcher displaces what was beneath the policy's layer, never the layer itself.
+      expect(agent.delegate).toBe(before)
+      expect(await webSocketFailure(originUrl.replace('http:', 'ws:'))).toEqual({ events: ['error', 'close'], code: 1006 })
+      expect(upgradeHeaders).toEqual([])
+      expect(policy.asked).toHaveLength(1)
+      expect(currentDispatcher()).toBe(agent)
+    } finally {
+      await dispose()
+      restore()
+    }
+    expect(currentDispatcher()).toBe(before)
+  })
+
+  it('leaves an installed proxy dispatcher in place when the policy is cleared', async () => {
+    const { dispose } = await install(proxyAll())
+    const restore = setOutboundPolicy(scripted(() => DENY))
+    const agent = currentDispatcher()
+    try {
+      expect(agent).toBeInstanceOf(ProxyDispatcher)
+      restore()
+      expect(currentDispatcher()).toBe(agent)
+    } finally {
+      restore()
+      await dispose()
+    }
+  })
+
+  it('yields the symbol to a proxy override and reclaims it when the override is withdrawn', async () => {
+    const before = currentDispatcher()
+    const launch = await install(env({}))
+    const restore = setOutboundPolicy(scripted(() => DENY))
+    try {
+      expect(currentDispatcher()).toBeInstanceOf(PolicyDispatcher)
+      await setProxyOverride(policyFromManual(proxyUrl, []).policy)
+      const agent = currentDispatcher()
+      expect(agent).toBeInstanceOf(ProxyDispatcher)
+      await setProxyOverride(null)
+      expect(currentDispatcher()).toBeInstanceOf(PolicyDispatcher)
+      expect(currentDispatcher()).not.toBe(agent)
+    } finally {
+      await setProxyOverride(null)
+      restore()
+      await launch.dispose()
+    }
+    expect(currentDispatcher()).toBe(before)
+  })
+
+  it('takes the symbol back when a direct policy is mounted over an installed proxy, and yields it again when the proxy returns', async () => {
+    const outer = await install(proxyAll())
+    const restore = setOutboundPolicy(scripted(() => DENY))
+    try {
+      const off = await install(env({}))
+      try {
+        expect(currentDispatcher()).toBeInstanceOf(PolicyDispatcher)
+      } finally {
+        await off.dispose()
+      }
+      expect(currentDispatcher()).toBeInstanceOf(ProxyDispatcher)
+    } finally {
+      restore()
+      await outer.dispose()
+    }
+  })
+
+  it('never keeps the policy\'s layer as the dispatcher a launch install displaced', async () => {
+    const before = currentDispatcher()
+    const restore = setOutboundPolicy(scripted(() => DENY))
+    const launch = await install(env({}))
+    try {
+      const layer = currentDispatcher()
+      expect(layer).toBeInstanceOf(PolicyDispatcher)
+      await setProxyOverride(policyFromManual(proxyUrl, []).policy)
+      expect(currentDispatcher()).toBeInstanceOf(ProxyDispatcher)
+      await setProxyOverride(null)
+      const reclaimed = currentDispatcher() as PolicyDispatcher
+      expect(reclaimed).toBeInstanceOf(PolicyDispatcher)
+      expect(reclaimed).not.toBe(layer)
+      expect(reclaimed.delegate).toBe(before)
+    } finally {
+      await setProxyOverride(null)
+      await launch.dispose()
+      restore()
+    }
+    expect(currentDispatcher()).toBe(before)
   })
 })

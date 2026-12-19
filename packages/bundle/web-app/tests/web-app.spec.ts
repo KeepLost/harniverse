@@ -144,6 +144,24 @@ describe('web-app runtime glue', () => {
     })
   })
 
+
+  it('composes the peer host and the network gate with no config expression to read', () => {
+    const root = fileURLToPath(new URL('..', import.meta.url))
+    const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
+      dependencies?: Record<string, string>
+    }
+    const patch = readFileSync(join(root, 'cordis.patch.yml'), 'utf8')
+    /** The row's id line and its own properties, without the comment of the next row. */
+    const row = (id: string): string => new RegExp(`    - id: ${id}\\n(?:      [^\\n]*\\n?)*`).exec(patch)?.[0] ?? ''
+
+    // Both rows inject nothing, and the help route mounts them where `dshHomePath()` is not readable.
+    expect(row('peer-host')).toContain("name: '@deepseek-ai/dsh-peer-host'")
+    expect(row('peer-host')).not.toContain('config:')
+    expect(row('network-gate')).toContain("name: '@deepseek-ai/dsh-network-gate'")
+    expect(row('network-gate')).not.toContain('config:')
+    expect(manifest.dependencies).toMatchObject({ '@deepseek-ai/dsh-network-gate': 'workspace:^' })
+  })
+
   it('mounts dist serving, prompt section, bash variables, and prints the URL with the LAN snapshot', async () => {
     stageDist()
     const ctx = new Context()

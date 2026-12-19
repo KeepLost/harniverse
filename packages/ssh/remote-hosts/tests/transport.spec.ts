@@ -7,6 +7,7 @@ import { identity } from '../src/secrets.ts'
 import { HostTransport } from '../src/transport.ts'
 import { remoteHostId } from '../src/validation.ts'
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
+import { setOutboundPolicy } from '@deepseek-ai/dsh-http-proxy'
 
 it('coalesces token renewal, signs P1363 locally, strips incoming browser authority, and denies cross-origin paths', async () => {
   const stored = new Map<string, string>()
@@ -106,6 +107,79 @@ it('coalesces token renewal, signs P1363 locally, strips incoming browser author
     controller.abort()
     server.closeAllConnections()
     websocketServer.close()
+    await new Promise<void>((resolve) => { server.close(() => { resolve() }) })
+  }
+})
+
+it('names the final instance of every forward once a remote status reported it, and settles on the first that does', async () => {
+  const stored = new Map<string, string>()
+  const provider = { resolve: async (ref: string) => stored.has(ref) ? { value: stored.get(ref) } : undefined,
+    set: async (ref: string, value: string) => { stored.set(ref, value) } } as unknown as CredentialProvider
+  const id = remoteHostId('84fbdabb-7814-4d13-a19a-5afeb7b1eb50')
+  await identity(provider, id)
+  const bootId = '11111111-2222-4333-8444-555555555555'
+  const first = '66666666-7777-8888-9999-aaaaaaaaaaaa'
+  const second = 'bbbbbbbb-cccc-dddd-eeee-ffffffffffff'
+  let status = 200
+  let reported: string | undefined
+  const errors: unknown[] = []
+  const server = createServer((req, res) => {
+    void (async () => {
+      let text = ''; for await (const chunk of req) text += String(chunk)
+      res.setHeader('content-type', 'application/json')
+      if (req.url === '/auth/challenge') {
+        res.end(JSON.stringify({ id: 'challenge', payload: 'signed payload', expiresAt: '2099-01-01T00:00:00.000Z' }))
+      } else if (req.url === '/auth/token') {
+        res.end(JSON.stringify({ accessToken: 'token', expiresAt: new Date(Date.now() + 600000).toISOString() }))
+      } else if (req.url === '/api/remoteRuntime/status' && status === 200) {
+        res.end(JSON.stringify({ locked: false, bootId, platform: 'linux', arch: 'x64', ...(reported === undefined ? {} : { instanceId: reported }) }))
+      } else if (req.url === '/api/remoteRuntime/status') {
+        res.statusCode = status
+        res.end('{}')
+      } else {
+        res.end('{}')
+      }
+    })().catch((error: unknown) => { errors.push(error); res.statusCode = 500; res.end('{}') })
+  })
+  server.listen(0, '127.0.0.1'); await once(server, 'listening')
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('fixture address')
+  // Every instance the outbound policy is told a forwarded call names.
+  const named: string[] = []
+  const dispose = setOutboundPolicy({
+    decide: async (request) => {
+      if (request.kind === 'http' && request.url.pathname === '/api/example') named.push(request.scope?.forward?.instanceId ?? 'none')
+      return { kind: 'allow' }
+    },
+  })
+  // The instances the policy was told about during one call, each once.
+  const told = async (call: () => Promise<void>): Promise<string[]> => {
+    const before = named.length
+    await call()
+    return [...new Set(named.slice(before))]
+  }
+  const controller = new AbortController()
+  try {
+    const transport = new HostTransport(address.port, 'grant', provider, id, controller.signal, 5000)
+    const statusOf = async (): Promise<void> => { await (await transport.request('/api/remoteRuntime/status')).text() }
+    const forwarded = async (): Promise<void> => { await (await transport.request('/api/example')).text() }
+    // A failed status and a legacy one without an instance settle nothing.
+    status = 503
+    await statusOf()
+    status = 200
+    await statusOf()
+    expect(await told(forwarded)).toEqual([''])
+    reported = first
+    await statusOf()
+    expect(await told(forwarded)).toEqual([first])
+    reported = second
+    await statusOf()
+    expect(await told(forwarded)).toEqual([first])
+    expect(errors).toEqual([])
+  } finally {
+    dispose()
+    controller.abort()
+    server.closeAllConnections()
     await new Promise<void>((resolve) => { server.close(() => { resolve() }) })
   }
 })

@@ -171,6 +171,18 @@ type ScopeTarget =
   | { readonly kind: 'node'; readonly id: NetworkNodeId }
   | { readonly kind: 'subtree'; readonly id: NetworkNodeId }
   | { readonly kind: 'host'; readonly id: HostAccountId }
+  | {
+    /** A network destination: an outbound request, or an API call forwarded to the instance behind it. */
+    readonly kind: 'endpoint'
+    /** Normalized origin: lowercase scheme and host, a port only when it is not the scheme's default, no path. */
+    readonly id: string
+    /** The only HTTP method the target covers; absent covers every method. */
+    readonly method?: string
+    /** Path-segment prefix the target covers, a leading slash and no trailing slash except for the root `/`; absent covers every path. */
+    readonly prefix?: string
+    /** The concrete request path; only an authorization request carries it, never a rule. */
+    readonly path?: string
+  }
 ```
 
 ```ts type-equiv
@@ -337,6 +349,19 @@ type NetworkOperation =
   }
   | { readonly type: 'edge.detach'; readonly edgeId: NetworkEdgeId; readonly reason: string }
   | { readonly type: 'node.destroy'; readonly nodeId: NetworkNodeId; readonly reason: string }
+  | {
+    readonly type: 'peer.open'
+    readonly linkId: NetworkPeerLinkId
+    /** The endpoint that proposed the link. */
+    readonly left: NetworkNodeId
+    /** The endpoint that accepted it. */
+    readonly right: NetworkNodeId
+    readonly basis: RuleBasis
+    readonly approvals: readonly ApprovalProof[]
+    /** The endpoint opposite the actor consents here; the actor's own command signature is its consent. */
+    readonly consent: LinkConsent
+  }
+  | { readonly type: 'peer.close'; readonly linkId: NetworkPeerLinkId; readonly reason: string }
 ```
 
 ```ts type-equiv
@@ -465,6 +490,8 @@ type DecisionDelta =
     readonly edges: readonly ParentEdge[]
     readonly admissions: readonly Admission[]
   }
+  | { readonly kind: 'peerLink.opened'; readonly link: NetworkPeerLink }
+  | { readonly kind: 'peerLink.closed'; readonly link: NetworkPeerLink }
 ```
 
 ```ts type-equiv
@@ -506,7 +533,14 @@ interface NetworkState {
   readonly rules: readonly NetworkRule[]
   /** Host admission services whose reservation tickets the root honors, by account. */
   readonly hosts: readonly HostBinding[]
+  /** Bilateral peer links between registered nodes; a projection of the decisions that opened and closed them. */
+  readonly peerLinks: readonly NetworkPeerLink[]
   readonly decisions: readonly NetworkDecision[]
+  /**
+   * The highest revision this holder has accounted for, visible or not. A root holds every decision, so it is the last
+   * one's revision; a node skips the decisions its read domain hides and still advances to the cursor the root reported.
+   */
+  readonly throughRevision?: number
 }
 ```
 
@@ -630,6 +664,8 @@ interface TopologyView {
   readonly edges: readonly ParentEdge[]
   readonly admissions: readonly Admission[]
   readonly rules: readonly NetworkRule[]
+  /** Peer links with an endpoint among the visible nodes. */
+  readonly peerLinks: readonly NetworkPeerLink[]
 }
 ```
 
@@ -840,6 +876,11 @@ interface EnrollmentPlan {
   /** Free instances the same approval keeps running under the account; the command carries them and the host checks them. */
   readonly freeExceptions: readonly AccountException[]
   /**
+   * The origin the network's root serves its control channel on, as the author knows it;
+   * the request to the host carries it, the command never does.
+   */
+  readonly controlOrigin?: string
+  /**
    * How the command entered the signing instance, captured by the caller at its trusted entry right before;
    * never read from the wire.
    */
@@ -960,16 +1001,16 @@ interface NetworkRefusal {
 ```
 
 ```ts type-equiv
-/** The answer to one submitted command. */
+/** The answer to one submitted command: the committed record beside its original receipt, or the typed refusal. */
 type NetworkApplyResult =
-  | { readonly ok: true; readonly replayed: boolean; readonly receipt: NetworkReceipt }
+  | { readonly ok: true; readonly replayed: boolean; readonly receipt: NetworkReceipt; readonly record: SignedDecision }
   | NetworkRefusal
 ```
 
 ```ts type-equiv
-/** Whether one operation id ever committed. */
+/** Whether one operation id ever committed; a committed operation answers with its record beside the original receipt. */
 type NetworkOperationResult =
-  | { readonly ok: true; readonly status: 'committed'; readonly receipt: NetworkReceipt }
+  | { readonly ok: true; readonly status: 'committed'; readonly receipt: NetworkReceipt; readonly record: SignedDecision }
   | { readonly ok: true; readonly status: 'absent' }
   | NetworkRefusal
 ```
@@ -1052,6 +1093,10 @@ interface AuthorityStatus {
   readonly recovery?: RecoveryState
   readonly networkId?: NetworkId
   readonly rootId?: NetworkNodeId
+  /** The origin nodes reach the network's root on: a root's configured control origin, a node's own control channel. */
+  readonly controlOrigin?: string
+  /** Base64url DER SubjectPublicKeyInfo of the network's root: a root's own key, the key a node pins. */
+  readonly rootKey?: string
   readonly revision: number
   readonly acks: readonly AckRecord[]
   readonly offlineLeaseMaxMs: number
@@ -1073,6 +1118,15 @@ interface NodeBinding {
   readonly rootId: NetworkNodeId
   readonly rootKey: string
   readonly hostAccountId: HostAccountId
+  /** Origin this node reaches its root's governance API on; absent where the node holds no control channel. */
+  readonly controlOrigin?: string
+  /** The control Grant the root already minted for this node; absent lets the node enroll with `admission`. */
+  readonly grantId?: string
+  /**
+   * The root-signed `admission.opened` decision that admitted this node: the credential it enrolls with
+   * while it holds no Grant.
+   */
+  readonly admission?: SignedDecision
 }
 ```
 
@@ -1091,10 +1145,50 @@ interface NetworkHostBinding {
   readonly hostAccountId: HostAccountId
   /** `managed` is the governed launch of the pinned identity, `exception` one more launch under a ticket, `free` an ungoverned account. */
   readonly launch: 'free' | 'managed' | 'exception'
-  /** A managed launch: the network slot the host holds for this identity, from which the authority binds this home as a node. */
-  readonly slot?: { readonly networkId: NetworkId; readonly rootId: NetworkNodeId; readonly rootKey: string }
+  /**
+   * A managed launch: the network slot the host holds for this identity, from which the authority binds this home as a node.
+   * The slot carries the control origin and the root-signed decision that activated it, so a managed start enrolls.
+   */
+  readonly slot?: {
+    readonly networkId: NetworkId
+    readonly rootId: NetworkNodeId
+    readonly rootKey: string
+    readonly controlOrigin?: string
+    readonly admission?: SignedDecision
+  }
 }
 ```
+
+
+## Node channel, permits, and leases
+
+A home that is not the root reaches its root over one control channel. A managed start binds the home as a node with a `NodeBinding` — the network, the root's id and key, and the control origin the root announced when it activated the slot — and on that origin the node enrolls once per process: it posts the root-signed admission decision with a proof of possession of its own key and receives a control Grant. It then pulls history pages from the cursor it acknowledged and acknowledges what it projected; the cursor lets it step over a decision a read domain hid from it while the root's own history stays strictly consecutive. A node issues nothing over its own Remote: every permit, lease, and command travels the channel to the root, which alone signs.
+
+```ts type-equiv
+/** One authorization a node asks its root for over the link; the proof covers these exact members. */
+interface NetworkAuthorizeRequest extends NetworkProofRequest {
+  /** The request exactly as the signer presents it; the root rebuilds it field by field. */
+  readonly input: NetworkAuthorizeInput
+  /** The node that will execute the request; absent names the asking node. */
+  readonly executorId?: NetworkNodeId
+  /** Ask for an offline lease instead of a one-time permit. */
+  readonly lease?: boolean
+}
+```
+
+A permit is spent once by the executor it names; a lease is the root's explicit grant of an offline term, bounded by the network's `offlineLeaseMaxMs` and bound to one actor, one executor, one action, and one resource digest. While the root cannot be reached, a node falls back on a lease it holds for exactly that use and otherwise reports the authority unavailable; an expired lease is refused with `EXPIRED`, and a restart keeps the original deadline.
+
+```ts type-equiv
+/** The root's answer to one authorization asked over the link: the local answers, a lease beside them, or the typed refusal. */
+type NetworkAuthorizeResult = AuthorizationResult | { readonly kind: 'lease'; readonly lease: NetworkLease } | NetworkRefusal
+```
+
+```ts type-equiv
+/** The answer to one offline lease: the lease, or the typed rejection. */
+type LeaseAnswer = { readonly lease: NetworkLease } | { readonly rejection: NetworkRejection }
+```
+
+The root port is what a submission rides: the root's own committer at a root, the control link on a node. A command a node submits is signed with the node's key, and the initiation it records is taken from the agent run or session that asked.
 
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
@@ -1121,7 +1215,8 @@ recordAt(revision: number): SignedDecision | undefined
 
 /**
  * Report this authority as its owner sees it.
- * @returns the serving mode, the network and root when registered, the revision, and every acknowledgement.
+ * @returns the serving mode; the network, its root, the root's pinned key, and the control origin when registered;
+ *   the revision, the lease term, and every acknowledgement.
  */
 view(): AuthorityStatus
 
@@ -1135,8 +1230,9 @@ view(): AuthorityStatus
 
 /**
  * Report whether one operation id ever committed for the viewer.
+ * A committed operation answers with its signed record beside the original receipt; a node settles a lost answer with it.
  * @param input - the viewer's proof and the operation id.
- * @returns the committed receipt, or that nothing committed under that id.
+ * @returns the committed record with its receipt, or that nothing committed under that id.
  */
 @Remote({ requiredCapability: 'harniverse.network' }) async operation(input: NetworkOperationRequest): Promise<NetworkOperationResult>
 
@@ -1163,6 +1259,16 @@ view(): AuthorityStatus
 @Remote({ requiredCapability: 'harniverse.network' }) async ack(input: NetworkAckRequest): Promise<NetworkAckResult>
 
 /**
+ * Ask this root for a permit, or for a lease, on behalf of the signing node.
+ * The proof must cover `network/authorize` and the exact `{ input, executorId?, lease? }` the node signed, and its
+ * viewer must be the asking actor: a node asks only for itself. The request is then judged and answered as the local
+ * `authorize` and `lease` answer it, the ledger writes included.
+ * @param input - the node's proof, its request, the optional executor, and whether it asks for a lease.
+ * @returns the permit, the lease, the typed rejection, or the typed refusal.
+ */
+@Remote({ requiredCapability: 'harniverse.network', exportName: 'authorize' }) async authorizeOverLink(input: NetworkAuthorizeRequest): Promise<NetworkAuthorizeResult>
+
+/**
  * Register this home as the root of a new network; the owner's explicit act, idempotent once done.
  * @param input - the host admission services whose reservations the root honors from the first decision on.
  * @returns the authority's status.
@@ -1178,6 +1284,8 @@ view(): AuthorityStatus
 /**
  * Ask the root for a permit to run one data operation.
  * The permit is durable before it is returned and expires within five seconds.
+ * A root issues locally; a node asks over its control channel, and a root it cannot reach answers
+ * `{ kind: 'rejected', rejection: { reason: 'AUTHORITY_UNAVAILABLE', retry: 'reconnect' } }`.
  * @param input - the request and the approvals it carries.
  * @param options - the node that will execute it; defaults to this instance.
  * @returns the permit, or the typed rejection.
@@ -1186,11 +1294,22 @@ async authorize(input: AuthorizationInput, options: AuthorizeOptions = {}): Prom
 
 /**
  * Ask the root for an offline lease on a business action, for the configured term.
+ * A root issues locally; a node asks over its control channel and keeps the lease it is issued, with its original
+ * deadline, so {@link heldLease} finds it while the root is unreachable.
  * @param input - the request and the approvals it carries.
  * @param options - the node that will honor it; defaults to this instance.
  * @returns the lease, or the typed rejection.
  */
-async lease( input: AuthorizationInput, options: AuthorizeOptions = {}, ): Promise<{ readonly lease: NetworkLease } | { readonly rejection: NetworkRejection }>
+async lease(input: AuthorizationInput, options: AuthorizeOptions = {}): Promise<LeaseAnswer>
+
+/**
+ * Find a lease the root issued to this node that an executor may present while the root is unreachable.
+ * The lease is returned as it was issued; whether it still holds is judged where it is consumed.
+ * @param expected - what the executor was asked to run.
+ * @param now - the caller's clock in Unix milliseconds.
+ * @returns the newest unexpired lease matching the executor, the holder, the action, and the resource digest.
+ */
+heldLease(expected: ConsumeExpectation, now: number): NetworkLease | undefined
 
 /**
  * Run one operation under a presented permit or lease, only at the token's executor.
@@ -1205,19 +1324,55 @@ async consume<T>(token: unknown, request: ConsumeRequest, run: () => Promise<T>)
 /**
  * Bind this home as a node of a network; its tree starts empty and fills through {@link ingest}.
  * The home's existing identity names the node: a managed home never mints one here.
- * @param binding - the network, its root, the root's key, and the account this node runs under.
+ * A binding with a control origin gives the node its control channel: it enrolls at the root unless a Grant was handed
+ * directly, and from then on it pulls the root's decisions on the sync timer.
+ * @param binding - the network, its root, the root's key, the account this node runs under, and its control channel.
+ * @throws a `NetworkError` naming an already bound home, identifiers that are not lowercase UUIDs, or an admission
+ *   decision that is not this root's admission of this node.
  */
 async bindNode(binding: NodeBinding): Promise<void>
 
 /**
  * Verify root-signed records and append them to this node's projection.
- * @param records - the records as the root published them, next revision first.
- * @returns the revision the projection now holds.
+ * A node reads only what its read domain shows, so each record must simply be later than anything held; the cursor
+ * the root reported is then accounted for, hidden decisions included, and made durable with the node's record.
+ * Each record becomes durable before it is published as a `network/decision`.
+ * @param records - the records as the root published them, earliest first.
+ * @param through - the cursor the root reported for the page they came from.
+ * @returns the cursor the node now accounts for.
  */
-async ingest(records: readonly SignedDecision[]): Promise<{ readonly throughRevision: number }>
+async ingest(records: readonly SignedDecision[], through?: number): Promise<{ readonly throughRevision: number }>
+
+/**
+ * Submit one operation as this home through {@link rootPort}.
+ * The signed command is built here: a fresh operation id, the held revision, this instance as the actor, its network
+ * as the audience, and an initiation taken from the process's initiator context at signing unless the caller holds one.
+ * A stale revision is answered once: the home syncs and submits a fresh command.
+ * @param operation - the operation to commit.
+ * @param initiation - the initiation an in-process caller already holds; absent derives it at signing.
+ * @returns the receipt, or the typed refusal.
+ */
+async command(operation: NetworkOperation, initiation?: Initiation): Promise<NetworkApplyResult>
+
+/**
+ * The port an enrollment submits to: this root's own committer at a root, the control link on a node.
+ * A transport failure of the link rejects the promise; the root's refusal comes back as the typed answer.
+ * @returns the root port.
+ * @throws a `NetworkError` with `AUTHORITY_UNAVAILABLE` where no network is registered.
+ */
+rootPort(): RootPort
+
+/**
+ * Pull the root's decisions as far as it committed them.
+ * A node pages `network/changes` from its held revision, projects every record it may read, acknowledges the cursor
+ * it advanced to, and reports the revision it holds to the host watermark; every projected record was published as a
+ * `network/decision`. A root only reports the revision it holds. A pull that fails leaves the projection untouched.
+ * @returns the cursor the node advanced to; the held revision at a root.
+ */
+async sync(): Promise<{ readonly throughRevision: number }>
 ```
 
-Source: [`packages/network/network-authority/src/index.ts:104`](../../packages/network/network-authority/src/index.ts)
+Source: [`packages/network/network-authority/src/index.ts:129`](../../packages/network/network-authority/src/index.ts)
 
 <a id="ctxnetworkhost--networkhostbinding"></a>
 
@@ -1225,7 +1380,7 @@ Source: [`packages/network/network-authority/src/index.ts:104`](../../packages/n
 
 The host's binding of this process: the kernel account it runs under and how the host admitted this start.
 
-Source: [`packages/network/network-authority/src/types.ts:187`](../../packages/network/network-authority/src/types.ts)
+Source: [`packages/network/network-authority/src/types.ts:244`](../../packages/network/network-authority/src/types.ts)
 
 <a id="ctxnetworkhostclient--hostclient"></a>
 
@@ -1271,7 +1426,7 @@ highestRevision(networkId: NetworkId): Promise<number>
 observed(networkId: NetworkId, revision: number): Promise<void>
 ```
 
-Source: [`packages/network/network-authority/src/types.ts:86`](../../packages/network/network-authority/src/types.ts)
+Source: [`packages/network/network-authority/src/types.ts:111`](../../packages/network/network-authority/src/types.ts)
 
 <a id="network-events"></a>
 
@@ -1292,7 +1447,7 @@ Emitted after one viewer's acknowledgement is durable.
 'network/ack'(record: AckRecord): void
 ```
 
-Source: [`packages/network/network-authority/src/index.ts:99`](../../packages/network/network-authority/src/index.ts)
+Source: [`packages/network/network-authority/src/index.ts:124`](../../packages/network/network-authority/src/index.ts)
 
 <a id="networkdecision--emit"></a>
 
@@ -1309,5 +1464,5 @@ Emitted after one signed command's record is durable; the authority's state alre
 'network/decision'(record: SignedDecision): void
 ```
 
-Source: [`packages/network/network-authority/src/index.ts:93`](../../packages/network/network-authority/src/index.ts)
+Source: [`packages/network/network-authority/src/index.ts:118`](../../packages/network/network-authority/src/index.ts)
 <!-- END GENERATED cordis-surface -->

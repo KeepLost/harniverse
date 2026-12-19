@@ -570,16 +570,17 @@ describe('vm-qemu-local world lifecycle over a real control socket', () => {
 
   it('relays a guest egress dial through the origin registry over the real channel', async () => {
     const { child, emitExit } = fakeChild()
-    const socket = welcomeSocket()
+    let socket: FakeSocket | undefined
     const consulted: Array<{ host: string; port: number; origin?: string }> = []
     const world = await openWorld(
       { assetsDir: stubAssets(), egress: 'ask' },
       {
         spawn: () => child,
-        connect: async () => socket,
+        connect: async () => (socket ??= welcomeSocket()),
         ...(process.platform === 'win32' ? { egressDeps: undefined } : {}),
       },
     )
+    if (socket === undefined) throw new Error('the world never connected its control socket')
     world.egress.register('origin-wire', async (request) => {
       consulted.push({ host: request.host, port: request.port, ...(request.origin === undefined ? {} : { origin: request.origin }) })
       return false

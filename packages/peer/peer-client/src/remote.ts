@@ -1,13 +1,18 @@
-/** Authenticated peer Remote calls: the shared envelope, proofs, and the delegate/follow-up/enumeration operations. */
+/** Authenticated peer Remote calls: the envelope behind the sending-side gate, proofs, and the delegation operations. */
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { GrantAccess } from '@deepseek-ai/dsh-sdk-client'
 import {
   PeerError,
+  consentToPeerLink,
+  isPeerUseMethod,
+  newPeerLinkId,
   peerHelloMessage,
   peerRequestMessage,
+  peerUseResource,
 } from '@deepseek-ai/dsh-peer-protocol'
-import type { PeerAdmission, PeerErrorReason, PeerEventFrame, PeerDownloadResult, PeerHello, PeerInstanceId, PeerRequestProof, PeerRunResult, PeerSessionSummary, PeerSubscribeResult, PeerSurface, PeerSurfaceResult, PeerTarget, PeerUploadAppendResult, PeerUploadBeginResult, PeerUploadRef } from '@deepseek-ai/dsh-peer-protocol'
+import type { PeerAdmission, PeerErrorReason, PeerEventFrame, PeerDownloadResult, PeerHello, PeerInstanceId, PeerLinkProposal, PeerRequestProof, PeerRunResult, PeerSessionSummary, PeerSubscribeResult, PeerSurface, PeerSurfaceResult, PeerTarget, PeerUploadAppendResult, PeerUploadBeginResult, PeerUploadRef, PeerUseMethod } from '@deepseek-ai/dsh-peer-protocol'
+import { peerCallGateFor } from './gate.ts'
 import { pinnedFetchFor } from './transport.ts'
 import type { PeerKeyMaterial } from './keys.ts'
 
@@ -71,6 +76,49 @@ export function accessFor(options: PeerCallOptions, key: PeerKeyMaterial): Grant
 
 /**
  * Call one peer Remote method through the authenticated Connection RPC envelope.
+ * A business use passes the sending-side funnel first; pairing (`challenge`, `hello`) is sent as it is given.
+ * @param access - the target's Grant-backed transport.
+ * @param options - the call's target record and home; the origin is read from here.
+ * @param method - Remote method name in the `peer` namespace.
+ * @param args - the method's single argument value.
+ * @returns the method's response value.
+ * @throws a {@link PeerError} carrying the server's closed reason, or `TRANSPORT_FAILED`/`HELLO_REJECTED` for transport faults;
+ *   for a business use also {@link admitUse}'s `LINK_REQUIRED`, `PEER_LINK_CLOSED`, `GOVERNANCE_DENIED`, or
+ *   `AUTHORITY_UNAVAILABLE`.
+ */
+export async function callPeerRemote(access: GrantAccess, options: PeerCallOptions, method: string, args: unknown): Promise<unknown> {
+  const sent = isPeerUseMethod(method) ? await admitUse(options, method, args) : args
+  return await sendPeerCall(access, options.origin, method, sent)
+}
+
+/**
+ * The sending-side funnel of one business use, the one place a governed home decides it.
+ * A target without a link passes an ungoverned home through unchanged and refuses a governed one; a closed link refuses
+ * every home; a governed home obtains the root's permit for the use and attaches it to the request.
+ * @param options - the call's target record and home.
+ * @param method - the business method.
+ * @param args - the method's single argument value, carrying the request under `request`.
+ * @returns the argument value to send: unchanged, or the request carrying its permit.
+ * @throws a {@link PeerError} with `LINK_REQUIRED` when a governed home holds no link for the target; with
+ *   `PEER_LINK_CLOSED` when the stored link is closed; and the gate's own `GOVERNANCE_DENIED` or `AUTHORITY_UNAVAILABLE`.
+ */
+async function admitUse(options: PeerCallOptions, method: PeerUseMethod, args: unknown): Promise<unknown> {
+  const { target } = options
+  const gate = peerCallGateFor(options.home)
+  if (target.link === undefined) {
+    if (gate?.linkRequired === true) throw new PeerError('LINK_REQUIRED')
+    return args
+  }
+  if (target.link.state === 'closed') throw new PeerError('PEER_LINK_CLOSED')
+  if (gate === undefined) return args
+  const { request } = args as { request: Record<string, unknown> }
+  const { proof: _proof, permit: _permit, ...business } = request
+  const permit = await gate.authorize({ target, method, resource: peerUseResource(method, business) })
+  return { request: { ...request, permit } }
+}
+
+/**
+ * Send one peer Remote method through the authenticated Connection RPC envelope.
  * @param access - the target's Grant-backed transport.
  * @param origin - exact target origin.
  * @param method - Remote method name in the `peer` namespace.
@@ -78,7 +126,7 @@ export function accessFor(options: PeerCallOptions, key: PeerKeyMaterial): Grant
  * @returns the method's response value.
  * @throws a {@link PeerError} carrying the server's closed reason, or `TRANSPORT_FAILED`/`HELLO_REJECTED` for transport faults.
  */
-export async function callPeerRemote(access: GrantAccess, origin: string, method: string, args: unknown): Promise<unknown> {
+async function sendPeerCall(access: GrantAccess, origin: string, method: string, args: unknown): Promise<unknown> {
   const rpcId = randomUUID()
   let response: Response
   try {
@@ -135,29 +183,82 @@ function peerErrorOf(error: unknown, method: string): PeerError {
   return method === 'hello' ? new PeerError('HELLO_REJECTED') : new PeerError('TRANSPORT_FAILED', 'call rejected')
 }
 
+/** What one hello run may propose as a bilateral link. */
+export interface PeerHelloLink {
+  /** The instance a proposed link binds as its accepting endpoint; a hello that expects no identity cannot bind a consent. */
+  readonly targetInstanceId: PeerInstanceId
+  /** The link id to propose now: a stored link's own, or a freshly minted one; absent for a legacy first hello. */
+  readonly linkId?: string
+}
+
+/** Inputs of one hello run beyond the identity it asserts. */
+export interface PeerHelloOptions {
+  /** Declared admission channel of a first hello; omitted for the invitation flow. */
+  readonly pairedVia?: Extract<PeerAdmission, 'coordinator'>
+  /** The link this hello may propose; absent when the run records whichever identity answers. */
+  readonly link?: PeerHelloLink
+}
+
+/** Outcome of one hello exchange: the target's readback beside the link proposal the accepted hello carried. */
+export interface ProvenHello {
+  /** The target's untrusted readback. */
+  readonly readback: unknown
+  /** The link proposal the accepted hello carried; absent for an accepted legacy hello. */
+  readonly proposal?: PeerLinkProposal
+}
+
+/** Build one link proposal: the link id under this endpoint's fresh consent.
+ * @param key - this endpoint's identity key.
+ * @param self - this endpoint, the one that proposes.
+ * @param other - the endpoint that accepts.
+ * @param linkId - the relation id both endpoints sign.
+ * @returns the proposal the hello carries.
+ */
+async function proposalOf(key: PeerKeyMaterial, self: PeerInstanceId, other: PeerInstanceId, linkId: string): Promise<PeerLinkProposal> {
+  return { linkId, consent: await consentToPeerLink(key, linkId, self, other, self, Date.now()) }
+}
+
 /**
  * Run the challenge/hello proof exchange against one paired target.
+ * A hello given a link id proposes it at once. A legacy hello refused with `PEER_LINK_REQUIRED` is retried once behind a
+ * fresh challenge with a minted link id, so one run performs at most two challenge/hello exchanges; a run that expects no
+ * particular identity cannot bind a consent and surfaces the refusal as it came.
  * @param access - the target's Grant-backed transport.
  * @param origin - exact target origin.
  * @param identity - the initiator's self-asserted identity.
  * @param key - the initiator's signing identity.
- * @param pairedVia - declared admission channel of a first hello; omitted for the invitation flow.
- * @returns the target's readback.
+ * @param options - the declared admission channel and the link this hello may propose.
+ * @returns the target's readback beside the link proposal the accepted hello carried.
  */
 export async function provenHello(
   access: GrantAccess,
   origin: string,
   identity: Record<string, string>,
   key: PeerKeyMaterial,
-  pairedVia?: Extract<PeerAdmission, 'coordinator'>,
-): Promise<unknown> {
-  const { challenge } = await callPeerRemote(access, origin, 'challenge', {}) as { challenge: string }
-  return await callPeerRemote(access, origin, 'hello', { request: {
-    challenge,
-    identity,
-    proof: { publicKey: key.publicKey, signature: await key.signChallenge(peerHelloMessage(identity.instanceId as string, challenge)) },
-    ...(pairedVia === undefined ? {} : { pairedVia }),
-  } })
+  options: PeerHelloOptions = {},
+): Promise<ProvenHello> {
+  const self = identity.instanceId as PeerInstanceId
+  const hello = async (link: PeerHelloLink | undefined): Promise<ProvenHello> => {
+    const { challenge } = await sendPeerCall(access, origin, 'challenge', {}) as { challenge: string }
+    let proposal: PeerLinkProposal | undefined
+    if (link !== undefined && link.linkId !== undefined) proposal = await proposalOf(key, self, link.targetInstanceId, link.linkId)
+    const readback = await sendPeerCall(access, origin, 'hello', { request: {
+      challenge,
+      identity,
+      proof: { publicKey: key.publicKey, signature: await key.signChallenge(peerHelloMessage(self, challenge)) },
+      ...(options.pairedVia === undefined ? {} : { pairedVia: options.pairedVia }),
+      ...(proposal === undefined ? {} : { link: proposal }),
+    } })
+    return proposal === undefined ? { readback } : { readback, proposal }
+  }
+  const link = options.link
+  if (link !== undefined && link.linkId !== undefined) return await hello(link)
+  try {
+    return await hello(undefined)
+  } catch (error) {
+    if (!(error instanceof PeerError) || error.reason !== 'PEER_LINK_REQUIRED' || link === undefined) throw error
+    return await hello({ targetInstanceId: link.targetInstanceId, linkId: newPeerLinkId() })
+  }
 }
 
 /**
@@ -244,7 +345,7 @@ export async function runPeerDelegate(
   const access = accessFor(options, identity.key)
   const uploads = await stagePeerFiles(options, identity, access, extras.files)
   const proof = await requestProofFor(identity)
-  const value = await callPeerRemote(access, options.origin, 'delegate', { request: { proof, prompt,
+  const value = await callPeerRemote(access, options, 'delegate', { request: { proof, prompt,
     ...extras.cwd === undefined ? {} : { cwd: extras.cwd },
     ...extras.profile === undefined ? {} : { profile: extras.profile },
     ...extras.timeoutMs === undefined ? {} : { timeoutMs: extras.timeoutMs },
@@ -273,7 +374,7 @@ export async function runPeerFollowup(
   const access = accessFor(options, identity.key)
   const uploads = await stagePeerFiles(options, identity, access, files)
   const proof = await requestProofFor(identity)
-  const value = await callPeerRemote(access, options.origin, 'followup', { request: { proof, sessionId, prompt,
+  const value = await callPeerRemote(access, options, 'followup', { request: { proof, sessionId, prompt,
     ...timeoutMs === undefined ? {} : { timeoutMs },
     ...uploads === undefined ? {} : { uploads } } })
   return validateRunResult(value)
@@ -297,7 +398,7 @@ async function stagePeerFiles(
   for (const file of files) {
     const sha256 = createHash('sha256').update(file.data).digest('base64url')
     const proof = await requestProofFor(identity)
-    const begin = await callPeerRemote(access, options.origin, 'upload', { request: { proof, manifest: {
+    const begin = await callPeerRemote(access, options, 'upload', { request: { proof, manifest: {
       name: file.name,
       ...file.mediaType === undefined ? {} : { mediaType: file.mediaType },
       bytes: file.data.byteLength,
@@ -310,7 +411,7 @@ async function stagePeerFiles(
     for (let offset = 0; offset < file.data.byteLength; offset += chunkBytes) {
       const chunk = file.data.subarray(offset, Math.min(offset + chunkBytes, file.data.byteLength))
       const appendProof = await requestProofFor(identity)
-      const outcome = await callPeerRemote(access, options.origin, 'append', { request: {
+      const outcome = await callPeerRemote(access, options, 'append', { request: {
         proof: appendProof,
         uploadId: begin.uploadId,
         offset,
@@ -341,7 +442,7 @@ export async function runPeerResult(
 ): Promise<PeerRunResult> {
   const access = accessFor(options, identity.key)
   const proof = await requestProofFor(identity)
-  const value = await callPeerRemote(access, options.origin, 'result', { request: { proof, sessionId, messageId } })
+  const value = await callPeerRemote(access, options, 'result', { request: { proof, sessionId, messageId } })
   return validateRunResult(value)
 }
 
@@ -354,7 +455,7 @@ export async function runPeerResult(
 export async function runPeerSessions(options: PeerCallOptions, identity: PeerCallIdentity): Promise<PeerSessionSummary[]> {
   const access = accessFor(options, identity.key)
   const proof = await requestProofFor(identity)
-  const value = await callPeerRemote(access, options.origin, 'sessions', { request: { proof } })
+  const value = await callPeerRemote(access, options, 'sessions', { request: { proof } })
   return validateSessionSummaries(value)
 }
 
@@ -368,7 +469,7 @@ export async function runPeerSessions(options: PeerCallOptions, identity: PeerCa
 export async function runPeerCancel(options: PeerCallOptions, identity: PeerCallIdentity, sessionId: string): Promise<PeerRunResult> {
   const access = accessFor(options, identity.key)
   const proof = await requestProofFor(identity)
-  const value = await callPeerRemote(access, options.origin, 'cancel', { request: { proof, sessionId } })
+  const value = await callPeerRemote(access, options, 'cancel', { request: { proof, sessionId } })
   return validateRunResult(value)
 }
 
@@ -386,7 +487,7 @@ export async function runPeerSurface(
 ): Promise<PeerSurfaceResult> {
   const access = accessFor(options, identity.key)
   const proof = await requestProofFor(identity)
-  const value = await callPeerRemote(access, options.origin, 'surface', { request: { proof, surface } })
+  const value = await callPeerRemote(access, options, 'surface', { request: { proof, surface } })
   return validateSurfaceResult(value)
 }
 
@@ -417,7 +518,7 @@ export async function downloadPeerFile(
 ): Promise<PeerDownloadResult & { data: Uint8Array }> {
   const access = accessFor(options, identity.key)
   const proof = await requestProofFor(identity)
-  const value = await callPeerRemote(access, options.origin, 'download', { request: { proof, path } })
+  const value = await callPeerRemote(access, options, 'download', { request: { proof, path } })
   return validatePeerDownloadResult(value)
 }
 
@@ -457,7 +558,7 @@ function validatePeerDownloadResult(value: unknown): PeerDownloadResult & { data
 export async function runPeerSubscribe(options: PeerCallOptions, identity: PeerCallIdentity): Promise<PeerSubscribeResult> {
   const access = accessFor(options, identity.key)
   const proof = await requestProofFor(identity)
-  const value = await callPeerRemote(access, options.origin, 'subscribe', { request: { proof } })
+  const value = await callPeerRemote(access, options, 'subscribe', { request: { proof } })
   return validateSubscribeResult(value)
 }
 

@@ -5,7 +5,10 @@
  * initiating session as a plugin-sourced user message. The ledger holds no
  * unsent work and retries nothing: an unreachable target fails the entry
  * after exactly one immediate re-probe, per the pairing contract that both
- * instances must be online.
+ * instances must be online. Every read passes the peer client's sending-side
+ * funnel: a read the home's link or root refused fails the entry at once as
+ * `GOVERNANCE_REFUSED`, and a root that cannot be reached leaves the entry
+ * watching for the next cycle.
  * @module @deepseek-ai/dsh-peer-outbox
  */
 
@@ -287,7 +290,7 @@ export class PeerOutbox extends Service {
     }
   }
 
-  /** Watch one entry to a terminal state or leave it watching. */
+  /** Watch one entry to a terminal state or leave it watching; a read the unreachable root did not answer is left for the next cycle. */
   private async watch(entryId: string): Promise<void> {
     const entry = this.requireTable().get(entryId)
     /* v8 ignore next 1 -- an entry settled or removed after its cycle snapshot takes no second watch */
@@ -301,6 +304,8 @@ export class PeerOutbox extends Service {
     try {
       result = await this.readSettlement(target, entry)
     } catch (error: unknown) {
+      // The root could not be asked: the entry stays `watching`, and the next cycle asks again.
+      if (error instanceof PeerError && error.reason === 'AUTHORITY_UNAVAILABLE') return
       const failure = failureOf(error)
       await this.finish(entry.id, { failureReason: failure.reason, failureDetail: failure.detail })
       return
@@ -400,7 +405,9 @@ export interface PeerOutboxConfig {
   maxResultChars?: number
 }
 
-/** Classify one settlement-read failure onto the closed ledger families.
+/**
+ * Classify one settlement-read failure onto the closed ledger families.
+ * A refused read (`LINK_REQUIRED`, `PEER_LINK_CLOSED`, `GOVERNANCE_DENIED`) is terminal as `GOVERNANCE_REFUSED`.
  * @param error - the thrown settlement read.
  * @returns the failure family and its human-readable detail.
  */
@@ -409,6 +416,9 @@ function failureOf(error: unknown): { reason: PeerOutboxFailure; detail: string 
     if (error.reason === 'TRANSPORT_FAILED') return { reason: 'TARGET_UNREACHABLE', detail: error.message }
     if (error.reason === 'SESSION_NOT_FOUND' || error.reason === 'SURFACE_DENIED') {
       return { reason: 'SESSION_DROPPED', detail: error.message }
+    }
+    if (error.reason === 'LINK_REQUIRED' || error.reason === 'PEER_LINK_CLOSED' || error.reason === 'GOVERNANCE_DENIED') {
+      return { reason: 'GOVERNANCE_REFUSED', detail: error.message }
     }
     return { reason: 'READ_FAILED', detail: error.message }
   }

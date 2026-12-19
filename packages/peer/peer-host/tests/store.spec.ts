@@ -1,9 +1,11 @@
+import { generateKeyPairSync, randomUUID, sign } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import type { PeerRecord } from '@deepseek-ai/dsh-peer-protocol'
-import { parsePeerRecord, peerStorePath, readPeerStore, writePeerStore } from '../src/store.ts'
+import { acceptPeerLink, peerLinkMessage } from '@deepseek-ai/dsh-peer-protocol'
+import type { PeerLink, PeerLinkConsent, PeerRecord } from '@deepseek-ai/dsh-peer-protocol'
+import { closeStoredPeerLink, parsePeerRecord, peerStorePath, readPeerStore, revokeStoredPeer, writePeerStore } from '../src/store.ts'
 
 const directories: string[] = []
 afterEach(async () => { await Promise.all(directories.splice(0).map(path => rm(path, { recursive: true, force: true }))) })
@@ -25,6 +27,38 @@ const record: PeerRecord = {
   status: 'active',
   firstSeenAt: '2026-11-18T08:00:00.000Z',
   lastSeenAt: '2026-11-18T08:00:00.000Z',
+}
+
+/** The accepting endpoint of every link the store holds. */
+const acceptor = '0f0e0d0c-0b0a-4908-8706-050403020100'
+
+/** One moment the store closes links at. */
+const CLOSED_AT = new Date('2026-12-18T10:00:00.000Z')
+
+/** One throwaway P-256 signing identity with the asynchronous signer the link protocol expects. */
+function linkKey(): { publicKey: string; sign(payload: string): Promise<string> } {
+  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+  return {
+    publicKey: publicKey.export({ type: 'spki', format: 'der' }).toString('base64url'),
+    sign: async payload => sign('sha256', Buffer.from(payload, 'utf8'), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url'),
+  }
+}
+
+/** One open link between the stored peer and the accepting home: each consent covers the link message they share. */
+async function openLink(): Promise<PeerLink> {
+  const proposer = linkKey()
+  const holder = linkKey()
+  const linkId = randomUUID()
+  const expiresAt = Date.now() + 60_000
+  const message = peerLinkMessage(linkId, record.instanceId, acceptor, expiresAt)
+  const consent = async (instanceId: string, key: ReturnType<typeof linkKey>): Promise<PeerLinkConsent> =>
+    ({ instanceId, publicKey: key.publicKey, expiresAt, signature: await key.sign(message) })
+  return acceptPeerLink(
+    linkId,
+    { instanceId: record.instanceId, consent: await consent(record.instanceId, proposer) },
+    { instanceId: acceptor, consent: await consent(acceptor, holder) },
+    new Date(),
+  )
 }
 
 it('treats an absent and a blank store file as empty', async () => {
@@ -97,4 +131,41 @@ it('maps store write failures onto the closed reason', async () => {
   const block = join(root, 'block')
   await writeFile(block, 'a plain file blocks recursive directory creation')
   await expect(writePeerStore(join(block, 'under'), [])).rejects.toThrowError(/STORE_FAILED/)
+})
+
+it('round-trips an optional link and refuses a malformed one with the closed corrupt reason', async () => {
+  const link = await openLink()
+  const stored = { ...record as unknown as Record<string, unknown>, link }
+  expect(parsePeerRecord(stored)).toEqual({ ...record, link })
+  for (const broken of [
+    'link', null, {}, { ...link, linkId: 'not-a-link-id' }, { ...link, right: 'not-an-instance' }, { ...link, consents: [link.consents[0]] },
+    { ...link, state: 'half' }, { ...link, openedAt: 'nope' }, { ...link, closedAt: '2026-12-18T10:00:00.000Z' }, { ...link, extra: true },
+  ]) {
+    expect(() => parsePeerRecord({ ...stored, link: broken })).toThrowError(/CORRUPT_INSTANCE/)
+  }
+})
+
+it('closes a link from the store alone, as the accepting endpoint or as the observer of a root decision', async () => {
+  const root = await home()
+  const link = await openLink()
+  await writePeerStore(root, [record])
+  await expect(revokeStoredPeer(root, record.instanceId, CLOSED_AT)).rejects.toThrowError(/PEER_LINK_REQUIRED/)
+  expect(await closeStoredPeerLink(root, link.linkId, CLOSED_AT)).toBeUndefined()
+  await writePeerStore(root, [record, { ...record, instanceId: acceptor, displayName: 'Tower', link }])
+
+  // Revoking from the accepting endpoint names it as the closer and keeps every other record as read.
+  const revoked = await revokeStoredPeer(root, acceptor, CLOSED_AT)
+  expect(revoked).toEqual({ ...record, instanceId: acceptor, displayName: 'Tower', status: 'revoked',
+    link: { ...link, state: 'closed', closedAt: '2026-12-18T10:00:00.000Z', closedBy: acceptor } })
+  expect(await readPeerStore(root)).toEqual([record, revoked])
+  await expect(revokeStoredPeer(root, acceptor, CLOSED_AT)).rejects.toThrowError(/PEER_LINK_CLOSED/)
+
+  // A root decision's closure names no closing endpoint and is answered again as stored.
+  const other = await openLink()
+  await writePeerStore(root, [record, { ...record, instanceId: acceptor, displayName: 'Tower', link: other }])
+  const observed = await closeStoredPeerLink(root, other.linkId, CLOSED_AT)
+  expect(observed).toEqual({ closed: true, record: { ...record, instanceId: acceptor, displayName: 'Tower', status: 'revoked',
+    link: { ...other, state: 'closed', closedAt: '2026-12-18T10:00:00.000Z' } } })
+  expect('closedBy' in observed!.record.link).toBe(false)
+  expect(await closeStoredPeerLink(root, other.linkId, new Date('2026-12-19T10:00:00.000Z'))).toEqual({ closed: false, record: observed!.record })
 })

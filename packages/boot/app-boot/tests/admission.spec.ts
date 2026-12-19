@@ -88,8 +88,26 @@ describe('the rows a managed start composes', () => {
       { insert: [{ id: 'storage-json', name: '@deepseek-ai/dsh-storage-json', config: { root: dshHomePath('storages') } }] },
       { insert: [{ id: 'storage-domain', name: '@deepseek-ai/dsh-storage-domain', config: { backend: 'json' } }] },
       { insert: [{ id: GOVERNANCE_ROW, name: '@deepseek-ai/dsh-network-authority', config: { dshHome: home } }] },
+      { insert: [{ id: 'network-gate', name: '@deepseek-ai/dsh-network-gate', config: { dshHome: home } }] },
       { insert: [{ id: 'network-host-admission', name: '@deepseek-ai/dsh-network-host-admission', config: { registration: REGISTRATION } }] },
     ])
+  })
+
+  it('mounts the gate beside the authority for a managed start alone', () => {
+    const home = '/home/agent/.dsh'
+    const patches = composeGovernance([], managed(), home, REGISTRATION, [])
+    const layered = rowsOf(patches)
+    expect(layered.get('network-gate')).toEqual({ id: 'network-gate', name: '@deepseek-ai/dsh-network-gate', config: { dshHome: home } })
+    expect(layered.get(GOVERNANCE_ROW)?.config).toEqual({ dshHome: home })
+    // A bundle that already holds the gate row keeps its plugin and takes the resolved home.
+    const standing = [{ id: 'network-gate', name: 'user/gate', config: { dshHome: '/elsewhere' } }]
+    const configured = composeGovernance([], managed(), home, REGISTRATION, standing)
+    expect(configured.filter(patch => patch.id === 'network-gate')).toEqual([{ id: 'network-gate', config: { dshHome: home } }])
+    expect(standing).toEqual([{ id: 'network-gate', name: 'user/gate', config: { dshHome: '/elsewhere' } }])
+    for (const start of [admitted({ kind: 'free', launchId: 'launch' }), { kind: 'unmanaged' } as const]) {
+      const untouched = composeGovernance([], start, home, REGISTRATION, [])
+      expect(rowsOf(untouched).has('network-gate')).toBe(false)
+    }
   })
 
   it('names, configures, and orders the storage rows exactly as the web-app bundle does', () => {
@@ -113,13 +131,13 @@ describe('the rows a managed start composes', () => {
   it('leaves every storage row the composition already holds untouched and inserts only the missing ones', () => {
     const standing = [{ id: 'storage-json', name: '@deepseek-ai/dsh-storage-json', config: { root: '/elsewhere/storages' }, disabled: true }]
     const patches = composeGovernance([], managed(), '/home/agent/.dsh', REGISTRATION, standing)
-    expect(idsOf(patches)).toEqual(['storage', 'storage-domain', GOVERNANCE_ROW, 'network-host-admission'])
+    expect(idsOf(patches)).toEqual(['storage', 'storage-domain', GOVERNANCE_ROW, 'network-gate', 'network-host-admission'])
     expect(standing).toEqual([
       { id: 'storage-json', name: '@deepseek-ai/dsh-storage-json', config: { root: '/elsewhere/storages' }, disabled: true },
     ])
     const webApp = Index.loadOverlayPatches('test', WEB_APP_PATCH)
     expect(idsOf(composeGovernance([], managed(), '/home/agent/.dsh', REGISTRATION, [...Index.composeEntries([webApp])])))
-      .toEqual([GOVERNANCE_ROW, 'network-host-admission'])
+      .toEqual([GOVERNANCE_ROW, 'network-gate', 'network-host-admission'])
   })
 
   it.each([

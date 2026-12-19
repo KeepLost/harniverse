@@ -1,8 +1,8 @@
-/** Durable pairing-target store: `peer-targets.json` under the initiating instance's home. */
+/** Durable pairing-target store: `peer-targets.json` under the initiating instance's home, each record keeping its peer link. */
 
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { PeerError } from '@deepseek-ai/dsh-peer-protocol'
+import { PeerError, closePeerLink, parsePeerLink } from '@deepseek-ai/dsh-peer-protocol'
 import type { PeerInstanceId, PeerTarget } from '@deepseek-ai/dsh-peer-protocol'
 import { REMOTE_HOST_ID_PATTERN } from './transport.ts'
 
@@ -46,10 +46,10 @@ export async function readPeerTargets(home: string): Promise<PeerTarget[]> {
 }
 
 /**
- * Parse and validate one stored target.
+ * Parse and validate one stored target, its optional link included.
  * @param value - candidate target value.
  * @returns the validated target.
- * @throws a {@link PeerError} with `CORRUPT_INSTANCE` for malformed targets.
+ * @throws a {@link PeerError} with `CORRUPT_INSTANCE` for malformed targets and links.
  */
 export function parsePeerTarget(value: unknown): PeerTarget {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -97,8 +97,9 @@ export function parsePeerTarget(value: unknown): PeerTarget {
     && (typeof record.tlsFingerprint !== 'string' || !/^[A-Za-z0-9+/]{43}$/.test(record.tlsFingerprint))) {
     throw new PeerError('CORRUPT_INSTANCE', 'target TLS fingerprint')
   }
+  if (record.link !== undefined) parsePeerLink(record.link)
   const keys = ['targetInstanceId', 'displayName', 'transport', 'grantName', 'grantId', 'status', 'addedAt']
-  const optional = ['endpoint', 'tlsFingerprint']
+  const optional = ['endpoint', 'tlsFingerprint', 'link']
   const present = Object.keys(record)
   if (keys.some(key => !(key in record)) || present.some(key => !keys.includes(key) && !optional.includes(key))) {
     throw new PeerError('CORRUPT_INSTANCE', 'target fields mismatch')
@@ -140,6 +141,31 @@ export async function writePeerTargets(home: string, targets: readonly PeerTarge
  */
 export function findPeerTarget(targets: readonly PeerTarget[], instanceId: PeerInstanceId): PeerTarget | undefined {
   return targets.find(target => target.targetInstanceId === instanceId)
+}
+
+/**
+ * Close the stored target's link from the initiating side, as a root decision that names this instance requires.
+ * @param home - absolute initiator Harness home directory.
+ * @param instanceId - exact target instance id.
+ * @param by - the endpoint that closes the link.
+ * @param now - the closing endpoint's clock.
+ * @returns the stored target carrying the closed link; a record that holds no link has nothing to close and is returned as stored.
+ * @throws a {@link PeerError} with `RECORD_NOT_FOUND` when no stored target carries the instance id; with
+ *   `PEER_LINK_CLOSED` when the stored link is already closed.
+ */
+export async function closePeerTargetLink(
+  home: string,
+  instanceId: PeerInstanceId,
+  by: PeerInstanceId,
+  now: Date,
+): Promise<PeerTarget> {
+  const targets = await readPeerTargets(home)
+  const target = findPeerTarget(targets, instanceId)
+  if (target === undefined) throw new PeerError('RECORD_NOT_FOUND')
+  if (target.link === undefined) return target
+  const closed: PeerTarget = { ...target, link: closePeerLink(target.link, by, now) }
+  await writePeerTargets(home, targets.map(entry => entry === target ? closed : entry))
+  return closed
 }
 
 /**
