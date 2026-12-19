@@ -21,6 +21,8 @@ import type {
   ReservationTicket,
   RuleBasis,
   SignedDecision,
+  SubtreeJoinOperation,
+  SubtreeSnapshot,
 } from './types.ts'
 
 /** The network root as an enrollment reaches it. */
@@ -321,7 +323,7 @@ export async function enrollBirth(root: RootPort, slot: SlotPort, plan: BirthPla
 export async function enrollJoin(root: RootPort, slot: SlotPort, plan: JoinPlan): Promise<JoinResult> {
   const { parent, child } = plan
   const actor = plan.signer === 'parent' ? parent : child
-  const command = commandOf(plan, actor.nodeId, {
+  return await enroll(root, slot, plan, plan.expectedLaunches, actor.nodeId, {
     type: 'child.join',
     edgeId: plan.edgeId,
     admissionId: plan.admissionId,
@@ -334,6 +336,26 @@ export async function enrollJoin(root: RootPort, slot: SlotPort, plan: JoinPlan)
     approvals: plan.approvals,
     freeExceptions: plan.freeExceptions,
   })
+}
+
+/**
+ * Place one account under governance for a join, commit the operation at the root, and confirm the slot: the shared
+ * two-place sequence of a join and a merge. Every refusal seals the operation id and hands the sealed record to the
+ * host, so the account stops being governed with nowhere to belong.
+ * @param root - the network root.
+ * @param slot - the host admission service of the joining identity's account.
+ * @param plan - the enrollment whose child, host, and operation ids this sequence places.
+ * @param expectedLaunches - the free launches the requester saw under the account; empty for a merge, whose account a root kept.
+ * @param actorId - the node that signs the command.
+ * @param operation - the join or the merge the command carries.
+ * @returns how the enrollment ended.
+ */
+async function enroll(
+  root: RootPort, slot: SlotPort, plan: EnrollmentPlan, expectedLaunches: readonly string[], actorId: NetworkNodeId,
+  operation: NetworkOperation,
+): Promise<JoinResult> {
+  const { parent, child } = plan
+  const command = commandOf(plan, actorId, operation)
   // The signature precedes the slot: a key that cannot sign must leave no account governed.
   const signedProof = { signature: await plan.sign(commandMessage(command)) }
   await slot.prepareJoin({
@@ -349,7 +371,7 @@ export async function enrollJoin(root: RootPort, slot: SlotPort, plan: JoinPlan)
       rootKey: plan.rootKey,
       ...(plan.controlOrigin === undefined ? {} : { controlOrigin: plan.controlOrigin }),
     },
-    expectedLaunches: plan.expectedLaunches,
+    expectedLaunches,
     freeExceptions: plan.freeExceptions,
     opId: plan.opId,
   })
@@ -357,7 +379,7 @@ export async function enrollJoin(root: RootPort, slot: SlotPort, plan: JoinPlan)
   if (submission.kind === 'unknown') return { kind: 'unknown', committed: false }
   if (submission.kind === 'refused') {
     const { rejection } = submission
-    const released = await releaseSlot(root, slot, plan, actor.nodeId, rejection)
+    const released = await releaseSlot(root, slot, plan, actorId, rejection)
     return rejection.reason === 'STALE_REVISION'
       ? { kind: 'stale', observedRevision: rejection.observedRevision }
       : { kind: 'refused', rejection, released }
@@ -365,6 +387,79 @@ export async function enrollJoin(root: RootPort, slot: SlotPort, plan: JoinPlan)
   const { receipt, record } = submission
   const refusal = await refusedBy(() => slot.confirmJoin(record))
   return refusal === undefined ? { kind: 'joined', receipt, record } : { kind: 'committed', record, refusal }
+}
+
+/** The root of one tree handing its whole tree over to another network, as the joining parent receives it. */
+export interface SubtreeHandover {
+  /** The network the tree leaves. */
+  readonly networkId: NetworkId
+  /** The handing-over root, which becomes the child of the joining parent. */
+  readonly rootId: NetworkNodeId
+  /** Base64url DER SubjectPublicKeyInfo of the handing-over root's key. */
+  readonly rootKey: string
+  /** Digest of the whole tree; the snapshot must carry exactly it. */
+  readonly digest: string
+  /** The operation id the joining parent commits the merge under. */
+  readonly opId: NetworkOpId
+  /** Unix milliseconds; the consent is stale once `now >= expiresAt`. */
+  readonly expiresAt: number
+  /** The handing-over root's signature over {@link subtreeHandoverMessage}. */
+  readonly consent: ApprovalProof
+  /** The whole tree as its root signed it over. */
+  readonly snapshot: SubtreeSnapshot
+}
+
+/** Everything the joining parent's side of a merge needs. */
+export interface MergePlan extends EnrollmentPlan {
+  /** The handing-over root's consent and the tree it hands over; the parent is the signer. */
+  readonly handover: SubtreeHandover
+}
+
+/**
+ * How one merge ended for the joining parent.
+ * `merged`: the slot of the old root's account is confirmed.
+ * `committed`: the network holds the merge but the host refused to confirm the slot.
+ * `refused`: the root refused the command; `released` says whether the host took the placed slot back.
+ * `stale`: the author read an older revision, as the root reported it.
+ * `unknown`: the root could not be asked whether it committed, and the slot stays.
+ */
+export type MergeResult =
+  | { readonly kind: 'merged'; readonly receipt: NetworkReceipt; readonly record: SignedDecision }
+  | { readonly kind: 'committed'; readonly record: SignedDecision; readonly refusal: SlotRefusal }
+  | { readonly kind: 'refused'; readonly rejection: NetworkRejection; readonly released: boolean }
+  | { readonly kind: 'stale'; readonly observedRevision: number | undefined }
+  | { readonly kind: 'unknown'; readonly committed: false }
+
+/**
+ * Merge one whole tree into this network across its two places, in the order a join takes: the host places the old
+ * root's account under governance, the root commits the `subtree.join` decision the handing-over root consented to,
+ * and the host confirms the slot only against the root-signed record. The old domain froze itself beforehand, so
+ * nothing there signs while the merge is pending.
+ * A refused merge seals its operation id and hands the sealed record to the host, which the old root reads as the
+ * explicit termination that lets it unfreeze.
+ * @param root - the network root.
+ * @param slot - the host admission service of the old root's account.
+ * @param plan - everything the merge needs; the sequence derives the command, the slot request, and the seal.
+ * @returns how the merge ended.
+ */
+export async function enrollMerge(root: RootPort, slot: SlotPort, plan: MergePlan): Promise<MergeResult> {
+  const { parent, child, handover } = plan
+  const operation: SubtreeJoinOperation = {
+    type: 'subtree.join',
+    edgeId: plan.edgeId,
+    admissionId: plan.admissionId,
+    parent: parent.nodeId,
+    child: child.nodeId,
+    childKey: child.publicKey,
+    hostAccountId: plan.hostAccountId,
+    basis: plan.basis,
+    consent: handover.consent,
+    approvals: plan.approvals,
+    freeExceptions: plan.freeExceptions,
+    snapshot: handover.snapshot,
+  }
+  const result = await enroll(root, slot, plan, [], parent.nodeId, operation)
+  return result.kind === 'joined' ? { kind: 'merged', receipt: result.receipt, record: result.record } : result
 }
 
 /** One command of an enrollment: the fields the plan fixes, around its operation. */

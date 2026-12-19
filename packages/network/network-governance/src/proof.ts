@@ -1,7 +1,7 @@
 /** Domain-labelled signatures over canonical digests, made with each instance's P-256 identity key. */
 import { createPrivateKey, sign } from 'node:crypto'
 import { canonicalJson, sha256Base64Url, type CanonicalValue } from './canonical.ts'
-import type { AdmissionOperation, ApprovalRole, NetworkAction, NetworkCommand, NetworkDecision, NetworkId, NetworkLease, NetworkNodeId, NetworkPermit } from './types.ts'
+import type { AdmissionOperation, ApprovalRole, NetworkAction, NetworkCommand, NetworkDecision, NetworkId, NetworkLease, NetworkNodeId, NetworkOpId, NetworkPermit } from './types.ts'
 
 const COMMAND_LABEL = 'harniverse-network-command/1:'
 const APPROVAL_LABEL = 'harniverse-network-approval/1:'
@@ -10,6 +10,7 @@ const PERMIT_LABEL = 'harniverse-network-permit/1:'
 const LEASE_LABEL = 'harniverse-network-lease/1:'
 const READ_LABEL = 'harniverse-network-request/1:'
 const REQUEST_APPROVAL_LABEL = 'harniverse-network-request-approval/1:'
+const HANDOVER_LABEL = 'harniverse-network-handover/1:'
 
 /**
  * Digest the exact command content.
@@ -87,7 +88,39 @@ function proposalOf(operation: AdmissionOperation): CanonicalValue {
     case 'peer.open': {
       return { type: operation.type, linkId: operation.linkId, left: operation.left, right: operation.right, basis: operation.basis }
     }
+    case 'subtree.join': {
+      return {
+        type: operation.type,
+        edgeId: operation.edgeId,
+        admissionId: operation.admissionId,
+        parent: operation.parent,
+        child: operation.child,
+        childKey: operation.childKey,
+        hostAccountId: operation.hostAccountId,
+        basis: operation.basis,
+        freeExceptions: operation.freeExceptions,
+        snapshotDigest: operation.snapshot.digest,
+      }
+    }
+    case 'queue.register': return { type: operation.type, queueId: operation.queueId, basis: operation.basis }
   }
+}
+
+/**
+ * Build the message the root of one tree signs to hand its whole tree over to another network.
+ * @param targetNetworkId - the network the tree joins.
+ * @param opId - the operation id the joining parent commits under.
+ * @param child - the handing-over root, which becomes the child of that network.
+ * @param sourceNetworkId - the network the tree leaves.
+ * @param snapshotDigest - digest of the whole tree as both roots read it.
+ * @param expiresAt - the consent's deadline in Unix milliseconds.
+ * @returns the handover domain label, the bound digest, and the deadline.
+ */
+export function subtreeHandoverMessage(
+  targetNetworkId: NetworkId, opId: NetworkOpId, child: NetworkNodeId, sourceNetworkId: NetworkId, snapshotDigest: string,
+  expiresAt: number,
+): string {
+  return `${HANDOVER_LABEL}${sha256Base64Url(canonicalJson({ targetNetworkId, opId, child, sourceNetworkId, snapshotDigest }))}:${String(expiresAt)}`
 }
 
 /**

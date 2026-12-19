@@ -482,9 +482,23 @@ describe('peer.use over a link', () => {
 })
 
 describe('peer links on the wire and in the history', () => {
-  const OPERATION_TYPES = /^operation\.type must be one of .*, op\.abort, peer\.open, peer\.close$/
-  const DECISION_OPERATIONS = /^decision\.operation must be one of .*, op\.abort, peer\.open, peer\.close$/
-  const DELTA_KINDS = /^delta\.kind must be one of .*, op\.aborted, peerLink\.opened, peerLink\.closed$/
+  const NEW_OPERATIONS = [
+    'endpoint\\.register', 'endpoint\\.release', 'queue\\.register', 'queue\\.close', 'subtree\\.join', 'subtree\\.freeze',
+    'subtree\\.succeed', 'subtree\\.restore', 'subtree\\.adopt',
+  ].join(', ')
+  const NEW_KINDS = [
+    'endpoint\\.registered', 'endpoint\\.released', 'subtree\\.joined', 'subtree\\.adopted', 'subtree\\.frozen', 'subtree\\.succeeded',
+    'subtree\\.restored', 'queue\\.registered', 'queue\\.closed',
+  ].join(', ')
+  const OPERATION_TYPES = new RegExp(
+    `^operation\\.type must be one of .*, op\\.abort, peer\\.open, peer\\.close, ${NEW_OPERATIONS}$`,
+  )
+  const DECISION_OPERATIONS = new RegExp(
+    `^decision\\.operation must be one of .*, op\\.abort, peer\\.open, peer\\.close, ${NEW_OPERATIONS}$`,
+  )
+  const DELTA_KINDS = new RegExp(
+    `^delta\\.kind must be one of .*, op\\.aborted, peerLink\\.opened, peerLink\\.closed, ${NEW_KINDS}$`,
+  )
   const DECISION_SHAPE = /^decision must carry networkId, revision, committedAt, opId, .* and only reason$/
   const OPEN_SHAPE = 'peer.open must carry exactly type, linkId, left, right, basis, approvals, consent'
   const CONSENT_SHAPE = 'consent must carry exactly endpointId, expiresAt, signature'

@@ -53,7 +53,7 @@ describe('wire parsing', () => {
     const envelopes = operations.map(operation => signed(root, command(state, root, operation)))
     const [born, entering, issuing, revoking, mode] = envelopes
     const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey.export({ type: 'spki', format: 'der' }).toString('base64url')
-    const thirteen = Array.from({ length: 13 }, () => 'child.create')
+    const tooMany = Array.from({ length: 14 }, () => 'child.create')
     const seventeen = Array.from({ length: 17 }, () => approval)
     const broken: readonly (readonly [unknown, Path, unknown])[] = [
       [null, [], null],
@@ -90,7 +90,7 @@ describe('wire parsing', () => {
       [issuing, [...RULE, 'effect'], 'maybe'],
       [issuing, [...RULE, 'mode'], 'auto'],
       [issuing, ACTIONS, ['node.spawn']],
-      [issuing, ACTIONS, thirteen],
+      [issuing, ACTIONS, tooMany],
       [issuing, ACTIONS, 'child.create'],
       [issuing, TARGETS, {}],
       [issuing, TARGETS, [{ kind: 'node', id: root.nodeId, extra: 1 }]],

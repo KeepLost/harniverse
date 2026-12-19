@@ -12,8 +12,11 @@ import {
   decisionMessage,
   enrollBirth,
   enrollJoin,
+  enrollMerge,
   revisionOf,
   signMessage,
+  subtreeHandoverMessage,
+  treeSnapshot,
   type AccountException,
   type BirthPlan,
   type JoinOperation,
@@ -29,10 +32,11 @@ import {
   type SignedDecision,
   type SlotPort,
   type SlotRefusal,
+  type SubtreeHandover,
 } from '../src/index.ts'
 import {
   BIRTH_ACCOUNT, LATER, NOW, approve, create, detach, identity, joined, network, newAdmissionId, newEdgeId, newOpId,
-  perform, sole, ticket, type Identity,
+  perform, sole, ticket, withHost, type Identity,
 } from './harness.ts'
 
 type SlotCall = 'reserve' | 'activate' | 'abort' | 'prepareJoin' | 'confirmJoin' | 'release'
@@ -694,5 +698,70 @@ describe('a join', () => {
     const authority = fakeRoot(base, root)
     await expect(enrollJoin(authority.port, fakeSlot({ prepareJoin: 'refuse' }).slot, plan)).rejects.toBe(REFUSAL)
     expect(authority.envelopes).toEqual([])
+  })
+})
+
+describe('a merge', () => {
+  /** A merge the root of a second network authors: an old root with one child hands its whole tree over. */
+  function aMerge(init: { revision?: number; digest?: string } = {}) {
+    const root = identity()
+    const old = identity()
+    const member = identity()
+    const oldTree = create(network(old), old, member).state
+    const rootOfOld = oldTree.nodes[0]
+    if (rootOfOld === undefined) throw new Error('the old tree lost its root')
+    const base = withHost(network(root), rootOfOld.hostAccountId)
+    const signatures: string[] = []
+    const fields = planOf(base, root, root, old, root, signatures)
+    const whole = treeSnapshot(oldTree)
+    const snapshot = { ...whole, digest: init.digest ?? whole.digest }
+    const consent = {
+      approverId: old.nodeId, role: 'child' as const, expiresAt: LATER,
+      signature: signMessage(
+        old.privateKeyPem,
+        subtreeHandoverMessage(base.network.networkId, fields.opId, old.nodeId, snapshot.networkId, snapshot.digest, LATER),
+      ),
+    }
+    const handover: SubtreeHandover = {
+      networkId: snapshot.networkId, rootId: old.nodeId, rootKey: old.publicKey, digest: snapshot.digest,
+      opId: fields.opId, expiresAt: LATER, consent, snapshot,
+    }
+    const plan = {
+      ...fields, hostAccountId: rootOfOld.hostAccountId, revision: init.revision ?? fields.revision, handover,
+    }
+    return { root, old, base, plan }
+  }
+
+  it("places the old root's account, submits the join the old root consented to, and confirms the slot", async () => {
+    const { root, old, base, plan } = aMerge()
+    const host = fakeSlot()
+    const port = fakeRoot(base, root)
+    const result = await enrollMerge(port.port, host.slot, plan)
+    if (result.kind !== 'merged') throw new Error(`expected the merge to merge, got ${result.kind}`)
+    expect(result.receipt.revision).toBe(2)
+    const placed = host.joins[0]
+    expect(placed).toMatchObject({ placeholder: { instanceId: old.nodeId, parentId: root.nodeId }, opId: plan.opId })
+    expect(host.confirmed).toEqual([result.record])
+    expect(result.record.decision.delta.kind).toBe('subtree.joined')
+    expect(port.envelopes[0]?.command.operation).toMatchObject({ type: 'subtree.join', child: old.nodeId })
+  })
+
+  it('seals a refused merge under the same actor and releases the placed slot with that sealed record', async () => {
+    const { root, base, plan } = aMerge({ digest: 'AAAA' })
+    const host = fakeSlot()
+    const port = fakeRoot(base, root)
+    expect(await enrollMerge(port.port, host.slot, plan)).toMatchObject({
+      kind: 'refused', rejection: { reason: 'INVALID_PROOF' }, released: true,
+    })
+    const sealed = host.released[0]
+    expect(sealed?.decision.operation).toBe('op.abort')
+  })
+
+  it('answers stale and releases the slot when the author read an older revision', async () => {
+    const { root, base, plan } = aMerge({ revision: 9 })
+    const host = fakeSlot()
+    const port = fakeRoot(base, root)
+    expect(await enrollMerge(port.port, host.slot, plan)).toEqual({ kind: 'stale', observedRevision: 1 })
+    expect(host.released).toHaveLength(1)
   })
 })

@@ -136,7 +136,7 @@ describe('parseAuthorizationInput', () => {
   })
 
   it('refuses an action outside the closed set', () => {
-    const closed = /^action must be one of child\.create, child\.join, free\.start, peer\.open, peer\.use, .*file\.import$/
+    const closed = /^action must be one of child\.create, child\.join, free\.start, peer\.open, peer\.use, .*file\.import, queue\.create$/
     for (const action of ['peer.delete', 'peer.close', 'rest', 'REST.CALL', 'child.create ']) {
       refuses(corrupted({ action }), closed)
     }

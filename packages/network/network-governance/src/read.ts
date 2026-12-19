@@ -69,9 +69,17 @@ export function decisionVisibleTo(state: NetworkState, domain: ReadDomain, decis
     // A peer link reaches its endpoints and whoever may read both of them.
     case 'peerLink.opened':
     case 'peerLink.closed': return domain.members.has(delta.link.left) || domain.members.has(delta.link.right)
-    // A binding or a sealed operation id reaches its recipients only.
+    // A binding, a sealed operation id, and the phases of a merge reach their recipients only.
     case 'host.bound':
-    case 'op.aborted': return false
+    case 'op.aborted':
+    case 'subtree.frozen':
+    case 'subtree.succeeded':
+    case 'subtree.restored': return false
+    // An address reaches its owner, a queue its broker; both stay readable to the whole network as routing clues.
+    case 'endpoint.registered':
+    case 'endpoint.released': return domain.members.has(delta.endpoint.ownerId)
+    case 'queue.registered':
+    case 'queue.closed': return domain.members.has(delta.registration.brokerId)
     default: {
       return delta.nodes.some(node => domain.members.has(node.nodeId))
         || delta.edges.some(edge => domain.members.has(edge.parentId) || domain.members.has(edge.childId))
@@ -147,6 +155,9 @@ export function topologyView(state: NetworkState, viewerId: NetworkNodeId, read:
     // A viewer always sees its own links; any other link only when both endpoints are readable.
     peerLinks: view.peerLinks.filter(link => link.left === viewerId || link.right === viewerId
       || (members.has(link.left) && members.has(link.right))),
+    // Addresses and queues are routing clues every node may read; a released address and a closed queue drop out.
+    endpoints: view.endpoints.filter(endpoint => endpoint.releasedRevision === undefined),
+    registrations: view.registrations.filter(registration => registration.closedRevision === undefined),
   }
 }
 

@@ -1,18 +1,22 @@
 /** The command reducer: verify, deduplicate, and apply one signed command to the network state. */
 import { peerLinkMessage, verifyPeerSignature } from '@deepseek-ai/dsh-peer-protocol'
-import { admit, audienceOf, childCount, childQuota, issuedRule, refused, verifyConsent, type Refusal } from './admission.ts'
+import { closeQueue, registerEndpoint, registerQueue, releaseEndpoint } from './address.ts'
+import { admit, audienceOf, childCount, childQuota, issuedRule, refused, verifyConsent } from './admission.ts'
 import { NetworkError, retryOf } from './errors.ts'
 import { reservationMessage } from './host.ts'
 import { commandDigest, commandMessage } from './proof.ts'
 import { closed, withAdmission, withEdge, withHost, withNode, withPeerLink, withRule } from './records.ts'
 import { authorize, targetCovers } from './rules.ts'
+import { accepted, type Reduction } from './reduction.ts'
+import {
+  adoptSubtree, freezeSubtree, joinSubtree, restoreSubtree, splitsUnder, succeedSubtree,
+} from './subtree.ts'
 import { admissionOf, admissionPathOpen, admissionWithEdgeOf, edgeChildOf, edgeOf, hostOf, nodeOf, openAdmissionOf, openPeerLinkBetween, parentEdgeOf, peerLinkOf, revisionOf, ruleOf, subtreeOf } from './topology.ts'
 import type {
   AbortOperation,
   Admission,
   AdmissionChange,
   BirthOperation,
-  DecisionDelta,
   HostAccountId,
   HostBinding,
   HostBindOperation,
@@ -74,6 +78,8 @@ export function createNetwork(seed: NetworkSeed): NetworkState {
     rules: [],
     hosts: hosts.map(host => ({ ...host, boundRevision: 0 })),
     peerLinks: [],
+    endpoints: [],
+    registrations: [],
     decisions: [],
   }
 }
@@ -150,30 +156,11 @@ export function applyNetworkCommand(state: NetworkState, envelope: unknown, now:
   return { ok: true, replayed: false, receipt, state: next }
 }
 
-/** The fields of the decision one handler records; the command supplies the rest. */
-interface Change {
-  /** Id of the primary object the decision touches. */
-  readonly subject: string
-  readonly basis: RuleBasis
-  /** Every id the decision creates, changes, or closes. */
-  readonly affectedIds: readonly string[]
-  /** Nodes that must see the decision. */
-  readonly recipients: readonly NetworkNodeId[]
-  readonly reason?: string
-  /** Signatures of the approvals the decision consumed. */
-  readonly consumedApprovals: readonly string[]
-  readonly delta: DecisionDelta
-}
-
-/** A handler's answer: updated projections with the fields of its decision, or a refusal. */
-type Reduction = { readonly next: NetworkState; readonly change: Change } | Refusal
-
-function accepted(next: NetworkState, change: Change): Reduction {
-  return { next, change }
-}
-
 function reduce(state: NetworkState, command: NetworkCommand, now: number, reservation: ReservationTicket | undefined): Reduction {
   const op = command.operation
+  if (state.successor !== undefined && op.type !== 'subtree.succeed' && op.type !== 'subtree.restore') {
+    return refused(command.opId, 'NETWORK_FROZEN', 'this network is frozen for a merge; nothing else commits here')
+  }
   switch (op.type) {
     case 'child.create': return createChild(state, command, op, now, reservation)
     case 'child.join': return joinChild(state, command, op, now)
@@ -187,6 +174,15 @@ function reduce(state: NetworkState, command: NetworkCommand, now: number, reser
     case 'op.abort': return abortOperation(state, command, op)
     case 'peer.open': return openPeerLink(state, command, op, now)
     case 'peer.close': return closePeerLink(state, command, op)
+    case 'endpoint.register': return registerEndpoint(state, command, op)
+    case 'endpoint.release': return releaseEndpoint(state, command, op)
+    case 'queue.register': return registerQueue(state, command, op, now)
+    case 'queue.close': return closeQueue(state, command, op)
+    case 'subtree.join': return joinSubtree(state, command, op, now)
+    case 'subtree.adopt': return adoptSubtree(state, command, op)
+    case 'subtree.freeze': return freezeSubtree(state, command, op)
+    case 'subtree.succeed': return succeedSubtree(state, command, op)
+    case 'subtree.restore': return restoreSubtree(state, command, op)
     default: return destroy(state, command, op.nodeId, op.reason, now)
   }
 }
@@ -546,14 +542,15 @@ function detach(state: NetworkState, command: NetworkCommand, edgeId: NetworkEdg
     .map(admission => closed(admission, revision))
   const ended: ParentEdge = { ...edge, state: 'ended', endedAt: now }
   const next = admissions.reduce((current, admission) => withAdmission(current, admission), withEdge(state, ended))
+  const splits = splitsUnder(next, revision, [edge.childId])
   return accepted(next, {
     subject: edgeId,
     basis: 'root',
     affectedIds: [edgeId, ...admissions.map(admission => admission.admissionId)],
-    recipients: audienceOf(state, [edge.parentId, edge.childId, ...subtreeOf(state, edge.childId)]),
+    recipients: audienceOf(state, [edge.parentId, edge.childId, ...subtreeOf(next, edge.childId)]),
     reason,
     consumedApprovals: [],
-    delta: { kind: 'edge.ended', edge: ended, admissions },
+    delta: { kind: 'edge.ended', edge: ended, admissions, ...(splits.length === 0 ? {} : { splits }) },
   })
 }
 
@@ -582,6 +579,8 @@ function destroy(state: NetworkState, command: NetworkCommand, nodeId: NetworkNo
   const withEdges = ended.reduce((current, edge) => withEdge(current, edge), state)
   const withAdmissions = admissions.reduce((current, admission) => withAdmission(current, admission), withEdges)
   const next = nodes.reduce((current, dead) => withNode(current, dead), withAdmissions)
+  const survivors = ended.filter(edge => !doomed.has(edge.childId)).map(edge => edge.childId)
+  const splits = splitsUnder(next, revision, survivors)
   return accepted(next, {
     subject: nodeId,
     basis: 'root',
@@ -589,6 +588,6 @@ function destroy(state: NetworkState, command: NetworkCommand, nodeId: NetworkNo
     recipients: audienceOf(state, edges.flatMap(edge => [edge.parentId, edge.childId])),
     reason,
     consumedApprovals: [],
-    delta: { kind: 'node.destroyed', nodes, edges: ended, admissions },
+    delta: { kind: 'node.destroyed', nodes, edges: ended, admissions, ...(splits.length === 0 ? {} : { splits }) },
   })
 }
