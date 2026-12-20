@@ -15,6 +15,9 @@ import { digestFile, statfsBytes, TransferFiles, type Occupant } from '../src/fs
 import { parseManifest } from '../src/wire.ts'
 import type { TransferId, TransferObject } from '../src/types.ts'
 
+// A host with one filesystem refuses no link; the cross-filesystem fallback answers one that does.
+vi.mock('node:fs/promises', { spy: true })
+
 /** A name every filesystem refuses for its length: Linux past a component's 255 bytes, Windows past its 32,767-character path. */
 const TOO_LONG = process.platform === 'win32' ? 40_000 : 300
 
@@ -236,13 +239,15 @@ describe('publication', () => {
     await expect(files.place(data, join(collection, 'taken'))).rejects.toMatchObject({ code: 'EEXIST' })
   })
 
-  it('copy a staged file across filesystems and still refuse a name that stands', async (ctx) => {
-    if (!(await crossDevice())) ctx.skip()
+  it('copy a staged file across filesystems and still refuse a name that stands', async () => {
     const { collection, files } = await fixture()
-    const staging = await mkdtemp('/dev/shm/network-transfer-')
+    // A host with a single filesystem, Windows above all, answers the link as one does across two.
+    const across = await crossDevice()
+    const staging = across ? await mkdtemp('/dev/shm/network-transfer-') : await mkdtemp(join(tmpdir(), 'network-transfer-staged-'))
     roots.push(staging)
     const data = join(staging, 'staged')
     await writeFile(data, 'staged across filesystems')
+    if (!across) vi.spyOn(promises, 'link').mockRejectedValueOnce(Object.assign(new Error('cross-device link'), { code: 'EXDEV' }))
     await files.place(data, join(collection, 'b.bin'))
     expect(await readFile(join(collection, 'b.bin'), 'utf8')).toBe('staged across filesystems')
     expect((await stat(join(collection, 'b.bin'))).ino).not.toBe((await stat(data)).ino)
