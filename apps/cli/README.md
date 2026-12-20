@@ -58,6 +58,8 @@ The host admission service holds each OS account's governed slot, and its socket
 | `prepare-join` | `host.prepareJoin` | `{ "placeholder": <slot>, "expectedLaunches": [...], "freeExceptions": [...], "opId": <operation id> }` |
 | `confirm-join` | `host.confirmJoin` | `{ "decision": <signed decision> }` |
 | `release` | `host.release` | `{ "account": "uid:<n>", "decision": <signed decision> }`; `account` defaults to the account the command runs under |
+| `rebind` | `host.rebind` | `{ "decision": <the old domain's record that moved the members>, "successor": { "networkId", "rootId", "rootKey", "parentId", "parentKey" }, "proof": <the new root's signed record> }` |
+| `custody` | `host.custody` | `{ "rootKey": <the root's pinned public key>, "decision": <the root's own signed destruction record> }` |
 
 The command sends each host method exactly the fields the table names and nothing else from the document.
 

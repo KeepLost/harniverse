@@ -58,6 +58,8 @@ profile 目录包含一个 `package.json`，其中记录树外插件依赖，以
 | `prepare-join` | `host.prepareJoin` | `{ "placeholder": <占位>, "expectedLaunches": [...], "freeExceptions": [...], "opId": <操作 id> }` |
 | `confirm-join` | `host.confirmJoin` | `{ "decision": <已签名决定> }` |
 | `release` | `host.release` | `{ "account": "uid:<n>", "decision": <已签名决定> }`；`account` 默认为命令运行所在的账号。 |
+| `rebind` | `host.rebind` | `{ "decision": <旧域中移动成员的那条记录>, "successor": { "networkId", "rootId", "rootKey", "parentId", "parentKey" }, "proof": <新根的已签名记录> }` |
+| `custody` | `host.custody` | `{ "rootKey": <状态中钉住的根公钥>, "decision": <根自签的销毁记录> }` |
 
 该命令发给每个宿主方法的恰好是表中列出的字段，文档中的其他内容一律不发。
 

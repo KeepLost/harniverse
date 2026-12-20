@@ -53,7 +53,7 @@ interface HostAdmissionInvocation {
 }
 
 /** The one host call each `dsh host-slot <operation>` makes. */
-export const HOST_SLOT_OPERATIONS = ['reserve', 'abort', 'activate', 'prepare-join', 'confirm-join', 'release'] as const
+export const HOST_SLOT_OPERATIONS = ['reserve', 'abort', 'activate', 'prepare-join', 'confirm-join', 'release', 'rebind', 'custody'] as const
 
 /** One `dsh host-slot` operation. */
 export type HostSlot = (typeof HOST_SLOT_OPERATIONS)[number]

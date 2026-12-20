@@ -2,7 +2,9 @@
  * `dsh host-slot <operation>`: the one command a carrier runs under the target account to ask that account's
  * host admission service for one slot operation. The socket directory is owner-only, so no other account
  * can reach it. The request is exactly one JSON document on stdin; the answer is exactly one JSON document
- * on stdout; a refusal, a usage failure, and a transport failure are reported on stderr.
+ * on stdout; a refusal, a usage failure, and a transport failure are reported on stderr. `rebind` moves a
+ * confirmed slot to the network a split or a hand-over named; `custody` hands a sealed destruction record
+ * to the host before a root destroys itself.
  * @module @deepseek-ai/dsh/host-slot
  */
 
@@ -20,6 +22,8 @@ export const HOST_SLOT_METHODS: Readonly<Record<HostSlot, HostMethod>> = {
   'prepare-join': 'host.prepareJoin',
   'confirm-join': 'host.confirmJoin',
   release: 'host.release',
+  rebind: 'host.rebind',
+  custody: 'host.custody',
 }
 
 /** The JSON kind a request field must have; `object` excludes arrays and `null`. */
@@ -36,6 +40,8 @@ const REQUEST_FIELDS: Readonly<Record<HostSlot, Readonly<Record<string, FieldKin
   'prepare-join': { placeholder: 'object', expectedLaunches: 'array', freeExceptions: 'array', opId: 'string' },
   'confirm-join': { decision: 'object' },
   release: { decision: 'object' },
+  rebind: { decision: 'object', successor: 'object', proof: 'object' },
+  custody: { rootKey: 'string', decision: 'object' },
 }
 
 /** A JSON object. */
