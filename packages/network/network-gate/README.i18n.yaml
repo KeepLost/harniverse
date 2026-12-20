@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/network/network-gate/README.md
-README.md: 6c7a6e6d19b0be907ed0e772b9121c7ca9067115
-README.zh.md: 46fb0fa33c727cf6926521f7ef8e759fd4b6454f
+README.md: b142713061f610dbb52b9ee6153965254e3dea76
+README.zh.md: 8848c9dc70bddfe7acab67c23f2d503d4ca59d9b

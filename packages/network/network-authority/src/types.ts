@@ -11,6 +11,8 @@ import type {
   NetworkLease,
   NetworkNodeId,
   NetworkEnvelope,
+  NetworkOperationName,
+  NetworkOpId,
   NetworkPermit,
   NetworkReadProof,
   NetworkReceipt,
@@ -110,6 +112,84 @@ export interface PermitRecord {
 export interface LeaseRecord {
   readonly lease: NetworkLease
   readonly issuedAt: number
+}
+
+/** What one local entry asked for: the type of the operation and the key ids it names; never a proof, a key, or a snapshot. */
+export interface EntryRequest {
+  /** The type of the operation the entry asked this home to sign. */
+  readonly type: NetworkOperationName
+  /** Each member of that operation whose name ends in `Id`, with `parent` and `child`, by member name. */
+  readonly ids: { readonly [name: string]: string }
+}
+
+/** One command a local entry outside any agent run asked this home to sign, as the entry log holds it. */
+export interface EntryRecord {
+  readonly kind: 'entry'
+  /** One-based position in the log; every append consumes one, whether or not it landed. */
+  readonly seq: number
+  /** Unix milliseconds by this home's clock when the entry reached the signing instance. */
+  readonly at: number
+  /** The network the request named. */
+  readonly networkId: NetworkId
+  /** The authenticated principal behind the entry; this home's own identity where the entry boundary named none. */
+  readonly principal: string
+  /** How that principal was authenticated, as the entry boundary named it. */
+  readonly auth: string
+  /** The operation id the request was signed under; a refused request names one that no decision carries. */
+  readonly opId: NetworkOpId
+  /** What was requested. */
+  readonly request: EntryRequest
+}
+
+/** Why one period of the entry log accounts for nothing. */
+export type EntryGapCause =
+  /** Appends failed throughout the period: the medium was full or damaged. */
+  | 'append-failed'
+  /** Records of the period are missing from the log or cannot be read. */
+  | 'damaged'
+  /** The log itself could not be read when it was asked for. */
+  | 'unreadable'
+
+/** A period the entry log cannot account for; a read names every such period beside the entries it holds. */
+export interface EntryGap {
+  /** Unix milliseconds the period opens at. */
+  readonly from: number
+  /** Unix milliseconds the period closes at; the time of the read while its cause still holds. */
+  readonly to: number
+  /** Why the period accounts for nothing. */
+  readonly cause: EntryGapCause
+  /** Short non-secret context. */
+  readonly detail: string
+}
+
+/** The marker the log persists ahead of the first record that lands after a window of failed appends. */
+export interface EntryGapMarker {
+  readonly kind: 'gap'
+  readonly seq: number
+  /** Unix milliseconds by this home's clock when the marker landed. */
+  readonly at: number
+  /**
+   * The last position the log held a record at before the window opened; every position after it and below `seq` is
+   * an append that failed, not a record the medium lost.
+   */
+  readonly after: number
+  /** The window of failed appends that just closed. */
+  readonly gap: EntryGap
+}
+
+/** One record of the entry log: a local entry, or the marker of a window of failed appends. */
+export type EntryLogRecord = EntryRecord | EntryGapMarker
+
+/** One period of the entry log, both ends included: the entries that landed inside it, and every gap that overlaps it. */
+export interface EntryLogPage {
+  /** Unix milliseconds the period opens at. */
+  readonly from: number
+  /** Unix milliseconds the period closes at, included. */
+  readonly to: number
+  /** The entries that landed inside the period, earliest first. */
+  readonly entries: readonly EntryRecord[]
+  /** Every gap overlapping the period, earliest first. */
+  readonly gaps: readonly EntryGap[]
 }
 
 /** Why the authority serves reads only; it never treats a damaged medium as an empty network. */

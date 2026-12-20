@@ -12,6 +12,14 @@
 
 `command(operation, initiation?)` 以本 home 的身份（根或节点）构建一条签名命令：新的操作号、持有的版本、本实例为行动者、所在网络为受众，并用 home 的身份密钥签名。它经 `rootPort()` 提交，`STALE_REVISION` 只回答一次：本 home 同步后重新提交一条新命令。没有显式 `initiation` 时，该值在权威内部于签名时取得，绝不经线路读取：agent 运行进行中它是带会话日志位置的 `{ entry: 'session', session: { id, seq } }`，否则是 `{ entry: 'caller' }`。`rootPort()` 是登记流程提交所用的端口：在根上是根自己的提交器，在节点上是控制链路；`committed(opId)` 回答该操作号下提交的记录，链路的传输失败会拒绝该 Promise。
 
+## 入口记录
+
+权威为运行之外的本地入口（`initiation.entry === 'caller'`）签名的每一条命令，都先记录再签名：在 `network_authority` 域的 `entries` 表中写入一条 `EntryRecord`，记下时间、网络、principal 及其认证方式、命令将携带的操作号，以及一个 `EntryRequest`——操作类型，以及操作中每个以 `Id` 结尾的成员连同 `parent` 与 `child`；绝不记密钥、证明、理由或快照。principal 取 `initiation.caller`（入口边界给出了的话；`dsh network` 组合包就是这样以内核账号和 `home-lease` 记录的）；没有给出的调用方记为本 home 自身的身份，认证方式为 `identity-key`。`mergeSubtree` 在合并签名任何内容之前，同样记录它的 `subtree.join`。`recordEntry(operation, initiation, opId)` 是为在 `command` 之外签名的序列（例如经 `enrollBirth` 的出生）提供的同一记录：按交给它的操作号与 `initiation` 写入同样的 `EntryRecord`，记录落不下去时同样被拒，`session` 入口则什么都不记。来自 agent 运行（`entry === 'session'`）的命令不需要记录，也绝不会因入口记录而被拒。
+
+追加落不下去时（介质已满或损坏），命令以 `ENTRY_LOG_UNAVAILABLE`（`retry: 'never'`）被拒，不为它签名任何内容：不会留下未记录的本地操作。追加失败的时段在内存中为当前进程保留；第一条重新落盘的追加会在自身之前写入一个指名该时段的缺口标记。每次追加无论是否落地都消耗自己的位置，而标记记下了时段开始前最后落地的位置，因此在它之后的失败追加绝不会被报告成介质丢失的记录。
+
+`entries(from, to)` 读取入口记录的一个时段，两端都包含，默认从记录开头到当前时刻，回答一个 `EntryLogPage`：时段内落地的 `entries`（最早的在前），以及与时段重叠的每一个 `EntryGap`。每个缺口指名它的时段、原因和一段简短详情：`append-failed` 是追加失败的时段（标记落地之前它仍然敞开，并延伸到读取时刻）；`damaged` 是介质丢失或无法读出的位置；`unreadable` 是入口记录本身完全读不到，此时缺口覆盖整个时段。空页面只意味着该时段内什么都没有发生：损坏的记录按介质所持的原样加载并报告，绝不作为条目通过，也绝不让权威的其余部分拒开；关闭的介质被报告出来，而不是被当作历史回答。入口记录记的是本 home 的入口而非网络的，因此 `release` 与改绑到另一个网络都会保留它。
+
 ## Remote
 
 | 方法 | 能力 | 效果 |
@@ -31,6 +39,8 @@
 节点经由 HTTP、持有一份能力为 `harniverse.network` 的控制 Grant 通达其根。绑定命名 `controlOrigin` 时，`bindNode` 赋予 home 控制通道：除非直接拿到了 `grantId`，节点会立即登记，此后持续拉取根的决定。绑定还可以携带 `admission`，即准入本节点的那条根签名 `admission.opened` 决定，它是节点登记所用的凭据；权威拒绝这样的绑定：其准入决定不是根对本节点自身准入的签名。受管启动从宿主槽位取得这三者。
 
 登记是根 Web 服务器上的公开路由 `POST /network/control-enroll`，只要挂载了 Web 服务器，它就作为权威的一个 effect 注册。请求体是 `{ decision, proof }`：节点出示准入它的决定，并用该决定钉住的密钥对 `dsh-network-enroll/1:<networkId>:<instanceId>:<timestamp>:<nonce>` 证明持有。根通过认证服务铸造节点的 Grant 后回答 `200 { grantId }`，并吊销名为 `network-node-<instanceId>` 的早期 Grant，使每个节点只有一份存活的控制 Grant；在 `bypass` 模式下回答 `200 {}`，节点不持 Grant 直接拨号。每次拒绝都是带简短纯文本原因的 `403`：决定不是根对本节点准入的自己的签名、节点不在开放路径上存活、证明落在请求证明的时钟偏差之外或携带出现过的随机数、请求体不是一个有界的 JSON 文档，或请求被信任围栏拒绝。围栏是部署自己的 Host 围栏，经其 connection 服务读取；带浏览器标记的请求被直接拒绝，任何密钥、令牌或决定都不会进入日志。控制 Grant 只携带 `harniverse.network` 且没有期限，与配对 peer 的 Grant 相同：自主节点必须在重启与长时间空闲后继续工作，而 owner 不一定在场，吊销该 Grant 即切断通道。
+
+业务链路通达网络中的其他实例。`ctx.networkLinks.link(instanceId)` 以根的控制源拨号根，以其他节点登记的地址拨号其他节点，经 `POST /network/network-enroll` 持本 home 密钥的证明登记；链路在进程内保持打开，只在失败或实例地址迁移时重新建立。登记路由准入网络中任何在开放路径上存活的已登记节点，兄弟节点亦在其中：端点因此直接互通，每个业务 Remote 各自判断调用方携带的许可。已登记的地址是每个节点都可读的路由线索，而队列登记只留在其 broker 的读域内。
 
 通道上的每次调用都是一个 Connection RPC 信封，`{ type: 'client-request', rpcId, method, payload: { args: { input } } }`，经 `GrantAccess` 用 home 的身份密钥签名；节点的密钥从 `peers/identity.pem` 读取，绝不铸造。每次读取都携带覆盖 Remote 方法及其确切参数的 `NetworkReadProof`。根的类型化拒绝保留其原因；其他任何失败，即无法通达的根或答非所约定的根，都是带 `retry: 'reconnect'` 的 `AUTHORITY_UNAVAILABLE`。
 
@@ -73,4 +83,6 @@ node_modules/.bin/vitest run packages/network/network-authority
 - **Consumer-visible gap** —— 节点只有在每一条已提交的决定对它可见时才能投影：`network/changes` 会隐藏节点读域之外的决定却推进游标，而投影需要下一条版本，因此这样的决定出现之后，`sync` 以 `INVALID_PROOF` 拒绝，投影停在原处，直到树能从快照重建。
 - **Consumer-visible gap** —— 节点登记所用的准入决定只保存在内存中；登记被拒后的重启只有在宿主槽位重新交出该决定时才会再次登记，而在 `bypass` 模式下节点每个进程登记一次，因为记录只保存 Grant。
 - **Consumer-visible gap** —— owner 吊销控制 Grant 后不会补发：节点回答 `AUTHORITY_UNAVAILABLE`，直到重新绑定；经通道取得的租约只由发起请求的节点保存。
+- **Consumer-visible gap** —— 追加失败的时段只存在于内存：在介质重新接受记录之前结束的进程不会留下它的标记，只有重启能看见的损坏才会被报告。
+- **Consumer-visible gap** —— 入口记录目前只能经 `entries` 在本地读取；尚无 Remote 把它交给有审计权的祖先。
 - **Maintainer constraint** —— 每个 home 的根持有一份独占运行租约；两个进程绝不能提交同一个网络。

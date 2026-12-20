@@ -36,6 +36,19 @@ export interface Initiation {
   readonly entry: 'session' | 'caller'
   /** `session`: the run's session and the log position at signing; a reader reconstructs the run's inputs from there. */
   readonly session?: { readonly id: string; readonly seq: number }
+  /** `caller`: the principal its entry boundary authenticated and how; absent where none is known but the signing instance itself. */
+  readonly caller?: CallerEntry
+}
+
+/** The principal behind a local entry outside any agent run, as the entry boundary that admitted it names it. */
+export interface CallerEntry {
+  /** The authenticated principal; an opaque name, never a credential. */
+  readonly principal: string
+  /**
+   * How that principal was authenticated, such as `home-lease` for a process holding the home's lease or
+   * `identity-key` for the signing instance's own steps.
+   */
+  readonly auth: string
 }
 
 /** The public key of one account's host admission service, which the root verifies reservation tickets against. */
@@ -698,6 +711,8 @@ export type NetworkErrorReason =
   | 'DIGEST_MISMATCH'
   | 'NO_SPACE'
   | 'DIRECT_PATH_UNAVAILABLE'
+  /** The entry log could not hold a local entry's command durably; nothing was signed for it. */
+  | 'ENTRY_LOG_UNAVAILABLE'
 
 /** Typed rejection with no secret material. */
 export interface NetworkRejection {

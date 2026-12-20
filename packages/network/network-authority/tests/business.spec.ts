@@ -1,7 +1,7 @@
 /**
  * The business channel: a node enrolls at another instance of its network with a proof of its key and reaches that
  * instance's network services on the Grant the enrollment minted. A root is reached on its control origin, any other
- * node on the address it registered; an instance answers no enrollment from outside its own domain.
+ * node on the address it registered; any registered live node of the network enrolls, siblings included.
  */
 import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
@@ -26,6 +26,16 @@ async function scripted(
   await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
   const { port } = server.address() as { port: number }
   return { origin: `http://127.0.0.1:${String(port)}`, calls, close: () => new Promise<void>((resolve) => { server.close(() => { resolve() }) }) }
+}
+
+/** The typed refusal one call raised; a call that answers is the test's own defect. */
+async function raised(run: () => Promise<unknown>): Promise<NetworkError> {
+  try {
+    await run()
+  } catch (error) {
+    return error as NetworkError
+  }
+  throw new Error('the call did not refuse')
 }
 
 /** Answer with one JSON document. */
@@ -64,6 +74,37 @@ describe('the business channel', () => {
     // The node reaches its root on the control origin, with the same proof-of-key enrollment.
     const toRoot = await aHome.networkLinks.link(rig.root.nodeId)
     expect(await toRoot.invoke('network/operation', { opId, proof: proofOf(a.who, 'network/operation', { opId }) })).toMatchObject({ ok: true })
+  })
+
+  it('forgets a link whose enrollment failed, follows an instance that moves, and keeps a link that enrolled', async () => {
+    const host = new HostRig()
+    const rig = await granting()
+    const a = await firstChild(rig, host)
+    const refusing = await scripted(json(403, 'refused'))
+    const serving = await scripted(json(200, { grantId: 'grant-1' }))
+    try {
+      const aHome = await nodeUnder(rig, host, a, await freePort())
+      const enrollments = (peer: { calls: string[] }): number => peer.calls.filter(call => call.includes('network-enroll')).length
+      expect(await aHome.networkAuthority.command({ type: 'endpoint.register', endpointId: refusing.origin })).toMatchObject({ ok: true })
+      await rig.ctx.networkAuthority.sync()
+      // A refused enrollment is not held: each call enrolls afresh.
+      const refused = await raised(() => rig.ctx.networkLinks.link(a.who.nodeId))
+      expect(refused).toMatchObject({ reason: 'AUTHORITY_UNAVAILABLE' })
+      expect(refused.detail).toContain('HTTP 403')
+      await expect(rig.ctx.networkLinks.link(a.who.nodeId)).rejects.toMatchObject({ reason: 'AUTHORITY_UNAVAILABLE' })
+      expect(enrollments(refusing)).toBe(2)
+      // The instance moves to another address: the next call enrolls there, once.
+      expect(await aHome.networkAuthority.command({ type: 'endpoint.release', endpointId: refusing.origin, reason: 'moving' })).toMatchObject({ ok: true })
+      expect(await aHome.networkAuthority.command({ type: 'endpoint.register', endpointId: serving.origin })).toMatchObject({ ok: true })
+      await rig.ctx.networkAuthority.sync()
+      const [first, again] = await Promise.all([rig.ctx.networkLinks.link(a.who.nodeId), rig.ctx.networkLinks.link(a.who.nodeId)])
+      expect(first).toBe(again)
+      expect(enrollments(refusing)).toBe(2)
+      expect(enrollments(serving)).toBe(1)
+    } finally {
+      await refusing.close()
+      await serving.close()
+    }
   })
 })
 
@@ -108,8 +149,10 @@ describe('the business enrollment route', () => {
     expect(await post(route, { networkId: '11111111-2222-4333-8444-555555555555', proof: proof() }))
       .toMatchObject({ status: 403, text: 'this home is bound to no such network' })
     expect(await post(route, { networkId, proof: proof(identity()) })).toMatchObject({ status: 403, text: 'the node is not live on an open path' })
-    // A sibling stands neither inside the node's subtree nor above it.
-    expect(await post(route, { networkId, proof: proof(b.who) })).toMatchObject({ status: 403, text: 'the node does not stand in this home\'s domain' })
+    // A sibling enrolls too: endpoints exchange directly, and each business Remote judges the permit its caller carries.
+    const sibling = await post(route, { networkId, proof: proof(b.who) })
+    expect(sibling.status).toBe(200)
+    expect(sibling.text).toContain('grantId')
     expect(await post(route, { networkId, proof: proof(rig.root, NOW) })).toMatchObject({ status: 403, text: 'the proof is stale' })
     const stranger = identity()
     const forged = { ...proof(), signature: signMessage(stranger.privateKeyPem, readRequestMessage(a.who.nodeId, 'network/network-enroll', { networkId }, LATER, 'nonce')) }

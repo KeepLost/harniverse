@@ -1,4 +1,4 @@
-/** Storage domain of the network authority: the committed decisions, viewer acknowledgements, and the token ledger. */
+/** Storage domain of the network authority: the committed decisions, viewer acknowledgements, the token ledger, and the entry log. */
 import { brandString } from '@deepseek-ai/dsh-brand'
 import {
   normalizeOrigin,
@@ -197,6 +197,8 @@ function accepts<T>(parse: (value: unknown) => T): (value: unknown) => value is 
 /**
  * Durable layout of one authority: version 1 is the initial layout and no earlier version exists.
  * Every record is rebuilt through the governance parsers, so the medium never yields a shape the reducer did not produce.
+ * The entry log alone loads as the medium holds it: a damaged record there is reported as a gap by {@link foldEntryLog}
+ * and must neither refuse the rest of the authority nor pass as an entry.
  */
 export const networkAuthorityDomainSpec = defineDomain({
   name: 'network_authority',
@@ -207,5 +209,6 @@ export const networkAuthorityDomainSpec = defineDomain({
     acks: domainTable<string, AckRecord>(z.custom<AckRecord>(accepts(parseAckRecord))),
     permits: domainTable<string, PermitRecord>(z.custom<PermitRecord>(accepts(parsePermitRecord))),
     leases: domainTable<string, LeaseRecord>(z.custom<LeaseRecord>(accepts(parseLeaseRecord))),
+    entries: domainTable<string, unknown>(z.unknown()),
   },
 })

@@ -32,7 +32,7 @@ import {
 import type { IdentityKey } from '@deepseek-ai/dsh-peer-protocol'
 import { departureOf, holdsHostSlot, hostChannelOf, type HostChannel, type SlotView } from './lifecycle.ts'
 import type { AuthorityStore } from './store.ts'
-import type { NetworkApplyResult, SubtreeAdoption } from './types.ts'
+import type { EntryRequest, NetworkApplyResult, SubtreeAdoption } from './types.ts'
 
 /** How long a handing-over root's consent stays redeemable. */
 export const HANDOVER_TTL_MS = 10 * 60_000
@@ -74,6 +74,8 @@ export interface AuthoritySelf {
   sync(): Promise<{ readonly throughRevision: number }>
   signer(): Promise<IdentityKey>
   command(operation: NetworkOperation, initiation?: Initiation): Promise<NetworkApplyResult>
+  /** Record one local entry before the command it asked for is signed; refuses a caller entry the log cannot hold. */
+  enter(request: EntryRequest, initiation: Initiation, opId: NetworkOpId): Promise<void>
   rootPort(): RootPort
   /** Bind this home afresh as a node of the slot's network and enroll there. */
   rebindTo(slot: HeldSlot): Promise<void>
@@ -214,7 +216,8 @@ export interface MergeOutcome {
  * @param handover - what the old root handed over.
  * @param options - the old root's account and home, the basis, and the channels to its other places.
  * @returns how the merge ended.
- * @throws a `NetworkError` naming an unregistered home or an account no channel reaches.
+ * @throws a `NetworkError` naming an unregistered home or an account no channel reaches, or `ENTRY_LOG_UNAVAILABLE`
+ *   when the entry log could not hold the merge a local entry asked for.
  */
 export async function mergeSubtree(self: AuthoritySelf, handover: SubtreeHandover, options: MergeOptions): Promise<MergeOutcome> {
   const { record } = self.store
@@ -223,6 +226,14 @@ export async function mergeSubtree(self: AuthoritySelf, handover: SubtreeHandove
   await self.sync()
   const me = record.kind === 'root' ? record.rootId : record.nodeId
   const key = await self.signer()
+  const edgeId = options.edgeId ?? brandString<NetworkEdgeId>(randomUUID())
+  const admissionId = options.admissionId ?? brandString<NetworkAdmissionId>(randomUUID())
+  const initiation: Initiation = options.initiation ?? { entry: 'caller' }
+  // The merge is one more command a local entry asked for: the log holds it before the plan signs anything.
+  await self.enter(
+    { type: 'subtree.join', ids: { edgeId, admissionId, parent: me, child: handover.rootId, hostAccountId: options.hostAccountId } },
+    initiation, handover.opId,
+  )
   const connect = options.connector ?? hostConnectorOf(self.ctx)
   const channel = await reached(() => connect(options.hostAccountId), unreachableHost)
   const origin = self.controlOrigin()
@@ -232,8 +243,8 @@ export async function mergeSubtree(self: AuthoritySelf, handover: SubtreeHandove
     rootKey: record.rootKey,
     revision: self.revision(),
     opId: handover.opId,
-    edgeId: options.edgeId ?? brandString<NetworkEdgeId>(randomUUID()),
-    admissionId: options.admissionId ?? brandString<NetworkAdmissionId>(randomUUID()),
+    edgeId,
+    admissionId,
     parent: { nodeId: me, publicKey: key.publicKey },
     child: { nodeId: handover.rootId, publicKey: handover.rootKey },
     hostAccountId: options.hostAccountId,
@@ -242,7 +253,7 @@ export async function mergeSubtree(self: AuthoritySelf, handover: SubtreeHandove
     approvals: [],
     freeExceptions: [],
     ...(origin === undefined ? {} : { controlOrigin: origin }),
-    initiation: options.initiation ?? { entry: 'caller' },
+    initiation,
     sign: message => key.sign(message),
     handover,
   }

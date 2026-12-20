@@ -68,13 +68,13 @@ describe('endpoint.register', () => {
     expect(parsed.command.operation).toEqual({ type: 'endpoint.register', endpointId: 'https://c.example', ownerId: a.nodeId })
   })
 
-  it('shows an address or a queue to its owner and hides it from a sibling', () => {
+  it('shows an address to the whole network as a routing clue and keeps a queue inside its broker\'s domain', () => {
     const { root, a, b, state, ruleId } = governed()
     const held = perform(state, a, { type: 'endpoint.register', endpointId: ORIGIN }).state
     const address = held.decisions.at(-1)
     if (address === undefined) throw new Error('the registration left no decision')
     expect(decisionVisibleTo(held, readDomainOf(held, a.nodeId), address)).toBe(true)
-    expect(decisionVisibleTo(held, readDomainOf(held, b.nodeId), address)).toBe(false)
+    expect(decisionVisibleTo(held, readDomainOf(held, b.nodeId), address)).toBe(true)
     expect(topologyView(held, root.nodeId).endpoints.map(entry => entry.endpointId)).toEqual([ORIGIN])
     const registered = perform(held, a, { type: 'queue.register', queueId: 'q', basis: ruleId, approvals: [] }).state
     const registration = registered.decisions.at(-1)

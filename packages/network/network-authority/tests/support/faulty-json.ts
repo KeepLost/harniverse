@@ -17,6 +17,13 @@ const inject = ['storage']
  */
 type Fault = 'fail-before' | 'fail-after' | 'fail-ack' | 'fail-ledger'
 
+/**
+ * The sustained fault of the entry log: while the environment names one, every write the log suffers fails the way a
+ * full or damaged medium fails it. `entries` fails the records of local entries alone, so a gap marker still lands;
+ * `all` fails the markers too.
+ */
+type EntryFault = 'entries' | 'all'
+
 /** Plugin configuration. */
 interface Config {
   /** Directory holding one `<unit>.json` file per unit. */
@@ -28,6 +35,9 @@ const Config: z<Config> = z.object({ root: z.string().required() })
 
 /** Environment variable naming the fault the next matching write suffers; the backend clears it when the fault fires. */
 export const FAULT_ENV = 'DSH_TEST_NETWORK_FAULT'
+
+/** Environment variable naming the sustained fault of the entry log; the test clears it when the medium recovers. */
+export const ENTRY_FAULT_ENV = 'DSH_TEST_NETWORK_ENTRY_FAULT'
 
 /** Register a backend that behaves exactly like `json` except for the one scripted write. */
 function apply(ctx: Context, config: Config): void {
@@ -60,7 +70,7 @@ function truncate(unit: KvUnit): KvUnit {
       if (table === 'permits') ledgerWrites.set(key, (ledgerWrites.get(key) ?? 0) + 1)
       const fault = (process.env[FAULT_ENV] || undefined) as Fault | undefined
       if (fault === undefined || !scripted(table, fault, ledgerWrites.get(key) ?? 0)) {
-        await unit.putRecord(table, key, value)
+        await put(unit, table, key, value)
         return
       }
       process.env[FAULT_ENV] = ''
@@ -69,6 +79,16 @@ function truncate(unit: KvUnit): KvUnit {
       throw new Error('scripted fault: the write reached the medium, but its answer was lost')
     },
   }
+}
+
+/** One write of the entry log while its sustained fault holds; every other write reaches the medium as it is. */
+async function put(unit: KvUnit, table: string, key: string, value: unknown): Promise<void> {
+  const fault = (process.env[ENTRY_FAULT_ENV] || undefined) as EntryFault | undefined
+  const kind = (value as { kind?: unknown } | null)?.kind
+  if (table === 'entries' && fault !== undefined && (fault === 'all' || kind === 'entry')) {
+    throw new Error('scripted fault: the entry log medium is full')
+  }
+  await unit.putRecord(table, key, value)
 }
 
 /** Whether one write is the one its scripted fault targets; the ledger fault waits for a write that follows a first one. */

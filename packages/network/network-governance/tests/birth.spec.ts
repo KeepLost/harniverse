@@ -14,6 +14,7 @@ import {
   type AccountException,
   type BirthOperation,
   type HostAccountId,
+  type Initiation,
   type NetworkCommand,
   type NetworkEnvelope,
   type NetworkId,
@@ -168,6 +169,36 @@ describe('sealing an operation id', () => {
       expect(failure(() => parseEnvelope(signed(root, wire(initiation)))).reason).toBe('INVALID_COMMAND')
     }
     expect(parseEnvelope(signed(root, wire({ entry: 'session', session: { id: 's-1', seq: 0 } })))).toMatchObject({ command: { initiation: { entry: 'session', session: { id: 's-1', seq: 0 } } } })
+  })
+
+  it('carries the principal a caller entry boundary authenticated into the signed command and the decision', () => {
+    const { root, state, value } = ready()
+    const caller: Initiation = { entry: 'caller', caller: { principal: 'uid:1000', auth: 'home-lease' } }
+    const parsed = parseEnvelope(signed(root, command(state, root, { type: 'op.abort', reason: 'x' }, { initiation: caller })))
+    expect(parsed.command.initiation).toEqual(caller)
+    const done = ok(applyNetworkCommand(state, signed(root, command(state, root, { type: 'op.abort', reason: 'x' }, { initiation: caller })), NOW))
+    expect(done.decisions[0]?.initiation).toEqual(caller)
+    expect(parseDecision(JSON.parse(JSON.stringify(done.decisions[0])) as unknown)).toEqual(done.decisions[0])
+    // The principal is part of what the signature covers.
+    expect(commandDigest({ ...value, initiation: caller })).not.toBe(commandDigest({ ...value, initiation: { entry: 'caller' } }))
+  })
+
+  it('refuses a caller description that is malformed, unbounded, or rides a session entry', () => {
+    const { root, state } = ready()
+    const draft = command(state, root, { type: 'op.abort', reason: 'x' })
+    const wire = (initiation: unknown) => JSON.parse(JSON.stringify({ ...draft, initiation })) as NetworkCommand
+    const sound = { principal: 'uid:1000', auth: 'home-lease' }
+    for (const initiation of [
+      { entry: 'session', session: { id: 's-1', seq: 1 }, caller: sound },
+      { entry: 'caller', caller: 'uid:1000' },
+      { entry: 'caller', caller: { principal: 'uid:1000' } },
+      { entry: 'caller', caller: { ...sound, extra: 1 } },
+      { entry: 'caller', caller: { ...sound, principal: '' } },
+      { entry: 'caller', caller: { ...sound, auth: 'a'.repeat(65) } },
+      { entry: 'caller', caller: { ...sound, principal: 'uid 1000' } },
+    ]) {
+      expect(failure(() => parseEnvelope(signed(root, wire(initiation)))).reason).toBe('INVALID_COMMAND')
+    }
   })
 })
 

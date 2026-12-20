@@ -10,11 +10,9 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import {
   admissionPathOpen,
-  ancestorsOf,
   NetworkError,
   READ_PROOF_SKEW_MS,
   readRequestMessage,
-  subtreeOf,
   type NetworkId,
   type NetworkNodeId,
   type NetworkRetry,
@@ -221,8 +219,11 @@ export class BusinessLink implements NetworkBusinessLink {
 /** The authenticated transport of one link: every call bounded by one timeout, the Grant's exchanges included. */
 function authenticated(options: ConstructorParameters<typeof BusinessLink>[0]): typeof globalThis.fetch {
   const fetchImpl = options.fetch ?? ((input, init) => globalThis.fetch(input, init))
-  const bounded: typeof globalThis.fetch = (input, init) =>
-    fetchImpl(input, { ...init, signal: AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS) })
+  const bounded: typeof globalThis.fetch = (input, init) => {
+    const timeout = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS)
+    const signal = init?.signal == null ? timeout : AbortSignal.any([init.signal, timeout])
+    return fetchImpl(input, { ...init, signal })
+  }
   if (options.grantId === undefined) return bounded
   const access = new GrantAccess({
     origin: options.origin, grantId: options.grantId, signChallenge: payload => options.key.sign(payload), fetch: bounded,
@@ -303,8 +304,9 @@ export class BusinessEnrollment {
   }
 
   /**
-   * Judge one enrollment request: a registered node of this network, live on an open path, standing in this home's
-   * read domain, with a fresh proof of its pinned key.
+   * Judge one enrollment request: a registered node of this network, live on an open path, with a fresh proof of
+   * its pinned key. Siblings enroll too: endpoints then exchange directly, and each business Remote judges the permit
+   * its caller carries.
    * @param req - the request, for the trust fence and the socket peer the provider rate-limits by.
    * @param body - the parsed request body.
    * @returns the refusal the request earned, or the Grant the instance minted.
@@ -321,11 +323,6 @@ export class BusinessEnrollment {
     if (record.kind === 'none' || state === undefined || networkId !== record.networkId) return 'this home is bound to no such network'
     const node = state.nodes.find(entry => entry.nodeId === parsed.instanceId)
     if (node === undefined || node.life !== 'live' || !admissionPathOpen(state, parsed.instanceId)) return 'the node is not live on an open path'
-    const self = record.kind === 'root' ? record.rootId : record.nodeId
-    if (parsed.instanceId !== self && !ancestorsOf(state, self).includes(parsed.instanceId)
-      && !subtreeOf(state, self).includes(parsed.instanceId)) {
-      return 'the node does not stand in this home\'s domain'
-    }
     const now = this.now()
     if (Math.abs(now - parsed.timestamp) > READ_PROOF_SKEW_MS) return 'the proof is stale'
     const message = enrollMessage(brandString<NetworkId>(networkId), parsed.instanceId, parsed.timestamp, parsed.nonce)

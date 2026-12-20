@@ -26,7 +26,7 @@ import type {
 } from './types.ts'
 import { queueConfigSchema } from './types.ts'
 import { queueDomainSpec } from './spec.ts'
-import { queueDeliveryMessage } from './envelope.ts'
+import { declaredNetworkProvenance, queueDeliveryMessage } from './envelope.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -198,6 +198,7 @@ export class QueueService extends TypertRemoteService {
     if (state === 'deliverable' && !expired) {
       const agent = await this.resolveAgent(row.sessionId)
       if (agent === undefined) return false
+      const network = declaredNetworkProvenance(message.headers)
       const envelope = queueDeliveryMessage({
         topicName: topic.name,
         offset: message.offset,
@@ -205,6 +206,7 @@ export class QueueService extends TypertRemoteService {
         publisher: message.publisher,
         publishedAt: message.publishedAt,
         expiresAt: message.expiresAt,
+        ...(network === undefined ? {} : { network }),
       })
       // Running drivers take injected context at the next step boundary (after
       // the blocking command); idle ones wake on the follow-up itself.

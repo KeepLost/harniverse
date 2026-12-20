@@ -24,6 +24,7 @@ import {
   type JoinRequest,
   type NetworkEnvelope,
   type NetworkOpId,
+  type NetworkOperation,
   type NetworkRejection,
   type NetworkState,
   type ReservationTicket,
@@ -481,6 +482,36 @@ describe('a birth', () => {
     await expect(enrollBirth(authority.port, fakeSlot({ reserve: 'refuse' }).slot, plan)).rejects.toBe(REFUSAL)
     expect(authority.envelopes).toEqual([])
   })
+
+  it('hands the derived operation to the plan\'s record hook before it signs anything, under the plan\'s operation id', async () => {
+    const { root, base, plan, signatures } = birth()
+    const calls: string[] = []
+    const authority = fakeRoot(base, root, {}, calls)
+    const host = fakeSlot({}, calls)
+    const recorded: [NetworkOperation, NetworkOpId][] = []
+    const result = await enrollBirth(authority.port, host.slot, {
+      ...plan,
+      record: async (operation, opId) => { calls.push('record'); recorded.push([operation, opId]) },
+      sign: async (message) => { calls.push('sign'); signatures.push(message); return signMessage(root.privateKeyPem, message) },
+    })
+    expect(result).toMatchObject({ kind: 'born' })
+    expect(recorded).toEqual([[sole(authority.envelopes).command.operation, plan.opId]])
+    expect(recorded[0]?.[0]).toMatchObject({ type: 'child.create', parent: root.nodeId, child: plan.child.nodeId })
+    expect(calls).toEqual(['record', 'sign', 'reserve', 'apply', 'activate'])
+  })
+
+  it('ends with no answer when the record hook rejects: nothing is signed, reserved, or submitted', async () => {
+    const { root, base, plan, signatures } = birth()
+    const calls: string[] = []
+    const authority = fakeRoot(base, root, {}, calls)
+    const host = fakeSlot({}, calls)
+    const refusal = new Error('ENTRY_LOG_UNAVAILABLE: the entry log medium is full')
+    await expect(enrollBirth(authority.port, host.slot, { ...plan, record: async () => { throw refusal } })).rejects.toBe(refusal)
+    expect(signatures).toEqual([])
+    expect(calls).toEqual([])
+    expect(host.tickets).toEqual([])
+    expect(authority.envelopes).toEqual([])
+  })
 })
 
 describe('a join', () => {
@@ -697,6 +728,36 @@ describe('a join', () => {
     const { root, base, plan } = aJoin()
     const authority = fakeRoot(base, root)
     await expect(enrollJoin(authority.port, fakeSlot({ prepareJoin: 'refuse' }).slot, plan)).rejects.toBe(REFUSAL)
+    expect(authority.envelopes).toEqual([])
+  })
+
+  it('hands the derived operation to the plan\'s record hook before it signs anything, under the plan\'s operation id', async () => {
+    const { root, base, plan, signatures } = aJoin()
+    const calls: string[] = []
+    const authority = fakeRoot(base, root, {}, calls)
+    const host = fakeSlot({}, calls)
+    const recorded: [NetworkOperation, NetworkOpId][] = []
+    const result = await enrollJoin(authority.port, host.slot, {
+      ...plan,
+      record: async (operation, opId) => { calls.push('record'); recorded.push([operation, opId]) },
+      sign: async (message) => { calls.push('sign'); signatures.push(message); return signMessage(root.privateKeyPem, message) },
+    })
+    expect(result).toMatchObject({ kind: 'joined' })
+    expect(recorded).toEqual([[sole(authority.envelopes).command.operation, plan.opId]])
+    expect(recorded[0]?.[0]).toMatchObject({ type: 'child.join', parent: root.nodeId, child: plan.child.nodeId })
+    expect(calls).toEqual(['record', 'sign', 'prepareJoin', 'apply', 'confirmJoin'])
+  })
+
+  it('ends with no answer when the record hook rejects: nothing is signed, placed, or submitted', async () => {
+    const { root, base, plan, signatures } = aJoin()
+    const calls: string[] = []
+    const authority = fakeRoot(base, root, {}, calls)
+    const host = fakeSlot({}, calls)
+    const refusal = new Error('ENTRY_LOG_UNAVAILABLE: the entry log medium is full')
+    await expect(enrollJoin(authority.port, host.slot, { ...plan, record: async () => { throw refusal } })).rejects.toBe(refusal)
+    expect(signatures).toEqual([])
+    expect(calls).toEqual([])
+    expect(host.joins).toEqual([])
     expect(authority.envelopes).toEqual([])
   })
 })

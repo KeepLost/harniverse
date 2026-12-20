@@ -51,6 +51,7 @@ function scripted(init: {
       apply: async () => ({ ok: false, rejection: { reason: 'DENIED', retry: 'never', detail: 'refused by the scripted root' } }),
       committed: async () => undefined,
     }),
+    enter: async (request) => { calls.push(`enter:${request.type}`) },
     rebindTo: async (slot) => { calls.push(`rebind:${slot.networkId}`) },
     adoptPending: async () => { calls.push('adopt') },
     asRoot: () => undefined,
@@ -91,12 +92,21 @@ describe('a frozen root reading its host', () => {
     const loose = scripted({ record: { kind: 'none' } })
     await expect(mergeSubtree(loose.self, { opId: OP } as never, { hostAccountId: account, canonicalHome: '/x' }))
       .rejects.toMatchObject({ reason: 'AUTHORITY_UNAVAILABLE' })
-    // A connector that throws the authority's own error keeps it.
+    // A connector that throws the authority's own error keeps it; the entry log holds the merge before anything is signed.
     const { record, state } = frozenRoot()
     const handover = { opId: OP, networkId: NETWORK, rootId: record.kind === 'root' ? record.rootId : undefined, rootKey: 'KEY', digest: 'AAAA', expiresAt: 2, consent: { approverId: 'x', role: 'child', expiresAt: 2, signature: 's' }, snapshot: { networkId: NETWORK, digest: 'AAAA', nodes: [], edges: [] } } as never
-    await expect(mergeSubtree({ ...scripted({ record, state }).self, signer: async () => ({ publicKey: 'KEY', sign: async () => 'SIG' }) }, handover, {
+    const refused = scripted({ record, state })
+    await expect(mergeSubtree({ ...refused.self, signer: async () => ({ publicKey: 'KEY', sign: async () => 'SIG' }) }, handover, {
       hostAccountId: account, canonicalHome: '/x', connector: async () => { throw new (await import('@deepseek-ai/dsh-network-governance')).NetworkError('DENIED', 'no carrier') },
     })).rejects.toMatchObject({ reason: 'DENIED' })
+    expect(refused.calls).toEqual(['enter:subtree.join'])
+    // An entry log that cannot hold the merge refuses it before the host is reached.
+    const full = scripted({ record, state })
+    await expect(mergeSubtree({
+      ...full.self, signer: async () => ({ publicKey: 'KEY', sign: async () => 'SIG' }),
+      enter: async () => { throw new (await import('@deepseek-ai/dsh-network-governance')).NetworkError('ENTRY_LOG_UNAVAILABLE', 'the medium is full') },
+    }, handover, { hostAccountId: account, canonicalHome: '/x' })).rejects.toMatchObject({ reason: 'ENTRY_LOG_UNAVAILABLE', detail: 'the medium is full' })
+    expect(full.calls).toEqual([])
     // A connector reaching a host that refuses to place the slot answers the typed refusal.
     await expect(mergeSubtree({ ...scripted({ record, state }).self, signer: async () => ({ publicKey: 'KEY', sign: async () => 'SIG' }) }, handover, {
       hostAccountId: account, canonicalHome: '/x', connector: async () => ({ call: async () => { throw { reason: 'DENIED', detail: 'no slot', retry: 'never' } } }),

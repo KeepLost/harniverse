@@ -19,7 +19,8 @@
 3. 代表远端实例执行的运行所发出的请求（`scope.origin`）以 `DENIED` 拒绝。
 4. 非转发的环回 HTTP 请求就是本机，放行；发往环回主机的 dial 亦然。
 5. 根发出的非转发 HTTP 请求放行：owner 自己的出站由本地执行策略决定。
-6. 其余一切都是闸门替根请求的 `rest.call`。
+6. 非转发、发往网络已登记端点的 HTTP 请求，若是业务调用则放行：`network/network-enroll`、`api/networkQueue/` 与 `api/networkTransfer/` 服务，或 `network/transfer/` 分块路由。那端的服务会消费调用方携带的许可，故闸门不再另行索取 `rest.call`；发往该端点的其他路由仍按下条判断。
+7. 其余一切都是闸门替根请求的 `rest.call`。
 
 HTTP 请求以 `{ kind: 'endpoint', id: normalizeOrigin(url.origin), method, path: url.pathname }` 为目标，转发指名某个实例时再加上 `{ kind: 'node', id }`，并绑定 `{ via: 'http', origin, method, path }`，转发时则是 `{ via: 'ssh-forward', instanceId, action }`。dial 以裸端点 origin 为目标——端口 443 是 `https://host`，端口 80 是 `http://host`，其他端口保留其端口——并绑定 `{ via: 'dial', host, port }`。`ws:` 或 `wss:` 升级以其所依托的 HTTP(S) origin 命名；其他 scheme 以 `INVALID_COMMAND` 拒绝。执行者在自身出站时是本实例，在转发时是被转发的实例。转发所指的实例若已被某个节点登记为它的端点（`instance:<id>`，见 [dsh-network-authority](../../network/network-authority/README.md) 的 `endpoint.register`），则由该节点执行，并以它为节点目标，绑定的改为 `{ via: 'ssh-forward', endpoint, action }`；发往没有实例 id 的运行时的转发不指名任何节点，由根拒绝。令牌的取得与 peer 调用相同，只是以 `rest.call` 取代 `peer.use`。对转发，决定是 `{ kind: 'allow', headers: { 'x-dsh-network-permit': <token as JSON> } }`，由接收实例花掉；否则令牌在同一次调用中经 `networkAuthority.consume(token, { expected: { executorId: self, actorId: self, action: 'rest.call', resourceDigest } }, () => true)` 花掉，随后放行发送。拒绝是携带网络原因的 `{ kind: 'deny', reason, detail }`，策略 `fetch` 在什么都没发出之后把它作为 `fetch failed` 的 cause 浮现。
 

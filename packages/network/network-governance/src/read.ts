@@ -75,9 +75,10 @@ export function decisionVisibleTo(state: NetworkState, domain: ReadDomain, decis
     case 'subtree.frozen':
     case 'subtree.succeeded':
     case 'subtree.restored': return false
-    // An address reaches its owner, a queue its broker; both stay readable to the whole network as routing clues.
+    // An address is a routing clue the whole network reads, so endpoints dial one another directly; a private queue
+    // stays inside its broker's domain.
     case 'endpoint.registered':
-    case 'endpoint.released': return domain.members.has(delta.endpoint.ownerId)
+    case 'endpoint.released': return true
     case 'queue.registered':
     case 'queue.closed': return domain.members.has(delta.registration.brokerId)
     default: {

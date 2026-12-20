@@ -59,10 +59,11 @@ import { ControlEnrollment } from './enroll.ts'
 import { ensureIdentityKey, type IdentityKey } from './keys.ts'
 import { ControlLink, enrollControl } from './link.ts'
 import {
-  cancelMerge, followDeparture, handOver, hostConnectorOf, mergeSubtree, rebindMembers, resolveMerge, succeedMerge,
+  cancelMerge, followDeparture, handOver, hostConnectorOf, mergeSubtree, rebindMembers, resolveMerge, succeedMerge, type MergeResolution,
   type HeldSlot, type HostConnector, type MergeOptions, type MergeOutcome,
 } from './merge.ts'
 import { destroyLocalIdentity, hostChannelOf } from './lifecycle.ts'
+import { requestOf } from './entries.ts'
 import { networkAuthorityDomainSpec, parseSignedDecision } from './spec.ts'
 import { AuthorityStore } from './store.ts'
 import type {
@@ -71,6 +72,8 @@ import type {
   AuthorityStatus,
   AuthorizeOptions,
   ConsumeRequest,
+  EntryLogPage,
+  EntryRequest,
   LeaseAnswer,
   NetworkAckRequest,
   NetworkAckResult,
@@ -96,6 +99,7 @@ import type {
 } from './types.ts'
 
 export type * from './types.ts'
+export type { BusinessRequest, EnrollProof, NetworkBusinessLink, NetworkLinks } from './business.ts'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u
 
@@ -104,6 +108,9 @@ const DEFAULT_PAGE = 64
 
 /** How often a node pulls its root's decisions, in milliseconds. */
 const DEFAULT_SYNC_INTERVAL_MS = 15_000
+
+/** How a local entry that named no principal is recorded: this home's own identity, by the key that signs for it. */
+const IDENTITY_KEY = 'identity-key'
 
 /** The record of a home bound as a node. */
 type NodeRecord = Extract<AuthorityRecord, { readonly kind: 'node' }>
@@ -167,8 +174,8 @@ export class NetworkAuthority extends TypertRemoteService {
   private readonly spending = new Map<string, Promise<unknown>>()
   /** The admission decision a node keeps for an enrollment it has not completed. */
   private admission: SignedDecision | undefined
-  /** The business links of this process, by instance; a link enrolls once and is rebuilt only when it fails. */
-  private readonly business = new Map<NetworkNodeId, Promise<NetworkBusinessLink>>()
+  /** The business links of this process, by instance; a link enrolls once and is rebuilt only when it fails or its address moves. */
+  private readonly business = new Map<NetworkNodeId, { readonly origin: string; readonly link: Promise<NetworkBusinessLink> }>()
   /** An enrollment the root completed without a Grant, as in `bypass` mode; process memory, because a record holds only Grants. */
   private enrolled = false
   private enrolling: Promise<NodeControl> | undefined
@@ -248,6 +255,7 @@ export class NetworkAuthority extends TypertRemoteService {
   /**
    * The committed projections this home holds, for the plugins of the same process that judge network actions here.
    * A root holds the whole tree; a node holds what its read domain showed it. The value is shared, never a copy: read only.
+   * @returns the committed projections, or `undefined` before the home's store opened.
    */
   snapshot(): NetworkState | undefined {
     return this.store.state
@@ -644,6 +652,16 @@ export class NetworkAuthority extends TypertRemoteService {
   }
 
   /**
+   * Settle this root's pending merge once more and report how it stands: `moved` or `restored` after a settlement,
+   * `waiting` with the reason while its host admission service holds neither a confirmed slot nor a sealed
+   * termination, and `idle` for a home that is not a frozen root.
+   * @returns how the root stands now.
+   */
+  async resolve(): Promise<MergeResolution> {
+    return await resolveMerge(this.own)
+  }
+
+  /**
    * Move the host slots of the members one carried tree names into the network of a new root's record.
    * @param decision - the old domain's root-signed decision that moved the members.
    * @param proof - the new root's signed record that admits them.
@@ -673,21 +691,27 @@ export class NetworkAuthority extends TypertRemoteService {
 
   /**
    * The business link to one registered instance of this network: the root is reached on its control origin, any
-   * other node on the address it registered. A link enrolls with a proof of this home's key and rides the Grant it got.
+   * other node on the address it registered. A link enrolls with a proof of this home's key and rides the Grant it got;
+   * it stays open for the process and is built again only when it fails or the instance's address moves.
    * @param instanceId - the instance to reach.
    * @returns the link.
    * @throws a `NetworkError` with `AUTHORITY_UNAVAILABLE` when no registered address reaches that instance or it cannot be enrolled at.
    */
-  businessLink(instanceId: NetworkNodeId): Promise<NetworkBusinessLink> {
-    let pending = this.business.get(instanceId)
-    if (pending === undefined) {
-      pending = this.openBusinessLink(instanceId).finally(() => { this.business.delete(instanceId) })
-      this.business.set(instanceId, pending)
-    }
-    return pending
+  async businessLink(instanceId: NetworkNodeId): Promise<NetworkBusinessLink> {
+    const origin = this.addressOf(instanceId)
+    const held = this.business.get(instanceId)
+    if (held !== undefined && held.origin === origin) return held.link
+    const link = this.enrollBusinessLink(instanceId, origin).catch((error: unknown) => {
+      // Swallows nothing: a link that failed to open is forgotten so the next call enrolls afresh.
+      this.business.delete(instanceId)
+      throw error
+    })
+    this.business.set(instanceId, { origin, link })
+    return link
   }
 
-  private async openBusinessLink(instanceId: NetworkNodeId): Promise<NetworkBusinessLink> {
+  /** The address a business link to one instance dials: the root's control origin, else the address the instance registered. */
+  private addressOf(instanceId: NetworkNodeId): string {
     const { record, state } = this.store
     if (record.kind === 'none' || state === undefined) throw new NetworkError('AUTHORITY_UNAVAILABLE', 'no network is registered here')
     const self = record.kind === 'root' ? record.rootId : record.nodeId
@@ -698,6 +722,14 @@ export class NetworkAuthority extends TypertRemoteService {
     if (origin === undefined) {
       throw new NetworkError('AUTHORITY_UNAVAILABLE', `no registered address reaches ${instanceId}`)
     }
+    return origin
+  }
+
+  private async enrollBusinessLink(instanceId: NetworkNodeId, origin: string): Promise<NetworkBusinessLink> {
+    const { record } = this.store
+    /* v8 ignore next -- the address this link dials was read from a registered record a moment ago */
+    if (record.kind === 'none') throw new NetworkError('AUTHORITY_UNAVAILABLE', 'no network is registered here')
+    const self = record.kind === 'root' ? record.rootId : record.nodeId
     const key = await this.signer()
     const { grantId } = await enrollBusiness({ origin, networkId: record.networkId, instanceId: self, key, now: () => this.now() })
     return new BusinessLink({ origin, instanceId, ...(grantId === undefined ? {} : { grantId }), key })
@@ -869,10 +901,13 @@ export class NetworkAuthority extends TypertRemoteService {
    * Submit one operation as this home through {@link rootPort}.
    * The signed command is built here: a fresh operation id, the held revision, this instance as the actor, its network
    * as the audience, and an initiation taken from the process's initiator context at signing unless the caller holds one.
-   * A stale revision is answered once: the home syncs and submits a fresh command.
+   * A command from a local entry outside any run is recorded in the entry log before it is signed; one the log cannot
+   * hold is refused with `ENTRY_LOG_UNAVAILABLE` and nothing is signed for it. A command from an agent run needs no
+   * such record. A stale revision is answered once: the home syncs and submits a fresh command.
    * @param operation - the operation to commit.
    * @param initiation - the initiation an in-process caller already holds; absent derives it at signing.
    * @returns the receipt, or the typed refusal.
+   * @throws a `NetworkError` with `ENTRY_LOG_UNAVAILABLE` when the entry log could not hold a local entry's command.
    */
   async command(operation: NetworkOperation, initiation?: Initiation): Promise<NetworkApplyResult> {
     const port = this.rootPort()
@@ -885,6 +920,35 @@ export class NetworkAuthority extends TypertRemoteService {
       return await submit()
     }
     return first
+  }
+
+  /**
+   * Record one local entry before the command it asked for is signed, exactly as `command` records its own.
+   * For a sequence that signs outside `command`, as a birth does.
+   * A `caller` entry is recorded with the principal its boundary authenticated and how, or with this home's own
+   * identity where the boundary named none; a `session` entry, a command from an agent run, records nothing.
+   * @param operation - the operation the entry asked this home to sign.
+   * @param initiation - how the command entered this instance, taken at its trusted entry.
+   * @param opId - the operation id the command will carry.
+   * @throws a `NetworkError` with `ENTRY_LOG_UNAVAILABLE` when the record cannot land; nothing is signed for it.
+   * @throws a `NetworkError` with `AUTHORITY_UNAVAILABLE` where a `caller` entry finds no network registered.
+   */
+  async recordEntry(operation: NetworkOperation, initiation: Initiation, opId: NetworkOpId): Promise<void> {
+    if (initiation.entry !== 'caller') return
+    await this.entered(requestOf(operation), initiation, opId)
+  }
+
+  /**
+   * Read the entry log over one period: every command a local entry outside any agent run asked this home to sign,
+   * each with its time, principal, authentication method, and what it asked for, and every gap that overlaps the period.
+   * A period in which appends failed, records the medium lost or cannot read, and a log that cannot be read at all are
+   * each named as a gap; an empty page means only that nothing happened in the period.
+   * @param from - Unix milliseconds the period opens at; the beginning of the log by default.
+   * @param to - Unix milliseconds the period closes at, included; the current time by default.
+   * @returns the entries that landed inside the period, and the gaps that overlap it.
+   */
+  entries(from: number = 0, to: number = this.now()): EntryLogPage {
+    return this.store.entryLog(from, to, this.now())
   }
 
   /**
@@ -1071,20 +1135,40 @@ export class NetworkAuthority extends TypertRemoteService {
     return key
   }
 
-  /** Build and sign one command as this home. */
+  /** Build and sign one command as this home; a local entry outside any run is recorded first. */
   private async signed(operation: NetworkOperation, initiation: Initiation | undefined): Promise<NetworkEnvelope> {
     const record = this.network()
+    const held = initiation ?? this.initiation()
+    const opId = brandString<NetworkOpId>(randomUUID())
+    await this.recordEntry(operation, held, opId)
     const command: NetworkCommand = {
       v: 1,
       networkId: record.networkId,
-      opId: brandString<NetworkOpId>(randomUUID()),
+      opId,
       expectedRevision: this.revision,
       actorId: record.kind === 'root' ? record.rootId : record.nodeId,
       audience: record.networkId,
-      initiation: initiation ?? this.initiation(),
+      initiation: held,
       operation,
     }
     return { command, proof: { signature: await (await this.signer()).sign(commandMessage(command)) } }
+  }
+
+  /**
+   * Record one local entry before the command it asked for is signed: the principal its boundary authenticated, or
+   * this home's own identity where the boundary named none.
+   * @param request - what the entry asked for.
+   * @param initiation - the caller entry's initiation.
+   * @param opId - the operation id the command will carry.
+   * @throws a `NetworkError` with `ENTRY_LOG_UNAVAILABLE` when the record cannot land.
+   */
+  private async entered(request: EntryRequest, initiation: Initiation, opId: NetworkOpId): Promise<void> {
+    const record = this.network()
+    const caller = initiation.caller
+    const principal = caller === undefined ? (record.kind === 'root' ? record.rootId : record.nodeId) : caller.principal
+    await this.store.recordEntry({
+      at: this.now(), networkId: record.networkId, principal, auth: caller === undefined ? IDENTITY_KEY : caller.auth, opId, request,
+    })
   }
 
   /** The initiation of this moment: the session log's position when an agent run is active, a local caller otherwise. */
@@ -1306,6 +1390,7 @@ export class NetworkAuthority extends TypertRemoteService {
       command: (operation, initiation) => this.command(operation, initiation), rootPort: () => this.rootPort(),
       rebindTo: slot => this.rebindTo(slot), adoptPending: () => this.adoptPending(), exclusive: job => this.exclusive(job),
       asRoot: (key) => { this.takeRootKey(key) }, sync: () => this.sync(),
+      enter: (request, initiation, opId) => this.entered(request, initiation, opId),
     }
   }
 }
@@ -1322,6 +1407,8 @@ interface AuthoritySelfView {
   exclusive<T>(job: () => Promise<T>): Promise<T>
   signer(): Promise<IdentityKey>
   command(operation: NetworkOperation, initiation?: Initiation): Promise<NetworkApplyResult>
+  /** Record one local entry before the command it asked for is signed; refuses a caller entry the log cannot hold. */
+  enter(request: EntryRequest, initiation: Initiation, opId: NetworkOpId): Promise<void>
   rootPort(): RootPort
   rebindTo(slot: HeldSlot): Promise<void>
   adoptPending(): Promise<void>

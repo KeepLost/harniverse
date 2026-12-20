@@ -30,9 +30,10 @@ import { RemoteHostRefused, RemoteHostsError } from './validation.ts'
 
 /**
  * What a birth reads of the network authority: whether a network is registered here, this home's identity in it,
- * the revision it holds, its owner's view, and the port that reaches the root.
+ * the revision it holds, its owner's view, the port that reaches the root, and the entry record a local caller's
+ * command is written to before it is signed.
  */
-export type RootAuthority = Pick<NetworkAuthority, 'governed' | 'self' | 'revision' | 'view' | 'rootPort'>
+export type RootAuthority = Pick<NetworkAuthority, 'governed' | 'self' | 'revision' | 'view' | 'rootPort' | 'recordEntry'>
 
 /**
  * The network a birth submits into, as this home's authority reports it: the authority itself, the network and its
@@ -115,12 +116,15 @@ export async function homeIdentityKey(home: string): Promise<IdentityKey> {
  * The network, the root and its pinned key, and the revision come from the authority; the parent is this home under
  * its own identity and key; the child, its account and home, the birth terms, and the initiation come from the caller.
  * The root's control origin, when the authority reports one, travels to the host with the reservation and in no command.
+ * The command is recorded in the home's entry log through the authority before the plan signs it, under the initiation
+ * the plan carries.
  * @param root - the network a birth submits into.
  * @param identity - this home's identity key.
  * @param input - the caller's validated request.
  * @returns the plan the birth sequence derives its command, its reservation, and its seal from.
  */
 export function birthPlan(root: Root, identity: IdentityKey, input: CreateChildInput): BirthPlan {
+  const initiation = input.initiation ?? callerInitiation()
   return {
     networkId: root.networkId,
     rootId: root.rootId,
@@ -137,7 +141,8 @@ export function birthPlan(root: Root, identity: IdentityKey, input: CreateChildI
     approvals: input.approvals,
     freeExceptions: input.freeExceptions,
     ...(root.controlOrigin === undefined ? {} : { controlOrigin: root.controlOrigin }),
-    initiation: input.initiation ?? callerInitiation(),
+    initiation,
+    record: (operation, opId) => root.authority.recordEntry(operation, initiation, opId),
     sign: message => identity.sign(message),
     parentDeath: input.parentDeath,
   }

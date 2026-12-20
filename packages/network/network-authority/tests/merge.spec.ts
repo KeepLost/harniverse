@@ -74,6 +74,13 @@ describe('a whole tree joins another network (T22)', () => {
     expect(outcome.result.kind).toBe('merged')
     expect(outcome.succeeded?.decision.operation).toBe('subtree.succeed')
     expect(outcome.moved).toEqual([old.member.who.nodeId])
+    // The merge was one more local entry: the joining parent's log held it before anything was signed.
+    const requested = target.ctx.networkAuthority.entries(0, Date.now()).entries
+    expect(requested).toHaveLength(1)
+    expect(requested[0]).toMatchObject({
+      seq: 1, opId: handover.opId, principal: target.root.nodeId, auth: 'identity-key', request: { type: 'subtree.join' },
+    })
+    expect((requested[0]?.request.ids as Record<string, string>).parent).toBe(target.root.nodeId)
     // The old root is a node of the new network now; nothing of the old one remains bound to it.
     const moved = await back.networkAuthority.status()
     expect(moved).toMatchObject({ mode: 'normal', networkId: target.networkId, rootId: target.root.nodeId })
@@ -108,6 +115,7 @@ describe('a merge that does not complete (T22)', () => {
     const back = await boot(old.rig.home, { serving: 'authenticated', authority: { hostAccountId: rootAccount }, bind: host.bind(rootAccount) })
     await back.networkAuthority.settleSelf()
     expect(await back.networkAuthority.status()).toMatchObject({ successor: { phase: 'frozen' } })
+    expect(await back.networkAuthority.resolve()).toMatchObject({ kind: 'waiting' })
     expect(await back.networkAuthority.command({ type: 'op.abort', reason: 'still frozen' })).toMatchObject({ ok: false, rejection: { reason: 'NETWORK_FROZEN' } })
     // The new network refuses a tree the old root did not sign over, seals the operation id, and hands the seal to the host.
     const refused = await target.ctx.networkAuthority.mergeSubtree(
@@ -121,6 +129,7 @@ describe('a merge that does not complete (T22)', () => {
     expect(thawed.successor).toBeUndefined()
     expect(thawed.networkId).toBe(old.rig.networkId)
     expect(await back.networkAuthority.command({ type: 'op.abort', reason: 'thawed' })).toMatchObject({ ok: true })
+    expect(await back.networkAuthority.resolve()).toEqual({ kind: 'idle' })
   })
 
   it('settles a merge the new domain committed while the old root was down, from the slot the host confirmed', async () => {

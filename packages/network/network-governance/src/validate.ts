@@ -11,6 +11,7 @@ import type {
   ApprovalProof,
   ApprovalRole,
   AuthorizationInput,
+  CallerEntry,
   DecisionDelta,
   FreeStartTicket,
   HostAccountId,
@@ -177,9 +178,14 @@ const asRuleId = (value: unknown, label: string): NetworkRuleId => brandString<N
 const asPeerLinkId = (value: unknown, label: string): NetworkPeerLinkId => brandString<NetworkPeerLinkId>(uuidText(value, label))
 
 function host(value: unknown, label: string): HostAccountId {
-  const member = text(value, label, 128)
+  return brandString<HostAccountId>(visible(value, label, 128))
+}
+
+/** A bounded string of visible ASCII; the medium and the wire never carry a padded or unprintable name. */
+function visible(value: unknown, label: string, max: number): string {
+  const member = text(value, label, max)
   if (!VISIBLE_ASCII.test(member)) throw new NetworkError('INVALID_COMMAND', `${label} must be visible ASCII`)
-  return brandString<HostAccountId>(member)
+  return member
 }
 
 function signature(value: unknown, label: string): string {
@@ -542,15 +548,25 @@ function optionalShape(value: unknown, label: string, required: readonly string[
 }
 
 function initiation(value: unknown): Initiation {
-  const record = optionalShape(value, 'initiation', ['entry'], ['session'])
+  const record = optionalShape(value, 'initiation', ['entry'], ['session', 'caller'])
   const entry = oneOf(record.entry, ['session', 'caller'], 'initiation.entry')
-  if (record.session === undefined) {
-    if (entry === 'session') throw new NetworkError('INVALID_COMMAND', 'initiation.session is required for a session entry')
-    return { entry }
+  if (record.caller !== undefined && entry !== 'caller') throw new NetworkError('INVALID_COMMAND', 'initiation.caller belongs to a caller entry only')
+  if (record.session !== undefined) {
+    if (entry !== 'session') throw new NetworkError('INVALID_COMMAND', 'initiation.session belongs to a session entry only')
+    const session = shape(record.session, 'initiation.session', ['id', 'seq'])
+    return { entry, session: { id: text(session.id, 'initiation.session.id', 256), seq: integer(session.seq, 'initiation.session.seq') } }
   }
-  if (entry !== 'session') throw new NetworkError('INVALID_COMMAND', 'initiation.session belongs to a session entry only')
-  const session = shape(record.session, 'initiation.session', ['id', 'seq'])
-  return { entry, session: { id: text(session.id, 'initiation.session.id', 256), seq: integer(session.seq, 'initiation.session.seq') } }
+  if (entry === 'session') throw new NetworkError('INVALID_COMMAND', 'initiation.session is required for a session entry')
+  return { entry, ...(record.caller === undefined ? {} : { caller: entryCaller(record.caller) }) }
+}
+
+/** The principal behind a caller entry and how it was authenticated; each a bounded name of visible ASCII. */
+function entryCaller(value: unknown): CallerEntry {
+  const record = shape(value, 'initiation.caller', ['principal', 'auth'])
+  return {
+    principal: visible(record.principal, 'initiation.caller.principal', 128),
+    auth: visible(record.auth, 'initiation.caller.auth', 64),
+  }
 }
 
 function exception(value: unknown): AccountException {

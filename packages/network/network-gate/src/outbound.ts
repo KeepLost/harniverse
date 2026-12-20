@@ -66,7 +66,8 @@ export function createOutboundPolicy(ctx: Context): OutboundPolicy {
 /**
  * Judge one outbound request for a governed home.
  * The control channel to the root passes first. A run on behalf of a remote instance has no egress. Loopback that is
- * not a forward is this host. The root's own egress is the owner's to decide. Everything else is a `rest.call` this
+ * not a forward is this host. The root's own egress is the owner's to decide. A business call to an instance the
+ * network registered as an endpoint passes on the permit its own service consumes. Everything else is a `rest.call` this
  * instance asks the root for: the token is spent in the same call, or, for a forward, rides the request as its permit
  * header for the receiving instance to spend. A forward to an instance nobody registered as a node executes at the
  * owner of the outside endpoint registered under that instance id, when there is one.
@@ -84,6 +85,7 @@ async function judge(ctx: Context, request: OutboundRequest): Promise<OutboundDe
     ? forward === undefined && (isLoopbackHost(request.url.hostname) || authority.isRoot)
     : isLoopbackHost(request.host)
   if (local) return ALLOW
+  if (forward === undefined && request.kind === 'http' && isBusinessCall(authority, request)) return ALLOW
   const self = selfOf(authority)
   const forwarded = forward === undefined ? undefined : forwardedOf(authority, forward)
   let call: Call
@@ -115,6 +117,28 @@ async function judge(ctx: Context, request: OutboundRequest): Promise<OutboundDe
  * @param request - the request about to be sent.
  * @returns whether the request is the authority's own traffic.
  */
+/**
+ * The routes a registered instance serves to the other instances of its network: its business enrollment, its queue
+ * and transfer services, and the chunk route a transfer pulls from.
+ */
+const BUSINESS_PATHS: readonly string[] = ['/network/network-enroll', '/api/networkQueue/', '/api/networkTransfer/', '/network/transfer/']
+
+/**
+ * Whether an HTTP request is a business call to an instance this network registered as an endpoint. The service there
+ * consumes the permit the caller carries, so the gate asks for no `rest.call` of its own.
+ * @param authority - the authority of this home.
+ * @param request - the request about to be sent.
+ * @returns whether the request rides free of the outbound policy.
+ */
+function isBusinessCall(authority: NetworkAuthority, request: HttpRequest): boolean {
+  const path = request.url.pathname
+  if (!BUSINESS_PATHS.some(route => path === route || path.startsWith(route))) return false
+  const origin = endpointOf(request.url)
+  const state = authority.snapshot()
+  return origin !== undefined && state !== undefined
+    && state.endpoints.some(endpoint => endpoint.endpointId === origin && endpoint.releasedRevision === undefined)
+}
+
 function isControlChannel(authority: NetworkAuthority, request: OutboundRequest): boolean {
   if (request.kind !== 'http') return false
   const control = authority.view().controlOrigin

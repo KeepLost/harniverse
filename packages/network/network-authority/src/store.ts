@@ -1,21 +1,25 @@
-/** Durable state of one authority: the committed history, what each viewer acknowledged, and the token ledger. */
+/** Durable state of one authority: the committed history, what each viewer acknowledged, the token ledger, and the entry log. */
 import {
   appendDecision,
   canonicalJson,
   createNetwork,
   decisionMessage,
+  NetworkError,
   projectRecord,
   revisionOf,
   throughRevision,
-  type NetworkError,
   type NetworkSeed,
   type NetworkState,
   type SignedDecision,
 } from '@deepseek-ai/dsh-network-governance'
 import { verifyPeerSignature } from '@deepseek-ai/dsh-peer-protocol'
 import type { Domain, KvTable } from '@deepseek-ai/dsh-storage-domain'
+import { foldEntryLog } from './entries.ts'
 import { networkAuthorityDomainSpec } from './spec.ts'
-import type { AckRecord, AuthorityRecord, LeaseRecord, NetworkWatermark, PermitRecord, RecoveryState } from './types.ts'
+import type {
+  AckRecord, AuthorityRecord, EntryGap, EntryLogPage, EntryLogRecord, EntryRecord, LeaseRecord, NetworkWatermark,
+  PermitRecord, RecoveryState,
+} from './types.ts'
 
 /** The record of a home that belongs to no network. */
 const UNBOUND: AuthorityRecord = { kind: 'none' }
@@ -36,6 +40,16 @@ export class AuthorityStore {
   recovery: RecoveryState | undefined
   private readonly signatures = new Map<number, string>()
   private domain: AuthorityDomain | undefined
+  /** The window of entry appends that failed and has not closed yet; it lives for this process alone. */
+  private failed: EntryGap | undefined
+  /** The next position an entry append takes; a failed append consumes its position too, so a record is never overwritten. */
+  private entrySeq = 1
+  /**
+   * The last position the log held a record at when the window opened; a marker names it, so the failed appends
+   * behind it are never mistaken for records the medium lost.
+   */
+  private landed = 0
+  private entryTail: Promise<unknown> = Promise.resolve()
 
   /**
    * @param open - opens the domain over the routed backend.
@@ -97,6 +111,83 @@ export class AuthorityStore {
     return this.require().table('leases')
   }
 
+  /** The entry log: every local entry outside an agent run, and the markers of the windows in which appends failed. */
+  entries(): KvTable<string, unknown> {
+    return this.require().table('entries')
+  }
+
+  /**
+   * Append one local entry to the entry log before the command it asked for is signed.
+   * A window of failed appends closes first, with a marker that names it; an append that cannot land opens or extends
+   * that window and throws, so nothing is ever signed for an entry the log did not hold.
+   * @param entry - the entry, without its position.
+   * @throws a `NetworkError` with `ENTRY_LOG_UNAVAILABLE` when the record did not land.
+   */
+  recordEntry(entry: Omit<EntryRecord, 'kind' | 'seq'>): Promise<void> {
+    const result = this.entryTail.then(async () => { await this.appendEntry(entry) })
+    this.entryTail = result.then(() => undefined, () => undefined)
+    return result
+  }
+
+  private async appendEntry(entry: Omit<EntryRecord, 'kind' | 'seq'>): Promise<void> {
+    const failed = this.failed
+    if (failed !== undefined) {
+      try {
+        await this.append({ kind: 'gap', seq: this.entrySeq, at: entry.at, after: this.landed, gap: { ...failed, to: entry.at } })
+      } catch (error) {
+        this.entrySeq += 1
+        this.failed = { ...failed, to: entry.at }
+        throw error
+      }
+      this.entrySeq += 1
+      this.failed = undefined
+    }
+    try {
+      await this.append({ kind: 'entry', seq: this.entrySeq, ...entry })
+    } catch (error) {
+      this.failed ??= { from: entry.at, to: entry.at, cause: 'append-failed', detail: (error as NetworkError).detail }
+      this.entrySeq += 1
+      throw error
+    }
+    this.entrySeq += 1
+  }
+
+  /** Put one record at its position; the medium's own message, on one line, is the refusal's detail. */
+  private async append(record: EntryLogRecord): Promise<void> {
+    try {
+      await this.entries().put(String(record.seq), record)
+    } catch (error) {
+      throw new NetworkError('ENTRY_LOG_UNAVAILABLE', detailOf(error))
+    }
+    this.landed = record.seq
+  }
+
+  /**
+   * Read the entry log over one period, both ends included.
+   * The entries that landed inside it come earliest first, and every gap that overlaps it is named with its cause: a
+   * window of failed appends, open until its marker lands; a run of records the medium lost or cannot read; or the log
+   * itself, when it could not be read at all. An empty page is only ever a period nothing happened in.
+   * @param from - Unix milliseconds the period opens at.
+   * @param to - Unix milliseconds the period closes at, included.
+   * @param now - the reader's clock in Unix milliseconds.
+   * @returns the page.
+   */
+  entryLog(from: number, to: number, now: number): EntryLogPage {
+    let folded: ReturnType<typeof foldEntryLog>
+    try {
+      folded = foldEntryLog(this.entries().entries(), now)
+    } catch (error) {
+      return { from, to, entries: [], gaps: [{ from, to, cause: 'unreadable', detail: detailOf(error) }] }
+    }
+    const failed = this.failed
+    const gaps = [...folded.gaps, ...(failed === undefined ? [] : [{ ...failed, to: now }])]
+    return {
+      from, to,
+      entries: folded.entries.filter(entry => entry.at >= from && entry.at <= to),
+      gaps: gaps.filter(gap => gap.from <= to && gap.to >= from).sort((left, right) => left.from - right.from),
+    }
+  }
+
   /** Durably register what this home is, then hold the empty tree of that network. */
   async register(record: NetworkRecord): Promise<void> {
     await this.require().global.set(record)
@@ -138,6 +229,7 @@ export class AuthorityStore {
   /**
    * Forget this home's network: every record of it is dropped and the home is bound to nothing.
    * A relation that ended leaves nothing to replay, and a home that follows its domain to another network starts over there.
+   * The entry log stays: it records this home's local entries, not the network's.
    */
   async release(): Promise<void> {
     const domain = this.require()
@@ -195,6 +287,14 @@ export class AuthorityStore {
     this.signatures.clear()
     this.state = undefined
     this.record = domain.global.get()
+    // Every position the medium holds is spent, the damaged ones too: an append never overwrites what a read reports as a gap.
+    for (const key of domain.table('entries').keys()) {
+      const seq = Number(key)
+      if (Number.isSafeInteger(seq)) {
+        this.landed = Math.max(this.landed, seq)
+        this.entrySeq = Math.max(this.entrySeq, seq + 1)
+      }
+    }
     const entries = [...domain.table('decisions').entries()].sort(([left], [right]) => Number(left) - Number(right))
     if (this.record.kind === 'none') {
       if (entries.length > 0) this.recovery = { reason: 'STATE_CORRUPT', detail: 'decisions are stored without a network record' }
@@ -242,6 +342,12 @@ export class AuthorityStore {
 
 /** A home bound to a network, as a root or as a node. */
 export type NetworkRecord = Exclude<AuthorityRecord, { readonly kind: 'none' }>
+
+/** What the medium said of one failure, on one bounded line; a medium that says nothing names the bare refusal. */
+function detailOf(error: unknown): string {
+  const message = (error instanceof Error ? error.message : String(error)).replace(/[\u0000-\u001f\u007f]+/gu, ' ').trim().slice(0, 512)
+  return message === '' ? 'the medium refused the write' : message
+}
 
 /** The seed a home's records fold over. */
 function seedOf(record: NetworkRecord): NetworkSeed {

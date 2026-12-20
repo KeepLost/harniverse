@@ -176,6 +176,11 @@ interface EnrollmentPlan {
    * never read from the wire.
    */
   readonly initiation: Initiation
+  /**
+   * Called with the derived operation before the command is signed; a rejection ends the sequence before any slot is
+   * held.
+   */
+  readonly record?: (operation: NetworkOperation, opId: NetworkOpId) => Promise<void>
   /** Signs one message with the identity key of the node that authors the command. */
   readonly sign: (message: string) => Promise<string>
 }
@@ -244,6 +249,8 @@ export function callerInitiation(): Initiation {
  * - `STALE_REVISION` releases the reservation and seals nothing.
  * - Any other refusal seals the operation id under the same actor first and releases the reservation afterwards.
  * - A committed birth whose activation the host refused is answered as `committed` for the caller to finish.
+ * The plan's `record`, where it carries one, is handed the derived operation under the plan's operation id before
+ * anything is signed; its rejection ends the sequence with no answer, nothing signed, and no slot held.
  * A rejected `reserve`, `sign`, or `abort` call, and an `activate` rejection that is not a typed host refusal,
  * reject this promise with no answer.
  * @param root - the network root.
@@ -266,6 +273,8 @@ export async function enrollBirth(root: RootPort, slot: SlotPort, plan: BirthPla
     approvals: plan.approvals,
     freeExceptions: plan.freeExceptions,
   })
+  // The record precedes the signature and the reservation: an entry the log cannot hold signs nothing and holds no slot.
+  await plan.record?.(command.operation, plan.opId)
   // The signature precedes the reservation: a key that cannot sign must leave no slot held.
   const proof = { signature: await plan.sign(commandMessage(command)) }
   const ticket = await slot.reserve({
@@ -313,6 +322,8 @@ export async function enrollBirth(root: RootPort, slot: SlotPort, plan: BirthPla
  * - Every refusal seals the operation id under the same actor and hands the sealed record to the host, so the account
  *   stops being governed with nowhere to belong; only the `refused` answer reports whether the host took the release.
  * - A committed join whose confirmation the host refused is answered as `committed` for the caller to finish.
+ * The plan's `record`, where it carries one, is handed the derived operation under the plan's operation id before
+ * anything is signed; its rejection ends the sequence with no answer, nothing signed, and no slot placed.
  * A rejected `prepareJoin` or `sign` call, and a `confirmJoin` rejection that is not a typed host refusal,
  * reject this promise with no answer.
  * @param root - the network root.
@@ -341,7 +352,8 @@ export async function enrollJoin(root: RootPort, slot: SlotPort, plan: JoinPlan)
 /**
  * Place one account under governance for a join, commit the operation at the root, and confirm the slot: the shared
  * two-place sequence of a join and a merge. Every refusal seals the operation id and hands the sealed record to the
- * host, so the account stops being governed with nowhere to belong.
+ * host, so the account stops being governed with nowhere to belong. The plan's `record`, where it carries one, is
+ * handed the operation before the command is signed.
  * @param root - the network root.
  * @param slot - the host admission service of the joining identity's account.
  * @param plan - the enrollment whose child, host, and operation ids this sequence places.
@@ -356,6 +368,8 @@ async function enroll(
 ): Promise<JoinResult> {
   const { parent, child } = plan
   const command = commandOf(plan, actorId, operation)
+  // The record precedes the signature and the slot: an entry the log cannot hold signs nothing and governs no account.
+  await plan.record?.(operation, plan.opId)
   // The signature precedes the slot: a key that cannot sign must leave no account governed.
   const signedProof = { signature: await plan.sign(commandMessage(command)) }
   await slot.prepareJoin({
