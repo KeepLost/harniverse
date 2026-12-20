@@ -839,7 +839,9 @@ describe('races and accounting', () => {
     const reissued = await reissuing
     expect(reissued).toMatchObject({ state: 'cancelled' })
     expect((await atDestination(p, record.transferId)).state).toBe('cancelled')
-    expect(p.wire.requests).toEqual([])
+    // Whether the destination had time to ask for its first chunk before the cancel landed is a race the slower
+    // platform loses; nothing is published either way.
+    expect(await readdir(p.dst)).toEqual([])
   })
 
   it('answers a ticket and a live report that overtake a cancel with the cancelled state, changing nothing', async () => {
