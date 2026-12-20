@@ -448,6 +448,22 @@ describe('dsh network entries', () => {
     expect(bounded.entries).toHaveLength(2)
   })
 
+  it('names the principal after the numeric identity where the platform has one, and after the user name otherwise', async () => {
+    const { home } = await createHome()
+    const held = Object.getOwnPropertyDescriptor(process, 'getuid')
+    try {
+      Object.defineProperty(process, 'getuid', { value: (): number => 4242, configurable: true })
+      await invoke(['endpoint', 'register', 'https://api.example'], home, ADMITTED)
+      Object.defineProperty(process, 'getuid', { value: undefined, configurable: true })
+      await invoke(['endpoint', 'release', 'https://api.example', '--reason', 'retired'], home, ADMITTED)
+    } finally {
+      if (held === undefined) Reflect.deleteProperty(process, 'getuid')
+      else Object.defineProperty(process, 'getuid', held)
+    }
+    const page = document(await invoke(['entries'], home)) as { entries: { principal: string }[] }
+    expect(page.entries.map(entry => entry.principal)).toEqual(['uid:4242', userInfo().username])
+  })
+
   it('prints a gap where the medium lost or cannot read records, never an empty history', async () => {
     const { home } = await createHome()
     await invoke(['endpoint', 'register', 'https://api.example'], home, ADMITTED)

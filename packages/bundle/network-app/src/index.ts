@@ -106,9 +106,8 @@ function required<T>(value: T | undefined, operation: NetworkOperation, field: s
 
 /** The kernel account this process runs under, as the entry log names the principal behind a `dsh network` command. */
 function account(): string {
-  /* v8 ignore next -- only a platform without a numeric identity takes this branch */
-  if (process.getuid === undefined) return userInfo().username
-  return `uid:${String(process.getuid())}`
+  const uid = process.getuid?.()
+  return uid === undefined ? userInfo().username : `uid:${String(uid)}`
 }
 
 /**

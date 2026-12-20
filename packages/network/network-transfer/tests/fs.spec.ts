@@ -15,6 +15,9 @@ import { digestFile, statfsBytes, TransferFiles, type Occupant } from '../src/fs
 import { parseManifest } from '../src/wire.ts'
 import type { TransferId, TransferObject } from '../src/types.ts'
 
+/** A name every filesystem refuses for its length: Linux past a component's 255 bytes, Windows past its 32,767-character path. */
+const TOO_LONG = process.platform === 'win32' ? 40_000 : 300
+
 const ID = '11111111-2222-4333-8444-555555555555' as TransferId
 const OTHER = '99999999-8888-4777-8666-555555555555' as TransferId
 const sha = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('base64url')
@@ -191,9 +194,7 @@ describe('free space and occupancy', () => {
     expect(await occupant('link')).toBe('different')
     await files.markCommitted(join(collection, 'rival'), ID)
     expect(await occupant('rival')).toBe('different')
-    // Windows answers a name Linux refuses for its length as a name that is simply not there.
-    if (process.platform === 'win32') expect(await occupant('x'.repeat(300))).toBe('none')
-    else await expect(files.occupant(`${collection}/${'x'.repeat(300)}`, object)).rejects.toMatchObject({ code: 'ENAMETOOLONG' })
+    await expect(files.occupant(`${collection}/${'x'.repeat(TOO_LONG)}`, object)).rejects.toMatchObject({ code: 'ENAMETOOLONG' })
   })
 
   it('read the sidecar of a commit, and nothing from an absent, foreign, or malformed one', async () => {
@@ -270,10 +271,8 @@ describe('staging', () => {
     })
     const touched = await files.stagingTouchedAt(ID, 42)
     expect(touched).toBeGreaterThan(0)
-    // Windows answers a path Linux refuses for its length as a manifest that is simply not there.
-    const unspeakable = new TransferFiles(new Map(), `${root}/staging/${'x'.repeat(300)}`, 4096)
-    if (process.platform === 'win32') expect(await unspeakable.stagingTouchedAt(ID, 42)).toBe(42)
-    else await expect(unspeakable.stagingTouchedAt(ID, 42)).rejects.toMatchObject({ code: 'ENAMETOOLONG' })
+    const unspeakable = new TransferFiles(new Map(), `${root}/staging/${'x'.repeat(TOO_LONG)}`, 4096)
+    await expect(unspeakable.stagingTouchedAt(ID, 42)).rejects.toMatchObject({ code: 'ENAMETOOLONG' })
   })
 
   it('append chunks, make each one durable, and publish the manifest atomically', async () => {
