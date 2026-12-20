@@ -148,7 +148,9 @@ describe('pinned exports', () => {
     expect(await digestFile(join(root, 'a.bin'))).toBe(sha(Buffer.from('hello')))
     // Windows knows no O_NOFOLLOW: there the link is followed, and its target digests.
     if (process.platform !== 'win32') await expect(digestFile(join(root, 'link'))).rejects.toMatchObject({ code: 'ELOOP' })
-    await expect(digestFile(root)).rejects.toMatchObject({ code: 'EISDIR' })
+    // Windows opens a directory and reads nothing from it, where POSIX refuses the read.
+    if (process.platform === 'win32') expect(await digestFile(root)).toBe(sha(Buffer.alloc(0)))
+    else await expect(digestFile(root)).rejects.toMatchObject({ code: 'EISDIR' })
   })
 })
 
