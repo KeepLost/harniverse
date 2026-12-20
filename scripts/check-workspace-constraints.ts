@@ -153,6 +153,11 @@ const packageFileExtras: Readonly<Record<string, readonly string[]>> = {
   // event vocabulary, so its companion shares the session-layer chunk with
   // the entry bundle; Node must resolve it.
   '@deepseek-ai/dsh-hook-protocol': ['lib/session-layer-*.js'],
+  // The queue and transfer companions check the inbox key and the staged record
+  // against the service definition they share with the entry bundle; Node must
+  // resolve that chunk.
+  '@deepseek-ai/dsh-network-queue': ['lib/spec-*.js'],
+  '@deepseek-ai/dsh-network-transfer': ['lib/spec-*.js'],
   '@deepseek-ai/dsh-web-app': ['cordis.patch.yml'],
   '@deepseek-ai/dsh-headless': ['cordis.patch.yml'],
   '@deepseek-ai/dsh-client-ui-theme': ['lib/styles'],
