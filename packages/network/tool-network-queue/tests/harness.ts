@@ -54,7 +54,7 @@ export interface Outcome {
 }
 
 /** The text blocks of one tool result, joined. */
-export function textOf(result: ToolExecutionResult): string {
+function textOf(result: ToolExecutionResult): string {
   return result.content.filter(block => block.type === 'text').map(block => (block as { text: string }).text).join('')
 }
 
@@ -139,7 +139,7 @@ export async function rig(options: { scripted?: ScriptedQueue; config?: ToolQueu
 const QUEUE_ACTIONS: readonly NetworkAction[] = ['queue.create', 'queue.publish', 'queue.read', 'queue.audit']
 
 /** Issue one rule the root delegates to `holder` over the queue actions on itself: the owner's act that lets a root use its own queues. */
-export async function grantQueueRule(ctx: Context, holder: NetworkNodeId): Promise<NetworkRuleId> {
+async function grantQueueRule(ctx: Context, holder: NetworkNodeId): Promise<NetworkRuleId> {
   const ruleId = brandString<NetworkRuleId>('6f1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e5')
   const answer = await ctx.networkAuthority.command({
     type: 'rule.delegate',

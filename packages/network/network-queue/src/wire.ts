@@ -266,7 +266,7 @@ export function parseDelivery(value: unknown): QueueDelivery {
  * @returns the validated paths.
  * @throws a `NetworkError` with `INVALID_COMMAND` for any malformed or unknown field.
  */
-export function parsePaths(value: unknown): QueueDelivery['paths'] {
+function parsePaths(value: unknown): QueueDelivery['paths'] {
   const paths = members(value, 'paths', ['sender', 'recipient'])
   return { sender: admissionsOf(paths.sender, 'paths.sender'), recipient: admissionsOf(paths.recipient, 'paths.recipient') }
 }

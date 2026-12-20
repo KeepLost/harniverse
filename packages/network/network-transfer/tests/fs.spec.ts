@@ -3,7 +3,7 @@
  * destination copy goes through.
  */
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, open, readFile, readdir, rm, stat, symlink, truncate, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, symlink, truncate, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as promises from 'node:fs/promises'
@@ -73,9 +73,13 @@ describe('controlled collections', () => {
     await mkdir(join(collection, 'dir'))
     await writeFile(join(collection, 'dir', 'a.bin'), 'abc')
     await symlink(join(collection, 'dir', 'a.bin'), join(collection, 'inside'))
-    await symlink('/etc/hostname', join(collection, 'outside'))
-    expect(await files.exportPath({ collection: 'exports', path: 'dir/a.bin' })).toBe(join(collection, 'dir', 'a.bin'))
-    expect(await files.exportPath({ collection: 'exports', path: 'inside' })).toBe(join(collection, 'dir', 'a.bin'))
+    const hostname = join(await temporary(), 'hostname')
+    await writeFile(hostname, 'host')
+    await symlink(hostname, join(collection, 'outside'))
+    // An export resolves to the canonical path the filesystem reports, whatever the temporary directory is aliased as.
+    const canonical = await realpath(collection)
+    expect(await files.exportPath({ collection: 'exports', path: 'dir/a.bin' })).toBe(join(canonical, 'dir', 'a.bin'))
+    expect(await files.exportPath({ collection: 'exports', path: 'inside' })).toBe(join(canonical, 'dir', 'a.bin'))
     expect(files.collectionRoot('exports')).toBe(collection)
     expect(await refusal(() => files.exportPath({ collection: 'elsewhere', path: 'a' }))).toEqual({ reason: 'NOT_FOUND', detail: 'collection elsewhere is not configured here' })
     expect(await refusal(() => files.exportPath({ collection: 'exports', path: 'missing' }))).toMatchObject({ reason: 'NOT_FOUND' })
@@ -142,7 +146,8 @@ describe('pinned exports', () => {
     await writeFile(join(root, 'a.bin'), 'hello')
     await symlink(join(root, 'a.bin'), join(root, 'link'))
     expect(await digestFile(join(root, 'a.bin'))).toBe(sha(Buffer.from('hello')))
-    await expect(digestFile(join(root, 'link'))).rejects.toMatchObject({ code: 'ELOOP' })
+    // Windows knows no O_NOFOLLOW: there the link is followed, and its target digests.
+    if (process.platform !== 'win32') await expect(digestFile(join(root, 'link'))).rejects.toMatchObject({ code: 'ELOOP' })
     await expect(digestFile(root)).rejects.toMatchObject({ code: 'EISDIR' })
   })
 })
@@ -184,7 +189,9 @@ describe('free space and occupancy', () => {
     expect(await occupant('link')).toBe('different')
     await files.markCommitted(join(collection, 'rival'), ID)
     expect(await occupant('rival')).toBe('different')
-    await expect(files.occupant(`${collection}/${'x'.repeat(300)}`, object)).rejects.toMatchObject({ code: 'ENAMETOOLONG' })
+    // Windows answers a name Linux refuses for its length as a name that is simply not there.
+    if (process.platform === 'win32') expect(await occupant('x'.repeat(300))).toBe('none')
+    else await expect(files.occupant(`${collection}/${'x'.repeat(300)}`, object)).rejects.toMatchObject({ code: 'ENAMETOOLONG' })
   })
 
   it('read the sidecar of a commit, and nothing from an absent, foreign, or malformed one', async () => {
@@ -261,7 +268,10 @@ describe('staging', () => {
     })
     const touched = await files.stagingTouchedAt(ID, 42)
     expect(touched).toBeGreaterThan(0)
-    await expect(new TransferFiles(new Map(), `${root}/staging/${'x'.repeat(300)}`, 4096).stagingTouchedAt(ID, 42)).rejects.toMatchObject({ code: 'ENAMETOOLONG' })
+    // Windows answers a path Linux refuses for its length as a manifest that is simply not there.
+    const unspeakable = new TransferFiles(new Map(), `${root}/staging/${'x'.repeat(300)}`, 4096)
+    if (process.platform === 'win32') expect(await unspeakable.stagingTouchedAt(ID, 42)).toBe(42)
+    else await expect(unspeakable.stagingTouchedAt(ID, 42)).rejects.toMatchObject({ code: 'ENAMETOOLONG' })
   })
 
   it('append chunks, make each one durable, and publish the manifest atomically', async () => {

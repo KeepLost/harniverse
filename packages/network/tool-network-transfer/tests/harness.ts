@@ -40,7 +40,7 @@ const contexts: Context[] = []
 const homes: string[] = []
 
 /** Create one temporary home. */
-export async function temporary(prefix = 'tool-network-transfer-'): Promise<string> {
+async function temporary(prefix = 'tool-network-transfer-'): Promise<string> {
   const home = await mkdtemp(join(tmpdir(), prefix))
   homes.push(home)
   return home

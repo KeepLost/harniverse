@@ -1,7 +1,7 @@
 /** The size seam of the stream test: three small chunks by default, the bytes a CI lane names for a large stream. */
 
 /** Whether a CI lane named a large stream with `DSH_TRANSFER_LARGE_BYTES`. */
-export const LARGE = process.env.DSH_TRANSFER_LARGE_BYTES !== undefined && process.env.DSH_TRANSFER_LARGE_BYTES !== ''
+const LARGE = process.env.DSH_TRANSFER_LARGE_BYTES !== undefined && process.env.DSH_TRANSFER_LARGE_BYTES !== ''
 
 /** The chunk grid the stream test runs with: the shipped default for a large stream, a small one otherwise. */
 export const STREAM_CHUNK_BYTES = LARGE ? 4_194_304 : 4096

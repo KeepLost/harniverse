@@ -35,7 +35,7 @@ import type { AuthorityStore } from './store.ts'
 import type { EntryRequest, NetworkApplyResult, SubtreeAdoption } from './types.ts'
 
 /** How long a handing-over root's consent stays redeemable. */
-export const HANDOVER_TTL_MS = 10 * 60_000
+const HANDOVER_TTL_MS = 10 * 60_000
 
 /** The slot a host holds for this account, as a follow reads it and a rebind writes it. */
 export interface HeldSlot {

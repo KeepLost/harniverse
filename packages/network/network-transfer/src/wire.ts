@@ -55,7 +55,7 @@ export const REQUEST_SKEW_MS = 90_000
 /** How many times the destination asks for one chunk before their disagreement ends the transfer. */
 export const CHUNK_ATTEMPTS = 3
 /** Suffix of the sidecar published beside every committed object; it carries the transfer that published it. */
-export const SIDECAR_SUFFIX = '.dsh-transfer.json'
+const SIDECAR_SUFFIX = '.dsh-transfer.json'
 /** Path prefix every chunk route of this package answers under. */
 export const TRANSFER_ROUTE_PREFIX = '/network/transfer'
 /** The request header carrying the ticket. */

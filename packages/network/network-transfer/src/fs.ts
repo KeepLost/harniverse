@@ -380,7 +380,7 @@ export class TransferFiles {
    * @param transferId - the transfer.
    * @param chunkBytes - the ticket's chunk grid.
    * @param size - the object's size.
-   * @returns the staging with its data handle open for appending.
+   * @returns the staging with its data handle open to write at the end of the data file.
    */
   async openStaging(transferId: TransferId, chunkBytes: number, size: number): Promise<Staging> {
     const dir = stagingDir(this.stagingRoot, transferId)
@@ -390,7 +390,10 @@ export class TransferFiles {
     const stored = await this.readManifest(manifestPath, transferId)
     const fresh: TransferManifest = { transferId, nextOffset: 0, chunkDigests: [], receivedBytes: 0 }
     let manifest = stored !== undefined && manifestContinues(stored, chunkBytes, size) ? stored : fresh
-    const handle = await promises.open(dataPath, 'a+')
+    // The data file is created once and then opened to write at a position: a handle opened for appending cannot be
+    // cut back on Windows.
+    await promises.appendFile(dataPath, '')
+    const handle = await promises.open(dataPath, 'r+')
     try {
       const length = (await handle.stat()).size
       // A data file shorter than its manifest lost bytes the manifest claims: the copy starts over.
@@ -407,7 +410,7 @@ export class TransferFiles {
         return manifest
       },
       append: async (chunk, digest) => {
-        await handle.write(chunk)
+        await handle.write(chunk, 0, chunk.byteLength, manifest.receivedBytes)
         await handle.sync()
         const next: TransferManifest = {
           transferId,

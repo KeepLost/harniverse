@@ -34,9 +34,6 @@ import * as Typert from '@deepseek-ai/dsh-typert-registry'
 import * as Queue from '../src/index.ts'
 import { Carrier, stopStands } from './support/loopback.ts'
 
-/** Every action the queue asks the root for. */
-export const QUEUE_ACTIONS: readonly NetworkAction[] = ['queue.create', 'queue.publish', 'queue.read', 'queue.subscribe', 'queue.audit']
-
 /** The harness clock of every suite: a fixed instant far from any real deadline. */
 export const NOW = 1_800_000_000_000
 
@@ -185,6 +182,9 @@ export interface Admitted {
   readonly decision: SignedDecision
 }
 
+/** Every action the queue asks the root for. */
+const QUEUE_ACTIONS: readonly NetworkAction[] = ['queue.create', 'queue.publish', 'queue.read', 'queue.subscribe', 'queue.audit']
+
 /** Issue one rule the root delegates to `holder` over the given actions on itself. */
 export async function grantRule(
   ctx: Context, holder: NetworkNodeId, actions: readonly NetworkAction[] = QUEUE_ACTIONS,
@@ -209,7 +209,7 @@ export async function grantRule(
 }
 
 /** The rig of one booted home once its root is registered. */
-export async function registered(home: string, ctx: Context): Promise<Rig> {
+async function registered(home: string, ctx: Context): Promise<Rig> {
   const status = await ctx.networkAuthority.status()
   const key = await ensureIdentityKey(home)
   const webServer = ctx.get('webServer')
@@ -241,7 +241,7 @@ export async function rooted(options: BootOptions = {}): Promise<Rig> {
  * Boot a fresh serving home whose root mints control and business Grants: the serving stack behind the web server,
  * an owner Grant beside the root, and the harness host so births reserve.
  */
-export async function granting(options: BootOptions = {}): Promise<Rig> {
+async function granting(options: BootOptions = {}): Promise<Rig> {
   const home = await temporary()
   const serving = options.serving ?? 'authenticated'
   const ctx = await boot(home, { ...options, serving })

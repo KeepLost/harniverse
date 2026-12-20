@@ -212,7 +212,9 @@ describe('the coordinator', () => {
     const p = await pair({ root: { collections: { exports: src, other: src } } })
     await mkdir(join(src, 'dir'))
     await writeFile(join(src, 'a.bin'), 'abc')
-    await escape(src, 'escape', '/etc/hostname')
+    const hostname = join(await temporary(), 'hostname')
+    await writeFile(hostname, 'host')
+    await escape(src, 'escape', hostname)
     const cases: ReadonlyArray<[{ collection: string; path: string }, Refusal]> = [
       [{ collection: 'exports', path: 'missing.bin' }, { reason: 'NOT_FOUND', detail: `the root of collection ${src} holds no missing.bin` }],
       [{ collection: 'exports', path: 'dir' }, { reason: 'INVALID_COMMAND', detail: 'the export is not a regular file' }],
@@ -342,7 +344,12 @@ describe('the source', () => {
     const unsolvable = { collection: 'exports', path: `${'a'.repeat(300)}.bin` }
     const own = await p.rig.ctx.networkAuthority.authorize({ actorId: p.rig.rootId, action: 'file.export', targets: transferTargets(p.rig.rootId, p.rig.rootId), resource: prepareResource(transferId, unsolvable), approvals: [] }, { executorId: p.rig.rootId })
     if (own.kind === 'rejected') throw new Error(own.rejection.detail)
-    await expect(p.rig.ctx.networkTransfer.prepare({ token: own.permit, transferId, exportRef: unsolvable })).rejects.toMatchObject({ code: 'ENAMETOOLONG' })
+    // Windows answers a name Linux refuses for its length as a file that is simply not there.
+    if (process.platform === 'win32') {
+      expect(await refusal(() => p.rig.ctx.networkTransfer.prepare({ token: own.permit, transferId, exportRef: unsolvable }))).toMatchObject({ reason: 'NOT_FOUND' })
+    } else {
+      await expect(p.rig.ctx.networkTransfer.prepare({ token: own.permit, transferId, exportRef: unsolvable })).rejects.toMatchObject({ code: 'ENAMETOOLONG' })
+    }
     expect(await refusal(() => p.rig.ctx.networkTransfer.authorizeOverLink({} as never))).toMatchObject({ reason: 'INVALID_COMMAND' })
     expect(await refusal(() => p.rig.ctx.networkTransfer.settle({ ticket: 1 } as never))).toMatchObject({ reason: 'INVALID_COMMAND' })
   })
@@ -612,7 +619,9 @@ describe('a coordinator that cannot sign, and a source that cannot resolve', () 
 
   it('lets a filesystem failure of the export reach the caller as it is', async () => {
     const p = await pair()
-    await expect(p.request('a.bin', `${'a'.repeat(300)}.bin`)).rejects.toMatchObject({ code: 'ENAMETOOLONG' })
+    // Windows answers a name Linux refuses for its length as a file that is simply not there.
+    if (process.platform === 'win32') await expect(p.request('a.bin', `${'a'.repeat(300)}.bin`)).rejects.toMatchObject({ reason: 'NOT_FOUND' })
+    else await expect(p.request('a.bin', `${'a'.repeat(300)}.bin`)).rejects.toMatchObject({ code: 'ENAMETOOLONG' })
   })
 
   it('releases the pin of an export whose ticket expired while nothing completed the transfer', async (ctx) => {

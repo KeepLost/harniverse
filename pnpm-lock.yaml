@@ -9709,9 +9709,6 @@ importers:
       '@deepseek-ai/dsh-invariants':
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
-      '@deepseek-ai/dsh-network-host-admission':
-        specifier: workspace:^
-        version: link:../network-host-admission
       '@deepseek-ai/dsh-storage':
         specifier: workspace:^
         version: link:../../storage/storage

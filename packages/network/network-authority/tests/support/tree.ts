@@ -110,7 +110,7 @@ export interface Member {
 let accountCounter = 4000
 
 /** A kernel-style account no other member holds, bound to the harness host service in `rig`. */
-export async function accountIn(rig: Rig): Promise<HostAccountId> {
+async function accountIn(rig: Rig): Promise<HostAccountId> {
   accountCounter += 1
   const account = brandString<HostAccountId>(`uid:${String(accountCounter)}`)
   await commit(rig, { type: 'host.bind', hostAccountId: account, hostKey: admissionHost().publicKey })
@@ -118,7 +118,7 @@ export async function accountIn(rig: Rig): Promise<HostAccountId> {
 }
 
 /** The record of one committed answer. */
-export function recordOf(rig: Rig, answer: { receipt: { revision: number } }): SignedDecision {
+function recordOf(rig: Rig, answer: { receipt: { revision: number } }): SignedDecision {
   const record = rig.ctx.networkAuthority.recordAt(answer.receipt.revision)
   if (record === undefined) throw new Error('the commit left no record')
   return record
@@ -138,7 +138,7 @@ export async function issueTo(rig: Rig, issuer: Identity, holder: Identity, init
 }
 
 /** Place the slot of one joined member at the host and confirm it with the record that committed the join. */
-export async function placeSlot(rig: Rig, host: HostRig, member: Member, parentId: NetworkNodeId, parentKey: string): Promise<void> {
+async function placeSlot(rig: Rig, host: HostRig, member: Member, parentId: NetworkNodeId, parentKey: string): Promise<void> {
   await host.registry.prepareJoin(member.account, {
     placeholder: {
       hostAccountId: member.account, networkId: rig.networkId, rootId: rig.root.nodeId, rootKey: rig.root.publicKey,

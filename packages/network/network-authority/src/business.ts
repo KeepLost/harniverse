@@ -23,7 +23,7 @@ import { EnrollNonces, mintNetworkGrant, trustedEnrollRequest } from './enroll.t
 import type { AuthorityStore } from './store.ts'
 
 /** Exact path of the business enrollment route on every governed instance's web server. */
-export const BUSINESS_ENROLL_PATH = '/network/network-enroll'
+const BUSINESS_ENROLL_PATH = '/network/network-enroll'
 
 /** The Remote method name the enrollment proof covers. */
 const ENROLL_METHOD = 'network/network-enroll'

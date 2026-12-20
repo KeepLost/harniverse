@@ -32,9 +32,9 @@ import { releaseTransports } from './support/transport.ts'
 
 import { nodeHome } from '../../network-authority/tests/harness.ts'
 
-export { admit, commit, controlBinding, nodeHome, pageOf, proofOf } from '../../network-authority/tests/harness.ts'
-export { birth, grant, readmit, withdraw } from '../../network-governance/tests/harness.ts'
-export { identity, type Identity } from '../../network-governance/tests/harness.ts'
+export { admit, commit } from '../../network-authority/tests/harness.ts'
+export { withdraw } from '../../network-governance/tests/harness.ts'
+export type { Identity } from '../../network-governance/tests/harness.ts'
 
 /** Every action a transfer asks the root for. */
 export const TRANSFER_ACTIONS: readonly NetworkAction[] = ['file.export', 'file.import']
@@ -205,7 +205,7 @@ export async function command(ctx: Context, operation: NetworkOperation): Promis
  * @param previous - the origin the home served on before a restart.
  * @returns the origin it serves on now.
  */
-export async function address(ctx: Context, previous?: string): Promise<string> {
+async function address(ctx: Context, previous?: string): Promise<string> {
   const origin = originOf(ctx)
   if (previous !== undefined && previous !== origin) {
     await command(ctx, { type: 'endpoint.release', endpointId: previous, reason: 'the instance restarted on another port' })
@@ -237,7 +237,7 @@ export async function grantRule(
 }
 
 /** The rig of one booted home once its root is registered. */
-export async function registered(home: string, ctx: Context): Promise<Rig> {
+async function registered(home: string, ctx: Context): Promise<Rig> {
   const status = await ctx.networkAuthority.status()
   const key = await ensureIdentityKey(home)
   return {
