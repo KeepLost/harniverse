@@ -124,6 +124,7 @@ export const PROFILE_TEMPLATES: Record<string, readonly string[]> = {
   auth: ['@deepseek-ai/dsh-auth-app'],
   chat: ['@deepseek-ai/dsh-chat-app'],
   peer: ['@deepseek-ai/dsh-peer-app'],
+  network: ['@deepseek-ai/dsh-network-app'],
   web: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'],
   headless: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-headless'],
 }

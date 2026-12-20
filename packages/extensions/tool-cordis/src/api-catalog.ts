@@ -1906,6 +1906,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'The network authority; one storage domain holds its records and one queue orders every write.',
     methods: [
       {
+        signature: 'snapshot(): NetworkState | undefined',
+        description: 'The committed projections this home holds, for the plugins of the same process that judge network actions here. A root holds the whole tree; a node holds what its read domain showed it. The value is shared, never a copy: read only.',
+        parameters: [],
+        returns: 'the committed projections, or `undefined` before the home\'s store opened.',
+      },
+      {
         signature: 'recordAt(revision: number): SignedDecision | undefined',
         description: 'Read the signed record of one committed revision.',
         parameters: [{ name: 'revision', description: 'a committed revision.' }],
@@ -1990,6 +1996,62 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the operation\'s result, or the result recorded for a repeated permit.',
       },
       {
+        signature: 'async settleSelf(): Promise<void>',
+        description: 'Settle what this home owes on its own: a split root commits the adoption it was registered for, a frozen root reads its host slot for the merge\'s outcome, and a node whose relation ended leaves, is promoted, or follows. Called after every mount and on every sync; each step is idempotent and retries what the host has not answered.',
+        parameters: [],
+      },
+      {
+        signature: 'async follow(): Promise<boolean>',
+        description: 'Apply what this node\'s projection says about itself: leave when its relation ended, get promoted when a split names it the root of a new network, or follow its domain once its host slot moved. A home with no host admission service, or one whose host has not answered yet, stays as it is until the next sync.',
+        parameters: [],
+        returns: 'whether the home now stands elsewhere than it did.',
+      },
+      {
+        signature: 'async handOver( target: { readonly networkId: NetworkId; readonly rootId: NetworkNodeId; readonly rootKey: string }, options: { readonly ttlMs?: number } = {}, ): Promise<SubtreeHandover>',
+        description: 'Freeze this network around one pending merge and sign the consent the joining parent redeems. From the freeze on nothing commits here but the merge\'s end, and no business permit is issued.',
+        parameters: [{ name: 'target', description: 'the network that takes this tree over.' }, { name: 'options', description: 'how long the consent stays redeemable; ten minutes by default.' }],
+        returns: 'the handover the joining parent builds its merge from.',
+        throws: ['a `NetworkError` naming a home that is not a root or a root that could not freeze.'],
+      },
+      {
+        signature: 'async succeedMerge(record: SignedDecision): Promise<NetworkApplyResult>',
+        description: 'Record that the target network committed the merge, then move this home there once its own slot confirms it.',
+        parameters: [{ name: 'record', description: 'the target root\'s signed `subtree.join` record.' }],
+        returns: 'the root\'s answer to the command.',
+      },
+      {
+        signature: 'async cancelMerge(termination: SignedDecision): Promise<NetworkApplyResult>',
+        description: 'Unfreeze after the target network sealed the merge\'s operation id without committing it.',
+        parameters: [{ name: 'termination', description: 'the target root\'s signed `op.abort` record.' }],
+        returns: 'the root\'s answer to the command.',
+      },
+      {
+        signature: 'async resolve(): Promise<MergeResolution>',
+        description: 'Settle this root\'s pending merge once more and report how it stands: `moved` or `restored` after a settlement, `waiting` with the reason while its host admission service holds neither a confirmed slot nor a sealed termination, and `idle` for a home that is not a frozen root.',
+        parameters: [],
+        returns: 'how the root stands now.',
+      },
+      {
+        signature: 'moveMembers( decision: SignedDecision, proof: SignedDecision, root: { readonly id: NetworkNodeId; readonly key: string }, origin?: string, connector?: HostConnector, ): Promise<readonly NetworkNodeId[]>',
+        description: 'Move the host slots of the members one carried tree names into the network of a new root\'s record.',
+        parameters: [{ name: 'decision', description: 'the old domain\'s root-signed decision that moved the members.' }, { name: 'proof', description: 'the new root\'s signed record that admits them.' }, { name: 'root', description: 'the root of the network the members move to.' }, { name: 'origin', description: 'the control origin the moved slots name; defaults to this root\'s own.' }, { name: 'connector', description: 'how host admission services are reached; defaults to this process\'s carrier or its own account.' }],
+        returns: 'the members whose slots moved.',
+      },
+      {
+        signature: 'async mergeSubtree(handover: SubtreeHandover, options: MergeOptions): Promise<MergeOutcome>',
+        description: 'Merge one whole tree into this network as its joining parent, then tell the old root and move the members this process can reach.',
+        parameters: [{ name: 'handover', description: 'what the old root handed over.' }, { name: 'options', description: 'the old root\'s account and home, the basis, and the channels to its other places.' }],
+        returns: 'how the merge ended.',
+        throws: ['a `NetworkError` naming an unregistered home or an account no channel reaches.'],
+      },
+      {
+        signature: 'async businessLink(instanceId: NetworkNodeId): Promise<NetworkBusinessLink>',
+        description: 'The business link to one registered instance of this network: the root is reached on its control origin, any other node on the address it registered. A link enrolls with a proof of this home\'s key and rides the Grant it got; it stays open for the process and is built again only when it fails or the instance\'s address moves.',
+        parameters: [{ name: 'instanceId', description: 'the instance to reach.' }],
+        returns: 'the link.',
+        throws: ['a `NetworkError` with `AUTHORITY_UNAVAILABLE` when no registered address reaches that instance or it cannot be enrolled at.'],
+      },
+      {
         signature: 'async bindNode(binding: NodeBinding): Promise<void>',
         description: 'Bind this home as a node of a network; its tree starts empty and fills through ingest. The home\'s existing identity names the node: a managed home never mints one here. A binding with a control origin gives the node its control channel: it enrolls at the root unless a Grant was handed directly, and from then on it pulls the root\'s decisions on the sync timer.',
         parameters: [{ name: 'binding', description: 'the network, its root, the root\'s key, the account this node runs under, and its control channel.' }],
@@ -2003,9 +2065,22 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async command(operation: NetworkOperation, initiation?: Initiation): Promise<NetworkApplyResult>',
-        description: 'Submit one operation as this home through rootPort. The signed command is built here: a fresh operation id, the held revision, this instance as the actor, its network as the audience, and an initiation taken from the process\'s initiator context at signing unless the caller holds one. A stale revision is answered once: the home syncs and submits a fresh command.',
+        description: 'Submit one operation as this home through rootPort. The signed command is built here: a fresh operation id, the held revision, this instance as the actor, its network as the audience, and an initiation taken from the process\'s initiator context at signing unless the caller holds one. A command from a local entry outside any run is recorded in the entry log before it is signed; one the log cannot hold is refused with `ENTRY_LOG_UNAVAILABLE` and nothing is signed for it. A command from an agent run needs no such record. A stale revision is answered once: the home syncs and submits a fresh command.',
         parameters: [{ name: 'operation', description: 'the operation to commit.' }, { name: 'initiation', description: 'the initiation an in-process caller already holds; absent derives it at signing.' }],
         returns: 'the receipt, or the typed refusal.',
+        throws: ['a `NetworkError` with `ENTRY_LOG_UNAVAILABLE` when the entry log could not hold a local entry\'s command.'],
+      },
+      {
+        signature: 'async recordEntry(operation: NetworkOperation, initiation: Initiation, opId: NetworkOpId): Promise<void>',
+        description: 'Record one local entry before the command it asked for is signed, exactly as `command` records its own. For a sequence that signs outside `command`, as a birth does. A `caller` entry is recorded with the principal its boundary authenticated and how, or with this home\'s own identity where the boundary named none; a `session` entry, a command from an agent run, records nothing.',
+        parameters: [{ name: 'operation', description: 'the operation the entry asked this home to sign.' }, { name: 'initiation', description: 'how the command entered this instance, taken at its trusted entry.' }, { name: 'opId', description: 'the operation id the command will carry.' }],
+        throws: ['a `NetworkError` with `ENTRY_LOG_UNAVAILABLE` when the record cannot land; nothing is signed for it.', 'a `NetworkError` with `AUTHORITY_UNAVAILABLE` where a `caller` entry finds no network registered.'],
+      },
+      {
+        signature: 'entries(from: number = 0, to: number = this.now()): EntryLogPage',
+        description: 'Read the entry log over one period: every command a local entry outside any agent run asked this home to sign, each with its time, principal, authentication method, and what it asked for, and every gap that overlaps the period. A period in which appends failed, records the medium lost or cannot read, and a log that cannot be read at all are each named as a gap; an empty page means only that nothing happened in the period.',
+        parameters: [{ name: 'from', description: 'Unix milliseconds the period opens at; the beginning of the log by default.' }, { name: 'to', description: 'Unix milliseconds the period closes at, included; the current time by default.' }],
+        returns: 'the entries that landed inside the period, and the gaps that overlap it.',
       },
       {
         signature: 'rootPort(): RootPort',
@@ -2055,6 +2130,221 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'method', description: 'the host method.' }, { name: 'params', description: 'its untrusted parameters as the service expects them.' }],
         returns: 'the service\'s answer.',
         throws: ['`Error` naming `HOST_UNAVAILABLE` when the socket cannot be reached, and `HostRefused` for a typed refusal.'],
+      },
+    ],
+  },
+  {
+    key: 'networkLinks',
+    summary: 'How a process reaches other instances of its network.',
+    description: 'How a process reaches other instances of its network.',
+    methods: [
+      {
+        signature: 'link(instanceId: NetworkNodeId): Promise<NetworkBusinessLink>',
+        description: 'The link to one registered instance; it enrolls on first use.',
+        parameters: [{ name: 'instanceId', description: 'the instance to reach.' }],
+        returns: 'the link.',
+        throws: ['a `NetworkError` with `AUTHORITY_UNAVAILABLE` when no registered endpoint reaches that instance.'],
+      },
+    ],
+  },
+  {
+    key: 'networkQueue',
+    summary: 'The instance network queue; one storage domain holds its records and one chain orders every write of the broker.',
+    description: 'The instance network queue; one storage domain holds its records and one chain orders every write of the broker.',
+    methods: [
+      {
+        signature: 'async createQueue(queueId: string, options: QueueCreateOptions = {}): Promise<QueueRef>',
+        description: 'Register one queue this instance brokers. The root registers on its own basis; any other instance names the rule its registration rests on. The root issues a `queue.create` permit first, the registration commits through the authority inside its consumption, and the queue is usable once its local record is durable. A queue this instance already brokers under an open registration is returned as it is.',
+        parameters: [{ name: 'queueId', description: 'the queue\'s id inside this broker.' }, { name: 'options', description: 'the delivery window and the rule basis.' }],
+        returns: 'the registered queue.',
+        throws: ['a `NetworkError`: `INVALID_COMMAND` for a malformed id or the id of a closed queue, `DENIED` when the root refuses the permit or the registration, `AUTHORITY_UNAVAILABLE` where no network is registered.'],
+      },
+      {
+        signature: 'async closeQueue(queueRef: QueueRef, reason: string): Promise<void>',
+        description: 'Close one queue this instance brokers: its registration closes at the root and publishing to it stops; the log and every audit record stay. The `queue.close` operation names the queue id alone and the root resolves it under the signing instance, so only the broker signs it here.',
+        parameters: [{ name: 'queueRef', description: 'the queue.' }, { name: 'reason', description: 'why the queue closes; the root records it.' }],
+        throws: ['a `NetworkError`: `DENIED` for an instance that is not the queue\'s broker or for a close the root already recorded, `NOT_FOUND` for a queue of another network, or the authority\'s own refusal of the close.'],
+      },
+      {
+        signature: 'async publish(queueRef: QueueRef, message: QueuePublishInput): Promise<QueuePublishAnswer>',
+        description: 'Publish one message as this instance. The sender is this instance whatever the caller wrote. A local broker commits in-process; a remote broker receives the envelope under a `queue.publish` permit the root issued for this instance at that broker. Publishing the same message id with the same content again answers the original offset; with different content it is a conflict.',
+        parameters: [{ name: 'queueRef', description: 'the queue.' }, { name: 'message', description: 'the message; the broker sets its deadline from the queue\'s delivery window when absent.' }],
+        returns: 'the offset the message was committed at.',
+        throws: ['a `NetworkError`: `INVALID_COMMAND` for a malformed message or an envelope past the size bound, `NOT_FOUND` for an unregistered queue or target, `DENIED` for a closed queue or a refused permit, `OP_ID_CONFLICT` for a message id reused with other content, `BROKER_FULL` past the disk budget, `BROKER_UNAVAILABLE` when a remote broker cannot be reached.'],
+      },
+      {
+        signature: 'async subscribe(queueRef: QueueRef, options: QueueSubscribeOptions = {}): Promise<void>',
+        description: 'Subscribe this instance to one queue, durably on this home and at the broker. The subscription records this instance\'s admission path as it is now. With a session, a message that lands in the inbox is also handed to the local session queue.',
+        parameters: [{ name: 'queueRef', description: 'the queue.' }, { name: 'options', description: 'the session that receives landed messages.' }],
+        throws: ['a `NetworkError`: `INVALID_COMMAND` for a malformed session id, `NOT_FOUND` for an unregistered queue, `DENIED` for a closed queue or a refused permit, `BROKER_UNAVAILABLE` when a remote broker cannot be reached.'],
+      },
+      {
+        signature: 'async unsubscribe(queueRef: QueueRef): Promise<void>',
+        description: 'End this instance\'s subscription of one queue, here and at the broker. A queue this instance brokers and is not subscribed to is left as it is.',
+        parameters: [{ name: 'queueRef', description: 'the queue.' }],
+        throws: ['a `NetworkError`: `DENIED` for a refused permit, `BROKER_UNAVAILABLE` when a remote broker cannot be reached.'],
+      },
+      {
+        signature: 'async readInbox(query: QueueInboxQuery = {}): Promise<InboxEntry[]>',
+        description: 'Read this instance\'s inbox in arrival order. Reading marks nothing: an entry stays as it landed until retention removes it. The root\'s `queue.read` permit is consumed here.',
+        parameters: [{ name: 'query', description: 'where to continue and how many entries to return.' }],
+        returns: 'the entries after `after`, at most `limit` of them.',
+        throws: ['a `NetworkError`: `INVALID_COMMAND` for a malformed bound, `DENIED` for a refused permit.'],
+      },
+      {
+        signature: 'async auditRead(queueRef: QueueRef, options: QueueAuditOptions): Promise<QueueAuditPage>',
+        description: 'Read one page of a queue\'s log. Only the broker and its ancestors may audit; the broker judges that against its own snapshot under a `queue.audit` permit and records the read before it answers.',
+        parameters: [{ name: 'queueRef', description: 'the queue.' }, { name: 'options', description: 'the inclusive offset range, at most `AUDIT_PAGE_MAX` offsets, and the reason.' }],
+        returns: 'the page and the record of the read.',
+        throws: ['a `NetworkError`: `INVALID_COMMAND` for a malformed or too wide range or a range past the end of the log, `NOT_FOUND` for an unregistered or closed queue, `DENIED` for a caller that is neither the broker nor one of its ancestors, `RETENTION_GAP` when the range reaches below what retention kept, `BROKER_UNAVAILABLE` when a remote broker cannot be reached.'],
+      },
+      {
+        signature: 'async pull(queueRef: QueueRef, after: number): Promise<QueuePullPage>',
+        description: 'Pull the messages waiting for this instance on one queue, for an instance a broker cannot reach. Every message of the page lands in the inbox exactly as a pushed one does; the broker does not learn that it did, so the reader acknowledges with `ack` what it accounted for.',
+        parameters: [{ name: 'queueRef', description: 'the queue.' }, { name: 'after', description: 'the first offset still wanted; a fresh reader passes `0`, and the next pull passes the last `through`.' }],
+        returns: 'the entries the inbox holds for the page, and the `after` the next pull passes.',
+        throws: ['a `NetworkError`: `INVALID_COMMAND` for a malformed offset, `NOT_FOUND` for an unregistered queue, `DENIED` for a closed queue or a refused permit, `BROKER_UNAVAILABLE` when a remote broker cannot be reached.'],
+      },
+      {
+        signature: 'async ack(queueRef: QueueRef, through: number): Promise<number>',
+        description: 'Advance this instance\'s acknowledgement cursor on one queue: the broker stops delivering anything at or below it.',
+        parameters: [{ name: 'queueRef', description: 'the queue.' }, { name: 'through', description: 'the first offset this instance has not accounted for; everything below it is acknowledged.' }],
+        returns: 'the cursor now in force.',
+        throws: ['a `NetworkError`: `INVALID_COMMAND` for an offset the queue never accepted, `NOT_FOUND` for an unregistered queue, `DENIED` for a closed queue or a refused permit, `BROKER_UNAVAILABLE` when a remote broker cannot be reached.'],
+      },
+      {
+        signature: 'async flush(): Promise<void>',
+        description: 'Run one delivery pass now: retention first, then every pending delivery. A pass runs behind any pass under way; the timer runs the same pass.',
+        parameters: [],
+        throws: ['any failure of the authority or the medium that is not one of their own refusals.'],
+      },
+      {
+        signature: '@Remote({ requiredCapability: \'harniverse.network\', exportName: \'publish\' }) publishOverLink(input: QueuePublishParams): Promise<QueuePublishAnswer>',
+        description: 'Commit one message: the commit point of the broker. The sender is the permit\'s actor, never a field of the envelope: a sender that is this broker authorizes itself here, any other sender presents the root\'s `queue.publish` permit for exactly this message. The message is accepted once its queue record advanced past its offset, and the answer comes only after that.',
+        parameters: [{ name: 'input', description: 'the untrusted parameters.' }],
+        returns: 'the offset the message was committed at.',
+        throws: ['a `RemoteError` whose details carry the `NetworkError` reason of the refusal.'],
+      },
+      {
+        signature: '@Remote({ requiredCapability: \'harniverse.network\', exportName: \'deliver\' }) deliver(input: QueueDeliverParams): Promise<QueueDeliverAnswer>',
+        description: 'Take one message into this instance\'s inbox: the recipient side of a push. The recipient consumes the `queue.read` permit the broker obtained for delivering this message to it, a token whose actor is the broker and whose executor is this instance, so the same token presented again answers what the first presentation recorded. The inbox append is keyed by queue, offset, and recipient, so a repeated delivery under a fresh token is a no-op. A message is skipped with a reason when it expired, when this instance is not subscribed to a broadcast, or when the admission path of the recipient or the sender differs from what the broker recorded at commit.',
+        parameters: [{ name: 'input', description: 'the untrusted parameters.' }],
+        returns: 'what became of the message in the inbox.',
+        throws: ['a `RemoteError` whose details carry the `NetworkError` reason of the refusal.'],
+      },
+      {
+        signature: '@Remote({ requiredCapability: \'harniverse.network\', exportName: \'pull\' }) pullOverLink(input: QueuePullParams): Promise<QueuePullAnswer>',
+        description: 'Return the messages waiting for one reader after an offset, for an instance a broker cannot push to. The reader is the permit\'s actor. Expired and skipped messages are left out, and so is everything the reader acknowledged; `through` is the `after` the next pull passes.',
+        parameters: [{ name: 'input', description: 'the untrusted parameters.' }],
+        returns: 'the page and the offset to continue from.',
+        throws: ['a `RemoteError` whose details carry the `NetworkError` reason of the refusal.'],
+      },
+      {
+        signature: '@Remote({ requiredCapability: \'harniverse.network\', exportName: \'ack\' }) ackOverLink(input: QueueAckParams): Promise<QueueAckAnswer>',
+        description: 'Advance one reader\'s acknowledgement cursor; the broker delivers nothing below it again. The reader is the permit\'s actor, and the cursor never moves backwards.',
+        parameters: [{ name: 'input', description: 'the untrusted parameters.' }],
+        returns: 'the cursor now in force.',
+        throws: ['a `RemoteError` whose details carry the `NetworkError` reason of the refusal.'],
+      },
+      {
+        signature: '@Remote({ requiredCapability: \'harniverse.network\', exportName: \'subscribe\' }) subscribeOverLink(input: QueueSubscribeParams): Promise<void>',
+        description: 'Record one subscriber at this broker; the subscriber is the permit\'s actor. Its admission path as this broker\'s snapshot holds it now is what a later publish freezes for it.',
+        parameters: [{ name: 'input', description: 'the untrusted parameters.' }],
+        throws: ['a `RemoteError` whose details carry the `NetworkError` reason of the refusal.'],
+      },
+      {
+        signature: '@Remote({ requiredCapability: \'harniverse.network\', exportName: \'unsubscribe\' }) unsubscribeOverLink(input: QueueUnsubscribeParams): Promise<void>',
+        description: 'Remove one subscriber from this broker; the subscriber is the permit\'s actor.',
+        parameters: [{ name: 'input', description: 'the untrusted parameters.' }],
+        throws: ['a `RemoteError` whose details carry the `NetworkError` reason of the refusal.'],
+      },
+      {
+        signature: '@Remote({ requiredCapability: \'harniverse.network\', exportName: \'audit\' }) auditOverLink(input: QueueAuditParams): Promise<QueueAuditPage>',
+        description: 'Read one page of this broker\'s log; the caller is the permit\'s actor. Only the broker and its ancestors may read. Every read is recorded before the page is returned or the refusal raised: a caller without the right is `DENIED`, a range that reaches below what retention kept is `RETENTION_GAP`.',
+        parameters: [{ name: 'input', description: 'the untrusted parameters.' }],
+        returns: 'the page and the record of the read.',
+        throws: ['a `RemoteError` whose details carry the `NetworkError` reason of the refusal.'],
+      },
+    ],
+  },
+  {
+    key: 'networkTransfer',
+    summary: 'The instance network transfer; one storage domain holds its records and one chain orders the writes of each transfer.',
+    description: 'The instance network transfer; one storage domain holds its records and one chain orders the writes of each transfer.',
+    methods: [
+      {
+        signature: 'async request(input: TransferRequestInput): Promise<TransferRecord>',
+        description: 'Request one transfer as this instance, which must be the nearest common ancestor of the two ends on the current revision. The source pins the export, the destination refuses early, and the ticket this instance signs with its identity key is handed to both ends. The call resolves once both ends authorized the ticket, not when the copy ends; callers poll `status`.',
+        parameters: [{ name: 'input', description: 'the two ends, the export, the destination collection, and the destination name.' }],
+        returns: 'the recorded transfer, in state `authorized` or in whatever state an end already reported.',
+        throws: ['a `NetworkError`: `INVALID_COMMAND` for a malformed request or one instance as both ends, `NOT_FOUND` for an end this instance\'s projection does not hold, `NO_COMMON_AUTHORITY` when the ends share no root, `DENIED` when the nearest common ancestor is another instance (the detail names it) or a permit was refused, `AUTHORITY_UNAVAILABLE` where no network is registered or a control call could not be made, the refusal of an end, and `EXPIRED` when the ticket expired before both ends authorized it.'],
+      },
+      {
+        signature: 'async reauthorize(transferId: string): Promise<TransferRecord>',
+        description: 'Re-issue the ticket of one transfer this instance coordinates and hand it to both ends again. The fresh ticket carries the revision and the admission paths of now; a copy that paused on an expired ticket resumes from its manifest once the destination authorized it.',
+        parameters: [{ name: 'transferId', description: 'the transfer.' }],
+        returns: 'the recorded transfer once both ends authorized the fresh ticket.',
+        throws: ['a `NetworkError`: `DENIED` where this instance is not the coordinator or no longer the nearest common ancestor, `NOT_FOUND` for an unrecorded transfer, and whatever {@link request} raises when an end refuses.'],
+      },
+      {
+        signature: 'async run(ticket: unknown): Promise<TransferReceipt>',
+        description: 'Copy one transfer this instance is the destination of and resolve with its final receipt. The ticket must be the one this transfer was authorized with; a copy already under way is joined.',
+        parameters: [{ name: 'ticket', description: 'the coordinator\'s ticket.' }],
+        returns: 'the receipt of the committed, cancelled, or failed transfer.',
+        throws: ['a `NetworkError`: `DENIED` where this instance is not the destination or the ticket is not the recorded one, `INVALID_PROOF` for a ticket that is not the coordinator\'s signature, `EXPIRED` for an expired ticket, and `NOT_FOUND` for an unrecorded transfer.'],
+      },
+      {
+        signature: 'async status(transferId: string): Promise<TransferStatus>',
+        description: 'Report one transfer as this home holds it.',
+        parameters: [{ name: 'transferId', description: 'the transfer.' }],
+        returns: 'its state, the bytes the destination holds, the record, and the terminal fact of a transfer that did not commit.',
+        throws: ['a `NetworkError` with `INVALID_COMMAND` for a malformed id and `NOT_FOUND` for a transfer this home is no party of.'],
+      },
+      {
+        signature: 'async cancel(transferId: string): Promise<TransferReceipt>',
+        description: 'Cancel one transfer from any party: further chunks and the publication stop, the staging is dropped, and every other party hears the receipt. A transfer that already ended answers its recorded receipt and deletes nothing.',
+        parameters: [{ name: 'transferId', description: 'the transfer.' }],
+        returns: 'the receipt of the cancelled transfer, or the receipt an earlier terminal state recorded.',
+        throws: ['a `NetworkError` with `INVALID_COMMAND` for a malformed id and `NOT_FOUND` for an unrecorded transfer.'],
+      },
+      {
+        signature: 'async withdraw(ticket: unknown): Promise<TransferRecord>',
+        description: 'Withdraw one transfer as its coordinator after an admission was withdrawn. Nothing is signed again: the withdrawal is recorded over the ticket the coordinator holds and both ends hear it.',
+        parameters: [{ name: 'ticket', description: 'the ticket this transfer holds.' }],
+        returns: 'the recorded transfer.',
+        throws: ['a `NetworkError`: `DENIED` where this instance is not the coordinator, `INVALID_PROOF` for a ticket that is not the one this transfer holds, and `NOT_FOUND` for an unrecorded transfer.'],
+      },
+      {
+        signature: 'async sweep(): Promise<void>',
+        description: 'Run one pass now. Pins no ticket claimed for one ticket\'s lifetime are released; a publication a crash cut short is completed; staging past its term fails; a copy on an expired ticket pauses; a live copy resumes from its manifest; and the ticket of a transfer waiting at the coordinator is handed out again. A pass runs behind any pass under way, and the boot runs the same pass.',
+        parameters: [],
+      },
+      {
+        signature: '@Remote({ requiredCapability: \'harniverse.network\', exportName: \'prepare\' }) async prepare(input: PrepareParams): Promise<PreparedAnswer>',
+        description: 'Pin one export for one transfer; the requester is the permit\'s actor. The `file.export` permit the root issued for the requester at this source is consumed here, and inside its consumption the path is resolved inside a configured collection and the file is digested by streaming and held open at that version.',
+        parameters: [{ name: 'input', description: 'the untrusted parameters.' }],
+        returns: 'the pinned object and the chunk grid this source serves it with.',
+        throws: ['a `RemoteError` whose details carry the `NetworkError` reason of the refusal.'],
+      },
+      {
+        signature: '@Remote({ requiredCapability: \'harniverse.network\', exportName: \'reserve\' }) async reserve(input: ReserveParams): Promise<void>',
+        description: 'Refuse one destination name early; the requester is the permit\'s actor. The `file.import` permit the root issued for the requester at this destination is consumed here, and inside its consumption another object at the name is `DEST_EXISTS` and a short free space is `NO_SPACE`.',
+        parameters: [{ name: 'input', description: 'the untrusted parameters.' }],
+        throws: ['a `RemoteError` whose details carry the `NetworkError` reason of the refusal.'],
+      },
+      {
+        signature: '@Remote({ requiredCapability: \'harniverse.network\', exportName: \'authorize\' }) async authorizeOverLink(input: TicketParams): Promise<TransferStatus>',
+        description: 'Authorize one transfer here under the coordinator\'s ticket and answer its status; at the destination the copy starts in the background.',
+        parameters: [{ name: 'input', description: 'the untrusted parameters.' }],
+        returns: 'the status this home holds after the authorization.',
+        throws: ['a `RemoteError` whose details carry the `NetworkError` reason of the refusal.'],
+      },
+      {
+        signature: '@Remote({ requiredCapability: \'harniverse.network\', exportName: \'settle\' }) async settle(input: SettleParams): Promise<TransferReceipt>',
+        description: 'Record one receipt: a destination reports its copy to its coordinator, which notifies the source with the same receipt; a coordinator ends a transfer at an end with a terminal receipt, and a prepared export is released. The ticket must be the coordinator\'s signature and this instance a party of the transfer.',
+        parameters: [{ name: 'input', description: 'the untrusted parameters.' }],
+        returns: 'the receipt this home stands on after the call.',
+        throws: ['a `RemoteError` whose details carry the `NetworkError` reason of the refusal.'],
       },
     ],
   },
@@ -5798,7 +6088,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AuthorityStatus',
-    declaration: 'export interface AuthorityStatus {\n    readonly mode: \'none\' | \'normal\' | \'read-only\';\n    readonly recovery?: RecoveryState;\n    readonly networkId?: NetworkId;\n    readonly rootId?: NetworkNodeId;\n    readonly controlOrigin?: string;\n    readonly rootKey?: string;\n    readonly revision: number;\n    readonly acks: readonly AckRecord[];\n    readonly offlineLeaseMaxMs: number;\n}',
+    declaration: 'export interface AuthorityStatus {\n    readonly mode: \'none\' | \'normal\' | \'read-only\';\n    readonly recovery?: RecoveryState;\n    readonly networkId?: NetworkId;\n    readonly rootId?: NetworkNodeId;\n    readonly controlOrigin?: string;\n    readonly successor?: NetworkSuccessor;\n    readonly rootKey?: string;\n    readonly revision: number;\n    readonly acks: readonly AckRecord[];\n    readonly offlineLeaseMaxMs: number;\n}',
   },
   {
     name: 'AuthorizationInput',
@@ -5871,6 +6161,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'BrowserNavigationAction',
     declaration: 'export type BrowserNavigationAction = \'back\' | \'forward\' | \'reload\' | \'stop\';',
+  },
+  {
+    name: 'BusinessRequest',
+    declaration: 'export interface BusinessRequest {\n    readonly method?: string;\n    readonly headers?: Record<string, string>;\n    readonly body?: Uint8Array | null;\n    readonly signal?: AbortSignal;\n}',
+  },
+  {
+    name: 'CallerEntry',
+    declaration: 'export interface CallerEntry {\n    readonly principal: string;\n    readonly auth: string;\n}',
   },
   {
     name: 'CallId',
@@ -6390,7 +6688,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'DecisionDelta',
-    declaration: 'export type DecisionDelta = {\n    readonly kind: \'admission.opened\';\n    readonly edge: ParentEdge;\n    readonly admission: Admission;\n    readonly node?: NetworkNode;\n    readonly exceptions?: readonly AccountException[];\n    readonly reservation?: {\n        readonly reservationId: string;\n        readonly hostGeneration: string;\n    };\n} | {\n    readonly kind: \'admission.closed\';\n    readonly admission: Admission;\n} | {\n    readonly kind: \'admission.modeChanged\';\n    readonly rule: NetworkRule;\n    readonly changed: readonly AdmissionChange[];\n} | {\n    readonly kind: \'rule.issued\';\n    readonly rule: NetworkRule;\n} | {\n    readonly kind: \'rule.revoked\';\n    readonly rule: NetworkRule;\n} | {\n    readonly kind: \'edge.ended\';\n    readonly edge: ParentEdge;\n    readonly admissions: readonly Admission[];\n} | {\n    readonly kind: \'host.bound\';\n    readonly host: HostBinding;\n} | {\n    readonly kind: \'op.aborted\';\n    readonly opId: NetworkOpId;\n} | {\n    readonly kind: \'node.destroyed\';\n    readonly nodes: readonly NetworkNode[];\n    readonly edges: readonly ParentEdge[];\n    readonly admissions: readonly Admission[];\n} | {\n    readonly kind: \'peerLink.opened\';\n    readonly link: NetworkPeerLink;\n} | {\n    readonly kind: \'peerLink.closed\';\n    readonly link: NetworkPeerLink;\n};',
+    declaration: 'export type DecisionDelta = {\n    readonly kind: \'admission.opened\';\n    readonly edge: ParentEdge;\n    readonly admission: Admission;\n    readonly node?: NetworkNode;\n    readonly exceptions?: readonly AccountException[];\n    readonly reservation?: {\n        readonly reservationId: string;\n        readonly hostGeneration: string;\n    };\n} | {\n    readonly kind: \'admission.closed\';\n    readonly admission: Admission;\n} | {\n    readonly kind: \'admission.modeChanged\';\n    readonly rule: NetworkRule;\n    readonly changed: readonly AdmissionChange[];\n} | {\n    readonly kind: \'rule.issued\';\n    readonly rule: NetworkRule;\n} | {\n    readonly kind: \'rule.revoked\';\n    readonly rule: NetworkRule;\n} | {\n    readonly kind: \'edge.ended\';\n    readonly edge: ParentEdge;\n    readonly admissions: readonly Admission[];\n    readonly splits?: readonly SubtreeSplit[];\n} | {\n    readonly kind: \'host.bound\';\n    readonly host: HostBinding;\n} | {\n    readonly kind: \'op.aborted\';\n    readonly opId: NetworkOpId;\n} | {\n    readonly kind: \'node.destroyed\';\n    readonly nodes: readonly NetworkNode[];\n    readonly edges: readonly ParentEdge[];\n    readonly admissions: readonly Admission[];\n    readonly splits?: readonly SubtreeSplit[];\n} | {\n    readonly kind: \'endpoint.registered\';\n    readonly endpoint: NetworkEndpoint;\n} | {\n    readonly kind: \'endpoint.released\';\n    readonly endpoint: NetworkEndpoint;\n} | {\n    readonly kind: \'subtree.joined\';\n    readonly edge: ParentEdge;\n    readonly admission: A /* …truncated — full shape in source */',
   },
   {
     name: 'DeepseekChatImportLimits',
@@ -6518,7 +6816,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'EdgeEvidence',
-    declaration: 'export interface EdgeEvidence {\n    readonly kind: \'birth\' | \'consent\';\n    readonly revision: number;\n    readonly signatures: readonly string[];\n}',
+    declaration: 'export interface EdgeEvidence {\n    readonly kind: \'birth\' | \'consent\';\n    readonly revision: number;\n    readonly signatures: readonly string[];\n    readonly origin?: {\n        readonly networkId: NetworkId;\n        readonly revision: number;\n    };\n}',
   },
   {
     name: 'EdgeKind',
@@ -6543,6 +6841,26 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'EgressRequest',
     declaration: 'export interface EgressRequest {\n    host: string;\n    port: number;\n    origin?: string;\n}',
+  },
+  {
+    name: 'EntryGap',
+    declaration: 'export interface EntryGap {\n    readonly from: number;\n    readonly to: number;\n    readonly cause: EntryGapCause;\n    readonly detail: string;\n}',
+  },
+  {
+    name: 'EntryGapCause',
+    declaration: 'export type EntryGapCause = \'append-failed\' | \'damaged\' | \'unreadable\';',
+  },
+  {
+    name: 'EntryLogPage',
+    declaration: 'export interface EntryLogPage {\n    readonly from: number;\n    readonly to: number;\n    readonly entries: readonly EntryRecord[];\n    readonly gaps: readonly EntryGap[];\n}',
+  },
+  {
+    name: 'EntryRecord',
+    declaration: 'export interface EntryRecord {\n    readonly kind: \'entry\';\n    readonly seq: number;\n    readonly at: number;\n    readonly networkId: NetworkId;\n    readonly principal: string;\n    readonly auth: string;\n    readonly opId: NetworkOpId;\n    readonly request: EntryRequest;\n}',
+  },
+  {
+    name: 'EntryRequest',
+    declaration: 'export interface EntryRequest {\n    readonly type: NetworkOperationName;\n    readonly ids: {\n        readonly [name: string]: string;\n    };\n}',
   },
   {
     name: 'EpochHeader',
@@ -6575,6 +6893,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ExecutionWorldDescriptor',
     declaration: 'export interface ExecutionWorldDescriptor {\n    readonly worldId: string;\n    readonly transport: ExecutionTransport;\n    readonly workspaceRoot: string;\n    readonly capabilities: readonly CapabilityDescriptor[];\n    readonly presets: readonly string[];\n    readonly configOwner: \'machine\';\n    readonly credentialRefs: readonly CredentialRef[];\n    readonly revision: string;\n    readonly digest: string;\n}',
+  },
+  {
+    name: 'ExportRef',
+    declaration: 'export interface ExportRef {\n    readonly collection: string;\n    readonly path: string;\n}',
   },
   {
     name: 'FileAttachmentLimits',
@@ -6809,8 +7131,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface HostBrowserPageInfo {\n    readonly id: HostBrowserPageId;\n    readonly url: string;\n    readonly title: string;\n    readonly width: number;\n    readonly height: number;\n    readonly loading: boolean;\n    readonly state: \'ready\' | \'failed\' | \'closed\';\n    readonly error?: string;\n    readonly controllerId?: BrowserAttachmentId;\n    readonly canGoBack: boolean;\n    readonly canGoForward: boolean;\n}',
   },
   {
+    name: 'HostChannel',
+    declaration: 'export interface HostChannel {\n    call(method: string, params: unknown): Promise<unknown>;\n}',
+  },
+  {
     name: 'HostConfig',
     declaration: 'export interface HostConfig {\n    name: string;\n    host: string;\n    port: number;\n    username: string;\n    fingerprint: string;\n    platform: RemotePlatform;\n    architecture: RemoteArchitecture;\n    dshHome?: string;\n    authentication: HostAuthentication;\n    reverseMappings: ReverseMapping[];\n    transport?: SshTransport;\n    proxyJump?: string;\n}',
+  },
+  {
+    name: 'HostConnector',
+    declaration: 'export type HostConnector = (hostAccountId: HostAccountId | undefined) => Promise<HostChannel>;',
   },
   {
     name: 'HostDescription',
@@ -6826,7 +7156,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'HostMethod',
-    declaration: 'export type HostMethod = \'host.status\' | \'host.running\' | \'host.start\' | \'host.prepareJoin\' | \'host.reserve\' | \'host.abortReservation\' | \'host.activate\' | \'host.confirmJoin\' | \'host.challenge\' | \'host.release\' | \'host.watermark\' | \'host.observe\';',
+    declaration: 'export type HostMethod = \'host.status\' | \'host.running\' | \'host.start\' | \'host.prepareJoin\' | \'host.reserve\' | \'host.abortReservation\' | \'host.activate\' | \'host.confirmJoin\' | \'host.challenge\' | \'host.release\' | \'host.rebind\' | \'host.custody\' | \'host.custodyRead\' | \'host.watermark\' | \'host.observe\';',
   },
   {
     name: 'HostProjection',
@@ -6889,8 +7219,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export class Inbox {\n    constructor(private readonly session: Session, private readonly notifications: InboxNotifications);\n    get nextTurn(): readonly UserMessage[];\n    get nextStep(): readonly UserMessage[];\n    get hasPending(): boolean;\n    clear(): void;\n    claim(target: InboxTarget, turn: number): UserMessage[];\n    returnClaims(): void;\n    restoreInterrupted(): void;\n    settle(event: SessionEvent): void;\n    append(target: InboxTarget, message: UserMessage): void;\n    prepend(target: InboxTarget, message: UserMessage): void;\n    replace(messageId: MessageId, newMessage: UserMessage): boolean;\n    remove(messageId: MessageId): boolean;\n    splice(target: InboxTarget, start: number, deleteCount: number, inserted: UserMessage[]): UserMessage[];\n}',
   },
   {
+    name: 'InboxEntry',
+    declaration: 'export type InboxEntry = InboxFields & QueueOutcome;',
+  },
+  {
+    name: 'InboxFields',
+    declaration: 'export interface InboxFields {\n    readonly seq: number;\n    readonly queueRef: QueueRef;\n    readonly offset: number;\n    readonly messageId: string;\n    readonly sender: NetworkNodeId;\n    readonly body: string;\n    readonly receivedAt: number;\n}',
+  },
+  {
     name: 'InboxNotifications',
     declaration: 'export interface InboxNotifications {\n    inserted(message: UserMessage): void;\n    discarded(message: UserMessage): void;\n    claimed(message: UserMessage, turn: number): void;\n}',
+  },
+  {
+    name: 'InboxState',
+    declaration: 'export type InboxState = \'pending\' | \'injected\';',
   },
   {
     name: 'InboxTarget',
@@ -6898,7 +7240,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Initiation',
-    declaration: 'export interface Initiation {\n    readonly entry: \'session\' | \'caller\';\n    readonly session?: {\n        readonly id: string;\n        readonly seq: number;\n    };\n}',
+    declaration: 'export interface Initiation {\n    readonly entry: \'session\' | \'caller\';\n    readonly session?: {\n        readonly id: string;\n        readonly seq: number;\n    };\n    readonly caller?: CallerEntry;\n}',
   },
   {
     name: 'InstallArtifactInput',
@@ -7265,6 +7607,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface McpUserConfigSettingsConfig {\n    servers: UserMcpServerConfig[];\n}',
   },
   {
+    name: 'MergeOptions',
+    declaration: 'export interface MergeOptions {\n    readonly hostAccountId: HostAccountId;\n    readonly canonicalHome: string;\n    readonly basis?: RuleBasis;\n    readonly notify?: (record: SignedDecision) => Promise<SignedDecision | undefined>;\n    readonly connector?: HostConnector;\n    readonly edgeId?: NetworkEdgeId;\n    readonly admissionId?: NetworkAdmissionId;\n    readonly initiation?: Initiation;\n}',
+  },
+  {
+    name: 'MergeOutcome',
+    declaration: 'export interface MergeOutcome {\n    readonly result: MergeResult;\n    readonly succeeded?: SignedDecision;\n    readonly moved: readonly NetworkNodeId[];\n}',
+  },
+  {
+    name: 'MergeResolution',
+    declaration: 'export type MergeResolution = {\n    readonly kind: \'idle\';\n} | {\n    readonly kind: \'waiting\';\n    readonly reason: string;\n} | {\n    readonly kind: \'restored\';\n    readonly record: SignedDecision;\n} | {\n    readonly kind: \'moved\';\n};',
+  },
+  {
+    name: 'MergeResult',
+    declaration: 'export type MergeResult = {\n    readonly kind: \'merged\';\n    readonly receipt: NetworkReceipt;\n    readonly record: SignedDecision;\n} | {\n    readonly kind: \'committed\';\n    readonly record: SignedDecision;\n    readonly refusal: SlotRefusal;\n} | {\n    readonly kind: \'refused\';\n    readonly rejection: NetworkRejection;\n    readonly released: boolean;\n} | {\n    readonly kind: \'stale\';\n    readonly observedRevision: number | undefined;\n} | {\n    readonly kind: \'unknown\';\n    readonly committed: false;\n};',
+  },
+  {
     name: 'Message',
     declaration: 'export interface Message {\n    readonly id: MessageId;\n    readonly role: \'system\' | \'user\' | \'assistant\';\n    readonly content: ContentBlock[];\n    readonly source: MessageSource;\n}',
   },
@@ -7429,6 +7787,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface MuxTiming {\n    muxRenewAfterMs: number;\n    reconnectMinMs: number;\n    reconnectMaxMs: number;\n}',
   },
   {
+    name: 'Network',
+    declaration: 'export interface Network {\n    readonly networkId: NetworkId;\n    readonly rootId: NetworkNodeId;\n    readonly hosts: readonly HostKey[];\n}',
+  },
+  {
     name: 'NetworkAckRequest',
     declaration: 'export interface NetworkAckRequest extends NetworkProofRequest {\n    readonly throughRevision: number;\n}',
   },
@@ -7438,7 +7800,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'NetworkAction',
-    declaration: 'export type NetworkAction = \'child.create\' | \'child.join\' | \'free.start\' | \'peer.open\' | \'peer.use\' | \'queue.publish\' | \'queue.read\' | \'queue.subscribe\' | \'queue.audit\' | \'rest.call\' | \'file.export\' | \'file.import\';',
+    declaration: 'export type NetworkAction = \'child.create\' | \'child.join\' | \'free.start\' | \'peer.open\' | \'peer.use\' | \'queue.publish\' | \'queue.read\' | \'queue.subscribe\' | \'queue.audit\' | \'rest.call\' | \'file.export\' | \'file.import\' | \'queue.create\';',
   },
   {
     name: 'NetworkAdmissionId',
@@ -7465,6 +7827,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type NetworkAuthorizeResult = AuthorizationResult | {\n    readonly kind: \'lease\';\n    readonly lease: NetworkLease;\n} | NetworkRefusal;',
   },
   {
+    name: 'NetworkBusinessLink',
+    declaration: 'export interface NetworkBusinessLink {\n    readonly instanceId: NetworkNodeId;\n    invoke(method: string, params: Record<string, unknown>): Promise<unknown>;\n    request(path: string, init?: BusinessRequest): Promise<Response>;\n}',
+  },
+  {
     name: 'NetworkChangePage',
     declaration: 'export interface NetworkChangePage extends ChangePage {\n    readonly recovery?: RecoveryState;\n}',
   },
@@ -7489,12 +7855,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type NetworkEdgeId = Branded<\'NetworkEdgeId\'>;',
   },
   {
+    name: 'NetworkEndpoint',
+    declaration: 'export interface NetworkEndpoint {\n    readonly endpointId: string;\n    readonly ownerId: NetworkNodeId;\n    readonly instanceId?: NetworkNodeId;\n    readonly registeredRevision: number;\n    readonly releasedRevision?: number;\n}',
+  },
+  {
     name: 'NetworkEnvelope',
     declaration: 'export interface NetworkEnvelope {\n    readonly command: NetworkCommand;\n    readonly proof: {\n        readonly signature: string;\n    };\n    readonly reservation?: ReservationTicket;\n}',
   },
   {
     name: 'NetworkErrorReason',
-    declaration: 'export type NetworkErrorReason = \'INVALID_COMMAND\' | \'INVALID_PROOF\' | \'EXPIRED\' | \'STALE_REVISION\' | \'OP_ID_CONFLICT\' | \'PARENT_CONFLICT\' | \'CYCLE\' | \'HAS_SUBTREE\' | \'EXISTING_IDENTITY\' | \'BIRTH_IMMUTABLE\' | \'ALREADY_DESTROYED\' | \'NOT_FOUND\' | \'NOT_DECIDER\' | \'ADMISSION_CLOSED\' | \'DENIED\' | \'APPROVAL_REQUIRED\' | \'SCOPE_VIOLATION\' | \'QUOTA_EXCEEDED\' | \'STATE_CORRUPT\' | \'AUTHORITY_UNAVAILABLE\' | \'OUTCOME_UNKNOWN\';',
+    declaration: 'export type NetworkErrorReason = \'INVALID_COMMAND\' | \'INVALID_PROOF\' | \'EXPIRED\' | \'STALE_REVISION\' | \'OP_ID_CONFLICT\' | \'PARENT_CONFLICT\' | \'CYCLE\' | \'HAS_SUBTREE\' | \'EXISTING_IDENTITY\' | \'BIRTH_IMMUTABLE\' | \'ALREADY_DESTROYED\' | \'NOT_FOUND\' | \'NOT_DECIDER\' | \'ADMISSION_CLOSED\' | \'DENIED\' | \'APPROVAL_REQUIRED\' | \'SCOPE_VIOLATION\' | \'QUOTA_EXCEEDED\' | \'STATE_CORRUPT\' | \'AUTHORITY_UNAVAILABLE\' | \'OUTCOME_UNKNOWN\' | \'NETWORK_FROZEN\' | \'BROKER_UNAVAILABLE\' | \'BROKER_FULL\' | \'RETENTION_GAP\' | \'NO_COMMON_AUTHORITY\' | \'DEST_EXISTS\' | \'SOURCE_CHANGED\' | \'DIGEST_MISMATCH\' | \'NO_SPACE\' | \'DIRECT_PATH_UNAVAILABLE\' | \'ENTRY_LOG_UNAVAILABLE\';',
   },
   {
     name: 'NetworkId',
@@ -7557,6 +7927,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface NetworkProofRequest {\n    readonly proof: NetworkReadProof;\n}',
   },
   {
+    name: 'NetworkQueueRegistration',
+    declaration: 'export interface NetworkQueueRegistration {\n    readonly networkId: NetworkId;\n    readonly brokerId: NetworkNodeId;\n    readonly queueId: string;\n    readonly registeredRevision: number;\n    readonly closedRevision?: number;\n}',
+  },
+  {
     name: 'NetworkReadProof',
     declaration: 'export interface NetworkReadProof {\n    readonly viewerId: NetworkNodeId;\n    readonly timestamp: number;\n    readonly nonce: string;\n    readonly signature: string;\n}',
   },
@@ -7587,6 +7961,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'NetworkRuleId',
     declaration: 'export type NetworkRuleId = Branded<\'NetworkRuleId\'>;',
+  },
+  {
+    name: 'NetworkState',
+    declaration: 'export interface NetworkState {\n    readonly network: Network;\n    readonly nodes: readonly NetworkNode[];\n    readonly edges: readonly ParentEdge[];\n    readonly admissions: readonly Admission[];\n    readonly rules: readonly NetworkRule[];\n    readonly hosts: readonly HostBinding[];\n    readonly peerLinks: readonly NetworkPeerLink[];\n    readonly endpoints: readonly NetworkEndpoint[];\n    readonly registrations: readonly NetworkQueueRegistration[];\n    readonly successor?: NetworkSuccessor;\n    readonly decisions: readonly NetworkDecision[];\n    readonly throughRevision?: number;\n}',
+  },
+  {
+    name: 'NetworkSuccessor',
+    declaration: 'export interface NetworkSuccessor {\n    readonly networkId: NetworkId;\n    readonly rootId: NetworkNodeId;\n    readonly rootKey: string;\n    readonly opId: NetworkOpId;\n    readonly digest: string;\n    readonly phase: \'frozen\' | \'succeeded\';\n}',
   },
   {
     name: 'NetworkTopologyRequest',
@@ -7865,12 +8247,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type PostToolDecision = {\n    kind: \'accept\';\n    content?: ContentBlock[];\n    value?: never;\n    additionalContexts?: UserMessage[];\n} | {\n    kind: \'accept\';\n    value: JsonValue;\n    content?: never;\n    additionalContexts?: UserMessage[];\n} | {\n    kind: \'block\';\n    feedback: ContentBlock[];\n    additionalContexts?: UserMessage[];\n};',
   },
   {
+    name: 'PreparedAnswer',
+    declaration: 'export interface PreparedAnswer {\n    readonly object: TransferObject;\n    readonly chunkBytes: number;\n}',
+  },
+  {
     name: 'PreparedLlmCall',
     declaration: 'export interface PreparedLlmCall {\n    readonly config: LlmCallConfig;\n    readonly retryPolicy: ResolvedRetryPolicy;\n    readonly context?: LlmModelContext;\n    readonly adapterDefaults: LlmCallConfigAdapterDefaults;\n    stream(options: GenerateOptions): AsyncIterable<StreamChunk>;\n}',
   },
   {
     name: 'PreparedReferencedMessage',
     declaration: 'export interface PreparedReferencedMessage {\n    content: ContentBlock[];\n    additionalContext?: UserMessage;\n}',
+  },
+  {
+    name: 'PrepareParams',
+    declaration: 'export interface PrepareParams {\n    readonly token: NetworkPermit;\n    readonly transferId: TransferId;\n    readonly exportRef: ExportRef;\n}',
   },
   {
     name: 'PrepareSessionOptions',
@@ -8013,6 +8403,66 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface QuestionItem {\n    id: string;\n    question: string;\n    header?: string;\n    detail?: string;\n    options?: Array<{\n        label: string;\n        description?: string;\n    }>;\n    multiSelect?: boolean;\n    intent?: {\n        kind: \'plan-review\';\n        approve: string;\n    };\n}',
   },
   {
+    name: 'QueueAckAnswer',
+    declaration: 'export interface QueueAckAnswer {\n    readonly through: number;\n}',
+  },
+  {
+    name: 'QueueAckParams',
+    declaration: 'export interface QueueAckParams {\n    readonly token: NetworkPermit;\n    readonly queueRef: QueueRef;\n    readonly through: number;\n}',
+  },
+  {
+    name: 'QueueAdmissionPaths',
+    declaration: 'export interface QueueAdmissionPaths {\n    readonly sender: readonly NetworkAdmissionId[];\n    readonly recipient: readonly NetworkAdmissionId[];\n}',
+  },
+  {
+    name: 'QueueAuditEntry',
+    declaration: 'export interface QueueAuditEntry {\n    readonly offset: number;\n    readonly sender: NetworkNodeId;\n    readonly messageId: string;\n    readonly target: QueueTarget;\n    readonly body: string;\n    readonly acceptedAt: number;\n    readonly deliverUntil: number;\n}',
+  },
+  {
+    name: 'QueueAuditOptions',
+    declaration: 'export interface QueueAuditOptions {\n    readonly fromOffset: number;\n    readonly toOffset: number;\n    readonly reason: string;\n}',
+  },
+  {
+    name: 'QueueAuditPage',
+    declaration: 'export interface QueueAuditPage {\n    readonly entries: readonly QueueAuditEntry[];\n    readonly audit: QueueAuditSummary;\n}',
+  },
+  {
+    name: 'QueueAuditParams',
+    declaration: 'export interface QueueAuditParams {\n    readonly token: NetworkPermit;\n    readonly queueRef: QueueRef;\n    readonly fromOffset: number;\n    readonly toOffset: number;\n    readonly reason: string;\n}',
+  },
+  {
+    name: 'QueueAuditSummary',
+    declaration: 'export interface QueueAuditSummary {\n    readonly caller: NetworkNodeId;\n    readonly reason: string;\n    readonly at: number;\n    readonly fromOffset: number;\n    readonly toOffset: number;\n    readonly count: number;\n}',
+  },
+  {
+    name: 'QueueCreateOptions',
+    declaration: 'export interface QueueCreateOptions {\n    readonly deliverMs?: number;\n    readonly basis?: RuleBasis;\n}',
+  },
+  {
+    name: 'QueueDeliverAnswer',
+    declaration: 'export type QueueDeliverAnswer = QueueOutcome;',
+  },
+  {
+    name: 'QueueDeliverParams',
+    declaration: 'export interface QueueDeliverParams extends QueueDelivery {\n    readonly token: NetworkPermit;\n}',
+  },
+  {
+    name: 'QueueDelivery',
+    declaration: 'export interface QueueDelivery {\n    readonly envelope: QueueEnvelope;\n    readonly offset: number;\n    readonly paths: QueueAdmissionPaths;\n}',
+  },
+  {
+    name: 'QueueEnvelope',
+    declaration: 'export interface QueueEnvelope {\n    readonly queueRef: QueueRef;\n    readonly messageId: string;\n    readonly sender: NetworkNodeId;\n    readonly target: QueueTarget;\n    readonly body: string;\n    readonly deliverUntil: number;\n}',
+  },
+  {
+    name: 'QueueEnvelopeInput',
+    declaration: 'export interface QueueEnvelopeInput {\n    readonly queueRef: QueueRef;\n    readonly messageId: string;\n    readonly sender: NetworkNodeId;\n    readonly target: QueueTarget;\n    readonly body: string;\n    readonly deliverUntil?: number;\n}',
+  },
+  {
+    name: 'QueueInboxQuery',
+    declaration: 'export interface QueueInboxQuery {\n    readonly after?: number;\n    readonly limit?: number;\n}',
+  },
+  {
     name: 'QueueMessageInfo',
     declaration: 'export interface QueueMessageInfo {\n    topicId: number;\n    offset: number;\n    payload: JsonValue;\n    headers: Readonly<Record<string, string>>;\n    publisher: string;\n    publishedAt: number;\n    expiresAt: number;\n    state: QueueMessageState;\n}',
   },
@@ -8021,8 +8471,60 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type QueueMessageState = \'live\' | \'archived\';',
   },
   {
+    name: 'QueueOutcome',
+    declaration: 'export type QueueOutcome = {\n    readonly state: InboxState;\n} | {\n    readonly state: \'skipped\';\n    readonly skipReason: QueueSkipReason;\n};',
+  },
+  {
+    name: 'QueuePublishAnswer',
+    declaration: 'export interface QueuePublishAnswer {\n    readonly offset: number;\n}',
+  },
+  {
+    name: 'QueuePublishInput',
+    declaration: 'export interface QueuePublishInput {\n    readonly messageId: string;\n    readonly target?: QueueTarget;\n    readonly body: string;\n    readonly deliverUntil?: number;\n}',
+  },
+  {
+    name: 'QueuePublishParams',
+    declaration: 'export interface QueuePublishParams {\n    readonly token?: NetworkPermit;\n    readonly envelope: QueueEnvelopeInput;\n}',
+  },
+  {
+    name: 'QueuePullAnswer',
+    declaration: 'export interface QueuePullAnswer {\n    readonly entries: readonly QueuePullEntry[];\n    readonly through: number;\n}',
+  },
+  {
+    name: 'QueuePullEntry',
+    declaration: 'export interface QueuePullEntry {\n    readonly envelope: QueueEnvelope;\n    readonly offset: number;\n    readonly paths: QueueAdmissionPaths;\n}',
+  },
+  {
+    name: 'QueuePullPage',
+    declaration: 'export interface QueuePullPage {\n    readonly entries: readonly InboxEntry[];\n    readonly through: number;\n}',
+  },
+  {
+    name: 'QueuePullParams',
+    declaration: 'export interface QueuePullParams {\n    readonly token: NetworkPermit;\n    readonly queueRef: QueueRef;\n    readonly after: number;\n}',
+  },
+  {
+    name: 'QueueRef',
+    declaration: 'export interface QueueRef {\n    readonly networkId: NetworkId;\n    readonly brokerId: NetworkNodeId;\n    readonly queueId: string;\n}',
+  },
+  {
+    name: 'QueueSkipReason',
+    declaration: 'export type QueueSkipReason = \'expired\' | \'unsubscribed\' | \'path-closed\';',
+  },
+  {
+    name: 'QueueSubscribeOptions',
+    declaration: 'export interface QueueSubscribeOptions {\n    readonly sessionId?: string;\n}',
+  },
+  {
+    name: 'QueueSubscribeParams',
+    declaration: 'export interface QueueSubscribeParams {\n    readonly token: NetworkPermit;\n    readonly queueRef: QueueRef;\n}',
+  },
+  {
     name: 'QueueSubscriptionInfo',
     declaration: 'export interface QueueSubscriptionInfo {\n    sessionId: string;\n    topicId: number;\n    cursor: number;\n    subscribedAt: number;\n    lastDeliveredAt: number | null;\n    dormant: boolean;\n}',
+  },
+  {
+    name: 'QueueTarget',
+    declaration: 'export type QueueTarget = \'subscribers\' | {\n    readonly kind: \'instance\';\n    readonly id: NetworkNodeId;\n};',
   },
   {
     name: 'QueueTopicInfo',
@@ -8031,6 +8533,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'QueueTopicStats',
     declaration: 'export interface QueueTopicStats {\n    topic: QueueTopicInfo;\n    liveCount: number;\n    archivedCount: number;\n    subscriberCount: number;\n    oldestLiveOffset: number | null;\n    newestLiveOffset: number | null;\n}',
+  },
+  {
+    name: 'QueueUnsubscribeParams',
+    declaration: 'export interface QueueUnsubscribeParams {\n    readonly token: NetworkPermit;\n    readonly queueRef: QueueRef;\n}',
   },
   {
     name: 'ReadAloudStatus',
@@ -8199,6 +8705,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ReservationTicket',
     declaration: 'export interface ReservationTicket {\n    readonly reservation: HostReservation;\n    readonly signature: string;\n}',
+  },
+  {
+    name: 'ReserveParams',
+    declaration: 'export interface ReserveParams {\n    readonly token: NetworkPermit;\n    readonly transferId: TransferId;\n    readonly object: TransferObject;\n    readonly importCollection: string;\n    readonly name: string;\n}',
   },
   {
     name: 'ResetId',
@@ -8889,6 +9399,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SettleConvertedEventsOptions {\n    readonly format: string;\n    readonly sourceSessionId: string;\n    readonly sourceText: string;\n    readonly title?: string;\n    readonly events: readonly SessionEvent[];\n    readonly artifact: Uint8Array;\n    readonly cwd: string;\n}',
   },
   {
+    name: 'SettleParams',
+    declaration: 'export interface SettleParams extends TicketParams {\n    readonly receipt: TransferReceipt;\n}',
+  },
+  {
     name: 'SharedConnection',
     declaration: 'export interface SharedConnection extends ServerContext {\n    readonly serverName: string;\n    ready: Promise<ConnectionOutcome>;\n    connected(): boolean;\n    status(): McpConnectionStatus;\n    toolDescriptors(): readonly McpToolDescriptor[];\n    toolNames(): string[];\n    resourceUris(): string[];\n    resourceTemplates(): string[];\n    callTool(rawName: string, args: Record<string, unknown>, exec: {\n        signal?: AbortSignal;\n    }): Promise<unknown>;\n    subscribe(listener: () => void): () => void;\n    readonly oauth?: McpConnectionOAuth;\n    dispose(): Promise<void>;\n}',
   },
@@ -8995,6 +9509,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SkillViewOptions',
     declaration: 'export interface SkillViewOptions extends SkillLookupOptions {\n    readonly scope?: ScopeKey | undefined;\n}',
+  },
+  {
+    name: 'SlotRefusal',
+    declaration: 'export interface SlotRefusal {\n    readonly reason: string;\n    readonly detail: string;\n    readonly retry: string;\n}',
   },
   {
     name: 'SpeechApi',
@@ -9265,6 +9783,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SubprocessTerminalSpawnSpec {\n    argv: readonly string[];\n    cwd: string;\n    env?: Record<string, string> | undefined;\n    ambientEnv?: \'full\' | \'scrubbed\' | undefined;\n    rows: number;\n    cols: number;\n    term?: string | undefined;\n    graceMs: number;\n    signal?: AbortSignal | undefined;\n    correlation?: SubprocessCorrelation | undefined;\n}',
   },
   {
+    name: 'SubtreeHandover',
+    declaration: 'export interface SubtreeHandover {\n    readonly networkId: NetworkId;\n    readonly rootId: NetworkNodeId;\n    readonly rootKey: string;\n    readonly digest: string;\n    readonly opId: NetworkOpId;\n    readonly expiresAt: number;\n    readonly consent: ApprovalProof;\n    readonly snapshot: SubtreeSnapshot;\n}',
+  },
+  {
+    name: 'SubtreeSnapshot',
+    declaration: 'export interface SubtreeSnapshot {\n    readonly networkId: NetworkId;\n    readonly digest: string;\n    readonly nodes: readonly NetworkNode[];\n    readonly edges: readonly ParentEdge[];\n}',
+  },
+  {
+    name: 'SubtreeSplit',
+    declaration: 'export interface SubtreeSplit {\n    readonly networkId: NetworkId;\n    readonly rootId: NetworkNodeId;\n    readonly rootKey: string;\n    readonly edges: readonly ParentEdge[];\n    readonly nodes: readonly NetworkNode[];\n    readonly hosts: readonly HostKey[];\n}',
+  },
+  {
     name: 'SupervisionMode',
     declaration: 'export type SupervisionMode = \'supervised\' | \'unsupervised\';',
   },
@@ -9441,6 +9971,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface TextBlock {\n    type: \'text\';\n    text: string;\n}',
   },
   {
+    name: 'TicketParams',
+    declaration: 'export interface TicketParams {\n    readonly ticket: TransferTicket;\n}',
+  },
+  {
     name: 'TodoItem',
     declaration: 'export interface TodoItem {\n    content: string;\n    status: \'pending\' | \'in_progress\' | \'completed\' | \'blocked\';\n}',
   },
@@ -9590,7 +10124,59 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'TopologyView',
-    declaration: 'export interface TopologyView {\n    readonly networkId: NetworkId;\n    readonly asOfRevision: number;\n    readonly nodes: readonly NetworkNode[];\n    readonly edges: readonly ParentEdge[];\n    readonly admissions: readonly Admission[];\n    readonly rules: readonly NetworkRule[];\n    readonly peerLinks: readonly NetworkPeerLink[];\n}',
+    declaration: 'export interface TopologyView {\n    readonly networkId: NetworkId;\n    readonly asOfRevision: number;\n    readonly nodes: readonly NetworkNode[];\n    readonly edges: readonly ParentEdge[];\n    readonly admissions: readonly Admission[];\n    readonly rules: readonly NetworkRule[];\n    readonly peerLinks: readonly NetworkPeerLink[];\n    readonly endpoints: readonly NetworkEndpoint[];\n    readonly registrations: readonly NetworkQueueRegistration[];\n}',
+  },
+  {
+    name: 'TransferId',
+    declaration: 'export type TransferId = Branded<\'TransferId\'>;',
+  },
+  {
+    name: 'TransferObject',
+    declaration: 'export interface TransferObject {\n    readonly objectId: TransferObjectId;\n    readonly size: number;\n    readonly sha256: string;\n}',
+  },
+  {
+    name: 'TransferObjectId',
+    declaration: 'export type TransferObjectId = Branded<\'TransferObjectId\'>;',
+  },
+  {
+    name: 'TransferPause',
+    declaration: 'export interface TransferPause {\n    readonly reason: TransferPauseReason;\n    readonly at: number;\n    readonly detail?: string;\n}',
+  },
+  {
+    name: 'TransferPauseReason',
+    declaration: 'export type TransferPauseReason = \'ticket-expired\' | \'authority-unavailable\' | \'source-unavailable\';',
+  },
+  {
+    name: 'TransferReceipt',
+    declaration: 'export interface TransferReceipt {\n    readonly transferId: TransferId;\n    readonly sourceId: NetworkNodeId;\n    readonly destId: NetworkNodeId;\n    readonly state: TransferState;\n    readonly object: TransferObject;\n    readonly size: number;\n    readonly sha256: string;\n    readonly at: number;\n    readonly terminal?: TransferTerminal;\n    readonly paused?: TransferPause;\n}',
+  },
+  {
+    name: 'TransferRecord',
+    declaration: 'export interface TransferRecord {\n    readonly transferId: TransferId;\n    readonly state: TransferState;\n    readonly coordinatorId: NetworkNodeId;\n    readonly sourceId: NetworkNodeId;\n    readonly destId: NetworkNodeId;\n    readonly exportRef: ExportRef;\n    readonly importCollection: string;\n    readonly name: string;\n    readonly object: TransferObject;\n    readonly chunkBytes: number;\n    readonly ticket: TransferTicket;\n    readonly receipt?: TransferReceipt;\n    readonly paused?: TransferPause;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n}',
+  },
+  {
+    name: 'TransferRequestInput',
+    declaration: 'export interface TransferRequestInput {\n    readonly sourceId: NetworkNodeId;\n    readonly exportRef: ExportRef;\n    readonly destId: NetworkNodeId;\n    readonly importCollection: string;\n    readonly name: string;\n}',
+  },
+  {
+    name: 'TransferState',
+    declaration: 'export type TransferState = \'authorized\' | \'copying\' | \'committed\' | \'cancelled\' | \'failed\';',
+  },
+  {
+    name: 'TransferStatus',
+    declaration: 'export interface TransferStatus {\n    readonly state: TransferState;\n    readonly receivedBytes: number;\n    readonly transfer: TransferRecord;\n    readonly terminal?: TransferTerminal;\n}',
+  },
+  {
+    name: 'TransferTerminal',
+    declaration: 'export interface TransferTerminal {\n    readonly reason: TransferTerminalReason;\n    readonly at: number;\n    readonly detail?: string;\n}',
+  },
+  {
+    name: 'TransferTerminalReason',
+    declaration: 'export type TransferTerminalReason = \'cancelled\' | \'withdrawn\' | \'digest-mismatch\' | \'source-changed\' | \'dest-exists\' | \'no-space\' | \'staging-expired\' | \'permit-refused\' | \'copy-failed\';',
+  },
+  {
+    name: 'TransferTicket',
+    declaration: 'export interface TransferTicket {\n    readonly transferId: TransferId;\n    readonly coordinatorId: NetworkNodeId;\n    readonly coordinatorKey: string;\n    readonly sourceId: NetworkNodeId;\n    readonly sourceKey: string;\n    readonly destId: NetworkNodeId;\n    readonly destKey: string;\n    readonly object: TransferObject;\n    readonly chunkBytes: number;\n    readonly exportRef: ExportRef;\n    readonly importCollection: string;\n    readonly name: string;\n    readonly pathAdmissionIds: {\n        readonly source: readonly NetworkAdmissionId[];\n        readonly dest: readonly NetworkAdmissionId[];\n    };\n    readonly revision: number;\n    readonly expiresAt: number;\n    readonly signature: string;\n}',
   },
   {
     name: 'TurnEndCancelCause',

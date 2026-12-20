@@ -46,6 +46,9 @@ This table connects model-visible tool names to the plugin package and service s
 | `@deepseek-ai/dsh-tool-subagent-report` | `report` | `ctx.subagents`, `ctx.systemPrompt`, `a live continuable in-process child Agent` | `tool/call`, `tool/result`, `a user-role message in the direct parent session` | - | Registered per continuable in-process child rather than globally, so this schema is visible only inside such a child and survives its global `toolFilter`. The same contribution installs the child-scoped `tool:report` prompt section, which this catalog does not render. The parent-facing `subagent_message` tool is installed independently. |
 | `@deepseek-ai/dsh-tool-jobs` | `job_kill`, `job_list`, `job_output` | `ctx.tools`, `ctx.jobs`, `ctx.systemPrompt` | `tool/call`, `tool/result`, `user/message via agent.inject() for background completion notices` | - | The kind-agnostic shell/terminal background-job controller: background bash commands, PowerShell commands, and PTY sends are read, listed, and killed through the same three tools. Subagent Sessions use the separate Session/Invocation controls and never enter this registry. Loading the plugin attaches the controller that arms producers' `ctx.jobs.start()`. |
 | `@deepseek-ai/dsh-tool-todo` | `todo_write` | `ctx.tools`, `owning Agent session` | `tool/call`, `todo/write`, `tool/result` | - | todo_write is session-owned state; UIs render the latest todo/write event as a checklist. `allowParallelInProgress` is required with no default, so the catalog states its choice: `true`, whose description invites several `in_progress` items. A deployment choosing `false` receives the same tool with a description asking for exactly one active task. |
+| `@deepseek-ai/dsh-tool-network` | `network_relation`, `network_topology` | `ctx.tools`, `ctx.systemPrompt`, `ctx.networkAuthority at call time (optional, read with ctx.get)` | `tool/call`, `network/decision through ctx.networkAuthority for a committed relation operation`, `tool/result` | - | network_topology and network_relation are the model-facing consumers of the instance network authority: the first reads the tree this home's projection holds (the whole tree, or one subtree with `nodeId`), and the second submits one relation operation as this home and reports the root's receipt or refusal as it stands. Both register under the names the row configures, and a home bound to no network fails the call. |
+| `@deepseek-ai/dsh-tool-network-queue` | `network_queue` | `ctx.tools`, `ctx.systemPrompt`, `ctx.networkQueue at call time (optional, read with ctx.get)` | `tool/call`, `queue records, this instance's inbox entries, and acknowledgement cursors through ctx.networkQueue`, `tool/result` | - | network_queue is the model-facing consumer of the instance network queue service (`ctx.networkQueue`, mounted by `@deepseek-ai/dsh-network-queue`): create, close, publish, readInbox, ack, and audit each run one call of the service, and a refusal of the network is reported as it stands. The service's link-side, subscription, and pull operations are not model-facing; a composition that mounts no service registers the tool all the same, and every call then answers an error naming the missing service. |
+| `@deepseek-ai/dsh-tool-network-transfer` | `network_transfer` | `ctx.tools`, `ctx.systemPrompt`, `ctx.networkTransfer at call time (optional, read with ctx.get)` | `tool/call`, `transfer records through ctx.networkTransfer`, `tool/result` | - | network_transfer is the model-facing consumer of the instance network transfer service (`ctx.networkTransfer`, mounted by `@deepseek-ai/dsh-network-transfer`): request, status, cancel, withdraw, and reauthorize name a transfer by the id its request answered, and the coordinator's ticket never reaches the model. A composition that mounts no service registers the tool all the same, and every call then answers a tool error naming the missing service. |
 | `@deepseek-ai/dsh-tool-peer` | `peer` | `ctx.tools`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | peer is the model-facing consumer of the pairing channel: it resolves a target the home paired, delivers the prompt through peer/delegate or peer/followup within a bounded settlement budget, and renders the settled reply naming the session id; a turn still running reports continuation guidance, and reachability stays the pairing boundary itself. |
 | `@deepseek-ai/dsh-remote-peers` | `remote_host` | `ctx.tools`, `ctx.systemPrompt`, `ctx.remotePeers` | `tool/call`, `tool/result` | - | remote_host lists the configured SSH remote hosts, connects and pairs one on demand, disconnects one, and — where the deployment enabled it — adopts an OpenSSH client alias as a new host; the pairing service owns connecting and adoption, and the tool owns the model-facing schema and narration. |
 | `@deepseek-ai/dsh-tool-workflow` | `workflow` | `ctx.tools`, `ctx.workflowEngine`, `ctx.systemPrompt`, `a calling Agent (exec.agent parents the script children)` | `tool/call`, `tool/result` | - | - |
@@ -2367,6 +2370,349 @@ Record and update a structured task list for the current work. Send the ENTIRE l
 Source: [`packages/todo/tool-todo/src/index.ts`](../packages/todo/tool-todo/src/index.ts)
 
 todo_write is session-owned state; UIs render the latest todo/write event as a checklist. `allowParallelInProgress` is required with no default, so the catalog states its choice: `true`, whose description invites several `in_progress` items. A deployment choosing `false` receives the same tool with a description asking for exactly one active task.
+
+<a id="deepseek-aidsh-tool-network"></a>
+
+## `@deepseek-ai/dsh-tool-network`
+
+### `network_relation`
+
+Submit one explicit relation operation of this instance's network, as this instance, and report what the root's committer decided. Every operation is judged at the root against the basis this instance holds: the tool allows nothing the instance could not do without it, and a refusal is reported as it stands.
+
+- `admission.withdraw`: close an open admission; only its decider may (`admissionId`, `reason`).
+- `admission.changeMode`: issue an allowing rule that decides future admissions in its scope and take the listed open admissions over as their decider (`rule`, `existing`, `basis`, `reason`).
+- `admission.readmit`: open a fresh admission on a relation whose earlier one closed; only the parent may (`edgeId`, `basis`). A delegated rule needs nothing more; an individual rule needs approvals this tool cannot obtain, and the root refuses with APPROVAL_REQUIRED.
+- `edge.detach`: end a relation an instance joined under; either endpoint may, a relation an instance was born under may not (`edgeId`, `reason`).
+- `node.destroy`: destroy an instance's node; only its local owner or the creator under the birth terms may (`nodeId`, `reason`).
+- `endpoint.register`: register a business address: the origin this instance serves on, or `instance:<uuid>` for a runtime outside the network this instance answers for (`endpointId`, optional `instanceId`).
+- `endpoint.release`: release a registered address (`endpointId`, `reason`).
+
+Failures name the closed network reason (for example NOT_DECIDER, DENIED, BIRTH_IMMUTABLE, NOT_FOUND) with the root's short detail.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "operation": {
+      "type": "string",
+      "description": "The relation operation to submit.",
+      "enum": [
+        "admission.withdraw",
+        "admission.changeMode",
+        "admission.readmit",
+        "edge.detach",
+        "node.destroy",
+        "endpoint.register",
+        "endpoint.release"
+      ]
+    },
+    "admissionId": {
+      "type": "string",
+      "description": "admission.withdraw: the open admission to close."
+    },
+    "edgeId": {
+      "type": "string",
+      "description": "edge.detach or admission.readmit: the relation to end or to readmit."
+    },
+    "nodeId": {
+      "type": "string",
+      "description": "node.destroy: the node to destroy."
+    },
+    "endpointId": {
+      "type": "string",
+      "description": "endpoint.register or endpoint.release: the business address, as a bare origin or instance:<uuid>."
+    },
+    "instanceId": {
+      "type": "string",
+      "description": "endpoint.register: the registered node that serves an origin address; omit for this instance."
+    },
+    "basis": {
+      "type": "string",
+      "description": "admission.changeMode or admission.readmit: the id of the rule this instance acts under."
+    },
+    "rule": {
+      "type": "object",
+      "description": "For admission.changeMode: the allowing rule that decides future admissions in its scope.",
+      "additionalProperties": false,
+      "properties": {
+        "ruleId": {
+          "type": "string",
+          "description": "A fresh lowercase UUID for the rule."
+        },
+        "holder": {
+          "type": "string",
+          "description": "The node that may act under the rule."
+        },
+        "actions": {
+          "type": "array",
+          "description": "The actions the rule allows, for example child.create or rest.call.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "targets": {
+          "type": "array",
+          "description": "The objects the rule allows the actions on.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "type": "string",
+                "description": "node, subtree, host, or endpoint."
+              },
+              "id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ]
+          }
+        },
+        "mode": {
+          "type": "string",
+          "description": "delegated or individual."
+        },
+        "maxChildren": {
+          "type": "integer",
+          "description": "Upper bound on the holder's not-ended direct edges."
+        },
+        "validUntil": {
+          "type": "integer",
+          "description": "Unix milliseconds; the rule is effective while now is below it."
+        },
+        "redelegable": {
+          "type": "boolean",
+          "description": "Whether the holder may issue rules of its own under this one."
+        }
+      },
+      "required": [
+        "ruleId",
+        "holder",
+        "actions",
+        "targets",
+        "mode",
+        "validUntil",
+        "redelegable"
+      ]
+    },
+    "existing": {
+      "type": "array",
+      "description": "admission.changeMode: the open admissions this instance takes over as their decider.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "reason": {
+      "type": "string",
+      "description": "Short audit reason (at most 512 characters)."
+    }
+  },
+  "required": [
+    "operation"
+  ]
+}
+```
+
+Source: [`packages/network/tool-network/src/index.ts`](../packages/network/tool-network/src/index.ts)
+
+### `network_topology`
+
+Read the tree of instances in this instance's network: every node the network shows this home, who stands under whom, which relations are withdrawn, and which business addresses and queues are registered. The reading is what this home's own projection holds at its revision; it reads only and changes nothing.
+
+Pass `nodeId` to read one subtree (a node and everything attached under it); omit it for the whole tree. A home bound to no network, or a node the network never registered, fails the call.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "nodeId": {
+      "type": "string",
+      "description": "Read this node and everything attached under it; omit for the whole tree."
+    }
+  }
+}
+```
+
+Source: [`packages/network/tool-network/src/index.ts`](../packages/network/tool-network/src/index.ts)
+
+network_topology and network_relation are the model-facing consumers of the instance network authority: the first reads the tree this home's projection holds (the whole tree, or one subtree with `nodeId`), and the second submits one relation operation as this home and reports the root's receipt or refusal as it stands. Both register under the names the row configures, and a home bound to no network fails the call.
+
+<a id="deepseek-aidsh-tool-network-queue"></a>
+
+## `@deepseek-ai/dsh-tool-network-queue`
+
+### `network_queue`
+
+Operate the message queues of this instance's network, as this instance: register a queue this instance brokers, close one it brokers, publish a message, read what this instance received, acknowledge it, and audit a queue's log. Every operation is judged by the network's root against what this instance holds, and a refusal is reported as it stands.
+
+- `create`: register a queue this instance brokers (`queueId`, optional `deliverMs`, and `basis` when this instance is not the root). Answers the queue's `networkId`, `brokerId`, and `queueId`, which every other operation names.
+- `close`: stop publishing to a queue this instance brokers; its log and audit records stay (`networkId`, `brokerId`, `queueId`, `reason`).
+- `publish`: send one message as this instance (`networkId`, `brokerId`, `queueId`, `messageId`, `body`; optional `target` for one instance, `deliverUntil`). Answers the offset the message was committed at.
+- `readInbox`: read the messages this instance received, in arrival order (optional `after`, `limit`). Reading marks nothing.
+- `ack`: tell the broker that this instance accounted for everything below `through` on one queue, so it is not delivered again (`networkId`, `brokerId`, `queueId`, `through`).
+- `audit`: read one range of a queue's log, for a reason the broker records (`networkId`, `brokerId`, `queueId`, `fromOffset`, `toOffset`, `reason`).
+
+Failures name the closed network reason (for example NOT_FOUND, DENIED, INVALID_COMMAND, BROKER_UNAVAILABLE) with the root's short detail.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "operation": {
+      "type": "string",
+      "description": "The queue operation to run.",
+      "enum": [
+        "create",
+        "close",
+        "publish",
+        "readInbox",
+        "ack",
+        "audit"
+      ]
+    },
+    "queueId": {
+      "type": "string",
+      "description": "create: the id of the queue to register; every other operation: the queue's id as create reported it."
+    },
+    "networkId": {
+      "type": "string",
+      "description": "close, publish, ack, audit: the network the queue belongs to."
+    },
+    "brokerId": {
+      "type": "string",
+      "description": "close, publish, ack, audit: the instance that keeps the queue."
+    },
+    "deliverMs": {
+      "type": "integer",
+      "description": "create: the delivery window of the queue's messages in milliseconds, at least 1; omit for the network's default."
+    },
+    "basis": {
+      "type": "string",
+      "description": "create: for an instance that is not the root, the id of the rule the registration rests on; omit at the root."
+    },
+    "reason": {
+      "type": "string",
+      "description": "close or audit: one line saying why, at most 1024 characters."
+    },
+    "messageId": {
+      "type": "string",
+      "description": "publish: your id of the message, unique per sender inside the queue; letters, digits, dot, underscore, colon, or dash."
+    },
+    "body": {
+      "type": "string",
+      "description": "publish: the message text."
+    },
+    "target": {
+      "type": "string",
+      "description": "publish: the node id of the one instance the message is for; omit for every subscriber."
+    },
+    "deliverUntil": {
+      "type": "integer",
+      "description": "publish: Unix milliseconds after which the message is not delivered; omit for the queue's delivery window."
+    },
+    "after": {
+      "type": "integer",
+      "description": "readInbox: return the entries whose seq is greater; omit to start from the first."
+    },
+    "limit": {
+      "type": "integer",
+      "description": "readInbox: at most this many entries, 50 by default and 500 at most."
+    },
+    "through": {
+      "type": "integer",
+      "description": "ack: the first offset this instance has not accounted for; everything below it is acknowledged."
+    },
+    "fromOffset": {
+      "type": "integer",
+      "description": "audit: the first offset to read, inclusive."
+    },
+    "toOffset": {
+      "type": "integer",
+      "description": "audit: the last offset to read, inclusive; the range spans at most 64 offsets."
+    }
+  },
+  "required": [
+    "operation"
+  ]
+}
+```
+
+Source: [`packages/network/tool-network-queue/src/index.ts`](../packages/network/tool-network-queue/src/index.ts)
+
+network_queue is the model-facing consumer of the instance network queue service (`ctx.networkQueue`, mounted by `@deepseek-ai/dsh-network-queue`): create, close, publish, readInbox, ack, and audit each run one call of the service, and a refusal of the network is reported as it stands. The service's link-side, subscription, and pull operations are not model-facing; a composition that mounts no service registers the tool all the same, and every call then answers an error naming the missing service.
+
+<a id="deepseek-aidsh-tool-network-transfer"></a>
+
+## `@deepseek-ai/dsh-tool-network-transfer`
+
+### `network_transfer`
+
+Move one file between two instances of this instance's network, or follow, end, or re-authorize a transfer already requested. Each call submits one operation of this home's transfer service and reports what the network decided: every permit is the root's, and a refusal is reported as it stands.
+
+- `request`: ask for one transfer as its coordinator, the instance that stands nearest above both ends, an end itself included (`sourceId`, `exportCollection`, `exportPath`, `destId`, `importCollection`, `name`). The source pins the file, the destination reserves the name, and the call returns once both ends authorized; the bytes then copy in the background.
+- `status`: read one transfer (`transferId`): its state, the bytes the destination holds, why a copy waits, or why it ended.
+- `cancel`: end one live transfer from any party (`transferId`); a transfer that already ended answers its recorded outcome and deletes nothing.
+- `withdraw`: end one transfer as its coordinator after an admission was withdrawn (`transferId`).
+- `reauthorize`: as the coordinator, issue a fresh ticket for a transfer whose copy waits on an expired one (`transferId`); a transfer that already ended answers its record unchanged.
+
+A transfer stands in `authorized` (waiting, or ready to copy), `copying`, or one of the terminal `committed`, `cancelled`, and `failed`. Failures name the closed network reason (for example DENIED, NOT_FOUND, DEST_EXISTS, NO_SPACE, AUTHORITY_UNAVAILABLE) with a short detail.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "operation": {
+      "type": "string",
+      "description": "The transfer operation to submit.",
+      "enum": [
+        "request",
+        "status",
+        "cancel",
+        "withdraw",
+        "reauthorize"
+      ]
+    },
+    "transferId": {
+      "type": "string",
+      "description": "status, cancel, withdraw, or reauthorize: the transfer, by the id request answered."
+    },
+    "sourceId": {
+      "type": "string",
+      "description": "request: the instance that holds the file. This instance coordinates only where it is the nearest common ancestor of the two ends, an end included."
+    },
+    "exportCollection": {
+      "type": "string",
+      "description": "request: the controlled collection the source serves the file from."
+    },
+    "exportPath": {
+      "type": "string",
+      "description": "request: the file inside that collection, as a path relative to the root of the collection."
+    },
+    "destId": {
+      "type": "string",
+      "description": "request: the instance that receives the file."
+    },
+    "importCollection": {
+      "type": "string",
+      "description": "request: the controlled collection the destination imports into."
+    },
+    "name": {
+      "type": "string",
+      "description": "request: the file name the object is published under at the destination: one name without separators."
+    }
+  },
+  "required": [
+    "operation"
+  ]
+}
+```
+
+Source: [`packages/network/tool-network-transfer/src/index.ts`](../packages/network/tool-network-transfer/src/index.ts)
+
+network_transfer is the model-facing consumer of the instance network transfer service (`ctx.networkTransfer`, mounted by `@deepseek-ai/dsh-network-transfer`): request, status, cancel, withdraw, and reauthorize name a transfer by the id its request answered, and the coordinator's ticket never reaches the model. A composition that mounts no service registers the tool all the same, and every call then answers a tool error naming the missing service.
 
 <a id="deepseek-aidsh-tool-peer"></a>
 

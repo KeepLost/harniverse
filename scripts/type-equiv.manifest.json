@@ -2698,6 +2698,31 @@
     },
     {
       "doc": "docs/subsystems/network.md",
+      "symbol": "EntryRequest",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "EntryRecord",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "EntryGapCause",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "EntryGap",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "EntryLogPage",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
       "symbol": "NetworkRefusal",
       "source": "packages/network/network-authority/src/types.ts"
     },

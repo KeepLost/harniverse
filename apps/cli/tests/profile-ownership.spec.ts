@@ -123,6 +123,19 @@ it('runs the real chat composition beside an exclusive home owner', async () => 
   }
 }, 25_000)
 
+it('runs the real network composition under the exclusive home lease', async () => {
+  root = await mkdtemp(join(tmpdir(), 'dsh-network-lease-'))
+  const home = join(root, 'home')
+  const status = await invoke(home, ['network', 'status'])
+  expect(status.exitCode, status.stderr).toBe(0)
+  expect(status.stderr).toBe('')
+  expect(JSON.parse(status.stdout)).toEqual({ mode: 'none', revision: 0, offlineLeaseMaxMs: 0, acks: [] })
+  const topology = await invoke(home, ['network', 'topology'])
+  expect(topology.exitCode).toBe(1)
+  expect(topology.stderr).toContain('dsh network: this home is bound to no network')
+  expect(topology.stdout).toBe('')
+}, 45_000)
+
 it.each(Object.keys(PROFILE_TEMPLATES))('loads the shipped %s profile from this installation', async (profile) => {
   root = await mkdtemp(join(tmpdir(), 'dsh-shipped-profile-'))
   const loaded = loadProfile('t', profile, INSTALL_ANCHOR, root, { readOnly: true, userLayer: false })
@@ -171,7 +184,7 @@ it('runs the real peer composition beside an exclusive home owner', async () => 
   }
 }, 45_000)
 
-it.each(['web', 'headless'])('refuses a second %s before profile writes', async (profile) => {
+it.each(['web', 'headless', 'network'])('refuses a second %s before profile writes', async (profile) => {
   root = await mkdtemp(join(tmpdir(), 'dsh-profile-refused-'))
   const home = join(root, 'home')
   const owner = await acquireHomeOwnership(home)

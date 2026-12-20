@@ -14,7 +14,7 @@
 | `dsh plugin --profile <name> <pnpm args>` | 通过在 profile 目录中转发给 pnpm 来管理该 profile 的插件。 |
 | `dsh host-slot <operation>` | 为命令运行所在的账号执行一次宿主账号准入调用；请求是 stdin 上的一个 JSON 文档。 |
 
-运行命令时所在的目录将作为默认 workspace 根目录。`web`、`headless`、`auth`、`chat` 和 `peer` profile 在首次使用时会从随附模板自动初始化；其他任何 profile 都必须通过 `dsh plugin` 创建。
+运行命令时所在的目录将作为默认 workspace 根目录。`web`、`headless`、`auth`、`chat`、`peer` 和 `network` profile 在首次使用时会从随附模板自动初始化；其他任何 profile 都必须通过 `dsh plugin` 创建。
 
 ## 应用参数
 

@@ -14,7 +14,7 @@ The `dsh` command is the product launcher for profiles: ordered stacks of plugin
 | `dsh plugin --profile <name> <pnpm args>` | Manage a profile's plugins by forwarding to pnpm in the profile directory. |
 | `dsh host-slot <operation>` | Perform one host account admission call for the account the command runs under; the request is one JSON document on stdin. |
 
-The invoking directory is the default workspace root. The `web`, `headless`, `auth`, `chat`, and `peer` profiles auto-initialize on first use from shipped templates; any other profile must be created through `dsh plugin`.
+The invoking directory is the default workspace root. The `web`, `headless`, `auth`, `chat`, `peer`, and `network` profiles auto-initialize on first use from shipped templates; any other profile must be created through `dsh plugin`.
 
 ## App arguments
 

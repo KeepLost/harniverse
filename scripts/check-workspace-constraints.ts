@@ -145,6 +145,7 @@ const packageFileExtras: Readonly<Record<string, readonly string[]>> = {
   '@deepseek-ai/dsh-auth-app': ['cordis.patch.yml'],
   '@deepseek-ai/dsh-peer-app': ['cordis.patch.yml'],
   '@deepseek-ai/dsh-chat-app': ['cordis.patch.yml'],
+  '@deepseek-ai/dsh-network-app': ['cordis.patch.yml'],
   // The invariant companion shares one bundler chunk with the entry; Node must resolve it.
   '@deepseek-ai/dsh-chat-adapter': ['lib/key-*.js'],
   '@deepseek-ai/dsh-chat-harniverse-client': ['lib/endpoints-*.js'],

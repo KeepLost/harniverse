@@ -2358,6 +2358,58 @@ export type Config = Readonly<Record<string, never>>
 
 Source: [`packages/core/model-policy-fallback/src/index.ts:17`](../packages/core/model-policy-fallback/src/index.ts)
 
+<a id="deepseek-aidsh-network-app"></a>
+
+## `@deepseek-ai/dsh-network-app`
+
+Requires: `networkStartup` · `networkAuthority`
+
+```ts config-catalog
+/** Runner configuration: the parsed invocation, bridged from the startup service. */
+export type Config = NetworkStartupValues
+
+/** One parsed `dsh network` invocation. */
+export interface NetworkStartupValues {
+  /** Selected operation; a bare `dsh network` reports the status. */
+  operation: NetworkOperation
+  /** Bare origin nodes reach this root's governance API on; `create` only. */
+  controlOrigin?: string
+  /** Host admission services whose reservations the root honors; `create` only. */
+  hosts?: HostValues[]
+  /** The network that takes this home's tree over; `hand-over` only. */
+  networkId?: string
+  /** The root of the taking network; `hand-over` only. */
+  rootId?: string
+  /** The taking root's pinned key; `hand-over` only. */
+  rootKey?: string
+  /** How long the handover's consent stays redeemable, in milliseconds; `hand-over` only. */
+  ttlMs?: number
+  /** Unix milliseconds the period of `entries` opens at; the beginning of the log when absent. */
+  from?: number
+  /** Unix milliseconds the period of `entries` closes at, included; the current time when absent. */
+  to?: number
+  /** The business address `endpoint register` or `endpoint release` names. */
+  endpointId?: string
+  /** The registered node that serves the endpoint; `endpoint register` only. */
+  instanceId?: string
+  /** Why the endpoint is released; `endpoint release` only. */
+  reason?: string
+}
+
+/** What one `dsh network` invocation does. */
+export type NetworkOperation = 'status' | 'create' | 'topology' | 'hand-over' | 'resolve' | 'follow' | 'entries' | 'endpoint.register' | 'endpoint.release'
+
+/** One host admission service the root honors, as `--host <account>=<key>` names it. */
+export interface HostValues {
+  /** Kernel account of the host admission service. */
+  readonly hostAccountId: string
+  /** Base64url DER SubjectPublicKeyInfo of the service's P-256 key. */
+  readonly hostKey: string
+}
+```
+
+Source: [`packages/bundle/network-app/src/index.ts:32`](../packages/bundle/network-app/src/index.ts)
+
 <a id="deepseek-aidsh-network-authority"></a>
 
 ## `@deepseek-ai/dsh-network-authority`
@@ -2386,7 +2438,7 @@ export interface NetworkAuthorityConfig {
 }
 ```
 
-Source: [`packages/network/network-authority/src/types.ts:23`](../packages/network/network-authority/src/types.ts)
+Source: [`packages/network/network-authority/src/types.ts:34`](../packages/network/network-authority/src/types.ts)
 
 <a id="deepseek-aidsh-network-gate"></a>
 
@@ -2435,6 +2487,54 @@ export interface NetworkProxySettings {
 ```
 
 Source: [`packages/host/network-proxy/src/index.ts:36`](../packages/host/network-proxy/src/index.ts)
+
+<a id="deepseek-aidsh-network-queue"></a>
+
+## `@deepseek-ai/dsh-network-queue`
+
+Requires: `storageDomain`
+
+```ts config-catalog
+/** Configuration of the network queue. */
+export interface NetworkQueueConfig {
+  /** The delivery window a queue gets when `createQueue` names none; `86400000` by default. */
+  readonly defaultDeliverMs?: number
+  /** How long the broker keeps a message after it was accepted, in milliseconds; absent keeps messages forever. */
+  readonly retentionMs?: number
+  /** The total UTF-8 size of the message bodies the broker keeps; `268435456` by default. Publishing beyond it is refused. */
+  readonly diskBudgetBytes?: number
+  /** How often pending deliveries are retried, in milliseconds; `5000` by default, `0` disables the timer. */
+  readonly deliverIntervalMs?: number
+}
+```
+
+Source: [`packages/network/network-queue/src/types.ts:265`](../packages/network/network-queue/src/types.ts)
+
+<a id="deepseek-aidsh-network-transfer"></a>
+
+## `@deepseek-ai/dsh-network-transfer`
+
+Requires: `storageDomain`
+
+```ts config-catalog
+/** Configuration of the network transfer. */
+export interface NetworkTransferConfig {
+  /** Harness home holding the staging root and, for a coordinator, the identity key; absent means standard `DSH_HOME` resolution. */
+  readonly dshHome?: string
+  /** Named controlled collections and their absolute directory roots; both exports and imports are addressed by name. Defaults to none. */
+  readonly collections?: Record<string, string>
+  /** The chunk grid in bytes; `4194304` by default and at most. */
+  readonly chunkBytes?: number
+  /** How long a ticket stays valid, in milliseconds; `600000` by default. */
+  readonly ticketTtlMs?: number
+  /** How long an unfinished staging survives, in milliseconds; `86400000` by default. */
+  readonly stagingTtlMs?: number
+  /** Where the destination stages its copies; `<dshHome>/network-transfer` by default. */
+  readonly stagingRoot?: string
+}
+```
+
+Source: [`packages/network/network-transfer/src/types.ts:228`](../packages/network/network-transfer/src/types.ts)
 
 <a id="deepseek-aidsh-notification-http"></a>
 
@@ -4364,6 +4464,58 @@ export interface Config {
 ```
 
 Source: [`packages/lsp/tool-lsp/src/index.ts:58`](../packages/lsp/tool-lsp/src/index.ts)
+
+<a id="deepseek-aidsh-tool-network"></a>
+
+## `@deepseek-ai/dsh-tool-network`
+
+Requires: `tools` · `systemPrompt`
+
+```ts config-catalog
+/** Network tools configuration. */
+export interface Config {
+  /** The model-facing name of the topology tool (default `network_topology`). */
+  topologyToolName?: string
+  /** The model-facing name of the relation tool (default `network_relation`). */
+  relationToolName?: string
+  /** Most nodes one topology reading lists; a larger tree is cut with a notice (default 200). */
+  maxTopologyNodes?: number
+}
+```
+
+Source: [`packages/network/tool-network/src/index.ts:49`](../packages/network/tool-network/src/index.ts)
+
+<a id="deepseek-aidsh-tool-network-queue"></a>
+
+## `@deepseek-ai/dsh-tool-network-queue`
+
+Requires: `tools` · `systemPrompt`
+
+```ts config-catalog
+/** Network queue tool configuration. */
+export interface Config {
+  /** The model-facing name of the queue tool (default `network_queue`). */
+  toolName?: string
+}
+```
+
+Source: [`packages/network/tool-network-queue/src/index.ts:41`](../packages/network/tool-network-queue/src/index.ts)
+
+<a id="deepseek-aidsh-tool-network-transfer"></a>
+
+## `@deepseek-ai/dsh-tool-network-transfer`
+
+Requires: `tools` · `systemPrompt`
+
+```ts config-catalog
+/** Tool configuration. */
+export interface Config {
+  /** The model-facing name of the transfer tool (default `network_transfer`). */
+  toolName?: string
+}
+```
+
+Source: [`packages/network/tool-network-transfer/src/index.ts:35`](../packages/network/tool-network-transfer/src/index.ts)
 
 <a id="deepseek-aidsh-tool-peer"></a>
 

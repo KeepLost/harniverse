@@ -112,6 +112,11 @@ interface EdgeEvidence {
   readonly kind: 'birth' | 'consent'
   readonly revision: number
   readonly signatures: readonly string[]
+  /**
+   * The network and revision this edge was first committed in, when that was another network: an edge a subtree
+   * merge or a split carried in keeps its birth or consent evidence and names where it came from.
+   */
+  readonly origin?: { readonly networkId: NetworkId; readonly revision: number }
 }
 ```
 
@@ -163,6 +168,7 @@ type NetworkAction =
   | 'rest.call'
   | 'file.export'
   | 'file.import'
+  | 'queue.create'
 ```
 
 ```ts type-equiv
@@ -275,6 +281,8 @@ interface Initiation {
   readonly entry: 'session' | 'caller'
   /** `session`: the run's session and the log position at signing; a reader reconstructs the run's inputs from there. */
   readonly session?: { readonly id: string; readonly seq: number }
+  /** `caller`: the principal its entry boundary authenticated and how; absent where none is known but the signing instance itself. */
+  readonly caller?: CallerEntry
 }
 ```
 
@@ -362,6 +370,80 @@ type NetworkOperation =
     readonly consent: LinkConsent
   }
   | { readonly type: 'peer.close'; readonly linkId: NetworkPeerLinkId; readonly reason: string }
+  | {
+    readonly type: 'endpoint.register'
+    /** Normalized origin this node serves business routes on, or `instance:<uuid>` for a runtime outside the network. */
+    readonly endpointId: string
+    /** The node that owns the endpoint; absent names the actor. */
+    readonly ownerId?: NetworkNodeId
+    /** The registered node that serves an origin endpoint; absent names the owner. */
+    readonly instanceId?: NetworkNodeId
+  }
+  | { readonly type: 'endpoint.release'; readonly endpointId: string; readonly reason: string }
+  | {
+    /**
+       * Join a whole tree: `child` is the root of another network and `snapshot` is that tree as its root signed it
+       * over. Every member is registered here with fresh admissions, and the old domain is told to freeze.
+       */
+    readonly type: 'subtree.join'
+    readonly edgeId: NetworkEdgeId
+    readonly admissionId: NetworkAdmissionId
+    readonly parent: NetworkNodeId
+    readonly child: NetworkNodeId
+    readonly childKey: string
+    readonly hostAccountId: HostAccountId
+    readonly basis: RuleBasis
+    /** The joining root's signature over {@link subtreeHandoverMessage}: its consent to hand its whole tree over. */
+    readonly consent: ApprovalProof
+    readonly approvals: readonly ApprovalProof[]
+    readonly freeExceptions: readonly AccountException[]
+    readonly snapshot: SubtreeSnapshot
+  }
+  | {
+    /** Freeze this network around one pending merge; only the root signs it, and nothing else commits until it ends. */
+    readonly type: 'subtree.freeze'
+    /** The operation id the joining parent will commit in the target network. */
+    readonly opId: NetworkOpId
+    readonly target: { readonly networkId: NetworkId; readonly rootId: NetworkNodeId; readonly rootKey: string }
+    /** Digest of this root's whole tree at the freeze; the target must commit exactly that snapshot. */
+    readonly digest: string
+  }
+  | {
+    /** Record that the target network committed the merge; the root verifies the target's signed record. */
+    readonly type: 'subtree.succeed'
+    readonly record: SignedDecision
+  }
+  | {
+    /** Unfreeze after the target network sealed the merge's operation id without committing it. */
+    readonly type: 'subtree.restore'
+    readonly termination: SignedDecision
+  }
+  | {
+    /** Register one queue this node keeps as a subtree broker; the root's registry is what audit and publish resolve. */
+    readonly type: 'queue.register'
+    readonly queueId: string
+    readonly basis: RuleBasis
+    readonly approvals: readonly ApprovalProof[]
+  }
+  | {
+    /** Close one registered queue: publishing stops, the audit log stays. The root names the broker it closes. */
+    readonly type: 'queue.close'
+    readonly queueId: string
+    /** The broker whose queue closes; absent names the actor. */
+    readonly brokerId?: NetworkNodeId
+    readonly reason: string
+  }
+  | {
+    /**
+       * The first command of a network a split created: the new root adopts the subtree the old root's signed
+       * decision cut loose under it, with fresh admissions.
+       */
+    readonly type: 'subtree.adopt'
+    /** The old root's signed decision that carries the split. */
+    readonly record: SignedDecision
+    /** The network the subtree came from and the root whose signature the record must carry. */
+    readonly predecessor: { readonly networkId: NetworkId; readonly rootId: NetworkNodeId; readonly rootKey: string }
+  }
 ```
 
 ```ts type-equiv
@@ -446,7 +528,7 @@ type CanonicalValue =
 
 Every applied command appends exactly one decision. The history is the only authority: nodes, edges, admissions, and rules are projections of it, and a projection is rebuilt by folding the decisions in order.
 
-`NetworkDecision.committedAt` is the root's clock when the decision committed. It is a fact for audit; `revision` alone orders the history. The decision also copies the `initiation` of the command it committed.
+`NetworkDecision.committedAt` is the root's clock when the decision committed. It is a fact for audit; `revision` alone orders the history. The decision also copies the `initiation` of the command it committed. A `caller` entry may carry a `CallerEntry`: `principal`, the authenticated principal its entry boundary named, and `auth`, how it was authenticated, such as `home-lease` for a process holding the home's lease. Both are bounded names of visible ASCII, and a `caller` on a `session` entry is `INVALID_COMMAND`. The signing instance records a local entry's command in its entry log before it signs the command, and refuses one the log cannot hold with `ENTRY_LOG_UNAVAILABLE`.
 
 An `admission.opened` delta records the free instances the decision kept running and, for a birth, the reservation id and host generation of the reservation the birth was committed against. A `host.bind` decision stores its `HostBinding` in a `host.bound` delta; an `op.aborted` delta names the sealed operation id and changes no projection.
 
@@ -480,7 +562,13 @@ type DecisionDelta =
   }
   | { readonly kind: 'rule.issued'; readonly rule: NetworkRule }
   | { readonly kind: 'rule.revoked'; readonly rule: NetworkRule }
-  | { readonly kind: 'edge.ended'; readonly edge: ParentEdge; readonly admissions: readonly Admission[] }
+  | {
+    readonly kind: 'edge.ended'
+    readonly edge: ParentEdge
+    readonly admissions: readonly Admission[]
+    /** Surviving nodes under the detached child that become roots of their own networks. */
+    readonly splits?: readonly SubtreeSplit[]
+  }
   | { readonly kind: 'host.bound'; readonly host: HostBinding }
   /** The record that seals one operation id: nothing may commit under it afterwards. */
   | { readonly kind: 'op.aborted'; readonly opId: NetworkOpId }
@@ -489,7 +577,37 @@ type DecisionDelta =
     readonly nodes: readonly NetworkNode[]
     readonly edges: readonly ParentEdge[]
     readonly admissions: readonly Admission[]
+    /** Surviving nodes with children that become roots of their own networks. */
+    readonly splits?: readonly SubtreeSplit[]
   }
+  | { readonly kind: 'endpoint.registered'; readonly endpoint: NetworkEndpoint }
+  | { readonly kind: 'endpoint.released'; readonly endpoint: NetworkEndpoint }
+  | {
+    readonly kind: 'subtree.joined'
+    /** The joined edge from the new parent to the old root. */
+    readonly edge: ParentEdge
+    readonly admission: Admission
+    /** Every node of the old tree, the old root included. */
+    readonly nodes: readonly NetworkNode[]
+    /** Every edge inside the old tree, carried over with its original evidence. */
+    readonly edges: readonly ParentEdge[]
+    /** Fresh admissions of the carried edges; nothing the old root issued carries over. */
+    readonly admissions: readonly Admission[]
+    /** The network the tree came from, the digest both roots signed, and the joining root's consent. */
+    readonly source: { readonly networkId: NetworkId; readonly digest: string; readonly consent: string }
+  }
+  | {
+    readonly kind: 'subtree.adopted'
+    readonly nodes: readonly NetworkNode[]
+    readonly edges: readonly ParentEdge[]
+    readonly admissions: readonly Admission[]
+    readonly source: SubtreeSource
+  }
+  | { readonly kind: 'subtree.frozen'; readonly successor: NetworkSuccessor }
+  | { readonly kind: 'subtree.succeeded'; readonly successor: NetworkSuccessor; readonly record: SignedDecision }
+  | { readonly kind: 'subtree.restored'; readonly successor: NetworkSuccessor; readonly termination: SignedDecision }
+  | { readonly kind: 'queue.registered'; readonly registration: NetworkQueueRegistration }
+  | { readonly kind: 'queue.closed'; readonly registration: NetworkQueueRegistration }
   | { readonly kind: 'peerLink.opened'; readonly link: NetworkPeerLink }
   | { readonly kind: 'peerLink.closed'; readonly link: NetworkPeerLink }
 ```
@@ -535,6 +653,12 @@ interface NetworkState {
   readonly hosts: readonly HostBinding[]
   /** Bilateral peer links between registered nodes; a projection of the decisions that opened and closed them. */
   readonly peerLinks: readonly NetworkPeerLink[]
+  /** Business addresses nodes registered; released ones keep their record and carry no traffic. */
+  readonly endpoints: readonly NetworkEndpoint[]
+  /** Queues subtree brokers keep, as they registered them at the root. */
+  readonly registrations: readonly NetworkQueueRegistration[]
+  /** Set while this domain is frozen for, or handed over to, another network; nothing here signs business then. */
+  readonly successor?: NetworkSuccessor
   readonly decisions: readonly NetworkDecision[]
   /**
    * The highest revision this holder has accounted for, visible or not. A root holds every decision, so it is the last
@@ -577,6 +701,18 @@ type NetworkErrorReason =
   | 'STATE_CORRUPT'
   | 'AUTHORITY_UNAVAILABLE'
   | 'OUTCOME_UNKNOWN'
+  | 'NETWORK_FROZEN'
+  | 'BROKER_UNAVAILABLE'
+  | 'BROKER_FULL'
+  | 'RETENTION_GAP'
+  | 'NO_COMMON_AUTHORITY'
+  | 'DEST_EXISTS'
+  | 'SOURCE_CHANGED'
+  | 'DIGEST_MISMATCH'
+  | 'NO_SPACE'
+  | 'DIRECT_PATH_UNAVAILABLE'
+  /** The entry log could not hold a local entry's command durably; nothing was signed for it. */
+  | 'ENTRY_LOG_UNAVAILABLE'
 ```
 
 ```ts type-equiv
@@ -637,7 +773,7 @@ type AuthorizationVerdict =
 
 ## Committed records and read domains
 
-Every applied command is one root-signed `SignedDecision`; nodes, edges, admissions, and rules are folded back from these records alone, and host bindings from them and the keys registered at creation. A reader proves its identity with a `NetworkReadProof` over its exact request and sees only its ancestor path, its own subtree, and the decisions that touch them; a `host.bound` or `op.aborted` decision reaches its recipients alone. A data operation needs a `NetworkPermit` from the root, which is bound to one request and expires within five seconds, or a `NetworkLease` for a configured offline term.
+Every applied command is one root-signed `SignedDecision`; nodes, edges, admissions, and rules are folded back from these records alone, and host bindings from them and the keys registered at creation. A reader proves its identity with a `NetworkReadProof` over its exact request and sees only its ancestor path, its own subtree, and the decisions that touch them; a `host.bound` or `op.aborted` decision, and the `subtree.frozen`, `subtree.succeeded`, and `subtree.restored` phases of a merge, reach their recipients alone. A data operation needs a `NetworkPermit` from the root, which is bound to one request and expires within five seconds, or a `NetworkLease` for a configured offline term.
 
 ```ts type-equiv
 /** One committed decision as the root stores and publishes it; a node verifies the signature before folding. */
@@ -666,6 +802,10 @@ interface TopologyView {
   readonly rules: readonly NetworkRule[]
   /** Peer links with an endpoint among the visible nodes. */
   readonly peerLinks: readonly NetworkPeerLink[]
+  /** Every active business address of the network: routing clues any node may read. */
+  readonly endpoints: readonly NetworkEndpoint[]
+  /** Every open queue registration of the network. */
+  readonly registrations: readonly NetworkQueueRegistration[]
 }
 ```
 
@@ -795,15 +935,15 @@ interface LeaseClock {
 
 A birth and a join each commit in two places: the account's host admission service holds the slot while the root commits the decision, and the host honors only the root-signed record. [dsh-network-governance](../../packages/network/network-governance/README.md) holds both sequences as pure functions over injected ports, `RootPort` for the root and `SlotPort` for the account's host service, so the same order serves an in-process authority and a host reached through a carrier.
 
-`enrollBirth` signs the `child.create` command first, so a key that cannot sign holds no slot; the host then `reserve`s the account's slot and answers a ticket binding the command's digest; the root then commits `child.create` against that ticket; the host then `activate`s the slot only against the root-signed record.
+`enrollBirth` hands the `child.create` command to the plan's `record` hook when the plan carries one, so a local entry's command is recorded before anything is signed for it, and signs the command next, so a key that cannot sign holds no slot; the host then `reserve`s the account's slot and answers a ticket binding the command's digest; the root then commits `child.create` against that ticket; the host then `activate`s the slot only against the root-signed record. A rejected `record` ends the sequence before the reservation: nothing is signed and no slot is held.
 
 The birth's recovery follows what the root did. A transport failure of the submission is settled by the root's record of the operation id: a record continues to the activation, and no record answers `unknown` and releases nothing. `STALE_REVISION` releases the reservation and seals nothing. Any other refusal seals the operation id first and releases the reservation afterwards. A committed birth whose activation the host refused is answered as `committed` for the caller to finish.
 
-`enrollJoin` signs first as well; the host then `prepareJoin`s and governs the account from that step on; the root then commits `child.join`; the host then `confirmJoin`s the placed slot only against the root-signed record. The placed slot remembers the operation id it waits on.
+`enrollJoin` takes the same two steps first, the `record` hook and the signature; the host then `prepareJoin`s and governs the account from that step on; the root then commits `child.join`; the host then `confirmJoin`s the placed slot only against the root-signed record. The placed slot remembers the operation id it waits on.
 
 Every refusal of a join seals the operation id under the same actor first and then hands the sealed record to the host's `release`, both steps best effort, so the account stops being governed with nowhere to belong; only the `refused` answer reports whether the host took the release. An unknown outcome leaves the slot placed. A committed join whose confirmation the host refused is answered as `committed`.
 
-`BirthResult` and `JoinResult` name these outcomes. A rejected `reserve`, `prepareJoin`, `sign`, or `abort` call, and an `activate` or `confirmJoin` rejection that is not a typed host refusal, reject the sequence with no answer; a typed refusal of the host service is a `SlotRefusal`.
+`BirthResult` and `JoinResult` name these outcomes. A rejected `record`, `reserve`, `prepareJoin`, `sign`, or `abort` call, and an `activate` or `confirmJoin` rejection that is not a typed host refusal, reject the sequence with no answer; a typed refusal of the host service is a `SlotRefusal`.
 
 `RemoteHosts.createChild(id, input)` in [dsh-remote-hosts](../../packages/ssh/remote-hosts/README.md#birthing-a-child-under-a-remote-account) is the explicit birth path, and an upgrade, a `connect`, and a Grant bootstrap never create an edge: this home must be the root of its network, the connected host's SSH login must be the target account, and the result is the birth outcome beside the minted `opId`. SSH is only the carrier; the slot port runs `dsh host-slot <operation>` on the host under that account, the one account able to enter its socket directory, as [`dsh`](../../apps/cli/README.md#host-account-admission) documents.
 
@@ -885,6 +1025,11 @@ interface EnrollmentPlan {
    * never read from the wire.
    */
   readonly initiation: Initiation
+  /**
+   * Called with the derived operation before the command is signed; a rejection ends the sequence before any slot is
+   * held.
+   */
+  readonly record?: (operation: NetworkOperation, opId: NetworkOpId) => Promise<void>
   /** Signs one message with the identity key of the node that authors the command. */
   readonly sign: (message: string) => Promise<string>
 }
@@ -973,6 +1118,10 @@ The `networkAuthority` service commits commands durably before it answers them, 
 
 `network.create` is the owner's act behind the `harniverse.administer` capability: it registers this home as the root of a new network, idempotent once done, and takes a `NetworkCreateRequest`, whose `hosts` are the host admission services whose reservation tickets the root honors from the first decision on.
 
+An operator drives the authority from the command line with `dsh network status|create|topology|hand-over|resolve|follow|entries|endpoint ...`, the `network` profile of [dsh-network-app](../../packages/bundle/network-app/README.md): a one-shot maintenance bundle that takes the home's exclusive lease, composes the authority over the same storage records the web composition serves, prints one JSON document per operation, and exits. Every command it asks the authority to sign is a local entry outside any agent run, recorded in the home's entry log before it is signed under the kernel account the process runs as and the lease the profile holds.
+
+The entry log is the record of every command a local entry outside any agent run asked this home to sign: the time, the network, the principal and how it was authenticated, the operation id, and what was asked for. An append that cannot land refuses the command with `ENTRY_LOG_UNAVAILABLE` and nothing is signed for it, while a command from an agent run commits as before. `recordEntry(operation, initiation, opId)` writes that record for a sequence that signs outside `command`, as a birth through `enrollBirth` does: the same record for a `caller` entry, the same refusal when it cannot land, and nothing for a `session` entry. `entries(from, to)` reads one period of the log and answers the entries that landed beside every gap that overlaps it: a window of failed appends, still open until the marker that closes it can be persisted; records the medium lost or holds unreadably; or a log that could not be read at all. The log loads as the medium holds it, so a damaged record is reported as a gap and never passes as an entry, and an empty page means only that nothing happened in the period. The [authority's README](../../packages/network/network-authority/README.md#the-entry-log) holds the record shapes and the semantics of the positions a failed append consumes.
+
 A start the host admission service admits as `managed` is the governed instance of its OS account. The boot publishes `networkHost` with `launch: 'managed'` and the slot the start was admitted against; the authority then binds the home as a node of the slot's network when it mounts with no record. The launcher layers the governance rows and the storage rows the authority injects (`composeGovernance` in [dsh-app-boot](../../packages/boot/app-boot/README.md)), `assertGovernanceComposed` refuses a governed start whose `network-authority` row is absent or disabled, and [dsh-remote-runtime](../../packages/ssh/remote-runtime/README.md#managed-service) runs as a managed service: no ownerless watchdog, unlocked from `DSH_REMOTE_LOCAL_KEY_FILE`, and locked under `LOCAL_CREDENTIALS_LOCKED` when it cannot.
 
 ```ts type-equiv
@@ -989,6 +1138,76 @@ interface AckRecord {
 interface RecoveryState {
   readonly reason: 'STATE_CORRUPT' | 'WATERMARK_BEHIND'
   readonly detail: string
+}
+```
+
+```ts type-equiv
+/** What one local entry asked for: the type of the operation and the key ids it names; never a proof, a key, or a snapshot. */
+interface EntryRequest {
+  /** The type of the operation the entry asked this home to sign. */
+  readonly type: NetworkOperationName
+  /** Each member of that operation whose name ends in `Id`, with `parent` and `child`, by member name. */
+  readonly ids: { readonly [name: string]: string }
+}
+```
+
+```ts type-equiv
+/** One command a local entry outside any agent run asked this home to sign, as the entry log holds it. */
+interface EntryRecord {
+  readonly kind: 'entry'
+  /** One-based position in the log; every append consumes one, whether or not it landed. */
+  readonly seq: number
+  /** Unix milliseconds by this home's clock when the entry reached the signing instance. */
+  readonly at: number
+  /** The network the request named. */
+  readonly networkId: NetworkId
+  /** The authenticated principal behind the entry; this home's own identity where the entry boundary named none. */
+  readonly principal: string
+  /** How that principal was authenticated, as the entry boundary named it. */
+  readonly auth: string
+  /** The operation id the request was signed under; a refused request names one that no decision carries. */
+  readonly opId: NetworkOpId
+  /** What was requested. */
+  readonly request: EntryRequest
+}
+```
+
+```ts type-equiv
+/** Why one period of the entry log accounts for nothing. */
+type EntryGapCause =
+  /** Appends failed throughout the period: the medium was full or damaged. */
+  | 'append-failed'
+  /** Records of the period are missing from the log or cannot be read. */
+  | 'damaged'
+  /** The log itself could not be read when it was asked for. */
+  | 'unreadable'
+```
+
+```ts type-equiv
+/** A period the entry log cannot account for; a read names every such period beside the entries it holds. */
+interface EntryGap {
+  /** Unix milliseconds the period opens at. */
+  readonly from: number
+  /** Unix milliseconds the period closes at; the time of the read while its cause still holds. */
+  readonly to: number
+  /** Why the period accounts for nothing. */
+  readonly cause: EntryGapCause
+  /** Short non-secret context. */
+  readonly detail: string
+}
+```
+
+```ts type-equiv
+/** One period of the entry log, both ends included: the entries that landed inside it, and every gap that overlaps it. */
+interface EntryLogPage {
+  /** Unix milliseconds the period opens at. */
+  readonly from: number
+  /** Unix milliseconds the period closes at, included. */
+  readonly to: number
+  /** The entries that landed inside the period, earliest first. */
+  readonly entries: readonly EntryRecord[]
+  /** Every gap overlapping the period, earliest first. */
+  readonly gaps: readonly EntryGap[]
 }
 ```
 
@@ -1095,6 +1314,8 @@ interface AuthorityStatus {
   readonly rootId?: NetworkNodeId
   /** The origin nodes reach the network's root on: a root's configured control origin, a node's own control channel. */
   readonly controlOrigin?: string
+  /** Set while this network is frozen for a merge or has been handed over to another network. */
+  readonly successor?: NetworkSuccessor
   /** Base64url DER SubjectPublicKeyInfo of the network's root: a root's own key, the key a node pins. */
   readonly rootKey?: string
   readonly revision: number
@@ -1190,6 +1411,9 @@ type LeaseAnswer = { readonly lease: NetworkLease } | { readonly rejection: Netw
 
 The root port is what a submission rides: the root's own committer at a root, the control link on a node. A command a node submits is signed with the node's key, and the initiation it records is taken from the agent run or session that asked.
 
+## Model-facing tools
+
+The model reaches the authority through four tools that own their schemas and rendering only and report the root's refusal as it stands. [dsh-tool-network](../../packages/network/tool-network/README.md) registers `network_topology`, which reads the tree this home's projection holds (the whole tree, or one subtree named by `nodeId`) with the withdrawn relations, registered business addresses, and registered queues, and `network_relation`, which submits one relation operation as this home and reports the root's receipt or refusal. [dsh-tool-network-queue](../../packages/network/tool-network-queue/README.md) registers `network_queue`, which creates or closes a queue this instance brokers, publishes a message, reads the inbox, acknowledges, and audits a range of the log. [dsh-tool-network-transfer](../../packages/network/tool-network-transfer/README.md) registers `network_transfer`, which moves one file between two instances of the network and reads, cancels, withdraws, or re-authorizes the transfer by its id.
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -1206,6 +1430,13 @@ Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnp
 The network authority; one storage domain holds its records and one queue orders every write.
 
 ```ts cordis-catalog
+/**
+ * The committed projections this home holds, for the plugins of the same process that judge network actions here.
+ * A root holds the whole tree; a node holds what its read domain showed it. The value is shared, never a copy: read only.
+ * @returns the committed projections, or `undefined` before the home's store opened.
+ */
+snapshot(): NetworkState | undefined
+
 /**
  * Read the signed record of one committed revision.
  * @param revision - a committed revision.
@@ -1322,6 +1553,84 @@ heldLease(expected: ConsumeExpectation, now: number): NetworkLease | undefined
 async consume<T>(token: unknown, request: ConsumeRequest, run: () => Promise<T>): Promise<T>
 
 /**
+ * Settle what this home owes on its own: a split root commits the adoption it was registered for, a frozen root
+ * reads its host slot for the merge's outcome, and a node whose relation ended leaves, is promoted, or follows.
+ * Called after every mount and on every sync; each step is idempotent and retries what the host has not answered.
+ */
+async settleSelf(): Promise<void>
+
+/**
+ * Apply what this node's projection says about itself: leave when its relation ended, get promoted when a split
+ * names it the root of a new network, or follow its domain once its host slot moved.
+ * A home with no host admission service, or one whose host has not answered yet, stays as it is until the next sync.
+ * @returns whether the home now stands elsewhere than it did.
+ */
+async follow(): Promise<boolean>
+
+/**
+ * Freeze this network around one pending merge and sign the consent the joining parent redeems.
+ * From the freeze on nothing commits here but the merge's end, and no business permit is issued.
+ * @param target - the network that takes this tree over.
+ * @param options - how long the consent stays redeemable; ten minutes by default.
+ * @returns the handover the joining parent builds its merge from.
+ * @throws a `NetworkError` naming a home that is not a root or a root that could not freeze.
+ */
+async handOver( target: { readonly networkId: NetworkId; readonly rootId: NetworkNodeId; readonly rootKey: string }, options: { readonly ttlMs?: number } = {}, ): Promise<SubtreeHandover>
+
+/**
+ * Record that the target network committed the merge, then move this home there once its own slot confirms it.
+ * @param record - the target root's signed `subtree.join` record.
+ * @returns the root's answer to the command.
+ */
+async succeedMerge(record: SignedDecision): Promise<NetworkApplyResult>
+
+/**
+ * Unfreeze after the target network sealed the merge's operation id without committing it.
+ * @param termination - the target root's signed `op.abort` record.
+ * @returns the root's answer to the command.
+ */
+async cancelMerge(termination: SignedDecision): Promise<NetworkApplyResult>
+
+/**
+ * Settle this root's pending merge once more and report how it stands: `moved` or `restored` after a settlement,
+ * `waiting` with the reason while its host admission service holds neither a confirmed slot nor a sealed
+ * termination, and `idle` for a home that is not a frozen root.
+ * @returns how the root stands now.
+ */
+async resolve(): Promise<MergeResolution>
+
+/**
+ * Move the host slots of the members one carried tree names into the network of a new root's record.
+ * @param decision - the old domain's root-signed decision that moved the members.
+ * @param proof - the new root's signed record that admits them.
+ * @param root - the root of the network the members move to.
+ * @param origin - the control origin the moved slots name; defaults to this root's own.
+ * @param connector - how host admission services are reached; defaults to this process's carrier or its own account.
+ * @returns the members whose slots moved.
+ */
+moveMembers( decision: SignedDecision, proof: SignedDecision, root: { readonly id: NetworkNodeId; readonly key: string }, origin?: string, connector?: HostConnector, ): Promise<readonly NetworkNodeId[]>
+
+/**
+ * Merge one whole tree into this network as its joining parent, then tell the old root and move the members this
+ * process can reach.
+ * @param handover - what the old root handed over.
+ * @param options - the old root's account and home, the basis, and the channels to its other places.
+ * @returns how the merge ended.
+ * @throws a `NetworkError` naming an unregistered home or an account no channel reaches.
+ */
+async mergeSubtree(handover: SubtreeHandover, options: MergeOptions): Promise<MergeOutcome>
+
+/**
+ * The business link to one registered instance of this network: the root is reached on its control origin, any
+ * other node on the address it registered. A link enrolls with a proof of this home's key and rides the Grant it got;
+ * it stays open for the process and is built again only when it fails or the instance's address moves.
+ * @param instanceId - the instance to reach.
+ * @returns the link.
+ * @throws a `NetworkError` with `AUTHORITY_UNAVAILABLE` when no registered address reaches that instance or it cannot be enrolled at.
+ */
+async businessLink(instanceId: NetworkNodeId): Promise<NetworkBusinessLink>
+
+/**
  * Bind this home as a node of a network; its tree starts empty and fills through {@link ingest}.
  * The home's existing identity names the node: a managed home never mints one here.
  * A binding with a control origin gives the node its control channel: it enrolls at the root unless a Grant was handed
@@ -1347,12 +1656,39 @@ async ingest(records: readonly SignedDecision[], through?: number): Promise<{ re
  * Submit one operation as this home through {@link rootPort}.
  * The signed command is built here: a fresh operation id, the held revision, this instance as the actor, its network
  * as the audience, and an initiation taken from the process's initiator context at signing unless the caller holds one.
- * A stale revision is answered once: the home syncs and submits a fresh command.
+ * A command from a local entry outside any run is recorded in the entry log before it is signed; one the log cannot
+ * hold is refused with `ENTRY_LOG_UNAVAILABLE` and nothing is signed for it. A command from an agent run needs no
+ * such record. A stale revision is answered once: the home syncs and submits a fresh command.
  * @param operation - the operation to commit.
  * @param initiation - the initiation an in-process caller already holds; absent derives it at signing.
  * @returns the receipt, or the typed refusal.
+ * @throws a `NetworkError` with `ENTRY_LOG_UNAVAILABLE` when the entry log could not hold a local entry's command.
  */
 async command(operation: NetworkOperation, initiation?: Initiation): Promise<NetworkApplyResult>
+
+/**
+ * Record one local entry before the command it asked for is signed, exactly as `command` records its own.
+ * For a sequence that signs outside `command`, as a birth does.
+ * A `caller` entry is recorded with the principal its boundary authenticated and how, or with this home's own
+ * identity where the boundary named none; a `session` entry, a command from an agent run, records nothing.
+ * @param operation - the operation the entry asked this home to sign.
+ * @param initiation - how the command entered this instance, taken at its trusted entry.
+ * @param opId - the operation id the command will carry.
+ * @throws a `NetworkError` with `ENTRY_LOG_UNAVAILABLE` when the record cannot land; nothing is signed for it.
+ * @throws a `NetworkError` with `AUTHORITY_UNAVAILABLE` where a `caller` entry finds no network registered.
+ */
+async recordEntry(operation: NetworkOperation, initiation: Initiation, opId: NetworkOpId): Promise<void>
+
+/**
+ * Read the entry log over one period: every command a local entry outside any agent run asked this home to sign,
+ * each with its time, principal, authentication method, and what it asked for, and every gap that overlaps the period.
+ * A period in which appends failed, records the medium lost or cannot read, and a log that cannot be read at all are
+ * each named as a gap; an empty page means only that nothing happened in the period.
+ * @param from - Unix milliseconds the period opens at; the beginning of the log by default.
+ * @param to - Unix milliseconds the period closes at, included; the current time by default.
+ * @returns the entries that landed inside the period, and the gaps that overlap it.
+ */
+entries(from: number = 0, to: number = this.now()): EntryLogPage
 
 /**
  * The port an enrollment submits to: this root's own committer at a root, the control link on a node.
@@ -1372,7 +1708,7 @@ rootPort(): RootPort
 async sync(): Promise<{ readonly throughRevision: number }>
 ```
 
-Source: [`packages/network/network-authority/src/index.ts:129`](../../packages/network/network-authority/src/index.ts)
+Source: [`packages/network/network-authority/src/index.ts:150`](../../packages/network/network-authority/src/index.ts)
 
 <a id="ctxnetworkhost--networkhostbinding"></a>
 
@@ -1380,7 +1716,7 @@ Source: [`packages/network/network-authority/src/index.ts:129`](../../packages/n
 
 The host's binding of this process: the kernel account it runs under and how the host admitted this start.
 
-Source: [`packages/network/network-authority/src/types.ts:244`](../../packages/network/network-authority/src/types.ts)
+Source: [`packages/network/network-authority/src/types.ts:337`](../../packages/network/network-authority/src/types.ts)
 
 <a id="ctxnetworkhostclient--hostclient"></a>
 
@@ -1404,6 +1740,335 @@ async call(method: HostMethod, params: unknown): Promise<unknown>
 
 Source: [`packages/network/network-host-admission/src/protocol.ts:31`](../../packages/network/network-host-admission/src/protocol.ts)
 
+<a id="ctxnetworklinks--networklinks"></a>
+
+### `ctx.networkLinks` — `NetworkLinks`
+
+How a process reaches other instances of its network.
+
+```ts cordis-catalog
+/**
+ * The link to one registered instance; it enrolls on first use.
+ * @param instanceId - the instance to reach.
+ * @returns the link.
+ * @throws a `NetworkError` with `AUTHORITY_UNAVAILABLE` when no registered endpoint reaches that instance.
+ */
+link(instanceId: NetworkNodeId): Promise<NetworkBusinessLink>
+```
+
+Source: [`packages/network/network-authority/src/business.ts:67`](../../packages/network/network-authority/src/business.ts)
+
+<a id="ctxnetworkqueue--networkqueue"></a>
+
+### `ctx.networkQueue` — `NetworkQueue`
+
+The instance network queue; one storage domain holds its records and one chain orders every write of the broker.
+
+```ts cordis-catalog
+/**
+ * Register one queue this instance brokers.
+ * The root registers on its own basis; any other instance names the rule its registration rests on. The root
+ * issues a `queue.create` permit first, the registration commits through the authority inside its consumption, and
+ * the queue is usable once its local record is durable. A queue this instance already brokers under an open
+ * registration is returned as it is.
+ * @param queueId - the queue's id inside this broker.
+ * @param options - the delivery window and the rule basis.
+ * @returns the registered queue.
+ * @throws a `NetworkError`: `INVALID_COMMAND` for a malformed id or the id of a closed queue, `DENIED` when the
+ *   root refuses the permit or the registration, `AUTHORITY_UNAVAILABLE` where no network is registered.
+ */
+async createQueue(queueId: string, options: QueueCreateOptions = {}): Promise<QueueRef>
+
+/**
+ * Close one queue this instance brokers: its registration closes at the root and publishing to it stops; the log and
+ * every audit record stay. The `queue.close` operation names the queue id alone and the root resolves it under the
+ * signing instance, so only the broker signs it here.
+ * @param queueRef - the queue.
+ * @param reason - why the queue closes; the root records it.
+ * @throws a `NetworkError`: `DENIED` for an instance that is not the queue's broker or for a close the root already
+ *   recorded, `NOT_FOUND` for a queue of another network, or the authority's own refusal of the close.
+ */
+async closeQueue(queueRef: QueueRef, reason: string): Promise<void>
+
+/**
+ * Publish one message as this instance.
+ * The sender is this instance whatever the caller wrote. A local broker commits in-process; a remote broker receives
+ * the envelope under a `queue.publish` permit the root issued for this instance at that broker. Publishing the same
+ * message id with the same content again answers the original offset; with different content it is a conflict.
+ * @param queueRef - the queue.
+ * @param message - the message; the broker sets its deadline from the queue's delivery window when absent.
+ * @returns the offset the message was committed at.
+ * @throws a `NetworkError`: `INVALID_COMMAND` for a malformed message or an envelope past the size bound, `NOT_FOUND`
+ *   for an unregistered queue or target, `DENIED` for a closed queue or a refused permit, `OP_ID_CONFLICT` for a
+ *   message id reused with other content, `BROKER_FULL` past the disk budget, `BROKER_UNAVAILABLE` when a remote
+ *   broker cannot be reached.
+ */
+async publish(queueRef: QueueRef, message: QueuePublishInput): Promise<QueuePublishAnswer>
+
+/**
+ * Subscribe this instance to one queue, durably on this home and at the broker.
+ * The subscription records this instance's admission path as it is now. With a session, a message that lands in the
+ * inbox is also handed to the local session queue.
+ * @param queueRef - the queue.
+ * @param options - the session that receives landed messages.
+ * @throws a `NetworkError`: `INVALID_COMMAND` for a malformed session id, `NOT_FOUND` for an unregistered queue,
+ *   `DENIED` for a closed queue or a refused permit, `BROKER_UNAVAILABLE` when a remote broker cannot be reached.
+ */
+async subscribe(queueRef: QueueRef, options: QueueSubscribeOptions = {}): Promise<void>
+
+/**
+ * End this instance's subscription of one queue, here and at the broker. A queue this instance brokers and is not
+ * subscribed to is left as it is.
+ * @param queueRef - the queue.
+ * @throws a `NetworkError`: `DENIED` for a refused permit, `BROKER_UNAVAILABLE` when a remote broker cannot be reached.
+ */
+async unsubscribe(queueRef: QueueRef): Promise<void>
+
+/**
+ * Read this instance's inbox in arrival order. Reading marks nothing: an entry stays as it landed until retention
+ * removes it. The root's `queue.read` permit is consumed here.
+ * @param query - where to continue and how many entries to return.
+ * @returns the entries after `after`, at most `limit` of them.
+ * @throws a `NetworkError`: `INVALID_COMMAND` for a malformed bound, `DENIED` for a refused permit.
+ */
+async readInbox(query: QueueInboxQuery = {}): Promise<InboxEntry[]>
+
+/**
+ * Read one page of a queue's log.
+ * Only the broker and its ancestors may audit; the broker judges that against its own snapshot under a `queue.audit`
+ * permit and records the read before it answers.
+ * @param queueRef - the queue.
+ * @param options - the inclusive offset range, at most `AUDIT_PAGE_MAX` offsets, and the reason.
+ * @returns the page and the record of the read.
+ * @throws a `NetworkError`: `INVALID_COMMAND` for a malformed or too wide range or a range past the end of the log,
+ *   `NOT_FOUND` for an unregistered or closed queue, `DENIED` for a caller that is neither the broker nor one of its
+ *   ancestors, `RETENTION_GAP` when the range reaches below what retention kept, `BROKER_UNAVAILABLE` when a remote
+ *   broker cannot be reached.
+ */
+async auditRead(queueRef: QueueRef, options: QueueAuditOptions): Promise<QueueAuditPage>
+
+/**
+ * Pull the messages waiting for this instance on one queue, for an instance a broker cannot reach.
+ * Every message of the page lands in the inbox exactly as a pushed one does; the broker does not learn that it did,
+ * so the reader acknowledges with `ack` what it accounted for.
+ * @param queueRef - the queue.
+ * @param after - the first offset still wanted; a fresh reader passes `0`, and the next pull passes the last `through`.
+ * @returns the entries the inbox holds for the page, and the `after` the next pull passes.
+ * @throws a `NetworkError`: `INVALID_COMMAND` for a malformed offset, `NOT_FOUND` for an unregistered queue, `DENIED`
+ *   for a closed queue or a refused permit, `BROKER_UNAVAILABLE` when a remote broker cannot be reached.
+ */
+async pull(queueRef: QueueRef, after: number): Promise<QueuePullPage>
+
+/**
+ * Advance this instance's acknowledgement cursor on one queue: the broker stops delivering anything at or below it.
+ * @param queueRef - the queue.
+ * @param through - the first offset this instance has not accounted for; everything below it is acknowledged.
+ * @returns the cursor now in force.
+ * @throws a `NetworkError`: `INVALID_COMMAND` for an offset the queue never accepted, `NOT_FOUND` for an unregistered
+ *   queue, `DENIED` for a closed queue or a refused permit, `BROKER_UNAVAILABLE` when a remote broker cannot be reached.
+ */
+async ack(queueRef: QueueRef, through: number): Promise<number>
+
+/**
+ * Run one delivery pass now: retention first, then every pending delivery.
+ * A pass runs behind any pass under way; the timer runs the same pass.
+ * @throws any failure of the authority or the medium that is not one of their own refusals.
+ */
+async flush(): Promise<void>
+
+/**
+ * Commit one message: the commit point of the broker.
+ * The sender is the permit's actor, never a field of the envelope: a sender that is this broker authorizes itself
+ * here, any other sender presents the root's `queue.publish` permit for exactly this message. The message is
+ * accepted once its queue record advanced past its offset, and the answer comes only after that.
+ * @param input - the untrusted parameters.
+ * @returns the offset the message was committed at.
+ * @throws a `RemoteError` whose details carry the `NetworkError` reason of the refusal.
+ */
+@Remote({ requiredCapability: 'harniverse.network', exportName: 'publish' }) publishOverLink(input: QueuePublishParams): Promise<QueuePublishAnswer>
+
+/**
+ * Take one message into this instance's inbox: the recipient side of a push.
+ * The recipient consumes the `queue.read` permit the broker obtained for delivering this message to it, a token
+ * whose actor is the broker and whose executor is this instance, so the same token presented again answers what the
+ * first presentation recorded. The inbox append is keyed by queue, offset, and recipient, so a repeated delivery
+ * under a fresh token is a no-op. A message is skipped with a reason when it expired, when this instance is not
+ * subscribed to a broadcast, or when the admission path of the recipient or the sender differs from what the broker
+ * recorded at commit.
+ * @param input - the untrusted parameters.
+ * @returns what became of the message in the inbox.
+ * @throws a `RemoteError` whose details carry the `NetworkError` reason of the refusal.
+ */
+@Remote({ requiredCapability: 'harniverse.network', exportName: 'deliver' }) deliver(input: QueueDeliverParams): Promise<QueueDeliverAnswer>
+
+/**
+ * Return the messages waiting for one reader after an offset, for an instance a broker cannot push to.
+ * The reader is the permit's actor. Expired and skipped messages are left out, and so is everything the reader
+ * acknowledged; `through` is the `after` the next pull passes.
+ * @param input - the untrusted parameters.
+ * @returns the page and the offset to continue from.
+ * @throws a `RemoteError` whose details carry the `NetworkError` reason of the refusal.
+ */
+@Remote({ requiredCapability: 'harniverse.network', exportName: 'pull' }) pullOverLink(input: QueuePullParams): Promise<QueuePullAnswer>
+
+/**
+ * Advance one reader's acknowledgement cursor; the broker delivers nothing below it again.
+ * The reader is the permit's actor, and the cursor never moves backwards.
+ * @param input - the untrusted parameters.
+ * @returns the cursor now in force.
+ * @throws a `RemoteError` whose details carry the `NetworkError` reason of the refusal.
+ */
+@Remote({ requiredCapability: 'harniverse.network', exportName: 'ack' }) ackOverLink(input: QueueAckParams): Promise<QueueAckAnswer>
+
+/**
+ * Record one subscriber at this broker; the subscriber is the permit's actor.
+ * Its admission path as this broker's snapshot holds it now is what a later publish freezes for it.
+ * @param input - the untrusted parameters.
+ * @throws a `RemoteError` whose details carry the `NetworkError` reason of the refusal.
+ */
+@Remote({ requiredCapability: 'harniverse.network', exportName: 'subscribe' }) subscribeOverLink(input: QueueSubscribeParams): Promise<void>
+
+/**
+ * Remove one subscriber from this broker; the subscriber is the permit's actor.
+ * @param input - the untrusted parameters.
+ * @throws a `RemoteError` whose details carry the `NetworkError` reason of the refusal.
+ */
+@Remote({ requiredCapability: 'harniverse.network', exportName: 'unsubscribe' }) unsubscribeOverLink(input: QueueUnsubscribeParams): Promise<void>
+
+/**
+ * Read one page of this broker's log; the caller is the permit's actor.
+ * Only the broker and its ancestors may read. Every read is recorded before the page is returned or the refusal
+ * raised: a caller without the right is `DENIED`, a range that reaches below what retention kept is `RETENTION_GAP`.
+ * @param input - the untrusted parameters.
+ * @returns the page and the record of the read.
+ * @throws a `RemoteError` whose details carry the `NetworkError` reason of the refusal.
+ */
+@Remote({ requiredCapability: 'harniverse.network', exportName: 'audit' }) auditOverLink(input: QueueAuditParams): Promise<QueueAuditPage>
+```
+
+Source: [`packages/network/network-queue/src/index.ts:149`](../../packages/network/network-queue/src/index.ts)
+
+<a id="ctxnetworktransfer--networktransfer"></a>
+
+### `ctx.networkTransfer` — `NetworkTransfer`
+
+The instance network transfer; one storage domain holds its records and one chain orders the writes of each transfer.
+
+```ts cordis-catalog
+/**
+ * Request one transfer as this instance, which must be the nearest common ancestor of the two ends on the current
+ * revision. The source pins the export, the destination refuses early, and the ticket this instance signs with its
+ * identity key is handed to both ends. The call resolves once both ends authorized the ticket, not when the copy
+ * ends; callers poll `status`.
+ * @param input - the two ends, the export, the destination collection, and the destination name.
+ * @returns the recorded transfer, in state `authorized` or in whatever state an end already reported.
+ * @throws a `NetworkError`: `INVALID_COMMAND` for a malformed request or one instance as both ends, `NOT_FOUND` for an
+ *   end this instance's projection does not hold, `NO_COMMON_AUTHORITY` when the ends share no root, `DENIED` when the
+ *   nearest common ancestor is another instance (the detail names it) or a permit was refused, `AUTHORITY_UNAVAILABLE`
+ *   where no network is registered or a control call could not be made, the refusal of an end, and `EXPIRED` when the
+ *   ticket expired before both ends authorized it.
+ */
+async request(input: TransferRequestInput): Promise<TransferRecord>
+
+/**
+ * Re-issue the ticket of one transfer this instance coordinates and hand it to both ends again.
+ * The fresh ticket carries the revision and the admission paths of now; a copy that paused on an expired ticket
+ * resumes from its manifest once the destination authorized it.
+ * @param transferId - the transfer.
+ * @returns the recorded transfer once both ends authorized the fresh ticket.
+ * @throws a `NetworkError`: `DENIED` where this instance is not the coordinator or no longer the nearest common
+ *   ancestor, `NOT_FOUND` for an unrecorded transfer, and whatever {@link request} raises when an end refuses.
+ */
+async reauthorize(transferId: string): Promise<TransferRecord>
+
+/**
+ * Copy one transfer this instance is the destination of and resolve with its final receipt. The ticket must be the
+ * one this transfer was authorized with; a copy already under way is joined.
+ * @param ticket - the coordinator's ticket.
+ * @returns the receipt of the committed, cancelled, or failed transfer.
+ * @throws a `NetworkError`: `DENIED` where this instance is not the destination or the ticket is not the recorded
+ *   one, `INVALID_PROOF` for a ticket that is not the coordinator's signature, `EXPIRED` for an expired ticket, and
+ *   `NOT_FOUND` for an unrecorded transfer.
+ */
+async run(ticket: unknown): Promise<TransferReceipt>
+
+/**
+ * Report one transfer as this home holds it.
+ * @param transferId - the transfer.
+ * @returns its state, the bytes the destination holds, the record, and the terminal fact of a transfer that did not commit.
+ * @throws a `NetworkError` with `INVALID_COMMAND` for a malformed id and `NOT_FOUND` for a transfer this home is no party of.
+ */
+async status(transferId: string): Promise<TransferStatus>
+
+/**
+ * Cancel one transfer from any party: further chunks and the publication stop, the staging is dropped, and every
+ * other party hears the receipt. A transfer that already ended answers its recorded receipt and deletes nothing.
+ * @param transferId - the transfer.
+ * @returns the receipt of the cancelled transfer, or the receipt an earlier terminal state recorded.
+ * @throws a `NetworkError` with `INVALID_COMMAND` for a malformed id and `NOT_FOUND` for an unrecorded transfer.
+ */
+async cancel(transferId: string): Promise<TransferReceipt>
+
+/**
+ * Withdraw one transfer as its coordinator after an admission was withdrawn. Nothing is signed again: the withdrawal
+ * is recorded over the ticket the coordinator holds and both ends hear it.
+ * @param ticket - the ticket this transfer holds.
+ * @returns the recorded transfer.
+ * @throws a `NetworkError`: `DENIED` where this instance is not the coordinator, `INVALID_PROOF` for a ticket that is
+ *   not the one this transfer holds, and `NOT_FOUND` for an unrecorded transfer.
+ */
+async withdraw(ticket: unknown): Promise<TransferRecord>
+
+/**
+ * Run one pass now. Pins no ticket claimed for one ticket's lifetime are released; a publication a crash cut short is
+ * completed; staging past its term fails; a copy on an expired ticket pauses; a live copy resumes from its manifest;
+ * and the ticket of a transfer waiting at the coordinator is handed out again. A pass runs behind any pass under
+ * way, and the boot runs the same pass.
+ */
+async sweep(): Promise<void>
+
+/**
+ * Pin one export for one transfer; the requester is the permit's actor.
+ * The `file.export` permit the root issued for the requester at this source is consumed here, and inside its
+ * consumption the path is resolved inside a configured collection and the file is digested by streaming and held
+ * open at that version.
+ * @param input - the untrusted parameters.
+ * @returns the pinned object and the chunk grid this source serves it with.
+ * @throws a `RemoteError` whose details carry the `NetworkError` reason of the refusal.
+ */
+@Remote({ requiredCapability: 'harniverse.network', exportName: 'prepare' }) async prepare(input: PrepareParams): Promise<PreparedAnswer>
+
+/**
+ * Refuse one destination name early; the requester is the permit's actor.
+ * The `file.import` permit the root issued for the requester at this destination is consumed here, and inside its
+ * consumption another object at the name is `DEST_EXISTS` and a short free space is `NO_SPACE`.
+ * @param input - the untrusted parameters.
+ * @throws a `RemoteError` whose details carry the `NetworkError` reason of the refusal.
+ */
+@Remote({ requiredCapability: 'harniverse.network', exportName: 'reserve' }) async reserve(input: ReserveParams): Promise<void>
+
+/**
+ * Authorize one transfer here under the coordinator's ticket and answer its status; at the destination the copy
+ * starts in the background.
+ * @param input - the untrusted parameters.
+ * @returns the status this home holds after the authorization.
+ * @throws a `RemoteError` whose details carry the `NetworkError` reason of the refusal.
+ */
+@Remote({ requiredCapability: 'harniverse.network', exportName: 'authorize' }) async authorizeOverLink(input: TicketParams): Promise<TransferStatus>
+
+/**
+ * Record one receipt: a destination reports its copy to its coordinator, which notifies the source with the same
+ * receipt; a coordinator ends a transfer at an end with a terminal receipt, and a prepared export is released.
+ * The ticket must be the coordinator's signature and this instance a party of the transfer.
+ * @param input - the untrusted parameters.
+ * @returns the receipt this home stands on after the call.
+ * @throws a `RemoteError` whose details carry the `NetworkError` reason of the refusal.
+ */
+@Remote({ requiredCapability: 'harniverse.network', exportName: 'settle' }) async settle(input: SettleParams): Promise<TransferReceipt>
+```
+
+Source: [`packages/network/network-transfer/src/index.ts:175`](../../packages/network/network-transfer/src/index.ts)
+
 <a id="ctxnetworkwatermark--networkwatermark"></a>
 
 ### `ctx.networkWatermark` — `NetworkWatermark`
@@ -1426,7 +2091,7 @@ highestRevision(networkId: NetworkId): Promise<number>
 observed(networkId: NetworkId, revision: number): Promise<void>
 ```
 
-Source: [`packages/network/network-authority/src/types.ts:111`](../../packages/network/network-authority/src/types.ts)
+Source: [`packages/network/network-authority/src/types.ts:202`](../../packages/network/network-authority/src/types.ts)
 
 <a id="network-events"></a>
 
@@ -1447,7 +2112,7 @@ Emitted after one viewer's acknowledgement is durable.
 'network/ack'(record: AckRecord): void
 ```
 
-Source: [`packages/network/network-authority/src/index.ts:124`](../../packages/network/network-authority/src/index.ts)
+Source: [`packages/network/network-authority/src/index.ts:145`](../../packages/network/network-authority/src/index.ts)
 
 <a id="networkdecision--emit"></a>
 
@@ -1464,5 +2129,5 @@ Emitted after one signed command's record is durable; the authority's state alre
 'network/decision'(record: SignedDecision): void
 ```
 
-Source: [`packages/network/network-authority/src/index.ts:118`](../../packages/network/network-authority/src/index.ts)
+Source: [`packages/network/network-authority/src/index.ts:139`](../../packages/network/network-authority/src/index.ts)
 <!-- END GENERATED cordis-surface -->

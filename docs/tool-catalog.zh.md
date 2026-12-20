@@ -48,6 +48,9 @@
 | `@deepseek-ai/dsh-tool-subagent-report` | `report` | `ctx.subagents`、`ctx.systemPrompt`、`a live continuable in-process child Agent` | `tool/call`、`tool/result`、`a user-role message in the direct parent session` | - | 按可继续的进程内子级注册，而非全局注册，因此该 schema 仅在这种子级内部可见，并且不受其全局 `toolFilter` 影响。同一份贡献还会安装子级作用域的 `tool:report` 系统提示词 section，本目录不渲染该 section。面向父级的 `subagent_message` 工具单独安装。 |
 | `@deepseek-ai/dsh-tool-jobs` | `job_kill`、`job_list`、`job_output` | `ctx.tools`、`ctx.jobs`、`ctx.systemPrompt` | `tool/call`、`tool/result`、`user/message via agent.inject() for background completion notices` | - | 与任务种类无关的 shell/终端后台 job 控制器：后台 bash 命令、PowerShell 命令和 PTY 发送通过相同的 3 个工具读取、列出和终止。Subagent Session 使用独立的 Session/Invocation 控制，不进入此注册表。加载该插件会挂接控制器，从而启用生产方的 `ctx.jobs.start()`。 |
 | `@deepseek-ai/dsh-tool-todo` | `todo_write` | `ctx.tools`、`owning Agent session` | `tool/call`、`todo/write`、`tool/result` | - | todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为检查清单。`allowParallelInProgress` 是没有默认值的必填项，因此本目录明确选择 `true`，对应描述允许同时存在多个 `in_progress` 项。选择 `false` 的部署会获得同一工具，但描述会要求只能有 1 个活动任务。 |
+| `@deepseek-ai/dsh-tool-network` | `network_relation`、`network_topology` | `ctx.tools`、`ctx.systemPrompt`、`ctx.networkAuthority at call time (optional, read with ctx.get)` | `tool/call`、`network/decision through ctx.networkAuthority for a committed relation operation`、`tool/result` | - | network_topology 与 network_relation 是实例网络权威面向模型的消费方：前者读取本 home 的投影所持有的树（整棵树，或带 `nodeId` 的一棵子树），后者以本 home 的身份提交一条关系操作，并如实报告根的回执或拒绝。两者都以该行配置的名称注册，未绑定网络的 home 会使调用失败。 |
+| `@deepseek-ai/dsh-tool-network-queue` | `network_queue` | `ctx.tools`、`ctx.systemPrompt`、`ctx.networkQueue at call time (optional, read with ctx.get)` | `tool/call`、`queue records, this instance's inbox entries, and acknowledgement cursors through ctx.networkQueue`、`tool/result` | - | network_queue 是实例网络队列服务（`ctx.networkQueue`，由 `@deepseek-ai/dsh-network-queue` 挂载）面向模型的消费方：create、close、publish、readInbox、ack 与 audit 各运行服务的一次调用，网络的拒绝如实报告。服务的链路侧、订阅与拉取操作不面向模型；没有挂载服务的组合同样会注册本工具，此后每次调用都以一条点名缺失服务的错误作答。 |
+| `@deepseek-ai/dsh-tool-network-transfer` | `network_transfer` | `ctx.tools`、`ctx.systemPrompt`、`ctx.networkTransfer at call time (optional, read with ctx.get)` | `tool/call`、`transfer records through ctx.networkTransfer`、`tool/result` | - | network_transfer 是实例网络传输服务（`ctx.networkTransfer`，由 `@deepseek-ai/dsh-network-transfer` 挂载）面向模型的消费方：request、status、cancel、withdraw 与 reauthorize 以其 request 应答过的 id 指名一次传输，协调者的票据从不到达模型。没有挂载服务的组合同样会注册本工具，此后每次调用都以一条点名缺失服务的工具错误作答。 |
 | `@deepseek-ai/dsh-tool-peer` | `peer` | `ctx.tools`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | peer 是配对通道面向模型的消费方：它解析 home 已配对的目标，在有界结算预算内经 peer/delegate 或 peer/followup 投递提示词，并渲染点名 session id 的结算回复；仍在运行的回合返回续查引导，可达性始终以配对边界本身为准。 |
 | `@deepseek-ai/dsh-remote-peers` | `remote_host` | `ctx.tools`、`ctx.systemPrompt`、`ctx.remotePeers` | `tool/call`、`tool/result` | - | remote_host lists the configured SSH remote hosts, connects and pairs one on demand, disconnects one, and — where the deployment enabled it — adopts an OpenSSH client alias as a new host; the pairing service owns connecting and adoption, and the tool owns the model-facing schema and narration. |
 | `@deepseek-ai/dsh-tool-workflow` | `workflow` | `ctx.tools`、`ctx.workflowEngine`、`ctx.systemPrompt`、`a calling Agent (exec.agent parents the script children)` | `tool/call`、`tool/result` | - | - |
@@ -2372,6 +2375,349 @@ Source: [`packages/subagent/tool-subagent-oar/src/index.ts`](../packages/subagen
 来源：[`packages/todo/tool-todo/src/index.ts`](../packages/todo/tool-todo/src/index.ts)
 
 todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为检查清单。`allowParallelInProgress` 是没有默认值的必填项，因此本目录明确选择 `true`，对应描述允许同时存在多个 `in_progress` 项。选择 `false` 的部署会获得同一工具，但描述会要求只能有 1 个活动任务。
+
+<a id="deepseek-aidsh-tool-network"></a>
+
+## `@deepseek-ai/dsh-tool-network`
+
+### `network_relation`
+
+以本实例的身份提交本实例网络的一条明确的关系操作，并报告根的提交者所作的决定。每个操作都在根那里依本实例持有的依据评判：工具不允许任何实例没有它也做不了的事，拒绝如实报告。
+
+- `admission.withdraw`：关闭一个开放准入；只有其决定方可以（`admissionId`、`reason`）。
+- `admission.changeMode`：签发一条决定其范围内后续准入的允许规则，并把列出的开放准入接管为其决定方（`rule`、`existing`、`basis`、`reason`）。
+- `admission.readmit`：在早先准入已关闭的关系上开启一个新准入；只有父节点可以（`edgeId`、`basis`）。delegated 规则无需更多；individual 规则需要本工具无法取得的批准，根以 APPROVAL_REQUIRED 拒绝。
+- `edge.detach`：结束一个实例加入时所依的关系；任一端点均可，实例出生所依的关系则不可（`edgeId`、`reason`）。
+- `node.destroy`：销毁一个实例的节点；只有其本地 owner 或出生条款之下的创建者可以（`nodeId`、`reason`）。
+- `endpoint.register`：注册一个业务地址：本实例提供服务所用的 origin，或本实例负责的网络之外某个运行时的 `instance:<uuid>`（`endpointId`、可选 `instanceId`）。
+- `endpoint.release`：释放一个已注册的地址（`endpointId`、`reason`）。
+
+失败点名封闭网络原因（例如 NOT_DECIDER、DENIED、BIRTH_IMMUTABLE、NOT_FOUND）并附根的简短 detail。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "operation": {
+      "type": "string",
+      "description": "The relation operation to submit.",
+      "enum": [
+        "admission.withdraw",
+        "admission.changeMode",
+        "admission.readmit",
+        "edge.detach",
+        "node.destroy",
+        "endpoint.register",
+        "endpoint.release"
+      ]
+    },
+    "admissionId": {
+      "type": "string",
+      "description": "admission.withdraw: the open admission to close."
+    },
+    "edgeId": {
+      "type": "string",
+      "description": "edge.detach or admission.readmit: the relation to end or to readmit."
+    },
+    "nodeId": {
+      "type": "string",
+      "description": "node.destroy: the node to destroy."
+    },
+    "endpointId": {
+      "type": "string",
+      "description": "endpoint.register or endpoint.release: the business address, as a bare origin or instance:<uuid>."
+    },
+    "instanceId": {
+      "type": "string",
+      "description": "endpoint.register: the registered node that serves an origin address; omit for this instance."
+    },
+    "basis": {
+      "type": "string",
+      "description": "admission.changeMode or admission.readmit: the id of the rule this instance acts under."
+    },
+    "rule": {
+      "type": "object",
+      "description": "For admission.changeMode: the allowing rule that decides future admissions in its scope.",
+      "additionalProperties": false,
+      "properties": {
+        "ruleId": {
+          "type": "string",
+          "description": "A fresh lowercase UUID for the rule."
+        },
+        "holder": {
+          "type": "string",
+          "description": "The node that may act under the rule."
+        },
+        "actions": {
+          "type": "array",
+          "description": "The actions the rule allows, for example child.create or rest.call.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "targets": {
+          "type": "array",
+          "description": "The objects the rule allows the actions on.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "type": "string",
+                "description": "node, subtree, host, or endpoint."
+              },
+              "id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ]
+          }
+        },
+        "mode": {
+          "type": "string",
+          "description": "delegated or individual."
+        },
+        "maxChildren": {
+          "type": "integer",
+          "description": "Upper bound on the holder's not-ended direct edges."
+        },
+        "validUntil": {
+          "type": "integer",
+          "description": "Unix milliseconds; the rule is effective while now is below it."
+        },
+        "redelegable": {
+          "type": "boolean",
+          "description": "Whether the holder may issue rules of its own under this one."
+        }
+      },
+      "required": [
+        "ruleId",
+        "holder",
+        "actions",
+        "targets",
+        "mode",
+        "validUntil",
+        "redelegable"
+      ]
+    },
+    "existing": {
+      "type": "array",
+      "description": "admission.changeMode: the open admissions this instance takes over as their decider.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "reason": {
+      "type": "string",
+      "description": "Short audit reason (at most 512 characters)."
+    }
+  },
+  "required": [
+    "operation"
+  ]
+}
+```
+
+来源：[`packages/network/tool-network/src/index.ts`](../packages/network/tool-network/src/index.ts)
+
+### `network_topology`
+
+读取本实例网络中的实例树：网络向本 home 展示的每个节点、谁站在谁之下、哪些关系已被撤回，以及哪些业务地址与队列已注册。读取结果是本 home 自己的投影在其修订版本上持有的内容；它只读，不改变任何东西。
+
+传入 `nodeId` 读取一棵子树（一个节点及其下附着的一切）；省略则读取整棵树。未绑定网络的 home，或网络从未注册的节点，会使调用失败。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "nodeId": {
+      "type": "string",
+      "description": "Read this node and everything attached under it; omit for the whole tree."
+    }
+  }
+}
+```
+
+来源：[`packages/network/tool-network/src/index.ts`](../packages/network/tool-network/src/index.ts)
+
+network_topology 与 network_relation 是实例网络权威面向模型的消费方：前者读取本 home 的投影所持有的树（整棵树，或带 `nodeId` 的一棵子树），后者以本 home 的身份提交一条关系操作，并如实报告根的回执或拒绝。两者都以该行配置的名称注册，未绑定网络的 home 会使调用失败。
+
+<a id="deepseek-aidsh-tool-network-queue"></a>
+
+## `@deepseek-ai/dsh-tool-network-queue`
+
+### `network_queue`
+
+以本实例的身份操作本实例网络的消息队列：登记一个本实例做 broker 的队列、关闭一个自己做 broker 的队列、发布一条消息、读取本实例收到的内容、确认它，以及审计队列日志的一段范围。每个操作都由网络的根依本实例持有的东西评判，拒绝如实报告。
+
+- `create`：登记一个本实例做 broker 的队列（`queueId`、可选 `deliverMs`，以及本实例不是根时的 `basis`）。应答该队列的 `networkId`、`brokerId` 与 `queueId`，其他每个操作都以它们指名该队列。
+- `close`：停止向一个本实例做 broker 的队列发布；其日志与审计记录保留（`networkId`、`brokerId`、`queueId`、`reason`）。
+- `publish`：以本实例的身份发送一条消息（`networkId`、`brokerId`、`queueId`、`messageId`、`body`；可选 `target` 指定单个实例，`deliverUntil`）。应答消息提交所在的偏移量。
+- `readInbox`：按到达顺序读取本实例收到的消息（可选 `after`、`limit`）。读取不做任何标记。
+- `ack`：告知 broker 本实例已处理某队列上 `through` 以下的一切，使其不再投递（`networkId`、`brokerId`、`queueId`、`through`）。
+- `audit`：读取队列日志的一段范围，并给出 broker 记录的原因（`networkId`、`brokerId`、`queueId`、`fromOffset`、`toOffset`、`reason`）。
+
+失败点名封闭网络原因（例如 NOT_FOUND、DENIED、INVALID_COMMAND、BROKER_UNAVAILABLE）并附根的简短 detail。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "operation": {
+      "type": "string",
+      "description": "The queue operation to run.",
+      "enum": [
+        "create",
+        "close",
+        "publish",
+        "readInbox",
+        "ack",
+        "audit"
+      ]
+    },
+    "queueId": {
+      "type": "string",
+      "description": "create: the id of the queue to register; every other operation: the queue's id as create reported it."
+    },
+    "networkId": {
+      "type": "string",
+      "description": "close, publish, ack, audit: the network the queue belongs to."
+    },
+    "brokerId": {
+      "type": "string",
+      "description": "close, publish, ack, audit: the instance that keeps the queue."
+    },
+    "deliverMs": {
+      "type": "integer",
+      "description": "create: the delivery window of the queue's messages in milliseconds, at least 1; omit for the network's default."
+    },
+    "basis": {
+      "type": "string",
+      "description": "create: for an instance that is not the root, the id of the rule the registration rests on; omit at the root."
+    },
+    "reason": {
+      "type": "string",
+      "description": "close or audit: one line saying why, at most 1024 characters."
+    },
+    "messageId": {
+      "type": "string",
+      "description": "publish: your id of the message, unique per sender inside the queue; letters, digits, dot, underscore, colon, or dash."
+    },
+    "body": {
+      "type": "string",
+      "description": "publish: the message text."
+    },
+    "target": {
+      "type": "string",
+      "description": "publish: the node id of the one instance the message is for; omit for every subscriber."
+    },
+    "deliverUntil": {
+      "type": "integer",
+      "description": "publish: Unix milliseconds after which the message is not delivered; omit for the queue's delivery window."
+    },
+    "after": {
+      "type": "integer",
+      "description": "readInbox: return the entries whose seq is greater; omit to start from the first."
+    },
+    "limit": {
+      "type": "integer",
+      "description": "readInbox: at most this many entries, 50 by default and 500 at most."
+    },
+    "through": {
+      "type": "integer",
+      "description": "ack: the first offset this instance has not accounted for; everything below it is acknowledged."
+    },
+    "fromOffset": {
+      "type": "integer",
+      "description": "audit: the first offset to read, inclusive."
+    },
+    "toOffset": {
+      "type": "integer",
+      "description": "audit: the last offset to read, inclusive; the range spans at most 64 offsets."
+    }
+  },
+  "required": [
+    "operation"
+  ]
+}
+```
+
+来源：[`packages/network/tool-network-queue/src/index.ts`](../packages/network/tool-network-queue/src/index.ts)
+
+network_queue 是实例网络队列服务（`ctx.networkQueue`，由 `@deepseek-ai/dsh-network-queue` 挂载）面向模型的消费方：create、close、publish、readInbox、ack 与 audit 各运行服务的一次调用，网络的拒绝如实报告。服务的链路侧、订阅与拉取操作不面向模型；没有挂载服务的组合同样会注册本工具，此后每次调用都以一条点名缺失服务的错误作答。
+
+<a id="deepseek-aidsh-tool-network-transfer"></a>
+
+## `@deepseek-ai/dsh-tool-network-transfer`
+
+### `network_transfer`
+
+在本实例网络的两个实例之间移动一个文件，或跟进、结束、重新授权一次已请求的传输。每次调用向本 home 的传输服务提交一个操作，并报告网络的决定：每一份许可都出自根，拒绝如实报告。
+
+- `request`：以协调者身份请求一次传输，协调者是同时位于两端之上最近的那台实例，端点自身也算（`sourceId`、`exportCollection`、`exportPath`、`destId`、`importCollection`、`name`）。源固定该文件，目的预留该名称，两端都授权后调用才返回；字节随后在后台拷贝。
+- `status`：读取一次传输（`transferId`）：其状态、目的已持有的字节数、拷贝等待的原因，或它结束的原因。
+- `cancel`：让任何一方结束一次活跃传输（`transferId`）；已结束的传输应答其记录下来的结果，且不删除任何东西。
+- `withdraw`：让协调者在准入被撤回之后结束一次传输（`transferId`）。
+- `reauthorize`：以协调者身份，为等待在过期票据上的拷贝签发新票（`transferId`）；已结束的传输原样应答其记录。
+
+一次传输处于 `authorized`（等待中，或可以拷贝）、`copying`，或终态 `committed`、`cancelled`、`failed` 之一。失败点名封闭网络原因（例如 DENIED、NOT_FOUND、DEST_EXISTS、NO_SPACE、AUTHORITY_UNAVAILABLE）并附简短 detail。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "operation": {
+      "type": "string",
+      "description": "The transfer operation to submit.",
+      "enum": [
+        "request",
+        "status",
+        "cancel",
+        "withdraw",
+        "reauthorize"
+      ]
+    },
+    "transferId": {
+      "type": "string",
+      "description": "status, cancel, withdraw, or reauthorize: the transfer, by the id request answered."
+    },
+    "sourceId": {
+      "type": "string",
+      "description": "request: the instance that holds the file. This instance coordinates only where it is the nearest common ancestor of the two ends, an end included."
+    },
+    "exportCollection": {
+      "type": "string",
+      "description": "request: the controlled collection the source serves the file from."
+    },
+    "exportPath": {
+      "type": "string",
+      "description": "request: the file inside that collection, as a path relative to the root of the collection."
+    },
+    "destId": {
+      "type": "string",
+      "description": "request: the instance that receives the file."
+    },
+    "importCollection": {
+      "type": "string",
+      "description": "request: the controlled collection the destination imports into."
+    },
+    "name": {
+      "type": "string",
+      "description": "request: the file name the object is published under at the destination: one name without separators."
+    }
+  },
+  "required": [
+    "operation"
+  ]
+}
+```
+
+来源：[`packages/network/tool-network-transfer/src/index.ts`](../packages/network/tool-network-transfer/src/index.ts)
+
+network_transfer 是实例网络传输服务（`ctx.networkTransfer`，由 `@deepseek-ai/dsh-network-transfer` 挂载）面向模型的消费方：request、status、cancel、withdraw 与 reauthorize 以其 request 应答过的 id 指名一次传输，协调者的票据从不到达模型。没有挂载服务的组合同样会注册本工具，此后每次调用都以一条点名缺失服务的工具错误作答。
 
 <a id="deepseek-aidsh-tool-peer"></a>
 

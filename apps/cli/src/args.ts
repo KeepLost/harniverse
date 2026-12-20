@@ -113,6 +113,7 @@ Examples:
   dsh auth device approve <request> --profile owner
                                                approve the first owner device
   dsh chat init                              create the signing key, register the chat bridge Grant, and write a config template
+  dsh network status                         print this home's instance network status as one JSON document
   dsh plugin --profile tui add <package>     install a plugin into the tui profile
   dsh plugin --profile tui export <package>  pack an installed plugin into a shareable tarball
   dsh host-admission --state-dir /var/lib/dsh-host --socket-root /run/dsh-host \
@@ -275,6 +276,18 @@ export function parseDshArgs(argv: readonly string[], version: string): DshInvoc
     .action((args: string[]) => {
       rejectParentOptions('chat')
       resolved = { mode: 'profile', profile: 'chat', patches: [], args }
+    })
+
+  const network = program.command('network').description('maintain this home\'s instance network (alias of --profile network); app arguments follow')
+  network
+    .helpOption(false)
+    .allowUnknownOption()
+    .passThroughOptions()
+    .enablePositionalOptions()
+    .argument('[args...]', 'arguments for the network maintenance app (see: dsh network --help)')
+    .action((args: string[]) => {
+      rejectParentOptions('network')
+      resolved = { mode: 'profile', profile: 'network', patches: [], args }
     })
 
   program.command('host-admission')

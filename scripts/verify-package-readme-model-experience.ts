@@ -65,6 +65,7 @@ const SENTENCE_MODEL_EXPERIENCE: Readonly<Record<string, SentenceContract>> = {
   'packages/network/network-host-admission': { kind: 'none', reason: 'The package admits boots and holds account slots; it registers no tools, prompts, or Session events.' },
   'packages/peer/peer-client': { kind: 'none', reason: 'The pairing library orchestrates enrollment and readback without assembling any model request.' },
   'packages/bundle/peer-app': { kind: 'none', reason: 'The one-shot management app exits after its operation and registers no model-facing surface.' },
+  'packages/bundle/network-app': { kind: 'none', reason: 'The one-shot maintenance app prints what the authority answers and registers no model-facing surface.' },
   'packages/auth/authentication-local': { kind: 'none', reason: 'The local admission provider stores and verifies network credentials without registering model context.' },
   'packages/shell/shell': { kind: 'indirect', reason: 'The service interface delegates all model rendering to dsh-tool-bash.' },
   'packages/shell/shell-env': { kind: 'indirect', reason: 'The env service exposes managed DSH_* facts through the shell tools (dsh-tool-bash/dsh-tool-pwsh); it registers no prompt or schema of its own.' },

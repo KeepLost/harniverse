@@ -98,6 +98,9 @@ import type { ReadTextSpill, ReadTextSpillPage, SaveTextSpill, SpillRef } from '
 import * as ToolSubagent from '@deepseek-ai/dsh-tool-subagent'
 import * as ToolSubagentOar from '@deepseek-ai/dsh-tool-subagent-oar'
 import * as ToolWeb from '@deepseek-ai/dsh-tool-web'
+import * as ToolNetwork from '@deepseek-ai/dsh-tool-network'
+import * as ToolNetworkQueue from '@deepseek-ai/dsh-tool-network-queue'
+import * as ToolNetworkTransfer from '@deepseek-ai/dsh-tool-network-transfer'
 import VmWorkflowEngine from '@deepseek-ai/dsh-workflow-worker-thread'
 import * as ToolRalph from '@deepseek-ai/dsh-tool-ralph'
 import * as ToolPeer from '@deepseek-ai/dsh-tool-peer'
@@ -755,6 +758,45 @@ const TOOL_PACKAGES: ToolPackage[] = [
     },
     note:
       'todo_write is session-owned state; UIs render the latest todo/write event as a checklist. `allowParallelInProgress` is required with no default, so the catalog states its choice: `true`, whose description invites several `in_progress` items. A deployment choosing `false` receives the same tool with a description asking for exactly one active task.',
+  },
+  {
+    pkg: '@deepseek-ai/dsh-tool-network',
+    dir: 'tool-network',
+    source: 'packages/network/tool-network/src/index.ts',
+    requires: ['ctx.tools', 'ctx.systemPrompt', 'ctx.networkAuthority at call time (optional, read with ctx.get)'],
+    writes: ['tool/call', 'network/decision through ctx.networkAuthority for a committed relation operation', 'tool/result'],
+    async mount(ctx) {
+      // Both tools read the optional authority per call; registration needs none mounted.
+      await ctx.plugin(ToolNetwork)
+    },
+    note:
+      'network_topology and network_relation are the model-facing consumers of the instance network authority: the first reads the tree this home\'s projection holds (the whole tree, or one subtree with `nodeId`), and the second submits one relation operation as this home and reports the root\'s receipt or refusal as it stands. Both register under the names the row configures, and a home bound to no network fails the call.',
+  },
+  {
+    pkg: '@deepseek-ai/dsh-tool-network-queue',
+    dir: 'tool-network-queue',
+    source: 'packages/network/tool-network-queue/src/index.ts',
+    requires: ['ctx.tools', 'ctx.systemPrompt', 'ctx.networkQueue at call time (optional, read with ctx.get)'],
+    writes: ['tool/call', 'queue records, this instance\'s inbox entries, and acknowledgement cursors through ctx.networkQueue', 'tool/result'],
+    async mount(ctx) {
+      // The tool reads the optional queue service per call; registration needs none mounted.
+      await ctx.plugin(ToolNetworkQueue)
+    },
+    note:
+      'network_queue is the model-facing consumer of the instance network queue service (`ctx.networkQueue`, mounted by `@deepseek-ai/dsh-network-queue`): create, close, publish, readInbox, ack, and audit each run one call of the service, and a refusal of the network is reported as it stands. The service\'s link-side, subscription, and pull operations are not model-facing; a composition that mounts no service registers the tool all the same, and every call then answers an error naming the missing service.',
+  },
+  {
+    pkg: '@deepseek-ai/dsh-tool-network-transfer',
+    dir: 'tool-network-transfer',
+    source: 'packages/network/tool-network-transfer/src/index.ts',
+    requires: ['ctx.tools', 'ctx.systemPrompt', 'ctx.networkTransfer at call time (optional, read with ctx.get)'],
+    writes: ['tool/call', 'transfer records through ctx.networkTransfer', 'tool/result'],
+    async mount(ctx) {
+      // The tool reads the optional transfer service per call; registration needs none mounted.
+      await ctx.plugin(ToolNetworkTransfer)
+    },
+    note:
+      'network_transfer is the model-facing consumer of the instance network transfer service (`ctx.networkTransfer`, mounted by `@deepseek-ai/dsh-network-transfer`): request, status, cancel, withdraw, and reauthorize name a transfer by the id its request answered, and the coordinator\'s ticket never reaches the model. A composition that mounts no service registers the tool all the same, and every call then answers a tool error naming the missing service.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-peer',
