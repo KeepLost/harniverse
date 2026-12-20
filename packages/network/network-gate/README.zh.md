@@ -21,7 +21,7 @@
 5. 根发出的非转发 HTTP 请求放行：owner 自己的出站由本地执行策略决定。
 6. 其余一切都是闸门替根请求的 `rest.call`。
 
-HTTP 请求以 `{ kind: 'endpoint', id: normalizeOrigin(url.origin), method, path: url.pathname }` 为目标，转发指名某个实例时再加上 `{ kind: 'node', id }`，并绑定 `{ via: 'http', origin, method, path }`，转发时则是 `{ via: 'ssh-forward', instanceId, action }`。dial 以裸端点 origin 为目标——端口 443 是 `https://host`，端口 80 是 `http://host`，其他端口保留其端口——并绑定 `{ via: 'dial', host, port }`。`ws:` 或 `wss:` 升级以其所依托的 HTTP(S) origin 命名；其他 scheme 以 `INVALID_COMMAND` 拒绝。执行者在自身出站时是本实例，在转发时是被转发的实例；发往没有实例 id 的运行时的转发不指名任何节点，由根拒绝。令牌的取得与 peer 调用相同，只是以 `rest.call` 取代 `peer.use`。对转发，决定是 `{ kind: 'allow', headers: { 'x-dsh-network-permit': <token as JSON> } }`，由接收实例花掉；否则令牌在同一次调用中经 `networkAuthority.consume(token, { expected: { executorId: self, actorId: self, action: 'rest.call', resourceDigest } }, () => true)` 花掉，随后放行发送。拒绝是携带网络原因的 `{ kind: 'deny', reason, detail }`，策略 `fetch` 在什么都没发出之后把它作为 `fetch failed` 的 cause 浮现。
+HTTP 请求以 `{ kind: 'endpoint', id: normalizeOrigin(url.origin), method, path: url.pathname }` 为目标，转发指名某个实例时再加上 `{ kind: 'node', id }`，并绑定 `{ via: 'http', origin, method, path }`，转发时则是 `{ via: 'ssh-forward', instanceId, action }`。dial 以裸端点 origin 为目标——端口 443 是 `https://host`，端口 80 是 `http://host`，其他端口保留其端口——并绑定 `{ via: 'dial', host, port }`。`ws:` 或 `wss:` 升级以其所依托的 HTTP(S) origin 命名；其他 scheme 以 `INVALID_COMMAND` 拒绝。执行者在自身出站时是本实例，在转发时是被转发的实例。转发所指的实例若已被某个节点登记为它的端点（`instance:<id>`，见 [dsh-network-authority](../../network/network-authority/README.md) 的 `endpoint.register`），则由该节点执行，并以它为节点目标，绑定的改为 `{ via: 'ssh-forward', endpoint, action }`；发往没有实例 id 的运行时的转发不指名任何节点，由根拒绝。令牌的取得与 peer 调用相同，只是以 `rest.call` 取代 `peer.use`。对转发，决定是 `{ kind: 'allow', headers: { 'x-dsh-network-permit': <token as JSON> } }`，由接收实例花掉；否则令牌在同一次调用中经 `networkAuthority.consume(token, { expected: { executorId: self, actorId: self, action: 'rest.call', resourceDigest } }, () => true)` 花掉，随后放行发送。拒绝是携带网络原因的 `{ kind: 'deny', reason, detail }`，策略 `fetch` 在什么都没发出之后把它作为 `fetch failed` 的 cause 浮现。
 
 ## 转发的 Remote 调用
 
@@ -63,7 +63,7 @@ node_modules/.bin/vitest run packages/network/network-gate
 
 ## Known Limitations and Deferred Work
 
-- **消费者可见的缺口** — 受治理的节点发往其网络之外运行时的 SSH 转发被拒绝：转发指名其执行者，而根不会为它从未登记的节点签发令牌。
+- **消费者可见的缺口** — 随转发抵达网络之外运行时的许可不会在那里被消费：只有受治理的实例才核验许可，因此对这类运行时，owner 的登记与根对该 owner 的规则就是闸门的全部。
 - **消费者可见的缺口** — 根需要一条 `rest.call` 规则才能把业务端点转发给受治理的节点；没有它，转发在发出任何内容之前即被拒绝。
 - **消费者可见的缺口** — 代表远端实例执行的运行没有出站，控制通道除外：它请求的每次发送都被拒绝。
 - **消费者可见的缺口** — `ws` 的裸套接字与子进程在策略之外；经共享传输发出的升级按其所依托的 HTTP origin 裁决。

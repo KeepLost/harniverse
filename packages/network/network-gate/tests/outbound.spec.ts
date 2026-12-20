@@ -174,6 +174,48 @@ describe('the outbound policy', () => {
     expect(authority.consumed).toEqual([])
   })
 
+  it('lets a forward reach a runtime outside the network that a node registered as its endpoint, at that owner', async () => {
+    const { authority } = await mountGate()
+    authority.authorization = { kind: 'permit', permit: PERMIT }
+    const runtime = '77777777-7777-4777-8777-777777777777'
+    authority.projection = { endpoints: [{ endpointId: `instance:${runtime}`, ownerId: STRANGER, registeredRevision: 1 }] }
+    const forward = { forward: { instanceId: runtime, action: 'POST /api/goals/list' } }
+    await expect(policy().decide(http('http://127.0.0.1:2222/api/goals/list', 'POST', forward)))
+      .resolves.toEqual({ kind: 'allow', headers: { 'x-dsh-network-permit': JSON.stringify(PERMIT) } })
+    expect(authority.asked).toEqual([{
+      input: {
+        actorId: SELF, action: 'rest.call',
+        targets: [{ kind: 'endpoint', id: 'http://127.0.0.1:2222', method: 'POST', path: '/api/goals/list' }, { kind: 'node', id: STRANGER }],
+        resource: { via: 'ssh-forward', endpoint: `instance:${runtime}`, action: 'POST /api/goals/list' }, approvals: [],
+      },
+      executorId: STRANGER,
+    }])
+    // A dial made for the same forward executes at the same owner, and binds what it dials.
+    await expect(policy().decide(dial('db.example', 5432, forward)))
+      .resolves.toEqual({ kind: 'allow', headers: { 'x-dsh-network-permit': JSON.stringify(PERMIT) } })
+    expect(authority.asked[1]).toEqual({
+      input: { actorId: SELF, action: 'rest.call', targets: [{ kind: 'endpoint', id: 'http://db.example:5432' }], resource: { via: 'dial', host: 'db.example', port: 5432 }, approvals: [] },
+      executorId: STRANGER,
+    })
+  })
+
+  it('names no owner for a forward to a runtime whose endpoint was released, or that no projection names', async () => {
+    const { authority } = await mountGate()
+    const runtime = '77777777-7777-4777-8777-777777777777'
+    authority.projection = { endpoints: [{ endpointId: `instance:${runtime}`, ownerId: STRANGER, registeredRevision: 1, releasedRevision: 2 }] }
+    const forward = { forward: { instanceId: runtime, action: 'POST /api/goals/list' } }
+    const request = http('http://127.0.0.1:2222/api/goals/list', 'POST', forward)
+    await expect(policy().decide(request)).resolves.toEqual({ kind: 'deny', reason: 'DENIED', detail: 'no rule allows this action' })
+    authority.projection = undefined
+    await expect(policy().decide(request)).resolves.toEqual({ kind: 'deny', reason: 'DENIED', detail: 'no rule allows this action' })
+    expect(authority.asked.map(ask => ask.input)).toEqual([request, request].map(() => ({
+      actorId: SELF, action: 'rest.call', approvals: [],
+      targets: [{ kind: 'endpoint', id: 'http://127.0.0.1:2222', method: 'POST', path: '/api/goals/list' }, { kind: 'node', id: runtime }],
+      resource: { via: 'ssh-forward', instanceId: runtime, action: 'POST /api/goals/list' },
+    })))
+    expect(authority.asked.map(ask => ask.executorId)).toEqual([runtime, runtime])
+  })
+
   it('names no node for a forward to a runtime without an instance id, which the root then refuses', async () => {
     const { authority } = await mountGate()
     await expect(policy().decide(http('http://127.0.0.1:2222/api/goals/list', 'POST', { forward: { instanceId: '', action: 'POST /api/goals/list' } })))
