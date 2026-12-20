@@ -20,9 +20,6 @@ import { settled, through, Transport } from './support/transport.ts'
 import { encodeHeader, exportResource, PERMIT_HEADER, prepareResource, PROOF_HEADER, requestProof, reserveResource, TICKET_HEADER, ticketDigest, ticketMessage, transferTargets } from '../src/wire.ts'
 import type { TransferObject, TransferReceipt, TransferRecord, TransferRefusal, TransferRequestInput, TransferTicket } from '../src/types.ts'
 
-/** A name every filesystem refuses for its length: Linux past a component's 255 bytes, Windows past its 32,767-character path. */
-const TOO_LONG = process.platform === 'win32' ? 40_000 : 300
-
 /** One fresh P-256 identity key, in the shape the shared protocol signs with. */
 async function key(): Promise<IdentityKey> {
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
@@ -344,10 +341,10 @@ describe('the source', () => {
     expect(await refusal(() => p.rig.ctx.networkTransfer.prepare({ token: { permitId: 'x' } as never, transferId, exportRef }))).toEqual({ reason: 'INVALID_PROOF', detail: 'prepare token is not a permit' })
     expect(await refusal(() => p.rig.ctx.networkTransfer.prepare({ token: issued.permit, transferId, exportRef: { collection: 'exports', path: '/abs' } }))).toMatchObject({ reason: 'INVALID_COMMAND' })
     expect(await refusal(() => p.rig.ctx.networkTransfer.prepare({ token: issued.permit } as never))).toMatchObject({ reason: 'INVALID_COMMAND' })
-    const unsolvable = { collection: 'exports', path: `${'a'.repeat(TOO_LONG)}.bin` }
-    const own = await p.rig.ctx.networkAuthority.authorize({ actorId: p.rig.rootId, action: 'file.export', targets: transferTargets(p.rig.rootId, p.rig.rootId), resource: prepareResource(transferId, unsolvable), approvals: [] }, { executorId: p.rig.rootId })
+    const own = await p.rig.ctx.networkAuthority.authorize({ actorId: p.rig.rootId, action: 'file.export', targets: transferTargets(p.rig.rootId, p.rig.rootId), resource: prepareResource(transferId, exportRef), approvals: [] }, { executorId: p.rig.rootId })
     if (own.kind === 'rejected') throw new Error(own.rejection.detail)
-    await expect(p.rig.ctx.networkTransfer.prepare({ token: own.permit, transferId, exportRef: unsolvable })).rejects.toMatchObject({ code: 'ENAMETOOLONG' })
+    seamed(p.rig.ctx).resolveFailure = Object.assign(new Error('input/output error'), { code: 'EIO' })
+    await expect(p.rig.ctx.networkTransfer.prepare({ token: own.permit, transferId, exportRef })).rejects.toMatchObject({ code: 'EIO' })
     expect(await refusal(() => p.rig.ctx.networkTransfer.authorizeOverLink({} as never))).toMatchObject({ reason: 'INVALID_COMMAND' })
     expect(await refusal(() => p.rig.ctx.networkTransfer.settle({ ticket: 1 } as never))).toMatchObject({ reason: 'INVALID_COMMAND' })
   })
@@ -617,7 +614,8 @@ describe('a coordinator that cannot sign, and a source that cannot resolve', () 
 
   it('lets a filesystem failure of the export reach the caller as it is', async () => {
     const p = await pair()
-    await expect(p.request('a.bin', `${'a'.repeat(TOO_LONG)}.bin`)).rejects.toMatchObject({ code: 'ENAMETOOLONG' })
+    seamed(p.rig.ctx).resolveFailure = Object.assign(new Error('input/output error'), { code: 'EIO' })
+    await expect(p.request('a.bin')).rejects.toMatchObject({ code: 'EIO' })
   })
 
   it('releases the pin of an export whose ticket expired while nothing completed the transfer', async (ctx) => {

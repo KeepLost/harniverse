@@ -20,6 +20,8 @@ export class SeamedTransfer extends Transfer.default {
   appendFailure: Error | undefined = undefined
   /** What the next object placement throws before placing anything. */
   placeFailure: Error | undefined = undefined
+  /** What the next export resolution throws before touching the filesystem. */
+  resolveFailure: Error | undefined = undefined
   /** Runs after the destination digested a complete staging and before it commits. */
   onDigest: (() => void | Promise<void>) | undefined = undefined
   /** Runs after the source read a chunk from its pin and before it answers or records the transfer as copying. */
@@ -68,6 +70,13 @@ export class SeamedTransfer extends Transfer.default {
       this.onRead = undefined
       await hook?.()
       return digest
+    }
+    const exportPath = files.exportPath.bind(files)
+    files.exportPath = async (ref) => {
+      const failure = this.resolveFailure
+      this.resolveFailure = undefined
+      if (failure !== undefined) throw failure
+      return exportPath(ref)
     }
     const place = files.place.bind(files)
     files.place = async (dataPath, target) => {

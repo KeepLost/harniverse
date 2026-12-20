@@ -89,6 +89,7 @@ describe('controlled collections', () => {
     expect(await refusal(() => files.exportPath({ collection: 'exports', path: 'outside' }))).toMatchObject({ reason: 'DENIED' })
     expect(await refusal(() => files.exportPath({ collection: 'exports', path: 'dir' }))).toMatchObject({ reason: 'INVALID_COMMAND' })
     expect(await refusal(() => files.exportPath({ collection: 'exports', path: 'file/under' }))).toMatchObject({ reason: 'NOT_FOUND' })
+    await expect(files.exportPath({ collection: 'exports', path: `${'x'.repeat(TOO_LONG)}.bin` })).rejects.toMatchObject({ code: 'ENAMETOOLONG' })
   })
 
   it('answer a missing collection root as a file that is not there', async () => {
