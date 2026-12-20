@@ -242,6 +242,7 @@ pnpm dsh --profile web --host 0.0.0.0 --port 3000 \
 ## 排错
 
 - **`pnpm install` 报告 engine 不匹配**：使用 Node.js 22.19.x，或 Node.js 24 及更高版本。
+- **`pnpm run build` 报 `Cannot find native binding`**：消息里点名的可选平台包没有装上，因为 `pnpm install` 对取不到的可选依赖会直接跳过。先核对 `pnpm --version` 与 `packageManager` 一致，再换一个能提供该包的 registry 重跑 `pnpm install`。
 - **启动时报 frontend dist 缺失**：在仓库根目录运行 `pnpm run build`。
 - **`dsh: command not found`**：本源码流程使用 `pnpm dsh`，不依赖全局可执行文件。
 - **auth 命令找不到请求**：确保两个终端由同一用户运行并使用同一 `DSH_HOME`，再运行 `pnpm dsh auth device list`。
