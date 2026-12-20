@@ -14,7 +14,7 @@ import { signMessage, type NetworkAdmissionId, type SignedDecision } from '@deep
 import { cleanup, commit, handlesOn, originOf, restart, withdraw, type Rig } from './harness.ts'
 import { branch, family } from './support/family.ts'
 import { pair } from './support/pair.ts'
-import { seamed } from './support/service.ts'
+import { pinReleases, seamed } from './support/service.ts'
 import { settled, through, type DataRequest } from './support/transport.ts'
 import { STREAM_CHUNK_BYTES, STREAM_TIMEOUT_MS, streamBytes } from './support/size.ts'
 import { ticketMessage } from '../src/wire.ts'
@@ -278,17 +278,19 @@ describe('a home that restarts between two chunks', () => {
 })
 
 describe('a source that holds nothing recorded', () => {
-  it('releases the pin of a preparation the coordinator ended before anyone recorded the transfer', async (ctx) => {
-    if (process.platform !== 'linux') ctx.skip()
+  it('releases the pin of a preparation the coordinator ended before anyone recorded the transfer', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(NOW)
     const f = await family()
+    const released = pinReleases()
     await f.write('a.bin', randomBytes(5000))
     await writeFile(join(f.dst, 'a.bin'), 'another object')
     await expect(f.request()).rejects.toMatchObject({ reason: 'DEST_EXISTS' })
     const prepared = f.wire.invocations.find(call => call.method === 'networkTransfer/prepare')?.params as { transferId: TransferRecord['transferId'] }
     if (prepared === undefined) throw new Error('the source was never asked to prepare')
-    expect(await handlesOn(join(f.src, 'a.bin'))).toBe(1)
+    // Only a descriptor table shows the handle itself; every platform shows the release.
+    const held = await handlesOn(join(f.src, 'a.bin'))
+    if (held > 0) expect(held).toBe(1)
     await f.write('b.bin', randomBytes(5000))
     await rm(join(f.dst, 'a.bin'))
     const record = await f.request('b.bin', 'b.bin')
@@ -298,9 +300,12 @@ describe('a source that holds nothing recorded', () => {
       transferId: prepared.transferId, sourceId: f.source.nodeId, destId: f.dest.nodeId, state: 'failed', object: record.object,
       size: 5000, sha256: record.object.sha256, at: NOW, terminal: { reason: 'dest-exists', at: NOW },
     }
+    const releases = released.mock.calls.length
     expect(await f.s.ctx.networkTransfer.settle({ ticket, receipt })).toEqual(receipt)
+    expect(released.mock.calls).toHaveLength(releases + 1)
+    released.mockRestore()
     await expect(f.s.ctx.networkTransfer.status(prepared.transferId)).rejects.toMatchObject({ reason: 'NOT_FOUND' })
-    expect(await handlesOn(join(f.src, 'a.bin'))).toBe(0)
+    if (held > 0) expect(await handlesOn(join(f.src, 'a.bin'))).toBe(0)
   })
 
   it('refuses a chunk at a source whose admission path was re-issued since the ticket, although the root issues the permit again', async () => {

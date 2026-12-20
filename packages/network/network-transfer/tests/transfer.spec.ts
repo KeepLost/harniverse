@@ -15,7 +15,7 @@ import { readIdentityKey, type IdentityKey } from '@deepseek-ai/dsh-peer-protoco
 import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import { admit, boot, cleanup, commit, grantRule, handlesOn, node, NOW, rooted, stored, temporary, ungranted, withdraw, type Identity } from './harness.ts'
 import { escape, pair, type Pair } from './support/pair.ts'
-import { seamed, SeamedTransfer } from './support/service.ts'
+import { pinReleases, seamed, SeamedTransfer } from './support/service.ts'
 import { settled, through, Transport } from './support/transport.ts'
 import { encodeHeader, exportResource, PERMIT_HEADER, prepareResource, PROOF_HEADER, requestProof, reserveResource, TICKET_HEADER, ticketDigest, ticketMessage, transferTargets } from '../src/wire.ts'
 import type { TransferObject, TransferReceipt, TransferRecord, TransferRefusal, TransferRequestInput, TransferTicket } from '../src/types.ts'
@@ -618,24 +618,29 @@ describe('a coordinator that cannot sign, and a source that cannot resolve', () 
     await expect(p.request('a.bin')).rejects.toMatchObject({ code: 'EIO' })
   })
 
-  it('releases the pin of an export whose ticket expired while nothing completed the transfer', async (ctx) => {
-    if (process.platform !== 'linux') ctx.skip()
+  it('releases the pin of an export whose ticket expired while nothing completed the transfer', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(NOW)
     const p = await pair({ chunkBytes: 4096 })
+    const released = pinReleases()
     await p.write('a.bin', randomBytes(5000))
     p.wire.offline.add(p.rig.rootId)
     const record = await p.request()
     // The copy waits once its first chunk could not be fetched, so no request of its own is under way across the clock's jump.
     expect(await p.d.ctx.networkTransfer.run(record.ticket)).toMatchObject({ state: 'authorized', paused: { reason: 'source-unavailable' } })
+    // Only a descriptor table shows the handle itself closing; every platform shows the release.
     const open = async (): Promise<number> => handlesOn(join(p.src, 'a.bin'))
     const before = await open()
+    const releases = released.mock.calls.length
     vi.setSystemTime(NOW + 599_999)
     await p.rig.ctx.networkTransfer.sweep()
-    expect(await open()).toBe(before)
+    if (before > 0) expect(await open()).toBe(before)
+    expect(released.mock.calls).toHaveLength(releases)
     vi.setSystemTime(NOW + 600_000)
     await p.rig.ctx.networkTransfer.sweep()
-    expect(await open()).toBe(before - 1)
+    if (before > 0) expect(await open()).toBe(before - 1)
+    expect(released.mock.calls).toHaveLength(releases + 1)
+    released.mockRestore()
   })
 
   it('cancels locally once the authority is gone, notifying nobody', async () => {

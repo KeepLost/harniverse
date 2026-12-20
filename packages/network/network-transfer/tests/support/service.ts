@@ -1,4 +1,6 @@
 /** The service as the suites mount it: the real service behind three seams, each one a protected member a test replaces. */
+import type { Mock } from 'vitest'
+import { vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import * as Transfer from '../../src/index.ts'
 import type { Staging, TransferFiles } from '../../src/fs.ts'
@@ -120,6 +122,11 @@ export const Seamed = { ...Transfer, default: SeamedTransfer }
 /** The mounted service of one home as its seams see it. */
 export function seamed(ctx: Context): SeamedTransfer {
   return ctx.networkTransfer as SeamedTransfer
+}
+
+/** Watch the pin release of every service in this process: the handle itself is visible only through a descriptor table. */
+export function pinReleases(): Mock<(id: TransferId) => Promise<void>> {
+  return vi.spyOn(SeamedTransfer.prototype as unknown as { releasePin(id: TransferId): Promise<void> }, 'releasePin')
 }
 
 /** A filesystem error as Node reports a full medium. */

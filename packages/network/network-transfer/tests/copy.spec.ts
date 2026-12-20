@@ -10,7 +10,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { cleanup, commit, grantRule, handlesOn, originOf, restart, stored, withdraw } from './harness.ts'
 import { pair, type Pair } from './support/pair.ts'
-import { eexist, enospc, seamed } from './support/service.ts'
+import { eexist, enospc, pinReleases, seamed } from './support/service.ts'
 import { through, type DataRequest, type Script } from './support/transport.ts'
 import type { NetworkAdmissionId } from '@deepseek-ai/dsh-network-governance'
 import type { TransferReceipt, TransferRecord, TransferRequestInput, TransferState } from '../src/types.ts'
@@ -553,22 +553,27 @@ describe('the sweep', () => {
     expect(p.wire.requests).toHaveLength(attempts)
   })
 
-  it('releases a pin no ticket claimed for one ticket\'s lifetime', async (ctx) => {
-    if (process.platform !== 'linux') ctx.skip()
+  it('releases a pin no ticket claimed for one ticket\'s lifetime', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(NOW)
     const p = await pair({ chunkBytes: 4096, ticketTtlMs: 1000 })
+    const released = pinReleases()
     await p.write('a.bin', randomBytes(5000))
     await writeFile(join(p.dst, 'a.bin'), 'another object')
     await expect(request(p)).rejects.toMatchObject({ reason: 'DEST_EXISTS' })
+    // Only a descriptor table shows the handle itself closing; every platform shows the release.
     const open = async (): Promise<number> => handlesOn(join(p.src, 'a.bin'))
     const before = await open()
+    const releases = released.mock.calls.length
     vi.setSystemTime(NOW + 999)
     await p.rig.ctx.networkTransfer.sweep()
-    expect(await open()).toBe(before)
+    if (before > 0) expect(await open()).toBe(before)
+    expect(released.mock.calls).toHaveLength(releases)
     vi.setSystemTime(NOW + 1000)
     await p.rig.ctx.networkTransfer.sweep()
-    expect(await open()).toBe(before - 1)
+    if (before > 0) expect(await open()).toBe(before - 1)
+    expect(released.mock.calls).toHaveLength(releases + 1)
+    released.mockRestore()
   })
 
   it('completes a publication a crash cut short, fails one whose staged bytes are gone, and leaves a foreign object alone', async () => {
