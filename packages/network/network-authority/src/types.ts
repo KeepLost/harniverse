@@ -15,9 +15,18 @@ import type {
   NetworkReadProof,
   NetworkReceipt,
   NetworkRejection,
+  NetworkSuccessor,
   SignedDecision,
   TopologyView,
 } from '@deepseek-ai/dsh-network-governance'
+
+/** A split this home still has to adopt: the new root registered itself and holds the old root's signed decision. */
+export interface SubtreeAdoption {
+  /** The old root's signed decision that carries the split. */
+  readonly record: SignedDecision
+  /** The network the subtree came from and the root whose signature the record must carry. */
+  readonly predecessor: { readonly networkId: NetworkId; readonly rootId: NetworkNodeId; readonly rootKey: string }
+}
 
 /** Network authority configuration. */
 export interface NetworkAuthorityConfig {
@@ -52,6 +61,8 @@ export type AuthorityRecord =
     readonly createdAt: number
     /** Host admission services the owner registered when the network was created. */
     readonly hosts: readonly HostKey[]
+    /** Set while this root still owes its first command: the adoption of the subtree a split made it the root of. */
+    readonly adoption?: SubtreeAdoption
   }
   | {
     readonly kind: 'node'
@@ -224,6 +235,8 @@ export interface AuthorityStatus {
   readonly rootId?: NetworkNodeId
   /** The origin nodes reach the network's root on: a root's configured control origin, a node's own control channel. */
   readonly controlOrigin?: string
+  /** Set while this network is frozen for a merge or has been handed over to another network. */
+  readonly successor?: NetworkSuccessor
   /** Base64url DER SubjectPublicKeyInfo of the network's root: a root's own key, the key a node pins. */
   readonly rootKey?: string
   readonly revision: number

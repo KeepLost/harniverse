@@ -328,6 +328,7 @@ function snapshotFailure(opId: NetworkOpId, state: NetworkState, op: SubtreeJoin
   if (members.size !== nodes.length) return refused(opId, 'INVALID_COMMAND', 'the snapshot lists a node twice')
   if (nodes.some(node => node.life !== 'live')) return refused(opId, 'INVALID_COMMAND', 'the snapshot holds a destroyed node')
   if (nodes.some(node => nodeOf(state, node.nodeId) !== undefined)) return refused(opId, 'EXISTING_IDENTITY', 'a member of the snapshot is already registered here')
+  if (edges.some(edge => edge.edgeId === op.edgeId)) return refused(opId, 'INVALID_COMMAND', 'the joined edge carries the id of an edge inside the tree')
   if (edges.some(edge => edgeOf(state, edge.edgeId) !== undefined)) return refused(opId, 'INVALID_COMMAND', 'an edge id is already used')
   if (edges.some(edge => edge.state !== 'attached' || !members.has(edge.parentId) || !members.has(edge.childId))) {
     return refused(opId, 'INVALID_COMMAND', 'the snapshot holds an edge outside the tree')

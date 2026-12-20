@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto'
 import { dirname } from 'node:path'
 import {
+  canonicalJson,
   decisionMessage,
   parseDecision,
   reservationMessage,
@@ -16,6 +17,7 @@ import {
   type HostReservation,
   type NetworkDecision,
   type NetworkId,
+  type NetworkNode,
   type NetworkNodeId,
   type ReservationTicket,
   type SignedDecision,
@@ -26,6 +28,7 @@ import type {
   AccountRecord,
   AccountView,
   ChallengeRecord,
+  CustodyRequest,
   ExecutionDomain,
   FreeInstance,
   HostRejection,
@@ -36,6 +39,7 @@ import type {
   LaunchRecord,
   Placeholder,
   ProcessGeneration,
+  RebindRequest,
   ReleaseRequest,
   ReservationRecord,
   ReserveRequest,
@@ -83,6 +87,7 @@ type Draft = {
   reservations: Record<string, ReservationRecord>
   challenges: Record<string, ChallengeRecord>
   watermarks: Record<string, number>
+  custody?: Record<string, SignedDecision>
 }
 
 /** The durable admission authority; every public method is one transaction on one queue. */
@@ -323,8 +328,9 @@ export class HostRegistry {
       controlOriginOf(placeholder.controlOrigin)
       const committed = this.rootDecision(placeholder.rootKey, decision)
       const { delta } = committed
-      if (committed.networkId !== placeholder.networkId || committed.opId !== join.opId || committed.operation !== 'child.join'
-        || delta.kind !== 'admission.opened' || delta.edge.childId !== placeholder.instanceId) {
+      if (committed.networkId !== placeholder.networkId || committed.opId !== join.opId
+        || (committed.operation !== 'child.join' && committed.operation !== 'subtree.join')
+        || (delta.kind !== 'admission.opened' && delta.kind !== 'subtree.joined') || delta.edge.childId !== placeholder.instanceId) {
         throw new HostRefused('INVALID_PROOF', 'the decision is not the root\'s committed join of this slot')
       }
       const admission = { decision: committed, signature: decision.signature }
@@ -348,15 +354,114 @@ export class HostRegistry {
       if (placeholder === undefined) return { released: false }
       const committed = this.rootDecision(placeholder.rootKey, request.decision)
       const { delta } = committed
+      // A destruction ends the relation of every child cut loose by it: the tombstones and the survivors alike.
       const ends = delta.kind === 'edge.ended' && delta.edge.childId === placeholder.instanceId
-        || delta.kind === 'node.destroyed' && delta.nodes.some(node => node.nodeId === placeholder.instanceId)
+        || delta.kind === 'node.destroyed' && (delta.nodes.some(node => node.nodeId === placeholder.instanceId)
+          || delta.edges.some(edge => edge.childId === placeholder.instanceId))
       const aborts = join !== undefined && !join.confirmed && committed.operation === 'op.abort' && committed.opId === join.opId
       if (committed.networkId !== placeholder.networkId || (!ends && !aborts)) {
         throw new HostRefused('INVALID_PROOF', 'the decision neither ends this slot\'s relation nor aborts its unconfirmed join')
       }
-      draft.accounts[hostAccountId] = { ...withoutSlot(account), requiredGovernance: false, exceptions: [] }
+      draft.accounts[hostAccountId] = {
+        ...withoutSlot(account), requiredGovernance: false, exceptions: [],
+        terminated: { opId: committed.opId, decision: request.decision },
+      }
       return { released: true }
     })
+  }
+
+  /**
+   * Move this account's slot to another network.
+   * The old root's signed decision must be one that cut this slot's instance loose or handed it over; the new root's
+   * signed record must admit the same identity, under the same key, as the child of the parent the request names.
+   * The slot then carries the new domain and that record as its enrollment credential.
+   * @param hostAccountId - the account holding the slot.
+   * @param request - the old root's decision, the new domain, and the new root's record.
+   * @returns the rebound slot.
+   */
+  async rebind(hostAccountId: HostAccountId, request: RebindRequest): Promise<Placeholder> {
+    return await this.transact((draft) => {
+      const account = this.accountOf(draft, hostAccountId)
+      const { placeholder } = account
+      if (placeholder === undefined) throw new HostRefused('NOT_PLACEHELD', 'only a governed account moves its slot to another network')
+      const controlOrigin = controlOriginOf(request.successor.controlOrigin)
+      const moved = this.rootDecision(placeholder.rootKey, request.decision)
+      const { delta } = moved
+      const inNodes = (nodes: readonly NetworkNode[]): boolean => nodes.some(node => node.nodeId === placeholder.instanceId)
+      let target: { readonly networkId: NetworkId; readonly rootId: NetworkNodeId; readonly rootKey: string }
+      let admitted: NetworkDecision | undefined
+      if ((delta.kind === 'edge.ended' || delta.kind === 'node.destroyed') && delta.splits !== undefined) {
+        const split = delta.splits.find(entry => inNodes(entry.nodes))
+        if (split === undefined) throw new HostRefused('INVALID_PROOF', 'the decision carries no split of this slot\'s instance')
+        target = split
+      } else if (delta.kind === 'subtree.succeeded') {
+        admitted = this.rootDecision(delta.successor.rootKey, delta.record)
+        if (admitted.delta.kind !== 'subtree.joined' || !inNodes(admitted.delta.nodes)) {
+          throw new HostRefused('INVALID_PROOF', 'the successor record does not admit this slot\'s instance')
+        }
+        target = delta.successor
+      } else {
+        throw new HostRefused('INVALID_PROOF', 'the decision neither splits this slot\'s subtree nor hands it over')
+      }
+      const proof = this.rootDecision(target.rootKey, request.proof)
+      const { delta: carried } = proof
+      if (proof.networkId !== target.networkId || (carried.kind !== 'subtree.adopted' && carried.kind !== 'subtree.joined')
+        || (admitted !== undefined && canonicalJson(admitted) !== canonicalJson(proof))) {
+        throw new HostRefused('INVALID_PROOF', 'the proof is not the new root\'s record that admits this slot\'s instance')
+      }
+      const { nodes, edges } = carried
+      const edge = edges.find(entry => entry.childId === placeholder.instanceId)
+      const me = nodes.find(node => node.nodeId === placeholder.instanceId)
+      if (edge === undefined || me === undefined || me.identityKey !== placeholder.identityKey
+        || edge.parentId !== request.successor.parentId || request.successor.networkId !== target.networkId
+        || request.successor.rootId !== target.rootId || request.successor.rootKey !== target.rootKey) {
+        throw new HostRefused('INVALID_PROOF', 'the new domain names another parent or another identity than the record admits')
+      }
+      const parent = nodes.find(node => node.nodeId === edge.parentId)
+      if ((parent?.identityKey ?? target.rootKey) !== request.successor.parentKey) {
+        throw new HostRefused('INVALID_PROOF', 'the new parent\'s key does not match the record')
+      }
+      const rebound: Placeholder = {
+        ...placeholder,
+        networkId: target.networkId,
+        rootId: target.rootId,
+        rootKey: target.rootKey,
+        parentId: edge.parentId,
+        parentKey: request.successor.parentKey,
+        since: this.deps.now(),
+        ...(controlOrigin === undefined ? {} : { controlOrigin }),
+        admission: { decision: proof, signature: request.proof.signature },
+      }
+      draft.accounts[hostAccountId] = { ...withoutSlot(account), placeholder: rebound }
+      return rebound
+    })
+  }
+
+  /**
+   * Keep a destroyed root's disposal list.
+   * The decision must be the signature of the key named beside it and must be the root's own `node.destroyed` record;
+   * it is kept under its network id for the children that come back online later.
+   * @param request - the destroyed root's key and its signed decision.
+   * @returns the network the list is kept for.
+   */
+  async custody(request: CustodyRequest): Promise<{ readonly networkId: NetworkId }> {
+    return await this.transact((draft) => {
+      const committed = this.rootDecision(request.rootKey, request.decision)
+      if (committed.delta.kind !== 'node.destroyed' || !committed.delta.nodes.some(node => node.nodeId === committed.actor)) {
+        throw new HostRefused('INVALID_PROOF', 'the decision is not a root\'s destruction of its own identity')
+      }
+      draft.custody = { ...(draft.custody ?? {}), [committed.networkId]: request.decision }
+      return { networkId: committed.networkId }
+    })
+  }
+
+  /**
+   * The disposal list a destroyed root left for one network.
+   * @param networkId - the network whose root was destroyed.
+   * @returns the root-signed decision, or `undefined` when this host keeps none.
+   */
+  custodyRead(networkId: NetworkId): SignedDecision | undefined {
+    return this.state.custody?.[networkId]
   }
 
   /** Mint one free-start challenge for the account's parent to sign over. */

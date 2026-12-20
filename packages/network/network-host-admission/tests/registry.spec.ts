@@ -1,7 +1,11 @@
-/** The host registry through its public transactions: starts, joins, reservations, confirmations, releases, and the revision memory. */
+/**
+ * The host registry through its public transactions: starts, joins, reservations, confirmations, releases, slot moves,
+ * a destroyed root's disposal list, and the revision memory.
+ */
 import { randomUUID } from 'node:crypto'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import {
+  createNetwork,
   decisionMessage,
   freeStartMessage,
   reservationMessage,
@@ -9,21 +13,23 @@ import {
   signMessage,
   verifyReservation,
   type DecisionDelta,
+  type HostAccountId,
   type NetworkDecision,
   type NetworkEdgeId,
+  type NetworkId,
   type NetworkOperation,
   type NetworkOpId,
   type SignedDecision,
 } from '@deepseek-ai/dsh-network-governance'
 import { verifyPeerSignature } from '@deepseek-ai/dsh-peer-protocol'
 import { afterEach, describe, expect, it } from 'vitest'
-import { BIRTH_ACCOUNT, command, detach, identity, join, newOpId, type Identity } from '../../network-governance/tests/harness.ts'
+import { BIRTH_ACCOUNT, command, destroy, detach, identity, join, newOpId, type Identity } from '../../network-governance/tests/harness.ts'
 import {
-  account, birthOf, cleanup, commit, commitBirth, freeLaunch, freeStart, govern, identityOf, launchIdOf, network, newRig, NOW, reopened,
-  reservedBirth, slotFor, start, tree, type Rig,
+  account, birthOf, cleanup, commit, commitBirth, cut, freeLaunch, freeStart, govern, identityOf, launchIdOf, network, newRig, NOW,
+  reopened, reservedBirth, slotFor, start, tree, type Cut, type Rig,
 } from './harness.ts'
 import { HostRefused, HostRegistry, RESERVATION_TTL_MS } from '../src/registry.ts'
-import type { HostState } from '../src/types.ts'
+import type { HostState, RebindRequest } from '../src/types.ts'
 
 /** The origin a network's root serves its control channel on, as the instance placing a slot knows it. */
 const CONTROL_ORIGIN = 'https://root.example:8443'
@@ -217,7 +223,10 @@ describe('a governed account', () => {
     expect(await refusalOf(() => rig.registry.release(account(7), { decision: { decision: 'not a decision' as unknown as NetworkDecision, signature } }))).toMatchObject({ reason: 'INVALID_PROOF' })
     expect(await rig.registry.release(account(8), { decision: { decision: ended, signature } })).toEqual({ released: false })
     expect(await rig.registry.release(account(7), { decision: { decision: ended, signature } })).toEqual({ released: true })
-    expect((await rig.registry.view(account(7))).account).toEqual({ hostAccountId: account(7), requiredGovernance: false, exceptions: [] })
+    expect((await rig.registry.view(account(7))).account).toEqual({
+      hostAccountId: account(7), requiredGovernance: false, exceptions: [],
+      terminated: { opId: ended.opId, decision: { decision: ended, signature } },
+    })
     rig.live.add(71)
     expect(await rig.registry.admitStart(account(7), start('/srv/agent/managed', 71))).toEqual({ kind: 'free', launchId: launchIdOf(71) })
   })
@@ -437,7 +446,9 @@ describe('the control channel a slot provisions', () => {
     const left = commit(joined.state, root, command(joined.state, root, detach(edgeId))).decision
     expect(await rig.registry.release(account(7), { decision: left })).toEqual({ released: true })
     // The credential belongs to the slot: a released account holds neither.
-    expect((await rig.registry.view(account(7))).account).toEqual({ hostAccountId: account(7), requiredGovernance: false, exceptions: [] })
+    expect((await rig.registry.view(account(7))).account).toEqual({
+      hostAccountId: account(7), requiredGovernance: false, exceptions: [], terminated: { opId: left.decision.opId, decision: left },
+    })
   })
 
   it('keep the control origin a reservation names beside it, and carry it with the activating decision into the slot', async () => {
@@ -502,7 +513,13 @@ describe('releasing a slot that waits on a join', () => {
     const abort = commit(state, root, command(state, root, { type: 'op.abort', reason: 'the join was given up' }, { opId })).decision
     expect(await rig.registry.release(account(8), { decision: abort })).toEqual({ released: false })
     expect(await rig.registry.release(account(7), { decision: abort })).toEqual({ released: true })
-    expect((await rig.registry.view(account(7))).account).toEqual({ hostAccountId: account(7), requiredGovernance: false, exceptions: [] })
+    expect((await rig.registry.view(account(7))).account).toEqual({
+      hostAccountId: account(7), requiredGovernance: false, exceptions: [], terminated: { opId, decision: abort },
+    })
+    // The termination is the host's own record: a host that released a slot reads its state back after a restart.
+    expect((await reopened(rig).view(account(7))).account).toEqual({
+      hostAccountId: account(7), requiredGovernance: false, exceptions: [], terminated: { opId, decision: abort },
+    })
     rig.live.add(131)
     expect(await rig.registry.admitStart(account(7), start('/home/agent/free', 131))).toEqual({ kind: 'free', launchId: launchIdOf(131) })
     rig.live.delete(131)
@@ -533,6 +550,146 @@ describe('releasing a slot that waits on a join', () => {
     const sealed = commit(birth.state, birth.root, command(birth.state, birth.root, { type: 'op.abort', reason: 'cancelled' }, { opId: birth.request.opId })).decision
     expect(await refusalOf(() => rig.registry.release(account(9), { decision: sealed }))).toMatchObject({ reason: 'INVALID_PROOF' })
     expect((await rig.registry.view(account(9))).account).toMatchObject({ placeholder: born })
+  })
+})
+
+describe('a slot that moves to another network', () => {
+  /** An account holding C's slot in the tree a cut came from, placed for a join its root never committed. */
+  async function cutSlot(loose: Cut, hostAccountId = account(7)) {
+    const rig = newRig()
+    const placeholder = slotFor(loose.c, loose.a, loose.root, '/srv/agent/c', loose.state.network.networkId, hostAccountId)
+    const opId = await govern(rig, placeholder)
+    return { rig, placeholder, opId }
+  }
+
+  it('carries the new domain, the new parent, the origin the requester names, and the record that admitted it there', async () => {
+    const loose = cut()
+    const { rig, placeholder } = await cutSlot(loose)
+    const { a, split } = loose
+    const moved = await rig.registry.rebind(account(7), {
+      decision: loose.ended,
+      successor: {
+        networkId: split.networkId, rootId: a.nodeId, rootKey: a.publicKey,
+        parentId: a.nodeId, parentKey: a.publicKey, controlOrigin: CONTROL_ORIGIN,
+      },
+      proof: loose.adopted,
+    })
+    expect(moved).toEqual({
+      ...placeholder, networkId: split.networkId, rootId: a.nodeId, rootKey: a.publicKey,
+      since: NOW, controlOrigin: CONTROL_ORIGIN, admission: loose.adopted,
+    })
+    const held = { hostAccountId: account(7), placeholder: moved, requiredGovernance: true, exceptions: [] }
+    expect((await rig.registry.view(account(7))).account).toEqual(held)
+    expect((await reopened(rig).view(account(7))).account).toEqual(held)
+    // The slot stands in the new network now: its new root's destruction of the member releases it, and the old
+    // root's word no longer counts.
+    const gone = commit(loose.genesis, a, command(loose.genesis, a, destroy(loose.c.nodeId))).decision
+    await expectRefusal('INVALID_PROOF', /not the root's signature/u, () => rig.registry.release(account(7), { decision: loose.ended }))
+    expect(await rig.registry.release(account(7), { decision: gone })).toEqual({ released: true })
+  })
+
+  it('refuses anything but the old root\'s hand-over of this slot and a record that admits it exactly where the request says', async () => {
+    const loose = cut()
+    const { rig, placeholder, opId } = await cutSlot(loose)
+    const { root, a, c, state, ended, split, adopted } = loose
+    const successor = { networkId: split.networkId, rootId: a.nodeId, rootKey: a.publicKey, parentId: a.nodeId, parentKey: a.publicKey }
+    const request: RebindRequest = { decision: ended, successor, proof: adopted }
+    const intact = { placeholder, join: { opId, confirmed: false } }
+    expect(await refusalOf(() => rig.registry.rebind(account(8), request))).toMatchObject({ reason: 'NOT_PLACEHELD' })
+    // An instance outside the split, and one whose key the requester names otherwise than the tree registered it.
+    const outsider = slotFor(identity(), root, root, '/srv/agent/outsider', state.network.networkId, account(9))
+    const otherKey = { ...slotFor(c, a, root, '/srv/agent/c', state.network.networkId, account(10)), identityKey: root.publicKey }
+    await govern(rig, outsider)
+    await govern(rig, otherKey)
+    // The old root sealed an operation; the new root did too, after its adoption.
+    const sealed = commit(state, root, command(state, root, { type: 'op.abort', reason: 'given up' })).decision
+    const afterwards = commit(loose.genesis, a, command(loose.genesis, a, { type: 'op.abort', reason: 'x' })).decision
+    // A hand-over whose successor's record is no merge: that root sealed an operation instead of committing the tree.
+    const other = identity()
+    const target = createNetwork({
+      networkId: network(), rootId: other.nodeId, rootKey: other.publicKey, hostAccountId: BIRTH_ACCOUNT, hosts: [],
+    })
+    const notAMerge = commit(target, other, command(target, other, { type: 'op.abort', reason: 'x' })).decision
+    const handed: NetworkDecision = {
+      networkId: state.network.networkId, revision: 2, committedAt: NOW, opId: notAMerge.decision.opId, commandDigest: 'AAAA', actor: root.nodeId,
+      initiation: { entry: 'caller' }, operation: 'subtree.succeed', subject: target.network.networkId, basis: 'root',
+      affectedIds: [], recipients: [], consumedApprovals: [],
+      delta: {
+        kind: 'subtree.succeeded', record: notAMerge,
+        successor: { networkId: target.network.networkId, rootId: other.nodeId, rootKey: other.publicKey, opId: notAMerge.decision.opId, digest: 'AAAA', phase: 'succeeded' },
+      },
+    }
+    const handedOver = { decision: handed, signature: signMessage(root.privateKeyPem, decisionMessage(handed)) }
+    const otherDomain = {
+      networkId: target.network.networkId, rootId: other.nodeId, rootKey: other.publicKey,
+      parentId: other.nodeId, parentKey: other.publicKey,
+    }
+    const refused: readonly (readonly [HostAccountId, RebindRequest, RegExp])[] = [
+      [outsider.hostAccountId, request, /no split of this slot's instance/u],
+      [account(7), { ...request, decision: { decision: ended.decision, signature: 'AAAA' } }, /not the root's signature/u],
+      [account(7), { ...request, decision: sealed }, /neither splits this slot's subtree nor hands it over/u],
+      [
+        account(7), { ...request, decision: handedOver, successor: otherDomain },
+        /successor record does not admit this slot's instance/u,
+      ],
+      [account(7), { ...request, proof: afterwards }, /not the new root's record that admits this slot's instance/u],
+      [account(7), { ...request, successor: { ...successor, parentId: root.nodeId } }, /another parent or another identity/u],
+      [otherKey.hostAccountId, request, /another parent or another identity/u],
+      [account(7), { ...request, successor: { ...successor, rootKey: root.publicKey } }, /another parent or another identity/u],
+      [account(7), { ...request, successor: { ...successor, parentKey: root.publicKey } }, /new parent's key does not match the record/u],
+    ]
+    for (const [hostAccountId, asked, detail] of refused) {
+      await expectRefusal('INVALID_PROOF', detail, () => rig.registry.rebind(hostAccountId, asked))
+      expect((await rig.registry.view(account(7))).account).toMatchObject(intact)
+    }
+    // A control origin that is not one is refused before anything is read.
+    for (const malformed of NOT_ORIGINS) {
+      await expectRefusal('INVALID_REQUEST', /control origin/u, () => rig.registry.rebind(account(7), { ...request, successor: { ...successor, controlOrigin: malformed as never } }))
+    }
+    expect((await rig.registry.view(account(7))).account).toMatchObject(intact)
+  })
+})
+
+/** The root's own destruction of itself, signed the way it hands its disposal list over. */
+function selfDestruction(): { root: Identity; networkId: NetworkId; decision: SignedDecision } {
+  const own = tree()
+  return {
+    root: own.root, networkId: own.state.network.networkId,
+    decision: commit(own.state, own.root, command(own.state, own.root, destroy(own.root.nodeId))).decision,
+  }
+}
+
+describe('a destroyed root\'s disposal list', () => {
+  it('is kept under its network and read back whole, and nothing but the root\'s own destruction is kept', async () => {
+    const rig = newRig()
+    const own = selfDestruction()
+    const loose = cut()
+    // A destruction of someone else, signed by that network's root all the same, is not a root handing its own list over.
+    const killed = commit(loose.genesis, loose.a, command(loose.genesis, loose.a, destroy(loose.c.nodeId))).decision
+    expect(rig.registry.custodyRead(own.networkId)).toBeUndefined()
+    await expectRefusal('INVALID_PROOF', /not a root's destruction of its own identity/u, () => rig.registry.custody({ rootKey: loose.root.publicKey, decision: loose.ended }))
+    await expectRefusal('INVALID_PROOF', /not a root's destruction of its own identity/u, () => rig.registry.custody({ rootKey: loose.a.publicKey, decision: killed }))
+    await expectRefusal('INVALID_PROOF', /not the root's signature/u, () => rig.registry.custody({ rootKey: loose.root.publicKey, decision: own.decision }))
+    expect(await rig.registry.custody({ rootKey: own.root.publicKey, decision: own.decision })).toEqual({ networkId: own.networkId })
+    expect(rig.registry.custodyRead(own.networkId)).toEqual(own.decision)
+    expect(rig.registry.custodyRead(loose.state.network.networkId)).toBeUndefined()
+    expect(reopened(rig).custodyRead(own.networkId)).toEqual(own.decision)
+  })
+
+  it('starts over a state written before any list was kept, and keeps one per network', async () => {
+    const rig = newRig()
+    // A file written before custody existed carries no list at all.
+    const { custody: _custody, ...older } = rig.store.load()
+    await rig.store.save(older)
+    const before = reopened(rig)
+    const one = selfDestruction()
+    const two = selfDestruction()
+    expect(before.custodyRead(two.networkId)).toBeUndefined()
+    expect(await before.custody({ rootKey: one.root.publicKey, decision: one.decision })).toEqual({ networkId: one.networkId })
+    expect(await before.custody({ rootKey: two.root.publicKey, decision: two.decision })).toEqual({ networkId: two.networkId })
+    expect(before.custodyRead(one.networkId)).toEqual(one.decision)
+    expect(before.custodyRead(two.networkId)).toEqual(two.decision)
+    expect(reopened(rig).custodyRead(one.networkId)).toEqual(one.decision)
   })
 })
 

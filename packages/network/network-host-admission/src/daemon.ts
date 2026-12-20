@@ -11,7 +11,7 @@ import { canonicalizeWatchPath } from '@deepseek-ai/dsh-home-paths'
 import { serveHost } from './protocol.ts'
 import { HostRefused, HostRegistry } from './registry.ts'
 import { fileHostStore, isCanonicalId } from './state.ts'
-import type { FreeInstance, HostMethod, HostState, JoinRequest, Placeholder, ReserveRequest, StartRequest } from './types.ts'
+import type { FreeInstance, HostMethod, HostState, JoinRequest, Placeholder, RebindRequest, ReserveRequest, StartRequest } from './types.ts'
 
 /** Where the service keeps its key, its state, and its sockets. */
 export interface HostDaemonOptions {
@@ -123,6 +123,9 @@ async function dispatch(registry: HostRegistry, hostAccountId: HostAccountId, me
     case 'host.activate': return await registry.activate(record(params).ticket, decisionOf(record(params).decision))
     case 'host.confirmJoin': return await registry.confirmJoin(hostAccountId, decisionOf(record(params).decision))
     case 'host.release': return await registry.release(targetOf(params), { decision: decisionOf(record(params).decision) })
+    case 'host.rebind': return await registry.rebind(hostAccountId, rebindOf(params))
+    case 'host.custody': return await registry.custody({ rootKey: text(record(params).rootKey), decision: decisionOf(record(params).decision) })
+    case 'host.custodyRead': return registry.custodyRead(text(record(params).networkId) as NetworkId) ?? null
     case 'host.watermark': return registry.watermark(text(record(params).networkId) as NetworkId)
     default: {  await registry.observe(text(record(params).networkId) as NetworkId, whole(record(params).revision)); return }
   }
@@ -195,6 +198,24 @@ async function exceptionsOf(value: unknown): Promise<FreeInstance[]> {
     })
   }
   return freeExceptions
+}
+
+function rebindOf(value: unknown): RebindRequest {
+  const request = record(value)
+  const successor = record(request.successor)
+  return {
+    decision: decisionOf(request.decision),
+    successor: {
+      networkId: idOf(successor.networkId) as NetworkId,
+      rootId: idOf(successor.rootId) as RebindRequest['successor']['rootId'],
+      rootKey: text(successor.rootKey),
+      parentId: idOf(successor.parentId) as RebindRequest['successor']['parentId'],
+      parentKey: text(successor.parentKey),
+      // The origin is text on the wire; whether it is an origin at all is the registry's to decide.
+      ...(successor.controlOrigin === undefined ? {} : { controlOrigin: text(successor.controlOrigin) }),
+    },
+    proof: decisionOf(request.proof),
+  }
 }
 
 /** One root-signed decision off the wire: the record beside its signature; whether the root signed it is the registry's to verify. */

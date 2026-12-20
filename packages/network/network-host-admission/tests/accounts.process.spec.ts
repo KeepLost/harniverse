@@ -210,6 +210,8 @@ describe.skipIf(!canSwitch)('two OS accounts against the host admission service'
     const abort = commit(base.state, base.root, command(base.state, base.root, { type: 'op.abort', reason: 'given up' }, { opId: second })).decision
     expect(await speak(3, 'host.release', { account: accountOf(MANAGED), decision: abort })).toEqual({ released: true })
     const freed = await client.call('host.status', {}) as { account: Record<string, unknown> }
-    expect(freed.account).toEqual({ hostAccountId: accountOf(MANAGED), requiredGovernance: false, exceptions: [] })
+    expect(freed.account).toEqual({
+      hostAccountId: accountOf(MANAGED), requiredGovernance: false, exceptions: [], terminated: { opId: second, decision: abort },
+    })
   }, 20_000)
 })

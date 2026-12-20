@@ -13,8 +13,8 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { freeStartMessage, NetworkError, signMessage, type HostAccountId, type NetworkId, type ReservationTicket, type SignedDecision } from '@deepseek-ai/dsh-network-governance'
 import { writeInstanceIdentity } from '@deepseek-ai/dsh-peer-protocol'
 import { afterEach, describe, expect, it } from 'vitest'
-import { command, detach, identity, join as joinOperation, newOpId } from '../../network-governance/tests/harness.ts'
-import { birthOf, commit, commitBirth, slotFor, tree } from './harness.ts'
+import { command, destroy, detach, identity, join as joinOperation, newOpId } from '../../network-governance/tests/harness.ts'
+import { birthOf, commit, commitBirth, cut, slotFor, tree } from './harness.ts'
 import { admitStart, currentAccount, isAlive, parseRegistration, processGeneration, readRegistration, REGISTRATION_ENV, registrationPath, startIdentity, startRequest } from '../src/admit.ts'
 import { assertGovernanceComposed, bindAdmission } from '../src/boot.ts'
 import { confineIfNeeded, executionDomainOf } from '../src/admit.ts'
@@ -379,7 +379,9 @@ describe('a governed account', () => {
     expect(await client.call('host.release', { account: 'uid:4242', decision: abort })).toEqual({ released: false })
     expect(await client.call('host.release', { account, decision: abort })).toEqual({ released: true })
     const view = await client.call('host.status', {}) as { account: Record<string, unknown> }
-    expect(view.account).toEqual({ hostAccountId: account, requiredGovernance: false, exceptions: [] })
+    expect(view.account).toEqual({
+      hostAccountId: account, requiredGovernance: false, exceptions: [], terminated: { opId, decision: abort },
+    })
   })
 
   it('carries a control origin from the wire into the slot beside the decision that confirmed or activated it, and refuses one that is not an origin', async () => {
@@ -419,6 +421,39 @@ describe('a governed account', () => {
       hostAccountId: account, rootId: birth.root.nodeId, instanceId: birth.child.nodeId, parentId: birth.root.nodeId,
       controlOrigin: CONTROL_ORIGIN, admission: decision,
     })
+  })
+
+  it('moves a placed slot to another network through the socket, and keeps a destroyed root\'s disposal list to read back', async () => {
+    const { directory, client, account } = await serving()
+    const loose = cut()
+    const home = join(directory, 'member')
+    await mkdir(home, { recursive: true })
+    const placeholder = slotFor(loose.c, loose.a, loose.root, home, loose.state.network.networkId, account)
+    await client.call('host.prepareJoin', { placeholder, expectedLaunches: [], freeExceptions: [], opId: newOpId() })
+    const successor = {
+      networkId: loose.split.networkId, rootId: loose.a.nodeId, rootKey: loose.a.publicKey,
+      parentId: loose.a.nodeId, parentKey: loose.a.publicKey,
+    }
+    const request = { decision: loose.ended, successor, proof: loose.adopted }
+    expect(await refusalOf(() => client.call('host.rebind', { ...request, successor: { ...successor, parentId: 'the-parent' } }))).toMatchObject({ reason: 'INVALID_REQUEST' })
+    expect(await refusalOf(() => client.call('host.rebind', { ...request, proof: {} }))).toMatchObject({ reason: 'INVALID_REQUEST' })
+    const moved = await client.call('host.rebind', { ...request, successor: { ...successor, controlOrigin: CONTROL_ORIGIN } }) as Placeholder
+    expect(moved).toEqual({
+      ...placeholder, canonicalHome: await realpath(home), networkId: loose.split.networkId, rootId: loose.a.nodeId,
+      rootKey: loose.a.publicKey, since: moved.since, controlOrigin: CONTROL_ORIGIN, admission: loose.adopted,
+    })
+    // The slot moved once: the old domain's decision moves it no second time.
+    expect(await refusalOf(() => client.call('host.rebind', request))).toMatchObject({ reason: 'INVALID_PROOF' })
+    expect(await client.call('host.status', {})).toMatchObject({ account: { placeholder: moved } })
+    // A destroyed root hands its disposal list over; the children that come back online read it, and read null where none is kept.
+    const own = tree()
+    const destroyed = commit(own.state, own.root, command(own.state, own.root, destroy(own.root.nodeId))).decision
+    expect(await refusalOf(() => client.call('host.custody', { rootKey: own.root.publicKey, decision: loose.ended }))).toMatchObject({ reason: 'INVALID_PROOF' })
+    expect(await refusalOf(() => client.call('host.custody', { rootKey: 'k', decision: {} }))).toMatchObject({ reason: 'INVALID_REQUEST' })
+    expect(await client.call('host.custody', { rootKey: own.root.publicKey, decision: destroyed })).toEqual({ networkId: own.state.network.networkId })
+    expect(await client.call('host.custodyRead', { networkId: own.state.network.networkId })).toEqual(destroyed)
+    expect(await refusalOf(() => client.call('host.custodyRead', { networkId: 7 }))).toMatchObject({ reason: 'INVALID_REQUEST' })
+    expect(await client.call('host.custodyRead', { networkId: brandString<NetworkId>(randomUUID()) })).toBeNull()
   })
 })
 
@@ -610,7 +645,7 @@ describe('the service over odd accounts and states', () => {
     expect(parseHostState({ ...emptyHostState('g'), challenges: { a: { challenge: 'a', expiresAt: 1 } } }).challenges.a?.expiresAt).toBe(1)
   })
 
-  it('refuses a stored slot whose root, join, or reservation exceptions are malformed, and reads whole ones back', () => {
+  it('refuses a stored slot, termination, disposal list, or reservation whose members are malformed, and reads whole ones back', () => {
     const rootId = '11111111-2222-4333-8444-555555555555'
     const opId = '11111111-2222-4333-8444-666666666666'
     const held = { rootId: rootId }
@@ -641,6 +676,15 @@ describe('the service over odd accounts and states', () => {
       { ...emptyHostState('g'), accounts: { a: account({ placeholder: { ...held, admission: { decision: [], signature: 'sig' } } }) } },
       { ...emptyHostState('g'), accounts: { a: account({ placeholder: { ...held, admission: { decision: {}, signature: 7 } } }) } },
       { ...emptyHostState('g'), reservations: { r: reservation({ reservation: { reservationId: 'r', rootId: rootId }, exceptions: [], controlOrigin: 'root' }) } },
+      { ...emptyHostState('g'), accounts: { a: account({ terminated: { opId: 'no', decision: { decision: {}, signature: 'sig' } } }) } },
+      { ...emptyHostState('g'), accounts: { a: account({ terminated: { opId: opId, decision: 'x' } }) } },
+      { ...emptyHostState('g'), accounts: { a: account({ terminated: { opId: opId, decision: { decision: {}, signature: 7 } } }) } },
+      { ...emptyHostState('g'), accounts: { a: account({ terminated: { opId: opId, decision: { decision: null, signature: 'sig' } } }) } },
+      { ...emptyHostState('g'), accounts: { a: account({ terminated: 'x' }) } },
+      { ...emptyHostState('g'), custody: 'x' },
+      { ...emptyHostState('g'), custody: { n: 'x' } },
+      { ...emptyHostState('g'), custody: { n: { decision: {}, signature: 7 } } },
+      { ...emptyHostState('g'), custody: { n: { decision: 'x', signature: 'sig' } } },
     ]) {
       expect(() => parseHostState(malformed)).toThrow(/host admission state/)
     }
@@ -648,13 +692,19 @@ describe('the service over odd accounts and states', () => {
     const credential = { decision: { opId: 'a-root-decision' }, signature: 'sig' }
     const whole = parseHostState({
       ...emptyHostState('g'),
-      accounts: { a: account({ placeholder: { ...held, controlOrigin: 'https://root.example', admission: credential }, join: { opId: opId, confirmed: true } }) },
+      accounts: {
+        a: account({ placeholder: { ...held, controlOrigin: 'https://root.example', admission: credential }, join: { opId: opId, confirmed: true } }),
+        b: { hostAccountId: 'b', requiredGovernance: false, exceptions: [], terminated: { opId: opId, decision: credential } },
+      },
+      custody: { [rootId]: credential },
       reservations: {
         r: reservation({ reservation: { reservationId: 'r', rootId: rootId }, exceptions: [{ ...kept, launchId: '7:boot' }], controlOrigin: 'http://127.0.0.1:8080' }),
       },
     })
     expect(whole.accounts.a?.join).toEqual({ opId: opId, confirmed: true })
     expect(whole.accounts.a?.placeholder).toEqual({ rootId: rootId, controlOrigin: 'https://root.example', admission: credential })
+    expect(whole.accounts.b?.terminated).toEqual({ opId: opId, decision: credential })
+    expect(whole.custody).toEqual({ [rootId]: credential })
     expect(whole.reservations.r?.controlOrigin).toBe('http://127.0.0.1:8080')
     expect(whole.reservations.r?.exceptions).toEqual([{ ...kept, launchId: '7:boot' }])
     const older = parseHostState({

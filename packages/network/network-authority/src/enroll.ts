@@ -193,7 +193,11 @@ export class ControlEnrollment {
       return 'the decision is malformed'
     }
     const { delta } = decision.decision
-    if (decision.decision.networkId !== record.networkId || delta.kind !== 'admission.opened' || delta.edge.childId !== proof.instanceId
+    // A birth, a join, a carried tree: every record that opened this node's edge admits it here.
+    const opens = delta.kind === 'admission.opened' ? delta.edge.childId === proof.instanceId
+      : delta.kind === 'subtree.joined' ? delta.edge.childId === proof.instanceId || delta.nodes.some(node => node.nodeId === proof.instanceId)
+        : delta.kind === 'subtree.adopted' && delta.nodes.some(node => node.nodeId === proof.instanceId)
+    if (decision.decision.networkId !== record.networkId || !opens
       || !verifyPeerSignature(record.rootKey, decisionMessage(decision.decision), decision.signature)) {
       return 'the decision is not this root\'s admission of the node'
     }
@@ -208,37 +212,38 @@ export class ControlEnrollment {
     if (authentication === undefined) return 'authentication unavailable'
     if (authentication.mode === 'bypass') return {}
     try {
-      return { grantId: await this.mint(authentication, proof.instanceId, node.identityKey, req.socket.remoteAddress) }
+      const name = controlGrantName(proof.instanceId)
+      return { grantId: await mintNetworkGrant(authentication, name, node.identityKey, req.socket.remoteAddress) }
     } catch {
       // Swallows the provider's own error only: no key, Grant, or decision content reaches a log from this route.
       this.ctx.logger.warn('network-authority: a control enrollment could not mint its Grant')
       return 'enrollment unavailable'
     }
   }
+}
 
-  /**
-   * Mint the node's control Grant: one live Grant of its name, carrying only the network capability and no lifetime
-   * bound, exactly as a paired peer's Grant is approved; the owner revokes it to cut the channel.
-   * @param authentication - the root's authentication provider.
-   * @param instanceId - the enrolled node.
-   * @param publicKey - the key the network pins for the node.
-   * @param peerAddress - the direct socket peer the provider rate-limits by.
-   * @returns the id of the committed Grant.
-   */
-  private async mint(
-    authentication: InboundAuthentication, instanceId: NetworkNodeId, publicKey: string, peerAddress: string | undefined,
-  ): Promise<string> {
-    const name = controlGrantName(instanceId)
-    for (const grant of await authentication.listGrants()) {
-      if (grant.name === name) await authentication.revokeGrant(grant.id)
-    }
-    const enrollment = await authentication.requestEnrollment({ name, kind: 'peer', publicKey }, peerAddress)
-    if (enrollment.kind === 'rejected') {
-      throw new Error(`network-authority: the authentication provider refused the control enrollment (${enrollment.reason})`)
-    }
-    const grant = await authentication.approveEnrollment(enrollment.value.id, { capabilities: ['harniverse.network'] })
-    return grant.id
+/**
+ * Mint one network Grant: a single live Grant of its name, carrying only the network capability and no lifetime bound,
+ * exactly as a paired peer's Grant is approved; the owner revokes it to cut the channel.
+ * @param authentication - the serving instance's authentication provider.
+ * @param name - the Grant's name; an earlier Grant of that name is revoked first.
+ * @param publicKey - the key the network pins for the node.
+ * @param peerAddress - the direct socket peer the provider rate-limits by.
+ * @returns the id of the committed Grant.
+ * @throws the provider's own error when it refuses the enrollment.
+ */
+export async function mintNetworkGrant(
+  authentication: InboundAuthentication, name: string, publicKey: string, peerAddress: string | undefined,
+): Promise<string> {
+  for (const grant of await authentication.listGrants()) {
+    if (grant.name === name) await authentication.revokeGrant(grant.id)
   }
+  const enrollment = await authentication.requestEnrollment({ name, kind: 'peer', publicKey }, peerAddress)
+  if (enrollment.kind === 'rejected') {
+    throw new Error(`network-authority: the authentication provider refused the network enrollment (${enrollment.reason})`)
+  }
+  const grant = await authentication.approveEnrollment(enrollment.value.id, { capabilities: ['harniverse.network'] })
+  return grant.id
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

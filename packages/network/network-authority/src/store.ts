@@ -17,6 +17,9 @@ import type { Domain, KvTable } from '@deepseek-ai/dsh-storage-domain'
 import { networkAuthorityDomainSpec } from './spec.ts'
 import type { AckRecord, AuthorityRecord, LeaseRecord, NetworkWatermark, PermitRecord, RecoveryState } from './types.ts'
 
+/** The record of a home that belongs to no network. */
+const UNBOUND: AuthorityRecord = { kind: 'none' }
+
 /** One open authority domain. */
 export type AuthorityDomain = Domain<typeof networkAuthorityDomainSpec>
 
@@ -130,6 +133,35 @@ export class AuthorityStore {
   /** Make one signed record durable; a rejected write leaves every projection untouched. */
   async commit(record: SignedDecision): Promise<void> {
     await this.decisions().put(String(record.decision.revision), record)
+  }
+
+  /**
+   * Forget this home's network: every record of it is dropped and the home is bound to nothing.
+   * A relation that ended leaves nothing to replay, and a home that follows its domain to another network starts over there.
+   */
+  async release(): Promise<void> {
+    const domain = this.require()
+    for (const name of ['decisions', 'acks', 'permits', 'leases'] as const) {
+      const table = domain.table(name as 'decisions')
+      for (const [key] of table.entries()) await table.delete(key)
+    }
+    await domain.global.set(UNBOUND)
+    this.record = UNBOUND
+    this.signatures.clear()
+    this.state = undefined
+  }
+
+  /**
+   * Durably clear the adoption a split root owed, once its first command committed; nothing else of the record changes.
+   * @throws an `Error` naming a home that is not a root.
+   */
+  async adopted(): Promise<void> {
+    const { record } = this
+    /* v8 ignore next -- only the authority calls this, after it read a pending adoption on a root record */
+    if (record.kind !== 'root') throw new Error('network-authority: only a root owes a subtree adoption')
+    const next = Object.fromEntries(Object.entries(record).filter(([key]) => key !== 'adoption')) as NetworkRecord
+    await this.require().global.set(next)
+    this.record = next
   }
 
   /** Hold one durable record in memory: a root's state advances by exactly the next decision, a node's by any later one. */

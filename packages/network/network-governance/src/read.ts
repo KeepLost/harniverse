@@ -166,7 +166,8 @@ export const READ_PROOF_SKEW_MS = 90_000
 
 /**
  * Verify one read request's proof and name its viewer.
- * The proof must come from a registered live node's pinned key, cover this exact request, and lie inside the skew window.
+ * The proof must come from a registered node's pinned key, cover this exact request, and lie inside the skew window.
+ * A tombstone reads too: a destroyed node learns of its own destruction through the same channel and acts on it at home.
  * @param state - the committed state the viewer is registered in.
  * @param value - the untrusted proof.
  * @param method - the Remote method name the proof must cover.
@@ -184,7 +185,7 @@ export function verifyReadProof(state: NetworkState, value: unknown, method: str
     throw new NetworkError('INVALID_PROOF', 'the read proof is malformed')
   }
   const viewer = nodeOf(state, proof.viewerId)
-  if (viewer === undefined || viewer.life !== 'live' || Math.abs(now - proof.timestamp) > READ_PROOF_SKEW_MS
+  if (viewer === undefined || Math.abs(now - proof.timestamp) > READ_PROOF_SKEW_MS
     || !verifyPeerSignature(
       viewer.identityKey, readRequestMessage(proof.viewerId, method, params, proof.timestamp, proof.nonce), proof.signature,
     )) {

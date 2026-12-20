@@ -1,6 +1,8 @@
 /** Subtree relocation: a whole tree joining another network, the freeze guarding the old domain, and the split a cut tree grows into. */
+import { randomUUID } from 'node:crypto'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import { describe, expect, it } from 'vitest'
-import type { NetworkDecision, NetworkEnvelope, NetworkOutcome, NetworkState, SignedDecision, SubtreeSnapshot } from '../src/index.ts'
+import type { NetworkDecision, NetworkEnvelope, NetworkId, NetworkOutcome, NetworkState, SignedDecision, SubtreeSnapshot } from '../src/index.ts'
 import {
   applyNetworkCommand, createNetwork, decisionMessage, foldDecisions, issuePermit, parseDecision, parseEnvelope, seedOf,
   signMessage, subtreeHandoverMessage, subtreeSnapshotDigest, treeSnapshot,
@@ -10,6 +12,9 @@ import {
   newAdmissionId, newEdgeId, newOpId, newRuleId, no, NOW, ok, perform, send, signed, sole, withdraw, withHost,
   type Identity,
 } from './harness.ts'
+
+/** A fresh network id, as a seed or another predecessor names one. */
+const newNetworkId = (): NetworkId => brandString<NetworkId>(randomUUID())
 
 interface Tree {
   readonly root: Identity
@@ -140,7 +145,6 @@ describe('subtree.join', () => {
     const full = mergeCommand(sibling, target.p, old, handoverOf(old.state, old.root, sibling), { basis: tight.ruleId })
     expect(rejected(apply(sibling, full)).reason).toBe('QUOTA_EXCEEDED')
     const self = mergeCommand(target.state, target.root, old, handoverOf(target.state, target.root, target.state, {}, newOpId()))
-    self.command.actorId = target.root.nodeId
     expect(rejected(apply(target.state, signed(target.root, self.command))).reason).toBe('INVALID_COMMAND')
   })
 
@@ -157,6 +161,8 @@ describe('subtree.join', () => {
     expect(rejected(apply(target.state, mergeCommand(target.state, target.root, old, dead))).reason).toBe('INVALID_COMMAND')
     const edges = treeSnapshot(old.state).edges
     const inner = sole(edges.filter(edge => edge.childId === old.c.nodeId))
+    const inside = mergeCommand(target.state, target.root, old, handoverOf(old.state, old.root, target.state), { edgeId: inner.edgeId })
+    expect(rejected(apply(target.state, inside)).reason).toBe('INVALID_COMMAND')
     const clash = perform(target.state, target.root, birth(target.root.nodeId, identity(), { edgeId: inner.edgeId })).state
     expect(rejected(apply(clash, mergeCommand(clash, target.root, old, handoverOf(old.state, old.root, clash)))).reason).toBe('INVALID_COMMAND')
     const held = perform(target.state, target.root, birth(target.root.nodeId, old.c)).state
@@ -232,7 +238,7 @@ describe('subtree.join', () => {
 })
 
 /** The old tree frozen for a merge into `target`, standing at revision four. */
-function frozenTree(): { old: Tree; target: ReturnType<typeof newTree>; state: NetworkState; opId: ReturnType<typeof newOpId>; successor: { networkId: Tree['state']['network']; rootId: Tree['root']['nodeId']; rootKey: string } } {
+function frozenTree(): { old: Tree; target: ReturnType<typeof newTree>; state: NetworkState; opId: ReturnType<typeof newOpId>; successor: { networkId: NetworkId; rootId: Tree['root']['nodeId']; rootKey: string } } {
   const old = oldTree()
   const target = newTree(old)
   const successor = { networkId: target.state.network.networkId, rootId: target.root.nodeId, rootKey: target.root.publicKey }
@@ -379,7 +385,7 @@ describe('splits', () => {
     const fresh = createNetwork(seed)
     expect(rejected(apply(fresh, signed(old.a, command(fresh, old.a, { type: 'subtree.adopt', record: 'nope' as unknown as SignedDecision, predecessor })))).reason).toBe('INVALID_COMMAND')
     const elsewhere = createNetwork(seed)
-    const otherNetwork = signed(old.a, command(elsewhere, old.a, { type: 'subtree.adopt', record, predecessor: { ...predecessor, networkId: newOpId() } }))
+    const otherNetwork = signed(old.a, command(elsewhere, old.a, { type: 'subtree.adopt', record, predecessor: { ...predecessor, networkId: newNetworkId() } }))
     expect(rejected(apply(elsewhere, otherNetwork)).reason).toBe('INVALID_PROOF')
     const sealed = perform(old.state, old.root, { type: 'op.abort', reason: 'x' }).state
     const notAnEnding = signedDecision(old.root, sole(sealed.decisions.filter(decision => decision.operation === 'op.abort')))
@@ -387,7 +393,7 @@ describe('splits', () => {
     expect(rejected(apply(open, signed(old.a, command(open, old.a, { type: 'subtree.adopt', record: notAnEnding, predecessor })))).reason).toBe('INVALID_PROOF')
     const forged = createNetwork(seed)
     expect(rejected(apply(forged, signed(old.a, command(forged, old.a, { type: 'subtree.adopt', record: signedDecision(old.a, record.decision), predecessor })))).reason).toBe('INVALID_PROOF')
-    const strangerSeed = createNetwork({ ...seed, networkId: newOpId() })
+    const strangerSeed = createNetwork({ ...seed, networkId: newNetworkId() })
     expect(rejected(apply(strangerSeed, signed(old.a, command(strangerSeed, old.a, { type: 'subtree.adopt', record, predecessor })))).reason).toBe('NOT_FOUND')
     const wrongRoot = createNetwork({ ...seed, rootId: old.root.nodeId, rootKey: old.root.publicKey })
     const adopted = signed(old.root, command(wrongRoot, old.root, { type: 'subtree.adopt', record, predecessor }))
@@ -417,7 +423,7 @@ describe('splits', () => {
     const lone = perform(dead, survivor, destroy(grand.nodeId)).state
     const alone = lone.decisions.filter(decision => decision.operation === 'node.destroy').at(-1)?.delta
     expect(alone).toMatchObject({ kind: 'node.destroyed' })
-    if (alone.kind !== 'node.destroyed') throw new Error('expected a destruction')
+    if (alone === undefined || alone.kind !== 'node.destroyed') throw new Error('expected a destruction')
     expect(alone.splits).toBeUndefined()
   })
 })
@@ -471,7 +477,7 @@ describe('stored merge phases', () => {
     const joinedLeaf = perform(base, root, join(base, root, root, leaf)).state
     const left = okState(send(joinedLeaf, leaf, detach(sole(joinedLeaf.edges).edgeId)))
     const ended = sole(left.decisions.filter(decision => decision.operation === 'edge.detach'))
-    const seed = { networkId: newOpId(), rootId: leaf.nodeId, rootKey: leaf.publicKey, hostAccountId: BIRTH_ACCOUNT, hosts: [] }
+    const seed = { networkId: newNetworkId(), rootId: leaf.nodeId, rootKey: leaf.publicKey, hostAccountId: BIRTH_ACCOUNT, hosts: [] }
     expect(rejected(apply(createNetwork(seed), signed(leaf, command(createNetwork(seed), leaf, {
       type: 'subtree.adopt', record: signedDecision(root, ended), predecessor: { networkId: left.network.networkId, rootId: root.nodeId, rootKey: root.publicKey },
     })))).reason).toBe('NOT_FOUND')

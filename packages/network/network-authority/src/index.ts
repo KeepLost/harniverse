@@ -48,13 +48,21 @@ import {
   type NetworkState,
   type RootPort,
   type SignedDecision,
+  type SubtreeHandover,
+  type SubtreeSplit,
 } from '@deepseek-ai/dsh-network-governance'
 import { readIdentityKey, readInstanceIdentity, readOrMintInstanceIdentity, verifyPeerSignature } from '@deepseek-ai/dsh-peer-protocol'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import z from '@deepseek-ai/schemastery'
+import { BusinessEnrollment, BusinessLink, enrollBusiness, type NetworkBusinessLink, type NetworkLinks } from './business.ts'
 import { ControlEnrollment } from './enroll.ts'
 import { ensureIdentityKey, type IdentityKey } from './keys.ts'
 import { ControlLink, enrollControl } from './link.ts'
+import {
+  cancelMerge, followDeparture, handOver, hostConnectorOf, mergeSubtree, rebindMembers, resolveMerge, succeedMerge,
+  type HeldSlot, type HostConnector, type MergeOptions, type MergeOutcome,
+} from './merge.ts'
+import { destroyLocalIdentity, hostChannelOf } from './lifecycle.ts'
 import { networkAuthorityDomainSpec, parseSignedDecision } from './spec.ts'
 import { AuthorityStore } from './store.ts'
 import type {
@@ -107,6 +115,12 @@ declare module '@deepseek-ai/cordis' {
     networkWatermark: NetworkWatermark
     /** The host's binding of this process; present only where host admission admitted this start. */
     networkHost: NetworkHostBinding
+    /** The business channel to the other instances of this network; present wherever the authority is. */
+    networkLinks: NetworkLinks
+    /** A carrier that reaches the host admission services of other accounts; present where a plugin provides one. */
+    networkHostCarrier?: {
+      link(hostAccountId: HostAccountId | undefined): Promise<{ call(method: string, params: unknown): Promise<unknown> }>
+    }
   }
 
   interface Events {
@@ -153,6 +167,8 @@ export class NetworkAuthority extends TypertRemoteService {
   private readonly spending = new Map<string, Promise<unknown>>()
   /** The admission decision a node keeps for an enrollment it has not completed. */
   private admission: SignedDecision | undefined
+  /** The business links of this process, by instance; a link enrolls once and is rebuilt only when it fails. */
+  private readonly business = new Map<NetworkNodeId, Promise<NetworkBusinessLink>>()
   /** An enrollment the root completed without a Grant, as in `bypass` mode; process memory, because a record holds only Grants. */
   private enrolled = false
   private enrolling: Promise<NodeControl> | undefined
@@ -193,11 +209,22 @@ export class NetworkAuthority extends TypertRemoteService {
         () => webCtx.webServer.register(new ControlEnrollment(this.ownerCtx, this.store, () => this.now()).route),
         'network-authority: control enroll route',
       )
+      webCtx.effect(
+        () => webCtx.webServer.register(new BusinessEnrollment(this.ownerCtx, this.store, () => this.now()).route),
+        'network-authority: business enroll route',
+      )
     })
+    this.ownerCtx.provide('networkLinks', { link: id => this.businessLink(id) } satisfies NetworkLinks)
+    // The first settlement waits until this service is reachable: the records it commits are announced to its listeners.
+    this.ownerCtx.effect(() => {
+      const timer = setImmediate(() => { void this.settleSelf().catch(() => undefined) })
+      return () => { clearImmediate(timer) }
+    }, 'network-authority: first settlement')
     this.ownerCtx.effect(() => async () => {
       await this.tail
       this.key = undefined
       this.nodeKey = undefined
+      this.business.clear()
       await this.store.close()
     }, 'network-authority lifecycle')
   }
@@ -216,6 +243,14 @@ export class NetworkAuthority extends TypertRemoteService {
   get self(): NetworkNodeId | undefined {
     const { record } = this.store
     return record.kind === 'root' ? record.rootId : record.kind === 'node' ? record.nodeId : undefined
+  }
+
+  /**
+   * The committed projections this home holds, for the plugins of the same process that judge network actions here.
+   * A root holds the whole tree; a node holds what its read domain showed it. The value is shared, never a copy: read only.
+   */
+  snapshot(): NetworkState | undefined {
+    return this.store.state
   }
 
   /** The committed revision, zero while no network is registered. */
@@ -249,9 +284,11 @@ export class NetworkAuthority extends TypertRemoteService {
     const mode = record.kind === 'none' && recovery === undefined ? 'none' : recovery === undefined ? 'normal' : 'read-only'
     if (record.kind === 'none') return { mode, ...common, acks }
     const controlOrigin = record.kind === 'root' ? this.controlOrigin : record.control?.origin
+    const successor = this.store.state?.successor
     return {
       mode, networkId: record.networkId, rootId: record.rootId, rootKey: record.rootKey,
       ...(controlOrigin === undefined ? {} : { controlOrigin }), ...common, acks,
+      ...(successor === undefined ? {} : { successor }),
     }
   }
 
@@ -549,6 +586,193 @@ export class NetworkAuthority extends TypertRemoteService {
   }
 
   /**
+   * Settle what this home owes on its own: a split root commits the adoption it was registered for, a frozen root
+   * reads its host slot for the merge's outcome, and a node whose relation ended leaves, is promoted, or follows.
+   * Called after every mount and on every sync; each step is idempotent and retries what the host has not answered.
+   */
+  async settleSelf(): Promise<void> {
+    const { record } = this.store
+    if (record.kind === 'root') {
+      if (record.adoption !== undefined) await this.adoptPending()
+      await resolveMerge(this.own)
+      return
+    }
+    if (record.kind === 'node') await this.follow()
+  }
+
+  /**
+   * Apply what this node's projection says about itself: leave when its relation ended, get promoted when a split
+   * names it the root of a new network, or follow its domain once its host slot moved.
+   * A home with no host admission service, or one whose host has not answered yet, stays as it is until the next sync.
+   * @returns whether the home now stands elsewhere than it did.
+   */
+  async follow(): Promise<boolean> {
+    return await followDeparture(this.own, () => destroyLocalIdentity(this.home))
+  }
+
+  /**
+   * Freeze this network around one pending merge and sign the consent the joining parent redeems.
+   * From the freeze on nothing commits here but the merge's end, and no business permit is issued.
+   * @param target - the network that takes this tree over.
+   * @param options - how long the consent stays redeemable; ten minutes by default.
+   * @returns the handover the joining parent builds its merge from.
+   * @throws a `NetworkError` naming a home that is not a root or a root that could not freeze.
+   */
+  async handOver(
+    target: { readonly networkId: NetworkId; readonly rootId: NetworkNodeId; readonly rootKey: string },
+    options: { readonly ttlMs?: number } = {},
+  ): Promise<SubtreeHandover> {
+    return await handOver(this.own, target, options)
+  }
+
+  /**
+   * Record that the target network committed the merge, then move this home there once its own slot confirms it.
+   * @param record - the target root's signed `subtree.join` record.
+   * @returns the root's answer to the command.
+   */
+  async succeedMerge(record: SignedDecision): Promise<NetworkApplyResult> {
+    return await succeedMerge(this.own, record)
+  }
+
+  /**
+   * Unfreeze after the target network sealed the merge's operation id without committing it.
+   * @param termination - the target root's signed `op.abort` record.
+   * @returns the root's answer to the command.
+   */
+  async cancelMerge(termination: SignedDecision): Promise<NetworkApplyResult> {
+    return await cancelMerge(this.own, termination)
+  }
+
+  /**
+   * Move the host slots of the members one carried tree names into the network of a new root's record.
+   * @param decision - the old domain's root-signed decision that moved the members.
+   * @param proof - the new root's signed record that admits them.
+   * @param root - the root of the network the members move to.
+   * @param origin - the control origin the moved slots name; defaults to this root's own.
+   * @param connector - how host admission services are reached; defaults to this process's carrier or its own account.
+   * @returns the members whose slots moved.
+   */
+  moveMembers(
+    decision: SignedDecision, proof: SignedDecision, root: { readonly id: NetworkNodeId; readonly key: string }, origin?: string,
+    connector?: HostConnector,
+  ): Promise<readonly NetworkNodeId[]> {
+    return rebindMembers(this.own, connector ?? hostConnectorOf(this.ctx), decision, proof, root, origin)
+  }
+
+  /**
+   * Merge one whole tree into this network as its joining parent, then tell the old root and move the members this
+   * process can reach.
+   * @param handover - what the old root handed over.
+   * @param options - the old root's account and home, the basis, and the channels to its other places.
+   * @returns how the merge ended.
+   * @throws a `NetworkError` naming an unregistered home or an account no channel reaches.
+   */
+  async mergeSubtree(handover: SubtreeHandover, options: MergeOptions): Promise<MergeOutcome> {
+    return await mergeSubtree(this.own, handover, options)
+  }
+
+  /**
+   * The business link to one registered instance of this network: the root is reached on its control origin, any
+   * other node on the address it registered. A link enrolls with a proof of this home's key and rides the Grant it got.
+   * @param instanceId - the instance to reach.
+   * @returns the link.
+   * @throws a `NetworkError` with `AUTHORITY_UNAVAILABLE` when no registered address reaches that instance or it cannot be enrolled at.
+   */
+  businessLink(instanceId: NetworkNodeId): Promise<NetworkBusinessLink> {
+    let pending = this.business.get(instanceId)
+    if (pending === undefined) {
+      pending = this.openBusinessLink(instanceId).finally(() => { this.business.delete(instanceId) })
+      this.business.set(instanceId, pending)
+    }
+    return pending
+  }
+
+  private async openBusinessLink(instanceId: NetworkNodeId): Promise<NetworkBusinessLink> {
+    const { record, state } = this.store
+    if (record.kind === 'none' || state === undefined) throw new NetworkError('AUTHORITY_UNAVAILABLE', 'no network is registered here')
+    const self = record.kind === 'root' ? record.rootId : record.nodeId
+    if (instanceId === self) throw new NetworkError('DENIED', 'this home is that instance')
+    const root = record.kind === 'root' ? this.controlOrigin : record.control?.origin
+    const registered = state.endpoints.find(endpoint => endpoint.instanceId === instanceId && endpoint.releasedRevision === undefined)
+    const origin = instanceId === record.rootId ? root : registered?.endpointId
+    if (origin === undefined) {
+      throw new NetworkError('AUTHORITY_UNAVAILABLE', `no registered address reaches ${instanceId}`)
+    }
+    const key = await this.signer()
+    const { grantId } = await enrollBusiness({ origin, networkId: record.networkId, instanceId: self, key, now: () => this.now() })
+    return new BusinessLink({ origin, instanceId, ...(grantId === undefined ? {} : { grantId }), key })
+  }
+
+  /** Hand a destroyed root's disposal list to the host admission service of this account before the record commits. */
+  private async custody(signed: SignedDecision): Promise<void> {
+    const host = hostChannelOf(this.ctx)
+    const key = this.key
+    // The key is the root's own: the commit this runs in already checked it holds one.
+    /* v8 ignore next -- a root that reached the commit holds its key */
+    if (host === undefined || key === undefined) {
+      throw new NetworkError('DENIED', 'this root cannot hand its disposal list to a host admission service')
+    }
+    try {
+      await host.call('host.custody', { rootKey: key.publicKey, decision: signed })
+    } catch {
+      // Swallows the host's refusal only: a root whose list the host will not keep does not destroy itself.
+      throw new NetworkError('DENIED', 'the host admission service refused to keep this root\'s disposal list')
+    }
+  }
+
+  /** Take the key a split's new root signs with: the home key it just registered the new network with. */
+  private takeRootKey(key: IdentityKey): void {
+    this.key = key
+  }
+
+  /** Commit the adoption a split root owes, then rebind the members this account's host service holds. */
+  private async adoptPending(): Promise<void> {
+    const { record } = this.store
+    /* v8 ignore next -- the settlement calls this for a root only */
+    if (record.kind !== 'root' || record.adoption === undefined) return
+    const owed = record.adoption
+    const answer = await this.command({ type: 'subtree.adopt', record: owed.record, predecessor: owed.predecessor })
+    if (!answer.ok) throw new NetworkError(answer.rejection.reason, answer.rejection.detail)
+    await this.store.adopted()
+    // The adoption just committed against this very record, which the reducer checked for a split of this network.
+    /* v8 ignore next -- a committed adoption always comes from an ending decision */
+    const split = splitOf(owed.record, record.networkId)
+    /* v8 ignore next -- and that ending always carries the split of this network */
+    if (split === undefined) return
+    const key = await this.signer()
+    await rebindMembers(this.own, hostConnectorOf(this.ctx), owed.record, answer.record, { id: record.rootId, key: key.publicKey })
+  }
+
+  /**
+   * Bind this home afresh as a node of the slot's network: the old projection is dropped, the slot's record is
+   * projected, and the node enrolls with it as its credential.
+   * @param slot - the slot the host moved to another network.
+   */
+  private async rebindTo(slot: HeldSlot): Promise<void> {
+    const previous = this.nodeRecord()
+    await this.exclusive(async () => {
+      await this.store.register({
+        kind: 'node', networkId: slot.networkId, rootId: slot.rootId, rootKey: slot.rootKey, hostAccountId: slot.hostAccountId,
+        nodeId: slot.instanceId, joinedAt: this.now(),
+        ...(slot.controlOrigin === undefined ? {} : { control: { origin: normalizeOrigin(slot.controlOrigin) } }),
+      })
+    })
+    this.linked = undefined
+    this.enrolled = false
+    // The slot the node follows always carries the record that admitted it; the registry places no other.
+    await this.ingest([slot.admission])
+    const node = this.nodeRecord()
+    if (node?.control === undefined) return
+    this.admission = slot.admission
+    try {
+      await this.enroll(node, node.control)
+    } catch {
+      // Swallows the enrollment's own failure only: the node stays bound, and its next pull asks the root again.
+    }
+    if (previous?.control === undefined) this.startSync()
+  }
+
+  /**
    * Re-arm the control channel of a bound node at every start.
    * A managed start hands the admission decision of its slot again, so an enrollment the node never completed is
    * retried by its next pull, and the sync timer resumes.
@@ -707,9 +931,14 @@ export class NetworkAuthority extends TypertRemoteService {
   async sync(): Promise<{ readonly throughRevision: number }> {
     const { record } = this.store
     if (record.kind !== 'node') {
-      if (record.kind === 'root') await this.ctx.get('networkWatermark')?.observed(record.networkId, this.revision)
+      if (record.kind === 'root') {
+        await this.ctx.get('networkWatermark')?.observed(record.networkId, this.revision)
+        await this.settleSelf()
+      }
       return { throughRevision: this.revision }
     }
+    // A relation that already ended is settled before the pull: it needs no root to answer.
+    await this.follow()
     // One pull at a time: a second caller waits for the pull under way instead of racing it.
     let pending = this.syncing
     if (pending === undefined) {
@@ -743,6 +972,7 @@ export class NetworkAuthority extends TypertRemoteService {
       this.acknowledged = cursor
     }
     await this.ctx.get('networkWatermark')?.observed(node.networkId, throughRevision)
+    await this.follow()
     return { throughRevision: cursor }
   }
 
@@ -877,6 +1107,14 @@ export class NetworkAuthority extends TypertRemoteService {
     return result
   }
 
+  /**
+   * Run one write of a lifecycle step behind the queue. No such step runs inside a queued job, so this never waits
+   * on itself; the name keeps the two call sites apart.
+   */
+  private exclusive<T>(job: () => Promise<T>): Promise<T> {
+    return this.enqueue(job)
+  }
+
   /** Carry a typed refusal onto the wire as a Remote failure; anything else is a defect and propagates. */
   private async guard<T>(body: () => Promise<T>): Promise<T> {
     try {
@@ -939,6 +1177,9 @@ export class NetworkAuthority extends TypertRemoteService {
         return { ok: true, replayed: true, receipt: outcome.receipt, record: prior }
       }
       const signed: SignedDecision = { decision, signature: await this.key.sign(decisionMessage(decision)) }
+      if (decision.delta.kind === 'node.destroyed' && decision.delta.nodes.some(node => node.nodeId === record.rootId)) {
+        await this.custody(signed)
+      }
       try {
         await this.store.commit(signed)
       } catch {
@@ -1055,6 +1296,48 @@ export class NetworkAuthority extends TypertRemoteService {
       throw new NetworkError('INVALID_PROOF', 'the record is malformed')
     }
   }
+
+  /** The members the merge and lifecycle sequences act through: this authority's own records, ports, and clock. */
+  private get own(): AuthoritySelfView {
+    return {
+      store: this.store, ctx: this.ctx, home: this.home,
+      self: () => this.self, revision: () => this.revision, controlOrigin: () => this.controlOrigin,
+      now: () => this.now(), signer: () => this.signer(),
+      command: (operation, initiation) => this.command(operation, initiation), rootPort: () => this.rootPort(),
+      rebindTo: slot => this.rebindTo(slot), adoptPending: () => this.adoptPending(), exclusive: job => this.exclusive(job),
+      asRoot: (key) => { this.takeRootKey(key) }, sync: () => this.sync(),
+    }
+  }
+}
+
+/** The members the merge and lifecycle sequences act through, as {@link NetworkAuthority} exposes them to itself. */
+interface AuthoritySelfView {
+  readonly store: AuthorityStore
+  readonly ctx: Context
+  readonly home: string
+  self(): NetworkNodeId | undefined
+  revision(): number
+  controlOrigin(): string | undefined
+  now(): number
+  exclusive<T>(job: () => Promise<T>): Promise<T>
+  signer(): Promise<IdentityKey>
+  command(operation: NetworkOperation, initiation?: Initiation): Promise<NetworkApplyResult>
+  rootPort(): RootPort
+  rebindTo(slot: HeldSlot): Promise<void>
+  adoptPending(): Promise<void>
+  /** Run one write inside the queue's turn when the caller already holds it. */
+  exclusive<T>(job: () => Promise<T>): Promise<T>
+  /** Take the key a promoted root signs with. */
+  asRoot(key: IdentityKey): void
+  /** Pull the root's decisions as far as it committed them. */
+  sync(): Promise<{ readonly throughRevision: number }>
+}
+
+/** The split one ending decision carries for one network, when the decision is an ending that carries it. */
+function splitOf(record: SignedDecision, networkId: NetworkId): SubtreeSplit | undefined {
+  const { delta } = record.decision
+  /* v8 ignore next -- a committed adoption always comes from an ending decision */
+  return delta.kind === 'edge.ended' || delta.kind === 'node.destroyed' ? delta.splits?.find(entry => entry.networkId === networkId) : undefined
 }
 
 /** Whether a presented token claims to be a permit; everything else is judged as a lease. */
@@ -1072,7 +1355,10 @@ function opensNode(decision: unknown, networkId: NetworkId, rootKey: string, nod
     return false
   }
   const { delta } = parsed.decision
-  return parsed.decision.networkId === networkId && delta.kind === 'admission.opened' && delta.edge.childId === nodeId
+  const opens = delta.kind === 'admission.opened' ? delta.edge.childId === nodeId
+    : delta.kind === 'subtree.joined' ? delta.edge.childId === nodeId || delta.nodes.some(node => node.nodeId === nodeId)
+      : delta.kind === 'subtree.adopted' && delta.nodes.some(node => node.nodeId === nodeId)
+  return parsed.decision.networkId === networkId && opens
     && verifyPeerSignature(rootKey, decisionMessage(parsed.decision), parsed.signature)
 }
 
