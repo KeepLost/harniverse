@@ -22,6 +22,9 @@
           - img
           - text: Terminal
     - tabpanel "Files":
+      - button "Workspace directory" [pressed]:
+        - img
+      - tablist "Open workspace files"
       - button "New file":
         - img
       - button "New folder":

@@ -1,15 +1,9 @@
 - region "Workspace file preview":
-  - button "Workspace file tree" [pressed]:
-    - img
-  - tablist "Open workspace files":
-    - tab "README.md" [selected]
-    - button "Close README.md":
-      - img
   - tabpanel "README.md":
     - text: ⁨README.md⁩
     - button "Open this file in the default application":
       - img
-    - button "Close file preview":
+    - button "Close this file":
       - img
     - article:
       - heading "Workbench E2E" [level=1]

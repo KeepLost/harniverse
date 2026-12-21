@@ -3,8 +3,8 @@
  * workbench leaves its surface to the layout's details column (its tab band,
  * segmented control, fields, body row, and document pane paint no opaque alias
  * over it), the sidebar list fades its rows out rather than painting a fill
- * over them, and the two-pane body keeps the navigation pane at a fixed width
- * beside the document.
+ * over them, the Files body shows the directory as a fixed-width card beside
+ * the document when split, and the tab strip marks a preview tab in italics.
  */
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -17,7 +17,7 @@ import { describe, expect, it } from 'vitest'
  * @returns the merged declarations keyed by property.
  */
 function declarations(relative: string, selector: string): Map<string, string> {
-  const css = readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ' ')
+  const css = stylesheet(relative).replace(/\/\*[\s\S]*?\*\//g, ' ')
   const found = new Map<string, string>()
   for (const [, selectorList = '', body = ''] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     if (!selectorList.split(',').map(value => value.trim()).includes(selector)) continue
@@ -27,6 +27,11 @@ function declarations(relative: string, selector: string): Map<string, string> {
     }
   }
   return found
+}
+
+/** The stylesheet's text, comments stripped. */
+function stylesheet(relative: string): string {
+  return readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8')
 }
 
 /**
@@ -42,7 +47,11 @@ function isTranslucentFill(value: string | undefined): boolean {
 const WORKBENCH = '../src/client/WorkspaceWorkbench.module.css'
 const BROWSER = '../src/client/WorkspaceBrowser.module.css'
 const PREVIEW = '../src/client/WorkbenchPreview.module.css'
+const BUTTON = '../src/client/WorkspaceWorkbenchButton.module.css'
 const ROWS = '../src/client/rows/Rows.module.css'
+
+/** The top fade every scrolling region of the column wears instead of a painted band. */
+const ROW_FADE = 'linear-gradient(to bottom, transparent 0, #000 8px)'
 
 describe('WorkspaceWorkbench.module.css surface', () => {
   it('paints no fill on the root or the navigator: the details column owns the surface', () => {
@@ -61,12 +70,13 @@ describe('WorkspaceWorkbench.module.css surface', () => {
       const header = declarations(WORKBENCH, selector)
       expect(header.has('background'), selector).toBe(false)
       expect(header.has('position'), selector).toBe(false)
-      // Each header feeds a sibling scroll region that fades its rows instead of painting under them.
-      expect(declarations(WORKBENCH, '.navigatorScroll').get('mask-image'))
-        .toBe('linear-gradient(to bottom, transparent 0, #000 8px)')
     }
-    expect(declarations(WORKBENCH, '.searchResults').get('mask-image'))
-      .toBe('linear-gradient(to bottom, transparent 0, #000 8px)')
+    // Each header feeds a scrolling region that fades its rows instead of painting under them.
+    for (const selector of ['.filesTree', '.searchResults', '.changesScroll']) {
+      expect(declarations(WORKBENCH, selector).get('mask-image'), selector).toBe(ROW_FADE)
+    }
+    // The pre-split navigator had one scroll region of its own; it is gone.
+    expect(stylesheet(WORKBENCH)).not.toMatch(/\.navigatorScroll\b/)
   })
 
   it('draws the segmented control as a hairline track with the selection on an alpha fill', () => {
@@ -130,8 +140,77 @@ describe('WorkspaceWorkbench.module.css navigation column', () => {
   })
 })
 
+describe('WorkspaceWorkbench.module.css Files section', () => {
+  it('seats the directory toggle, the tab strip, and the tools on one non-scrolling toolbar row above the body', () => {
+    const toolbar = declarations(WORKBENCH, '.filesToolbar')
+    expect(toolbar.get('display')).toBe('flex')
+    expect(toolbar.get('flex')).toBe('none')
+    expect(toolbar.has('background')).toBe(false)
+    expect(declarations(WORKBENCH, '.filesTools').get('display')).toBe('inline-flex')
+    expect(declarations(WORKBENCH, '.filesTools').get('flex')).toBe('none')
+    // The body below takes the rest of the column and paints nothing itself.
+    const body = declarations(WORKBENCH, '.filesBody')
+    expect(body.get('display')).toBe('flex')
+    expect(body.get('flex')).toBe('1')
+    expect(body.has('background')).toBe(false)
+  })
+
+  it('keeps the directory as a fixed-width card beside the document in a split body only', () => {
+    // Unsplitted, the directory takes the whole body.
+    const tree = declarations(WORKBENCH, '.filesTree')
+    expect(tree.get('flex')).toBe('1')
+    expect(tree.has('width')).toBe(false)
+    expect(tree.has('border-right')).toBe(false)
+    expect(tree.has('background')).toBe(false)
+    // The workbench marks a wide column with data-split: the directory then
+    // narrows to a card with a rule toward the document.
+    const card = declarations(WORKBENCH, '.filesBody[data-split] .filesTree')
+    expect(card.get('flex')).toBe('none')
+    expect(card.get('width')).toBe('260px')
+    expect(card.get('border-right')).toBe('1px solid var(--dsw-alias-border-l1)')
+    expect(card.has('background')).toBe(false)
+  })
+})
+
+describe('WorkbenchPreview.module.css tab strip', () => {
+  it('gives the strip its own horizontal scroll and drops the old row and tree-toggle rules', () => {
+    expect(declarations(PREVIEW, '.tabStrip').get('overflow-x')).toBe('auto')
+    expect(declarations(PREVIEW, '.documentTab').get('height')).toBe('30px')
+    const css = stylesheet(PREVIEW)
+    expect(css).not.toMatch(/\.stripRow\b/)
+    expect(css).not.toMatch(/\.treeToggle\b/)
+  })
+
+  it('titles a preview tab in italics and a kept-open tab upright', () => {
+    expect(declarations(PREVIEW, '.documentTab[data-preview] .tabSelect > span:first-child').get('font-style')).toBe('italic')
+    expect(declarations(PREVIEW, '.tabSelect > span:first-child').has('font-style')).toBe(false)
+    // Both tab kinds share the one chip surface; only the active one takes the fill.
+    expect(declarations(PREVIEW, '.documentTab').get('background')).toBe('transparent')
+    expect(declarations(PREVIEW, '.documentTab[data-active]').get('background')).toBe('var(--dsw-alias-interactive-bg-active)')
+  })
+})
+
+describe('WorkspaceWorkbenchButton.module.css', () => {
+  it('is a 28×28 icon button on the row\'s 8px radius, filled while pressed', () => {
+    const button = declarations(BUTTON, '.workbenchButton')
+    expect(button.get('width')).toBe('28px')
+    expect(button.get('height')).toBe('28px')
+    expect(button.get('border-radius')).toBe('8px')
+    expect(button.get('background')).toBe('transparent')
+    expect(button.has('font')).toBe(false)
+    expect(declarations(BUTTON, ".workbenchButton[aria-pressed='true']").get('background'))
+      .toBe('var(--dsw-alias-interactive-bg-active)')
+    expect(declarations(BUTTON, ".workbenchButton[aria-pressed='true']").get('color')).toBe('var(--dsw-alias-label-primary)')
+  })
+
+  it('carries no phone-width rule: the icon button fits the header row in every form', () => {
+    expect(stylesheet(BUTTON)).not.toContain('[data-viewport=\'phone\']')
+    expect(stylesheet(BUTTON)).not.toMatch(/@container|@media/)
+  })
+})
+
 describe('WorkbenchPreview.module.css pane', () => {
-  it('paints no fill or edge on the pane or its status line: the center-view layer owns the surface', () => {
+  it('paints no fill or edge on the pane or its status line: the workbench column owns the surface', () => {
     const host = declarations(PREVIEW, '.host')
     expect(host.has('background')).toBe(false)
     expect(host.has('border-left')).toBe(false)

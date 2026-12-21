@@ -201,9 +201,10 @@ describe('web e2e: a finished turn ends with the files it produced', () => {
       await chips.nth(0).click({ clickCount: 1 })
       const preview = page.getByRole('region', { name: 'Workspace file preview' })
       await preview.getByText(`content of ${PRODUCED[0]}`).waitFor({ timeout: 15_000 })
-      expect(await preview.getByRole('tab', { name: PRODUCED[0] }).count()).toBe(1)
+      const workbench = page.getByRole('complementary', { name: 'Workspace workbench' })
+      expect(await workbench.getByRole('tab', { name: PRODUCED[0] }).count()).toBe(1)
       expect(chipOpen).not.toHaveBeenCalled()
-      await preview.getByRole('button', { name: 'Close file preview' }).click()
+      await preview.getByRole('button', { name: 'Close this file' }).click()
       await expect.poll(() => page.getByRole('region', { name: 'Workspace file preview' }).count()).toBe(0)
       expect(chipOpen).not.toHaveBeenCalled()
     } finally {

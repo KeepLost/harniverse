@@ -40,12 +40,13 @@ const CARRIER_ENDPOINT_KINDS: Readonly<Record<string, Exclude<CarrierEndpointRow
   'events.browser': 'stream',
   'workspace.files.watch': 'stream',
   'session.export': 'download',
+  'session.markdown': 'download',
   'plugin.export': 'download',
   'respond': 'client-response',
 }
 
 /** Carrier endpoints answered by GET downloads rather than POST streams. */
-const CARRIER_GET_ENDPOINTS: ReadonlySet<string> = new Set(['session.export', 'plugin.export'])
+const CARRIER_GET_ENDPOINTS: ReadonlySet<string> = new Set(['session.export', 'session.markdown', 'plugin.export'])
 
 /** Assemble the catalog from the compile-locked registries. */
 export function buildApiCatalog(): ApiCatalog {

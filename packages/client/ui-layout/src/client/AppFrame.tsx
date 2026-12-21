@@ -380,10 +380,8 @@ export function AppFrame({
   const rightLimits = right.mode === 'workbench'
     ? { centerMin: WORKBENCH_CENTER_MIN, rightMin: WORKBENCH_MIN, rightMax: WORKBENCH_MAX }
     : { centerMin: 640, rightMin: DETAILS_MIN, rightMax: DETAILS_MAX }
-  // A navigation section shows at the narrow default, a contributed one
-  // (browser, terminal) at the wide default, until the operator drags.
   const preferredRightWidth = rightOpen
-    ? (right.mode === 'workbench' ? workbenchWidthFor(right, panels.workbenchSection) : right.widths.details)
+    ? (right.mode === 'workbench' ? workbenchWidthFor(right) : right.widths.details)
     : 0
   const dockedCols = computeColumns(viewport, sidebarPreference, preferredRightWidth, rightLimits)
   const rightDrawer = rightOpen && (
@@ -391,6 +389,9 @@ export function AppFrame({
     || dockedCols.details === 0
   )
   const cols = rightDrawer ? computeColumns(viewport, sidebarPreference, 0, rightLimits) : dockedCols
+  // The workbench lays its body out by the width it renders at: the drawer
+  // covers the whole frame, a docked column is its solved track.
+  const workbenchWidth = rightDrawer ? viewport : cols.details
   // Phone form: the sidebar never holds a track (collapsed hides it outright,
   // expanded overlays), so the grid dedicates the frame to the center column.
   const sidebarTrack = form === 'phone' ? 0 : cols.sidebar
@@ -548,7 +549,6 @@ export function AppFrame({
                 'center.view',
                 {
                   active: true,
-                  workbenchOpen: rightOpen && right.mode === 'workbench',
                   ...(panels.centerViewRequest === undefined ? {} : { request: panels.centerViewRequest }),
                 },
                 { only: centerView },
@@ -564,6 +564,8 @@ export function AppFrame({
         >
           {right.mode === 'workbench'
             ? renderSlot('workbench', {
+              open: rightOpen,
+              width: workbenchWidth,
               drawer: rightDrawer,
               section: workbenchSection,
               select: (section: string, request?: string) => { actions.setWorkbenchSection(section, request) },

@@ -7,13 +7,14 @@
  *   consumes the shell's two-fact owner share (wide / expandSidebar).
  * - WorkspacePicker fills the conversation empty-state hole (menu + error
  *   dialog shared with the browser).
- * - WorkspaceWorkbench fills the shell's `workbench` hole with the navigation
- *   column (files, search, Git, contributed sections), and WorkspaceDocument
- *   fills a `center.view` entry with the open documents; both share one
- *   workbench store, so a file the tree opens shows in the center column.
- *   The tree's file and directory rows address the context-menu plugin,
- *   whose `file` and `directory` menus carry the rename and copy-path
- *   actions for their kind.
+ * - WorkspaceWorkbench fills the shell's `workbench` hole with the right
+ *   column: the navigation sections (files, search, Git, contributed
+ *   sections) and, in the Files section, the open documents' tab row and
+ *   document surface beside the workspace directory.
+ *   The tree's file and directory rows and the document tabs address the
+ *   context-menu plugin: its `file` and `directory` menus carry the rename
+ *   and copy-path actions for their kind, and its `workbenchTab` menu the
+ *   tab's keep-open and close actions.
  *
  * Each registration also declares one **directory-flow hole** (`single`
  * kind): the slot a composed picker package's client half fills with its
@@ -36,7 +37,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 // Type-only: pulls the context-menu target families and the shared menu
-// button factory into the tree row's props.
+// button factory into the tree row's and the document tab's props.
 import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 // Type-only: pulls the optional `useSessionReading` root hook into the browser's props.
 import type {} from '@deepseek-ai/dsh-client-session-reading/client'
@@ -65,6 +66,24 @@ export interface DirectoryFlowOwnerProps {
   onError: (message: string) => void
 }
 
+declare module '@deepseek-ai/dsh-client-ui-context-menu/client' {
+  interface ContextMenuTargetMap {
+    /**
+     * One open document tab. The tab menu's keep-open and close actions
+     * reach the workbench through its tab-action request; its rename and
+     * copy-path actions address the tab's file like the file menu does.
+     */
+    workbenchTab: {
+      readonly sessionId: SessionId
+      readonly tabId: string
+      /** Workspace-relative path of the tab's file, or its absolute path outside the Workspace. */
+      readonly path: string
+      /** Whether the tab is still a preview the next opened document would replace. */
+      readonly preview: boolean
+    }
+  }
+}
+
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotMap {
     /** Active machine label and navigation, above the workspace list. */
@@ -74,10 +93,10 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     /** Directory-flow hole under the sidebar browsing region (declared by the WorkspaceBrowser entry). */
     'sidebar.workspaces.directoryFlow': { kind: 'single'; scope: 'root'; owner: DirectoryFlowOwnerProps }
     /**
-     * Preview-document hole inside the document view's preview surface
-     * (declared by the workbench's center-view entry). Occupied by the
-     * composed editor plugin; an empty hole keeps the read-only preview,
-     * byte-identical to the pre-editor surface.
+     * Preview-document hole inside the workbench's document surface
+     * (declared by the workbench entry). Occupied by the composed editor
+     * plugin; an empty hole keeps the read-only preview, byte-identical to
+     * the pre-editor surface.
      */
     'workbench.preview.document': { kind: 'single'; scope: 'root'; owner: PreviewDocumentOwnerProps }
   }
@@ -118,8 +137,9 @@ export interface PreviewDocumentOwnerProps {
   readOnlyFallback?: { reason: string }
   /**
    * Report the document's dirty fact; the owner confirms before closing a
-   * dirty document. Unmounting the occupant does not retract the fact: it
-   * stands while the occupant's draft account still holds unsaved edits.
+   * dirty document and keeps its tab from the next open. Unmounting the
+   * occupant does not retract the fact: it stands while the occupant's draft
+   * account still holds unsaved edits.
    */
   onDirtyChange(dirty: boolean): void
   /**
@@ -128,7 +148,7 @@ export interface PreviewDocumentOwnerProps {
    * preview shows the saved text.
    */
   onSaved?(): void
-  /** The occupant requests the owner to close the preview after its own Escape handling. */
+  /** The occupant asked to close its document after its own Escape handling; the owner confirms a dirty document first. */
   onRequestClose(): void
 }
 
@@ -308,10 +328,19 @@ export interface WorkbenchDocumentRequest {
   readonly fallback: () => void
 }
 
+/**
+ * One tab-menu action the workbench applies to its open documents; the
+ * workbench reads the account's unsaved-edit facts while applying it.
+ */
+export interface WorkbenchTabActionRequest {
+  /** The tab the menu addressed. */
+  readonly tabId: string
+  /** Keep the tab in place, close it, close every other tab, or close the tabs to its right. */
+  readonly action: 'pin' | 'close' | 'closeOthers' | 'closeToTheRight'
+}
+
 /** Workspace workbench callbacks supplied by the apply world: reads, exclusive creates, and renames. */
 export type WorkspaceWorkbenchInjected = {
-  /** Open the workbench without starting an inspection request. */
-  openWorkbench: () => void
   /** Close the workbench while retaining its Workspace-local viewing state. */
   closeWorkbench: () => void
   listFiles: IWorkspaces['listFiles']
@@ -344,19 +373,18 @@ export type WorkspaceWorkbenchInjected = {
    * into the spelling this accepts.
    */
   openPath: IWorkspaces['openPath']
-  /** Reveal the open documents as the frame's center view, beside the workbench column. */
-  openDocument: () => void
   /** Withdraw the rename request the file menu raised, once the tree took it. */
   clearRenameRequest: () => void
   /** Withdraw the document request the conversation raised, once the tree took it. */
   clearDocumentRequest: () => void
+  /** Withdraw the tab action the tab menu raised, once the workbench took it. */
+  clearTabActionRequest: () => void
   /**
-   * Report whether the tree is mounted. A document request needs the tree to
-   * open it, so the document opener mounts the workbench while the tree is
-   * away (the frame renders the tree only while the right region shows the
-   * workbench).
+   * Report whether the workbench column shows. A document request needs the
+   * tree to open it, so the document opener opens the workbench while the
+   * column is away (the frame keeps the tree mounted, inert, while closed).
    */
-  setTreePresent: (present: boolean) => void
+  setWorkbenchOpen: (open: boolean) => void
   /**
    * The runtime's directory watch subscription, when the Host watch
    * transport has shipped; absent means watch-driven refresh is unavailable
@@ -364,9 +392,9 @@ export type WorkspaceWorkbenchInjected = {
    */
   watchFiles?: WorkspaceFileWatch
   /**
-   * Reserved reactive compartment: true while the connected Host can open
-   * paths with a native application (its description reports
-   * `canOpenPath`), and the requests waiting for the tree.
+   * Reserved reactive compartment: the Host's native path-open capability,
+   * the requests waiting for the tree, and the occupancy of the
+   * preview-document hole.
    */
   hooks: {
     /** The Host's native path-open capability. */
@@ -378,54 +406,39 @@ export type WorkspaceWorkbenchInjected = {
     renameRequest: HostObservable<WorkbenchRenameRequest | null>
     /** The document the conversation asked for; null while none waits for the tree. */
     documentRequest: HostObservable<WorkbenchDocumentRequest | null>
+    /** The tab action the tab menu asked for; null while none waits for the workbench. */
+    tabActionRequest: HostObservable<WorkbenchTabActionRequest | null>
+    /** Occupancy of the `workbench.preview.document` hole. */
+    previewDocumentOccupied: HostObservable<boolean>
   }
 }
 
 /** Full top-level workbench props: session runtime, shared store, callbacks, and locale. */
 export type WorkspaceWorkbenchProps =
   PropsRuntime<'workbench'>
-  & PropsRenderSlots<'workbench.section.tab' | 'workbench.section.panel'>
+  & PropsRenderSlots<'workbench.section.tab' | 'workbench.section.panel' | 'workbench.preview.document'>
   & PropsRenderFactories
   & PropsStore<ReturnType<typeof createWorkspaceWorkbenchStore>>
   & InjectFace<WorkspaceWorkbenchInjected>
   & PropsLocale<'workspace'>
 
-/**
- * Document-view callbacks supplied by the apply world: the one text read the
- * surface issues, the Host's native open, and the layout exit.
- */
-export type WorkspaceDocumentInjected = {
-  /** Close the document view; the conversation column returns. */
-  closeDocument: () => void
+/** Session-header workbench button callbacks supplied by the apply world: the column's open verb and the fact of its showing. */
+export type WorkspaceWorkbenchButtonInjected = {
+  /** Open the workbench without starting an inspection request. */
+  openWorkbench: () => void
   /**
-   * Show or hide the workbench column beside the document view; the
-   * conversation's own workbench entry sits under the view, so the view
-   * carries the toggle.
-   */
-  setWorkbenchOpen: (open: boolean) => void
-  readFile: IWorkspaces['readFile']
-  /**
-   * Open a Host-resolved path with the operating system's default
-   * application; `resolveWorkspacePath` turns a Workspace-relative tree path
-   * into the spelling this accepts.
-   */
-  openPath: IWorkspaces['openPath']
-  /**
-   * Reserved reactive compartment: the Host's native path-open capability
-   * and the occupancy of the preview-document hole.
+   * Reserved reactive compartment: whether the workbench column shows. The
+   * frame keeps the workbench entry mounted, inert, while the column is
+   * closed, so the entry reports the column's open fact rather than its mount.
    */
   hooks: {
-    /** The Host's native path-open capability. */
-    canOpenPath: HostObservable<boolean>
-    /** Occupancy of the `workbench.preview.document` hole. */
-    previewDocumentOccupied: HostObservable<boolean>
+    /** True while the workbench column shows. */
+    workbenchOpen: HostObservable<boolean>
   }
 }
 
-/** Full props of the workbench's center-view entry: the shared store, the document callbacks, the editor hole, and locale. */
-export type WorkspaceDocumentProps =
-  PropsRuntime<'center.view'>
-  & PropsRenderSlots<'workbench.preview.document'>
-  & PropsStore<ReturnType<typeof createWorkspaceWorkbenchStore>>
-  & InjectFace<WorkspaceDocumentInjected>
-  & PropsLocale<'workspace'>
+/** Component-side view of the workbench-open fact: the bound selector hook. */
+export type WorkbenchOpenHooks = {
+  /** Selector hook over the workbench column's open fact. */
+  useWorkbenchOpen: SnapshotSelectorHook<boolean>
+}

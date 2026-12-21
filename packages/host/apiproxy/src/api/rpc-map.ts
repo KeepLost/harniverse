@@ -311,9 +311,10 @@ export const RPC_METHOD_EFFECTS: { readonly [K in keyof RpcMethodMap]: 'read' | 
 
 /**
  * Required effect capability for the carrier-owned endpoints that are not
- * unary methods: the SSE streams, the GET session-log download, and the
- * client-response carrier. `connection.authenticated` precedes authentication
- * and is therefore absent (it is transport control, not a business surface).
+ * unary methods: the SSE streams, the GET session-log ZIP and Markdown
+ * downloads, and the client-response carrier. `connection.authenticated`
+ * precedes authentication and is therefore absent (it is transport control,
+ * not a business surface).
  */
 export const CARRIER_ENDPOINT_CAPABILITIES: Readonly<Record<string, AuthenticationCapability>> = {
   'events.mux': 'harniverse.observe',
@@ -324,6 +325,7 @@ export const CARRIER_ENDPOINT_CAPABILITIES: Readonly<Record<string, Authenticati
   'events.browser': 'harniverse.observe',
   'workspace.files.watch': 'harniverse.observe',
   'session.export': 'harniverse.observe',
+  'session.markdown': 'harniverse.observe',
   'plugin.export': 'harniverse.administer',
   'respond': 'harniverse.operate',
 }

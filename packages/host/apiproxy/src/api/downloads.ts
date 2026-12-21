@@ -24,6 +24,18 @@ export interface DownloadsApi {
   ): Promise<Response>
 
   /**
+   * Render one Session's complete logical log — including any fork-inherited
+   * prefix — as a Markdown transcript. The carrier's GET route answers this
+   * directly; the browser never calls it.
+   * @param request - the selected session id.
+   * @param signal - cancellation observed around the log read.
+   * @returns the inline Markdown response; a missing session-query service
+   * answers 500, an unknown session 404, and any other read failure an opaque
+   * 500 before any byte is produced.
+   */
+  sessionMarkdown(request: { sessionId: SessionId }, signal: AbortSignal): Promise<Response>
+
+  /**
    * Stream one profile dependency as a pnpm-pack tarball — packed from the
    * dependency's local source behind a `link:`/`file:` spec when it exists,
    * otherwise from its installed copy. The carrier's GET route answers this

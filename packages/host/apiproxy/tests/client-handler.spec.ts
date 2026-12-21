@@ -208,6 +208,7 @@ function scriptedApi(overrides: {
     respond: overrides.respond ?? (() => Promise.resolve({ accepted: false as const, reason: 'not-pending' as const })),
     downloads: {
       sessionLog: async () => new Response('stub', { status: 404 }),
+      sessionMarkdown: async () => new Response('stub', { status: 404 }),
       pluginPackage: async () => new Response('stub', { status: 404 }),
     },
   }

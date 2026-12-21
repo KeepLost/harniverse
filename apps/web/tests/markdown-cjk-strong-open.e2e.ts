@@ -122,7 +122,7 @@ describe('web e2e: punctuation-led Markdown strong emphasis after CJK text', () 
       expect(await page.getByText(literal, { exact: true }).count()).toBe(1)
     }
 
-    await page.getByRole('button', { name: 'Session log', exact: true }).waitFor()
+    await page.getByRole('button', { name: 'More actions', exact: true }).waitFor()
     await page.getByRole('tab', { name: 'Trajectory', exact: true }).waitFor()
     await page.getByRole('tab', { name: 'Capabilities', exact: true }).waitFor()
     await page.getByRole('button', { name: 'Good response', exact: true }).waitFor()

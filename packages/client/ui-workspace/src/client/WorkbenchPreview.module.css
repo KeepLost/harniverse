@@ -1,6 +1,8 @@
-/* Workbench file preview: the document view's surface in the frame's center
- * column (WorkspaceDocument.tsx mounts it as a center view). The surface
- * paints no background of its own: the frame's center-view layer owns it. */
+/* Workbench document surface: the open document under its header, inside
+   the workbench's Files body (WorkspaceDocument.tsx mounts it beside or in
+   place of the workspace directory). The tab row that selects the document
+   renders in the Files toolbar (WorkspaceWorkbench.module.css). The surface
+   paints no background of its own: the right column owns it. */
 
 .host {
   display: flex;
@@ -10,75 +12,41 @@
   flex-direction: column;
   box-sizing: border-box;
   /* The preview renders elevated document chrome and scrolls inside its body;
-      keep both scrollbar states on the same l2 surface family. */
-  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
-  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+       keep both scrollbar states on the same l2 surface family. */
+  --dsh-scrollbar-thumb: var(--dsw-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-scrollbar-hover-l2);
 }
 
-/* The strip row: the workbench toggle beside the tab strip, both on the
-   strip's surface. */
-.stripRow {
-  display: flex;
-  min-width: 0;
-  flex: none;
-  border-bottom: 1px solid var(--dsw-alias-border-l1);
-  background: var(--dsw-alias-bg-layer-1);
-}
-
-.treeToggle {
-  display: inline-grid;
-  width: 38px;
-  height: 38px;
-  flex: none;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  border-right: 1px solid var(--dsw-alias-border-l1);
-  border-radius: 0;
-  color: var(--dsw-alias-label-tertiary);
-  background: transparent;
-  cursor: pointer;
-  transition: background var(--ds-transition-duration-fast) var(--ds-ease-in-out),
-    color var(--ds-transition-duration-fast) var(--ds-ease-in-out);
-}
-
-.treeToggle:hover {
-  color: var(--dsw-alias-label-primary);
-  background: var(--dsw-alias-interactive-bg-hover);
-}
-
-.treeToggle[aria-pressed='true'] {
-  color: var(--dsw-alias-label-primary);
-  background: var(--dsw-alias-interactive-bg-active);
-}
-
+/* The tab strip: the scrolling run of chips between the directory toggle
+   and the section tools on the Files section's toolbar row. */
 .tabStrip {
   /* Makes the strip each chip's offsetParent, so a chip's offsetLeft reads in
-     the strip's scrolling content; no layout change of its own. */
+      the strip's scrolling content; no layout change of its own. */
   position: relative;
   display: flex;
   flex: 1 1 auto;
   min-width: 0;
   min-height: 38px;
+  align-items: center;
   overflow-x: auto;
   /* The scroll to a newly active chip glides; WorkbenchPreview.tsx overrides
-     this inline for the one-shot mount jump. */
+      this inline for the one-shot mount jump. */
   scroll-behavior: smooth;
-  border-bottom: 1px solid var(--dsw-alias-border-l1);
-  background: var(--dsw-alias-bg-layer-1);
 }
 
+/* One chip: 30px tall with the row's 8px radius, the active one on the
+   interactive fill. A preview tab (data-preview) titles itself in italics,
+   VS Code style: the next document opened replaces it. */
 .documentTab {
   display: flex;
   min-width: 110px;
   max-width: 190px;
-  height: 38px;
+  height: 30px;
   flex: none;
   align-items: center;
-  gap: 6px;
-  padding: 0 6px 0 10px;
-  border: 0;
-  border-right: 1px solid var(--dsw-alias-border-l1);
+  gap: 2px;
+  padding: 0 4px 0 10px;
+  border-radius: 8px;
   color: var(--dsw-alias-label-tertiary);
   background: transparent;
   transition: background var(--ds-transition-duration-fast) var(--ds-ease-in-out);
@@ -93,9 +61,14 @@
   background: var(--dsw-alias-interactive-bg-active);
 }
 
+.documentTab[data-preview] .tabSelect > span:first-child {
+  font-style: italic;
+}
+
 .tabSelect {
   display: flex;
   min-width: 0;
+  height: 100%;
   flex: 1;
   align-items: center;
   gap: 6px;
@@ -307,25 +280,6 @@
   color: var(--dsw-alias-label-tertiary);
   font: var(--dsw-font-xxs-12);
   text-align: center;
-}
-
-.emptyPreview strong {
-  color: var(--dsw-alias-label-secondary);
-  font: var(--dsw-font-s-strong-14);
-}
-
-.emptyMark {
-  display: grid;
-  width: 42px;
-  height: 42px;
-  margin-bottom: 4px;
-  place-items: center;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 12px;
-  color: var(--dsw-alias-state-business-primary);
-  background: var(--dsw-alias-bg-layer-2);
-  font: var(--dsw-font-m-18);
-  font-family: var(--ds-font-family-code);
 }
 
 .markdownPreview {

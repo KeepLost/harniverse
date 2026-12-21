@@ -23,9 +23,12 @@ import {
 } from './git-graph.ts'
 import type { CommitGraphRow } from './git-graph.ts'
 import { useWorkbenchAccount } from './workbench-account.ts'
-import { basename, fileTabId, parentDirectory } from './workbench-tab.ts'
+import { basename, fileTabId, parentDirectory, readTab } from './workbench-tab.ts'
 import { focusTargetForPath } from './workbench-focus.ts'
+import { usePreviewDocumentGuard } from './preview-document-guard.ts'
 import { useRequestFence } from './use-request-fence.ts'
+import { TabStrip } from './WorkbenchPreview.tsx'
+import { WorkspaceDocument } from './WorkspaceDocument.tsx'
 import css from './WorkspaceWorkbench.module.css'
 
 type WorkbenchTranslate = WorkspaceWorkbenchProps['t']
@@ -121,6 +124,12 @@ const WORKBENCH_REVALIDATE_DEBOUNCE_MS = 500
 
 /** History page size: how many commits one load-more request extends the window by. */
 const GIT_HISTORY_PAGE = 50
+
+/**
+ * Column width from which the Files section shows the workspace directory as
+ * a card beside the open documents; below it the two swap in one body.
+ */
+const FILES_SPLIT_WIDTH = 560
 
 /**
  * History window ceiling, mirroring the host-side request bound
@@ -239,6 +248,8 @@ export function DirectoryChildren(props: {
   t: WorkbenchTranslate
   onToggle: (path: string) => void
   onOpen: (entry: WorkspaceFileEntry) => void
+  /** Open one file and keep its tab: a double-click on a file row. */
+  onPin: (entry: WorkspaceFileEntry) => void
   /** Open one file with the Host's default application. */
   onOpenExternal: (entry: WorkspaceFileEntry) => void
   onCreateSubmit: (name: string) => void
@@ -319,6 +330,7 @@ export function DirectoryChildren(props: {
                   if (kind === 'directory') props.onToggle(entry.path)
                   else props.onOpen(entry)
                 }}
+                onDoubleClick={() => { if (kind === 'file') props.onPin(entry) }}
                 {...menu}
               >
                 {kind === 'directory'
@@ -692,22 +704,28 @@ export function ChangesPanel(props: {
 }
 
 /**
- * The Workspace workbench's navigation column: files, search, and Git over the
- * current Session's Workspace, occupying the shell's workbench slot. A file
- * the tree opens becomes a tab in the shared store and shows in the
- * document view (WorkspaceDocument) in the center column.
+ * The Workspace workbench: the shell's right column over the current
+ * Session's Workspace. The Files section leads with the document tab row
+ * (the workspace-directory toggle, the open documents, the section tools)
+ * and shows the directory and the active document side by side in a wide
+ * column, or one of them in a narrow column; search, Git, and the
+ * contributed sections follow as peer tabs.
  */
 export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
   const { sessionId, workspace, workspaceId, account, activeTab } = useWorkbenchAccount(props)
   const retainedWorkspaces = props.useWorkspaces(state => state.baselinesReady ? state.items : null)
   const runRequest = useRequestFence(workspaceId)
+  const wide = props.width >= FILES_SPLIT_WIDTH
   const canOpenPath = props.useCanOpenPath(capable => capable)
-  // The document opener mounts the workbench while the tree is away, so the
-  // tree reports whether it is here to take a request.
+  const editorOccupied = props.usePreviewDocumentOccupied(occupied => occupied)
+  // The frame keeps this entry mounted, inert, while the column is closed,
+  // so the column's open fact is reported rather than inferred from mount:
+  // a document request opens the workbench while the column is away, and
+  // the Session-header button shows the same fact as its pressed state.
   useEffect(() => {
-    props.setTreePresent(true)
-    return () => { props.setTreePresent(false) }
-  }, [props.setTreePresent])
+    props.setWorkbenchOpen(props.open)
+    return () => { props.setWorkbenchOpen(false) }
+  }, [props.open, props.setWorkbenchOpen])
   // Inline tree creation state: target directory follows the last tree row
   // the operator interacted with (an opened file's parent, an expanded
   // directory), defaulting to the workspace root.
@@ -895,14 +913,15 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
     // unchanged directories.
   }, [expandedKey, workspaceId])
 
-  // Opening a document is also the gesture that reveals it: the document
-  // view takes the center column, and a drawer-form workbench steps aside so
-  // the view is not hidden behind it.
-  const revealDocument = useCallback(() => {
-    props.openDocument()
-    if (props.drawer) props.closeWorkbench()
-  }, [props.closeWorkbench, props.drawer, props.openDocument])
-  const openFile = useCallback((entry: WorkspaceFileEntry, requested?: WorkbenchDocumentRequest) => {
+  // Opening a document is also the gesture that reveals it: the Files
+  // section hosts the tab row and the document, and a narrow column swaps
+  // the directory for the document.
+  const revealDocument = useCallback((id: string) => {
+    props.select('files')
+    if (!wide) props.actions.setShowTree(id, false)
+  }, [props.actions, props.select, wide])
+  const openFile = useCallback((entry: WorkspaceFileEntry, options?: { requested?: WorkbenchDocumentRequest; pin?: boolean }) => {
+    const requested = options?.requested
     /* v8 ignore next -- file actions render only after a Workspace account resolves. */
     if (workspaceId === undefined || workspace === undefined) {
       requested?.fallback()
@@ -915,13 +934,17 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
       // Re-clicking an open file is the tree's re-open gesture: re-read so
       // outside writes surface without leaving the tab.
       rereadTab(existing)
-      revealDocument()
+      if (options?.pin === true) props.actions.pinTab(workspaceId, id)
+      revealDocument(workspaceId)
       return
     }
     const descriptor = previewType(entry.path)
+    // A preview tab (the default) gives way to the next document opened; a
+    // pinned one, asked for by a double-click, keeps its place.
     const pending: WorkbenchTab = {
       id, path: entry.path, title: entry.name, kind: descriptor.kind, loading: true,
       ...(descriptor.language === undefined ? {} : { language: descriptor.language }),
+      ...(options?.pin === true ? { pinned: true } : {}),
     }
     props.actions.openTab(workspaceId, pending)
     // A document the conversation asked for shows only once its read lands,
@@ -935,7 +958,7 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
       props.actions.closeTab(workspaceId, id)
       requested.fallback()
     }
-    const landed = (): void => { if (requested !== undefined) revealDocument() }
+    const landed = (): void => { if (requested !== undefined) revealDocument(workspaceId) }
     if (descriptor.kind === 'image' || descriptor.kind === 'pdf') {
       runRequest(
         signal => props.readBinaryFile(workspace.workspaceId, entry.path, signal),
@@ -960,8 +983,87 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
         `tab:${id}`,
       )
     }
-    if (requested === undefined) revealDocument()
+    if (requested === undefined) revealDocument(workspaceId)
   }, [account?.tabs, props.actions, props.readBinaryFile, props.readFile, rereadTab, revealDocument, runRequest, workspace, workspaceId])
+
+  // Every close path shares one confirmation over the account's unsaved-edit
+  // facts; the editor seat reports the facts and re-reads a saved document.
+  const refreshSaved = useCallback((entryPath: string) => {
+    /* v8 ignore next -- the editor occupant renders only after a Workspace account resolves. */
+    if (workspaceId === undefined || workspace === undefined) return
+    // Silent: the tab never enters the loading state, so the open editor and
+    // the tab row do not flash.
+    runRequest(
+      signal => props.readFile(workspace.workspaceId, entryPath, undefined, signal),
+      (value) => { props.actions.updateTab(workspaceId, readTab(entryPath, value)) },
+      (error) => { console.warn('refresh after save failed:', error) },
+      `tab:${fileTabId(entryPath)}`,
+    )
+  }, [props.actions, props.readFile, runRequest, workspace, workspaceId])
+  const documentGuard = usePreviewDocumentGuard({
+    workspaceId,
+    occupied: editorOccupied,
+    renderPreviewDocument: owner => props.renderSlot('workbench.preview.document', owner),
+    dirtyTabs: account?.documentDirty,
+    actions: props.actions,
+    refreshSaved,
+    closePath: (path) => {
+      /* v8 ignore next -- the editor occupant renders only after a Workspace account resolves. */
+      if (workspaceId === undefined) return
+      closeDocument(path)
+      props.actions.closeTab(workspaceId, fileTabId(path))
+    },
+    t: props.t,
+  })
+  // A closed document hands focus to the row that opened it once the close
+  // has rendered: a narrow column swaps the directory back in for a
+  // last-tab close, and keeps showing the other document otherwise (no row
+  // to take the focus). A diff, or a row its collapsed directory hides,
+  // leaves focus where the close put it.
+  const closeFocusPath = useRef<string | null>(null)
+  useEffect(() => {
+    const path = closeFocusPath.current
+    if (path === null) return
+    closeFocusPath.current = null
+    focusTargetForPath(path)?.focus()
+  }, [account?.tabs])
+  const closeDocument = (path: string): void => { closeFocusPath.current = path }
+  const closeTab = useCallback((tab: WorkbenchTab) => {
+    /* v8 ignore next -- every close path renders only after a Workspace account resolves. */
+    if (workspaceId === undefined) return
+    if (documentGuard.confirmPath(tab.path, tab.title)) {
+      closeDocument(tab.path)
+      props.actions.closeTab(workspaceId, tab.id)
+    }
+  }, [documentGuard, props.actions, workspaceId])
+
+  // The tab menu's keep-open and close actions reach the workbench here; it
+  // applies them against the account's unsaved-edit facts.
+  const requestedTabAction = props.useTabActionRequest(request => request)
+  useEffect(() => {
+    /* v8 ignore next -- the tab menu renders only under a resolved Workspace account, so a request never waits without one. */
+    if (requestedTabAction === null || account === undefined || workspaceId === undefined) return
+    props.clearTabActionRequest()
+    const { tabId, action } = requestedTabAction
+    if (action === 'pin') {
+      props.actions.pinTab(workspaceId, tabId)
+      return
+    }
+    const index = account.tabs.findIndex(tab => tab.id === tabId)
+    /* v8 ignore next -- the menu addresses a tab of this account's tab row. */
+    if (index === -1) return
+    // The explicit close confirms a dirty document; the bulk closes skip it.
+    if (action === 'close') {
+      closeTab(account.tabs[index] as WorkbenchTab)
+      return
+    }
+    const closing = action === 'closeOthers'
+      ? account.tabs.filter(tab => tab.id !== tabId)
+      : account.tabs.slice(index + 1)
+    for (const tab of closing) {
+      if (account.documentDirty[tab.id] !== true) props.actions.closeTab(workspaceId, tab.id)
+    }
+  }, [account, closeTab, props.actions, props.clearTabActionRequest, requestedTabAction, workspaceId])
 
   // A document the conversation asked for (the chatDocumentOpener service)
   // opens exactly as a tree click would; the tree takes the request once.
@@ -975,7 +1077,10 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
       requestedDocument.fallback()
       return
     }
-    openFile({ name: basename(requestedDocument.path), path: requestedDocument.path, kind: 'file' }, requestedDocument)
+    openFile(
+      { name: basename(requestedDocument.path), path: requestedDocument.path, kind: 'file' },
+      { requested: requestedDocument },
+    )
   }, [openFile, props.clearDocumentRequest, requestedDocument, workspace?.workspaceId])
 
   // Inline creation flow: the input lands inside the target directory (VS
@@ -1095,7 +1200,7 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
     const existing = account?.tabs.find(tab => tab.id === id)
     if (existing !== undefined && existing.error === undefined) {
       props.actions.selectTab(workspaceId, id)
-      revealDocument()
+      revealDocument(workspaceId)
       return
     }
     const pending: WorkbenchTab = {
@@ -1111,7 +1216,7 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
       (error) => { props.actions.updateTab(workspaceId, { ...pending, loading: false, error }) },
       `tab:${id}`,
     )
-    revealDocument()
+    revealDocument(workspaceId)
   }, [account?.tabs, props.actions, props.gitCommitDiff, props.t, revealDocument, runRequest, workspace, workspaceId])
 
   const gitMissing = props.section === 'changes' && account !== undefined && account.git === null
@@ -1174,7 +1279,7 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
     const existing = account.tabs.find(tab => tab.id === id)
     if (existing !== undefined && existing.error === undefined) {
       props.actions.selectTab(workspaceId, id)
-      revealDocument()
+      revealDocument(workspaceId)
       return
     }
     const pending: WorkbenchTab = {
@@ -1190,7 +1295,7 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
       (error) => { props.actions.updateTab(workspaceId, { ...pending, loading: false, error }) },
       `tab:${id}`,
     )
-    revealDocument()
+    revealDocument(workspaceId)
   }, [account, props.actions, props.gitDiff, props.t, revealDocument, runRequest, workspace, workspaceId])
 
   // Inline rename flow. The rename rides the workspaceFileWrite Remote
@@ -1314,6 +1419,8 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
   // (browser, terminal, …) are session-bound and render either way.
   const hasWorkspace = workspace !== undefined && workspaceId !== undefined
   const builtinSection = section === 'files' || section === 'search' || section === 'changes'
+  const showTree = account?.showTree ?? true
+  const treeVisible = account === undefined || account.showTree || account.tabs.length === 0
   return (
     <aside className={css.root} aria-label={props.t('workbench.aria')}>
       <header className={css.header}>
@@ -1384,82 +1491,149 @@ export function WorkspaceWorkbench(props: WorkspaceWorkbenchProps) {
           {!hasWorkspace && builtinSection && (
             <div className={css.emptyState}>{props.t('workbench.noWorkspace')}</div>
           )}
-          {hasWorkspace && section === 'files' && (
-            <>
+          {hasWorkspace && (
+            // The section stays mounted while another one shows, so an open
+            // document keeps its editor state and its previews across a look
+            // at the search or the changes; hidden, it leaves the column to
+            // the showing section.
+            <div className={css.filesSection} hidden={section !== 'files'}>
               {account?.fileWatch === 'manual' && (
                 <div className={css.navStatus}>{props.t('workbench.watchManual')}</div>
               )}
               {/*
-                Per-view actions live in the view's own header row, VS Code
-                style: the section tab strip stays a fixed-width tablist, so
-                contributed section tabs never slide under view actions on
-                phone widths.
+                The tab row leads the section, VS Code style: the workspace
+                directory toggle, the open documents, and the section's own
+                tools share one fixed row, so contributed section tabs never
+                slide under view actions on phone widths.
               */}
               <div className={css.filesToolbar}>
                 <button
                   type="button"
                   className={css.iconButton}
-                  aria-label={props.t('workbench.newFile')}
-                  title={props.t('workbench.newFile')}
-                  onClick={() => { startCreate('file') }}
-                ><IconPlusOutline16 /></button>
-                <button
-                  type="button"
-                  className={css.iconButton}
-                  aria-label={props.t('workbench.newFolder')}
-                  title={props.t('workbench.newFolder')}
-                  onClick={() => { startCreate('directory') }}
-                ><IconProjectAddOutline16 /></button>
-                <button
-                  type="button"
-                  className={css.iconButton}
-                  aria-label={props.t('workbench.refreshFiles')}
-                  title={props.t('workbench.refreshFiles')}
-                  onClick={() => { loadDirectory(''); rereadOpenFileTabs() }}
-                ><IconRefreshOutline16 /></button>
-                <button
-                  type="button"
-                  className={css.iconButton}
-                  aria-label={props.t('workbench.collapseAll')}
-                  title={props.t('workbench.collapseAll')}
-                  onClick={() => { props.actions.collapseAllDirectories(workspaceId) }}
-                ><IconChevronUpOutline14 /></button>
-              </div>
-              <div className={css.navigatorScroll}>
-                <DirectoryChildren
-                  path=""
-                  depth={0}
-                  directories={directories}
-                  expanded={expanded}
-                  activePath={activeTab?.kind === 'diff' ? undefined : activeTab?.path}
-                  canOpenPath={canOpenPath}
-                  {...(createDraft === undefined ? {} : { createDraft })}
-                  {...(renameDraft === undefined ? {} : { renameDraft })}
-                  // A Workspace resolves only under a Session, so the tree's
-                  // rows always address one.
+                  aria-label={props.t('workbench.treeToggle')}
+                  aria-pressed={showTree}
+                  title={props.t('workbench.treeToggle')}
+                  onClick={() => { props.actions.setShowTree(workspaceId, !showTree) }}
+                ><IconFolderOpen16 /></button>
+                <TabStrip
+                  tabs={account?.tabs ?? []}
+                  activeTabId={account?.activeTabId ?? null}
+                  // A Workspace resolves only under a Session, so the tabs
+                  // always address one.
                   sessionId={sessionId as SessionId}
                   {...(menu === undefined ? {} : { menu })}
-                  renderMenuButton={renderMenuButton}
                   t={props.t}
-                  onRenameSubmit={submitRename}
-                  onRenameCancel={cancelRename}
-                  onToggle={(path) => {
-                    const open = expanded[path] !== true
-                    lastDirectoryRef.current = path
-                    props.actions.setDirectoryExpanded(workspaceId, path, open)
-                    if (open && directories[path] === undefined) loadDirectory(path)
+                  onSelect={(id) => { props.actions.selectTab(workspaceId, id) }}
+                  onPin={(id) => { props.actions.pinTab(workspaceId, id) }}
+                  onClose={(id) => {
+                    const tab = account?.tabs.find(entry => entry.id === id)
+                    /* v8 ignore next -- the close control renders only for a tab of this account. */
+                    if (tab !== undefined) closeTab(tab)
                   }}
-                  onOpen={(entry) => {
-                    lastDirectoryRef.current = parentDirectory(entry.path)
-                    openFile(entry)
-                  }}
-                  onOpenExternal={(entry) => { openExternal(entry.path) }}
-                  onCreateSubmit={submitCreate}
-                  onCreateCancel={cancelCreate}
                 />
-                {props.renderSlot('workbench.section.panel', { current: section, select: props.select, request: props.request })}
+                <div className={css.filesTools}>
+                  <button
+                    type="button"
+                    className={css.iconButton}
+                    aria-label={props.t('workbench.newFile')}
+                    title={props.t('workbench.newFile')}
+                    onClick={() => { startCreate('file') }}
+                  ><IconPlusOutline16 /></button>
+                  <button
+                    type="button"
+                    className={css.iconButton}
+                    aria-label={props.t('workbench.newFolder')}
+                    title={props.t('workbench.newFolder')}
+                    onClick={() => { startCreate('directory') }}
+                  ><IconProjectAddOutline16 /></button>
+                  <button
+                    type="button"
+                    className={css.iconButton}
+                    aria-label={props.t('workbench.refreshFiles')}
+                    title={props.t('workbench.refreshFiles')}
+                    onClick={() => { loadDirectory(''); rereadOpenFileTabs() }}
+                  ><IconRefreshOutline16 /></button>
+                  <button
+                    type="button"
+                    className={css.iconButton}
+                    aria-label={props.t('workbench.collapseAll')}
+                    title={props.t('workbench.collapseAll')}
+                    onClick={() => { props.actions.collapseAllDirectories(workspaceId) }}
+                  ><IconChevronUpOutline14 /></button>
+                </div>
               </div>
-            </>
+              {/*
+                A wide column shows the directory as a card beside the
+                document; a narrow one shows the directory or the document,
+                never both. Without an open document the directory is what
+                the section has to show. The hidden one stays mounted.
+              */}
+              <div className={css.filesBody} data-split={wide || undefined}>
+                {treeVisible && (
+                  <div className={css.filesTree}>
+                    <DirectoryChildren
+                      path=""
+                      depth={0}
+                      directories={directories}
+                      expanded={expanded}
+                      activePath={activeTab?.kind === 'diff' ? undefined : activeTab?.path}
+                      canOpenPath={canOpenPath}
+                      {...(createDraft === undefined ? {} : { createDraft })}
+                      {...(renameDraft === undefined ? {} : { renameDraft })}
+                      // A Workspace resolves only under a Session, so the tree's
+                      // rows always address one.
+                      sessionId={sessionId as SessionId}
+                      {...(menu === undefined ? {} : { menu })}
+                      renderMenuButton={renderMenuButton}
+                      t={props.t}
+                      onRenameSubmit={submitRename}
+                      onRenameCancel={cancelRename}
+                      onToggle={(path) => {
+                        const open = expanded[path] !== true
+                        lastDirectoryRef.current = path
+                        props.actions.setDirectoryExpanded(workspaceId, path, open)
+                        if (open && directories[path] === undefined) loadDirectory(path)
+                      }}
+                      onOpen={(entry) => {
+                        lastDirectoryRef.current = parentDirectory(entry.path)
+                        openFile(entry)
+                      }}
+                      onPin={(entry) => {
+                        lastDirectoryRef.current = parentDirectory(entry.path)
+                        openFile(entry, { pin: true })
+                      }}
+                      onOpenExternal={(entry) => { openExternal(entry.path) }}
+                      onCreateSubmit={submitCreate}
+                      onCreateCancel={cancelCreate}
+                    />
+                    {/*
+                      The section's contributed panel belongs to the showing
+                      Files section only: the mounted-but-hidden directory
+                      card must not grow a second copy of a terminal or a
+                      browser.
+                    */}
+                    {section === 'files' && props.renderSlot('workbench.section.panel', { current: section, select: props.select, request: props.request })}
+                  </div>
+                )}
+                {account !== undefined && activeTab !== undefined && (
+                  <WorkspaceDocument
+                    hidden={!(wide || !treeVisible)}
+                    workspace={workspace}
+                    workspaceId={workspaceId}
+                    account={account}
+                    activeTab={activeTab}
+                    actions={props.actions}
+                    readFile={props.readFile}
+                    openPath={props.openPath}
+                    canOpenPath={canOpenPath}
+                    onClose={() => { closeTab(activeTab) }}
+                    onDismiss={activeTab.pinned === true ? undefined : () => { closeTab(activeTab) }}
+                    {...(documentGuard.seat === undefined ? {} : { editor: documentGuard.seat })}
+                    t={props.t}
+                  />
+                )}
+              </div>
+            </div>
           )}
           {hasWorkspace && section === 'search' && (
             <SearchPanel

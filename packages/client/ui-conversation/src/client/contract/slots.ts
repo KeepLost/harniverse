@@ -2,7 +2,7 @@
 import type { ReactNode, RefObject } from 'react'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type {
-  InjectFace, MaybeSnapshotSelectorHook, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore,
+  InjectFace, MaybeSnapshotSelectorHook, PropsLocale, PropsRenderFactories, PropsRenderSlots, PropsRuntime, PropsStore,
   SlotHookFactory, SnapshotSelectorHook,
 } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
@@ -13,6 +13,7 @@ import type {
 import type { MarkdownDelegateFenceInfo, MarkdownExternalLinks, MarkdownFileMentions } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ImageLoader } from '@deepseek-ai/dsh-client-ui-attachment'
 import type { HostDescription, MessageId } from '@deepseek-ai/dsh-client-connection/client'
+import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { ComposerBlock } from './input-blocks.ts'
 import type {
@@ -24,6 +25,13 @@ import type { ComposerSubmitGesture, InputSubmitMode } from './composer-submissi
 import type { ChatNode, ChatNodeKind } from './chat-nodes.ts'
 import type { CallId, SelectionTarget, ViewTab } from './views.ts'
 import type { QueueItemId } from './queue.ts'
+
+declare module '@deepseek-ai/dsh-client-ui-context-menu/client' {
+  interface ContextMenuTargetMap {
+    /** Session Header More menu, independent of Session-row and title context actions. */
+    sessionHeader: { readonly sessionId: SessionId }
+  }
+}
 
 /** Browser-owned image that has not crossed the durable host boundary. */
 export interface ComposerAttachment {
@@ -388,15 +396,15 @@ export interface ChatFileMentions {
  */
 export interface ChatDocumentOpener {
   /**
-   * Reveal one file in the workbench's document view: inside the Session's
-   * Workspace by its Workspace-relative path, anywhere else on the Host by
-   * its absolute path.
+   * Open one file as a document tab of the workbench's Files section: inside
+   * the Session's Workspace by its Workspace-relative path, anywhere else on
+   * the Host by its absolute path.
    * @param sessionId - the Session whose Workspace accounts the file.
    * @param path - absolute, or relative to the Session cwd.
-   * @param fallback - the requester's own opener; runs when the document view
-   * cannot show the file or its Workspace stopped showing before the view
-   * took the request.
-   * @returns true once the document view took the request; false when no
+   * @param fallback - the requester's own opener; runs when the workbench
+   * cannot show the file or its Workspace stopped showing before the
+   * workbench took the request.
+   * @returns true once the workbench took the request; false when no
    * Workspace accounts the Session, the Session is not the current one, or
    * the path names the Workspace root itself.
    */
@@ -782,10 +790,11 @@ export type ConversationSessionSlotProps =
   & PropsStore<ChatStore>
   & ConversationSessionInjected
 
-/** Full strict-session header props: shared store, tabs/actions render shares, navigation, and locale. */
+/** Full strict-session header props: shared store, tabs/actions render shares, the shared-kit factory seat, navigation, and locale. */
 export type ConversationSessionHeaderSlotProps =
   PropsRuntime<'conversation.session.header'>
   & PropsRenderSlots<'conversation.session.header.actions' | 'conversation.session.header.utilities'>
+  & PropsRenderFactories
   & PropsStore<ChatStore>
   & ConversationSessionHeaderInjected
   & PropsLocale<'conversation'>

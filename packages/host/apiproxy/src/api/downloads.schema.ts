@@ -26,6 +26,14 @@ export const sessionLogQuerySchema = z
   })) satisfies z.ZodType<Parameters<DownloadsApi['sessionLog']>[0]>
 
 /**
+ * session.markdown query params → the sessionMarkdown request. The session id
+ * is required and non-empty; absence or a blank value is rejected (400).
+ */
+export const sessionMarkdownQuerySchema = z
+  .object({ sessionId: sessionIdSchema })
+  .transform(query => ({ sessionId: query.sessionId })) satisfies z.ZodType<Parameters<DownloadsApi['sessionMarkdown']>[0]>
+
+/**
  * plugin.export query params → the pluginPackage request. The package name is
  * one npm name: non-empty, no whitespace, no path separators, and bounded so
  * a malformed value cannot smuggle a filesystem reference into the pack

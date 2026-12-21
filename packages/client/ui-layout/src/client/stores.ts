@@ -11,11 +11,8 @@ import { defineStore, type EngineStoreHandle } from '@deepseek-ai/dsh-client-run
 import {
   clampWidth, DETAILS_DEFAULT, DETAILS_MAX, DETAILS_MIN,
   SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN,
-  WORKBENCH_DEFAULT, WORKBENCH_MAX, WORKBENCH_MIN, WORKBENCH_UNTOUCHED_WIDTHS, WORKBENCH_WIDE_DEFAULT,
+  WORKBENCH_DEFAULT, WORKBENCH_MAX, WORKBENCH_MIN, WORKBENCH_UNTOUCHED_WIDTHS,
 } from './columns.ts'
-
-/** Section ids whose surfaces are navigation: they fit the narrow default. */
-const NAVIGATION_SECTIONS: ReadonlySet<string> = new Set(['files', 'search', 'changes'])
 
 /**
  * Whether a stored workbench width was never dragged (it still equals a default).
@@ -24,15 +21,6 @@ const NAVIGATION_SECTIONS: ReadonlySet<string> = new Set(['files', 'search', 'ch
  */
 export function isUntouchedWorkbenchWidth(px: number): boolean {
   return WORKBENCH_UNTOUCHED_WIDTHS.includes(px)
-}
-
-/**
- * The workbench width a section shows at before any drag.
- * @param section - the section showing in the workbench.
- * @returns the navigation default for a shipped section, the wide default for a contributed one.
- */
-export function workbenchDefaultWidth(section: string): number {
-  return NAVIGATION_SECTIONS.has(section) ? WORKBENCH_DEFAULT : WORKBENCH_WIDE_DEFAULT
 }
 
 /** The two plugin-owned surfaces sharing the shell's physical right region. */
@@ -73,7 +61,7 @@ function rightPreference(value: unknown): RightPanelPreference | undefined {
     open: candidate.open,
     widths: {
       details: clampWidth(widths.details, DETAILS_MIN, DETAILS_MAX),
-      // An untouched width resolves per showing section at read time
+      // An untouched width resolves to the default at read time
       // (workbenchWidthFor); a dragged width stays where the operator left it.
       workbench: clampWidth(widths.workbench, WORKBENCH_MIN, WORKBENCH_MAX),
     },
@@ -270,13 +258,12 @@ export function rightPreferenceFor(state: LayoutState, account: string): RightPa
 }
 
 /**
- * The workbench width the showing section renders at: an untouched stored
- * width follows that section's default, a dragged one stands for every section.
+ * The width the workbench renders at: an untouched stored width follows the
+ * default, a dragged one stands as the operator left it.
  * @param preference - the account's right-region preference.
- * @param section - the section showing in the workbench.
  * @returns the width in px.
  */
-export function workbenchWidthFor(preference: RightPanelPreference, section: string): number {
+export function workbenchWidthFor(preference: RightPanelPreference): number {
   const stored = preference.widths.workbench
-  return isUntouchedWorkbenchWidth(stored) ? workbenchDefaultWidth(section) : stored
+  return isUntouchedWorkbenchWidth(stored) ? WORKBENCH_DEFAULT : stored
 }

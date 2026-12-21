@@ -1,13 +1,15 @@
-/* Workspace workbench: the navigation column.
+/* Workspace workbench: the shell's right column.
  *
  * Geometry follows the sidebar's own cell spec (rows/Rows.module.css): 34px
  * rows, radius 8, a 22px indent step, and hover fills from the interactive
  * tokens — the two surfaces sit side by side, so their rhythms must agree.
  *
- * Navigation sections are peer tabs along the top edge; below them the body
- * holds the showing section's navigation (tree, search, Git). A file the
- * tree opens renders in the document view in the center column (see
- * WorkbenchPreview.module.css), never inside this column.
+ * Sections are peer tabs along the top edge; below them the body holds the
+ * showing section. The Files section leads with the document tab row (the
+ * workspace-directory toggle, the open documents, the section tools) and
+ * shows the directory tree as a 260px card beside the open document, or one
+ * of the two in a narrow column (WorkbenchPreview.module.css owns the
+ * document surface).
  *
  * The workbench paints no surface of its own: the layout's details column
  * wrapper owns it (--dsw-surface-pane, opaque in drawer mode), so a
@@ -128,19 +130,63 @@
   font: var(--dsw-font-xs-strong-13);
 }
 
-/* Per-view action rows pin by structure, not by paint: each section renders
-   its controls in a static header row and scrolls its content in a sibling
-   region (`.navigatorScroll`), so rows are clipped — and fade out under the
-   mask — at the scrollport edge instead of sliding under an opaque band. A
-   translucent column keeps one unbroken surface, and no fill has to chase the
-   wallpaper, the material, or a skin's own translucency. */
+/* The Files section's tab row: the directory toggle, the open documents,
+   and the section tools on one 38px band, each pinned by structure rather
+   than paint. The strip between them scrolls its tabs; a translucent column
+   keeps one unbroken surface. */
+/* The Files section keeps its place in the column while another section
+   shows, mounted but hidden. */
+.filesSection {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.filesSection[hidden] {
+  display: none;
+}
+
 .filesToolbar {
   display: flex;
   flex: none;
-  justify-content: flex-end;
-  gap: 4px;
-  padding: 4px 8px;
+  align-items: center;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0 8px;
   border-bottom: 1px solid var(--dsw-alias-border-l1);
+}
+
+.filesToolbar > :first-child {
+  margin-right: 4px;
+}
+
+.filesTools {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+  margin-left: 4px;
+}
+
+/* The Files body: the directory card beside the document in a wide column,
+   or whichever of the two is showing in a narrow one. */
+.filesBody {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.filesTree {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  overflow: auto;
+  padding: 6px 8px 12px;
+  /* The top fade dissolves rows into the column just before the clip — a
+     mask instead of a fill, so a translucent column never gains a band. */
+  mask-image: linear-gradient(to bottom, transparent 0, #000 8px);
 }
 
 .searchHeader,
@@ -170,17 +216,12 @@
    at this edge. The 8px top fade dissolves them into the column just before
    the clip — a mask instead of a fill, so a translucent column never gains a
    band (the sidebar's session list fades the same way). */
-.navigatorScroll,
 .changesScroll {
   flex: 1;
   min-height: 0;
   overflow: auto;
   padding: 8px 8px 12px;
   mask-image: linear-gradient(to bottom, transparent 0, #000 8px);
-}
-
-.navigatorScroll {
-  padding-top: 6px;
 }
 
 .navigatorPanel {
@@ -919,6 +960,15 @@
   color: var(--dsw-alias-label-tertiary);
   font: var(--dsw-font-xxs-12);
   text-align: center;
+}
+
+/* A wide column (data-split, decided by the workbench from its rendered
+   width) keeps the directory as a 260px card beside the document; a narrow
+   one shows just one of the two. */
+.filesBody[data-split] .filesTree {
+  flex: none;
+  width: 260px;
+  border-right: 1px solid var(--dsw-alias-border-l1);
 }
 
 /* A narrow region drops the tab labels to their glyphs: the three peers stay

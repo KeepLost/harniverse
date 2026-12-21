@@ -16,16 +16,22 @@ import {
 import { CsvTable, DiffPreview, FilePreview, TabStrip, WorkbenchPreview } from '../src/client/WorkbenchPreview.tsx'
 import { parseCsvPreview, previewType } from '../src/client/preview-kind.ts'
 import { WorkspaceWorkbenchButton } from '../src/client/WorkspaceWorkbenchButton.tsx'
-import { WorkspaceDocument } from '../src/client/WorkspaceDocument.tsx'
-import type { WorkbenchDocumentRequest, WorkbenchRenameRequest, WorkspaceWorkbenchProps } from '../src/client/contract/slots.ts'
+import type {
+  WorkbenchDocumentRequest, WorkbenchRenameRequest, WorkbenchTabActionRequest, WorkspaceWorkbenchProps,
+} from '../src/client/contract/slots.ts'
 import { zh } from '../src/client/locales.ts'
-import { createWorkspaceWorkbenchStore, type WorkbenchCommitFiles } from '../src/client/stores.ts'
+import { createWorkspaceWorkbenchStore, type WorkbenchCommitFiles, type WorkbenchTab } from '../src/client/stores.ts'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 const t: WorkspaceWorkbenchProps['t'] = makeTranslate(zh, commonZh)
 const sid = (value: string) => value as SessionId
 const wid = (value: string) => value as WorkspaceId
+
+/** A column at least the split width wide: the directory shows beside the document. */
+const WIDE_WIDTH = 760
+/** A column below the split width: the directory or the document, never both. */
+const NARROW_WIDTH = 400
 
 /** SnapshotSelectorHook stub over a fixed capability value. */
 const capabilityHook = (enabled: boolean) => <S,>(select: (capable: boolean) => S): S => select(enabled)
@@ -163,51 +169,57 @@ type Services = Pick<WorkspaceWorkbenchProps,
   | 'listFiles' | 'searchFiles' | 'readFile' | 'readBinaryFile'
   | 'gitStatus' | 'gitCommits' | 'gitDiff' | 'gitCommitFiles' | 'gitCommitDiff'
   | 'createFile' | 'createDirectory' | 'renameEntry'
-  | 'openWorkbench' | 'closeWorkbench' | 'openPath' | 'openDocument' | 'setTreePresent'>
+  | 'closeWorkbench' | 'openPath'>
 
-function mountWorkbench(
-  overrides: Partial<Services> = {},
-  options: {
-    current?: SessionId | undefined
-    workspaces?: WorkspaceView[]
-    baselinesReady?: boolean
-    drawer?: boolean
-    /** Whether the frame's center view shows the document view at mount. */
-    open?: boolean
-    section?: string
-    store?: ReturnType<ReturnType<typeof createWorkspaceWorkbenchStore>['create']>
-    initialSessions?: Record<string, { updatedAt?: number; running?: boolean }>
-    canOpenPath?: boolean
-    watchFiles?: WorkspaceFileWatch
-    renderSlot?: WorkspaceWorkbenchProps['renderSlot']
-    previewDocumentOccupied?: boolean
-    /** Programmable factory renderer for the shared menu button. */
-    renderFactorySlot?: WorkspaceWorkbenchProps['renderFactorySlot']
-    /** The context-menu plugin's gesture bindings; absent leaves the rows without a menu. */
-    menu?: ContextMenuBindings
-    /** Whether the context-menu plugin's root seat is absent altogether, as in a composition without it. */
-    withoutContextMenu?: boolean
-    /** A rename request already waiting for the tree when it mounts. */
-    pendingRename?: WorkbenchRenameRequest
-    /** A document request already waiting for the tree when it mounts. */
-    pendingDocument?: WorkbenchDocumentRequest
-  } = {},
-) {
+type MountOptions = {
+  current?: SessionId | undefined
+  workspaces?: WorkspaceView[]
+  baselinesReady?: boolean
+  drawer?: boolean
+  /** Whether the frame shows the workbench column (it keeps the entry mounted, inert, while closed). */
+  open?: boolean
+  /** Rendered column width in px; wide enough by default to show the directory beside the document. */
+  width?: number
+  section?: string
+  store?: ReturnType<ReturnType<typeof createWorkspaceWorkbenchStore>['create']>
+  initialSessions?: Record<string, { updatedAt?: number; running?: boolean }>
+  canOpenPath?: boolean
+  watchFiles?: WorkspaceFileWatch
+  renderSlot?: WorkspaceWorkbenchProps['renderSlot']
+  /** Whether the preview-document hole has an occupant (the editor plugin, in the shipped composition). */
+  previewDocumentOccupied?: boolean
+  /** Programmable factory renderer for the shared menu button. */
+  renderFactorySlot?: WorkspaceWorkbenchProps['renderFactorySlot']
+  /** The context-menu plugin's gesture bindings; absent leaves the rows without a menu. */
+  menu?: ContextMenuBindings
+  /** Whether the context-menu plugin's root seat is absent altogether, as in a composition without it. */
+  withoutContextMenu?: boolean
+  /** A rename request already waiting for the tree when it mounts. */
+  pendingRename?: WorkbenchRenameRequest
+  /** A document request already waiting for the tree when it mounts. */
+  pendingDocument?: WorkbenchDocumentRequest
+  /** A tab action already waiting for the workbench when it mounts. */
+  pendingTabAction?: WorkbenchTabActionRequest
+}
+
+/** The mounted workbench plus the frame-side handles its entries report through. */
+type MountedWorkbench = ReturnType<typeof mountWorkbench>
+
+function mountWorkbench(overrides: Partial<Services> = {}, options: MountOptions = {}) {
   let current = 'current' in options ? options.current : sid('s-a')
   let section = options.section ?? 'files'
   const sections: string[] = []
-  // The frame mounts the document view only while the layout names it, the
-  // way `openDocument` / `closeDocument` move the center view here.
-  let open = options.open ?? false
+  let open = options.open ?? true
+  let width = options.width ?? WIDE_WIDTH
   let renameRequest: WorkbenchRenameRequest | null = options.pendingRename ?? null
   const clearRenameRequest = vi.fn(() => { renameRequest = null })
   let documentRequest: WorkbenchDocumentRequest | null = options.pendingDocument ?? null
   const clearDocumentRequest = vi.fn(() => { documentRequest = null })
-  // The tree reports its presence; the apply world's opener reads it.
-  const setTreePresent = vi.fn<(present: boolean) => void>()
-  // Whether the workbench column shows beside the document view; the
-  // document's toggle and the tree's own open/close both move it.
-  let workbenchOpen = true
+  let tabActionRequest: WorkbenchTabActionRequest | null = options.pendingTabAction ?? null
+  const clearTabActionRequest = vi.fn(() => { tabActionRequest = null })
+  // The entry reports the column's open fact; the apply world's document
+  // opener and the header button read it.
+  const setWorkbenchOpen = vi.fn<(open: boolean) => void>()
   const workspaces = options.workspaces ?? [workspace('a', 's-a'), workspace('b', 's-b')]
   const sessions: SessionListState['byId'] = {
     [sid('s-a')]: { id: sid('s-a'), displayTitle: 'A', cwd: '/projects/a', running: false, blank: false, updatedAt: 1 },
@@ -236,15 +248,10 @@ function mountWorkbench(
     createFile: vi.fn(async () => ({ ok: true as const, value: { created: true as const } })),
     createDirectory: vi.fn(async () => ({ ok: true as const, value: { created: true as const } })),
     renameEntry: vi.fn(async () => ({ ok: true as const, value: { renamed: true as const } })),
-    openWorkbench: vi.fn(),
     closeWorkbench: vi.fn(),
     openPath: vi.fn(async (_path: string) => {}),
-    openDocument: vi.fn(),
-    setTreePresent,
     ...overrides,
   }
-  const closeDocument = vi.fn()
-  const setWorkbenchOpen = vi.fn()
   const workspaceState = (): WorkspaceListState => ({
     items: workspaces, archivedSessionIds: [], pinnedSessionIds: [], state: 'idle', phase: 'ready', error: null,
     baselinesReady: options.baselinesReady ?? true, recentWorkspaceId: workspaces[0]?.workspaceId,
@@ -259,101 +266,89 @@ function mountWorkbench(
     sections.push(next)
     view.rerender(element())
   }
-  const showDocument = (next: boolean): void => {
-    open = next
-    view.rerender(element())
-  }
-  const setColumnOpen = (next: boolean): void => {
-    workbenchOpen = next
-    view.rerender(element())
-  }
+  // The frame hands the entry its column facts and the seats the shell
+  // binds; the document is the entry's own pane, so nothing else mounts.
   const element = () => (
-    <>
-      <WorkspaceWorkbench
-        {...services}
-        useSessions={selector => selector(sessionState())}
-        useWorkspaces={selector => selector(workspaceState())}
-        useContextMenu={options.withoutContextMenu === true ? undefined as unknown as UseContextMenu : menuHook}
-        useStore={bindSnapshotSelector(instance)}
-        actions={instance.actions}
-        drawer={options.drawer ?? false}
-        section={section}
-        select={selectSection}
-        request={undefined}
-        renderSlot={options.renderSlot ?? (() => null)}
-        renderFactorySlot={options.renderFactorySlot ?? (() => null)}
-        useRenameRequest={selector => selector(renameRequest)}
-        clearRenameRequest={clearRenameRequest}
-        useDocumentRequest={selector => selector(documentRequest)}
-        clearDocumentRequest={clearDocumentRequest}
-        t={t}
-        useCanOpenPath={canOpenPath}
-        {...(options.watchFiles === undefined ? {} : { watchFiles: options.watchFiles })}
-        openDocument={() => { services.openDocument(); showDocument(true) }}
-        openWorkbench={() => { services.openWorkbench(); setColumnOpen(true) }}
-        closeWorkbench={() => { services.closeWorkbench(); setColumnOpen(false) }}
-      />
-      {open && (
-        <WorkspaceDocument
-          active={true}
-          workbenchOpen={workbenchOpen}
-          useContextMenu={() => ({ getTriggerProps: () => ({}) })}
-          useSessions={selector => selector(sessionState())}
-          useWorkspaces={selector => selector(workspaceState())}
-          useStore={bindSnapshotSelector(instance)}
-          actions={instance.actions}
-          closeDocument={() => { closeDocument(); showDocument(false) }}
-          setWorkbenchOpen={(next: boolean) => { setWorkbenchOpen(next); setColumnOpen(next) }}
-          readFile={services.readFile}
-          openPath={services.openPath}
-          renderSlot={options.renderSlot ?? (() => null)}
-          usePreviewDocumentOccupied={selector => selector(options.previewDocumentOccupied ?? true)}
-          useCanOpenPath={canOpenPath}
-          t={t}
-        />
-      )}
-    </>
+    <WorkspaceWorkbench
+      {...services}
+      open={open}
+      width={width}
+      useSessions={selector => selector(sessionState())}
+      useWorkspaces={selector => selector(workspaceState())}
+      useContextMenu={options.withoutContextMenu === true ? undefined as unknown as UseContextMenu : menuHook}
+      useStore={bindSnapshotSelector(instance)}
+      actions={instance.actions}
+      drawer={options.drawer ?? false}
+      section={section}
+      select={selectSection}
+      request={undefined}
+      renderSlot={options.renderSlot ?? (() => null)}
+      renderFactorySlot={options.renderFactorySlot ?? (() => null)}
+      useRenameRequest={selector => selector(renameRequest)}
+      clearRenameRequest={clearRenameRequest}
+      useDocumentRequest={selector => selector(documentRequest)}
+      clearDocumentRequest={clearDocumentRequest}
+      useTabActionRequest={selector => selector(tabActionRequest)}
+      clearTabActionRequest={clearTabActionRequest}
+      setWorkbenchOpen={setWorkbenchOpen}
+      t={t}
+      useCanOpenPath={canOpenPath}
+      usePreviewDocumentOccupied={selector => selector(options.previewDocumentOccupied ?? true)}
+      {...(options.watchFiles === undefined ? {} : { watchFiles: options.watchFiles })}
+    />
   )
   const view = render(element())
+  const rerender = (): void => { view.rerender(element()) }
   return {
     ...view,
     instance,
     services,
-    closeDocument,
     setWorkbenchOpen,
-    workbenchOpen: () => workbenchOpen,
     section: () => section,
     sections,
     selectSection,
     /** The entry menu's rename request, as the apply world would raise it. */
-    requestRename(path: string, kind: 'file' | 'directory' = 'file') { renameRequest = { path, kind }; view.rerender(element()) },
+    requestRename(path: string, kind: 'file' | 'directory' = 'file') { renameRequest = { path, kind }; rerender() },
     clearRenameRequest,
     /** The document opener's request, as the apply world would raise it. */
-    requestDocument(request: WorkbenchDocumentRequest) { documentRequest = request; view.rerender(element()) },
+    requestDocument(request: WorkbenchDocumentRequest) { documentRequest = request; rerender() },
     clearDocumentRequest,
-    setTreePresent,
-    showDocument,
-    switchSession(next: string) { current = sid(next); view.rerender(element()) },
-    setDrawer(next: boolean) { options.drawer = next; view.rerender(element()) },
+    /** The tab menu's action, as the apply world would raise it. */
+    requestTabAction(request: WorkbenchTabActionRequest) { tabActionRequest = request; rerender() },
+    clearTabActionRequest,
+    switchSession(next: string) { current = sid(next); rerender() },
+    setDrawer(next: boolean) { options.drawer = next; rerender() },
+    setWidth(next: number) { width = next; rerender() },
+    setOpen(next: boolean) { open = next; rerender() },
     mutateSession(sessionId: string, patch: { updatedAt?: number; running?: boolean }) {
       const summary = sessions[sid(sessionId)]
       if (summary === undefined) throw new Error(`unknown session ${sessionId}`)
       sessions[sid(sessionId)] = { ...summary, ...patch }
-      view.rerender(element())
+      rerender()
     },
     bumpActivity(sessionId: string, updatedAt: number) { this.mutateSession(sessionId, { updatedAt }) },
     flipRunning(sessionId: string, running: boolean) { this.mutateSession(sessionId, { running }) },
-    setOpen: showDocument,
   }
 }
 
 describe('workbench presentation units', () => {
-  it('opens the workbench from the localized Session-header utility', () => {
+  it('opens the workbench from the localized Session-header utility, pressed while the column shows', () => {
     const openWorkbench = vi.fn()
-    const props = { openWorkbench, t } as unknown as Parameters<typeof WorkspaceWorkbenchButton>[0]
-    render(<WorkspaceWorkbenchButton {...props} />)
-    fireEvent.click(screen.getByRole('button', { name: '打开工作区工作台' }))
+    // The header hole is session-scoped; the button reads none of the Session seats.
+    const button = (open: boolean) => {
+      type Props = Parameters<typeof WorkspaceWorkbenchButton>[0]
+      const props = { openWorkbench, useWorkbenchOpen: capabilityHook(open), t } as unknown as Props
+      return <WorkspaceWorkbenchButton {...props} />
+    }
+    const view = render(button(false))
+    const control = view.getByRole('button', { name: '打开工作区工作台' })
+    expect(control.getAttribute('aria-pressed')).toBe('false')
+    expect(control.getAttribute('title')).toBe('打开工作区工作台')
+    fireEvent.click(control)
     expect(openWorkbench).toHaveBeenCalledOnce()
+    // The pressed state follows the column, not the click.
+    view.rerender(button(true))
+    expect(view.getByRole('button', { name: '打开工作区工作台' }).getAttribute('aria-pressed')).toBe('true')
   })
 
   it('renders directory loading, errors, nested empty folders, unsupported entries, and truncation', () => {
@@ -361,7 +356,7 @@ describe('workbench presentation units', () => {
     const onOpen = vi.fn()
     const onOpenExternal = vi.fn()
     const base = {
-      path: '', depth: 0, activePath: 'NOTICE', t, onToggle, onOpen, onOpenExternal,
+      path: '', depth: 0, activePath: 'NOTICE', t, onToggle, onOpen, onOpenExternal, onPin: vi.fn(),
       onCreateSubmit: vi.fn(), onCreateCancel: vi.fn(),
       expanded: { src: true }, canOpenPath: false,
     }
@@ -420,6 +415,12 @@ describe('workbench presentation units', () => {
     expect(onToggle).toHaveBeenCalledWith('src')
     expect(onOpen).toHaveBeenCalledWith({ name: 'NOTICE', path: 'NOTICE', kind: 'file' })
     expect(onOpenExternal).not.toHaveBeenCalled()
+    // A double-click on a file row asks to keep its document open; a
+    // directory row carries no such gesture.
+    fireEvent.doubleClick(activeFile)
+    fireEvent.doubleClick(directory)
+    expect(base.onPin).toHaveBeenCalledOnce()
+    expect(base.onPin).toHaveBeenCalledWith({ name: 'NOTICE', path: 'NOTICE', kind: 'file' })
 
     view.rerender(<DirectoryChildren {...base} canOpenPath directories={{
       '': { entries: [{ name: 'NOTICE', path: 'NOTICE', kind: 'file' }], truncated: false, loading: false },
@@ -663,12 +664,13 @@ describe('workbench presentation units', () => {
 
   it('drives tab selection and restores focus after closing while showing loading state', async () => {
     const onSelect = vi.fn()
+    const onPin = vi.fn()
     const onClose = vi.fn()
     const tabs = [
       { id: 'a', path: 'a', title: 'A', kind: 'text' as const, loading: true },
       { id: 'b', path: 'b', title: 'B', kind: 'text' as const, loading: false },
     ]
-    const view = render(<TabStrip tabs={tabs} activeTabId="a" t={t} onSelect={onSelect} onClose={onClose} />)
+    const view = render(<TabStrip tabs={tabs} activeTabId="a" t={t} onSelect={onSelect} onPin={onPin} onClose={onClose} />)
     expect(screen.getByLabelText('读取中')).toBeTruthy()
     const firstTab = screen.getByRole('tab', { name: /A/ })
     const secondTab = screen.getByRole('tab', { name: 'B' })
@@ -683,7 +685,7 @@ describe('workbench presentation units', () => {
     const close = screen.getByRole('button', { name: '关闭 A' })
     close.focus()
     fireEvent.click(close)
-    view.rerender(<TabStrip tabs={[tabs[1]!]} activeTabId="b" t={t} onSelect={onSelect} onClose={onClose} />)
+    view.rerender(<TabStrip tabs={[tabs[1]!]} activeTabId="b" t={t} onSelect={onSelect} onPin={onPin} onClose={onClose} />)
     await waitFor(() => { expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'B' })) })
     expect(onSelect).toHaveBeenCalledWith('b')
     expect(onClose).toHaveBeenCalledWith('a')
@@ -694,6 +696,7 @@ describe('workbench presentation units', () => {
         activeTabId="a"
         t={t}
         onSelect={onSelect}
+        onPin={onPin}
         onClose={onClose}
       />,
     )
@@ -704,6 +707,7 @@ describe('workbench presentation units', () => {
         activeTabId="a"
         t={t}
         onSelect={onSelect}
+        onPin={onPin}
         onClose={onClose}
       />,
     )
@@ -713,7 +717,7 @@ describe('workbench presentation units', () => {
     const finalClose = screen.getByRole('button', { name: '关闭 B' })
     finalClose.focus()
     fireEvent.click(finalClose)
-    view.rerender(<TabStrip tabs={[]} activeTabId={null} t={t} onSelect={onSelect} onClose={onClose} />)
+    view.rerender(<TabStrip tabs={[]} activeTabId={null} t={t} onSelect={onSelect} onPin={onPin} onClose={onClose} />)
     await waitFor(() => { expect(document.activeElement).toBe(screen.getByRole('tablist')) })
     expect(onClose).toHaveBeenCalledWith('b')
   })
@@ -723,13 +727,13 @@ describe('workbench presentation units', () => {
     try {
       stubStripGeometry()
       const tabs = stripTabs()
-      const view = render(<TabStrip tabs={tabs} activeTabId="0" t={t} onSelect={vi.fn()} onClose={vi.fn()} />)
+      const view = render(<TabStrip tabs={tabs} activeTabId="0" t={t} onSelect={vi.fn()} onPin={vi.fn()} onClose={vi.fn()} />)
       // The active chip already sits at the strip's start; a fresh mount moves nothing.
       expect(writes).toEqual([])
-      view.rerender(<TabStrip tabs={tabs} activeTabId="4" t={t} onSelect={vi.fn()} onClose={vi.fn()} />)
+      view.rerender(<TabStrip tabs={tabs} activeTabId="4" t={t} onSelect={vi.fn()} onPin={vi.fn()} onClose={vi.fn()} />)
       // The chip at 600..740 clears the 8px inset past the 300px window: glide (no inline override).
       expect(writes).toEqual([[448, '']])
-      view.rerender(<TabStrip tabs={tabs} activeTabId="1" t={t} onSelect={vi.fn()} onClose={vi.fn()} />)
+      view.rerender(<TabStrip tabs={tabs} activeTabId="1" t={t} onSelect={vi.fn()} onPin={vi.fn()} onClose={vi.fn()} />)
       // Back to a chip left of the window the glide opened: glide to its left edge.
       expect(writes.slice(1)).toEqual([[142, '']])
     } finally {
@@ -743,13 +747,13 @@ describe('workbench presentation units', () => {
       stubStripGeometry()
       const tabs = stripTabs()
       // A freshly mounted strip never glides in from the row's start.
-      const view = render(<TabStrip tabs={tabs} activeTabId="4" t={t} onSelect={vi.fn()} onClose={vi.fn()} />)
+      const view = render(<TabStrip tabs={tabs} activeTabId="4" t={t} onSelect={vi.fn()} onPin={vi.fn()} onClose={vi.fn()} />)
       expect(writes).toEqual([[448, 'auto']])
-      view.rerender(<TabStrip tabs={tabs} activeTabId="1" t={t} onSelect={vi.fn()} onClose={vi.fn()} />)
+      view.rerender(<TabStrip tabs={tabs} activeTabId="1" t={t} onSelect={vi.fn()} onPin={vi.fn()} onClose={vi.fn()} />)
       expect(writes.slice(1)).toEqual([[142, '']])
       view.unmount()
       // A remounted strip is fresh again: it jumps rather than glides.
-      render(<TabStrip tabs={tabs} activeTabId="4" t={t} onSelect={vi.fn()} onClose={vi.fn()} />)
+      render(<TabStrip tabs={tabs} activeTabId="4" t={t} onSelect={vi.fn()} onPin={vi.fn()} onClose={vi.fn()} />)
       expect(writes.slice(2)).toEqual([[448, 'auto']])
     } finally {
       restore()
@@ -762,7 +766,7 @@ describe('workbench presentation units', () => {
       stubStripGeometry()
       const tabs = stripTabs()
       // Chip 1 (150..290) clears the 8px insets of the 300px window: in view, no write.
-      render(<TabStrip tabs={tabs} activeTabId="1" t={t} onSelect={vi.fn()} onClose={vi.fn()} />)
+      render(<TabStrip tabs={tabs} activeTabId="1" t={t} onSelect={vi.fn()} onPin={vi.fn()} onClose={vi.fn()} />)
       expect(writes).toEqual([])
     } finally {
       restore()
@@ -774,7 +778,7 @@ describe('workbench presentation units', () => {
     try {
       stubStripGeometry()
       const tabs = stripTabs()
-      render(<TabStrip tabs={tabs} activeTabId="none-of-them" t={t} onSelect={vi.fn()} onClose={vi.fn()} />)
+      render(<TabStrip tabs={tabs} activeTabId="none-of-them" t={t} onSelect={vi.fn()} onPin={vi.fn()} onClose={vi.fn()} />)
       expect(writes).toEqual([])
     } finally {
       restore()
@@ -786,66 +790,64 @@ describe('workbench presentation units', () => {
     const createObjectURL = vi.fn(() => `blob:${String(++objectId)}`)
     const revokeObjectURL = vi.fn()
     vi.stubGlobal('URL', { ...URL, createObjectURL, revokeObjectURL })
-    const onDismiss = vi.fn()
-    const view = render(<FilePreview tab={undefined} t={t} onDismiss={onDismiss} />)
-    expect(view.getByText('打开文件开始预览')).toBeTruthy()
-
-    const tab = (kind: NonNullable<Parameters<typeof FilePreview>[0]['tab']>['kind'], content?: string) => ({
+    const onClose = vi.fn()
+    const tab = (kind: WorkbenchTab['kind'], content?: string) => ({
       id: kind, path: `${kind}.file`, title: kind, kind, loading: false, ...(content === undefined ? {} : { content }),
     })
-    view.rerender(<FilePreview tab={{ ...tab('text'), loading: true }} t={t} onDismiss={onDismiss} />)
+    const view = render(<FilePreview tab={tab('markdown')} t={t} onClose={onClose} />)
+    view.rerender(<FilePreview tab={{ ...tab('text'), loading: true }} t={t} onClose={onClose} />)
     expect(view.getByText(/正在读取 text/)).toBeTruthy()
-    view.rerender(<FilePreview tab={{ ...tab('text'), error: 'read failed' }} t={t} onDismiss={onDismiss} />)
+    view.rerender(<FilePreview tab={{ ...tab('text'), error: 'read failed' }} t={t} onClose={onClose} />)
     expect(view.getByText('read failed')).toBeTruthy()
-    view.rerender(<FilePreview tab={tab('text')} t={t} onDismiss={onDismiss} />)
+    view.rerender(<FilePreview tab={tab('text')} t={t} onClose={onClose} />)
     expect(view.getByText('无法生成此文件的预览')).toBeTruthy()
 
-    view.rerender(<FilePreview tab={tab('html', '<h1>HTML</h1>')} t={t} onDismiss={onDismiss} />)
+    view.rerender(<FilePreview tab={tab('html', '<h1>HTML</h1>')} t={t} onClose={onClose} />)
     expect(view.getByTitle('html').getAttribute('sandbox')).toBe('allow-same-origin')
-    view.rerender(<FilePreview tab={{ ...tab('code', 'const x = 1'), language: 'typescript' }} t={t} onDismiss={onDismiss} />)
+    view.rerender(<FilePreview tab={{ ...tab('code', 'const x = 1'), language: 'typescript' }} t={t} onClose={onClose} />)
     expect(view.container.querySelector('pre')?.textContent).toBe('const x = 1')
-    view.rerender(<FilePreview tab={{ ...tab('text', 'plain'), bytes: 5, truncated: true }} t={t} onDismiss={onDismiss} />)
+    view.rerender(<FilePreview tab={{ ...tab('text', 'plain'), bytes: 5, truncated: true }} t={t} onClose={onClose} />)
     expect(view.getByText('plain')).toBeTruthy()
     expect(view.getByText('5 B')).toBeTruthy()
     expect(view.getByText(/文本预览上限/)).toBeTruthy()
-    fireEvent.click(view.getByRole('button', { name: '关闭文件预览' }))
-    expect(onDismiss).toHaveBeenCalledOnce()
-    view.rerender(<FilePreview tab={tab('csv', 'a,b\n1,2')} t={t} onDismiss={onDismiss} />)
+    // The header's close button closes the showing document's tab.
+    fireEvent.click(view.getByRole('button', { name: '关闭此文件' }))
+    expect(onClose).toHaveBeenCalledOnce()
+    view.rerender(<FilePreview tab={tab('csv', 'a,b\n1,2')} t={t} onClose={onClose} />)
     expect(view.getByRole('table')).toBeTruthy()
-    view.rerender(<FilePreview tab={tab('tsv', 'a\tb\n1\t2')} t={t} onDismiss={onDismiss} />)
+    view.rerender(<FilePreview tab={tab('tsv', 'a\tb\n1\t2')} t={t} onClose={onClose} />)
     expect(view.getByRole('table')).toBeTruthy()
-    view.rerender(<FilePreview tab={tab('diff', '@@ -1 +1 @@\n-old\n+new')} t={t} onDismiss={onDismiss} />)
+    view.rerender(<FilePreview tab={tab('diff', '@@ -1 +1 @@\n-old\n+new')} t={t} onClose={onClose} />)
     expect(view.getByText('+new')).toBeTruthy()
-    view.rerender(<FilePreview tab={tab('markdown', '# Markdown')} t={t} onDismiss={onDismiss} />)
+    view.rerender(<FilePreview tab={tab('markdown', '# Markdown')} t={t} onClose={onClose} />)
     expect(view.getByRole('heading', { name: 'Markdown' })).toBeTruthy()
 
-    view.rerender(<FilePreview tab={{ ...tab('image'), dataBase64: 'AA==', mediaType: 'image/png' }} t={t} onDismiss={onDismiss} />)
+    view.rerender(<FilePreview tab={{ ...tab('image'), dataBase64: 'AA==', mediaType: 'image/png' }} t={t} onClose={onClose} />)
     await waitFor(() => { expect(view.getByRole('img').getAttribute('src')).toBe('blob:1') })
-    view.rerender(<FilePreview tab={{ ...tab('image'), id: 'image-a', dataBase64: 'AA==', mediaType: 'image/png' }} t={t} onDismiss={onDismiss} />)
+    view.rerender(<FilePreview tab={{ ...tab('image'), id: 'image-a', dataBase64: 'AA==', mediaType: 'image/png' }} t={t} onClose={onClose} />)
     await waitFor(() => { expect(view.getByRole('img').getAttribute('src')).toBe('blob:2') })
-    view.rerender(<FilePreview tab={{ ...tab('image'), id: 'image-b', dataBase64: 'AA==', mediaType: 'image/png' }} t={t} onDismiss={onDismiss} />)
+    view.rerender(<FilePreview tab={{ ...tab('image'), id: 'image-b', dataBase64: 'AA==', mediaType: 'image/png' }} t={t} onClose={onClose} />)
     await waitFor(() => { expect(view.getByRole('img').getAttribute('src')).toBe('blob:3') })
-    view.rerender(<FilePreview tab={{ ...tab('pdf'), dataBase64: 'AA==', mediaType: 'application/pdf' }} t={t} onDismiss={onDismiss} />)
+    view.rerender(<FilePreview tab={{ ...tab('pdf'), dataBase64: 'AA==', mediaType: 'application/pdf' }} t={t} onClose={onClose} />)
     await waitFor(() => { expect(view.getByTitle('pdf').getAttribute('src')).toBe('blob:4') })
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:1')
-    view.rerender(<FilePreview tab={{ ...tab('image'), dataBase64: '%%%', mediaType: 'image/png' }} t={t} onDismiss={onDismiss} />)
+    view.rerender(<FilePreview tab={{ ...tab('image'), dataBase64: '%%%', mediaType: 'image/png' }} t={t} onClose={onClose} />)
     await waitFor(() => { expect(view.getByText('无法生成此文件的预览')).toBeTruthy() })
   })
 
   it('opens the previewed file externally and hides the action on read failure or a missing callback', () => {
-    const onDismiss = vi.fn()
     const onOpenExternal = vi.fn()
     const tab = { id: 'readme', path: 'README.md', title: 'README.md', kind: 'text' as const, loading: false, content: 'body' }
     // The action depends only on the path, so it stays available while the
     // content is still streaming in (a settled golden must not depend on it).
-    const loading = render(<FilePreview tab={{ ...tab, loading: true }} t={t} onDismiss={onDismiss} onOpenExternal={onOpenExternal} />)
+    const loading = render(<FilePreview tab={{ ...tab, loading: true }} t={t} onClose={vi.fn()} onOpenExternal={onOpenExternal} />)
     expect(loading.getByRole('button', { name: '在默认应用中打开此文件' })).toBeTruthy()
     const view = loading
-    view.rerender(<FilePreview tab={{ ...tab, error: 'read failed' }} t={t} onDismiss={onDismiss} onOpenExternal={onOpenExternal} />)
+    view.rerender(<FilePreview tab={{ ...tab, error: 'read failed' }} t={t} onClose={vi.fn()} onOpenExternal={onOpenExternal} />)
     expect(view.queryByRole('button', { name: '在默认应用中打开此文件' })).toBeNull()
-    view.rerender(<FilePreview tab={tab} t={t} onDismiss={onDismiss} />)
+    view.rerender(<FilePreview tab={tab} t={t} onClose={vi.fn()} />)
     expect(view.queryByRole('button', { name: '在默认应用中打开此文件' })).toBeNull()
-    view.rerender(<FilePreview tab={tab} t={t} onDismiss={onDismiss} onOpenExternal={onOpenExternal} />)
+    view.rerender(<FilePreview tab={tab} t={t} onClose={vi.fn()} onOpenExternal={onOpenExternal} />)
     fireEvent.click(view.getByRole('button', { name: '在默认应用中打开此文件' }))
     expect(onOpenExternal).toHaveBeenCalledOnce()
   })
@@ -861,46 +863,30 @@ describe('workbench presentation units', () => {
     }
     document.addEventListener('keydown', onOuterKeyDown)
     const tab = { id: 'readme', path: 'README.md', title: 'README.md', kind: 'text' as const, loading: false, content: 'body' }
-    const view = render(
-      <WorkbenchPreview
-        tabs={[tab]}
-        activeTabId="readme"
-        t={t}
-        onSelect={vi.fn()}
-        onClose={vi.fn()}
-        onDismiss={onDismiss}
-      />,
-    )
+    const surface = (dismiss: () => void) => <WorkbenchPreview tab={tab} t={t} onClose={vi.fn()} onDismiss={dismiss} />
+    const view = render(surface(onDismiss))
     const preview = view.getByRole('region', { name: '工作区文件预览' })
     expect(preview.getAttribute('aria-modal')).toBeNull()
-    await waitFor(() => { expect(preview.contains(document.activeElement)).toBe(true) })
-    const first = view.getByRole('tab', { name: 'README.md' })
-    first.focus()
+    // The surface is new to the document: focus lands on its first control.
+    const first = view.getByRole('button', { name: '关闭此文件' })
+    await waitFor(() => { expect(document.activeElement).toBe(first) })
     const latestDismiss = vi.fn()
-    view.rerender(
-      <WorkbenchPreview
-        tabs={[tab]}
-        activeTabId="readme"
-        t={t}
-        onSelect={vi.fn()}
-        onClose={vi.fn()}
-        onDismiss={latestDismiss}
-      />,
-    )
+    view.rerender(surface(latestDismiss))
     expect(document.activeElement).toBe(first)
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' })
+    // The dismiss handed over at the key press answers, and the key goes no further.
     expect(latestDismiss).toHaveBeenCalledOnce()
     expect(onDismiss).not.toHaveBeenCalled()
     expect(outerEscape).not.toHaveBeenCalled()
-    // Leaving the center view unmounts the surface: focus returns to the
-    // element that held it before the document opened.
+    // Leaving the surface unmounts it: focus returns to the element that
+    // held it before the document opened.
     view.unmount()
     await waitFor(() => { expect(document.activeElement).toBe(opener) })
     document.removeEventListener('keydown', onOuterKeyDown)
     opener.remove()
   })
 
-  it('enters an already-open document preview on the selected document tab', async () => {
+  it('focuses the document surface, never the tab row, when it mounts for an already-open document', async () => {
     const opener = document.createElement('button')
     document.body.append(opener)
     opener.focus()
@@ -909,16 +895,15 @@ describe('workbench presentation units', () => {
       { id: 'second', path: 'second.md', title: 'second.md', kind: 'text' as const, loading: false, content: 'two' },
     ]
     render(
-      <WorkbenchPreview
-        tabs={tabs}
-        activeTabId="second"
-        t={t}
-        onSelect={vi.fn()}
-        onClose={vi.fn()}
-        onDismiss={vi.fn()}
-      />,
+      <>
+        <TabStrip tabs={tabs} activeTabId="second" t={t} onSelect={vi.fn()} onPin={vi.fn()} onClose={vi.fn()} />
+        <WorkbenchPreview tab={tabs[1]!} t={t} onClose={vi.fn()} onDismiss={vi.fn()} />
+      </>,
     )
-    await waitFor(() => { expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'second.md' })) })
+    const preview = screen.getByRole('region', { name: '工作区文件预览' })
+    await waitFor(() => { expect(preview.contains(document.activeElement)).toBe(true) })
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '关闭此文件' }))
+    expect(document.activeElement).not.toBe(screen.getByRole('tab', { name: 'second.md' }))
     opener.remove()
   })
 })
@@ -1136,15 +1121,21 @@ describe('WorkspaceWorkbench', () => {
     const sectionTabs = screen.getAllByRole('tab').slice(0, 3)
     expect(sectionTabs.map(tab => tab.textContent)).toEqual(['文件', '变更', '搜索'])
     expect(screen.getByRole('tab', { name: '文件' }).getAttribute('aria-selected')).toBe('true')
+    const readmeReads = (): number => readFile.mock.calls.filter(call => call[1] === 'README.md').length
     fireEvent.click(screen.getByRole('button', { name: /^MDREADME\.md$/ }))
     expect(await screen.findByRole('heading', { name: 'Workbench title' })).toBeTruthy()
     expect(readFile).toHaveBeenCalledWith(wid('a'), 'README.md', undefined, expect.any(AbortSignal))
+    // A double-click keeps the tab, so the documents opened below join its
+    // row instead of taking the preview tab's place.
+    fireEvent.doubleClick(screen.getByRole('button', { name: /^MDREADME\.md$/ }))
+    // Re-clicking an open file is the tree's re-open gesture: the read
+    // repeats silently so outside writes surface.
+    expect(readmeReads()).toBe(2)
     fireEvent.click(screen.getByRole('button', { name: /^MDREADME\.md$/ }))
-    // Re-clicking an open file silently re-reads it so outside writes surface.
-    await waitFor(() => { expect(readFile.mock.calls.filter(call => call[1] === 'README.md')).toHaveLength(2) })
+    await waitFor(() => { expect(readmeReads()).toBe(3) })
     // The tree refresh button re-reads every open file tab as well.
     fireEvent.click(screen.getByRole('button', { name: '刷新文件树' }))
-    await waitFor(() => { expect(readFile.mock.calls.filter(call => call[1] === 'README.md')).toHaveLength(3) })
+    await waitFor(() => { expect(readmeReads()).toBe(4) })
 
     fireEvent.click(await screen.findByRole('button', { name: /src/ }))
     await waitFor(() => { expect(listFiles).toHaveBeenCalledWith(wid('a'), 'src', expect.any(AbortSignal)) })
@@ -1167,33 +1158,45 @@ describe('WorkspaceWorkbench', () => {
         wid('a'), 'main', { include: ['*.{ts,tsx}', 'src/**'], exclude: ['dist/'] }, expect.any(AbortSignal),
       )
     })
+    // Opening a hit reveals the document: the Files section takes over from
+    // the search that found it.
     fireEvent.click(await screen.findByRole('button', { name: /src\/main\.ts/ }))
     await waitFor(() => { expect(readFile).toHaveBeenCalledWith(wid('a'), 'src/main.ts', undefined, expect.any(AbortSignal)) })
+    expect(mounted.getByRole('tab', { name: '文件' }).getAttribute('aria-selected')).toBe('true')
     expect(mounted.container.querySelector('pre')?.textContent).toBe('export const ready = true')
     fireEvent.click(screen.getByRole('tab', { name: 'README.md' }))
     fireEvent.click(screen.getByRole('button', { name: '关闭 main.ts' }))
-    fireEvent.click(screen.getByRole('button', { name: '关闭文件预览' }))
 
     fireEvent.click(screen.getByRole('tab', { name: '变更' }))
     await waitFor(() => { expect(gitStatus).toHaveBeenCalledWith(wid('a'), expect.any(AbortSignal)) })
+    expect(await screen.findByText('initial')).toBeTruthy()
     fireEvent.click(await screen.findByRole('button', { name: /M.*src\/main\.ts/ }))
     await waitFor(() => { expect(gitDiff).toHaveBeenCalledWith(wid('a'), 'src/main.ts', false, expect.any(AbortSignal)) })
+    // A diff opens as a document: the Files section shows it and the Git
+    // panel leaves with its section.
     expect(await screen.findByText('+new')).toBeTruthy()
-    expect(screen.getByText('initial')).toBeTruthy()
+    expect(screen.queryByText('initial')).toBeNull()
+    expect(screen.getByRole('tab', { name: '文件' }).getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(screen.getByRole('tab', { name: '变更' }))
     fireEvent.click(screen.getByRole('button', { name: '刷新 Git 变更' }))
     fireEvent.click(await screen.findByRole('button', { name: /\?.*new\.ts/ }))
     await waitFor(() => { expect(readFile).toHaveBeenCalledWith(wid('a'), 'new.ts', undefined, expect.any(AbortSignal)) })
+    fireEvent.click(screen.getByRole('tab', { name: '变更' }))
     fireEvent.click(screen.getByRole('button', { name: '暂存区' }))
     fireEvent.click(await screen.findByRole('button', { name: /M.*src\/main\.ts/ }))
     await waitFor(() => { expect(gitDiff).toHaveBeenCalledWith(wid('a'), 'src/main.ts', true, expect.any(AbortSignal)) })
+    fireEvent.click(screen.getByRole('tab', { name: '变更' }))
     fireEvent.click(screen.getByRole('button', { name: /M.*src\/main\.ts/ }))
     expect(gitDiff.mock.calls.filter(call => call[2] === true)).toHaveLength(1)
+    // The settled diff was selected and revealed again, not refetched.
+    expect(screen.getByRole('tab', { name: '文件' }).getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(screen.getByRole('tab', { name: '变更' }))
     fireEvent.click(screen.getByRole('button', { name: '工作区' }))
     fireEvent.click(screen.getByRole('tab', { name: '文件' }))
-    // The tree refresh re-reads open file tabs but never the immutable diff
-    // tabs sharing the strip.
+    // The tree refresh re-reads the open file tab but never the immutable
+    // diff tab sharing the strip.
     fireEvent.click(screen.getByRole('button', { name: '刷新文件树' }))
-    await waitFor(() => { expect(readFile.mock.calls.filter(call => call[1] === 'README.md')).toHaveLength(4) })
+    await waitFor(() => { expect(readmeReads()).toBe(5) })
     expect(gitDiff).toHaveBeenCalledTimes(2)
   })
 
@@ -1214,45 +1217,48 @@ describe('WorkspaceWorkbench', () => {
     expect(image.getAttribute('src')).toBe('blob:pixel')
     expect(createObjectURL).toHaveBeenCalledOnce()
 
-    // Closing the last tab leaves the document view: the surface unmounts
-    // and releases its object URL.
+    // Closing the last tab closes the document: the rendered bytes leave
+    // with the surface and release their object URL.
     fireEvent.click(screen.getByRole('button', { name: '关闭 pixel.png' }))
     await waitFor(() => { expect(screen.queryByRole('region', { name: '工作区文件预览' })).toBeNull() })
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:pixel')
   })
 
 
-  it('opens the document in the center view from the drawer and steps the drawer aside', async () => {
+  it('opens the document inside a drawer-form column in the directory\'s place, never stepping the drawer aside', async () => {
     const readme: WorkspaceFileEntry = { name: 'README.md', path: 'README.md', kind: 'file' }
     const readFile = vi.fn(async () => ({ path: 'README.md', content: 'drawer body', bytes: 11, truncated: false, encoding: 'utf-8', encodingSource: 'utf8' as const, bom: false, eol: 'LF' as const }))
     const view = mountWorkbench({
       listFiles: vi.fn(async () => ({ path: '', entries: [readme], truncated: false })),
       readFile,
-    }, { drawer: true })
+    }, { drawer: true, width: NARROW_WIDTH })
 
     fireEvent.click(await view.findByRole('button', { name: /^MDREADME\.md$/ }))
     const region = await view.findByRole('region', { name: '工作区文件预览' })
     expect(await within(region).findByText('drawer body')).toBeTruthy()
-    // The document is the center view, never part of the workbench column,
-    // and a drawer-form workbench closes so the view is not hidden behind it.
-    expect(view.getByLabelText('工作区工作台').contains(region)).toBe(false)
-    expect(view.services.closeWorkbench).toHaveBeenCalledOnce()
-    expect(view.services.openDocument).toHaveBeenCalledOnce()
-    // Re-clicking the tree row is the re-open gesture: the tab is reused and re-read.
+    // The document is the column's own pane, shown where the directory was:
+    // the drawer stays up over it.
+    expect(view.getByLabelText('工作区工作台').contains(region)).toBe(true)
+    expect(view.queryByRole('button', { name: /^MDREADME\.md$/ })).toBeNull()
+    expect(view.services.closeWorkbench).not.toHaveBeenCalled()
+    // Re-clicking the tree row is the re-open gesture: the tab is reused and
+    // re-read. The directory toggle brings the row back first.
+    fireEvent.click(view.getByRole('button', { name: '工作区目录' }))
     fireEvent.click(view.getByRole('button', { name: /^MDREADME\.md$/ }))
     expect(readFile).toHaveBeenCalledTimes(2)
-    fireEvent.click(view.getByRole('button', { name: '关闭文件预览' }))
-    expect(view.closeDocument).toHaveBeenCalledOnce()
-    expect(view.instance.getSnapshot().byWorkspace.a).toMatchObject({
-      tabs: [{ id: 'file:README.md' }], activeTabId: 'file:README.md',
-    })
+    expect(view.getByRole('button', { name: '工作区目录' }).getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(view.getByRole('button', { name: '关闭此文件' }))
+    expect(view.instance.getSnapshot().byWorkspace.a).toMatchObject({ tabs: [], activeTabId: null })
+    // With no document left, the directory is what the section shows.
     await waitFor(() => { expect(view.queryByRole('region', { name: '工作区文件预览' })).toBeNull() })
-    // The retained tab reopens on the next row click.
+    expect(await view.findByRole('button', { name: /^MDREADME\.md$/ })).toBeTruthy()
+    expect(view.getByRole('button', { name: '工作区目录' }).getAttribute('aria-pressed')).toBe('true')
+    // The retained listing opens the document again on the next row click.
     fireEvent.click(view.getByRole('button', { name: /^MDREADME\.md$/ }))
     expect(await view.findByRole('region', { name: '工作区文件预览' })).toBeTruthy()
   })
 
-  it('renders the opened document in the center view outside the workbench, so another row switches files', async () => {
+  it('renders the opened document beside the directory inside the workbench, so another row switches files', async () => {
     const readme: WorkspaceFileEntry = { name: 'README.md', path: 'README.md', kind: 'file' }
     const notes: WorkspaceFileEntry = { name: 'notes.md', path: 'notes.md', kind: 'file' }
     const view = mountWorkbench({
@@ -1264,21 +1270,20 @@ describe('WorkspaceWorkbench', () => {
 
     fireEvent.click(await view.findByRole('button', { name: /^MDREADME\.md$/ }))
     const region = await view.findByRole('region', { name: '工作区文件预览' })
-    // One document surface exists in the whole frame, and it is the center
-    // view rather than a pane of the workbench column.
+    // One document surface exists, and it is a pane of the workbench column
+    // showing beside the directory rather than in place of it.
     expect(view.container.querySelectorAll('[data-preview-host]')).toHaveLength(1)
-    expect(view.getByLabelText('工作区工作台').contains(region)).toBe(false)
-    expect(view.getByLabelText('工作区工作台').hasAttribute('data-preview')).toBe(false)
-    expect(view.services.openDocument).toHaveBeenCalledOnce()
+    expect(view.getByLabelText('工作区工作台').contains(region)).toBe(true)
+    expect(view.getByRole('button', { name: /^MDREADME\.md$/ })).toBeTruthy()
     fireEvent.click(view.getByRole('button', { name: /^MDnotes\.md$/ }))
     await waitFor(() => { expect(view.instance.getSnapshot().byWorkspace.a?.activeTabId).toBe('file:notes.md') })
     expect(await within(region).findByText('body of notes.md')).toBeTruthy()
-    // The tree marks the document the center view shows.
+    // The tree marks the document the surface shows.
     expect(view.getByRole('button', { name: /^MDnotes\.md$/ }).getAttribute('aria-current')).toBe('page')
   })
 
 
-  it('toggles the workbench column from the document view, whose entry to the tree otherwise sits under it', async () => {
+  it('toggles the workspace directory from the Files toolbar beside a wide document', async () => {
     const readme: WorkspaceFileEntry = { name: 'README.md', path: 'README.md', kind: 'file' }
     const view = mountWorkbench({
       listFiles: vi.fn(async () => ({ path: '', entries: [readme], truncated: false })),
@@ -1286,17 +1291,19 @@ describe('WorkspaceWorkbench', () => {
     })
     fireEvent.click(await view.findByRole('button', { name: /^MDREADME\.md$/ }))
     const region = await view.findByRole('region', { name: '工作区文件预览' })
-    const toggle = within(region).getByRole('button', { name: '工作区文件树' })
+    const toggle = view.getByRole('button', { name: '工作区目录' })
     expect(toggle.getAttribute('aria-pressed')).toBe('true')
     fireEvent.click(toggle)
-    expect(view.setWorkbenchOpen).toHaveBeenCalledWith(false)
     expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    // A wide column keeps the document and folds the directory away.
+    await waitFor(() => { expect(view.queryByRole('button', { name: /^MDREADME\.md$/ })).toBeNull() })
+    expect(view.getByRole('region', { name: '工作区文件预览' })).toBe(region)
     fireEvent.click(toggle)
-    expect(view.setWorkbenchOpen).toHaveBeenLastCalledWith(true)
     expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    expect(view.getByRole('button', { name: /^MDREADME\.md$/ })).toBeTruthy()
   })
 
-  it('keeps the document view while the workbench switches to a contributed section and back', async () => {
+  it('keeps the open document\'s tab while the workbench shows a contributed section, and shows the document again on return', async () => {
     const readme: WorkspaceFileEntry = { name: 'README.md', path: 'README.md', kind: 'file' }
     const renderSlot = ((key: string) => (
       key === 'workbench.section.panel' ? <div data-contributed-panel>contributed body</div> : null
@@ -1307,20 +1314,22 @@ describe('WorkspaceWorkbench', () => {
     }, { renderSlot })
 
     fireEvent.click(await view.findByRole('button', { name: /^MDREADME\.md$/ }))
-    const region = await view.findByRole('region', { name: '工作区文件预览' })
-    // The workbench column is navigation only: a contributed section fills
-    // it without touching the document view.
+    await view.findByRole('region', { name: '工作区文件预览' })
+    // The document surface is the Files section's own: a contributed section
+    // fills the column in its place, and the tab row leaves with it.
     act(() => { view.selectSection('browser') })
     expect(view.container.querySelector('[data-contributed-panel]')).toBeTruthy()
-    expect(view.getByRole('region', { name: '工作区文件预览' })).toBe(region)
-    expect(view.getByLabelText('工作区工作台').contains(region)).toBe(false)
+    expect(view.queryByRole('region', { name: '工作区文件预览' })).toBeNull()
+    expect(view.queryByRole('tab', { name: 'README.md' })).toBeNull()
+    // Back in Files the open document shows again, untouched.
     act(() => { view.selectSection('files') })
-    expect(view.getByRole('region', { name: '工作区文件预览' })).toBe(region)
-    expect(view.instance.getSnapshot().byWorkspace.a).toMatchObject({ tabs: [{ id: 'file:README.md' }] })
+    const region = await view.findByRole('region', { name: '工作区文件预览' })
+    expect(await within(region).findByText('body')).toBeTruthy()
+    expect(view.instance.getSnapshot().byWorkspace.a).toMatchObject({ tabs: [{ id: 'file:README.md' }], activeTabId: 'file:README.md' })
   })
 
 
-  it('closes the document view on dismiss, retains its tab, and leaves it when the Workspace switches', async () => {
+  it('closes the document\'s tab from its header and keeps each Workspace\'s open documents apart', async () => {
     const readme: WorkspaceFileEntry = { name: 'README.md', path: 'README.md', kind: 'file' }
     const readFile = vi.fn(async () => ({ path: 'README.md', content: 'body', bytes: 4, truncated: false, encoding: 'utf-8', encodingSource: 'utf8' as const, bom: false, eol: 'LF' as const }))
     const view = mountWorkbench({
@@ -1330,22 +1339,22 @@ describe('WorkspaceWorkbench', () => {
 
     fireEvent.click(await view.findByRole('button', { name: /^MDREADME\.md$/ }))
     await view.findByRole('region', { name: '工作区文件预览' })
-    fireEvent.click(view.getByRole('button', { name: '关闭文件预览' }))
-    expect(view.closeDocument).toHaveBeenCalledOnce()
-    await waitFor(() => { expect(view.queryByRole('region', { name: '工作区文件预览' })).toBeNull() })
-    expect(view.instance.getSnapshot().byWorkspace.a?.tabs).toEqual([expect.objectContaining({ id: 'file:README.md' })])
+    fireEvent.click(view.getByRole('button', { name: '关闭此文件' }))
+    // The header's close closes the tab itself; with no document left the
+    // surface leaves the section to the directory.
+    expect(view.instance.getSnapshot().byWorkspace.a?.tabs).toEqual([])
+    expect(view.queryByRole('region', { name: '工作区文件预览' })).toBeNull()
 
-    // The retained tab reopens on the next row click: re-read, no new tab.
+    // The next row click opens the document again: a fresh read, one tab.
     fireEvent.click(view.getByRole('button', { name: /^MDREADME\.md$/ }))
-    expect(await view.findByRole('region', { name: '工作区文件预览' })).toBeTruthy()
+    expect(await view.findByText('body')).toBeTruthy()
     expect(readFile).toHaveBeenCalledTimes(2)
     expect(view.instance.getSnapshot().byWorkspace.a?.tabs).toHaveLength(1)
 
-    // A Workspace switch hands the document view an account without tabs:
-    // it closes itself while the previous account keeps its open tab.
-    view.closeDocument.mockClear()
+    // A Workspace switch shows the other account's documents (none) while
+    // the previous account keeps its open tab.
     act(() => { view.switchSession('s-b') })
-    await waitFor(() => { expect(view.closeDocument).toHaveBeenCalledOnce() })
+    expect(view.queryByRole('region', { name: '工作区文件预览' })).toBeNull()
     expect(view.instance.getSnapshot().byWorkspace.a?.tabs).toHaveLength(1)
     expect(view.instance.getSnapshot().byWorkspace.b?.tabs).toHaveLength(0)
   })
@@ -1574,15 +1583,20 @@ describe('WorkspaceWorkbench', () => {
     const diffTab = view.instance.getSnapshot().byWorkspace.a?.tabs.find(tab => tab.id === `diff:commit:${commit.hash}:main.ts`)
     expect(diffTab).toMatchObject({ kind: 'diff', loading: false, content: '@@ -1 +1 @@\n-old\n+new\n' })
     expect(diffTab?.title).toBe('main.ts · aaaaaaa')
-    // Second file click selects the settled tab instead of refetching.
+    // Opening the diff revealed it in the Files section; back in Changes, a
+    // second file click selects the settled tab instead of refetching.
+    expect(view.getByRole('tab', { name: '文件' }).getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(view.getByRole('tab', { name: '变更' }))
     fireEvent.click(view.getByRole('button', { name: 'Mmain.ts' }))
     await waitFor(() => { expect(view.instance.getSnapshot().byWorkspace.a?.activeTabId).toBe(`diff:commit:${commit.hash}:main.ts`) })
     expect(gitCommitDiff).toHaveBeenCalledOnce()
     // Collapse and re-expand: the loaded file list is reused, not refetched.
-    fireEvent.click(row)
-    expect(row.getAttribute('aria-expanded')).toBe('false')
-    fireEvent.click(row)
-    expect(row.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(view.getByRole('tab', { name: '变更' }))
+    const historyRow = view.getByRole('button', { name: /aaaaaaa/ })
+    fireEvent.click(historyRow)
+    expect(historyRow.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(historyRow)
+    expect(historyRow.getAttribute('aria-expanded')).toBe('true')
     await waitFor(() => { expect(view.getByRole('button', { name: 'Mmain.ts' })).toBeTruthy() })
     expect(gitCommitFiles).toHaveBeenCalledOnce()
   })
@@ -1642,7 +1656,8 @@ describe('WorkspaceWorkbench', () => {
   })
 
   it('drives the section tabs with ArrowLeft, ArrowRight, Home, and End', async () => {
-    const view = mountWorkbench({})
+    const view = mountWorkbench({}, { section: 'search' })
+    await view.findByRole('searchbox')
     const tablistElement = view.getByRole('tab', { name: '文件' }).closest('[role="tablist"]')
     expect(tablistElement).not.toBeNull()
     const tablist = tablistElement as HTMLElement
@@ -1651,45 +1666,95 @@ describe('WorkspaceWorkbench', () => {
     const changes = tabs()[1]!
     const search = tabs()[2]!
 
-    files.focus()
-    fireEvent.keyDown(files, { key: 'Enter' })
-    expect(document.activeElement).toBe(files)
-    expect(view.section()).toBe('files')
+    search.focus()
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(document.activeElement).toBe(search)
+    expect(view.section()).toBe('search')
 
-    fireEvent.keyDown(files, { key: 'ArrowRight' })
+    // Right from the last tab wraps around to the first.
+    fireEvent.keyDown(search, { key: 'ArrowRight' })
+    expect(view.section()).toBe('files')
+    expect(document.activeElement).toBe(files)
+    expect(files.getAttribute('aria-selected')).toBe('true')
+    expect(search.getAttribute('aria-selected')).toBe('false')
+
+    act(() => { view.selectSection('changes') })
+    changes.focus()
+    fireEvent.keyDown(changes, { key: 'Home' })
+    expect(view.section()).toBe('files')
+    expect(files.getAttribute('aria-selected')).toBe('true')
+    expect(changes.getAttribute('aria-selected')).toBe('false')
+
+    act(() => { view.selectSection('search') })
+    search.focus()
+    fireEvent.keyDown(search, { key: 'ArrowLeft' })
     expect(document.activeElement).toBe(changes)
     expect(changes.getAttribute('aria-selected')).toBe('true')
-    expect(files.getAttribute('aria-selected')).toBe('false')
     expect(view.section()).toBe('changes')
 
     fireEvent.keyDown(changes, { key: 'ArrowRight' })
     expect(document.activeElement).toBe(search)
+    expect(search.getAttribute('aria-selected')).toBe('true')
     expect(view.section()).toBe('search')
 
-    fireEvent.keyDown(search, { key: 'ArrowRight' })
-    expect(document.activeElement).toBe(files)
-    expect(view.section()).toBe('files')
-
-    fireEvent.keyDown(files, { key: 'ArrowLeft' })
-    expect(document.activeElement).toBe(search)
-    expect(view.section()).toBe('search')
-
-    fireEvent.keyDown(search, { key: 'Home' })
-    expect(document.activeElement).toBe(files)
-    expect(view.section()).toBe('files')
-
-    fireEvent.keyDown(files, { key: 'End' })
+    fireEvent.keyDown(search, { key: 'End' })
     expect(document.activeElement).toBe(search)
     expect(view.section()).toBe('search')
 
     // A keydown that reaches the list itself (focus on the container, not a
     // tab) is a no-op: no crash, no selection change.
     fireEvent.keyDown(tablist, { key: 'ArrowRight' })
-    expect(document.activeElement).toBe(search)
     expect(view.section()).toBe('search')
   })
 
-  it('selects and closes tabs through the document view, which stays up while tabs remain', async () => {
+  // BUG (src/client/WorkbenchPreview.tsx:602-613, the document surface's
+  // unmount cleanup, with the restore target captured at :575-577; triggered
+  // by the Files-only mount at src/client/WorkspaceWorkbench.tsx:1477 and
+  // :1591): leaving the Files section unmounts the document surface, and
+  // its cleanup moves focus off the section tab the keyboard just
+  // activated — back to the element focused when the surface mounted, or
+  // else to the first focusable outside the panel (the header's close
+  // button). Expected: focus stays on the activated section tab (ARIA
+  // tabs), as it does between the other sections. Unskip once the cleanup
+  // leaves focus alone when it already sits outside the panel.
+  it('keeps focus on the section tab the arrow key activates while the open document stays mounted', async () => {
+    const readme: WorkspaceFileEntry = { name: 'README.md', path: 'README.md', kind: 'file' }
+    const view = mountWorkbench({ listFiles: vi.fn(async () => ({ path: '', entries: [readme], truncated: false })) })
+    fireEvent.click(await view.findByRole('button', { name: /^MDREADME\.md$/ }))
+    const region = await view.findByRole('region', { name: '工作区文件预览' })
+    const tablist = view.getByRole('tab', { name: '文件' }).closest('[role="tablist"]') as HTMLElement
+    const [files, changes] = within(tablist).getAllByRole('tab')
+    files!.focus()
+    fireEvent.keyDown(files!, { key: 'ArrowRight' })
+    expect(view.section()).toBe('changes')
+    expect(document.activeElement).toBe(changes)
+
+    // The document keeps its place, hidden, and comes back with its section.
+    expect(region.isConnected).toBe(true)
+    expect(region.closest('[hidden]')).not.toBeNull()
+    expect(view.queryByRole('region', { name: '工作区文件预览' })).toBeNull()
+    fireEvent.keyDown(changes!, { key: 'ArrowLeft' })
+    expect(view.section()).toBe('files')
+    expect(document.activeElement).toBe(files)
+    expect(view.getByRole('region', { name: '工作区文件预览' })).toBe(region)
+  })
+
+  it('renders a contributed section panel once: the directory card keeps no hidden copy', async () => {
+    const readme: WorkspaceFileEntry = { name: 'README.md', path: 'README.md', kind: 'file' }
+    const view = mountWorkbench({
+      listFiles: vi.fn(async () => ({ path: '', entries: [readme], truncated: false })),
+    }, { renderSlot: ((key: string) => (key === 'workbench.section.panel' ? <div data-contributed-panel="" /> : null)) as never })
+    fireEvent.click(await view.findByRole('button', { name: /^MDREADME\.md$/ }))
+    await view.findByRole('region', { name: '工作区文件预览' })
+    // The Files body stays mounted while the terminal shows; its panel hole
+    // stays empty so the terminal exists once.
+    act(() => { view.selectSection('terminal') })
+    expect(view.container.querySelectorAll('[data-contributed-panel]')).toHaveLength(1)
+    act(() => { view.selectSection('files') })
+    expect(view.container.querySelectorAll('[data-contributed-panel]')).toHaveLength(1)
+  })
+
+  it('selects and closes tabs through the toolbar, which stays up while tabs remain', async () => {
     const readme: WorkspaceFileEntry = { name: 'README.md', path: 'README.md', kind: 'file' }
     const notes: WorkspaceFileEntry = { name: 'notes.md', path: 'notes.md', kind: 'file' }
     const view = mountWorkbench({
@@ -1699,27 +1764,304 @@ describe('WorkspaceWorkbench', () => {
       })),
     })
 
-    fireEvent.click(await view.findByRole('button', { name: /^MDREADME\.md$/ }))
-    const first = await view.findByRole('region', { name: '工作区文件预览' })
-    fireEvent.click(within(first).getByRole('button', { name: '关闭文件预览' }))
-    await waitFor(() => { expect(view.container.querySelector('[data-preview-host]')).toBeNull() })
-    // The retained tab joins the view on the next row click.
+    // The first document is kept open, so the second joins its row.
+    fireEvent.doubleClick(await view.findByRole('button', { name: /^MDREADME\.md$/ }))
     fireEvent.click(view.getByRole('button', { name: /^MDnotes\.md$/ }))
     const region = await view.findByRole('region', { name: '工作区文件预览' })
     expect(view.instance.getSnapshot().byWorkspace.a?.activeTabId).toBe('file:notes.md')
 
-    fireEvent.click(within(region).getByRole('tab', { name: 'README.md' }))
+    fireEvent.click(view.getByRole('tab', { name: 'README.md' }))
     expect(view.instance.getSnapshot().byWorkspace.a?.activeTabId).toBe('file:README.md')
 
-    fireEvent.click(within(region).getByRole('button', { name: '关闭 notes.md' }))
+    fireEvent.click(view.getByRole('button', { name: '关闭 notes.md' }))
     const account = view.instance.getSnapshot().byWorkspace.a
     expect(account?.tabs.map(tab => tab.id)).toEqual(['file:README.md'])
     expect(account?.activeTabId).toBe('file:README.md')
-    expect(view.closeDocument).toHaveBeenCalledOnce()
-    expect(view.getByRole('region', { name: '工作区文件预览' })).toBeTruthy()
+    expect(view.getByRole('region', { name: '工作区文件预览' })).toBe(region)
   })
 })
 
+describe('WorkspaceWorkbench Files section', () => {
+  const file = (name: string): WorkspaceFileEntry => ({ name, path: name, kind: 'file' })
+  const body = (path: string) => ({
+    path, content: `body of ${path}`, bytes: 12, truncated: false,
+    encoding: 'utf-8', encodingSource: 'utf8' as const, bom: false, eol: 'LF' as const,
+  })
+  /** A wide column over a root listing of Markdown files, each reading its own body. */
+  const mountFiles = (names: string[], options: MountOptions = {}) => mountWorkbench({
+    listFiles: vi.fn(async () => ({ path: '', entries: names.map(file), truncated: false })),
+    readFile: vi.fn(async (_workspaceId: WorkspaceId, path: string) => body(path)),
+  }, options)
+  /** The row of a root file in the directory listing (the file-type glyph leads its name), once the listing landed. */
+  const row = (view: MountedWorkbench, name: string): Promise<HTMLElement> => (
+    view.findByRole('button', { name: new RegExp(`^MD${name.replace('.', '\\.')}$`) })
+  )
+  const strip = (view: MountedWorkbench) => view.getByRole('tablist', { name: '已打开的工作区文件' })
+  const chip = (view: MountedWorkbench, name: string) => within(strip(view)).getByRole('tab', { name })
+  /** Open one file from its tree row and wait for its document to land. */
+  const open = async (view: MountedWorkbench, name: string): Promise<void> => {
+    fireEvent.click(await row(view, name))
+    await view.findByText(`body of ${name}`)
+  }
+  /** The chip around one tab button: it carries the preview mark and the menu and double-click gestures. */
+  const chipOf = (tab: HTMLElement): HTMLElement => tab.parentElement as HTMLElement
+  const tabIds = (view: MountedWorkbench) => view.instance.getSnapshot().byWorkspace.a?.tabs.map(tab => tab.id)
+  const pins = (view: MountedWorkbench) => view.instance.getSnapshot().byWorkspace.a?.tabs.map(tab => tab.pinned === true)
+
+  it('leads the Files section with one toolbar row: the directory toggle, the open documents, then the section tools', async () => {
+    const view = mountFiles(['README.md'])
+    fireEvent.click(await row(view, 'README.md'))
+    const toggle = view.getByRole('button', { name: '工作区目录' })
+    const tabStrip = strip(view)
+    const tools = ['新建文件', '新建文件夹', '刷新文件树', '折叠全部文件夹'].map(name => view.getByRole('button', { name }))
+    // The toggle precedes the tablist and the tablist precedes every tool,
+    // all on one row; the tools close the row as one group.
+    expect(toggle.compareDocumentPosition(tabStrip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    for (const tool of tools) {
+      expect(tabStrip.compareDocumentPosition(tool) & Node.DOCUMENT_POSITION_FOLLOWING, tool.getAttribute('aria-label') ?? undefined).toBeTruthy()
+    }
+    expect(toggle.parentElement).toBe(tabStrip.parentElement)
+    expect(new Set(tools.map(tool => tool.parentElement)).size).toBe(1)
+    expect(tools[0]!.parentElement!.parentElement).toBe(tabStrip.parentElement)
+  })
+
+  it('splits the Files body by the column width: a wide column carries the split, a narrow one does not', async () => {
+    const view = mountFiles(['README.md'], { width: NARROW_WIDTH })
+    await row(view, 'README.md')
+    expect(view.container.querySelector('[data-split]')).toBeNull()
+    act(() => { view.setWidth(559) })
+    expect(view.container.querySelector('[data-split]')).toBeNull()
+    act(() => { view.setWidth(560) })
+    expect(view.container.querySelector('[data-split]')).not.toBeNull()
+    act(() => { view.setWidth(WIDE_WIDTH) })
+    expect(view.container.querySelector('[data-split]')).not.toBeNull()
+  })
+
+  it('swaps the directory for the document in a narrow column, on open and on the directory toggle', async () => {
+    const view = mountFiles(['README.md'], { width: NARROW_WIDTH, drawer: true })
+    const readme = await row(view, 'README.md')
+    // No document is open: the directory is what the section shows.
+    expect(view.queryByRole('region', { name: '工作区文件预览' })).toBeNull()
+    const toggle = view.getByRole('button', { name: '工作区目录' })
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+
+    fireEvent.click(readme)
+    const region = await view.findByRole('region', { name: '工作区文件预览' })
+    expect(await within(region).findByText('body of README.md')).toBeTruthy()
+    // The document shows inside the workbench column, in the directory's place.
+    expect(view.getByLabelText('工作区工作台').contains(region)).toBe(true)
+    expect(view.queryByRole('button', { name: /^MDREADME\.md$/ })).toBeNull()
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+
+    // The toggle brings the directory back over the document; the tab row
+    // stays up either way.
+    fireEvent.click(toggle)
+    expect(await row(view, 'README.md')).toBeTruthy()
+    expect(view.queryByRole('region', { name: '工作区文件预览' })).toBeNull()
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    expect(chip(view, 'README.md')).toBeTruthy()
+    fireEvent.click(toggle)
+    expect(await view.findByRole('region', { name: '工作区文件预览' })).toBeTruthy()
+    expect(view.queryByRole('button', { name: /^MDREADME\.md$/ })).toBeNull()
+
+    // Closing the last document leaves the directory as the only pane.
+    fireEvent.click(view.getByRole('button', { name: '关闭此文件' }))
+    await waitFor(() => { expect(view.queryByRole('region', { name: '工作区文件预览' })).toBeNull() })
+    expect(await row(view, 'README.md')).toBeTruthy()
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    expect(view.instance.getSnapshot().byWorkspace.a).toMatchObject({ tabs: [], showTree: true })
+  })
+
+  it('hands focus to the row of a closed document whenever the directory shows it', async () => {
+    // A wide column keeps the directory beside the documents.
+    const wide = mountFiles(['README.md'])
+    await open(wide, 'README.md')
+    const closeChip = wide.getByRole('button', { name: '关闭 README.md' })
+    closeChip.focus()
+    fireEvent.click(closeChip)
+    expect(tabIds(wide)).toEqual([])
+    expect(document.activeElement).toBe(await row(wide, 'README.md'))
+    wide.unmount()
+
+    // A narrow column swaps the directory back in for the last document, and
+    // the row takes the focus then.
+    const narrow = mountFiles(['README.md', 'notes.md'], { width: NARROW_WIDTH, drawer: true })
+    await open(narrow, 'README.md')
+    const headerClose = narrow.getByRole('button', { name: '关闭此文件' })
+    headerClose.focus()
+    fireEvent.click(headerClose)
+    expect(tabIds(narrow)).toEqual([])
+    expect(document.activeElement).toBe(await row(narrow, 'README.md'))
+
+    // Another document still showing keeps the directory away: there is no
+    // row to take the focus, and it stays where the close left it.
+    fireEvent.doubleClick(await row(narrow, 'README.md'))
+    fireEvent.click(narrow.getByRole('button', { name: '工作区目录' }))
+    await open(narrow, 'notes.md')
+    const closeNotes = narrow.getByRole('button', { name: '关闭 notes.md' })
+    closeNotes.focus()
+    fireEvent.click(closeNotes)
+    expect(tabIds(narrow)).toEqual(['file:README.md'])
+    expect(narrow.queryByRole('button', { name: /^MDnotes\.md$/ })).toBeNull()
+    expect(document.activeElement?.closest('[data-workbench-focus-path]')).toBeNull()
+  })
+
+  it('lets a newly opened document take the preview tab\'s place, unless a double-click kept that tab open', async () => {
+    const view = mountFiles(['README.md', 'notes.md', 'guide.md'])
+    await open(view, 'README.md')
+    // A fresh tab is a preview: the chip says so, and the next document
+    // opened takes its place.
+    expect(chipOf(chip(view, 'README.md')).getAttribute('data-preview')).toBe('true')
+    await open(view, 'notes.md')
+    expect(view.queryByRole('tab', { name: 'README.md' })).toBeNull()
+    expect(chipOf(chip(view, 'notes.md')).getAttribute('data-preview')).toBe('true')
+    expect(tabIds(view)).toEqual(['file:notes.md'])
+    await open(view, 'guide.md')
+    expect(tabIds(view)).toEqual(['file:guide.md'])
+
+    // A double-click on the chip keeps the tab: its title is no longer a
+    // preview's, and the next document joins the row.
+    fireEvent.doubleClick(chipOf(chip(view, 'guide.md')))
+    expect(chipOf(chip(view, 'guide.md')).hasAttribute('data-preview')).toBe(false)
+    await open(view, 'README.md')
+    expect(tabIds(view)).toEqual(['file:guide.md', 'file:README.md'])
+    expect(pins(view)).toEqual([true, false])
+
+    // A double-click on a tree row opens the file kept open from the start.
+    fireEvent.doubleClick(await row(view, 'notes.md'))
+    await view.findByText('body of notes.md')
+    expect(tabIds(view)).toEqual(['file:guide.md', 'file:README.md', 'file:notes.md'])
+    expect(pins(view)).toEqual([true, false, true])
+  })
+
+  it('confirms before closing a tab with unsaved edits, and closes a clean tab without a question', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const view = mountFiles(['README.md', 'notes.md'])
+    fireEvent.doubleClick(await row(view, 'README.md'))
+    fireEvent.click(await row(view, 'notes.md'))
+    act(() => { view.instance.actions.setDocumentDirty(wid('a'), 'file:notes.md', true) })
+
+    fireEvent.click(view.getByRole('button', { name: '关闭 notes.md' }))
+    expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('notes.md'))
+    expect(tabIds(view)).toEqual(['file:README.md', 'file:notes.md'])
+    confirmSpy.mockReturnValue(true)
+    fireEvent.click(view.getByRole('button', { name: '关闭 notes.md' }))
+    expect(tabIds(view)).toEqual(['file:README.md'])
+
+    confirmSpy.mockClear()
+    fireEvent.click(view.getByRole('button', { name: '关闭 README.md' }))
+    expect(confirmSpy).not.toHaveBeenCalled()
+    expect(tabIds(view)).toEqual([])
+  })
+
+  it('applies the tab menu\'s keep-open and close requests, skipping unsaved documents on the bulk closes', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const view = mountFiles(['a.md', 'b.md', 'c.md', 'd.md'])
+    fireEvent.click(await row(view, 'a.md'))
+    // The other three open kept, each on a double-click, so the row holds all four.
+    for (const name of ['b.md', 'c.md', 'd.md']) fireEvent.doubleClick(await row(view, name))
+    expect(tabIds(view)).toEqual(['file:a.md', 'file:b.md', 'file:c.md', 'file:d.md'])
+    expect(pins(view)).toEqual([false, true, true, true])
+    act(() => { view.instance.actions.setDocumentDirty(wid('a'), 'file:b.md', true) })
+
+    view.requestTabAction({ tabId: 'file:a.md', action: 'pin' })
+    expect(pins(view)).toEqual([true, true, true, true])
+    expect(view.clearTabActionRequest).toHaveBeenCalledOnce()
+
+    view.requestTabAction({ tabId: 'file:c.md', action: 'closeToTheRight' })
+    expect(tabIds(view)).toEqual(['file:a.md', 'file:b.md', 'file:c.md'])
+    // The bulk closes leave the unsaved document alone and ask nothing.
+    view.requestTabAction({ tabId: 'file:c.md', action: 'closeOthers' })
+    expect(tabIds(view)).toEqual(['file:b.md', 'file:c.md'])
+    expect(confirmSpy).not.toHaveBeenCalled()
+
+    // The explicit close confirms a dirty document and keeps it on cancel.
+    view.requestTabAction({ tabId: 'file:b.md', action: 'close' })
+    expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('b.md'))
+    expect(tabIds(view)).toEqual(['file:b.md', 'file:c.md'])
+    confirmSpy.mockReturnValue(true)
+    view.requestTabAction({ tabId: 'file:b.md', action: 'close' })
+    expect(tabIds(view)).toEqual(['file:c.md'])
+
+    // A request naming no open tab changes nothing and is still withdrawn.
+    confirmSpy.mockClear()
+    view.requestTabAction({ tabId: 'file:gone.md', action: 'closeToTheRight' })
+    expect(tabIds(view)).toEqual(['file:c.md'])
+    expect(confirmSpy).not.toHaveBeenCalled()
+    expect(view.clearTabActionRequest).toHaveBeenCalledTimes(6)
+  })
+
+  it('takes a tab action that was already waiting when the workbench mounted', async () => {
+    const store = createWorkspaceWorkbenchStore().create()
+    store.actions.openTab(wid('a'), { id: 'file:README.md', path: 'README.md', title: 'README.md', kind: 'markdown', loading: false, content: '# Kept' })
+    const view = mountFiles([], { store, pendingTabAction: { tabId: 'file:README.md', action: 'pin' } })
+    expect(view.clearTabActionRequest).toHaveBeenCalledOnce()
+    expect(pins(view)).toEqual([true])
+    expect(chipOf(chip(view, 'README.md')).hasAttribute('data-preview')).toBe(false)
+  })
+
+  it('dismisses a preview document on Escape, and leaves a kept-open document\'s Escape to the shell', async () => {
+    const outerEscape = vi.fn()
+    const onOuterKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') outerEscape()
+    }
+    document.addEventListener('keydown', onOuterKeyDown)
+    const view = mountFiles(['README.md', 'notes.md'])
+    fireEvent.click(await row(view, 'README.md'))
+    await view.findByText('body of README.md')
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' })
+    expect(tabIds(view)).toEqual([])
+    expect(outerEscape).not.toHaveBeenCalled()
+
+    // A document kept open is no preview to dismiss: the key goes on to the shell.
+    fireEvent.doubleClick(await row(view, 'notes.md'))
+    await view.findByText('body of notes.md')
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' })
+    expect(tabIds(view)).toEqual(['file:notes.md'])
+    expect(outerEscape).toHaveBeenCalledOnce()
+    document.removeEventListener('keydown', onOuterKeyDown)
+  })
+
+  it('closes the active document from the document header, leaving the kept-open tab beside it', async () => {
+    const view = mountFiles(['README.md', 'notes.md'])
+    fireEvent.doubleClick(await row(view, 'README.md'))
+    fireEvent.click(await row(view, 'notes.md'))
+    expect(view.instance.getSnapshot().byWorkspace.a?.activeTabId).toBe('file:notes.md')
+
+    fireEvent.click(view.getByRole('button', { name: '关闭此文件' }))
+    expect(tabIds(view)).toEqual(['file:README.md'])
+    expect(view.instance.getSnapshot().byWorkspace.a?.activeTabId).toBe('file:README.md')
+    expect(await view.findByText('body of README.md')).toBeTruthy()
+  })
+
+  it('binds document chips to the context menu under the tab target kind, carrying the tab, its file, and its preview fact', async () => {
+    const opened: { target: unknown }[] = []
+    const menu = createContextMenuBindings((target) => { opened.push({ target }) }, () => true)
+    const view = mountFiles(['README.md', 'notes.md'], { menu })
+    fireEvent.doubleClick(await row(view, 'README.md'))
+    fireEvent.click(await row(view, 'notes.md'))
+    const [kept, preview] = within(strip(view)).getAllByRole('tab')
+    // Right-click and the menu key both address the chip.
+    fireEvent.contextMenu(chipOf(kept!), { clientX: 10, clientY: 20 })
+    fireEvent.keyDown(chipOf(preview!), { key: 'ContextMenu' })
+    expect(opened).toEqual([
+      { target: { kind: 'workbenchTab', value: { sessionId: 's-a', tabId: 'file:README.md', path: 'README.md', preview: false } } },
+      { target: { kind: 'workbenchTab', value: { sessionId: 's-a', tabId: 'file:notes.md', path: 'notes.md', preview: true } } },
+    ])
+  })
+
+  it('leaves the document chips without any menu binding when the context-menu plugin is absent', async () => {
+    const view = mountFiles(['README.md'], { withoutContextMenu: true })
+    await open(view, 'README.md')
+    const [tab] = within(strip(view)).getAllByRole('tab')
+    fireEvent.contextMenu(chipOf(tab!), { clientX: 1, clientY: 2 })
+    fireEvent.keyDown(chipOf(tab!), { key: 'ContextMenu' })
+    // Without the plugin the chip keeps only its click and its double-click.
+    fireEvent.doubleClick(chipOf(tab!))
+    expect(pins(view)).toEqual([true])
+    expect(view.getByRole('tab', { name: 'README.md' })).toBeTruthy()
+  })
+})
 
 describe('workbench file menu and inline rename', () => {
   const readme: WorkspaceFileEntry = { name: 'README.md', path: 'README.md', kind: 'file' }
@@ -1805,7 +2147,6 @@ describe('workbench file menu and inline rename', () => {
     })
     const view = mountWorkbench({ listFiles, readFile, renameEntry })
     fireEvent.click(await view.findByRole('button', { name: /^MDREADME\.md$/ }))
-    const region = await view.findByRole('region', { name: '工作区文件预览' })
     listFiles.mockClear()
 
     view.requestRename('README.md')
@@ -1824,9 +2165,9 @@ describe('workbench file menu and inline rename', () => {
     expect(view.instance.getSnapshot().byWorkspace.a).toMatchObject({
       tabs: [{ id: 'file:GUIDE.md', path: 'GUIDE.md', title: 'GUIDE.md' }], activeTabId: 'file:GUIDE.md',
     })
-    // The open document follows the file, and both listings refresh.
-    expect(await within(region).findByRole('tab', { name: 'GUIDE.md' })).toBeTruthy()
-    expect(within(region).queryByRole('tab', { name: 'README.md' })).toBeNull()
+    // The open document's tab follows the file, and both listings refresh.
+    expect(await view.findByRole('tab', { name: 'GUIDE.md' })).toBeTruthy()
+    expect(view.queryByRole('tab', { name: 'README.md' })).toBeNull()
     expect(listFiles).toHaveBeenCalledWith(wid('a'), undefined, expect.any(AbortSignal))
     await waitFor(() => { expect(document.activeElement).toBe(renamedRow) })
   })
@@ -1904,8 +2245,7 @@ describe('workbench file menu and inline rename', () => {
     const view = mountWorkbench({ listFiles, readFile, renameEntry })
     fireEvent.click(await view.findByRole('button', { name: 'docs' }))
     fireEvent.click(await view.findByRole('button', { name: /^MDguide\.md$/ }))
-    const region = await view.findByRole('region', { name: '工作区文件预览' })
-    await within(region).findByRole('tab', { name: 'guide.md' })
+    await view.findByRole('tab', { name: 'guide.md' })
     listFiles.mockClear()
 
     view.requestRename('docs', 'directory')
@@ -1925,7 +2265,7 @@ describe('workbench file menu and inline rename', () => {
       tabs: [{ id: 'file:manual/guide.md', path: 'manual/guide.md', title: 'guide.md' }], activeTabId: 'file:manual/guide.md',
       expandedDirectories: { '': true, manual: true },
     })
-    expect(await within(region).findByRole('tab', { name: 'guide.md' })).toBeTruthy()
+    expect(await view.findByRole('tab', { name: 'guide.md' })).toBeTruthy()
     // The listing the directory left, and the moved directory's own listing
     // under its new name, both relist.
     await waitFor(() => {
@@ -2069,6 +2409,7 @@ describe('DirectoryChildren inline rename input', () => {
         t={t}
         onToggle={vi.fn()}
         onOpen={vi.fn()}
+        onPin={vi.fn()}
         onOpenExternal={vi.fn()}
         onCreateSubmit={vi.fn()}
         onCreateCancel={vi.fn()}
@@ -2234,7 +2575,9 @@ describe('workbench session-activity revalidation', () => {
     view.bumpActivity('s-a', 100)
     await waitFor(() => { expect(listFiles).toHaveBeenCalledTimes(2) }, { timeout: 2_000 })
     await waitFor(() => { expect(gitStatus).toHaveBeenCalledTimes(2) }, { timeout: 2_000 })
-    await waitFor(() => { expect(view.getByText('fresh.ts')).toBeTruthy() })
+    // The hidden Files directory (mounted across sections) holds the other
+    // row of that name.
+    await waitFor(() => { expect(view.getAllByText('fresh.ts').length).toBeGreaterThan(1) })
     fireEvent.click(view.getByRole('tab', { name: '文件' }))
     await waitFor(() => { expect(view.getByRole('button', { name: /fresh\.ts/ })).toBeTruthy() })
     expect(view.queryByRole('button', { name: /stale\.ts/ })).toBeNull()
@@ -2480,6 +2823,9 @@ describe('workbench open-tab staleness re-reads', () => {
     await sleep(50)
     fireEvent.click(view.getByRole('button', { name: 'TXTa.txt' }))
     await waitFor(() => { expect(view.getByText('body of a.txt')).toBeTruthy() })
+    // Kept open, as a double-click or an edit would leave it, so the nested
+    // document joins its row instead of taking its place.
+    act(() => { view.instance.actions.pinTab(wid('a'), 'file:a.txt') })
     fireEvent.click(view.getByRole('button', { name: /src/ }))
     fireEvent.click(await view.findByRole('button', { name: 'MDb.md' }))
     await waitFor(() => { expect(view.getByText('body of src/b.md')).toBeTruthy() })
@@ -2520,6 +2866,9 @@ describe('workbench open-tab staleness re-reads', () => {
     const view = mountWorkbench({ listFiles, readFile, readBinaryFile })
     fireEvent.click(await view.findByRole('button', { name: /README\.md$/ }))
     await waitFor(() => { expect(readFile).toHaveBeenCalledTimes(1) })
+    // Kept open, as a double-click or an edit would leave it, so the binary
+    // tab joins its row instead of taking its place.
+    act(() => { view.instance.actions.pinTab(wid('a'), 'file:README.md') })
     fireEvent.click(view.getByRole('button', { name: /pixel\.png$/ }))
     await waitFor(() => { expect(readBinaryFile).toHaveBeenCalledTimes(1) })
 
@@ -2550,9 +2899,14 @@ describe('workbench open-tab staleness re-reads', () => {
       .mockRejectedValue(new Error('binary gone'))
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const view = mountWorkbench({ listFiles, readFile, readBinaryFile })
+    // Each tab is kept open as it opens, so the next one joins the row
+    // instead of taking the preview tab's place.
+    const keep = (id: string) => { act(() => { view.instance.actions.pinTab(wid('a'), id) }) }
     fireEvent.click(await view.findByRole('button', { name: 'TXTslow.txt' }))
+    keep('file:slow.txt')
     fireEvent.click(view.getByRole('button', { name: 'TSbroken.ts' }))
     expect(await view.findByText('read failed')).toBeTruthy()
+    keep('file:broken.ts')
     fireEvent.click(view.getByRole('button', { name: /pixel\.png$/ }))
     expect(await view.findByRole('img', { name: 'pixel.png' })).toBeTruthy()
     // slow.txt is still loading and broken.ts has failed: the tree refresh
@@ -2594,7 +2948,7 @@ describe('preview-document dirty guard', () => {
     const accountStore = store as unknown as { getSnapshot(): { byWorkspace: Record<string, { tabs: unknown[] }> } }
     // Edit mode is a per-tab store fact, so seeding it mounts the occupant.
     store.actions.setPreviewMode(workspace('a', 's-a').workspaceId, 'file:src/main.ts', 'edit')
-    const view = mountWorkbench({}, { drawer: true, store, renderSlot, open: true })
+    const view = mountWorkbench({}, { drawer: true, store, renderSlot })
     expect(accountStore.getSnapshot().byWorkspace[workspace('a', 's-a').workspaceId as string]?.tabs).toHaveLength(1)
     await waitFor(() => { expect(view.container.querySelector('[data-editor-occupant]')).toBeTruthy() })
     act(() => { seat?.onDirtyChange(true) })
@@ -2620,6 +2974,10 @@ describe('preview-document dirty guard through the workbench', () => {
     return <div data-editor-occupant tabIndex={-1}>editor</div>
   }) as never
 
+  // A narrow column shows the document in the directory's place, so closing
+  // the last tab hands the section back to the directory and the surface
+  // leaves with its document: every close path below is observable as that
+  // hand-over.
   const mount = async () => {
     const owners: OccupantOwner[] = []
     const slot = occupant(owners)
@@ -2628,7 +2986,7 @@ describe('preview-document dirty guard through the workbench', () => {
       readFile: vi.fn(async (_workspaceId: WorkspaceId, path: string) => ({
         path, content: 'x\n', bytes: 2, truncated: false, encoding: 'utf-8', encodingSource: 'utf8' as const, bom: false, eol: 'LF' as const,
       })),
-    }, { renderSlot: slot })
+    }, { renderSlot: slot, width: NARROW_WIDTH })
     fireEvent.click(await view.findByRole('button', { name: /^TSmain\.ts$/ }))
     const region = await view.findByRole('region', { name: '工作区文件预览' })
     // A freshly opened document shows its rendered preview; the occupant mounts on Edit.
@@ -2638,42 +2996,46 @@ describe('preview-document dirty guard through the workbench', () => {
     await waitFor(() => { expect(owners.length).toBeGreaterThan(0) })
     const latest = (): OccupantOwner => owners.at(-1) as OccupantOwner
     const account = () => view.instance.getSnapshot().byWorkspace.a
-    return { view, region, latest, account }
+    /** The tab's own close button, seated in the Files toolbar above the document. */
+    const closeTab = () => view.getByRole('button', { name: '关闭 main.ts' })
+    return { view, region, latest, account, closeTab }
   }
 
   it('closes a clean tab without confirming and after the dirty fact is cleared', async () => {
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
-    const { region, latest, account } = await mount()
+    const { latest, account, closeTab } = await mount()
     act(() => { latest().onDirtyChange(true) })
     act(() => { latest().onDirtyChange(false) })
-    fireEvent.click(within(region).getByRole('button', { name: '关闭 main.ts' }))
+    fireEvent.click(closeTab())
     expect(confirmSpy).not.toHaveBeenCalled()
     expect(account()?.tabs).toHaveLength(0)
   })
 
   it('keeps a dirty tab on a dismissed confirmation and closes it once confirmed', async () => {
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
-    const { region, latest, account } = await mount()
+    const { latest, account, closeTab } = await mount()
     act(() => { latest().onDirtyChange(true) })
-    fireEvent.click(within(region).getByRole('button', { name: '关闭 main.ts' }))
+    fireEvent.click(closeTab())
     expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('main.ts'))
     expect(account()?.tabs).toHaveLength(1)
     confirmSpy.mockReturnValue(true)
-    fireEvent.click(within(region).getByRole('button', { name: '关闭 main.ts' }))
+    fireEvent.click(closeTab())
     expect(account()?.tabs).toHaveLength(0)
   })
 
-  it('confirms before dismissing the preview over a dirty document', async () => {
+  it('confirms before closing the document from its header over a dirty document', async () => {
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
-    const { region, latest } = await mount()
+    const { view, region, latest } = await mount()
     act(() => { latest().onDirtyChange(true) })
-    fireEvent.click(within(region).getByRole('button', { name: '关闭文件预览' }))
+    fireEvent.click(within(region).getByRole('button', { name: '关闭此文件' }))
     expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('main.ts'))
     expect(region.isConnected).toBe(true)
     confirmSpy.mockReturnValue(true)
-    fireEvent.click(within(region).getByRole('button', { name: '关闭文件预览' }))
-    // A confirmed dismiss closes the center view: the surface leaves the DOM.
+    fireEvent.click(within(region).getByRole('button', { name: '关闭此文件' }))
+    // A confirmed close leaves no document: the directory comes back and the
+    // surface leaves with it.
     await waitFor(() => { expect(region.isConnected).toBe(false) })
+    expect(view.queryByRole('region', { name: '工作区文件预览' })).toBeNull()
   })
 
   it('honours a close request from the editor only after confirming a dirty document', async () => {
@@ -2698,16 +3060,16 @@ describe('preview-document dirty guard through the workbench', () => {
 
   it('keeps the unsaved-edit fact across a toggle to Preview: the notice shows and closing still confirms', async () => {
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
-    const { region, latest, account } = await mount()
+    const { region, latest, account, closeTab } = await mount()
     act(() => { latest().onDirtyChange(true) })
     fireEvent.click(within(region).getByRole('button', { name: '预览' }))
     expect(region.querySelector('[data-editor-occupant]')).toBeNull()
     expect(within(region).getByText('预览显示的是已保存的版本，有尚未保存的修改')).toBeTruthy()
 
-    fireEvent.click(within(region).getByRole('button', { name: '关闭 main.ts' }))
+    fireEvent.click(closeTab())
     expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('main.ts'))
     expect(account()?.tabs).toHaveLength(1)
-    fireEvent.click(within(region).getByRole('button', { name: '关闭文件预览' }))
+    fireEvent.click(within(region).getByRole('button', { name: '关闭此文件' }))
     expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('main.ts'))
     expect(region.isConnected).toBe(true)
 
@@ -2716,17 +3078,17 @@ describe('preview-document dirty guard through the workbench', () => {
     expect(region.querySelector('[data-editor-occupant]')).toBeTruthy()
     expect(within(region).queryByText('预览显示的是已保存的版本，有尚未保存的修改')).toBeNull()
     confirmSpy.mockReturnValue(true)
-    fireEvent.click(within(region).getByRole('button', { name: '关闭 main.ts' }))
+    fireEvent.click(closeTab())
     expect(account()?.tabs).toHaveLength(0)
   })
 
   it('drops the unsaved-edit fact and the mode with the closed tab', async () => {
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
-    const { view, region, latest, account } = await mount()
+    const { view, latest, account, closeTab } = await mount()
     act(() => { latest().onDirtyChange(true) })
     expect(account()?.documentDirty).toEqual({ 'file:main.ts': true })
     expect(account()?.previewMode).toEqual({ 'file:main.ts': 'edit' })
-    fireEvent.click(within(region).getByRole('button', { name: '关闭 main.ts' }))
+    fireEvent.click(closeTab())
     expect(confirmSpy).toHaveBeenCalledTimes(1)
     expect(account()?.documentDirty).toEqual({})
     expect(account()?.previewMode).toEqual({})
@@ -2736,13 +3098,13 @@ describe('preview-document dirty guard through the workbench', () => {
     fireEvent.click(await view.findByRole('button', { name: /^TSmain\.ts$/ }))
     const reopened = await view.findByRole('region', { name: '工作区文件预览' })
     expect(reopened.querySelector('[data-editor-occupant]')).toBeNull()
-    fireEvent.click(within(reopened).getByRole('button', { name: '关闭 main.ts' }))
+    fireEvent.click(closeTab())
     expect(confirmSpy).not.toHaveBeenCalled()
   })
 
   it('clears the stale-preview notice when the dirty fact is retracted while the editor is unmounted', async () => {
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
-    const { region, latest, account } = await mount()
+    const { region, latest, account, closeTab } = await mount()
     const owner = latest()
     act(() => { owner.onDirtyChange(true) })
     fireEvent.click(within(region).getByRole('button', { name: '预览' }))
@@ -2750,7 +3112,7 @@ describe('preview-document dirty guard through the workbench', () => {
     // A save that settles after the unmount retracts through the owner handle it captured.
     act(() => { owner.onDirtyChange(false) })
     expect(within(region).queryByText('预览显示的是已保存的版本，有尚未保存的修改')).toBeNull()
-    fireEvent.click(within(region).getByRole('button', { name: '关闭 main.ts' }))
+    fireEvent.click(closeTab())
     expect(confirmSpy).not.toHaveBeenCalled()
     expect(account()?.tabs).toHaveLength(0)
   })
@@ -2781,7 +3143,7 @@ describe('preview-document dirty guard through the workbench', () => {
     const back = await view.findByRole('region', { name: '工作区文件预览' })
     expect(back.querySelector('[data-editor-occupant]')).toBeNull()
     expect(within(back).getByText('预览显示的是已保存的版本，有尚未保存的修改')).toBeTruthy()
-    fireEvent.click(within(back).getByRole('button', { name: '关闭 main.ts' }))
+    fireEvent.click(view.getByRole('button', { name: '关闭 main.ts' }))
     expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('main.ts'))
     expect(view.instance.getSnapshot().byWorkspace.a?.tabs).toHaveLength(1)
   })
@@ -2852,27 +3214,40 @@ describe.each([
 describe('workbench document requests from the conversation', () => {
   const read = (path: string) => ({ path, content: `body of ${path}`, bytes: 12, truncated: false, encoding: 'utf-8', encodingSource: 'utf8' as const, bom: false, eol: 'LF' as const })
 
-  it('reports its presence to the apply world for as long as it is mounted', () => {
-    const view = mountWorkbench()
-    expect(view.setTreePresent.mock.calls).toEqual([[true]])
-    view.unmount()
-    expect(view.setTreePresent.mock.calls).toEqual([[true], [false]])
+  it('reports the column\'s open fact to the apply world on mount, on a change, and on unmount', () => {
+    const shown = mountWorkbench()
+    expect(shown.setWorkbenchOpen.mock.calls).toEqual([[true]])
+    const latestReport = (): unknown[] | undefined => shown.setWorkbenchOpen.mock.calls.at(-1)
+    // The frame keeps the entry mounted while the column closes; the report
+    // follows the fact rather than the mount.
+    act(() => { shown.setOpen(false) })
+    expect(latestReport()).toEqual([false])
+    act(() => { shown.setOpen(true) })
+    expect(latestReport()).toEqual([true])
+    shown.unmount()
+    // An unmounted entry is not showing: it retracts the fact on its way out.
+    expect(latestReport()).toEqual([false])
+
+    const away = mountWorkbench({}, { open: false })
+    expect(away.setWorkbenchOpen.mock.calls).toEqual([[false]])
   })
 
   it('takes a document request that was already waiting, reveals the document only once its read lands, and withdraws the request', async () => {
     const reading = Promise.withResolvers<ReturnType<typeof read>>()
     const readFile = vi.fn((_workspaceId: WorkspaceId, path: string) => { expect(path).toBe('notes/guide.md'); return reading.promise })
     const fallback = vi.fn()
-    const view = mountWorkbench({ readFile }, { pendingDocument: { workspaceId: wid('a'), path: 'notes/guide.md', fallback } })
-    // The request is taken at once; the tab loads without the view yet.
+    // Another section shows: a document requested by the conversation waits
+    // for its read before it pulls the Files section forward.
+    const view = mountWorkbench({ readFile }, { pendingDocument: { workspaceId: wid('a'), path: 'notes/guide.md', fallback }, section: 'search' })
+    // The request is taken at once; the tab loads behind the search.
     expect(view.clearDocumentRequest).toHaveBeenCalledOnce()
     await waitFor(() => { expect(view.instance.getSnapshot().byWorkspace.a?.tabs).toMatchObject([{ id: 'file:notes/guide.md', loading: true }]) })
-    expect(view.services.openDocument).not.toHaveBeenCalled()
+    expect(view.section()).toBe('search')
     expect(view.queryByRole('region', { name: '工作区文件预览' })).toBeNull()
-    reading.resolve(read('notes/guide.md'))
+    await act(async () => { reading.resolve(read('notes/guide.md')) })
     const region = await view.findByRole('region', { name: '工作区文件预览' })
+    expect(view.section()).toBe('files')
     expect(await within(region).findByText('body of notes/guide.md')).toBeTruthy()
-    expect(view.services.openDocument).toHaveBeenCalledOnce()
     expect(readFile).toHaveBeenCalledOnce()
     expect(fallback).not.toHaveBeenCalled()
   })
@@ -2882,9 +3257,9 @@ describe('workbench document requests from the conversation', () => {
     const fallback = vi.fn()
     const view = mountWorkbench({ readFile }, { pendingDocument: { workspaceId: wid('a'), path: 'out/report.docx', fallback } })
     await waitFor(() => { expect(fallback).toHaveBeenCalledOnce() })
-    // No tab, no document view, no drawer movement: the requester's opener answers.
+    // No tab, no revealed document, no column movement: the requester's opener answers.
     expect(view.instance.getSnapshot().byWorkspace.a?.tabs ?? []).toEqual([])
-    expect(view.services.openDocument).not.toHaveBeenCalled()
+    expect(view.section()).toBe('files')
     expect(view.services.closeWorkbench).not.toHaveBeenCalled()
     expect(view.clearDocumentRequest).toHaveBeenCalledOnce()
   })
@@ -2895,7 +3270,7 @@ describe('workbench document requests from the conversation', () => {
     expect(fallback).toHaveBeenCalledOnce()
     expect(view.clearDocumentRequest).toHaveBeenCalledOnce()
     expect(view.services.readFile).not.toHaveBeenCalled()
-    expect(view.services.openDocument).not.toHaveBeenCalled()
+    expect(view.instance.getSnapshot().byWorkspace.a?.tabs ?? []).toEqual([])
   })
 
   it('reuses an open document: the request selects, re-reads, and reveals it', async () => {
@@ -2903,12 +3278,17 @@ describe('workbench document requests from the conversation', () => {
     const readFile = vi.fn(async (_workspaceId: WorkspaceId, path: string) => read(path))
     const view = mountWorkbench({ listFiles: vi.fn(async () => ({ path: '', entries: [readme], truncated: false })), readFile })
     fireEvent.click(await view.findByRole('button', { name: /^MDREADME\.md$/ }))
-    fireEvent.click(view.getByRole('button', { name: '关闭文件预览' }))
-    await waitFor(() => { expect(view.queryByRole('region', { name: '工作区文件预览' })).toBeNull() })
+    await view.findByRole('region', { name: '工作区文件预览' })
+    // The conversation asks for the open document while another section shows.
+    act(() => { view.selectSection('search') })
+    expect(view.queryByRole('region', { name: '工作区文件预览' })).toBeNull()
     const fallback = vi.fn()
     view.requestDocument({ workspaceId: wid('a'), path: 'README.md', fallback })
-    await view.findByRole('region', { name: '工作区文件预览' })
-    expect(view.instance.getSnapshot().byWorkspace.a?.tabs).toHaveLength(1)
+    expect(view.section()).toBe('files')
+    expect(view.getByRole('region', { name: '工作区文件预览' })).toBeTruthy()
+    expect(view.instance.getSnapshot().byWorkspace.a).toMatchObject({ tabs: [{ id: 'file:README.md' }], activeTabId: 'file:README.md' })
+    // One tab, read a second time: the request is the tree's re-open gesture.
+    await waitFor(() => { expect(readFile).toHaveBeenCalledTimes(2) })
     expect(view.clearDocumentRequest).toHaveBeenCalledOnce()
     expect(fallback).not.toHaveBeenCalled()
   })
@@ -2940,19 +3320,26 @@ describe('workbench document requests from the conversation', () => {
     expect(fallback).not.toHaveBeenCalled()
   })
 
-  it('raises a later request while mounted and steps a drawer-form workbench aside only for a shown document', async () => {
+  it('raises a later request while mounted and reveals only a document the workbench could read, inside a drawer-form column', async () => {
     const readFile = vi.fn(async (_workspaceId: WorkspaceId, path: string) => {
       if (path === 'missing.md') throw new Error('workspace file read failed: missing.md was not found')
       return read(path)
     })
     const fallback = vi.fn()
-    const view = mountWorkbench({ readFile }, { drawer: true })
+    const view = mountWorkbench({ readFile }, { drawer: true, width: NARROW_WIDTH, section: 'search' })
     view.requestDocument({ workspaceId: wid('a'), path: 'missing.md', fallback })
     await waitFor(() => { expect(fallback).toHaveBeenCalledOnce() })
-    expect(view.services.closeWorkbench).not.toHaveBeenCalled()
+    // The refused request moves nothing: the search stays and the directory keeps its place.
+    expect(view.section()).toBe('search')
+    expect(view.instance.getSnapshot().byWorkspace.a?.showTree).toBe(true)
     view.requestDocument({ workspaceId: wid('a'), path: 'notes/guide.md', fallback })
-    await view.findByRole('region', { name: '工作区文件预览' })
-    expect(view.services.closeWorkbench).toHaveBeenCalledOnce()
+    const region = await view.findByRole('region', { name: '工作区文件预览' })
+    expect(await within(region).findByText('body of notes/guide.md')).toBeTruthy()
+    expect(view.section()).toBe('files')
+    expect(view.instance.getSnapshot().byWorkspace.a?.showTree).toBe(false)
     expect(fallback).toHaveBeenCalledOnce()
+    // The drawer-form column hosts the document itself: it is never stepped aside.
+    expect(view.getByLabelText('工作区工作台').contains(region)).toBe(true)
+    expect(view.services.closeWorkbench).not.toHaveBeenCalled()
   })
 })

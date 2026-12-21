@@ -1,8 +1,8 @@
 /**
- * The Workspace account both workbench entries resolve. The current Session
+ * The Workspace account the workbench entry resolves. The current Session
  * names the Workspace (membership first, its cwd second), and the shared
- * workbench store holds that Workspace's viewing account: the tree entry
- * opens documents into it, the document view entry renders them from it.
+ * workbench store holds that Workspace's viewing account: the directory
+ * opens documents into it and the Files section renders them from it.
  */
 import type { SessionId, WorkspaceView } from '@deepseek-ai/dsh-client-runtime/client'
 import type { WorkspaceWorkbenchProps } from './contract/slots.ts'

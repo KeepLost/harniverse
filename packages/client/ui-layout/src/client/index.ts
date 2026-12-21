@@ -74,8 +74,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
      * while the layout names their id (`ctx.layout.setCenterView`); the
      * conversation stays mounted underneath, inert, and a session switch
      * clears the view. Registering adds a candidate view beside the shipped
-     * ones (the dashboard, the workbench's open document) — it never
-     * replaces the conversation seat.
+     * ones (the dashboard) — it never replaces the conversation seat.
      */
     'center.view': { kind: 'list'; scope: 'root'; owner: CenterViewOwnerProps }
     /**
@@ -108,11 +107,12 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'details': { kind: 'single'; scope: 'session'; owner: DetailsOwnerProps }
     /**
      * Workspace-oriented root surface sharing the physical right region with
-     * details: the workbench's navigation column (files, search, Git, and the
-     * contributed sections). The occupant receives the frame's resolved
-     * occupancy mode, so it can tell the docked column (the center column
-     * still exists) from the modal drawer (the region covers the frame and
-     * the overlay layer is inert).
+     * details: the workbench's right column (files, open documents, search,
+     * Git, and the contributed sections). The occupant receives the frame's
+     * resolved occupancy facts — open, rendered width, and the drawer form —
+     * so it can tell the closed column from the open one and the docked
+     * column (the center column still exists) from the modal drawer (the
+     * region covers the frame and the overlay layer is inert).
      */
     'workbench': { kind: 'single'; scope: 'root'; owner: WorkbenchOwnerProps }
     /**
@@ -173,12 +173,6 @@ export interface CenterViewOwnerProps {
   /** True while this view occupies the center column. */
   active: boolean
   /**
-   * True while the workspace workbench is the visible right occupant. The
-   * conversation's own workbench entry sits under a view, so a view that
-   * works beside the workbench (the document view) offers its own toggle.
-   */
-  workbenchOpen: boolean
-  /**
    * What the opener asked this view to show, when it asked for something
    * specific (the browser panel's destination URL is the shipped case). The
    * layout carries the string verbatim and never interprets it; a view opened
@@ -227,6 +221,17 @@ export interface WorkbenchSectionOwnerProps {
 
 /** Frame-owned presentation and section selection passed to the workbench. */
 export interface WorkbenchOwnerProps {
+  /**
+   * True while the column shows. The frame keeps the occupant mounted, inert,
+   * while the column is closed, so mount alone is not the open fact.
+   */
+  open: boolean
+  /**
+   * Rendered column width in px: the docked track, or the frame's width while
+   * the drawer covers it. A surface that lays itself out by width reads this
+   * instead of measuring the DOM.
+   */
+  width: number
   /**
    * True when the region covers the frame as a modal drawer (narrow viewport or
    * a fully conceded column). While true the frame's `shell.overlay` layer and

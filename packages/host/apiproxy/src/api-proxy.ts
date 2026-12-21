@@ -95,6 +95,7 @@ import {
   type SessionLogCompressionLevel,
 } from './session-export.ts'
 import { DEFAULT_PLUGIN_EXPORT_MAX_BYTES, pluginExportResponse } from './plugin-export.ts'
+import { formatSessionMarkdown, sessionMarkdownFilename } from './session-markdown.ts'
 import type { PluginPackSpawn } from '@deepseek-ai/dsh-app-boot'
 import type { SessionRawArtifact } from '@deepseek-ai/dsh-session-persistence'
 import {
@@ -529,6 +530,17 @@ function resolvePromptOrigin({ origin }: PromptOriginRequest): DurablePromptOrig
 /** Read live abort state across awaits without treating it as synchronously immutable. */
 function isAborted(signal: AbortSignal): boolean {
   return signal.aborted
+}
+
+/**
+ * Identify the session-query "not found" failure by its stable machine code.
+ * @param error - an arbitrary rejection from the query service.
+ * @returns whether the error reports a missing Session.
+ */
+function isSessionNotFound(error: unknown): boolean {
+  return error instanceof Error
+    && 'code' in error
+    && error.code === 'SESSION_QUERY_SESSION_NOT_FOUND'
 }
 
 /**
@@ -6739,6 +6751,35 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             },
           },
         )
+      },
+
+      async sessionMarkdown(request, signal) {
+        // Clean error path first: a missing session-query service answers 500,
+        // an absent Session 404, and any other read failure an opaque 500
+        // before any byte is produced.
+        const sessionQuery = ctx.get('sessionQuery')
+        if (sessionQuery === undefined) {
+          return new Response('session markdown export is unavailable: missing session-query service', { status: 500 })
+        }
+        let events: SessionEvent[]
+        try {
+          signal.throwIfAborted()
+          events = (await sessionQuery.readSession(request.sessionId)).events
+          signal.throwIfAborted()
+        } catch (error: unknown) {
+          signal.throwIfAborted()
+          // Absence is session-query's decision: match its stable error code.
+          if (isSessionNotFound(error)) return new Response('session not found', { status: 404 })
+          // Every other failure stays opaque: the message may carry absolute
+          // host paths into the browser toast.
+          return new Response('session markdown export failed to read the stored log', { status: 500 })
+        }
+        return new Response(formatSessionMarkdown(events), {
+          headers: {
+            'content-type': 'text/markdown; charset=utf-8',
+            'content-disposition': `inline; filename="${sessionMarkdownFilename(request.sessionId)}"`,
+          },
+        })
       },
 
       async pluginPackage(request, signal) {

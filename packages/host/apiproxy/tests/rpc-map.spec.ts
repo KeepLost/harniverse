@@ -7,6 +7,7 @@ describe('legacy RPC capability map', () => {
     ['events.mux', 'harniverse.observe'],
     ['events.host', 'harniverse.observe'],
     ['session.export', 'harniverse.observe'],
+    ['session.markdown', 'harniverse.observe'],
     ['plugin.export', 'harniverse.administer'],
     ['respond', 'harniverse.operate'],
     ['workspace.git.commitFiles', 'harniverse.observe'],
