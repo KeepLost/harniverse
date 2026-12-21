@@ -13,8 +13,8 @@
   box-sizing: border-box;
   /* The preview renders elevated document chrome and scrolls inside its body;
        keep both scrollbar states on the same l2 surface family. */
-  --dsh-scrollbar-thumb: var(--dsw-scrollbar-bg-l2);
-  --dsh-scrollbar-thumb-hover: var(--dsw-scrollbar-hover-l2);
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
 }
 
 /* The tab strip: the scrolling run of chips between the directory toggle

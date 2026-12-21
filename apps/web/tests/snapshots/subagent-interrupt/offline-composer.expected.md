@@ -3,11 +3,9 @@
     - button "Ask a research subagent to"
     - text: /
     - button "event-sourcing researcher" [disabled]
-  - button "Session log":
-    - text: Session log
-    - img
   - button "Open workspace workbench":
-    - text: Workspace
+    - img
+  - button "More actions":
     - img
   - tablist:
     - tab "Chat" [selected]
