@@ -34,12 +34,12 @@ describe('the figures of the queues', () => {
   it('list each queue this instance keeps a log for by id, with nothing pending, failed, or skipped', async () => {
     const rig = await rooted({ queue: { diskBudgetBytes: 4096 } })
     const queue = rig.ctx.networkQueue
-    expect(await queue.overview()).toEqual({
+    expect(queue.overview()).toEqual({
       queues: [], inboxPending: 0, inboxEntries: 0, retentionGaps: 0, keptBytes: 0, diskBudgetBytes: 4096,
     })
     await queue.createQueue('zeta')
     await queue.createQueue('alpha')
-    expect(await queue.overview()).toEqual({
+    expect(queue.overview()).toEqual({
       queues: [
         { queueId: 'alpha', nextOffset: 0, pendingDeliveries: 0, redeliveries: 0, skipped: UNSKIPPED },
         { queueId: 'zeta', nextOffset: 0, pendingDeliveries: 0, redeliveries: 0, skipped: UNSKIPPED },
@@ -61,13 +61,13 @@ describe('the figures of the queues', () => {
     await queue.subscribe(ref)
     await queue.publish(ref, { messageId: 'b1', body: 'to the subscriber' })
     await queue.publish(ref, { messageId: 'b2', body: 'to the subscriber again' })
-    expect(await queue.overview()).toMatchObject({
+    expect(queue.overview()).toMatchObject({
       queues: [{ queueId: 'orders', nextOffset: 2, pendingDeliveries: 2, redeliveries: 0, skipped: UNSKIPPED }],
       keptBytes: Buffer.byteLength('to the subscriber', 'utf8') + Buffer.byteLength('to the subscriber again', 'utf8'),
       diskBudgetBytes: 268_435_456,
     })
     await queue.flush()
-    expect(await queue.overview()).toMatchObject({
+    expect(queue.overview()).toMatchObject({
       queues: [{ nextOffset: 2, pendingDeliveries: 0, redeliveries: 0, skipped: UNSKIPPED }],
       inboxPending: 2,
       inboxEntries: 2,
@@ -87,18 +87,18 @@ describe('the figures of the queues', () => {
     await queue.publish(ref, { messageId: 'm1', body: 'are you there' })
     member.carrier.goOffline()
     await queue.flush()
-    expect(await queue.overview()).toMatchObject({ queues: [{ pendingDeliveries: 1, redeliveries: 1, skipped: UNSKIPPED }] })
+    expect(queue.overview()).toMatchObject({ queues: [{ pendingDeliveries: 1, redeliveries: 1, skipped: UNSKIPPED }] })
     await queue.flush()
-    expect(await queue.overview()).toMatchObject({ queues: [{ pendingDeliveries: 1, redeliveries: 2 }] })
+    expect(queue.overview()).toMatchObject({ queues: [{ pendingDeliveries: 1, redeliveries: 2 }] })
     expect((await logOf(rig.home))[0]?.deliveries).toMatchObject([{ recipientId: member.who.nodeId, state: 'pending', at: NOW, failures: 2 }])
     // The recipient answers once it is back: the copy settles and keeps the two attempts that failed before.
     member.carrier.goOnline()
     await queue.flush()
-    expect(await queue.overview()).toMatchObject({ queues: [{ nextOffset: 1, pendingDeliveries: 0, redeliveries: 2, skipped: UNSKIPPED }] })
+    expect(queue.overview()).toMatchObject({ queues: [{ nextOffset: 1, pendingDeliveries: 0, redeliveries: 2, skipped: UNSKIPPED }] })
     expect((await logOf(rig.home))[0]?.deliveries).toMatchObject([{ state: 'delivered', at: NOW, failures: 2 }])
-    expect(await member.ctx.networkQueue.overview()).toMatchObject({ queues: [], inboxPending: 1, inboxEntries: 1 })
+    expect(member.ctx.networkQueue.overview()).toMatchObject({ queues: [], inboxPending: 1, inboxEntries: 1 })
     const reopened = await restart(rig.home)
-    expect(await reopened.networkQueue.overview()).toMatchObject({ queues: [{ queueId: 'orders', nextOffset: 1, pendingDeliveries: 0, redeliveries: 2, skipped: UNSKIPPED }] })
+    expect(reopened.networkQueue.overview()).toMatchObject({ queues: [{ queueId: 'orders', nextOffset: 1, pendingDeliveries: 0, redeliveries: 2, skipped: UNSKIPPED }] })
   })
 
   it('count the copies skipped for good by reason, and none of them as a failed attempt', async () => {
@@ -120,7 +120,7 @@ describe('the figures of the queues', () => {
     await commit(rig, readmit(opened.delta.edge.edgeId, 'root'))
     await member.ctx.networkAuthority.sync()
     await queue.flush()
-    expect(await queue.overview()).toMatchObject({
+    expect(queue.overview()).toMatchObject({
       queues: [{ nextOffset: 2, pendingDeliveries: 0, redeliveries: 0, skipped: { expired: 0, unsubscribed: 1, pathClosed: 1 } }],
     })
     // A copy the delivery window closed on.
@@ -128,12 +128,12 @@ describe('the figures of the queues', () => {
     await queue.publish(ref, { messageId: 'late', body: 'too late' })
     vi.setSystemTime(NOW + 60_000)
     await queue.flush()
-    expect(await queue.overview()).toMatchObject({
+    expect(queue.overview()).toMatchObject({
       queues: [{ queueId: 'orders', nextOffset: 3, pendingDeliveries: 0, redeliveries: 0, skipped: { expired: 1, unsubscribed: 1, pathClosed: 1 } }],
       inboxPending: 0,
       inboxEntries: 1,
     })
-    expect(await member.ctx.networkQueue.overview()).toMatchObject({ queues: [], inboxPending: 0, inboxEntries: 1 })
+    expect(member.ctx.networkQueue.overview()).toMatchObject({ queues: [], inboxPending: 0, inboxEntries: 1 })
   })
 
   it('count the inbox entries no session took as pending, and every entry alike', async () => {
@@ -144,11 +144,11 @@ describe('the figures of the queues', () => {
     await queue.subscribe(ref)
     await queue.publish(ref, { messageId: 'kept', body: 'for the inbox' })
     await queue.flush()
-    expect(await queue.overview()).toMatchObject({ inboxPending: 1, inboxEntries: 1 })
+    expect(queue.overview()).toMatchObject({ inboxPending: 1, inboxEntries: 1 })
     await queue.subscribe(ref, { sessionId: 'session-1' })
     await queue.publish(ref, { messageId: 'handed', body: 'to the session' })
     await queue.flush()
-    expect(await queue.overview()).toMatchObject({ inboxPending: 1, inboxEntries: 2 })
+    expect(queue.overview()).toMatchObject({ inboxPending: 1, inboxEntries: 2 })
   })
 
   it('count the audit reads retention refused, and the bodies still kept against the budget', async () => {
@@ -159,14 +159,14 @@ describe('the figures of the queues', () => {
     const ref = await queue.createQueue('orders', { deliverMs: 60_000 })
     await queue.publish(ref, { messageId: 'a', body: 'abcde' })
     await queue.publish(ref, { messageId: 'b', body: 'fghi' })
-    expect(await queue.overview()).toMatchObject({ retentionGaps: 0, keptBytes: 9, diskBudgetBytes: 9 })
+    expect(queue.overview()).toMatchObject({ retentionGaps: 0, keptBytes: 9, diskBudgetBytes: 9 })
     await queue.auditRead(ref, { fromOffset: 0, toOffset: 1, reason: 'while kept' })
-    expect(await queue.overview()).toMatchObject({ retentionGaps: 0 })
+    expect(queue.overview()).toMatchObject({ retentionGaps: 0 })
     vi.setSystemTime(NOW + 1_000)
     await queue.flush()
-    expect(await queue.overview()).toMatchObject({ queues: [{ nextOffset: 2, pendingDeliveries: 0 }], keptBytes: 0 })
+    expect(queue.overview()).toMatchObject({ queues: [{ nextOffset: 2, pendingDeliveries: 0 }], keptBytes: 0 })
     await expect(queue.auditRead(ref, { fromOffset: 0, toOffset: 1, reason: 'what was kept' })).rejects.toMatchObject({ reason: 'RETENTION_GAP' })
-    expect(await queue.overview()).toMatchObject({ retentionGaps: 1, keptBytes: 0, diskBudgetBytes: 9 })
+    expect(queue.overview()).toMatchObject({ retentionGaps: 1, keptBytes: 0, diskBudgetBytes: 9 })
   })
 })
 
