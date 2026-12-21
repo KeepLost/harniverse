@@ -436,8 +436,7 @@ export class NetworkQueue extends TypertRemoteService {
    * kept against the budget.
    * @returns the figures of each queue, by queue id, the inbox, the audit trail, and the disk budget.
    */
-  // oxlint-disable-next-line typescript/require-await -- async answers the closed-store guard as a rejection, as all reads here do
-  async overview(): Promise<QueueOverview> {
+  overview(): QueueOverview {
     const store = this.requireStore()
     const logs = store.messagesByQueue()
     const queues: QueueFigures[] = []

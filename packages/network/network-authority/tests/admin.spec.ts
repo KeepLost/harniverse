@@ -180,7 +180,7 @@ describe('the management plane over the network Remote', () => {
     let watermark = 0
     const rig = await rooted({ bind: (ctx) => {
       ctx.provide('networkWatermark', { highestRevision: async () => watermark, observed: async () => {} })
-      ctx.provide('networkQueue', { overview: async () => QUEUE })
+      ctx.provide('networkQueue', { overview: () => QUEUE })
       ctx.provide('networkTransfer', { overview: async () => TRANSFER })
     } })
     expect(await rig.ctx.networkAuthority.overview())

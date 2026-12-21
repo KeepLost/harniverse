@@ -1295,7 +1295,7 @@ export class NetworkAuthority extends TypertRemoteService {
       peerLinks: state?.peerLinks ?? [],
       rules: state?.rules ?? [],
       entryGaps: this.entries().gaps,
-      ...(queue === undefined ? {} : { queue: await queue.overview() }),
+      ...(queue === undefined ? {} : { queue: queue.overview() }),
       ...(transfer === undefined ? {} : { transfer: await transfer.overview() }),
     }
   }

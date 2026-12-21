@@ -27,7 +27,7 @@ export interface QueueReader {
     queueRef: { readonly networkId: NetworkId; readonly brokerId: NetworkNodeId; readonly queueId: string },
     options: { readonly fromOffset: number; readonly toOffset?: number; readonly reason: string },
   ): Promise<NetworkAuditPage>
-  overview(): Promise<QueueOverview>
+  overview(): QueueOverview
 }
 
 /** The transfer service, as far as the management plane reads it. */
