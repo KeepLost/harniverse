@@ -88,7 +88,7 @@ B1 与 B2 先于 B4 和 B5；B3 的契约先于 B4，而它的强制后端可以
 
 ## 交付记录
 
-B1 至 B5 已落地；B6 至 B9 仍为提案。实现确定了提案留待决定的几处：
+B1 至 B8 已落地；B9 仍为提案。实现确定了提案留待决定的几处：
 
 - **记录而非快照。** 每个版本一条不可变、由根签名的 `NetworkDecision` 是唯一的持久事实；每个投影都从记录折叠回来。缺号、编号错位、签名不是根的，或版本低于宿主水位，都会让有效前缀仍可读而一切不可写——损坏的介质绝不会被读成空网络。
 - **出生登记的身份随其决定一起传递**，因此一个节点仅凭记录就能存活；网络本身是种子，不是一条决定。
@@ -103,9 +103,15 @@ B1 至 B5 已落地；B6 至 B9 仍为提案。实现确定了提案留待决定
 - **覆盖归属能运行该文件的平台。** Windows 覆盖车道把宿主准入包中仅依赖 socket 的文件留给 Linux 车道；纯注册表套件仍留在 Windows 车道。
 - **受管实例在做出决定的执行点门禁业务使用。** `networkAuthority.self` 已设置即"受管"。与权威行同挂的[网络门禁](../../../../packages/network/network-gate/README.md)装上 [dsh-http-proxy](../../../../packages/util/http-proxy/README.md) 的进程级出站策略——进程 `fetch` 的每一跳、代理分发器、`WebSocket` 升级、网页抓取器的直连路径与本地微虚机的出口中继都要询问它——以及 peer 调用门禁和网关审查器：协调器转发的业务调用只有带上放在 `x-dsh-network-permit` 里的根签许可才被放行，且该许可随该次调用消费。非转发的回环与根自身的出站放行；其余都需要 `rest.call` 许可。
 - **peer 链路由两端签署。** 双方签署同一个链路 id：hello 提出它，接受方回签；任一端撤销都会留下墓碑，因此旧载体被拒且不产生新的远端会话，只有双方签署的新链路才能恢复该 peer。在受管实例上，每次 peer 使用都经开放的链路并携带根为恰好该次使用签发的许可；两台自由实例之间的配对把链路存在本地，不捏造拓扑。
-- **节点只经一条控制信道到达它的根。** 根宣布 `controlOrigin`；节点每进程登记一次，带上准入决定与自身密钥的持有证明，从已确认的游标拉取历史（该游标可跳过被读域隐藏的决定），并向根申请每个许可、租约与命令。租约受 `offlineLeaseMaxMs` 约束，只对一个对象有效，按时钟到期，重启不会延长它。推迟到 B6：登记受管节点可向其网络之外转发的端点。
+- **节点只经一条控制信道到达它的根。** 根宣布 `controlOrigin`；节点每进程登记一次，带上准入决定与自身密钥的持有证明，从已确认的游标拉取历史（该游标可跳过被读域隐藏的决定），并向根申请每个许可、租约与命令。租约受 `offlineLeaseMaxMs` 约束，只对一个对象有效，按时钟到期，重启不会延长它。B6 补上了受管节点可向其网络之外转发的端点：以 `instance:<uuid>` 登记，在登记它的 owner 处执行。
 - **门禁与权威按服务名读取位于自己之上的包，配对的行不读配置表达式。** 项目引用必须无环，因此 `dsh-peer-host` 不引用 `dsh-network-authority`，`dsh-network-authority` 也不引用 `dsh-client-connection`：各自经 `ctx.get` 按自己定义的结构化类型读取服务。web 组合不给 peer host 行与门禁行任何 `!!js` 配置，因为二者都什么也不注入，而帮助路由会在 `dshHomePath()` 不可读的时候挂载它们；两者与权威一样，挂载时从 `$DSH_HOME` 解析自己的家目录。
 
+- **撤出结束的是关系，不是身份。** [dsh-network-governance](../../../../packages/network/network-governance/README.md) 承载 `edge.detach` 与 `node.destroy` 引发的切分：每个带 attached 子节点的存续节点成为一个新网络的根，网络 id 由切分派生，创世 `subtree.adopted` 以旧根签名的记录为种子，`EdgeEvidence.origin` 记下每条边从何而来。节点经宿主对自身的结束作出反应：`host.release` 解绑它，切分新根创立自己的网络，被 `subtree.succeeded` 点名的节点改绑到后继网络。根分三步签名并入一棵子树：`subtree.freeze`，期间其余操作一律 `NETWORK_FROZEN`；`resolveMerge()`，读取本账号的宿主槽位，遇已确认的后继记录提交 `subtree.succeed`，遇带终止记录的已解除槽位提交 `subtree.restore`；再由新域提交 `subtree.join`，整棵校验快照并为每条携入边派生新准入。根自毁前把处置清单交宿主保管（`host.custody`），`host.rebind` 凭两根的签名把账号成员迁往后继域。
+- **地址是路由线索，兄弟直接互通。** 端点是已登记的 origin，网络外运行时则是 `instance:<uuid>`；全网可读，而队列登记只留在 broker 的读域内。业务登记路由准入任何在开放路径上存活的已登记节点，兄弟亦在其内，因为每个业务 Remote 各自判断调用方携带的许可。[权威](../../../../packages/network/network-authority/README.md) 每进程登记一条链路一次，只在失败或实例地址迁移时重建；调用方的 abort 信号与链路自身的超时并存。出站策略让发往已登记端点的登记、队列、传输与分块路由免于 `rest.call`。
+- **消息以其发送者署名，而非投递者。** [dsh-network-queue](../../../../packages/network/network-queue/README.md) 按实例充当 broker：非根 broker 以 `queue.create` 登记，推送是 broker 的行为、接收者为执行者，接收者在提交点消费所携 token，且 token 绑定信封所指的 broker，故冒用 publisher 改变不了什么。broker 离线（`BROKER_UNAVAILABLE`）、保留缺口（`RETENTION_GAP`）与磁盘满是三种不同回答，从不以空历史冒充；祖先是经子 broker 审计队列的，根不复制正文。投递到的消息以一个来源头 `dsh-queue-network` 进入会话，成为 `source.network { sender, queueRef, messageId }`，运行的输入可从日志重建。
+- **每个本地入口在签名前留痕。** 来自 agent 运行之外的命令在签名前追加到权威的 `entries` 表，记入口边界认证的 principal 与认证方式以及操作的关键 id，绝不记密钥、证明或快照。介质写不下来时以 `ENTRY_LOG_UNAVAILABLE` 拒绝且不签名，运行自身的命令不受影响。`entries(from, to)` 在所持记录旁报告 `append-failed`、`damaged`、`unreadable` 缺口，从不返回空历史；`enrollBirth` / `enrollJoin` 带 `record` 钩子，出生同样留痕。祖先远程读取他节点入口记录的路径尚未建。
+- **大文件凭票在端点之间移动。** [dsh-network-transfer](../../../../packages/network/network-transfer/README.md) 由最近共同祖先对已备好的导出签票，预留目的名字，让目的端凭登记铸得的 Grant 直接从源自己的路由逐块拉取；除非根就是那位祖先，否则根不是任何一方。续传跟随清单已确认的偏移，发布只落地一次（sidecar 先落、对象 rename 后到），取消与提交在目的端线性决出，已撤的票什么都不启动，也不向别的集合提交。尺寸缝 `DSH_TRANSFER_LARGE_BYTES` 让组合车道用小文件走大文件路径；真实的 1 GiB 流与跨机切分重启留给 E 车道。
+- **模型经四个工具接触网络。** `network_topology`、`network_relation`、`network_queue`、`network_transfer`（[tool-network](../../../../packages/network/tool-network/README.md)、[tool-network-queue](../../../../packages/network/tool-network-queue/README.md)、[tool-network-transfer](../../../../packages/network/tool-network-transfer/README.md)）是挂在服务旁的预设插件；它们经 `ctx.get` 读取服务，组合未挂载时回答错误结果。`dsh network` CLI（profile `network`）驱动 status、create、topology、hand-over、resolve、follow、endpoint 登记与释放，以及入口记录。
 ## 考虑过的替代方案
 
 - **由根的模型审批每个请求** —— 不予采纳：这使根成为例行工作的瓶颈与单点故障，且只有每个节点都向模型上报，树才完整。由服务校验并登记节点已作出的决定，无需轮询即可保持根的视图完整。

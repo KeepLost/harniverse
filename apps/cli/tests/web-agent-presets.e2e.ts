@@ -309,6 +309,7 @@ describe('the shipped Web composition', () => {
       expect(toolNames(ctx, handle.agent).filter(name => name !== 'glob' && name !== 'grep')).toEqual([
         'apply_patch', 'artifact_read', 'ask_user_question', 'bash', 'context_compact', 'create_goal', 'edit',
         'exit_plan_mode', 'get_goal', 'hook_add', 'hook_list', 'hook_remove', 'job_kill', 'job_list', 'job_output',
+        'network_queue', 'network_relation', 'network_topology', 'network_transfer',
         'peer', 'present', 'queue_history', 'queue_publish', 'queue_subscription', 'queue_topic', 'read',
         'read_image', 'remote_host', 'resource_quota', 'schedule_create', 'schedule_delete', 'schedule_list', 'schedule_update',
         'session_create', 'session_inspect', 'session_message', 'session_search', 'session_unload', 'skill',
@@ -875,6 +876,10 @@ describe('the orchestrator preset', () => {
           "exit_plan_mode",
           "glob",
           "grep",
+          "network_queue",
+          "network_relation",
+          "network_topology",
+          "network_transfer",
           "present",
           "read",
           "read_image",

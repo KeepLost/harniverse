@@ -1,0 +1,58 @@
+# The dsh network profile: the owner's one-shot maintenance over this home's
+# instance network authority. It mounts no web server, authentication provider,
+# or agent, and listens on no port. Every operation mounts the same rows: the
+# authority over the home's `storages` records, named and configured as the
+# web-app bundle composes them, and the runner that performs the selected
+# operation, prints one JSON document, and requests a bounded exit. No row is
+# gated on the argv.
+#
+# The authority takes its home from `$DSH_HOME` and the control origin
+# `create` was given. A start the host admission service admits as `managed`
+# has the launcher configure this row in place with the resolved home alone and
+# layer the host admission client beside it.
+#
+# The kernel account a root runs under comes from the host binding of an
+# admitted start, or from `hostAccountId` on the authority row. To set it,
+# edit the profile patch ($DSH_HOME/profiles/network/patch.yml): a patch
+# replaces a row's whole config, so keep every key you want.
+
+- insert:
+    - id: network-startup
+      name: '@deepseek-ai/dsh-network-app/startup'
+
+    - id: storage
+      name: '@deepseek-ai/dsh-storage'
+
+    - id: storage-json
+      name: '@deepseek-ai/dsh-storage-json'
+      config:
+        root: !!js dshHomePath('storages')
+
+    - id: storage-domain
+      name: '@deepseek-ai/dsh-storage-domain'
+      config:
+        backend: json
+
+    - id: network-authority
+      name: '@deepseek-ai/dsh-network-authority'
+      inject: [networkStartup]
+      config:
+        dshHome: !!js process.env.DSH_HOME
+        controlOrigin: !!js ctx.networkStartup.controlOrigin
+
+    - id: network-runner
+      name: '@deepseek-ai/dsh-network-app'
+      inject: [networkStartup, networkAuthority]
+      config:
+        operation: !!js ctx.networkStartup.operation
+        controlOrigin: !!js ctx.networkStartup.controlOrigin
+        hosts: !!js ctx.networkStartup.hosts
+        networkId: !!js ctx.networkStartup.networkId
+        rootId: !!js ctx.networkStartup.rootId
+        rootKey: !!js ctx.networkStartup.rootKey
+        ttlMs: !!js ctx.networkStartup.ttlMs
+        from: !!js ctx.networkStartup.from
+        to: !!js ctx.networkStartup.to
+        endpointId: !!js ctx.networkStartup.endpointId
+        instanceId: !!js ctx.networkStartup.instanceId
+        reason: !!js ctx.networkStartup.reason

@@ -17,6 +17,8 @@
 
 每个拒绝都是一个 `NetworkRejection`：封闭的 `NetworkErrorReason`、不含机密的 `detail`、命令解析成功后的 `opId`，以及 `never`、`refresh` 或 `afterApproval` 三者之一的 `retry` 类别。
 
+`initiation` 是签名命令的一部分，也是提交它的决定的一部分。`session` 入口记运行所在的会话及其日志位置；`caller` 入口可以带一个 `CallerEntry`，即入口边界认证的 principal 及其认证方式，例如 `{ principal: 'uid:1000', auth: 'home-lease' }`。解析器把二者都当作有界的可见 ASCII 名称，而 `session` 入口上的 `caller` 以 `INVALID_COMMAND` 拒绝。在签名前记录每个本地入口的提交器，在其入口记录容纳不下时以 `ENTRY_LOG_UNAVAILABLE` 拒绝，因此绝不为未记录的本地操作签名任何内容。登记计划以可选的 `record` 钩子携带这一记录：`enrollBirth`、`enrollJoin` 与 `enrollMerge` 在签名任何内容之前，把派生出的操作连同计划的操作号交给它；它的拒绝会在任何占位被持有之前结束序列。
+
 ## 签名
 
 `signMessage(privateKeyPem, message)` 用实例的 P-256 密钥签名，输出 base64url 的 IEEE-P1363 ECDSA/SHA-256，与 [dsh-peer-protocol](../../peer/peer-protocol/README.md) 为配对钉住的密钥相同；验签复用该包的 `verifyPeerSignature`。命令消息是 `harniverse-network-command/1:` 域标签加上 `commandDigest(command)`，即命令规范 JSON 的 base64url SHA-256。

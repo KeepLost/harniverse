@@ -150,6 +150,20 @@ describe('Agent Profile composition recipes', () => {
     })
   })
 
+  it('lists the tools each network package contributes to the catalog', async () => {
+    const orchestrator = await compositionCatalog([shippedPreset('orchestrator')], 'orchestrator')
+    const members = (id: string): string[] | undefined =>
+      orchestrator.descriptors.find(entry => entry.id === id)?.members?.map(member => member.name)
+    expect(members('plugin:tool-network')).toEqual(['network_relation', 'network_topology'])
+    expect(members('plugin:tool-network-queue')).toEqual(['network_queue'])
+    expect(members('plugin:tool-network-transfer')).toEqual(['network_transfer'])
+    const standard = await compositionCatalog([shippedPreset('standard')], 'standard')
+    const delegation = standard.descriptors.find(entry => entry.id === 'plugin:delegation')
+    expect(delegation?.members?.map(member => member.name)).toEqual(expect.arrayContaining([
+      'network_relation', 'network_topology', 'network_queue', 'network_transfer',
+    ]))
+  })
+
   it('compiles resolved Persona configuration as a native row config', async () => {
     const catalog = await compositionCatalog([shippedPreset('standard')], 'standard')
     const entries = catalog.descriptors.map((descriptor): CapabilityCatalogEntry => ({

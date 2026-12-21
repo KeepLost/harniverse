@@ -107,6 +107,36 @@ describe('the outbound policy', () => {
     expect(authority.consumed).toEqual([{ token: PERMIT, expected: { executorId: SELF, actorId: SELF, action: 'rest.call', resourceDigest: resourceDigestOf(resource) }, ran: true }])
   })
 
+  it('lets a business call to a registered endpoint of the network ride free, and asks for every other call as before', async () => {
+    const { authority } = await mountGate()
+    const broker = { endpointId: 'https://broker.example', ownerId: STRANGER, registeredRevision: 1 }
+    authority.projection = { endpoints: [broker] }
+    // The enrollment, the queue and transfer services, and the chunk route consume the permit the caller carries.
+    for (const route of ['/network/network-enroll', '/api/networkQueue/publish', '/api/networkTransfer/prepare', '/network/transfer/t-1/chunk?offset=0']) {
+      await expect(policy().decide(http(`https://broker.example${route}`, 'POST'))).resolves.toEqual({ kind: 'allow' })
+    }
+    expect(authority.asked).toEqual([])
+    // Any other route of that endpoint, a business route to an endpoint the network did not register, a released
+    // endpoint, and a forward of a business route are each still a `rest.call`.
+    authority.authorization = { kind: 'permit', permit: PERMIT }
+    const forward = { forward: { instanceId: STRANGER, action: 'POST /api/networkQueue/publish' } }
+    await expect(policy().decide(http('https://broker.example/api/v1/orders', 'POST'))).resolves.toEqual({ kind: 'allow' })
+    await expect(policy().decide(http('https://stranger.example/api/networkQueue/publish', 'POST'))).resolves.toEqual({ kind: 'allow' })
+    await expect(policy().decide(http('https://broker.example/api/networkQueue/publish', 'POST', forward)))
+      .resolves.toEqual({ kind: 'allow', headers: { 'x-dsh-network-permit': JSON.stringify(PERMIT) } })
+    authority.projection = { endpoints: [{ ...broker, releasedRevision: 2 }] }
+    await expect(policy().decide(http('https://broker.example/api/networkQueue/publish', 'POST'))).resolves.toEqual({ kind: 'allow' })
+    authority.projection = undefined
+    await expect(policy().decide(http('https://broker.example/api/networkQueue/publish', 'POST'))).resolves.toEqual({ kind: 'allow' })
+    expect(authority.asked.map(ask => ask.input.resource)).toEqual([
+      { via: 'http', origin: 'https://broker.example', method: 'POST', path: '/api/v1/orders' },
+      { via: 'http', origin: 'https://stranger.example', method: 'POST', path: '/api/networkQueue/publish' },
+      { via: 'ssh-forward', instanceId: STRANGER, action: 'POST /api/networkQueue/publish' },
+      { via: 'http', origin: 'https://broker.example', method: 'POST', path: '/api/networkQueue/publish' },
+      { via: 'http', origin: 'https://broker.example', method: 'POST', path: '/api/networkQueue/publish' },
+    ])
+  })
+
   it.each([
     ['wss://socket.example:443/chat', 'https://socket.example'],
     ['ws://socket.example:8080/chat', 'http://socket.example:8080'],
@@ -172,6 +202,48 @@ describe('the outbound policy', () => {
       executorId: STRANGER,
     }])
     expect(authority.consumed).toEqual([])
+  })
+
+  it('lets a forward reach a runtime outside the network that a node registered as its endpoint, at that owner', async () => {
+    const { authority } = await mountGate()
+    authority.authorization = { kind: 'permit', permit: PERMIT }
+    const runtime = '77777777-7777-4777-8777-777777777777'
+    authority.projection = { endpoints: [{ endpointId: `instance:${runtime}`, ownerId: STRANGER, registeredRevision: 1 }] }
+    const forward = { forward: { instanceId: runtime, action: 'POST /api/goals/list' } }
+    await expect(policy().decide(http('http://127.0.0.1:2222/api/goals/list', 'POST', forward)))
+      .resolves.toEqual({ kind: 'allow', headers: { 'x-dsh-network-permit': JSON.stringify(PERMIT) } })
+    expect(authority.asked).toEqual([{
+      input: {
+        actorId: SELF, action: 'rest.call',
+        targets: [{ kind: 'endpoint', id: 'http://127.0.0.1:2222', method: 'POST', path: '/api/goals/list' }, { kind: 'node', id: STRANGER }],
+        resource: { via: 'ssh-forward', endpoint: `instance:${runtime}`, action: 'POST /api/goals/list' }, approvals: [],
+      },
+      executorId: STRANGER,
+    }])
+    // A dial made for the same forward executes at the same owner, and binds what it dials.
+    await expect(policy().decide(dial('db.example', 5432, forward)))
+      .resolves.toEqual({ kind: 'allow', headers: { 'x-dsh-network-permit': JSON.stringify(PERMIT) } })
+    expect(authority.asked[1]).toEqual({
+      input: { actorId: SELF, action: 'rest.call', targets: [{ kind: 'endpoint', id: 'http://db.example:5432' }], resource: { via: 'dial', host: 'db.example', port: 5432 }, approvals: [] },
+      executorId: STRANGER,
+    })
+  })
+
+  it('names no owner for a forward to a runtime whose endpoint was released, or that no projection names', async () => {
+    const { authority } = await mountGate()
+    const runtime = '77777777-7777-4777-8777-777777777777'
+    authority.projection = { endpoints: [{ endpointId: `instance:${runtime}`, ownerId: STRANGER, registeredRevision: 1, releasedRevision: 2 }] }
+    const forward = { forward: { instanceId: runtime, action: 'POST /api/goals/list' } }
+    const request = http('http://127.0.0.1:2222/api/goals/list', 'POST', forward)
+    await expect(policy().decide(request)).resolves.toEqual({ kind: 'deny', reason: 'DENIED', detail: 'no rule allows this action' })
+    authority.projection = undefined
+    await expect(policy().decide(request)).resolves.toEqual({ kind: 'deny', reason: 'DENIED', detail: 'no rule allows this action' })
+    expect(authority.asked.map(ask => ask.input)).toEqual([request, request].map(() => ({
+      actorId: SELF, action: 'rest.call', approvals: [],
+      targets: [{ kind: 'endpoint', id: 'http://127.0.0.1:2222', method: 'POST', path: '/api/goals/list' }, { kind: 'node', id: runtime }],
+      resource: { via: 'ssh-forward', instanceId: runtime, action: 'POST /api/goals/list' },
+    })))
+    expect(authority.asked.map(ask => ask.executorId)).toEqual([runtime, runtime])
   })
 
   it('names no node for a forward to a runtime without an instance id, which the root then refuses', async () => {

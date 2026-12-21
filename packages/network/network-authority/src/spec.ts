@@ -1,4 +1,4 @@
-/** Storage domain of the network authority: the committed decisions, viewer acknowledgements, and the token ledger. */
+/** Storage domain of the network authority: the committed decisions, viewer acknowledgements, the token ledger, and the entry log. */
 import { brandString } from '@deepseek-ai/dsh-brand'
 import {
   normalizeOrigin,
@@ -15,7 +15,7 @@ import {
 } from '@deepseek-ai/dsh-network-governance'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { z } from 'zod'
-import type { AckRecord, AuthorityRecord, LeaseRecord, NodeControl, PermitRecord, PermitSettlement } from './types.ts'
+import type { AckRecord, AuthorityRecord, LeaseRecord, NodeControl, PermitRecord, PermitSettlement, SubtreeAdoption } from './types.ts'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u
 const BASE64URL = /^[A-Za-z0-9_-]+$/u
@@ -69,7 +69,7 @@ export function parseAuthorityRecord(value: unknown): AuthorityRecord {
   const node = (value as { kind?: unknown }).kind === 'node'
   const record = exact(value, 'authority record', [
     'kind', 'networkId', 'rootId', 'rootKey', 'hostAccountId', node ? 'nodeId' : 'createdAt',
-  ], node ? ['joinedAt', 'control'] : ['hosts'])
+  ], node ? ['joinedAt', 'control'] : ['hosts', 'adoption'])
   const identity = {
     networkId: networkId(record.networkId, 'networkId'),
     rootId: nodeId(record.rootId, 'rootId'),
@@ -82,7 +82,24 @@ export function parseAuthorityRecord(value: unknown): AuthorityRecord {
       ...(record.control === undefined ? {} : { control: control(record.control) }),
     }
   }
-  return { kind: 'root', ...identity, createdAt: integer(record.createdAt, 'createdAt'), hosts: parseHostKeys(record.hosts ?? []) }
+  return {
+    kind: 'root', ...identity, createdAt: integer(record.createdAt, 'createdAt'), hosts: parseHostKeys(record.hosts ?? []),
+    ...(record.adoption === undefined ? {} : { adoption: adoption(record.adoption) }),
+  }
+}
+
+/** Rebuild the pending adoption of a split root; the record must parse and the predecessor must be named whole. */
+function adoption(value: unknown): SubtreeAdoption {
+  const record = exact(value, 'adoption', ['record', 'predecessor'])
+  const predecessor = exact(record.predecessor, 'adoption.predecessor', ['networkId', 'rootId', 'rootKey'])
+  return {
+    record: parseSignedDecision(record.record),
+    predecessor: {
+      networkId: networkId(predecessor.networkId, 'adoption.predecessor.networkId'),
+      rootId: nodeId(predecessor.rootId, 'adoption.predecessor.rootId'),
+      rootKey: text(predecessor.rootKey, 'adoption.predecessor.rootKey', 128, BASE64URL),
+    },
+  }
 }
 
 /** Rebuild a node's control channel; the origin is stored as {@link normalizeOrigin} wrote it. */
@@ -180,6 +197,8 @@ function accepts<T>(parse: (value: unknown) => T): (value: unknown) => value is 
 /**
  * Durable layout of one authority: version 1 is the initial layout and no earlier version exists.
  * Every record is rebuilt through the governance parsers, so the medium never yields a shape the reducer did not produce.
+ * The entry log alone loads as the medium holds it: a damaged record there is reported as a gap by {@link foldEntryLog}
+ * and must neither refuse the rest of the authority nor pass as an entry.
  */
 export const networkAuthorityDomainSpec = defineDomain({
   name: 'network_authority',
@@ -190,5 +209,6 @@ export const networkAuthorityDomainSpec = defineDomain({
     acks: domainTable<string, AckRecord>(z.custom<AckRecord>(accepts(parseAckRecord))),
     permits: domainTable<string, PermitRecord>(z.custom<PermitRecord>(accepts(parsePermitRecord))),
     leases: domainTable<string, LeaseRecord>(z.custom<LeaseRecord>(accepts(parseLeaseRecord))),
+    entries: domainTable<string, unknown>(z.unknown()),
   },
 })

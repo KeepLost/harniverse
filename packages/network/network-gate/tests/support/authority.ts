@@ -3,6 +3,7 @@ import type { AuthorityStatus, LeaseAnswer, NetworkApplyResult, NetworkAuthority
 import {
   NetworkError,
   retryOf,
+  type NetworkEndpoint,
   type AuthorizationInput,
   type AuthorizationResult,
   type ConsumeExpectation,
@@ -67,6 +68,8 @@ export class ScriptedAuthority {
   readonly consumed: Array<{ token: unknown; expected: ConsumeExpectation; ran: boolean }> = []
   /** Every operation `command` was asked to submit. */
   readonly commands: NetworkOperation[] = []
+  /** The committed projection `snapshot` answers; `undefined` while the script gives none, as a home that holds no state. */
+  projection: { readonly endpoints: readonly NetworkEndpoint[] } | undefined = { endpoints: [] }
 
   async authorize(input: AuthorizationInput, options: { readonly executorId?: NetworkNodeId } = {}): Promise<AuthorizationResult> {
     this.asked.push({ input, executorId: options.executorId })
@@ -97,6 +100,10 @@ export class ScriptedAuthority {
       mode: 'normal', revision: 0, acks: [], offlineLeaseMaxMs: 0,
       ...(this.controlOrigin === undefined ? {} : { controlOrigin: this.controlOrigin }),
     }
+  }
+
+  snapshot(): { endpoints: readonly NetworkEndpoint[] } | undefined {
+    return this.projection
   }
 
   async command(operation: NetworkOperation): Promise<NetworkApplyResult> {

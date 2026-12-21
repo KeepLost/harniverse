@@ -11,6 +11,7 @@ import type {
   ApprovalProof,
   ApprovalRole,
   AuthorizationInput,
+  CallerEntry,
   DecisionDelta,
   FreeStartTicket,
   HostAccountId,
@@ -46,6 +47,12 @@ import type {
   RuleScope,
   RuleSpec,
   ScopeTarget,
+  SignedDecision,
+  SubtreeSnapshot,
+  SubtreeSplit,
+  NetworkEndpoint,
+  NetworkQueueRegistration,
+  NetworkSuccessor,
 } from './types.ts'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u
@@ -65,6 +72,7 @@ const ACTIONS = [
   'rest.call',
   'file.export',
   'file.import',
+  'queue.create',
 ] as const satisfies readonly NetworkAction[]
 
 const OPERATION_NAMES = [
@@ -81,9 +89,28 @@ const OPERATION_NAMES = [
   'op.abort',
   'peer.open',
   'peer.close',
+  'endpoint.register',
+  'endpoint.release',
+  'queue.register',
+  'queue.close',
+  'subtree.join',
+  'subtree.freeze',
+  'subtree.succeed',
+  'subtree.restore',
+  'subtree.adopt',
 ] as const satisfies readonly NetworkOperationName[]
 
+/** The changes a decision's delta may name; every one is a closed shape rebuilt field by field. */
+const DELTA_KINDS = [
+  'admission.opened', 'admission.closed', 'admission.modeChanged', 'rule.issued', 'rule.revoked', 'edge.ended', 'node.destroyed',
+  'host.bound', 'op.aborted', 'peerLink.opened', 'peerLink.closed', 'endpoint.registered', 'endpoint.released',
+  'subtree.joined', 'subtree.adopted', 'subtree.frozen', 'subtree.succeeded', 'subtree.restored', 'queue.registered', 'queue.closed',
+] as const satisfies readonly DecisionDelta['kind'][]
+
 const ROLES = ['approver', 'parent', 'child'] as const satisfies readonly ApprovalRole[]
+
+/** Queue ids are short printable names: a letter or a digit, then letters, digits, dot, underscore, colon, or dash. */
+export const QUEUE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u
 
 /** One parsed envelope: the rebuilt command, the actor's detached signature, and a birth's reservation. */
 export interface ParsedEnvelope {
@@ -151,9 +178,14 @@ const asRuleId = (value: unknown, label: string): NetworkRuleId => brandString<N
 const asPeerLinkId = (value: unknown, label: string): NetworkPeerLinkId => brandString<NetworkPeerLinkId>(uuidText(value, label))
 
 function host(value: unknown, label: string): HostAccountId {
-  const member = text(value, label, 128)
+  return brandString<HostAccountId>(visible(value, label, 128))
+}
+
+/** A bounded string of visible ASCII; the medium and the wire never carry a padded or unprintable name. */
+function visible(value: unknown, label: string, max: number): string {
+  const member = text(value, label, max)
   if (!VISIBLE_ASCII.test(member)) throw new NetworkError('INVALID_COMMAND', `${label} must be visible ASCII`)
-  return brandString<HostAccountId>(member)
+  return member
 }
 
 function signature(value: unknown, label: string): string {
@@ -383,12 +415,129 @@ function operation(value: unknown): NetworkOperation {
       const record = shape(value, 'peer.close', ['type', 'linkId', 'reason'])
       return { type: 'peer.close', linkId: asPeerLinkId(record.linkId, 'peer.close.linkId'), reason: text(record.reason, 'reason', 512) }
     }
-    default: {
+    case 'endpoint.register': {
+      const record = optionalShape(value, 'endpoint.register', ['type', 'endpointId'], ['ownerId', 'instanceId'])
+      return {
+        type: 'endpoint.register',
+        endpointId: endpointId(record.endpointId),
+        ...(record.ownerId === undefined ? {} : { ownerId: asNodeId(record.ownerId, 'endpoint.register.ownerId') }),
+        ...(record.instanceId === undefined ? {} : { instanceId: asNodeId(record.instanceId, 'endpoint.register.instanceId') }),
+      }
+    }
+    case 'endpoint.release': {
+      const record = shape(value, 'endpoint.release', ['type', 'endpointId', 'reason'])
+      return { type: 'endpoint.release', endpointId: endpointId(record.endpointId), reason: text(record.reason, 'reason', 512) }
+    }
+    case 'queue.register': {
+      const record = shape(value, 'queue.register', ['type', 'queueId', 'basis', 'approvals'])
+      return {
+        type: 'queue.register', queueId: queueId(record.queueId), basis: basis(record.basis), approvals: approvals(record.approvals),
+      }
+    }
+    case 'queue.close': {
+      const record = optionalShape(value, 'queue.close', ['type', 'queueId', 'reason'], ['brokerId'])
+      return {
+        type: 'queue.close', queueId: queueId(record.queueId), reason: text(record.reason, 'reason', 512),
+        ...(record.brokerId === undefined ? {} : { brokerId: asNodeId(record.brokerId, 'queue.close.brokerId') }),
+      }
+    }
+    case 'subtree.join': {
+      const record = shape(value, 'subtree.join', [
+        'type', 'edgeId', 'admissionId', 'parent', 'child', 'childKey', 'hostAccountId', 'basis', 'consent', 'approvals', 'freeExceptions', 'snapshot',
+      ])
+      return {
+        type: 'subtree.join',
+        edgeId: asEdgeId(record.edgeId, 'subtree.join.edgeId'),
+        admissionId: asAdmissionId(record.admissionId, 'subtree.join.admissionId'),
+        parent: asNodeId(record.parent, 'subtree.join.parent'),
+        child: asNodeId(record.child, 'subtree.join.child'),
+        childKey: ecKey(record.childKey, 'subtree.join.childKey'),
+        hostAccountId: host(record.hostAccountId, 'subtree.join.hostAccountId'),
+        basis: basis(record.basis),
+        consent: approval(record.consent),
+        approvals: approvals(record.approvals),
+        freeExceptions: exceptions(record.freeExceptions),
+        snapshot: subtreeSnapshot(record.snapshot),
+      }
+    }
+    case 'subtree.freeze': {
+      const record = shape(value, 'subtree.freeze', ['type', 'opId', 'target', 'digest'])
+      return {
+        type: 'subtree.freeze',
+        opId: asOperationId(record.opId, 'subtree.freeze.opId'),
+        target: networkTarget(record.target),
+        digest: digest(record.digest, 'subtree.freeze.digest'),
+      }
+    }
+    case 'subtree.succeed': {
+      const record = shape(value, 'subtree.succeed', ['type', 'record'])
+      return { type: 'subtree.succeed', record: parseSignedRecord(record.record) }
+    }
+    case 'subtree.restore': {
+      const record = shape(value, 'subtree.restore', ['type', 'termination'])
+      return { type: 'subtree.restore', termination: parseSignedRecord(record.termination) }
+    }
+    case 'node.destroy': {
       const record = shape(value, 'node.destroy', ['type', 'nodeId', 'reason'])
       return { type: 'node.destroy', nodeId: asNodeId(record.nodeId, 'node.destroy.nodeId'), reason: text(record.reason, 'reason', 512) }
     }
+    default: {
+      const record = shape(value, 'subtree.adopt', ['type', 'record', 'predecessor'])
+      return {
+        type: 'subtree.adopt', record: parseSignedRecord(record.record), predecessor: networkTarget(record.predecessor),
+      }
+    }
   }
 }
+
+/** A business address as written: a bare origin, or `instance:<uuid>` for a runtime outside the network. */
+function endpointId(value: unknown): string {
+  const member = text(value, 'endpoint.endpointId', 2048)
+  if (member.startsWith('instance:')) {
+    if (!UUID.test(member.slice('instance:'.length))) throw new NetworkError('INVALID_COMMAND', 'an outside endpoint names one lowercase UUID')
+    return member
+  }
+  return normalizeOrigin(member)
+}
+
+function queueId(value: unknown): string {
+  const member = text(value, 'queue.queueId', 128)
+  if (!QUEUE_ID.test(member)) throw new NetworkError('INVALID_COMMAND', 'a queue id is 1 to 128 characters of letters, digits, dot, underscore, colon, or dash')
+  return member
+}
+
+/** One network with its root's pinned key, as a merge names the network it hands itself to or comes from. */
+function networkTarget(value: unknown): { readonly networkId: NetworkId; readonly rootId: NetworkNodeId; readonly rootKey: string } {
+  const record = shape(value, 'network', ['networkId', 'rootId', 'rootKey'])
+  return {
+    networkId: asNetworkId(record.networkId, 'network.networkId'),
+    rootId: asNodeId(record.rootId, 'network.rootId'),
+    rootKey: ecKey(record.rootKey, 'network.rootKey'),
+  }
+}
+
+/** A whole tree as its root signed it over. */
+function subtreeSnapshot(value: unknown): SubtreeSnapshot {
+  const record = shape(value, 'snapshot', ['networkId', 'digest', 'nodes', 'edges'])
+  return {
+    networkId: asNetworkId(record.networkId, 'snapshot.networkId'),
+    digest: digest(record.digest, 'snapshot.digest'),
+    nodes: array(record.nodes, 'snapshot.nodes', 1024).map(networkNode),
+    edges: array(record.edges, 'snapshot.edges', 1024).map(parentEdge),
+  }
+}
+
+/**
+ * Rebuild one signed record from untrusted JSON.
+ * @param value - the record as the wire or the medium carries it.
+ * @returns the validated decision and the root's signature.
+ * @throws a {@link NetworkError} with `INVALID_COMMAND` for any malformed field.
+ */
+export function parseSignedRecord(value: unknown): SignedDecision {
+  const record = shape(value, 'signed decision', ['decision', 'signature'])
+  return { decision: parseDecision(record.decision), signature: signature(record.signature, 'signed decision signature') }
+}
+
 
 function optionalShape(value: unknown, label: string, required: readonly string[], optional: readonly string[]): Record<string, unknown> {
   if (!isRecord(value) || Object.keys(value).some(key => !required.includes(key) && !optional.includes(key))
@@ -399,15 +548,25 @@ function optionalShape(value: unknown, label: string, required: readonly string[
 }
 
 function initiation(value: unknown): Initiation {
-  const record = optionalShape(value, 'initiation', ['entry'], ['session'])
+  const record = optionalShape(value, 'initiation', ['entry'], ['session', 'caller'])
   const entry = oneOf(record.entry, ['session', 'caller'], 'initiation.entry')
-  if (record.session === undefined) {
-    if (entry === 'session') throw new NetworkError('INVALID_COMMAND', 'initiation.session is required for a session entry')
-    return { entry }
+  if (record.caller !== undefined && entry !== 'caller') throw new NetworkError('INVALID_COMMAND', 'initiation.caller belongs to a caller entry only')
+  if (record.session !== undefined) {
+    if (entry !== 'session') throw new NetworkError('INVALID_COMMAND', 'initiation.session belongs to a session entry only')
+    const session = shape(record.session, 'initiation.session', ['id', 'seq'])
+    return { entry, session: { id: text(session.id, 'initiation.session.id', 256), seq: integer(session.seq, 'initiation.session.seq') } }
   }
-  if (entry !== 'session') throw new NetworkError('INVALID_COMMAND', 'initiation.session belongs to a session entry only')
-  const session = shape(record.session, 'initiation.session', ['id', 'seq'])
-  return { entry, session: { id: text(session.id, 'initiation.session.id', 256), seq: integer(session.seq, 'initiation.session.seq') } }
+  if (entry === 'session') throw new NetworkError('INVALID_COMMAND', 'initiation.session is required for a session entry')
+  return { entry, ...(record.caller === undefined ? {} : { caller: entryCaller(record.caller) }) }
+}
+
+/** The principal behind a caller entry and how it was authenticated; each a bounded name of visible ASCII. */
+function entryCaller(value: unknown): CallerEntry {
+  const record = shape(value, 'initiation.caller', ['principal', 'auth'])
+  return {
+    principal: visible(record.principal, 'initiation.caller.principal', 128),
+    auth: visible(record.auth, 'initiation.caller.auth', 64),
+  }
 }
 
 function exception(value: unknown): AccountException {
@@ -534,7 +693,7 @@ function networkNode(value: unknown): NetworkNode {
 
 function parentEdge(value: unknown): ParentEdge {
   const record = optionalShape(value, 'edge', ['edgeId', 'parentId', 'childId', 'kind', 'parentDeath', 'evidence', 'state'], ['endedAt'])
-  const evidence = shape(record.evidence, 'edge.evidence', ['kind', 'revision', 'signatures'])
+  const evidence = optionalShape(record.evidence, 'edge.evidence', ['kind', 'revision', 'signatures'], ['origin'])
   return {
     edgeId: asEdgeId(record.edgeId, 'edge.edgeId'),
     parentId: asNodeId(record.parentId, 'edge.parentId'),
@@ -545,9 +704,62 @@ function parentEdge(value: unknown): ParentEdge {
       kind: oneOf(evidence.kind, ['birth', 'consent'], 'edge.evidence.kind'),
       revision: integer(evidence.revision, 'edge.evidence.revision'),
       signatures: array(evidence.signatures, 'edge.evidence.signatures', 16).map(item => signature(item, 'edge.evidence.signature')),
+      ...(evidence.origin === undefined ? {} : { origin: networkOrigin(evidence.origin) }),
     },
     state: oneOf(record.state, ['attached', 'ended'], 'edge.state'),
     ...(record.endedAt === undefined ? {} : { endedAt: integer(record.endedAt, 'edge.endedAt') }),
+  }
+}
+
+/** Where an edge was first committed, when that was another network. */
+function networkOrigin(value: unknown): { readonly networkId: NetworkId; readonly revision: number } {
+  const record = shape(value, 'edge.evidence.origin', ['networkId', 'revision'])
+  return { networkId: asNetworkId(record.networkId, 'edge.evidence.origin.networkId'), revision: integer(record.revision, 'edge.evidence.origin.revision') }
+}
+
+function endpoint(value: unknown): NetworkEndpoint {
+  const record = optionalShape(value, 'endpoint', ['endpointId', 'ownerId', 'registeredRevision'], ['instanceId', 'releasedRevision'])
+  return {
+    endpointId: endpointId(record.endpointId),
+    ownerId: asNodeId(record.ownerId, 'endpoint.ownerId'),
+    ...(record.instanceId === undefined ? {} : { instanceId: asNodeId(record.instanceId, 'endpoint.instanceId') }),
+    registeredRevision: integer(record.registeredRevision, 'endpoint.registeredRevision'),
+    ...(record.releasedRevision === undefined ? {} : { releasedRevision: integer(record.releasedRevision, 'endpoint.releasedRevision') }),
+  }
+}
+
+function registration(value: unknown): NetworkQueueRegistration {
+  const record = optionalShape(value, 'registration', ['networkId', 'brokerId', 'queueId', 'registeredRevision'], ['closedRevision'])
+  return {
+    networkId: asNetworkId(record.networkId, 'registration.networkId'),
+    brokerId: asNodeId(record.brokerId, 'registration.brokerId'),
+    queueId: queueId(record.queueId),
+    registeredRevision: integer(record.registeredRevision, 'registration.registeredRevision'),
+    ...(record.closedRevision === undefined ? {} : { closedRevision: integer(record.closedRevision, 'registration.closedRevision') }),
+  }
+}
+
+function successor(value: unknown): NetworkSuccessor {
+  const record = shape(value, 'successor', ['networkId', 'rootId', 'rootKey', 'opId', 'digest', 'phase'])
+  return {
+    networkId: asNetworkId(record.networkId, 'successor.networkId'),
+    rootId: asNodeId(record.rootId, 'successor.rootId'),
+    rootKey: ecKey(record.rootKey, 'successor.rootKey'),
+    opId: asOperationId(record.opId, 'successor.opId'),
+    digest: digest(record.digest, 'successor.digest'),
+    phase: oneOf(record.phase, ['frozen', 'succeeded'], 'successor.phase'),
+  }
+}
+
+function split(value: unknown): SubtreeSplit {
+  const record = shape(value, 'split', ['networkId', 'rootId', 'rootKey', 'edges', 'nodes', 'hosts'])
+  return {
+    networkId: asNetworkId(record.networkId, 'split.networkId'),
+    rootId: asNodeId(record.rootId, 'split.rootId'),
+    rootKey: ecKey(record.rootKey, 'split.rootKey'),
+    edges: array(record.edges, 'split.edges', 1024).map(parentEdge),
+    nodes: array(record.nodes, 'split.nodes', 1024).map(networkNode),
+    hosts: parseHostKeys(record.hosts),
   }
 }
 
@@ -581,10 +793,7 @@ function admissionChange(value: unknown): AdmissionChange {
 
 function delta(value: unknown): DecisionDelta {
   if (!isRecord(value)) throw new NetworkError('INVALID_COMMAND', 'delta must be an object')
-  const kind = oneOf(value.kind, [
-    'admission.opened', 'admission.closed', 'admission.modeChanged', 'rule.issued', 'rule.revoked', 'edge.ended', 'node.destroyed', 'host.bound', 'op.aborted',
-    'peerLink.opened', 'peerLink.closed',
-  ], 'delta.kind')
+  const kind = oneOf(value.kind, DELTA_KINDS, 'delta.kind')
   switch (kind) {
     case 'admission.opened': {
       const record = optionalShape(value, 'delta', ['kind', 'edge', 'admission'], ['node', 'exceptions', 'reservation'])
@@ -601,8 +810,58 @@ function delta(value: unknown): DecisionDelta {
     case 'rule.issued':
     case 'rule.revoked': return { kind, rule: networkRule(shape(value, 'delta', ['kind', 'rule']).rule) }
     case 'edge.ended': {
-      const record = shape(value, 'delta', ['kind', 'edge', 'admissions'])
-      return { kind, edge: parentEdge(record.edge), admissions: array(record.admissions, 'delta.admissions', 16).map(admission) }
+      const record = optionalShape(value, 'delta', ['kind', 'edge', 'admissions'], ['splits'])
+      return {
+        kind, edge: parentEdge(record.edge), admissions: array(record.admissions, 'delta.admissions', 16).map(admission),
+        ...(record.splits === undefined ? {} : { splits: array(record.splits, 'delta.splits', 1024).map(split) }),
+      }
+    }
+    case 'endpoint.registered':
+    case 'endpoint.released': return { kind, endpoint: endpoint(shape(value, 'delta', ['kind', 'endpoint']).endpoint) }
+    case 'queue.registered':
+    case 'queue.closed': return { kind, registration: registration(shape(value, 'delta', ['kind', 'registration']).registration) }
+    case 'subtree.joined': {
+      const record = shape(value, 'delta', ['kind', 'edge', 'admission', 'nodes', 'edges', 'admissions', 'source'])
+      const source = shape(record.source, 'delta.source', ['networkId', 'digest', 'consent'])
+      return {
+        kind,
+        edge: parentEdge(record.edge),
+        admission: admission(record.admission),
+        nodes: array(record.nodes, 'delta.nodes', 1024).map(networkNode),
+        edges: array(record.edges, 'delta.edges', 1024).map(parentEdge),
+        admissions: array(record.admissions, 'delta.admissions', 1024).map(admission),
+        source: {
+          networkId: asNetworkId(source.networkId, 'delta.source.networkId'),
+          digest: digest(source.digest, 'delta.source.digest'),
+          consent: signature(source.consent, 'delta.source.consent'),
+        },
+      }
+    }
+    case 'subtree.adopted': {
+      const record = shape(value, 'delta', ['kind', 'nodes', 'edges', 'admissions', 'source'])
+      const source = shape(record.source, 'delta.source', ['networkId', 'rootId', 'rootKey', 'revision', 'signature'])
+      return {
+        kind,
+        nodes: array(record.nodes, 'delta.nodes', 1024).map(networkNode),
+        edges: array(record.edges, 'delta.edges', 1024).map(parentEdge),
+        admissions: array(record.admissions, 'delta.admissions', 1024).map(admission),
+        source: {
+          networkId: asNetworkId(source.networkId, 'delta.source.networkId'),
+          rootId: asNodeId(source.rootId, 'delta.source.rootId'),
+          rootKey: ecKey(source.rootKey, 'delta.source.rootKey'),
+          revision: integer(source.revision, 'delta.source.revision'),
+          signature: signature(source.signature, 'delta.source.signature'),
+        },
+      }
+    }
+    case 'subtree.frozen': return { kind, successor: successor(shape(value, 'delta', ['kind', 'successor']).successor) }
+    case 'subtree.succeeded': {
+      const record = shape(value, 'delta', ['kind', 'successor', 'record'])
+      return { kind, successor: successor(record.successor), record: parseSignedRecord(record.record) }
+    }
+    case 'subtree.restored': {
+      const record = shape(value, 'delta', ['kind', 'successor', 'termination'])
+      return { kind, successor: successor(record.successor), termination: parseSignedRecord(record.termination) }
     }
     case 'host.bound': return { kind, host: hostBinding(shape(value, 'delta', ['kind', 'host']).host) }
     case 'op.aborted': {
@@ -612,12 +871,13 @@ function delta(value: unknown): DecisionDelta {
     case 'peerLink.opened':
     case 'peerLink.closed': return { kind, link: peerLink(shape(value, 'delta', ['kind', 'link']).link) }
     default: {
-      const record = shape(value, 'delta', ['kind', 'nodes', 'edges', 'admissions'])
+      const record = optionalShape(value, 'delta', ['kind', 'nodes', 'edges', 'admissions'], ['splits'])
       return {
         kind,
         nodes: array(record.nodes, 'delta.nodes', 1024).map(networkNode),
         edges: array(record.edges, 'delta.edges', 1024).map(parentEdge),
         admissions: array(record.admissions, 'delta.admissions', 1024).map(admission),
+        ...(record.splits === undefined ? {} : { splits: array(record.splits, 'delta.splits', 1024).map(split) }),
       }
     }
   }

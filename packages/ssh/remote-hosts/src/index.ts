@@ -11,7 +11,7 @@ import type { RemoteHostSshConnection } from '@deepseek-ai/dsh-remote-hosts-ssh'
 // Side-effect type import: resolves `ctx.get('directoryPicker')` for the key-file and artifact picking interactions.
 import type {} from '@deepseek-ai/dsh-host-directory-picker'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
-import { enrollBirth } from '@deepseek-ai/dsh-network-governance'
+import { enrollBirth, NetworkError } from '@deepseek-ai/dsh-network-governance'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { attachmentOf, birthPlan, homeIdentityKey, rootOf, slotPortOf } from './birth.ts'
 import { HostRegistry } from './registry.ts'
@@ -393,7 +393,8 @@ export class RemoteHosts extends TypertRemoteService implements RemoteHostsProvi
    * Nothing reaches the host before the request, the network, the connection, and this home's identity key are in hand.
    * SSH is only the carrier: the account's own host admission service takes the slot, carrying the root's control origin
    * when the authority reports one, the authority's root port submits `child.create` against it, and the service
-   * activates the slot against that root-signed record.
+   * activates the slot against that root-signed record. The command is recorded in the home's entry log through the
+   * authority before anything is signed for it.
    * @param id - connected host whose SSH login is the account the child will run under.
    * @param input - the child, its account and home, the birth terms, and the initiation captured at the caller's entry.
    * @returns how the birth ended, beside the operation id the network holds it under.
@@ -401,7 +402,8 @@ export class RemoteHosts extends TypertRemoteService implements RemoteHostsProvi
    *   registered here or it serves reads only, `NOT_CONNECTED`, `IDENTITY_UNAVAILABLE` when the home carries no readable
    *   EC identity key, `HOST_SLOT_FAILED` when the carrier's command failed outside a typed refusal, or
    *   `OPERATION_FAILED`. A typed refusal of the host service rejects with `RemoteHostRefused`, whose `rejection` is
-   *   the host's own record.
+   *   the host's own record. The authority's own refusal rejects under its reason, as `ENTRY_LOG_UNAVAILABLE` does a
+   *   birth a local entry asked for while the entry log cannot hold its record: nothing is signed or reaches the host.
    */
   async createChild(id: RemoteHostId, input: CreateChildInput): Promise<CreateChildResult> {
     const hostId = this.validate(() => remoteHostId(id))
@@ -415,6 +417,8 @@ export class RemoteHosts extends TypertRemoteService implements RemoteHostsProvi
       const signal = AbortSignal.any([session.controller.signal, session.connection.signal, this.lifetime.signal])
       const slot = slotPortOf(session.connection, host, attachment.home, attachment.release, birth.hostAccountId, signal)
       const outcome = await enrollBirth(root.authority.rootPort(), slot, plan).catch((error: unknown) => {
+        // The authority's refusal of the entry record is the birth's own refusal: nothing is signed or held to reconcile.
+        if (error instanceof NetworkError) throw new RemoteHostsError(error.reason)
         // A sequence that rejects may leave a reservation held or a birth committed; the operation id reconciles either.
         const reason = error instanceof RemoteHostsError ? error.reason : 'OPERATION_FAILED'
         this.ctx.logger('remote-hosts').warn('a birth ended without an answer; reconcile under operation %s (%s)', plan.opId, reason)

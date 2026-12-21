@@ -14,7 +14,7 @@
 | `dsh plugin --profile <name> <pnpm args>` | 通过在 profile 目录中转发给 pnpm 来管理该 profile 的插件。 |
 | `dsh host-slot <operation>` | 为命令运行所在的账号执行一次宿主账号准入调用；请求是 stdin 上的一个 JSON 文档。 |
 
-运行命令时所在的目录将作为默认 workspace 根目录。`web`、`headless`、`auth`、`chat` 和 `peer` profile 在首次使用时会从随附模板自动初始化；其他任何 profile 都必须通过 `dsh plugin` 创建。
+运行命令时所在的目录将作为默认 workspace 根目录。`web`、`headless`、`auth`、`chat`、`peer` 和 `network` profile 在首次使用时会从随附模板自动初始化；其他任何 profile 都必须通过 `dsh plugin` 创建。
 
 ## 应用参数
 
@@ -58,6 +58,8 @@ profile 目录包含一个 `package.json`，其中记录树外插件依赖，以
 | `prepare-join` | `host.prepareJoin` | `{ "placeholder": <占位>, "expectedLaunches": [...], "freeExceptions": [...], "opId": <操作 id> }` |
 | `confirm-join` | `host.confirmJoin` | `{ "decision": <已签名决定> }` |
 | `release` | `host.release` | `{ "account": "uid:<n>", "decision": <已签名决定> }`；`account` 默认为命令运行所在的账号。 |
+| `rebind` | `host.rebind` | `{ "decision": <旧域中移动成员的那条记录>, "successor": { "networkId", "rootId", "rootKey", "parentId", "parentKey" }, "proof": <新根的已签名记录> }` |
+| `custody` | `host.custody` | `{ "rootKey": <状态中钉住的根公钥>, "decision": <根自签的销毁记录> }` |
 
 该命令发给每个宿主方法的恰好是表中列出的字段，文档中的其他内容一律不发。
 

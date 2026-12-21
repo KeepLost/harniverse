@@ -44,7 +44,7 @@ export function isControlOrigin(value: unknown): value is string {
 
 /** A state that holds nothing yet. */
 export function emptyHostState(generation: string): HostState {
-  return { version: 1, generation, accounts: {}, launches: {}, reservations: {}, challenges: {}, watermarks: {} }
+  return { version: 1, generation, accounts: {}, launches: {}, reservations: {}, challenges: {}, watermarks: {}, custody: {} }
 }
 
 /**
@@ -80,6 +80,17 @@ export function parseHostState(value: unknown): HostState {
         throw new Error(`host admission state: the join of account ${key} is malformed`)
       }
     }
+    const { terminated } = account
+    if (terminated !== undefined) {
+      const sealed = object(terminated, `account ${key} termination`)
+      if (!isCanonicalId(sealed.opId) || isMalformedAdmission(sealed.decision)) {
+        throw new Error(`host admission state: the termination of account ${key} is malformed`)
+      }
+    }
+  }
+  // A state written before custody existed holds none; anything else must be a record of signed decisions.
+  if (state.custody !== undefined && Object.values(record(state.custody, 'custody')).some(isMalformedAdmission)) {
+    throw new Error('host admission state: custody holds a malformed entry')
   }
   for (const [key, entry] of Object.entries(launches)) {
     const launch = object(entry, `launch ${key}`)

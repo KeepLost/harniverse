@@ -36,6 +36,19 @@ export interface Initiation {
   readonly entry: 'session' | 'caller'
   /** `session`: the run's session and the log position at signing; a reader reconstructs the run's inputs from there. */
   readonly session?: { readonly id: string; readonly seq: number }
+  /** `caller`: the principal its entry boundary authenticated and how; absent where none is known but the signing instance itself. */
+  readonly caller?: CallerEntry
+}
+
+/** The principal behind a local entry outside any agent run, as the entry boundary that admitted it names it. */
+export interface CallerEntry {
+  /** The authenticated principal; an opaque name, never a credential. */
+  readonly principal: string
+  /**
+   * How that principal was authenticated, such as `home-lease` for a process holding the home's lease or
+   * `identity-key` for the signing instance's own steps.
+   */
+  readonly auth: string
 }
 
 /** The public key of one account's host admission service, which the root verifies reservation tickets against. */
@@ -65,6 +78,7 @@ export type NetworkAction =
   | 'rest.call'
   | 'file.export'
   | 'file.import'
+  | 'queue.create'
 
 /** Typed object a rule's scope can name. */
 export type ScopeTarget =
@@ -166,6 +180,11 @@ export interface EdgeEvidence {
   readonly kind: 'birth' | 'consent'
   readonly revision: number
   readonly signatures: readonly string[]
+  /**
+   * The network and revision this edge was first committed in, when that was another network: an edge a subtree
+   * merge or a split carried in keeps its birth or consent evidence and names where it came from.
+   */
+  readonly origin?: { readonly networkId: NetworkId; readonly revision: number }
 }
 
 /** One parent-child relation; a node has at most one attached edge as the child. */
@@ -286,6 +305,80 @@ export type NetworkOperation =
     readonly consent: LinkConsent
   }
   | { readonly type: 'peer.close'; readonly linkId: NetworkPeerLinkId; readonly reason: string }
+  | {
+    readonly type: 'endpoint.register'
+    /** Normalized origin this node serves business routes on, or `instance:<uuid>` for a runtime outside the network. */
+    readonly endpointId: string
+    /** The node that owns the endpoint; absent names the actor. */
+    readonly ownerId?: NetworkNodeId
+    /** The registered node that serves an origin endpoint; absent names the owner. */
+    readonly instanceId?: NetworkNodeId
+  }
+  | { readonly type: 'endpoint.release'; readonly endpointId: string; readonly reason: string }
+  | {
+    /**
+       * Join a whole tree: `child` is the root of another network and `snapshot` is that tree as its root signed it
+       * over. Every member is registered here with fresh admissions, and the old domain is told to freeze.
+       */
+    readonly type: 'subtree.join'
+    readonly edgeId: NetworkEdgeId
+    readonly admissionId: NetworkAdmissionId
+    readonly parent: NetworkNodeId
+    readonly child: NetworkNodeId
+    readonly childKey: string
+    readonly hostAccountId: HostAccountId
+    readonly basis: RuleBasis
+    /** The joining root's signature over {@link subtreeHandoverMessage}: its consent to hand its whole tree over. */
+    readonly consent: ApprovalProof
+    readonly approvals: readonly ApprovalProof[]
+    readonly freeExceptions: readonly AccountException[]
+    readonly snapshot: SubtreeSnapshot
+  }
+  | {
+    /** Freeze this network around one pending merge; only the root signs it, and nothing else commits until it ends. */
+    readonly type: 'subtree.freeze'
+    /** The operation id the joining parent will commit in the target network. */
+    readonly opId: NetworkOpId
+    readonly target: { readonly networkId: NetworkId; readonly rootId: NetworkNodeId; readonly rootKey: string }
+    /** Digest of this root's whole tree at the freeze; the target must commit exactly that snapshot. */
+    readonly digest: string
+  }
+  | {
+    /** Record that the target network committed the merge; the root verifies the target's signed record. */
+    readonly type: 'subtree.succeed'
+    readonly record: SignedDecision
+  }
+  | {
+    /** Unfreeze after the target network sealed the merge's operation id without committing it. */
+    readonly type: 'subtree.restore'
+    readonly termination: SignedDecision
+  }
+  | {
+    /** Register one queue this node keeps as a subtree broker; the root's registry is what audit and publish resolve. */
+    readonly type: 'queue.register'
+    readonly queueId: string
+    readonly basis: RuleBasis
+    readonly approvals: readonly ApprovalProof[]
+  }
+  | {
+    /** Close one registered queue: publishing stops, the audit log stays. The root names the broker it closes. */
+    readonly type: 'queue.close'
+    readonly queueId: string
+    /** The broker whose queue closes; absent names the actor. */
+    readonly brokerId?: NetworkNodeId
+    readonly reason: string
+  }
+  | {
+    /**
+       * The first command of a network a split created: the new root adopts the subtree the old root's signed
+       * decision cut loose under it, with fresh admissions.
+       */
+    readonly type: 'subtree.adopt'
+    /** The old root's signed decision that carries the split. */
+    readonly record: SignedDecision
+    /** The network the subtree came from and the root whose signature the record must carry. */
+    readonly predecessor: { readonly networkId: NetworkId; readonly rootId: NetworkNodeId; readonly rootKey: string }
+  }
 
 /** Operation name of one {@link NetworkOperation}. */
 export type NetworkOperationName = NetworkOperation['type']
@@ -316,9 +409,95 @@ export type AbortOperation = Extract<NetworkOperation, { readonly type: 'op.abor
 export type PeerOpenOperation = Extract<NetworkOperation, { readonly type: 'peer.open' }>
 /** The `peer.close` operation. */
 export type PeerCloseOperation = Extract<NetworkOperation, { readonly type: 'peer.close' }>
+/** The `endpoint.register` operation. */
+export type EndpointRegisterOperation = Extract<NetworkOperation, { readonly type: 'endpoint.register' }>
+/** The `endpoint.release` operation. */
+export type EndpointReleaseOperation = Extract<NetworkOperation, { readonly type: 'endpoint.release' }>
+/** The `subtree.join` operation. */
+export type SubtreeJoinOperation = Extract<NetworkOperation, { readonly type: 'subtree.join' }>
+/** The `subtree.freeze` operation. */
+export type SubtreeFreezeOperation = Extract<NetworkOperation, { readonly type: 'subtree.freeze' }>
+/** The `subtree.succeed` operation. */
+export type SubtreeSucceedOperation = Extract<NetworkOperation, { readonly type: 'subtree.succeed' }>
+/** The `subtree.restore` operation. */
+export type SubtreeRestoreOperation = Extract<NetworkOperation, { readonly type: 'subtree.restore' }>
+/** The `queue.register` operation. */
+export type QueueRegisterOperation = Extract<NetworkOperation, { readonly type: 'queue.register' }>
+/** The `queue.close` operation. */
+export type QueueCloseOperation = Extract<NetworkOperation, { readonly type: 'queue.close' }>
+/** The `subtree.adopt` operation. */
+export type SubtreeAdoptOperation = Extract<NetworkOperation, { readonly type: 'subtree.adopt' }>
 
-/** The operations that open an admission or a peer link and therefore carry signatures over their proposal. */
-export type AdmissionOperation = BirthOperation | JoinOperation | ReadmitOperation | PeerOpenOperation
+/** A whole tree as its root handed it over: every node, every edge, and the digest both roots signed. */
+export interface SubtreeSnapshot {
+  /** The network the tree is handed over from. */
+  readonly networkId: NetworkId
+  /** {@link subtreeSnapshotDigest} of the nodes and edges. */
+  readonly digest: string
+  readonly nodes: readonly NetworkNode[]
+  readonly edges: readonly ParentEdge[]
+}
+
+/**
+ * A surviving node with children that a detach or a destruction cut loose: it becomes the root of a new network
+ * that takes over the relations still attached under it.
+ */
+export interface SubtreeSplit {
+  /** Derived from the ending decision; no two splits name the same network. */
+  readonly networkId: NetworkId
+  /** The surviving node that becomes the root. */
+  readonly rootId: NetworkNodeId
+  /** Base64url DER SubjectPublicKeyInfo of the surviving node's key. */
+  readonly rootKey: string
+  /** The attached edges inside the new root's subtree, which the new network carries over with their evidence. */
+  readonly edges: readonly ParentEdge[]
+  /** The members' nodes as the old tree registered them, the new root included. */
+  readonly nodes: readonly NetworkNode[]
+  /** Every host admission service the members' accounts are bound to, as the old tree bound them. */
+  readonly hosts: readonly HostKey[]
+}
+
+/** A business address a node registered: where an instance, or a runtime outside the network, is reached. */
+export interface NetworkEndpoint {
+  /** Normalized origin, or `instance:<uuid>` for a runtime outside the network. */
+  readonly endpointId: string
+  /** The node that registered the endpoint and answers for the traffic it carries. */
+  readonly ownerId: NetworkNodeId
+  /** The registered node that serves this endpoint, when it is one. */
+  readonly instanceId?: NetworkNodeId
+  readonly registeredRevision: number
+  readonly releasedRevision?: number
+}
+
+/** A queue one subtree broker keeps; the root's registry of it is what audit and publish resolve. */
+export interface NetworkQueueRegistration {
+  readonly networkId: NetworkId
+  /** The node that keeps the queue's log. */
+  readonly brokerId: NetworkNodeId
+  readonly queueId: string
+  readonly registeredRevision: number
+  readonly closedRevision?: number
+}
+
+/** The network a frozen domain hands itself over to. */
+export interface NetworkSuccessor {
+  readonly networkId: NetworkId
+  readonly rootId: NetworkNodeId
+  readonly rootKey: string
+  /** The operation id the target network commits or seals the merge under. */
+  readonly opId: NetworkOpId
+  /** Digest of this network's tree at the freeze. */
+  readonly digest: string
+  /** `frozen` until this network records that the target committed, `succeeded` afterwards. */
+  readonly phase: 'frozen' | 'succeeded'
+}
+
+/**
+ * The operations that open an admission, a peer link, or a subtree broker's queue, and therefore carry signatures
+ * over their proposal.
+ */
+export type AdmissionOperation =
+  BirthOperation | JoinOperation | ReadmitOperation | PeerOpenOperation | SubtreeJoinOperation | QueueRegisterOperation
 
 /** One bilateral peer link between two registered nodes; either endpoint may close it, and a closed link never reopens. */
 export interface NetworkPeerLink {
@@ -362,6 +541,18 @@ export interface AdmissionChange {
   readonly after: Admission
 }
 
+/** Where an adopted subtree came from: the old root's signed decision that cut it loose. */
+export interface SubtreeSource {
+  readonly networkId: NetworkId
+  /** The root of the network the subtree came from. */
+  readonly rootId: NetworkNodeId
+  readonly rootKey: string
+  /** Revision of the decision that ended the subtree's old parent edge. */
+  readonly revision: number
+  /** The old root's signature over that decision. */
+  readonly signature: string
+}
+
 /** What one committed decision changed. */
 export type DecisionDelta =
   | {
@@ -383,7 +574,13 @@ export type DecisionDelta =
   }
   | { readonly kind: 'rule.issued'; readonly rule: NetworkRule }
   | { readonly kind: 'rule.revoked'; readonly rule: NetworkRule }
-  | { readonly kind: 'edge.ended'; readonly edge: ParentEdge; readonly admissions: readonly Admission[] }
+  | {
+    readonly kind: 'edge.ended'
+    readonly edge: ParentEdge
+    readonly admissions: readonly Admission[]
+    /** Surviving nodes under the detached child that become roots of their own networks. */
+    readonly splits?: readonly SubtreeSplit[]
+  }
   | { readonly kind: 'host.bound'; readonly host: HostBinding }
   /** The record that seals one operation id: nothing may commit under it afterwards. */
   | { readonly kind: 'op.aborted'; readonly opId: NetworkOpId }
@@ -392,7 +589,37 @@ export type DecisionDelta =
     readonly nodes: readonly NetworkNode[]
     readonly edges: readonly ParentEdge[]
     readonly admissions: readonly Admission[]
+    /** Surviving nodes with children that become roots of their own networks. */
+    readonly splits?: readonly SubtreeSplit[]
   }
+  | { readonly kind: 'endpoint.registered'; readonly endpoint: NetworkEndpoint }
+  | { readonly kind: 'endpoint.released'; readonly endpoint: NetworkEndpoint }
+  | {
+    readonly kind: 'subtree.joined'
+    /** The joined edge from the new parent to the old root. */
+    readonly edge: ParentEdge
+    readonly admission: Admission
+    /** Every node of the old tree, the old root included. */
+    readonly nodes: readonly NetworkNode[]
+    /** Every edge inside the old tree, carried over with its original evidence. */
+    readonly edges: readonly ParentEdge[]
+    /** Fresh admissions of the carried edges; nothing the old root issued carries over. */
+    readonly admissions: readonly Admission[]
+    /** The network the tree came from, the digest both roots signed, and the joining root's consent. */
+    readonly source: { readonly networkId: NetworkId; readonly digest: string; readonly consent: string }
+  }
+  | {
+    readonly kind: 'subtree.adopted'
+    readonly nodes: readonly NetworkNode[]
+    readonly edges: readonly ParentEdge[]
+    readonly admissions: readonly Admission[]
+    readonly source: SubtreeSource
+  }
+  | { readonly kind: 'subtree.frozen'; readonly successor: NetworkSuccessor }
+  | { readonly kind: 'subtree.succeeded'; readonly successor: NetworkSuccessor; readonly record: SignedDecision }
+  | { readonly kind: 'subtree.restored'; readonly successor: NetworkSuccessor; readonly termination: SignedDecision }
+  | { readonly kind: 'queue.registered'; readonly registration: NetworkQueueRegistration }
+  | { readonly kind: 'queue.closed'; readonly registration: NetworkQueueRegistration }
   | { readonly kind: 'peerLink.opened'; readonly link: NetworkPeerLink }
   | { readonly kind: 'peerLink.closed'; readonly link: NetworkPeerLink }
 
@@ -434,6 +661,12 @@ export interface NetworkState {
   readonly hosts: readonly HostBinding[]
   /** Bilateral peer links between registered nodes; a projection of the decisions that opened and closed them. */
   readonly peerLinks: readonly NetworkPeerLink[]
+  /** Business addresses nodes registered; released ones keep their record and carry no traffic. */
+  readonly endpoints: readonly NetworkEndpoint[]
+  /** Queues subtree brokers keep, as they registered them at the root. */
+  readonly registrations: readonly NetworkQueueRegistration[]
+  /** Set while this domain is frozen for, or handed over to, another network; nothing here signs business then. */
+  readonly successor?: NetworkSuccessor
   readonly decisions: readonly NetworkDecision[]
   /**
    * The highest revision this holder has accounted for, visible or not. A root holds every decision, so it is the last
@@ -468,6 +701,18 @@ export type NetworkErrorReason =
   | 'STATE_CORRUPT'
   | 'AUTHORITY_UNAVAILABLE'
   | 'OUTCOME_UNKNOWN'
+  | 'NETWORK_FROZEN'
+  | 'BROKER_UNAVAILABLE'
+  | 'BROKER_FULL'
+  | 'RETENTION_GAP'
+  | 'NO_COMMON_AUTHORITY'
+  | 'DEST_EXISTS'
+  | 'SOURCE_CHANGED'
+  | 'DIGEST_MISMATCH'
+  | 'NO_SPACE'
+  | 'DIRECT_PATH_UNAVAILABLE'
+  /** The entry log could not hold a local entry's command durably; nothing was signed for it. */
+  | 'ENTRY_LOG_UNAVAILABLE'
 
 /** Typed rejection with no secret material. */
 export interface NetworkRejection {
@@ -676,4 +921,8 @@ export interface TopologyView {
   readonly rules: readonly NetworkRule[]
   /** Peer links with an endpoint among the visible nodes. */
   readonly peerLinks: readonly NetworkPeerLink[]
+  /** Every active business address of the network: routing clues any node may read. */
+  readonly endpoints: readonly NetworkEndpoint[]
+  /** Every open queue registration of the network. */
+  readonly registrations: readonly NetworkQueueRegistration[]
 }

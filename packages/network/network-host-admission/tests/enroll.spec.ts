@@ -116,9 +116,11 @@ function joinPlan(base: Tree, child: Identity, hostAccountId: HostAccountId, bas
 }
 
 /** Assert that an account holds no slot and admits a free start. */
-async function expectFree(rig: Rig, hostAccountId: HostAccountId, pid: number): Promise<void> {
+async function expectFree(rig: Rig, hostAccountId: HostAccountId, pid: number, terminatedOpId?: NetworkOpId): Promise<void> {
   const { account: record } = await rig.registry.view(hostAccountId)
-  expect(record).toEqual({ hostAccountId, requiredGovernance: false, exceptions: [] })
+  const { terminated, ...rest } = record
+  expect(rest).toEqual({ hostAccountId, requiredGovernance: false, exceptions: [] })
+  expect(terminated?.opId).toBe(terminatedOpId)
   rig.live.add(pid)
   await expect(rig.registry.admitStart(hostAccountId, start('/home/agent/free', pid))).resolves.toEqual({ kind: 'free', launchId: launchIdOf(pid) })
 }
@@ -241,7 +243,7 @@ describe('a join enrolled against the real registry', () => {
     const plan = joinPlan(base, identity(), target, newRuleId())
     const result = await enrollJoin(rootOf(base.state, base.root), slotOf(rig, target), plan)
     expect(result).toMatchObject({ kind: 'refused', rejection: { reason: 'DENIED' }, released: true })
-    await expectFree(rig, target, 76)
+    await expectFree(rig, target, 76, plan.opId)
   })
 
   it('ends with the account free again on a stale revision too', async () => {
@@ -252,6 +254,6 @@ describe('a join enrolled against the real registry', () => {
     const plan: JoinPlan = { ...joinPlan(base, identity(), target), revision: 1 }
     const result = await enrollJoin(rootOf(base.state, base.root), slotOf(rig, target), plan)
     expect(result).toEqual({ kind: 'stale', observedRevision: 0 })
-    await expectFree(rig, target, 77)
+    await expectFree(rig, target, 77, plan.opId)
   })
 })

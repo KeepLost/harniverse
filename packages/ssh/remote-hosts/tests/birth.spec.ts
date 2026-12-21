@@ -12,17 +12,21 @@ import type { AuthorityStatus } from '@deepseek-ai/dsh-network-authority'
 import {
   applyNetworkCommand,
   commandDigest,
+  commandMessage,
   createNetwork,
   decisionMessage,
+  NetworkError,
   reservationMessage,
   revisionOf,
   signMessage,
   type HostReservation,
+  type Initiation,
   type JoinRequest,
   type NetworkEnvelope,
   type NetworkId,
   type NetworkNodeId,
   type NetworkOpId,
+  type NetworkOperation,
   type NetworkRuleId,
   type NetworkState,
   type ReserveRequest,
@@ -131,13 +135,24 @@ function selfOf(standing: Standing, root: Identity, node: Identity): NetworkNode
   return root.nodeId
 }
 
-/** What a test varies in one fake authority: its standing, the identity it reports when it is a node, and the root's control origin. */
+/**
+ * What a test varies in one fake authority: its standing, the identity it reports when it is a node, the root's
+ * control origin, and a log that cannot hold records.
+ */
 interface AuthorityInit {
   readonly standing?: Standing
   readonly node?: Identity
   readonly events?: string[]
   readonly controlOrigin?: string
+  /** `full` fails every entry record the way a full or damaged medium fails it. */
+  readonly log?: 'full'
 }
+
+/**
+ * One entry the authority was asked to record: the operation, the operation id the command will carry, and how the
+ * command entered this instance.
+ */
+type Recorded = readonly [operation: NetworkOperation, opId: NetworkOpId, initiation: Initiation]
 
 /** An authority over the pure reducer, on the surface `rootOf` reads and with a root port that answers as the real authority's does. */
 function fakeRoot(state: NetworkState, root: Identity, init: AuthorityInit = {}) {
@@ -145,6 +160,7 @@ function fakeRoot(state: NetworkState, root: Identity, init: AuthorityInit = {})
   const node = init.node ?? identity()
   const records = new Map<number, SignedDecision>()
   const envelopes: NetworkEnvelope[] = []
+  const recorded: Recorded[] = []
   const script: { beforeApply?: (envelope: NetworkEnvelope) => Promise<void> } = {}
   // The root's port: local commits at a root and the link at a node both reach the root's own verifier, which this is.
   const port: RootPort = {
@@ -174,8 +190,28 @@ function fakeRoot(state: NetworkState, root: Identity, init: AuthorityInit = {})
       }),
     }),
     rootPort: () => port,
+    recordEntry: async (operation, initiation, opId) => {
+      init.events?.push('record')
+      if (init.log === 'full') throw new NetworkError('ENTRY_LOG_UNAVAILABLE', 'the entry log medium is full')
+      recorded.push([operation, opId, initiation])
+    },
   }
-  return { authority, port, envelopes, records, script, state: () => state }
+  return { authority, port, envelopes, records, recorded, script, state: () => state }
+}
+
+/**
+ * The home's identity key with its signer observed until the next read: every message it signs reaches `signed`, and
+ * `events` learns of it, in the order of the birth.
+ */
+async function observeSigning(events: string[], signed: string[]): Promise<void> {
+  const { readIdentityKey: read } = await vi.importActual<typeof import('@deepseek-ai/dsh-peer-protocol')>('@deepseek-ai/dsh-peer-protocol')
+  vi.mocked(readIdentityKey).mockImplementationOnce(async (home) => {
+    const key = await read(home)
+    return key === undefined ? undefined : {
+      publicKey: key.publicKey,
+      sign: async (message: string) => { events.push('sign'); signed.push(message); return await key.sign(message) },
+    }
+  })
 }
 
 type HostStore = HostRegistryDependencies['store']
@@ -246,13 +282,14 @@ function hostSlot(registry: HostRegistry, events: string[]) {
 }
 
 /** A fixture whose local composition binds a fake authority over this home's identity and whose host answers `dsh host-slot`. */
-async function birth(init: { standing?: Standing; confined?: boolean; connect?: boolean; controlOrigin?: string } = {}) {
+async function birth(init: { standing?: Standing; confined?: boolean; connect?: boolean; controlOrigin?: string; log?: 'full' } = {}) {
   const root = identity()
   const admission = identity()
   const events: string[] = []
   const network = fakeRoot(networkOf(root, admission), root, {
     ...(init.standing === undefined ? {} : { standing: init.standing }),
     ...(init.controlOrigin === undefined ? {} : { controlOrigin: init.controlOrigin }),
+    ...(init.log === undefined ? {} : { log: init.log }),
     events,
   })
   const registry = hostService(admission, init)
@@ -341,14 +378,20 @@ describe('what createChild refuses before anything reaches the host', () => {
 })
 
 describe('a birth the authority drives through the carrier', () => {
-  it('reserves, commits against that reservation, and activates with the exact record, in that order', async () => {
+  it('records the entry, signs, reserves, commits against that reservation, and activates with the exact record, in that order', async () => {
     const { f, host, root, network, registry, slot, events, hosts } = await birth()
+    const signed: string[] = []
+    await observeSigning(events, signed)
     try {
       const input = request()
       const result = await hosts.createChild(host.id, input)
-      expect(events).toEqual(['slot:reserve', 'root:apply', 'slot:activate'])
+      // The home's entry log holds the birth before anything is signed for it or asked of the host: the exact operation
+      // the command carries, under the operation id it commits, for a local caller outside any agent run.
+      expect(events).toEqual(['record', 'sign', 'slot:reserve', 'root:apply', 'slot:activate'])
       const envelope = sole(network.envelopes)
       const opId = envelope.command.opId
+      expect(network.recorded).toEqual([[envelope.command.operation, opId, { entry: 'caller' }]])
+      expect(signed).toEqual([commandMessage(envelope.command)])
       expect(result.opId).toBe(opId)
       // The carrier ran the deployed `dsh` of the connected release under its verified Node, once per operation.
       const release = `${f.remote}/server/releases/${f.artifactDigest}`
@@ -425,7 +468,7 @@ describe('a birth the authority drives through the carrier', () => {
       const result = await (f.ctx.remoteHosts as RemoteHosts).createChild(host.id, input)
       expect(result).toMatchObject({ kind: 'born' })
       // The slot is taken, the command goes through the root port, and the slot is activated, in that order.
-      expect(events).toEqual(['slot:reserve', 'root:apply', 'slot:activate'])
+      expect(events).toEqual(['record', 'slot:reserve', 'root:apply', 'slot:activate'])
       const envelope = sole(network.envelopes)
       // The parent is this node under its own key; the network facts, the root's pinned key among them, come from the
       // authority's view.
@@ -467,8 +510,28 @@ describe('a birth the authority drives through the carrier', () => {
       expect(command.initiation).toEqual(initiation)
       expect(command.expectedRevision).toBe(0)
       expect(command.operation).toMatchObject({ parentDeath: 'cascade' })
+      // Whether the entry needs a record is the authority's judgment: it is handed the initiation the command carries.
+      expect(network.recorded).toEqual([[command.operation, result.opId, initiation]])
     } finally { await f.cleanup() }
   }, 60_000)
+
+  it('refuses the birth before the host is asked anything when the authority cannot record its entry, and signs nothing', async () => {
+    const { f, host, network, registry, events, slot, hosts } = await birth({ log: 'full' })
+    const signed: string[] = []
+    await observeSigning(events, signed)
+    try {
+      await expect(hosts.createChild(host.id, request()))
+        .rejects.toMatchObject({ name: 'RemoteHostsError', reason: 'ENTRY_LOG_UNAVAILABLE' })
+      // The refusal is the record's own, under the authority's reason: no signature, no carrier command, no reservation,
+      // and nothing reaches the root.
+      expect(events).toEqual(['record'])
+      expect(signed).toEqual([])
+      expect(slot.calls).toEqual([])
+      expect(slotCommands(f)).toEqual([])
+      expect(network.envelopes).toEqual([])
+      expect((await registry.view(ACCOUNT)).reservations).toEqual([])
+    } finally { await f.cleanup() }
+  }, 30_000)
 
   it('seals the operation at the root and aborts the reservation through the carrier when the root refuses the birth', async () => {
     const { f, host, network, registry, slot, events, hosts } = await birth()
@@ -477,7 +540,7 @@ describe('a birth the authority drives through the carrier', () => {
       const result = await hosts.createChild(host.id, request({ basis: brandString<NetworkRuleId>(randomUUID()) }))
       const [birth, seal] = network.envelopes
       expect(result).toMatchObject({ kind: 'refused', rejection: { reason: 'DENIED', opId: birth?.command.opId }, sealed: true })
-      expect(events).toEqual(['slot:reserve', 'root:apply', 'root:apply', 'slot:abort'])
+      expect(events).toEqual(['record', 'slot:reserve', 'root:apply', 'root:apply', 'slot:abort'])
       expect(seal?.command.operation).toEqual({ type: 'op.abort', reason: 'the root refused this operation: DENIED' })
       expect(sole(slot.calls.filter(call => call.operation === 'abort')).document).toEqual(birth?.reservation)
       expect(network.state().decisions.map(decision => decision.operation)).toEqual(['op.abort'])
@@ -493,7 +556,7 @@ describe('a birth the authority drives through the carrier', () => {
       // The reservation is aborted while the root decides, so the slot can no longer be activated.
       network.script.beforeApply = async () => { await registry.abortReservation(sole(slot.answers)) }
       const result = await hosts.createChild(host.id, request())
-      expect(events).toEqual(['slot:reserve', 'root:apply', 'slot:activate'])
+      expect(events).toEqual(['record', 'slot:reserve', 'root:apply', 'slot:activate'])
       expect(result).toMatchObject({
         kind: 'committed', record: network.records.get(1),
         refusal: { reason: 'RESERVATION_ABORTED', detail: 'the reservation is no longer pending', retry: 'never' },
@@ -512,7 +575,7 @@ describe('a birth the authority drives through the carrier', () => {
       expect(failure).toBeInstanceOf(RemoteHostRefused)
       expect(failure).toMatchObject({ reason: 'HOST_REFUSED', rejection: { reason: 'HOST_NOT_ENFORCED', retry: 'never' } })
       // Nothing was submitted to the root.
-      expect(events).toEqual(['slot:reserve'])
+      expect(events).toEqual(['record', 'slot:reserve'])
       expect(network.envelopes).toEqual([])
     } finally { await f.cleanup() }
   }, 60_000)
@@ -522,7 +585,7 @@ describe('a birth the authority drives through the carrier', () => {
     try {
       slot.hooks.before = async () => { throw new Error('transport lost mid-command') }
       await expect(hosts.createChild(host.id, request())).rejects.toThrow('OPERATION_FAILED')
-      expect(events).toEqual(['slot:reserve'])
+      expect(events).toEqual(['record', 'slot:reserve'])
       expect(network.envelopes).toEqual([])
     } finally { await f.cleanup() }
   }, 60_000)

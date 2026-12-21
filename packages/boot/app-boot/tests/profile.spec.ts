@@ -202,6 +202,7 @@ describe('loadProfile', () => {
     // @deepseek-ai/* through tsconfig paths regardless of the staged anchor.
     expect(PROFILE_TEMPLATES.web).toContain('@deepseek-ai/dsh-base')
     expect(PROFILE_TEMPLATES.auth).toEqual(['@deepseek-ai/dsh-auth-app'])
+    expect(PROFILE_TEMPLATES.network).toEqual(['@deepseek-ai/dsh-network-app'])
     try {
       loadProfile('t', 'web', anchor, home)
     } catch {

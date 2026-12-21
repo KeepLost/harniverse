@@ -118,6 +118,7 @@ export function refuseData(
 ): NetworkRejection | undefined {
   const networkId = state.network.networkId
   const resourceDigest = resourceDigestOf(input.resource)
+  if (state.successor !== undefined) return refused('NETWORK_FROZEN', 'this network is handed over to another; it issues no business permit')
   if (!admissionPathOpen(state, executorId)) return refused('DENIED', 'the execution node is not live on an open path')
   // Two registered nodes do business only over a link both consented to at the root.
   if (input.action === 'peer.use' && nodeOf(state, input.actorId) !== undefined && nodeOf(state, executorId) !== undefined

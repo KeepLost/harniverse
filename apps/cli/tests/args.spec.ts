@@ -101,6 +101,17 @@ describe('parseDshArgs', () => {
       .toEqual({ mode: 'profile', profile: 'chat', patches: [], args: ['--help'] })
   })
 
+  it('routes the network alias without interpreting the app grammar', () => {
+    expect(parse(['network']))
+      .toEqual({ mode: 'profile', profile: 'network', patches: [], args: [] })
+    expect(parse(['network', 'create', '--control-origin', 'https://root.example:8443', '--host', 'uid:1000=KEY']))
+      .toEqual({ mode: 'profile', profile: 'network', patches: [], args: ['create', '--control-origin', 'https://root.example:8443', '--host', 'uid:1000=KEY'] })
+    expect(parse(['network', 'hand-over', 'id', 'id', 'key', '--ttl-ms', '5000']))
+      .toEqual({ mode: 'profile', profile: 'network', patches: [], args: ['hand-over', 'id', 'id', 'key', '--ttl-ms', '5000'] })
+    expect(parse(['network', '-h']))
+      .toEqual({ mode: 'profile', profile: 'network', patches: [], args: ['-h'] })
+  })
+
   it('routes profile and web config dumps', () => {
     expect(parse(['--profile', 'web', '--dump-config']))
       .toEqual({ mode: 'dump-config', profile: 'web', defaultOnly: false, patches: [] })
@@ -163,6 +174,7 @@ describe('parseDshArgs', () => {
     expect(exitCode(['--profile', 'x', 'plugin', 'add', 'y'])).toBe(1)
     expect(exitCode(['--profile', 'x', 'auth', 'grant', 'list'])).toBe(1)
     expect(exitCode(['--profile', 'x', 'chat', 'status'])).toBe(1)
+    expect(exitCode(['--profile', 'x', 'network', 'status'])).toBe(1)
   })
 
   it('keeps its own help for an invocation with no app to hand it to', () => {

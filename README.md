@@ -242,6 +242,7 @@ The startup line shows the effective `hosts` and explicit `origins`. A rejected 
 ## Troubleshooting
 
 - **`pnpm install` reports an engine mismatch** — use Node.js 22.19.x or 24 and newer.
+- **`pnpm run build` fails with `Cannot find native binding`** — the optional platform package the message names did not install, because `pnpm install` skips an optional dependency it cannot fetch. Check that `pnpm --version` matches `packageManager`, then run `pnpm install` again against a registry that serves that package.
 - **Startup reports that the frontend dist is missing** — run `pnpm run build` from the repository root.
 - **`dsh: command not found`** — this source workflow uses `pnpm dsh`, not a globally installed executable.
 - **The auth command cannot find the request** — run both terminals as the same user with the same `DSH_HOME`, then use `pnpm dsh auth device list`.

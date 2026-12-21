@@ -25,6 +25,8 @@ const REQUESTS = {
   'prepare-join': { placeholder: { instanceId: 'i' }, expectedLaunches: ['launch'], freeExceptions: [], opId: 'op' },
   'confirm-join': { decision },
   release: { decision },
+  rebind: { decision, successor: { networkId: 'net', rootId: 'r', rootKey: 'k', parentId: 'p', parentKey: 'pk' }, proof: decision },
+  custody: { rootKey: 'key', decision },
 } satisfies Record<HostSlot, object>
 
 const roots: string[] = []
@@ -128,6 +130,8 @@ describe('the operation a subcommand performs', () => {
       'prepare-join': 'host.prepareJoin',
       'confirm-join': 'host.confirmJoin',
       release: 'host.release',
+      rebind: 'host.rebind',
+      custody: 'host.custody',
     })
     for (const operation of HOST_SLOT_OPERATIONS) {
       const host = fakeHost()
@@ -147,6 +151,8 @@ describe('the operation a subcommand performs', () => {
       'prepare-join': { document: joinRequest, params: joinRequest },
       'confirm-join': { document: { decision }, params: { decision } },
       release: { document: { decision }, params: { account: 'uid:4242', decision } },
+      rebind: { document: { decision, successor: { networkId: 'net' }, proof: decision, stray: 'dropped' }, params: { decision, successor: { networkId: 'net' }, proof: decision } },
+      custody: { document: { rootKey: 'key', decision }, params: { rootKey: 'key', decision } },
     }
     for (const operation of HOST_SLOT_OPERATIONS) {
       const host = fakeHost()
@@ -232,6 +238,11 @@ describe('the request on stdin', () => {
     ['prepare-join', 'opId', { placeholder: {}, expectedLaunches: [], freeExceptions: [] }],
     ['confirm-join', 'decision', {}],
     ['release', 'decision', {}],
+    ['rebind', 'decision', { successor: {}, proof: decision }],
+    ['rebind', 'successor', { decision, proof: decision }],
+    ['rebind', 'proof', { decision, successor: {} }],
+    ['custody', 'rootKey', { decision }],
+    ['custody', 'decision', { rootKey: 'key' }],
   ] as const)('refuses a %s request without %s', async (operation, field, document) => {
     const connect = vi.fn<HostSlotConnect>()
     const result = await run(operation, stdinOf(JSON.stringify(document)), connect)
@@ -250,6 +261,10 @@ describe('the request on stdin', () => {
     ['prepare-join', 'freeExceptions', 'array', { placeholder: {}, expectedLaunches: [], freeExceptions: {}, opId: 'op' }],
     ['prepare-join', 'opId', 'string', { placeholder: {}, expectedLaunches: [], freeExceptions: [], opId: 7 }],
     ['release', 'account', 'string', { account: 7, decision }],
+    ['rebind', 'successor', 'object', { decision, successor: 'elsewhere', proof: decision }],
+    ['rebind', 'proof', 'object', { decision, successor: {}, proof: 'sig' }],
+    ['custody', 'rootKey', 'string', { rootKey: 7, decision }],
+    ['custody', 'decision', 'object', { rootKey: 'key', decision: 'sig' }],
   ] as const)('refuses a %s request whose %s is not a JSON %s', async (operation, field, kind, document) => {
     const connect = vi.fn<HostSlotConnect>()
     const result = await run(operation, stdinOf(JSON.stringify(document)), connect)

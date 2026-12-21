@@ -14,7 +14,7 @@ The `dsh` command is the product launcher for profiles: ordered stacks of plugin
 | `dsh plugin --profile <name> <pnpm args>` | Manage a profile's plugins by forwarding to pnpm in the profile directory. |
 | `dsh host-slot <operation>` | Perform one host account admission call for the account the command runs under; the request is one JSON document on stdin. |
 
-The invoking directory is the default workspace root. The `web`, `headless`, `auth`, `chat`, and `peer` profiles auto-initialize on first use from shipped templates; any other profile must be created through `dsh plugin`.
+The invoking directory is the default workspace root. The `web`, `headless`, `auth`, `chat`, `peer`, and `network` profiles auto-initialize on first use from shipped templates; any other profile must be created through `dsh plugin`.
 
 ## App arguments
 
@@ -58,6 +58,8 @@ The host admission service holds each OS account's governed slot, and its socket
 | `prepare-join` | `host.prepareJoin` | `{ "placeholder": <slot>, "expectedLaunches": [...], "freeExceptions": [...], "opId": <operation id> }` |
 | `confirm-join` | `host.confirmJoin` | `{ "decision": <signed decision> }` |
 | `release` | `host.release` | `{ "account": "uid:<n>", "decision": <signed decision> }`; `account` defaults to the account the command runs under |
+| `rebind` | `host.rebind` | `{ "decision": <the old domain's record that moved the members>, "successor": { "networkId", "rootId", "rootKey", "parentId", "parentKey" }, "proof": <the new root's signed record> }` |
+| `custody` | `host.custody` | `{ "rootKey": <the root's pinned public key>, "decision": <the root's own signed destruction record> }` |
 
 The command sends each host method exactly the fields the table names and nothing else from the document.
 

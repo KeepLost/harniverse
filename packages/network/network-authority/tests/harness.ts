@@ -93,6 +93,8 @@ export interface BootOptions {
   readonly serving?: 'authenticated' | 'bypass'
   /** Configuration of the connection row of the serving stack, such as the authorities its trust fence admits. */
   readonly connection?: Record<string, unknown>
+  /** Port the web server listens on; zero, the default, requests an OS-assigned port. */
+  readonly webPort?: number
   /** Further YAML rows appended after the authority row and the modules they import. */
   readonly extra?: { readonly rows: readonly string[]; readonly modules: Record<string, unknown> }
 }
@@ -123,7 +125,7 @@ export async function boot(home: string, options: BootOptions = {}): Promise<Con
     ...options.unconfigured === true ? [] : Object.entries({ dshHome: home, ...options.authority }).map(([key, value]) => `    ${key}: ${JSON.stringify(value)}`),
     ...(options.serving === undefined ? [] : [
       `- { id: authentication, name: authentication, config: ${flow({ dshHome: home, watch: false, ...(options.serving === 'bypass' ? { mode: 'bypass' } : {}) })} }`,
-      '- { id: webserver, name: webserver, inject: [authentication], config: { host: 127.0.0.1, port: 0 } }',
+      `- { id: webserver, name: webserver, inject: [authentication], config: { host: 127.0.0.1, port: ${String(options.webPort ?? 0)} } }`,
       '- { id: typert, name: typert }',
       '- { id: gateway, name: gateway }',
       `- { id: connection, name: connection${options.connection === undefined ? '' : `, config: ${flow(options.connection)}`} }`,

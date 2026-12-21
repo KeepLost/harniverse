@@ -24,8 +24,12 @@ import {
   type NetworkState,
   type ReservationTicket,
   type SignedDecision,
+  type SubtreeSplit,
 } from '@deepseek-ai/dsh-network-governance'
-import { BIRTH_ACCOUNT, admissionHost, birth, command, identity, network as rootNetwork, newOpId, signed, withHost, type Identity } from '../../network-governance/tests/harness.ts'
+import {
+  BIRTH_ACCOUNT, admissionHost, birth, command, create, detach, identity, issue, join as joinOperation, network as rootNetwork, newOpId,
+  perform, signed, withHost, type Identity,
+} from '../../network-governance/tests/harness.ts'
 import { fileHostStore, type HostStore } from '../src/state.ts'
 import { CHALLENGE_TTL_MS, HostRegistry, type HostRegistryDependencies } from '../src/registry.ts'
 import type { FreeInstance, Placeholder, ProcessGeneration, ReserveRequest, StartRequest } from '../src/types.ts'
@@ -240,4 +244,50 @@ export async function reservedBirth(
 /** The root's signed decision committing a birth against the ticket the host issued for it. */
 export function commitBirth(birth: ReservedBirth, now: number = NOW): SignedDecision {
   return commit(birth.state, birth.root, birth.value, birth.ticket, now).decision
+}
+
+/** A subtree a detach cut loose, and what its members' host slots move on. */
+export interface Cut {
+  /** The root of the network the subtree was cut from. */
+  readonly root: Identity
+  /** The surviving parent that became the root of a network of its own. */
+  readonly a: Identity
+  /** The member that moved with its parent. */
+  readonly c: Identity
+  /** The old tree as it stood before the detach. */
+  readonly state: NetworkState
+  /** The old root's signed detach decision, carrying the split. */
+  readonly ended: SignedDecision
+  /** The network the split created, as the detach derived it. */
+  readonly split: SubtreeSplit
+  /** The new network after its first command. */
+  readonly genesis: NetworkState
+  /** The new root's signed adoption of the subtree. */
+  readonly adopted: SignedDecision
+}
+
+/**
+ * R → A → C, with A detached: A becomes the root of a network of its own, C moves with it, and A adopts it there
+ * as that network's first command.
+ */
+export function cut(): Cut {
+  const root = identity()
+  const a = identity()
+  const c = identity()
+  const base = rootNetwork(root)
+  const joinedA = perform(base, root, joinOperation(base, root, root, a))
+  const granted = issue(joinedA.state, root, a.nodeId, { actions: ['child.create'], targets: [{ kind: 'node', id: a.nodeId }] })
+  const underA = create(granted.state, a, c, { basis: granted.ruleId })
+  const ended = commit(underA.state, root, command(underA.state, root, detach(joinedA.operation.edgeId))).decision
+  const { delta } = ended.decision
+  if (delta.kind !== 'edge.ended' || delta.splits === undefined) throw new Error('the detach carried no split')
+  const [split] = delta.splits
+  if (split === undefined) throw new Error('the detach carried no split')
+  const seed = createNetwork({
+    networkId: split.networkId, rootId: a.nodeId, rootKey: a.publicKey, hostAccountId: BIRTH_ACCOUNT, hosts: split.hosts,
+  })
+  const genesis = commit(seed, a, command(seed, a, {
+    type: 'subtree.adopt', record: ended, predecessor: { networkId: underA.state.network.networkId, rootId: root.nodeId, rootKey: root.publicKey },
+  }))
+  return { root, a, c, state: underA.state, ended, split, genesis: genesis.state, adopted: genesis.decision }
 }

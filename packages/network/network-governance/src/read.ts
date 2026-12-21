@@ -69,9 +69,18 @@ export function decisionVisibleTo(state: NetworkState, domain: ReadDomain, decis
     // A peer link reaches its endpoints and whoever may read both of them.
     case 'peerLink.opened':
     case 'peerLink.closed': return domain.members.has(delta.link.left) || domain.members.has(delta.link.right)
-    // A binding or a sealed operation id reaches its recipients only.
+    // A binding, a sealed operation id, and the phases of a merge reach their recipients only.
     case 'host.bound':
-    case 'op.aborted': return false
+    case 'op.aborted':
+    case 'subtree.frozen':
+    case 'subtree.succeeded':
+    case 'subtree.restored': return false
+    // An address is a routing clue the whole network reads, so endpoints dial one another directly; a private queue
+    // stays inside its broker's domain.
+    case 'endpoint.registered':
+    case 'endpoint.released': return true
+    case 'queue.registered':
+    case 'queue.closed': return domain.members.has(delta.registration.brokerId)
     default: {
       return delta.nodes.some(node => domain.members.has(node.nodeId))
         || delta.edges.some(edge => domain.members.has(edge.parentId) || domain.members.has(edge.childId))
@@ -147,6 +156,9 @@ export function topologyView(state: NetworkState, viewerId: NetworkNodeId, read:
     // A viewer always sees its own links; any other link only when both endpoints are readable.
     peerLinks: view.peerLinks.filter(link => link.left === viewerId || link.right === viewerId
       || (members.has(link.left) && members.has(link.right))),
+    // Addresses and queues are routing clues every node may read; a released address and a closed queue drop out.
+    endpoints: view.endpoints.filter(endpoint => endpoint.releasedRevision === undefined),
+    registrations: view.registrations.filter(registration => registration.closedRevision === undefined),
   }
 }
 
@@ -155,7 +167,8 @@ export const READ_PROOF_SKEW_MS = 90_000
 
 /**
  * Verify one read request's proof and name its viewer.
- * The proof must come from a registered live node's pinned key, cover this exact request, and lie inside the skew window.
+ * The proof must come from a registered node's pinned key, cover this exact request, and lie inside the skew window.
+ * A tombstone reads too: a destroyed node learns of its own destruction through the same channel and acts on it at home.
  * @param state - the committed state the viewer is registered in.
  * @param value - the untrusted proof.
  * @param method - the Remote method name the proof must cover.
@@ -173,7 +186,7 @@ export function verifyReadProof(state: NetworkState, value: unknown, method: str
     throw new NetworkError('INVALID_PROOF', 'the read proof is malformed')
   }
   const viewer = nodeOf(state, proof.viewerId)
-  if (viewer === undefined || viewer.life !== 'live' || Math.abs(now - proof.timestamp) > READ_PROOF_SKEW_MS
+  if (viewer === undefined || Math.abs(now - proof.timestamp) > READ_PROOF_SKEW_MS
     || !verifyPeerSignature(
       viewer.identityKey, readRequestMessage(proof.viewerId, method, params, proof.timestamp, proof.nonce), proof.signature,
     )) {

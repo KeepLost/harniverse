@@ -1,5 +1,16 @@
 /** Projection upserts shared by the command reducer and the decision fold; every projection derives from the records alone. */
-import type { Admission, DecisionDelta, HostBinding, NetworkNode, NetworkPeerLink, NetworkRule, ParentEdge, NetworkState } from './types.ts'
+import type {
+  Admission,
+  DecisionDelta,
+  HostBinding,
+  NetworkEndpoint,
+  NetworkNode,
+  NetworkPeerLink,
+  NetworkQueueRegistration,
+  NetworkRule,
+  NetworkState,
+  ParentEdge,
+} from './types.ts'
 
 /** Replace the record `same` accepts, or append; the input is never mutated. */
 function upsert<T>(items: readonly T[], item: T, same: (item: T) => boolean): readonly T[] {
@@ -30,6 +41,23 @@ export function withPeerLink(state: NetworkState, link: NetworkPeerLink): Networ
   return { ...state, peerLinks: upsert(state.peerLinks, link, candidate => candidate.linkId === link.linkId) }
 }
 
+export function withEndpoint(state: NetworkState, endpoint: NetworkEndpoint): NetworkState {
+  return { ...state, endpoints: upsert(state.endpoints, endpoint, candidate => candidate.endpointId === endpoint.endpointId) }
+}
+
+export function withRegistration(state: NetworkState, registration: NetworkQueueRegistration): NetworkState {
+  return {
+    ...state,
+    registrations: upsert(state.registrations, registration, candidate => candidate.networkId === registration.networkId
+      && candidate.brokerId === registration.brokerId && candidate.queueId === registration.queueId),
+  }
+}
+
+/** The state without its successor: a network that took a cancelled merge back signs for itself again. */
+export function releasedOfSuccessor(state: NetworkState): NetworkState {
+  return Object.fromEntries(Object.entries(state).filter(([key]) => key !== 'successor')) as NetworkState
+}
+
 export function closed(admission: Admission, revision: number): Admission {
   return { ...admission, closedRevision: revision }
 }
@@ -53,10 +81,27 @@ export function projectDelta(state: NetworkState, delta: DecisionDelta): Network
     case 'peerLink.opened':
     case 'peerLink.closed': return withPeerLink(state, delta.link)
     case 'op.aborted': return state
-    default: {
-      const nodes = delta.nodes.reduce((current, node) => withNode(current, node), state)
-      const edges = delta.edges.reduce((current, edge) => withEdge(current, edge), nodes)
-      return delta.admissions.reduce((current, admission) => withAdmission(current, admission), edges)
-    }
+    case 'endpoint.registered':
+    case 'endpoint.released': return withEndpoint(state, delta.endpoint)
+    case 'queue.registered':
+    case 'queue.closed': return withRegistration(state, delta.registration)
+    case 'subtree.frozen':
+    case 'subtree.succeeded': return { ...state, successor: delta.successor }
+    case 'subtree.restored': return releasedOfSuccessor(state)
+    case 'subtree.joined': return withTree(withAdmission(withEdge(state, delta.edge), delta.admission), delta.nodes, delta.edges, delta.admissions)
+    case 'subtree.adopted': return withTree(state, delta.nodes, delta.edges, delta.admissions)
+    default: return withTree(state, delta.nodes, delta.edges, delta.admissions)
   }
+}
+
+/**
+ * Project one carried tree: its nodes, then its edges, then the admissions that open them.
+ * A merge or a split registers its members in this order, so the fold and the reducer agree.
+ */
+export function withTree(
+  state: NetworkState, nodes: readonly NetworkNode[], edges: readonly ParentEdge[], admissions: readonly Admission[],
+): NetworkState {
+  const withNodes = nodes.reduce((current, node) => withNode(current, node), state)
+  const withEdges = edges.reduce((current, edge) => withEdge(current, edge), withNodes)
+  return admissions.reduce((current, admission) => withAdmission(current, admission), withEdges)
 }

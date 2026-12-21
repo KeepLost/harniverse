@@ -9,6 +9,7 @@ import * as StorageJson from '@deepseek-ai/dsh-storage-json'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import QueueService from '../src/index.ts'
+import { declaredNetworkProvenance, NETWORK_PROVENANCE_HEADER, networkProvenanceOf } from '../src/envelope.ts'
 import type { QueueSubscriptionInfo } from '../src/types.ts'
 
 /** One scripted agent the fan-out can deliver to. */
@@ -526,6 +527,66 @@ describe('QueueService cold resume', () => {
     h.archived.push('s1')
     await h.service.sweep()
     expect(h.service.subscriptions(null, 's1')).toHaveLength(1)
+    await h.ctx.fiber.dispose()
+  })
+})
+
+/** One network message as a publisher declares it. */
+const NETWORK = { sender: 'node-a', queueRef: { networkId: 'net-1', brokerId: 'root-1', queueId: 'orders' }, messageId: 'm1' }
+
+describe('a network message delivered through the queue', () => {
+  it('carries the provenance its publisher declared on the source of the user message the session receives', async () => {
+    const h = await mounted()
+    const agent = seedAgent(h, 's1')
+    await h.service.topicCreate('network:root-1:orders', null)
+    await h.service.subscribe('s1', 'network:root-1:orders')
+    const published = await h.service.publish('network:root-1:orders', { text: 'hello' }, { [NETWORK_PROVENANCE_HEADER]: JSON.stringify(NETWORK) }, null, 'network-queue')
+    expect(agent.followup).toHaveLength(1)
+    const source = agent.followup[0]?.source
+    expect(source).toEqual({
+      kind: 'plugin', plugin: 'queue', topic: 'network:root-1:orders', offset: 0, publishedAt: published.publishedAt, expiresAt: published.expiresAt, network: NETWORK,
+    })
+    expect(networkProvenanceOf(source as UserMessage['source'])).toEqual(NETWORK)
+    // A message published on its publisher's own behalf delivers as before.
+    const plain = await h.service.publish('network:root-1:orders', { text: 'plain' }, {}, null, 'panel')
+    const plainSource = agent.followup[1]?.source
+    expect(plainSource).toEqual({
+      kind: 'plugin', plugin: 'queue', topic: 'network:root-1:orders', offset: 1, publishedAt: plain.publishedAt, expiresAt: plain.expiresAt,
+    })
+    expect(networkProvenanceOf(plainSource as UserMessage['source'])).toBeUndefined()
+    await h.ctx.fiber.dispose()
+  })
+
+  it('delivers a message whose declaration is no provenance as a plain message', async () => {
+    const h = await mounted()
+    const agent = seedAgent(h, 's1')
+    await h.service.topicCreate('orders', null)
+    await h.service.subscribe('s1', 'orders')
+    const ref = NETWORK.queueRef
+    const notProvenance = [
+      'not json', 'null', '[]', '5', '{}',
+      JSON.stringify({ sender: 'node-a', messageId: 'm1' }),
+      JSON.stringify({ sender: 'node-a', messageId: 'm1', queueRef: null }),
+      JSON.stringify({ sender: 'node-a', messageId: 'm1', queueRef: [] }),
+      JSON.stringify({ sender: 'node-a', messageId: 'm1', queueRef: {} }),
+      JSON.stringify({ sender: 'node-a', messageId: 'm1', queueRef: { networkId: 'net-1' } }),
+      JSON.stringify({ sender: 'node-a', messageId: 'm1', queueRef: { networkId: 'net-1', brokerId: 'root-1' } }),
+      JSON.stringify({ sender: 'node-a', messageId: 'm1', queueRef: { ...ref, queueId: 5 } }),
+      JSON.stringify({ sender: 7, messageId: 'm1', queueRef: ref }),
+      JSON.stringify({ sender: 'node-a', messageId: '', queueRef: ref }),
+    ]
+    for (const declared of notProvenance) {
+      expect(declaredNetworkProvenance({ [NETWORK_PROVENANCE_HEADER]: declared })).toBeUndefined()
+      await h.service.publish('orders', { declared }, { [NETWORK_PROVENANCE_HEADER]: declared }, null, 'panel')
+    }
+    expect(declaredNetworkProvenance({})).toBeUndefined()
+    expect(agent.followup.map(message => 'network' in message.source)).toEqual(new Array(notProvenance.length).fill(false))
+    // A source of another producer, and a queue source whose provenance does not read back, name no network message.
+    expect(networkProvenanceOf({ kind: 'plugin', plugin: 'other' })).toBeUndefined()
+    expect(networkProvenanceOf({ kind: 'user' })).toBeUndefined()
+    // The generic plugin source types no such field; a queue delivery's own facts ride beside it.
+    const unreadable = { kind: 'plugin', plugin: 'queue', network: { sender: 'node-a' } } as unknown as UserMessage['source']
+    expect(networkProvenanceOf(unreadable)).toBeUndefined()
     await h.ctx.fiber.dispose()
   })
 })

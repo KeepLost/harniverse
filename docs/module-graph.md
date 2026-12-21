@@ -154,6 +154,7 @@ flowchart TD
     pkg_base["base"]
     pkg_chat_app["chat-app"]
     pkg_headless["headless"]
+    pkg_network_app["network-app"]
     pkg_peer_app["peer-app"]
     pkg_web_app["web-app"]
   end
@@ -344,6 +345,11 @@ flowchart TD
     pkg_network_gate["network-gate"]
     pkg_network_governance["network-governance"]
     pkg_network_host_admission["network-host-admission"]
+    pkg_network_queue["network-queue"]
+    pkg_network_transfer["network-transfer"]
+    pkg_tool_network["tool-network"]
+    pkg_tool_network_queue["tool-network-queue"]
+    pkg_tool_network_transfer["tool-network-transfer"]
   end
   subgraph group_peer["packages/peer"]
     pkg_peer_client["peer-client"]
@@ -512,6 +518,7 @@ flowchart TD
   pkg_auth_app --> pkg_invariants
   pkg_base --> pkg_invariants
   pkg_chat_app --> pkg_invariants
+  pkg_network_app --> pkg_invariants
   pkg_peer_app --> pkg_invariants
   pkg_chat_adapter --> pkg_invariants
   pkg_client_authentication --> pkg_invariants
@@ -1486,6 +1493,14 @@ flowchart TD
   pkg_governor --> pkg_subprocess
   pkg_governor --> pkg_tools
   pkg_governor --> pkg_typert_protocol
+  pkg_tool_network_queue --> pkg_invariants
+  pkg_tool_network_queue --> pkg_llm
+  pkg_tool_network_queue --> pkg_system_prompt
+  pkg_tool_network_queue --> pkg_tools
+  pkg_tool_network_transfer --> pkg_invariants
+  pkg_tool_network_transfer --> pkg_llm
+  pkg_tool_network_transfer --> pkg_system_prompt
+  pkg_tool_network_transfer --> pkg_tools
   pkg_queue --> pkg_agent
   pkg_queue --> pkg_invariants
   pkg_queue --> pkg_llm
@@ -1879,6 +1894,28 @@ flowchart TD
   pkg_network_host_admission --> pkg_network_authority
   pkg_network_host_admission --> pkg_network_governance
   pkg_network_host_admission --> pkg_peer_protocol
+  pkg_network_queue --> pkg_brand
+  pkg_network_queue --> pkg_invariants
+  pkg_network_queue --> pkg_network_authority
+  pkg_network_queue --> pkg_network_governance
+  pkg_network_queue --> pkg_queue
+  pkg_network_queue --> pkg_storage_domain
+  pkg_network_queue --> pkg_typert_protocol
+  pkg_network_transfer --> pkg_atomic_write
+  pkg_network_transfer --> pkg_brand
+  pkg_network_transfer --> pkg_home_paths
+  pkg_network_transfer --> pkg_host_webserver
+  pkg_network_transfer --> pkg_invariants
+  pkg_network_transfer --> pkg_network_authority
+  pkg_network_transfer --> pkg_network_governance
+  pkg_network_transfer --> pkg_peer_protocol
+  pkg_network_transfer --> pkg_storage_domain
+  pkg_network_transfer --> pkg_typert_protocol
+  pkg_tool_network --> pkg_invariants
+  pkg_tool_network --> pkg_llm
+  pkg_tool_network --> pkg_network_authority
+  pkg_tool_network --> pkg_system_prompt
+  pkg_tool_network --> pkg_tools
   pkg_remote_hosts --> pkg_brand
   pkg_remote_hosts --> pkg_credentials
   pkg_remote_hosts --> pkg_home_paths
@@ -2487,6 +2524,7 @@ flowchart TD
 | [`auth-app`](../packages/bundle/auth-app) | `bundle` | [`invariants`](../packages/runtime-diagnostics/invariants) |
 | [`base`](../packages/bundle/base) | `bundle` | [`invariants`](../packages/runtime-diagnostics/invariants) |
 | [`chat-app`](../packages/bundle/chat-app) | `bundle` | [`invariants`](../packages/runtime-diagnostics/invariants) |
+| [`network-app`](../packages/bundle/network-app) | `bundle` | [`invariants`](../packages/runtime-diagnostics/invariants) |
 | [`peer-app`](../packages/bundle/peer-app) | `bundle` | [`invariants`](../packages/runtime-diagnostics/invariants) |
 | [`chat-adapter`](../packages/chat/chat-adapter) | `chat` | [`invariants`](../packages/runtime-diagnostics/invariants) |
 | [`client-authentication`](../packages/client/authentication) | `client` | [`invariants`](../packages/runtime-diagnostics/invariants) |
@@ -2708,6 +2746,8 @@ flowchart TD
 | [`tool-lsp`](../packages/lsp/tool-lsp) | `lsp` | [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`lsp`](../packages/lsp/lsp), [`system-prompt`](../packages/core/system-prompt), [`timeout`](../packages/util/timeout), [`tools`](../packages/core/tools), [`working-directory`](../packages/session/working-directory) |
 | [`mcp-resources`](../packages/mcp/mcp-resources) | `mcp` | [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`scope`](../packages/core/scope), [`system-prompt`](../packages/core/system-prompt), [`tools`](../packages/core/tools) |
 | [`governor`](../packages/monitor/governor) | `monitor` | [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`settings`](../packages/settings/settings), [`storage-domain`](../packages/storage/storage-domain), [`subprocess`](../packages/subprocess/subprocess), [`tools`](../packages/core/tools), [`typert-protocol`](../packages/typert/protocol) |
+| [`tool-network-queue`](../packages/network/tool-network-queue) | `network` | [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`system-prompt`](../packages/core/system-prompt), [`tools`](../packages/core/tools) |
+| [`tool-network-transfer`](../packages/network/tool-network-transfer) | `network` | [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`system-prompt`](../packages/core/system-prompt), [`tools`](../packages/core/tools) |
 | [`queue`](../packages/queue/queue) | `queue` | [`agent`](../packages/core/agent), [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`storage-domain`](../packages/storage/storage-domain), [`tools`](../packages/core/tools), [`typert-protocol`](../packages/typert/protocol), [`workspace`](../packages/workspace/workspace) |
 | [`tool-scheduler`](../packages/schedule/tool-scheduler) | `schedule` | [`invariants`](../packages/runtime-diagnostics/invariants), [`scheduler`](../packages/schedule/scheduler), [`tools`](../packages/core/tools) |
 | [`session-checkpoint-policy`](../packages/session/session-checkpoint-policy) | `session` | [`agent`](../packages/core/agent), [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`session-persistence`](../packages/session/session-persistence), [`tools`](../packages/core/tools) |
@@ -2760,6 +2800,9 @@ flowchart TD
 | [`chat-bridge`](../packages/chat/chat-bridge) | `chat` | [`chat-adapter`](../packages/chat/chat-adapter), [`chat-harniverse-client`](../packages/chat/chat-harniverse-client), [`home-paths`](../packages/util/home-paths), [`invariants`](../packages/runtime-diagnostics/invariants), [`storage-domain`](../packages/storage/storage-domain) |
 | [`network-gate`](../packages/network/network-gate) | `network` | [`api-gateway`](../packages/api/gateway), [`home-paths`](../packages/util/home-paths), [`http-proxy`](../packages/util/http-proxy), [`invariants`](../packages/runtime-diagnostics/invariants), [`network-authority`](../packages/network/network-authority), [`network-governance`](../packages/network/network-governance), [`peer-client`](../packages/peer/peer-client), [`peer-host`](../packages/peer/peer-host), [`peer-protocol`](../packages/peer/peer-protocol) |
 | [`network-host-admission`](../packages/network/network-host-admission) | `network` | [`brand`](../packages/util/brand), [`home-paths`](../packages/util/home-paths), [`invariants`](../packages/runtime-diagnostics/invariants), [`network-authority`](../packages/network/network-authority), [`network-governance`](../packages/network/network-governance), [`peer-protocol`](../packages/peer/peer-protocol) |
+| [`network-queue`](../packages/network/network-queue) | `network` | [`brand`](../packages/util/brand), [`invariants`](../packages/runtime-diagnostics/invariants), [`network-authority`](../packages/network/network-authority), [`network-governance`](../packages/network/network-governance), [`queue`](../packages/queue/queue), [`storage-domain`](../packages/storage/storage-domain), [`typert-protocol`](../packages/typert/protocol) |
+| [`network-transfer`](../packages/network/network-transfer) | `network` | [`atomic-write`](../packages/util/atomic-write), [`brand`](../packages/util/brand), [`home-paths`](../packages/util/home-paths), [`host-webserver`](../packages/host/webserver), [`invariants`](../packages/runtime-diagnostics/invariants), [`network-authority`](../packages/network/network-authority), [`network-governance`](../packages/network/network-governance), [`peer-protocol`](../packages/peer/peer-protocol), [`storage-domain`](../packages/storage/storage-domain), [`typert-protocol`](../packages/typert/protocol) |
+| [`tool-network`](../packages/network/tool-network) | `network` | [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`network-authority`](../packages/network/network-authority), [`system-prompt`](../packages/core/system-prompt), [`tools`](../packages/core/tools) |
 | [`remote-hosts`](../packages/ssh/remote-hosts) | `ssh` | [`brand`](../packages/util/brand), [`credentials`](../packages/credentials/credentials), [`home-paths`](../packages/util/home-paths), [`host-directory-picker`](../packages/host/directory-picker), [`http-proxy`](../packages/util/http-proxy), [`invariants`](../packages/runtime-diagnostics/invariants), [`network-authority`](../packages/network/network-authority), [`network-governance`](../packages/network/network-governance), [`peer-protocol`](../packages/peer/peer-protocol), [`remote-hosts-ssh`](../packages/ssh/remote-hosts-ssh), [`sdk-client`](../packages/sdk/client), [`session`](../packages/core/session), [`settings`](../packages/settings/settings), [`typert-protocol`](../packages/typert/protocol) |
 | [`app-boot`](../packages/boot/app-boot) | `boot` | [`hmr-coordination`](../packages/boot/hmr-coordination), [`home-paths`](../packages/util/home-paths), [`invariants`](../packages/runtime-diagnostics/invariants), [`launch-environment`](../packages/util/launch-environment), [`network-host-admission`](../packages/network/network-host-admission), [`shell`](../packages/shell/shell), [`system-prompt`](../packages/core/system-prompt) |
 | [`chat-manager`](../packages/chat/chat-manager) | `chat` | [`authentication`](../packages/auth/authentication), [`authentication-local`](../packages/auth/authentication-local), [`chat-adapter`](../packages/chat/chat-adapter), [`chat-bridge`](../packages/chat/chat-bridge), [`chat-harniverse-client`](../packages/chat/chat-harniverse-client), [`credentials`](../packages/credentials/credentials), [`home-paths`](../packages/util/home-paths), [`host-webserver`](../packages/host/webserver), [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`storage-domain`](../packages/storage/storage-domain), [`typert-protocol`](../packages/typert/protocol) |

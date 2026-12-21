@@ -1,6 +1,23 @@
 /** Derived views over the committed tree; nothing here is stored a second time. */
+import { createHash } from 'node:crypto'
 import { canonicalJson, sha256Base64Url } from './canonical.ts'
-import type { Admission, HostAccountId, HostBinding, NetworkAdmissionId, NetworkEdgeId, NetworkNode, NetworkNodeId, NetworkPeerLink, NetworkPeerLinkId, NetworkRule, NetworkRuleId, NetworkState, ParentEdge } from './types.ts'
+import type { Admission, HostAccountId, HostBinding, NetworkAdmissionId, NetworkEdgeId, NetworkEndpoint, NetworkNode, NetworkNodeId, NetworkPeerLink, NetworkPeerLinkId, NetworkQueueRegistration, NetworkRule, NetworkRuleId, NetworkState, ParentEdge } from './types.ts'
+
+/**
+ * Derive a lowercase UUID from a domain label and the fields it binds.
+ * A split's network id and a carried edge's admission id come from here: the reducer stays pure and replays equal.
+ * @param label - domain label telling kinds of derived ids apart.
+ * @param parts - the fields the id binds.
+ * @returns the UUID-shaped digest of the label and the fields.
+ */
+export function derivedId(label: string, ...parts: readonly string[]): string {
+  const hex = sha256Hex(`${label}:${parts.join(':')}`)
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`
+}
+
+function sha256Hex(text: string): string {
+  return createHash('sha256').update(text, 'utf8').digest('hex')
+}
 
 /**
  * The highest revision this holder has accounted for.
@@ -203,6 +220,27 @@ export function admissionPathOpen(state: NetworkState, nodeId: NetworkNodeId): b
   const node = nodeOf(state, nodeId)
   if (node === undefined || node.life !== 'live') return false
   return pathEdgesOf(state, nodeId).every(edge => openAdmissionOf(state, edge.edgeId) !== undefined)
+}
+
+/**
+ * Find one business address by its id.
+ * @param state - the committed state.
+ * @param endpointId - the normalized origin, or `instance:<uuid>` of a runtime outside the network.
+ * @returns the endpoint, or `undefined` when no decision registered it.
+ */
+export function endpointOf(state: NetworkState, endpointId: string): NetworkEndpoint | undefined {
+  return state.endpoints.find(endpoint => endpoint.endpointId === endpointId)
+}
+
+/**
+ * Find one queue registration.
+ * @param state - the committed state.
+ * @param brokerId - the node that keeps the queue.
+ * @param queueId - the queue's id inside its broker.
+ * @returns the registration, or `undefined` when no decision registered it.
+ */
+export function registrationOf(state: NetworkState, brokerId: NetworkNodeId, queueId: string): NetworkQueueRegistration | undefined {
+  return state.registrations.find(entry => entry.brokerId === brokerId && entry.queueId === queueId)
 }
 
 /**

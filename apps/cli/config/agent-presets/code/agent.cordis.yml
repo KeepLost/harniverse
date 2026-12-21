@@ -266,6 +266,21 @@
     - id: tool-peer
       name: '@deepseek-ai/dsh-tool-peer'
 
+    # The model-facing network tools. They read, through `ctx.get`, the
+    # authority an app layers above this row for a managed start, so they mount
+    # with no network too and answer an error naming it instead of failing.
+    - id: tool-network
+      name: '@deepseek-ai/dsh-tool-network'
+
+    # The model-facing queue and transfer tools. Each reads, through `ctx.get`,
+    # a service the app mounts beside the network authority, so each mounts with
+    # none too and answers an error naming it instead of failing.
+    - id: tool-network-queue
+      name: '@deepseek-ai/dsh-tool-network-queue'
+
+    - id: tool-network-transfer
+      name: '@deepseek-ai/dsh-tool-network-transfer'
+
     # Remote SSH hosts as delegation targets. The row injects the pairing
     # service the web composition provides, so it mounts only there.
     - id: tool-remote-host

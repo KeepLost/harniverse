@@ -87,6 +87,11 @@ export interface AccountRecord {
   readonly requiredGovernance: boolean
   /** Standing free exceptions, by instance id. */
   readonly exceptions: readonly NetworkNodeId[]
+  /**
+   * The sealed record that released this account's last slot: the abort of a join or a merge the root never committed.
+   * A root that froze itself for a merge reads it to learn the merge was cancelled.
+   */
+  readonly terminated?: { readonly opId: NetworkOpId; readonly decision: SignedDecision }
 }
 
 /** One launch the host admitted. */
@@ -131,6 +136,40 @@ export interface HostState {
   readonly challenges: Readonly<Record<string, ChallengeRecord>>
   /** Highest network revision the host has seen, by network id. */
   readonly watermarks: Readonly<Record<string, number>>
+  /**
+   * Disposal lists this host keeps for destroyed roots, by network id: the root handed its signed destruction
+   * decision over before it stopped, so an offline child can still fetch it later.
+   */
+  readonly custody?: Readonly<Record<string, SignedDecision>>
+}
+
+/**
+ * A request to move this account's slot to another network: the old root's signed decision that cut the subtree
+ * loose or handed it over, the new domain as the requester knows it, and the new root's signed record that admits
+ * the instance there.
+ */
+export interface RebindRequest {
+  /** The old domain's root-signed `edge.ended`, `node.destroyed`, or `subtree.succeeded` decision. */
+  readonly decision: SignedDecision
+  /** The new domain: its network, its root, the instance's new parent, and the origin the new root serves on. */
+  readonly successor: {
+    readonly networkId: NetworkId
+    readonly rootId: NetworkNodeId
+    readonly rootKey: string
+    readonly parentId: NetworkNodeId
+    readonly parentKey: string
+    readonly controlOrigin?: string
+  }
+  /** The new root's signed `subtree.adopted` or `subtree.joined` record naming this instance. */
+  readonly proof: SignedDecision
+}
+
+/** A destroyed root's hand-over: the disposal list the host keeps for its children. */
+export interface CustodyRequest {
+  /** Base64url SPKI key of the destroyed root, which must have signed the decision. */
+  readonly rootKey: string
+  /** The root-signed `node.destroyed` decision. */
+  readonly decision: SignedDecision
 }
 
 /** An execution domain the official entry confines itself to before any plugin mounts. */
@@ -220,6 +259,9 @@ export type HostMethod =
   | 'host.confirmJoin'
   | 'host.challenge'
   | 'host.release'
+  | 'host.rebind'
+  | 'host.custody'
+  | 'host.custodyRead'
   | 'host.watermark'
   | 'host.observe'
 

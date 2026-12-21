@@ -233,6 +233,15 @@ flowchart LR
   pkg_network_authority["network-authority"]
   svc_networkAuthority["ctx.networkAuthority<br/>Instance network authority"]
   pkg_web_app["web-app"]
+  pkg_network_app["network-app"]
+  pkg_network_queue["network-queue"]
+  pkg_network_transfer["network-transfer"]
+  pkg_tool_network["tool-network"]
+  svc_networkLinks["ctx.networkLinks<br/>Business link port"]
+  svc_networkQueue["ctx.networkQueue<br/>Instance network queue"]
+  pkg_tool_network_queue["tool-network-queue"]
+  svc_networkTransfer["ctx.networkTransfer<br/>Instance network transfer"]
+  pkg_tool_network_transfer["tool-network-transfer"]
   pkg_network_host_admission["network-host-admission"]
   svc_networkHost["ctx.networkHost<br/>Host admission binding"]
   svc_networkHostClient["ctx.networkHostClient<br/>Host admission client"]
@@ -409,9 +418,12 @@ flowchart LR
   pkg_model_policy --> svc_modelPolicy
   pkg_modules --> svc_clientModules
   pkg_network_authority --> svc_networkAuthority
+  pkg_network_authority --> svc_networkLinks
   pkg_network_host_admission --> svc_networkHost
   pkg_network_host_admission --> svc_networkHostClient
   pkg_network_host_admission --> svc_networkWatermark
+  pkg_network_queue --> svc_networkQueue
+  pkg_network_transfer --> svc_networkTransfer
   pkg_notification --> svc_notification
   pkg_notification_http --> svc_notification
   pkg_peer_host --> svc_peerHost
@@ -566,9 +578,17 @@ flowchart LR
   svc_modelPolicy --> pkg_model_policy_fallback
   svc_modelPolicy --> pkg_session_title_llm
   svc_modelPolicy --> pkg_ui_model_selection
+  svc_networkAuthority --> pkg_network_app
   svc_networkAuthority --> pkg_network_gate
+  svc_networkAuthority --> pkg_network_queue
+  svc_networkAuthority --> pkg_network_transfer
+  svc_networkAuthority --> pkg_tool_network
   svc_networkAuthority --> pkg_web_app
   svc_networkHost --> pkg_network_authority
+  svc_networkLinks --> pkg_network_queue
+  svc_networkLinks --> pkg_network_transfer
+  svc_networkQueue --> pkg_tool_network_queue
+  svc_networkTransfer --> pkg_tool_network_transfer
   svc_networkWatermark --> pkg_network_authority
   svc_notification --> pkg_notification
   svc_peerHost --> pkg_network_gate
@@ -778,7 +798,10 @@ flowchart LR
 | `ctx.remoteRuntime` | `seam` | [`remote-runtime`](../packages/ssh/remote-runtime) | [`remote-runtime`](../packages/ssh/remote-runtime) | [`remote-hosts`](../packages/ssh/remote-hosts) | - | The remote process owns loopback endpoint discovery, encrypted credential unlock, complete credential replacement, and model/search settings synchronization behind authenticated capability-gated Remote methods. |
 | `ctx.peerHost` | `seam` | [`peer-host`](../packages/peer/peer-host) | [`peer-host`](../packages/peer/peer-host) | [`peer-app`](../packages/bundle/peer-app), [`network-gate`](../packages/network/network-gate) | - | The accepting side of home-to-home pairing owns the capability-gated peer/hello Remote, the home-anchored identity readback, and the authoritative paired-peer store; the management app and future delegation consumers reach it through the peer namespace. |
 | `ctx.peerOutbox` | `seam` | [`peer-outbox`](../packages/peer/peer-outbox) | [`peer-outbox`](../packages/peer/peer-outbox) | [`tool-peer`](../packages/peer/tool-peer), [`peer-app`](../packages/bundle/peer-app) | - | The initiator side of home-to-home pairing owns the durable ledger of accepted-but-running delegated turns, polls their settlement read-only with one immediate re-probe, and delivers settled replies into the initiating session; unreachable targets fail entries instead of retrying. |
-| `ctx.networkAuthority` | `seam` | [`network-authority`](../packages/network/network-authority) | [`network-authority`](../packages/network/network-authority) | [`web-app`](../packages/bundle/web-app), [`network-gate`](../packages/network/network-gate) | - | The durable root committer of an instance network: it folds signed commands into decisions, serves them through the capability-gated network Remote, keeps each node's projection, and settles the one-time permits its executors consume. |
+| `ctx.networkAuthority` | `seam` | [`network-authority`](../packages/network/network-authority) | [`network-authority`](../packages/network/network-authority) | [`web-app`](../packages/bundle/web-app), [`network-gate`](../packages/network/network-gate), [`network-app`](../packages/bundle/network-app), [`network-queue`](../packages/network/network-queue), [`network-transfer`](../packages/network/network-transfer), [`tool-network`](../packages/network/tool-network) | - | The durable root committer of an instance network: it folds signed commands into decisions, serves them through the capability-gated network Remote, keeps each node's projection, and settles the one-time permits its executors consume. |
+| `ctx.networkLinks` | `seam` | [`network-authority`](../packages/network/network-authority) | [`network-authority`](../packages/network/network-authority) | [`network-queue`](../packages/network/network-queue), [`network-transfer`](../packages/network/network-transfer) | - | The port through which a plugin reaches the other instances of its network: a link enrolls on first use with this home's key and rides the Grant it got, then calls capability-gated Remotes and requests business routes; the queue and the transfer dial their peers through it. |
+| `ctx.networkQueue` | `seam` | [`network-queue`](../packages/network/network-queue) | [`network-queue`](../packages/network/network-queue) | [`tool-network-queue`](../packages/network/tool-network-queue) | - | The broker log of the queues an instance keeps, its inbox, queue registration at the authority, audit reading, and the delivery loop between brokers and recipients; a sender, subscriber, reader, or auditor is whoever the root's verified permit names, consumed where the operation runs. |
+| `ctx.networkTransfer` | `seam` | [`network-transfer`](../packages/network/network-transfer) | [`network-transfer`](../packages/network/network-transfer) | [`tool-network-transfer`](../packages/network/tool-network-transfer) | - | Large-file transfer between two instances of one governed tree: the nearest common ancestor pins the export and hands both ends a capability ticket, and the destination pulls the object chunk by chunk from the source's route, stages it resumably, verifies it, and publishes it atomically. |
 | `ctx.networkHost` | `seam` | [`network-host-admission`](../packages/network/network-host-admission) | [`network-host-admission`](../packages/network/network-host-admission) | [`network-authority`](../packages/network/network-authority) | - | The kernel account and the launch kind a boot was admitted under, published by the entry before any plugin mounts; the network authority pins its root to the account and binds a managed start from the slot it names. |
 | `ctx.networkHostClient` | `seam` | [`network-host-admission`](../packages/network/network-host-admission) | [`network-host-admission`](../packages/network/network-host-admission) | - | - | The restricted client through which a governed instance asks its own account's host admission service; it reaches no other account. |
 | `ctx.networkWatermark` | `seam` | [`network-host-admission`](../packages/network/network-host-admission) | [`network-host-admission`](../packages/network/network-host-admission) | [`network-authority`](../packages/network/network-authority) | - | The highest network revision the host admission service has seen, kept outside every home; a root whose medium holds less serves reads only. |

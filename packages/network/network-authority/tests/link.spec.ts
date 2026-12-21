@@ -320,8 +320,9 @@ describe('a node over the real control channel', () => {
     expect(observed).toEqual([1])
     await bound.ctx.fiber.dispose()
     await rig.ctx.fiber.dispose()
+    // Closed, the medium holds no entry either: the local entry is refused before anything is signed for it.
     await expect(authority.command(grant(rig.root.nodeId, { actions: ['queue.read'], targets: [{ kind: 'node', id: rig.root.nodeId }] })))
-      .rejects.toMatchObject({ reason: 'AUTHORITY_UNAVAILABLE', detail: 'this home carries no identity key to sign with' })
+      .rejects.toMatchObject({ reason: 'ENTRY_LOG_UNAVAILABLE', detail: 'network-authority: the medium is not open' })
   })
 
   it('refuses at construction a control origin that is not a bare origin', async () => {

@@ -5,10 +5,11 @@ import Storage from '@deepseek-ai/dsh-storage'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
 import * as StorageJson from '@deepseek-ai/dsh-storage-json'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { afterEach, describe, expect, it } from 'vitest'
-import type { HostAccountId, NetworkId, NetworkNodeId } from '@deepseek-ai/dsh-network-governance'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { HostAccountId, NetworkId, NetworkNodeId, NetworkOpId } from '@deepseek-ai/dsh-network-governance'
 import { networkAuthorityDomainSpec } from '../src/spec.ts'
 import { AuthorityStore } from '../src/store.ts'
+import type { EntryRecord } from '../src/types.ts'
 import { cleanup, temporary } from './harness.ts'
 
 afterEach(cleanup)
@@ -105,6 +106,43 @@ describe('the durable store', () => {
       await store.mount()
       expect(store.state?.throughRevision).toBe(3)
       expect(store.record).toEqual({ ...node, control: { ...control, throughRevision: 3 } })
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('refuses an entry the medium did not take with what the medium said, and keeps the window open until a marker lands', async () => {
+    const home = await temporary()
+    const ctx = new Context()
+    try {
+      await ctx.plugin(Storage)
+      await ctx.plugin(StorageJson, { root: join(home, 'storages') })
+      await ctx.plugin(StorageDomain, { backend: 'json' })
+      const store = new AuthorityStore(() => ctx.storageDomain.open(networkAuthorityDomainSpec), () => undefined)
+      await store.mount()
+      await store.register({
+        kind: 'root', networkId: brandString<NetworkId>(ID), rootId: brandString<NetworkNodeId>(ID), rootKey: 'AAAA', hostAccountId: brandString<HostAccountId>('uid:1'), createdAt: 0,
+        hosts: [],
+      })
+      const put = vi.spyOn(store.entries(), 'put')
+      const entry = (at: number): Omit<EntryRecord, 'kind' | 'seq'> => ({
+        at, networkId: brandString<NetworkId>(ID), principal: 'uid:1', auth: 'home-lease', opId: brandString<NetworkOpId>(OTHER), request: { type: 'op.abort', ids: {} },
+      })
+      // Whatever the medium answers, the refusal carries it on one line; a medium that says nothing names the bare refusal.
+      put.mockRejectedValueOnce('plain failure')
+      await expect(store.recordEntry(entry(5))).rejects.toMatchObject({ reason: 'ENTRY_LOG_UNAVAILABLE', detail: 'plain failure' })
+      put.mockRejectedValueOnce(new Error(''))
+      await expect(store.recordEntry(entry(6))).rejects.toMatchObject({ reason: 'ENTRY_LOG_UNAVAILABLE', detail: 'the medium refused the write' })
+      put.mockRejectedValueOnce(new Error('line one\nline two\ttabbed'))
+      await expect(store.recordEntry(entry(7))).rejects.toMatchObject({ reason: 'ENTRY_LOG_UNAVAILABLE', detail: 'line one line two tabbed' })
+      // The window stays open for as long as appends fail, named by the first failure.
+      expect(store.entryLog(0, 10, 10)).toMatchObject({ entries: [], gaps: [{ from: 5, to: 10, cause: 'append-failed', detail: 'plain failure' }] })
+      // The first append that lands writes the marker ahead of itself and closes the window at its own time.
+      await store.recordEntry(entry(8))
+      expect(store.entryLog(0, 10, 10)).toMatchObject({
+        entries: [{ seq: 5, at: 8 }], gaps: [{ from: 5, to: 8, cause: 'append-failed', detail: 'plain failure' }],
+      })
+      expect(store.entryLog(0, 4, 10)).toEqual({ from: 0, to: 4, entries: [], gaps: [] })
     } finally {
       await ctx.fiber.dispose()
     }

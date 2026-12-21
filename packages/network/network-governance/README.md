@@ -17,6 +17,8 @@ Every change is one `NetworkCommand` — `{ v, networkId, opId, expectedRevision
 
 Every rejection is a `NetworkRejection`: a closed `NetworkErrorReason`, a non-secret `detail`, the `opId` once the command parsed, and a `retry` class of `never`, `refresh`, or `afterApproval`.
 
+The `initiation` is part of the signed command and of the decision that commits it. A `session` entry names the run's session and log position; a `caller` entry may carry a `CallerEntry`, the principal an entry boundary authenticated and how, such as `{ principal: 'uid:1000', auth: 'home-lease' }`. The parser takes both as bounded names of visible ASCII, and refuses a `caller` on a session entry as `INVALID_COMMAND`. The committer that records each local entry before signing refuses one its entry log cannot hold with `ENTRY_LOG_UNAVAILABLE`, so that nothing is ever signed for an unrecorded local operation. An enrollment plan carries that record as its optional `record` hook: `enrollBirth`, `enrollJoin`, and `enrollMerge` hand it the derived operation under the plan's operation id before they sign anything, and its rejection ends the sequence before any slot is held.
+
 ## Signatures
 
 `signMessage(privateKeyPem, message)` signs with an instance's P-256 key as base64url IEEE-P1363 ECDSA/SHA-256, the same key [dsh-peer-protocol](../../peer/peer-protocol/README.md) pins for pairing; verification reuses that package's `verifyPeerSignature`. The command message is the `harniverse-network-command/1:` domain label followed by `commandDigest(command)`, the base64url SHA-256 of the command's canonical JSON.

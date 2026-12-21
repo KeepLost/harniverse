@@ -235,6 +235,15 @@ flowchart LR
   pkg_network_authority["network-authority"]
   svc_networkAuthority["ctx.networkAuthority<br/>Instance network authority"]
   pkg_web_app["web-app"]
+  pkg_network_app["network-app"]
+  pkg_network_queue["network-queue"]
+  pkg_network_transfer["network-transfer"]
+  pkg_tool_network["tool-network"]
+  svc_networkLinks["ctx.networkLinks<br/>Business link port"]
+  svc_networkQueue["ctx.networkQueue<br/>Instance network queue"]
+  pkg_tool_network_queue["tool-network-queue"]
+  svc_networkTransfer["ctx.networkTransfer<br/>Instance network transfer"]
+  pkg_tool_network_transfer["tool-network-transfer"]
   pkg_network_host_admission["network-host-admission"]
   svc_networkHost["ctx.networkHost<br/>Host admission binding"]
   svc_networkHostClient["ctx.networkHostClient<br/>Host admission client"]
@@ -411,9 +420,12 @@ flowchart LR
   pkg_model_policy --> svc_modelPolicy
   pkg_modules --> svc_clientModules
   pkg_network_authority --> svc_networkAuthority
+  pkg_network_authority --> svc_networkLinks
   pkg_network_host_admission --> svc_networkHost
   pkg_network_host_admission --> svc_networkHostClient
   pkg_network_host_admission --> svc_networkWatermark
+  pkg_network_queue --> svc_networkQueue
+  pkg_network_transfer --> svc_networkTransfer
   pkg_notification --> svc_notification
   pkg_notification_http --> svc_notification
   pkg_peer_host --> svc_peerHost
@@ -568,9 +580,17 @@ flowchart LR
   svc_modelPolicy --> pkg_model_policy_fallback
   svc_modelPolicy --> pkg_session_title_llm
   svc_modelPolicy --> pkg_ui_model_selection
+  svc_networkAuthority --> pkg_network_app
   svc_networkAuthority --> pkg_network_gate
+  svc_networkAuthority --> pkg_network_queue
+  svc_networkAuthority --> pkg_network_transfer
+  svc_networkAuthority --> pkg_tool_network
   svc_networkAuthority --> pkg_web_app
   svc_networkHost --> pkg_network_authority
+  svc_networkLinks --> pkg_network_queue
+  svc_networkLinks --> pkg_network_transfer
+  svc_networkQueue --> pkg_tool_network_queue
+  svc_networkTransfer --> pkg_tool_network_transfer
   svc_networkWatermark --> pkg_network_authority
   svc_notification --> pkg_notification
   svc_peerHost --> pkg_network_gate
@@ -780,7 +800,10 @@ flowchart LR
 | `ctx.remoteRuntime` | `seam` | [`remote-runtime`](../packages/ssh/remote-runtime) | [`remote-runtime`](../packages/ssh/remote-runtime) | [`remote-hosts`](../packages/ssh/remote-hosts) | - | The remote process owns loopback endpoint discovery, encrypted credential unlock, complete credential replacement, and model/search settings synchronization behind authenticated capability-gated Remote methods. |
 | `ctx.peerHost` | `seam` | [`peer-host`](../packages/peer/peer-host) | [`peer-host`](../packages/peer/peer-host) | [`peer-app`](../packages/bundle/peer-app), [`network-gate`](../packages/network/network-gate) | - | 家庭间配对的接受方：拥有能力门控的 peer/hello Remote、以 home 为锚的身份回读，以及权威的已配对 peer 存储；管理应用与未来的委派消费者经 peer 命名空间访问它。 |
 | `ctx.peerOutbox` | `seam` | [`peer-outbox`](../packages/peer/peer-outbox) | [`peer-outbox`](../packages/peer/peer-outbox) | [`tool-peer`](../packages/peer/tool-peer), [`peer-app`](../packages/bundle/peer-app) | - | The initiator side of home-to-home pairing owns the durable ledger of accepted-but-running delegated turns, polls their settlement read-only with one immediate re-probe, and delivers settled replies into the initiating session; unreachable targets fail entries instead of retrying. |
-| `ctx.networkAuthority` | `seam` | [`network-authority`](../packages/network/network-authority) | [`network-authority`](../packages/network/network-authority) | [`web-app`](../packages/bundle/web-app), [`network-gate`](../packages/network/network-gate) | - | 实例网络的持久根提交器：把带签名的命令折叠成决定，经能力门控的 network Remote 提供它们，保存每个节点的投影，并结算其执行器消费的一次性许可。 |
+| `ctx.networkAuthority` | `seam` | [`network-authority`](../packages/network/network-authority) | [`network-authority`](../packages/network/network-authority) | [`web-app`](../packages/bundle/web-app), [`network-gate`](../packages/network/network-gate), [`network-app`](../packages/bundle/network-app), [`network-queue`](../packages/network/network-queue), [`network-transfer`](../packages/network/network-transfer), [`tool-network`](../packages/network/tool-network) | - | 实例网络的持久根提交器：把带签名的命令折叠成决定，经能力门控的 network Remote 提供它们，保存每个节点的投影，并结算其执行器消费的一次性许可。 |
+| `ctx.networkLinks` | `seam` | [`network-authority`](../packages/network/network-authority) | [`network-authority`](../packages/network/network-authority) | [`network-queue`](../packages/network/network-queue), [`network-transfer`](../packages/network/network-transfer) | - | 插件经此端口到达同一网络的其他实例：一条链路首次使用时以本 home 的密钥登记并携带所得的 Grant，随后调用能力门控的 Remote 并请求业务路由；队列与传输经它拨号各自的对端。 |
+| `ctx.networkQueue` | `seam` | [`network-queue`](../packages/network/network-queue) | [`network-queue`](../packages/network/network-queue) | [`tool-network-queue`](../packages/network/tool-network-queue) | - | 一个实例所保有的各队列的 broker 日志、实例收件箱、在权威处的队列登记、审计读取，以及 broker 与接收方之间的投递循环；发送方、订阅方、读取方或审计方即根已验证许可所命名者，许可在操作运行处消费。 |
+| `ctx.networkTransfer` | `seam` | [`network-transfer`](../packages/network/network-transfer) | [`network-transfer`](../packages/network/network-transfer) | [`tool-network-transfer`](../packages/network/tool-network-transfer) | - | 同一治理树内两个实例之间的大文件传输：最近共同祖先钉住导出并把能力票交给两端，目的端经源端路由逐块拉取对象，可续传地暂存、校验并原子发布。 |
 | `ctx.networkHost` | `seam` | [`network-host-admission`](../packages/network/network-host-admission) | [`network-host-admission`](../packages/network/network-host-admission) | [`network-authority`](../packages/network/network-authority) | - | 启动被接纳时所在的内核账号与启动种类，由入口在任何插件挂载前发布；网络权威把自身的根钉在该账号上，并按它命名的占位绑定受管启动。 |
 | `ctx.networkHostClient` | `seam` | [`network-host-admission`](../packages/network/network-host-admission) | [`network-host-admission`](../packages/network/network-host-admission) | - | - | 受管实例经它询问自身账号的宿主准入服务的受限客户端；它触达不到任何其他账号。 |
 | `ctx.networkWatermark` | `seam` | [`network-host-admission`](../packages/network/network-host-admission) | [`network-host-admission`](../packages/network/network-host-admission) | [`network-authority`](../packages/network/network-authority) | - | 宿主准入服务已见的最高网络版本，保存在所有 home 之外；介质持有更少版本的根只提供读取。 |
