@@ -50,7 +50,7 @@ dsh host-admission --state-dir /var/lib/dsh-host --socket-root /run/dsh-host \
 node_modules/.bin/vitest run packages/network/network-host-admission
 ```
 
-账号车道以 root 身份、带 `DSH_REQUIRE_ACCOUNT_LANE=1` 运行同一套测试；它在两个非特权 uid 下派生真实进程。两个 socket 套件需要一个能归账号所有的目录，所以只在 Linux 与 macOS 上运行；纯登记处套件在每条车道上都运行，其余文件的覆盖率由 Linux 覆盖车道以满额标准负责。
+账号车道以 root 身份、带 `DSH_REQUIRE_ACCOUNT_LANE=1` 运行同一套测试；它在两个非特权 uid 下派生真实进程，并在另外三个账号下运行实例网络的验收行 T23，即 `packages/network/network-authority/tests/t23-three-machines.spec.ts`。两个 socket 套件需要一个能归账号所有的目录，所以只在 Linux 与 macOS 上运行；纯登记处套件在每条车道上都运行，其余文件的覆盖率由 Linux 覆盖车道以满额标准负责。
 
 ## Model Experience
 

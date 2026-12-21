@@ -89,6 +89,8 @@ const windowsUnsupportedTests = process.platform === 'win32'
       // stays on the Windows lane, and the Linux lanes own these two.
       'packages/network/network-host-admission/tests/admission.spec.ts',
       'packages/network/network-host-admission/tests/accounts.process.spec.ts',
+      // Acceptance row T23 switches to three unprivileged uids the same way.
+      'packages/network/network-authority/tests/t23-three-machines.spec.ts',
     ]
   : []
 
