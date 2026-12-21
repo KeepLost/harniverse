@@ -18,6 +18,7 @@ import sessionReadingRemote from '@deepseek-ai/dsh-client-session-reading/remote
 import governorRemote from '@deepseek-ai/dsh-governor/remote'
 import queueRemote from '@deepseek-ai/dsh-queue/remote'
 import peerHostRemote from '@deepseek-ai/dsh-peer-host/remote'
+import networkAuthorityRemote from '@deepseek-ai/dsh-network-authority/remote'
 import remoteHostsRemote from '@deepseek-ai/dsh-remote-hosts/remote'
 import workspaceFileWriteRemote from '@deepseek-ai/dsh-workspace-file-write/remote'
 import chatBotsRemote from '@deepseek-ai/dsh-chat-manager/remote'
@@ -242,6 +243,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
       queueRemote,
       remoteHostsRemote,
       peerHostRemote,
+      networkAuthorityRemote,
       workspaceFileWriteRemote,
       chatBotsRemote,
       mcpUserConfigRemote,

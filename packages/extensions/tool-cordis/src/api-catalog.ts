@@ -1972,6 +1972,24 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the status.',
       },
       {
+        signature: '@Remote({ requiredCapability: \'harniverse.administer\' }) async overview(): Promise<NetworkOverview>',
+        description: 'Report the network as the management plane shows it: the status, every node with the relation it stands under and the decisions it has not acknowledged, every rule, the host\'s revision memory, and the operational facts of the queue and transfer services this composition mounts. The tree answers no audit body: audit reads one queue\'s log.',
+        parameters: [],
+        returns: 'the overview.',
+      },
+      {
+        signature: '@Remote({ requiredCapability: \'harniverse.administer\' }) async relation(input: NetworkRelationRequest): Promise<NetworkRelationResult>',
+        description: 'Submit one relation operation as this home for the owner: a withdrawal, a re-admission, a detach, a destroy, an endpoint registration or release, or a rule issued or revoked. The command is a local entry outside any agent run: the authority records it in the entry log before it signs, under the Remote that carried it and the capability that Remote declares, and refuses it with `ENTRY_LOG_UNAVAILABLE` when the log cannot hold the record. Who may commit the operation, and over what, the root judges as it judges any command: a rule this home holds no basis for is refused there as it is here.',
+        parameters: [{ name: 'input', description: 'the operation and the fields it reads.' }],
+        returns: 'the receipt, or the typed refusal.',
+      },
+      {
+        signature: '@Remote({ requiredCapability: \'harniverse.administer\' }) async audit(input: NetworkAuditRequest): Promise<NetworkAuditPage>',
+        description: 'Read one queue\'s audit body for the owner, as the broker that keeps the log answers it. The read takes a `queue.audit` permit for this instance and leaves its record at the broker; an instance that holds no such rule is refused, so the capability that reaches this Remote is no audit right by itself.',
+        parameters: [{ name: 'input', description: 'the broker, the queue, the offsets, and the reason the log is read.' }],
+        returns: 'the page with the record of the read.',
+      },
+      {
         signature: 'async authorize(input: AuthorizationInput, options: AuthorizeOptions = {}): Promise<AuthorizationResult>',
         description: 'Ask the root for a permit to run one data operation. The permit is durable before it is returned and expires within five seconds. A root issues locally; a node asks over its control channel, and a root it cannot reach answers `{ kind: \'rejected\', rejection: { reason: \'AUTHORITY_UNAVAILABLE\', retry: \'reconnect\' } }`.',
         parameters: [{ name: 'input', description: 'the request and the approvals it carries.' }, { name: 'options', description: 'the node that will execute it; defaults to this instance.' }],
@@ -2194,7 +2212,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: 'async auditRead(queueRef: QueueRef, options: QueueAuditOptions): Promise<QueueAuditPage>',
         description: 'Read one page of a queue\'s log. Only the broker and its ancestors may audit; the broker judges that against its own snapshot under a `queue.audit` permit and records the read before it answers.',
-        parameters: [{ name: 'queueRef', description: 'the queue.' }, { name: 'options', description: 'the inclusive offset range, at most `AUDIT_PAGE_MAX` offsets, and the reason.' }],
+        parameters: [{ name: 'queueRef', description: 'the queue.' }, { name: 'options', description: 'where the range starts and ends, both inclusive, and the reason; the range spans at most `AUDIT_PAGE_MAX` offsets, and an absent end is one page after the start.' }],
         returns: 'the page and the record of the read.',
         throws: ['a `NetworkError`: `INVALID_COMMAND` for a malformed or too wide range or a range past the end of the log, `NOT_FOUND` for an unregistered or closed queue, `DENIED` for a caller that is neither the broker nor one of its ancestors, `RETENTION_GAP` when the range reaches below what retention kept, `BROKER_UNAVAILABLE` when a remote broker cannot be reached.'],
       },
@@ -2217,6 +2235,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Run one delivery pass now: retention first, then every pending delivery. A pass runs behind any pass under way; the timer runs the same pass.',
         parameters: [],
         throws: ['any failure of the authority or the medium that is not one of their own refusals.'],
+      },
+      {
+        signature: 'overview(): QueueOverview',
+        description: 'The operational facts of this instance\'s queues, read from the store as it stands: nothing is authorized and nothing is written. Each queue this instance keeps a log for answers its commit pointer, the copies its log still holds as pending, the delivery attempts that did not settle summed over its copies, and the copies skipped by reason; beside them stand the inbox counts, the audit reads answered below what retention kept, and the body bytes kept against the budget.',
+        parameters: [],
+        returns: 'the figures of each queue, by queue id, the inbox, the audit trail, and the disk budget.',
       },
       {
         signature: '@Remote({ requiredCapability: \'harniverse.network\', exportName: \'publish\' }) publishOverLink(input: QueuePublishParams): Promise<QueuePublishAnswer>',
@@ -2299,6 +2323,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'transferId', description: 'the transfer.' }],
         returns: 'its state, the bytes the destination holds, the record, and the terminal fact of a transfer that did not commit.',
         throws: ['a `NetworkError` with `INVALID_COMMAND` for a malformed id and `NOT_FOUND` for a transfer this home is no party of.'],
+      },
+      {
+        signature: 'async overview(): Promise<TransferOverview>',
+        description: 'The operational facts of this home\'s transfers, read from its records and its staging as they stand: nothing is authorized and nothing is written. The records are counted in each state; the bytes staged for the live transfers this home is the destination of are summed from their manifests, zero where none stands yet, and the part whose staging is as old as `stagingTtlMs`, by the age a pass measures before it fails a staging as `staging-expired`, is the expired part. The exports this home holds pinned are counted beside the staging term; a home bound to no network records, stages, and pins nothing.',
+        parameters: [],
+        returns: 'the figures of the records, the staging, and the pins.',
       },
       {
         signature: 'async cancel(transferId: string): Promise<TransferReceipt>',
@@ -7815,6 +7845,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type NetworkApplyResult = {\n    readonly ok: true;\n    readonly replayed: boolean;\n    readonly receipt: NetworkReceipt;\n    readonly record: SignedDecision;\n} | NetworkRefusal;',
   },
   {
+    name: 'NetworkAuditEntry',
+    declaration: 'export interface NetworkAuditEntry {\n    readonly offset: number;\n    readonly sender: NetworkNodeId;\n    readonly messageId: string;\n    readonly target: \'subscribers\' | {\n        readonly kind: \'instance\';\n        readonly id: NetworkNodeId;\n    };\n    readonly body: string;\n    readonly acceptedAt: number;\n    readonly deliverUntil: number;\n}',
+  },
+  {
+    name: 'NetworkAuditPage',
+    declaration: 'export interface NetworkAuditPage {\n    readonly entries: readonly NetworkAuditEntry[];\n    readonly audit: NetworkAuditRead;\n}',
+  },
+  {
+    name: 'NetworkAuditRead',
+    declaration: 'export interface NetworkAuditRead {\n    readonly caller: NetworkNodeId;\n    readonly reason: string;\n    readonly at: number;\n    readonly fromOffset: number;\n    readonly toOffset: number;\n    readonly count: number;\n}',
+  },
+  {
+    name: 'NetworkAuditRequest',
+    declaration: 'export interface NetworkAuditRequest {\n    readonly brokerId: string;\n    readonly queueId: string;\n    readonly fromOffset: number;\n    readonly toOffset?: number;\n    readonly reason: string;\n}',
+  },
+  {
     name: 'NetworkAuthorizeInput',
     declaration: 'export type NetworkAuthorizeInput = Omit<AuthorizationInput, \'resource\'> & {\n    readonly resource: NetworkResource;\n};',
   },
@@ -7887,6 +7933,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type NetworkNodeId = Branded<\'NetworkNodeId\'>;',
   },
   {
+    name: 'NetworkNodeRow',
+    declaration: 'export interface NetworkNodeRow {\n    readonly nodeId: NetworkNodeId;\n    readonly identityKey: string;\n    readonly hostAccountId: HostAccountId;\n    readonly life: NodeLife;\n    readonly relation: \'root\' | \'attached\' | \'withdrawn\' | \'ended\';\n    readonly edge?: {\n        readonly edgeId: NetworkEdgeId;\n        readonly parentId: NetworkNodeId;\n        readonly kind: EdgeKind;\n    };\n    readonly admission?: {\n        readonly admissionId: NetworkAdmissionId;\n        readonly deciderId: NetworkNodeId;\n    };\n    readonly unconfirmed: number;\n    readonly acknowledged?: {\n        readonly throughRevision: number;\n        readonly at: number;\n    };\n}',
+  },
+  {
     name: 'NetworkOperation',
     declaration: 'export type NetworkOperation = {\n    readonly type: \'child.create\';\n    readonly edgeId: NetworkEdgeId;\n    readonly admissionId: NetworkAdmissionId;\n    readonly parent: NetworkNodeId;\n    readonly child: NetworkNodeId;\n    readonly childKey: string;\n    readonly hostAccountId: HostAccountId;\n    readonly parentDeath: \'survive\' | \'cascade\';\n    readonly basis: RuleBasis;\n    readonly approvals: readonly ApprovalProof[];\n    readonly freeExceptions: readonly AccountException[];\n} | {\n    readonly type: \'child.join\';\n    readonly edgeId: NetworkEdgeId;\n    readonly admissionId: NetworkAdmissionId;\n    readonly parent: NetworkNodeId;\n    readonly child: NetworkNodeId;\n    readonly childKey: string;\n    readonly hostAccountId: HostAccountId;\n    readonly basis: RuleBasis;\n    readonly consent: ApprovalProof;\n    readonly approvals: readonly ApprovalProof[];\n    readonly freeExceptions: readonly AccountException[];\n} | {\n    readonly type: \'host.bind\';\n    readonly hostAccountId: HostAccountId;\n    readonly hostKey: string;\n} | {\n    readonly type: \'op.abort\';\n    readonly reason: string;\n} | {\n    readonly type: \'rule.delegate\';\n    readonly rule: RuleSpec;\n    readonly basis: RuleBasis;\n} | {\n    readonly type: \'rule.revoke\';\n    readonly ruleId: NetworkRuleId;\n    readonly reason: string;\n} | {\n    readonly type: \'admission.withdraw\';\n    readonly admissionId: NetworkAdmissionId;\n    readonly reason: string;\n} | {\n    readonly type: \'admission.changeMode\';\n    readonly basis:  /* …truncated — full shape in source */',
   },
@@ -7905,6 +7955,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'NetworkOpId',
     declaration: 'export type NetworkOpId = Branded<\'NetworkOpId\'>;',
+  },
+  {
+    name: 'NetworkOverview',
+    declaration: 'export interface NetworkOverview {\n    readonly status: AuthorityStatus;\n    readonly host?: {\n        readonly watermark: number;\n        readonly applied: boolean;\n    };\n    readonly nodes: readonly NetworkNodeRow[];\n    readonly endpoints: readonly NetworkEndpoint[];\n    readonly registrations: readonly NetworkQueueRegistration[];\n    readonly peerLinks: readonly NetworkPeerLink[];\n    readonly rules: readonly NetworkRule[];\n    readonly entryGaps: readonly EntryGap[];\n    readonly queue?: QueueOverview;\n    readonly transfer?: TransferOverview;\n}',
   },
   {
     name: 'NetworkPeerLink',
@@ -7947,6 +8001,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface NetworkRejection {\n    readonly reason: NetworkErrorReason;\n    readonly opId?: NetworkOpId;\n    readonly observedRevision?: number;\n    readonly retry: NetworkRetry;\n    readonly detail: string;\n}',
   },
   {
+    name: 'NetworkRelationOperation',
+    declaration: 'export type NetworkRelationOperation = \'admission.withdraw\' | \'admission.readmit\' | \'edge.detach\' | \'node.destroy\' | \'endpoint.register\' | \'endpoint.release\' | \'rule.delegate\' | \'rule.revoke\';',
+  },
+  {
+    name: 'NetworkRelationRequest',
+    declaration: 'export interface NetworkRelationRequest {\n    readonly operation: NetworkRelationOperation;\n    readonly admissionId?: string;\n    readonly edgeId?: string;\n    readonly nodeId?: string;\n    readonly endpointId?: string;\n    readonly instanceId?: string;\n    readonly basis?: string;\n    readonly rule?: NetworkRuleInput;\n    readonly ruleId?: string;\n    readonly reason?: string;\n}',
+  },
+  {
+    name: 'NetworkRelationResult',
+    declaration: 'export type NetworkRelationResult = {\n    readonly ok: true;\n    readonly replayed: boolean;\n    readonly receipt: NetworkReceipt;\n} | NetworkRefusal;',
+  },
+  {
     name: 'NetworkResource',
     declaration: 'export type NetworkResource = string | boolean | number | null | readonly NetworkResource[] | {\n    readonly [key: string]: NetworkResource;\n};',
   },
@@ -7961,6 +8027,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'NetworkRuleId',
     declaration: 'export type NetworkRuleId = Branded<\'NetworkRuleId\'>;',
+  },
+  {
+    name: 'NetworkRuleInput',
+    declaration: 'export interface NetworkRuleInput {\n    readonly ruleId?: string;\n    readonly holder: string;\n    readonly actions: readonly NetworkAction[];\n    readonly targets?: readonly ScopeTarget[];\n    readonly mode: \'delegated\' | \'individual\';\n    readonly maxChildren?: number;\n    readonly validUntil: number;\n    readonly redelegable: boolean;\n}',
   },
   {
     name: 'NetworkState',
@@ -8420,7 +8490,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'QueueAuditOptions',
-    declaration: 'export interface QueueAuditOptions {\n    readonly fromOffset: number;\n    readonly toOffset: number;\n    readonly reason: string;\n}',
+    declaration: 'export interface QueueAuditOptions {\n    readonly fromOffset: number;\n    readonly toOffset?: number;\n    readonly reason: string;\n}',
   },
   {
     name: 'QueueAuditPage',
@@ -8459,6 +8529,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface QueueEnvelopeInput {\n    readonly queueRef: QueueRef;\n    readonly messageId: string;\n    readonly sender: NetworkNodeId;\n    readonly target: QueueTarget;\n    readonly body: string;\n    readonly deliverUntil?: number;\n}',
   },
   {
+    name: 'QueueFigures',
+    declaration: 'export interface QueueFigures {\n    readonly queueId: string;\n    readonly nextOffset: number;\n    readonly pendingDeliveries: number;\n    readonly redeliveries: number;\n    readonly skipped: {\n        readonly expired: number;\n        readonly unsubscribed: number;\n        readonly pathClosed: number;\n    };\n}',
+  },
+  {
     name: 'QueueInboxQuery',
     declaration: 'export interface QueueInboxQuery {\n    readonly after?: number;\n    readonly limit?: number;\n}',
   },
@@ -8473,6 +8547,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'QueueOutcome',
     declaration: 'export type QueueOutcome = {\n    readonly state: InboxState;\n} | {\n    readonly state: \'skipped\';\n    readonly skipReason: QueueSkipReason;\n};',
+  },
+  {
+    name: 'QueueOverview',
+    declaration: 'export interface QueueOverview {\n    readonly queues: readonly QueueFigures[];\n    readonly inboxPending: number;\n    readonly inboxEntries: number;\n    readonly retentionGaps: number;\n    readonly keptBytes: number;\n    readonly diskBudgetBytes: number;\n}',
   },
   {
     name: 'QueuePublishAnswer',
@@ -10137,6 +10215,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'TransferObjectId',
     declaration: 'export type TransferObjectId = Branded<\'TransferObjectId\'>;',
+  },
+  {
+    name: 'TransferOverview',
+    declaration: 'export interface TransferOverview {\n    readonly authorized: number;\n    readonly copying: number;\n    readonly committed: number;\n    readonly cancelled: number;\n    readonly failed: number;\n    readonly stagingBytes: number;\n    readonly expiredStagingBytes: number;\n    readonly pins: number;\n    readonly stagingTtlMs: number;\n}',
   },
   {
     name: 'TransferPause',

@@ -1,0 +1,162 @@
+- region "实例网络面板":
+  - text: 实例网络
+  - button "刷新"
+  - region "权威状态":
+    - heading "权威状态" [level=3]
+    - term: 模式
+    - definition: 正常
+    - term: 网络
+    - definition: {{uuid}}
+    - term: 根
+    - definition: {{uuid}}
+    - term: 控制源
+    - definition: —
+    - term: 已提交修订
+    - definition: "4"
+    - term: 离线租约
+    - definition: 无
+    - term: 继任网络
+    - definition: 尚未移交
+    - term: 宿主记忆
+    - definition: 未绑定宿主准入提供方
+  - region "节点":
+    - heading "节点" [level=3]
+    - table:
+      - rowgroup:
+        - row "节点 关系 存活 边类型 父节点 宿主账户 裁决者 确认 操作":
+          - columnheader "节点"
+          - columnheader "关系"
+          - columnheader "存活"
+          - columnheader "边类型"
+          - columnheader "父节点"
+          - columnheader "宿主账户"
+          - columnheader "裁决者"
+          - columnheader "确认"
+          - columnheader "操作"
+      - rowgroup:
+        - row "{{id8}} 根 存活 — — uid:1000 — 0 条决策待确认 从未确认":
+          - cell "{{id8}}"
+          - cell "根"
+          - cell "存活"
+          - cell "—"
+          - cell "—"
+          - cell "uid:1000"
+          - cell "—"
+          - cell "0 条决策待确认 从未确认"
+          - cell
+  - region "端点":
+    - heading "端点" [level=3]
+    - table:
+      - rowgroup:
+        - row "端点 实例 注册修订 释放修订":
+          - columnheader "端点"
+          - columnheader "实例"
+          - columnheader "注册修订"
+          - columnheader "释放修订"
+      - rowgroup:
+        - row "https://api.example {{id8}} 1 4":
+          - cell "https://api.example"
+          - cell "{{id8}}"
+          - cell "1"
+          - cell "4"
+    - textbox "端点地址": https://api.example
+    - textbox "实例（可选）"
+    - button "注册"
+    - textbox "要释放的端点": https://api.example
+    - textbox "释放原因": 停用
+    - button "释放"
+  - region "规则":
+    - heading "规则" [level=3]
+    - table:
+      - rowgroup:
+        - row "规则 ID 持有者 签发者 依据 效果 模式 操作 目标 有效期至 撤销":
+          - columnheader "规则 ID"
+          - columnheader "持有者"
+          - columnheader "签发者"
+          - columnheader "依据"
+          - columnheader "效果"
+          - columnheader "模式"
+          - columnheader "操作"
+          - columnheader "目标"
+          - columnheader "有效期至"
+          - columnheader "撤销"
+      - rowgroup:
+        - row "{{id8}} {{id8}} {{id8}} root allow delegated queue.read 其自身节点 {{instant}} {{instant}}":
+          - cell "{{id8}}"
+          - cell "{{id8}}"
+          - cell "{{id8}}"
+          - cell "root"
+          - cell "allow"
+          - cell "delegated"
+          - cell "queue.read"
+          - cell "其自身节点"
+          - cell "{{instant}}"
+          - cell "{{instant}}"
+    - combobox "持有者":
+      - option "{{id8}}" [selected]
+    - text: 动作（至少一个）
+    - checkbox "child.create"
+    - text: child.create
+    - checkbox "child.join"
+    - text: child.join
+    - checkbox "free.start"
+    - text: free.start
+    - checkbox "peer.open"
+    - text: peer.open
+    - checkbox "peer.use"
+    - text: peer.use
+    - checkbox "queue.publish"
+    - text: queue.publish
+    - checkbox "queue.read" [checked]
+    - text: queue.read
+    - checkbox "queue.subscribe"
+    - text: queue.subscribe
+    - checkbox "queue.audit"
+    - text: queue.audit
+    - checkbox "rest.call"
+    - text: rest.call
+    - checkbox "file.export"
+    - text: file.export
+    - checkbox "file.import"
+    - text: file.import
+    - checkbox "queue.create"
+    - text: queue.create
+    - spinbutton "规则有效天数": "30"
+    - checkbox "持有者可在本规则之下签发自己的规则"
+    - text: 持有者可在本规则之下签发自己的规则
+    - button "签发规则"
+  - region "队列":
+    - heading "队列" [level=3]
+    - table:
+      - rowgroup:
+        - row "代理 队列 注册":
+          - columnheader "代理"
+          - columnheader "队列"
+          - columnheader "注册"
+      - rowgroup
+    - heading "队列服务" [level=4]
+    - paragraph: 未挂载队列服务。
+    - heading "传输服务" [level=4]
+    - paragraph: 未挂载传输服务。
+  - region "入口日志缺口":
+    - heading "入口日志缺口" [level=3]
+    - paragraph: 入口日志覆盖了每一段时间。
+  - region "同伴链接":
+    - heading "同伴链接" [level=3]
+    - table:
+      - rowgroup:
+        - row "链接 左侧 右侧 开启修订 关闭情况":
+          - columnheader "链接"
+          - columnheader "左侧"
+          - columnheader "右侧"
+          - columnheader "开启修订"
+          - columnheader "关闭情况"
+      - rowgroup
+  - region "队列审计":
+    - heading "队列审计" [level=3]
+    - paragraph: 审计需要本实例持有 queue.audit 权限；仅有 administer 能力并不构成审计权限。
+    - combobox "选择一条注册":
+      - option "选择一条注册" [selected]
+    - textbox "起始 offset": "0"
+    - textbox "读取日志的原因"
+    - button "读取审计正文"

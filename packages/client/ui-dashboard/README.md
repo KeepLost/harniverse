@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-Dashboard, browser half: one sidebar footer trigger opens the dashboard (仪表盘) center view — a shell carrying the title, the dismissal button, and an in-page tab ring over `dashboard.center.tab` slot contributions. Each management surface is a self-sufficient tab contributed by its own domain package (定时任务 from `ui-scheduler`, 远程主机 from `ui-remote-hosts`, 本机资源 from `ui-governor`, 消息队列 from `ui-queue`); with a single contribution the tab ring stays hidden. The node half registers no host behavior.
+Dashboard, browser half: one sidebar footer trigger opens the dashboard (仪表盘) center view — a shell carrying the title, the dismissal button, and an in-page tab ring over `dashboard.center.tab` slot contributions. Each management surface is a self-sufficient tab contributed by its own domain package (定时任务 from `ui-scheduler`, 远程主机 from `ui-remote-hosts`, 本机资源 from `ui-governor`, 消息队列 from `ui-queue`, 实例网络 from `ui-network-admin`); with a single contribution the tab ring stays hidden. The node half registers no host behavior.
 
 ## Composition
 

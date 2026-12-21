@@ -26,6 +26,8 @@ export const API_REMOTE_FORWARDED_EVENTS = [
   'cordis/inspect-query-resolved',
   'llm/adapters-updated',
   'mcpManagement/fleet-changed',
+  'network/ack',
+  'network/decision',
   'peer/paired',
   'peer/removed',
   'peer/revoked',

@@ -66,6 +66,9 @@
       "path": "../../mcp/mcp-user-config"
     },
     {
+      "path": "../../network/network-authority"
+    },
+    {
       "path": "../../peer/peer-host"
     },
     {

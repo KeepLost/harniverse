@@ -121,6 +121,12 @@ describe('client Remote roster (source plane)', () => {
     expect(source.slice(source.indexOf('for (const contribution of ['))).toContain('remoteHostsRemote')
   })
 
+  it('mounts the network authority contribution the instance network tab injects', async () => {
+    const source = readFileSync(join(root, assembly), 'utf8')
+    expect(source).toContain("import networkAuthorityRemote from '@deepseek-ai/dsh-network-authority/remote'")
+    expect(source.slice(source.indexOf('for (const contribution of ['))).toContain('networkAuthorityRemote')
+  })
+
   it('requires the Client Remote service before mounting the roster', async () => {
     const source = readFileSync(join(root, assembly), 'utf8')
     expect(/export const inject = \['remote'\]/.test(source)).toBe(true)
