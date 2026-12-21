@@ -10,7 +10,7 @@
  * account lane, which fails instead.
  */
 import { spawn, spawnSync } from 'node:child_process'
-import { copyFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { chmod, chown, mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -34,12 +34,45 @@ const under = (uid: number, ...command: string[]): boolean => {
   return probe.error === undefined && probe.status === 0
 }
 const canSwitch = process.platform === 'linux' && process.getuid?.() === 0 && ACCOUNTS.every(uid => under(uid, 'true'))
-/** Whether an account can read the tree the machines boot from; a checkout behind a directory only root enters cannot serve them. */
-const readable = canSwitch && ACCOUNTS.every(uid => under(uid, process.execPath, '-e', `require('node:fs').accessSync(${JSON.stringify(join(repoRoot, 'package.json'))})`))
-const canRun = canSwitch && readable
-if (!canRun && process.env[LANE_ENV] === '1') {
-  throw new Error(`three machines account lane: ${LANE_ENV} is set but this process ${canSwitch ? `cannot let uids ${ACCOUNTS.map(String).join(', ')} read the repository` : `cannot switch to uids ${ACCOUNTS.map(String).join(', ')}`}`)
+const ENTRY = join(repoRoot, 'package.json')
+
+/** What one account meets on its way to the tree's manifest: `readable`, or the first path it cannot enter or read. */
+const WALK = [
+  'const fs = require("node:fs"); const path = require("node:path");',
+  `let dir = path.dirname(${JSON.stringify(ENTRY)});`,
+  'const chain = []; while (dir !== "/") { chain.push(dir); dir = path.dirname(dir); }',
+  'for (const step of chain.reverse()) { try { fs.accessSync(step, fs.constants.X); } catch { process.stdout.write(step); process.exit(0); } }',
+  `try { fs.accessSync(${JSON.stringify(ENTRY)}); } catch (error) { process.stdout.write(error.path ?? ${JSON.stringify(ENTRY)}); process.exit(0); }`,
+  'process.stdout.write("readable");',
+].join(' ')
+
+/**
+ * Ask one account what it meets on its way to the tree the machines boot from. The Node binary is copied into a
+ * directory every account enters, so only the tree's own path decides: a checkout behind a directory only root enters
+ * cannot serve the machines.
+ * @param uid - the kernel account to ask.
+ * @returns what the account met.
+ */
+function reach(uid: number): string {
+  const directory = mkdtempSync(join(tmpdir(), 'hv-t23-probe-'))
+  const node = join(directory, 'node')
+  try {
+    copyFileSync(process.execPath, node)
+    chmodSync(directory, 0o755)
+    chmodSync(node, 0o755)
+    return (spawnSync('setpriv', ['--reuid', String(uid), '--regid', String(uid), '--clear-groups', node, '-e', WALK], { encoding: 'utf8' })).stdout.trim()
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
 }
+
+const closedAt = canSwitch ? ACCOUNTS.map(uid => reach(uid)).find(answer => answer !== 'readable') : undefined
+const canRun = canSwitch && closedAt === undefined
+if (!canRun && process.env[LANE_ENV] === '1') {
+  const why = canSwitch ? `cannot let uids ${ACCOUNTS.map(String).join(', ')} read the repository${closedAt === undefined ? '' : `: the way stops at ${closedAt}`}` : `cannot switch to uids ${ACCOUNTS.map(String).join(', ')}`
+  throw new Error(`three machines account lane: ${LANE_ENV} is set but this process ${why}`)
+}
+
 const machineEntry = fileURLToPath(new URL('./support/machine.ts', import.meta.url))
 /** How long one machine may take to answer one request. */
 const DEADLINE_MS = 90_000

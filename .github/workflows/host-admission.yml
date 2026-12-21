@@ -52,6 +52,16 @@ jobs:
       # DSH_REQUIRE_ACCOUNT_LANE: a self-skip where the suite cannot switch uids
       # would be a false green on the very lane that exists to prove the boundary,
       # so the lane fails instead; the run-guard then asserts the files ran.
+      # T23 boots its machines from this checkout under three unprivileged
+      # uids. The runner's own home is closed to other accounts, and so may be
+      # anything the install wrote, so open the way to the tree and the tree
+      # itself before the suite asks whether an account can read it.
+      - name: Let the test accounts reach the checkout
+        run: |
+          dir="$GITHUB_WORKSPACE"
+          while [ "$dir" != "/" ]; do sudo chmod o+x "$dir"; dir="$(dirname "$dir")"; done
+          sudo chmod -R o+rX "$GITHUB_WORKSPACE"
+
       # The T23 row boots from source through tsx and needs no build step.
       - name: Account boundary (two uids, three machines, Landlock enforced)
         env:
