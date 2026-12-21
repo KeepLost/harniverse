@@ -10,6 +10,7 @@
 
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { NetworkAuthority, NetworkLinks } from '@deepseek-ai/dsh-network-authority'
+import type { QueueFigures, QueueOverview } from '@deepseek-ai/dsh-network-authority/types'
 import {
   ancestorsOf,
   NetworkError,
@@ -144,6 +145,9 @@ interface Tokened {
 
 /** What the exported Config schema fills in every Loader mount. */
 type ResolvedConfig = NetworkQueueConfig & Required<Pick<NetworkQueueConfig, 'defaultDeliverMs' | 'diskBudgetBytes' | 'deliverIntervalMs'>>
+
+/** The figure of one queue's skipped copies that each skip reason counts under. */
+const SKIP_FIGURES = { expired: 'expired', unsubscribed: 'unsubscribed', 'path-closed': 'pathClosed' } as const satisfies Record<QueueSkipReason, keyof QueueFigures['skipped']>
 
 /** The instance network queue; one storage domain holds its records and one chain orders every write of the broker. */
 export class NetworkQueue extends TypertRemoteService {
@@ -349,7 +353,8 @@ export class NetworkQueue extends TypertRemoteService {
    * Only the broker and its ancestors may audit; the broker judges that against its own snapshot under a `queue.audit`
    * permit and records the read before it answers.
    * @param queueRef - the queue.
-   * @param options - the inclusive offset range, at most `AUDIT_PAGE_MAX` offsets, and the reason.
+   * @param options - where the range starts and ends, both inclusive, and the reason; the range spans at most
+   *   `AUDIT_PAGE_MAX` offsets, and an absent end is one page after the start.
    * @returns the page and the record of the read.
    * @throws a `NetworkError`: `INVALID_COMMAND` for a malformed or too wide range or a range past the end of the log,
    *   `NOT_FOUND` for an unregistered or closed queue, `DENIED` for a caller that is neither the broker nor one of its
@@ -421,6 +426,46 @@ export class NetworkQueue extends TypertRemoteService {
     const pass = this.passes.then(() => this.runPass())
     this.passes = pass.then(settled, settled)
     await pass
+  }
+
+  /**
+   * The operational facts of this instance's queues, read from the store as it stands: nothing is authorized and
+   * nothing is written. Each queue this instance keeps a log for answers its commit pointer, the copies its log still
+   * holds as pending, the delivery attempts that did not settle summed over its copies, and the copies skipped by
+   * reason; beside them stand the inbox counts, the audit reads answered below what retention kept, and the body bytes
+   * kept against the budget.
+   * @returns the figures of each queue, by queue id, the inbox, the audit trail, and the disk budget.
+   */
+  // oxlint-disable-next-line typescript/require-await -- async answers the closed-store guard as a rejection, as all reads here do
+  async overview(): Promise<QueueOverview> {
+    const store = this.requireStore()
+    const logs = store.messagesByQueue()
+    const queues: QueueFigures[] = []
+    for (const [key, queue] of store.queues().entries()) {
+      const skipped = { expired: 0, unsubscribed: 0, pathClosed: 0 }
+      let pendingDeliveries = 0
+      let redeliveries = 0
+      for (const message of logs.get(key) ?? []) {
+        for (const delivery of message.deliveries) {
+          if (delivery.state === 'pending') pendingDeliveries += 1
+          else if (delivery.state === 'skipped') skipped[SKIP_FIGURES[delivery.skipReason]] += 1
+          redeliveries += delivery.failures ?? 0
+        }
+      }
+      queues.push({ queueId: queue.queueRef.queueId, nextOffset: queue.nextOffset, pendingDeliveries, redeliveries, skipped })
+    }
+    queues.sort((left, right) => left.queueId.localeCompare(right.queueId))
+    let inboxPending = 0
+    let inboxEntries = 0
+    for (const [, entry] of store.inbox().entries()) {
+      inboxEntries += 1
+      if (entry.state === 'pending') inboxPending += 1
+    }
+    let retentionGaps = 0
+    for (const [, audit] of store.audits().entries()) {
+      if (audit.outcome === 'retention-gap') retentionGaps += 1
+    }
+    return { queues, inboxPending, inboxEntries, retentionGaps, keptBytes: store.keptBytes(), diskBudgetBytes: this.diskBudgetBytes }
   }
 
   // ---- The Remote surface: every parameter object is untrusted and rebuilt field by field ----
@@ -865,12 +910,17 @@ export class NetworkQueue extends TypertRemoteService {
           const acknowledged = (store.cursors().get(subscriberKey(key, delivery.recipientId))?.through ?? 0) > message.offset
           if (acknowledged) continue
           const outcome = await this.attempt(queue.queueRef, message, delivery)
+          const recipient = delivery.recipientId
           if (outcome !== undefined) {
-            const recipient = delivery.recipientId
             const settle = (members: readonly QueueDeliveryRecord[]): readonly QueueDeliveryRecord[] => {
               return members.map(member => member.recipientId === recipient ? settledDelivery(member, outcome, this.now()) : member)
             }
             await this.rewrite(store, key, message.offset, settle)
+          } else {
+            const failed = (members: readonly QueueDeliveryRecord[]): readonly QueueDeliveryRecord[] => {
+              return members.map(member => member.recipientId === recipient ? { ...member, failures: (member.failures ?? 0) + 1 } : member)
+            }
+            await this.rewrite(store, key, message.offset, failed)
           }
         }
       }
@@ -881,7 +931,8 @@ export class NetworkQueue extends TypertRemoteService {
    * Try one delivery under a `queue.read` permit the root issues to this broker for the recipient. The broker is the
    * permit's actor, because a permit is issued only to the instance that asks for it; the recipient is the executor,
    * which consumes the carried token at its own commit point. A home with no network, a refused permit, an
-   * unreachable recipient, and a recipient's refusal all leave the delivery pending.
+   * unreachable recipient, and a recipient's refusal all leave the delivery pending, its count of failed attempts
+   * one higher.
    */
   private async attempt(ref: QueueRef, message: QueueMessageRecord, delivery: QueueDeliveryFields): Promise<Settled | undefined> {
     const recipient = delivery.recipientId
@@ -1042,9 +1093,12 @@ function answerOf(entry: InboxEntry): QueueDeliverAnswer {
   return entry.state === 'skipped' ? { state: 'skipped', skipReason: entry.skipReason } : { state: entry.state }
 }
 
-/** One recipient's copy once its delivery settled, with the time of the settlement. */
+/** One recipient's copy once its delivery settled, with the time of the settlement and the failed attempts it keeps. */
 function settledDelivery(member: QueueDeliveryFields, outcome: Settled, at: number): QueueDeliveryRecord {
-  return { recipientId: member.recipientId, path: member.path, ...outcome, at }
+  return {
+    recipientId: member.recipientId, path: member.path, ...outcome, at,
+    ...(member.failures === undefined ? {} : { failures: member.failures }),
+  }
 }
 
 /** What the broker records for one delivery answer. */

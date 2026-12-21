@@ -15,6 +15,7 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import type { NetworkAuthority, NetworkLinks } from '@deepseek-ai/dsh-network-authority'
+import type { TransferOverview } from '@deepseek-ai/dsh-network-authority/types'
 import {
   admissionPathOpen,
   ancestorsOf,
@@ -821,6 +822,33 @@ export class NetworkTransfer extends TypertRemoteService {
     if (record.state === 'committed') return record.object.size
     if (isTerminal(record.state) || this.selfOf() !== record.destId) return 0
     return (await this.files.stagingManifest(record.transferId))?.receivedBytes ?? 0
+  }
+
+  /**
+   * The operational facts of this home's transfers, read from its records and its staging as they stand: nothing is
+   * authorized and nothing is written. The records are counted in each state; the bytes staged for the live transfers
+   * this home is the destination of are summed from their manifests, zero where none stands yet, and the part whose
+   * staging is as old as `stagingTtlMs`, by the age a pass measures before it fails a staging as `staging-expired`,
+   * is the expired part. The exports this home holds pinned are counted beside the staging term; a home bound to no
+   * network records, stages, and pins nothing.
+   * @returns the figures of the records, the staging, and the pins.
+   */
+  async overview(): Promise<TransferOverview> {
+    const store = this.requireStore()
+    const self = this.selfOf()
+    const now = this.now()
+    const counts = { authorized: 0, copying: 0, committed: 0, cancelled: 0, failed: 0 }
+    let stagingBytes = 0
+    let expiredStagingBytes = 0
+    for (const [, record] of store.records().entries()) {
+      counts[record.state] += 1
+      // A terminal transfer dropped its staging, and only the destination stages.
+      if (isTerminal(record.state) || record.destId !== self) continue
+      const staged = (await this.files.stagingManifest(record.transferId))?.receivedBytes ?? 0
+      stagingBytes += staged
+      if (now - await this.files.stagingTouchedAt(record.transferId, record.updatedAt) >= this.stagingTtlMs) expiredStagingBytes += staged
+    }
+    return { ...counts, stagingBytes, expiredStagingBytes, pins: this.pins.size, stagingTtlMs: this.stagingTtlMs }
   }
 
   /**

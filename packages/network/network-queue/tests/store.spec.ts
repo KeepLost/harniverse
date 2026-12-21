@@ -95,6 +95,17 @@ describe('a damaged medium', () => {
     expect(JSON.parse(await readFile(join(home, 'storages', 'network_queue.json'), 'utf8'))).toMatchObject({ tables: { messages: { 'x#0': { foo: 1 } } } })
   })
 
+  it('is refused at the open when a copy counts its failed attempts in anything but a natural number', async () => {
+    const home = await temporary('network-queue-seeded-')
+    const first = await boot(home)
+    const status = await first.networkAuthority.create({ hosts: [] })
+    if (status.networkId === undefined || status.rootId === undefined) throw new Error('registering the root left no network')
+    const message = { offset: 0, messageId: 'committed', sender: status.rootId, senderPath: [], target: 'subscribers', body: 'kept', acceptedAt: NOW, deliverUntil: NOW + 60_000 }
+    const delivery = { recipientId: status.rootId, path: [], state: 'pending', at: NOW, failures: -1 }
+    await expect(restart(home, { unit: { name: 'network_queue', version: 1 }, global: null, tables: { messages: { 'x#0': { ...message, deliveries: [delivery] } } } }))
+      .rejects.toThrow(/network_queue.*does not match its schema/)
+  })
+
   it('is skipped by the delivery pass once its queue record is gone', async () => {
     const rig = await rooted({ births: true })
     const queue = rig.ctx.networkQueue

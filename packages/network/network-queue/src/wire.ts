@@ -353,15 +353,15 @@ export function parseAuditParams(value: unknown): QueueAuditParams {
 }
 
 /**
- * Rebuild the range of one audit read.
+ * Rebuild the range of one audit read: its end, or one page from its start where the caller named none.
  * @param value - the offsets and the reason as presented.
  * @returns the validated range.
  * @throws a `NetworkError` with `INVALID_COMMAND` for offsets out of order, too wide a range, or a malformed reason.
  */
 export function auditRange(value: unknown): Required<QueueAuditOptions> {
-  const range = members(value, 'audit', ['fromOffset', 'toOffset', 'reason'])
+  const range = members(value, 'audit', ['fromOffset', 'reason'], ['toOffset'])
   const fromOffset = count(range.fromOffset, 'audit.fromOffset')
-  const toOffset = count(range.toOffset, 'audit.toOffset')
+  const toOffset = range.toOffset === undefined ? fromOffset + AUDIT_PAGE_MAX - 1 : count(range.toOffset, 'audit.toOffset')
   if (toOffset < fromOffset || toOffset - fromOffset >= AUDIT_PAGE_MAX) return invalid('audit', `must span at most ${String(AUDIT_PAGE_MAX)} offsets in order`)
   return { fromOffset, toOffset, reason: parseReason(range.reason) }
 }
@@ -546,12 +546,13 @@ export function parseMessageRecord(value: unknown): QueueMessageRecord {
   const record = members(value, 'message record', ['offset', 'messageId', 'sender', 'senderPath', 'target', 'body', 'acceptedAt', 'deliverUntil', 'deliveries'])
   const deliveries = list(record.deliveries, 'message record deliveries', 4096).map((delivery, index) => {
     const label = `message record delivery ${String(index)}`
-    const item = members(delivery, label, ['recipientId', 'path', 'state', 'at'], ['skipReason'])
+    const item = members(delivery, label, ['recipientId', 'path', 'state', 'at'], ['skipReason', 'failures'])
     return {
       recipientId: nodeIdOf(item.recipientId, `${label} recipientId`),
       path: admissionsOf(item.path, `${label} path`),
       ...outcomeOf(item, label, DELIVERY_TAKEN),
       at: count(item.at, `${label} at`),
+      ...(item.failures === undefined ? {} : { failures: count(item.failures, `${label} failures`) }),
     }
   })
   return {

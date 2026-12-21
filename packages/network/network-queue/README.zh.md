@@ -36,7 +36,7 @@
 
 ## 投递与收件箱
 
-每个接收方的副本最初在消息内部为 `pending`。计时器每 `deliverIntervalMs` 运行一趟投递（已 unref，随服务清除；`0` 关闭），`flush()` 强制一趟；各趟绝不重叠。对每个待投副本，broker 向权威申请 `queue.read` 许可，其行动者是 broker 自身（许可只签给提出申请的实例），执行者是接收方，资源为 `{ via: 'network-queue', action: 'read', queue, offset, recipient }`，再调用接收方的 `networkQueue/deliver`：接收方是本实例时在进程内，否则经权威的链路。许可被拒、没有已登记地址可达的实例、无法建立的链路、失败的调用，以及接收方自己的拒绝，都使副本留在 pending 等待下一趟；到达或超过 `deliverUntil` 的副本被永久标记为 `skipped: expired`。接收方已应答的副本为 `delivered`，不再发送。
+每个接收方的副本最初在消息内部为 `pending`。计时器每 `deliverIntervalMs` 运行一趟投递（已 unref，随服务清除；`0` 关闭），`flush()` 强制一趟；各趟绝不重叠。对每个待投副本，broker 向权威申请 `queue.read` 许可，其行动者是 broker 自身（许可只签给提出申请的实例），执行者是接收方，资源为 `{ via: 'network-queue', action: 'read', queue, offset, recipient }`，再调用接收方的 `networkQueue/deliver`：接收方是本实例时在进程内，否则经权威的链路。许可被拒、没有已登记地址可达的实例、无法建立的链路、失败的调用，以及接收方自己的拒绝，都使副本留在 pending 等待下一趟；到达或超过 `deliverUntil` 的副本被永久标记为 `skipped: expired`。接收方已应答的副本为 `delivered`，不再发送。每一次使副本留在 pending 的尝试都在该副本上计入 `failures`，在本趟继续之前持久化；没有尝试失败时该字段缺省，副本被投递或跳过之后它仍留在副本上。
 
 `networkQueue/deliver` 接收 `{ token, envelope, offset, paths }`，其中 `paths` 是 broker 在提交时记录的发送者与接收方的开放准入。接收方消费 broker 为它取得的许可——一枚以 broker 为行动者、本实例为执行者的令牌——然后在收件箱链上追加，以队列、偏移与接收方为键：重复的投递应答已持有的条目，无论其状态，因此 broker 在丢失应答后重复的投递只落地一次。消息可带原因被拒绝，并作为 `skipped` 连同原因记录：到达或超过 `deliverUntil` 为 `expired`，本实例未订阅的广播为 `unsubscribed`，接收方或发送者在本家快照中的开放准入与所记录的不同为 `path-closed`。定向消息无需订阅。本家的订阅指名了 `sessionId` 且会话队列服务已挂载时，被接收的消息还会交给它：`ctx.queue.publish('network:<brokerId>:<queueId>', { text: body, sender, messageId, queueRef }, { 'dsh-queue-network': <`{ sender, queueRef, messageId }` 的 JSON> }, deliverUntil − receivedAt, 'network-queue')`，条目即为 `injected`；没有会话或没有该服务时留在 `pending`。[dsh-queue](../../queue/queue/README.md) 把该头抬到它所投递的 `user/message` 的 source 上，于是会话日志在 `queue` 插件 source 之旁以 `source.network = { sender, queueRef, messageId }` 指名这条外部消息，而不只凭正文。会话是否被唤醒由会话队列自己在该主题上的关系决定，本包不创建它。交付失败则本趟失败，副本留在 pending。
 
@@ -50,7 +50,7 @@ broker 无法推送到的实例改为拉取。`pull(queueRef, after)` 就 `{ via
 
 ## 审计
 
-`auditRead(queueRef, { fromOffset, toOffset, reason })` 读取日志的一段闭区间，至多 64 个偏移，原因须为不超过 1024 字符的单行。它以 broker 为执行者、就 `{ via: 'network-queue', action: 'audit', queue, fromOffset, toOffset }` 申请 `queue.audit` 许可，并在进程内或经链路端口调用 `networkQueue/audit`。只有 broker 及其祖先可以审计，依 broker 自身的快照判断。各结果绝不坍缩为空页面：起点在日志末尾之后的区间为 `INVALID_COMMAND`，超出末尾的 `toOffset` 被截到最后一个偏移，缺失偏移的区间为 `RETENTION_GAP`，未登记或已关闭的队列为 `NOT_FOUND`，持有登记却无权利的调用者为 `DENIED`。每次读取都在页面或拒绝离开之前持久写入：调用者、队列、请求区间、原因、时间、结果（`granted`、`denied` 或 `retention-gap`）与计数。应答为 `{ entries: [{ offset, sender, messageId, target, body, acceptedAt, deliverUntil }], audit: { caller, reason, at, fromOffset, toOffset, count } }`。
+`auditRead(queueRef, { fromOffset, toOffset?, reason })` 读取日志的一段闭区间，至多 64 个偏移，原因须为不超过 1024 字符的单行。`toOffset` 缺省时，区间在 `fromOffset` 之后 64 个偏移处结束，因此一次调用从任意起点读取一页。它以 broker 为执行者、就 `{ via: 'network-queue', action: 'audit', queue, fromOffset, toOffset }` 申请 `queue.audit` 许可，其中的终点是区间所指名的，或一页所给出的；再在进程内或经链路端口调用 `networkQueue/audit`。只有 broker 及其祖先可以审计，依 broker 自身的快照判断。各结果绝不坍缩为空页面：起点在日志末尾之后的区间为 `INVALID_COMMAND`，超出末尾的 `toOffset` 被截到最后一个偏移，缺失偏移的区间为 `RETENTION_GAP`，未登记或已关闭的队列为 `NOT_FOUND`，持有登记却无权利的调用者为 `DENIED`。每次读取都在页面或拒绝离开之前持久写入：调用者、队列、请求区间、原因、时间、结果（`granted`、`denied` 或 `retention-gap`）与计数。应答为 `{ entries: [{ offset, sender, messageId, target, body, acceptedAt, deliverUntil }], audit: { caller, reason, at, fromOffset, toOffset, count } }`。
 
 ## Remote 名称与链路端口
 
@@ -71,6 +71,10 @@ broker 无法推送到的实例改为拉取。`pull(queueRef, after)` 就 `{ via
 ## 保留期与磁盘预算
 
 设定 `retentionMs` 即限定 broker 在消息被接受之后保有它多久。每趟投递先清扫：被接受已满 `retentionMs` 的消息连同其发送者 id 条目一并删除，从而释放其 id 及其在磁盘预算中的份额；收到已满同样时长的收件箱条目在同一趟删除。缺省则永不删除任何东西。某趟发现消息已过 `deliverUntil` 后它即不可投递；清扫移除它之后即不可审计。
+
+## 运行事实
+
+`overview()` 应答管理页面所展示的本实例各队列的事实，按存储的当下状态读取：不申请任何许可，不写入任何东西，也没有 Remote 承载它。应答为 `{ queues: [{ queueId, nextOffset, pendingDeliveries, redeliveries, skipped: { expired, unsubscribed, pathClosed } }], inboxPending, inboxEntries, retentionGaps, keptBytes, diskBudgetBytes }`。`queues` 为本实例保有其日志的每个队列各列一项，按队列 id 排序：`nextOffset` 是提交指针，`pendingDeliveries` 是其日志仍保有为 pending 的副本数，`redeliveries` 是其各副本上失败尝试之和（已投递与已跳过的副本一并计入），`skipped` 是被永久跳过的副本数，按原因分列。`inboxPending` 计数尚无会话领取的收件箱条目，`inboxEntries` 计数每一条条目，已跳过者也在内；`retentionGaps` 计数应答为 `RETENTION_GAP` 的审计读取；`keptBytes` 是所保有正文的 UTF-8 大小，与 `diskBudgetBytes` 相对照。
 
 ## 配置
 
