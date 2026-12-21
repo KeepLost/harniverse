@@ -1,0 +1,16 @@
+{
+  "extends": "../../../tsconfig.base.client.json",
+  "compilerOptions": { "rootDir": "src", "outDir": "lib/types" },
+  "include": ["src"],
+  "references": [
+    { "path": "../../../vendor/cordis" },
+    { "path": "../../api/remotes/tsconfig.client.json" },
+    { "path": "../locale" },
+    { "path": "../runtime" },
+    { "path": "../ui-dashboard" },
+    { "path": "../ui-slots" },
+    { "path": "../../network/network-authority" },
+    { "path": "../../runtime-diagnostics/invariants" },
+    { "path": "../../typert/protocol" }
+  ]
+}

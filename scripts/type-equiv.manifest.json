@@ -2753,6 +2753,41 @@
     },
     {
       "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkOverview",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkRelationRequest",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkRelationResult",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkAuditRequest",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "NetworkAuditPage",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "QueueOverview",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
+      "symbol": "TransferOverview",
+      "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/network.md",
       "symbol": "NetworkProofRequest",
       "source": "packages/network/network-authority/src/types.ts"
     },

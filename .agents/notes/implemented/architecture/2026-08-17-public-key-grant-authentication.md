@@ -44,4 +44,4 @@ All endpoint additions must classify their effect, and all Typert declarations m
 
 ## Related
 
-The [instance network proposal](../../proposed/architecture/2026-12-16-instance-network-authority-and-gating.md) revisits the rejected dynamic authorization Service as a layer that only narrows what a grant already allows; endpoint capabilities remain the only source of authority.
+The [instance network decision](2026-12-16-instance-network-authority-and-gating.md) revisits the rejected dynamic authorization Service as a layer that only narrows what a grant already allows; endpoint capabilities remain the only source of authority.

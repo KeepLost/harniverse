@@ -50,7 +50,7 @@ From the repository root:
 node_modules/.bin/vitest run packages/network/network-host-admission
 ```
 
-The account lane runs the same suite as root with `DSH_REQUIRE_ACCOUNT_LANE=1`; it spawns real processes under two unprivileged uids. The two socket suites need a directory an account can own, so they run on Linux and macOS only; the pure registry suite runs on every lane, and the Linux coverage lane holds the other files to the full bar.
+The account lane runs the same suite as root with `DSH_REQUIRE_ACCOUNT_LANE=1`; it spawns real processes under two unprivileged uids, and it also runs acceptance row T23 of the instance network, `packages/network/network-authority/tests/t23-three-machines.spec.ts`, under three further accounts. The two socket suites need a directory an account can own, so they run on Linux and macOS only; the pure registry suite runs on every lane, and the Linux coverage lane holds the other files to the full bar.
 
 ## Model Experience
 

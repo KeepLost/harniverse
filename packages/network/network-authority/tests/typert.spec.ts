@@ -8,7 +8,7 @@ import { FaceModelEmitter, WorkspaceAnalyzer, type WorkspaceAnalyzerOptions } fr
 import { expect, it } from 'vitest'
 import { commandMessage, signMessage } from '@deepseek-ai/dsh-network-governance'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { NetworkOpId } from '@deepseek-ai/dsh-network-governance'
+import type { NetworkAdmissionId, NetworkEdgeId, NetworkOpId } from '@deepseek-ai/dsh-network-governance'
 import { birth, fullTree, identity, network } from '../../network-governance/tests/harness.ts'
 
 interface Method {
@@ -57,7 +57,9 @@ it('generates one executable strict Remote schema for the network namespace with
     const generated = await import(/* @vite-ignore */ pathToFileURL(module).href) as { TYPERT_REMOTE: { descriptors: readonly Method[] } }
     const { TYPERT_REMOTE } = generated
     const methods = TYPERT_REMOTE.descriptors
-    expect(methods.map(method => method.method)).toEqual(['ack', 'apply', 'authorize', 'changes', 'create', 'operation', 'status', 'topology'])
+    expect(methods.map(method => method.method)).toEqual([
+      'ack', 'apply', 'audit', 'authorize', 'changes', 'create', 'operation', 'overview', 'relation', 'status', 'topology',
+    ])
     // The network wire sits behind its own entry capability; registering and inspecting the root stay owner business.
     const wire = new Set(['ack', 'apply', 'authorize', 'changes', 'operation', 'topology'])
     expect(methods.filter(method => wire.has(method.method)).every(method => method.requiredCapability === 'harniverse.network')).toBe(true)
@@ -108,6 +110,47 @@ it('generates one executable strict Remote schema for the network namespace with
     expect(authorizeResult.safeParse({ ok: false, rejection: { reason: 'DENIED', retry: 'never', detail: 'no rule allows this action' } }).success).toBe(true)
     expect(authorizeResult.safeParse({ kind: 'lease' }).success).toBe(false)
     expect(authorizeResult.safeParse({ ok: true }).success).toBe(false)
+    // The management plane reads the tree and submits relations as an owner; its request names one operation and only the fields it reads.
+    const relation = methods.find(method => method.method === 'relation')!.parameters[0]!.codec.schema
+    expect(relation.safeParse({ operation: 'admission.withdraw', admissionId: 'a', reason: 'retired' }).success).toBe(true)
+    expect(relation.safeParse({ operation: 'endpoint.register', endpointId: 'https://api.example' }).success).toBe(true)
+    expect(relation.safeParse({ operation: 'admission.changeMode' }).success).toBe(false)
+    expect(relation.safeParse({ operation: 'rule.delegate', basis: 'root', rule: { holder: 'n', actions: ['queue.read'], mode: 'delegated', validUntil: 1, redelegable: false } }).success).toBe(true)
+    expect(relation.safeParse({ operation: 'rule.delegate', basis: 'root', rule: { holder: 'n', actions: ['queue.read'], targets: [{ kind: 'node', id: 'n' }], mode: 'individual', maxChildren: 1, validUntil: 1, redelegable: true } }).success).toBe(true)
+    expect(relation.safeParse({ operation: 'rule.delegate', basis: 'root', rule: { holder: 'n', actions: 'queue.read', mode: 'delegated', validUntil: 1, redelegable: false } }).success).toBe(false)
+    expect(relation.safeParse({ operation: 'rule.revoke', ruleId: 'r', reason: 'retired' }).success).toBe(true)
+    expect(relation.safeParse({ operation: 'node.destroy', nodeId: 'n', reason: 7 }).success).toBe(false)
+    expect(relation.safeParse({}).success).toBe(false)
+    const relationResult = methods.find(method => method.method === 'relation')!.result.schema
+    expect(relationResult.safeParse({ ok: true, replayed: false, receipt }).success).toBe(true)
+    expect(relationResult.safeParse({ ok: false, rejection: { reason: 'NOT_DECIDER', retry: 'never', detail: 'another instance decides' } }).success).toBe(true)
+    const overview = methods.find(method => method.method === 'overview')!.result.schema
+    const acks = [{ nodeId: child.nodeId, throughRevision: 1, at: 1 }]
+    const node = {
+      nodeId: child.nodeId, identityKey: 'AAAA', hostAccountId: 'uid:9000', life: 'live', relation: 'attached', unconfirmed: 1,
+      edge: { edgeId: brandString<NetworkEdgeId>('11111111-2222-4333-8444-555555555555'), parentId: rootActor.nodeId, kind: 'born' },
+      admission: { admissionId: brandString<NetworkAdmissionId>('99999999-8888-4777-8666-555544443333'), deciderId: rootActor.nodeId },
+    }
+    expect(overview.safeParse({ status: { mode: 'normal', revision: 1, offlineLeaseMaxMs: 0, acks }, nodes: [node], endpoints: [], registrations: [], peerLinks: [], rules: [], entryGaps: [] }).success).toBe(true)
+    expect(overview.safeParse({
+      status: { mode: 'read-only', revision: 1, offlineLeaseMaxMs: 0, acks }, nodes: [{ ...node, relation: 'withdrawn', acknowledged: { throughRevision: 1, at: 1 } }],
+      endpoints: [], registrations: [], peerLinks: [], rules: [], entryGaps: [{ from: 1, to: 2, cause: 'damaged', detail: 'lost' }],
+      host: { watermark: 1, applied: true },
+      queue: { queues: [], inboxPending: 0, inboxEntries: 0, retentionGaps: 0, keptBytes: 0, diskBudgetBytes: 1 },
+      transfer: {
+        authorized: 0, copying: 0, committed: 0, cancelled: 0, failed: 0, stagingBytes: 0, expiredStagingBytes: 0, pins: 0, stagingTtlMs: 1,
+      },
+    }).success).toBe(true)
+    expect(overview.safeParse({ status: { mode: 'none', revision: 0, offlineLeaseMaxMs: 0, acks }, nodes: [{ ...node, relation: 'loose' }], endpoints: [], registrations: [], peerLinks: [], rules: [], entryGaps: [] }).success).toBe(false)
+    const audit = methods.find(method => method.method === 'audit')!
+    expect(audit.parameters[0]!.codec.schema.safeParse({ brokerId: child.nodeId, queueId: 'orders', fromOffset: 0, reason: 'reconcile' }).success).toBe(true)
+    expect(audit.parameters[0]!.codec.schema.safeParse({ brokerId: child.nodeId, queueId: 'orders', fromOffset: 0, toOffset: 3, reason: 'reconcile' }).success).toBe(true)
+    expect(audit.parameters[0]!.codec.schema.safeParse({ brokerId: child.nodeId, queueId: 'orders', reason: 'reconcile' }).success).toBe(false)
+    expect(audit.result.schema.safeParse({
+      entries: [{ offset: 0, sender: child.nodeId, messageId: 'm', target: 'subscribers', body: 'b', acceptedAt: 1, deliverUntil: 2 }],
+      audit: { caller: child.nodeId, reason: 'reconcile', at: 3, fromOffset: 0, toOffset: 0, count: 1 },
+    }).success).toBe(true)
+    expect(audit.result.schema.safeParse({ entries: [] }).success).toBe(false)
   } finally {
     await rm(temp, { recursive: true, force: true })
   }

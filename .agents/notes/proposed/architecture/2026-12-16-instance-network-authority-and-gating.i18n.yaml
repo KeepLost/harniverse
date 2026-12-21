@@ -1,6 +1,0 @@
-# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with:
-#   pnpm run verify-translation-pairing --write .agents/notes/proposed/architecture/2026-12-16-instance-network-authority-and-gating.md
-2026-12-16-instance-network-authority-and-gating.md: 1e58ad3eed81368570e9d144dee2d24bee6caf09
-2026-12-16-instance-network-authority-and-gating.zh.md: a5f4890f700beb68a2e39077888a55ec2a9b6e61

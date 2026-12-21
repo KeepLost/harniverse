@@ -107,6 +107,8 @@ describe('Remote parameters', () => {
     expect(wire.parseAuditParams({ token, queueRef: ref, ...range })).toEqual({ token, queueRef: ref, ...range })
     expect(wire.auditRange(range)).toEqual(range)
     expect(wire.auditRange({ fromOffset: 0, toOffset: 63, reason: 'r' })).toMatchObject({ toOffset: 63 })
+    // A range that names no end spans one page from its start.
+    expect(wire.auditRange({ fromOffset: 3, reason: 'r' })).toEqual({ fromOffset: 3, toOffset: 66, reason: 'r' })
   })
 
   it.each([
@@ -137,6 +139,8 @@ describe('Remote parameters', () => {
     ['audit with an unknown member', () => wire.parseAuditParams({ token, queueRef: ref, fromOffset: 0, toOffset: 0, reason: 'r', extra: 1 }), 'audit must carry exactly token, queueRef, fromOffset, toOffset, reason'],
     ['audit out of order', () => wire.auditRange({ fromOffset: 2, toOffset: 1, reason: 'r' }), 'audit must span at most 64 offsets in order'],
     ['audit too wide', () => wire.auditRange({ fromOffset: 0, toOffset: 64, reason: 'r' }), 'audit must span at most 64 offsets in order'],
+    ['audit with a fractional end', () => wire.auditRange({ fromOffset: 0, toOffset: 1.5, reason: 'r' }), 'audit.toOffset must be a safe integer of at least 0'],
+    ['audit with an unknown member', () => wire.auditRange({ fromOffset: 0, toOffset: 5, reason: 'r', extra: 1 }), 'audit must carry exactly fromOffset, reason, toOffset'],
   ])('refuse %s', (_label, run, detail) => {
     expect(refusal(run)).toMatchObject({ reason: 'INVALID_COMMAND', detail })
   })
@@ -258,6 +262,10 @@ describe('durable records', () => {
     expect(wire.parseQueueRecord(queue)).toEqual(queue)
     expect(wire.parseMessageRecord(message)).toEqual(message)
     expect(wire.parseMessageRecord({ ...message, deliveries: [{ ...delivery, state: 'skipped' as const, skipReason: 'expired' as const }] })).toMatchObject({ deliveries: [{ state: 'skipped', skipReason: 'expired' }] })
+    // A copy keeps the count of its failed attempts once it settles.
+    const failed: QueueDeliveryRecord = { ...delivery, failures: 2 }
+    expect(wire.parseMessageRecord({ ...message, deliveries: [failed] })).toEqual({ ...message, deliveries: [failed] })
+    expect(wire.parseMessageRecord({ ...message, deliveries: [{ ...failed, state: 'delivered' }] })).toEqual({ ...message, deliveries: [{ ...failed, state: 'delivered' }] })
     expect(wire.parseMessageId({ offset: 0, digest: 'AAAA' })).toEqual({ offset: 0, digest: 'AAAA' })
     expect(wire.parseInboxEntry(entry)).toEqual(entry)
     expect(wire.parseInboxEntry({ ...entry, state: 'skipped', skipReason: 'unsubscribed' })).toEqual({ ...entry, state: 'skipped', skipReason: 'unsubscribed' })
@@ -283,7 +291,9 @@ describe('durable records', () => {
     ['a message with a bad sender path', () => wire.parseMessageRecord({ ...message, senderPath: ['x'] }), 'message record senderPath[0] must be a lowercase UUID'],
     ['a message with a bad acceptance time', () => wire.parseMessageRecord({ ...message, acceptedAt: null }), 'message record acceptedAt must be a safe integer of at least 0'],
     ['a delivery that is not an object', () => wire.parseMessageRecord({ ...message, deliveries: [1] }), 'message record delivery 0 must be an object'],
-    ['a delivery with an unknown member', () => wire.parseMessageRecord({ ...message, deliveries: [{ ...delivery, extra: 1 }] }), 'message record delivery 0 must carry exactly recipientId, path, state, at, skipReason'],
+    ['a delivery with an unknown member', () => wire.parseMessageRecord({ ...message, deliveries: [{ ...delivery, extra: 1 }] }), 'message record delivery 0 must carry exactly recipientId, path, state, at, skipReason, failures'],
+    ['a delivery with a negative count of failed attempts', () => wire.parseMessageRecord({ ...message, deliveries: [{ ...delivery, failures: -1 }] }), 'message record delivery 0 failures must be a safe integer of at least 0'],
+    ['a delivery with a fractional count of failed attempts', () => wire.parseMessageRecord({ ...message, deliveries: [{ ...delivery, failures: 1.5 }] }), 'message record delivery 0 failures must be a safe integer of at least 0'],
     ['a delivery in an unknown state', () => wire.parseMessageRecord({ ...message, deliveries: [{ ...delivery, state: 'injected' }] }), 'message record delivery 0.state must be one of pending, delivered, skipped'],
     ['a skipped delivery without a reason', () => wire.parseMessageRecord({ ...message, deliveries: [{ ...delivery, state: 'skipped' }] }), 'message record delivery 0.skipReason must be one of expired, unsubscribed, path-closed'],
     ['a delivered delivery with a stray reason', () => wire.parseMessageRecord({ ...message, deliveries: [{ ...delivery, state: 'delivered', skipReason: 'expired' }] }), 'message record delivery 0.skipReason is present on a record that was not skipped'],

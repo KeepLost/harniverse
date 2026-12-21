@@ -235,6 +235,8 @@ flowchart LR
   pkg_network_authority["network-authority"]
   svc_networkAuthority["ctx.networkAuthority<br/>Instance network authority"]
   pkg_web_app["web-app"]
+  pkg_api_remotes["api-remotes"]
+  pkg_client_ui_network_admin["client-ui-network-admin"]
   pkg_network_app["network-app"]
   pkg_network_queue["network-queue"]
   pkg_network_transfer["network-transfer"]
@@ -580,6 +582,8 @@ flowchart LR
   svc_modelPolicy --> pkg_model_policy_fallback
   svc_modelPolicy --> pkg_session_title_llm
   svc_modelPolicy --> pkg_ui_model_selection
+  svc_networkAuthority --> pkg_api_remotes
+  svc_networkAuthority --> pkg_client_ui_network_admin
   svc_networkAuthority --> pkg_network_app
   svc_networkAuthority --> pkg_network_gate
   svc_networkAuthority --> pkg_network_queue
@@ -800,7 +804,7 @@ flowchart LR
 | `ctx.remoteRuntime` | `seam` | [`remote-runtime`](../packages/ssh/remote-runtime) | [`remote-runtime`](../packages/ssh/remote-runtime) | [`remote-hosts`](../packages/ssh/remote-hosts) | - | The remote process owns loopback endpoint discovery, encrypted credential unlock, complete credential replacement, and model/search settings synchronization behind authenticated capability-gated Remote methods. |
 | `ctx.peerHost` | `seam` | [`peer-host`](../packages/peer/peer-host) | [`peer-host`](../packages/peer/peer-host) | [`peer-app`](../packages/bundle/peer-app), [`network-gate`](../packages/network/network-gate) | - | 家庭间配对的接受方：拥有能力门控的 peer/hello Remote、以 home 为锚的身份回读，以及权威的已配对 peer 存储；管理应用与未来的委派消费者经 peer 命名空间访问它。 |
 | `ctx.peerOutbox` | `seam` | [`peer-outbox`](../packages/peer/peer-outbox) | [`peer-outbox`](../packages/peer/peer-outbox) | [`tool-peer`](../packages/peer/tool-peer), [`peer-app`](../packages/bundle/peer-app) | - | The initiator side of home-to-home pairing owns the durable ledger of accepted-but-running delegated turns, polls their settlement read-only with one immediate re-probe, and delivers settled replies into the initiating session; unreachable targets fail entries instead of retrying. |
-| `ctx.networkAuthority` | `seam` | [`network-authority`](../packages/network/network-authority) | [`network-authority`](../packages/network/network-authority) | [`web-app`](../packages/bundle/web-app), [`network-gate`](../packages/network/network-gate), [`network-app`](../packages/bundle/network-app), [`network-queue`](../packages/network/network-queue), [`network-transfer`](../packages/network/network-transfer), [`tool-network`](../packages/network/tool-network) | - | 实例网络的持久根提交器：把带签名的命令折叠成决定，经能力门控的 network Remote 提供它们，保存每个节点的投影，并结算其执行器消费的一次性许可。 |
+| `ctx.networkAuthority` | `seam` | [`network-authority`](../packages/network/network-authority) | [`network-authority`](../packages/network/network-authority) | [`web-app`](../packages/bundle/web-app), [`api-remotes`](../packages/api/remotes), [`client-ui-network-admin`](../packages/client/ui-network-admin), [`network-gate`](../packages/network/network-gate), [`network-app`](../packages/bundle/network-app), [`network-queue`](../packages/network/network-queue), [`network-transfer`](../packages/network/network-transfer), [`tool-network`](../packages/network/tool-network) | - | 实例网络的持久根提交器：把带签名的命令折叠成决定，经能力门控的 network Remote 提供它们，保存每个节点的投影，并结算其执行器消费的一次性许可。 |
 | `ctx.networkLinks` | `seam` | [`network-authority`](../packages/network/network-authority) | [`network-authority`](../packages/network/network-authority) | [`network-queue`](../packages/network/network-queue), [`network-transfer`](../packages/network/network-transfer) | - | 插件经此端口到达同一网络的其他实例：一条链路首次使用时以本 home 的密钥登记并携带所得的 Grant，随后调用能力门控的 Remote 并请求业务路由；队列与传输经它拨号各自的对端。 |
 | `ctx.networkQueue` | `seam` | [`network-queue`](../packages/network/network-queue) | [`network-queue`](../packages/network/network-queue) | [`tool-network-queue`](../packages/network/tool-network-queue) | - | 一个实例所保有的各队列的 broker 日志、实例收件箱、在权威处的队列登记、审计读取，以及 broker 与接收方之间的投递循环；发送方、订阅方、读取方或审计方即根已验证许可所命名者，许可在操作运行处消费。 |
 | `ctx.networkTransfer` | `seam` | [`network-transfer`](../packages/network/network-transfer) | [`network-transfer`](../packages/network/network-transfer) | [`tool-network-transfer`](../packages/network/tool-network-transfer) | - | 同一治理树内两个实例之间的大文件传输：最近共同祖先钉住导出并把能力票交给两端，目的端经源端路由逐块拉取对象，可续传地暂存、校验并原子发布。 |

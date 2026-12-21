@@ -160,8 +160,8 @@ export interface QueueSubscribeOptions {
 export interface QueueAuditOptions {
   /** The first offset to read, inclusive. */
   readonly fromOffset: number
-  /** The last offset to read, inclusive; the broker cuts it at the end of the log. */
-  readonly toOffset: number
+  /** The last offset to read, inclusive; the broker cuts it at the end of the log. Absent, the range spans one page from `fromOffset`. */
+  readonly toOffset?: number
   /** Why the log is read; the broker records it. */
   readonly reason: string
 }
@@ -292,6 +292,8 @@ export interface QueueDeliveryFields {
   readonly path: readonly NetworkAdmissionId[]
   /** Unix milliseconds of the last state change. */
   readonly at: number
+  /** Delivery attempts that did not settle; absent while none failed. */
+  readonly failures?: number
 }
 
 /** One recipient's copy of a message, as the broker keeps it inside the message: pending or delivered, or skipped with the reason. */

@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-第一个是纯库；其余的持久化它的记录、暴露它们，把实例绑定到它所运行的账号、在实例之间传递消息与大文件，并把网络呈现在模型面前。设计理由见[实例网络 Agent Note](../../.agents/notes/proposed/architecture/2026-12-16-instance-network-authority-and-gating.md)。
+第一个是纯库；其余的持久化它的记录、暴露它们，把实例绑定到它所运行的账号、在实例之间传递消息与大文件，并把网络呈现在模型面前，又经仪表盘标签页 [dsh-client-ui-network-admin](../client/ui-network-admin/README.md) 呈现在 owner 面前。设计理由见[实例网络 Agent Note](../../.agents/notes/implemented/architecture/2026-12-16-instance-network-authority-and-gating.md)。
 
 | 包 | 角色 | ctx 键 |
 |---|---|---|

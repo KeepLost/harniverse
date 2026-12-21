@@ -1,8 +1,11 @@
 # Host account admission lane (layer P/E): real OS accounts against the host
 # admission service. Two unprivileged uids speak to one socket directory each
 # from separate processes, so a pass proves the kernel's account boundary, not
-# a same-user fixture. Separate from ci.yml because the axis is the account
-# boundary: the job needs root to switch uids, which the unit lanes never do.
+# a same-user fixture. The same lane runs acceptance row T23: three instances
+# under three real accounts boot the network composition from source in their
+# own processes and exchange one order's evidence over loopback. Separate from
+# ci.yml because the axis is the account boundary: the job needs root to switch
+# uids, which the unit lanes never do.
 name: Host Admission
 
 on:
@@ -49,21 +52,34 @@ jobs:
       # DSH_REQUIRE_ACCOUNT_LANE: a self-skip where the suite cannot switch uids
       # would be a false green on the very lane that exists to prove the boundary,
       # so the lane fails instead; the run-guard then asserts the files ran.
-      - name: Account boundary (two uids, Landlock enforced)
+      # T23 boots its machines from this checkout under three unprivileged
+      # uids. The runner's own home is closed to other accounts, and so may be
+      # anything the install wrote, so open the way to the tree and the tree
+      # itself before the suite asks whether an account can read it.
+      - name: Let the test accounts reach the checkout
+        run: |
+          dir="$GITHUB_WORKSPACE"
+          while [ "$dir" != "/" ]; do sudo chmod o+x "$dir"; dir="$(dirname "$dir")"; done
+          sudo chmod -R o+rX "$GITHUB_WORKSPACE"
+
+      # The T23 row boots from source through tsx and needs no build step.
+      - name: Account boundary (two uids, three machines, Landlock enforced)
         env:
           NO_COLOR: 1
         run: |
           set -u +e -o pipefail
           out=$(sudo env PATH="$PATH" NO_COLOR=1 DSH_REQUIRE_ACCOUNT_LANE=1 NALR_REQUIRE_LANDLOCK=1 \
-            node_modules/.bin/vitest run packages/network/network-host-admission 2>&1); status=$?
+            node_modules/.bin/vitest run packages/network/network-host-admission \
+            packages/network/network-authority/tests/t23-three-machines.spec.ts 2>&1); status=$?
           echo "$out"
           if [ "$status" -ne 0 ]; then exit "$status"; fi
           # Every file must have RUN: a self-skip is a failure here, not a pass. sudo strips the
-          # step's environment, so the plain-text flag rides on the command itself.
+          # step's environment, so the plain-text flag rides on the command itself. Five files:
+          # the four host admission suites and the T23 row.
           summary=$(grep -E 'Test Files' <<<"$out" | tail -1)
           passed=$(sed -E 's/.*Test Files[[:space:]]+([0-9]+) passed.*/\1/' <<<"$summary")
           case "$passed" in ''|*[!0-9]*) passed=0 ;; esac
-          if [ "$passed" -lt 3 ] || grep -qE 'skipped|failed' <<<"$summary"; then
+          if [ "$passed" -lt 5 ] || grep -qE 'skipped|failed' <<<"$summary"; then
             echo "::error::the account lane did not run every suite: $summary"
             exit 1
           fi

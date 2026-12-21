@@ -9,3 +9,10 @@ it('forwards every paired-peer record transition, the revocation beside the pair
   expect(forwarded.indexOf('peer/revoked')).toBe(forwarded.indexOf('peer/removed') + 1)
   expect(new Set(forwarded).size).toBe(forwarded.length)
 })
+
+it('forwards the network authority decisions and acknowledgements in name order', () => {
+  const forwarded: readonly string[] = API_REMOTE_FORWARDED_EVENTS
+  expect(forwarded.filter(event => event.startsWith('network/'))).toEqual(['network/ack', 'network/decision'])
+  expect(forwarded.indexOf('network/decision')).toBe(forwarded.indexOf('network/ack') + 1)
+  expect(new Set(forwarded).size).toBe(forwarded.length)
+})

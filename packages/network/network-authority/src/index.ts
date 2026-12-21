@@ -63,6 +63,7 @@ import {
   type HeldSlot, type HostConnector, type MergeOptions, type MergeOutcome,
 } from './merge.ts'
 import { destroyLocalIdentity, hostChannelOf } from './lifecycle.ts'
+import { nodeRowsOf, relationOf, type QueueReader, type TransferReader } from './admin.ts'
 import { requestOf } from './entries.ts'
 import { networkAuthorityDomainSpec, parseSignedDecision } from './spec.ts'
 import { AuthorityStore } from './store.ts'
@@ -74,6 +75,11 @@ import type {
   ConsumeRequest,
   EntryLogPage,
   EntryRequest,
+  NetworkAuditPage,
+  NetworkAuditRequest,
+  NetworkOverview,
+  NetworkRelationRequest,
+  NetworkRelationResult,
   LeaseAnswer,
   NetworkAckRequest,
   NetworkAckResult,
@@ -112,6 +118,12 @@ const DEFAULT_SYNC_INTERVAL_MS = 15_000
 /** How a local entry that named no principal is recorded: this home's own identity, by the key that signs for it. */
 const IDENTITY_KEY = 'identity-key'
 
+/**
+ * How a relation the owner submits through the management plane is recorded: the Remote that carried it, and the
+ * capability that Remote declares.
+ */
+const REMOTE_ENTRY: Initiation = { entry: 'caller', caller: { principal: 'remote:network/relation', auth: 'grant:harniverse.administer' } }
+
 /** The record of a home bound as a node. */
 type NodeRecord = Extract<AuthorityRecord, { readonly kind: 'node' }>
 
@@ -128,21 +140,6 @@ declare module '@deepseek-ai/cordis' {
     networkHostCarrier?: {
       link(hostAccountId: HostAccountId | undefined): Promise<{ call(method: string, params: unknown): Promise<unknown> }>
     }
-  }
-
-  interface Events {
-    /**
-     * Emitted after one signed command's record is durable; the authority's state already holds it.
-     * @mode emit
-     * @param record - the committed decision and the root's signature.
-     */
-    'network/decision'(record: SignedDecision): void
-    /**
-     * Emitted after one viewer's acknowledgement is durable.
-     * @mode emit
-     * @param record - the acknowledgement.
-     */
-    'network/ack'(record: AckRecord): void
   }
 }
 
@@ -453,6 +450,56 @@ export class NetworkAuthority extends TypertRemoteService {
   @Remote({ requiredCapability: 'harniverse.administer' })
   status(): Promise<AuthorityStatus> {
     return Promise.resolve(this.view())
+  }
+
+  /**
+   * Report the network as the management plane shows it: the status, every node with the relation it stands under and
+   * the decisions it has not acknowledged, every rule, the host's revision memory, and the operational facts of the
+   * queue and transfer services this composition mounts. The tree answers no audit body: {@link audit} reads one
+   * queue's log.
+   * @returns the overview.
+   */
+  @Remote({ requiredCapability: 'harniverse.administer' })
+  async overview(): Promise<NetworkOverview> {
+    return await this.guard(async () => await this.readOverview())
+  }
+
+  /**
+   * Submit one relation operation as this home for the owner: a withdrawal, a re-admission, a detach, a destroy, an
+   * endpoint registration or release, or a rule issued or revoked.
+   * The command is a local entry outside any agent run: the authority records it in the entry log before it signs,
+   * under the Remote that carried it and the capability that Remote declares, and refuses it with
+   * `ENTRY_LOG_UNAVAILABLE` when the log cannot hold the record. Who may commit the operation, and over what, the
+   * root judges as it judges any command: a rule this home holds no basis for is refused there as it is here.
+   * @param input - the operation and the fields it reads.
+   * @returns the receipt, or the typed refusal.
+   */
+  @Remote({ requiredCapability: 'harniverse.administer' })
+  async relation(input: NetworkRelationRequest): Promise<NetworkRelationResult> {
+    return await this.guard(async () => {
+      const answer = await this.command(relationOf(input), REMOTE_ENTRY)
+      return answer.ok ? { ok: true, replayed: answer.replayed, receipt: answer.receipt } : answer
+    })
+  }
+
+  /**
+   * Read one queue's audit body for the owner, as the broker that keeps the log answers it.
+   * The read takes a `queue.audit` permit for this instance and leaves its record at the broker; an instance that
+   * holds no such rule is refused, so the capability that reaches this Remote is no audit right by itself.
+   * @param input - the broker, the queue, the offsets, and the reason the log is read.
+   * @returns the page with the record of the read.
+   */
+  @Remote({ requiredCapability: 'harniverse.administer' })
+  async audit(input: NetworkAuditRequest): Promise<NetworkAuditPage> {
+    return await this.guard(async () => {
+      const { networkId } = this.network()
+      const queue = this.ctx.get('networkQueue') as QueueReader | undefined
+      if (queue === undefined) throw new NetworkError('DENIED', 'this composition mounts no network queue service')
+      return await queue.auditRead(
+        { networkId, brokerId: brandString<NetworkNodeId>(input.brokerId), queueId: input.queueId },
+        { fromOffset: input.fromOffset, ...(input.toOffset === undefined ? {} : { toOffset: input.toOffset }), reason: input.reason },
+      )
+    })
   }
 
   /**
@@ -1232,6 +1279,27 @@ export class NetworkAuthority extends TypertRemoteService {
   }
 
   /** Answer a typed refusal; an error that is not the authority's own vocabulary is a defect and propagates. */
+  /** The management plane's view: the status, the tree with each node's confirmation, the host's watermark, and the operational facts. */
+  private async readOverview(): Promise<NetworkOverview> {
+    const status = this.view()
+    const { state } = this.store
+    const watermark = status.networkId === undefined ? undefined : await this.ctx.get('networkWatermark')?.highestRevision(status.networkId)
+    const queue = this.ctx.get('networkQueue') as QueueReader | undefined
+    const transfer = this.ctx.get('networkTransfer') as TransferReader | undefined
+    return {
+      status,
+      ...(watermark === undefined ? {} : { host: { watermark, applied: watermark >= status.revision } }),
+      nodes: nodeRowsOf(state, status.acks),
+      endpoints: state?.endpoints ?? [],
+      registrations: state?.registrations ?? [],
+      peerLinks: state?.peerLinks ?? [],
+      rules: state?.rules ?? [],
+      entryGaps: this.entries().gaps,
+      ...(queue === undefined ? {} : { queue: queue.overview() }),
+      ...(transfer === undefined ? {} : { transfer: await transfer.overview() }),
+    }
+  }
+
   private refusalOf(error: unknown): NetworkRefusal {
     if (!(error instanceof NetworkError)) throw error
     return this.refusal(error.reason, error.detail)

@@ -1,0 +1,5 @@
+# The operator's profile patch: on a free account the root's kernel account is
+# named on the authority row, since no admitted start supplies it.
+- id: network-authority
+  config:
+    hostAccountId: uid:1000

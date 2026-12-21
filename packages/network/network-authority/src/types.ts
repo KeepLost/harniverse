@@ -4,23 +4,50 @@ import type {
   AuthorizationResult,
   ChangePage,
   ConsumeExpectation,
+  EdgeKind,
   HostAccountId,
+  NetworkAction,
   HostKey,
   LeaseClock,
+  NetworkAdmissionId,
+  NetworkEdgeId,
+  NetworkEndpoint,
+  NetworkEnvelope,
   NetworkId,
   NetworkLease,
   NetworkNodeId,
-  NetworkEnvelope,
   NetworkOperationName,
   NetworkOpId,
+  NetworkPeerLink,
   NetworkPermit,
+  NetworkQueueRegistration,
+  NetworkRule,
   NetworkReadProof,
   NetworkReceipt,
   NetworkRejection,
   NetworkSuccessor,
+  NodeLife,
+  ScopeTarget,
   SignedDecision,
   TopologyView,
 } from '@deepseek-ai/dsh-network-governance'
+
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Emitted after one signed command's record is durable; the authority's state already holds it.
+     * @mode emit
+     * @param record - the committed decision and the root's signature.
+     */
+    'network/decision'(record: SignedDecision): void
+    /**
+     * Emitted after one viewer's acknowledgement is durable.
+     * @mode emit
+     * @param record - the acknowledgement.
+     */
+    'network/ack'(record: AckRecord): void
+  }
+}
 
 /** A split this home still has to adopt: the new root registered itself and holds the old root's signed decision. */
 export interface SubtreeAdoption {
@@ -322,6 +349,192 @@ export interface AuthorityStatus {
   readonly revision: number
   readonly acks: readonly AckRecord[]
   readonly offlineLeaseMaxMs: number
+}
+
+/** One node of the tree as the management plane lists it. */
+export interface NetworkNodeRow {
+  readonly nodeId: NetworkNodeId
+  readonly identityKey: string
+  readonly hostAccountId: HostAccountId
+  readonly life: NodeLife
+  /**
+   * `root` for the root; under an attached edge, `attached` while the edge's admission is open and `withdrawn` while it
+   * is closed; `ended` where the node's edge ended and for a node that never had one.
+   */
+  readonly relation: 'root' | 'attached' | 'withdrawn' | 'ended'
+  /** The node's attached edge; absent for the root and for a node whose edge ended. */
+  readonly edge?: { readonly edgeId: NetworkEdgeId; readonly parentId: NetworkNodeId; readonly kind: EdgeKind }
+  /** The edge's open admission and the instance that decides over it; absent while the admission is closed. */
+  readonly admission?: { readonly admissionId: NetworkAdmissionId; readonly deciderId: NetworkNodeId }
+  /** Decisions addressed to the node after the last one it acknowledged; the root holds every decision, so it counts none. */
+  readonly unconfirmed: number
+  /** The revision the node last acknowledged, and when; absent where it never acknowledged one. */
+  readonly acknowledged?: { readonly throughRevision: number; readonly at: number }
+}
+
+/** Operational facts of one queue this instance keeps a log for. */
+export interface QueueFigures {
+  readonly queueId: string
+  /** The offset the next accepted message takes: the length of the log. */
+  readonly nextOffset: number
+  /** Deliveries the log still holds as pending: never delivered, or delivered and not yet acknowledged. */
+  readonly pendingDeliveries: number
+  /** Delivery attempts that did not settle, summed over the log since it was kept. */
+  readonly redeliveries: number
+  /** Deliveries the log holds as skipped, by reason. */
+  readonly skipped: { readonly expired: number; readonly unsubscribed: number; readonly pathClosed: number }
+}
+
+/** Operational facts of the message queues this instance takes part in. */
+export interface QueueOverview {
+  /** Each queue this instance keeps a log for. */
+  readonly queues: readonly QueueFigures[]
+  /** Entries this instance's inbox holds that no session has taken yet. */
+  readonly inboxPending: number
+  /** Entries this instance's inbox holds, taken and skipped alike. */
+  readonly inboxEntries: number
+  /** Audit reads this instance answered below what retention kept. */
+  readonly retentionGaps: number
+  /** UTF-8 body bytes this instance still keeps, and the budget it may hold. */
+  readonly keptBytes: number
+  readonly diskBudgetBytes: number
+}
+
+/** Operational facts of the file transfers this instance takes part in. */
+export interface TransferOverview {
+  /** Records this instance holds in each state. */
+  readonly authorized: number
+  readonly copying: number
+  readonly committed: number
+  readonly cancelled: number
+  readonly failed: number
+  /** Bytes staged for the copies this instance receives and has not finished. */
+  readonly stagingBytes: number
+  /** Staged bytes older than the staging term; the next pass fails their transfers as `staging-expired`. */
+  readonly expiredStagingBytes: number
+  /** Exports this instance holds pinned for the copies it serves. */
+  readonly pins: number
+  readonly stagingTtlMs: number
+}
+
+/** What the management plane shows of one network: the status, each node with its last confirmation, and the operational facts. */
+export interface NetworkOverview {
+  readonly status: AuthorityStatus
+  /** The host's revision memory against the committed revision; absent where no host admission provider is bound. */
+  readonly host?: { readonly watermark: number; readonly applied: boolean }
+  readonly nodes: readonly NetworkNodeRow[]
+  readonly endpoints: readonly NetworkEndpoint[]
+  readonly registrations: readonly NetworkQueueRegistration[]
+  readonly peerLinks: readonly NetworkPeerLink[]
+  /** Every rule the network holds, revoked ones beside the rules in force. */
+  readonly rules: readonly NetworkRule[]
+  /** Every period the entry log cannot account for. */
+  readonly entryGaps: readonly EntryGap[]
+  /** Facts of the message queues; absent where the composition mounts no queue service. */
+  readonly queue?: QueueOverview
+  /** Facts of the file transfers; absent where the composition mounts no transfer service. */
+  readonly transfer?: TransferOverview
+}
+
+/** The relation operations the owner submits through the management plane, each named as the governance kernel names it. */
+export type NetworkRelationOperation =
+  | 'admission.withdraw'
+  | 'admission.readmit'
+  | 'edge.detach'
+  | 'node.destroy'
+  | 'endpoint.register'
+  | 'endpoint.release'
+  | 'rule.delegate'
+  | 'rule.revoke'
+
+/** A rule the owner issues through the management plane, as the kernel's rule specification names it. */
+export interface NetworkRuleInput {
+  /** The id the rule takes; the home mints one where the request names none. */
+  readonly ruleId?: string
+  /** The node that may act under the rule. */
+  readonly holder: string
+  readonly actions: readonly NetworkAction[]
+  /** What the rule covers; the holder's own node where the request names none. */
+  readonly targets?: readonly ScopeTarget[]
+  readonly mode: 'delegated' | 'individual'
+  /** The most not-ended direct edges the holder may have as a parent; absent leaves it unlimited. */
+  readonly maxChildren?: number
+  /** Unix milliseconds; the rule is effective while `now` is below it. */
+  readonly validUntil: number
+  /** Whether the holder may issue rules of its own under this one. */
+  readonly redelegable: boolean
+}
+
+/** The owner's submission of one relation operation as this home; each operation reads its own fields. */
+export interface NetworkRelationRequest {
+  readonly operation: NetworkRelationOperation
+  /** `admission.withdraw`: the open admission to close. */
+  readonly admissionId?: string
+  /** `admission.readmit` and `edge.detach`: the attached edge. */
+  readonly edgeId?: string
+  /** `node.destroy`: the node. */
+  readonly nodeId?: string
+  /** `endpoint.register` and `endpoint.release`: the address. */
+  readonly endpointId?: string
+  /** `endpoint.register`: the runtime outside the network the address is registered for. */
+  readonly instanceId?: string
+  /** `admission.readmit` and `rule.delegate`: the basis the issuer holds; the root names `root`. */
+  readonly basis?: string
+  /** `rule.delegate`: the rule to issue. */
+  readonly rule?: NetworkRuleInput
+  /** `rule.revoke`: the rule to revoke. */
+  readonly ruleId?: string
+  /** The reason the operation names. */
+  readonly reason?: string
+}
+
+/** The answer to one submitted relation operation: the receipt, or the typed refusal. */
+export type NetworkRelationResult = { readonly ok: true; readonly replayed: boolean; readonly receipt: NetworkReceipt } | NetworkRefusal
+
+/** The owner's read of one queue's audit body, answered by the broker that keeps the log. */
+export interface NetworkAuditRequest {
+  /** The instance that keeps the queue's log. */
+  readonly brokerId: string
+  readonly queueId: string
+  /** The first offset to read, inclusive. */
+  readonly fromOffset: number
+  /** The last offset to read, inclusive; the broker cuts a missing end at its page. */
+  readonly toOffset?: number
+  /** Why the log is read; the broker records it beside the page. */
+  readonly reason: string
+}
+
+/** One message of a queue's audit body. */
+export interface NetworkAuditEntry {
+  readonly offset: number
+  readonly sender: NetworkNodeId
+  readonly messageId: string
+  readonly target: 'subscribers' | { readonly kind: 'instance'; readonly id: NetworkNodeId }
+  readonly body: string
+  /** Unix milliseconds of the commit. */
+  readonly acceptedAt: number
+  readonly deliverUntil: number
+}
+
+/** The record of one audit read, returned beside its page. */
+export interface NetworkAuditRead {
+  /** The instance that read. */
+  readonly caller: NetworkNodeId
+  readonly reason: string
+  /** Unix milliseconds of the read. */
+  readonly at: number
+  /** The first offset requested. */
+  readonly fromOffset: number
+  /** The last offset served: the requested end, cut at the end of the log. */
+  readonly toOffset: number
+  /** How many entries the page holds. */
+  readonly count: number
+}
+
+/** One page of a queue's audit body with the record of the read; the same page the queue service answers `auditRead` with. */
+export interface NetworkAuditPage {
+  readonly entries: readonly NetworkAuditEntry[]
+  readonly audit: NetworkAuditRead
 }
 
 /** Options of an in-process authorization. */

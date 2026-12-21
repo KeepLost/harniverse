@@ -406,6 +406,7 @@
       "@deepseek-ai/dsh-client-ui-governor": ["./packages/client/ui-governor/src"],
       "@deepseek-ai/dsh-client-ui-browser": ["./packages/client/ui-browser/src"],
       "@deepseek-ai/dsh-client-ui-terminal": ["./packages/client/ui-terminal/src"],
+      "@deepseek-ai/dsh-client-ui-network-admin": ["./packages/client/ui-network-admin/src"],
       "@deepseek-ai/dsh-client-ui-plan": ["./packages/client/ui-plan/src"],
       "@deepseek-ai/dsh-client-ui-user-questions": ["./packages/client/ui-user-questions/src"],
       "@deepseek-ai/dsh-client-ui-trajectory": ["./packages/client/ui-trajectory/src"],

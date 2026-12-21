@@ -115,6 +115,7 @@ const SENTENCE_MODEL_EXPERIENCE: Readonly<Record<string, SentenceContract>> = {
   'packages/client/ui-peer-admin': { kind: 'none', reason: 'Browser-side paired-peer governance surface; it registers no model context or tools.' },
   'packages/client/ui-dashboard': { kind: 'none', reason: 'The dashboard shell composes other plugins\' management tabs; every data path belongs to its owning package.' },
   'packages/client/ui-queue': { kind: 'none', reason: 'The dashboard tab consumes the queue Remote only; delivery injection belongs to dsh-queue and its tools.' },
+  'packages/client/ui-network-admin': { kind: 'none', reason: 'The dashboard tab consumes the network authority Remote only; every relation operation commits at the host service.' },
   'packages/client/ui-settings-global-rules': { kind: 'indirect', reason: 'The browser editor only moves bytes over the globalRules Remote; the agent-instructions baseline chain renders the edited file into model context.' },
   'packages/client/ui-settings-network-proxy': { kind: 'none', reason: 'The browser section only edits the network-proxy settings namespace; the host plugin routes outbound HTTP, and no model request changes shape.' },
   'packages/client/ui-settings-shell-backend': { kind: 'none', reason: 'The browser section only edits the shell-backend settings namespace; the host composition swaps shell tool rows on the next start, and no model request changes shape.' },

@@ -51,4 +51,4 @@ The grant-kind mapping, capability vocabulary, typert loader lists, desktop gran
 
 ## Related
 
-The [instance network proposal](../../proposed/architecture/2026-12-16-instance-network-authority-and-gating.md) is the later milestone this note leaves open: it layers admission decisions over the peer surfaces and binds a caller with a signed command instead of waiting for principal visibility.
+The [instance network decision](../architecture/2026-12-16-instance-network-authority-and-gating.md) is the later milestone this note left open: it layers admission decisions over the peer surfaces and binds a caller with a signed command instead of waiting for principal visibility.

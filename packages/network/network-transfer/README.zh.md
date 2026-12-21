@@ -34,6 +34,10 @@
 
 终态原因是封闭集合：`cancelled` 与 `withdrawn` 指名谁结束了传输；`digest-mismatch`、`source-changed`、`dest-exists`、`no-space`、`staging-expired`、`permit-refused` 与 `copy-failed` 指名什么失败了。暂停原因为 `ticket-expired`、`authority-unavailable` 与 `source-unavailable`。
 
+## 运行事实
+
+`overview()` 应答管理页面所展示的本家传输的事实，按其记录与暂存的当下状态读取：不申请任何许可，不写入任何东西，也没有 Remote 承载它。应答为 `{ authorized, copying, committed, cancelled, failed, stagingBytes, expiredStagingBytes, pins, stagingTtlMs }`：本家在五种状态下各持有的记录数；其活跃入站拷贝的 manifest 所报告的字节数，尚未写出 manifest 的拷贝计为零；其中暂存已满 `stagingTtlMs` 的部分，其年龄按一趟扫描把暂存判为 `staging-expired` 失败之前所量度者；它为所服务的拷贝持有固定的导出数；以及暂存期本身。未绑定网络的家不记录、不暂存也不固定任何东西，以配置的期限应答全零。
+
 ## Remote 名称与链路端口
 
 | Remote | 方法 | 应答 |

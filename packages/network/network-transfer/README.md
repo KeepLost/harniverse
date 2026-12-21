@@ -34,6 +34,10 @@ A restart reads the manifest and resumes from its offset, asking again only for 
 
 The terminal reasons are a closed set: `cancelled` and `withdrawn` name who ended the transfer; `digest-mismatch`, `source-changed`, `dest-exists`, `no-space`, `staging-expired`, `permit-refused`, and `copy-failed` name what failed. The pause reasons are `ticket-expired`, `authority-unavailable`, and `source-unavailable`.
 
+## Operational facts
+
+`overview()` answers the facts a management page shows of this home's transfers, read from its records and its staging as they stand: nothing is authorized, nothing is written, and no Remote carries it. The answer is `{ authorized, copying, committed, cancelled, failed, stagingBytes, expiredStagingBytes, pins, stagingTtlMs }`: the records this home holds in each of the five states; the bytes the manifests of its live incoming copies report, zero where a copy staged no manifest yet; the part of them whose staging is as old as `stagingTtlMs`, by the age a pass measures before it fails a staging as `staging-expired`; the exports it holds pinned for the copies it serves; and the staging term itself. A home bound to no network records, stages, and pins nothing, and answers zeros with the configured term.
+
 ## Remote names and the link port
 
 | Remote | Method | Answer |

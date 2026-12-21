@@ -599,6 +599,11 @@
     - id: ui-queue
       name: '@deepseek-ai/dsh-client-ui-queue'
 
+    # Instance network management: the dashboard 实例网络 tab over the network
+    # authority's owner Remotes (overview, relation operations, queue audit).
+    - id: ui-network
+      name: '@deepseek-ai/dsh-client-ui-network-admin'
+
     # Credential display masking in sent user text; drawing only, the logged
     # text, copy actions, and model input keep the original characters.
     - id: ui-secret-mask

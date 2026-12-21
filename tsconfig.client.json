@@ -98,6 +98,7 @@
     { "path": "./packages/client/ui-browser" },
     { "path": "./packages/client/ui-terminal" },
     { "path": "./packages/client/ui-queue" },
+    { "path": "./packages/client/ui-network-admin" },
     { "path": "./packages/client/ui-secret-mask" },
     { "path": "./packages/client/ui-message-quotes" },
     { "path": "./packages/monitor/governor" },
