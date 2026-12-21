@@ -2,7 +2,7 @@
 
 [English](network.md) | 中文
 
-实例网络是一棵受管 Harniverse 实例树所服从的权威：哪些身份存在、它们如何关联、谁可以准入或撤出谁，以及每条事实由哪条带签名的命令提交。[dsh-network-governance](../../packages/network/network-governance/README.md) 是它的纯库：验证带签名的命令、求值规则并应用状态转移，不触及存储，也不挂载插件。家锚定的身份及其 P-256 密钥来自 [peer 子系统](peer.md)；仅凭配对不会在这里建立任何关系。设计理由见[实例网络 Agent Note](../../.agents/notes/proposed/architecture/2026-12-16-instance-network-authority-and-gating.md)。该库还持有纳管（enrollment）序列，在宿主与根两处提交一次出生或一次 join。
+实例网络是一棵受管 Harniverse 实例树所服从的权威：哪些身份存在、它们如何关联、谁可以准入或撤出谁，以及每条事实由哪条带签名的命令提交。[dsh-network-governance](../../packages/network/network-governance/README.md) 是它的纯库：验证带签名的命令、求值规则并应用状态转移，不触及存储，也不挂载插件。家锚定的身份及其 P-256 密钥来自 [peer 子系统](peer.md)；仅凭配对不会在这里建立任何关系。设计理由见[实例网络 Agent Note](../../.agents/notes/implemented/architecture/2026-12-16-instance-network-authority-and-gating.md)。该库还持有纳管（enrollment）序列，在宿主与根两处提交一次出生或一次 join。
 
 来源：[`types.ts`](../../packages/network/network-governance/src/types.ts)、[`canonical.ts`](../../packages/network/network-governance/src/canonical.ts)、[`rules.ts`](../../packages/network/network-governance/src/rules.ts)、[`topology.ts`](../../packages/network/network-governance/src/topology.ts)、[`transition.ts`](../../packages/network/network-governance/src/transition.ts)、[`host.ts`](../../packages/network/network-governance/src/host.ts)、[`enroll.ts`](../../packages/network/network-governance/src/enroll.ts)
 
@@ -1414,6 +1414,142 @@ type LeaseAnswer = { readonly lease: NetworkLease } | { readonly rejection: Netw
 
 模型经四个工具触达权威，这些工具只拥有各自的 schema 与渲染，并如实报告根的拒绝。[dsh-tool-network](../../packages/network/tool-network/README.md) 注册 `network_topology` 与 `network_relation`：前者读取本 home 的投影所持有的树（整棵树，或以 `nodeId` 指名的一棵子树），连同已撤回的关系、已注册的业务地址与已注册的队列；后者以本 home 的身份提交一条关系操作，并报告根的回执或拒绝。[dsh-tool-network-queue](../../packages/network/tool-network-queue/README.md) 注册 `network_queue`：登记或关闭一个本实例做 broker 的队列、发布一条消息、读取收件箱、确认，并审计一段日志。[dsh-tool-network-transfer](../../packages/network/tool-network-transfer/README.md) 注册 `network_transfer`：在网络的两个实例之间移动一个文件，并按 id 读取、取消、撤回或重新授权该传输。
 
+## 管理面
+
+owner 经同一权威的另外三个 `network` 命名空间 Remote 触达它，每个都在 `harniverse.administer` 之后，由 web 仪表盘的实例网络标签页（[dsh-client-ui-network-admin](../../packages/client/ui-network-admin/README.md)）呈现。标签页在每条转发的 `network/decision` 与 `network/ack` 事件后重读，并以 owner 的语言说出每个封闭的网络原因。
+
+```ts type-equiv
+/** What the management plane shows of one network: the status, each node with its last confirmation, and the operational facts. */
+interface NetworkOverview {
+  readonly status: AuthorityStatus
+  /** The host's revision memory against the committed revision; absent where no host admission provider is bound. */
+  readonly host?: { readonly watermark: number; readonly applied: boolean }
+  readonly nodes: readonly NetworkNodeRow[]
+  readonly endpoints: readonly NetworkEndpoint[]
+  readonly registrations: readonly NetworkQueueRegistration[]
+  readonly peerLinks: readonly NetworkPeerLink[]
+  /** Every rule the network holds, revoked ones beside the rules in force. */
+  readonly rules: readonly NetworkRule[]
+  /** Every period the entry log cannot account for. */
+  readonly entryGaps: readonly EntryGap[]
+  /** Facts of the message queues; absent where the composition mounts no queue service. */
+  readonly queue?: QueueOverview
+  /** Facts of the file transfers; absent where the composition mounts no transfer service. */
+  readonly transfer?: TransferOverview
+}
+```
+
+```ts type-equiv
+/** The owner's submission of one relation operation as this home; each operation reads its own fields. */
+interface NetworkRelationRequest {
+  readonly operation: NetworkRelationOperation
+  /** `admission.withdraw`: the open admission to close. */
+  readonly admissionId?: string
+  /** `admission.readmit` and `edge.detach`: the attached edge. */
+  readonly edgeId?: string
+  /** `node.destroy`: the node. */
+  readonly nodeId?: string
+  /** `endpoint.register` and `endpoint.release`: the address. */
+  readonly endpointId?: string
+  /** `endpoint.register`: the runtime outside the network the address is registered for. */
+  readonly instanceId?: string
+  /** `admission.readmit` and `rule.delegate`: the basis the issuer holds; the root names `root`. */
+  readonly basis?: string
+  /** `rule.delegate`: the rule to issue. */
+  readonly rule?: NetworkRuleInput
+  /** `rule.revoke`: the rule to revoke. */
+  readonly ruleId?: string
+  /** The reason the operation names. */
+  readonly reason?: string
+}
+```
+
+```ts type-equiv
+/** The answer to one submitted relation operation: the receipt, or the typed refusal. */
+type NetworkRelationResult = { readonly ok: true; readonly replayed: boolean; readonly receipt: NetworkReceipt } | NetworkRefusal
+```
+
+```ts type-equiv
+/** The owner's read of one queue's audit body, answered by the broker that keeps the log. */
+interface NetworkAuditRequest {
+  /** The instance that keeps the queue's log. */
+  readonly brokerId: string
+  readonly queueId: string
+  /** The first offset to read, inclusive. */
+  readonly fromOffset: number
+  /** The last offset to read, inclusive; the broker cuts a missing end at its page. */
+  readonly toOffset?: number
+  /** Why the log is read; the broker records it beside the page. */
+  readonly reason: string
+}
+```
+
+```ts type-equiv
+/** One page of a queue's audit body with the record of the read; the same page the queue service answers `auditRead` with. */
+interface NetworkAuditPage {
+  readonly entries: readonly NetworkAuditEntry[]
+  readonly audit: NetworkAuditRead
+}
+```
+
+```ts type-equiv
+/** Operational facts of the message queues this instance takes part in. */
+interface QueueOverview {
+  /** Each queue this instance keeps a log for. */
+  readonly queues: readonly QueueFigures[]
+  /** Entries this instance's inbox holds that no session has taken yet. */
+  readonly inboxPending: number
+  /** Entries this instance's inbox holds, taken and skipped alike. */
+  readonly inboxEntries: number
+  /** Audit reads this instance answered below what retention kept. */
+  readonly retentionGaps: number
+  /** UTF-8 body bytes this instance still keeps, and the budget it may hold. */
+  readonly keptBytes: number
+  readonly diskBudgetBytes: number
+}
+```
+
+```ts type-equiv
+/** Operational facts of the file transfers this instance takes part in. */
+interface TransferOverview {
+  /** Records this instance holds in each state. */
+  readonly authorized: number
+  readonly copying: number
+  readonly committed: number
+  readonly cancelled: number
+  readonly failed: number
+  /** Bytes staged for the copies this instance receives and has not finished. */
+  readonly stagingBytes: number
+  /** Staged bytes older than the staging term; the next pass fails their transfers as `staging-expired`. */
+  readonly expiredStagingBytes: number
+  /** Exports this instance holds pinned for the copies it serves. */
+  readonly pins: number
+  readonly stagingTtlMs: number
+}
+```
+
+`network/overview` 报告管理面所见。它带上 `network/status` 回答的状态——服务模式、网络及其根、控制源、已提交版本、租约期限与每一条确认——旁边是宿主版本记忆与已提交版本的对照（宿主见过已提交版本时为 `applied`；未绑定宿主准入 provider 时缺省）、每个节点一行、业务地址、队列登记、peer 链路、每条规则、入口记录无法交代的每个时段，以及在组合挂载了 [dsh-network-queue](../../packages/network/network-queue/README.md) 与 [dsh-network-transfer](../../packages/network/network-transfer/README.md) 时的运行事实。节点行明确说出其关系：`root`、开放准入之下的 `attached`、边仍在而准入已关闭的 `withdrawn`，或 `ended`。它数出该节点最后一次确认之后仍投递给它的决定，并带上该确认的版本与时刻，或表明该节点从未确认过。队列事实按本实例保存日志的每个队列给出：提交指针、仍待投递的副本、未落定的投递尝试（每次失败尝试让一个持久计数加一）以及按原因跳过的副本；旁边是收件箱计数、保留期以下被拒的审计读取，以及已保存正文字节与预算的对照。传输事实按状态数出记录，对本 home 接收中的存活副本汇总暂存字节，指出超过 `stagingTtlMs` 的部分，并数出被钉住的导出。读这棵树不回答任何审计正文。
+
+`network/relation` 以本 home 提交一个操作：`admission.withdraw`、`admission.readmit`、`edge.detach`、`node.destroy`、`endpoint.register`、`endpoint.release`、`rule.delegate` 或 `rule.revoke`。请求只说出操作与它读取的字段；操作需要而请求缺少的字段在签名之前就以 `INVALID_COMMAND` 拒绝。每次提交都是智能体运行之外的本地入口：权威在签名前把它记入入口记录，以 `remote:network/relation` 为 principal、以 `grant:harniverse.administer` 为认证方式，记录写不下时以 `ENTRY_LOG_UNAVAILABLE` 拒绝。谁可以提交该操作、针对什么，由根像裁判任何命令一样裁判；回答是回执或带内给出的类型化拒绝，附带原因、细节与重试类别。`admission.changeMode` 只留在模型工具。
+
+`network/audit` 由保存日志的 broker 回答，读取一个队列的审计正文：它为本实例申请 `queue.audit` 许可，因此不持有该规则的实例被拒——能到达该 Remote 的能力本身不是审计权——broker 在返回分页的同时记录这次读取。
+
+证据是 [admin.spec.ts](../../packages/network/network-authority/tests/admin.spec.ts)——经真实网关的能力门禁、每种行形状、每个操作、入口记录，以及经真实队列服务的一次审计——与 [t23-three-machines.spec.ts](../../packages/network/network-authority/tests/t23-three-machines.spec.ts)，即验收行 T23，由账号车道运行：三个实例跑在三个真实内核账号下，订单机是根、broker 与协调者，消息机发布、订阅并读取，账务机独自还能导入文件，它们经回环交换同一笔订单的证据而不共享凭据，重放的样本只入账一次，不留任务对象，并由根事后读回消息与传输回执。该行证明的是单内核上的账号边界：业务进程未在 Landlock 执行域内运行，跨机器的运行有待真实机器。
+
+## 部署与迁移
+
+从未登记网络的安装保留它原有的全部行为：邀请、远程配对与本地队列都不变，在 owner 登记根或宿主准入其为节点之前，home 不绑定任何网络。不从旧记录推断任何事：经协调器完成的配对、SSH 主机名、Grant、已存的 peer 记录或同名 topic 都不会变成出生或同意；退出治理需要一条已提交的 `edge.detach` 或 `node.destroy`，移除插件不是回退。
+
+上线是 owner 的序列：
+
+1. 在每台机器上安装宿主准入服务，让它记录每一次 Harniverse 启动，自由实例也在内（[network-host-admission](../../packages/network/network-host-admission/README.md)）；没有强制后端的平台拒绝纳管账号。
+2. 登记根与宿主公钥：`dsh network create` 带 `--control-origin` 与每个宿主准入服务一条 `--host <account>=<key>`，或在尚未绑定宿主时用仪表盘标签页的创建步骤。根运行所在的内核账号来自受管启动的宿主绑定，或来自权威行上的 `hostAccountId`，自由账号要先在自己的 profile patch 里写明它。
+3. 选择出生或加入：经 remote-hosts 的 `createChild` 是显式的出生路径，既有实例经 `prepareJoin` 与其根的 `child.join` 加入，升级、`connect` 或 Grant 引导都不造边。
+4. 在新版本下开放业务通道：登记每个实例的业务地址（`dsh network endpoint register`，或仪表盘标签页），然后签发让节点可以发布、读取、订阅、审计或搬运文件的规则，从仪表盘标签页的规则一节，或从智能体运行中以持有依据的身份签发。
+5. 读管理面：已提交版本、宿主是否已应用、每个节点最后确认的版本、入口记录缺口与运行数字，是消息或传输未到达时操作者最先查看的东西。
+
+受管账号的出站网络访问未被约束，受管启动需要 Landlock 后端，切分子树的跨机重启与超过 1 GiB 的流仍待真实机器。
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -1510,6 +1646,36 @@ view(): AuthorityStatus
  * @returns the status.
  */
 @Remote({ requiredCapability: 'harniverse.administer' }) status(): Promise<AuthorityStatus>
+
+/**
+ * Report the network as the management plane shows it: the status, every node with the relation it stands under and
+ * the decisions it has not acknowledged, every rule, the host's revision memory, and the operational facts of the
+ * queue and transfer services this composition mounts. The tree answers no audit body: {@link audit} reads one
+ * queue's log.
+ * @returns the overview.
+ */
+@Remote({ requiredCapability: 'harniverse.administer' }) async overview(): Promise<NetworkOverview>
+
+/**
+ * Submit one relation operation as this home for the owner: a withdrawal, a re-admission, a detach, a destroy, an
+ * endpoint registration or release, or a rule issued or revoked.
+ * The command is a local entry outside any agent run: the authority records it in the entry log before it signs,
+ * under the Remote that carried it and the capability that Remote declares, and refuses it with
+ * `ENTRY_LOG_UNAVAILABLE` when the log cannot hold the record. Who may commit the operation, and over what, the
+ * root judges as it judges any command: a rule this home holds no basis for is refused there as it is here.
+ * @param input - the operation and the fields it reads.
+ * @returns the receipt, or the typed refusal.
+ */
+@Remote({ requiredCapability: 'harniverse.administer' }) async relation(input: NetworkRelationRequest): Promise<NetworkRelationResult>
+
+/**
+ * Read one queue's audit body for the owner, as the broker that keeps the log answers it.
+ * The read takes a `queue.audit` permit for this instance and leaves its record at the broker; an instance that
+ * holds no such rule is refused, so the capability that reaches this Remote is no audit right by itself.
+ * @param input - the broker, the queue, the offsets, and the reason the log is read.
+ * @returns the page with the record of the read.
+ */
+@Remote({ requiredCapability: 'harniverse.administer' }) async audit(input: NetworkAuditRequest): Promise<NetworkAuditPage>
 
 /**
  * Ask the root for a permit to run one data operation.
@@ -1707,7 +1873,7 @@ rootPort(): RootPort
 async sync(): Promise<{ readonly throughRevision: number }>
 ```
 
-Source: [`packages/network/network-authority/src/index.ts:150`](../../packages/network/network-authority/src/index.ts)
+Source: [`packages/network/network-authority/src/index.ts:147`](../../packages/network/network-authority/src/index.ts)
 
 <a id="ctxnetworkhost--networkhostbinding"></a>
 
@@ -1715,7 +1881,7 @@ Source: [`packages/network/network-authority/src/index.ts:150`](../../packages/n
 
 The host's binding of this process: the kernel account it runs under and how the host admitted this start.
 
-Source: [`packages/network/network-authority/src/types.ts:337`](../../packages/network/network-authority/src/types.ts)
+Source: [`packages/network/network-authority/src/types.ts:550`](../../packages/network/network-authority/src/types.ts)
 
 <a id="ctxnetworkhostclient--hostclient"></a>
 
@@ -1837,7 +2003,8 @@ async readInbox(query: QueueInboxQuery = {}): Promise<InboxEntry[]>
  * Only the broker and its ancestors may audit; the broker judges that against its own snapshot under a `queue.audit`
  * permit and records the read before it answers.
  * @param queueRef - the queue.
- * @param options - the inclusive offset range, at most `AUDIT_PAGE_MAX` offsets, and the reason.
+ * @param options - where the range starts and ends, both inclusive, and the reason; the range spans at most
+ *   `AUDIT_PAGE_MAX` offsets, and an absent end is one page after the start.
  * @returns the page and the record of the read.
  * @throws a `NetworkError`: `INVALID_COMMAND` for a malformed or too wide range or a range past the end of the log,
  *   `NOT_FOUND` for an unregistered or closed queue, `DENIED` for a caller that is neither the broker nor one of its
@@ -1874,6 +2041,16 @@ async ack(queueRef: QueueRef, through: number): Promise<number>
  * @throws any failure of the authority or the medium that is not one of their own refusals.
  */
 async flush(): Promise<void>
+
+/**
+ * The operational facts of this instance's queues, read from the store as it stands: nothing is authorized and
+ * nothing is written. Each queue this instance keeps a log for answers its commit pointer, the copies its log still
+ * holds as pending, the delivery attempts that did not settle summed over its copies, and the copies skipped by
+ * reason; beside them stand the inbox counts, the audit reads answered below what retention kept, and the body bytes
+ * kept against the budget.
+ * @returns the figures of each queue, by queue id, the inbox, the audit trail, and the disk budget.
+ */
+overview(): QueueOverview
 
 /**
  * Commit one message: the commit point of the broker.
@@ -1945,7 +2122,7 @@ async flush(): Promise<void>
 @Remote({ requiredCapability: 'harniverse.network', exportName: 'audit' }) auditOverLink(input: QueueAuditParams): Promise<QueueAuditPage>
 ```
 
-Source: [`packages/network/network-queue/src/index.ts:149`](../../packages/network/network-queue/src/index.ts)
+Source: [`packages/network/network-queue/src/index.ts:153`](../../packages/network/network-queue/src/index.ts)
 
 <a id="ctxnetworktransfer--networktransfer"></a>
 
@@ -1998,6 +2175,17 @@ async run(ticket: unknown): Promise<TransferReceipt>
  * @throws a `NetworkError` with `INVALID_COMMAND` for a malformed id and `NOT_FOUND` for a transfer this home is no party of.
  */
 async status(transferId: string): Promise<TransferStatus>
+
+/**
+ * The operational facts of this home's transfers, read from its records and its staging as they stand: nothing is
+ * authorized and nothing is written. The records are counted in each state; the bytes staged for the live transfers
+ * this home is the destination of are summed from their manifests, zero where none stands yet, and the part whose
+ * staging is as old as `stagingTtlMs`, by the age a pass measures before it fails a staging as `staging-expired`,
+ * is the expired part. The exports this home holds pinned are counted beside the staging term; a home bound to no
+ * network records, stages, and pins nothing.
+ * @returns the figures of the records, the staging, and the pins.
+ */
+async overview(): Promise<TransferOverview>
 
 /**
  * Cancel one transfer from any party: further chunks and the publication stop, the staging is dropped, and every
@@ -2066,7 +2254,7 @@ async sweep(): Promise<void>
 @Remote({ requiredCapability: 'harniverse.network', exportName: 'settle' }) async settle(input: SettleParams): Promise<TransferReceipt>
 ```
 
-Source: [`packages/network/network-transfer/src/index.ts:175`](../../packages/network/network-transfer/src/index.ts)
+Source: [`packages/network/network-transfer/src/index.ts:176`](../../packages/network/network-transfer/src/index.ts)
 
 <a id="ctxnetworkwatermark--networkwatermark"></a>
 
@@ -2090,7 +2278,7 @@ highestRevision(networkId: NetworkId): Promise<number>
 observed(networkId: NetworkId, revision: number): Promise<void>
 ```
 
-Source: [`packages/network/network-authority/src/types.ts:202`](../../packages/network/network-authority/src/types.ts)
+Source: [`packages/network/network-authority/src/types.ts:229`](../../packages/network/network-authority/src/types.ts)
 
 <a id="network-events"></a>
 
@@ -2111,7 +2299,7 @@ Emitted after one viewer's acknowledgement is durable.
 'network/ack'(record: AckRecord): void
 ```
 
-Source: [`packages/network/network-authority/src/index.ts:145`](../../packages/network/network-authority/src/index.ts)
+Source: [`packages/network/network-authority/src/types.ts:48`](../../packages/network/network-authority/src/types.ts)
 
 <a id="networkdecision--emit"></a>
 
@@ -2128,5 +2316,5 @@ Emitted after one signed command's record is durable; the authority's state alre
 'network/decision'(record: SignedDecision): void
 ```
 
-Source: [`packages/network/network-authority/src/index.ts:139`](../../packages/network/network-authority/src/index.ts)
+Source: [`packages/network/network-authority/src/types.ts:42`](../../packages/network/network-authority/src/types.ts)
 <!-- END GENERATED cordis-surface -->

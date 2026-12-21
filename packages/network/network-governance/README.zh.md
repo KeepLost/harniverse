@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-实例网络（instance network）的权威模型，以纯库形式提供：带签名的命令信封、拓扑记录、规则求值，以及每棵受管树都要应用的状态转移。它不挂载插件、不声明 Config、不持有存储；持久化并对外暴露这些函数的根提交器和节点投影都构建在它之上。类型声明见[网络子系统](../../../docs/subsystems/network.md)，设计理由见[实例网络 Agent Note](../../../.agents/notes/proposed/architecture/2026-12-16-instance-network-authority-and-gating.md)。
+实例网络（instance network）的权威模型，以纯库形式提供：带签名的命令信封、拓扑记录、规则求值，以及每棵受管树都要应用的状态转移。它不挂载插件、不声明 Config、不持有存储；持久化并对外暴露这些函数的根提交器和节点投影都构建在它之上。类型声明见[网络子系统](../../../docs/subsystems/network.md)，设计理由见[实例网络 Agent Note](../../../.agents/notes/implemented/architecture/2026-12-16-instance-network-authority-and-gating.md)。
 
 ## 状态与命令
 

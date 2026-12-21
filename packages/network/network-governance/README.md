@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-Instance network authority as a pure library: the signed command envelope, the topology records, the rule evaluation, and the state transitions every governed tree applies. It mounts no plugin, declares no Config, and holds no storage; the root committer and the node projections that persist and expose these functions build on it. Type declarations live in [the network subsystem](../../../docs/subsystems/network.md) and design rationale in [the instance network Agent Note](../../../.agents/notes/proposed/architecture/2026-12-16-instance-network-authority-and-gating.md).
+Instance network authority as a pure library: the signed command envelope, the topology records, the rule evaluation, and the state transitions every governed tree applies. It mounts no plugin, declares no Config, and holds no storage; the root committer and the node projections that persist and expose these functions build on it. Type declarations live in [the network subsystem](../../../docs/subsystems/network.md) and design rationale in [the instance network Agent Note](../../../.agents/notes/implemented/architecture/2026-12-16-instance-network-authority-and-gating.md).
 
 ## State and commands
 

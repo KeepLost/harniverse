@@ -44,4 +44,4 @@ Authenticated Web 可以在没有 Grant 时以 sealed 状态启动。静态 shel
 
 ## 相关
 
-[实例网络提案](../../proposed/architecture/2026-12-16-instance-network-authority-and-gating.md)重新审视了被否决的动态授权 Service，把它作为一个只会收窄 Grant 既有允许范围的层；端点能力仍是唯一的权威来源。
+[实例网络决策](2026-12-16-instance-network-authority-and-gating.md)重新审视了被否决的动态授权 Service，把它作为一个只会收窄 Grant 既有允许范围的层；端点能力仍是唯一的权威来源。

@@ -1,21 +1,21 @@
 # Agent Note: Instance network authority, host admission, and gating
 
-Status: proposed
+Status: implemented
 
 English | [中文](2026-12-16-instance-network-authority-and-gating.zh.md)
 
 ## Problem
 
-Configured machines can each run a Harniverse instance, yet the instances cannot act as one agent network. [Instance pairing](../../implemented/feature/2026-11-18-peer-instance-pairing.md) connects two homes and [remote hosts](../../implemented/feature/2026-12-16-remote-host-peer-delegation.md) delegate over SSH, but neither records who created an instance, who may withdraw it, or which permission a cross-instance request rests on. Four gaps follow:
+Configured machines can each run a Harniverse instance, yet the instances cannot act as one agent network. [Instance pairing](../feature/2026-11-18-peer-instance-pairing.md) connects two homes and [remote hosts](../feature/2026-12-16-remote-host-peer-delegation.md) delegate over SSH, but neither records who created an instance, who may withdraw it, or which permission a cross-instance request rests on. Four gaps follow:
 
 - A parent cannot create a subordinate on another machine, see the subtree it answers for, or take back what it granted; a joined subordinate cannot leave on its own terms.
 - Nothing stops an account that hosts a managed instance from starting a second free instance under another `DSH_HOME`, and an SSH-attached runtime exits once its owner's heartbeat stops.
-- A grant's capability is checked at the gateway ([authentication](../../implemented/architecture/2026-08-17-public-key-grant-authentication.md)); no later decision denies the same operation consistently at the tool, the CLI, a forwarded Remote, and an outbound subprocess.
+- A grant's capability is checked at the gateway ([authentication](2026-08-17-public-key-grant-authentication.md)); no later decision denies the same operation consistently at the tool, the CLI, a forwarded Remote, and an outbound subprocess.
 - Instances exchange no audited messages or large files without trading login credentials.
 
 The owner's constraints shape the answer. Peers are equals that consent twice and may leave alone. Born subordinates are created by their parent and never change parent; when the parent is destroyed they survive or fall with it by their birth terms. The root sees the whole tree, may take an admission over point by point, and the direct parent always learns of a decision over its children. The network keeps no task objects, boards, or role directories: how work is organized stays with the agents.
 
-## Proposal
+## Decision
 
 ### Three structures and one writer per tree
 
@@ -54,7 +54,7 @@ A withdrawn node that is still a subordinate keeps a narrow governance channel �
 
 The unit of enforcement is the pair of a host installation key and a kernel account identifier. An admission provider that the managed account cannot rewrite records every Harniverse start on the machine, including free instances, and binds each slot to a canonical home, a filesystem identity, and a process generation; a bare pid is never enough. On Linux the first deployment is a system-level supervisor with dedicated no-login accounts, one restricted execution domain per instance, and writable directories and outbound paths limited per domain. A platform without such a backend refuses to enroll a managed node and leaves free instances untouched.
 
-The boot order becomes host verdict, home and profile leases, identity check, required governance providers, then tools, sessions, and listeners; a failure releases in reverse and never deletes a durable slot. `prepareJoin` and `admitStart` share one serialized transaction: every free instance already running on the account must appear in the same approval, or the join or start is refused without killing anything. A later free start needs a fresh one-shot approval from the managed instance's direct parent.
+The boot order is host verdict, home and profile leases, identity check, required governance providers, then tools, sessions, and listeners; a failure releases in reverse and never deletes a durable slot. `prepareJoin` and `admitStart` share one serialized transaction: every free instance already running on the account must appear in the same approval, or the join or start is refused without killing anything. A later free start needs a fresh one-shot approval from the managed instance's direct parent.
 
 A managed node picks its independent service mode at birth, dials the registered governance endpoint itself, and unlocks from its own local credential service; an owner's SSH heartbeat is no longer its exit condition, and the coordinator's credentials are never its permanent identity.
 
@@ -68,9 +68,9 @@ Denial is enforced in the operation that performs it — the peer host before ac
 
 The root is the default message broker and keeps message bodies for audit; a subtree may run its own broker that registers queue ids with the root and answers an authorized ancestor's audited read instead of copying every body. A message is `accepted` once its durable append lands and is deduplicated per `(queueId, offset, recipientId)`; delivery expires, the audit body does not. Large files move directly between two endpoints under a capability ticket signed by their nearest common ancestor, who never carries the data and never holds either endpoint's login credentials.
 
-`network.*` Remotes, cross-instance queues, and transfers declare one new capability, `harniverse.network`, and verify the signed command again inside; the grant alone opens nothing. Model tools (`network_topology`, `network_relation`, `network_queue`, `network_transfer`) are preset plugins beside the host-layer services, following the split [remote peers](../../implemented/feature/2026-12-16-remote-host-peer-delegation.md) already uses.
+`network.*` Remotes, cross-instance queues, and transfers declare one new capability, `harniverse.network`, and verify the signed command again inside; the grant alone opens nothing. Model tools (`network_topology`, `network_relation`, `network_queue`, `network_transfer`) are preset plugins beside the host-layer services, following the split [remote peers](../feature/2026-12-16-remote-host-peer-delegation.md) already uses.
 
-### Delivery order
+## Delivery record
 
 | Batch | Outcome | Layers |
 |---|---|---|
@@ -86,9 +86,7 @@ The root is the default message broker and keeps message bodies for audit; a sub
 
 B1 and B2 precede B4 and B5; B3's contract precedes B4 while its enforcement backend may land beside B6; B6, B7, and B8 are independent of one another.
 
-## Delivery record
-
-Batches B1 to B8 have landed; B9 remains proposed. Implementation settled the parts the proposal left open:
+Batches B1 to B9 have landed. Implementation settled the parts the proposal left open:
 
 - **Records over snapshots.** One immutable, root-signed `NetworkDecision` per revision is the only durable fact; every projection is folded back from the records. A gap, a misnumbered record, a signature that is not the root's, or a revision below the host's watermark leaves the valid prefix readable and nothing writable — a damaged medium is never read as an empty network.
 - **The identity a birth registers travels inside its decision**, so a node survives on the records alone; the network itself is a seed, not a decision.
@@ -112,36 +110,39 @@ Batches B1 to B8 have landed; B9 remains proposed. Implementation settled the pa
 - **Every local entry is recorded before it signs.** A command from outside an agent run is appended to the authority's `entries` table before signing, holding the principal and authentication the entry boundary named and the operation's key ids, never a key, a proof, or a snapshot. A medium that cannot hold the record refuses with `ENTRY_LOG_UNAVAILABLE` and nothing is signed, while a run's own commands are untouched. `entries(from, to)` reports `append-failed`, `damaged`, and `unreadable` gaps beside the records it holds, never an empty history, and `enrollBirth`/`enrollJoin` take a `record` hook so a birth leaves the same trace. An ancestor's remote read of another node's entry log is not built.
 - **Large files move between endpoints under a ticket.** [dsh-network-transfer](../../../../packages/network/network-transfer/README.md) has the nearest common ancestor sign a ticket over a prepared export, reserves the destination name, and lets the destination pull chunks straight from the source's own route on Grants minted by enrollment; the root is no party unless it is that ancestor. Resume follows the manifest's acknowledged offset, a publication lands exactly once (sidecar first, object rename last), cancel and commit linearize at the destination, and a withdrawn ticket starts nothing and commits nothing in another collection. The size seam `DSH_TRANSFER_LARGE_BYTES` lets the composition lane run the large-file path on small files; a real 1 GiB stream and a cross-machine split restart wait for the E lane.
 - **The model meets the network through four tools.** `network_topology`, `network_relation`, `network_queue`, and `network_transfer` ([tool-network](../../../../packages/network/tool-network/README.md), [tool-network-queue](../../../../packages/network/tool-network-queue/README.md), [tool-network-transfer](../../../../packages/network/tool-network-transfer/README.md)) are preset plugins beside the services; they read a service through `ctx.get` and answer an error result where a composition mounts none. The `dsh network` CLI (profile `network`) drives status, create, topology, hand-over, resolve, follow, endpoint register and release, and the entry log.
+- **The owner reads and steers the network through one dashboard tab.** Three owner-administered Remotes of the authority carry [ui-network-admin](../../../../packages/client/ui-network-admin/README.md): `network/overview` answers the status, each node with its relation and its last confirmation, every rule, the host's revision memory, the entry log gaps, and the operational facts of the queue and transfer services mounted; `network/relation` submits a withdrawal, a re-admission, a detach, a destroy, an endpoint registration or release, or a rule issued or revoked, each recorded in the entry log before it is signed; `network/audit` reads one queue's body under the `queue.audit` rule this instance holds, so the capability that reaches the Remote is no audit right by itself. The tab names every closed reason in the owner's language and re-reads on every forwarded decision and acknowledgement. Acceptance row T23 runs in the account lane: three instances under three real kernel accounts — an order machine that is the root, the broker, and the coordinator, a message machine that publishes and reads, an accounting machine that alone also imports files — exchange one order's evidence without sharing a credential, book a replayed sample once, leave no task object, and let the root read the messages and the transfer receipt back.
 ## Alternatives considered
 
 - **The root's model approves every request** — rejected: it makes the root a bottleneck and a single point of failure for routine work, and the tree would be complete only if every node reported to the model. A service that validates and registers what a node already decided keeps the root's view complete without polling.
 - **A peer record or an SSH deployment as birth evidence** — rejected: `pairedVia: 'coordinator'`, a grant, an alias, or a deployed release says how a channel was opened, not who consented to a subordinate. Birth needs a host reservation and a root decision.
-- **The home lease as account admission** — rejected: [home ownership](../../implemented/architecture/2026-09-27-profile-home-ownership.md) excludes a second process per home or profile, and a different `DSH_HOME` sidesteps it. Admission has to bind the kernel account and be enforced outside the account's own write reach.
-- **Principal visibility at the Remote boundary instead of signed commands** — deferred: the Typert Remote boundary does not expose the authenticated principal to service methods, which [pairing](../../implemented/feature/2026-11-18-peer-instance-pairing.md) already records as its open gap. A command that carries its actor's signature binds the identity, the operation, the audience, and the content without changing the gateway.
+- **The home lease as account admission** — rejected: [home ownership](2026-09-27-profile-home-ownership.md) excludes a second process per home or profile, and a different `DSH_HOME` sidesteps it. Admission has to bind the kernel account and be enforced outside the account's own write reach.
+- **Principal visibility at the Remote boundary instead of signed commands** — deferred: the Typert Remote boundary does not expose the authenticated principal to service methods, which [pairing](../feature/2026-11-18-peer-instance-pairing.md) already records as its open gap. A command that carries its actor's signature binds the identity, the operation, the audience, and the content without changing the gateway.
 - **One capability per governance action** — rejected: the capability vocabulary is closed and mirrored across the generator, loader, registry, and desktop validator. One `harniverse.network` capability admits a caller to the control surface; the signed command decides the action.
 - **Relaying large files through the coordinator over SSH** — rejected: the relay reads every byte and holds credentials that belong to the endpoints. A ticket from the nearest common ancestor lets the endpoints move the data themselves.
 - **Network task objects, a board, or a role directory** — rejected by the owner: they add business state the mechanism would have to keep consistent. Agents organize work; the network records only relations, permissions, messages, and transfers.
 - **Another prefix than `network`** — considered and set aside: `network` already names the outbound proxy (`dsh-network-proxy`) and `governance` the resource governor, but the package, capability, and Remote names stay readable in context and a rename is cheap before the first stable release.
 
-## Acceptance criteria
+## Testing
 
-| Requirement | Observable result |
-|---|---|
-| Peer communication | Two free instances pair only after both consent; either side's withdrawal stops its own sending and accepting, and an old link never reconnects. |
-| Subordination and lifecycle | Single parent, no cycle, different evidence for birth and join; disconnect changes nothing and destroy applies each birth term once. |
-| Topology governance | One root per tree sees every node; withdrawal, mode change, and re-admission each name a decider that can be checked, and the parent learns of decisions over its children. |
-| Account admission | A managed account cannot start a free instance under another home or profile without a one-shot approval, and a reverse join refuses while an unapproved instance runs. |
-| Instance-level gating | The same denied action has no target-side effect through a tool, the CLI, the Web, a direct Remote, an SSH forward, or a subprocess, and an unreachable root grants no new side effect. |
-| Messages and audit | The root keeps bodies by default, a subtree broker answers an ancestor's audited read, and a re-admission revives no backlog. |
-| File transfer | A stream larger than 1 GiB moves between two endpoints while the coordinator carries zero data bytes, and the two ends see one receipt. |
-| Coexistence and autonomy | Unmanaged installs behave as before; a managed node survives an owner's lost heartbeat and cannot return to free mode by reinstalling, deleting records, unloading a plugin, or replacing its identity. |
+The specification's acceptance rows pin each requirement; every row runs through the real Loader, and each platform claim runs on the platform that can prove it.
 
-B1 is pinned by deterministic state-machine tests; every later batch adds a real composition through the Loader, each platform claim runs on that platform's native lane, and the Windows coverage lane leaves the socket-only files of the host admission package to the Linux lane at the full bar.
+| Requirement | Rows | Observable result |
+|---|---|---|
+| Peer communication | T01, T23 | Two free instances pair only after both consent; either side's withdrawal stops its own sending and accepting, and an old link never reconnects. |
+| Subordination and lifecycle | T02, T03, T09, T21, T22 | Single parent, no cycle, different evidence for birth and join; disconnect changes nothing and destroy applies each birth term once. |
+| Topology governance | T04, T06, T07, T24, T25 | One root per tree sees every node; withdrawal, mode change, and re-admission each name a decider that can be checked, and the parent learns of decisions over its children. |
+| Account admission | T05, T10, T11, T12 | A managed account cannot start a free instance under another home or profile without a one-shot approval, and a reverse join refuses while an unapproved instance runs. |
+| Instance-level gating | T13, T14, T19, T26 | The same denied action has no target-side effect through a tool, the CLI, the Web, a direct Remote, an SSH forward, or a subprocess, and an unreachable root grants no new side effect. |
+| Messages and audit | T15, T16, T23 | The root keeps bodies by default, a subtree broker answers an ancestor's audited read, and a re-admission revives no backlog. |
+| File transfer | T17, T18, T19, T23 | A stream larger than 1 GiB moves between two endpoints while the coordinator carries zero data bytes, and the two ends see one receipt. |
+| Coexistence and autonomy | T08, T12, T20, T23 | Unmanaged installs behave as before; a managed node survives an owner's lost heartbeat and cannot return to free mode by reinstalling, deleting records, unloading a plugin, or replacing its identity. |
 
-## Risks
+The pure library is pinned by deterministic state-machine tests; the management plane's Remotes by `admin.spec.ts` through the real gateway; the Windows coverage lane leaves the socket-only files of the host admission package to the Linux lane at the full bar.
 
-- **Withdrawal keeps the relation.** A withdrawn subordinate still occupies its account slot and needs a separate destroy; an owner who expects "withdraw" to free the machine will be surprised, so the management plane must show attached-and-withdrawn explicitly.
+## Consequences
+
+- **Withdrawal keeps the relation.** A withdrawn subordinate still occupies its account slot and needs a separate destroy, so an owner who expects "withdraw" to free the machine is surprised; what it buys is a topology that never loses a node from view, and the dashboard tab shows attached-and-withdrawn explicitly.
 - **The root is a single writer.** When it is offline no relation can be created or widened; the trade buys a single parent and a complete tree, and messages and files do not depend on it.
-- **Managed is a promise the host must keep.** Without an execution boundary the managed account can enforce nothing; such platforms refuse enrollment rather than over-promise, and the old SSH deployment remains useful but never becomes a birth record.
-- **The account boundary is proved on Linux only.** The lane that proves it runs two real unprivileged uids on a Linux runner, and the Windows coverage lane leaves the socket-only files of the host admission package to the Linux lane, so those files carry no Windows coverage evidence.
-- **A gateway that cannot see its caller.** Signed commands work around the missing principal today; if the boundary later exposes principals, the proof format should be revisited rather than carried by habit.
+- **Managed is a promise the host must keep.** Without an execution boundary the managed account can enforce nothing; such platforms refuse enrollment rather than over-promise, the outbound access of a managed account is not confined, and the old SSH deployment remains useful but never becomes a birth record.
+- **The account boundary is proved on Linux only.** The lane that proves it runs real unprivileged uids on a Linux runner, two against the host service and three for the three-machine scenario, and the Windows coverage lane leaves the socket-only files of the host admission package to the Linux lane, so those files carry no Windows coverage evidence; the three-machine row runs on one kernel, without a Landlock execution domain around the business processes.
+- **A gateway that cannot see its caller.** Signed commands work around the missing principal today, and the management plane records each submission under the Remote that carried it and the capability that Remote declares rather than under a grant; if the boundary later exposes principals, the proof format and the entry record should be revisited rather than carried by habit.

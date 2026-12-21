@@ -2438,7 +2438,7 @@ export interface NetworkAuthorityConfig {
 }
 ```
 
-Source: [`packages/network/network-authority/src/types.ts:34`](../packages/network/network-authority/src/types.ts)
+Source: [`packages/network/network-authority/src/types.ts:61`](../packages/network/network-authority/src/types.ts)
 
 <a id="deepseek-aidsh-network-gate"></a>
 
@@ -5428,6 +5428,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@deepseek-ai/dsh-client-ui-message-feedback` ([`packages/client/ui-message-feedback/src/index.ts`](../packages/client/ui-message-feedback/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-message-quotes` ([`packages/client/ui-message-quotes/src/index.ts`](../packages/client/ui-message-quotes/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-model-selection` ([`packages/client/ui-model-selection/src/index.ts`](../packages/client/ui-model-selection/src/index.ts))
+- `@deepseek-ai/dsh-client-ui-network-admin` ([`packages/client/ui-network-admin/src/index.ts`](../packages/client/ui-network-admin/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-peer-admin` ([`packages/client/ui-peer-admin/src/index.ts`](../packages/client/ui-peer-admin/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-permission-presets` ([`packages/client/ui-permission-presets/src/index.ts`](../packages/client/ui-permission-presets/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-plan` ([`packages/client/ui-plan/src/index.ts`](../packages/client/ui-plan/src/index.ts))

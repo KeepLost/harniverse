@@ -681,7 +681,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     title: 'Instance network authority',
     mode: 'seam',
     implementations: ['network-authority'],
-    consumers: ['web-app', 'network-gate', 'network-app', 'network-queue', 'network-transfer', 'tool-network'],
+    consumers: ['web-app', 'api-remotes', 'client-ui-network-admin', 'network-gate', 'network-app', 'network-queue', 'network-transfer', 'tool-network'],
     note: 'The durable root committer of an instance network: it folds signed commands into decisions, serves them through the capability-gated network Remote, keeps each node\'s projection, and settles the one-time permits its executors consume.',
   },
   {
