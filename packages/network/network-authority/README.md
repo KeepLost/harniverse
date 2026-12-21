@@ -31,8 +31,19 @@ An append that cannot land, because the medium is full or damaged, refuses the c
 | `network/ack` | `harniverse.network` | Records the viewer's highest read revision; durable and monotone. |
 | `network/authorize` | `harniverse.network` | A permit, or a lease when `lease` is true, for the signing node; the same judgment and ledger writes as the local calls. |
 | `network/create`, `network/status` | `harniverse.administer` | The owner registers this home as a root, or reads the authority's state. |
+| `network/overview` | `harniverse.administer` | The tree with each node's last confirmation, every rule, the host's revision memory, the entry log gaps, and the operational facts of the queue and transfer services mounted. |
+| `network/relation` | `harniverse.administer` | The owner submits one relation operation as this home; the receipt or the typed refusal in band. |
+| `network/audit` | `harniverse.administer` | One queue's audit body, under the `queue.audit` rule this instance holds. |
 
 Every read is bound to a registered live node through a `NetworkReadProof` over the exact method and parameters. The root reads the whole graph; a node reads its ancestor path, its own subtree, the rules those nodes hold, and the decisions that touch them, and the cursor still advances past what was hidden. `network/authorize` takes `{ proof, input, executorId?, lease? }`: the proof must cover `network/authorize` and exactly those members as the request carries them, and its viewer must be `input.actorId`, because a node asks only for itself; the root then rebuilds `input` field by field and judges it exactly as `authorize` and `lease` do, so a node can name another node as the executor and receives the same `DENIED`, `APPROVAL_REQUIRED`, or `INVALID_COMMAND` as a local caller.
+
+## The management plane
+
+`overview()` is what the owner's management plane shows: the status beside every node as a `NetworkNodeRow` — its relation `root`, `attached`, `withdrawn` (the edge stands, its admission closed), or `ended`, the edge and the open admission it holds, the decisions addressed to it after the last one it acknowledged, and that acknowledgement's revision and time — then the business addresses, the queue registrations, the peer links, every rule, every entry log gap, the host's revision memory against the committed revision (`host.applied`; absent where no host admission provider is bound), and, where the composition mounts them, `QueueOverview` from `ctx.get('networkQueue')` and `TransferOverview` from `ctx.get('networkTransfer')`. A read of the tree answers no audit body.
+
+`relation(input)` submits one operation as this home for the owner: `admission.withdraw`, `admission.readmit`, `edge.detach`, `node.destroy`, `endpoint.register`, `endpoint.release`, `rule.delegate`, or `rule.revoke`. The request names the operation and only the fields it reads; a field an operation needs and the request lacks is refused as `INVALID_COMMAND` before anything is signed. The command is recorded in the entry log before it is signed under the principal `remote:network/relation` and the authentication `grant:harniverse.administer`, because the Remote boundary names no finer principal; who may commit the operation, and over what, the root then judges as it judges any command. `admission.changeMode` stays with the model tool.
+
+`audit(input)` reads one queue's audit body through the queue service: it takes a `queue.audit` permit for this instance, so an instance that holds no such rule is refused and the capability that reaches the Remote is no audit right by itself; the broker records the read beside the page. Where no queue service is mounted the read is refused with `DENIED`.
 
 ## The control channel
 
@@ -72,7 +83,7 @@ node_modules/.bin/vitest run packages/network/network-authority
 
 ## Model Experience
 
-None, as this service registers no tools, prompts, or Session events; the model-facing network tools are a later batch.
+None, as this service registers no tools, prompts, or Session events; the model-facing network tools are [preset plugins of their own](../tool-network/README.md).
 
 #### KV Cache effect
 
@@ -85,4 +96,6 @@ None; the package assembles no model input.
 - **Consumer-visible gap** — a control Grant the owner revoked is not replaced: the node answers `AUTHORITY_UNAVAILABLE` until it is bound again, and a lease obtained over the channel is stored by the asking node only.
 - **Consumer-visible gap** — a window of failed entry appends lives in memory alone: a process that ends before the medium takes records again leaves no marker of it, and only the damage a restart can see is reported.
 - **Consumer-visible gap** — the entry log is read locally through `entries` alone; no Remote carries it to an ancestor with audit rights yet.
+- **Consumer-visible gap** — a rule issued from the management plane always names the basis `root`, so on a home that is a node the root refuses the issuance; a node issues rules from an agent run under a rule it holds.
+- **Consumer-visible gap** — `network/overview` counts the decisions a node has not confirmed but learns nothing of why: an unreachable node and one that merely has not pulled yet look the same until it acknowledges.
 - **Maintainer constraint** — the root holds one exclusive running lease per home; two processes must never commit the same network.

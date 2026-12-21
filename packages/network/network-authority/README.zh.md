@@ -31,8 +31,19 @@
 | `network/ack` | `harniverse.network` | 记录查看者已读到的最高版本；持久且单调。 |
 | `network/authorize` | `harniverse.network` | 为签名的节点签发许可，`lease` 为真时签发租约；判定与台账写入同本地调用。 |
 | `network/create`、`network/status` | `harniverse.administer` | owner 把本 home 登记为根，或读取权威的状态。 |
+| `network/overview` | `harniverse.administer` | 带每个节点最后确认的树、每条规则、宿主的版本记忆、入口记录缺口，以及所挂载的队列与传输服务的运行事实。 |
+| `network/relation` | `harniverse.administer` | owner 以本 home 提交一个关系操作；回执或带内给出的类型化拒绝。 |
+| `network/audit` | `harniverse.administer` | 一个队列的审计正文，以本实例持有的 `queue.audit` 规则为据。 |
 
 每次读取都通过覆盖确切方法与参数的 `NetworkReadProof` 绑定到一个已登记的存活节点。根读全图；节点读自己的祖先路径、自己的子树、这些节点持有的规则，以及触及它们的决定，游标仍会推进过被隐藏的部分。`network/authorize` 接受 `{ proof, input, executorId?, lease? }`：证明必须覆盖 `network/authorize` 与请求所带的确切成员，且其查看者必须等于 `input.actorId`，因为节点只为自己请求；根随后逐字段重建 `input`，并与 `authorize`、`lease` 完全相同地判定，因此节点可以把另一节点指为执行者，并得到与本地调用相同的 `DENIED`、`APPROVAL_REQUIRED` 或 `INVALID_COMMAND`。
+
+## 管理面
+
+`overview()` 是 owner 的管理面所见：状态旁边是每个节点的一行 `NetworkNodeRow`——其关系 `root`、`attached`、`withdrawn`（边仍在，准入已关闭）或 `ended`，它持有的边与开放准入，它最后一次确认之后仍投递给它的决定，以及该确认的版本与时刻——随后是业务地址、队列登记、peer 链路、每条规则、每个入口记录缺口、宿主版本记忆与已提交版本的对照（`host.applied`；未绑定宿主准入 provider 时缺省），以及在组合挂载了它们时来自 `ctx.get('networkQueue')` 的 `QueueOverview` 与来自 `ctx.get('networkTransfer')` 的 `TransferOverview`。读这棵树不回答任何审计正文。
+
+`relation(input)` 为 owner 以本 home 提交一个操作：`admission.withdraw`、`admission.readmit`、`edge.detach`、`node.destroy`、`endpoint.register`、`endpoint.release`、`rule.delegate` 或 `rule.revoke`。请求只说出操作与它读取的字段；操作需要而请求缺少的字段在签名之前就以 `INVALID_COMMAND` 拒绝。该命令在签名前记入入口记录，以 `remote:network/relation` 为 principal、以 `grant:harniverse.administer` 为认证方式，因为 Remote 边界说不出更细的 principal；谁可以提交该操作、针对什么，随后由根像裁判任何命令一样裁判。`admission.changeMode` 只留在模型工具。
+
+`audit(input)` 经队列服务读取一个队列的审计正文：它为本实例申请 `queue.audit` 许可，因此不持有该规则的实例被拒，能到达该 Remote 的能力本身不是审计权；broker 在返回分页的同时记录这次读取。未挂载队列服务时该读取以 `DENIED` 拒绝。
 
 ## 控制通道
 
@@ -72,7 +83,7 @@ node_modules/.bin/vitest run packages/network/network-authority
 
 ## Model Experience
 
-无：本服务不注册工具、提示词或 Session 事件；面向模型的网络工具属于后续批次。
+无：本服务不注册工具、提示词或 Session 事件；面向模型的网络工具是[各自的预设插件](../tool-network/README.md)。
 
 #### KV Cache effect
 
@@ -85,4 +96,6 @@ node_modules/.bin/vitest run packages/network/network-authority
 - **Consumer-visible gap** —— owner 吊销控制 Grant 后不会补发：节点回答 `AUTHORITY_UNAVAILABLE`，直到重新绑定；经通道取得的租约只由发起请求的节点保存。
 - **Consumer-visible gap** —— 追加失败的时段只存在于内存：在介质重新接受记录之前结束的进程不会留下它的标记，只有重启能看见的损坏才会被报告。
 - **Consumer-visible gap** —— 入口记录目前只能经 `entries` 在本地读取；尚无 Remote 把它交给有审计权的祖先。
+- **Consumer-visible gap** —— 从管理面签发的规则总以 `root` 为依据，因此在作为节点的 home 上根会拒绝这次签发；节点从智能体运行中以它持有的规则为依据签发。
+- **Consumer-visible gap** —— `network/overview` 数出节点尚未确认的决定，却无从得知原因：不可达的节点与尚未拉取的节点在它确认之前看起来一样。
 - **Maintainer constraint** —— 每个 home 的根持有一份独占运行租约；两个进程绝不能提交同一个网络。
