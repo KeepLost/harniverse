@@ -7,12 +7,12 @@ import type { SessionRecord } from './types.ts'
 import { SessionQueryError } from './config.ts'
 import { assertSessionHeadersCompatible } from './sources.ts'
 
-/** Detached source selected for one exact read. */
+/** Source selected for one exact read. */
 export interface LogicalSession {
-  /** Cloned source header. */
+  /** Header the source owns; frozen or detached, never mutated by a reader. */
   header: SessionHeader
-  /** Cloned raw event log. */
-  events: SessionEvent[]
+  /** Raw event log the source owns; readers clone whatever they retain. */
+  events: readonly SessionEvent[]
 }
 
 /** Borrowed source visible only during one synchronous batch projection. */
@@ -77,22 +77,21 @@ export class SessionCorpus {
   }
 
   /**
-   * Load one logical source, preferring a detached live snapshot.
+   * Load one logical source, preferring the live session.
    *
    * A known live target never consults persistence, so an optional backend's
-   * failure cannot make current in-memory history unreadable.
+   * failure cannot make current in-memory history unreadable. Both sources
+   * lend their immutable header and log: the live log is frozen at
+   * acceptance, and `inspect()` already returns detached values, so a reader
+   * clones only the events it returns instead of the whole log.
    * @param sessionId - session to resolve.
    * @param signal - optional cancellation for persisted source resolution.
-   * @returns detached live-preferred header and events.
+   * @returns borrowed live-preferred header and events.
    */
   async load(sessionId: SessionId, signal?: AbortSignal): Promise<LogicalSession> {
     signal?.throwIfAborted()
     const live = this._ctx.sessions.get(sessionId)
-    if (live !== undefined) {
-      const snapshot = snapshotLive(live)
-      signal?.throwIfAborted()
-      return snapshot
-    }
+    if (live !== undefined) return sourceLive(live)
     const persistence = this._persistence
     if (persistence === undefined) throw notFound(sessionId)
     const listed = (await listPersisted(persistence, signal)).find(header => header.id === sessionId)
@@ -101,18 +100,10 @@ export class SessionCorpus {
     const loaded = await inspectPersisted(persistence, sessionId, signal)
     signal?.throwIfAborted()
     const attached = this._ctx.sessions.get(sessionId)
-    if (attached !== undefined) {
-      const snapshot = snapshotLive(attached)
-      signal?.throwIfAborted()
-      return snapshot
-    }
+    if (attached !== undefined) return sourceLive(attached)
     assertSessionHeadersCompatible(loaded.meta, listed)
-    const snapshot = {
-      header: structuredClone(loaded.meta),
-      events: loaded.events.map(event => structuredClone(event)),
-    }
     signal?.throwIfAborted()
-    return snapshot
+    return { header: loaded.meta, events: loaded.events }
   }
 
   /**
@@ -288,13 +279,6 @@ async function inspectPersisted(
       'SESSION_QUERY_PERSISTENCE_FAILED',
       { cause: error },
     )
-  }
-}
-
-function snapshotLive(session: Session): LogicalSession {
-  return {
-    header: structuredClone(session.header),
-    events: session.events.map(event => structuredClone(event)),
   }
 }
 

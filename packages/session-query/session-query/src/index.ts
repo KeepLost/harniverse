@@ -63,7 +63,14 @@ export {
 } from './config.ts'
 export { extractSessionEventText } from './extraction.ts'
 export { isCompactionSummaryEvent, isCompactionSummaryType, readSessionCompactionRounds } from './compaction.ts'
-export { buildSessionEventRecords, buildSessionEventSearchDocuments } from './documents.ts'
+export {
+  buildSessionEventRecords,
+  buildSessionEventSearchDocuments,
+  buildSessionEventSearchDocumentsFrom,
+  classifySessionEventSurface,
+  type SessionEventSurfaceClassifier,
+  type SessionSurfaceFold,
+} from './documents.ts'
 export {
   compileSessionTextFilter,
   filterSessionEventDocuments,
@@ -405,7 +412,7 @@ export abstract class SessionQueryEngine extends Service {
     const loaded = await this._corpus.load(request.sessionId, signal)
     signal?.throwIfAborted()
     return {
-      session: loaded.header,
+      session: structuredClone(loaded.header),
       ...tracing.traceEvent(request.sessionId, loaded.events, request.seq),
     }
   }

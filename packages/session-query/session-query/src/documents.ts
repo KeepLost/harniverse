@@ -7,6 +7,19 @@ import { SessionQueryError } from './config.ts'
 import { extractSessionEventText } from './extraction.ts'
 
 /**
+ * Surface of one raw event by seq; `undefined` means the event is log-only.
+ */
+export type SessionEventSurfaceClassifier = (seq: number) => SessionEventSurface | undefined
+
+/** One canonical surface fold of a complete raw log. */
+export interface SessionSurfaceFold {
+  /** Surface of every surface event by seq; absent seqs are log-only. */
+  surfaceBySeq: ReadonlyMap<number, SessionEventSurface>
+  /** Positional replacements the log has committed so far. */
+  replacements: number
+}
+
+/**
  * Project a raw log into lightweight surface-aware event records.
  * @param sessionId - session that owns the log.
  * @param events - complete contiguous raw event log.
@@ -16,7 +29,7 @@ export function buildSessionEventRecords(
   sessionId: SessionId,
   events: readonly SessionEvent[],
 ): SessionEventRecord[] {
-  const surfaceBySeq = classifySurface(events)
+  const { surfaceBySeq } = classifySessionEventSurface(events)
   return events.map(event => ({
     sessionId,
     seq: event.seq,
@@ -36,9 +49,29 @@ export function buildSessionEventSearchDocuments(
   sessionId: SessionId,
   events: readonly SessionEvent[],
 ): SessionEventSearchDocument[] {
-  const surfaceBySeq = classifySurface(events)
+  return buildSessionEventSearchDocumentsFrom(sessionId, events, 0, seqOf(classifySessionEventSurface(events).surfaceBySeq))
+}
+
+/**
+ * Build the documents of the events from `from` onward, leaving earlier events
+ * to an index that already holds them.
+ * @param sessionId - session that owns the log.
+ * @param events - complete contiguous raw event log.
+ * @param from - index of the first event to project.
+ * @param classify - surface of one event seq; absent means log-only.
+ * @returns searchable documents of the projected events in ascending seq order.
+ */
+export function buildSessionEventSearchDocumentsFrom(
+  sessionId: SessionId,
+  events: readonly SessionEvent[],
+  from: number,
+  classify: SessionEventSurfaceClassifier,
+): SessionEventSearchDocument[] {
   const documents: SessionEventSearchDocument[] = []
-  for (const event of events) {
+  for (let index = from; index < events.length; index += 1) {
+    // The loop bound proves the index is inside `events`.
+    // oxlint-disable-next-line typescript/no-non-null-assertion
+    const event = events[index]!
     const text = extractSessionEventText(event)
     if (text.length === 0) continue
     documents.push({
@@ -46,14 +79,19 @@ export function buildSessionEventSearchDocuments(
       seq: event.seq,
       type: event.type,
       time: event.time,
-      surface: surfaceBySeq.get(event.seq) ?? 'log-only',
+      surface: classify(event.seq) ?? 'log-only',
       text,
     })
   }
   return documents
 }
 
-function classifySurface(events: readonly SessionEvent[]): Map<number, SessionEventSurface> {
+/**
+ * Classify every event of a complete raw log as current, shadowed, or log-only.
+ * @param events - complete contiguous raw event log.
+ * @returns the surface of every surface event and the committed replacement count.
+ */
+export function classifySessionEventSurface(events: readonly SessionEvent[]): SessionSurfaceFold {
   let folded: ReturnType<typeof foldSurface>
   try {
     folded = foldSurface(events)
@@ -65,10 +103,14 @@ function classifySurface(events: readonly SessionEvent[]): Map<number, SessionEv
       { cause: error },
     )
   }
-  const result = new Map<number, SessionEventSurface>()
-  for (const seq of folded.nodes) result.set(seq, 'current')
+  const surfaceBySeq = new Map<number, SessionEventSurface>()
+  for (const seq of folded.nodes) surfaceBySeq.set(seq, 'current')
   for (const replacement of folded.replacements) {
-    for (const seq of replacement.shadowedSeqs) result.set(seq, 'shadowed')
+    for (const seq of replacement.shadowedSeqs) surfaceBySeq.set(seq, 'shadowed')
   }
-  return result
+  return { surfaceBySeq, replacements: folded.replacements.length }
+}
+
+function seqOf(surfaceBySeq: ReadonlyMap<number, SessionEventSurface>): SessionEventSurfaceClassifier {
+  return seq => surfaceBySeq.get(seq)
 }
