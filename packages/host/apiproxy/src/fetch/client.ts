@@ -60,6 +60,7 @@ import {
   workspaceUnpinSessionValueSchema,
 } from '../api/workspace.schema.ts'
 import { skillListValueSchema } from '../api/skills.schema.ts'
+import { usageReadValueSchema, usageSummaryValueSchema } from '../api/usage.schema.ts'
 import {
   agentPresetCopyValueSchema, agentPresetListValueSchema, agentPresetOpenDocumentValueSchema,
   agentPresetChoicesValueSchema, agentPresetReadValueSchema, agentPresetRemoveValueSchema,
@@ -230,6 +231,10 @@ export interface IApiClient {
     browser(payload: Parameters<ApiProxy['events']['browser']>[0]['payload'], signal: AbortSignal, onOpen?: () => void, onAuthenticated?: (identity: AuthenticationPrincipalIdentity) => void): AsyncIterable<RpcRequest<BrowserStreamFrame>>
     adopt(payload: RequestPayload<'events.adopt'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'events.adopt'>>>
   }
+  usage: {
+    read(payload: RequestPayload<'usage.read'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'usage.read'>>>
+    summarize(payload: RequestPayload<'usage.summary'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'usage.summary'>>>
+  }
   goals: {
     create(payload: RequestPayload<'goal.create'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'goal.create'>>>
     edit(payload: RequestPayload<'goal.edit'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'goal.edit'>>>
@@ -354,6 +359,8 @@ const UNARY_VALUE_SCHEMAS: { [K in keyof RpcMethodMap]: z.ZodType<Wire<ResponseV
   'events.adopt': eventsAdoptValueSchema,
   'events.streams.open': eventsStreamsOpenValueSchema,
   'events.streams.close': eventsStreamsCloseValueSchema,
+  'usage.read': usageReadValueSchema,
+  'usage.summary': usageSummaryValueSchema,
 }
 
 /** Default timeout for bounded unary calls (rpc-compare 2026-07-19: a hung host must not leave callers pending forever). */
@@ -768,6 +775,11 @@ export abstract class AbstractApiClient implements IApiClient {
     models: (payload, signal) => this.callUnary('llm.models', payload, signal),
     modelProfiles: (payload, signal) => this.callUnary('llm.modelProfiles', payload, signal),
     discoverModels: (payload, signal) => this.callUnary('llm.discoverModels', payload, signal),
+  }
+
+  readonly usage: IApiClient['usage'] = {
+    read: (payload, signal) => this.callUnary('usage.read', payload, signal),
+    summarize: (payload, signal) => this.callUnary('usage.summary', payload, signal),
   }
 
   readonly events: IApiClient['events'] = {

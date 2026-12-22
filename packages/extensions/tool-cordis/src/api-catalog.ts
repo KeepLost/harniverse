@@ -405,6 +405,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [],
       },
       {
+        signature: 'usage?: UsageApi',
+        description: 'Optional only for compositions without a session-query provider that keeps a usage ledger; the Host service always provides it.',
+        parameters: [],
+      },
+      {
         signature: 'workspaceFiles?: WorkspaceFilesApi',
         description: 'Optional only for legacy hand-built implementations; the Host service always provides it.',
         parameters: [],
@@ -3469,6 +3474,20 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'matching event hits and their target header from one indexed generation.',
       },
       {
+        signature: 'readUsage( _request: SessionUsageReadRequest, _exec?: SessionSearchExecContext, ): Promise<SessionUsageReadPage>',
+        description: 'Read the usage ledger after a cursor. Only a provider that keeps a ledger serves this read.',
+        parameters: [{ name: '_request', description: 'cursor, page size, and optional family or session scope.' }, { name: '_exec', description: 'optional cancellation control.' }],
+        returns: 'the settled rows after the cursor, the sessions removed since it, and how many sessions still settle a request.',
+        throws: ['SessionQueryError `SESSION_QUERY_USAGE_UNAVAILABLE` when the provider keeps no ledger.'],
+      },
+      {
+        signature: 'summarizeUsage( _request: SessionUsageSummaryRequest, _exec?: SessionSearchExecContext, ): Promise<SessionUsageSummaryPage>',
+        description: 'Summarize one family of the usage ledger over a time window. Only a provider that keeps a ledger serves this read.',
+        parameters: [{ name: '_request', description: 'family, time bounds, bucket width, and group keys.' }, { name: '_exec', description: 'optional cancellation control.' }],
+        returns: 'one row per group and the window totals.',
+        throws: ['SessionQueryError `SESSION_QUERY_USAGE_UNAVAILABLE` when the provider keeps no ledger.'],
+      },
+      {
         signature: 'listSessions(signal?: AbortSignal): Promise<SessionRecord[]>',
         description: 'List the complete logical corpus using live-preferred records.',
         parameters: [{ name: 'signal', description: 'optional cancellation for persistence listing.' }],
@@ -4796,16 +4815,16 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'detached catalog entries in registration order (search registrations first, then fetch-only ids).',
       },
       {
-        signature: 'async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult>',
-        description: 'Run one search through the selected provider. Resolves the provider at call time with the selection rules above; throws WebError when the capability cannot run. The seam enforces `request.maxResults` on the result: if the provider over-returns, `sources[]` is truncated and `truncated` set.',
+        signature: 'async search(request: WebSearchRequest, signal?: AbortSignal): Promise<ServedWebSearchResult>',
+        description: 'Run one search through the selected provider. Resolves the provider at call time with the selection rules above; throws WebError when the capability cannot run. The seam enforces `request.maxResults` on the result: if the provider over-returns, `sources[]` is truncated and `truncated` set. The returned object is a new copy of the provider\'s outcome stamped with the serving provider\'s `id`; the provider\'s own result is never mutated.',
         parameters: [{ name: 'request', description: 'the query, optional provider id, and result limit.' }, { name: 'signal', description: 'optional cancellation signal forwarded to the provider.' }],
-        returns: 'the provider\'s results, capped to `request.maxResults`.',
+        returns: 'the provider\'s results, capped to `request.maxResults`, plus the serving `provider` id.',
       },
       {
-        signature: 'async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchResult>',
-        description: 'Retrieve one URL through the selected provider. Resolves the provider at call time with the selection rules above; throws WebError when the capability cannot run. A non-2xx response is a result, not a throw.',
+        signature: 'async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<ServedWebFetchResult>',
+        description: 'Retrieve one URL through the selected provider. Resolves the provider at call time with the selection rules above; throws WebError when the capability cannot run. A non-2xx response is a result, not a throw. The returned object is a new copy of the provider\'s outcome stamped with the serving provider\'s `id`; the provider\'s own result is never mutated.',
         parameters: [{ name: 'request', description: 'the URL and optional provider id.' }, { name: 'signal', description: 'optional cancellation signal forwarded to the provider.' }],
-        returns: 'the retrieval outcome; non-2xx responses resolve descriptively.',
+        returns: 'the retrieval outcome plus the serving `provider` id; non-2xx responses resolve descriptively.',
       },
     ],
   },
@@ -9041,6 +9060,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SentRef {\n    messageId: string;\n    route: ChatRoute;\n}',
   },
   {
+    name: 'ServedWebFetchResult',
+    declaration: 'export interface ServedWebFetchResult extends WebFetchResult {\n    readonly provider: string;\n}',
+  },
+  {
+    name: 'ServedWebSearchResult',
+    declaration: 'export interface ServedWebSearchResult extends WebSearchResult {\n    readonly provider: string;\n}',
+  },
+  {
     name: 'ServerContext',
     declaration: 'export interface ServerContext {\n    resources: McpResourceProvider;\n    instructions(): string;\n}',
   },
@@ -9122,7 +9149,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionEventMap',
-    declaration: 'export interface SessionEventMap {\n    \'turn/start\': {\n        turn: number;\n    };\n    \'turn/end\': {\n        turn: number;\n        reason: TurnEndReason;\n    };\n    \'step/start\': {\n        turn: number;\n        step: number;\n    };\n    \'step/end\': {\n        turn: number;\n        step: number;\n    };\n    \'user/message\': UserMessage;\n    \'user/file\': {\n        files: readonly FileAttachmentRef[];\n    };\n    \'assistant/chunk\': {\n        turn: number;\n        step: number;\n        chunk: StreamChunk;\n    };\n    \'assistant/message\': {\n        turn: number;\n        step: number;\n        message: AssistantMessage;\n        usage?: TokenUsage;\n        interrupted?: true;\n    };\n    \'tool/call\': {\n        turn: number;\n        step: number;\n        callId: CallId;\n        name: string;\n        arguments: string;\n    };\n    \'tool/result\': {\n        turn: number;\n        step: number;\n        message: ToolResultMessage;\n        error?: {\n            name: string;\n            code: string;\n        };\n        originalError?: {\n            name: string;\n            code: string;\n        };\n        meta?: JsonValue;\n        artifact?: ToolResultArtifact;\n    };\n    \'todo/write\': {\n        todos: TodoItem[];\n    };\n    \'request/header\': {\n        header: EpochHeader;\n        reason: RequestHeaderReason;\n    };\n    \'request/context\': RequestContext;\n    \'llm/wire-attempt\': LlmWireAttemptEventData;\n    \'llm/reasoning-drop\': LlmReasoningDropEventData;\n    \'session/end-seed\': Record<string, neve /* …truncated — full shape in source */',
+    declaration: 'export interface SessionEventMap {\n    \'turn/start\': {\n        turn: number;\n    };\n    \'turn/end\': {\n        turn: number;\n        reason: TurnEndReason;\n    };\n    \'step/start\': {\n        turn: number;\n        step: number;\n    };\n    \'step/end\': {\n        turn: number;\n        step: number;\n    };\n    \'user/message\': UserMessage;\n    \'user/file\': {\n        files: readonly FileAttachmentRef[];\n    };\n    \'assistant/chunk\': {\n        turn: number;\n        step: number;\n        chunk: StreamChunk;\n    };\n    \'assistant/message\': {\n        turn: number;\n        step: number;\n        message: AssistantMessage;\n        usage?: TokenUsage;\n        interrupted?: true;\n    };\n    \'tool/call\': {\n        turn: number;\n        step: number;\n        callId: CallId;\n        name: string;\n        arguments: string;\n    };\n    \'tool/result\': {\n        turn: number;\n        step: number;\n        message: ToolResultMessage;\n        error?: {\n            name: string;\n            code: string;\n        };\n        originalError?: {\n            name: string;\n            code: string;\n        };\n        meta?: JsonValue;\n        artifact?: ToolResultArtifact;\n        usage?: ToolUsage;\n    };\n    \'todo/write\': {\n        todos: TodoItem[];\n    };\n    \'request/header\': {\n        header: EpochHeader;\n        reason: RequestHeaderReason;\n    };\n    \'request/context\': RequestContext;\n    \'llm/wire-attempt\': LlmWireAttemptEventData;\n    \'llm/reasoning-drop\': LlmReasoningDropEventData;\n    \'session/end /* …truncated — full shape in source */',
   },
   {
     name: 'SessionEventMetadataFilter',
@@ -9386,7 +9413,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionTitleEventData',
-    declaration: 'export interface SessionTitleEventData {\n    readonly title: string;\n    readonly messageSeqs: number[];\n    readonly source: SessionTitleSource;\n}',
+    declaration: 'export interface SessionTitleEventData {\n    readonly title: string;\n    readonly messageSeqs: number[];\n    readonly source: SessionTitleSource;\n    readonly usage?: TokenUsage;\n}',
   },
   {
     name: 'SessionTitleModelProvenance',
@@ -9414,7 +9441,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionTitleProviderResult',
-    declaration: 'export interface SessionTitleProviderResult {\n    readonly title: string;\n    readonly messageSeqs: readonly number[];\n    readonly model?: SessionTitleModelProvenance;\n}',
+    declaration: 'export interface SessionTitleProviderResult {\n    readonly title: string;\n    readonly messageSeqs: readonly number[];\n    readonly model?: SessionTitleModelProvenance;\n    readonly usage?: TokenUsage;\n}',
   },
   {
     name: 'SessionTitleSnapshot',
@@ -9439,6 +9466,30 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionUnloadRequest',
     declaration: 'export interface SessionUnloadRequest {\n    sender: Agent;\n    targetSessionId: SessionId;\n    signal: AbortSignal;\n}',
+  },
+  {
+    name: 'SessionUsageCursor',
+    declaration: 'export type SessionUsageCursor = Branded<\'SessionUsageCursor\'>;',
+  },
+  {
+    name: 'SessionUsageReadPage',
+    declaration: 'export interface SessionUsageReadPage {\n    readonly rows: readonly UsageRow[];\n    readonly deletions: readonly UsageDeletion[];\n    readonly pendingSessions: number;\n    readonly nextCursor?: SessionUsageCursor;\n    readonly restarted?: true;\n}',
+  },
+  {
+    name: 'SessionUsageReadRequest',
+    declaration: 'export interface SessionUsageReadRequest {\n    after?: SessionUsageCursor;\n    limit?: number;\n    family?: UsageFamily;\n    sessionIds?: readonly SessionId[];\n}',
+  },
+  {
+    name: 'SessionUsageSummary',
+    declaration: 'export type SessionUsageSummary = {\n    readonly family: \'llm\';\n    readonly rows: readonly UsageLlmSummaryRow[];\n    readonly totals: UsageLlmTotals;\n} | {\n    readonly family: \'vendor\';\n    readonly rows: readonly UsageVendorSummaryRow[];\n    readonly totals: UsageVendorTotals;\n};',
+  },
+  {
+    name: 'SessionUsageSummaryPage',
+    declaration: 'export type SessionUsageSummaryPage = SessionUsageSummary & {\n    readonly pendingSessions: number;\n};',
+  },
+  {
+    name: 'SessionUsageSummaryRequest',
+    declaration: 'export interface SessionUsageSummaryRequest {\n    readonly family: UsageFamily;\n    readonly from?: number;\n    readonly to?: number;\n    readonly bucket?: UsageBucket;\n    readonly by?: readonly UsageDimension[];\n    readonly sessionIds?: readonly SessionId[];\n}',
   },
   {
     name: 'SettingsApplies',
@@ -10106,7 +10157,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolExecutionFailure',
-    declaration: 'export interface ToolExecutionFailure {\n    readonly isError: true;\n    readonly error: ToolFailure;\n    readonly value?: JsonValue;\n    readonly originalError?: ToolFailure;\n    readonly content: ContentBlock[];\n    readonly meta?: JsonValue;\n    readonly additionalContexts?: UserMessage[];\n    readonly artifact?: ToolResultArtifact;\n    readonly concludesTurn?: true;\n}',
+    declaration: 'export interface ToolExecutionFailure {\n    readonly isError: true;\n    readonly error: ToolFailure;\n    readonly value?: JsonValue;\n    readonly originalError?: ToolFailure;\n    readonly content: ContentBlock[];\n    readonly meta?: JsonValue;\n    readonly additionalContexts?: UserMessage[];\n    readonly artifact?: ToolResultArtifact;\n    readonly usage?: never;\n    readonly concludesTurn?: true;\n}',
   },
   {
     name: 'ToolExecutionInput',
@@ -10122,7 +10173,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolExecutionSuccess',
-    declaration: 'export interface ToolExecutionSuccess {\n    readonly isError: false;\n    readonly value: JsonValue;\n    readonly content: ContentBlock[];\n    readonly error?: never;\n    readonly originalError?: never;\n    readonly meta?: JsonValue;\n    readonly additionalContexts?: UserMessage[];\n    readonly artifact?: ToolResultArtifact;\n    readonly concludesTurn?: true;\n}',
+    declaration: 'export interface ToolExecutionSuccess {\n    readonly isError: false;\n    readonly value: JsonValue;\n    readonly content: ContentBlock[];\n    readonly error?: never;\n    readonly originalError?: never;\n    readonly meta?: JsonValue;\n    readonly additionalContexts?: UserMessage[];\n    readonly artifact?: ToolResultArtifact;\n    readonly usage?: ToolUsage;\n    readonly concludesTurn?: true;\n}',
   },
   {
     name: 'ToolExecutionToken',
@@ -10142,7 +10193,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolOutputDefinition',
-    declaration: 'export interface ToolOutputDefinition {\n    readonly schema: JsonSchemaNode;\n    render(args: unknown, value: JsonValue): ContentBlock[];\n    presentationMeta?(args: unknown, value: JsonValue): JsonValue;\n}',
+    declaration: 'export interface ToolOutputDefinition {\n    readonly schema: JsonSchemaNode;\n    render(args: unknown, value: JsonValue): ContentBlock[];\n    presentationMeta?(args: unknown, value: JsonValue): JsonValue;\n    usage?(args: unknown, value: JsonValue): ToolUsage | undefined;\n}',
   },
   {
     name: 'ToolPresentationMode',
@@ -10199,6 +10250,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ToolSettledData',
     declaration: 'export interface ToolSettledData {\n    callId: CallId;\n    toolName: string;\n    turn: number;\n    step: number;\n    seq: number;\n    ok: boolean;\n    error?: NotificationErrorDetail;\n}',
+  },
+  {
+    name: 'ToolUsage',
+    declaration: 'export interface ToolUsage {\n    readonly vendor: string;\n    readonly requests: number;\n}',
   },
   {
     name: 'TopologyView',
@@ -10367,6 +10422,42 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'UpsertHostInput',
     declaration: 'export interface UpsertHostInput extends Omit<HostConfig, \'port\' | \'reverseMappings\'> {\n    id?: RemoteHostId;\n    port?: number;\n    reverseMappings?: ReverseMapping[];\n    secrets?: AuthSecrets;\n    storeCredentials?: boolean;\n}',
+  },
+  {
+    name: 'UsageApi',
+    declaration: 'export interface UsageApi {\n    read(request: RpcRequest<UsageReadRequest>, signal?: AbortSignal): Promise<RpcResponse<UsageReadValue>>;\n    summarize(request: RpcRequest<UsageSummaryRequest>, signal?: AbortSignal): Promise<RpcResponse<UsageSummaryValue>>;\n}',
+  },
+  {
+    name: 'UsageLlmGroup',
+    declaration: 'export interface UsageLlmGroup extends UsageLlmTotals {\n    bucket?: string;\n    sessionId?: SessionId;\n    provider?: string;\n    model?: string;\n    kind?: UsageLlmKind;\n}',
+  },
+  {
+    name: 'UsageLlmSummaryRow',
+    declaration: 'export type UsageLlmSummaryRow = UsageLlmTotals & {\n    readonly bucket?: string;\n    readonly sessionId?: SessionId;\n    readonly provider?: string;\n    readonly model?: string;\n    readonly kind?: UsageLlmKind;\n};',
+  },
+  {
+    name: 'UsageReadRequest',
+    declaration: 'export interface UsageReadRequest {\n    after?: string;\n    limit?: number;\n    family?: UsageFamily;\n    sessionIds?: SessionId[];\n}',
+  },
+  {
+    name: 'UsageReadValue',
+    declaration: 'export interface UsageReadValue {\n    rows: readonly UsageRow[];\n    deletions: readonly UsageDeletion[];\n    pendingSessions: number;\n    nextCursor?: string;\n    restarted?: true;\n}',
+  },
+  {
+    name: 'UsageSummaryRequest',
+    declaration: 'export interface UsageSummaryRequest {\n    family: UsageFamily;\n    from?: number;\n    to?: number;\n    bucket?: UsageBucket;\n    by?: UsageDimension[];\n    sessionIds?: SessionId[];\n}',
+  },
+  {
+    name: 'UsageSummaryValue',
+    declaration: 'export type UsageSummaryValue = {\n    family: \'llm\';\n    rows: readonly UsageLlmGroup[];\n    totals: UsageLlmTotals;\n    pendingSessions: number;\n} | {\n    family: \'vendor\';\n    rows: readonly UsageVendorGroup[];\n    totals: UsageVendorTotals;\n    pendingSessions: number;\n};',
+  },
+  {
+    name: 'UsageVendorGroup',
+    declaration: 'export interface UsageVendorGroup extends UsageVendorTotals {\n    bucket?: string;\n    sessionId?: SessionId;\n    tool?: string;\n    vendor?: string;\n    ok?: boolean;\n}',
+  },
+  {
+    name: 'UsageVendorSummaryRow',
+    declaration: 'export type UsageVendorSummaryRow = UsageVendorTotals & {\n    readonly bucket?: string;\n    readonly sessionId?: SessionId;\n    readonly tool?: string;\n    readonly vendor?: string;\n    readonly ok?: boolean;\n};',
   },
   {
     name: 'UserMcpServerConfig',

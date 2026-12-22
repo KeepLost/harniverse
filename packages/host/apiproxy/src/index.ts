@@ -111,6 +111,7 @@ export class ApiProxyService extends Service implements ApiProxy {
   })
 
   readonly sessions: ApiProxy['sessions']
+  readonly usage: NonNullable<ApiProxy['usage']>
   readonly api: NonNullable<ApiProxy['api']>
   readonly operations: NonNullable<ApiProxy['operations']>
   readonly jobs: NonNullable<ApiProxy['jobs']>
@@ -167,6 +168,8 @@ export class ApiProxyService extends Service implements ApiProxy {
     this.speech = api.speech
     if (api.globalRules === undefined) throw new Error('api-proxy: the global rules surface was not created')
     this.globalRules = api.globalRules
+    if (api.usage === undefined) throw new Error('api-proxy: the usage ledger surface was not created')
+    this.usage = api.usage
     this.subagents = api.subagents
     this.workspace = api.workspace
     if (api.workspaceFiles === undefined || api.workspaceGit === undefined) {

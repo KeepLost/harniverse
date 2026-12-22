@@ -36,6 +36,7 @@ function scriptedApi(overrides: {
   llm?: Partial<ApiProxy['llm']>
   workspaceFiles?: Partial<NonNullable<ApiProxy['workspaceFiles']>>
   workspaceGit?: Partial<NonNullable<ApiProxy['workspaceGit']>>
+  usage?: Partial<NonNullable<ApiProxy['usage']>>
   api?: Partial<NonNullable<ApiProxy['api']>>
   operations?: Partial<NonNullable<ApiProxy['operations']>>
   respond?: ApiProxy['respond']
@@ -205,6 +206,9 @@ function scriptedApi(overrides: {
       streamsClose: r => ok(r, {}),
       ...overrides.events,
     },
+    ...overrides.usage === undefined ? {} : {
+      usage: { read: r => err(r), summarize: r => err(r), ...overrides.usage },
+    },
     respond: overrides.respond ?? (() => Promise.resolve({ accepted: false as const, reason: 'not-pending' as const })),
     downloads: {
       sessionLog: async () => new Response('stub', { status: 404 }),
@@ -244,6 +248,39 @@ describe('unary round trip', () => {
     expect(seen?.rpcId).toBeTruthy()
     expect(response.rpcId).toBe(seen?.rpcId)
     expect(response.result).toEqual({ ok: true, value: { items: [{ sessionId: 's1', updatedAt: 7, running: false, blank: false }] } })
+  })
+
+  it('round-trips a usage read and summary through their handler rows and value schemas', async () => {
+    const row = {
+      family: 'llm' as const, sessionId: sid('s1'), seq: 4, time: 4000, turn: 1, step: 1, kind: 'step' as const,
+      provider: 'deepseek', model: 'chat', inputTokens: 10, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0,
+    }
+    const page = { rows: [row], deletions: [{ sessionId: sid('gone'), deletedAt: 9 }], pendingSessions: 1, nextCursor: 'next', restarted: true as const }
+    const summary = {
+      family: 'llm' as const,
+      rows: [{ model: 'chat', requests: 1, inputTokens: 10, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, firstTime: 4000, lastTime: 4000 }],
+      totals: {
+        requests: 1, inputTokens: 10, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0,
+        firstTime: 4000, lastTime: 4000,
+      },
+      pendingSessions: 1,
+    }
+    const seen: { method: string; payload: unknown }[] = []
+    const api = scriptedApi({
+      usage: {
+        read: recorderInto(seen)('usage.read', r => ok(r, page)),
+        summarize: recorderInto(seen)('usage.summary', r => ok(r, summary)),
+      },
+    })
+    const c = client(api)
+    expect((await c.usage.read({ after: 'cursor', limit: 5, family: 'llm' })).result).toEqual({ ok: true, value: page })
+    expect((await c.usage.summarize({ family: 'llm', by: ['model'] })).result).toEqual({ ok: true, value: summary })
+    expect(seen).toEqual([
+      { method: 'usage.read', payload: { after: 'cursor', limit: 5, family: 'llm' } },
+      { method: 'usage.summary', payload: { family: 'llm', by: ['model'] } },
+    ])
+    // An unknown field is refused at the handler schema.
+    expect((await c.usage.read({ sessionId: 's1' } as never)).result).toMatchObject({ ok: false, error: { code: 'bad-request' } })
   })
 
   it('round-trips a trimmed session search query and its bounded result metadata', async () => {
@@ -336,7 +373,7 @@ describe('unary round trip', () => {
   it('reports every optional Host face as unavailable rather than crashing', async () => {
     // A legacy hand-built proxy may omit these faces entirely. Each route must
     // answer with its own stated unavailability, not a transport failure.
-    const { api: _api, operations: _operations, workspaceFiles: _files, workspaceGit: _git, ...bare } = scriptedApi()
+    const { api: _api, operations: _operations, workspaceFiles: _files, workspaceGit: _git, usage: _usage, ...bare } = scriptedApi()
     const c = client(bare)
     const reasonOf = (result: RpcResponse<unknown>['result']): string =>
       result.ok ? 'unexpectedly ok' : result.error.message
@@ -345,6 +382,8 @@ describe('unary round trip', () => {
       .toBe('API contract discovery is unavailable')
     expect(reasonOf((await c.operations?.get({ operationId: 'o1' }))?.result ?? { ok: true, value: 0 }))
       .toBe('operation lookup is unavailable')
+    expect(reasonOf((await c.usage.read({}))?.result ?? { ok: true, value: 0 })).toBe('the usage ledger is unavailable')
+    expect(reasonOf((await c.usage.summarize({ family: 'llm' }))?.result ?? { ok: true, value: 0 })).toBe('the usage ledger is unavailable')
 
     const workspaceId = 'w1' as never
     for (const result of [

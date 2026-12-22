@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-22-session-search-incremental-index.md
-2026-12-22-session-search-incremental-index.md: e75b91d56c6e5f0839481afaf37e9ce015588700
-2026-12-22-session-search-incremental-index.zh.md: d0c6785e418f6d95eef987400c00a28fca392866
+2026-12-22-session-search-incremental-index.md: 971551292031432856d2da58b2925952728cbb3e
+2026-12-22-session-search-incremental-index.zh.md: 81dab63ec564af52377209a35e270b2fc2087f2d

@@ -3365,10 +3365,12 @@ export interface Config extends SessionQueryConfig {
   path: string
   /**
    * Open the SQLite module and handle at service activation or the first
-   * indexed discovery/search, or `never` to disable them: inherited exact
-   * reads, filters, and traces stay available, while `findSessions`,
-   * `searchSessions`, and `searchEvents` fail with `SESSION_QUERY_SEARCH_DISABLED` and SQLite is
-   * never imported or opened. Defaults to `startup`.
+   * indexed discovery, search, or usage read, or `never` to disable them:
+   * inherited exact reads, filters, and traces stay available, while
+   * `findSessions`, `searchSessions`, and `searchEvents` fail with
+   * `SESSION_QUERY_SEARCH_DISABLED`, the usage reads fail with
+   * `SESSION_QUERY_USAGE_UNAVAILABLE`, and SQLite is never imported or opened.
+   * Defaults to `startup`.
    */
   openAt?: OpenAt
   /** SQLite journal mode. Defaults to `wal`. */
@@ -3392,7 +3394,7 @@ export type JournalMode = 'wal' | 'delete' | 'truncate' | 'persist'
 
 Depends on: [`SessionQueryConfig`](../packages/session-query/session-query/src/index.ts)
 
-Source: [`packages/session-query/session-query-sqlite/src/index.ts:120`](../packages/session-query/session-query-sqlite/src/index.ts)
+Source: [`packages/session-query/session-query-sqlite/src/index.ts:131`](../packages/session-query/session-query-sqlite/src/index.ts)
 
 <a id="deepseek-aidsh-session-reference"></a>
 
@@ -3432,7 +3434,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/session/session-title/src/index.ts:79`](../packages/session/session-title/src/index.ts)
+Source: [`packages/session/session-title/src/index.ts:85`](../packages/session/session-title/src/index.ts)
 
 <a id="deepseek-aidsh-session-title-all-prompts-llm"></a>
 
@@ -4958,7 +4960,7 @@ export interface Config {
 export type ToolPresentationMode = 'native' | 'code' | 'both'
 ```
 
-Source: [`packages/core/tools/src/index.ts:698`](../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:744`](../packages/core/tools/src/index.ts)
 
 <a id="deepseek-aidsh-typert-loader"></a>
 
@@ -5075,7 +5077,7 @@ export interface WebRuntimeConfig {
 }
 ```
 
-Source: [`packages/web/web/src/index.ts:66`](../packages/web/web/src/index.ts)
+Source: [`packages/web/web/src/index.ts:68`](../packages/web/web/src/index.ts)
 
 <a id="deepseek-aidsh-web-app"></a>
 

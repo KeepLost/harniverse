@@ -110,6 +110,7 @@ import {
   workspaceGitCommitDiffRequestSchema, workspaceGitCommitFilesRequestSchema,
   workspaceGitCommitsRequestSchema, workspaceGitDiffRequestSchema, workspaceGitStatusRequestSchema,
 } from '../api/workspace-git.schema.ts'
+import { usageReadRequestSchema, usageSummaryRequestSchema } from '../api/usage.schema.ts'
 
 /**
  * Unary dispatch table, keyed by (and compiler-locked to) RpcMethodMap: a map row without a
@@ -227,6 +228,16 @@ const UNARY_ROUTES: UnaryRoutes = {
   'events.adopt': { schema: eventsAdoptRequestSchema, invoke: (api, r) => api.events.adopt(r) },
   'events.streams.open': { schema: eventsStreamsOpenRequestSchema, invoke: (api, r) => api.events.streamsOpen(r) },
   'events.streams.close': { schema: eventsStreamsCloseRequestSchema, invoke: (api, r) => api.events.streamsClose(r) },
+  'usage.read': {
+    schema: usageReadRequestSchema,
+    invoke: (api, r, signal) => api.usage?.read(r, signal)
+      ?? Promise.resolve({ rpcId: r.rpcId, result: { ok: false, error: { code: 'usage-unavailable', message: 'the usage ledger is unavailable', details: {} } } }),
+  },
+  'usage.summary': {
+    schema: usageSummaryRequestSchema,
+    invoke: (api, r, signal) => api.usage?.summarize(r, signal)
+      ?? Promise.resolve({ rpcId: r.rpcId, result: { ok: false, error: { code: 'usage-unavailable', message: 'the usage ledger is unavailable', details: {} } } }),
+  },
 }
 
 /** Route lookup that narrows an arbitrary path segment to a map key (single cast point for the string→key refinement). */

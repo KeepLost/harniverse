@@ -436,6 +436,181 @@ describe('dsh web keyless CLI smoke', () => {
     }
   })
 
+  it('reports the metered requests of a real round through usage.read and usage.summary', async () => {
+    requireDist()
+    const workspace = mkdtempSync(join(tmpdir(), 'dsh-web-usage-'))
+    const promptMarker = 'WEB_USAGE_REQUEST'
+    const searchMarker = 'WEB_USAGE_SEARCH'
+    const pageMarker = 'WEB_USAGE_PAGE'
+    const doneMarker = 'WEB_USAGE_DONE'
+    const sse = (lines: string[]): string => `${[...lines, 'data: [DONE]', ''].join('\n\n')}\n`
+    /** One OpenAI-style function call, split over the deltas the adapter assembles. */
+    const toolCall = (index: number, id: string, name: string, args: Record<string, unknown>): string[] => [
+      `data: {"choices":[{"delta":{"tool_calls":[{"index":${index},"id":"${id}","type":"function","function":{"name":"${name}","arguments":""}}]}}]}`,
+      `data: {"choices":[{"delta":{"tool_calls":[{"index":${index},"function":{"arguments":${JSON.stringify(JSON.stringify(args))}}}]}}]}`,
+    ]
+    const json = (payload: unknown): string => JSON.stringify(payload)
+    const provider = createServer((request, response) => {
+      let body = ''
+      request.setEncoding('utf8')
+      request.on('data', (chunk: string) => { body += chunk })
+      request.on('end', () => {
+        response.writeHead(200, { 'content-type': request.url === '/chat/completions' ? 'text/event-stream' : 'application/json' })
+        // The DeepSeek Search and Fetch APIs answer from the same mock, behind the
+        // base URL the overlay below pins.
+        if (request.url === '/v1/tools/search') {
+          response.end(json({ results: [
+            { url: 'https://example.invalid/one', title: 'One', snippet: `${searchMarker} one`, date: null },
+            { url: 'https://example.invalid/two', title: 'Two', snippet: `${searchMarker} two`, date: null },
+          ] }))
+          return
+        }
+        if (request.url === '/v1/tools/fetch') {
+          response.end(json({ content: `${pageMarker} fetched body` }))
+          return
+        }
+        // The title auxiliary request frames the first human message as JSON.
+        if (body.includes('Generate the session title from this JSON array of human messages')) {
+          response.end(sse([
+            'data: {"choices":[{"delta":{"content":"Usage ledger round"}}]}',
+            'data: {"choices":[{"delta":{"content":""},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}',
+          ]))
+          return
+        }
+        // The first request of the round runs one search and one fetch; every
+        // later request carries their results and ends the round.
+        if (!body.includes(pageMarker) && !body.includes(searchMarker)) {
+          response.end(sse([
+            'data: {"choices":[{"delta":{"role":"assistant","reasoning_content":""}}]}',
+            ...toolCall(0, 'call_usage_1', 'web_search', { queries: ['usage ledger one', 'usage ledger two'] }),
+            ...toolCall(1, 'call_usage_2', 'web_fetch', { url: 'https://example.invalid/page', provider: 'deepseek-fetch-api' }),
+            'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":30,"completion_tokens":5}}',
+          ]))
+          return
+        }
+        response.end(sse([
+          `data: {"choices":[{"delta":{"content":"${doneMarker}"}}]}`,
+          'data: {"choices":[{"delta":{"content":""},"finish_reason":"stop"}],"usage":{"prompt_tokens":40,"completion_tokens":7}}',
+        ]))
+      })
+    })
+    await new Promise<void>(resolve => provider.listen(0, '127.0.0.1', resolve))
+    const bound = provider.address()
+    if (bound === null || typeof bound === 'string') throw new Error('mock provider did not bind a TCP port')
+    const apiBase = `http://127.0.0.1:${bound.port}`
+    // The adapter and the Search / Fetch API providers answer from the mock.
+    const overlay = join(workspace, 'usage-ledger.overlay.yml')
+    writeFileSync(overlay, [
+      '- id: llm-deepseek',
+      '  disabled: false',
+      '- id: web-deepseek-api',
+      '  config:',
+      `    baseURL: ${apiBase}/v1/tools`,
+      '',
+    ].join('\n'))
+    const tsxLoader = pathToFileURL(createRequire(join(REPO_ROOT, 'package.json')).resolve('tsx')).href
+    const child = spawn(
+      process.execPath,
+      [
+        '--import', tsxLoader, join(REPO_ROOT, 'apps/cli/src/bin.ts'), 'web',
+        '--patch', overlay, '--port', '0', '--dangerously-skip-authentication',
+      ],
+      {
+        cwd: workspace,
+        env: {
+          ...process.env,
+          DEEPSEEK_API_KEY: 'keyless-web-usage',
+          DEEPSEEK_BASE_URL: apiBase,
+          DSH_HOME: join(workspace, '.dsh'),
+          DSH_AGENTS_HOME: join(workspace, '.agents'),
+          TSX_TSCONFIG_PATH: join(REPO_ROOT, 'tsconfig.json'),
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    )
+    /** The raw result of one unary call, so a refusal can be asserted. */
+    type RpcOutcome = { ok: boolean; error?: { code: string; details?: unknown } }
+    const rpcResult = async (baseUrl: string, method: string, payload: unknown): Promise<RpcOutcome> => {
+      const response = await fetch(`${baseUrl}/api/${method}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ type: 'client-request', rpcId: `usage-${method}`, method, expectedPrincipal: { kind: 'bypass' }, payload }),
+      })
+      return (await response.json() as { result: RpcOutcome }).result
+    }
+    try {
+      const baseUrl = await waitForReadyLine(child)
+      const created = await rpc<{ sessionId: string }>(baseUrl, 'session.create', {})
+      await rpc<{ accepted: true }>(baseUrl, 'session.prompt', {
+        sessionId: created.sessionId,
+        mode: 'queue',
+        content: [{ type: 'text', text: promptMarker }],
+      })
+      // The round and its provider-backed title both land before the ledger is read.
+      await expect.poll(async () => {
+        const page = await history(baseUrl, created.sessionId)
+        return hasAssistantMarker(page, doneMarker) && providerTitle(page) !== undefined
+      }, { timeout: 30_000 }).toBe(true)
+
+      type UsageRow = {
+        family: string
+        kind?: string
+        turn: number | null
+        step: number | null
+        inputTokens?: number
+        outputTokens?: number
+        provider?: string
+        tool?: string
+        vendor?: string
+        requests?: number
+        ok?: boolean
+      }
+      const page = await rpc<{ rows: UsageRow[]; deletions: unknown[]; pendingSessions: number }>(baseUrl, 'usage.read', { sessionIds: [created.sessionId] })
+      expect(page.deletions).toEqual([])
+      expect(page.pendingSessions).toBe(0)
+      const brief = (row: UsageRow): string[] => [
+        row.family, row.kind ?? '', String(row.turn), String(row.step), String(row.inputTokens ?? 0), String(row.outputTokens ?? 0),
+        row.provider ?? '', row.tool ?? '', row.vendor ?? '', String(row.requests ?? 0), String(row.ok ?? ''),
+      ]
+      expect(page.rows.map(brief).sort()).toEqual([
+        ['llm', 'step', '1', '1', '30', '5', 'deepseek-official', '', '', '0', ''],
+        ['llm', 'step', '1', '2', '40', '7', 'deepseek-official', '', '', '0', ''],
+        ['llm', 'title', 'null', 'null', '1', '1', 'deepseek-official', '', '', '0', ''],
+        ['vendor', '', '1', '1', '0', '0', '', 'web_search', 'deepseek-search-api', '2', 'true'],
+        ['vendor', '', '1', '1', '0', '0', '', 'web_fetch', 'deepseek-fetch-api', '1', 'true'],
+      ].sort())
+
+      const llm = await rpc<{ rows: unknown[]; totals: { requests: number; inputTokens: number; outputTokens: number } }>(baseUrl, 'usage.summary', {
+        family: 'llm', by: ['kind'], sessionIds: [created.sessionId],
+      })
+      expect(llm.rows).toEqual([
+        { kind: 'step', requests: 2, inputTokens: 70, outputTokens: 12, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, firstTime: expect.any(Number) as number, lastTime: expect.any(Number) as number },
+        { kind: 'title', requests: 1, inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, firstTime: expect.any(Number) as number, lastTime: expect.any(Number) as number },
+      ])
+      expect(llm.totals).toMatchObject({ requests: 3, inputTokens: 71, outputTokens: 13 })
+      const vendor = await rpc<{ rows: unknown[]; totals: { requests: number } }>(baseUrl, 'usage.summary', { family: 'vendor', by: ['tool', 'vendor'] })
+      expect(vendor.rows).toEqual([
+        { tool: 'web_fetch', vendor: 'deepseek-fetch-api', requests: 1, firstTime: expect.any(Number) as number, lastTime: expect.any(Number) as number },
+        { tool: 'web_search', vendor: 'deepseek-search-api', requests: 2, firstTime: expect.any(Number) as number, lastTime: expect.any(Number) as number },
+      ])
+      expect(vendor.totals.requests).toBe(3)
+
+      // A request the schemas admit but the ledger refuses carries the ledger's closed code.
+      expect(await rpcResult(baseUrl, 'usage.summary', { family: 'llm', by: ['tool'] })).toEqual({
+        ok: false,
+        error: { code: 'usage-request-rejected', message: expect.any(String) as string, details: { reason: 'SESSION_QUERY_INVALID_FILTER' } },
+      })
+    } finally {
+      const closed = child.exitCode === null
+        ? new Promise<void>((resolveClose) => { child.once('close', () => { resolveClose() }) })
+        : Promise.resolve()
+      if (child.exitCode === null) child.kill('SIGTERM')
+      await closed
+      await new Promise<void>(resolveClose => provider.close(() => { resolveClose() }))
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  }, 120_000)
+
   it('DSH_TOOLS_MODE=code collapses the provider wire tools to run_code with the SDK prompt section', async () => {
     requireDist()
     const workspace = mkdtempSync(join(tmpdir(), 'dsh-web-code-mode-'))
