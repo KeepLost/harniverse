@@ -8,7 +8,7 @@
 
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { readdirSync } from 'node:fs'
+import { readdirSync, type Stats } from 'node:fs'
 import { open, mkdir, readFile, readdir, realpath, link, rm, stat, truncate, unlink } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
@@ -217,6 +217,11 @@ interface FileRevisionIdentity {
   readonly ctimeNs: bigint
 }
 
+/** Build the listing cache key of one log from its plain stat: any append, rewrite, or replacement moves it. */
+function statIdentity(identity: Stats): string {
+  return [identity.dev, identity.ino, identity.size, identity.mtimeMs, identity.ctimeMs].join(':')
+}
+
 /** Build the source-qualified revision shared by full and lightweight reads. */
 function fileRevision(identity: FileRevisionIdentity): PersistenceRevision {
   return SessionPersistenceRevision([
@@ -267,6 +272,8 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
   private rootEncodingCheck: Promise<void> | undefined
   /** Held cross-process write leases, one per session this backend has written. */
   private readonly leases = new Map<SessionId, SessionWriteLease>()
+  /** Parsed header of each listed log, valid until the log's stat identity moves. */
+  private readonly listedHeaders = new Map<string, { identity: string; header: SessionHeader | undefined }>()
 
   constructor(ctx: Context, public config: Config) {
     super(ctx)
@@ -836,21 +843,20 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     // from discovery while header I/O errors and cancellation propagate.
     const firsts = await Promise.all(paths.map(async (path) => {
       try {
-        return this.compression === 'zstd'
-          ? await this.readFirstZstdLine(path, signal)
-          : await this.readFirstLine(path, signal)
+        return await this.listedHeader(path, signal)
       } catch (error: unknown) {
         if (error instanceof SessionPersistenceCorruptionError) return undefined
         throw error
       }
     }))
+    for (const path of this.listedHeaders.keys()) {
+      if (!paths.includes(path)) this.listedHeaders.delete(path)
+    }
     const artifacts: Array<{ header: SessionHeader; path: string }> = []
     const ids = new Set<SessionId>()
     for (const [index, path] of paths.entries()) {
-      const first = firsts[index]
-      if (first === undefined) continue // empty, half-written, or corrupt-headed file
-      const meta = parseHeaderMeta(first)
-      if (meta === undefined) continue // not a session header
+      const meta = firsts[index]
+      if (meta === undefined) continue // empty, half-written, or corrupt-headed file
       await this.assertStoredIdentity(path, meta, undefined, signal)
       if (ids.has(meta.id)) {
         throw new Error(`duplicate JSONL session id "${meta.id}" appears in multiple project directories`)
@@ -860,6 +866,26 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     }
     signal?.throwIfAborted()
     return artifacts
+  }
+
+  /**
+   * The parsed header of one listed log.
+   *
+   * A log is append-only, so its first line stays the same for as long as the
+   * file's stat identity does; a repeated listing reuses that header instead
+   * of opening and decoding the file again. A log that changed is read once more.
+   */
+  private async listedHeader(path: string, signal?: AbortSignal): Promise<SessionHeader | undefined> {
+    signal?.throwIfAborted()
+    const identity = statIdentity(await stat(path))
+    const cached = this.listedHeaders.get(path)
+    if (cached !== undefined && cached.identity === identity) return cached.header
+    const first = this.compression === 'zstd'
+      ? await this.readFirstZstdLine(path, signal)
+      : await this.readFirstLine(path, signal)
+    const header = first === undefined ? undefined : parseHeaderMeta(first)
+    this.listedHeaders.set(path, { identity, header })
+    return header
   }
 
   // --- materialization / append / repair (file mechanics) ---

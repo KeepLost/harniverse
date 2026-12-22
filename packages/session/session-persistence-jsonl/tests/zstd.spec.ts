@@ -785,6 +785,9 @@ describe('JsonlSessionPersistence: default Zstandard encoding', () => {
       await ctx.sessionPersistence.append(header.id, oneTurnLog())
       await ctx.sessionPersistence.list()
       const path = logPath(root, header.cwd, header.id, compression)
+      // A repeated listing reuses the cached header, so move the log's
+      // identity first to make this listing read the header again.
+      await appendFile(path, '{"torn":')
       const probe = await open(path, 'r')
       const prototype = Object.getPrototypeOf(probe) as { read: HeaderRead }
       const originalRead = prototype.read
