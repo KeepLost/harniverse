@@ -3354,7 +3354,9 @@ Requires: `sessions`
 export interface Config extends SessionQueryConfig {
   /**
    * Dedicated derived-index path; `:memory:` is supported for ephemeral
-   * indexes. Missing directories and database files are created owner-only on
+   * indexes. A file-backed index is owned by one connection at a time: a
+   * service that finds the file owned elsewhere uses an in-memory index
+   * instead. Missing directories and database files are created owner-only on
    * POSIX filesystems; existing modes are preserved.
    */
   path: string
@@ -3387,7 +3389,7 @@ export type JournalMode = 'wal' | 'delete' | 'truncate' | 'persist'
 
 Depends on: [`SessionQueryConfig`](../packages/session-query/session-query/src/index.ts)
 
-Source: [`packages/session-query/session-query-sqlite/src/index.ts:98`](../packages/session-query/session-query-sqlite/src/index.ts)
+Source: [`packages/session-query/session-query-sqlite/src/index.ts:118`](../packages/session-query/session-query-sqlite/src/index.ts)
 
 <a id="deepseek-aidsh-session-reference"></a>
 

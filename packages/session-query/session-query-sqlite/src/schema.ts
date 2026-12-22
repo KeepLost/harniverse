@@ -5,16 +5,46 @@ import { mkdir, open } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 
 /** Current derived-index schema version. Incompatible versions reset in place. */
-export const SESSION_QUERY_SQLITE_SCHEMA_VERSION = 12
+export const SESSION_QUERY_SQLITE_SCHEMA_VERSION = 13
 
 /** SQLite application id protecting unrelated databases from derived resets. */
 export const SESSION_QUERY_SQLITE_APPLICATION_ID = 0x44534851
 
+/**
+ * How long an opening connection waits for the index lock before it treats the
+ * file as owned elsewhere.
+ */
+export const SESSION_QUERY_LOCK_TIMEOUT_MS = 1_000
+
+/** SQLite's `SQLITE_BUSY` result code, reported by `node:sqlite` as `errcode`. */
+const SQLITE_BUSY = 5
+
 /** Supported SQLite journal modes. */
 export type JournalMode = 'wal' | 'delete' | 'truncate' | 'persist'
 
+/**
+ * Every table a recognized derived index may contain: the current schema and
+ * the tables earlier versions wrote, so an upgrade resets them in place.
+ */
 const DERIVED_USER_TABLES = new Set([
   'search_state',
+  'sessions',
+  'docs',
+  'docs_data',
+  'docs_idx',
+  'docs_content',
+  'docs_docsize',
+  'docs_config',
+  'docs_vocab',
+  'doc_rows',
+  'activity',
+  'titles',
+  'titles_data',
+  'titles_idx',
+  'titles_content',
+  'titles_docsize',
+  'titles_config',
+  'title_rows',
   'persisted_sessions',
   'persisted_activity',
   'persisted_titles',
@@ -33,6 +63,20 @@ const DERIVED_USER_TABLES = new Set([
 ])
 
 /**
+ * The derived index at `path` is owned by another connection.
+ *
+ * Exclusive locking gives one connection sole ownership for its lifetime, so
+ * a second process or connection meets `SQLITE_BUSY` instead of sharing
+ * generations and flags it cannot observe.
+ */
+export class SessionQueryIndexLockedError extends Error {
+  constructor(readonly path: string, options?: ErrorOptions) {
+    super(`session-search index "${path}" is locked by another connection`, options)
+    this.name = 'SessionQueryIndexLockedError'
+  }
+}
+
+/**
  * Exclusively create a missing database file with owner-only permissions.
  * Existing files retain their modes, and errors other than `EEXIST` propagate.
  */
@@ -46,10 +90,16 @@ async function createDatabaseFile(path: string): Promise<void> {
 }
 
 /**
- * Open, validate, and initialize persistent and connection-local schemas.
+ * Open, validate, and initialize the persistent schema and the connection-local tables.
+ *
+ * A file-backed index is opened in exclusive locking mode: the opening
+ * connection becomes its only owner until it closes, a connection that finds
+ * the index owned elsewhere fails with {@link SessionQueryIndexLockedError}, and
+ * the operating system releases the lock when an owner exits.
  * @param path - dedicated derived-index path or `:memory:`; missing filesystem paths are created owner-only.
  * @param journalMode - validated SQLite journal mode.
  * @returns initialized database handle owned by the search service.
+ * @throws SessionQueryIndexLockedError when another connection owns the index.
  */
 export async function openSearchDatabase(path: string, journalMode: JournalMode): Promise<DatabaseSync> {
   const actual = path === ':memory:' ? path : resolve(path)
@@ -58,31 +108,44 @@ export async function openSearchDatabase(path: string, journalMode: JournalMode)
     await createDatabaseFile(actual)
   }
   const { DatabaseSync } = await import('node:sqlite')
-  const db = new DatabaseSync(actual)
+  const db = new DatabaseSync(actual, { timeout: SESSION_QUERY_LOCK_TIMEOUT_MS })
   try {
-    const { application_id: applicationId } = db.prepare('PRAGMA application_id').get() as { application_id: number }
-    const { user_version: version } = db.prepare('PRAGMA user_version').get() as { user_version: number }
-    const userTables = listUserTables(db)
-    if (applicationId !== 0 && applicationId !== SESSION_QUERY_SQLITE_APPLICATION_ID) {
-      throw new Error(`session-search database at "${actual}" belongs to another application`)
-    }
-    if (applicationId === 0 && userTables.length > 0) {
-      throw new Error(`session-search database at "${actual}" is not an empty or recognized derived index`)
-    }
-    if (applicationId === SESSION_QUERY_SQLITE_APPLICATION_ID) {
-      assertDerivedUserTables(actual, userTables)
-      if (version !== SESSION_QUERY_SQLITE_SCHEMA_VERSION) resetDerivedSchema(db, userTables)
-    }
-    // Apply mutating pragmas only after refusing foreign or canonical files.
-    // journalMode is a validated closed union, not caller-controlled SQL.
-    db.exec(`PRAGMA journal_mode = ${journalMode.toUpperCase()}`)
-    ensurePersistentSchema(db)
-    ensureTemporarySchema(db)
+    if (actual !== ':memory:') db.prepare('PRAGMA locking_mode = EXCLUSIVE').get()
+    // Every statement below takes the exclusive lock on a file-backed index,
+    // so an owner elsewhere surfaces as SQLITE_BUSY on the first one.
+    initialize(db, actual, journalMode)
     return db
   } catch (error: unknown) {
     db.close()
-    throw error
+    throw asLocked(error, actual)
   }
+}
+
+function initialize(db: DatabaseSync, actual: string, journalMode: JournalMode): void {
+  const { application_id: applicationId } = db.prepare('PRAGMA application_id').get() as { application_id: number }
+  const { user_version: version } = db.prepare('PRAGMA user_version').get() as { user_version: number }
+  const userTables = listUserTables(db)
+  if (applicationId !== 0 && applicationId !== SESSION_QUERY_SQLITE_APPLICATION_ID) {
+    throw new Error(`session-search database at "${actual}" belongs to another application`)
+  }
+  if (applicationId === 0 && userTables.length > 0) {
+    throw new Error(`session-search database at "${actual}" is not an empty or recognized derived index`)
+  }
+  if (applicationId === SESSION_QUERY_SQLITE_APPLICATION_ID) {
+    assertDerivedUserTables(actual, userTables)
+    if (version !== SESSION_QUERY_SQLITE_SCHEMA_VERSION) resetDerivedSchema(db, userTables)
+  }
+  // Apply mutating pragmas only after refusing foreign or canonical files.
+  // journalMode is a validated closed union, not caller-controlled SQL.
+  db.exec(`PRAGMA journal_mode = ${journalMode.toUpperCase()}`)
+  ensurePersistentSchema(db)
+  ensureTemporarySchema(db)
+}
+
+function asLocked(error: unknown, path: string): unknown {
+  return (error as { errcode?: unknown } | null)?.errcode === SQLITE_BUSY
+    ? new SessionQueryIndexLockedError(path, { cause: error })
+    : error
 }
 
 function listUserTables(db: DatabaseSync): string[] {
@@ -117,47 +180,67 @@ function ensurePersistentSchema(db: DatabaseSync): void {
     ) STRICT
   `)
   db.exec('INSERT OR IGNORE INTO search_state (singleton, global_generation) VALUES (1, 0)')
+  // One row per logical session. `last_seq` and `boundary` describe the
+  // visible indexed state; `staged_*` the rows physically present while a
+  // longer index pass is still in progress. `complete` is 1 only when the
+  // visible state is whole.
   db.exec(`
-    CREATE TABLE IF NOT EXISTS persisted_sessions (
-      id             TEXT PRIMARY KEY,
-      version        INTEGER NOT NULL,
-      created_at     INTEGER NOT NULL,
-      cwd            TEXT,
-      parent_session TEXT,
-      seed_length    INTEGER,
+    CREATE TABLE IF NOT EXISTS sessions (
+      id               TEXT PRIMARY KEY,
+      version          INTEGER NOT NULL,
+      created_at       INTEGER NOT NULL,
+      cwd              TEXT,
+      parent_session   TEXT,
+      seed_length      INTEGER,
       delegation_depth INTEGER,
-      agent_preset  TEXT,
-      revision       TEXT NOT NULL,
-      generation     INTEGER NOT NULL
+      agent_preset     TEXT,
+      origin           TEXT NOT NULL CHECK (origin IN ('live', 'persisted')),
+      revision         TEXT,
+      fingerprint      TEXT,
+      last_seq         INTEGER NOT NULL,
+      boundary         TEXT NOT NULL,
+      staged_last_seq  INTEGER NOT NULL,
+      staged_boundary  TEXT NOT NULL,
+      replacements     INTEGER NOT NULL,
+      complete         INTEGER NOT NULL CHECK (complete IN (0, 1)),
+      generation       INTEGER NOT NULL
     ) STRICT
   `)
+  // The inverted index holds only the folded text; every mutable or filtered
+  // column lives in doc_rows so a surface relabel never re-tokenizes a document.
   db.exec(`
-    CREATE VIRTUAL TABLE IF NOT EXISTS persisted_docs USING fts5(
+    CREATE VIRTUAL TABLE IF NOT EXISTS docs USING fts5(
       text,
-      raw_text UNINDEXED,
-      session_id UNINDEXED,
-      seq UNINDEXED,
-      type UNINDEXED,
-      time UNINDEXED,
-      surface UNINDEXED,
-      codepoint_length UNINDEXED,
       tokenize = 'unicode61'
     )
   `)
   db.exec(`
-    CREATE VIRTUAL TABLE IF NOT EXISTS persisted_docs_vocab USING fts5vocab(persisted_docs, 'instance')
+    CREATE VIRTUAL TABLE IF NOT EXISTS docs_vocab USING fts5vocab(docs, 'instance')
   `)
   db.exec(`
-    CREATE TABLE IF NOT EXISTS persisted_activity (
+    CREATE TABLE IF NOT EXISTS doc_rows (
+      rid              INTEGER PRIMARY KEY,
+      session_id       TEXT NOT NULL,
+      seq              INTEGER NOT NULL,
+      type             TEXT NOT NULL,
+      time             INTEGER NOT NULL,
+      surface          TEXT NOT NULL,
+      codepoint_length INTEGER NOT NULL,
+      raw_text         TEXT
+    ) STRICT
+  `)
+  db.exec('CREATE INDEX IF NOT EXISTS doc_rows_session_seq_idx ON doc_rows (session_id, seq)')
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS activity (
       session_id TEXT NOT NULL,
       seq        INTEGER NOT NULL,
       time       INTEGER NOT NULL,
       PRIMARY KEY (session_id, seq)
     ) STRICT
   `)
-  db.exec('CREATE INDEX IF NOT EXISTS persisted_activity_time_idx ON persisted_activity (time, session_id)')
+  db.exec('CREATE INDEX IF NOT EXISTS activity_time_idx ON activity (time, session_id)')
   db.exec(`
-    CREATE VIRTUAL TABLE IF NOT EXISTS persisted_titles USING fts5(
+    CREATE VIRTUAL TABLE IF NOT EXISTS titles USING fts5(
       title,
       raw_title UNINDEXED,
       session_id UNINDEXED,
@@ -166,40 +249,25 @@ function ensurePersistentSchema(db: DatabaseSync): void {
       tokenize = 'unicode61'
     )
   `)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS title_rows (
+      session_id TEXT PRIMARY KEY,
+      snapshot   TEXT NOT NULL
+    ) STRICT
+  `)
   db.exec(`PRAGMA user_version = ${SESSION_QUERY_SQLITE_SCHEMA_VERSION}`)
 }
 
 function ensureTemporarySchema(db: DatabaseSync): void {
+  // Connection-local: which complete sessions this process can see, and how
+  // each is available right now.
   db.exec(`
-    CREATE TEMP TABLE IF NOT EXISTS live_sessions (
-      id             TEXT PRIMARY KEY,
-      version        INTEGER NOT NULL,
-      created_at     INTEGER NOT NULL,
-      cwd            TEXT,
-      parent_session TEXT,
-      seed_length    INTEGER,
-      delegation_depth INTEGER,
-      agent_preset  TEXT,
-      fingerprint    TEXT NOT NULL,
-      persisted      INTEGER NOT NULL CHECK (persisted IN (0, 1)),
-      generation     INTEGER NOT NULL
+    CREATE TEMP TABLE IF NOT EXISTS session_flags (
+      id        TEXT PRIMARY KEY,
+      live      INTEGER NOT NULL,
+      persisted INTEGER NOT NULL,
+      last_seq  INTEGER NOT NULL
     ) STRICT
-  `)
-  db.exec(`
-    CREATE VIRTUAL TABLE IF NOT EXISTS temp.live_docs USING fts5(
-      text,
-      raw_text UNINDEXED,
-      session_id UNINDEXED,
-      seq UNINDEXED,
-      type UNINDEXED,
-      time UNINDEXED,
-      surface UNINDEXED,
-      codepoint_length UNINDEXED,
-      tokenize = 'unicode61'
-    )
-  `)
-  db.exec(`
-    CREATE VIRTUAL TABLE IF NOT EXISTS temp.live_docs_vocab USING fts5vocab(live_docs, 'instance')
   `)
   // Tokenizer oracle: SQLite folds caller queries with the same `unicode61`
   // configuration the document indexes use, so ranking terms need no
@@ -212,25 +280,6 @@ function ensureTemporarySchema(db: DatabaseSync): void {
   `)
   db.exec(`
     CREATE VIRTUAL TABLE IF NOT EXISTS temp.query_tokens_vocab USING fts5vocab(query_tokens, 'row')
-  `)
-  db.exec(`
-    CREATE TEMP TABLE IF NOT EXISTS live_activity (
-      session_id TEXT NOT NULL,
-      seq        INTEGER NOT NULL,
-      time       INTEGER NOT NULL,
-      PRIMARY KEY (session_id, seq)
-    ) STRICT
-  `)
-  db.exec('CREATE INDEX IF NOT EXISTS temp.live_activity_time_idx ON live_activity (time, session_id)')
-  db.exec(`
-    CREATE VIRTUAL TABLE IF NOT EXISTS temp.live_titles USING fts5(
-      title,
-      raw_title UNINDEXED,
-      session_id UNINDEXED,
-      updated_at UNINDEXED,
-      codepoint_length UNINDEXED,
-      tokenize = 'unicode61'
-    )
   `)
 }
 

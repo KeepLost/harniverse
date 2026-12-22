@@ -455,16 +455,19 @@ export function makeSnippet(text: string, terms: readonly string[], maxChars: nu
 }
 
 function normalizeWhitespace(text: string): string[] {
-  const characters: string[] = []
-  for (const character of text) {
-    if (/\s/u.test(character)) {
-      if (characters.length > 0 && characters.at(-1) !== ' ') characters.push(' ')
-    } else {
-      characters.push(character)
-    }
-  }
-  if (characters.at(-1) === ' ') characters.pop()
-  return characters
+  return Array.from(text.replace(/\s+/gu, ' ').trim())
+}
+
+/**
+ * Characters on which {@link foldCharacter} is plain ASCII lowercasing or the
+ * identity: ASCII, CJK ideographs, and CJK symbols and punctuation.
+ */
+const SELF_FOLDING = /^[\u0000-\u007f\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]*$/u
+
+/** Fold a whole document for the excerpt comparison without visiting every character. */
+function foldCharacters(characters: readonly string[]): string {
+  const source = characters.join('')
+  return SELF_FOLDING.test(source) ? source.toLowerCase() : characters.map(foldCharacter).join('')
 }
 
 /**
@@ -485,7 +488,7 @@ function foldCharacter(character: string): string {
  * does not reproduce fall back to the start of the document.
  */
 function locateTerm(characters: readonly string[], terms: readonly string[]): number {
-  const folded = characters.map(foldCharacter).join('')
+  const folded = foldCharacters(characters)
   let earliest: number | undefined
   for (const term of terms) {
     const needle = Array.from(term).map(foldCharacter).join('')
