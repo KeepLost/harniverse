@@ -22,12 +22,12 @@
 - id: hmr
   disabled: true
 
-# The Web server keeps its own derived index beside the shared one, so it
-# never waits on another process's owner lock, and still defers the
-# node:sqlite import and handle to the first content search.
+# The Web server keeps its own derived index, session-query/web.db under the
+# harness home, so it never waits on another process's owner lock, and still
+# defers the node:sqlite import and handle to the first content search.
 - id: session-query-sqlite
   config:
-    path: !!js dshHomePath('session-query', 'web.db')
+    path: web.db
     openAt: first-search
 
 - insert:

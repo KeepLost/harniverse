@@ -6,8 +6,10 @@
 
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
+import { isAbsolute } from 'node:path'
 import { Context, Service, type Fiber } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
+import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 import type { Session, SessionEvent, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import { foldSessionTitle } from '@deepseek-ai/dsh-session-title'
 import type { SessionTitleSnapshot } from '@deepseek-ai/dsh-session-title'
@@ -117,11 +119,12 @@ export type OpenAt = 'startup' | 'first-search' | 'never'
 /** Combined session-query configuration backed by SQLite discovery and full-text search. */
 export interface Config extends SessionQueryConfig {
   /**
-   * Dedicated derived-index path; `:memory:` is supported for ephemeral
-   * indexes. A file-backed index is owned by one connection at a time: a
-   * service that finds the file owned elsewhere uses an in-memory index
-   * instead. Missing directories and database files are created owner-only on
-   * POSIX filesystems; existing modes are preserved.
+   * Derived-index location. `:memory:` keeps an ephemeral index, an absolute
+   * path is opened as given, and any other value names a file under
+   * `session-query/` in the harness home. A file-backed index is owned by one
+   * connection at a time: a service that finds the file owned elsewhere uses
+   * an in-memory index instead. Missing directories and database files are
+   * created owner-only on POSIX filesystems; existing modes are preserved.
    */
   path: string
   /**
@@ -1389,8 +1392,11 @@ function invalidCursor(cause: unknown): SessionQueryError {
 }
 
 function resolveConfig(config: Config): ResolvedConfig {
+  if (typeof config.path !== 'string' || config.path.trim().length === 0) {
+    throw invalidConfig('path must not be blank')
+  }
   const resolved: ResolvedConfig = {
-    path: config.path,
+    path: resolveIndexPath(config.path),
     openAt: config.openAt ?? 'startup',
     journalMode: config.journalMode ?? 'wal',
     defaultLimit: config.defaultLimit ?? SESSION_QUERY_SQLITE_DEFAULT_LIMIT,
@@ -1399,9 +1405,6 @@ function resolveConfig(config: Config): ResolvedConfig {
     readWindowMax: config.readWindowMax ?? SESSION_QUERY_READ_WINDOW_MAX,
     persistedInspectConcurrency: config.persistedInspectConcurrency
       ?? SESSION_QUERY_DEFAULT_PERSISTED_INSPECT_CONCURRENCY,
-  }
-  if (typeof resolved.path !== 'string' || resolved.path.trim().length === 0) {
-    throw invalidConfig('path must not be blank')
   }
   const openPhases: readonly string[] = ['startup', 'first-search', 'never']
   if (!openPhases.includes(resolved.openAt)) throw invalidConfig('openAt is not supported')
@@ -1423,6 +1426,18 @@ function resolveConfig(config: Config): ResolvedConfig {
   const journalModes: readonly string[] = ['wal', 'delete', 'truncate', 'persist']
   if (!journalModes.includes(resolved.journalMode)) throw invalidConfig('journalMode is not supported')
   return resolved
+}
+
+/**
+ * Locate the derived index: `:memory:` and an absolute path are used as
+ * given, and any other value is a file under `session-query/` in the harness
+ * home, so a bare name never depends on the working directory.
+ * @param path - configured index location; not blank.
+ * @returns the path SQLite opens.
+ */
+function resolveIndexPath(path: string): string {
+  if (path === ':memory:' || isAbsolute(path)) return path
+  return dshHomePath('session-query', path)
 }
 
 function assertPositiveInteger(name: string, value: number): void {

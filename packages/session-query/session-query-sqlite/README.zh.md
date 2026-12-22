@@ -32,7 +32,7 @@
 
 | 键 | 默认值 | 约定 |
 |---|---:|---|
-| `path` | 必填 | 专用派生索引 SQLite 路径；支持 `:memory:`。文件型索引在同一时刻只归一个连接所有，被其他连接持有时回退为内存索引。在 POSIX 文件系统上，缺失的文件系统路径会以仅所有者可访问的方式创建。 |
+| `path` | 必填 | 派生索引的位置：`:memory:` 保持内存中的临时索引，绝对路径按原样打开，其他值是 harness home 下 `session-query/` 目录里的文件。文件型索引在同一时刻只归一个连接所有，被其他连接持有时回退为内存索引。在 POSIX 文件系统上，缺失的文件系统路径会以仅所有者可访问的方式创建。 |
 | `openAt` | `startup` | `startup` 会在服务激活完成前打开；`first-search` 把 SQLite 模块与句柄推迟到搜索时再加载和打开；`never` 关闭全文搜索（以类型化的 `SESSION_QUERY_SEARCH_DISABLED` 失败），继承的读取保持可用。 |
 | `journalMode` | `wal` | `wal`、`delete`、`truncate` 或 `persist`。 |
 | `defaultLimit` | `20` | 请求省略 `limit` 时的分页大小；最多为 `Number.MAX_SAFE_INTEGER - 1`。 |

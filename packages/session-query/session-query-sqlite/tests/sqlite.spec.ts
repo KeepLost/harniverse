@@ -2116,6 +2116,31 @@ describe('SQLite incremental index', () => {
     await (nextCtx.sessionQuery as SqliteSessionQueryEngine).close()
   })
 
+  it('resolves a bare index name under the harness home and reuses it across owners', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'dsh-session-search-home-'))
+    temporaryDirectories.push(home)
+    vi.stubEnv('DSH_HOME', home)
+    try {
+      const durable = header('home-named', 10)
+      TestPersistence.reset([{ meta: durable, events: messageEvents('durable needle') }])
+      const first = await liveContext({ path: 'index.db' })
+      await first.plugin(TestPersistence)
+      await expect(first.sessionQuery.searchSessions({ query: 'durable' }))
+        .resolves.toMatchObject({ items: [{ header: durable }] })
+      await (first.sessionQuery as SqliteSessionQueryEngine).close()
+      expect((await stat(join(home, 'session-query', 'index.db'))).size).toBeGreaterThan(0)
+
+      const second = await liveContext({ path: 'index.db' })
+      await second.plugin(TestPersistence)
+      await expect(second.sessionQuery.searchSessions({ query: 'durable' }))
+        .resolves.toMatchObject({ items: [{ header: durable, persisted: true }] })
+      expect(TestPersistence.inspections.get(durable.id)).toBe(1)
+      await (second.sessionQuery as SqliteSessionQueryEngine).close()
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('lets a live owner extend the persisted rows of its own log instead of indexing them again', async () => {
     const shared = header('attach-reuse', 10)
     const events: SessionEvent[] = [

@@ -32,7 +32,7 @@ The database is disposable but reset is guarded: every recognized schema version
 
 | Key | Default | Contract |
 |---|---:|---|
-| `path` | required | Dedicated derived-index SQLite path; `:memory:` is supported for ephemeral indexes. A file-backed index is owned by one connection at a time and falls back to memory while another connection holds it. Missing filesystem paths are created owner-only on POSIX filesystems. |
+| `path` | required | Derived-index location: `:memory:` keeps an ephemeral index, an absolute path is opened as given, and any other value names a file under `session-query/` in the harness home. A file-backed index is owned by one connection at a time and falls back to memory while another connection holds it. Missing filesystem paths are created owner-only on POSIX filesystems. |
 | `openAt` | `startup` | `startup` opens before service activation completes; `first-search` defers the SQLite module and handle until search; `never` disables full-text search (typed `SESSION_QUERY_SEARCH_DISABLED` failures) while inherited reads stay available. |
 | `journalMode` | `wal` | `wal`, `delete`, `truncate`, or `persist`. |
 | `defaultLimit` | `20` | Page size when a request omits `limit`; at most `Number.MAX_SAFE_INTEGER - 1`. |

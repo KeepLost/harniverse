@@ -143,15 +143,16 @@
       name: '@deepseek-ai/dsh-attachment-local'
 
     # The derived index opens lazily on the first model or UI content search
-    # and lives under the harness home, so a restart reuses it instead of
-    # re-reading every stored log. One connection owns the file at a time; a
-    # process that finds it owned elsewhere uses an in-memory index instead.
-    # Exact reads, titles, and lineage traces remain available before then,
-    # while Node's SQLite module and handle stay out of startup.
+    # and lives as session-query/index.db under the harness home, so a restart
+    # reuses it instead of re-reading every stored log. One connection owns the
+    # file at a time; a process that finds it owned elsewhere uses an
+    # in-memory index instead. Exact reads, titles, and lineage traces remain
+    # available before then, while Node's SQLite module and handle stay out of
+    # startup.
     - id: session-query-sqlite
       name: '@deepseek-ai/dsh-session-query-sqlite'
       config:
-        path: !!js dshHomePath('session-query', 'index.db')
+        path: index.db
         openAt: first-search
 
     - id: session-delivery
