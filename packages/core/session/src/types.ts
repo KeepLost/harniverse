@@ -21,6 +21,18 @@ import type { JsonValue } from './json.ts'
 // `ctx.sessions` (a Host-only SessionStore) into every consumer's program.
 export type { JsonValue } from './json.ts'
 
+/**
+ * A tool's report of the metered external service requests one call consumed.
+ * It states what was consumed and by which service; what it costs is the
+ * consumer's business and never rides here.
+ */
+export interface ToolUsage {
+  /** Stable id of the external service that served the requests: a provider, a vendor, or a remote server. */
+  readonly vendor: string
+  /** How many requests that service served for this call; at least 1. */
+  readonly requests: number
+}
+
 /** Identifies one session in the store (and its persistence artifacts). */
 export type SessionId = Branded<'SessionId'>
 
@@ -332,7 +344,9 @@ export interface SessionEventMap {
    * `meta` is rejected at the source, and the durable log reproduces the
    * identical card on replay. Absent
    * unless the tool attaches one (e.g. `dsh-tool-fs` carries its result-time
-   * contextual diff here).
+   * contextual diff here). `usage` is the tool's report of the metered external
+   * service requests this call consumed; the tool executor records it for every
+   * call, and a tool that contacts no metered service attaches none.
    */
   'tool/result': {
     turn: number
@@ -342,6 +356,7 @@ export interface SessionEventMap {
     originalError?: { name: string; code: string }
     meta?: JsonValue
     artifact?: ToolResultArtifact
+    usage?: ToolUsage
   }
   /** Whole-list snapshot; latest write wins on replay. Log-only UI state; never derived history. */
   'todo/write': { todos: TodoItem[] }

@@ -12,7 +12,7 @@ Web 访问 seam 是一个[能力 seam](../../.agents/notes/implemented/architect
 
 ## 搜索请求与结果
 
-提供方 seam 接收一个标量 `query`；面向模型的 `dsh-tool-web` 消费方要求非空的 `queries` 数组，并受 `searchMaxQueries`（默认 `4`）限制。消费方在验证上限后移除完全相同的查询字符串，并发执行不同查询，逐个通过 `ctx.web.search()` 传递。`maxResults` 仍是消费方自有的来源上限（`searchMaxResults`，默认 `8`），通过 seam 传递并在返回时强制执行——如果提供方返回超量，seam 截断 `sources[]` 并设置 `truncated`。
+提供方 seam 接收一个标量 `query`；面向模型的 `dsh-tool-web` 消费方要求非空的 `queries` 数组，并受 `searchMaxQueries`（默认 `4`）限制。消费方在验证上限后移除完全相同的查询字符串，并发执行不同查询，逐个通过 `ctx.web.search()` 传递。`maxResults` 仍是消费方自有的来源上限（`searchMaxResults`，默认 `8`），通过 seam 传递并在返回时强制执行——如果提供方返回超量，seam 截断 `sources[]` 并设置 `truncated`。每次 `ctx.web.search()` 调用都解析为一个 `ServedWebSearchResult`：一个新对象，承载提供方的结果以及服务该请求的 `provider` id，因此即使请求省略了 `provider`、由配置的默认提供方响应，调用方也能指名是哪个提供方给出的结果；提供方自身的结果对象绝不会被修改。
 
 ### 批量模型搜索
 
@@ -59,6 +59,11 @@ interface WebSearchResult {
 ```
 
 ```ts type-equiv
+/** The seam's search result: the provider's outcome and the id of the provider that served it. */
+interface ServedWebSearchResult extends WebSearchResult { readonly provider: string }
+```
+
+```ts type-equiv
 /**
  * One citeable source. A source always has a URL; `title`, `snippet`, and
  * `publishedAt` are optional because not every provider returns them — forcing
@@ -91,7 +96,7 @@ interface WebFetchRequest {
 }
 ```
 
-HTTP 状态码是被抓取资源状态的一部分，不自动视为失败：即使一次成功的网络抓取收到 `404` 或 `500` 响应，也仍会产出一个 `WebFetchResult`，其中包含状态码和长度受限的已解码正文。`url` 是经过允许的重定向后的最终 URL。`WebError` 仅用于无法安全获取或表示资源的情况。
+HTTP 状态码是被抓取资源状态的一部分，不自动视为失败：即使一次成功的网络抓取收到 `404` 或 `500` 响应，也仍会产出一个 `WebFetchResult`，其中包含状态码和长度受限的已解码正文。`url` 是经过允许的重定向后的最终 URL。`WebError` 仅用于无法安全获取或表示资源的情况。每次 `ctx.web.fetch()` 调用都解析为一个 `ServedWebFetchResult`：一个新对象，承载提供方的结果以及服务该请求的 `provider` id，因此即使请求省略了 `provider`，调用方也能指名是哪个提供方给出的结果；提供方自身的结果对象绝不会被修改。
 
 ```ts type-equiv
 /**
@@ -110,6 +115,11 @@ interface WebFetchResult {
   /** True when the provider capped the decoded body. */
   readonly truncated: boolean
 }
+```
+
+```ts type-equiv
+/** The seam's fetch result: the provider's outcome and the id of the provider that served it. */
+interface ServedWebFetchResult extends WebFetchResult { readonly provider: string }
 ```
 
 ```ts type-equiv
@@ -236,24 +246,28 @@ registerProvider(provider: WebProvider): () => void
  * time with the selection rules above; throws {@link WebError} when the
  * capability cannot run. The seam enforces `request.maxResults` on the result:
  * if the provider over-returns, `sources[]` is truncated and `truncated` set.
+ * The returned object is a new copy of the provider's outcome stamped with
+ * the serving provider's `id`; the provider's own result is never mutated.
  * @param request - the query, optional provider id, and result limit.
  * @param signal - optional cancellation signal forwarded to the provider.
- * @returns the provider's results, capped to `request.maxResults`.
+ * @returns the provider's results, capped to `request.maxResults`, plus the serving `provider` id.
  */
-async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult>
+async search(request: WebSearchRequest, signal?: AbortSignal): Promise<ServedWebSearchResult>
 
 /**
  * Retrieve one URL through the selected provider. Resolves the provider at
  * call time with the selection rules above; throws {@link WebError} when the
  * capability cannot run. A non-2xx response is a result, not a throw.
+ * The returned object is a new copy of the provider's outcome stamped with
+ * the serving provider's `id`; the provider's own result is never mutated.
  * @param request - the URL and optional provider id.
  * @param signal - optional cancellation signal forwarded to the provider.
- * @returns the retrieval outcome; non-2xx responses resolve descriptively.
+ * @returns the retrieval outcome plus the serving `provider` id; non-2xx responses resolve descriptively.
  */
-async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchResult>
+async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<ServedWebFetchResult>
 ```
 
-Source: [`packages/web/web/src/index.ts:100`](../../packages/web/web/src/index.ts)
+Source: [`packages/web/web/src/index.ts:102`](../../packages/web/web/src/index.ts)
 
 <a id="web-events"></a>
 
@@ -277,5 +291,5 @@ The provider topology changed: a search or fetch provider registered or unregist
 'web/providers-changed'(): void
 ```
 
-Source: [`packages/web/web/src/types.ts:172`](../../packages/web/web/src/types.ts)
+Source: [`packages/web/web/src/types.ts:178`](../../packages/web/web/src/types.ts)
 <!-- END GENERATED cordis-surface -->

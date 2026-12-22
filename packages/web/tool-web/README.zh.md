@@ -15,7 +15,7 @@
 
 两个工具都选择并发调度，因为提供方读取会返回内容，不会修改父 agent（智能体）的状态。
 
-规范化后的服务结果也是标准工具值：`WebSearchResult` 与 `WebFetchResult`。原生渲染器会保留下文所述的答案、来源和抓取正文文本；提供方对搜索结果数量和正文大小的上限仍属于获取限制，而非仅用于呈现的截断。
+经 seam 服务的服务结果也是标准工具值：`web_search` 返回 seam 的合并结果加上 `provider`（服务该次调用的提供方 id）与 `requests`（本次调用运行的不同查询数），`web_fetch` 返回 seam 的结果加上 `provider`。原生渲染器会保留下文所述的答案、来源和抓取正文文本；提供方对搜索结果数量和正文大小的上限仍属于获取限制，而非仅用于呈现的截断，这两个用量字段也不会进入渲染文本或卡片。
 
 ## 配置
 
@@ -49,6 +49,10 @@
 不同查询会通过同一个 `ctx.web.search()` seam 并发执行。每次提供方调用仍只接收一个标量 `query` 与共享的 `maxResults` 上限；提供方适配器不实现批量 API。单项数组会为这次单提供方操作直接转发 `exec.signal`。融合批次则在一个兄弟查询失败时中止派生的兄弟信号，等待所有已启动的搜索 settle，然后才返回第一个失败；这种 quiescence 可避免工具失败后仍有迟到的兄弟结果发布，调用方取消也会中止该融合批次信号。
 
 成功的批量结果按查询顺序进行来源 rank 的 round-robin 合并，跳过完全相同的 URL，并在 `searchMaxResults` 处停止；提供方或合并截断都会设置 `truncated`。非空的提供方答案按查询顺序保留为 `### <query>` 区段，使模型可以区分答案来源。单项数组直接使用提供方结果，但仍遵守相同的面向模型契约。
+
+## 厂商请求用量报告
+
+每次成功的调用都通过工具框架的 `output.usage` 投影器报告它消耗的计量提供方请求（见 [dsh-tools](../../core/tools/README.md)），执行器把报告作为 `usage` 记录在持久化的 `tool/result` 事件上，`run_code` 子调用则记录在 `tool/code-dispatch` 事件上。`web_search` 报告 `{ vendor: <服务该调用的提供方 id>, requests: <本次调用运行的不同查询数> }`——完全相同的查询在计数前已去重，因此 `['a', 'a', 'b']` 报告 2——`web_fetch` 报告 `{ vendor: <服务该调用的提供方 id>, requests: 1 }`。vendor 是 seam 解析出的提供方：显式的 `provider` 参数，否则为配置的默认值。失败的调用——提供方错误、取消或没有可选的提供方——不产生报告，即使失败的搜索批次可能已经请求过提供方。报告只说明消耗了什么，绝不说明费用。
 
 ## 稳定注册
 
@@ -94,7 +98,7 @@ Use the web_fetch tool to retrieve a specific public-web URL on a best-effort ba
 
 #### 模型看到的内容
 
-模型会看到生成的 [`web_search` 与 `web_fetch` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-web)。结果数量与超时预算属于部署设置，不是模型参数。
+模型会看到生成的 [`web_search` 与 `web_fetch` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-web)。结果数量与超时预算属于部署设置，不是模型参数。在 PTC 下，生成的 SDK 的 `ToolOutputMap` 给出每个工具标准输出的类型，因此程序可以在结果字段旁读到服务该调用的 `provider`，`web_search` 还包括 `requests`。
 
 #### Token 影响
 

@@ -497,10 +497,12 @@ export function applyWebFetchTool(ctx: Context, timeoutMs: number, maxOutputChar
             ],
           },
           truncated: { type: 'boolean', required: true },
+          provider: { type: 'string', required: true },
         },
       },
       render: (_args, value) => [{ type: 'text', text: formatFetchOutput(value, maxOutputChars) }],
       presentationMeta: (_args, value) => fetchMetaFromValue(value, maxOutputChars),
+      usage: (_args, value) => ({ vendor: value.provider, requests: 1 }),
     },
     timeoutMs,
     // Provider reads do not mutate parent-agent state.
@@ -516,6 +518,7 @@ export function applyWebFetchTool(ctx: Context, timeoutMs: number, maxOutputChar
         statusCode: result.statusCode,
         body: { kind: result.body.kind, content: result.body.content },
         truncated: result.truncated,
+        provider: result.provider,
       }
     },
     presentCall: presentFetchCall,

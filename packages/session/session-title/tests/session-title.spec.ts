@@ -68,6 +68,7 @@ describe('SessionTitleService', () => {
       eventSeq: 2,
       updatedAt: titleEvent?.time,
     })
+    expect(ctx.sessionTitle.get(session)).not.toHaveProperty('usage')
     expect(session.deriveMessages()).toHaveLength(1)
     expect(session.surface.nodes).toEqual([message.seq])
   })
@@ -130,7 +131,7 @@ describe('SessionTitleService', () => {
     expect(session.events.filter(event => event.type === 'session/title')).toHaveLength(1)
   })
 
-  it('folds the latest title event during replay', () => {
+  it('folds the latest title event during replay, detaching its usage from the log', () => {
     const seed = Session.create(SessionId('source'))
     seed.append('session/title', {
       title: 'Earlier',
@@ -145,9 +146,11 @@ describe('SessionTitleService', () => {
         provider: SessionTitleProviderId('test-provider'),
         model: { provider: 'mock', model: 'title-model' },
       },
+      usage: { inputTokens: 12, outputTokens: 4 },
     })
 
-    expect(foldSessionTitle(seed.events)).toEqual({
+    const folded = foldSessionTitle(seed.events)
+    expect(folded).toEqual({
       title: 'Later',
       messageSeqs: [1, 4],
       source: {
@@ -155,8 +158,21 @@ describe('SessionTitleService', () => {
         provider: SessionTitleProviderId('test-provider'),
         model: { provider: 'mock', model: 'title-model' },
       },
+      usage: { inputTokens: 12, outputTokens: 4 },
       eventSeq: 1,
       updatedAt: seed.events[1]?.time,
     })
+    expect(folded?.usage).not.toBe(seed.events.findLast(event => event.type === 'session/title')?.data.usage)
+  })
+
+  it('folds no usage for a title event that carries none', () => {
+    const seed = Session.create(SessionId('source'))
+    seed.append('session/title', {
+      title: 'Earlier',
+      messageSeqs: [1],
+      source: { kind: 'fallback' },
+    })
+
+    expect(foldSessionTitle(seed.events)).not.toHaveProperty('usage')
   })
 })

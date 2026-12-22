@@ -126,7 +126,7 @@
     "tool/call": "{ turn: number; step: number; callId: CallId; name: string; arguments: string }",
     "tool/code-dispatch": "CodeDispatchEventData",
     "tool/code-dispatch-start": "CodeDispatchStartEventData",
-    "tool/result": "{ turn: number; step: number; message: ToolResultMessage; error?: { name: string; code: string }; originalError?: { name: string; code: string }; meta?: JsonValue; artifact?: ToolResultArtifact }",
+    "tool/result": "{ turn: number; step: number; message: ToolResultMessage; error?: { name: string; code: string }; originalError?: { name: string; code: string }; meta?: JsonValue; artifact?: ToolResultArtifact; usage?: ToolUsage }",
     "turn/end": "{ turn: number; reason: TurnEndReason }",
     "turn/start": "{ turn: number }",
     "user/file": "{ files: readonly FileAttachmentRef[] }",

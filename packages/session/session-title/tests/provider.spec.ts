@@ -167,6 +167,76 @@ describe('SessionTitleService Provider lifecycle', () => {
     expect(requests[1]?.messages.map(message => message.seq)).toEqual([first.seq, second.seq])
   })
 
+  it('records the provider-reported usage beside the model route on the accepted title event', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SessionTitleService, CONFIG)
+    ctx.sessionTitle.register({
+      id: SessionTitleProviderId('metered-model'),
+      automatic: 'first-prompt',
+      async generate(request) {
+        return {
+          title: 'Metered model title',
+          messageSeqs: [request.messages[0]!.seq],
+          model: { provider: 'aux-route', model: 'title-model' },
+          usage: { inputTokens: 12, outputTokens: 4, cacheReadTokens: 3 },
+        }
+      },
+    })
+    const session = ctx.sessions.create(SessionId('metered-provider'))
+    session.append('turn/start', {
+      turn: 1,
+    })
+    const message = appendHumanPrompt(session, 'Meter the auxiliary title request')
+    await settle()
+    const fallback = session.events.findLast(event => event.type === 'session/title')
+    expect(fallback?.data.source.kind).toBe('fallback')
+    expect(fallback?.data).not.toHaveProperty('usage')
+    appendRoute(session)
+    await settle()
+
+    expect(session.events.findLast(event => event.type === 'session/title')?.data).toEqual({
+      title: 'Metered model title',
+      messageSeqs: [message.seq],
+      source: {
+        kind: 'provider',
+        provider: SessionTitleProviderId('metered-model'),
+        model: { provider: 'aux-route', model: 'title-model' },
+      },
+      usage: { inputTokens: 12, outputTokens: 4, cacheReadTokens: 3 },
+    })
+    expect(ctx.sessionTitle.get(session)?.usage).toEqual({ inputTokens: 12, outputTokens: 4, cacheReadTokens: 3 })
+  })
+
+  it('appends no usage field when the provider result reports none', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SessionTitleService, CONFIG)
+    ctx.sessionTitle.register({
+      id: SessionTitleProviderId('unmetered-model'),
+      automatic: 'first-prompt',
+      generate: async request => ({ title: 'Unmetered model title', messageSeqs: [request.messages[0]!.seq] }),
+    })
+    const session = ctx.sessions.create(SessionId('unmetered-provider'))
+    session.append('turn/start', {
+      turn: 1,
+    })
+    const message = appendHumanPrompt(session, 'Title without token accounting')
+    await settle()
+    appendRoute(session)
+    await settle()
+
+    const accepted = session.events.findLast(event => event.type === 'session/title')
+    expect(accepted?.data).toEqual({
+      title: 'Unmetered model title',
+      messageSeqs: [message.seq],
+      source: { kind: 'provider', provider: SessionTitleProviderId('unmetered-model') },
+    })
+    expect(accepted?.data).not.toHaveProperty('usage')
+    expect(ctx.sessionTitle.get(session)?.title).toBe('Unmetered model title')
+    expect(ctx.sessionTitle.get(session)).not.toHaveProperty('usage')
+  })
+
   it('rejects a second provider and drains stale work when the winner is disposed', async () => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)

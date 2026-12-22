@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/cookbook/adding-a-tool.md
-adding-a-tool.md: 0c0f5a6e05679a7fb307a334f77edc3d035ab894
-adding-a-tool.zh.md: 252e4518c9270f3fe26eea14e2f668be67cfc7aa
+adding-a-tool.md: 3c042811ed4f36761da30f327724dc296f0c0af1
+adding-a-tool.zh.md: 56a419c2b33892368ed4d04b128f73c6733b3aed

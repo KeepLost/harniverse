@@ -29,8 +29,8 @@
 | `registerSearchProvider(provider)`／`registerFetchProvider(provider)` | 注册后端；提供方上可选的 `title`／`description` 会进入提供方选择菜单。同一能力类型下 id 重复时抛出 `WebError` `WEB_DUPLICATE_PROVIDER`。返回 disposer。随调用 fiber 一并 dispose（资源释放）。 |
 | `registerProvider(provider)` | 将一个提供方的搜索和／或抓取能力作为一个生命周期单元注册；其可选的 `title`／`description` 适用于它实现的每个能力。 |
 | `listProviders(capability?)` | 返回不含机密的已注册提供方条目——`id`、可选的选择菜单 `title`／`description` 与能力——按注册顺序排列，可按能力筛选。同时作为 `harniverse.observe` Remote 供提供方菜单使用。 |
-| `search(request, signal?)` | 解析搜索提供方并运行一次搜索。在结果上强制执行 `request.maxResults`（截断 `sources[]`，设置 `truncated`）。能力无法运行时抛出 `WebError`。 |
-| `fetch(request, signal?)` | 解析抓取提供方并获取一个 URL。非 2xx 响应是结果，不会抛出异常。无法安全获取或表示资源时抛出 `WebError`。 |
+| `search(request, signal?)` | 解析搜索提供方并运行一次搜索。在结果上强制执行 `request.maxResults`（截断 `sources[]`，设置 `truncated`）。解析为一个新的 `ServedWebSearchResult`：提供方的结果加上服务它的 `provider` id；提供方自身的结果对象绝不会被修改。能力无法运行时抛出 `WebError`。 |
+| `fetch(request, signal?)` | 解析抓取提供方并获取一个 URL。解析为一个新的 `ServedWebFetchResult`：提供方的结果加上服务它的 `provider` id；提供方自身的结果对象绝不会被修改。非 2xx 响应是结果，不会抛出异常。无法安全获取或表示资源时抛出 `WebError`。 |
 
 每次注册与注销都会发出无载荷的 `web/providers-changed` cordis 事件（监听器失败被隔离，绝不会否决注册表变更）；选择菜单在收到该事件后重新读取 `listProviders()`。该事件会原样转发给 web 客户端。
 
@@ -51,7 +51,7 @@
 
 ## 词汇
 
-`WebSearchRequest`（`query`、`provider?`、`maxResults?`）→ `WebSearchResult`（`content?`、`sources[]`、`truncated`）；每个 `WebSearchSource` 都有必填 `url` 与可选 `title`／`snippet`／`publishedAt`（Perplexity 引用可能只含 URL）。`WebFetchRequest`（`url`、`provider?`）→ `WebFetchResult`（最终 `url`、`statusCode`、`body`、`truncated`）；取消作为可选的直接 `AbortSignal` 参数传给 `search()`／`fetch()`。`WebFetchBody` 是这里拥有的封闭判别联合（`html` | `text`）；消费方使用 `switch` 实现穷尽检查，因此新增类型会导致编译失败，直到处理完毕。完整约定见 `src/types.ts`，其中也包含 `WebError` code 分类体系。
+`WebSearchRequest`（`query`、`provider?`、`maxResults?`）→ `WebSearchResult`（`content?`、`sources[]`、`truncated`）；每个 `WebSearchSource` 都有必填 `url` 与可选 `title`／`snippet`／`publishedAt`（Perplexity 引用可能只含 URL）。`WebFetchRequest`（`url`、`provider?`）→ `WebFetchResult`（最终 `url`、`statusCode`、`body`、`truncated`）；取消作为可选的直接 `AbortSignal` 参数传给 `search()`／`fetch()`。`WebFetchBody` 是这里拥有的封闭判别联合（`html` | `text`）；消费方使用 `switch` 实现穷尽检查，因此新增类型会导致编译失败，直到处理完毕。`search()` 与 `fetch()` 分别解析为 `ServedWebSearchResult` 与 `ServedWebFetchResult`：提供方的结果加上服务该次调用的 `provider` id，因此即使请求省略了提供方、由配置的默认提供方响应，消费方也能指名是哪个提供方给出的结果。提供方适配器仍返回 `WebSearchResult`／`WebFetchResult`；由 seam 把 id 盖到一份副本上。完整约定见 `src/types.ts`，其中也包含 `WebError` code 分类体系。
 
 ## 模型体验
 

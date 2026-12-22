@@ -226,7 +226,8 @@ function finishError(finish: FinishReason): Error | undefined {
  * @param request - service-owned session, route, message snapshot, and cancellation.
  * @param selectedMessages - exact provider-selected subset to frame and attribute.
  * @param titleProvider - registered title-provider identity recorded with the request.
- * @returns normalized non-empty title, exact source seqs, and used model route.
+ * @returns normalized non-empty title, exact source seqs, used model route, and the provider-reported usage when
+ *   the stream carried one.
  */
 export async function generateSessionTitleWithLlm(
   ctx: Context,
@@ -299,5 +300,6 @@ export async function generateSessionTitleWithLlm(
     title,
     messageSeqs: selectedMessages.map(message => message.seq),
     model: route,
+    ...assembler.usage === undefined ? {} : { usage: { ...assembler.usage } },
   }
 }

@@ -442,6 +442,14 @@ describe('SessionTitleService Provider validation and stale scheduling', () => {
       { value: { title: 'valid', messageSeqs: [first.seq], model: { provider: '', model: 'm' } }, error: /provider result model/ },
       { value: { title: 'valid', messageSeqs: [first.seq], model: { provider: 'p', model: 1 } }, error: /provider result model/ },
       { value: { title: 'valid', messageSeqs: [first.seq], model: { provider: 'p', model: '' } }, error: /provider result model/ },
+      { value: { title: 'valid', messageSeqs: [first.seq], usage: null }, error: /provider result usage/ },
+      { value: { title: 'valid', messageSeqs: [first.seq], usage: 'many tokens' }, error: /provider result usage/ },
+      { value: { title: 'valid', messageSeqs: [first.seq], usage: {} }, error: /provider result usage/ },
+      { value: { title: 'valid', messageSeqs: [first.seq], usage: { inputTokens: 1 } }, error: /provider result usage/ },
+      { value: { title: 'valid', messageSeqs: [first.seq], usage: { inputTokens: 'many', outputTokens: 1 } }, error: /provider result usage/ },
+      { value: { title: 'valid', messageSeqs: [first.seq], usage: { inputTokens: 1, outputTokens: -1 } }, error: /provider result usage/ },
+      { value: { title: 'valid', messageSeqs: [first.seq], usage: { inputTokens: 1.5, outputTokens: 1 } }, error: /provider result usage/ },
+      { value: { title: 'valid', messageSeqs: [first.seq], usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 'many' } }, error: /provider result usage/ },
     ]
     for (const item of cases) {
       result = item.value

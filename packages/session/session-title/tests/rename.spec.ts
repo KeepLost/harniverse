@@ -50,6 +50,7 @@ describe('SessionTitleService.rename', () => {
       messageSeqs: [],
       source: { kind: 'user' },
     })
+    expect(event?.data).not.toHaveProperty('usage')
     // foldSessionTitle round-trips the third source kind.
     expect(foldSessionTitle(session.events)?.source).toEqual({ kind: 'user' })
   })

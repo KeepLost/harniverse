@@ -8,7 +8,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, ToolArgsError } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView, JsonValue, ToolResult, WebSearchResultView, WebSource } from '@deepseek-ai/dsh-tools'
-import type { WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web'
+import type { ServedWebSearchResult, WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import { sanitizeWebText, wrapWebText } from './untrusted.ts'
 
@@ -226,8 +226,18 @@ export function presentSearchResult(args: WebSearchArgs, result: ToolResult): We
   }
 }
 
-/** Merge per-query results into one deduplicated, round-robin, capped result. */
-function mergeSearchResults(queries: string[], results: WebSearchResult[], maxResults: number): WebSearchResult {
+/**
+ * One `web_search` call's served outcome: the seam's result shape plus the
+ * facts the tool's usage report states — the provider that served every query
+ * and how many distinct queries the call ran.
+ */
+interface ServedSearchOutcome extends WebSearchResult {
+  readonly provider: string
+  readonly requests: number
+}
+
+/** Merge per-query results into one deduplicated, round-robin, capped result served by one provider. */
+function mergeSearchResults(queries: string[], results: ServedWebSearchResult[], maxResults: number): ServedSearchOutcome {
   const seen = new Set<string>()
   const sources: WebSearchSource[] = []
   let sourceRanks = 0
@@ -253,10 +263,15 @@ function mergeSearchResults(queries: string[], results: WebSearchResult[], maxRe
     : [`### ${queries[index]}
 
 ${result.content}`])
+  // Every query settled into its own index before the merge, and one call
+  // runs all of its queries through one provider.
+  const first = results[0] as ServedWebSearchResult
   return {
     ...contents.length > 0 ? { content: contents.join('\n\n') } : {},
     sources,
     truncated: results.some(result => result.truncated) || droppedSource,
+    provider: first.provider,
+    requests: queries.length,
   }
 }
 
@@ -267,18 +282,20 @@ async function runSearchQueries(
   maxResults: number,
   provider: string | undefined,
   signal: AbortSignal,
-): Promise<WebSearchResult> {
+): Promise<ServedSearchOutcome> {
   const requestFor = (query: string) => ({
     query,
     maxResults,
     ...provider === undefined ? {} : { provider },
   })
-  if (queries.length === 1) return ctx.web.search(requestFor(queries[0] as string), signal)
+  if (queries.length === 1) {
+    return { ...await ctx.web.search(requestFor(queries[0] as string), signal), requests: 1 }
+  }
 
   const controller = new AbortController()
   const batchSignal = AbortSignal.any([signal, controller.signal])
   let firstFailure: { error: unknown } | undefined
-  const results: WebSearchResult[] = []
+  const results: ServedWebSearchResult[] = []
   const searches = queries.map(async (query, index) => {
     try {
       results[index] = await ctx.web.search(requestFor(query), batchSignal)
@@ -365,10 +382,13 @@ export function applyWebSearchTool(
             },
           },
           truncated: { type: 'boolean', required: true },
+          provider: { type: 'string', required: true },
+          requests: { type: 'integer', required: true },
         },
       },
       render: (_args, value) => [{ type: 'text', text: formatSearchOutput(value) }],
       presentationMeta: (_args, value) => searchMetaFromValue(value),
+      usage: (_args, value) => ({ vendor: value.provider, requests: value.requests }),
     },
     timeoutMs,
     // Provider reads do not mutate parent-agent state.
@@ -380,6 +400,8 @@ export function applyWebSearchTool(
         ...result.content !== undefined ? { content: result.content } : {},
         sources: result.sources.map(projectSource),
         truncated: result.truncated,
+        provider: result.provider,
+        requests: result.requests,
       }
     },
     presentCall: presentSearchCall,

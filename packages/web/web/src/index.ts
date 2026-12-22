@@ -11,15 +11,15 @@ import z from '@deepseek-ai/schemastery'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { installSettingsSection, settingsNamespace } from '@deepseek-ai/dsh-settings'
 import type {
+  ServedWebFetchResult,
+  ServedWebSearchResult,
   WebFetchProvider,
   WebFetchRequest,
-  WebFetchResult,
   WebProvider,
   WebProviderCapability,
   WebProviderInfo,
   WebSearchProvider,
   WebSearchRequest,
-  WebSearchResult,
 } from './types.ts'
 import { WebError } from './types.ts'
 
@@ -27,6 +27,8 @@ export {
   WebError,
 } from './types.ts'
 export type {
+  ServedWebFetchResult,
+  ServedWebSearchResult,
   WebFetchBody,
   WebFetchProvider,
   WebFetchRequest,
@@ -278,11 +280,13 @@ export class WebRuntime extends TypertRemoteService {
    * time with the selection rules above; throws {@link WebError} when the
    * capability cannot run. The seam enforces `request.maxResults` on the result:
    * if the provider over-returns, `sources[]` is truncated and `truncated` set.
+   * The returned object is a new copy of the provider's outcome stamped with
+   * the serving provider's `id`; the provider's own result is never mutated.
    * @param request - the query, optional provider id, and result limit.
    * @param signal - optional cancellation signal forwarded to the provider.
-   * @returns the provider's results, capped to `request.maxResults`.
+   * @returns the provider's results, capped to `request.maxResults`, plus the serving `provider` id.
    */
-  async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
+  async search(request: WebSearchRequest, signal?: AbortSignal): Promise<ServedWebSearchResult> {
     const settings = this.searchSettings()
     const provider = resolveProvider({
       providers: this.searchProviders,
@@ -291,18 +295,20 @@ export class WebRuntime extends TypertRemoteService {
       capability: 'search',
     })
     const result = await provider.search(request, signal)
-    return capSources(result, request.maxResults)
+    return capSources({ ...result, provider: provider.id }, request.maxResults)
   }
 
   /**
    * Retrieve one URL through the selected provider. Resolves the provider at
    * call time with the selection rules above; throws {@link WebError} when the
    * capability cannot run. A non-2xx response is a result, not a throw.
+   * The returned object is a new copy of the provider's outcome stamped with
+   * the serving provider's `id`; the provider's own result is never mutated.
    * @param request - the URL and optional provider id.
    * @param signal - optional cancellation signal forwarded to the provider.
-   * @returns the retrieval outcome; non-2xx responses resolve descriptively.
+   * @returns the retrieval outcome plus the serving `provider` id; non-2xx responses resolve descriptively.
    */
-  async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchResult> {
+  async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<ServedWebFetchResult> {
     const settings = this.searchSettings()
     const provider = resolveProvider({
       providers: this.fetchProviders,
@@ -310,7 +316,8 @@ export class WebRuntime extends TypertRemoteService {
       ...settings.fetchProvider !== undefined ? { configuredId: settings.fetchProvider } : {},
       capability: 'fetch',
     })
-    return provider.fetch(request, signal)
+    const result = await provider.fetch(request, signal)
+    return { ...result, provider: provider.id }
   }
 }
 
@@ -344,8 +351,8 @@ function availableIds<P extends ResolvableProvider>(providers: ReadonlyMap<strin
   return [...providers.keys()].sort().join(', ')
 }
 
-/** Enforce `maxResults` on a search result: truncate `sources[]` and flag it. */
-function capSources(result: WebSearchResult, maxResults: number | undefined): WebSearchResult {
+/** Enforce `maxResults` on a served search result: truncate `sources[]`, flag it, and keep every other field. */
+function capSources(result: ServedWebSearchResult, maxResults: number | undefined): ServedWebSearchResult {
   if (maxResults === undefined || result.sources.length <= maxResults) return result
   return { ...result, sources: result.sources.slice(0, maxResults), truncated: true }
 }

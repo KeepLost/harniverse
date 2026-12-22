@@ -6,6 +6,7 @@
 
 import type { CallId } from '@deepseek-ai/dsh-llm/brand'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm/types'
+import type { ToolUsage } from '@deepseek-ai/dsh-session/types'
 
 /** Payload recorded when one nested PTC Tool dispatch starts. */
 export interface CodeDispatchStartEventData {
@@ -20,6 +21,8 @@ export interface CodeDispatchStartEventData {
 export interface CodeDispatchEventData extends CodeDispatchStartEventData {
   isError: boolean
   content: ContentBlock[]
+  /** The sub-call's report of the metered external service requests it consumed, when its tool made one. */
+  usage?: ToolUsage
 }
 
 declare module '@deepseek-ai/dsh-session/types' {
@@ -44,7 +47,9 @@ declare module '@deepseek-ai/dsh-session/types' {
      * with the same JSON-normalized `arguments`, and the sub-call's complete
      * model-facing outcome in `tool/result`'s own vocabulary
      * (`content` + `isError`), so UIs render a sub-call through the exact
-     * code path that renders a native call. Every started sub-call settles
+     * code path that renders a native call. A sub-call whose tool reported
+     * the external service requests it consumed carries that `usage` report
+     * as well. Every started sub-call settles
      * with exactly one of these (abort included: the aborted pipeline result
      * is an `isError` outcome).
      * Log-only: `deriveMessages()` ignores it, so sub-calls never re-enter

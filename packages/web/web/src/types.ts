@@ -43,6 +43,9 @@ export interface WebSearchResult {
   readonly truncated: boolean
 }
 
+/** The seam's search result: the provider's outcome and the id of the provider that served it. */
+export interface ServedWebSearchResult extends WebSearchResult { readonly provider: string }
+
 /**
  * One citeable source. A source always has a URL; `title`, `snippet`, and
  * `publishedAt` are optional because not every provider returns them — forcing
@@ -86,6 +89,9 @@ export interface WebFetchResult {
   /** True when the provider capped the decoded body. */
   readonly truncated: boolean
 }
+
+/** The seam's fetch result: the provider's outcome and the id of the provider that served it. */
+export interface ServedWebFetchResult extends WebFetchResult { readonly provider: string }
 
 /**
  * The decoded body of a fetched resource. A CLOSED discriminated union owned by

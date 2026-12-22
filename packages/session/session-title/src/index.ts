@@ -8,7 +8,7 @@ import z from '@deepseek-ai/schemastery'
 import { z as zod } from 'zod'
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import { assertNever, deepFreeze, isAgentLoopRequest } from '@deepseek-ai/dsh-llm'
-import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, TokenUsage } from '@deepseek-ai/dsh-llm'
 import type {
   Session,
   SessionEvent,
@@ -65,6 +65,12 @@ export interface SessionTitleEventData {
   readonly messageSeqs: number[]
   /** Whether the built-in fallback, a registered provider, or the user supplied the title. */
   readonly source: SessionTitleSource
+  /**
+   * Provider-reported token usage of the auxiliary model request that produced
+   * this title; present only when a provider made a model call and the adapter
+   * reported accounting.
+   */
+  readonly usage?: TokenUsage
 }
 
 /** Latest folded title plus the title event's durable envelope facts. */
@@ -142,6 +148,8 @@ export interface SessionTitleProviderResult {
   readonly messageSeqs: readonly number[]
   /** Auxiliary LLM route, when generation used a model. */
   readonly model?: SessionTitleModelProvenance
+  /** Usage of the model call behind this result, when any. */
+  readonly usage?: TokenUsage
 }
 
 /** One optional asynchronous title implementation registered with the service. */
@@ -153,7 +161,8 @@ export interface SessionTitleProvider {
   /**
    * Produce one title revision.
    * @param request - message snapshot, current route, session, and cancellation.
-   * @returns proposed title plus exact input seqs and the optional provider/model route used to generate it.
+   * @returns proposed title plus exact input seqs, the optional provider/model route used to generate it,
+   *   and the optional token usage of that model call.
    */
   generate(request: SessionTitleProviderRequest): Promise<SessionTitleProviderResult>
 }
@@ -195,6 +204,7 @@ export function foldSessionTitle(events: readonly SessionEvent[]): SessionTitleS
     title: event.data.title,
     messageSeqs: [...event.data.messageSeqs],
     source: copySessionTitleSource(event.data.source),
+    ...event.data.usage === undefined ? {} : { usage: { ...event.data.usage } },
     eventSeq: event.seq,
     updatedAt: event.time,
   })
@@ -255,6 +265,40 @@ function assertPositiveInteger(name: keyof Config, value: number): void {
   if (!Number.isInteger(value) || value <= 0) {
     throw new Error(`session-title: ${name} must be a positive integer`)
   }
+}
+
+/** `TokenUsage` count fields a provider may leave unreported. */
+const OPTIONAL_TOKEN_USAGE_KEYS = ['cacheReadTokens', 'cacheWriteTokens', 'reasoningTokens'] as const
+
+/** Whether one value is a token count: a non-negative safe integer. */
+function isTokenCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+/**
+ * Validate one provider-reported token accounting record.
+ * @param value - untrusted `usage` field of a provider result.
+ * @returns detached `TokenUsage` holding the reported counts; unreported optional counts stay absent.
+ * @throws {Error} when the record is not an object, a required count is missing, or a reported count is not a token count.
+ */
+function validateTokenUsage(value: unknown): TokenUsage {
+  if (value === null || typeof value !== 'object') {
+    throw new Error('session-title provider result usage must hold non-negative integer token counts')
+  }
+  const record = value as Record<string, unknown>
+  if (!isTokenCount(record.inputTokens) || !isTokenCount(record.outputTokens)) {
+    throw new Error('session-title provider result usage must hold non-negative integer token counts')
+  }
+  const usage: TokenUsage = { inputTokens: record.inputTokens, outputTokens: record.outputTokens }
+  for (const key of OPTIONAL_TOKEN_USAGE_KEYS) {
+    const count = record[key]
+    if (count === undefined) continue
+    if (!isTokenCount(count)) {
+      throw new Error('session-title provider result usage must hold non-negative integer token counts')
+    }
+    usage[key] = count
+  }
+  return usage
 }
 
 /** Log-backed title fold plus asynchronous fallback generation. */
@@ -576,6 +620,7 @@ export class SessionTitleService extends Service {
           provider: work.registration.provider.id,
           ...accepted.model === undefined ? {} : { model: accepted.model },
         },
+        ...accepted.usage !== undefined ? { usage: accepted.usage } : {},
       })
       return this.get(session)
     } finally {
@@ -626,10 +671,12 @@ export class SessionTitleService extends Service {
       }
       model = { provider: record.provider, model: record.model }
     }
+    const usage = candidate.usage === undefined ? undefined : validateTokenUsage(candidate.usage)
     return {
       title,
       messageSeqs,
       ...(model === undefined ? {} : { model }),
+      ...(usage === undefined ? {} : { usage }),
     }
   }
 

@@ -49,6 +49,12 @@ interface SessionTitleEventData {
   readonly messageSeqs: number[]
   /** Whether the built-in fallback, a registered provider, or the user supplied the title. */
   readonly source: SessionTitleSource
+  /**
+   * Provider-reported token usage of the auxiliary model request that produced
+   * this title; present only when a provider made a model call and the adapter
+   * reported accounting.
+   */
+  readonly usage?: TokenUsage
 }
 ```
 
@@ -126,6 +132,8 @@ interface SessionTitleProviderResult {
   readonly messageSeqs: readonly number[]
   /** Auxiliary LLM route, when generation used a model. */
   readonly model?: SessionTitleModelProvenance
+  /** Usage of the model call behind this result, when any. */
+  readonly usage?: TokenUsage
 }
 ```
 
@@ -139,7 +147,8 @@ interface SessionTitleProvider {
   /**
    * Produce one title revision.
    * @param request - message snapshot, current route, session, and cancellation.
-   * @returns proposed title plus exact input seqs and the optional provider/model route used to generate it.
+   * @returns proposed title plus exact input seqs, the optional provider/model route used to generate it,
+   *   and the optional token usage of that model call.
    */
   generate(request: SessionTitleProviderRequest): Promise<SessionTitleProviderResult>
 }
@@ -200,5 +209,5 @@ register(provider: SessionTitleProvider): () => Promise<void>
 
 Types: [Session](session.md)
 
-Source: [`packages/session/session-title/src/index.ts:261`](../../packages/session/session-title/src/index.ts)
+Source: [`packages/session/session-title/src/index.ts:305`](../../packages/session/session-title/src/index.ts)
 <!-- END GENERATED cordis-surface -->

@@ -19,7 +19,21 @@ interface ToolOutputDefinition {
   render(args: unknown, value: JsonValue): ContentBlock[]
   /** Pure replayable presentation projection, computed only for top-level calls. */
   presentationMeta?(args: unknown, value: JsonValue): JsonValue
+  /**
+   * Pure report of the metered external service requests one call consumed,
+   * from the validated arguments and the schema-validated canonical value.
+   * The executor calls it for every successful execution, top-level and
+   * `run_code` sub-calls alike, and the report rides the durable result.
+   * Return `undefined` when the tool contacted no metered service; any other
+   * value must be a plain `{ vendor, requests }` record whose `vendor` is a
+   * non-empty string and `requests` a safe integer of at least 1 — only those
+   * two fields are kept. A throw or an invalid report fails the call as a
+   * {@link ToolOutputError}. The report states what was consumed and by which
+   * service; pricing never belongs in it.
+   */
+  usage?(args: unknown, value: JsonValue): ToolUsage | undefined
 }
+
 ```
 
 ```ts type-equiv
@@ -351,9 +365,12 @@ interface ToolExecutionSuccess {
   readonly additionalContexts?: UserMessage[]
   /** Durable locator for complete formatted text omitted from {@link content}. */
   readonly artifact?: ToolResultArtifact
+  /** The metered external service requests this call consumed; absent when the tool reported none. */
+  readonly usage?: ToolUsage
   /** The agent loop stops after committing this successful result batch. */
   readonly concludesTurn?: true
 }
+
 ```
 
 ```ts type-equiv
@@ -369,8 +386,11 @@ interface ToolExecutionFailure {
   readonly additionalContexts?: UserMessage[]
   /** Durable locator for complete formatted text omitted from {@link content}. */
   readonly artifact?: ToolResultArtifact
+  /** A failed call publishes no usage report. */
+  readonly usage?: never
   readonly concludesTurn?: true
 }
+
 ```
 
 ```ts type-equiv
@@ -704,7 +724,7 @@ async execute(exec: ToolExecutionInput): Promise<ToolExecutionResult>
 
 Types: [ScopeKey](scope.md)
 
-Source: [`packages/core/tools/src/index.ts:850`](../../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:896`](../../packages/core/tools/src/index.ts)
 
 <a id="mcpmanagement-events"></a>
 

@@ -242,6 +242,59 @@ describe('WebRuntime maxResults enforcement', () => {
   })
 })
 
+describe('served results name their provider', () => {
+  it('returns a new search result stamped with the serving provider and leaves the provider result untouched', async () => {
+    const { web } = await mountWeb({ searchProvider: 'perplexity' })
+    const served = Object.freeze(searchResult('perplexity'))
+    web.registerSearchProvider(makeSearchProvider('perplexity', available, () => Promise.resolve(served)))
+
+    const result = await web.search({ query: 'q' })
+
+    expect(result).toEqual({ content: 'perplexity', sources: [], truncated: false, provider: 'perplexity' })
+    expect(result).not.toBe(served)
+    expect(Object.hasOwn(served, 'provider')).toBe(false)
+  })
+
+  it('keeps the serving provider on a result the seam capped to maxResults', async () => {
+    const { web } = await mountWeb()
+    web.registerSearchProvider(makeSearchProvider('exa', available, () => Promise.resolve(Object.freeze(searchResult('exa', {
+      sources: [{ url: 'https://1' }, { url: 'https://2' }, { url: 'https://3' }],
+    })))))
+
+    const result = await web.search({ query: 'q', provider: 'exa', maxResults: 2 })
+
+    expect(result).toEqual({
+      content: 'exa', sources: [{ url: 'https://1' }, { url: 'https://2' }], truncated: true, provider: 'exa',
+    })
+  })
+
+  it('names the explicitly requested provider and, without one, the configured default', async () => {
+    const { web } = await mountWeb({ searchProvider: 'perplexity' })
+    web.registerSearchProvider(makeSearchProvider('exa', available, () => Promise.resolve(searchResult('exa'))))
+    web.registerSearchProvider(makeSearchProvider('perplexity', available, () => Promise.resolve(searchResult('perplexity'))))
+
+    const explicit = await web.search({ query: 'q', provider: 'exa' })
+    const byDefault = await web.search({ query: 'q' })
+
+    expect(explicit.provider).toBe('exa')
+    expect(byDefault.provider).toBe('perplexity')
+  })
+
+  it('returns a new fetch result stamped with the serving provider', async () => {
+    const { web } = await mountWeb()
+    const served = Object.freeze(fetchResult('http'))
+    web.registerFetchProvider(makeFetchProvider('http', available, served))
+
+    const result = await web.fetch({ url: 'https://example.com', provider: 'http' })
+
+    expect(result).toEqual({
+      url: 'https://example.com', statusCode: 200, body: { kind: 'text', content: 'http' }, truncated: false, provider: 'http',
+    })
+    expect(result).not.toBe(served)
+    expect(Object.hasOwn(served, 'provider')).toBe(false)
+  })
+})
+
 describe('WebRuntime fetch capability', () => {
   it('resolves and runs the fetch provider independently of search', async () => {
     const { web } = await mountWeb()
