@@ -52,6 +52,12 @@ import {
   materializeSessionResultFilters,
 } from './filters.ts'
 import * as tracing from './tracing.ts'
+import type {
+  SessionUsageReadPage,
+  SessionUsageReadRequest,
+  SessionUsageSummaryPage,
+  SessionUsageSummaryRequest,
+} from './usage.ts'
 
 export type * from './types.ts'
 export { SessionSearchCursor } from './cursor.ts'
@@ -61,6 +67,20 @@ export {
   SESSION_QUERY_READ_WINDOW_MAX,
   SessionQueryError,
 } from './config.ts'
+export type * from './usage.ts'
+export {
+  EMPTY_USAGE_FOLD_STATE,
+  SESSION_QUERY_USAGE_DEFAULT_LIMIT,
+  SESSION_QUERY_USAGE_MAX_LIMIT,
+  SESSION_QUERY_USAGE_MAX_SESSIONS,
+  SESSION_QUERY_USAGE_SUMMARY_MAX_ROWS,
+  SessionUsageCursor,
+  createUsageFold,
+  decodeUsageCursor,
+  encodeUsageCursor,
+  normalizeUsageReadRequest,
+  normalizeUsageSummaryRequest,
+} from './usage.ts'
 export { extractSessionEventText } from './extraction.ts'
 export { isCompactionSummaryEvent, isCompactionSummaryType, readSessionCompactionRounds } from './compaction.ts'
 export {
@@ -151,6 +171,36 @@ export abstract class SessionQueryEngine extends Service {
     request: SessionEventSearchRequest,
     exec?: SessionSearchExecContext,
   ): Promise<SessionEventSearchPage>
+
+  /**
+   * Read the usage ledger after a cursor. Only a provider that keeps a ledger
+   * serves this read.
+   * @param _request - cursor, page size, and optional family or session scope.
+   * @param _exec - optional cancellation control.
+   * @returns the settled rows after the cursor, the sessions removed since it, and how many sessions still settle a request.
+   * @throws SessionQueryError `SESSION_QUERY_USAGE_UNAVAILABLE` when the provider keeps no ledger.
+   */
+  readUsage(
+    _request: SessionUsageReadRequest,
+    _exec?: SessionSearchExecContext,
+  ): Promise<SessionUsageReadPage> {
+    return Promise.reject(usageUnavailable())
+  }
+
+  /**
+   * Summarize one family of the usage ledger over a time window. Only a
+   * provider that keeps a ledger serves this read.
+   * @param _request - family, time bounds, bucket width, and group keys.
+   * @param _exec - optional cancellation control.
+   * @returns one row per group and the window totals.
+   * @throws SessionQueryError `SESSION_QUERY_USAGE_UNAVAILABLE` when the provider keeps no ledger.
+   */
+  summarizeUsage(
+    _request: SessionUsageSummaryRequest,
+    _exec?: SessionSearchExecContext,
+  ): Promise<SessionUsageSummaryPage> {
+    return Promise.reject(usageUnavailable())
+  }
 
   /**
    * List the complete logical corpus using live-preferred records.
@@ -485,6 +535,13 @@ export abstract class SessionQueryEngine extends Service {
     }
     return value
   }
+}
+
+function usageUnavailable(): SessionQueryError {
+  return new SessionQueryError(
+    'the usage ledger is unavailable: this deployment mounts no session-query provider that keeps one',
+    'SESSION_QUERY_USAGE_UNAVAILABLE',
+  )
 }
 
 export default SessionQueryEngine

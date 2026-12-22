@@ -87,6 +87,10 @@ const SAFE_SESSION_QUERY_FAILURES = {
     code: 'SESSION_QUERY_TOOL_FAILED',
     message: 'session query operation failed',
   },
+  SESSION_QUERY_USAGE_UNAVAILABLE: {
+    code: 'SESSION_QUERY_TOOL_FAILED',
+    message: 'session query operation failed',
+  },
 } satisfies Record<SessionQueryErrorCode, ModelSafeServiceFailure>
 
 function unauthorizedTarget(): HarnessError {

@@ -3,9 +3,12 @@
 import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { SessionEvent, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
-import type {
-  SessionEventSearchDocument,
-  SessionEventSurfaceClassifier,
+import {
+  EMPTY_USAGE_FOLD_STATE,
+  type SessionEventSearchDocument,
+  type SessionEventSurfaceClassifier,
+  type UsageFoldState,
+  type UsageRow,
 } from '@deepseek-ai/dsh-session-query'
 import type { SessionTitleSnapshot } from '@deepseek-ai/dsh-session-title'
 import { ngramFtsText, sanitizeFtsText } from './query.ts'
@@ -41,6 +44,12 @@ export interface SessionIndexRow {
   replacements: number
   complete: 0 | 1
   generation: number
+  /** JSON usage fold state the staged suffix ended with; empty before the first slice. */
+  usage_open_staged: string
+  /** JSON usage fold state the visible state ended with; empty while no state is visible. */
+  usage_open_visible: string
+  /** 1 when the visible state still waits for a model request to settle. */
+  usage_pending: 0 | 1
 }
 
 /** How one complete session is available to the connection that owns the index. */
@@ -49,6 +58,12 @@ export interface SessionFlag {
   live: 0 | 1
   persisted: 0 | 1
   lastSeq: number
+}
+
+/** The usage rows one slice or one pass settles, and the fold state it ends with. */
+export interface UsageSettlement {
+  rows: readonly UsageRow[]
+  state: UsageFoldState
 }
 
 /** One transaction's worth of new events and their documents. */
@@ -62,6 +77,7 @@ export interface IndexSlice {
   documents: readonly SessionEventSearchDocument[]
   stagedLastSeq: number
   stagedBoundary: string
+  usage: UsageSettlement
 }
 
 /** The complete state one indexing pass leaves a session in. */
@@ -78,6 +94,8 @@ export interface SessionFinalState {
   title: SessionTitleSnapshot | undefined
   /** Leave the stored title untouched; the indexed prefix still owns it. */
   retainTitle: boolean
+  /** The usage rows the pass end settles, and the state the next pass starts from. */
+  usage: UsageSettlement
 }
 
 /**
@@ -135,12 +153,17 @@ export function inTransaction<T>(db: DatabaseSync, run: () => T): T {
 }
 
 /**
- * Remove every indexed row of one session, including its session row and title.
+ * Remove every indexed row of one session, including its usage rows, session row, and title.
  * @param db - open derived index.
  * @param id - session to forget.
+ * @param deletedAt - when given, the session left the corpus: record its removal in the usage ledger.
  */
-export function deleteSessionIndex(db: DatabaseSync, id: SessionId): void {
+export function deleteSessionIndex(db: DatabaseSync, id: SessionId, deletedAt?: number): void {
   deleteDocumentRows(db, id, undefined)
+  db.prepare('DELETE FROM usage_rows WHERE session_id = ?').run(id)
+  if (deletedAt !== undefined) {
+    db.prepare("INSERT INTO usage_rows (family, session_id, seq, time) VALUES ('deleted', ?, -1, ?)").run(id, deletedAt)
+  }
   db.prepare('DELETE FROM titles WHERE session_id = ?').run(id)
   db.prepare('DELETE FROM title_rows WHERE session_id = ?').run(id)
   db.prepare('DELETE FROM sessions WHERE id = ?').run(id)
@@ -159,8 +182,12 @@ export function discardStagedRows(
   visible: Pick<SessionIndexRow, 'last_seq' | 'boundary'>,
 ): void {
   deleteDocumentRows(db, id, visible.last_seq)
-  db.prepare('UPDATE sessions SET staged_last_seq = ?, staged_boundary = ? WHERE id = ?')
-    .run(visible.last_seq, visible.boundary, id)
+  db.prepare('DELETE FROM usage_rows WHERE session_id = ? AND seq > ?').run(id, visible.last_seq)
+  db.prepare(`
+    UPDATE sessions
+    SET staged_last_seq = ?, staged_boundary = ?, usage_open_staged = usage_open_visible
+    WHERE id = ?
+  `).run(visible.last_seq, visible.boundary, id)
 }
 
 function deleteDocumentRows(db: DatabaseSync, id: SessionId, afterSeq: number | undefined): void {
@@ -202,15 +229,18 @@ export function stageSlice(db: DatabaseSync, slice: IndexSlice): void {
   }
   const insertActivity = db.prepare('INSERT INTO activity (session_id, seq, time) VALUES (?, ?, ?)')
   for (const event of slice.events) insertActivity.run(slice.header.id, event.seq, event.time)
+  insertUsageRows(db, slice.header.id, slice.usage.rows)
   db.prepare(`
     INSERT INTO sessions (
       id, version, created_at, cwd, parent_session, seed_length, delegation_depth, agent_preset,
-      origin, revision, fingerprint, last_seq, boundary, staged_last_seq, staged_boundary, replacements, complete, generation
+      origin, revision, fingerprint, last_seq, boundary, staged_last_seq, staged_boundary, replacements, complete, generation,
+      usage_open_staged
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, -1, '', ?, ?, ?, 0, 0)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, -1, '', ?, ?, ?, 0, 0, ?)
     ON CONFLICT(id) DO UPDATE SET
       staged_last_seq = excluded.staged_last_seq,
-      staged_boundary = excluded.staged_boundary
+      staged_boundary = excluded.staged_boundary,
+      usage_open_staged = excluded.usage_open_staged
   `).run(
     slice.header.id,
     ...headerBindings(slice.header),
@@ -220,7 +250,59 @@ export function stageSlice(db: DatabaseSync, slice: IndexSlice): void {
     slice.stagedLastSeq,
     slice.stagedBoundary,
     slice.replacements,
+    JSON.stringify(slice.usage.state),
   )
+}
+
+/**
+ * Append the usage rows one slice or pass end settled.
+ * @param db - open derived index.
+ * @param id - session the rows belong to.
+ * @param rows - settled usage rows.
+ */
+export function insertUsageRows(db: DatabaseSync, id: SessionId, rows: readonly UsageRow[]): void {
+  if (rows.length === 0) return
+  const insert = db.prepare(`
+    INSERT INTO usage_rows (
+      family, session_id, seq, time, turn, step, kind, provider, model,
+      input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, tool, vendor, requests, ok
+    )
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `)
+  for (const row of rows) {
+    const lead: (string | number | null)[] = [row.family, id, row.seq, row.time, row.turn, row.step]
+    const values: (string | number | null)[] = row.family === 'llm'
+      ? [...lead, row.kind, row.provider, row.model, row.inputTokens, row.outputTokens,
+        row.cacheReadTokens, row.cacheWriteTokens, row.reasoningTokens, null, null, null, null]
+      : [...lead, null, null, null, null, null, null, null, null, row.tool, row.vendor, row.requests, row.ok ? 1 : 0]
+    insert.run(...values)
+  }
+}
+
+/**
+ * Read back a stored usage fold state. Empty text, and text that is not a fold
+ * state, yield the empty one: the rows already written stay, and the next pass
+ * re-derives what it can instead of failing every read of a derived row nothing
+ * else writes.
+ * @param text - the stored JSON; empty for a session never folded.
+ * @returns the state the next pass starts from.
+ */
+export function parseUsageState(text: string): UsageFoldState {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    // Unreadable text reads as never folded.
+    return EMPTY_USAGE_FOLD_STATE
+  }
+  const state = value as Partial<UsageFoldState> | null
+  if (state === null
+    || (state.pendingChunk !== null && typeof state.pendingChunk !== 'object')
+    || !Array.isArray(state.openCalls)
+    || (state.route !== null && typeof state.route !== 'object')) {
+    return EMPTY_USAGE_FOLD_STATE
+  }
+  return state as UsageFoldState
 }
 
 /**
@@ -274,13 +356,19 @@ export function finalizeSession(db: DatabaseSync, state: SessionFinalState): voi
         .run(id, JSON.stringify(state.title))
     }
   }
+  const usageState = JSON.stringify(state.usage.state)
+  insertUsageRows(db, id, state.usage.rows)
   db.prepare(`
     INSERT INTO sessions (
       id, version, created_at, cwd, parent_session, seed_length, delegation_depth, agent_preset,
-      origin, revision, fingerprint, last_seq, boundary, staged_last_seq, staged_boundary, replacements, complete, generation
+      origin, revision, fingerprint, last_seq, boundary, staged_last_seq, staged_boundary, replacements, complete, generation,
+      usage_open_staged, usage_open_visible, usage_pending
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
+      usage_open_staged = excluded.usage_open_staged,
+      usage_open_visible = excluded.usage_open_visible,
+      usage_pending = excluded.usage_pending,
       version = excluded.version,
       created_at = excluded.created_at,
       cwd = excluded.cwd,
@@ -310,6 +398,9 @@ export function finalizeSession(db: DatabaseSync, state: SessionFinalState): voi
     state.boundary,
     state.replacements,
     state.generation,
+    usageState,
+    usageState,
+    state.usage.state.pendingChunk === null ? 0 : 1,
   )
 }
 

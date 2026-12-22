@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-`SessionQueryEngine` 是组合式抽象 `ctx.sessionQuery` 约定。它对实时 `ctx.sessions` 和可选的动态挂载 `ctx.sessionPersistence` 实现精确会话历史取回、关系跟踪和与提供方无关的过滤；具体后端实现当前标题/时间发现和两个内容全文方法。匹配 id 只产生一条记录：实时事件优先，而 `live` 和 `persisted` 会报告两种来源的可用性。如果不可变 header 存在冲突，则以 `SESSION_QUERY_SOURCE_CONFLICT` 失败。
+`SessionQueryEngine` 是组合式抽象 `ctx.sessionQuery` 约定。它对实时 `ctx.sessions` 和可选的动态挂载 `ctx.sessionPersistence` 实现精确会话历史取回、关系跟踪和与提供方无关的过滤；具体后端实现当前标题/时间发现和两个内容全文方法，并可以维护用量账本。匹配 id 只产生一条记录：实时事件优先，而 `live` 和 `persisted` 会报告两种来源的可用性。如果不可变 header 存在冲突，则以 `SESSION_QUERY_SOURCE_CONFLICT` 失败。
 
 ## 读取
 
@@ -38,9 +38,18 @@
 
 该包没有提供方协调器、回退实现或独立具体插件。具体服务后端继承已实现的读取、过滤和跟踪，同时负责发现/搜索观察、对账、排名、游标世代和查询执行；第一个实现是 [`@deepseek-ai/dsh-session-query-sqlite`](../session-query-sqlite/README.md)。
 
-`SessionQueryError.code` 是一个封闭联合，覆盖请求验证、缺失目标、格式错误的表层、来源冲突、持久化/索引失败、取消，以及无效或陈旧游标；精确字面值在 [`src/config.ts`](src/config.ts) 中定义。
+`SessionQueryError.code` 是一个封闭联合，覆盖请求验证、缺失目标、格式错误的表层、来源冲突、持久化/索引失败、取消、无效或陈旧游标，以及未提供用量账本的部署；精确字面值在 [`src/config.ts`](src/config.ts) 中定义。
 
 `listEvents()`、`readSurface()` 和 `traceEvent()` 执行同一个单遍 `dsh-session` 表层 fold。只有当事件 seq 从零开始且连续、表层标记符合事件类型的适用性要求、源事件数组非空且无重复、引用指向较早事件，且每个位置替换都命名并引用它移除的每个表层节点时，加载的日志才有效；任何违规都以 `SESSION_QUERY_INVALID_SURFACE` 失败。
+
+<a id="usage-ledger"></a>
+## 用量账本
+
+`readUsage(request, exec?)` 与 `summarizeUsage(request, exec?)` 读取用量账本：会话日志记录的每一次计量请求对应一行不可变记录，以 `(sessionId, seq)` 为键。基类服务不维护账本，两次读取都以 `SESSION_QUERY_USAGE_UNAVAILABLE` 失败；维护账本的提供方在把账本对齐到语料后才应答。一行记录说明某个会话在何时、经由哪个提供方或厂商消耗了什么。账本里没有任何定价：那是调用方的事。
+
+`createUsageFold(header, state)` 是所有提供方共用的纯逐会话折叠。`llm` 行来自报告了用量的 `assistant/message`；来自某一步在没有报告用量的消息情况下关闭时的 `assistant/chunk` 用量，其路由取自最近的 `request/header`；以及 `compaction/summary` 和由提供方写出的 `session/title` 的用量。适配器对每次请求至多报告一个 usage 块，因此同一步出现第二个块就是一次重试，较早的那个成为独立的一行。`vendor` 行来自 `tool/result` 或 `tool/code-dispatch` 携带的 `usage`，工具名取自其 `tool/call`。fork 从父会话复制来的事件（`seq` 小于 `header.seedLength`）不结算任何记录。`push(event)` 返回该事件结算的行，`finish(final)` 在日志末尾为终态时结算未决的 usage 块，`state()` 是该会话下一次扫描的起点状态。
+
+一页读取结果按账本顺序携带游标之后的行、自游标以来被移除的会话（`deletions`），以及 `pendingSessions`，即尚有在途请求未结算的会话数。`SessionUsageCursor` 是不透明的，指明账本身份与已读到的最后一行；若游标属于一个已被重建的账本，则从第一行重新开始并置 `restarted: true`，以 `(sessionId, seq)` 为键保存记录的读取方可以无重复地吸收。汇总按请求的分组键返回一行——`llm` 可按 `bucket`、`session`、`provider`、`model`、`kind`，`vendor` 可按 `bucket`、`session`、`tool`、`vendor`、`ok`——外加时间窗总量；`bucket` 需要指定 UTC 的 `hour` 或 `day` 宽度。格式错误的游标、页大小或范围分别以 `SESSION_QUERY_INVALID_CURSOR`、`SESSION_QUERY_INVALID_LIMIT` 或 `SESSION_QUERY_INVALID_FILTER` 失败。
 
 ## 配置
 
@@ -61,3 +70,5 @@
 
 - **无调用方授权**：这是上下文范围内的可信基础设施；未来的模型工具或 UI 必须限制调用方可检查的会话。
 - **无提供方无关的运行时队列细节**：状态只暴露 live/persisted/running 和最终 seq；Host 自有的 job、interaction 与队列投影仍在此 seam 之外。
+- **失败的工具调用不产生记录**：`vendor` 行只为成功的调用存在，因此被取消或失败的 `web_search` 扇出会少报其提供方已经服务的请求。
+- **失败的标题请求不记录用量**：标题用量只随产生标题的那次请求的 `session/title` 事件落盘。

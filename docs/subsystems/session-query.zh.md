@@ -408,6 +408,159 @@ interface SessionEventTraceObservation extends SessionEventTrace {
 }
 ```
 
+## 用量账本
+
+`readUsage` 与 `summarizeUsage` 读取提供方的用量账本：会话日志记录的每一次计量请求对应一行不可变记录，按账本顺序返回，与事件时间无关。[`createUsageFold`](../../packages/session-query/session-query/README.md#usage-ledger) 把事件结算成行，[SQLite 提供方](../../packages/session-query/session-query-sqlite/README.md#usage-ledger) 把行保存在其派生索引中并应答这两种读取。一行记录说明某个会话在何时、经由哪个提供方或厂商消耗了什么；账本里没有任何定价。
+
+`llm` 行来自 `assistant/message` 的用量、某一步在没有报告用量的消息情况下关闭时的 `assistant/chunk` 用量，以及 `compaction/summary` 和由提供方写出的 `session/title` 的用量。`vendor` 行来自 `tool/result` 或 `tool/code-dispatch` 携带的 `usage`。fork 从父会话复制来的事件不结算任何记录；运行中会话的在途请求在结算前不进账本，因此 `pendingSessions` 告诉读取方何时再来。
+
+```ts type-equiv
+/** One model request a session log records. `seq` is the event that settled it, so `(sessionId, seq)` identifies the row. */
+interface UsageLlmRow extends UsageTokens {
+  readonly family: 'llm'
+  readonly sessionId: SessionId
+  readonly seq: number
+  /** Wall-clock time (epoch ms) of the settling event. */
+  readonly time: number
+  /** Turn the request ran in; `null` for a compaction summary or a title request. */
+  readonly turn: number | null
+  /** Step the request ran in; `null` for a compaction summary or a title request. */
+  readonly step: number | null
+  readonly kind: UsageLlmKind
+  /** Provider route that served the request; empty when the log recorded none. */
+  readonly provider: string
+  /** Model that served the request; empty when the log recorded none. */
+  readonly model: string
+}
+```
+
+
+```ts type-equiv
+/** One tool call's report of the external service requests it consumed. */
+interface UsageVendorRow {
+  readonly family: 'vendor'
+  readonly sessionId: SessionId
+  /** Seq of the `tool/result` or `tool/code-dispatch` event that reported the requests. */
+  readonly seq: number
+  readonly time: number
+  /** Turn and step the call ran in; `null` for a `run_code` sub-call, whose event records neither. */
+  readonly turn: number | null
+  readonly step: number | null
+  /** Tool name; empty when its call event was not part of the indexed log. */
+  readonly tool: string
+  /** Id of the external service that served the requests. */
+  readonly vendor: string
+  /** How many requests that service served. */
+  readonly requests: number
+  /** Whether the call succeeded; a report normally exists only for a successful call. */
+  readonly ok: boolean
+}
+```
+
+
+```ts type-equiv
+/** A session whose ledger rows were removed with it. */
+interface UsageDeletion {
+  readonly sessionId: SessionId
+  /** When the session's rows were removed (epoch ms). */
+  readonly deletedAt: number
+}
+```
+
+
+```ts type-equiv
+/** A ledger read: rows after a cursor, optionally narrowed. */
+interface SessionUsageReadRequest {
+  /** Continuation of an earlier read; absent starts at the first row. */
+  after?: SessionUsageCursor
+  /** Rows per page; at most {@link SESSION_QUERY_USAGE_MAX_LIMIT}, default {@link SESSION_QUERY_USAGE_DEFAULT_LIMIT}. */
+  limit?: number
+  /** Read one family only; absent reads both. */
+  family?: UsageFamily
+  /** Read these sessions only; at most {@link SESSION_QUERY_USAGE_MAX_SESSIONS}. */
+  sessionIds?: readonly SessionId[]
+}
+```
+
+
+```ts type-equiv
+/** One page of the ledger. */
+interface SessionUsageReadPage {
+  readonly rows: readonly UsageRow[]
+  readonly deletions: readonly UsageDeletion[]
+  /** Sessions with an unsettled model request; their rows land on a later read. */
+  readonly pendingSessions: number
+  /** Continuation; absent when the ledger holds no further row. */
+  readonly nextCursor?: SessionUsageCursor
+  /** The cursor named a ledger that no longer exists, so this page started at the first row. */
+  readonly restarted?: true
+}
+```
+
+
+```ts type-equiv
+/** One `llm` group: the requested keys, then its totals. */
+type UsageLlmSummaryRow = UsageLlmTotals & {
+  readonly bucket?: string
+  readonly sessionId?: SessionId
+  readonly provider?: string
+  readonly model?: string
+  readonly kind?: UsageLlmKind
+}
+
+```
+
+
+```ts type-equiv
+/** One `vendor` group: the requested keys, then its totals. */
+type UsageVendorSummaryRow = UsageVendorTotals & {
+  readonly bucket?: string
+  readonly sessionId?: SessionId
+  readonly tool?: string
+  readonly vendor?: string
+  readonly ok?: boolean
+}
+
+```
+
+
+```ts type-equiv
+/** The summary of one family. */
+type SessionUsageSummary =
+  | { readonly family: 'llm'; readonly rows: readonly UsageLlmSummaryRow[]; readonly totals: UsageLlmTotals }
+  | { readonly family: 'vendor'; readonly rows: readonly UsageVendorSummaryRow[]; readonly totals: UsageVendorTotals }
+
+```
+
+
+```ts type-equiv
+/** A time-windowed summary of one family. */
+interface SessionUsageSummaryRequest {
+  readonly family: UsageFamily
+  /** Inclusive lower bound of the settling event's time (epoch ms). */
+  readonly from?: number
+  /** Exclusive upper bound of the settling event's time (epoch ms). */
+  readonly to?: number
+  readonly bucket?: UsageBucket
+  /** Group keys, in row order; empty returns totals only. */
+  readonly by?: readonly UsageDimension[]
+  /** Summarize these sessions only; at most {@link SESSION_QUERY_USAGE_MAX_SESSIONS}. */
+  readonly sessionIds?: readonly SessionId[]
+}
+```
+
+
+```ts type-equiv
+/** The summary page of one request: one family's groups and totals, and how many sessions still settle a request. */
+type SessionUsageSummaryPage = SessionUsageSummary & {
+  readonly pendingSessions: number
+}
+
+```
+
+
+来源：[`packages/session-query/session-query/src/usage.ts`](../../packages/session-query/session-query/src/usage.ts)
+
 ## 错误
 
 封闭的 code 联合类型区分请求校验、目标缺失、surface 日志格式错误、可选后端故障、部署关闭搜索与矛盾的源元数据。
@@ -432,6 +585,8 @@ type SessionQueryErrorCode =
   | 'SESSION_QUERY_SESSION_NOT_FOUND'
   | 'SESSION_QUERY_STALE_CURSOR'
   | 'SESSION_QUERY_SOURCE_CONFLICT'
+  | 'SESSION_QUERY_USAGE_UNAVAILABLE'
+
 ```
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
@@ -505,6 +660,26 @@ abstract findSessions( request: SessionFindRequest, exec?: SessionSearchExecCont
  * @returns matching event hits and their target header from one indexed generation.
  */
 abstract searchEvents( request: SessionEventSearchRequest, exec?: SessionSearchExecContext, ): Promise<SessionEventSearchPage>
+
+/**
+ * Read the usage ledger after a cursor. Only a provider that keeps a ledger
+ * serves this read.
+ * @param _request - cursor, page size, and optional family or session scope.
+ * @param _exec - optional cancellation control.
+ * @returns the settled rows after the cursor, the sessions removed since it, and how many sessions still settle a request.
+ * @throws SessionQueryError `SESSION_QUERY_USAGE_UNAVAILABLE` when the provider keeps no ledger.
+ */
+readUsage( _request: SessionUsageReadRequest, _exec?: SessionSearchExecContext, ): Promise<SessionUsageReadPage>
+
+/**
+ * Summarize one family of the usage ledger over a time window. Only a
+ * provider that keeps a ledger serves this read.
+ * @param _request - family, time bounds, bucket width, and group keys.
+ * @param _exec - optional cancellation control.
+ * @returns one row per group and the window totals.
+ * @throws SessionQueryError `SESSION_QUERY_USAGE_UNAVAILABLE` when the provider keeps no ledger.
+ */
+summarizeUsage( _request: SessionUsageSummaryRequest, _exec?: SessionSearchExecContext, ): Promise<SessionUsageSummaryPage>
 
 /**
  * List the complete logical corpus using live-preferred records.
@@ -643,5 +818,5 @@ async readEvent(request: SessionEventReadRequest, signal?: AbortSignal): Promise
 
 Types: [SessionId](core.md) · [SessionTitleSnapshot](session-title.md)
 
-Source: [`packages/session-query/session-query/src/index.ts:96`](../../packages/session-query/session-query/src/index.ts)
+Source: [`packages/session-query/session-query/src/index.ts:116`](../../packages/session-query/session-query/src/index.ts)
 <!-- END GENERATED cordis-surface -->

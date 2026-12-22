@@ -1,11 +1,12 @@
 /** SQLite schema for the disposable session full-text read model. */
 
+import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { mkdir, open } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 
 /** Current derived-index schema version. Incompatible versions reset in place. */
-export const SESSION_QUERY_SQLITE_SCHEMA_VERSION = 13
+export const SESSION_QUERY_SQLITE_SCHEMA_VERSION = 14
 
 /** SQLite application id protecting unrelated databases from derived resets. */
 export const SESSION_QUERY_SQLITE_APPLICATION_ID = 0x44534851
@@ -28,6 +29,7 @@ export type JournalMode = 'wal' | 'delete' | 'truncate' | 'persist'
  */
 const DERIVED_USER_TABLES = new Set([
   'search_state',
+  'usage_rows',
   'sessions',
   'docs',
   'docs_data',
@@ -98,7 +100,7 @@ async function createDatabaseFile(path: string): Promise<void> {
  * the operating system releases the lock when an owner exits.
  * @param path - dedicated derived-index path or `:memory:`; missing filesystem paths are created owner-only.
  * @param journalMode - validated SQLite journal mode.
- * @returns initialized database handle owned by the search service.
+ * @returns initialized database handle owned by the query service.
  * @throws SessionQueryIndexLockedError when another connection owns the index.
  */
 export async function openSearchDatabase(path: string, journalMode: JournalMode): Promise<DatabaseSync> {
@@ -176,10 +178,14 @@ function ensurePersistentSchema(db: DatabaseSync): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS search_state (
       singleton         INTEGER PRIMARY KEY CHECK (singleton = 1),
-      global_generation INTEGER NOT NULL
+      global_generation INTEGER NOT NULL,
+      usage_epoch       TEXT NOT NULL
     ) STRICT
   `)
-  db.exec('INSERT OR IGNORE INTO search_state (singleton, global_generation) VALUES (1, 0)')
+  // A fresh ledger gets a fresh identity: a cursor minted against the previous
+  // one names a ledger that no longer exists.
+  db.prepare('INSERT OR IGNORE INTO search_state (singleton, global_generation, usage_epoch) VALUES (1, 0, ?)')
+    .run(randomUUID())
   // One row per logical session. `last_seq` and `boundary` describe the
   // visible indexed state; `staged_*` the rows physically present while a
   // longer index pass is still in progress. `complete` is 1 only when the
@@ -203,7 +209,10 @@ function ensurePersistentSchema(db: DatabaseSync): void {
       staged_boundary  TEXT NOT NULL,
       replacements     INTEGER NOT NULL,
       complete         INTEGER NOT NULL CHECK (complete IN (0, 1)),
-      generation       INTEGER NOT NULL
+      generation       INTEGER NOT NULL,
+      usage_open_staged  TEXT NOT NULL DEFAULT '',
+      usage_open_visible TEXT NOT NULL DEFAULT '',
+      usage_pending      INTEGER NOT NULL DEFAULT 0 CHECK (usage_pending IN (0, 1))
     ) STRICT
   `)
   // The inverted index holds only the folded text; every mutable or filtered
@@ -255,6 +264,34 @@ function ensurePersistentSchema(db: DatabaseSync): void {
       snapshot   TEXT NOT NULL
     ) STRICT
   `)
+  // The usage ledger: one immutable row per metered request, plus one
+  // `deleted` row per session whose rows were removed with it. `id` is the
+  // ledger position a reader's cursor names.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS usage_rows (
+      id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+      family             TEXT NOT NULL CHECK (family IN ('llm', 'vendor', 'deleted')),
+      session_id         TEXT NOT NULL,
+      seq                INTEGER NOT NULL,
+      time               INTEGER NOT NULL,
+      turn               INTEGER,
+      step               INTEGER,
+      kind               TEXT,
+      provider           TEXT,
+      model              TEXT,
+      input_tokens       INTEGER,
+      output_tokens      INTEGER,
+      cache_read_tokens  INTEGER,
+      cache_write_tokens INTEGER,
+      reasoning_tokens   INTEGER,
+      tool               TEXT,
+      vendor             TEXT,
+      requests           INTEGER,
+      ok                 INTEGER
+    ) STRICT
+  `)
+  db.exec('CREATE INDEX IF NOT EXISTS usage_rows_time_idx ON usage_rows (time, id)')
+  db.exec('CREATE INDEX IF NOT EXISTS usage_rows_session_idx ON usage_rows (session_id, id)')
   db.exec(`PRAGMA user_version = ${SESSION_QUERY_SQLITE_SCHEMA_VERSION}`)
 }
 
@@ -280,6 +317,12 @@ function ensureTemporarySchema(db: DatabaseSync): void {
   `)
   db.exec(`
     CREATE VIRTUAL TABLE IF NOT EXISTS temp.query_tokens_vocab USING fts5vocab(query_tokens, 'row')
+  `)
+  // The session scope of the usage read in flight.
+  db.exec(`
+    CREATE TEMP TABLE IF NOT EXISTS usage_scope (
+      session_id TEXT PRIMARY KEY
+    ) STRICT
   `)
 }
 

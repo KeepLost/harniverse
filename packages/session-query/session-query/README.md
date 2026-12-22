@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-`SessionQueryEngine` is the combined abstract `ctx.sessionQuery` contract. It implements exact session-history retrieval, relationship tracing, and provider-independent filtering over live `ctx.sessions` plus optional dynamically mounted `ctx.sessionPersistence`; concrete backends implement current-title/time discovery and two content full-text methods. Matching ids produce one record: live events win, while `live` and `persisted` report both source availabilities. Conflicting immutable headers fail with `SESSION_QUERY_SOURCE_CONFLICT`.
+`SessionQueryEngine` is the combined abstract `ctx.sessionQuery` contract. It implements exact session-history retrieval, relationship tracing, and provider-independent filtering over live `ctx.sessions` plus optional dynamically mounted `ctx.sessionPersistence`; concrete backends implement current-title/time discovery and two content full-text methods, and may keep a usage ledger. Matching ids produce one record: live events win, while `live` and `persisted` report both source availabilities. Conflicting immutable headers fail with `SESSION_QUERY_SOURCE_CONFLICT`.
 
 ## Reads
 
@@ -37,9 +37,18 @@ The text clause is deliberately independent of FTS providers: caller text is esc
 
 The package has no provider coordinator, fallback implementation, or standalone concrete plugin. A concrete service backend inherits the implemented reads, filters, and traces while owning discovery/search observation, reconciliation, ranking, cursor generations, and query execution; the first implementation is [`@deepseek-ai/dsh-session-query-sqlite`](../session-query-sqlite/README.md).
 
-`SessionQueryError.code` is a closed union covering request validation, missing targets, malformed surfaces, source conflicts, persistence/index failures, cancellation, and invalid or stale cursors; the exact literals are defined in [`src/config.ts`](src/config.ts).
+`SessionQueryError.code` is a closed union covering request validation, missing targets, malformed surfaces, source conflicts, persistence/index failures, cancellation, invalid or stale cursors, and a deployment without a usage ledger; the exact literals are defined in [`src/config.ts`](src/config.ts).
 
 `listEvents()`, `readSurface()`, and `traceEvent()` run the same one-pass `dsh-session` surface fold. A loaded log is valid only when event seqs are zero-based and contiguous, surface markers obey event-type eligibility, source-event arrays are nonempty and duplicate-free, references name earlier events, and each positional replacement names and cites every surface node it removes; every violation fails with `SESSION_QUERY_INVALID_SURFACE`.
+
+<a id="usage-ledger"></a>
+## Usage ledger
+
+`readUsage(request, exec?)` and `summarizeUsage(request, exec?)` read the usage ledger: one immutable row per metered request a session log records, keyed by `(sessionId, seq)`. The base service keeps no ledger and fails both reads with `SESSION_QUERY_USAGE_UNAVAILABLE`; a provider that keeps one serves them after bringing the ledger up to the corpus. A row states what a session consumed, when, and through which provider or vendor. Nothing in the ledger prices a request: that is the caller's business.
+
+`createUsageFold(header, state)` is the pure per-session fold every provider shares. An `llm` row comes from an `assistant/message` that reports usage; from a step's `assistant/chunk` usage when the step closes without a message reporting usage, on the route the latest `request/header` named; and from `compaction/summary` and provider-written `session/title` usage. Adapters report at most one usage chunk per request, so a second chunk for one step is a retried attempt and the earlier one becomes a row of its own. A `vendor` row comes from the `usage` a `tool/result` or `tool/code-dispatch` carries, under the tool its `tool/call` named. Events a fork copied from its parent (`seq` below `header.seedLength`) settle nothing. `push(event)` returns the rows one event settles, `finish(final)` settles an open usage chunk when the log end is final, and `state()` is what the next pass of that session resumes from.
+
+A read page carries the rows after its cursor in ledger order, the sessions removed since it as `deletions`, and `pendingSessions`, the sessions whose in-flight request has not settled. A `SessionUsageCursor` is opaque and names the ledger and the last row read; a cursor of a ledger that was rebuilt restarts at the first row with `restarted: true`, which a reader that keys its records on `(sessionId, seq)` absorbs without duplicating one. A summary returns one row per requested group key — `bucket`, `session`, `provider`, `model`, and `kind` for `llm`; `bucket`, `session`, `tool`, `vendor`, and `ok` for `vendor` — plus the window totals; `bucket` requires a UTC `hour` or `day` width. A malformed cursor, page size, or scope fails with `SESSION_QUERY_INVALID_CURSOR`, `SESSION_QUERY_INVALID_LIMIT`, or `SESSION_QUERY_INVALID_FILTER`.
 
 ## Configuration
 
@@ -60,3 +69,5 @@ None; this package neither assembles nor sends a provider request.
 
 - **No caller authorization** — this is trusted context-wide infrastructure; a future model tool or UI must constrain which sessions its caller may inspect.
 - **No provider-independent runtime queue detail** — status deliberately exposes only live/persisted/running and final seq; Host-owned jobs, interactions, and queue projections remain outside this seam.
+- **A failed tool call reports nothing** — a `vendor` row exists only for a call that succeeded, so a cancelled or failed `web_search` fan-out under-reports the requests its provider already served.
+- **A failed title request records no usage** — title usage rides the `session/title` event of the request that produced a title.

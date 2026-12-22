@@ -23,9 +23,14 @@ import SessionQueryEngine, {
   SESSION_QUERY_READ_WINDOW_MAX,
   SessionQueryError,
   SessionSearchCursor,
+  EMPTY_USAGE_FOLD_STATE,
   assertSessionHeadersCompatible,
   buildSessionEventSearchDocumentsFrom,
   classifySessionEventSurface,
+  createUsageFold,
+  encodeUsageCursor,
+  normalizeUsageReadRequest,
+  normalizeUsageSummaryRequest,
 } from '@deepseek-ai/dsh-session-query'
 import type {
   Config as SessionQueryConfig,
@@ -42,6 +47,10 @@ import type {
   SessionSearchPage,
   SessionSearchRequest,
   SessionTitleObservationResult,
+  SessionUsageReadPage,
+  SessionUsageReadRequest,
+  SessionUsageSummaryPage,
+  SessionUsageSummaryRequest,
 } from '@deepseek-ai/dsh-session-query'
 import {
   INDEX_SLICE_EVENTS,
@@ -51,6 +60,7 @@ import {
   finalizeSession,
   inTransaction,
   listSessionIndexRows,
+  parseUsageState,
   readIndexedTitles,
   readSessionIndexRow,
   relabelSessionRows,
@@ -59,6 +69,7 @@ import {
   type SessionFlag,
   type SessionIndexRow,
 } from './indexing.ts'
+import { countPendingUsageSessions, readUsageSlice, summarizeUsage } from './usage-query.ts'
 import {
   SessionQueryIndexLockedError,
   openSearchDatabase,
@@ -129,10 +140,12 @@ export interface Config extends SessionQueryConfig {
   path: string
   /**
    * Open the SQLite module and handle at service activation or the first
-   * indexed discovery/search, or `never` to disable them: inherited exact
-   * reads, filters, and traces stay available, while `findSessions`,
-   * `searchSessions`, and `searchEvents` fail with `SESSION_QUERY_SEARCH_DISABLED` and SQLite is
-   * never imported or opened. Defaults to `startup`.
+   * indexed discovery, search, or usage read, or `never` to disable them:
+   * inherited exact reads, filters, and traces stay available, while
+   * `findSessions`, `searchSessions`, and `searchEvents` fail with
+   * `SESSION_QUERY_SEARCH_DISABLED`, the usage reads fail with
+   * `SESSION_QUERY_USAGE_UNAVAILABLE`, and SQLite is never imported or opened.
+   * Defaults to `startup`.
    */
   openAt?: OpenAt
   /** SQLite journal mode. Defaults to `wal`. */
@@ -271,6 +284,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
   private readonly _validatedBindings = new Map<SessionId, symbol>()
   private _persistenceEpoch = 0
   private _globalGeneration = 0
+  private _usageEpoch = ''
   private _tail: Promise<void> = Promise.resolve()
   private _closed = false
   private _closePromise: Promise<void> | undefined
@@ -392,14 +406,65 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
   }
 
   /**
-   * Fold titles from the index for the sessions it can vouch for, and from the
-   * corpus for everything else.
+   * Read the usage ledger after a cursor, after bringing it up to the corpus.
    *
-   * An indexed title is current while a live session still matches its indexed
-   * fingerprint, or while a cold session's stored revision still matches its
-   * indexed one. Without an open index nothing is read from it, so `openAt`
-   * keeps deferring SQLite to the first indexed search.
+   * Rows are immutable and keyed by `(sessionId, seq)`. A cursor of a ledger
+   * that was rebuilt restarts at the first row, so a reader that keys its
+   * records re-reads idempotently; sessions removed since the cursor are
+   * reported as deletions.
    */
+  override async readUsage(
+    request: SessionUsageReadRequest,
+    exec?: SessionSearchExecContext,
+  ): Promise<SessionUsageReadPage> {
+    this._assertUsageEnabled()
+    const normalized = normalizeUsageReadRequest(request)
+    const signal = exec?.signal
+    return this._serialized(signal, async () => {
+      await this._ensureReady(signal)
+      await this._reconcile(signal)
+      assertNotAborted(signal)
+      const db = this._requireDb()
+      const slice = readUsageSlice(db, normalized, this._usageEpoch)
+      return {
+        rows: slice.rows,
+        deletions: slice.deletions,
+        pendingSessions: countPendingUsageSessions(db),
+        ...slice.next === undefined ? {} : { nextCursor: encodeUsageCursor(slice.next) },
+        ...slice.restarted ? { restarted: true as const } : {},
+      }
+    })
+  }
+
+  /** Summarize one family of the usage ledger over a time window, after bringing it up to the corpus. */
+  override async summarizeUsage(
+    request: SessionUsageSummaryRequest,
+    exec?: SessionSearchExecContext,
+  ): Promise<SessionUsageSummaryPage> {
+    this._assertUsageEnabled()
+    const normalized = normalizeUsageSummaryRequest(request)
+    const signal = exec?.signal
+    return this._serialized(signal, async () => {
+      await this._ensureReady(signal)
+      await this._reconcile(signal)
+      assertNotAborted(signal)
+      const db = this._requireDb()
+      return summarizeUsage(db, normalized, countPendingUsageSessions(db))
+    })
+  }
+
+  /**
+   * Refuse the usage reads under `openAt: 'never'` before any request
+   * normalization or SQLite work, on the same terms as indexed search.
+   */
+  private _assertUsageEnabled(): void {
+    if (this.config.openAt !== 'never') return
+    throw new SessionQueryError(
+      'the usage ledger is unavailable: this deployment configures the session-query index with openAt "never"',
+      'SESSION_QUERY_USAGE_UNAVAILABLE',
+    )
+  }
+
   /**
    * Fold titles from the index for the sessions it can vouch for, and from the
    * corpus for everything else.
@@ -497,9 +562,10 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
       )
     }
     const state = db.prepare(
-      'SELECT global_generation FROM search_state WHERE singleton = 1',
-    ).get() as { global_generation: number }
+      'SELECT global_generation, usage_epoch FROM search_state WHERE singleton = 1',
+    ).get() as { global_generation: number; usage_epoch: string }
     this._globalGeneration = state.global_generation
+    this._usageEpoch = state.usage_epoch
   }
 
   /**
@@ -685,8 +751,9 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     const rows = listSessionIndexRows(db)
     const obsolete = rows.filter(row => !retained(row))
     if (obsolete.length > 0) {
+      const deletedAt = Date.now()
       inTransaction(db, () => {
-        for (const row of obsolete) deleteSessionIndex(db, row.id)
+        for (const row of obsolete) deleteSessionIndex(db, row.id, deletedAt)
         if (obsolete.some(row => row.complete === 1)) this._bumpGeneration(db)
       })
       for (const row of obsolete) this._validatedBindings.delete(row.id)
@@ -795,6 +862,12 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
       retainTitle = row !== undefined && title === undefined
     }
 
+    // The usage fold resumes from the state the rows this pass extends ended
+    // with: the staged state of an extension, the visible state of a pass that
+    // discards a stale suffix, and nothing for a pass over the whole log.
+    const usage = createUsageFold(source.header, startSeq === 0 || row === undefined
+      ? EMPTY_USAGE_FOLD_STATE
+      : parseUsageState(discardFrom === undefined ? row.usage_open_staged : row.usage_open_visible))
     let applied = false
     let relabeled = 0
     const prepare = (): void => {
@@ -828,6 +901,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
           documents: buildSessionEventSearchDocumentsFrom(source.header.id, events, 0, classifySuffix),
           stagedLastSeq: last.seq,
           stagedBoundary: boundaryOf(last),
+          usage: { rows: events.flatMap(event => usage.push(event)), state: usage.state() },
         })
       })
     }
@@ -854,8 +928,20 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
         generation,
         retainTitle,
         title,
+        // An open step of a cold or idle session never continues, so the log
+        // end settles it; a running session settles it with its next events.
+        usage: {
+          rows: usage.finish(source.kind === 'persisted' || !this._isRunning(source.header.id)),
+          state: usage.state(),
+        },
       })
     })
+  }
+
+  /** Whether a live session's agent is mid-turn. */
+  private _isRunning(sessionId: SessionId): boolean {
+    const agents = this.ctx.get('agents') as { get(id: SessionId): { status: string } | undefined } | undefined
+    return agents?.get(sessionId)?.status === 'running'
   }
 
   /** Whether the source still starts with the event a previous pass last indexed. */
