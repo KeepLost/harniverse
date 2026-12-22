@@ -1,4 +1,4 @@
-import { Context } from '@deepseek-ai/cordis'
+import { Context, type Fiber } from '@deepseek-ai/cordis'
 import { CallId, createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SESSION_FORMAT_VERSION, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionEventMap, SessionHeader, SessionId as SessionIdType } from '@deepseek-ai/dsh-session'
@@ -299,16 +299,21 @@ describe('SQLite usage ledger reads', () => {
 
   it('stores the ledger in the derived index under the current schema', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'dsh-usage-'))
+    const path = join(directory, 'index.db')
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const engine: Fiber = await ctx.plugin(SqliteSessionQueryEngine, { path })
     try {
-      const path = join(directory, 'index.db')
-      const ctx = await context({ path })
       ctx.sessions.create(SessionId('a'), { seed: new Log().user('hi').turn(1).step(1, 1, 'deepseek', 'chat', T0).endTurn(1).events })
       await ctx.sessionQuery.readUsage({})
-      // The engine owns the file exclusively; read it through the open handle.
-      const db = (ctx.sessionQuery as unknown as { _db: DatabaseSync })._db
+      // The engine owns the file exclusively while it lives, so it is read after its disposal.
+      await engine.dispose()
+      const db = new DatabaseSync(path)
       expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(SESSION_QUERY_SQLITE_SCHEMA_VERSION)
       expect(db.prepare('SELECT family, seq FROM usage_rows ORDER BY id').all()).toEqual([{ family: 'llm', seq: 4 }])
+      db.close()
     } finally {
+      await engine.dispose()
       await rm(directory, { recursive: true, force: true })
     }
   })
