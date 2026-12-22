@@ -413,6 +413,7 @@ describe('input validation and translation', () => {
     expect(result.isError).toBe(false)
     expect(FakeQuery.findRequests).toEqual([{
       title: 'Current title',
+      limit: 100,
       sessionFilters: [
         {
           kind: 'created-at',
@@ -793,6 +794,7 @@ describe('input validation and translation', () => {
     expect(FakeQuery.sessionRequests).toHaveLength(1)
     expect(FakeQuery.sessionRequests[0]).toEqual({
       query: 'alpha beta',
+      limit: 100,
       sessionFilters: [
         { kind: 'id', values: ['a', 'b'] },
         {
@@ -1671,7 +1673,7 @@ describe('search paging, prior-history bounds, titles, and cancellation', () => 
     const result = await mounted.call('session_search', { query: 'needle' })
     const output = text(result)
     expect(FakeQuery.sessionRequests).toHaveLength(3)
-    expect(FakeQuery.sessionRequests.every(request => request.limit === undefined)).toBe(true)
+    expect(FakeQuery.sessionRequests.every(request => request.limit === 2)).toBe(true)
     expect(FakeQuery.sessionRequests.map(request => request.cursor)).toEqual([undefined, c1, c2])
     expect(output).toContain('Session a — Alpha')
     expect(output).toContain('Session unauthorized')
@@ -1699,6 +1701,55 @@ describe('search paging, prior-history bounds, titles, and cancellation', () => 
     expect(FakeQuery.sessionRequests.map(request => request.cursor)).toEqual([undefined, cursor])
     expect(output).toContain('Session authorized')
     expect(output).toContain('Result cap reached')
+  })
+
+  it('halves the requested page until the provider accepts it and keeps that size', async () => {
+    const mounted = await mount({ maxSearchResults: 5 })
+    const cursor = SessionSearchCursor('narrow-page')
+    FakeQuery.sessionSearch = (request) => {
+      if ((request.limit ?? 0) > 2) {
+        return Promise.reject(new SessionQueryError(
+          'session-search limit must be an integer between 1 and 2',
+          'SESSION_QUERY_INVALID_LIMIT',
+        ))
+      }
+      return Promise.resolve(request.cursor === undefined
+        ? { items: [sessionHit('a', '/work')], nextCursor: cursor }
+        : { items: [sessionHit('b', '/work')] })
+    }
+
+    const output = text(await mounted.call('session_search', { query: 'needle' }))
+    expect(FakeQuery.sessionRequests.map(request => [request.limit, request.cursor]))
+      .toEqual([[5, undefined], [2, undefined], [2, cursor]])
+    expect(output).toContain('Session a')
+    expect(output).toContain('Session b')
+  })
+
+  it('stops halving at a one-item page and surfaces the rejection', async () => {
+    const mounted = await mount({ maxSearchResults: 5 })
+    FakeQuery.sessionSearch = () => Promise.reject(new SessionQueryError(
+      'session-search limit must be an integer between 1 and 2',
+      'SESSION_QUERY_INVALID_LIMIT',
+    ))
+
+    const result = await mounted.call('session_search', { query: 'needle' })
+    expect(errorCode(result)).toBe('SESSION_QUERY_INVALID_LIMIT')
+    expect(FakeQuery.sessionRequests.map(request => request.limit)).toEqual([5, 2, 1])
+  })
+
+  it('surfaces a page rejection that arrives after the first page', async () => {
+    const mounted = await mount({ maxSearchResults: 5 })
+    const cursor = SessionSearchCursor('late-rejection')
+    FakeQuery.sessionSearch = request => request.cursor === undefined
+      ? Promise.resolve({ items: [sessionHit('a', '/work')], nextCursor: cursor })
+      : Promise.reject(new SessionQueryError(
+        'session-search limit must be an integer between 1 and 2',
+        'SESSION_QUERY_INVALID_LIMIT',
+      ))
+
+    const result = await mounted.call('session_search', { query: 'needle' })
+    expect(errorCode(result)).toBe('SESSION_QUERY_INVALID_LIMIT')
+    expect(FakeQuery.sessionRequests.map(request => request.limit)).toEqual([5, 5])
   })
 
   it.each([
@@ -2643,8 +2694,8 @@ describe('merged search', () => {
     expect(within).toContain('No event contains every term of the query; these partial matches rank by how many terms each event holds.')
     expect(within).toContain('1. seq 4 | user/message | current | ')
     expect(FakeQuery.eventRequests).toEqual([
-      { sessionId: other.id, query: 'alpha beta', filters: [] },
-      { sessionId: other.id, query: 'alpha beta', filters: [], match: 'any' },
+      { sessionId: other.id, query: 'alpha beta', filters: [], limit: 100 },
+      { sessionId: other.id, query: 'alpha beta', filters: [], limit: 100, match: 'any' },
     ])
 
     const across = text(await mounted.call('session_search', { query: 'alpha beta' }))

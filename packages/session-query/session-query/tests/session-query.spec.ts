@@ -1042,6 +1042,32 @@ describe('session-query exact reads', () => {
       .rejects.toThrow(expectCode('SESSION_QUERY_INVALID_LIMIT'))
   })
 
+  it('borrows a live log for one exact read instead of cloning the whole log', async () => {
+    const ctx = await liveContext()
+    const session = ctx.sessions.create(SessionId('borrowed'), { meta: { cwd: '/work' } })
+    for (let seq = 0; seq < 50; seq += 1) {
+      session.append(
+        'user/message',
+        createUserMessage({
+          content: [{ type: 'text', text: `message ${seq}` }], source: { kind: 'user' },
+        }),
+        { surfaceOp: 'append' },
+      )
+    }
+    const clone = vi.spyOn(globalThis, 'structuredClone')
+
+    const window = await ctx.sessionQuery.readEvent({ sessionId: session.id, seq: 25 })
+    const tail = await ctx.sessionQuery.readLogTail(session.id, 2)
+    const surface = await ctx.sessionQuery.readSurface(session.id)
+
+    // Only what a read returns is cloned: one header and one event for the
+    // window, one header and two events for the tail; the surface folds 50.
+    expect(clone).toHaveBeenCalledTimes(2 + 3 + 51)
+    expect(window.target.seq).toBe(25)
+    expect(tail.events).toHaveLength(2)
+    expect(surface.events).toHaveLength(50)
+  })
+
   it('returns a bounded detached raw-event window and validates the request', async () => {
     const ctx = await liveContext({ readWindowMax: 1 })
     const session = ctx.sessions.create(SessionId('window'), { meta: { cwd: '/work' } })

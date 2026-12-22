@@ -6,10 +6,13 @@
 
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
+import { isAbsolute } from 'node:path'
 import { Context, Service, type Fiber } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
+import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 import type { Session, SessionEvent, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import { foldSessionTitle } from '@deepseek-ai/dsh-session-title'
+import type { SessionTitleSnapshot } from '@deepseek-ai/dsh-session-title'
 import type SessionPersistence from '@deepseek-ai/dsh-session-persistence'
 import type {
   SessionPersistenceRevision,
@@ -21,14 +24,15 @@ import SessionQueryEngine, {
   SessionQueryError,
   SessionSearchCursor,
   assertSessionHeadersCompatible,
-  buildSessionEventSearchDocuments,
+  buildSessionEventSearchDocumentsFrom,
+  classifySessionEventSurface,
 } from '@deepseek-ai/dsh-session-query'
 import type {
   Config as SessionQueryConfig,
-  SessionEventSearchDocument,
   SessionEventSearchHit,
   SessionEventSearchPage,
   SessionEventSearchRequest,
+  SessionEventSurfaceClassifier,
   SessionFindHit,
   SessionFindRequest,
   SessionMatchMode,
@@ -37,15 +41,34 @@ import type {
   SessionSearchCursor as SessionSearchCursorValue,
   SessionSearchPage,
   SessionSearchRequest,
+  SessionTitleObservationResult,
 } from '@deepseek-ai/dsh-session-query'
 import {
-  type JournalMode,
+  INDEX_SLICE_EVENTS,
+  boundaryOf,
+  deleteSessionIndex,
+  discardStagedRows,
+  finalizeSession,
+  inTransaction,
+  listSessionIndexRows,
+  readIndexedTitles,
+  readSessionIndexRow,
+  relabelSessionRows,
+  replaceSessionFlags,
+  stageSlice,
+  type SessionFlag,
+  type SessionIndexRow,
+} from './indexing.ts'
+import {
+  SessionQueryIndexLockedError,
   openSearchDatabase,
+  type JournalMode,
 } from './schema.ts'
 import {
   type NormalizedEventRequest,
   type NormalizedFindRequest,
   type NormalizedSessionRequest,
+  type SqlWhere,
   FTS_HIGHLIGHT_END,
   FTS_HIGHLIGHT_START,
   assertFts5OuterPredicateCount,
@@ -61,7 +84,6 @@ import {
   quoteFtsData,
   requestFingerprint,
   ngramFtsText,
-  sanitizeFtsText,
   SQLITE_MAX_PAGE_LIMIT,
 } from './query.ts'
 
@@ -97,9 +119,12 @@ export type OpenAt = 'startup' | 'first-search' | 'never'
 /** Combined session-query configuration backed by SQLite discovery and full-text search. */
 export interface Config extends SessionQueryConfig {
   /**
-   * Dedicated derived-index path; `:memory:` is supported for ephemeral
-   * indexes. Missing directories and database files are created owner-only on
-   * POSIX filesystems; existing modes are preserved.
+   * Derived-index location. `:memory:` keeps an ephemeral index, an absolute
+   * path is opened as given, and any other value names a file under
+   * `session-query/` in the harness home. A file-backed index is owned by one
+   * connection at a time: a service that finds the file owned elsewhere uses
+   * an in-memory index instead. Missing directories and database files are
+   * created owner-only on POSIX filesystems; existing modes are preserved.
    */
   path: string
   /**
@@ -133,54 +158,25 @@ interface ResolvedConfig {
   persistedInspectConcurrency: number
 }
 
-interface ObservedSession {
-  header: SessionHeader
-  activity: Array<{ seq: number; time: number }>
-  title?: { text: string; updatedAt: number }
-  documents: SessionEventSearchDocument[]
-  fingerprint: string
+/** Where the handle actually lives: the configured path, or memory when that path was owned elsewhere. */
+interface OpenedIndex {
+  db: DatabaseSync
+  lockedPath: string | undefined
 }
 
-/** Live-session observation reduced to its O(1) version identity. */
 interface LiveObservation {
   fingerprint: string
   persisted: boolean
-  /**
-   * Full observation present only when the fingerprint moved: unchanged
-   * sessions keep their indexed rows and skip cloning, folding, and
-   * document rebuilding entirely.
-   */
-  loaded?: ObservedSession
 }
 
 interface ObservedPersistedSession {
   header: SessionHeader
   revision: SessionPersistenceRevision
-  loaded?: ObservedSession
 }
 
 interface PersistenceBinding {
   readonly identity: symbol
   readonly service?: SessionPersistence
-}
-
-interface Observation {
-  persistenceBinding: PersistenceBinding
-  persisted: Map<SessionId, ObservedPersistedSession>
-  live: Map<SessionId, LiveObservation>
-}
-
-interface IndexedPersistedRow {
-  id: string
-  revision: string
-  generation: number
-}
-
-interface IndexedLiveRow {
-  id: string
-  fingerprint: string
-  persisted: number
-  generation: number
 }
 
 interface SessionHeaderRow {
@@ -194,17 +190,22 @@ interface SessionHeaderRow {
   agent_preset: string | null
 }
 
-interface SearchRow extends SessionHeaderRow {
+interface ScoredRow extends SessionHeaderRow {
+  rid: number
   live: number
   persisted: number
   seq: number
   type: string
   time: number
   surface: string
-  body: string
   /** Query-term instances in this document; `null` when no indexed term matched it. */
   match_count: number | null
+  term_count: number
   document_length: number
+}
+
+interface SearchRow extends ScoredRow {
+  body: string
 }
 
 interface FindRow extends SessionHeaderRow {
@@ -223,6 +224,21 @@ interface CursorPayload {
   generation: string
   offset: number
 }
+
+/** One source an indexing pass reads from: a live session, or a detached persisted log. */
+type IndexedSource =
+  | {
+    kind: 'live'
+    header: SessionHeader
+    session: Session
+    revision?: SessionPersistenceRevision
+  }
+  | {
+    kind: 'persisted'
+    header: SessionHeader
+    events: readonly SessionEvent[]
+    revision: SessionPersistenceRevision
+  }
 
 /** Concrete SQLite owner of the combined `ctx.sessionQuery` service. */
 export class SqliteSessionQueryEngine extends SessionQueryEngine {
@@ -251,9 +267,10 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
   private _db: DatabaseSync | undefined
   private _persistenceBinding: PersistenceBinding = { identity: Symbol() }
   private _lastPersistenceIdentity: symbol | undefined
+  /** Binding that validated each persisted row in this process; rows this process never validated are trusted by revision. */
+  private readonly _validatedBindings = new Map<SessionId, symbol>()
   private _persistenceEpoch = 0
   private _globalGeneration = 0
-  private _localGeneration = 0
   private _tail: Promise<void> = Promise.resolve()
   private _closed = false
   private _closePromise: Promise<void> | undefined
@@ -294,14 +311,14 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     const signal = exec?.signal
     return this._serialized(signal, async () => {
       await this._ensureReady(signal)
-      const persistenceBinding = await this._reconcile(signal)
+      await this._reconcile(signal)
       assertNotAborted(signal)
       const generation = String(this._globalGeneration)
       const fingerprint = requestFingerprint(normalized)
       const offset = normalized.cursor === undefined
         ? 0
         : decodeCursor(normalized.cursor, this._instance, 'sessions', fingerprint, generation)
-      const rows = this._querySessions(normalized, offset, persistenceBinding)
+      const rows = this._querySessions(normalized, offset)
       const anchors = ftsTermList(ngramFtsText(normalized.query))
       return page(rows, normalized.limit, row => this._sessionHit(row, anchors), cursorOffset => encodeCursor({
         version: 1,
@@ -323,14 +340,14 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     const signal = exec?.signal
     return this._serialized(signal, async () => {
       await this._ensureReady(signal)
-      const persistenceBinding = await this._reconcile(signal)
+      await this._reconcile(signal)
       assertNotAborted(signal)
       const generation = String(this._globalGeneration)
       const fingerprint = requestFingerprint(normalized)
       const offset = normalized.cursor === undefined
         ? 0
         : decodeCursor(normalized.cursor, this._instance, 'find', fingerprint, generation)
-      const rows = this._queryFind(normalized, offset, persistenceBinding)
+      const rows = this._queryFind(normalized, offset)
       return page(rows, normalized.limit, row => this._findHit(row), cursorOffset => encodeCursor({
         version: 1,
         instance: this._instance,
@@ -351,14 +368,14 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     const signal = exec?.signal
     return this._serialized(signal, async () => {
       await this._ensureReady(signal)
-      const persistenceBinding = await this._reconcile(signal)
+      await this._reconcile(signal)
       assertNotAborted(signal)
-      const target = this._targetObservation(normalized.sessionId, persistenceBinding)
+      const target = this._targetObservation(normalized.sessionId)
       const fingerprint = requestFingerprint(normalized)
       const offset = normalized.cursor === undefined
         ? 0
         : decodeCursor(normalized.cursor, this._instance, 'events', fingerprint, target.generation)
-      const rows = this._queryEvents(normalized, offset, persistenceBinding)
+      const rows = this._queryEvents(normalized, offset)
       const anchors = ftsTermList(ngramFtsText(normalized.query))
       return {
         session: target.header,
@@ -372,6 +389,69 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
         }), offset),
       }
     })
+  }
+
+  /**
+   * Fold titles from the index for the sessions it can vouch for, and from the
+   * corpus for everything else.
+   *
+   * An indexed title is current while a live session still matches its indexed
+   * fingerprint, or while a cold session's stored revision still matches its
+   * indexed one. Without an open index nothing is read from it, so `openAt`
+   * keeps deferring SQLite to the first indexed search.
+   */
+  /**
+   * Fold titles from the index for the sessions it can vouch for, and from the
+   * corpus for everything else.
+   *
+   * An indexed title is current while a live session still matches its indexed
+   * fingerprint, or while a cold session's stored revision still matches its
+   * indexed one. Without an open index nothing is read from it, so `openAt`
+   * keeps deferring SQLite to the first indexed search.
+   */
+  override async readTitleSnapshots(
+    sessionIds: readonly SessionId[],
+    signal?: AbortSignal,
+  ): Promise<SessionTitleObservationResult[]> {
+    const db = this._closed ? undefined : this._db
+    if (db === undefined) return super.readTitleSnapshots(sessionIds, signal)
+    const unique = [...new Set(sessionIds)]
+    const titles = readIndexedTitles(db)
+    const persistence = this._persistenceBinding.service
+    const results = new Map<SessionId, SessionTitleObservationResult>()
+    const pending: SessionId[] = []
+    const stored: Array<{
+      row: SessionIndexRow
+      revisions: Promise<ReadonlyMap<SessionId, SessionPersistenceRevision>>
+    }> = []
+    let revisions: Promise<ReadonlyMap<SessionId, SessionPersistenceRevision>> | undefined
+    for (const sessionId of unique) {
+      const row = readSessionIndexRow(db, sessionId)
+      const live = this.ctx.sessions.get(sessionId)
+      if (row?.complete !== 1) {
+        pending.push(sessionId)
+      } else if (live !== undefined) {
+        if (row.fingerprint === liveFingerprint(live)) results.set(sessionId, indexedTitle(sessionId, row, titles.get(sessionId)))
+        else pending.push(sessionId)
+      } else if (persistence !== undefined && row.origin === 'persisted') {
+        // A listing the store refuses leaves these titles to the corpus
+        // projection, which reports the failure per session.
+        revisions ??= persistence.listSnapshots(signal).then(listCurrentRevisions, (_error: unknown) => {
+          signal?.throwIfAborted()
+          return new Map<SessionId, SessionPersistenceRevision>()
+        })
+        stored.push({ row, revisions })
+      } else {
+        pending.push(sessionId)
+      }
+    }
+    for (const { row, revisions: listed } of stored) {
+      if (row.revision === (await listed).get(row.id)) results.set(row.id, indexedTitle(row.id, row, titles.get(row.id)))
+      else pending.push(row.id)
+    }
+    const observed = pending.length === 0 ? [] : await super.readTitleSnapshots(pending, signal)
+    for (const result of observed) results.set(result.sessionId, result)
+    return unique.map(sessionId => results.get(sessionId) as SessionTitleObservationResult)
   }
 
   /** Close the database after every accepted operation reaches quiescence. */
@@ -408,12 +488,32 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
   }
 
   private async _open(): Promise<void> {
-    this._db = await openSearchDatabase(this.config.path, this.config.journalMode)
-    const state = this._db.prepare(
+    const opened = await this._openIndex()
+    const db = opened.db
+    this._db = db
+    if (opened.lockedPath !== undefined) {
+      this.ctx.logger.warn(
+        `session-search index "${opened.lockedPath}" is owned by another connection; this process uses an in-memory index`,
+      )
+    }
+    const state = db.prepare(
       'SELECT global_generation FROM search_state WHERE singleton = 1',
     ).get() as { global_generation: number }
     this._globalGeneration = state.global_generation
-    this._localGeneration = state.global_generation
+  }
+
+  /**
+   * Open the configured index, or an in-memory one when another connection
+   * owns the file for as long as this service lives.
+   */
+  private async _openIndex(): Promise<OpenedIndex> {
+    const path = this.config.path
+    try {
+      return { db: await openSearchDatabase(path, this.config.journalMode), lockedPath: undefined }
+    } catch (error: unknown) {
+      if (!(error instanceof SessionQueryIndexLockedError)) throw error
+      return { db: await openSearchDatabase(':memory:', this.config.journalMode), lockedPath: error.path }
+    }
   }
 
   private async _ensureReady(signal: AbortSignal | undefined): Promise<void> {
@@ -454,137 +554,57 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     }
   }
 
+  /**
+   * Bring the index up to the live-preferred corpus and return the binding it
+   * was observed under.
+   *
+   * Each changed session is indexed as soon as it is observed: the pass
+   * extends the session's rows with the events appended since they were
+   * written, rebuilds them when the log is not that extension, commits every
+   * staged slice, and publishes a session only once its rows are whole, so an
+   * aborted or failed pass keeps its progress for the next search.
+   */
   private async _reconcile(signal: AbortSignal | undefined): Promise<PersistenceBinding> {
     assertNotAborted(signal)
-    const db = this._requireDb()
-    const persistedRows = db.prepare(
-      'SELECT id, revision, generation FROM persisted_sessions',
-    ).all() as unknown as IndexedPersistedRow[]
-    const liveRows = db.prepare(
-      'SELECT id, fingerprint, persisted, generation FROM temp.live_sessions',
-    ).all() as unknown as IndexedLiveRow[]
-    const persistedById = new Map(persistedRows.map(row => [row.id as SessionId, row]))
-    const liveById = new Map(liveRows.map(row => [row.id as SessionId, row]))
-    const observation = await this._observeStable(persistedById, liveById, signal)
-    assertNotAborted(signal)
-    const persistentChanges = observation.persistenceBinding.service === undefined
-      ? []
-      : [...observation.persisted.values()].filter(entry => entry.loaded !== undefined)
-    const persistentDeletes = observation.persistenceBinding.service === undefined
-      ? []
-      : persistedRows.filter(row => !observation.persisted.has(row.id as SessionId))
-    /** Live observations whose fingerprint moved and whose rows need a rewrite. */
-    const changedLive = [...observation.live.values()].filter(
-      (entry): entry is LiveObservation & { loaded: ObservedSession } => entry.loaded !== undefined,
-    )
-    const liveDeletes = liveRows.filter(row => !observation.live.has(row.id as SessionId))
-    const pointerChanged = this._lastPersistenceIdentity !== undefined
-      && this._lastPersistenceIdentity !== observation.persistenceBinding.identity
-    const hasWrites = persistentChanges.length > 0
-      || persistentDeletes.length > 0
-      || changedLive.length > 0
-      || liveDeletes.length > 0
-
-    let nextMainGeneration = this._mainGeneration()
-    let nextLocalGeneration = this._localGeneration
-    if (persistentChanges.length > 0 || persistentDeletes.length > 0) nextMainGeneration += 1
-    const liveReplacements = changedLive.map((entry) => {
-      nextLocalGeneration = Math.max(nextLocalGeneration, nextMainGeneration) + 1
-      return {
-        entry: entry.loaded,
-        generation: nextLocalGeneration,
-        persisted: entry.persisted,
-      }
-    })
-
-    if (hasWrites) {
-      let began = false
-      try {
-        db.exec('BEGIN IMMEDIATE')
-        began = true
-        for (const row of persistentDeletes) this._deleteSession('persisted', row.id as SessionId)
-        for (const entry of persistentChanges) {
-          /* v8 ignore next -- observation loads every entry whose revision differs */
-          if (entry.loaded === undefined) throw new Error(`missing loaded revision for session "${entry.header.id}"`)
-          this._replacePersistedSession(entry.loaded, entry.revision, nextMainGeneration)
-        }
-        if (persistentChanges.length > 0 || persistentDeletes.length > 0) {
-          db.prepare('UPDATE search_state SET global_generation = ? WHERE singleton = 1').run(nextMainGeneration)
-        }
-        for (const row of liveDeletes) this._deleteSession('live', row.id as SessionId)
-        for (const { entry, generation, persisted } of liveReplacements) {
-          this._replaceLiveSession(entry, generation, persisted)
-        }
-        db.exec('COMMIT')
-      } catch (error: unknown) {
-        /* v8 ignore next -- a BEGIN failure has no transaction to roll back; the common wrapper still reports it. */
-        if (began) {
-          /* v8 ignore next 5 -- ROLLBACK failure requires a SQLite double fault; the original failure remains actionable. */
-          try {
-            db.exec('ROLLBACK')
-          } catch {
-            // The original SQLite failure remains the actionable cause.
-          }
-        }
-        throw new SessionQueryError(
-          `session-search reconciliation failed: ${errorMessage(error)}`,
-          'SESSION_QUERY_INDEX_FAILED',
-          { cause: error },
-        )
-      }
-    }
-
-    if (hasWrites || pointerChanged) this._globalGeneration += 1
-    if (pointerChanged) this._persistenceEpoch += 1
-    this._localGeneration = nextLocalGeneration
-    this._lastPersistenceIdentity = observation.persistenceBinding.identity
-    return observation.persistenceBinding
-  }
-
-  private async _observeStable(
-    indexed: ReadonlyMap<SessionId, IndexedPersistedRow>,
-    liveById: ReadonlyMap<SessionId, IndexedLiveRow>,
-    signal: AbortSignal | undefined,
-  ): Promise<Observation> {
     for (let attempt = 0; attempt < STABLE_OBSERVATION_ATTEMPTS; attempt += 1) {
       assertNotAborted(signal)
-      const persistenceBinding = this._persistenceBinding
-      const persistence = persistenceBinding.service
+      const binding = this._persistenceBinding
+      const persistence = binding.service
       const initiallyLive = new Set(this.ctx.sessions.list().map(session => session.id))
       let persisted = new Map<SessionId, ObservedPersistedSession>()
       if (persistence !== undefined) {
         try {
-          const canReuseIndexed = this._lastPersistenceIdentity === undefined
-            || this._lastPersistenceIdentity === persistenceBinding.identity
           const before = await persistence.listSnapshots(signal)
           assertNotAborted(signal)
           persisted = materializePersistenceSnapshots(before)
+          const rows = this._sessionRows()
           for (const entry of persisted.values()) {
-            if (canReuseIndexed && indexed.get(entry.header.id)?.revision === entry.revision) continue
             // Skip work already shadowed by a live owner. `inspect()` is
             // non-mutating, so an owner attaching after this check cannot cause
             // crash-repair side effects; the live-membership retry below makes
             // the returned observation live-preferred.
-            if (initiallyLive.has(entry.header.id) || this.ctx.sessions.get(entry.header.id) !== undefined) continue
+            if (this.ctx.sessions.get(entry.header.id) !== undefined) continue
+            if (this._isCurrentPersisted(rows.get(entry.header.id), entry.revision, binding.identity)) continue
             assertNotAborted(signal)
             const loaded = await persistence.inspect(entry.header.id, signal)
             assertNotAborted(signal)
             assertSessionHeadersCompatible(entry.header, loaded.meta)
-            entry.loaded = observeSession(loaded.meta, loaded.events)
+            await this._ensureIndexed({ kind: 'persisted', header: loaded.meta, events: loaded.events, revision: entry.revision }, signal)
+            this._validatedBindings.set(entry.header.id, binding.identity)
           }
           assertNotAborted(signal)
           const afterSnapshots = await persistence.listSnapshots(signal)
           assertNotAborted(signal)
           const after = materializePersistenceSnapshots(afterSnapshots)
           if (!samePersistenceSnapshots(persisted, after)) continue
-          if (this._persistenceBinding !== persistenceBinding) continue
+          if (this._persistenceBinding !== binding) continue
         } catch (error: unknown) {
           if (isAbort(error) || signal?.aborted) {
             throw new SessionQueryError('session-search aborted', 'SESSION_QUERY_ABORTED', {
               cause: error,
             })
           }
-          if (this._persistenceBinding !== persistenceBinding) continue
+          if (this._persistenceBinding !== binding) continue
           if (error instanceof SessionQueryError) throw error
           throw new SessionQueryError(
             `session-search persistence observation failed: ${errorMessage(error)}`,
@@ -594,24 +614,30 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
         }
       }
       const live = new Map<SessionId, LiveObservation>()
+      const rows = this._sessionRows()
       for (const session of this.ctx.sessions.list()) {
-        const persistedKnown = persisted.has(session.id)
         const fingerprint = liveFingerprint(session)
-        const indexed = liveById.get(session.id)
-        // An unchanged fingerprint with matching persisted state means the
-        // indexed rows are current: skip clone, fold, and document rebuild.
-        if (indexed !== undefined && indexed.fingerprint === fingerprint
-          && indexed.persisted === (persistedKnown ? 1 : 0)) {
-          live.set(session.id, { fingerprint, persisted: persistedKnown })
+        const row = rows.get(session.id)
+        // An unchanged fingerprint means the indexed rows are current: skip
+        // the whole indexing pass.
+        if (row?.complete === 1 && row.fingerprint === fingerprint) {
+          live.set(session.id, { fingerprint, persisted: persisted.has(session.id) })
           continue
         }
-        const observed = observeLive(session)
         const durable = persisted.get(session.id)
-        if (durable !== undefined) assertSessionHeadersCompatible(observed.header, durable.header)
-        live.set(session.id, { fingerprint, persisted: persistedKnown, loaded: observed })
+        if (durable !== undefined) assertSessionHeadersCompatible(session.header, durable.header)
+        assertNotAborted(signal)
+        await this._ensureIndexed({
+          kind: 'live',
+          header: session.header,
+          session,
+          ...durable === undefined ? {} : { revision: durable.revision },
+        }, signal)
+        live.set(session.id, { fingerprint, persisted: persisted.has(session.id) })
       }
       if (!sameSessionIds(initiallyLive, live)) continue
-      return { persistenceBinding, persisted, live }
+      this._settle(persistence !== undefined, live, persisted, signal)
+      return binding
     }
     throw new SessionQueryError(
       'session-search persistence observation did not stabilize after one retry',
@@ -619,96 +645,233 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     )
   }
 
-  private _mainGeneration(): number {
-    const row = this._requireDb().prepare(
-      'SELECT global_generation FROM search_state WHERE singleton = 1',
-    ).get() as { global_generation: number }
-    return row.global_generation
+  private _sessionRows(): Map<SessionId, SessionIndexRow> {
+    return new Map(listSessionIndexRows(this._requireDb()).map(row => [row.id, row]))
   }
 
-  private _deleteSession(source: 'persisted' | 'live', id: SessionId): void {
-    const db = this._requireDb()
-    if (source === 'persisted') {
-      db.prepare('DELETE FROM persisted_titles WHERE session_id = ?').run(id)
-      db.prepare('DELETE FROM persisted_activity WHERE session_id = ?').run(id)
-      db.prepare('DELETE FROM persisted_docs WHERE session_id = ?').run(id)
-      db.prepare('DELETE FROM persisted_sessions WHERE id = ?').run(id)
-    } else {
-      db.prepare('DELETE FROM temp.live_titles WHERE session_id = ?').run(id)
-      db.prepare('DELETE FROM temp.live_activity WHERE session_id = ?').run(id)
-      db.prepare('DELETE FROM temp.live_docs WHERE session_id = ?').run(id)
-      db.prepare('DELETE FROM temp.live_sessions WHERE id = ?').run(id)
-    }
+  /**
+   * Whether a cold persisted session's rows already reflect `revision`.
+   *
+   * Rows this process validated under a different persistence binding are
+   * re-read once, because a replacement store may report the same opaque
+   * revision for different content. Rows a previous process wrote are trusted
+   * by revision.
+   */
+  private _isCurrentPersisted(row: SessionIndexRow | undefined, revision: SessionPersistenceRevision, identity: symbol): boolean {
+    if (row === undefined || row.complete !== 1 || row.origin !== 'persisted' || row.revision !== revision) return false
+    const validatedBy = this._validatedBindings.get(row.id)
+    return validatedBy === undefined || validatedBy === identity
   }
 
-  private _replacePersistedSession(
-    entry: ObservedSession,
-    revision: SessionPersistenceRevision,
-    generation: number,
+  /**
+   * Forget the sessions no source owns any more, record which complete
+   * sessions this connection can see, and retire cursors across a store switch.
+   *
+   * A persisted session keeps its rows while persistence is unmounted; they
+   * stay hidden until a store lists the session again.
+   */
+  private _settle(
+    persistenceVisible: boolean,
+    live: ReadonlyMap<SessionId, LiveObservation>,
+    persisted: ReadonlyMap<SessionId, ObservedPersistedSession>,
+    signal: AbortSignal | undefined,
   ): void {
-    this._deleteSession('persisted', entry.header.id)
+    assertNotAborted(signal)
     const db = this._requireDb()
-    db.prepare(`
-      INSERT INTO persisted_sessions
-        (id, version, created_at, cwd, parent_session, seed_length, delegation_depth, agent_preset, revision, generation)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      ...headerBindings(entry.header),
-      revision,
-      generation,
-    )
-    insertObservedMetadata(db, 'persisted', entry)
-    const insert = db.prepare(`
-      INSERT INTO persisted_docs (text, raw_text, session_id, seq, type, time, surface, codepoint_length)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `)
-    for (const document of entry.documents) {
-      insert.run(...documentBindings(document))
+    const visible = (row: SessionIndexRow): boolean => live.has(row.id)
+      || (persistenceVisible && persisted.has(row.id))
+    const retained = (row: SessionIndexRow): boolean => visible(row)
+      || (!persistenceVisible && row.origin === 'persisted')
+    const rows = listSessionIndexRows(db)
+    const obsolete = rows.filter(row => !retained(row))
+    if (obsolete.length > 0) {
+      inTransaction(db, () => {
+        for (const row of obsolete) deleteSessionIndex(db, row.id)
+        if (obsolete.some(row => row.complete === 1)) this._bumpGeneration(db)
+      })
+      for (const row of obsolete) this._validatedBindings.delete(row.id)
+    }
+    const flags: SessionFlag[] = []
+    for (const row of rows) {
+      if (row.complete !== 1 || !visible(row)) continue
+      flags.push({
+        id: row.id,
+        live: live.has(row.id) ? 1 : 0,
+        persisted: persisted.has(row.id) ? 1 : 0,
+        lastSeq: row.last_seq,
+      })
+    }
+    inTransaction(db, () => {
+      replaceSessionFlags(db, flags)
+    })
+    const pointerChanged = this._lastPersistenceIdentity !== undefined
+      && this._lastPersistenceIdentity !== this._persistenceBinding.identity
+    if (pointerChanged) {
+      this._globalGeneration += 1
+      this._persistenceEpoch += 1
+    }
+    this._lastPersistenceIdentity = this._persistenceBinding.identity
+  }
+
+  /** Advance the durable generation counter; callers owe the write a transaction. */
+  private _bumpGeneration(db: DatabaseSync): number {
+    this._globalGeneration += 1
+    db.prepare('UPDATE search_state SET global_generation = ? WHERE singleton = 1').run(this._globalGeneration)
+    return this._globalGeneration
+  }
+
+  /**
+   * Index one session from its current source.
+   *
+   * The session's log is append-only, so when the last staged event still
+   * matches the source the pass indexes only the events after it; otherwise it
+   * discards the staged suffix, or the whole session when even the visible
+   * state is no longer a prefix, and starts over. Events are staged in slices,
+   * each committed on its own, and the session becomes visible with the last.
+   */
+  private async _ensureIndexed(source: IndexedSource, signal: AbortSignal | undefined): Promise<void> {
+    const db = this._requireDb()
+    try {
+      await this._indexSource(db, source, signal)
+    } catch (error: unknown) {
+      if (error instanceof SessionQueryError) throw error
+      throw new SessionQueryError(
+        `session-search reconciliation failed: ${errorMessage(error)}`,
+        'SESSION_QUERY_INDEX_FAILED',
+        { cause: error },
+      )
     }
   }
 
-  private _replaceLiveSession(entry: ObservedSession, generation: number, persisted: boolean): void {
-    this._deleteSession('live', entry.header.id)
-    const db = this._requireDb()
-    db.prepare(`
-      INSERT INTO temp.live_sessions
-        (id, version, created_at, cwd, parent_session, seed_length, delegation_depth, agent_preset, fingerprint, persisted, generation)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      ...headerBindings(entry.header),
-      entry.fingerprint,
-      persisted ? 1 : 0,
-      generation,
-    )
-    insertObservedMetadata(db, 'live', entry)
-    const insert = db.prepare(`
-      INSERT INTO temp.live_docs (text, raw_text, session_id, seq, type, time, surface, codepoint_length)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `)
-    for (const document of entry.documents) {
-      insert.run(...documentBindings(document))
+  private async _indexSource(db: DatabaseSync, source: IndexedSource, signal: AbortSignal | undefined): Promise<void> {
+    const session = source.kind === 'live' ? source.session : undefined
+    const fingerprint = session === undefined ? null : liveFingerprint(session)
+    const revision = source.revision ?? null
+    const existing = readSessionIndexRow(db, source.header.id)
+    let rebuild = false
+    let discardFrom: SessionIndexRow | undefined
+    let startSeq = 0
+    if (existing !== undefined && existing.staged_last_seq >= 0) {
+      if (this._extends(source, existing.staged_last_seq, existing.staged_boundary)) {
+        startSeq = existing.staged_last_seq + 1
+      } else if (existing.complete === 1 && this._extends(source, existing.last_seq, existing.boundary)) {
+        discardFrom = existing
+        startSeq = existing.last_seq + 1
+      } else {
+        rebuild = true
+      }
     }
+    const row = rebuild ? undefined : existing
+    const endSeq = source.kind === 'live' ? source.session.seq : source.events.length
+
+    // Without a replacement since the rows were labeled, an appended event is
+    // current while it stays on the surface and log-only otherwise, so the
+    // resident suffix suffices. Otherwise the whole log is folded once.
+    const nodes = session !== undefined && row !== undefined && row.replacements === session.surface.replaceGeneration
+      ? new Set(session.surface.nodes)
+      : undefined
+    let classifyAll: SessionEventSurfaceClassifier | undefined
+    let suffix: readonly SessionEvent[]
+    let classifySuffix: SessionEventSurfaceClassifier
+    let replacements: number
+    // A fresh or rebuilt session takes the title of its whole log; an extended
+    // one keeps its title unless the suffix carries a newer title event.
+    let title: SessionTitleSnapshot | undefined
+    let retainTitle: boolean
+    if (nodes !== undefined && session !== undefined) {
+      replacements = session.surface.replaceGeneration
+      suffix = residentSuffix(session, startSeq)
+      classifySuffix = seq => (nodes.has(seq) ? 'current' : undefined)
+      title = foldSessionTitle(suffix)
+      retainTitle = title === undefined
+    } else {
+      const fullEvents = source.kind === 'live' ? source.session.events : source.events
+      const fold = classifySessionEventSurface(fullEvents)
+      replacements = fold.replacements
+      classifyAll = seq => fold.surfaceBySeq.get(seq)
+      classifySuffix = classifyAll
+      suffix = fullEvents.slice(startSeq)
+      title = foldSessionTitle(row === undefined ? fullEvents : suffix)
+      retainTitle = row !== undefined && title === undefined
+    }
+
+    let applied = false
+    let relabeled = 0
+    const prepare = (): void => {
+      if (applied) return
+      applied = true
+      if (rebuild) deleteSessionIndex(db, source.header.id)
+      else if (discardFrom !== undefined) discardStagedRows(db, source.header.id, discardFrom)
+      if (classifyAll !== undefined && row !== undefined && row.replacements !== replacements) {
+        relabeled = relabelSessionRows(db, source.header.id, classifyAll, replacements)
+        if (row.complete === 1 && relabeled > 0) this._bumpGeneration(db)
+      }
+    }
+    for (let index = 0; index < suffix.length; index += INDEX_SLICE_EVENTS) {
+      if (index > 0) {
+        await yieldThread()
+        assertNotAborted(signal)
+      }
+      const events = suffix.slice(index, index + INDEX_SLICE_EVENTS)
+      // The loop bound proves the slice holds at least one event.
+      // oxlint-disable-next-line typescript/no-non-null-assertion
+      const last = events.at(-1)!
+      inTransaction(db, () => {
+        prepare()
+        stageSlice(db, {
+          header: source.header,
+          origin: source.kind,
+          revision,
+          fingerprint,
+          replacements,
+          events,
+          documents: buildSessionEventSearchDocumentsFrom(source.header.id, events, 0, classifySuffix),
+          stagedLastSeq: last.seq,
+          stagedBoundary: boundaryOf(last),
+        })
+      })
+    }
+    const finalEvent = suffix.length > 0 ? suffix[suffix.length - 1] : eventAt(source, endSeq - 1)
+    const finalBoundary = finalEvent === undefined ? '' : boundaryOf(finalEvent)
+    const visibleBefore = row?.complete === 1 ? row : undefined
+    const visibleChanged = visibleBefore === undefined
+      || relabeled > 0
+      || visibleBefore.last_seq !== endSeq - 1
+      || visibleBefore.boundary !== finalBoundary
+    inTransaction(db, () => {
+      prepare()
+      const generation = visibleBefore !== undefined && !visibleChanged
+        ? visibleBefore.generation
+        : this._bumpGeneration(db)
+      finalizeSession(db, {
+        header: source.header,
+        origin: source.kind,
+        revision,
+        fingerprint,
+        lastSeq: endSeq - 1,
+        boundary: finalBoundary,
+        replacements,
+        generation,
+        retainTitle,
+        title,
+      })
+    })
   }
 
-  private _querySessions(
-    request: NormalizedSessionRequest,
-    offset: number,
-    persistenceBinding: PersistenceBinding,
-  ): SearchRow[] {
+  /** Whether the source still starts with the event a previous pass last indexed. */
+  private _extends(source: IndexedSource, lastSeq: number, boundary: string): boolean {
+    const event = eventAt(source, lastSeq)
+    return event !== undefined && event.seq === lastSeq && boundaryOf(event) === boundary
+  }
+
+  private _querySessions(request: NormalizedSessionRequest, offset: number): SearchRow[] {
     const terms = this._indexedQueryTerms(request.query)
     const match = request.match ?? 'all'
-    const selected = selectedDocumentsSql(terms.length, match)
     const sessionWhere = buildSessionWhere(request.sessionFilters)
     const eventWhere = buildEventWhere(request.eventFilters)
     assertFts5OuterPredicateCount(sessionWhere.predicateCount + eventWhere.predicateCount)
-    const where = [sessionWhere.sql, eventWhere.sql].filter(Boolean).join(' AND ')
-    const bindings = [
-      ...selectedDocumentsParams(request.query, terms, persistenceBinding.service !== undefined, match),
-      ...sessionWhere.params,
-      ...eventWhere.params,
-      request.limit + 1,
-      offset,
-    ]
+    const scored = scoredDocumentsSql(quoteFtsData(ngramFtsText(request.query), match), terms, match, sessionWhere, eventWhere, undefined)
+    const bindings = [...scored.params, request.limit + 1, offset]
     assertPortableBindingCount(bindings.length)
     // The browser fixture mirrors these rank keys in
     // `packages/client/connection/src/client/fixture.ts`; update both together.
@@ -716,46 +879,31 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     // under the default and so leaves the mirrored ordering unchanged.
     const distinct = match === 'any' ? 'term_count DESC, ' : ''
     return this._requireDb().prepare(`
-      ${selected.sql},
-      filtered AS (
-        SELECT * FROM matched ${where.length === 0 ? '' : `WHERE ${where}`}
-      ),
-      ranked AS (
-        SELECT *, ROW_NUMBER() OVER (
-          PARTITION BY session_id
-          ORDER BY ${distinct}match_count DESC, document_length ASC, time DESC, seq DESC
-        ) AS event_rank
-        FROM filtered
+      ${scored.sql}, page AS (
+        SELECT * FROM (
+          SELECT *, ROW_NUMBER() OVER (
+            PARTITION BY session_id
+            ORDER BY ${distinct}match_count DESC, document_length ASC, time DESC, seq DESC
+          ) AS event_rank
+          FROM scored
+        )
+        WHERE event_rank = 1
+        ORDER BY ${distinct}match_count DESC, document_length ASC, time DESC, session_id ASC, seq DESC
+        LIMIT ? OFFSET ?
       )
-      SELECT * FROM ranked
-      WHERE event_rank = 1
-      ORDER BY ${distinct}match_count DESC, document_length ASC, time DESC, session_id ASC, seq DESC
-      LIMIT ? OFFSET ?
+      SELECT page.*, COALESCE(r.raw_text, d.text) AS body
+      FROM page
+      JOIN doc_rows AS r ON r.rid = page.rid
+      JOIN docs AS d ON d.rowid = page.rid
+      ORDER BY ${distinct}page.match_count DESC, page.document_length ASC, page.time DESC, page.session_id ASC, page.seq DESC
     `).all(...bindings) as unknown as SearchRow[]
   }
 
-  private _queryFind(
-    request: NormalizedFindRequest,
-    offset: number,
-    persistenceBinding: PersistenceBinding,
-  ): FindRow[] {
+  private _queryFind(request: NormalizedFindRequest, offset: number): FindRow[] {
     const sessionWhere = buildSessionWhere(request.sessionFilters)
     const activityWhere = buildActivityWhere(request.activity)
-    const selected = selectedFindSql(
-      request.title,
-      activityWhere,
-      persistenceBinding.service !== undefined,
-    )
-    const where = [
-      sessionWhere.sql,
-      request.activity === undefined ? '' : 'matched_activity.matched_activity_at IS NOT NULL',
-    ].filter(Boolean).join(' AND ')
-    const bindings = [
-      ...selected.params,
-      ...sessionWhere.params,
-      request.limit + 1,
-      offset,
-    ]
+    const selected = selectedFindSql(request.title, sessionWhere, activityWhere)
+    const bindings = [...selected.params, request.limit + 1, offset]
     assertPortableBindingCount(bindings.length)
     return this._requireDb().prepare(`
       ${selected.sql}
@@ -771,7 +919,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
         ON latest_activity.session_id = selected_sessions.session_id
       LEFT JOIN matched_activity
         ON matched_activity.session_id = selected_sessions.session_id
-      ${where.length === 0 ? '' : `WHERE ${where}`}
+      ${request.activity === undefined ? '' : 'WHERE matched_activity.matched_activity_at IS NOT NULL'}
       ORDER BY
         ${request.title === undefined ? '' : 'selected_titles.match_count DESC, selected_titles.document_length ASC,'}
         COALESCE(matched_activity.matched_activity_at, latest_activity.latest_activity_at, selected_sessions.created_at) DESC,
@@ -781,66 +929,49 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     `).all(...bindings) as unknown as FindRow[]
   }
 
-  private _queryEvents(
-    request: NormalizedEventRequest,
-    offset: number,
-    persistenceBinding: PersistenceBinding,
-  ): SearchRow[] {
+  private _queryEvents(request: NormalizedEventRequest, offset: number): SearchRow[] {
     const terms = this._indexedQueryTerms(request.query)
     const match = request.match ?? 'all'
-    const selected = selectedDocumentsSql(terms.length, match)
     const eventWhere = buildEventWhere(request.filters)
     assertFts5OuterPredicateCount(1 + eventWhere.predicateCount)
-    const where = ['session_id = ?', eventWhere.sql].filter(Boolean).join(' AND ')
-    const bindings = [
-      ...selectedDocumentsParams(request.query, terms, persistenceBinding.service !== undefined, match),
-      request.sessionId,
-      ...eventWhere.params,
-      request.limit + 1,
-      offset,
-    ]
+    const scored = scoredDocumentsSql(
+      quoteFtsData(ngramFtsText(request.query), match), terms, match, NO_WHERE, eventWhere, request.sessionId,
+    )
+    const bindings = [...scored.params, request.limit + 1, offset]
     assertPortableBindingCount(bindings.length)
+    const distinct = match === 'any' ? 'term_count DESC, ' : ''
     return this._requireDb().prepare(`
-      ${selected.sql}
-      SELECT * FROM matched
-      WHERE ${where}
-      ORDER BY ${match === 'any' ? 'term_count DESC, ' : ''}match_count DESC, document_length ASC, time DESC, seq DESC
-      LIMIT ? OFFSET ?
+      ${scored.sql}, page AS (
+        SELECT * FROM scored
+        ORDER BY ${distinct}match_count DESC, document_length ASC, time DESC, seq DESC
+        LIMIT ? OFFSET ?
+      )
+      SELECT page.*, COALESCE(r.raw_text, d.text) AS body
+      FROM page
+      JOIN doc_rows AS r ON r.rid = page.rid
+      JOIN docs AS d ON d.rowid = page.rid
+      ORDER BY ${distinct}page.match_count DESC, page.document_length ASC, page.time DESC, page.seq DESC
     `).all(...bindings) as unknown as SearchRow[]
   }
 
-  private _targetObservation(
-    sessionId: SessionId,
-    persistenceBinding: PersistenceBinding,
-  ): { header: SessionHeader; generation: string } {
-    const db = this._requireDb()
-    const live = db.prepare(
-      `SELECT
-        id AS session_id, version, created_at, cwd, parent_session, seed_length, delegation_depth, agent_preset, generation
-      FROM temp.live_sessions
-      WHERE id = ?`,
-    ).get(sessionId) as (SessionHeaderRow & { generation: number }) | undefined
-    if (live !== undefined) {
-      return { header: rowHeader(live), generation: `live:${live.generation}` }
+  private _targetObservation(sessionId: SessionId): { header: SessionHeader; generation: string } {
+    const row = this._requireDb().prepare(`
+      SELECT s.id, s.version, s.created_at, s.cwd, s.parent_session, s.seed_length, s.delegation_depth, s.agent_preset,
+        s.generation, f.live
+      FROM sessions AS s
+      JOIN session_flags AS f ON f.id = s.id
+      WHERE s.id = ?
+    `).get(sessionId) as (SessionIndexRow & { live: number }) | undefined
+    if (row === undefined) {
+      throw new SessionQueryError(
+        `session "${sessionId}" not found`,
+        'SESSION_QUERY_SESSION_NOT_FOUND',
+      )
     }
-    if (persistenceBinding.service !== undefined) {
-      const persisted = db.prepare(
-        `SELECT
-          id AS session_id, version, created_at, cwd, parent_session, seed_length, delegation_depth, agent_preset, generation
-        FROM persisted_sessions
-        WHERE id = ?`,
-      ).get(sessionId) as (SessionHeaderRow & { generation: number }) | undefined
-      if (persisted !== undefined) {
-        return {
-          header: rowHeader(persisted),
-          generation: `persisted:${this._persistenceEpoch}:${persisted.generation}`,
-        }
-      }
+    return {
+      header: headerOf(row.id, row),
+      generation: row.live === 1 ? String(row.generation) : `${this._persistenceEpoch}:${row.generation}`,
     }
-    throw new SessionQueryError(
-      `session "${sessionId}" not found`,
-      'SESSION_QUERY_SESSION_NOT_FOUND',
-    )
   }
 
   /**
@@ -861,7 +992,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
 
   private _sessionHit(row: SearchRow, terms: readonly string[]): SessionSearchHit {
     return {
-      header: rowHeader(row),
+      header: headerOf(row.session_id as SessionId, row),
       live: row.live === 1,
       persisted: row.persisted === 1,
       bestMatch: this._eventHit(row, terms),
@@ -870,7 +1001,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
 
   private _findHit(row: FindRow): SessionFindHit {
     return {
-      header: rowHeader(row),
+      header: headerOf(row.session_id as SessionId, row),
       live: row.live === 1,
       persisted: row.persisted === 1,
       ...row.title === null ? {} : { title: row.title },
@@ -901,109 +1032,116 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
   }
 }
 
-/**
- * The header columns both session upserts bind, in the order their INSERT
- * lists them. The two statements differ only in what they append after these.
- * @param header - the session header being written.
- * @returns one bound value per header column.
- */
-function headerBindings(header: SessionHeader): (string | number | null)[] {
-  return [
-    header.id,
-    header.version,
-    header.createdAt,
-    header.cwd ?? null,
-    header.parentSession ?? null,
-    header.seedLength ?? null,
-    header.delegationDepth ?? null,
-    header.agentProfile ?? null,
-  ]
-}
+
+/** A predicate fragment that filters nothing. */
+const NO_WHERE: SqlWhere = { sql: '', params: [], predicateCount: 0 }
 
 /**
- * The document columns both document inserts bind, in the order their INSERT
- * lists them. `raw_text` carries the source prose snippets present, and stays
- * NULL whenever folding left the indexed text unchanged, so corpora without
- * folded script continua store no second copy. `codepoint_length` measures the
- * source prose so relevance tie-breaking compares documents, not encodings.
- * @param document - one projected searchable session event.
- * @returns one bound value per document column.
+ * Compile the selection both document scopes rank over.
+ *
+ * The MATCH runs alone over the inverted index, each hit is then scoped by its
+ * session row and the caller's filters, and only those hits are counted
+ * through the `fts5vocab` companion, so ranking never reads a document it does
+ * return and never joins an unindexed intermediate.
+ * @param expression - quoted FTS5 phrase expression of the folded query.
+ * @param terms - indexed query terms bound to the instance counters.
+ * @param match - `any` also counts the distinct matched terms, the rank key that orders partial matches.
+ * @param sessionWhere - compiled logical-session predicates.
+ * @param eventWhere - compiled event metadata predicates.
+ * @param sessionId - one target session, absent for a cross-session search.
+ * @returns SQL prelude ending in the `scored` selection and its bindings.
  */
-function documentBindings(document: SessionEventSearchDocument): (string | number | null)[] {
-  const text = ngramFtsText(document.text)
-  const raw = sanitizeFtsText(document.text)
-  return [
-    text,
-    text === raw ? null : raw,
-    document.sessionId,
-    document.seq,
-    document.type,
-    document.time,
-    document.surface,
-    Array.from(raw).length,
-  ]
-}
-
-function insertObservedMetadata(
-  db: DatabaseSync,
-  source: 'persisted' | 'live',
-  entry: ObservedSession,
-): void {
-  const prefix = source === 'persisted' ? 'persisted' : 'temp.live'
-  const insertActivity = db.prepare(`
-    INSERT INTO ${prefix}_activity (session_id, seq, time)
-    VALUES (?, ?, ?)
-  `)
-  for (const event of entry.activity) {
-    insertActivity.run(entry.header.id, event.seq, event.time)
+function scoredDocumentsSql(
+  expression: string,
+  terms: readonly string[],
+  match: SessionMatchMode,
+  sessionWhere: SqlWhere,
+  eventWhere: SqlWhere,
+  sessionId: string | undefined,
+): { sql: string; params: Array<string | number> } {
+  const distinct = match === 'any' ? ', COUNT(DISTINCT term) AS term_count' : ', 0 AS term_count'
+  const counters = terms.length === 0
+    ? 'SELECT NULL AS rid, NULL AS match_count, 0 AS term_count FROM docs_vocab WHERE 0'
+    : `SELECT doc AS rid, COUNT(*) AS match_count${distinct} FROM docs_vocab
+       WHERE term IN (${terms.map(() => '?').join(', ')}) AND doc IN (SELECT rid FROM scoped)
+       GROUP BY doc`
+  const where = [sessionId === undefined ? '' : 'r.session_id = ?', sessionWhere.sql, eventWhere.sql]
+    .filter(Boolean)
+    .join(' AND ')
+  return {
+    sql: `WITH hits AS MATERIALIZED (
+      SELECT rowid AS rid FROM docs WHERE docs MATCH ?
+    ), scoped AS MATERIALIZED (
+      SELECT
+        r.rid AS rid,
+        r.session_id AS session_id,
+        r.seq AS seq,
+        r.type AS type,
+        r.time AS time,
+        r.surface AS surface,
+        r.codepoint_length AS document_length,
+        s.version AS version,
+        s.created_at AS created_at,
+        s.cwd AS cwd,
+        s.parent_session AS parent_session,
+        s.seed_length AS seed_length,
+        s.delegation_depth AS delegation_depth,
+        s.agent_preset AS agent_preset,
+        f.live AS live,
+        f.persisted AS persisted
+      FROM hits
+      JOIN doc_rows AS r ON r.rid = hits.rid
+      JOIN sessions AS s ON s.id = r.session_id
+      JOIN session_flags AS f ON f.id = r.session_id AND r.seq <= f.last_seq
+      ${where.length === 0 ? '' : `WHERE ${where}`}
+    ), counts AS MATERIALIZED (
+      ${counters}
+    ), scored AS MATERIALIZED (
+      SELECT scoped.*, counts.match_count AS match_count, counts.term_count AS term_count
+      FROM scoped JOIN counts ON counts.rid = scoped.rid
+      UNION ALL
+      SELECT scoped.*, NULL, 0 FROM scoped WHERE scoped.rid NOT IN (SELECT rid FROM counts)
+    )`,
+    params: [
+      expression,
+      ...sessionId === undefined ? [] : [sessionId],
+      ...sessionWhere.params,
+      ...eventWhere.params,
+      ...terms,
+    ],
   }
-  if (entry.title === undefined) return
-  const title = ngramFtsText(entry.title.text)
-  db.prepare(`
-    INSERT INTO ${prefix}_titles (title, raw_title, session_id, updated_at, codepoint_length)
-    VALUES (?, ?, ?, ?, ?)
-  `).run(title, entry.title.text, entry.header.id, entry.title.updatedAt, Array.from(title).length)
 }
 
+/**
+ * Compile the visible sessions, their raw-event activity, and the optional
+ * current-title selection that discovery reads.
+ * @param title - folded title query, absent for metadata-only discovery.
+ * @param sessionWhere - compiled logical-session predicates.
+ * @param activityWhere - compiled raw-event activity interval.
+ * @returns SQL prelude ending in the last selection CTE and its bindings.
+ */
 function selectedFindSql(
   title: string | undefined,
-  activityWhere: ReturnType<typeof buildActivityWhere>,
-  persistenceVisible: boolean,
+  sessionWhere: SqlWhere,
+  activityWhere: SqlWhere,
 ): { sql: string; params: Array<string | number> } {
-  const visible = persistenceVisible ? 1 : 0
-  const params: Array<string | number> = [visible, visible, visible, ...activityWhere.params]
+  const titleParams: Array<string | number> = []
   let titleSql: string
   if (title === undefined) {
     titleSql = `selected_titles AS (
-      SELECT pt.session_id, pt.raw_title AS title, 0 AS match_count, CAST(pt.codepoint_length AS INTEGER) AS document_length
-      FROM persisted_titles AS pt
-      WHERE ? = 1
-        AND NOT EXISTS (SELECT 1 FROM temp.live_sessions AS ls WHERE ls.id = pt.session_id)
-      UNION ALL
-      SELECT lt.session_id, lt.raw_title AS title, 0 AS match_count, CAST(lt.codepoint_length AS INTEGER) AS document_length
-      FROM temp.live_titles AS lt
+      SELECT session_id, raw_title AS title, 0 AS match_count, codepoint_length AS document_length
+      FROM titles
     )`
-    params.push(visible)
   } else {
     const expression = quoteFtsData(ngramFtsText(title))
     titleSql = `title_candidates AS (
       SELECT
-        pt.session_id,
-        pt.raw_title AS title,
-        highlight(persisted_titles, 0, ?, ?) AS marked_title,
-        CAST(pt.codepoint_length AS INTEGER) AS document_length
-      FROM persisted_titles AS pt
-      WHERE persisted_titles MATCH ?
-        AND ? = 1
-        AND NOT EXISTS (SELECT 1 FROM temp.live_sessions AS ls WHERE ls.id = pt.session_id)
-      UNION ALL
-      SELECT
-        lt.session_id,
-        lt.raw_title AS title,
-        highlight(live_titles, 0, ?, ?) AS marked_title,
-        CAST(lt.codepoint_length AS INTEGER) AS document_length
-      FROM temp.live_titles AS lt
-      WHERE live_titles MATCH ?
+        session_id,
+        raw_title AS title,
+        highlight(titles, 0, ?, ?) AS marked_title,
+        codepoint_length AS document_length
+      FROM titles
+      WHERE titles MATCH ?
     ), selected_titles AS (
       SELECT *,
         (
@@ -1012,11 +1150,7 @@ function selectedFindSql(
         ) / ? AS match_count
       FROM title_candidates
     )`
-    params.push(
-      FTS_HIGHLIGHT_START,
-      FTS_HIGHLIGHT_END,
-      expression,
-      visible,
+    titleParams.push(
       FTS_HIGHLIGHT_START,
       FTS_HIGHLIGHT_END,
       expression,
@@ -1025,42 +1159,27 @@ function selectedFindSql(
     )
   }
   return {
-    sql: `WITH selected_sessions AS (
-      SELECT
-        ps.id AS session_id,
-        ps.version AS version,
-        ps.created_at AS created_at,
-        ps.cwd AS cwd,
-        ps.parent_session AS parent_session,
-        ps.seed_length AS seed_length,
-        ps.delegation_depth AS delegation_depth,
-        ps.agent_preset AS agent_preset,
-        0 AS live,
-        1 AS persisted
-      FROM persisted_sessions AS ps
-      WHERE ? = 1
-        AND NOT EXISTS (SELECT 1 FROM temp.live_sessions AS ls WHERE ls.id = ps.id)
-      UNION ALL
-      SELECT
-        ls.id AS session_id,
-        ls.version AS version,
-        ls.created_at AS created_at,
-        ls.cwd AS cwd,
-        ls.parent_session AS parent_session,
-        ls.seed_length AS seed_length,
-        ls.delegation_depth AS delegation_depth,
-        ls.agent_preset AS agent_preset,
-        1 AS live,
-        CASE WHEN ? = 1 THEN ls.persisted ELSE 0 END AS persisted
-      FROM temp.live_sessions AS ls
-    ), selected_activity AS (
-      SELECT pa.session_id, pa.seq, pa.time
-      FROM persisted_activity AS pa
-      WHERE ? = 1
-        AND NOT EXISTS (SELECT 1 FROM temp.live_sessions AS ls WHERE ls.id = pa.session_id)
-      UNION ALL
-      SELECT la.session_id, la.seq, la.time
-      FROM temp.live_activity AS la
+    sql: `WITH selected_sessions AS MATERIALIZED (
+      SELECT * FROM (
+        SELECT
+          s.id AS session_id,
+          s.version AS version,
+          s.created_at AS created_at,
+          s.cwd AS cwd,
+          s.parent_session AS parent_session,
+          s.seed_length AS seed_length,
+          s.delegation_depth AS delegation_depth,
+          s.agent_preset AS agent_preset,
+          f.live AS live,
+          f.persisted AS persisted
+        FROM sessions AS s
+        JOIN session_flags AS f ON f.id = s.id
+      )
+      ${sessionWhere.sql.length === 0 ? '' : `WHERE ${sessionWhere.sql}`}
+    ), selected_activity AS MATERIALIZED (
+      SELECT a.session_id, a.seq, a.time
+      FROM activity AS a
+      JOIN selected_sessions AS ss ON ss.session_id = a.session_id
     ), latest_activity AS (
       SELECT session_id, MAX(time) AS latest_activity_at
       FROM selected_activity
@@ -1071,133 +1190,90 @@ function selectedFindSql(
       WHERE ${activityWhere.sql.length === 0 ? '0' : activityWhere.sql}
       GROUP BY session_id
     ), ${titleSql}`,
-    params,
+    params: [...sessionWhere.params, ...activityWhere.params, ...titleParams],
   }
 }
 
-/**
- * Compile the source-comparable selection both document scopes rank over.
- * Relevance counts indexed term instances straight from each table's `fts5vocab`
- * companion, so no candidate document is read or re-scanned to score it, and the
- * two counts stay comparable because both come from the same raw measure.
- * Snippets project the stored source prose, never the folded index text.
- * @param termCount - indexed query terms bound to the instance counters.
- * @param match - `any` also counts the distinct matched terms, the rank key that orders partial matches.
- * @returns SQL prelude ending in the `matched` selection.
- */
-function selectedDocumentsSql(termCount: number, match: SessionMatchMode): { sql: string } {
-  const terms = termCount === 0
-    ? 'WHERE 0'
-    : `WHERE term IN (${Array.from({ length: termCount }, () => '?').join(', ')})`
-  const distinct = match === 'any' ? ', COUNT(DISTINCT term) AS term_count' : ''
-  const persistedTerms = match === 'any' ? 'COALESCE(persisted_counts.term_count, 0) AS term_count,' : ''
-  const liveTerms = match === 'any' ? 'COALESCE(live_counts.term_count, 0) AS term_count,' : ''
+function headerOf(
+  id: SessionId,
+  row: Omit<SessionHeaderRow, 'session_id'>,
+): SessionHeader {
   return {
-    sql: `WITH persisted_counts AS (
-      SELECT doc AS rid, COUNT(*) AS match_count${distinct} FROM persisted_docs_vocab ${terms} GROUP BY doc
-    ), live_counts AS (
-      SELECT doc AS rid, COUNT(*) AS match_count${distinct} FROM temp.live_docs_vocab ${terms} GROUP BY doc
-    ), matched AS (
-      SELECT
-        pd.session_id AS session_id,
-        ps.version AS version,
-        ps.created_at AS created_at,
-        ps.cwd AS cwd,
-        ps.parent_session AS parent_session,
-        ps.seed_length AS seed_length,
-        ps.delegation_depth AS delegation_depth,
-        ps.agent_preset AS agent_preset,
-        0 AS live,
-        1 AS persisted,
-        CAST(pd.seq AS INTEGER) AS seq,
-        pd.type AS type,
-        CAST(pd.time AS INTEGER) AS time,
-        pd.surface AS surface,
-        COALESCE(pd.raw_text, pd.text) AS body,
-        persisted_counts.match_count AS match_count,
-        ${persistedTerms}
-        CAST(pd.codepoint_length AS INTEGER) AS document_length
-      FROM persisted_docs AS pd
-      JOIN persisted_sessions AS ps ON ps.id = pd.session_id
-      LEFT JOIN persisted_counts ON persisted_counts.rid = pd.rowid
-      WHERE persisted_docs MATCH ?
-        AND ? = 1
-        AND NOT EXISTS (SELECT 1 FROM temp.live_sessions AS ls WHERE ls.id = pd.session_id)
-      UNION ALL
-      SELECT
-        ld.session_id AS session_id,
-        ls.version AS version,
-        ls.created_at AS created_at,
-        ls.cwd AS cwd,
-        ls.parent_session AS parent_session,
-        ls.seed_length AS seed_length,
-        ls.delegation_depth AS delegation_depth,
-        ls.agent_preset AS agent_preset,
-        1 AS live,
-        CASE WHEN ? = 1 THEN ls.persisted ELSE 0 END AS persisted,
-        CAST(ld.seq AS INTEGER) AS seq,
-        ld.type AS type,
-        CAST(ld.time AS INTEGER) AS time,
-        ld.surface AS surface,
-        COALESCE(ld.raw_text, ld.text) AS body,
-        live_counts.match_count AS match_count,
-        ${liveTerms}
-        CAST(ld.codepoint_length AS INTEGER) AS document_length
-      FROM temp.live_docs AS ld
-      JOIN temp.live_sessions AS ls ON ls.id = ld.session_id
-      LEFT JOIN live_counts ON live_counts.rid = ld.rowid
-      WHERE live_docs MATCH ?
-    )`,
+    version: row.version,
+    id,
+    createdAt: row.created_at,
+    ...row.cwd === null ? {} : { cwd: row.cwd },
+    ...row.parent_session === null ? {} : { parentSession: row.parent_session as SessionId },
+    ...row.seed_length === null ? {} : { seedLength: row.seed_length },
+    ...row.delegation_depth === null ? {} : { delegationDepth: row.delegation_depth },
+    ...row.agent_preset === null ? {} : { agentProfile: row.agent_preset },
   }
 }
 
-function selectedDocumentsParams(
-  query: string,
-  terms: readonly string[],
-  persistenceVisible: boolean,
-  match: SessionMatchMode,
-): Array<string | number> {
-  const expression = quoteFtsData(ngramFtsText(query), match)
-  const visible = persistenceVisible ? 1 : 0
-  return [
-    ...terms,
-    ...terms,
-    expression,
-    visible,
-    visible,
-    expression,
-  ]
-}
-
-function observeLive(session: Session): ObservedSession {
-  const observed = observeSession(session.header, session.events)
-  return { ...observed, fingerprint: liveFingerprint(session) }
-}
-
-function observeSession(header: SessionHeader, events: readonly SessionEvent[]): ObservedSession {
-  const detachedHeader = structuredClone(header)
-  const detachedEvents = events.map(event => structuredClone(event))
-  const title = foldSessionTitle(detachedEvents)
+function indexedTitle(
+  sessionId: SessionId,
+  row: SessionIndexRow,
+  title: SessionTitleSnapshot | undefined,
+): SessionTitleObservationResult {
   return {
-    header: detachedHeader,
-    activity: detachedEvents.map(event => ({ seq: event.seq, time: event.time })),
-    ...title === undefined ? {} : { title: { text: title.title, updatedAt: title.updatedAt } },
-    documents: buildSessionEventSearchDocuments(detachedHeader.id, detachedEvents),
-    fingerprint: `${detachedEvents.length}:${detachedEvents.at(-1)?.seq ?? 'none'}`,
+    sessionId,
+    status: 'fulfilled',
+    value: {
+      session: headerOf(sessionId, {
+        version: row.version,
+        created_at: row.created_at,
+        cwd: row.cwd,
+        parent_session: row.parent_session,
+        seed_length: row.seed_length,
+        delegation_depth: row.delegation_depth,
+        agent_preset: row.agent_preset,
+      }),
+      ...title === undefined ? {} : { title },
+    },
   }
+}
+
+function listCurrentRevisions(
+  snapshots: readonly SessionPersistenceSnapshot[],
+): ReadonlyMap<SessionId, SessionPersistenceRevision> {
+  return new Map(snapshots.map(snapshot => [snapshot.header.id, snapshot.revision]))
 }
 
 /**
  * O(1) live-session version. The log is append-only and surface replacements
- * only increment the generation, so (event count, last seq, replace
- * generation) identifies content as strongly as a hash while costing three
- * reads instead of serializing and hashing the entire log.
+ * only increment the generation, so (next seq, replace generation) identifies
+ * content as strongly as a hash while costing two reads instead of
+ * serializing the entire log.
  * @param session - live session whose version to state.
  * @returns deterministic version identity for index skip decisions.
  */
 function liveFingerprint(session: Session): string {
-  const events = session.events
-  return `${events.length}:${events.at(-1)?.seq ?? 'none'}:${session.surface.replaceGeneration}`
+  return `${session.seq}:${session.surface.replaceGeneration}`
+}
+
+/** The event at an absolute sequence of one indexing source. */
+function eventAt(source: IndexedSource, seq: number): SessionEvent | undefined {
+  if (seq < 0) return undefined
+  return source.kind === 'live' ? source.session.eventAt(seq) : source.events[seq]
+}
+
+/**
+ * The resident events of a live session from `fromSeq`.
+ *
+ * A suffix older than the resident window of a windowed session expands the
+ * complete log instead.
+ */
+function residentSuffix(session: Session, fromSeq: number): readonly SessionEvent[] {
+  try {
+    return session.eventsFrom(fromSeq)
+  } catch {
+    // `eventsFrom` refuses a start before the resident window; the complete log covers it.
+    return session.events.slice(fromSeq)
+  }
+}
+
+function yieldThread(): Promise<void> {
+  return new Promise(resolve => setImmediate(resolve))
 }
 
 function materializePersistenceSnapshots(
@@ -1254,19 +1330,6 @@ function sameHeader(a: SessionHeader, b: SessionHeader): boolean {
     && a.seedLength === b.seedLength
     && (a.delegationDepth ?? 0) === (b.delegationDepth ?? 0)
     && a.agentProfile === b.agentProfile
-}
-
-function rowHeader(row: SessionHeaderRow): SessionHeader {
-  return {
-    version: row.version,
-    id: row.session_id as SessionId,
-    createdAt: row.created_at,
-    ...row.cwd === null ? {} : { cwd: row.cwd },
-    ...row.parent_session === null ? {} : { parentSession: row.parent_session as SessionId },
-    ...row.seed_length === null ? {} : { seedLength: row.seed_length },
-    ...row.delegation_depth === null ? {} : { delegationDepth: row.delegation_depth },
-    ...row.agent_preset === null ? {} : { agentProfile: row.agent_preset },
-  }
 }
 
 function page<Row, Item>(
@@ -1329,8 +1392,11 @@ function invalidCursor(cause: unknown): SessionQueryError {
 }
 
 function resolveConfig(config: Config): ResolvedConfig {
+  if (typeof config.path !== 'string' || config.path.trim().length === 0) {
+    throw invalidConfig('path must not be blank')
+  }
   const resolved: ResolvedConfig = {
-    path: config.path,
+    path: resolveIndexPath(config.path),
     openAt: config.openAt ?? 'startup',
     journalMode: config.journalMode ?? 'wal',
     defaultLimit: config.defaultLimit ?? SESSION_QUERY_SQLITE_DEFAULT_LIMIT,
@@ -1339,9 +1405,6 @@ function resolveConfig(config: Config): ResolvedConfig {
     readWindowMax: config.readWindowMax ?? SESSION_QUERY_READ_WINDOW_MAX,
     persistedInspectConcurrency: config.persistedInspectConcurrency
       ?? SESSION_QUERY_DEFAULT_PERSISTED_INSPECT_CONCURRENCY,
-  }
-  if (typeof resolved.path !== 'string' || resolved.path.trim().length === 0) {
-    throw invalidConfig('path must not be blank')
   }
   const openPhases: readonly string[] = ['startup', 'first-search', 'never']
   if (!openPhases.includes(resolved.openAt)) throw invalidConfig('openAt is not supported')
@@ -1363,6 +1426,18 @@ function resolveConfig(config: Config): ResolvedConfig {
   const journalModes: readonly string[] = ['wal', 'delete', 'truncate', 'persist']
   if (!journalModes.includes(resolved.journalMode)) throw invalidConfig('journalMode is not supported')
   return resolved
+}
+
+/**
+ * Locate the derived index: `:memory:` and an absolute path are used as
+ * given, and any other value is a file under `session-query/` in the harness
+ * home, so a bare name never depends on the working directory.
+ * @param path - configured index location; not blank.
+ * @returns the path SQLite opens.
+ */
+function resolveIndexPath(path: string): string {
+  if (path === ':memory:' || isAbsolute(path)) return path
+  return dshHomePath('session-query', path)
 }
 
 function assertPositiveInteger(name: string, value: number): void {

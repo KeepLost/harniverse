@@ -162,6 +162,14 @@ describe('web-app runtime glue', () => {
     expect(manifest.dependencies).toMatchObject({ '@deepseek-ai/dsh-network-gate': 'workspace:^' })
   })
 
+  it('names the derived index with a bare file the plugin resolves under the harness home', () => {
+    const root = fileURLToPath(new URL('..', import.meta.url))
+    const patch = readFileSync(join(root, 'cordis.patch.yml'), 'utf8')
+
+    // The usage-error route mounts this row where `dshHomePath()` is not readable.
+    expect(patch).toMatch(/^- id: session-query-sqlite\n  config:\n    path: web\.db\n    openAt: first-search\n/m)
+  })
+
   it('mounts dist serving, prompt section, bash variables, and prints the URL with the LAN snapshot', async () => {
     stageDist()
     const ctx = new Context()

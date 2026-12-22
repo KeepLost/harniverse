@@ -109,12 +109,17 @@ async function executeSessionSearch(
   if (!await appendParentFilter(ctx, caller, scoped, sessionFilters, exec.signal)) {
     return presentation.formatEmptySessionSearch()
   }
-  const search = (match: 'all' | 'any', cursor: SessionSearchCursor | undefined): Promise<SessionSearchPage<SessionSearchHit>> =>
+  const search = (
+    match: 'all' | 'any',
+    cursor: SessionSearchCursor | undefined,
+    limit: number,
+  ): Promise<SessionSearchPage<SessionSearchHit>> =>
     serviceBoundary.call(ctx, exec.signal, 'session search', () =>
       ctx.sessionQuery.searchSessions({
         query,
         sessionFilters,
         eventFilters,
+        limit,
         ...cursor === undefined ? {} : { cursor },
         ...match === 'any' ? { match } : {},
       }, { signal: exec.signal }))
@@ -125,11 +130,11 @@ async function executeSessionSearch(
     return false
   }
   let partial = false
-  let collected = await collectPages(maxResults, exec.signal, cursor => search('all', cursor), outsideCaller)
+  let collected = await collectPages(maxResults, exec.signal, (cursor, limit) => search('all', cursor, limit), outsideCaller)
   if (collected.items.length === 0 && callerMatches === 0 && hasSeveralTerms(query)) {
     // No event outside this session holds every term: rank the events that
     // hold some of them rather than answer nothing.
-    collected = await collectPages(maxResults, exec.signal, cursor => search('any', cursor), outsideCaller)
+    collected = await collectPages(maxResults, exec.signal, (cursor, limit) => search('any', cursor, limit), outsideCaller)
     partial = collected.items.length > 0
   }
   if (collected.items.length === 0) {
@@ -166,11 +171,12 @@ async function executeSessionDiscovery(
   const collected = await collectPages(
     maxResults,
     exec.signal,
-    cursor => serviceBoundary.call(ctx, exec.signal, 'session find', () =>
+    (cursor, limit) => serviceBoundary.call(ctx, exec.signal, 'session find', () =>
       ctx.sessionQuery.findSessions({
         ...title === undefined ? {} : { title },
         sessionFilters,
         ...activity === undefined ? {} : { activity },
+        limit,
         ...cursor === undefined ? {} : { cursor },
       }, { signal: exec.signal })),
     () => true,
@@ -227,17 +233,28 @@ async function executeOneSessionContentSearch(
     return presentation.formatEventSearch(sessionId, title,
       { items: hits, capped: documents.length > maxResults }, { listing: true, rounds })
   }
-  const search = (match: 'all' | 'any', cursor: SessionSearchCursor | undefined): Promise<SessionEventSearchPage> =>
+  const search = (
+    match: 'all' | 'any',
+    cursor: SessionSearchCursor | undefined,
+    limit: number,
+  ): Promise<SessionEventSearchPage> =>
     serviceBoundary.call(ctx, exec.signal, 'event search', () =>
-      ctx.sessionQuery.searchEvents({ sessionId, query, filters, ...cursor === undefined ? {} : { cursor }, ...match === 'any' ? { match } : {} }, { signal: exec.signal }))
+      ctx.sessionQuery.searchEvents({
+        sessionId,
+        query,
+        filters,
+        limit,
+        ...cursor === undefined ? {} : { cursor },
+        ...match === 'any' ? { match } : {},
+      }, { signal: exec.signal }))
   const observe = (page: SessionEventSearchPage): SessionEventSearchPage => {
     workspaceAccess.assertObservedTargetAuthorized(caller, sessionId, page.session)
     return page
   }
   let partial = false
-  let collected = await collectPages(maxResults, exec.signal, async cursor => observe(await search('all', cursor)), () => true)
+  let collected = await collectPages(maxResults, exec.signal, async (cursor, limit) => observe(await search('all', cursor, limit)), () => true)
   if (collected.items.length === 0 && hasSeveralTerms(query)) {
-    collected = await collectPages(maxResults, exec.signal, async cursor => observe(await search('any', cursor)), () => true)
+    collected = await collectPages(maxResults, exec.signal, async (cursor, limit) => observe(await search('any', cursor, limit)), () => true)
     partial = collected.items.length > 0
   }
   const rounds = await roundsFor(ctx, exec.signal, sessionId, collected.items)
@@ -437,10 +454,23 @@ async function appendParentFilter(
   return true
 }
 
+/**
+ * Collect up to `maxResults` accepted items.
+ *
+ * Every page asks for the whole remaining budget, so a result set that fits
+ * the budget arrives in one page instead of one provider round per default
+ * page. A provider whose page ceiling is lower rejects that first page with
+ * `SESSION_QUERY_INVALID_LIMIT`; the page is then requested again at half the
+ * size until the provider accepts one, and later pages keep the accepted size
+ * so their cursors stay bound to the same request.
+ */
 async function collectPages<T>(
   maxResults: number,
   signal: AbortSignal,
-  request: (cursor?: SessionSearchCursor) => Promise<{
+  request: (
+    cursor: SessionSearchCursor | undefined,
+    limit: number,
+  ) => Promise<{
     readonly items: readonly T[]
     readonly nextCursor?: SessionSearchCursor
   }>,
@@ -449,9 +479,24 @@ async function collectPages<T>(
   const items: T[] = []
   const seen = new Set<SessionSearchCursor>()
   let cursor: SessionSearchCursor | undefined
+  let limit = maxResults
   while (true) {
     signal.throwIfAborted()
-    const page = await request(cursor)
+    let page: Awaited<ReturnType<typeof request>>
+    try {
+      page = await request(cursor, limit)
+    } catch (error: unknown) {
+      if (
+        cursor === undefined
+        && limit > 1
+        && error instanceof SessionQueryError
+        && error.code === 'SESSION_QUERY_INVALID_LIMIT'
+      ) {
+        limit = Math.max(1, Math.floor(limit / 2))
+        continue
+      }
+      throw error
+    }
     signal.throwIfAborted()
     for (const item of page.items) {
       if (!accept(item)) continue

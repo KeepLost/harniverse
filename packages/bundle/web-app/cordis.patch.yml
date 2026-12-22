@@ -22,11 +22,12 @@
 - id: hmr
   disabled: true
 
-# This restatement keeps the Web values on one ephemeral in-memory index and
+# The Web server keeps its own derived index, session-query/web.db under the
+# harness home, so it never waits on another process's owner lock, and still
 # defers the node:sqlite import and handle to the first content search.
 - id: session-query-sqlite
   config:
-    path: ':memory:'
+    path: web.db
     openAt: first-search
 
 - insert:

@@ -6,7 +6,7 @@ import { chmod, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import SessionStore, { SESSION_FORMAT_VERSION, SessionId } from '@deepseek-ai/dsh-session'
-import type { SessionEvent, SessionHeader, SessionId as SessionIdType } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent, SessionHeader, SessionId as SessionIdType } from '@deepseek-ai/dsh-session'
 import SessionPersistence, { SessionPersistenceRevision } from '@deepseek-ai/dsh-session-persistence'
 import type { SessionPersistenceSnapshot } from '@deepseek-ai/dsh-session-persistence'
 import SqliteSessionPersistence from '@deepseek-ai/dsh-session-persistence-sqlite'
@@ -888,7 +888,7 @@ describe('SQLite reconciliation and source lifecycle', () => {
     await persistence.dispose()
   })
 
-  it('mounts persistence dynamically, shadows with TEMP live rows, reveals, and hides on unmount', async () => {
+  it('mounts persistence dynamically, lets a live owner shadow persisted rows, reveals, and hides on unmount', async () => {
     const shared = header('shared', 10, { cwd: '/work' })
     const durable = header('durable', 5)
     TestPersistence.reset([
@@ -1130,7 +1130,8 @@ describe('SQLite reconciliation and source lifecycle', () => {
 
     const page = await ctx.sessionQuery.searchSessions({ query: 'needle' })
     expect(page.items.map(item => item.header.id).sort()).toEqual([added.id, first.id].sort())
-    expect(TestPersistence.inspections.get(first.id)).toBe(2)
+    // The first attempt's rows stay committed, so the retry re-reads only the addition.
+    expect(TestPersistence.inspections.get(first.id)).toBe(1)
     expect(TestPersistence.inspections.get(added.id)).toBe(1)
   })
 
@@ -1238,7 +1239,7 @@ describe('SQLite reconciliation and source lifecycle', () => {
     await firstPersistence.dispose()
 
     const beforeDb = new DatabaseSync(path)
-    const beforeRows = beforeDb.prepare('SELECT id, generation FROM persisted_sessions ORDER BY id').all() as Array<{ id: string; generation: number }>
+    const beforeRows = beforeDb.prepare('SELECT id, generation FROM sessions ORDER BY id').all() as Array<{ id: string; generation: number }>
     beforeDb.close()
     const before = new Map(beforeRows.map(row => [row.id, row.generation]))
 
@@ -1262,7 +1263,7 @@ describe('SQLite reconciliation and source lifecycle', () => {
     await secondPersistence.dispose()
 
     const afterDb = new DatabaseSync(path)
-    const afterRows = afterDb.prepare('SELECT id, generation FROM persisted_sessions ORDER BY id').all() as Array<{ id: string; generation: number }>
+    const afterRows = afterDb.prepare('SELECT id, generation FROM sessions ORDER BY id').all() as Array<{ id: string; generation: number }>
     afterDb.close()
     const after = new Map(afterRows.map(row => [row.id, row.generation]))
     expect(after.get(unchanged.id)).toBe(before.get(unchanged.id))
@@ -1271,7 +1272,7 @@ describe('SQLite reconciliation and source lifecycle', () => {
     expect(after.has(added.id)).toBe(true)
   })
 
-  it('drops connection-local live overlays on reopen and retains persistent bases', async () => {
+  it('revalidates live-indexed rows against persistence on reopen and retains persisted rows', async () => {
     const path = await temporaryPath()
     const shared = header('shared', 10)
     TestPersistence.reset([{ meta: shared, events: messageEvents('persisted needle') }])
@@ -1350,7 +1351,7 @@ describe('SQLite reconciliation and source lifecycle', () => {
 })
 
 describe('SQLite schema, cancellation, and real persistence integration', () => {
-  it('creates a new database and WAL sidecars owner-only without changing its parent mode', async () => {
+  it('creates a new database and WAL sidecar owner-only without changing its parent mode', async () => {
     if (process.platform === 'win32') return
     const path = await temporaryPath()
     const directory = dirname(path)
@@ -1362,7 +1363,9 @@ describe('SQLite schema, cancellation, and real persistence integration', () => 
     expect((await stat(directory)).mode & 0o777).toBe(0o755)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     expect((await stat(`${path}-wal`)).mode & 0o777).toBe(0o600)
-    expect((await stat(`${path}-shm`)).mode & 0o777).toBe(0o600)
+    // Exclusive locking keeps the WAL index in the owner's memory, so the
+    // shared-memory sidecar that other connections would map is never created.
+    await expect(stat(`${path}-shm`)).rejects.toMatchObject({ code: 'ENOENT' })
     await (ctx.sessionQuery as SqliteSessionQueryEngine).close()
   })
 
@@ -1774,7 +1777,7 @@ describe('SQLite schema, cancellation, and real persistence integration', () => 
     await expect(active).rejects.toThrow(expectCode('SESSION_QUERY_ABORTED'))
 
     const db = (ctx.sessionQuery as unknown as { _db: DatabaseSync })._db
-    expect(db.prepare('SELECT COUNT(*) AS count FROM persisted_sessions').get()).toEqual({ count: 0 })
+    expect(db.prepare('SELECT COUNT(*) AS count FROM sessions').get()).toEqual({ count: 0 })
     await expect(ctx.sessionQuery.searchSessions({ query: 'needle' }))
       .resolves.toMatchObject({ items: [{ header: { id: SessionId('uncommitted') } }] })
   })
@@ -1946,5 +1949,401 @@ describe('SQLite schema, cancellation, and real persistence integration', () => 
     expect(inspectB).toHaveBeenCalledTimes(1)
     await searchB.dispose()
     await persistenceB.dispose()
+  })
+})
+
+function titleEvent(title: string, seq: number): SessionEvent<'session/title'> {
+  return { type: 'session/title', seq, time: 1, data: { title, messageSeqs: [], source: { kind: 'user' } } }
+}
+
+function appendMessage(session: Session, text: string): void {
+  session.append('user/message', createUserMessage({
+    content: [{ type: 'text', text }], source: { kind: 'user' },
+  }), { surfaceOp: 'append' })
+}
+
+function messageLog(count: number): SessionEvent[] {
+  return Array.from({ length: count }, (_, seq) => ({
+    ...messageEvents(`needle ${seq}`, seq + 1)[0]!,
+    seq,
+  }))
+}
+
+describe('SQLite incremental index', () => {
+  function derived(ctx: Context): DatabaseSync {
+    return (ctx.sessionQuery as unknown as { _db: DatabaseSync })._db
+  }
+
+  function rowsOf(db: DatabaseSync, table: 'doc_rows' | 'sessions'): Record<string, unknown>[] {
+    return db.prepare(`SELECT * FROM ${table} ORDER BY 1`).all()
+  }
+
+  function sessionState(db: DatabaseSync, id: SessionIdType): unknown {
+    return db.prepare('SELECT complete, staged_last_seq, last_seq FROM sessions WHERE id = ?').get(id)
+  }
+
+  it('extends a live session with its appended events and leaves the earlier rows untouched', async () => {
+    const ctx = await liveContext()
+    const session = ctx.sessions.create(SessionId('extend'))
+    appendMessage(session, 'needle first')
+    await ctx.sessionQuery.searchSessions({ query: 'needle' })
+    const before = rowsOf(derived(ctx), 'doc_rows').map(row => [row.rid, row.seq])
+
+    appendMessage(session, 'needle second')
+    await expect(ctx.sessionQuery.searchEvents({ sessionId: session.id, query: 'needle' }))
+      .resolves.toMatchObject({ items: [{ seq: 0 }, { seq: 1 }] })
+    const after = rowsOf(derived(ctx), 'doc_rows').map(row => [row.rid, row.seq])
+    expect(after).toEqual([...before, [Number(before[0]![0]) + 1, 1]])
+  })
+
+  it('relabels the rows a replacement shadows without rewriting them', async () => {
+    const ctx = await liveContext()
+    const session = ctx.sessions.create(SessionId('relabel'))
+    appendMessage(session, 'needle original')
+    session.append('turn/end', { turn: 1, reason: { kind: 'error', error: { message: 'needle failure', code: 'UNKNOWN' } } })
+    await ctx.sessionQuery.searchEvents({ sessionId: session.id, query: 'needle' })
+    const rid = rowsOf(derived(ctx), 'doc_rows')[0]!.rid
+
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'needle summary' }], source: { kind: 'plugin', plugin: 'test' },
+    }), { surfaceOp: { op: 'replace', start: 0, end: 0 }, sourceEventSeqs: [0] })
+    await expect(ctx.sessionQuery.searchEvents({
+      sessionId: session.id, query: 'needle', filters: [{ kind: 'surface', values: ['shadowed'] }],
+    })).resolves.toMatchObject({ items: [{ seq: 0, surface: 'shadowed' }] })
+    await expect(ctx.sessionQuery.searchEvents({
+      sessionId: session.id, query: 'needle', filters: [{ kind: 'surface', values: ['current'] }],
+    })).resolves.toMatchObject({ items: [{ seq: 2, surface: 'current' }] })
+    expect(rowsOf(derived(ctx), 'doc_rows').map(row => [row.rid, row.surface]))
+      .toEqual([[rid, 'shadowed'], [Number(rid) + 1, 'log-only'], [Number(rid) + 2, 'current']])
+  })
+
+  it('rebuilds a persisted session whose stored log is not an extension of its rows', async () => {
+    const durable = header('replaced-content')
+    TestPersistence.reset([{ meta: durable, events: messageEvents('old needle') }])
+    const ctx = await liveContext()
+    await ctx.plugin(TestPersistence)
+    await ctx.sessionQuery.searchSessions({ query: 'old' })
+
+    // Same length, seq, time, and type as the indexed log: only the text moved.
+    TestPersistence.set({ meta: durable, events: messageEvents('new needle') })
+    await expect(ctx.sessionQuery.searchSessions({ query: 'new' }))
+      .resolves.toMatchObject({ items: [{ header: durable }] })
+    await expect(ctx.sessionQuery.searchSessions({ query: 'old' })).resolves.toEqual({ items: [] })
+    expect(rowsOf(derived(ctx), 'doc_rows')).toHaveLength(1)
+    expect(rowsOf(derived(ctx), 'sessions'))
+      .toMatchObject([{ id: durable.id, origin: 'persisted', complete: 1, last_seq: 0 }])
+  })
+
+  it('discards a staged suffix that no longer extends the source', async () => {
+    const ctx = await liveContext()
+    const session = ctx.sessions.create(SessionId('stale-staged'))
+    appendMessage(session, 'needle base')
+    await ctx.sessionQuery.searchSessions({ query: 'needle' })
+    const db = derived(ctx)
+    // A pass abandoned after staging one more event leaves exactly this state.
+    const staged = Number(db.prepare('INSERT INTO docs (text) VALUES (?)').run('needle stale').lastInsertRowid)
+    db.prepare("INSERT INTO doc_rows VALUES (?, 'stale-staged', 1, 'user/message', 2, 'current', 11, NULL)").run(staged)
+    db.prepare("UPDATE sessions SET staged_last_seq = 1, staged_boundary = 'abandoned' WHERE id = ?").run(session.id)
+
+    appendMessage(session, 'needle fresh')
+    await expect(ctx.sessionQuery.searchEvents({ sessionId: session.id, query: 'needle' }))
+      .resolves.toMatchObject({ items: [{ seq: 0 }, { seq: 1 }] })
+    expect(db.prepare('SELECT count(*) AS n FROM docs WHERE docs MATCH ?').get('stale')).toEqual({ n: 0 })
+    expect(rowsOf(db, 'doc_rows').map(row => row.seq)).toEqual([0, 1])
+  })
+
+  it('keeps committed slices hidden and resumes an aborted first index on the next search', async () => {
+    const ctx = await liveContext()
+    const session = ctx.sessions.create(SessionId('sliced'))
+    for (let index = 0; index < 600; index += 1) appendMessage(session, `needle ${index}`)
+    const controller = new AbortController()
+    setImmediate(() => { controller.abort(new Error('mid-index')) })
+
+    await expect(ctx.sessionQuery.searchSessions({ query: 'needle', limit: 5 }, { signal: controller.signal }))
+      .rejects.toThrow(expectCode('SESSION_QUERY_ABORTED'))
+    const db = derived(ctx)
+    expect(sessionState(db, session.id)).toEqual({ complete: 0, staged_last_seq: 255, last_seq: -1 })
+    expect(db.prepare('SELECT count(*) AS n FROM session_flags').get()).toEqual({ n: 0 })
+
+    await expect(ctx.sessionQuery.searchEvents({ sessionId: session.id, query: 'needle 599' }))
+      .resolves.toMatchObject({ items: [{ seq: 599 }] })
+    expect(sessionState(db, session.id)).toEqual({ complete: 1, staged_last_seq: 599, last_seq: 599 })
+    expect(db.prepare('SELECT count(*) AS n FROM doc_rows').get()).toEqual({ n: 600 })
+  })
+
+  it('deletes an incomplete session no source owns without moving the generation', async () => {
+    const ctx = await liveContext()
+    const abandoned = ctx.sessions.prepare(SessionId('abandoned'), { seed: messageLog(300) })
+    const detach = ctx.sessions.enter(abandoned)
+    ctx.sessions.announce(abandoned)
+    const controller = new AbortController()
+    setImmediate(() => { controller.abort(new Error('mid-index')) })
+    await expect(ctx.sessionQuery.searchSessions({ query: 'needle' }, { signal: controller.signal }))
+      .rejects.toThrow(expectCode('SESSION_QUERY_ABORTED'))
+    const db = derived(ctx)
+    const generation = db.prepare('SELECT global_generation FROM search_state').get()
+
+    detach()
+    await ctx.sessionQuery.searchSessions({ query: 'needle' })
+    expect(db.prepare('SELECT count(*) AS n FROM sessions WHERE id = ?').get(abandoned.id)).toEqual({ n: 0 })
+    expect(db.prepare('SELECT global_generation FROM search_state').get()).toEqual(generation)
+  })
+
+  it('owns a file-backed index exclusively and lends it to the next owner on close', async () => {
+    const path = await temporaryPath()
+    const durable = header('owned-on-disk', 10)
+    TestPersistence.reset([{ meta: durable, events: messageEvents('durable needle') }])
+    const ownerCtx = await liveContext({ path })
+    await ownerCtx.plugin(TestPersistence)
+    await expect(ownerCtx.sessionQuery.searchSessions({ query: 'durable' }))
+      .resolves.toMatchObject({ items: [{ header: durable }] })
+
+    const borrowerCtx = new Context()
+    await borrowerCtx.plugin(SessionStore)
+    const warn = vi.spyOn(borrowerCtx.logger, 'warn').mockImplementation(() => undefined)
+    await borrowerCtx.plugin(SqliteSessionQueryEngine, { path })
+    await expect(borrowerCtx.sessionQuery.searchSessions({ query: 'durable' })).resolves.toEqual({ items: [] })
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('owned by another connection'))
+    warn.mockRestore()
+    await (borrowerCtx.sessionQuery as SqliteSessionQueryEngine).close()
+
+    await (ownerCtx.sessionQuery as SqliteSessionQueryEngine).close()
+    const nextCtx = await liveContext({ path })
+    await nextCtx.plugin(TestPersistence)
+    await expect(nextCtx.sessionQuery.searchSessions({ query: 'durable' }))
+      .resolves.toMatchObject({ items: [{ header: durable, persisted: true }] })
+    expect(TestPersistence.inspections.get(durable.id)).toBe(1)
+    await (nextCtx.sessionQuery as SqliteSessionQueryEngine).close()
+  })
+
+  it('resolves a bare index name under the harness home and reuses it across owners', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'dsh-session-search-home-'))
+    temporaryDirectories.push(home)
+    vi.stubEnv('DSH_HOME', home)
+    try {
+      const durable = header('home-named', 10)
+      TestPersistence.reset([{ meta: durable, events: messageEvents('durable needle') }])
+      const first = await liveContext({ path: 'index.db' })
+      await first.plugin(TestPersistence)
+      await expect(first.sessionQuery.searchSessions({ query: 'durable' }))
+        .resolves.toMatchObject({ items: [{ header: durable }] })
+      await (first.sessionQuery as SqliteSessionQueryEngine).close()
+      expect((await stat(join(home, 'session-query', 'index.db'))).size).toBeGreaterThan(0)
+
+      const second = await liveContext({ path: 'index.db' })
+      await second.plugin(TestPersistence)
+      await expect(second.sessionQuery.searchSessions({ query: 'durable' }))
+        .resolves.toMatchObject({ items: [{ header: durable, persisted: true }] })
+      expect(TestPersistence.inspections.get(durable.id)).toBe(1)
+      await (second.sessionQuery as SqliteSessionQueryEngine).close()
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('lets a live owner extend the persisted rows of its own log instead of indexing them again', async () => {
+    const shared = header('attach-reuse', 10)
+    const events: SessionEvent[] = [
+      ...messageEvents('persisted needle', 1),
+      { type: 'turn/start', seq: 1, time: 2, data: { turn: 1 } },
+    ]
+    TestPersistence.reset([{ meta: shared, events }])
+    const ctx = await liveContext()
+    await ctx.plugin(TestPersistence)
+    await ctx.sessionQuery.searchSessions({ query: 'persisted' })
+    const rid = rowsOf(derived(ctx), 'doc_rows')[0]!.rid
+
+    ctx.sessions.create(shared.id, { seed: structuredClone(events), meta: { createdAt: shared.createdAt } })
+    await expect(ctx.sessionQuery.searchSessions({ query: 'persisted' }))
+      .resolves.toMatchObject({ items: [{ header: shared, live: true, persisted: true }] })
+    expect(rowsOf(derived(ctx), 'doc_rows').map(row => row.rid)).toEqual([rid])
+    expect(rowsOf(derived(ctx), 'sessions'))
+      .toMatchObject([{ id: shared.id, origin: 'live', complete: 1, last_seq: 2 }])
+    expect(TestPersistence.inspections.get(shared.id)).toBe(1)
+  })
+
+  it('extends a windowed live session from its complete log when the indexed prefix predates the window', async () => {
+    const base = header('windowed', 10)
+    const early = messageEvents('needle early', 1)
+    TestPersistence.reset([{ meta: base, events: early }])
+    const ctx = await liveContext()
+    await ctx.plugin(TestPersistence)
+    await ctx.sessionQuery.searchSessions({ query: 'early' })
+    const rid = rowsOf(derived(ctx), 'doc_rows')[0]!.rid
+    const middle: SessionEvent = { ...messageEvents('needle window', 2)[0]!, seq: 1 }
+    const tail: SessionEvent = { ...messageEvents('needle tail', 3)[0]!, seq: 2 }
+    const stored: SessionEvent[] = [early[0]!, middle]
+
+    const live = ctx.sessions.prepare(base.id, {
+      seedSource: 'persistence',
+      seed: [structuredClone(tail)],
+      meta: structuredClone(base),
+      history: { firstSeq: 2, eventAt: seq => structuredClone(stored[seq]) },
+      surface: { nodes: [0, 1], replaceGeneration: 0 },
+    })
+    const detach = ctx.sessions.enter(live)
+    ctx.sessions.announce(live)
+
+    await expect(ctx.sessionQuery.searchEvents({ sessionId: base.id, query: 'needle' }))
+      .resolves.toMatchObject({ items: [{ seq: 2 }, { seq: 0 }, { seq: 1 }] })
+    expect(rowsOf(derived(ctx), 'doc_rows').map(row => [row.rid, row.seq]))
+      .toEqual([[rid, 0], [Number(rid) + 1, 1], [Number(rid) + 2, 2]])
+    detach()
+  })
+
+  it('indexes an empty live session and extends it once events arrive', async () => {
+    const ctx = await liveContext()
+    const session = ctx.sessions.create(SessionId('empty'))
+    await expect(ctx.sessionQuery.findSessions({ sessionFilters: [{ kind: 'id', values: [session.id] }] }))
+      .resolves.toMatchObject({ items: [{ header: { id: session.id }, latestActivityAt: null }] })
+    expect(rowsOf(derived(ctx), 'sessions')).toMatchObject([{ id: session.id, complete: 1, last_seq: -1, boundary: '' }])
+
+    appendMessage(session, 'needle later')
+    await expect(ctx.sessionQuery.searchEvents({ sessionId: session.id, query: 'needle' }))
+      .resolves.toMatchObject({ items: [{ seq: 0 }] })
+  })
+
+  it('discovers sessions through id and availability filters over one row set', async () => {
+    TestPersistence.reset([{ meta: header('find-persisted', 5), events: messageEvents('needle') }])
+    const ctx = await liveContext({ path: ':memory:', openAt: 'first-search' })
+    await ctx.plugin(TestPersistence)
+    const live = ctx.sessions.create(SessionId('find-live'), { seed: messageEvents('needle') })
+    await expect(ctx.sessionQuery.findSessions({ sessionFilters: [{ kind: 'id', values: [live.id] }], limit: 10 }))
+      .resolves.toMatchObject({ items: [{ header: { id: live.id }, live: true, persisted: false }] })
+    await expect(ctx.sessionQuery.findSessions({
+      sessionFilters: [{ kind: 'id', values: [SessionId('find-persisted')] }, { kind: 'availability', values: ['persisted'] }],
+      limit: 10,
+    })).resolves.toMatchObject({ items: [{ header: { id: SessionId('find-persisted') }, live: false, persisted: true }] })
+    await expect(ctx.sessionQuery.findSessions({
+      sessionFilters: [{ kind: 'availability', values: ['live', 'persisted'] }, { kind: 'id', values: [live.id] }],
+      limit: 10,
+    })).resolves.toMatchObject({ items: [{ header: { id: live.id } }] })
+  })
+
+  it('labels an appended log-only document without folding the whole log again', async () => {
+    const ctx = await liveContext()
+    const session = ctx.sessions.create(SessionId('log-only'))
+    appendMessage(session, 'needle first')
+    await ctx.sessionQuery.searchEvents({ sessionId: session.id, query: 'needle' })
+
+    session.append('turn/end', { turn: 1, reason: { kind: 'error', error: { message: 'needle failure', code: 'UNKNOWN' } } })
+    await expect(ctx.sessionQuery.searchEvents({
+      sessionId: session.id, query: 'needle', filters: [{ kind: 'surface', values: ['log-only'] }],
+    })).resolves.toMatchObject({ items: [{ seq: 1, surface: 'log-only' }] })
+  })
+
+  it('relabels nothing when a replacement shadows only events indexed in the same pass', async () => {
+    const ctx = await liveContext()
+    const session = ctx.sessions.create(SessionId('same-pass'))
+    appendMessage(session, 'needle first')
+    await ctx.sessionQuery.searchEvents({ sessionId: session.id, query: 'needle' })
+
+    appendMessage(session, 'needle replaced')
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'needle summary' }], source: { kind: 'plugin', plugin: 'test' },
+    }), { surfaceOp: { op: 'replace', start: 1, end: 1 }, sourceEventSeqs: [1] })
+    await expect(ctx.sessionQuery.searchEvents({
+      sessionId: session.id, query: 'needle', filters: [{ kind: 'surface', values: ['shadowed'] }],
+    })).resolves.toMatchObject({ items: [{ seq: 1, surface: 'shadowed' }] })
+    await expect(ctx.sessionQuery.searchEvents({
+      sessionId: session.id, query: 'needle', filters: [{ kind: 'surface', values: ['current'] }],
+    })).resolves.toMatchObject({ items: [{ seq: 0 }, { seq: 2 }] })
+  })
+
+  it('relabels staged rows when a replacement lands while a first index is paused', async () => {
+    const ctx = await liveContext()
+    const session = ctx.sessions.prepare(SessionId('paused-relabel'), { seed: messageLog(600) })
+    const detach = ctx.sessions.enter(session)
+    ctx.sessions.announce(session)
+    const controller = new AbortController()
+    setImmediate(() => { controller.abort(new Error('mid-index')) })
+    await expect(ctx.sessionQuery.searchSessions({ query: 'needle' }, { signal: controller.signal }))
+      .rejects.toThrow(expectCode('SESSION_QUERY_ABORTED'))
+
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'needle summary' }], source: { kind: 'plugin', plugin: 'test' },
+    }), { surfaceOp: { op: 'replace', start: 0, end: 0 }, sourceEventSeqs: [0] })
+    await expect(ctx.sessionQuery.searchEvents({
+      sessionId: session.id, query: 'needle', filters: [{ kind: 'surface', values: ['shadowed'] }],
+    })).resolves.toMatchObject({ items: [{ seq: 0, surface: 'shadowed' }] })
+    await expect(ctx.sessionQuery.searchEvents({ sessionId: session.id, query: 'needle summary' }))
+      .resolves.toMatchObject({ items: [{ seq: 601, surface: 'current' }] })
+    detach()
+  })
+
+  it('rolls back a slice the index refuses and recovers on the next search', async () => {
+    const ctx = await liveContext()
+    const session = ctx.sessions.create(SessionId('refused'))
+    appendMessage(session, 'needle base')
+    await ctx.sessionQuery.searchSessions({ query: 'needle' })
+    const db = derived(ctx)
+    db.exec(`
+      CREATE TEMP TRIGGER refuse_stage BEFORE INSERT ON doc_rows
+      BEGIN
+        SELECT RAISE(ABORT, 'staging refused');
+      END
+    `)
+
+    appendMessage(session, 'needle retry')
+    await expect(ctx.sessionQuery.searchEvents({ sessionId: session.id, query: 'needle' }))
+      .rejects.toThrow(expectCode('SESSION_QUERY_INDEX_FAILED'))
+    expect(db.prepare('SELECT count(*) AS n FROM doc_rows').get()).toEqual({ n: 1 })
+    db.exec('DROP TRIGGER refuse_stage')
+    await expect(ctx.sessionQuery.searchEvents({ sessionId: session.id, query: 'needle' }))
+      .resolves.toMatchObject({ items: [{ seq: 0 }, { seq: 1 }] })
+  })
+
+  it('serves current titles from the index and folds every other title from the corpus', async () => {
+    const cold = header('title-cold', 10)
+    const moved = header('title-moved', 11)
+    TestPersistence.reset([
+      { meta: cold, events: [titleEvent('Cold indexed title', 0)] },
+      { meta: moved, events: [titleEvent('Moved old title', 0)] },
+    ])
+    const ctx = await liveContext({ path: ':memory:', openAt: 'first-search' })
+    const persistence = await ctx.plugin(TestPersistence)
+    // Before the first indexed search the index is not open: titles come from the corpus.
+    await expect(ctx.sessionQuery.readTitleSnapshots([cold.id]))
+      .resolves.toMatchObject([{ sessionId: cold.id, status: 'fulfilled', value: { title: { title: 'Cold indexed title' } } }])
+    expect(TestPersistence.inspections.get(cold.id)).toBe(1)
+
+    await ctx.sessionQuery.findSessions({ title: 'title', limit: 10 })
+    TestPersistence.set({ meta: moved, events: [titleEvent('Moved new title', 0)] })
+    const results = await ctx.sessionQuery.readTitleSnapshots([cold.id, moved.id, cold.id])
+    expect(results.map(result => result.sessionId)).toEqual([cold.id, moved.id])
+    expect(results.map(result => (result.status === 'fulfilled' ? result.value.title?.title : undefined)))
+      .toEqual(['Cold indexed title', 'Moved new title'])
+    expect(TestPersistence.inspections.get(cold.id)).toBe(2)
+    expect(TestPersistence.inspections.get(moved.id)).toBe(2)
+
+    const live = ctx.sessions.create(SessionId('title-live'))
+    live.append('session/title', titleEvent('Live first title', 0).data)
+    await ctx.sessionQuery.searchSessions({ query: 'title' })
+    await expect(ctx.sessionQuery.readTitleSnapshots([live.id]))
+      .resolves.toMatchObject([{ value: { title: { title: 'Live first title' } } }])
+    live.append('session/title', titleEvent('Live second title', 1).data)
+    await expect(ctx.sessionQuery.readTitleSnapshots([live.id]))
+      .resolves.toMatchObject([{ value: { title: { title: 'Live second title' } } }])
+
+    const untitled = ctx.sessions.create(SessionId('title-untitled'))
+    appendMessage(untitled, 'title body')
+    await ctx.sessionQuery.searchSessions({ query: 'title' })
+    TestPersistence.set({ meta: header('title-unindexed', 13), events: [titleEvent('Never indexed title', 0)] })
+    const mixed = await ctx.sessionQuery.readTitleSnapshots([untitled.id, SessionId('title-unindexed')])
+    expect(mixed.map(result => (result.status === 'fulfilled' ? result.value.title?.title : undefined)))
+      .toEqual([undefined, 'Never indexed title'])
+    expect(Object.keys((mixed[0] as { value: object }).value)).toEqual(['session'])
+
+    TestPersistence.failure = new Error('listing offline')
+    await expect(ctx.sessionQuery.readTitleSnapshots([cold.id]))
+      .resolves.toMatchObject([{ sessionId: cold.id, status: 'rejected', reason: { code: 'SESSION_QUERY_PERSISTENCE_FAILED' } }])
+    TestPersistence.failure = undefined
+
+    await persistence.dispose()
+    await expect(ctx.sessionQuery.readTitleSnapshots([cold.id]))
+      .resolves.toMatchObject([{ sessionId: cold.id, status: 'rejected' }])
+    await (ctx.sessionQuery as SqliteSessionQueryEngine).close()
+    await expect(ctx.sessionQuery.readTitleSnapshots([live.id]))
+      .resolves.toMatchObject([{ sessionId: live.id, status: 'fulfilled', value: { title: { title: 'Live second title' } } }])
   })
 })

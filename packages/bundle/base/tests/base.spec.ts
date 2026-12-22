@@ -83,8 +83,10 @@ describe('dsh-base bundle', () => {
       name: '@deepseek-ai/dsh-tool-result-artifacts',
       config: { maxResultTextChars: 50000, pageChars: 12000 },
     })
-    expect(rows.find(row => row.id === 'session-query-sqlite')?.config).toMatchObject({
-      path: ':memory:',
+    // A bare index name lands under the harness home: the plugin resolves it,
+    // so the row carries no expression for an early exit to evaluate.
+    expect(rows.find(row => row.id === 'session-query-sqlite')?.config).toEqual({
+      path: 'index.db',
       openAt: 'first-search',
     })
     expect(rows.find(row => row.id === 'session-delivery')).toMatchObject({
