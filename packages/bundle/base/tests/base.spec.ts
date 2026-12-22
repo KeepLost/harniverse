@@ -5,7 +5,7 @@
 
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import * as yaml from 'js-yaml'
 import { entryListSchema } from '@deepseek-ai/cordis-plugin-include'
@@ -83,8 +83,15 @@ describe('dsh-base bundle', () => {
       name: '@deepseek-ai/dsh-tool-result-artifacts',
       config: { maxResultTextChars: 50000, pageChars: 12000 },
     })
+    // The derived index lives under the harness home: a restart reuses it
+    // instead of re-reading every stored log.
+    const indexPath = (rows.find(row => row.id === 'session-query-sqlite')?.config as {
+      path?: { __jsExpr?: string }
+    } | undefined)?.path?.__jsExpr
+    if (indexPath === undefined) throw new Error('session-query-sqlite path must be a !!js expression')
+    expect(evaluate({ dshHomePath: (...parts: string[]) => join('/home', ...parts) }, indexPath))
+      .toBe(join('/home', 'session-query', 'index.db'))
     expect(rows.find(row => row.id === 'session-query-sqlite')?.config).toMatchObject({
-      path: ':memory:',
       openAt: 'first-search',
     })
     expect(rows.find(row => row.id === 'session-delivery')).toMatchObject({
