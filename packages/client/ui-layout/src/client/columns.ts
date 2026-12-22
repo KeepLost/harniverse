@@ -59,20 +59,14 @@ export const DETAILS_DRAWER_BREAKPOINT = 760
 export const WORKBENCH_MIN = 280
 /** Workspace workbench drag clamp ceiling. */
 export const WORKBENCH_MAX = 1040
-/** Workspace workbench width before any user drag while a navigation section (files, search, changes) shows. */
-export const WORKBENCH_DEFAULT = 360
+/** Workspace workbench width before any user drag, for every section. */
+export const WORKBENCH_DEFAULT = 760
 /**
- * Workspace workbench width before any user drag while a contributed section
- * (browser, terminal) shows: those surfaces are sized for their content and
- * need the room the navigation does not.
+ * Stored workbench widths that were never dragged: the default and the
+ * widths earlier releases shipped as section defaults (a narrow navigation
+ * column, a wide body). An untouched width follows the default.
  */
-export const WORKBENCH_WIDE_DEFAULT = 760
-/**
- * Stored workbench widths that were never dragged: the two current defaults
- * and the wide body default retired before the open document moved into the
- * center view. An untouched width follows the showing section's default.
- */
-export const WORKBENCH_UNTOUCHED_WIDTHS: readonly number[] = [WORKBENCH_DEFAULT, WORKBENCH_WIDE_DEFAULT, 880]
+export const WORKBENCH_UNTOUCHED_WIDTHS: readonly number[] = [WORKBENCH_DEFAULT, 360, 880]
 /** Center floor while the workspace workbench is docked. */
 export const WORKBENCH_CENTER_MIN = 480
 /** Workbench switches to a full-frame drawer below this width. */

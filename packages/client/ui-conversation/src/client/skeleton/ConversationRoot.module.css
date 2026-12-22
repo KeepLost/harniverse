@@ -163,6 +163,15 @@
   display: none;
 }
 
+/* The utilities row's menu trigger: a 28×28 icon button with the row's 8px
+   radius, matched to the workbench button beside it. The compound selector
+   outranks the shared button's own compact size. */
+.headerUtilities .headerMenuButton {
+  width: 28px;
+  padding: 0;
+  border-radius: 8px;
+}
+
 /* figma Tab_Group 34:11441: 35px strip, gap 36, pad-left 8, tabs bottom-aligned. */
 .tabs {
   position: relative;

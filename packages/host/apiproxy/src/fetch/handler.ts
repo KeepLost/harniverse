@@ -14,7 +14,7 @@ import {
 import type { z } from 'zod'
 import type { ApiProxy, MuxFrame, HostFrame } from '../api/index.ts'
 import type { WorkspaceFileWatchFrame } from '../api/index.ts'
-import { sessionLogQuerySchema, pluginExportQuerySchema } from '../api/downloads.schema.ts'
+import { sessionLogQuerySchema, sessionMarkdownQuerySchema, pluginExportQuerySchema } from '../api/downloads.schema.ts'
 import { isMutatingRpcMethod, type RequestPayload, type ResponseValue, type RpcMethodMap } from '../api/rpc-map.ts'
 import type { ClientRequest, RpcError, RpcRequest, RpcResponse, ServerRequest, ServerResponse } from '../api/rpc.ts'
 import { CONNECTION_AUTHENTICATED_METHOD, RequestId, RpcId } from '../api/rpc.ts'
@@ -563,6 +563,18 @@ export function toFetchHandler(
           return new Response('missing or invalid sessionId query parameter', { status: 400 })
         }
         const response = await api.downloads.sessionLog(parsed.data, req.signal)
+        if (req.method === 'GET') return response
+        await response.body?.cancel()
+        return new Response(null, { status: response.status, headers: response.headers })
+      }
+      if (path === '/api/session.markdown' && (req.method === 'GET' || req.method === 'HEAD')) {
+        // Query params are a different boundary from the POST envelope, but
+        // the request still casts its brands only through the domain schema.
+        const parsed = sessionMarkdownQuerySchema.safeParse(Object.fromEntries(url.searchParams))
+        if (!parsed.success) {
+          return new Response('missing or invalid sessionId query parameter', { status: 400 })
+        }
+        const response = await api.downloads.sessionMarkdown(parsed.data, req.signal)
         if (req.method === 'GET') return response
         await response.body?.cancel()
         return new Response(null, { status: response.status, headers: response.headers })

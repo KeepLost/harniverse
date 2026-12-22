@@ -121,6 +121,13 @@ export interface WorkbenchTab {
   bom?: boolean
   /** Dominant line-ending style of the decoded content. */
   eol?: 'LF' | 'CRLF'
+  /**
+   * Pinned tabs keep their place: a newly opened document never replaces
+   * one. Absent means a preview tab, replaced in place by the next document
+   * opened. The first edit, the tab menu's keep-open action, and a
+   * double-click pin a tab.
+   */
+  pinned?: boolean
 }
 
 /** One lazily loaded directory level. */
@@ -185,15 +192,20 @@ export interface WorkspaceWorkbenchAccount {
   expandedDirectories: Record<string, boolean>
   tabs: WorkbenchTab[]
   activeTabId: string | null
-  /** Per-tab surface choice of the document view; a tab without an entry shows its preview. */
+  /** Per-tab surface choice of the document; a tab without an entry shows its preview. */
   previewMode: Record<string, WorkbenchPreviewMode>
   /**
-   * Tabs whose editor occupant holds unsaved edits. The workbench and the
-   * document view both read it, so the close confirmation and the
-   * stale-preview notice agree while the editor is unmounted (Preview mode,
-   * another tab, a closed document view).
+   * Tabs whose editor occupant holds unsaved edits. The tab row's close
+   * confirmation and the stale-preview notice both read it, so they agree
+   * while the editor is unmounted (Preview mode, another tab showing, the
+   * document hidden).
    */
   documentDirty: Record<string, true>
+  /**
+   * Whether the Files section shows the workspace directory: beside the
+   * open documents in a wide column, in place of them in a narrow one.
+   */
+  showTree: boolean
   search: WorkbenchSearch
   gitArea: WorkbenchGitArea
   git: WorkbenchGit | null
@@ -231,6 +243,10 @@ type WorkspaceWorkbenchActions = {
   updateTab: (draft: WorkspaceWorkbenchState, workspaceId: string, tab: WorkbenchTab) => void
   selectTab: (draft: WorkspaceWorkbenchState, workspaceId: string, tabId: string) => void
   closeTab: (draft: WorkspaceWorkbenchState, workspaceId: string, tabId: string) => void
+  /** Keep one tab in place: the next document opened no longer replaces it. */
+  pinTab: (draft: WorkspaceWorkbenchState, workspaceId: string, tabId: string) => void
+  /** Show or hide the workspace directory in the Files section. */
+  setShowTree: (draft: WorkspaceWorkbenchState, workspaceId: string, show: boolean) => void
   /** Carry the open tab of a renamed file over to its new path and title. */
   renameFileTab: (draft: WorkspaceWorkbenchState, workspaceId: string, oldPath: string, newPath: string, title: string) => void
   /** Carry everything under a renamed directory over to its new path: open file tabs, their per-tab facts, expansions, and listings. */
@@ -254,6 +270,7 @@ function defaultWorkbenchAccount(): WorkspaceWorkbenchAccount {
     activeTabId: null,
     previewMode: {},
     documentDirty: {},
+    showTree: true,
     search: emptyWorkbenchSearch(),
     gitArea: 'worktree',
     git: null,
@@ -347,9 +364,21 @@ export function createWorkspaceWorkbenchStore(): EngineStoreHandle<WorkspaceWork
       },
       openTab: (d, workspaceId, tab) => {
         const account = workbenchAccount(d, workspaceId)
-        const index = account.tabs.findIndex(entry => entry.id === tab.id)
-        if (index === -1) account.tabs.push(tab)
-        else account.tabs[index] = tab
+        const previous = account.tabs.find(entry => entry.id === tab.id)
+        if (previous !== undefined) {
+          // A document read again under its own id (an encoding re-read) keeps its pin.
+          account.tabs[account.tabs.indexOf(previous)] = tab.pinned === true || previous.pinned !== true ? tab : { ...tab, pinned: true }
+          account.activeTabId = tab.id
+          return
+        }
+        // A preview takes the current preview tab's place; a pinned tab is appended.
+        const preview = account.tabs.find(entry => entry.pinned !== true)
+        if (tab.pinned === true || preview === undefined) {
+          account.tabs.push(tab)
+        } else {
+          account.previewMode = omitKey(account.previewMode, preview.id)
+          account.tabs[account.tabs.indexOf(preview)] = tab
+        }
         account.activeTabId = tab.id
       },
       updateTab: (d, workspaceId, tab) => {
@@ -370,7 +399,14 @@ export function createWorkspaceWorkbenchStore(): EngineStoreHandle<WorkspaceWork
         if (account.activeTabId === tabId) {
           account.activeTabId = account.tabs[Math.min(index, account.tabs.length - 1)]?.id ?? null
         }
+        // With no document left, the workspace directory is what the Files section shows.
+        if (account.tabs.length === 0) account.showTree = true
       },
+      pinTab: (d, workspaceId, tabId) => {
+        const tab = workbenchAccount(d, workspaceId).tabs.find(entry => entry.id === tabId)
+        if (tab !== undefined) tab.pinned = true
+      },
+      setShowTree: (d, workspaceId, show) => { workbenchAccount(d, workspaceId).showTree = show },
       renameFileTab: (d, workspaceId, oldPath, newPath, title) => {
         const account = workbenchAccount(d, workspaceId)
         const oldId = `file:${oldPath}`
@@ -423,8 +459,12 @@ export function createWorkspaceWorkbenchStore(): EngineStoreHandle<WorkspaceWork
       setPreviewMode: (d, workspaceId, tabId, mode) => { workbenchAccount(d, workspaceId).previewMode[tabId] = mode },
       setDocumentDirty: (d, workspaceId, tabId, dirty) => {
         const account = workbenchAccount(d, workspaceId)
-        if (dirty) account.documentDirty[tabId] = true
-        else if (tabId in account.documentDirty) account.documentDirty = omitKey(account.documentDirty, tabId)
+        if (dirty) {
+          account.documentDirty[tabId] = true
+          // An edited document is kept: no later open replaces its tab.
+          const tab = account.tabs.find(entry => entry.id === tabId)
+          if (tab !== undefined) tab.pinned = true
+        } else if (tabId in account.documentDirty) account.documentDirty = omitKey(account.documentDirty, tabId)
       },
       setGitArea: (d, workspaceId, area) => { workbenchAccount(d, workspaceId).gitArea = area },
       setGit: (d, workspaceId, value) => {

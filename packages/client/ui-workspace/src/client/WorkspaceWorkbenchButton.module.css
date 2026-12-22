@@ -1,45 +1,29 @@
-/* Session-header entry point, matched to the neighbouring Session-log capsule
-   (session-log-export/HeaderAction.module.css): 32px tall, 18px radius, an l2
-   hairline over a transparent fill. The two buttons sit in the same 8px-gapped
-   utilities row, so they share one recipe rather than each inventing chrome. */
+/* Session-header entry point: a 28×28 icon button sharing the row's 8px
+   radius with the Session header's More-actions trigger (ui-conversation's
+   headerMenuButton), transparent at rest and filled while pressed. */
 
 .workbenchButton {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-width: 111px;
-  height: 32px;
-  padding: 6px 12px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 18px;
-  color: var(--dsw-alias-label-primary);
+  display: inline-grid;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  color: var(--dsw-alias-label-secondary);
   background: transparent;
-  font: var(--dsw-font-xs-13);
-  white-space: nowrap;
   cursor: pointer;
-  transition: background var(--ds-transition-duration-fast) var(--ds-ease-in-out);
+  transition: background var(--ds-transition-duration-fast) var(--ds-ease-in-out),
+    color var(--ds-transition-duration-fast) var(--ds-ease-in-out);
 }
 
 .workbenchButton:hover {
+  color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
-.workbenchButton > span,
-.workbenchButton > svg {
-  flex: none;
-}
-
-/* Phone form (frame data-viewport, ui-layout): the capsule yields its text and
-   shrinks to the bare 32×32 icon square beside the Session-log capsule — the
-   pair must not crowd the phone title row. The aria-label keeps the button
-   named. */
-:global([data-viewport='phone']) .workbenchButton {
-  min-width: 32px;
-  padding: 6px 0;
-  border-radius: 16px;
-}
-
-:global([data-viewport='phone']) .workbenchButton > span {
-  display: none;
+.workbenchButton[aria-pressed='true'] {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-active);
 }

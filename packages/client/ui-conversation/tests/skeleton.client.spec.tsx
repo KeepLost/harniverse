@@ -20,8 +20,11 @@ import { createChatStore } from '../src/client/stores.ts'
 import { SessionInputShell } from '../src/client/input/facade.ts'
 import { stubFileUploads } from './input-file-uploads.client.ts'
 import { en, zh } from '../src/client/locales.ts'
+import css from '../src/client/skeleton/ConversationRoot.module.css'
 import { ConversationRoot } from '../src/client/skeleton/ConversationRoot.tsx'
-import { ConversationSession, ConversationSessionHeader } from '../src/client/skeleton/ConversationSession.tsx'
+import {
+  ConversationSession, ConversationSessionHeader, type ConversationSessionHeaderProps,
+} from '../src/client/skeleton/ConversationSession.tsx'
 import { HeroShell } from '../src/client/skeleton/EmptyHero.tsx'
 import { InputBar } from '../src/client/skeleton/InputBar.tsx'
 import type { InputBarProps } from '../src/client/skeleton/InputBar.tsx'
@@ -123,6 +126,8 @@ function mount(
     /** Mutable view ledger used by registration-order regressions. */
     viewTabs?: ViewTab[]
     openWorkbench?: () => void
+    /** The shared-kit factory seat handed to the Session Header; defaults to rendering nothing. */
+    renderFactorySlot?: ConversationSessionHeaderProps['renderFactorySlot']
   } = {},
 ) {
   const root = sid('root')
@@ -183,6 +188,7 @@ function mount(
           useStore={bindSnapshotSelector(chat)}
           actions={chat.actions}
           renderSlot={renderSlot as never}
+          renderFactorySlot={options.renderFactorySlot ?? (() => null)}
           views={views}
           open={open}
           t={t}
@@ -391,6 +397,76 @@ describe('ConversationRoot resident composer', () => {
     expect(seat?.contains(textarea)).toBe(true)
     expect(b.slotCalls).toContain('conversation.session.header.actions')
     expect(b.slotCalls).toContain('conversation.session.header.utilities')
+  })
+
+  it('renders the More-actions trigger for this Session after the utilities seat', () => {
+    const factoryCalls: { name: string; props: unknown }[] = []
+    const b = mount(conversationSnapshot(), undefined, undefined, {
+      renderFactorySlot: ((name: string, props: unknown) => {
+        factoryCalls.push({ name, props })
+        return <button type="button">{(props as { label: string }).label}</button>
+      }) as never,
+    })
+    const button = b.view.getByRole('button', { name: '更多操作' })
+    const utilities = b.view.getByTestId('view-conversation.session.header.utilities')
+    expect(utilities.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(b.view.container.querySelector('header')?.contains(button)).toBe(true)
+    // The resident header re-renders with its store; every render binds the
+    // same Session target and the header's square icon-button shape.
+    expect(factoryCalls.length).toBeGreaterThan(0)
+    for (const call of factoryCalls) {
+      expect(call).toEqual({
+        name: 'contextMenu.button',
+        props: {
+          target: { kind: 'sessionHeader', value: { sessionId: SID } }, label: '更多操作', size: 'sm', className: css.headerMenuButton,
+        },
+      })
+    }
+  })
+
+  it('names the More-actions trigger in English and hides it with the blank Hero chrome', () => {
+    const factoryCalls: { name: string; props: unknown }[] = []
+    const chat = createChatStore().create()
+    const wiring = fakeWiring()
+    const renderHeader = (snapshot: ConversationSnapshot): ConversationSessionHeaderProps => ({
+      sessionId: SID,
+      SessionProvider: ({ children }) => <>{children}</>,
+      useSession: bindSnapshotSelector(createSnapshotStore(snapshot)),
+      useProjection: () => undefined,
+      useInput: bindSnapshotSelector(wiring.wiring.state),
+      inputActions: wiring.wiring.actions,
+      useSessions: bindSnapshotSelector(createSnapshotStore<SessionListState>({
+        ids: [SID], byId: { [SID]: { id: SID, displayTitle: 'Child', running: false, blank: true, updatedAt: 1 } },
+        current: SID, phase: 'ready', subagentsByParent: {}, jobsBySession: {}, currentAddress: undefined, selectionSeq: 0,
+      })),
+      useWorkspaces: bindSnapshotSelector(createSnapshotStore<WorkspaceListState>(workspaceState([]))),
+      useContextMenu: () => ({ getTriggerProps: () => ({}) }),
+      useStore: bindSnapshotSelector(chat),
+      actions: chat.actions,
+      renderSlot: () => null as never,
+      renderFactorySlot: ((name: string, props: unknown) => {
+        factoryCalls.push({ name, props })
+        return <button type="button">{(props as { label: string }).label}</button>
+      }) as never,
+      views: { list: () => [], subscribe: () => () => {}, version: () => 1 },
+      open: vi.fn(),
+      t: makeTranslate(en, commonEn),
+    })
+    const renderWith = (snapshot: ConversationSnapshot) => render(<ConversationSessionHeader {...renderHeader(snapshot)} />)
+
+    const hidden = renderWith(conversationSnapshot({ blank: true, composerPhase: 'blank' }))
+    expect(hidden.queryByRole('button', { name: 'More actions' })).toBeNull()
+    expect(factoryCalls).toEqual([])
+    cleanup()
+
+    const shown = renderWith(conversationSnapshot())
+    expect(shown.getByRole('button', { name: 'More actions' })).toBeTruthy()
+    expect(factoryCalls).toEqual([{
+      name: 'contextMenu.button',
+      props: {
+        target: { kind: 'sessionHeader', value: { sessionId: SID } }, label: 'More actions', size: 'sm', className: css.headerMenuButton,
+      },
+    }])
   })
 
   it('sticky composer seat wraps the whole overlay chain, not only the fallback stack', () => {

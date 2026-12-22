@@ -1,18 +1,21 @@
-/** The document view's surface: document tabs over one rendered document (WorkbenchPreview.module.css owns the geometry). */
+/**
+ * The workbench's document surface: one rendered document under its header
+ * (WorkbenchPreview.module.css owns the geometry), and the Files section's
+ * tab row that selects it.
+ */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
-import {
-  CodeBlock, IconCloseOutline16, IconFolderOpen16, IconRightUpOutline16, MarkdownText,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PreviewDocumentOwnerProps, WorkspaceDocumentProps } from './contract/slots.ts'
+import { CodeBlock, IconCloseOutline16, IconRightUpOutline16, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { ContextMenuBindings, ContextMenuTarget } from '@deepseek-ai/dsh-client-ui-context-menu/client'
+import type { SessionId } from '@deepseek-ai/dsh-client-runtime/client'
+import type { PreviewDocumentOwnerProps, WorkspaceWorkbenchProps } from './contract/slots.ts'
 import { splitFrontMatter } from './front-matter.ts'
 import type { WorkbenchPreviewMode, WorkbenchTab } from './stores.ts'
 import { parseCsvPreview } from './preview-kind.ts'
-import { focusTargetForPath } from './workbench-focus.ts'
 import { isAbsolutePath } from './workbench-tab.ts'
 import css from './WorkbenchPreview.module.css'
 
-type WorkbenchTranslate = WorkspaceDocumentProps['t']
+type WorkbenchTranslate = WorkspaceWorkbenchProps['t']
 
 const FOCUSABLE_SELECTOR = 'iframe, button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [contenteditable="true"], [tabindex]:not([tabindex="-1"])'
 
@@ -30,18 +33,6 @@ function visibleFocusableDescendants(root: HTMLElement): HTMLElement[] {
   })
 }
 
-function canRestoreFocus(element: HTMLElement): boolean {
-  if (!element.isConnected || !element.matches(FOCUSABLE_SELECTOR)) return false
-  let current: HTMLElement | null = element
-  while (current !== null) {
-    if (current.hidden || current.hasAttribute('inert') || current.getAttribute('aria-hidden') === 'true') return false
-    const style = window.getComputedStyle(current)
-    if (style.display === 'none' || style.visibility === 'hidden') return false
-    current = current.parentElement
-  }
-  return true
-}
-
 interface ObjectUrlState {
   tabId: string
   dataBase64: string
@@ -49,10 +40,10 @@ interface ObjectUrlState {
   url: string
 }
 
-function useObjectUrl(tab: WorkbenchTab | undefined): ObjectUrlState | undefined {
+function useObjectUrl(tab: WorkbenchTab): ObjectUrlState | undefined {
   const [state, setState] = useState<ObjectUrlState>()
   useEffect(() => {
-    if (tab?.dataBase64 === undefined || tab.mediaType === undefined || typeof URL.createObjectURL !== 'function') {
+    if (tab.dataBase64 === undefined || tab.mediaType === undefined || typeof URL.createObjectURL !== 'function') {
       setState(undefined)
       return
     }
@@ -67,7 +58,7 @@ function useObjectUrl(tab: WorkbenchTab | undefined): ObjectUrlState | undefined
     const next = URL.createObjectURL(new Blob([bytes], { type: tab.mediaType }))
     setState({ tabId: tab.id, dataBase64: tab.dataBase64, mediaType: tab.mediaType, url: next })
     return () => { URL.revokeObjectURL(next) }
-  }, [tab?.dataBase64, tab?.id, tab?.mediaType])
+  }, [tab.dataBase64, tab.id, tab.mediaType])
   return state
 }
 
@@ -211,72 +202,93 @@ function useActiveTabInView(
   }, [strip, tabs, activeTabId])
 }
 
+/** One document tab's menu target: the current Session plus the tab's identity, file, and preview fact. */
+export type WorkbenchTabTarget = Extract<ContextMenuTarget, { kind: 'workbenchTab' }>
+
 /** Package-internal document-tab presentation, exported for direct component accounting. */
 export function TabStrip(props: {
   tabs: WorkbenchTab[]
   activeTabId: string | null
+  /** Current Session, which with the tab forms its menu target; absent binds no menu. */
+  sessionId?: SessionId
+  /** Context-menu gesture bindings of the context-menu plugin; absent binds no menu. */
+  menu?: ContextMenuBindings
   onSelect: (id: string) => void
+  /** Keep one tab in place: a double-click turns a preview into a pinned tab. */
+  onPin: (id: string) => void
   onClose: (id: string) => void
   t: WorkbenchTranslate
 }) {
   const strip = useRef<HTMLDivElement | null>(null)
+  const { sessionId, menu } = props
   useActiveTabInView(strip, props.tabs, props.activeTabId)
   return (
     <div ref={strip} className={css.tabStrip} role="tablist" tabIndex={-1} aria-label={props.t('workbench.tabsAria')}>
-      {props.tabs.map((tab, index) => (
-        <div
-          key={tab.id}
-          className={css.documentTab}
-          data-active={props.activeTabId === tab.id || undefined}
-        >
-          <button
-            type="button"
-            id={`workspace-workbench-tab-${encodeURIComponent(tab.id)}`}
-            role="tab"
-            aria-controls="workspace-workbench-panel"
-            aria-selected={props.activeTabId === tab.id}
-            tabIndex={props.activeTabId === tab.id ? 0 : -1}
-            className={css.tabSelect}
-            onClick={() => { props.onSelect(tab.id) }}
-            onKeyDown={(event) => {
-              let next = index
-              if (event.key === 'ArrowLeft') next = (index + props.tabs.length - 1) % props.tabs.length
-              else if (event.key === 'ArrowRight') next = (index + 1) % props.tabs.length
-              else if (event.key === 'Home') next = 0
-              else if (event.key === 'End') next = props.tabs.length - 1
-              else return
-              event.preventDefault()
-              const nextTab = props.tabs[next]
-              /* v8 ignore next -- navigation derives an in-range index from the rendered non-empty tab list. */
-              if (nextTab === undefined) throw new Error('tab navigation produced an invalid index')
-              props.onSelect(nextTab.id)
-              event.currentTarget.closest('[role="tablist"]')?.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus()
-            }}
+      {props.tabs.map((tab, index) => {
+        // Right-click and the menu key address the tab through the
+        // context-menu plugin; without a Session or the plugin the tab keeps
+        // only its click.
+        const trigger = sessionId === undefined || menu === undefined
+          ? {}
+          : menu.getTriggerProps(() => ({
+            kind: 'workbenchTab',
+            value: { sessionId, tabId: tab.id, path: tab.path, preview: tab.pinned !== true },
+          }))
+        return (
+          <div
+            key={tab.id}
+            className={css.documentTab}
+            data-active={props.activeTabId === tab.id || undefined}
+            data-preview={tab.pinned === true ? undefined : true}
+            onDoubleClick={() => { props.onPin(tab.id) }}
+            {...trigger}
           >
-            <span>{tab.title}</span>
-            {tab.loading && <span className={css.loadingDot} aria-label={props.t('workbench.tabLoading')} />}
-          </button>
-          <button
-            type="button"
-            aria-label={props.t('workbench.tabClose', { name: tab.title })}
-            className={css.tabClose}
-            onClick={(event) => {
-              const tablist = event.currentTarget.closest<HTMLElement>('[role="tablist"]') as HTMLElement
-              const active = props.activeTabId === tab.id
-              const nextIndex = active ? Math.min(index, props.tabs.length - 2) : -1
-              props.onClose(tab.id)
-              queueMicrotask(() => {
-                if (nextIndex >= 0) tablist.querySelectorAll<HTMLElement>('[role="tab"]')[nextIndex]?.focus()
-                else if (!active) tablist.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus()
-                else {
-                  const currentTablist = tablist.parentElement?.querySelector<HTMLElement>('[role="tablist"]')
-                  if (currentTablist?.isConnected === true && currentTablist.closest('[inert]') === null) currentTablist.focus()
-                }
-              })
-            }}
-          ><IconCloseOutline16 size={12} /></button>
-        </div>
-      ))}
+            <button
+              type="button"
+              id={`workspace-workbench-tab-${encodeURIComponent(tab.id)}`}
+              role="tab"
+              aria-controls="workspace-workbench-panel"
+              aria-selected={props.activeTabId === tab.id}
+              tabIndex={props.activeTabId === tab.id ? 0 : -1}
+              className={css.tabSelect}
+              onClick={() => { props.onSelect(tab.id) }}
+              onKeyDown={(event) => {
+                let next = index
+                if (event.key === 'ArrowLeft') next = (index + props.tabs.length - 1) % props.tabs.length
+                else if (event.key === 'ArrowRight') next = (index + 1) % props.tabs.length
+                else if (event.key === 'Home') next = 0
+                else if (event.key === 'End') next = props.tabs.length - 1
+                else return
+                event.preventDefault()
+                const nextTab = props.tabs[next]
+                /* v8 ignore next -- navigation derives an in-range index from the rendered non-empty tab list. */
+                if (nextTab === undefined) throw new Error('tab navigation produced an invalid index')
+                props.onSelect(nextTab.id)
+                event.currentTarget.closest('[role="tablist"]')?.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus()
+              }}
+            >
+              <span>{tab.title}</span>
+              {tab.loading && <span className={css.loadingDot} aria-label={props.t('workbench.tabLoading')} />}
+            </button>
+            <button
+              type="button"
+              aria-label={props.t('workbench.tabClose', { name: tab.title })}
+              className={css.tabClose}
+              onClick={(event) => {
+                const tablist = event.currentTarget.closest<HTMLElement>('[role="tablist"]') as HTMLElement
+                const active = props.activeTabId === tab.id
+                const nextIndex = active ? Math.min(index, props.tabs.length - 2) : -1
+                props.onClose(tab.id)
+                queueMicrotask(() => {
+                  if (nextIndex >= 0) tablist.querySelectorAll<HTMLElement>('[role="tab"]')[nextIndex]?.focus()
+                  else if (!active) tablist.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus()
+                  else tablist.focus()
+                })
+              }}
+            ><IconCloseOutline16 size={12} /></button>
+          </div>
+        )
+      })}
     </div>
   )
 }
@@ -318,9 +330,11 @@ export interface EditorSeat {
  * mode selects the editor seat; the header toggle appears exactly while that
  * choice exists.
  */
-export function FilePreview({ tab, onDismiss, t, onFrameLoad, onOpenExternal, onReopenEncoding, editor, mode = 'preview', onModeChange }: {
-  tab: WorkbenchTab | undefined
-  onDismiss: () => void
+export function FilePreview({ tab, onClose, t, onFrameLoad, onOpenExternal, onReopenEncoding, editor, mode = 'preview', onModeChange }: {
+  /** The document showing. */
+  tab: WorkbenchTab
+  /** Close the showing document's tab; a dirty document confirms first. */
+  onClose: () => void
   t: WorkbenchTranslate
   onFrameLoad?: (frame: HTMLIFrameElement) => void
   /** Open the previewed file with the Host's default application; absent hides the action. */
@@ -335,21 +349,12 @@ export function FilePreview({ tab, onDismiss, t, onFrameLoad, onOpenExternal, on
   onModeChange?: (mode: WorkbenchPreviewMode) => void
 }) {
   const objectUrlState = useObjectUrl(tab)
-  const objectUrl = objectUrlState !== undefined && tab !== undefined
+  const objectUrl = objectUrlState !== undefined
     && objectUrlState.tabId === tab.id
     && objectUrlState.dataBase64 === tab.dataBase64
     && objectUrlState.mediaType === tab.mediaType
     ? objectUrlState.url
     : undefined
-  if (tab === undefined) {
-    return (
-      <div className={css.emptyPreview}>
-        <div className={css.emptyMark}>W</div>
-        <strong>{t('workbench.previewEmptyTitle')}</strong>
-        <span>{t('workbench.previewEmptyDescription')}</span>
-      </div>
-    )
-  }
   // The Preview / Edit toggle exists only where an occupant could take the
   // document: the editor saves inside the Workspace, so a document outside
   // it stays in Preview, and so does an explicit-encoding re-open because
@@ -433,7 +438,7 @@ export function FilePreview({ tab, onDismiss, t, onFrameLoad, onOpenExternal, on
             <IconRightUpOutline16 />
           </button>
         )}
-        <button type="button" className={css.closeButton} aria-label={t('workbench.previewClose')} onClick={onDismiss}>
+        <button type="button" className={css.closeButton} aria-label={t('workbench.previewClose')} onClick={onClose}>
           <IconCloseOutline16 />
         </button>
       </div>
@@ -475,41 +480,39 @@ export function FilePreview({ tab, onDismiss, t, onFrameLoad, onOpenExternal, on
   return surface
 }
 
-/** The document surface: tab strip over one rendered document. */
+/**
+ * The workbench's document surface: one rendered document under its header.
+ * The tab row that selects the document renders beside it in the Files
+ * section's toolbar (TabStrip); Escape reaches the dismiss callback only
+ * while one is handed over and the surface is showing.
+ */
 export function WorkbenchPreview(props: {
-  tabs: WorkbenchTab[]
-  activeTabId: string | null
-  /** Workspace-relative path of the opener row, so focus can return to it after a dismiss. */
-  focusReturnPath?: string
+  /** The document showing. */
+  tab: WorkbenchTab
+  /** Whether the directory stands in for the document; the surface stays mounted, out of the tab order and the Escape route. */
+  hidden?: boolean
   /** Open the previewed file with the Host's default application; absent hides the action. */
   onOpenExternal?: () => void
-  /** Whether the workbench column shows beside the document view; with the toggle it seats the strip's leading control. */
-  workbenchOpen?: boolean
-  /** Show or hide the workbench column; absent renders no toggle. */
-  onToggleWorkbench?: () => void
-  t: WorkbenchTranslate
-  onSelect: (id: string) => void
-  onClose: (id: string) => void
-  onDismiss: () => void
+  /** Close the showing document's tab; a dirty document confirms first. */
+  onClose: () => void
+  /** Dismiss the showing document on Escape; absent leaves the key to the shell. */
+  onDismiss?: () => void
   /** Re-read the active file tab with an explicit encoding; absent hides the selector. */
   onReopenEncoding?: (path: string, encoding: string | undefined) => void
   /** Editor-occupant wiring; absent keeps every family on its read-only renderer. */
   editor?: EditorSeat
-  /** Surface the active tab shows; absent means its rendered preview. */
+  /** Surface the tab shows; absent means its rendered preview. */
   mode?: WorkbenchPreviewMode | undefined
   /** Switch one tab's surface; absent hides the Preview / Edit toggle. */
   onModeChange?: (tabId: string, mode: WorkbenchPreviewMode) => void
+  t: WorkbenchTranslate
 }) {
   const ref = useRef<HTMLDivElement | null>(null)
-  const restoreFocus = useRef<HTMLElement | null>(null)
   const frameCleanups = useRef(new Map<HTMLIFrameElement, () => void>())
   const onDismiss = useRef(props.onDismiss)
   onDismiss.current = props.onDismiss
-  // The opener row is read when the surface mounts and unmounts; a later
-  // tab switch must not re-run the hand-off.
-  const returnPath = useRef(props.focusReturnPath)
-  returnPath.current = props.focusReturnPath
-  const activeTab = props.tabs.find(tab => tab.id === props.activeTabId)
+  const activeTab = props.tab
+  const { onModeChange, onReopenEncoding } = props
   const clearFrameListeners = (): void => {
     for (const cleanup of frameCleanups.current.values()) cleanup()
     frameCleanups.current.clear()
@@ -522,9 +525,11 @@ export function WorkbenchPreview(props: {
       if (contentWindow === null) return
       const onFrameKeyDown = (event: KeyboardEvent): void => {
         if (event.key !== 'Escape') return
+        const dismiss = onDismiss.current
+        if (dismiss === undefined) return
         event.preventDefault()
         event.stopImmediatePropagation()
-        onDismiss.current()
+        dismiss()
       }
       contentWindow.addEventListener('keydown', onFrameKeyDown, true)
       frameCleanups.current.set(frame, () => { contentWindow.removeEventListener('keydown', onFrameKeyDown, true) })
@@ -535,22 +540,16 @@ export function WorkbenchPreview(props: {
     }
   }
   useEffect(() => clearFrameListeners, [
-    activeTab?.content, activeTab?.dataBase64, activeTab?.error, activeTab?.id,
-    activeTab?.kind, activeTab?.loading, activeTab?.mediaType, props.mode,
+    activeTab.content, activeTab.dataBase64, activeTab.error, activeTab.id,
+    activeTab.kind, activeTab.loading, activeTab.mediaType, props.mode,
   ])
   useEffect(() => {
     const panel = ref.current
     /* v8 ignore next -- the surface div is attached whenever this mounted component's effect runs. */
     if (panel === null) return
-    const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    restoreFocus.current = (returnPath.current === undefined ? null : focusTargetForPath(returnPath.current))
-      ?? (active !== null && !panel.contains(active) ? active : null)
     // The surface is new to the document, so focus always lands on its
-    // selected tab (the strip's own chip), never on a control it carried over.
-    const focusable = visibleFocusableDescendants(panel)
-    const selected = panel.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
-    const first = selected !== null && focusable.includes(selected) ? selected : focusable[0]
-    ;(first ?? panel).focus()
+    // first control, never on one it carried over.
+    visibleFocusableDescendants(panel)[0]?.focus()
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return
       // The preview-document occupant owns Escape while focus is inside it
@@ -559,25 +558,29 @@ export function WorkbenchPreview(props: {
       // listener lets it pass. The workbench tree's inline create input has
       // the same ownership while it exists.
       if (event.target instanceof Element && event.target.closest('[data-workspace-editor], [data-workbench-create]') !== null) return
+      // A surface that is not showing (its section, or the directory in its
+      // place) owns no Escape.
+      if (panel.closest('[hidden]') !== null) return
+      const dismiss = onDismiss.current
+      // Without a dismiss (a pinned document), the key stays with the shell.
+      if (dismiss === undefined) return
       event.preventDefault()
       // Stop the frame's own Escape listeners from also acting on the key.
       event.stopImmediatePropagation()
-      onDismiss.current()
+      dismiss()
     }
     // Capture at Window so this runs before the shell drawer's Document
-    // listener even when the preview opens after that drawer mounted.
+    // listener even when the surface opens after that drawer mounted.
     window.addEventListener('keydown', onKeyDown, true)
     return () => {
       window.removeEventListener('keydown', onKeyDown, true)
-      const target = restoreFocus.current
-      restoreFocus.current = null
-      if (target !== null && canRestoreFocus(target)) target.focus()
-      else if (target !== null && target.isConnected && returnPath.current !== undefined && target.closest('[inert]') === null) {
-        // The opener row is mounted but not focusable yet (its directory is
-        // collapsed or loading): leave focus where it is rather than jump.
-      } else if (target !== null || (document.activeElement instanceof HTMLElement && panel.contains(document.activeElement))) {
-        visibleFocusableDescendants(document.body).find(element => !panel.contains(element))?.focus()
-      }
+      // Focus the operator placed on a mounted element outside this surface
+      // keeps its place. Focus the surface held follows it out of the
+      // document: the nearest control outside takes it (the row of a closed
+      // document receives focus from the workbench's close path).
+      const active = document.activeElement
+      if (active !== null && active !== document.body && active.isConnected && !panel.contains(active)) return
+      visibleFocusableDescendants(document.body).find(element => !panel.contains(element))?.focus()
     }
   }, [])
   return (
@@ -588,41 +591,21 @@ export function WorkbenchPreview(props: {
       role="region"
       aria-label={props.t('workbench.previewAria')}
       tabIndex={-1}
+      hidden={props.hidden}
     >
-      <div className={css.stripRow}>
-        {props.onToggleWorkbench !== undefined && (
-          <button
-            type="button"
-            className={css.treeToggle}
-            aria-label={props.t('workbench.treeToggle')}
-            aria-pressed={props.workbenchOpen === true}
-            title={props.t('workbench.treeToggle')}
-            onClick={props.onToggleWorkbench}
-          >
-            <IconFolderOpen16 />
-          </button>
-        )}
-        <TabStrip
-          tabs={props.tabs}
-          activeTabId={props.activeTabId}
-          t={props.t}
-          onSelect={props.onSelect}
-          onClose={props.onClose}
-        />
-      </div>
       <FilePreview
         tab={activeTab}
         t={props.t}
-        onDismiss={props.onDismiss}
+        onClose={props.onClose}
         onFrameLoad={bindFrame}
         mode={props.mode}
         {...(props.editor === undefined ? {} : { editor: props.editor })}
-        {...(props.onModeChange === undefined || activeTab === undefined ? {} : {
-          onModeChange: (mode: WorkbenchPreviewMode) => { props.onModeChange?.(activeTab.id, mode) },
+        {...(onModeChange === undefined ? {} : {
+          onModeChange: (mode: WorkbenchPreviewMode) => { onModeChange(activeTab.id, mode) },
         })}
         {...(props.onOpenExternal === undefined ? {} : { onOpenExternal: props.onOpenExternal })}
-        {...(props.onReopenEncoding === undefined || activeTab === undefined ? {} : {
-          onReopenEncoding: (encoding: string | undefined) => { props.onReopenEncoding?.(activeTab.path, encoding) },
+        {...(onReopenEncoding === undefined ? {} : {
+          onReopenEncoding: (encoding: string | undefined) => { onReopenEncoding(activeTab.path, encoding) },
         })}
       />
     </div>

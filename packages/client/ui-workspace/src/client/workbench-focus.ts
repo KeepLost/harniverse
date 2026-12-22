@@ -1,4 +1,4 @@
-/** Focus hand-off between the workbench tree and the document view. */
+/** Focus hand-off between the workbench directory and the documents it opens. */
 
 /**
  * Find the tree or search row that opened one workspace path.

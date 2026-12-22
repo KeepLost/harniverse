@@ -298,6 +298,7 @@ function mount(slots: SlotRegistry, nodes: ConversationSnapshot['nodes'] = NODES
         useStore={bindSnapshotSelector(chat)}
         actions={chat.actions}
         renderSlot={() => null}
+        renderFactorySlot={() => null as never}
         views={views}
         useInput={useInput}
         inputActions={inputActions}

@@ -55,12 +55,12 @@ function equalBreadcrumbs(left: readonly Breadcrumb[], right: readonly Breadcrum
 
 /**
  * Renders Session header chrome above the resident conversation scrollport.
- * @param props - Strict Session store, view ledger, navigation, render, and locale shares.
+ * @param props - Strict Session store, view ledger, navigation, render, factory, and locale shares.
  * @returns the hidden blank-session header or visible title and tabs.
  */
 export function ConversationSessionHeader({
   sessionId, useSession, useSessions, useStore, actions,
-  renderSlot, views, open, t,
+  renderSlot, renderFactorySlot, views, open, t,
 }: ConversationSessionHeaderProps) {
   useSyncExternalStore(views.subscribe, views.version)
   const tabs = views.list()
@@ -105,6 +105,12 @@ export function ConversationSessionHeader({
             </div>
             <div className={css.headerUtilities}>
               {renderSlot('conversation.session.header.utilities', {})}
+              {renderFactorySlot('contextMenu.button', {
+                target: { kind: 'sessionHeader', value: { sessionId } },
+                label: t('header.more'),
+                className: css.headerMenuButton,
+                size: 'sm',
+              })}
             </div>
           </div>
           {tabs.length > 1 && (

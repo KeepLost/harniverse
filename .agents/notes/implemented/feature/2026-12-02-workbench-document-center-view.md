@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-12-02-workbench-document-center-view.zh.md)
 
+The document's placement as a center view and the workbench's per-section defaults are superseded by [Workbench document tabs beside the workspace directory](2026-12-22-workbench-document-tabs-and-directory-split.md): the open document is now a tab of the workbench's Files section, and every section shows at one 760px default. The center-view mechanism itself (`ctx.layout.setCenterView`, the stacking context, the dashboard) remains as decided here.
+
 ## Problem
 
 The workspace workbench showed an open document inside its own right-hand column — first as a floating sheet over the conversation, then as a second pane beside the tree. Both placements kept the document to the right of the file tree it was opened from, so the document sat at the window's edge while the tree, which needs 280px, held a 760–880px column; the conversation was either covered or gone. The owner's reading of the layout is the explorer's: the tree is a sidebar, and the file it opens shows in the middle of the frame, to the left of that sidebar.

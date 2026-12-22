@@ -288,27 +288,29 @@ describe('web e2e: navigation & panes over a rich seeded session', () => {
     await details.getByRole('button', { name: 'Close details' }).click()
   }, 60_000)
 
-  it.skipIf(MODE === 'record')('downloads through the Session Header and /export with one dialog', async () => {
+  it.skipIf(MODE === 'record')('downloads through the Session Header menu and /export with one dialog', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-navigation-export'))
     await ensureSeedOpen(page)
-    const exportButton = page.getByRole('button', { name: 'Session log' })
-    expect(await exportButton.isDisabled()).toBe(false)
-    const header = exportButton.locator('xpath=ancestor::header[1]')
+    const moreButton = page.getByRole('button', { name: 'More actions' })
+    expect(await moreButton.isDisabled()).toBe(false)
+    const header = moreButton.locator('xpath=ancestor::header[1]')
     const [buttonBox, headerBox] = await Promise.all([
-      exportButton.boundingBox(), header.boundingBox(),
+      moreButton.boundingBox(), header.boundingBox(),
     ])
     if (buttonBox === null || headerBox === null) {
-      throw new Error('Session Header export geometry is unavailable')
+      throw new Error('Session Header menu geometry is unavailable')
     }
-    expect(buttonBox.width).toBe(111)
-    expect(buttonBox.height).toBe(32)
+    // The menu trigger is one of the header's 28px icon buttons, inside its row.
+    expect(buttonBox.width).toBe(28)
+    expect(buttonBox.height).toBe(28)
     expect(buttonBox.x).toBeGreaterThanOrEqual(headerBox.x)
     expect(buttonBox.x + buttonBox.width).toBeLessThanOrEqual(headerBox.x + headerBox.width)
     const responsePromise = page.waitForResponse(response =>
       response.request().method() === 'HEAD'
       && new URL(response.url()).pathname === '/api/session.export', { timeout: 30_000 })
     const downloadPromise = page.waitForEvent('download', { timeout: 30_000 })
-    await exportButton.click()
+    await moreButton.click()
+    await page.getByRole('menuitem', { name: 'Download session log' }).click()
     const response = await responsePromise
     expect(response.status()).toBe(200)
     const download = await downloadPromise

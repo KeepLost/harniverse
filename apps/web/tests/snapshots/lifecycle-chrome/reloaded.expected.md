@@ -3,11 +3,9 @@
     - button "Reply with the single word" [disabled]
   - img
   - text: Standard mode
-  - button "Session log":
-    - text: Session log
-    - img
   - button "Open workspace workbench":
-    - text: Workspace
+    - img
+  - button "More actions":
     - img
   - tablist:
     - tab "Chat" [selected]

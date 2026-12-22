@@ -12,14 +12,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-web-react'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
+import type { WorkspaceView } from '@deepseek-ai/dsh-client-runtime/client'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import { WorkbenchPreview } from '../src/client/WorkbenchPreview.tsx'
 import type { EditorSeat } from '../src/client/WorkbenchPreview.tsx'
 import { WorkspaceWorkbench } from '../src/client/WorkspaceWorkbench.tsx'
 import { WorkspaceDocument } from '../src/client/WorkspaceDocument.tsx'
-import type { PreviewDocumentOwnerProps, WorkspaceDocumentProps } from '../src/client/contract/slots.ts'
+import type { WorkspaceDocumentProps } from '../src/client/WorkspaceDocument.tsx'
+import type { PreviewDocumentOwnerProps, WorkspaceWorkbenchProps } from '../src/client/contract/slots.ts'
 import { createWorkspaceWorkbenchStore } from '../src/client/stores.ts'
-import type { WorkbenchPreviewMode } from '../src/client/stores.ts'
+import type { WorkbenchPreviewMode, WorkbenchTab } from '../src/client/stores.ts'
 import { zh } from '../src/client/locales.ts'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
@@ -31,12 +33,9 @@ const imageTab = { id: 'file:logo.png', path: 'logo.png', title: 'logo.png', kin
 
 function previewProps(overrides: Partial<Parameters<typeof WorkbenchPreview>[0]> = {}) {
   return {
-    tabs: [codeTab],
-    activeTabId: 'file:main.ts',
+    tab: codeTab,
     t,
-    onSelect: vi.fn(),
     onClose: vi.fn(),
-    onDismiss: vi.fn(),
     ...overrides,
   }
 }
@@ -86,20 +85,20 @@ describe('preview-document occupancy', () => {
   })
 
   it('keeps non-editable, truncated, and not-yet-read families on their read-only renderer without a toggle', () => {
-    const imageSeat = render(<WorkbenchPreview {...previewProps({ tabs: [imageTab], activeTabId: 'file:logo.png', editor: seat(), mode: 'edit', onModeChange: vi.fn() })} />)
+    const imageSeat = render(<WorkbenchPreview {...previewProps({ tab: imageTab, editor: seat(), mode: 'edit', onModeChange: vi.fn() })} />)
     expect(imageSeat.container.querySelector('[data-editor-occupant]')).toBeNull()
     expect(imageSeat.queryByRole('group', { name: '预览与编辑模式' })).toBeNull()
     imageSeat.unmount()
 
     const truncated = { ...codeTab, truncated: true }
-    const truncatedSeat = render(<WorkbenchPreview {...previewProps({ tabs: [truncated], editor: seat(), mode: 'edit', onModeChange: vi.fn() })} />)
+    const truncatedSeat = render(<WorkbenchPreview {...previewProps({ tab: truncated, editor: seat(), mode: 'edit', onModeChange: vi.fn() })} />)
     expect(truncatedSeat.container.querySelector('[data-editor-occupant]')).toBeNull()
     expect(truncatedSeat.queryByRole('group', { name: '预览与编辑模式' })).toBeNull()
     expect(truncatedSeat.getByText('文件超过文本预览上限，当前内容已截断')).toBeTruthy()
     truncatedSeat.unmount()
 
     const { content: _content, ...reading } = { ...codeTab, loading: true }
-    const loading = render(<WorkbenchPreview {...previewProps({ tabs: [reading], editor: seat(), mode: 'edit', onModeChange: vi.fn() })} />)
+    const loading = render(<WorkbenchPreview {...previewProps({ tab: reading, editor: seat(), mode: 'edit', onModeChange: vi.fn() })} />)
     expect(loading.queryByRole('group', { name: '预览与编辑模式' })).toBeNull()
     expect(loading.getByText('正在读取 main.ts…')).toBeTruthy()
   })
@@ -158,8 +157,8 @@ describe('Preview / Edit mode toggle', () => {
   const csvTab = { id: 'file:data.csv', path: 'data.csv', title: 'data.csv', kind: 'csv' as const, loading: false, content: 'a,b\n1,2\n' }
   const tsvTab = { id: 'file:data.tsv', path: 'data.tsv', title: 'data.tsv', kind: 'tsv' as const, loading: false, content: 'a\tb\n1\t2\n' }
   const textTab = { id: 'file:plain.txt', path: 'plain.txt', title: 'plain.txt', kind: 'text' as const, loading: false, content: 'plain body\n' }
-  const mount = (tab: Parameters<typeof WorkbenchPreview>[0]['tabs'][number], extra: Partial<Parameters<typeof ModeHost>[0]> = {}) =>
-    render(<ModeHost {...previewProps({ tabs: [tab], activeTabId: tab.id, editor: seat() })} {...extra} />)
+  const mount = (tab: WorkbenchTab, extra: Partial<Parameters<typeof ModeHost>[0]> = {}) =>
+    render(<ModeHost {...previewProps({ tab, editor: seat() })} {...extra} />)
 
   it('shows the rendered preview of every editable family by default, with the toggle present', () => {
     const markdown = mount(markdownTab)
@@ -225,7 +224,7 @@ describe('Preview / Edit mode toggle', () => {
 
   it('shows the saved-version notice only while a dirty document is in Preview mode', () => {
     const dirty = seat({ isDirty: path => path === 'notes.md' })
-    const view = render(<ModeHost {...previewProps({ tabs: [markdownTab], activeTabId: 'file:notes.md', editor: dirty })} />)
+    const view = render(<ModeHost {...previewProps({ tab: markdownTab, editor: dirty })} />)
     expect(view.getByText('预览显示的是已保存的版本，有尚未保存的修改')).toBeTruthy()
     fireEvent.click(within(modeGroup(view)).getByRole('button', { name: '编辑' }))
     expect(view.queryByText('预览显示的是已保存的版本，有尚未保存的修改')).toBeNull()
@@ -236,33 +235,85 @@ describe('Preview / Edit mode toggle', () => {
   })
 })
 
-describe('document-view hole occupancy', () => {
+describe('preview-document hole occupancy', () => {
   it('keeps the read-only markdown renderer and skips the hole render while unoccupied', async () => {
-    const store = createWorkspaceWorkbenchStoreLike()
-    const calls: string[] = []
-    const view = render(
-      <WorkspaceDocument
-        {...documentStubs()}
-        useStore={bindSnapshotSelectorLike(store)}
-        actions={store.actions as never}
-        useContextMenu={() => ({ getTriggerProps: () => ({}) })}
-        active={true}
-        workbenchOpen={false}
-        readFile={documentStubs().readFile}
-        renderSlot={((key: string) => {
-          calls.push(key)
-          return undefined
-        }) as never}
-        t={t}
-        useCanOpenPath={useFalseSelector}
-        usePreviewDocumentOccupied={useFalseOccupancy}
-      />,
-    )
-    await waitFor(() => {
-      expect(view.container.querySelectorAll('article').length).toBeGreaterThan(0)
+    const rendered: string[] = []
+    const harness = mountPlacements({
+      drawer: false,
+      occupied: false,
+      slot: () => {
+        rendered.push('workbench.preview.document')
+        return <div data-editor-occupant>editor</div>
+      },
     })
-    expect(calls).not.toContain('workbench.preview.document')
-    view.unmount()
+    const region = await waitFor(() => harness.region())
+    expect(region.querySelector('article h1')?.textContent).toBe('Title')
+    // An unoccupied hole never renders: the family stays on its read-only
+    // renderer and offers no Preview / Edit toggle at all.
+    expect(rendered).toEqual([])
+    expect(within(region).queryByRole('button', { name: '编辑' })).toBeNull()
+    harness.view.unmount()
+  })
+
+  it('renders the hole only for a document switched to Edit, and only while occupied', async () => {
+    const harness = mountPlacements({ drawer: false })
+    const region = await waitFor(() => harness.region())
+    expect(within(region).getByRole('button', { name: '编辑' })).toBeTruthy()
+    // The preview shows first: the occupant mounts on Edit alone.
+    expect(region.querySelector('[data-editor-occupant]')).toBeNull()
+    expect(harness.owners).toHaveLength(0)
+    fireEvent.click(within(region).getByRole('button', { name: '编辑' }))
+    expect(region.querySelector('[data-editor-occupant="README.md"]')).toBeTruthy()
+    expect(harness.owners.map(owner => owner.path)).toEqual(['README.md'])
+  })
+})
+
+describe('WorkspaceDocument', () => {
+  it('renders the handed account\'s active document and threads its close paths, the editor seat, and the external open', async () => {
+    const store = createWorkspaceWorkbenchStoreLike()
+    const workspace: WorkspaceView = {
+      workspaceId: 'ws-a' as WorkspaceView['workspaceId'], path: '/projects/a', title: 'A', sessionIds: ['s-a' as never],
+      createdAt: '0', updatedAt: '0',
+    }
+    const onClose = vi.fn()
+    const onDismiss = vi.fn()
+    const editor = seat()
+    const openPath = vi.fn(async () => {})
+    // The account is handed, not subscribed to: the owner re-renders the
+    // surface with the store's current account, as the workbench does.
+    const account = () => store.getSnapshot().byWorkspace['ws-a']!
+    const base = { workspace, workspaceId: 'ws-a', actions: store.actions, readFile: vi.fn(async () => readResult('README.md', 'x')), openPath, onClose, t }
+    const surface = (withSeat: boolean) => (
+      <WorkspaceDocument
+        {...base}
+        account={account()}
+        activeTab={account().tabs[0]!}
+        hidden={false}
+        canOpenPath
+        onDismiss={withSeat ? onDismiss : undefined}
+        {...(withSeat ? { editor } : {})}
+      />
+    )
+    const view = render(surface(true))
+    expect(view.getByRole('heading', { level: 1, name: 'Title' })).toBeTruthy()
+    // The seat takes the document on Edit; the mode lands in the handed account's store.
+    fireEvent.click(view.getByRole('button', { name: '编辑' }))
+    expect(store.getSnapshot().byWorkspace['ws-a']?.previewMode).toEqual({ 'file:README.md': 'edit' })
+    view.rerender(surface(true))
+    expect(view.container.querySelector('[data-editor-occupant="README.md"]')).toBeTruthy()
+    // The header's actions: the external open through the Workspace root and the close; the handed dismiss answers Escape.
+    fireEvent.click(view.getByRole('button', { name: '在默认应用中打开此文件' }))
+    expect(openPath).toHaveBeenCalledWith('/projects/a/README.md')
+    fireEvent.click(view.getByRole('button', { name: '关闭此文件' }))
+    expect(onClose).toHaveBeenCalledOnce()
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' })
+    expect(onDismiss).toHaveBeenCalledOnce()
+
+    // Without a seat the read-only renderer shows and no mode toggle is offered.
+    view.rerender(surface(false))
+    expect(view.getByRole('heading', { level: 1, name: 'Title' })).toBeTruthy()
+    expect(view.container.querySelector('[data-editor-occupant]')).toBeNull()
+    expect(view.queryByRole('group', { name: '预览与编辑模式' })).toBeNull()
   })
 })
 
@@ -281,6 +332,8 @@ function mountPlacements(options: {
   store?: WorkbenchStore
   readFile?: (workspaceId: unknown, path: string, opts?: unknown, signal?: AbortSignal) => Promise<ReturnType<typeof readResult>>
   slot?: (owner: Owner) => React.ReactNode
+  /** Whether the preview-document hole has an occupant (the editor plugin, in the shipped composition). */
+  occupied?: boolean
 }) {
   const store = options.store ?? createWorkspaceWorkbenchStoreLike()
   const owners: Owner[] = []
@@ -292,35 +345,28 @@ function mountPlacements(options: {
     owners.push(owner)
     return options.slot?.(owner) ?? <div data-editor-occupant={owner.path} data-workspace-editor tabIndex={-1}>editor</div>
   }) as never
-  const occupied = (<S,>(selector: (occupied: boolean) => S) => selector(true)) as never
-  // The frame mounts the navigation column and the document view side by
-  // side over the one account; the drawer flag is the column's own form.
+  const occupied = (<S,>(selector: (occupied: boolean) => S) => selector(options.occupied ?? true)) as WorkspaceWorkbenchProps['usePreviewDocumentOccupied']
+  // The document is the workbench's own pane: the Files section shows it
+  // beside the directory in a wide column; the drawer flag is the column's
+  // own form. The seeded README tab is kept open, so a second document joins
+  // it instead of taking its place.
   const element = (drawer: boolean) => (
-    <>
-      <WorkspaceWorkbench
-        {...stubs}
-        readFile={readFile}
-        useStore={bindSnapshotSelector(store)}
-        actions={store.actions}
-        drawer={drawer}
-        section="files"
-        select={() => {}}
-        request={undefined}
-        renderSlot={slot}
-        t={t}
-        useCanOpenPath={useFalseSelector}
-      />
-      <WorkspaceDocument
-        {...documentStubs()}
-        readFile={readFile}
-        useStore={bindSnapshotSelector(store)}
-        actions={store.actions}
-        renderSlot={slot}
-        t={t}
-        useCanOpenPath={useFalseSelector}
-        usePreviewDocumentOccupied={occupied}
-      />
-    </>
+    <WorkspaceWorkbench
+      open={true}
+      width={760}
+      {...stubs}
+      readFile={readFile}
+      useStore={bindSnapshotSelector(store)}
+      actions={store.actions}
+      drawer={drawer}
+      section="files"
+      select={() => {}}
+      request={undefined}
+      renderSlot={slot}
+      t={t}
+      useCanOpenPath={useFalseSelector}
+      usePreviewDocumentOccupied={occupied}
+    />
   )
   const view = render(element(options.drawer))
   return {
@@ -367,17 +413,17 @@ describe.each([
     fireEvent.click(within(region).getByRole('button', { name: '编辑' }))
     expect(region.querySelector('[data-editor-occupant="NOTES.md"]')).toBeTruthy()
 
-    fireEvent.click(within(region).getByRole('tab', { name: 'README.md' }))
+    fireEvent.click(harness.view.getByRole('tab', { name: 'README.md' }))
     expect(region.querySelector('article h1')?.textContent).toBe('Title')
     expect(region.querySelector('[data-editor-occupant]')).toBeNull()
 
-    fireEvent.click(within(region).getByRole('tab', { name: 'NOTES.md' }))
+    fireEvent.click(harness.view.getByRole('tab', { name: 'NOTES.md' }))
     expect(region.querySelector('[data-editor-occupant="NOTES.md"]')).toBeTruthy()
 
     harness.setDrawer(!drawer)
     const moved = harness.region()
     expect(moved.querySelector('[data-editor-occupant="NOTES.md"]')).toBeTruthy()
-    fireEvent.click(within(moved).getByRole('tab', { name: 'README.md' }))
+    fireEvent.click(harness.view.getByRole('tab', { name: 'README.md' }))
     expect(moved.querySelector('article h1')?.textContent).toBe('Title')
   })
 
@@ -472,29 +518,22 @@ describe.each([
   })
 })
 
-function useFalseOccupancy<S>(selector: (occupied: boolean) => S, eq?: (a: S, b: S) => boolean): S {
-  void eq
-  return selector(false)
-}
-
 function useFalseSelector<S>(selector: (capable: boolean) => S, eq?: (a: S, b: S) => boolean): S {
   void eq
   return selector(false)
 }
 
+/** A store holding one kept-open README tab, as a double-click or an edit would leave it. */
 function createWorkspaceWorkbenchStoreLike() {
   const store = createWorkspaceWorkbenchStore().create()
   store.actions.openTab('ws-a', {
-    id: 'file:README.md', path: 'README.md', title: 'README.md', kind: 'markdown', loading: false,
+    id: 'file:README.md', path: 'README.md', title: 'README.md', kind: 'markdown', loading: false, pinned: true,
     content: '# Title\n\nBody.\n', encoding: 'utf-8', encodingSource: 'utf8', bom: false, eol: 'LF',
   })
   return store
 }
 
-function bindSnapshotSelectorLike(store: { getSnapshot(): unknown; subscribe(listener: () => void): () => void }) {
-  return (<S,>(selector: (state: never) => S) => selector(store.getSnapshot() as never)) as never
-}
-
+/** The workbench's seats and callbacks over a fixed one-Session, one-Workspace frame; the specs hand `readFile` separately. */
 function workbenchStubs() {
   return {
     useSessions: ((<S,>(selector: (state: never) => S) => selector({
@@ -507,14 +546,14 @@ function workbenchStubs() {
       baselinesReady: true,
     } as never))) as never,
     useContextMenu: () => ({ getTriggerProps: () => ({}) }),
-    openWorkbench: () => {},
     closeWorkbench: () => {},
-    openDocument: () => {},
     clearRenameRequest: () => {},
     useRenameRequest: (<S,>(selector: (path: string | null) => S) => selector(null)) as never,
     clearDocumentRequest: () => {},
-    setTreePresent: () => {},
     useDocumentRequest: (<S,>(selector: (request: unknown) => S) => selector(null)) as never,
+    clearTabActionRequest: () => {},
+    useTabActionRequest: (<S,>(selector: (request: unknown) => S) => selector(null)) as never,
+    setWorkbenchOpen: () => {},
     renameEntry: () => Promise.resolve({ ok: true as const, value: { renamed: true as const } }),
     renderFactorySlot: () => null,
     listFiles: () => Promise.resolve({ path: '', entries: [], truncated: false }),
@@ -529,21 +568,5 @@ function workbenchStubs() {
     createFile: () => Promise.resolve({ ok: true as const, value: { created: true as const } }),
     createDirectory: () => Promise.resolve({ ok: true as const, value: { created: true as const } }),
     openPath: () => Promise.resolve(),
-  }
-}
-
-/** The document view's own seats: the center-view owner share and the layout exit. */
-function documentStubs() {
-  const stubs = workbenchStubs()
-  return {
-    useSessions: stubs.useSessions,
-    useWorkspaces: stubs.useWorkspaces,
-    useContextMenu: stubs.useContextMenu,
-    active: true as const,
-    workbenchOpen: false as const,
-    closeDocument: () => {},
-    setWorkbenchOpen: () => {},
-    readFile: stubs.readFile,
-    openPath: stubs.openPath,
   }
 }

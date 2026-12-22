@@ -593,6 +593,12 @@
       "requiredCapability": "harniverse.observe"
     },
     {
+      "endpoint": "session.markdown",
+      "kind": "download",
+      "method": "GET",
+      "requiredCapability": "harniverse.observe"
+    },
+    {
       "endpoint": "plugin.export",
       "kind": "download",
       "method": "GET",

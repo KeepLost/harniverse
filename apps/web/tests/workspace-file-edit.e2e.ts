@@ -70,11 +70,16 @@ afterAll(async () => {
   await scaffold?.close()
 })
 
+/** The directory card of the workbench's Files section; the tab row above it carries its own per-document buttons. */
+const tree = () => page.getByRole('complementary', { name: 'Workspace workbench' }).locator('[class*="filesTree"]')
+
 it('previews by default, edits through the Edit mode, saves through the workspace-file-write Remote, and previews the saved text', async () => {
+  // A wide desktop docks the workbench beside the directory card and the document.
+  await page.setViewportSize({ width: 1680, height: 900 })
   await page.getByRole('button', { name: 'Open workspace workbench' }).click()
   const workbench = page.getByRole('complementary', { name: 'Workspace workbench' })
   await workbench.waitFor({ timeout: 15_000 })
-  await workbench.getByRole('tabpanel').getByRole('button', { name: /notes\.md$/ }).click()
+  await tree().getByRole('button', { name: /notes\.md$/ }).click()
 
   // Preview is the default: the rendered Markdown heading, no editor seat.
   const preview = page.getByRole('region', { name: 'Workspace file preview' })
@@ -119,7 +124,7 @@ it('creates files and folders inline from the tree through the workspace-file-wr
   const workbench = page.getByRole('complementary', { name: 'Workspace workbench' })
   const navigation = workbench.getByRole('tabpanel')
   const preview = page.getByRole('region', { name: 'Workspace file preview' })
-  await preview.getByRole('button', { name: 'Close file preview' }).click()
+  await preview.getByRole('button', { name: 'Close this file' }).click()
 
   await workbench.getByRole('tab', { name: 'Files', exact: true }).click()
   await workbench.getByRole('button', { name: 'New file' }).click()
@@ -129,14 +134,14 @@ it('creates files and folders inline from the tree through the workspace-file-wr
   // The created file opens as a tab and the tree reveals it under its new
   // intermediate directory.
   await preview.waitFor({ timeout: 15_000 })
-  await preview.getByRole('tab', { name: 'created.md' }).waitFor({ timeout: 15_000 })
-  await navigation.getByRole('button', { name: /created\.md$/ }).waitFor({ timeout: 15_000 })
+  await workbench.getByRole('tab', { name: 'created.md' }).waitFor({ timeout: 15_000 })
+  await tree().getByRole('button', { name: /created\.md$/ }).waitFor({ timeout: 15_000 })
 
   await workbench.getByRole('button', { name: 'New folder' }).click()
   const folderInput = navigation.getByRole('textbox', { name: 'New folder name' })
   await folderInput.fill('assets')
   await folderInput.press('Enter')
-  await navigation.getByRole('button', { name: 'assets', exact: true }).waitFor({ timeout: 15_000 })
+  await tree().getByRole('button', { name: 'assets', exact: true }).waitFor({ timeout: 15_000 })
 
   // Disk truth: the file is empty, the directory exists.
   expect(await readFile(join(workspaceDir, 'docs/created.md'), 'utf8')).toBe('')

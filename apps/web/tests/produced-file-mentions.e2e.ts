@@ -195,20 +195,22 @@ describe('web e2e: inline-code mentions of produced files', () => {
       const frame = preview.locator('iframe[title="report.html"]')
       await frame.waitFor({ timeout: 15_000 })
       await expect.poll(() => frame.getAttribute('srcdoc'), { timeout: 10_000 }).toContain(`content of ${WRITES[0]}`)
-      expect(await preview.getByRole('tab', { name: 'report.html' }).count()).toBe(1)
+      const workbench = page.getByRole('complementary', { name: 'Workspace workbench' })
+      expect(await workbench.getByRole('tab', { name: 'report.html' }).count()).toBe(1)
       expect(await preview.locator(`[title="${WRITES[0]}"]`).count()).toBeGreaterThan(0)
       // A document inside the Workspace offers the editor.
       expect(await preview.getByRole('button', { name: 'Edit', exact: true }).count()).toBe(1)
 
-      // The document view takes the center column from the conversation;
-      // closing it brings the prose back for the second mention.
-      await preview.getByRole('button', { name: 'Close file preview' }).click()
+      // The document lives in the workbench column beside the conversation;
+      // closing it hands the column back to its directory for the second
+      // mention.
+      await preview.getByRole('button', { name: 'Close this file' }).click()
 
       // The outside mention opens in the same document view, read through
       // the real Host from outside the Workspace; its preview stays
       // read-only, since the editor saves inside the Workspace only.
       await mentions.nth(1).click({ clickCount: 1 })
-      const outsideTab = preview.getByRole('tab', { name: OUTSIDE_NAME })
+      const outsideTab = workbench.getByRole('tab', { name: OUTSIDE_NAME })
       await outsideTab.waitFor({ timeout: 15_000 })
       await expect.poll(() => preview.innerText(), { timeout: 10_000 }).toContain(`content of ${outside}`)
       expect(await preview.locator(`[title="${outside}"]`).count()).toBeGreaterThan(0)

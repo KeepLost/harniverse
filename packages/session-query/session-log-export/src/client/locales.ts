@@ -3,9 +3,16 @@ export const NS = 'session-log-download'
 
 /** Simplified-Chinese Session export strings. */
 export const zh = {
-  'header.action': 'Session 日志',
+  'menu.copyMarkdown': '复制会话为 Markdown',
+  'menu.download': '下载 Session 日志',
+  'menu.copyId': '复制 Session ID',
+  'toast.copied': 'Session 已复制为 Markdown',
+  'toast.idCopied': 'Session ID 已复制',
+  'toast.preparationFailed': '无法读取 Session 进行复制，请重试',
+  'toast.clipboardFailed': '无法写入剪贴板，请检查剪贴板权限后重试',
+  'dialog.session': 'Session：{sessionId}',
   'dialog.preparingTitle': '正在导出 Session',
-  'dialog.preparingDescription': '正在准备包含当前 Session、子 Session 和附件的 ZIP 文件。',
+  'dialog.preparingDescription': '正在准备包含指定 Session、子 Session 和附件的 ZIP 文件',
   'dialog.successTitle': 'Session 导出已开始下载',
   'dialog.successDescription': '浏览器正在下载 Session ZIP 文件。',
   'dialog.errorTitle': 'Session 导出失败',
@@ -15,9 +22,16 @@ export const zh = {
 
 /** English Session export strings. */
 export const en: Record<keyof typeof zh, string> = {
-  'header.action': 'Session log',
+  'menu.copyMarkdown': 'Copy Session as Markdown',
+  'menu.download': 'Download session log',
+  'menu.copyId': 'Copy Session ID',
+  'toast.copied': 'Session copied as Markdown.',
+  'toast.idCopied': 'Session ID copied.',
+  'toast.preparationFailed': 'Could not read the Session for copying. Try again.',
+  'toast.clipboardFailed': 'Could not write to the clipboard. Check clipboard permission and try again.',
+  'dialog.session': 'Session: {sessionId}',
   'dialog.preparingTitle': 'Exporting Session',
-  'dialog.preparingDescription': 'Preparing a ZIP containing this Session, its sub-Sessions, and attachments.',
+  'dialog.preparingDescription': 'Preparing a ZIP containing the selected Session, its sub-Sessions, and attachments.',
   'dialog.successTitle': 'Session download started',
   'dialog.successDescription': 'The browser is downloading the Session ZIP.',
   'dialog.errorTitle': 'Session export failed',

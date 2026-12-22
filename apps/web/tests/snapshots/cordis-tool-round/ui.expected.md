@@ -3,11 +3,9 @@
     - button "Use only Cordis tools. First" [disabled]
   - img
   - text: Creator mode
-  - button "Session log":
-    - text: Session log
-    - img
   - button "Open workspace workbench":
-    - text: Workspace
+    - img
+  - button "More actions":
     - img
   - tablist:
     - tab "Chat" [selected]

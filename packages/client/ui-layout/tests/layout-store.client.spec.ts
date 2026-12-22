@@ -12,7 +12,7 @@ import {
 import {
   DETAILS_DEFAULT, DETAILS_MAX, DETAILS_MIN,
   SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN,
-  WORKBENCH_DEFAULT, WORKBENCH_MAX, WORKBENCH_MIN, WORKBENCH_WIDE_DEFAULT,
+  WORKBENCH_DEFAULT, WORKBENCH_MAX, WORKBENCH_MIN,
 } from '@deepseek-ai/dsh-client-ui-layout/src/client/columns.ts'
 
 const PERSIST_KEY = 'dsh.layout.right.v1'
@@ -138,29 +138,26 @@ describe('createLayoutStore', () => {
     })
   })
 
-  it('keeps stored widths clamped and resolves an untouched one per showing section', () => {
+  it('keeps stored widths clamped and resolves an untouched one to the default', () => {
     localStorage.setItem(PERSIST_KEY, JSON.stringify({
-      'wide': { mode: 'workbench', open: true, widths: { details: 360, workbench: WORKBENCH_WIDE_DEFAULT } },
-      'narrow': { mode: 'workbench', open: true, widths: { details: 360, workbench: WORKBENCH_DEFAULT } },
+      'default': { mode: 'workbench', open: true, widths: { details: 360, workbench: WORKBENCH_DEFAULT } },
+      'navigation': { mode: 'workbench', open: true, widths: { details: 360, workbench: 360 } },
       'retired': { mode: 'workbench', open: true, widths: { details: 360, workbench: 880 } },
       'dragged': { mode: 'workbench', open: true, widths: { details: 360, workbench: 700 } },
       'out-of-range': { mode: 'workbench', open: true, widths: { details: 360, workbench: 10 } },
     }))
     const restored = createLayoutStore().create().getSnapshot().rightByAccount
-    expect(restored['wide']?.widths.workbench).toBe(WORKBENCH_WIDE_DEFAULT)
+    expect(restored['default']?.widths.workbench).toBe(WORKBENCH_DEFAULT)
+    expect(restored['navigation']?.widths.workbench).toBe(360)
     expect(restored['retired']?.widths.workbench).toBe(880)
     expect(restored['out-of-range']?.widths.workbench).toBe(WORKBENCH_MIN)
-    // An untouched width follows the showing section: navigation is narrow,
-    // a contributed section (browser, terminal) is wide.
-    for (const key of ['wide', 'narrow', 'retired']) {
-      const preference = restored[key]!
-      expect(workbenchWidthFor(preference, 'files')).toBe(WORKBENCH_DEFAULT)
-      expect(workbenchWidthFor(preference, 'search')).toBe(WORKBENCH_DEFAULT)
-      expect(workbenchWidthFor(preference, 'terminal')).toBe(WORKBENCH_WIDE_DEFAULT)
+    // A stored width that earlier releases shipped as a default follows the
+    // default, for every section.
+    for (const key of ['default', 'navigation', 'retired']) {
+      expect(workbenchWidthFor(restored[key]!)).toBe(WORKBENCH_DEFAULT)
     }
-    // A dragged width stands for every section.
-    expect(workbenchWidthFor(restored['dragged']!, 'files')).toBe(700)
-    expect(workbenchWidthFor(restored['dragged']!, 'terminal')).toBe(700)
+    // A dragged width stands.
+    expect(workbenchWidthFor(restored['dragged']!)).toBe(700)
   })
 
   it('persists only per-Workspace right preferences and retains transient sidebar defaults', () => {

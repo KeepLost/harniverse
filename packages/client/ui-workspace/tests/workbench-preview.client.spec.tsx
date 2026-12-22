@@ -2,9 +2,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
+import { createContextMenuBindings } from '@deepseek-ai/dsh-client-ui-context-menu/src/client/trigger.ts'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
-import { WorkbenchPreview } from '../src/client/WorkbenchPreview.tsx'
-import type { WorkspaceDocumentProps } from '../src/client/contract/slots.ts'
+import { TabStrip, WorkbenchPreview } from '../src/client/WorkbenchPreview.tsx'
+import type { WorkspaceDocumentProps } from '../src/client/WorkspaceDocument.tsx'
 import { zh } from '../src/client/locales.ts'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
@@ -14,12 +15,9 @@ const htmlTab = { id: 'page', path: 'page.html', title: 'page.html', kind: 'html
 
 function previewProps(overrides: Partial<Parameters<typeof WorkbenchPreview>[0]> = {}) {
   return {
-    tabs: [htmlTab],
-    activeTabId: 'page',
+    tab: htmlTab,
     t,
-    onSelect: vi.fn(),
     onClose: vi.fn(),
-    onDismiss: vi.fn(),
     ...overrides,
   }
 }
@@ -61,6 +59,16 @@ describe('WorkbenchPreview frame focus fence', () => {
     frame.remove()
   })
 
+  it('lets a frame\'s Escape through to the browser when no dismiss is handed over', () => {
+    // A kept-open document is no preview to dismiss: the frame keeps its own keys.
+    const view = render(<WorkbenchPreview {...previewProps()} />)
+    const frame = view.container.querySelector('iframe[title="page.html"]') as HTMLIFrameElement
+    fireEvent.load(frame)
+    // The key is neither prevented nor answered: the frame keeps it.
+    expect(frameKeyDown(frame, 'Escape')).toBe(true)
+    expect(frame.isConnected).toBe(true)
+  })
+
 
   it('ignores frame keys of opaque or missing content windows', () => {
     const onDismiss = vi.fn()
@@ -93,7 +101,7 @@ describe('WorkbenchPreview frame focus fence', () => {
       id: 'manual', path: 'manual.pdf', title: 'manual.pdf', kind: 'pdf' as const, loading: false,
       dataBase64: 'AA==', mediaType: 'application/pdf',
     }
-    const view = render(<WorkbenchPreview {...previewProps({ tabs: [pdfTab], activeTabId: 'manual', onDismiss })} />)
+    const view = render(<WorkbenchPreview {...previewProps({ tab: pdfTab, onDismiss })} />)
     const frame = await waitFor(() => {
       const element = view.container.querySelector('iframe[title="manual.pdf"]') as HTMLIFrameElement
       expect(element.getAttribute('src')).toBe('blob:manual')
@@ -114,47 +122,95 @@ describe('WorkbenchPreview edit eligibility', () => {
 
   it('offers the Preview / Edit toggle to a document inside the Workspace and withholds it from an absolute path', () => {
     const inside = render(
-      <WorkbenchPreview {...previewProps({ tabs: [notes], activeTabId: notes.id, editor: seat, onModeChange: vi.fn() })} />,
+      <WorkbenchPreview {...previewProps({ tab: notes, editor: seat, onModeChange: vi.fn() })} />,
     )
     expect(inside.getByRole('button', { name: '编辑' })).toBeTruthy()
     inside.unmount()
     const outside = { ...notes, id: 'file:/elsewhere/notes.md', path: '/elsewhere/notes.md' }
     const readOnly = render(
-      <WorkbenchPreview {...previewProps({ tabs: [outside], activeTabId: outside.id, editor: seat, onModeChange: vi.fn() })} />,
+      <WorkbenchPreview {...previewProps({ tab: outside, editor: seat, onModeChange: vi.fn() })} />,
     )
     expect(readOnly.queryByRole('button', { name: '编辑' })).toBeNull()
     expect(readOnly.container.querySelector('[data-editor-occupant]')).toBeNull()
   })
 })
 
-describe('WorkbenchPreview workbench toggle', () => {
-  it('seats a pressed toggle beside the tab strip and reports the toggles', () => {
-    const onToggleWorkbench = vi.fn()
-    const view = render(<WorkbenchPreview {...previewProps({ workbenchOpen: true, onToggleWorkbench })} />)
-    const toggle = view.getByRole('button', { name: '工作区文件树' })
-    expect(toggle.getAttribute('aria-pressed')).toBe('true')
-    // The toggle leads the strip, outside the tablist itself.
+describe('TabStrip', () => {
+  const kept = { id: 'file:a.md', path: 'a.md', title: 'a.md', kind: 'markdown' as const, loading: false, pinned: true }
+  const preview = { id: 'file:b.md', path: 'b.md', title: 'b.md', kind: 'markdown' as const, loading: false }
+  /** The chip around one tab button: it carries the preview mark, the double-click, and the menu gestures. */
+  const chipOf = (tab: HTMLElement): HTMLElement => tab.parentElement as HTMLElement
+
+  it('marks a preview chip and leaves a kept-open chip plain, both selecting on click', () => {
+    const onSelect = vi.fn()
+    const onPin = vi.fn()
+    const view = render(<TabStrip tabs={[kept, preview]} activeTabId="file:b.md" t={t} onSelect={onSelect} onPin={onPin} onClose={vi.fn()} />)
     const strip = view.getByRole('tablist', { name: '已打开的工作区文件' })
-    expect(strip.contains(toggle)).toBe(false)
-    expect(toggle.compareDocumentPosition(strip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    fireEvent.click(toggle)
-    expect(onToggleWorkbench).toHaveBeenCalledOnce()
-    view.rerender(<WorkbenchPreview {...previewProps({ workbenchOpen: false, onToggleWorkbench })} />)
-    expect(view.getByRole('button', { name: '工作区文件树' }).getAttribute('aria-pressed')).toBe('false')
+    const [keptTab, previewTab] = within(strip).getAllByRole('tab')
+    expect(chipOf(keptTab!).hasAttribute('data-preview')).toBe(false)
+    expect(chipOf(previewTab!).getAttribute('data-preview')).toBe('true')
+    expect(previewTab!.getAttribute('aria-selected')).toBe('true')
+    // Selecting is one click on either kind of chip.
+    fireEvent.click(keptTab!)
+    fireEvent.click(previewTab!)
+    expect(onSelect.mock.calls).toEqual([['file:a.md'], ['file:b.md']])
+    expect(onPin).not.toHaveBeenCalled()
   })
 
-  it('renders no toggle without a toggle callback', () => {
-    const view = render(<WorkbenchPreview {...previewProps({ workbenchOpen: true })} />)
-    expect(view.queryByRole('button', { name: '工作区文件树' })).toBeNull()
+  it('keeps a preview chip open on a double-click, reporting the tab by id', () => {
+    const onPin = vi.fn()
+    const view = render(<TabStrip tabs={[kept, preview]} activeTabId="file:b.md" t={t} onSelect={vi.fn()} onPin={onPin} onClose={vi.fn()} />)
+    const [, previewTab] = within(view.getByRole('tablist')).getAllByRole('tab')
+    fireEvent.doubleClick(chipOf(previewTab!))
+    expect(onPin).toHaveBeenCalledOnce()
+    expect(onPin).toHaveBeenCalledWith('file:b.md')
+    fireEvent.doubleClick(chipOf(within(view.getByRole('tablist')).getByRole('tab', { name: 'a.md' })))
+    expect(onPin).toHaveBeenLastCalledWith('file:a.md')
+  })
+
+  it('binds each chip to the context menu with its tab target under a Session and the menu plugin', () => {
+    const opened: { target: unknown; point: { x: number; y: number } }[] = []
+    const menu = createContextMenuBindings((target, point) => { opened.push({ target, point }) }, () => true)
+    const view = render(
+      <TabStrip tabs={[kept, preview]} activeTabId="file:b.md" sessionId={'s-a' as never} menu={menu} t={t} onSelect={vi.fn()} onPin={vi.fn()} onClose={vi.fn()} />,
+    )
+    const [keptTab, previewTab] = within(view.getByRole('tablist')).getAllByRole('tab')
+    // Right-click and the menu key both address the tab, carrying its id,
+    // its file, and whether it is still a preview.
+    fireEvent.contextMenu(chipOf(keptTab!), { clientX: 10, clientY: 20 })
+    expect(opened).toEqual([{
+      target: { kind: 'workbenchTab', value: { sessionId: 's-a', tabId: 'file:a.md', path: 'a.md', preview: false } },
+      point: { x: 10, y: 20 },
+    }])
+    fireEvent.keyDown(chipOf(previewTab!), { key: 'ContextMenu' })
+    expect(opened[1]?.target).toEqual({
+      kind: 'workbenchTab', value: { sessionId: 's-a', tabId: 'file:b.md', path: 'b.md', preview: true },
+    })
+  })
+
+  it('binds no menu without the plugin\'s bindings, or without a Session to address', () => {
+    const opened: { target: unknown }[] = []
+    const menu = createContextMenuBindings((target) => { opened.push({ target }) }, () => true)
+    const props = { tabs: [kept, preview], activeTabId: 'file:b.md' as string, t, onSelect: vi.fn(), onPin: vi.fn(), onClose: vi.fn() }
+    const view = render(<TabStrip {...props} sessionId={'s-a' as never} />)
+    const [, previewTab] = within(view.getByRole('tablist')).getAllByRole('tab')
+    fireEvent.contextMenu(chipOf(previewTab!), { clientX: 1, clientY: 2 })
+    fireEvent.keyDown(chipOf(previewTab!), { key: 'ContextMenu' })
+    // With the plugin but no Session, the chip keeps only its clicks.
+    view.rerender(<TabStrip {...props} menu={menu} />)
+    fireEvent.contextMenu(chipOf(previewTab!), { clientX: 1, clientY: 2 })
+    fireEvent.keyDown(chipOf(previewTab!), { key: 'ContextMenu' })
+    fireEvent.click(previewTab!)
+    expect(opened).toEqual([])
+    expect(props.onSelect).toHaveBeenCalledWith('file:b.md')
   })
 })
 
 describe('WorkbenchPreview focus management', () => {
-  it('focuses the panel itself when no tab or focusable element exists and ignores non-Escape keys', async () => {
+  it('focuses its first control on mount and ignores non-Escape keys', async () => {
     const onDismiss = vi.fn()
-    const view = render(<WorkbenchPreview {...previewProps({ tabs: [], activeTabId: null, onDismiss })} />)
-    const panel = view.getByRole('region', { name: '工作区文件预览' })
-    await waitFor(() => { expect(document.activeElement).toBe(panel) })
+    const view = render(<WorkbenchPreview {...previewProps({ onDismiss })} />)
+    await waitFor(() => { expect(document.activeElement).toBe(view.getByRole('button', { name: '关闭此文件' })) })
 
     fireEvent.keyDown(window, { key: 'a' })
     expect(onDismiss).not.toHaveBeenCalled()
@@ -162,35 +218,7 @@ describe('WorkbenchPreview focus management', () => {
     expect(onDismiss).toHaveBeenCalledOnce()
   })
 
-  it('leaves focus where it is on unmount while the opener row stays unrenderable', async () => {
-    const opener = document.createElement('button')
-    opener.type = 'button'
-    opener.dataset.workbenchFocusPath = 'docs/page.html'
-    opener.hidden = true
-    document.body.append(opener)
-
-    const view = render(
-      <WorkbenchPreview {...previewProps({ focusReturnPath: 'docs/page.html' })} />,
-    )
-    await waitFor(() => { expect(view.getByRole('region', { name: '工作区文件预览' })).toBeTruthy() })
-    // The opener row exists but is hidden: leaving the view does not jump
-    // focus to it.
-    view.unmount()
-    expect(document.activeElement).not.toBe(opener)
-
-    opener.hidden = false
-    opener.style.display = 'none'
-    const second = render(
-      <WorkbenchPreview {...previewProps({ focusReturnPath: 'docs/page.html' })} />,
-    )
-    await waitFor(() => { expect(second.getByRole('region', { name: '工作区文件预览' })).toBeTruthy() })
-    second.unmount()
-    expect(document.activeElement).not.toBe(opener)
-    opener.remove()
-  })
-
-
-  it('parks focus on the first visible focusable outside the panel, skipping hidden, inert, and aria-hidden elements', async () => {
+  it('parks focus on the first visible focusable outside the panel at unmount, skipping hidden, inert, and aria-hidden elements', async () => {
     const make = (attributes: Record<string, string>): HTMLButtonElement => {
       const element = document.createElement('button')
       element.type = 'button'
@@ -214,26 +242,39 @@ describe('WorkbenchPreview focus management', () => {
     for (const element of [hidden, ariaHidden, displayNone, inert, visibilityHidden, reachable]) element.remove()
   })
 
-  it('leaves focus alone when no restore target exists and focus sits outside the panel', async () => {
+  it('leaves focus alone at unmount while it sits on a mounted element outside the panel', async () => {
     const outside = document.createElement('button')
     outside.type = 'button'
     document.body.append(outside)
 
-    const activeElementDescriptor = Object.getOwnPropertyDescriptor(Document.prototype, 'activeElement')
-    expect(activeElementDescriptor).toBeDefined()
-    Object.defineProperty(document, 'activeElement', { ...activeElementDescriptor!, get: () => null, configurable: true })
-    const view = render(
-      <WorkbenchPreview {...previewProps({ focusReturnPath: 'ghost' })} />,
-    )
-    delete (document as { activeElement?: unknown }).activeElement
-
+    const view = render(<WorkbenchPreview {...previewProps()} />)
     await waitFor(() => { expect(view.getByRole('region', { name: '工作区文件预览' })).toBeTruthy() })
     outside.focus()
     view.unmount()
     expect(document.activeElement).toBe(outside)
+
+    // The same for a document that reports no focused element at all.
+    const activeElementDescriptor = Object.getOwnPropertyDescriptor(Document.prototype, 'activeElement')
+    expect(activeElementDescriptor).toBeDefined()
+    Object.defineProperty(document, 'activeElement', { ...activeElementDescriptor!, get: () => null, configurable: true })
+    const second = render(<WorkbenchPreview {...previewProps()} />)
+    delete (document as { activeElement?: unknown }).activeElement
+    await waitFor(() => { expect(second.getByRole('region', { name: '工作区文件预览' })).toBeTruthy() })
+    second.unmount()
+    expect(document.activeElement).toBe(outside)
     outside.remove()
   })
 
+  it('owns no Escape while the directory stands in for the document', async () => {
+    const onDismiss = vi.fn()
+    const view = render(<WorkbenchPreview {...previewProps({ onDismiss, hidden: true })} />)
+    // Hidden, the surface is out of the accessibility tree and of the key
+    // route alike.
+    expect(view.queryByRole('region', { name: '工作区文件预览' })).toBeNull()
+    expect(view.container.querySelector('[data-preview-host]')?.hasAttribute('hidden')).toBe(true)
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(onDismiss).not.toHaveBeenCalled()
+  })
 })
 
 describe('WorkbenchPreview encoding surface', () => {
@@ -243,16 +284,16 @@ describe('WorkbenchPreview encoding surface', () => {
   }
 
   it('shows a text encoding label with BOM and eol facts, not only color', () => {
-    const view = render(<WorkbenchPreview {...previewProps({ tabs: [gbkTab], activeTabId: 'file:a/legacy.txt' })} />)
+    const view = render(<WorkbenchPreview {...previewProps({ tab: gbkTab })} />)
     expect(view.getByText(/gb18030/)).toBeTruthy()
     expect(view.getByText(/LF/)).toBeTruthy()
   })
 
   it('appends the BOM fact to the encoding label only for a BOM file', () => {
-    const view = render(<WorkbenchPreview {...previewProps({ tabs: [gbkTab], activeTabId: 'file:a/legacy.txt' })} />)
+    const view = render(<WorkbenchPreview {...previewProps({ tab: gbkTab })} />)
     expect(view.queryByText(/BOM/)).toBeNull()
     view.rerender(
-      <WorkbenchPreview {...previewProps({ tabs: [{ ...gbkTab, encoding: 'utf-8', bom: true }], activeTabId: 'file:a/legacy.txt' })} />,
+      <WorkbenchPreview {...previewProps({ tab: { ...gbkTab, encoding: 'utf-8', bom: true } })} />,
     )
     expect(view.getByText(/utf-8 · BOM · LF/)).toBeTruthy()
   })
@@ -261,7 +302,7 @@ describe('WorkbenchPreview encoding surface', () => {
     const onReopenEncoding = vi.fn()
     const view = render(
       <WorkbenchPreview
-        {...previewProps({ tabs: [gbkTab], activeTabId: 'file:a/legacy.txt' })}
+        {...previewProps({ tab: gbkTab })}
         onReopenEncoding={onReopenEncoding}
       />,
     )
@@ -277,7 +318,7 @@ describe('WorkbenchPreview encoding surface', () => {
     const explicitTab = { ...gbkTab, encoding: 'big5', encodingSource: 'explicit' as const }
     const view = render(
       <WorkbenchPreview
-        {...previewProps({ tabs: [explicitTab], activeTabId: 'file:a/legacy.txt' })}
+        {...previewProps({ tab: explicitTab })}
         onReopenEncoding={vi.fn()}
       />,
     )
@@ -286,7 +327,7 @@ describe('WorkbenchPreview encoding surface', () => {
   })
 
   it('hides the selector when no reopen callback is provided', () => {
-    const view = render(<WorkbenchPreview {...previewProps({ tabs: [gbkTab], activeTabId: 'file:a/legacy.txt' })} />)
+    const view = render(<WorkbenchPreview {...previewProps({ tab: gbkTab })} />)
     expect(view.queryByRole('combobox')).toBeNull()
   })
 })
@@ -315,7 +356,7 @@ describe('WorkbenchPreview YAML front matter', () => {
   ].join('\n')
 
   it('renders leading YAML front matter as a key/value table above the Markdown body', () => {
-    const view = render(<WorkbenchPreview {...previewProps({ tabs: [markdownTab(skill)], activeTabId: 'file:SKILL.md' })} />)
+    const view = render(<WorkbenchPreview {...previewProps({ tab: markdownTab(skill) })} />)
     // The outer table is the one holding the top-level keys; nested values are tables of their own.
     const frontMatter = view.getByRole('rowheader', { name: 'name' }).closest('table') as HTMLTableElement
     expect(within(frontMatter).getAllByRole('rowheader').map(header => header.textContent)).toEqual([
@@ -360,7 +401,7 @@ describe('WorkbenchPreview YAML front matter', () => {
       '---',
       '# Body',
     ].join('\n')
-    const view = render(<WorkbenchPreview {...previewProps({ tabs: [markdownTab(content)], activeTabId: 'file:SKILL.md' })} />)
+    const view = render(<WorkbenchPreview {...previewProps({ tab: markdownTab(content) })} />)
     const frontMatter = view.getByRole('rowheader', { name: 'version' }).closest('table') as HTMLElement
     const cell = (key: string): HTMLElement => within(frontMatter).getByRole('rowheader', { name: key }).nextElementSibling as HTMLElement
     const innerTable = (of: HTMLElement): HTMLElement => of.querySelector('table') as HTMLElement
@@ -396,7 +437,7 @@ describe('WorkbenchPreview YAML front matter', () => {
       '\n---\nname: after-a-blank-line\n---\n# Indented block\n',
       'Intro\n\n---\n\nname: not-at-the-top\n',
     ]) {
-      const view = render(<WorkbenchPreview {...previewProps({ tabs: [markdownTab(content)], activeTabId: 'file:SKILL.md' })} />)
+      const view = render(<WorkbenchPreview {...previewProps({ tab: markdownTab(content) })} />)
       expect(view.queryByRole('table')).toBeNull()
       view.unmount()
     }
