@@ -20,7 +20,7 @@ CAS 竞争失败（`stale-version`）或经文件级 watch 观察到的外部改
 
 ## 依赖
 
-CodeMirror 均为精确钉版（`state 6.7.6`、`view 6.43.13`、`commands 6.11.1`、`language 6.12.4`、`search 6.7.2`，以及最小语言集 `lang-javascript 6.2.5`、`lang-json 6.0.2`、`lang-python 6.2.1`、`lang-html 6.4.12`、`lang-css 6.3.1`、`lang-markdown 6.5.2`），并内联进本包自己的 client bundle——浏览器只在该行被组合时才会拉取这些字节，工作台关键路径不含编辑器体积。
+CodeMirror 均为精确钉版（`state 6.7.6`、`view 6.43.15`、`commands 6.11.1`、`language 6.12.4`、`search 6.7.2`，以及最小语言集 `lang-javascript 6.2.5`、`lang-json 6.0.2`、`lang-python 6.2.1`、`lang-html 6.4.12`、`lang-css 6.3.1`、`lang-markdown 6.5.2`），并内联进本包自己的 client bundle——浏览器只在该行被组合时才会拉取这些字节，工作台关键路径不含编辑器体积。
 
 ## Model Experience
 

@@ -70,13 +70,15 @@ overrides:
   '@modelcontextprotocol/sdk': '1.32.2'
   # GHSA-698v-4r3x-3vcv / GHSA-587h-7wmj-h5pm / GHSA-r825-w8mm-5pxw
   # (CVE-2026-112943/112942/112944): vite 8.0.0–8.1.5 — dev-server fs
-  # exposure and request-smuggling in proxy mode; only the vitest chain
-  # resolves the 8 line (apps and the website pin vite 6 — rolldown CSS
-  # sheet order breaks the scrollbar-theme e2e cascade assertions), so
-  # scope the pin to it. Stay on 8.1.6: it predates the vulnerable
-  # 8.3.0–8.3.2 launch-editor range, and moving the measurement chain
-  # shifted v8 coverage attribution off inline boolean callbacks.
-  'vite@8': '8.1.6'
+  # exposure and request-smuggling in proxy mode; GHSA-p4f5-76q4-ffq7:
+  # vite 8.0.0–8.1.6 — a network-exposed development server permits remote
+  # code execution; only the vitest chain resolves the 8 line (apps and the
+  # website pin vite 6 — rolldown CSS sheet order breaks the scrollbar-theme
+  # e2e cascade assertions), so scope the pin to it. Stay on 8.1.7: it
+  # predates the vulnerable 8.3.0–8.3.2 launch-editor range, and the move
+  # past it shifts v8 coverage attribution off inline boolean callbacks
+  # (the esbuild and ast-v8-to-istanbul holds below carry that detail).
+  'vite@8': '8.1.7'
   # esbuild 0.28.2 shifted TS transform ranges enough that v8 coverage
   # stopped crediting inline boolean-chain callbacks (agent-instructions
   # index.ts, remote-hosts sync.ts) under the vitest chain; hold the line
@@ -128,8 +130,9 @@ overrides:
   js-yaml: '4.3.2'
   # CVE-2026-103923 (GHSA-238p-pmpm-9mq7): every katex before 0.18.2 is
   # affected, and the 0.16 line pulled in by mermaid has no patch release —
-  # collapse to one version.
-  katex: '0.18.2'
+  # collapse to one version. The pin follows ui-primitives' compatible
+  # bump: 0.19.1 (dependabot #368).
+  katex: '0.19.1'
   # GHSA-r4xh-jqrq-34v2: quadratic parse() in smol-toml <= 1.8.0. The pin
   # follows the root manifest's compatible bump: 1.9.1 (dependabot #317).
   smol-toml: '1.9.1'
@@ -176,12 +179,14 @@ overrides:
   # GHSA-587h-7wmj-h5pm / GHSA-698v-4r3x-3vcv / GHSA-9jrq-w75r-8gcw /
   # GHSA-r825-w8mm-5pxw / GHSA-rq7h-c2jc-7f22: vite <= 6.4.3 — custom
   # middleware cross-origin script execution, server.fs.allow bypass, and
-  # launch-editor command execution; scoped to the vitepress chain (apps pin
-  # their own vite 6 in their manifests). Pinned to the same 6.4.5 the direct
-  # manifests resolve so the vitepress chain and the website config share one
-  # vite copy — a split (6.4.4 vs 6.4.5) makes their ViteDevServer types
+  # launch-editor command execution, and GHSA-p4f5-76q4-ffq7: vite
+  # 4.0.0–6.4.5 — a network-exposed development server permits remote code
+  # execution; scoped to the vitepress chain (apps and the website declare
+  # vite 6.4.6 in their manifests). Pinned to the same 6.4.6 the direct
+  # manifests resolve so the vitepress chain and the website config share
+  # one vite copy — a split (6.4.4 vs 6.4.5) made their ViteDevServer types
   # structurally incompatible in .vitepress/config.ts.
-  'vitepress>vite': '6.4.5'
+  'vitepress>vite': '6.4.6'
   # GHSA-37g9-w4hg-h9qr: ws >= 8.0.0 < 8.23.0 — a peer that floods Ping
   # frames while stopping reads buffers the automatic Pong responses until
   # the process runs out of memory; declared directly by the websocket
@@ -189,6 +194,14 @@ overrides:
   # pin every resolution below the fix to the release the manifests resolve,
   # so the workspace carries one ws copy.
   'ws@>=8.0.0 <8.23.1': '8.23.1'
+  # GHSA-rfgr-cjwv-66j6: semver ReDoS in range parsing, fixed on each line
+  # separately (5.7.3, 6.3.2, 7.8.6); reached through build tooling
+  # (@babel/core, @electron/get, node-gyp, tsdown, the electron-builder
+  # chain), the pi agents, and sharp — pin every resolution inside each
+  # vulnerable range to that line's fix.
+  'semver@>=5.0.0 <5.7.3': '5.7.3'
+  'semver@>=6.0.0 <6.3.2': '6.3.2'
+  'semver@>=7.0.0 <7.8.6': '7.8.6'
 
 peerDependencyRules:
   allowedVersions:
@@ -254,7 +267,6 @@ minimumReleaseAgeExclude:
   - http-cache-semantics@4.3.0
   - '@modelcontextprotocol/sdk@1.32.2'
   - hono@4.13.16
-  - vite@8.1.6
 
 patchedDependencies:
   # The OAR runtime is embedded (bundled) inside the subagent-oar provider;
