@@ -102,7 +102,7 @@
     "@deepseek-ai/dsh-agent": "workspace:^",
     "@deepseek-ai/dsh-remote-runtime": "workspace:^",
     "@deepseek-ai/dsh-credentials-encrypted": "workspace:^",
-    "@types/ws": "^8.18.1",
+    "@types/ws": "^8.18.2",
     "@deepseek-ai/dsh-host-directory-picker": "workspace:^",
     "@deepseek-ai/dsh-host-apiproxy": "workspace:^"
   }
