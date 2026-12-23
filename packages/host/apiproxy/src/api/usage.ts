@@ -2,18 +2,26 @@
  * usage domain contract (the map keys usage.* of RpcMethodMap): the usage
  * ledger's two reads, stated in this browser-safe layer's own vocabulary. The
  * ledger states what each session consumed, when, and through which provider
- * or vendor; what it costs is the caller's business. The host's session-query
- * service answers in the same shapes.
+ * or vendor, how each model request ended, and what its provider wire cost
+ * in time; what it costs in money is the caller's business. The host's
+ * session-query service answers in the same shapes.
  */
 
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { RpcRequest, RpcResponse } from './rpc.ts'
 
-/** Which metered service a ledger row is about: a model request, or the external requests one tool call made. */
-export type UsageFamily = 'llm' | 'vendor'
+/**
+ * Which metered service a ledger row is about: a model request, one
+ * provider-wire attempt of a model request, or the external requests one tool
+ * call made.
+ */
+export type UsageFamily = 'llm' | 'attempt' | 'vendor'
 
 /** Which kind of model request an `llm` row is: a conversation step, a compaction summary, or a title request. */
 export type UsageLlmKind = 'step' | 'compaction' | 'title'
+
+/** Normalized outcome of one provider-wire attempt, before any retry. */
+export type UsageAttemptOutcome = 'success' | 'http-error' | 'stream-error' | 'transport-error' | 'aborted'
 
 /** The disjoint token buckets of one model request or group; a bucket the provider did not report counts 0. */
 export interface UsageTokens {
@@ -24,7 +32,12 @@ export interface UsageTokens {
   reasoningTokens: number
 }
 
-/** One model request a session log records. `seq` names the event that settled it, so `(sessionId, seq)` identifies the row. */
+/**
+ * One model request a session log records, whether or not it succeeded.
+ * `seq` names the event that settled it, so `(sessionId, seq)` identifies the
+ * row. The row's attempt is the one that streamed the settled reply, or the
+ * last one a request that settled without a reply took.
+ */
 export interface UsageLlmRow extends UsageTokens {
   family: 'llm'
   sessionId: SessionId
@@ -40,6 +53,64 @@ export interface UsageLlmRow extends UsageTokens {
   provider: string
   /** Model that served the request; empty when the log recorded none. */
   model: string
+  /**
+   * Why the request ended: the `kind` of its finish chunk (`stop`,
+   * `tool-calls`, `max-tokens`, `aborted`, or `error`), the outcome its last
+   * wire attempt proves when no finish chunk landed, or `''` when the log
+   * records neither. `aborted` is a cancellation on the Harness side.
+   */
+  finish: string
+  /** Provider-wire attempts the step took up to the settling event; 0 when the adapter reported none. */
+  attempts: number
+  /** Retries and fallbacks the step recorded up to the settling event. */
+  retries: number
+  /** Dispatch of the row's attempt → its first non-empty delta; `null` when the log cannot place both. */
+  ttftMs: number | null
+  /** First non-empty delta → last non-empty delta of the row's attempt; `null` when it streamed none or did not succeed on the wire. */
+  decodeMs: number | null
+  /** Dispatch → end of the row's attempt on the wire; `null` when it did not succeed or the adapter reported none. */
+  durationMs: number | null
+  /** Failure code of the row's attempt when it failed; `''` when it did not. */
+  code: string
+  /** HTTP status of that failure; `null` when it carried none. */
+  status: number | null
+  /** Origin of the endpoint the row's attempt hit; `''` when the adapter reported no wire attempt. */
+  endpoint: string
+}
+
+/** One provider-wire attempt of a step's model request, as its adapter reported it. */
+export interface UsageAttemptRow {
+  family: 'attempt'
+  sessionId: SessionId
+  /** Seq of the `llm/wire-attempt` event that reported it. */
+  seq: number
+  /** Wall-clock time (epoch ms) of the report. */
+  time: number
+  /** Turn and step containing the logical model request. */
+  turn: number
+  step: number
+  /** Provider route the request named. */
+  provider: string
+  /** Model the request named. */
+  model: string
+  /** Adapter protocol the attempt spoke, such as `openai-completions`. */
+  api: string
+  /** Origin of the endpoint the attempt hit; `''` when its URL names no origin. */
+  endpoint: string
+  /** One-based attempt number inside the adapter dispatch. */
+  attempt: number
+  /** Normalized outcome of the attempt. */
+  outcome: UsageAttemptOutcome
+  /** HTTP status of the response; `null` when none arrived. */
+  status: number | null
+  /** Failure code; `''` when the attempt succeeded. */
+  code: string
+  /** Dispatch → the attempt's terminal observation on the wire. */
+  durationMs: number
+  /** Serialized size of the request body in bytes. */
+  requestBytes: number
+  /** Delay the provider asked for before a retry; `null` when it named none. */
+  retryAfterMs: number | null
 }
 
 /** One tool call's report of the external service requests it consumed. */
@@ -60,10 +131,12 @@ export interface UsageVendorRow {
   requests: number
   /** Whether the call succeeded. */
   ok: boolean
+  /** Dispatch of the call → its result; `null` for a `run_code` sub-call or a call the log did not record. */
+  durationMs: number | null
 }
 
-/** One metered request. */
-export type UsageRow = UsageLlmRow | UsageVendorRow
+/** One metered request or attempt. */
+export type UsageRow = UsageLlmRow | UsageAttemptRow | UsageVendorRow
 
 /** A session whose ledger rows were removed with it. */
 export interface UsageDeletion {
@@ -78,7 +151,7 @@ export interface UsageReadRequest {
   after?: string
   /** Rows per page; 1 to 5000, default 1000. */
   limit?: number
-  /** Read one family only; absent reads both. */
+  /** Read one family only; absent reads all three. */
   family?: UsageFamily
   /** Read these sessions only; at most 500. */
   sessionIds?: SessionId[]
@@ -99,13 +172,50 @@ export interface UsageReadValue {
 }
 
 /** Time bucket of a summary group; buckets are UTC. */
-export type UsageBucket = 'hour' | 'day'
+export type UsageBucket = 'minute' | 'hour' | 'day'
 
 /**
- * A summary group key: `bucket`, `session`, `provider`, `model`, and `kind` for `llm`; `bucket`, `session`,
- * `tool`, `vendor`, and `ok` for `vendor`.
+ * A summary group key: `bucket`, `session`, `provider`, `model`, `endpoint`,
+ * `kind`, and `finish` for `llm`; `bucket`, `session`, `provider`, `model`,
+ * `endpoint`, `api`, `outcome`, `status`, and `code` for `attempt`; `bucket`,
+ * `session`, `tool`, `vendor`, and `ok` for `vendor`.
  */
-export type UsageDimension = 'bucket' | 'session' | 'provider' | 'model' | 'kind' | 'tool' | 'vendor' | 'ok'
+export type UsageDimension =
+  | 'bucket'
+  | 'session'
+  | 'provider'
+  | 'model'
+  | 'endpoint'
+  | 'kind'
+  | 'finish'
+  | 'api'
+  | 'outcome'
+  | 'status'
+  | 'code'
+  | 'tool'
+  | 'vendor'
+  | 'ok'
+
+/**
+ * A distribution a summary computes per group. `tokensPerSecond` is a
+ * request's reported output tokens over its decode span.
+ */
+export type UsageStat = 'ttftMs' | 'decodeMs' | 'durationMs' | 'tokensPerSecond' | 'inputTokens' | 'outputTokens'
+
+/** Nearest-rank distribution of one measure over the rows of a group; a row without the measure is no sample. */
+export interface UsageStatSummary {
+  /** Samples the measure counted. */
+  count: number
+  min: number | null
+  p50: number | null
+  p95: number | null
+  p99: number | null
+  max: number | null
+  mean: number | null
+}
+
+/** The stats a request named, each under its own name. */
+export type UsageStats = Readonly<Partial<Record<UsageStat, UsageStatSummary>>>
 
 /** usage.summary request payload. Unknown fields are refused. */
 export interface UsageSummaryRequest {
@@ -118,6 +228,8 @@ export interface UsageSummaryRequest {
   bucket?: UsageBucket
   /** Group keys, in row order; absent returns totals only. */
   by?: UsageDimension[]
+  /** Distributions to compute per group and over the window; absent computes none. Only `llm` rows carry every stat. */
+  stats?: UsageStat[]
   /** Summarize these sessions only; at most 500. */
   sessionIds?: SessionId[]
 }
@@ -130,35 +242,55 @@ export interface UsageLlmTotals extends UsageTokens {
   lastTime: number | null
 }
 
-/** Request and time totals of one `vendor` group. */
-export interface UsageVendorTotals {
+/** Request and time totals of one `attempt` or `vendor` group. */
+export interface UsageRequestTotals {
   requests: number
+  /** Time of the group's earliest and latest row; `null` for an empty group. */
   firstTime: number | null
   lastTime: number | null
 }
 
-/** One `llm` group: the requested keys, then its totals. */
+/** One `llm` group: the requested keys, then its totals and stats. */
 export interface UsageLlmGroup extends UsageLlmTotals {
   bucket?: string
   sessionId?: SessionId
   provider?: string
   model?: string
+  endpoint?: string
   kind?: UsageLlmKind
+  finish?: string
+  stats?: UsageStats
 }
 
-/** One `vendor` group: the requested keys, then its totals. */
-export interface UsageVendorGroup extends UsageVendorTotals {
+/** One `attempt` group: the requested keys, then its totals and stats. */
+export interface UsageAttemptGroup extends UsageRequestTotals {
+  bucket?: string
+  sessionId?: SessionId
+  provider?: string
+  model?: string
+  endpoint?: string
+  api?: string
+  outcome?: UsageAttemptOutcome
+  status?: number | null
+  code?: string
+  stats?: UsageStats
+}
+
+/** One `vendor` group: the requested keys, then its totals and stats. */
+export interface UsageVendorGroup extends UsageRequestTotals {
   bucket?: string
   sessionId?: SessionId
   tool?: string
   vendor?: string
   ok?: boolean
+  stats?: UsageStats
 }
 
 /** usage.summary response value. */
 export type UsageSummaryValue =
-  | { family: 'llm'; rows: readonly UsageLlmGroup[]; totals: UsageLlmTotals; pendingSessions: number }
-  | { family: 'vendor'; rows: readonly UsageVendorGroup[]; totals: UsageVendorTotals; pendingSessions: number }
+  | { family: 'llm'; rows: readonly UsageLlmGroup[]; totals: UsageLlmTotals & { stats?: UsageStats }; pendingSessions: number }
+  | { family: 'attempt'; rows: readonly UsageAttemptGroup[]; totals: UsageRequestTotals & { stats?: UsageStats }; pendingSessions: number }
+  | { family: 'vendor'; rows: readonly UsageVendorGroup[]; totals: UsageRequestTotals & { stats?: UsageStats }; pendingSessions: number }
 
 /** Usage-ledger unary methods. */
 export interface UsageApi {
@@ -174,9 +306,10 @@ export interface UsageApi {
   read(request: RpcRequest<UsageReadRequest>, signal?: AbortSignal): Promise<RpcResponse<UsageReadValue>>
   /**
    * Summarizes one family of the ledger over a time window. A request whose
-   * groups exceed the ledger's bound is refused with `usage-request-rejected`
-   * rather than truncated.
-   * @param request - family, time bounds, bucket width, and group keys.
+   * groups exceed the ledger's bound, or whose stats would read more rows
+   * than it samples, is refused with `usage-request-rejected` rather than
+   * truncated.
+   * @param request - family, time bounds, bucket width, group keys, and stats.
    * @param signal - optional cancellation.
    * @returns the groups and window totals, or `usage-unavailable` when no ledger serves this deployment.
    */

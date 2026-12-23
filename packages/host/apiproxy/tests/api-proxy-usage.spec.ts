@@ -19,10 +19,18 @@ import { usageReadRequestSchema, usageReadValueSchema, usageSummaryRequestSchema
 const defaults = { defaultModelSelection: () => ({ provider: 'p', model: 'm' }), cwd: '/tmp' }
 
 const page: SessionUsageReadPage = {
-  rows: [{
-    family: 'llm', sessionId: SessionId('a'), seq: 4, time: 4000, turn: 1, step: 1, kind: 'step',
-    provider: 'deepseek', model: 'chat', inputTokens: 10, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0,
-  }],
+  rows: [
+    {
+      family: 'attempt', sessionId: SessionId('a'), seq: 3, time: 3000, turn: 1, step: 1,
+      provider: 'deepseek', model: 'chat', api: 'openai-completions', endpoint: 'https://api.deepseek.com',
+      attempt: 1, outcome: 'success', status: 200, code: '', durationMs: 900, requestBytes: 420, retryAfterMs: null,
+    },
+    {
+      family: 'llm', sessionId: SessionId('a'), seq: 4, time: 4000, turn: 1, step: 1, kind: 'step',
+      provider: 'deepseek', model: 'chat', inputTokens: 10, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0,
+      finish: 'stop', attempts: 1, retries: 0, ttftMs: 300, decodeMs: null, durationMs: 900, code: '', status: null, endpoint: 'https://api.deepseek.com',
+    },
+  ],
   deletions: [],
   pendingSessions: 0,
 }
@@ -157,10 +165,18 @@ describe('usage wire schemas', () => {
     expect(usageSummaryRequestSchema.safeParse({ family: 'llm', bucket: 'week' }).success).toBe(false)
   })
 
+  it('admit a minute bucket, the attempt family, and its stats', () => {
+    expect(usageSummaryRequestSchema.parse({ family: 'attempt', bucket: 'minute', by: ['outcome', 'status', 'code'], stats: ['durationMs'] }))
+      .toEqual({ family: 'attempt', bucket: 'minute', by: ['outcome', 'status', 'code'], stats: ['durationMs'] })
+    expect(usageSummaryRequestSchema.safeParse({ family: 'llm', bucket: 'week' }).success).toBe(false)
+    expect(usageSummaryRequestSchema.safeParse({ family: 'llm', stats: ['nope'] }).success).toBe(false)
+    expect(usageReadRequestSchema.safeParse({ family: 'wire' }).success).toBe(false)
+  })
+
   it('validate the pages the host answers', () => {
     expect(usageReadValueSchema.parse(page)).toEqual(page)
     expect(usageReadValueSchema.parse({
-      rows: [{ family: 'vendor', sessionId: 'a', seq: 3, time: 3000, turn: 1, step: 1, tool: 'web_fetch', vendor: 'http', requests: 1, ok: true }],
+      rows: [{ family: 'vendor', sessionId: 'a', seq: 3, time: 3000, turn: 1, step: 1, tool: 'web_fetch', vendor: 'http', requests: 1, ok: true, durationMs: 1000 }],
       deletions: [{ sessionId: 'gone', deletedAt: 9 }],
       pendingSessions: 1,
       nextCursor: 'next',
@@ -175,5 +191,17 @@ describe('usage wire schemas', () => {
       pendingSessions: 0,
     })).toMatchObject({ family: 'vendor' })
     expect(usageSummaryValueSchema.safeParse({ family: 'llm', rows: [], totals: { requests: 0 }, pendingSessions: 0 }).success).toBe(false)
+    const duration = { count: 2, min: 100, p50: 100, p95: 150, p99: 150, max: 150, mean: 125 }
+    const attempts = {
+      family: 'attempt' as const,
+      rows: [{
+        outcome: 'http-error' as const, status: 429, code: 'RATE_LIMIT', requests: 2, firstTime: 1000, lastTime: 2000,
+        stats: { durationMs: duration },
+      }],
+      totals: { requests: 2, firstTime: 1000, lastTime: 2000, stats: { durationMs: duration } },
+      pendingSessions: 0,
+    }
+    expect(usageSummaryValueSchema.parse(attempts)).toEqual(attempts)
+    expect(usageSummaryValueSchema.safeParse({ ...attempts, rows: [{ outcome: 'timeout' }] }).success).toBe(false)
   })
 })

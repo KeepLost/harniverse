@@ -1,10 +1,12 @@
 import { Context, type Fiber } from '@deepseek-ai/cordis'
 import { CallId, createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import type { FinishReason, LlmWireAttempt, LlmWireAttemptOutcome } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SESSION_FORMAT_VERSION, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionEventMap, SessionHeader, SessionId as SessionIdType } from '@deepseek-ai/dsh-session'
 import SessionPersistence, { SessionPersistenceRevision } from '@deepseek-ai/dsh-session-persistence'
 import { SessionTitleProviderId } from '@deepseek-ai/dsh-session-title'
 import {
+  SESSION_QUERY_USAGE_STATS_MAX_ROWS,
   SESSION_QUERY_USAGE_SUMMARY_MAX_ROWS,
   encodeUsageCursor,
   type SessionQueryErrorCode,
@@ -22,6 +24,10 @@ const BASE_TIME = Date.UTC(2026, 11, 22, 13, 30)
 const HOUR = 3_600_000
 const T0 = { inputTokens: 10, outputTokens: 4 }
 const T1 = { inputTokens: 100, outputTokens: 40, cacheReadTokens: 7 }
+
+/** The outcome fields of an `llm` row whose log detailed no wire attempt. */
+const UNDETAILED = { finish: '', attempts: 0, retries: 0, ttftMs: null, decodeMs: null, durationMs: null, code: '', status: null, endpoint: '' }
+const ENDPOINT = 'https://api.deepseek.com'
 
 /** A hand-built, replay-valid session log; each event lands one second after the previous one. */
 class Log {
@@ -82,6 +88,94 @@ class Log {
     this.add('step/start', { turn, step })
     this.add('assistant/chunk', { turn, step, chunk: { type: 'usage', usage: tokens } })
     return this
+  }
+
+  /** One provider-wire attempt of a step, as its adapter reported it. */
+  wire(turn: number, step: number, outcome: LlmWireAttemptOutcome, facts: Partial<LlmWireAttempt> = {}): this {
+    this.add('llm/wire-attempt', {
+      exchangeId: `exchange-${this.events.length}`,
+      attempt: 1,
+      api: 'openai-completions',
+      provider: 'deepseek',
+      model: 'chat',
+      url: `${ENDPOINT}/chat/completions`,
+      method: 'POST',
+      request: { bytes: 420, fingerprint: '00ff' },
+      outcome,
+      durationMs: 900,
+      turn,
+      step,
+      requestHeaderSeq: 0,
+      ...facts,
+    })
+    return this
+  }
+
+  delta(turn: number, step: number): this {
+    this.add('assistant/chunk', { turn, step, chunk: { type: 'text-delta', index: 0, text: 'token' } })
+    return this
+  }
+
+  finish(turn: number, step: number, reason: FinishReason): this {
+    this.add('assistant/chunk', { turn, step, chunk: { type: 'finish', reason } })
+    return this
+  }
+
+  /**
+   * One settled step whose adapter reported its attempt: two deltas land 1000
+   * and 2000 ms after the step opened, and the wire report closes the attempt
+   * 5000 ms after it, having taken `durationMs` — so the first token arrives
+   * `durationMs` − 4000 after the dispatch.
+   */
+  reportedStep(
+    turn: number,
+    step: number,
+    model: string,
+    tokens: { inputTokens: number; outputTokens: number },
+    durationMs: number,
+  ): this {
+    this.add('step/start', { turn, step })
+    this.delta(turn, step)
+    this.delta(turn, step)
+    this.add('assistant/chunk', { turn, step, chunk: { type: 'usage', usage: tokens } })
+    this.finish(turn, step, { kind: 'stop' })
+    this.wire(turn, step, 'success', { model, durationMs, response: { status: 200 } })
+    this.add('assistant/message', {
+      turn,
+      step,
+      message: createAssistantMessage({ content: [{ type: 'text', text: 'ok' }], source: { provider: 'deepseek', model } }),
+      usage: tokens,
+    }, 'append')
+    this.add('step/end', { turn, step })
+    return this
+  }
+
+  /**
+   * One step whose only attempt failed on the wire and never got a message.
+   * A failure without a status never got a response: it failed in transport.
+   */
+  failedStep(turn: number, step: number, failure: { message: string; code: string; status?: number } = { message: 'boom', code: 'SERVER', status: 500 }): this {
+    const outcome = failure.status === undefined ? 'transport-error' : 'http-error'
+    this.add('step/start', { turn, step })
+    this.wire(turn, step, outcome, {
+      durationMs: 100,
+      failure,
+      ...failure.status === undefined ? {} : { response: { status: failure.status } },
+    })
+    this.finish(turn, step, { kind: 'error', failure })
+    this.add('step/end', { turn, step })
+    return this
+  }
+
+  /** A step that opened and has not closed. */
+  open(turn: number, step: number): this {
+    this.add('step/start', { turn, step })
+    return this
+  }
+
+  /** A step whose request is streaming: it opened and one delta landed. */
+  openStream(turn: number, step: number): this {
+    return this.open(turn, step).delta(turn, step)
   }
 
   /** A title request one auxiliary model wrote. */
@@ -216,6 +310,7 @@ describe('SQLite usage ledger reads', () => {
     expect(first.rows[1]).toEqual({
       family: 'llm', sessionId: SessionId('a'), seq: 8, time: BASE_TIME + 8000, turn: 1, step: 2, kind: 'step',
       provider: 'deepseek', model: 'chat', inputTokens: 100, outputTokens: 40, cacheReadTokens: 7, cacheWriteTokens: 0, reasoningTokens: 0,
+      ...UNDETAILED,
     })
   })
 
@@ -226,8 +321,8 @@ describe('SQLite usage ledger reads', () => {
 
     const vendor = await ctx.sessionQuery.readUsage({ family: 'vendor' })
     expect(vendor.rows).toEqual([
-      { family: 'vendor', sessionId: SessionId('a'), seq: 7, time: BASE_TIME + 7000, turn: 1, step: 1, tool: 'web_search', vendor: 'tavily', requests: 2, ok: true },
-      { family: 'vendor', sessionId: SessionId('b'), seq: 3, time: BASE_TIME + 3000, turn: 1, step: 1, tool: 'web_fetch', vendor: 'http', requests: 1, ok: true },
+      { family: 'vendor', sessionId: SessionId('a'), seq: 7, time: BASE_TIME + 7000, turn: 1, step: 1, tool: 'web_search', vendor: 'tavily', requests: 2, ok: true, durationMs: 1000 },
+      { family: 'vendor', sessionId: SessionId('b'), seq: 3, time: BASE_TIME + 3000, turn: 1, step: 1, tool: 'web_fetch', vendor: 'http', requests: 1, ok: true, durationMs: 1000 },
     ])
     expect((await ctx.sessionQuery.readUsage({ sessionIds: [SessionId('b')] })).rows.map(row => row.seq)).toEqual([3])
     expect((await ctx.sessionQuery.readUsage({ family: 'llm', sessionIds: [SessionId('b')] })).rows).toEqual([])
@@ -243,8 +338,8 @@ describe('SQLite usage ledger reads', () => {
     })
     expect((await ctx.sessionQuery.readUsage({ family: 'vendor' })).rows)
       .toEqual([
-        { family: 'vendor', sessionId: SessionId('a'), seq: 5, time: BASE_TIME + 5000, turn: null, step: null, tool: 'web_fetch', vendor: 'firecrawl', requests: 1, ok: true },
-        { family: 'vendor', sessionId: SessionId('a'), seq: 7, time: BASE_TIME + 7000, turn: null, step: null, tool: 'web_search', vendor: 'tavily', requests: 2, ok: false },
+        { family: 'vendor', sessionId: SessionId('a'), seq: 5, time: BASE_TIME + 5000, turn: null, step: null, tool: 'web_fetch', vendor: 'firecrawl', requests: 1, ok: true, durationMs: null },
+        { family: 'vendor', sessionId: SessionId('a'), seq: 7, time: BASE_TIME + 7000, turn: null, step: null, tool: 'web_search', vendor: 'tavily', requests: 2, ok: false, durationMs: null },
       ])
   })
 
@@ -276,6 +371,7 @@ describe('SQLite usage ledger reads', () => {
     expect(page.rows).toEqual([{
       family: 'llm', sessionId: SessionId('a'), seq: 4, time: BASE_TIME + 4000, turn: 1, step: 1, kind: 'step',
       provider: 'deepseek', model: 'reasoner', inputTokens: 10, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0,
+      ...UNDETAILED,
     }])
     expect(page.pendingSessions).toBe(0)
   })
@@ -295,6 +391,52 @@ describe('SQLite usage ledger reads', () => {
     const ctx = await context({ path: ':memory:', openAt: 'never' })
     await expect(ctx.sessionQuery.readUsage({})).rejects.toThrow(expectCode('SESSION_QUERY_USAGE_UNAVAILABLE'))
     await expect(ctx.sessionQuery.summarizeUsage({ family: 'llm' })).rejects.toThrow(expectCode('SESSION_QUERY_USAGE_UNAVAILABLE'))
+  })
+
+  it('reads each family on its own and together, with the request facts the log holds', async () => {
+    const ctx = await context()
+    ctx.sessions.create(SessionId('a'), {
+      seed: new Log().user('hi').turn(1).reportedStep(1, 1, 'chat', T0, 4500).tool(1, 1, 'c', 'web_search', { vendor: 'tavily', requests: 2 }).endTurn(1).events,
+    })
+    // user 0, turn/start 1, step/start 2, deltas 3 and 4, usage 5, finish 6, wire report 7, message 8, step/end 9, tool call 10, result 11.
+    const everything = await ctx.sessionQuery.readUsage({})
+    expect(everything.rows.map(row => [row.family, row.seq])).toEqual([['attempt', 7], ['llm', 8], ['vendor', 11]])
+    expect((await ctx.sessionQuery.readUsage({ family: 'attempt' })).rows).toEqual([{
+      family: 'attempt', sessionId: SessionId('a'), seq: 7, time: BASE_TIME + 7000, turn: 1, step: 1,
+      provider: 'deepseek', model: 'chat', api: 'openai-completions', endpoint: ENDPOINT,
+      attempt: 1, outcome: 'success', status: 200, code: '', durationMs: 4500, requestBytes: 420, retryAfterMs: null,
+    }])
+    expect((await ctx.sessionQuery.readUsage({ family: 'llm' })).rows).toEqual([{
+      family: 'llm', sessionId: SessionId('a'), seq: 8, time: BASE_TIME + 8000, turn: 1, step: 1, kind: 'step',
+      provider: 'deepseek', model: 'chat', inputTokens: 10, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0,
+      // The report closed the attempt 4500 ms after a dispatch 500 ms before the first delta; the deltas span 1000 ms.
+      finish: 'stop', ttftMs: 500, decodeMs: 1000, durationMs: 4500, code: '', status: null, endpoint: ENDPOINT, attempts: 1, retries: 0,
+    }])
+    expect((await ctx.sessionQuery.readUsage({ family: 'attempt', sessionIds: [SessionId('none')] })).rows).toEqual([])
+  })
+
+  it('keeps a streaming request pending until it settles, and does not count a step that has not reached its request', async () => {
+    const ctx = await context()
+    ctx.provide('agents', { get: () => ({ status: 'running' }) })
+    const session = ctx.sessions.create(SessionId('a'), { seed: new Log().user('hi').turn(1).openStream(1, 1).events })
+
+    const pending = await ctx.sessionQuery.readUsage({})
+    expect(pending.rows).toEqual([])
+    expect(pending.pendingSessions).toBe(1)
+
+    session.append('assistant/message', {
+      turn: 1,
+      step: 1,
+      message: createAssistantMessage({ content: [{ type: 'text', text: 'done' }], source: { provider: 'deepseek', model: 'chat' } }),
+    }, { surfaceOp: 'append' })
+    const settled = await ctx.sessionQuery.readUsage({ family: 'llm' })
+    expect(settled.rows).toMatchObject([{ seq: 5, provider: 'deepseek', inputTokens: 0, finish: '', attempts: 0 }])
+    expect(settled.pendingSessions).toBe(0)
+
+    const untouched = await context()
+    untouched.provide('agents', { get: () => ({ status: 'running' }) })
+    untouched.sessions.create(SessionId('b'), { seed: new Log().user('hi').turn(1).open(1, 1).events })
+    expect((await untouched.sessionQuery.readUsage({})).pendingSessions).toBe(0)
   })
 
   it('stores the ledger in the derived index under the current schema', async () => {
@@ -380,6 +522,111 @@ describe('SQLite usage ledger summaries', () => {
     expect((await ctx.sessionQuery.summarizeUsage({ family: 'vendor', by: ['ok'] })).rows).toEqual([{ ok: true, requests: 3, firstTime: BASE_TIME + 11_000, lastTime: BASE_TIME + 7000 + HOUR }])
   })
 
+  it('groups attempts by outcome, status, and code, and requests by finish and endpoint', async () => {
+    const ctx = await context()
+    const log = new Log().user('hi').turn(1).reportedStep(1, 1, 'chat', T0, 4500).reportedStep(1, 2, 'reasoner', T1, 4500).endTurn(1)
+      .user('again').turn(2).failedStep(2, 1).endTurn(2)
+      .user('once more').turn(3).failedStep(3, 1, { message: 'refused', code: 'TRANSPORT' }).endTurn(3)
+    ctx.sessions.create(SessionId('a'), { seed: log.events })
+    const reported = (outcome: string): number[] =>
+      log.events.filter(event => event.type === 'llm/wire-attempt' && event.data.outcome === outcome).map(event => event.time)
+    const span = (times: number[]): { firstTime: number; lastTime: number } => ({
+      firstTime: Math.min(...times), lastTime: Math.max(...times),
+    })
+
+    const attempts = await ctx.sessionQuery.summarizeUsage({ family: 'attempt', by: ['outcome', 'status', 'code'] })
+    expect(attempts.rows).toEqual([
+      { outcome: 'http-error', status: 500, code: 'SERVER', requests: 1, ...span(reported('http-error')) },
+      { outcome: 'success', status: 200, code: '', requests: 2, ...span(reported('success')) },
+      { outcome: 'transport-error', status: null, code: 'TRANSPORT', requests: 1, ...span(reported('transport-error')) },
+    ])
+    expect(attempts.totals).toEqual({ requests: 4, ...span(log.events.filter(event => event.type === 'llm/wire-attempt').map(event => event.time)) })
+
+    const requests = await ctx.sessionQuery.summarizeUsage({ family: 'llm', by: ['finish', 'endpoint'] })
+    expect(requests.rows).toMatchObject([
+      { finish: 'error', endpoint: ENDPOINT, requests: 2, inputTokens: 0, outputTokens: 0 },
+      { finish: 'stop', endpoint: ENDPOINT, requests: 2, inputTokens: 110, outputTokens: 44, cacheReadTokens: 7 },
+    ])
+    expect(requests.totals.requests).toBe(4)
+  })
+
+  it('buckets by the UTC minute and states a vendor call duration', async () => {
+    const ctx = await seededContext()
+    expect((await ctx.sessionQuery.summarizeUsage({ family: 'llm', bucket: 'minute', by: ['bucket'] })).rows.map(row => row.bucket))
+      .toEqual(['2026-12-22T13:30', '2026-12-22T14:30'])
+    const calls = await ctx.sessionQuery.summarizeUsage({ family: 'vendor', stats: ['durationMs'] })
+    expect(calls.totals).toEqual({
+      requests: 3, firstTime: BASE_TIME + 11_000, lastTime: BASE_TIME + 7000 + HOUR,
+      stats: { durationMs: { count: 2, min: 1000, p50: 1000, p95: 1000, p99: 1000, max: 1000, mean: 1000 } },
+    })
+  })
+
+  it('computes exact stats per group and over the window, skipping rows without the measure', async () => {
+    const ctx = await context()
+    // The replies take 500, 1500, and 3500 ms to their first token; each streams two deltas 1000 ms apart.
+    ctx.sessions.create(SessionId('a'), {
+      seed: new Log().user('hi').turn(1)
+        .reportedStep(1, 1, 'chat', T0, 4500)
+        .reportedStep(1, 2, 'reasoner', T1, 5500)
+        .reportedStep(1, 3, 'chat', T0, 7500)
+        .endTurn(1)
+        .title('titler')
+        .events,
+    })
+    const any = (count: number, value: number) => ({ count, min: value, p50: value, p95: value, p99: value, max: value, mean: value })
+    const none = { count: 0, min: null, p50: null, p95: null, p99: null, max: null, mean: null }
+    const time = expect.any(Number) as number
+    const summary = await ctx.sessionQuery.summarizeUsage({
+      family: 'llm', by: ['model'], stats: ['ttftMs', 'decodeMs', 'tokensPerSecond', 'inputTokens'],
+    })
+    expect(summary.rows).toEqual([
+      {
+        model: 'chat', requests: 2, inputTokens: 20, outputTokens: 8, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, firstTime: time, lastTime: time,
+        stats: {
+          ttftMs: { count: 2, min: 500, p50: 500, p95: 3500, p99: 3500, max: 3500, mean: 2000 },
+          decodeMs: any(2, 1000),
+          tokensPerSecond: any(2, 4),
+          inputTokens: any(2, 10),
+        },
+      },
+      {
+        model: 'reasoner', requests: 1, inputTokens: 100, outputTokens: 40, cacheReadTokens: 7, cacheWriteTokens: 0, reasoningTokens: 0, firstTime: time, lastTime: time,
+        stats: { ttftMs: any(1, 1500), decodeMs: any(1, 1000), tokensPerSecond: any(1, 40), inputTokens: any(1, 100) },
+      },
+      {
+        model: 'titler', requests: 1, inputTokens: 10, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, firstTime: time, lastTime: time,
+        // A title request's dispatch path logs no attempt, so it times nothing.
+        stats: { ttftMs: none, decodeMs: none, tokensPerSecond: none, inputTokens: any(1, 10) },
+      },
+    ])
+    expect(summary.totals).toMatchObject({
+      requests: 4,
+      stats: {
+        ttftMs: { count: 3, min: 500, p50: 1500, p95: 3500, p99: 3500, max: 3500, mean: 1833.333 },
+        tokensPerSecond: { count: 3, min: 4, p50: 4, p95: 40, p99: 40, max: 40, mean: 16 },
+      },
+    })
+    // Totals only: the window's stats ride beside them.
+    expect((await ctx.sessionQuery.summarizeUsage({ family: 'llm', stats: ['durationMs'] })).rows).toEqual([])
+    expect((await ctx.sessionQuery.summarizeUsage({ family: 'llm', stats: ['durationMs'] })).totals).toMatchObject({
+      stats: { durationMs: { count: 3, min: 4500, p50: 5500, p95: 7500, p99: 7500, max: 7500, mean: 5833.333 } },
+    })
+  })
+
+  it('refuses stats over more rows than the bound instead of sampling them', async () => {
+    const ctx = await context()
+    ctx.sessions.create(SessionId('a'), { seed: new Log().user('hi').title('chat').events })
+    expect((await ctx.sessionQuery.readUsage({})).rows).toHaveLength(1)
+    const db = (ctx.sessionQuery as unknown as { _db: DatabaseSync })._db
+    const insert = db.prepare("INSERT INTO usage_rows (family, session_id, seq, time, duration_ms) VALUES ('attempt', 'a', ?, ?, 5)")
+    db.exec('BEGIN')
+    for (let seq = 0; seq <= SESSION_QUERY_USAGE_STATS_MAX_ROWS; seq += 1) insert.run(1000 + seq, BASE_TIME + seq)
+    db.exec('COMMIT')
+    expect((await ctx.sessionQuery.summarizeUsage({ family: 'attempt' })).totals.requests).toBe(SESSION_QUERY_USAGE_STATS_MAX_ROWS + 1)
+    await expect(ctx.sessionQuery.summarizeUsage({ family: 'attempt', stats: ['durationMs'] }))
+      .rejects.toThrow(expectCode('SESSION_QUERY_INVALID_FILTER'))
+  }, 60_000)
+
   it('returns zero totals and no time span for an empty window', async () => {
     const ctx = await context()
     expect(await ctx.sessionQuery.summarizeUsage({ family: 'llm', by: ['model'] })).toEqual({
@@ -448,6 +695,10 @@ describe('SQLite usage ledger with persisted sessions', () => {
     ['a non-object chunk', '{"pendingChunk":1,"openCalls":[],"route":null}'],
     ['non-entry calls', '{"pendingChunk":null,"openCalls":{},"route":null}'],
     ['a non-object route', '{"pendingChunk":null,"openCalls":[],"route":"deepseek"}'],
+    ['a non-object step', '{"pendingChunk":null,"openCalls":[],"route":null,"step":7}'],
+    ['a step without its latest attempt', '{"pendingChunk":null,"openCalls":[],"route":null,"step":{"turn":1,"step":1}}'],
+    ['a step whose latest attempt is not an object', '{"pendingChunk":null,"openCalls":[],"route":null,"step":{"turn":1,"step":1,"latest":3}}'],
+    ['a chunk whose attempt is not an object', '{"pendingChunk":{"attempt":"x"},"openCalls":[],"route":null}'],
   ])('reads a stored fold state that is %s as never folded', async (_label, stored) => {
     const ctx = await context()
     const session = ctx.sessions.create(SessionId('a'), { seed: new Log().user('hi').turn(1).step(1, 1, 'deepseek', 'chat', T0).endTurn(1).events })

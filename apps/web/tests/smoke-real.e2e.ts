@@ -450,11 +450,19 @@ describe('dsh web keyless CLI smoke', () => {
       `data: {"choices":[{"delta":{"tool_calls":[{"index":${index},"function":{"arguments":${JSON.stringify(JSON.stringify(args))}}}]}}]}`,
     ]
     const json = (payload: unknown): string => JSON.stringify(payload)
+    // The first attempt of the closing request fails on the wire, so the round shows one request that needed a retry.
+    let failClosingRequestOnce = true
     const provider = createServer((request, response) => {
       let body = ''
       request.setEncoding('utf8')
       request.on('data', (chunk: string) => { body += chunk })
       request.on('end', () => {
+        if (failClosingRequestOnce && body.includes(searchMarker) && body.includes(pageMarker)) {
+          failClosingRequestOnce = false
+          response.writeHead(500, { 'content-type': 'application/json' })
+          response.end(json({ error: { message: 'injected server failure' } }))
+          return
+        }
         response.writeHead(200, { 'content-type': request.url === '/chat/completions' ? 'text/event-stream' : 'application/json' })
         // The DeepSeek Search and Fetch APIs answer from the same mock, behind the
         // base URL the overlay below pins.
@@ -564,6 +572,18 @@ describe('dsh web keyless CLI smoke', () => {
         vendor?: string
         requests?: number
         ok?: boolean
+        finish?: string
+        attempts?: number
+        retries?: number
+        ttftMs?: number | null
+        decodeMs?: number | null
+        durationMs?: number | null
+        endpoint?: string
+        api?: string
+        outcome?: string
+        status?: number | null
+        code?: string
+        requestBytes?: number
       }
       const page = await rpc<{ rows: UsageRow[]; deletions: unknown[]; pendingSessions: number }>(baseUrl, 'usage.read', { sessionIds: [created.sessionId] })
       expect(page.deletions).toEqual([])
@@ -572,7 +592,8 @@ describe('dsh web keyless CLI smoke', () => {
         row.family, row.kind ?? '', String(row.turn), String(row.step), String(row.inputTokens ?? 0), String(row.outputTokens ?? 0),
         row.provider ?? '', row.tool ?? '', row.vendor ?? '', String(row.requests ?? 0), String(row.ok ?? ''),
       ]
-      expect(page.rows.map(brief).sort()).toEqual([
+      // Wire attempts are asserted below; the metered rows are these.
+      expect(page.rows.filter(row => row.family !== 'attempt').map(brief).sort()).toEqual([
         ['llm', 'step', '1', '1', '30', '5', 'deepseek-official', '', '', '0', ''],
         ['llm', 'step', '1', '2', '40', '7', 'deepseek-official', '', '', '0', ''],
         ['llm', 'title', 'null', 'null', '1', '1', 'deepseek-official', '', '', '0', ''],
@@ -594,6 +615,37 @@ describe('dsh web keyless CLI smoke', () => {
         { tool: 'web_search', vendor: 'deepseek-search-api', requests: 2, firstTime: expect.any(Number) as number, lastTime: expect.any(Number) as number },
       ])
       expect(vendor.totals.requests).toBe(3)
+
+      // Each request states why it ended and what its wire cost; the retried request counts both attempts.
+      const steps = page.rows.filter(row => row.family === 'llm' && row.kind === 'step').sort((left, right) => left.step! - right.step!)
+      const measured = (row: UsageRow): unknown[] =>
+        [row.finish, row.attempts, row.retries, row.ttftMs !== null, row.decodeMs !== null, row.durationMs !== null, row.endpoint]
+      expect(steps.map(measured)).toEqual([
+        ['tool-calls', 1, 0, true, true, true, apiBase],
+        ['stop', 2, 1, true, true, true, apiBase],
+      ])
+      expect(page.rows.find(row => row.kind === 'title')).toMatchObject({ finish: '', attempts: 0, ttftMs: null, durationMs: null, endpoint: '' })
+
+      const attempts = await rpc<{ rows: UsageRow[] }>(baseUrl, 'usage.read', { family: 'attempt', sessionIds: [created.sessionId] })
+      expect(attempts.rows.map(row => [row.turn, row.step, row.outcome, row.status, row.code])).toEqual([
+        [1, 1, 'success', 200, ''],
+        [1, 2, 'http-error', 500, 'SERVER'],
+        [1, 2, 'success', 200, ''],
+      ])
+      expect(attempts.rows.every(row => row.api === 'openai-completions' && row.endpoint === apiBase && (row.durationMs ?? -1) >= 0 && (row.requestBytes ?? 0) > 0)).toBe(true)
+
+      const failures = await rpc<{ rows: Array<{ outcome?: string; status?: number | null; code?: string; requests: number; stats: { durationMs: { count: number } } }> }>(baseUrl, 'usage.summary', {
+        family: 'attempt', by: ['outcome', 'status', 'code'], stats: ['durationMs'], sessionIds: [created.sessionId],
+      })
+      expect(failures.rows.map(row => [row.outcome, row.status, row.code, row.requests, row.stats.durationMs.count])).toEqual([
+        ['http-error', 500, 'SERVER', 1, 1],
+        ['success', 200, '', 2, 2],
+      ])
+      const finishes = await rpc<{ rows: Array<{ finish?: string; requests: number; stats: { ttftMs: { count: number } } }> }>(baseUrl, 'usage.summary', {
+        family: 'llm', by: ['finish'], stats: ['ttftMs'], sessionIds: [created.sessionId],
+      })
+      // A title request's dispatch path logs no attempt, so it times nothing.
+      expect(finishes.rows.map(row => [row.finish ?? '', row.requests, row.stats.ttftMs.count])).toEqual([['', 1, 0], ['stop', 1, 1], ['tool-calls', 1, 1]])
 
       // A request the schemas admit but the ledger refuses carries the ledger's closed code.
       expect(await rpcResult(baseUrl, 'usage.summary', { family: 'llm', by: ['tool'] })).toEqual({

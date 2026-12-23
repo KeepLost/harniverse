@@ -26,7 +26,7 @@ The owner's own store held 201 sessions (41 MB compressed; the largest 6 MB, abo
 
 ### One row set, extended in place
 
-The derived schema is version 14 and holds one row set for both sources: `sessions` (one row per logical session), an FTS5 `docs` table that contains only folded text, a regular `doc_rows` table keyed by the FTS rowid with every mutable and filtered column, `activity`, the `titles` FTS5 table, and `title_rows` with each folded title snapshot. The connection-local TEMP tables that shadowed persisted rows with live copies are gone; what remains TEMP is the per-connection visibility of complete sessions (`session_flags`) and the tokenizer oracle. An incompatible version rebuilds the disposable index in place, so an upgrade costs one full index pass.
+The derived schema is version 15 and holds one row set for both sources: `sessions` (one row per logical session), an FTS5 `docs` table that contains only folded text, a regular `doc_rows` table keyed by the FTS rowid with every mutable and filtered column, `activity`, the `titles` FTS5 table, and `title_rows` with each folded title snapshot. The connection-local TEMP tables that shadowed persisted rows with live copies are gone; what remains TEMP is the per-connection visibility of complete sessions (`session_flags`) and the tokenizer oracle. An incompatible version rebuilds the disposable index in place, so an upgrade costs one full index pass.
 
 ### Staged slices keep their progress
 

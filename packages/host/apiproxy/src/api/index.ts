@@ -102,9 +102,9 @@ export type { ConfigurableProviderView, DiscoveredModelView, LlmApi } from './ll
 export type { DownloadsApi } from './downloads.ts'
 export type { ApiApi, ApiContractDescription, ApiMethodDescription, RpcMethodStability } from './contract.ts'
 export type {
-  UsageApi, UsageBucket, UsageDeletion, UsageDimension, UsageFamily, UsageLlmGroup, UsageLlmKind, UsageLlmRow,
-  UsageLlmTotals, UsageReadRequest, UsageReadValue, UsageRow, UsageSummaryRequest, UsageSummaryValue, UsageTokens,
-  UsageVendorGroup, UsageVendorRow, UsageVendorTotals,
+  UsageApi, UsageAttemptGroup, UsageAttemptOutcome, UsageAttemptRow, UsageBucket, UsageDeletion, UsageDimension, UsageFamily,
+  UsageLlmGroup, UsageLlmKind, UsageLlmRow, UsageLlmTotals, UsageReadRequest, UsageReadValue, UsageRequestTotals, UsageRow,
+  UsageStat, UsageStatSummary, UsageStats, UsageSummaryRequest, UsageSummaryValue, UsageTokens, UsageVendorGroup, UsageVendorRow,
 } from './usage.ts'
 export type { OperationStatus, OperationView, OperationsApi } from './operations.ts'
 export type { ApprovalResponsePayload } from './approvals.ts'

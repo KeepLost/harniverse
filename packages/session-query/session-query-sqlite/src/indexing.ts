@@ -7,11 +7,17 @@ import {
   EMPTY_USAGE_FOLD_STATE,
   type SessionEventSearchDocument,
   type SessionEventSurfaceClassifier,
+  type UsageAttemptRow,
+  type UsageAttemptState,
   type UsageFoldState,
+  type UsageLlmRow,
   type UsageRow,
+  type UsageStepState,
+  type UsageVendorRow,
 } from '@deepseek-ai/dsh-session-query'
 import type { SessionTitleSnapshot } from '@deepseek-ai/dsh-session-title'
 import { ngramFtsText, sanitizeFtsText } from './query.ts'
+import { USAGE_ROW_COLUMNS } from './usage-query.ts'
 
 /** Events staged per transaction; the indexer yields the thread between two of them. */
 export const INDEX_SLICE_EVENTS = 256
@@ -263,20 +269,61 @@ export function stageSlice(db: DatabaseSync, slice: IndexSlice): void {
 export function insertUsageRows(db: DatabaseSync, id: SessionId, rows: readonly UsageRow[]): void {
   if (rows.length === 0) return
   const insert = db.prepare(`
-    INSERT INTO usage_rows (
-      family, session_id, seq, time, turn, step, kind, provider, model,
-      input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, tool, vendor, requests, ok
-    )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO usage_rows (${USAGE_ROW_COLUMNS.join(', ')})
+    VALUES (${USAGE_ROW_COLUMNS.map(() => '?').join(', ')})
   `)
-  for (const row of rows) {
-    const lead: (string | number | null)[] = [row.family, id, row.seq, row.time, row.turn, row.step]
-    const values: (string | number | null)[] = row.family === 'llm'
-      ? [...lead, row.kind, row.provider, row.model, row.inputTokens, row.outputTokens,
-        row.cacheReadTokens, row.cacheWriteTokens, row.reasoningTokens, null, null, null, null]
-      : [...lead, null, null, null, null, null, null, null, null, row.tool, row.vendor, row.requests, row.ok ? 1 : 0]
-    insert.run(...values)
+  for (const row of rows) insert.run(...usageBindings(row, id))
+}
+
+type UsageColumn = (typeof USAGE_ROW_COLUMNS)[number]
+
+/** The `usage_rows` value of one column. */
+type UsageBinding = string | number | null
+
+/** A binding with every column `null`; the row's family fills its own columns. */
+const NO_BINDINGS: Record<UsageColumn, UsageBinding> = {
+  family: null, session_id: null, seq: null, time: null, turn: null, step: null, kind: null, provider: null, model: null,
+  input_tokens: null, output_tokens: null, cache_read_tokens: null, cache_write_tokens: null, reasoning_tokens: null,
+  finish: null, attempts: null, retries: null, ttft_ms: null, decode_ms: null, duration_ms: null, code: null, status: null, endpoint: null,
+  api: null, attempt: null, outcome: null, request_bytes: null, retry_after_ms: null,
+  tool: null, vendor: null, requests: null, ok: null,
+}
+
+type UsageLead = Pick<Record<UsageColumn, UsageBinding>, 'family' | 'session_id' | 'seq' | 'time' | 'turn' | 'step'>
+
+/** The `usage_rows` column values of one ledger row, in {@link USAGE_ROW_COLUMNS} order. */
+function usageBindings(row: UsageRow, id: SessionId): UsageBinding[] {
+  const lead: UsageLead = { family: row.family, session_id: id, seq: row.seq, time: row.time, turn: row.turn, step: row.step }
+  const bindings: Record<UsageColumn, UsageBinding> = row.family === 'llm'
+    ? { ...NO_BINDINGS, ...lead, ...llmBindings(row) }
+    : row.family === 'attempt'
+      ? { ...NO_BINDINGS, ...lead, ...attemptBindings(row) }
+      : { ...NO_BINDINGS, ...lead, ...vendorBindings(row) }
+  return USAGE_ROW_COLUMNS.map(column => bindings[column])
+}
+
+/** The `llm` columns of one model request, from `kind` through `endpoint`. */
+function llmBindings(row: UsageLlmRow): Partial<Record<UsageColumn, UsageBinding>> {
+  return {
+    kind: row.kind, provider: row.provider, model: row.model,
+    input_tokens: row.inputTokens, output_tokens: row.outputTokens, cache_read_tokens: row.cacheReadTokens,
+    cache_write_tokens: row.cacheWriteTokens, reasoning_tokens: row.reasoningTokens,
+    finish: row.finish, attempts: row.attempts, retries: row.retries, ttft_ms: row.ttftMs, decode_ms: row.decodeMs,
+    duration_ms: row.durationMs, code: row.code, status: row.status, endpoint: row.endpoint,
   }
+}
+
+/** The `attempt` columns of one provider-wire attempt. */
+function attemptBindings(row: UsageAttemptRow): Partial<Record<UsageColumn, UsageBinding>> {
+  return {
+    provider: row.provider, model: row.model, endpoint: row.endpoint, api: row.api, attempt: row.attempt, outcome: row.outcome,
+    status: row.status, code: row.code, duration_ms: row.durationMs, request_bytes: row.requestBytes, retry_after_ms: row.retryAfterMs,
+  }
+}
+
+/** The `vendor` columns of one tool call report. */
+function vendorBindings(row: UsageVendorRow): Partial<Record<UsageColumn, UsageBinding>> {
+  return { duration_ms: row.durationMs, tool: row.tool, vendor: row.vendor, requests: row.requests, ok: row.ok ? 1 : 0 }
 }
 
 /**
@@ -299,10 +346,24 @@ export function parseUsageState(text: string): UsageFoldState {
   if (state === null
     || (state.pendingChunk !== null && typeof state.pendingChunk !== 'object')
     || !Array.isArray(state.openCalls)
-    || (state.route !== null && typeof state.route !== 'object')) {
+    || (state.route !== null && typeof state.route !== 'object')
+    || (state.step != null && !isOpenStep(state.step))
+    || (state.pendingChunk != null && !isAttempt(state.pendingChunk.attempt))) {
     return EMPTY_USAGE_FOLD_STATE
   }
   return state as UsageFoldState
+}
+
+/** Whether a stored open step names its numbers and carries its latest attempt. */
+function isOpenStep(value: unknown): boolean {
+  if (typeof value !== 'object') return false
+  const step = value as Partial<UsageStepState>
+  return typeof step.turn === 'number' && typeof step.step === 'number' && isAttempt(step.latest)
+}
+
+/** Whether a stored value is an attempt's facts rather than a scalar. */
+function isAttempt(value: unknown): value is UsageAttemptState {
+  return typeof value === 'object' && value !== null
 }
 
 /**
@@ -400,8 +461,13 @@ export function finalizeSession(db: DatabaseSync, state: SessionFinalState): voi
     state.generation,
     usageState,
     usageState,
-    state.usage.state.pendingChunk === null ? 0 : 1,
+    usagePending(state.usage.state) ? 1 : 0,
   )
+}
+
+/** Whether a session's visible state still waits for a model request to settle. */
+function usagePending(state: UsageFoldState): boolean {
+  return state.pendingChunk !== null || (state.step !== null && state.step.requested && !state.step.settled)
 }
 
 /**

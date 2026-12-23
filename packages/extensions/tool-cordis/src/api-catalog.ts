@@ -9481,7 +9481,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionUsageSummary',
-    declaration: 'export type SessionUsageSummary = {\n    readonly family: \'llm\';\n    readonly rows: readonly UsageLlmSummaryRow[];\n    readonly totals: UsageLlmTotals;\n} | {\n    readonly family: \'vendor\';\n    readonly rows: readonly UsageVendorSummaryRow[];\n    readonly totals: UsageVendorTotals;\n};',
+    declaration: 'export type SessionUsageSummary = {\n    readonly family: \'llm\';\n    readonly rows: readonly UsageLlmSummaryRow[];\n    readonly totals: UsageLlmTotals & {\n        readonly stats?: UsageStats;\n    };\n} | {\n    readonly family: \'attempt\';\n    readonly rows: readonly UsageAttemptSummaryRow[];\n    readonly totals: UsageRequestTotals & {\n        readonly stats?: UsageStats;\n    };\n} | {\n    readonly family: \'vendor\';\n    readonly rows: readonly UsageVendorSummaryRow[];\n    readonly totals: UsageRequestTotals & {\n        readonly stats?: UsageStats;\n    };\n};',
   },
   {
     name: 'SessionUsageSummaryPage',
@@ -9489,7 +9489,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionUsageSummaryRequest',
-    declaration: 'export interface SessionUsageSummaryRequest {\n    readonly family: UsageFamily;\n    readonly from?: number;\n    readonly to?: number;\n    readonly bucket?: UsageBucket;\n    readonly by?: readonly UsageDimension[];\n    readonly sessionIds?: readonly SessionId[];\n}',
+    declaration: 'export interface SessionUsageSummaryRequest {\n    readonly family: UsageFamily;\n    readonly from?: number;\n    readonly to?: number;\n    readonly bucket?: UsageBucket;\n    readonly by?: readonly UsageDimension[];\n    readonly stats?: readonly UsageStat[];\n    readonly sessionIds?: readonly SessionId[];\n}',
   },
   {
     name: 'SettingsApplies',
@@ -10428,12 +10428,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface UsageApi {\n    read(request: RpcRequest<UsageReadRequest>, signal?: AbortSignal): Promise<RpcResponse<UsageReadValue>>;\n    summarize(request: RpcRequest<UsageSummaryRequest>, signal?: AbortSignal): Promise<RpcResponse<UsageSummaryValue>>;\n}',
   },
   {
+    name: 'UsageAttemptGroup',
+    declaration: 'export interface UsageAttemptGroup extends UsageRequestTotals {\n    bucket?: string;\n    sessionId?: SessionId;\n    provider?: string;\n    model?: string;\n    endpoint?: string;\n    api?: string;\n    outcome?: UsageAttemptOutcome;\n    status?: number | null;\n    code?: string;\n    stats?: UsageStats;\n}',
+  },
+  {
+    name: 'UsageAttemptSummaryRow',
+    declaration: 'export type UsageAttemptSummaryRow = UsageRequestTotals & {\n    readonly bucket?: string;\n    readonly sessionId?: SessionId;\n    readonly provider?: string;\n    readonly model?: string;\n    readonly endpoint?: string;\n    readonly api?: string;\n    readonly outcome?: UsageAttemptOutcome;\n    readonly status?: number | null;\n    readonly code?: string;\n    readonly stats?: UsageStats;\n};',
+  },
+  {
     name: 'UsageLlmGroup',
-    declaration: 'export interface UsageLlmGroup extends UsageLlmTotals {\n    bucket?: string;\n    sessionId?: SessionId;\n    provider?: string;\n    model?: string;\n    kind?: UsageLlmKind;\n}',
+    declaration: 'export interface UsageLlmGroup extends UsageLlmTotals {\n    bucket?: string;\n    sessionId?: SessionId;\n    provider?: string;\n    model?: string;\n    endpoint?: string;\n    kind?: UsageLlmKind;\n    finish?: string;\n    stats?: UsageStats;\n}',
   },
   {
     name: 'UsageLlmSummaryRow',
-    declaration: 'export type UsageLlmSummaryRow = UsageLlmTotals & {\n    readonly bucket?: string;\n    readonly sessionId?: SessionId;\n    readonly provider?: string;\n    readonly model?: string;\n    readonly kind?: UsageLlmKind;\n};',
+    declaration: 'export type UsageLlmSummaryRow = UsageLlmTotals & {\n    readonly bucket?: string;\n    readonly sessionId?: SessionId;\n    readonly provider?: string;\n    readonly model?: string;\n    readonly endpoint?: string;\n    readonly kind?: UsageLlmKind;\n    readonly finish?: string;\n    readonly stats?: UsageStats;\n};',
   },
   {
     name: 'UsageReadRequest',
@@ -10445,19 +10453,19 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'UsageSummaryRequest',
-    declaration: 'export interface UsageSummaryRequest {\n    family: UsageFamily;\n    from?: number;\n    to?: number;\n    bucket?: UsageBucket;\n    by?: UsageDimension[];\n    sessionIds?: SessionId[];\n}',
+    declaration: 'export interface UsageSummaryRequest {\n    family: UsageFamily;\n    from?: number;\n    to?: number;\n    bucket?: UsageBucket;\n    by?: UsageDimension[];\n    stats?: UsageStat[];\n    sessionIds?: SessionId[];\n}',
   },
   {
     name: 'UsageSummaryValue',
-    declaration: 'export type UsageSummaryValue = {\n    family: \'llm\';\n    rows: readonly UsageLlmGroup[];\n    totals: UsageLlmTotals;\n    pendingSessions: number;\n} | {\n    family: \'vendor\';\n    rows: readonly UsageVendorGroup[];\n    totals: UsageVendorTotals;\n    pendingSessions: number;\n};',
+    declaration: 'export type UsageSummaryValue = {\n    family: \'llm\';\n    rows: readonly UsageLlmGroup[];\n    totals: UsageLlmTotals & {\n        stats?: UsageStats;\n    };\n    pendingSessions: number;\n} | {\n    family: \'attempt\';\n    rows: readonly UsageAttemptGroup[];\n    totals: UsageRequestTotals & {\n        stats?: UsageStats;\n    };\n    pendingSessions: number;\n} | {\n    family: \'vendor\';\n    rows: readonly UsageVendorGroup[];\n    totals: UsageRequestTotals & {\n        stats?: UsageStats;\n    };\n    pendingSessions: number;\n};',
   },
   {
     name: 'UsageVendorGroup',
-    declaration: 'export interface UsageVendorGroup extends UsageVendorTotals {\n    bucket?: string;\n    sessionId?: SessionId;\n    tool?: string;\n    vendor?: string;\n    ok?: boolean;\n}',
+    declaration: 'export interface UsageVendorGroup extends UsageRequestTotals {\n    bucket?: string;\n    sessionId?: SessionId;\n    tool?: string;\n    vendor?: string;\n    ok?: boolean;\n    stats?: UsageStats;\n}',
   },
   {
     name: 'UsageVendorSummaryRow',
-    declaration: 'export type UsageVendorSummaryRow = UsageVendorTotals & {\n    readonly bucket?: string;\n    readonly sessionId?: SessionId;\n    readonly tool?: string;\n    readonly vendor?: string;\n    readonly ok?: boolean;\n};',
+    declaration: 'export type UsageVendorSummaryRow = UsageRequestTotals & {\n    readonly bucket?: string;\n    readonly sessionId?: SessionId;\n    readonly tool?: string;\n    readonly vendor?: string;\n    readonly ok?: boolean;\n    readonly stats?: UsageStats;\n};',
   },
   {
     name: 'UserMcpServerConfig',

@@ -254,14 +254,24 @@ describe('unary round trip', () => {
     const row = {
       family: 'llm' as const, sessionId: sid('s1'), seq: 4, time: 4000, turn: 1, step: 1, kind: 'step' as const,
       provider: 'deepseek', model: 'chat', inputTokens: 10, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0,
+      finish: 'tool-calls', attempts: 2, retries: 1, ttftMs: 300, decodeMs: 500, durationMs: 900, code: '', status: null, endpoint: 'https://api.deepseek.com',
     }
-    const page = { rows: [row], deletions: [{ sessionId: sid('gone'), deletedAt: 9 }], pendingSessions: 1, nextCursor: 'next', restarted: true as const }
+    const attempt = {
+      family: 'attempt' as const, sessionId: sid('s1'), seq: 2, time: 2000, turn: 1, step: 1,
+      provider: 'deepseek', model: 'chat', api: 'openai-completions', endpoint: 'https://api.deepseek.com', attempt: 1, outcome: 'http-error' as const,
+      status: 429, code: 'RATE_LIMIT', durationMs: 120, requestBytes: 420, retryAfterMs: 1500,
+    }
+    const page = { rows: [attempt, row], deletions: [{ sessionId: sid('gone'), deletedAt: 9 }], pendingSessions: 1, nextCursor: 'next', restarted: true as const }
+    const ttft = { count: 1, min: 300, p50: 300, p95: 300, p99: 300, max: 300, mean: 300 }
     const summary = {
       family: 'llm' as const,
-      rows: [{ model: 'chat', requests: 1, inputTokens: 10, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, firstTime: 4000, lastTime: 4000 }],
+      rows: [{
+        model: 'chat', finish: 'tool-calls', requests: 1, inputTokens: 10, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0,
+        firstTime: 4000, lastTime: 4000, stats: { ttftMs: ttft },
+      }],
       totals: {
         requests: 1, inputTokens: 10, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0,
-        firstTime: 4000, lastTime: 4000,
+        firstTime: 4000, lastTime: 4000, stats: { ttftMs: ttft },
       },
       pendingSessions: 1,
     }
@@ -274,10 +284,10 @@ describe('unary round trip', () => {
     })
     const c = client(api)
     expect((await c.usage.read({ after: 'cursor', limit: 5, family: 'llm' })).result).toEqual({ ok: true, value: page })
-    expect((await c.usage.summarize({ family: 'llm', by: ['model'] })).result).toEqual({ ok: true, value: summary })
+    expect((await c.usage.summarize({ family: 'llm', by: ['model', 'finish'], stats: ['ttftMs'] })).result).toEqual({ ok: true, value: summary })
     expect(seen).toEqual([
       { method: 'usage.read', payload: { after: 'cursor', limit: 5, family: 'llm' } },
-      { method: 'usage.summary', payload: { family: 'llm', by: ['model'] } },
+      { method: 'usage.summary', payload: { family: 'llm', by: ['model', 'finish'], stats: ['ttftMs'] } },
     ])
     // An unknown field is refused at the handler schema.
     expect((await c.usage.read({ sessionId: 's1' } as never)).result).toMatchObject({ ok: false, error: { code: 'bad-request' } })

@@ -37,6 +37,12 @@
     },
     {
       "path": "../../core/tools"
+    },
+    {
+      "path": "../../llm/llm-retry"
+    },
+    {
+      "path": "../../core/model-policy"
     }
   ]
 }

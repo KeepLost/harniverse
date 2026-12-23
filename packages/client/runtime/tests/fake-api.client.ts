@@ -440,10 +440,10 @@ export class FakeApiClient implements IApiClient {
 
   readonly usage: IApiClient['usage'] = {
     read: (payload: unknown) => this.record('usage.read', payload, Promise.resolve(ok({ rows: [], deletions: [], pendingSessions: 0 }))),
-    summarize: (payload: { family: 'llm' | 'vendor' }) => this.record('usage.summary', payload, Promise.resolve(ok(
+    summarize: (payload: { family: 'llm' | 'attempt' | 'vendor' }) => this.record('usage.summary', payload, Promise.resolve(ok(
       payload.family === 'llm'
         ? { family: 'llm' as const, rows: [], pendingSessions: 0, totals: { requests: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, firstTime: null, lastTime: null } }
-        : { family: 'vendor' as const, rows: [], pendingSessions: 0, totals: { requests: 0, firstTime: null, lastTime: null } },
+        : { family: payload.family, rows: [], pendingSessions: 0, totals: { requests: 0, firstTime: null, lastTime: null } },
     ))),
   }
 
