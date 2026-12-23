@@ -1,0 +1,4 @@
+# Neutral overlay for the compaction-notice snapshot: the shipped default notifies.
+- id: skill-filesystem
+  config:
+    watch: false
