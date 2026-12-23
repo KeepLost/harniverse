@@ -535,6 +535,18 @@
       "requiredCapability": "harniverse.observe",
       "effect": "read",
       "stability": "stable"
+    },
+    {
+      "method": "usage.read",
+      "requiredCapability": "harniverse.observe",
+      "effect": "read",
+      "stability": "stable"
+    },
+    {
+      "method": "usage.summary",
+      "requiredCapability": "harniverse.observe",
+      "effect": "read",
+      "stability": "stable"
     }
   ],
   "carrier": [
@@ -712,6 +724,8 @@
     "global-rules-write-failed",
     "origin-not-allowed",
     "invalid-code",
-    "expired-code"
+    "expired-code",
+    "usage-unavailable",
+    "usage-request-rejected"
   ]
 }

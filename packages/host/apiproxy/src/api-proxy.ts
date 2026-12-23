@@ -45,7 +45,12 @@ import { LlmError } from '@deepseek-ai/dsh-llm'
 import { isJsonValue } from '@deepseek-ai/dsh-session'
 import type { JsonValue, Session, SessionEvent, SessionEventMap, SessionHeader, SessionId, UserMessage } from '@deepseek-ai/dsh-session'
 import { paginateSessionHistory, type SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
-import { SessionQueryError, type SessionSearchCursor } from '@deepseek-ai/dsh-session-query'
+import {
+  SessionQueryError,
+  SessionUsageCursor,
+  type SessionQueryEngine,
+  type SessionSearchCursor,
+} from '@deepseek-ai/dsh-session-query'
 import { SubagentError } from '@deepseek-ai/dsh-subagent'
 import type { SubagentListEntry as CatalogSubagentListEntry } from '@deepseek-ai/dsh-subagent'
 import type { SessionActivity, Workspace, WorkspaceRecord } from '@deepseek-ai/dsh-workspace'
@@ -73,6 +78,7 @@ import type {} from '@deepseek-ai/dsh-api-terminal-controller'
 import type {} from '@deepseek-ai/dsh-api-browser-controller'
 import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type {
+  UsageReadValue, UsageSummaryValue,
   ApiProxy, BrowserStreamFrame, ConfigurableProviderView, CredentialView, EventsApi, GoalRef,
   HistoryEntry, HostFrame,
   ModelCatalogFailure, ModelProviderGroup,
@@ -589,6 +595,57 @@ function ok<T>(request: RpcRequest<unknown>, value: T): RpcResponse<T> {
     rpcId: request.rpcId,
     result: { ok: true, value },
     ...(request.requestId === undefined ? {} : { requestId: request.requestId }),
+  }
+}
+
+/** The ledger's request refusals, reported to the caller by code. */
+const USAGE_REFUSED_CODES: ReadonlySet<SessionQueryError['code']> = new Set([
+  'SESSION_QUERY_INVALID_CURSOR',
+  'SESSION_QUERY_INVALID_LIMIT',
+  'SESSION_QUERY_INVALID_FILTER',
+])
+
+/**
+ * Answer one ledger read from the session-query service, mapping its typed
+ * refusals onto the wire. A composition without the service, or a provider that
+ * keeps no ledger, reports `usage-unavailable`; a refused request carries the
+ * service's closed code as `reason`; anything else is an internal failure.
+ */
+async function usageResult<T>(
+  request: RpcRequest<unknown>,
+  query: SessionQueryEngine | undefined,
+  run: (query: SessionQueryEngine, signal: AbortSignal) => Promise<T>,
+  signal?: AbortSignal,
+): Promise<RpcResponse<T>> {
+  if (query === undefined) {
+    return err(request, {
+      code: 'usage-unavailable',
+      message: 'the usage ledger is unavailable: this deployment does not mount @deepseek-ai/dsh-session-query',
+      details: {},
+    })
+  }
+  if (signal?.aborted) {
+    return err(request, { code: 'cancelled', message: 'usage read was aborted', details: {} })
+  }
+  try {
+    return ok(request, await run(query, signal ?? new AbortController().signal))
+  } catch (error: unknown) {
+    if (signal?.aborted || (error instanceof SessionQueryError && error.code === 'SESSION_QUERY_ABORTED')) {
+      return err(request, { code: 'cancelled', message: 'usage read was aborted', details: {} })
+    }
+    if (error instanceof SessionQueryError && error.code === 'SESSION_QUERY_USAGE_UNAVAILABLE') {
+      return err(request, { code: 'usage-unavailable', message: error.message, details: {} })
+    }
+    if (error instanceof SessionQueryError && USAGE_REFUSED_CODES.has(error.code)) {
+      return err(request, { code: 'usage-request-rejected', message: error.message, details: { reason: error.code } })
+    }
+    // XXX: Redact provider details before exposing this gateway beyond
+    // its current single-user local deployment.
+    return err(request, {
+      code: 'internal',
+      message: `usage read failed: ${String(error)}`,
+      details: {},
+    })
   }
 }
 
@@ -3494,6 +3551,25 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     operations: {
       get: operationGet,
     },
+    usage: {
+      // The wire cursor is an opaque string; the ledger brands it on its side.
+      async read(request, signal) {
+        const { after, ...payload } = request.payload
+        return usageResult<UsageReadValue>(request, ctx.get('sessionQuery'), (query, signal) => query.readUsage({
+          ...payload,
+          ...after === undefined ? {} : { after: SessionUsageCursor(after) },
+        }, { signal }), signal)
+      },
+      async summarize(request, signal) {
+        return usageResult<UsageSummaryValue>(
+          request,
+          ctx.get('sessionQuery'),
+          (query, signal) => query.summarizeUsage(request.payload, { signal }),
+          signal,
+        )
+      },
+    },
+
     sessions: {
       // Attached sessions summarize from memory; persisted-but-unattached (cold)
       // sessions merge in from the persistence store so history survives restarts.

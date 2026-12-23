@@ -259,6 +259,15 @@ export interface RpcErrorDetailsMap {
   'invalid-code': {}
   /** An owner pairing code is past its expiry. */
   'expired-code': {}
+  /** The usage ledger is absent from this deployment: no session-query provider keeps one, or its index is disabled. */
+  'usage-unavailable': {}
+  /**
+   * The ledger refused a usage read or summary. `reason` is the session-query
+   * service's closed code (`SESSION_QUERY_INVALID_CURSOR`,
+   * `SESSION_QUERY_INVALID_LIMIT`, `SESSION_QUERY_INVALID_FILTER`); the
+   * message is the service's own text.
+   */
+  'usage-request-rejected': { reason: string }
 }
 
 /** Closed error-code union (the keys of RpcErrorDetailsMap). */
@@ -372,6 +381,8 @@ export const RPC_ERROR_CODES = [
   'origin-not-allowed',
   'invalid-code',
   'expired-code',
+  'usage-unavailable',
+  'usage-request-rejected',
 ] as const satisfies readonly RpcErrorCode[]
 
 /** Compile-time exhaustiveness: a missing registry entry names itself here. */

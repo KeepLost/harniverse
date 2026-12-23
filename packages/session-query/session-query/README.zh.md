@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-`SessionQueryEngine` 是组合式抽象 `ctx.sessionQuery` 约定。它对实时 `ctx.sessions` 和可选的动态挂载 `ctx.sessionPersistence` 实现精确会话历史取回、关系跟踪和与提供方无关的过滤；具体后端实现当前标题/时间发现和两个内容全文方法。匹配 id 只产生一条记录：实时事件优先，而 `live` 和 `persisted` 会报告两种来源的可用性。如果不可变 header 存在冲突，则以 `SESSION_QUERY_SOURCE_CONFLICT` 失败。
+`SessionQueryEngine` 是组合式抽象 `ctx.sessionQuery` 约定。它对实时 `ctx.sessions` 和可选的动态挂载 `ctx.sessionPersistence` 实现精确会话历史取回、关系跟踪和与提供方无关的过滤；具体后端实现当前标题/时间发现和两个内容全文方法，并可以维护用量账本。匹配 id 只产生一条记录：实时事件优先，而 `live` 和 `persisted` 会报告两种来源的可用性。如果不可变 header 存在冲突，则以 `SESSION_QUERY_SOURCE_CONFLICT` 失败。
 
 ## 读取
 
@@ -38,9 +38,18 @@
 
 该包没有提供方协调器、回退实现或独立具体插件。具体服务后端继承已实现的读取、过滤和跟踪，同时负责发现/搜索观察、对账、排名、游标世代和查询执行；第一个实现是 [`@deepseek-ai/dsh-session-query-sqlite`](../session-query-sqlite/README.md)。
 
-`SessionQueryError.code` 是一个封闭联合，覆盖请求验证、缺失目标、格式错误的表层、来源冲突、持久化/索引失败、取消，以及无效或陈旧游标；精确字面值在 [`src/config.ts`](src/config.ts) 中定义。
+`SessionQueryError.code` 是一个封闭联合，覆盖请求验证、缺失目标、格式错误的表层、来源冲突、持久化/索引失败、取消、无效或陈旧游标，以及未提供用量账本的部署；精确字面值在 [`src/config.ts`](src/config.ts) 中定义。
 
 `listEvents()`、`readSurface()` 和 `traceEvent()` 执行同一个单遍 `dsh-session` 表层 fold。只有当事件 seq 从零开始且连续、表层标记符合事件类型的适用性要求、源事件数组非空且无重复、引用指向较早事件，且每个位置替换都命名并引用它移除的每个表层节点时，加载的日志才有效；任何违规都以 `SESSION_QUERY_INVALID_SURFACE` 失败。
+
+<a id="usage-ledger"></a>
+## 用量账本
+
+`readUsage(request, exec?)` 与 `summarizeUsage(request, exec?)` 读取用量账本：会话日志记录的每一次计量请求、每一次提供方线路尝试各对应一行不可变记录，以 `(sessionId, seq)` 为键。基类服务不维护账本，两次读取都以 `SESSION_QUERY_USAGE_UNAVAILABLE` 失败；维护账本的提供方在把账本对齐到语料后才应答。一行记录说明某个会话在何时、经由哪个提供方或厂商消耗了什么、每次模型请求因何结束、其线路在时间上花了多少。账本里没有任何定价：那是调用方的事。
+
+`createUsageFold(header, state)` 是所有提供方共用的纯逐会话折叠，结算三个族。每条 `llm/wire-attempt` 报告落盘时写入一条 `attempt` 行，带端点 origin、适配器协议、结果（`success`、`http-error`、`stream-error`、`transport-error` 或 `aborted`）、HTTP 状态、失败码、耗时、请求体积，以及提供方要求的重试延迟。一条 `llm` 行是某一步的一次模型请求，由其 `assistant/message` 结算（无论是否报告用量）；没有消息的请求在其 `step/end` 结算，日志以终态结束时则在其最后证据所在处结算。它携带 token、`finish`（`stop`、`tool-calls`、`max-tokens`、`aborted` 或 `error`）以及该步的尝试与重试次数；当流出回复的那次尝试在线路上成功时，还带从其派发到首个非空 delta 的时间、到最后一个 delta 的跨度，以及它的整体耗时。适配器对每次请求至多报告一个 usage 块，因此同一步出现第二个块就是一次重试：较早的块成为独立的一行并带那次尝试的事实；而某步在没有报告用量的消息情况下关闭时，它的 usage 块就是该请求的行，路由取自最近的 `request/header`。`compaction/summary` 和由提供方写出的 `session/title` 的用量是不属于任何 turn 的 `llm` 行；其派发路径不记录线路尝试，因此不记录结果和时延。`vendor` 行来自 `tool/result` 或 `tool/code-dispatch` 携带的 `usage`，工具名取自其 `tool/call`，并带该调用的耗时。fork 从父会话复制来的事件（`seq` 小于 `header.seedLength`）不结算任何记录。`push(event)` 返回该事件结算的行，`finish(final)` 在日志末尾为终态时结算未决的请求，`state()` 是该会话下一次扫描的起点状态。
+
+一页读取结果按账本顺序携带游标之后的行、自游标以来被移除的会话（`deletions`），以及 `pendingSessions`，即尚有在途请求未结算的会话数。`SessionUsageCursor` 是不透明的，指明账本身份与已读到的最后一行；若游标属于一个已被重建的账本，则从第一行重新开始并置 `restarted: true`，以 `(sessionId, seq)` 为键保存记录的读取方可以无重复地吸收。汇总按请求的分组键返回一行——`llm` 可按 `bucket`、`session`、`provider`、`model`、`endpoint`、`kind`、`finish`；`attempt` 可按 `bucket`、`session`、`provider`、`model`、`endpoint`、`api`、`outcome`、`status`、`code`；`vendor` 可按 `bucket`、`session`、`tool`、`vendor`、`ok`——外加时间窗总量；`bucket` 需要指定 UTC 的 `minute`、`hour` 或 `day` 宽度。`stats` 列表为每个分组和总量加上所指明度量的精确最近秩分布（`count`、`min`、`p50`、`p95`、`p99`、`max`、`mean`）：`llm` 行带 `ttftMs`、`decodeMs`、`durationMs`、`tokensPerSecond`、`inputTokens` 和 `outputTokens`，`attempt` 与 `vendor` 行带 `durationMs`；没有该度量的行不计入样本。格式错误的游标、页大小或范围分别以 `SESSION_QUERY_INVALID_CURSOR`、`SESSION_QUERY_INVALID_LIMIT` 或 `SESSION_QUERY_INVALID_FILTER` 失败。
 
 ## 配置
 
@@ -61,3 +70,7 @@
 
 - **无调用方授权**：这是上下文范围内的可信基础设施；未来的模型工具或 UI 必须限制调用方可检查的会话。
 - **无提供方无关的运行时队列细节**：状态只暴露 live/persisted/running 和最终 seq；Host 自有的 job、interaction 与队列投影仍在此 seam 之外。
+- **失败的工具调用不产生记录**：`vendor` 行只为成功的调用存在，因此被取消或失败的 `web_search` 扇出会少报其提供方已经服务的请求。
+- **失败的标题请求不记录用量**：标题用量只随产生标题的那次请求的 `session/title` 事件落盘。
+- **辅助请求不记录结果**：压缩和标题行只携带 token：其派发路径不记录线路尝试，因此不给出 `finish`、时延或尝试事实。
+- **时延依赖已报告的线路尝试**：适配器未报告线路尝试的请求，其 `attempts` 为 0、时延为 `null`。

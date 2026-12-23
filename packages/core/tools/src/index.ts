@@ -13,7 +13,7 @@ import { assertNever, deepFreeze, HarnessError } from '@deepseek-ai/dsh-llm'
 import { errorMessage } from '@deepseek-ai/dsh-error'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { snapshotJsonValue } from '@deepseek-ai/dsh-session'
-import type { JsonValue, ToolResultArtifact, UserMessage } from '@deepseek-ai/dsh-session'
+import type { JsonValue, ToolResultArtifact, ToolUsage, UserMessage } from '@deepseek-ai/dsh-session'
 import type { ToolProviderResult } from '@deepseek-ai/dsh-system-prompt'
 import type { PtcProgramFormat, PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
 // Type-only: makes `ctx.get('approval')` resolve to the ApprovalService
@@ -232,6 +232,19 @@ export interface ToolOutputDefinition {
   render(args: unknown, value: JsonValue): ContentBlock[]
   /** Pure replayable presentation projection, computed only for top-level calls. */
   presentationMeta?(args: unknown, value: JsonValue): JsonValue
+  /**
+   * Pure report of the metered external service requests one call consumed,
+   * from the validated arguments and the schema-validated canonical value.
+   * The executor calls it for every successful execution, top-level and
+   * `run_code` sub-calls alike, and the report rides the durable result.
+   * Return `undefined` when the tool contacted no metered service; any other
+   * value must be a plain `{ vendor, requests }` record whose `vendor` is a
+   * non-empty string and `requests` a safe integer of at least 1 — only those
+   * two fields are kept. A throw or an invalid report fails the call as a
+   * {@link ToolOutputError}. The report states what was consumed and by which
+   * service; pricing never belongs in it.
+   */
+  usage?(args: unknown, value: JsonValue): ToolUsage | undefined
 }
 
 /** A registered tool: its schema plus the execution function. */
@@ -549,12 +562,12 @@ export class ToolOutputError extends HarnessError {
 }
 
 /** Convert one projector exception into the canonical invalid-output failure. */
-function projectionError(toolName: string, projector: 'render' | 'presentationMeta', error: unknown): ToolOutputError {
+function projectionError(toolName: string, projector: 'render' | 'presentationMeta' | 'usage', error: unknown): ToolOutputError {
   return new ToolOutputError(toolName, [`output.${projector} failed: ${errorMessage(error)}`])
 }
 
 /** Snapshot one projector result before later durable-result materialization. */
-function snapshotProjection<T>(toolName: string, projector: 'render' | 'presentationMeta', candidate: T): T {
+function snapshotProjection<T>(toolName: string, projector: 'render' | 'presentationMeta' | 'usage', candidate: T): T {
   try {
     const detached = snapshotJsonValue(candidate)
     if (detached === undefined) {
@@ -565,6 +578,35 @@ function snapshotProjection<T>(toolName: string, projector: 'render' | 'presenta
     if (error instanceof ToolOutputError) throw error
     throw projectionError(toolName, projector, error)
   }
+}
+
+/**
+ * Report the metered external service requests of one validated call, or
+ * `undefined` when the tool declares no `output.usage` projector or reports
+ * none. Any other report must snapshot to a plain object whose `vendor` is a
+ * non-empty string and `requests` a safe integer of at least 1; it is
+ * validated after detachment, so the value that is checked is exactly the one
+ * that is kept.
+ */
+function snapshotUsageReport(tool: ToolDefinition, args: unknown, value: JsonValue): ToolUsage | undefined {
+  if (tool.output.usage === undefined) return undefined
+  let reported: ToolUsage | undefined
+  try {
+    reported = tool.output.usage(args, value)
+  } catch (error: unknown) {
+    throw projectionError(tool.name, 'usage', error)
+  }
+  if (reported === undefined) return undefined
+  const detached: unknown = snapshotProjection(tool.name, 'usage', reported)
+  if (typeof detached !== 'object' || detached === null || Array.isArray(detached)) {
+    throw new ToolOutputError(tool.name, ['output.usage must report undefined or a { vendor, requests } object'])
+  }
+  const { vendor, requests } = detached as Record<string, unknown>
+  if (typeof vendor !== 'string' || vendor.length === 0
+    || typeof requests !== 'number' || !Number.isSafeInteger(requests) || requests < 1) {
+    throw new ToolOutputError(tool.name, ['output.usage must report a non-empty "vendor" string and a "requests" safe integer of at least 1'])
+  }
+  return { vendor, requests }
 }
 
 /** Snapshot one body or policy value into the canonical invalid-output failure class. */
@@ -591,6 +633,8 @@ export interface ToolExecutionSuccess {
   readonly additionalContexts?: UserMessage[]
   /** Durable locator for complete formatted text omitted from {@link content}. */
   readonly artifact?: ToolResultArtifact
+  /** The metered external service requests this call consumed; absent when the tool reported none. */
+  readonly usage?: ToolUsage
   /** The agent loop stops after committing this successful result batch. */
   readonly concludesTurn?: true
 }
@@ -607,6 +651,8 @@ export interface ToolExecutionFailure {
   readonly additionalContexts?: UserMessage[]
   /** Durable locator for complete formatted text omitted from {@link content}. */
   readonly artifact?: ToolResultArtifact
+  /** A failed call publishes no usage report. */
+  readonly usage?: never
   readonly concludesTurn?: true
 }
 
@@ -1163,8 +1209,9 @@ export class ToolRuntime extends Service {
     const output = (definition as Partial<ToolDefinition>).output
     if (output === undefined || typeof output !== 'object'
       || typeof output.render !== 'function'
-      || (output.presentationMeta !== undefined && typeof output.presentationMeta !== 'function')) {
-      throw new TypeError(`tool "${name}" must declare output { schema, render, presentationMeta? }`)
+      || (output.presentationMeta !== undefined && typeof output.presentationMeta !== 'function')
+      || (output.usage !== undefined && typeof output.usage !== 'function')) {
+      throw new TypeError(`tool "${name}" must declare output { schema, render, presentationMeta?, usage? }`)
     }
     assertSupportedJsonSchema(output.schema)
     const timeoutMs = definition.timeoutMs
@@ -1987,12 +2034,14 @@ export class ToolRuntime extends Service {
       }
       meta = snapshotProjection(tool.name, 'presentationMeta', projected)
     }
+    const usage = snapshotUsageReport(tool, exec.arguments, value)
     const concludesTurn = this.concludingExecutions.has(exec)
     return this.markCanonical(exec, this.materializeFinalResult({
       isError: false,
       value,
       content,
       ...meta !== undefined ? { meta } : {},
+      ...usage !== undefined ? { usage } : {},
       ...concludesTurn ? { concludesTurn: true as const } : {},
     }) as ToolExecutionSuccess)
   }
@@ -2039,6 +2088,7 @@ export class ToolRuntime extends Service {
     const detached = materializePresentation({
       isError: false as const,
       ...presentation,
+      ...result.usage !== undefined ? { usage: result.usage } : {},
       ...result.concludesTurn === true ? { concludesTurn: true as const } : {},
     })
     return deepFreeze({ ...detached, value: result.value })

@@ -43,6 +43,13 @@ const install: InvariantInstaller = Object.assign((ctx: Context, fail: Invariant
       fail(`${event.type} must carry non-empty rootCallId, parentCallId, and subCallId`)
       return
     }
+    if (event.type === 'tool/code-dispatch') {
+      const { usage } = event.data
+      if (usage !== undefined && (typeof usage.vendor !== 'string' || usage.vendor.length === 0
+        || !Number.isSafeInteger(usage.requests) || usage.requests < 1)) {
+        fail('tool/code-dispatch usage must carry a non-empty vendor string and a requests integer of at least 1')
+      }
+    }
     const roots = dispatchRoots.get(session)
     const known = roots?.get(child)
     if (known !== undefined && known !== root) fail(`${event.type} changed rootCallId for subCallId ${child}`)

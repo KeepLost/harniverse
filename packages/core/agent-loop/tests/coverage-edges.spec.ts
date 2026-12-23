@@ -442,6 +442,44 @@ describe('tool result meta persistence', () => {
     expect(result?.type === 'tool/result' && result.data.meta).toEqual({ presentation: 'diff-card' })
   })
 
+  it('records a usage report on the tool/result event and omits the field for a call that reported none', async () => {
+    const { defineTool } = await import('@deepseek-ai/dsh-tools')
+    const adapter = new MockAdapter([
+      toolCallResponse('c1', 'metered-tool', {}),
+      toolCallResponse('c2', 'local-tool', {}),
+      textResponse('done'),
+    ])
+    const ctx = await harness(adapter)
+    const agent = ctx.agentLoop.create(SessionId('tool-usage'), { provider: 'mock', model: 'mock' })
+    ctx.tools.register(defineTool({
+      name: 'metered-tool',
+      description: 'reports the requests it consumed',
+      parameters: {},
+      output: {
+        schema: { type: 'string' },
+        render: (_args, value) => [{ type: 'text', text: value }],
+        usage: () => ({ vendor: 'service-a', requests: 2 }),
+      },
+      async execute() {
+        return 'ran'
+      },
+    }))
+    ctx.tools.register(defineContentToolFixture({
+      name: 'local-tool', description: 'contacts no metered service', parameters: {},
+      async execute() { return [{ type: 'text', text: 'local' }] },
+    }))
+
+    send(agent, 'go')
+    await waitForIdle(ctx, agent)
+
+    const results = agent.session.events.filter(e => e.type === 'tool/result')
+    expect(results.map(e => e.type === 'tool/result' ? [e.data.message.source.callId, e.data.usage] : [])).toEqual([
+      [CallId('c1'), { vendor: 'service-a', requests: 2 }],
+      [CallId('c2'), undefined],
+    ])
+    expect(results[1]?.type === 'tool/result' && 'usage' in results[1].data).toBe(false)
+  })
+
   it('records the structured full-result artifact beside the identical bounded surface', async () => {
     const adapter = new MockAdapter([
       toolCallResponse('large-call', 'large-tool', {}),

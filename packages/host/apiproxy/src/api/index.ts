@@ -24,6 +24,7 @@ import type { SpeechApi } from './speech.ts'
 import type { GlobalRulesApi } from './global-rules.ts'
 import type { WorkspaceFilesApi } from './workspace-files.ts'
 import type { WorkspaceGitApi } from './workspace-git.ts'
+import type { UsageApi } from './usage.ts'
 
 /** Root interface of the unified API. New client-request domain = one new file pair + one field here + one map row. */
 export interface ApiProxy {
@@ -36,6 +37,8 @@ export interface ApiProxy {
   speech?: SpeechApi
   /** Optional only for compositions without the global-rules seam; the Host service always provides it. */
   globalRules?: GlobalRulesApi
+  /** Optional only for compositions without a session-query provider that keeps a usage ledger; the Host service always provides it. */
+  usage?: UsageApi
   sessions: SessionsApi
   subagents: SubagentsApi
   host: HostApi
@@ -98,6 +101,11 @@ export { CREDENTIALS_DESCRIBE_MAX_REFS } from './credentials.ts'
 export type { ConfigurableProviderView, DiscoveredModelView, LlmApi } from './llm.ts'
 export type { DownloadsApi } from './downloads.ts'
 export type { ApiApi, ApiContractDescription, ApiMethodDescription, RpcMethodStability } from './contract.ts'
+export type {
+  UsageApi, UsageAttemptGroup, UsageAttemptOutcome, UsageAttemptRow, UsageBucket, UsageDeletion, UsageDimension, UsageFamily,
+  UsageLlmGroup, UsageLlmKind, UsageLlmRow, UsageLlmTotals, UsageReadRequest, UsageReadValue, UsageRequestTotals, UsageRow,
+  UsageStat, UsageStatSummary, UsageStats, UsageSummaryRequest, UsageSummaryValue, UsageTokens, UsageVendorGroup, UsageVendorRow,
+} from './usage.ts'
 export type { OperationStatus, OperationView, OperationsApi } from './operations.ts'
 export type { ApprovalResponsePayload } from './approvals.ts'
 

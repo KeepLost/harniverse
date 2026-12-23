@@ -3,6 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { scopeTarget } from '@deepseek-ai/dsh-scope'
 import { CallId } from '@deepseek-ai/dsh-llm'
 import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionEventMap, ToolUsage } from '@deepseek-ai/dsh-session'
 import type { ToolExecution, ToolExecutionResult, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import * as ToolsInvariant from '@deepseek-ai/dsh-tools/invariant'
 import InvariantRegistry from '@deepseek-ai/dsh-invariants'
@@ -184,6 +185,37 @@ describe('tool-pipeline invariants', () => {
       name: 'echo',
       arguments: {},
     })).toThrow(/changed rootCallId for subCallId child/)
+  })
+
+  it('requires a tool/code-dispatch usage report to name a vendor and at least one request', async () => {
+    const ctx = await setup()
+    const session = ctx.sessions.create()
+    session.append('turn/start', { turn: 1 })
+    const settle = (subCallId: string, usage?: ToolUsage): SessionEventMap['tool/code-dispatch'] => ({
+      rootCallId: CallId('parent'),
+      parentCallId: CallId('parent'),
+      subCallId: CallId(subCallId),
+      name: 'echo',
+      arguments: {},
+      isError: false,
+      content: [{ type: 'text', text: 'ok' }],
+      ...usage !== undefined ? { usage } : {},
+    })
+
+    expect(() => session.append('tool/code-dispatch', settle('unreported'))).not.toThrow()
+    expect(() => session.append('tool/code-dispatch', settle('reported', { vendor: 'service-a', requests: 1 }))).not.toThrow()
+    const malformed: unknown[] = [
+      { vendor: '', requests: 1 },
+      { vendor: 7, requests: 1 },
+      { vendor: 'service-a', requests: 0 },
+      { vendor: 'service-a', requests: 1.5 },
+      { vendor: 'service-a', requests: '1' },
+    ]
+    for (const [index, usage] of malformed.entries()) {
+      expect(() => session.append('tool/code-dispatch', settle(`malformed-${index}`, usage as ToolUsage)))
+        .toThrow(/tool\/code-dispatch usage must carry a non-empty vendor string and a requests integer of at least 1/)
+    }
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
   })
 
   it('indexes dispatch records emitted for a bare session', async () => {

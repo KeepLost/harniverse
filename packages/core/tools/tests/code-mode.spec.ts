@@ -872,6 +872,57 @@ describe('the run_code dispatch bridge', () => {
     expect(result.meta).toBeUndefined()
   })
 
+  it('runs output.usage for nested dispatches and logs each sub-call report on tool/code-dispatch', async () => {
+    const { ctx, runtime } = await setup({ mode: 'code' })
+    registerEcho(ctx)
+    ctx.tools.register(defineTool({
+      name: 'metered',
+      description: 'Metered tool.',
+      parameters: { value: { type: 'string', required: true } },
+      output: {
+        schema: { type: 'string' },
+        render: (_args, value) => [{ type: 'text', text: value }],
+        presentationMeta: () => ({ card: true }),
+        usage: (args, value) => ({ vendor: `${args.value}-${value}`, requests: 2 }),
+      },
+      async execute(args) {
+        return `served:${args.value}`
+      },
+    }))
+    const { agent, events } = fakeAgent()
+    const nested: ToolExecutionResult[] = []
+    ctx.on('tools/result', (exec, result) => {
+      if (exec.parent !== undefined) nested.push(result)
+    })
+    runtime.behavior = async (request) => {
+      const tools = request.bindings[0]!.functions
+      await tools.metered!({ value: 'a' })
+      await tools.echo!({ value: 'b' })
+      return { output: [] }
+    }
+
+    const result = await runCode(ctx, 'program', { agent })
+
+    expect(result.isError).toBe(false)
+    // A nested success carries its usage report while presentation metadata stays top-level only.
+    expect(nested.map(result => ({ usage: result.usage, hasMeta: 'meta' in result }))).toEqual([
+      { usage: { vendor: 'a-served:a', requests: 2 }, hasMeta: false },
+      { usage: undefined, hasMeta: false },
+    ])
+    const dispatches = events.filter(event => event.type === 'tool/code-dispatch')
+    expect(dispatches.map(event => event.data)).toEqual([
+      {
+        rootCallId: 'call-1', parentCallId: 'call-1', subCallId: 'call-1:code:1', name: 'metered',
+        arguments: { value: 'a' }, isError: false, content: [{ type: 'text', text: 'served:a' }],
+        usage: { vendor: 'a-served:a', requests: 2 },
+      },
+      {
+        rootCallId: 'call-1', parentCallId: 'call-1', subCallId: 'call-1:code:2', name: 'echo',
+        arguments: { value: 'b' }, isError: false, content: [{ type: 'text', text: 'echo:b' }],
+      },
+    ])
+  })
+
   it('exposes only an opaque parent token to nested result observers', async () => {
     const { ctx, runtime } = await setup({ mode: 'code' })
     registerEcho(ctx)

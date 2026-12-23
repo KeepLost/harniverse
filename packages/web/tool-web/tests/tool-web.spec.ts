@@ -4,7 +4,7 @@ import TurndownService from 'turndown'
 import { CallId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
-import WebRuntime from '@deepseek-ai/dsh-web'
+import WebRuntime, { WebError } from '@deepseek-ai/dsh-web'
 import type { WebSearchProvider, WebSearchResult } from '@deepseek-ai/dsh-web'
 import * as ToolWeb from '../src/index.ts'
 import {
@@ -584,7 +584,7 @@ describe('tool-web execution through the real registry', () => {
     const { fiber, call } = await mountTools({ webConfig: { searchProvider: 'stub-search' }, search: searchProvider(result) })
     const out = await call('web_search', { queries: ['q'] })
     expect(out.isError).toBe(false)
-    expect(out.value).toEqual(result)
+    expect(out.value).toEqual({ ...result, provider: 'stub-search', requests: 1 })
     expect(out.content.map(b => b.type === 'text' ? b.text : '').join('')).toContain('[A](https://a.test)')
     await fiber.dispose()
   })
@@ -624,6 +624,8 @@ describe('tool-web execution through the real registry', () => {
       content: '### one\n\nanswer one\n\n### two\n\nanswer two',
       sources: [{ url: 'https://a.test' }, { url: 'https://b.test' }, { url: 'https://shared.test' }],
       truncated: false,
+      provider: 'stub-search',
+      requests: 2,
     })
     await fiber.dispose()
   })
@@ -653,7 +655,9 @@ describe('tool-web execution through the real registry', () => {
     }
     const { fiber, call } = await mountTools({ config: { searchMaxResults: 2 }, webConfig: { searchProvider: 'stub-search' }, search: provider })
     const out = await call('web_search', { queries: ['one', 'two'] })
-    expect(out.value).toEqual({ sources: [{ url: 'https://a.test' }, { url: 'https://c.test' }], truncated: true })
+    expect(out.value).toEqual({
+      sources: [{ url: 'https://a.test' }, { url: 'https://c.test' }], truncated: true, provider: 'stub-search', requests: 2,
+    })
     await fiber.dispose()
   })
 
@@ -816,6 +820,7 @@ describe('tool-web execution through the real registry', () => {
       statusCode: 200,
       body: { kind: 'text', content: 'ok' },
       truncated: false,
+      provider: 'stub-fetch',
     })
     // The model schema exposes no timeout: the tool forwards only the url; the
     // tool-call budget is owned by dsh-tool-call-timeout-policy over exec.signal.
@@ -860,6 +865,7 @@ describe('tool-web execution through the real registry', () => {
       statusCode: 200,
       body: { kind: 'text', content: 'ok' },
       truncated: false,
+      provider: 'stub-fetch',
     })
     expect(seen.passedSignal).toBe(true)
     expect(seen.signal).toBe(testToolSignal)
@@ -894,6 +900,80 @@ describe('tool-web execution through the real registry', () => {
     const out = await call('web_search', { queries: ['one', 'two'], provider: 'stub-search' })
     expect(out.isError).toBe(false)
     expect(seen).toEqual(['stub-search', 'stub-search'])
+    await fiber.dispose()
+  })
+})
+
+describe('vendor request usage report', () => {
+  it('web_search reports the serving provider and the count of distinct queries it ran', async () => {
+    const seen: string[] = []
+    const provider: WebSearchProvider = {
+      id: 'stub-search',
+      available: () => available,
+      search: (request) => {
+        seen.push(request.query)
+        return Promise.resolve({ sources: [], truncated: false })
+      },
+    }
+    // No configured default: every call names its provider explicitly, and the report names it back.
+    const { fiber, call } = await mountTools({ search: provider })
+
+    const single = await call('web_search', { queries: ['one'], provider: 'stub-search' })
+    const batch = await call('web_search', { queries: ['one', 'one', 'two', 'three'], provider: 'stub-search' })
+
+    expect(single.usage).toEqual({ vendor: 'stub-search', requests: 1 })
+    expect(batch.usage).toEqual({ vendor: 'stub-search', requests: 3 })
+    expect(seen).toEqual(['one', 'one', 'two', 'three'])
+    // The report is result data: neither the model-facing text nor the card meta carries it.
+    expect(batch.meta).toEqual({ sources: [], truncated: false })
+    expect(batch.content).toEqual(single.content)
+    await fiber.dispose()
+  })
+
+  it('web_fetch reports the serving provider and one request', async () => {
+    const fetchProvider = {
+      id: 'stub-fetch',
+      available: () => available,
+      fetch: (request: { url: string }) => Promise.resolve({
+        url: request.url, statusCode: 200, body: { kind: 'text' as const, content: 'ok' }, truncated: false,
+      }),
+    }
+    const { fiber, call } = await mountTools({ webConfig: { fetchProvider: 'stub-fetch' }, fetchProvider })
+
+    const out = await call('web_fetch', { url: 'https://a.test' })
+
+    expect(out.isError).toBe(false)
+    expect(out.usage).toEqual({ vendor: 'stub-fetch', requests: 1 })
+    expect(out.meta).toEqual({ url: 'https://a.test', statusCode: 200, truncated: false })
+    await fiber.dispose()
+  })
+
+  it('produces no usage report for a failed call', async () => {
+    const down = () => Promise.reject(new WebError('provider down', 'WEB_PROVIDER_ERROR'))
+    const search: WebSearchProvider = { id: 'stub-search', available: () => available, search: down }
+    const fetchProvider = { id: 'stub-fetch', available: () => available, fetch: down }
+    const { fiber, call } = await mountTools({
+      webConfig: { searchProvider: 'stub-search', fetchProvider: 'stub-fetch' }, search, fetchProvider,
+    })
+
+    const failedSearch = await call('web_search', { queries: ['one', 'two'] })
+    const failedFetch = await call('web_fetch', { url: 'https://a.test' })
+
+    for (const result of [failedSearch, failedFetch]) {
+      expect(result.isError).toBe(true)
+      expect(result.error?.info).toEqual({ name: 'WebError', code: 'WEB_PROVIDER_ERROR' })
+      expect('usage' in result).toBe(false)
+    }
+    await fiber.dispose()
+  })
+
+  it('produces no usage report when no provider can serve the call', async () => {
+    const { fiber, call } = await mountTools()
+
+    const out = await call('web_fetch', { url: 'https://a.test' })
+
+    expect(out.error?.info?.code).toBe('WEB_PROVIDER_DEFAULT_MISSING')
+    expect('usage' in out).toBe(false)
     await fiber.dispose()
   })
 })

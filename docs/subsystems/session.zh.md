@@ -70,14 +70,14 @@ interface SessionEventMap {
    * the model output and its accounting travel together (there is no separate
    * usage record). `usage` is absent when the adapter reported none.
    */
-   /** True when this message is the visible prefix finalized by cancellation. */
-   'assistant/message': {
-     turn: number
-     step: number
-     message: AssistantMessage
-     usage?: TokenUsage
-     interrupted?: true
-   }
+  'assistant/message': {
+    turn: number
+    step: number
+    message: AssistantMessage
+    usage?: TokenUsage
+    /** True when this message is the visible prefix finalized by cancellation. */
+    interrupted?: true
+  }
   /**
    * The model requested one tool invocation: `name` with the raw `arguments`
    * JSON string exactly as the model produced it (unparsed). `callId` pairs the
@@ -94,7 +94,9 @@ interface SessionEventMap {
    * `meta` is rejected at the source, and the durable log reproduces the
    * identical card on replay. Absent
    * unless the tool attaches one (e.g. `dsh-tool-fs` carries its result-time
-   * contextual diff here).
+   * contextual diff here). `usage` is the tool's report of the metered external
+   * service requests this call consumed; the tool executor records it for every
+   * call, and a tool that contacts no metered service attaches none.
    */
   'tool/result': {
     turn: number
@@ -104,6 +106,7 @@ interface SessionEventMap {
     originalError?: { name: string; code: string }
     meta?: JsonValue
     artifact?: ToolResultArtifact
+    usage?: ToolUsage
   }
   /** Whole-list snapshot; latest write wins on replay. Log-only UI state; never derived history. */
   'todo/write': { todos: TodoItem[] }
@@ -150,6 +153,7 @@ interface SessionEventMap {
    */
   'session/end-seed': Record<string, never>
 }
+
 ```
 
 `UserMessage` 是普通提示词、注入上下文、steering（中途引导）与实时收件箱事件共享的带标识且冻结的 user-role 值。事件包装层只会增加事件本地的位置或结果事实；条目待处理期间，loop 只额外附加驱动器自有的路由状态。

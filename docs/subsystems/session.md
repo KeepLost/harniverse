@@ -70,14 +70,14 @@ interface SessionEventMap {
    * the model output and its accounting travel together (there is no separate
    * usage record). `usage` is absent when the adapter reported none.
    */
-   /** True when this message is the visible prefix finalized by cancellation. */
-   'assistant/message': {
-     turn: number
-     step: number
-     message: AssistantMessage
-     usage?: TokenUsage
-     interrupted?: true
-   }
+  'assistant/message': {
+    turn: number
+    step: number
+    message: AssistantMessage
+    usage?: TokenUsage
+    /** True when this message is the visible prefix finalized by cancellation. */
+    interrupted?: true
+  }
   /**
    * The model requested one tool invocation: `name` with the raw `arguments`
    * JSON string exactly as the model produced it (unparsed). `callId` pairs the
@@ -94,7 +94,9 @@ interface SessionEventMap {
    * `meta` is rejected at the source, and the durable log reproduces the
    * identical card on replay. Absent
    * unless the tool attaches one (e.g. `dsh-tool-fs` carries its result-time
-   * contextual diff here).
+   * contextual diff here). `usage` is the tool's report of the metered external
+   * service requests this call consumed; the tool executor records it for every
+   * call, and a tool that contacts no metered service attaches none.
    */
   'tool/result': {
     turn: number
@@ -104,6 +106,7 @@ interface SessionEventMap {
     originalError?: { name: string; code: string }
     meta?: JsonValue
     artifact?: ToolResultArtifact
+    usage?: ToolUsage
   }
   /** Whole-list snapshot; latest write wins on replay. Log-only UI state; never derived history. */
   'todo/write': { todos: TodoItem[] }
@@ -150,6 +153,7 @@ interface SessionEventMap {
    */
   'session/end-seed': Record<string, never>
 }
+
 ```
 
 `UserMessage` is the identified, frozen user-role value shared by ordinary prompts, injected context, steering, and live inbox events. Event wrappers add only event-local position or outcome facts; the loop adds only driver-owned routing state while an item remains pending.

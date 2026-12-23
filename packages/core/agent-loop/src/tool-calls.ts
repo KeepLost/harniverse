@@ -287,5 +287,6 @@ function appendToolResult(
     // persisted so a UI bridge reproduces the card on replay.
     ...result.meta !== undefined ? { meta: result.meta } : {},
     ...result.artifact !== undefined ? { artifact: result.artifact } : {},
+    ...result.usage !== undefined ? { usage: result.usage } : {},
   }, { surfaceOp: 'append', sourceEventSeqs: [callSeq] })
 }

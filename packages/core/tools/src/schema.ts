@@ -2,7 +2,7 @@
 
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import type { JsonValue } from '@deepseek-ai/dsh-session'
+import type { JsonValue, ToolUsage } from '@deepseek-ai/dsh-session'
 import type { ToolDefinition, ToolExecution, ToolExecutionResult, ToolRunContext, ToolResult } from './index.ts'
 import { assertSupportedJsonSchema, isJsonSchemaRecord, isPlainJsonArray, JsonSchemaError, validateJsonSchemaValue } from './json-schema.ts'
 import type { JsonSchemaNode, JsonSchemaScalar, ObjectJsonSchema } from './json-schema.ts'
@@ -495,6 +495,8 @@ export interface DefineToolOptions<S extends ParameterSchemaSpec, O extends Valu
     render(args: InferArgs<S>, value: InferValue<NoInfer<O>>): ContentBlock[]
     /** Pure replayable presentation metadata for direct top-level calls. */
     presentationMeta?(args: InferArgs<S>, value: InferValue<NoInfer<O>>): JsonValue
+    /** Pure report of the metered external service requests one call consumed; `undefined` reports none. */
+    usage?(args: InferArgs<S>, value: InferValue<NoInfer<O>>): ToolUsage | undefined
   }
   /** Optional positive cooperative timeout budget in milliseconds. */
   readonly timeoutMs?: number
@@ -575,6 +577,8 @@ export function defineTool<const S extends ParameterSchemaSpec, const O extends 
   // oxlint-disable-next-line typescript/unbound-method
   const userPresentationMeta = options.output.presentationMeta
   // oxlint-disable-next-line typescript/unbound-method
+  const userUsage = options.output.usage
+  // oxlint-disable-next-line typescript/unbound-method
   const userPresentCall = options.presentCall
   // oxlint-disable-next-line typescript/unbound-method
   const userPresentResult = options.presentResult
@@ -599,6 +603,11 @@ export function defineTool<const S extends ParameterSchemaSpec, const O extends 
       ...userPresentationMeta !== undefined ? {
         presentationMeta(args: unknown, value: JsonValue): JsonValue {
           return userPresentationMeta(args as InferArgs<S>, value as unknown as InferValue<NoInfer<O>>)
+        },
+      } : {},
+      ...userUsage !== undefined ? {
+        usage(args: unknown, value: JsonValue): ToolUsage | undefined {
+          return userUsage(args as InferArgs<S>, value as unknown as InferValue<NoInfer<O>>)
         },
       } : {},
     },

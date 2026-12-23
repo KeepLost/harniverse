@@ -15,7 +15,7 @@ Each tool is registered independently; a product that wants only one disables th
 
 Both tools opt into concurrent scheduling because provider reads return content without mutating parent-agent state.
 
-The normalized service results are also the canonical tool values: `WebSearchResult` and `WebFetchResult`. Native renderers preserve the answer/source and fetched-body text below; provider search/body caps remain acquisition limits rather than presentation-only truncation.
+The served service results are also the canonical tool values: `web_search` returns the seam's merged result plus `provider` (the id that served the call) and `requests` (the number of distinct queries the call ran), and `web_fetch` returns the seam's result plus `provider`. Native renderers preserve the answer/source and fetched-body text below; provider search/body caps remain acquisition limits rather than presentation-only truncation, and the two usage fields never enter the render text or the card.
 
 ## Config
 
@@ -49,6 +49,10 @@ The fan-out, fused cancellation, quiescence, round-robin merge, and query-labell
 Distinct queries fan out concurrently through the same `ctx.web.search()` seam. Each provider invocation still receives one scalar `query` and the shared `maxResults` bound; provider adapters do not implement batch APIs. A one-item array forwards `exec.signal` directly for this single provider operation. For a fused batch, one sibling failure aborts the derived sibling signal, waits for every started search to settle, and only then returns the first failure. This quiescence prevents late sibling work from publishing after the tool has failed; caller cancellation also aborts the fused batch signal.
 
 Successful batch results merge sources by round-robin rank across query order, skip exact duplicate URLs, and stop at `searchMaxResults`; provider or merge truncation sets `truncated`. Non-empty provider answers are retained in query order as `### <query>` sections, so the model can distinguish their provenance. A one-item array uses the provider result directly while preserving the same model-facing contract.
+
+## Vendor Request Usage Report
+
+Each successful call reports the metered provider requests it consumed through the tool framework's `output.usage` projector ([dsh-tools](../../core/tools/README.md)), and the executor records the report as `usage` on the durable `tool/result` event and on the `tool/code-dispatch` event of a `run_code` sub-call. `web_search` reports `{ vendor: <serving provider id>, requests: <distinct queries the call ran> }` — exact duplicate queries are collapsed before the count, so `['a', 'a', 'b']` reports 2 — and `web_fetch` reports `{ vendor: <serving provider id>, requests: 1 }`. The vendor is the provider the seam resolved: the explicit `provider` argument, else the configured default. A failed call — a provider error, cancellation, or no selectable provider — produces no report, even though a failed search batch may already have reached its provider. The report states what was consumed, never what it costs.
 
 ## Stable registration
 
@@ -94,7 +98,7 @@ Prefix-stable while enabled tools, scope, and guidance text are unchanged. Confi
 
 #### What the model sees
 
-The model sees the generated [`web_search` and `web_fetch` schemas](../../../docs/tool-catalog.md#deepseek-aidsh-tool-web). Result-count and timeout budgets are deployment settings, not model arguments.
+The model sees the generated [`web_search` and `web_fetch` schemas](../../../docs/tool-catalog.md#deepseek-aidsh-tool-web). Result-count and timeout budgets are deployment settings, not model arguments. Under PTC, the generated SDK's `ToolOutputMap` types each tool's canonical output, so a program reads the serving `provider` and, for `web_search`, `requests` beside the result fields.
 
 #### Token effect
 

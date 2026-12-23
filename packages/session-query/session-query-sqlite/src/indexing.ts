@@ -3,12 +3,21 @@
 import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { SessionEvent, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
-import type {
-  SessionEventSearchDocument,
-  SessionEventSurfaceClassifier,
+import {
+  EMPTY_USAGE_FOLD_STATE,
+  type SessionEventSearchDocument,
+  type SessionEventSurfaceClassifier,
+  type UsageAttemptRow,
+  type UsageAttemptState,
+  type UsageFoldState,
+  type UsageLlmRow,
+  type UsageRow,
+  type UsageStepState,
+  type UsageVendorRow,
 } from '@deepseek-ai/dsh-session-query'
 import type { SessionTitleSnapshot } from '@deepseek-ai/dsh-session-title'
 import { ngramFtsText, sanitizeFtsText } from './query.ts'
+import { USAGE_ROW_COLUMNS } from './usage-query.ts'
 
 /** Events staged per transaction; the indexer yields the thread between two of them. */
 export const INDEX_SLICE_EVENTS = 256
@@ -41,6 +50,12 @@ export interface SessionIndexRow {
   replacements: number
   complete: 0 | 1
   generation: number
+  /** JSON usage fold state the staged suffix ended with; empty before the first slice. */
+  usage_open_staged: string
+  /** JSON usage fold state the visible state ended with; empty while no state is visible. */
+  usage_open_visible: string
+  /** 1 when the visible state still waits for a model request to settle. */
+  usage_pending: 0 | 1
 }
 
 /** How one complete session is available to the connection that owns the index. */
@@ -49,6 +64,12 @@ export interface SessionFlag {
   live: 0 | 1
   persisted: 0 | 1
   lastSeq: number
+}
+
+/** The usage rows one slice or one pass settles, and the fold state it ends with. */
+export interface UsageSettlement {
+  rows: readonly UsageRow[]
+  state: UsageFoldState
 }
 
 /** One transaction's worth of new events and their documents. */
@@ -62,6 +83,7 @@ export interface IndexSlice {
   documents: readonly SessionEventSearchDocument[]
   stagedLastSeq: number
   stagedBoundary: string
+  usage: UsageSettlement
 }
 
 /** The complete state one indexing pass leaves a session in. */
@@ -78,6 +100,8 @@ export interface SessionFinalState {
   title: SessionTitleSnapshot | undefined
   /** Leave the stored title untouched; the indexed prefix still owns it. */
   retainTitle: boolean
+  /** The usage rows the pass end settles, and the state the next pass starts from. */
+  usage: UsageSettlement
 }
 
 /**
@@ -135,12 +159,17 @@ export function inTransaction<T>(db: DatabaseSync, run: () => T): T {
 }
 
 /**
- * Remove every indexed row of one session, including its session row and title.
+ * Remove every indexed row of one session, including its usage rows, session row, and title.
  * @param db - open derived index.
  * @param id - session to forget.
+ * @param deletedAt - when given, the session left the corpus: record its removal in the usage ledger.
  */
-export function deleteSessionIndex(db: DatabaseSync, id: SessionId): void {
+export function deleteSessionIndex(db: DatabaseSync, id: SessionId, deletedAt?: number): void {
   deleteDocumentRows(db, id, undefined)
+  db.prepare('DELETE FROM usage_rows WHERE session_id = ?').run(id)
+  if (deletedAt !== undefined) {
+    db.prepare("INSERT INTO usage_rows (family, session_id, seq, time) VALUES ('deleted', ?, -1, ?)").run(id, deletedAt)
+  }
   db.prepare('DELETE FROM titles WHERE session_id = ?').run(id)
   db.prepare('DELETE FROM title_rows WHERE session_id = ?').run(id)
   db.prepare('DELETE FROM sessions WHERE id = ?').run(id)
@@ -159,8 +188,12 @@ export function discardStagedRows(
   visible: Pick<SessionIndexRow, 'last_seq' | 'boundary'>,
 ): void {
   deleteDocumentRows(db, id, visible.last_seq)
-  db.prepare('UPDATE sessions SET staged_last_seq = ?, staged_boundary = ? WHERE id = ?')
-    .run(visible.last_seq, visible.boundary, id)
+  db.prepare('DELETE FROM usage_rows WHERE session_id = ? AND seq > ?').run(id, visible.last_seq)
+  db.prepare(`
+    UPDATE sessions
+    SET staged_last_seq = ?, staged_boundary = ?, usage_open_staged = usage_open_visible
+    WHERE id = ?
+  `).run(visible.last_seq, visible.boundary, id)
 }
 
 function deleteDocumentRows(db: DatabaseSync, id: SessionId, afterSeq: number | undefined): void {
@@ -202,15 +235,18 @@ export function stageSlice(db: DatabaseSync, slice: IndexSlice): void {
   }
   const insertActivity = db.prepare('INSERT INTO activity (session_id, seq, time) VALUES (?, ?, ?)')
   for (const event of slice.events) insertActivity.run(slice.header.id, event.seq, event.time)
+  insertUsageRows(db, slice.header.id, slice.usage.rows)
   db.prepare(`
     INSERT INTO sessions (
       id, version, created_at, cwd, parent_session, seed_length, delegation_depth, agent_preset,
-      origin, revision, fingerprint, last_seq, boundary, staged_last_seq, staged_boundary, replacements, complete, generation
+      origin, revision, fingerprint, last_seq, boundary, staged_last_seq, staged_boundary, replacements, complete, generation,
+      usage_open_staged
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, -1, '', ?, ?, ?, 0, 0)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, -1, '', ?, ?, ?, 0, 0, ?)
     ON CONFLICT(id) DO UPDATE SET
       staged_last_seq = excluded.staged_last_seq,
-      staged_boundary = excluded.staged_boundary
+      staged_boundary = excluded.staged_boundary,
+      usage_open_staged = excluded.usage_open_staged
   `).run(
     slice.header.id,
     ...headerBindings(slice.header),
@@ -220,7 +256,114 @@ export function stageSlice(db: DatabaseSync, slice: IndexSlice): void {
     slice.stagedLastSeq,
     slice.stagedBoundary,
     slice.replacements,
+    JSON.stringify(slice.usage.state),
   )
+}
+
+/**
+ * Append the usage rows one slice or pass end settled.
+ * @param db - open derived index.
+ * @param id - session the rows belong to.
+ * @param rows - settled usage rows.
+ */
+export function insertUsageRows(db: DatabaseSync, id: SessionId, rows: readonly UsageRow[]): void {
+  if (rows.length === 0) return
+  const insert = db.prepare(`
+    INSERT INTO usage_rows (${USAGE_ROW_COLUMNS.join(', ')})
+    VALUES (${USAGE_ROW_COLUMNS.map(() => '?').join(', ')})
+  `)
+  for (const row of rows) insert.run(...usageBindings(row, id))
+}
+
+type UsageColumn = (typeof USAGE_ROW_COLUMNS)[number]
+
+/** The `usage_rows` value of one column. */
+type UsageBinding = string | number | null
+
+/** A binding with every column `null`; the row's family fills its own columns. */
+const NO_BINDINGS: Record<UsageColumn, UsageBinding> = {
+  family: null, session_id: null, seq: null, time: null, turn: null, step: null, kind: null, provider: null, model: null,
+  input_tokens: null, output_tokens: null, cache_read_tokens: null, cache_write_tokens: null, reasoning_tokens: null,
+  finish: null, attempts: null, retries: null, ttft_ms: null, decode_ms: null, duration_ms: null, code: null, status: null, endpoint: null,
+  api: null, attempt: null, outcome: null, request_bytes: null, retry_after_ms: null,
+  tool: null, vendor: null, requests: null, ok: null,
+}
+
+type UsageLead = Pick<Record<UsageColumn, UsageBinding>, 'family' | 'session_id' | 'seq' | 'time' | 'turn' | 'step'>
+
+/** The `usage_rows` column values of one ledger row, in {@link USAGE_ROW_COLUMNS} order. */
+function usageBindings(row: UsageRow, id: SessionId): UsageBinding[] {
+  const lead: UsageLead = { family: row.family, session_id: id, seq: row.seq, time: row.time, turn: row.turn, step: row.step }
+  const bindings: Record<UsageColumn, UsageBinding> = row.family === 'llm'
+    ? { ...NO_BINDINGS, ...lead, ...llmBindings(row) }
+    : row.family === 'attempt'
+      ? { ...NO_BINDINGS, ...lead, ...attemptBindings(row) }
+      : { ...NO_BINDINGS, ...lead, ...vendorBindings(row) }
+  return USAGE_ROW_COLUMNS.map(column => bindings[column])
+}
+
+/** The `llm` columns of one model request, from `kind` through `endpoint`. */
+function llmBindings(row: UsageLlmRow): Partial<Record<UsageColumn, UsageBinding>> {
+  return {
+    kind: row.kind, provider: row.provider, model: row.model,
+    input_tokens: row.inputTokens, output_tokens: row.outputTokens, cache_read_tokens: row.cacheReadTokens,
+    cache_write_tokens: row.cacheWriteTokens, reasoning_tokens: row.reasoningTokens,
+    finish: row.finish, attempts: row.attempts, retries: row.retries, ttft_ms: row.ttftMs, decode_ms: row.decodeMs,
+    duration_ms: row.durationMs, code: row.code, status: row.status, endpoint: row.endpoint,
+  }
+}
+
+/** The `attempt` columns of one provider-wire attempt. */
+function attemptBindings(row: UsageAttemptRow): Partial<Record<UsageColumn, UsageBinding>> {
+  return {
+    provider: row.provider, model: row.model, endpoint: row.endpoint, api: row.api, attempt: row.attempt, outcome: row.outcome,
+    status: row.status, code: row.code, duration_ms: row.durationMs, request_bytes: row.requestBytes, retry_after_ms: row.retryAfterMs,
+  }
+}
+
+/** The `vendor` columns of one tool call report. */
+function vendorBindings(row: UsageVendorRow): Partial<Record<UsageColumn, UsageBinding>> {
+  return { duration_ms: row.durationMs, tool: row.tool, vendor: row.vendor, requests: row.requests, ok: row.ok ? 1 : 0 }
+}
+
+/**
+ * Read back a stored usage fold state. Empty text, and text that is not a fold
+ * state, yield the empty one: the rows already written stay, and the next pass
+ * re-derives what it can instead of failing every read of a derived row nothing
+ * else writes.
+ * @param text - the stored JSON; empty for a session never folded.
+ * @returns the state the next pass starts from.
+ */
+export function parseUsageState(text: string): UsageFoldState {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    // Unreadable text reads as never folded.
+    return EMPTY_USAGE_FOLD_STATE
+  }
+  const state = value as Partial<UsageFoldState> | null
+  if (state === null
+    || (state.pendingChunk !== null && typeof state.pendingChunk !== 'object')
+    || !Array.isArray(state.openCalls)
+    || (state.route !== null && typeof state.route !== 'object')
+    || (state.step != null && !isOpenStep(state.step))
+    || (state.pendingChunk != null && !isAttempt(state.pendingChunk.attempt))) {
+    return EMPTY_USAGE_FOLD_STATE
+  }
+  return state as UsageFoldState
+}
+
+/** Whether a stored open step names its numbers and carries its latest attempt. */
+function isOpenStep(value: unknown): boolean {
+  if (typeof value !== 'object') return false
+  const step = value as Partial<UsageStepState>
+  return typeof step.turn === 'number' && typeof step.step === 'number' && isAttempt(step.latest)
+}
+
+/** Whether a stored value is an attempt's facts rather than a scalar. */
+function isAttempt(value: unknown): value is UsageAttemptState {
+  return typeof value === 'object' && value !== null
 }
 
 /**
@@ -274,13 +417,19 @@ export function finalizeSession(db: DatabaseSync, state: SessionFinalState): voi
         .run(id, JSON.stringify(state.title))
     }
   }
+  const usageState = JSON.stringify(state.usage.state)
+  insertUsageRows(db, id, state.usage.rows)
   db.prepare(`
     INSERT INTO sessions (
       id, version, created_at, cwd, parent_session, seed_length, delegation_depth, agent_preset,
-      origin, revision, fingerprint, last_seq, boundary, staged_last_seq, staged_boundary, replacements, complete, generation
+      origin, revision, fingerprint, last_seq, boundary, staged_last_seq, staged_boundary, replacements, complete, generation,
+      usage_open_staged, usage_open_visible, usage_pending
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
+      usage_open_staged = excluded.usage_open_staged,
+      usage_open_visible = excluded.usage_open_visible,
+      usage_pending = excluded.usage_pending,
       version = excluded.version,
       created_at = excluded.created_at,
       cwd = excluded.cwd,
@@ -310,7 +459,15 @@ export function finalizeSession(db: DatabaseSync, state: SessionFinalState): voi
     state.boundary,
     state.replacements,
     state.generation,
+    usageState,
+    usageState,
+    usagePending(state.usage.state) ? 1 : 0,
   )
+}
+
+/** Whether a session's visible state still waits for a model request to settle. */
+function usagePending(state: UsageFoldState): boolean {
+  return state.pendingChunk !== null || (state.step !== null && state.step.requested && !state.step.settled)
 }
 
 /**

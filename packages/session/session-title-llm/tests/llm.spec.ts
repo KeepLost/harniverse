@@ -1,7 +1,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
 import LlmRuntime, { createUserMessage, CallId, isAgentLoopRequest, LlmAdapter  } from '@deepseek-ai/dsh-llm'
-import type { FinishReason, GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
+import type { FinishReason, GenerateOptions, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import { SessionTitleProviderId } from '@deepseek-ai/dsh-session-title'
 import type { SessionTitleProviderRequest } from '@deepseek-ai/dsh-session-title'
@@ -171,6 +171,49 @@ describe('generateSessionTitleWithLlm', () => {
         messages: options.messages,
         maxTokens: 32,
       })
+  })
+
+  it('returns the stream-reported usage as a detached copy beside the model route', async () => {
+    const reported: TokenUsage = { inputTokens: 12, outputTokens: 4, cacheReadTokens: 3 }
+    const { ctx } = await withScript([
+      { type: 'block-start', index: 0, blockType: 'text' },
+      { type: 'text-delta', index: 0, text: 'Metered title' },
+      { type: 'usage', usage: reported },
+      { type: 'finish', reason: { kind: 'stop' } },
+    ])
+    const providerRequest = request(ctx)
+
+    const result = await generateSessionTitleWithLlm(
+      ctx,
+      resolveSessionTitleLlmConfig(CONFIG),
+      providerRequest,
+      providerRequest.messages,
+      TITLE_PROVIDER,
+    )
+
+    expect(result).toEqual({
+      title: 'Metered title',
+      messageSeqs: providerRequest.messages.map(message => message.seq),
+      model: { provider: 'current-route', model: 'current-model' },
+      usage: reported,
+    })
+    expect(result.usage).not.toBe(reported)
+  })
+
+  it('returns no usage key when the stream reported none', async () => {
+    const { ctx } = await withScript(SCRIPT)
+    const providerRequest = request(ctx)
+
+    const result = await generateSessionTitleWithLlm(
+      ctx,
+      resolveSessionTitleLlmConfig(CONFIG),
+      providerRequest,
+      providerRequest.messages,
+      TITLE_PROVIDER,
+    )
+
+    expect(result.title).toBe('五个字标题')
+    expect(result).not.toHaveProperty('usage')
   })
 
   it('uses paired explicit overrides and bounds the final framed input before model dispatch', async () => {

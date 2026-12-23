@@ -25,6 +25,7 @@ import type { GlobalRulesApi } from './global-rules.ts'
 import type { WorkspaceFilesApi } from './workspace-files.ts'
 import type { EventsApi } from './events.ts'
 import type { WorkspaceGitApi } from './workspace-git.ts'
+import type { UsageApi } from './usage.ts'
 
 /**
  * Method name → method signature. Signatures are the single source of truth; payload/value
@@ -121,6 +122,8 @@ export interface RpcMethodMap {
   'events.adopt': EventsApi['adopt']
   'events.streams.open': EventsApi['streamsOpen']
   'events.streams.close': EventsApi['streamsClose']
+  'usage.read': UsageApi['read']
+  'usage.summary': UsageApi['summarize']
 }
 
 /** Required effect capability for every legacy unary endpoint. */
@@ -214,6 +217,8 @@ export const RPC_METHOD_CAPABILITIES: { readonly [K in keyof RpcMethodMap]: Auth
   'events.adopt': 'harniverse.observe',
   'events.streams.open': 'harniverse.observe',
   'events.streams.close': 'harniverse.observe',
+  'usage.read': 'harniverse.observe',
+  'usage.summary': 'harniverse.observe',
 }
 
 /** Whether each unary method mutates Host or durable application state. */
@@ -307,6 +312,8 @@ export const RPC_METHOD_EFFECTS: { readonly [K in keyof RpcMethodMap]: 'read' | 
   'events.adopt': 'read',
   'events.streams.open': 'read',
   'events.streams.close': 'read',
+  'usage.read': 'read',
+  'usage.summary': 'read',
 }
 
 /**

@@ -5,6 +5,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { createUserMessage, CallId, HarnessError, type ContentBlock  } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { ToolUsage } from '@deepseek-ai/dsh-session'
 import ApprovalService, { type ApprovalOutcome, type ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
 import ToolRuntime, {
   defineContentToolFixture, defineTool, JsonSchemaError, parameterSchemaSpecToJsonSchema, validateArgs, ToolArgsError, ToolNotFoundError,
@@ -241,6 +242,92 @@ describe('ToolRuntime', () => {
     expect('meta' in result).toBe(false)
   })
 
+  it('reports the output.usage projector result with the call arguments and the validated value', async () => {
+    const ctx = await setup()
+    let authored: (ToolUsage & { note: string }) | undefined
+    ctx.tools.register(defineTool({
+      name: 'metered',
+      description: 'metered fixture',
+      parameters: { vendor: { type: 'string' } },
+      output: {
+        schema: { type: 'string' },
+        render: (_args, value) => [{ type: 'text', text: value }],
+        usage: (args, value) => {
+          authored = { vendor: args.vendor ?? value, requests: 3, note: 'dropped' }
+          return authored
+        },
+      },
+      async execute() {
+        return 'service-a'
+      },
+    }))
+
+    const result = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('metered'), name: 'metered', arguments: { vendor: 'chosen' } })
+
+    expect(result).toEqual({
+      content: [{ type: 'text', text: 'service-a' }],
+      isError: false,
+      value: 'service-a',
+      usage: { vendor: 'chosen', requests: 3 },
+    })
+    // The durable report is the registry's own frozen snapshot, not the projector's object.
+    expect(result.usage).not.toBe(authored)
+    expect(Object.isFrozen(result.usage)).toBe(true)
+    expect(Object.isFrozen(authored)).toBe(false)
+  })
+
+  it('omits usage when the tool declares no projector or reports none', async () => {
+    const ctx = await setup()
+    ctx.tools.register(echoTool)
+    ctx.tools.register(defineTool({
+      name: 'local-only',
+      description: 'contacts no metered service',
+      parameters: {},
+      output: { schema: { type: 'string' }, render: () => [], usage: () => undefined },
+      async execute() {
+        return 'disk'
+      },
+    }))
+
+    const undeclared = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('c1'), name: 'echo', arguments: { text: 'hi' } })
+    const unreported = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('c2'), name: 'local-only', arguments: {} })
+
+    expect(undeclared).toEqual({ content: [{ type: 'text', text: 'hi' }], isError: false, value: 'hi' })
+    expect('usage' in undeclared).toBe(false)
+    expect(unreported).toEqual({ content: [], isError: false, value: 'disk' })
+    expect('usage' in unreported).toBe(false)
+  })
+
+  it.each([
+    ['a non-object', 'not-a-report'],
+    ['null', null],
+    ['an array', ['service-a']],
+    ['a lossy value', Number.NaN],
+    ['an empty vendor', { vendor: '', requests: 1 }],
+    ['a non-string vendor', { vendor: 7, requests: 1 }],
+    ['a zero request count', { vendor: 'service-a', requests: 0 }],
+    ['a fractional request count', { vendor: 'service-a', requests: 1.5 }],
+    ['a non-numeric request count', { vendor: 'service-a', requests: '1' }],
+  ])('fails the call as invalid output when output.usage reports %s', async (_label, report) => {
+    const ctx = await setup()
+    ctx.tools.register(defineTool({
+      name: 'bad-usage',
+      description: 'malformed usage fixture',
+      parameters: {},
+      output: { schema: { type: 'string' }, render: () => [], usage: () => report as ToolUsage },
+      async execute() {
+        return 'service-a'
+      },
+    }))
+
+    const result = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('c1'), name: 'bad-usage', arguments: {} })
+
+    expect(result.isError).toBe(true)
+    expect(result.error?.info).toEqual({ name: 'ToolOutputError', code: 'INVALID_TOOL_OUTPUT' })
+    expect(result.error?.message).toContain('output.usage')
+    expect('value' in result).toBe(false)
+  })
+
   it('normalizes a contract-violating non-cloneable result before final notification', async () => {
     const ctx = await setup()
     let observedError: boolean | undefined
@@ -343,7 +430,19 @@ describe('ToolRuntime', () => {
     } as unknown as ToolDefinition
 
     expect(() => ctx.tools.register(missingOutput))
-      .toThrow('must declare output { schema, render, presentationMeta? }')
+      .toThrow('must declare output { schema, render, presentationMeta?, usage? }')
+  })
+
+  it('rejects a raw registration whose output.usage is not a function', async () => {
+    const ctx = await setup()
+    const badUsage = {
+      ...echoTool,
+      name: 'bad-usage-shape',
+      output: { ...echoTool.output, usage: { vendor: 'service-a', requests: 1 } },
+    } as unknown as ToolDefinition
+
+    expect(() => ctx.tools.register(badUsage))
+      .toThrow('must declare output { schema, render, presentationMeta?, usage? }')
   })
 
   it('rejects lossy and schema-mismatched body values before post-execute', async () => {
@@ -393,7 +492,9 @@ describe('ToolRuntime', () => {
     expect(result.error?.info).toEqual({ name: 'ToolOutputError', code: 'INVALID_TOOL_OUTPUT' })
   })
 
-  it.each(['render', 'presentationMeta'] as const)('contains a throwing output.%s projector as one failed call', async (projector) => {
+  const projectorFailures = { render: 'renderer exploded', presentationMeta: 'metadata exploded', usage: 'usage exploded' } as const
+
+  it.each(['render', 'presentationMeta', 'usage'] as const)('contains a throwing output.%s projector as one failed call', async (projector) => {
     const ctx = await setup()
     ctx.tools.register(defineTool({
       name: `throwing-${projector}`,
@@ -409,19 +510,22 @@ describe('ToolRuntime', () => {
           if (projector === 'presentationMeta') throw new Error('metadata exploded')
           return null
         },
+        usage: () => {
+          if (projector === 'usage') throw new Error('usage exploded')
+          return undefined
+        },
       },
       execute: async () => 'ok',
     }))
 
     const result = await ctx.tools.execute({ signal: testToolSignal, callId: CallId(projector), name: `throwing-${projector}`, arguments: {} })
     expect(result.isError).toBe(true)
-    expect(result.error?.message)
-      .toContain(projector === 'render' ? 'renderer exploded' : 'metadata exploded')
+    expect(result.error?.message).toContain(projectorFailures[projector])
     expect(result.error?.info).toEqual({ name: 'ToolOutputError', code: 'INVALID_TOOL_OUTPUT' })
     expect('value' in result).toBe(false)
   })
 
-  it.each(['render', 'presentationMeta'] as const)('contains a throwing output.%s snapshot as one failed call', async (projector) => {
+  it.each(['render', 'presentationMeta', 'usage'] as const)('contains a throwing output.%s snapshot as one failed call', async (projector) => {
     const ctx = await setup()
     const hostile = Object.defineProperty({}, 'value', {
       enumerable: true,
@@ -439,6 +543,9 @@ describe('ToolRuntime', () => {
         presentationMeta: () => projector === 'presentationMeta'
           ? hostile as unknown as JsonValue
           : null,
+        usage: () => projector === 'usage'
+          ? hostile as unknown as ToolUsage
+          : undefined,
       },
       execute: async () => 'ok',
     }))
@@ -641,6 +748,33 @@ describe('ToolRuntime', () => {
         content: [{ type: 'text', text: 'wrapper context' }],
         source: { kind: 'plugin', plugin: 'test' },
       }],
+    })
+  })
+
+  it('normalizes a wrapper-authored success through the owning output contract, including its usage report', async () => {
+    const ctx = await setup()
+    ctx.tools.register(defineTool({
+      name: 'metered-echo',
+      description: 'metered echo',
+      parameters: {},
+      output: {
+        schema: { type: 'string' },
+        render: (_args, value) => [{ type: 'text', text: `rendered:${value}` }],
+        usage: (_args, value) => ({ vendor: value, requests: 1 }),
+      },
+      async execute() {
+        return 'body'
+      },
+    }))
+    ctx.on('tools/execute', async () => ({ isError: false, value: 'replacement', content: [] }))
+
+    const result = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('wrapper-success'), name: 'metered-echo', arguments: {} })
+
+    expect(result).toEqual({
+      isError: false,
+      value: 'replacement',
+      content: [{ type: 'text', text: 'rendered:replacement' }],
+      usage: { vendor: 'replacement', requests: 1 },
     })
   })
 

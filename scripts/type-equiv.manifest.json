@@ -1280,6 +1280,81 @@
       "source": "packages/session-query/session-query/src/types.ts"
     },
     {
+      "doc": "docs/subsystems/session-query.md",
+      "symbol": "UsageLlmRow",
+      "source": "packages/session-query/session-query/src/usage.ts"
+    },
+    {
+      "doc": "docs/subsystems/session-query.md",
+      "symbol": "UsageAttemptRow",
+      "source": "packages/session-query/session-query/src/usage.ts"
+    },
+    {
+      "doc": "docs/subsystems/session-query.md",
+      "symbol": "UsageVendorRow",
+      "source": "packages/session-query/session-query/src/usage.ts"
+    },
+    {
+      "doc": "docs/subsystems/session-query.md",
+      "symbol": "UsageDeletion",
+      "source": "packages/session-query/session-query/src/usage.ts"
+    },
+    {
+      "doc": "docs/subsystems/session-query.md",
+      "symbol": "SessionUsageReadRequest",
+      "source": "packages/session-query/session-query/src/usage.ts"
+    },
+    {
+      "doc": "docs/subsystems/session-query.md",
+      "symbol": "SessionUsageReadPage",
+      "source": "packages/session-query/session-query/src/usage.ts"
+    },
+    {
+      "doc": "docs/subsystems/session-query.md",
+      "symbol": "UsageStat",
+      "source": "packages/session-query/session-query/src/usage.ts"
+    },
+    {
+      "doc": "docs/subsystems/session-query.md",
+      "symbol": "UsageStatSummary",
+      "source": "packages/session-query/session-query/src/usage.ts"
+    },
+    {
+      "doc": "docs/subsystems/session-query.md",
+      "symbol": "UsageStats",
+      "source": "packages/session-query/session-query/src/usage.ts"
+    },
+    {
+      "doc": "docs/subsystems/session-query.md",
+      "symbol": "UsageLlmSummaryRow",
+      "source": "packages/session-query/session-query/src/usage.ts"
+    },
+    {
+      "doc": "docs/subsystems/session-query.md",
+      "symbol": "UsageAttemptSummaryRow",
+      "source": "packages/session-query/session-query/src/usage.ts"
+    },
+    {
+      "doc": "docs/subsystems/session-query.md",
+      "symbol": "UsageVendorSummaryRow",
+      "source": "packages/session-query/session-query/src/usage.ts"
+    },
+    {
+      "doc": "docs/subsystems/session-query.md",
+      "symbol": "SessionUsageSummary",
+      "source": "packages/session-query/session-query/src/usage.ts"
+    },
+    {
+      "doc": "docs/subsystems/session-query.md",
+      "symbol": "SessionUsageSummaryRequest",
+      "source": "packages/session-query/session-query/src/usage.ts"
+    },
+    {
+      "doc": "docs/subsystems/session-query.md",
+      "symbol": "SessionUsageSummaryPage",
+      "source": "packages/session-query/session-query/src/usage.ts"
+    },
+    {
       "doc": "docs/subsystems/session-reference.md",
       "symbol": "SessionReferenceErrorCode",
       "source": "packages/context/session-reference/src/config.ts"
@@ -2200,6 +2275,16 @@
       "doc": "docs/subsystems/web-server.md",
       "symbol": "WebRouteKind",
       "source": "packages/host/webserver/src/index.ts"
+    },
+    {
+      "doc": "docs/subsystems/web.md",
+      "symbol": "ServedWebFetchResult",
+      "source": "packages/web/web/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/web.md",
+      "symbol": "ServedWebSearchResult",
+      "source": "packages/web/web/src/types.ts"
     },
     {
       "doc": "docs/subsystems/web.md",
