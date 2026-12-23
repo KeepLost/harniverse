@@ -154,6 +154,8 @@ flowchart LR
   cfg --> plugin_dsh_base_tool_compaction
   plugin_dsh_base_command_compact["command-compact<br/>@deepseek-ai/dsh-command-compact"]
   cfg --> plugin_dsh_base_command_compact
+  plugin_dsh_base_compaction_notice["compaction-notice<br/>@deepseek-ai/dsh-compaction-notice"]
+  cfg --> plugin_dsh_base_compaction_notice
   plugin_dsh_base_context_reset["context-reset<br/>@deepseek-ai/dsh-context-reset"]
   cfg --> plugin_dsh_base_context_reset
   plugin_dsh_base_command_reset["command-reset<br/>@deepseek-ai/dsh-command-reset"]
@@ -317,6 +319,7 @@ flowchart LR
 | `tool-compaction-history` | `@deepseek-ai/dsh-tool-compaction-history` |
 | `tool-compaction` | `@deepseek-ai/dsh-tool-compaction` |
 | `command-compact` | `@deepseek-ai/dsh-command-compact` |
+| `compaction-notice` | `@deepseek-ai/dsh-compaction-notice` |
 | `context-reset` | `@deepseek-ai/dsh-context-reset` |
 | `command-reset` | `@deepseek-ai/dsh-command-reset` |
 | `subagent` | `@deepseek-ai/dsh-subagent` |

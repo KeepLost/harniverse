@@ -383,6 +383,11 @@
     - id: command-compact
       name: '@deepseek-ai/dsh-command-compact'
 
+    # Model-facing notice after every committed compaction, whatever triggered
+    # it: the context the compaction left, the window limit, and the share used.
+    - id: compaction-notice
+      name: '@deepseek-ai/dsh-compaction-notice'
+
     # Whole-surface context reset (`ctx.contextReset`) and its human `/reset`
     # adapter: one replacement marker shadows the current surface while the
     # retained log stays append-only and searchable.

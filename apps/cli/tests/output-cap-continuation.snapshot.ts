@@ -104,6 +104,7 @@ describe('output-cap continuation assembled snapshot', () => {
               "assistant",
               "user",
               "user",
+              "user",
             ],
           ],
           "turnEnd": {
