@@ -1,12 +1,12 @@
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { LocalBashExecutor, bashOutputDecoding } from '@deepseek-ai/dsh-bash-local'
 import { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import type {
-  SubprocessHandle, SubprocessSpawnSpec, SubprocessTerminalHandle, SubprocessTerminalSpawnSpec,
+  SubprocessHandle, SubprocessOutputReader, SubprocessSpawnSpec, SubprocessTerminalHandle, SubprocessTerminalSpawnSpec,
 } from '@deepseek-ai/dsh-subprocess'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import { commandShellArgv, defaultCommandShellPath } from '@deepseek-ai/dsh-shell'
@@ -29,6 +29,38 @@ class RemoteWorldRuntime extends SubprocessRuntime {
 
   override spawnTerminal(spec: SubprocessTerminalSpawnSpec): Promise<SubprocessTerminalHandle> {
     return Promise.reject(new Error(`unexpected terminal: ${spec.argv.join(' ')}`))
+  }
+}
+
+/** A provider whose readers page only where a test asks, so the executor's stream exposure is observable. */
+class PagingControlledRuntime extends SubprocessRuntime {
+  constructor(ctx: Context, private readonly paging: { stdout: boolean; stderr: boolean }, private readonly outcome: 'exit' | 'kill' | 'spawn-failure' = 'exit') {
+    super(ctx)
+  }
+
+  override resolveExecutable(command: string): Promise<string> { return Promise.resolve(command) }
+
+  override spawnTerminal(): Promise<never> { throw new Error('bash-local spawns pipes, never terminals') }
+
+  override spawn(_spec: SubprocessSpawnSpec): SubprocessHandle {
+    // A "kill" outcome stays pending until terminate() settles it with a signal death.
+    const settled = Promise.withResolvers<{ exitCode: number | null; signal: NodeJS.Signals | null }>()
+    if (this.outcome === 'exit') settled.resolve({ exitCode: 0, signal: null })
+    const reader = (pages: boolean): SubprocessOutputReader => ({
+      readFrom: fromByte => ({ text: 'out\n'.slice(fromByte), lossy: false, nextOffset: 4 }),
+      ...pages ? { totalBytes: () => 4, readPage: async () => null } : {},
+    })
+    return {
+      pid: -1,
+      control: undefined,
+      stdin: undefined,
+      stdout: undefined,
+      stderr: undefined,
+      collected: { stdout: reader(this.paging.stdout), stderr: reader(this.paging.stderr) },
+      done: this.outcome === 'spawn-failure' ? Promise.reject(new Error('spawn failed: ENOENT')) : settled.promise,
+      terminate: () => { settled.resolve({ exitCode: null, signal: 'SIGKILL' }) },
+      waitForExit: async () => true,
+    }
   }
 }
 
@@ -57,6 +89,37 @@ async function readUntil(proc: ShellProcess, expected: string, timeoutMs = 5_000
   }
   throw new Error(`process output did not include ${JSON.stringify(expected)}; accumulated ${JSON.stringify(all)}`)
 }
+
+/**
+ * Poll one non-consuming cursor until the ACCUMULATED delta contains
+ * `expected`; the cursor never consumes, so the caller reads what it needs.
+ */
+async function tapUntil(proc: ShellProcess, expected: string, timeoutMs = 5_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  let all = ''
+  while (Date.now() < deadline) {
+    all += proc.tapOutput!().delta
+    if (all.includes(expected)) return
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+  throw new Error(`tapped output did not include ${JSON.stringify(expected)}; accumulated ${JSON.stringify(all)}`)
+}
+
+/** The paged complete-output streams a handle must expose; fails the test when the handle offers none. */
+function pagedStreams(proc: ShellProcess): NonNullable<ReturnType<NonNullable<ShellProcess['outputStreams']>>> {
+  const streams = proc.outputStreams?.()
+  if (streams === undefined) throw new Error('the handle exposes no complete-output stream')
+  return streams
+}
+
+/** The concatenation of every spill file, in byte order. */
+function spillContent(paths: readonly string[]): string {
+  return paths.map(path => readFileSync(path, 'utf8')).join('')
+}
+
+/** 40 numbered lines of 9 bytes on each stream: 360 bytes, five spill files at a cap of 80. */
+const SPILLED_LINES = 'for i in $(seq 1 40); do printf "out-%04d\\n" $i; done'
+const numbered = (prefix: string): string => Array.from({ length: 40 }, (_, index) => `${prefix}-${String(index + 1).padStart(4, '0')}\n`).join('')
 
 
 describe('bashOutputDecoding (pure)', () => {
@@ -472,5 +535,173 @@ describe('process lifecycle ownership (the subprocess service, not the executor)
     await trapping.done
     expect(trapping.status).toBe('killed')
     expect(trapping.signal).toBe('SIGKILL')
+  })
+})
+
+describe('LocalBashExecutor live process observer and output cursors', () => {
+  it('resolve() carries onProcess verbatim and omits it when the request has none', async () => {
+    const { bash, ctx } = await setup()
+    const onProcess = (): void => {}
+    expect(bash.resolve({ command: 'true', onProcess }).onProcess).toBe(onProcess)
+    expect('onProcess' in bash.resolve({ command: 'true' })).toBe(false)
+    await ctx.fiber.dispose()
+  })
+
+  it('run() hands onProcess a live handle whose tapOutput, outputStreams, and kill work', async () => {
+    const { bash } = await setup({ timeoutMs: 60_000 })
+    let live: ShellProcess | undefined
+    // The observer runs right after the spawn, before run() awaits the process.
+    const pending = bash.run(bash.resolve({
+      command: 'echo first; sleep 60',
+      onProcess: (process) => { live = process },
+    }))
+    try {
+      const proc = live!
+      expect(proc.status).toBe('running')
+
+      await tapUntil(proc, 'first\n')
+      const streams = pagedStreams(proc)
+      expect(Object.keys(streams).sort()).toEqual(['stderr', 'stdout'])
+      expect(await streams.stdout!.readPage(0, 1_000)).toEqual({ text: 'first\n', nextOffsetBytes: 6, totalBytes: 6 })
+      expect(streams.stdout!.totalBytes()).toBe(6)
+      expect(await streams.stderr!.readPage(0, 1_000)).toEqual({ text: '', nextOffsetBytes: 0, totalBytes: 0 })
+
+      expect(proc.kill()).toBe(true)
+      const result = await pending
+      expect(result).toMatchObject({
+        exitCode: null,
+        signal: 'SIGTERM',
+        timedOut: false,
+        aborted: false,
+        stdout: { text: 'first\n', truncated: false },
+      })
+      expect(proc.status).toBe('killed')
+      await expect(proc.done).resolves.toBeUndefined()
+    } finally {
+      // A failed assertion must not leave the sleeping command behind.
+      live?.kill()
+      await pending.catch(() => {})
+    }
+  })
+
+  it('a throwing onProcess observer neither fails the run nor orphans the command', async () => {
+    const { bash, ctx } = await setup()
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    try {
+      // The run still awaits the command: its output was collected after the exit.
+      const result = await bash.run(bash.resolve({
+        command: 'echo survived',
+        onProcess: () => { throw new Error('observer exploded') },
+      }))
+      expect(result).toMatchObject({ exitCode: 0, signal: null, stdout: { text: 'survived\n' } })
+      expect(warn).toHaveBeenCalledOnce()
+      expect(String(warn.mock.calls[0]![0])).toContain('observer exploded')
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('exposes a complete-output stream only when the provider pages that stream', async () => {
+    const exposed = async (paging: { stdout: boolean; stderr: boolean }): Promise<string[] | undefined> => {
+      const ctx = new Context()
+      new PagingControlledRuntime(ctx, paging)
+      await ctx.plugin(LocalBashExecutor, { graceMs: 200 })
+      let live: ShellProcess | undefined
+      await ctx.shell.run(ctx.shell.resolve({ command: 'unused', onProcess: (process) => { live = process } }))
+      const streams = live!.outputStreams!()
+      await ctx.fiber.dispose()
+      return streams === undefined ? undefined : Object.keys(streams).sort()
+    }
+    expect(await exposed({ stdout: false, stderr: false })).toBeUndefined()
+    expect(await exposed({ stdout: true, stderr: false })).toEqual(['stdout'])
+    expect(await exposed({ stdout: false, stderr: true })).toEqual(['stderr'])
+  })
+
+  it('kill() through the foreground handle settles it as killed and ends the run with the signal outcome', async () => {
+    const ctx = new Context()
+    new PagingControlledRuntime(ctx, { stdout: true, stderr: true }, 'kill')
+    await ctx.plugin(LocalBashExecutor, { graceMs: 200 })
+    let live: ShellProcess | undefined
+    // The provider settles only on terminate(), so the run ends through the handle and nothing else.
+    const pending = ctx.shell.run(ctx.shell.resolve({ command: 'unused', onProcess: (process) => { live = process } }))
+    expect(live!.status).toBe('running')
+    expect(live!.kill()).toBe(true)
+    const result = await pending
+    expect(result).toMatchObject({ exitCode: null, signal: 'SIGKILL', timedOut: false, aborted: false })
+    expect(live!.status).toBe('killed')
+    expect(live!.signal).toBe('SIGKILL')
+    await ctx.fiber.dispose()
+  })
+
+  it('readOutput and tapOutput are independent cursors: interleaved reads each see every byte exactly once', async () => {
+    const { bash } = await setup()
+    const proc = await bash.start(bash.resolve({ command: 'for i in 1 2 3 4 5 6; do echo "line-$i"; sleep 0.05; done' }))
+    const model: string[] = []
+    const tap: string[] = []
+    while (proc.status === 'running') {
+      model.push(proc.readOutput().delta)
+      tap.push(proc.tapOutput!().delta)
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    model.push(proc.readOutput().delta)
+    tap.push(proc.tapOutput!().delta)
+
+    const expected = Array.from({ length: 6 }, (_, index) => `line-${index + 1}\n`).join('')
+    expect(model.join('')).toBe(expected)
+    expect(tap.join('')).toBe(expected)
+    // Both cursors are drained, and neither re-delivers.
+    expect(proc.readOutput().delta).toBe('')
+    expect(proc.tapOutput!().delta).toBe('')
+  })
+
+  it('tapOutput applies the same stdout/[stderr] merge and never consumes what readOutput read', async () => {
+    const { bash } = await setup()
+    const proc = await bash.start(bash.resolve({ command: 'echo out; echo err >&2' }))
+    await proc.done
+    expect(proc.readOutput().delta).toBe('out\n[stderr]\nerr\n')
+    expect(proc.readOutput().delta).toBe('')
+    expect(proc.tapOutput!().delta).toBe('out\n[stderr]\nerr\n')
+    expect(proc.tapOutput!().delta).toBe('')
+  })
+
+  it('delivers a spawn-failure note once to each cursor', async () => {
+    const { bash } = await setup()
+    const proc = await bash.start(bash.resolve({ command: 'true', workdir: '/nonexistent-dsh' }))
+    await expect(proc.done).resolves.toBeUndefined()
+    expect(proc.readOutput().delta).toContain('spawn failed:')
+    expect(proc.readOutput().delta).toBe('')
+    expect(proc.tapOutput!().delta).toContain('spawn failed:')
+    expect(proc.tapOutput!().delta).toBe('')
+  })
+
+  it('readOutput and tapOutput report every spill file of both streams', async () => {
+    const { bash } = await setup({ maxOutputBytes: 100, maxSpillBytes: 80 })
+    const proc = await bash.start(bash.resolve({
+      command: 'for i in $(seq 1 40); do printf "out-%04d\\n" $i; printf "err-%04d\\n" $i >&2; done',
+    }))
+    await proc.done
+
+    const read = proc.readOutput()
+    expect(read.lossy).toBe(true)
+    expect(read.stdoutSpillPath).toBe(read.stdoutSpillPaths![0])
+    expect(read.stderrSpillPath).toBe(read.stderrSpillPaths![0])
+    expect(read.stdoutSpillPaths).toHaveLength(5)
+    expect(read.stderrSpillPaths).toHaveLength(5)
+    expect(spillContent(read.stdoutSpillPaths!)).toBe(numbered('out'))
+    expect(spillContent(read.stderrSpillPaths!)).toBe(numbered('err'))
+
+    const tap = proc.tapOutput!()
+    expect(tap.stdoutSpillPaths).toEqual(read.stdoutSpillPaths)
+    expect(tap.stderrSpillPaths).toEqual(read.stderrSpillPaths)
+  })
+
+  it('a foreground result reports every spill file of a truncated stream', async () => {
+    const { bash } = await setup({ maxOutputBytes: 100, maxSpillBytes: 80 })
+    const result = await bash.run(bash.resolve({ command: SPILLED_LINES }))
+    expect(result.stdout.truncated).toBe(true)
+    expect(result.stdout.spillPath).toBe(result.stdout.spillPaths![0])
+    expect(result.stdout.spillPaths).toHaveLength(5)
+    expect(spillContent(result.stdout.spillPaths!)).toBe(numbered('out'))
+    expect(result.stderr).toEqual({ text: '', truncated: false })
   })
 })

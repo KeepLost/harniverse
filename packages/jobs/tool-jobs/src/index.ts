@@ -3,7 +3,9 @@
  * `ctx.jobs`. Loading the plugin attaches the controller required by
  * producers. It also delivers unreported completions to the owning agent:
  * injected into a busy owner's next step, or opening a turn on an idle one
- * under the default `wakeup` delivery, bounded per owner.
+ * under the default `wakeup` delivery, bounded per owner. A notice names the
+ * job id and its status line; `job_output` reads the output, waits for more,
+ * or extracts the complete output to a file.
  * @module @deepseek-ai/dsh-tool-jobs
  */
 
@@ -14,7 +16,7 @@ import { TextRetainer } from '@deepseek-ai/dsh-output-retention'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView, ToolDefinition, ToolExecution } from '@deepseek-ai/dsh-tools'
 import { JobId } from '@deepseek-ai/dsh-jobs'
-import type { JobSnapshot } from '@deepseek-ai/dsh-jobs'
+import type { JobRead, JobSnapshot } from '@deepseek-ai/dsh-jobs'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 
@@ -107,6 +109,44 @@ export function statusLine(snapshot: Pick<JobSnapshot, 'status' | 'detail'>): st
     : `[status: ${snapshot.status}]`
 }
 
+/** True for the three terminal job statuses. */
+function isTerminal(status: JobSnapshot['status']): boolean {
+  return status === 'completed' || status === 'killed' || status === 'failed'
+}
+
+/**
+ * Render an emitted-character count in 1024-based units.
+ * @param chars - output the job has emitted so far, in ring units.
+ * @returns `0 KB` below one KiB, then one decimal of the largest unit that fits.
+ */
+function formatEmitted(chars: number): string {
+  const kb = 1024
+  const mb = kb * 1024
+  if (chars < kb) return '0 KB'
+  if (chars < mb) return `${(chars / kb).toFixed(1)} KB`
+  if (chars < mb * 1024) return `${(chars / mb).toFixed(1)} MB`
+  return `${(chars / (mb * 1024)).toFixed(1)} GB`
+}
+
+/**
+ * The text of a read that returned no output: what the job is doing and
+ * which call would see more.
+ * @param read - the registry read: the job state at read time and, for a
+ *   stream job, how much it has emitted.
+ * @param waitedMs - the wait budget a `wait: true` read spent while the job
+ *   stayed live, or `undefined` for a non-blocking read.
+ * @returns the empty-read text for a live, timed-out, or settled job.
+ */
+function emptyReadText(read: JobRead, waitedMs: number | undefined): string {
+  const { snapshot, emittedChars } = read
+  if (isTerminal(snapshot.status)) return 'no unread output.'
+  if (waitedMs !== undefined) return `no new output within ${waitedMs}ms.`
+  const progress = emittedChars === undefined
+    ? ''
+    : ` (${Math.floor((Date.now() - snapshot.startedAt) / 1000)}s elapsed, ${formatEmitted(emittedChars)} so far)`
+  return `no new output since your last read${progress}; pass wait: true to block for more.`
+}
+
 const encoder = new TextEncoder()
 
 function retainTail(text: string, maxBytes: number): string {
@@ -144,27 +184,24 @@ function completionSummary(snapshot: JobSnapshot): string {
   return boundContextSummary(`${snapshot.kind} ${snapshot.label} ${statusLine(snapshot)}`)
 }
 
+/**
+ * Fit one completion notice to its producer's byte cap. The complete text
+ * names the job and its status line; under a cap the id and the terminal
+ * status outrank the producer detail, the truncation marker yields before
+ * either, and a budget too small for the id keeps the head of the notice.
+ * @param snapshot - the settled job.
+ * @returns the model-facing notice, within `outputLimitBytes` when the producer set one.
+ */
 function fitCompletionNotice(snapshot: JobSnapshot): string {
-  const prefix = `background job ${snapshot.id}`
-  const detail = ` (${snapshot.kind}: ${snapshot.label}) finished ${statusLine(snapshot)}`
-  const action = '\nDone; job_output.'
-  const complete = `${prefix}${detail}. Read its output with job_output.`
+  const finished = `background job ${snapshot.id} finished`
+  const complete = `${finished} ${statusLine(snapshot)}.`
   const maxBytes = snapshot.outputLimitBytes
   if (maxBytes === undefined || encoder.encode(complete).byteLength <= maxBytes) return complete
-  const omitted = '\n[notice truncated]'
-  const fixed = `${prefix}${omitted}${action}`
-  const fixedBytes = encoder.encode(fixed).byteLength
-  if (fixedBytes <= maxBytes) {
-    return fixedBytes === maxBytes
-      ? fixed
-      : `${prefix}${retainHead(detail, maxBytes - fixedBytes)}${omitted}${action}`
-  }
-  const compact = `${prefix}${action}`
-  const compactBytes = encoder.encode(compact).byteLength
-  if (compactBytes <= maxBytes) return compact
-  const actionBytes = encoder.encode(action).byteLength
-  if (actionBytes >= maxBytes) return retainTail(action, maxBytes)
-  return `${retainHead(prefix, maxBytes - actionBytes)}${action}`
+  const brief = `${finished} [status: ${snapshot.status}]`
+  const marked = `${brief}.\n[notice truncated]`
+  if (encoder.encode(marked).byteLength <= maxBytes) return marked
+  if (encoder.encode(`${brief}.`).byteLength <= maxBytes) return `${brief}.`
+  return retainHead(`${finished}.`, maxBytes)
 }
 
 function rawSingleText(content: readonly ContentBlock[]): string | undefined {
@@ -245,8 +282,7 @@ export function apply(ctx: Context, config: Config): void {
       // This definition owns and schema-validates the canonical value. Preserve
       // its output/status split only while policy left the default rendering intact.
       const value = result.value as unknown as { text: string; job: PublicJobSnapshot }
-      const body = value.text.length > 0 ? value.text : '(no new output)'
-      const content = body.endsWith('\n') ? body.slice(0, -1) : body
+      const content = value.text.endsWith('\n') ? value.text.slice(0, -1) : value.text
       const suffix = `\n${statusLine(value.job)}`
       if (rawSingleText(result.content) === `${content}${suffix}`) {
         return [{
@@ -266,7 +302,12 @@ export function apply(ctx: Context, config: Config): void {
   ctx.systemPrompt.section({
     name: 'tool:jobs',
     order: 106,
-    text: 'Track every background job id returned by bash, pwsh, or terminal_send. These ids are not subagent Session ids: never pass a subagent Session id to job_output, job_list, or job_kill. You are notified in-session when a job finishes — do not busy-poll or sleep on one; keep working on independent steps and do not duplicate a running job\'s work. Before giving a final answer, collect every still-relevant shell or terminal job with job_output (set wait: true only when you are genuinely blocked on it), and job_kill jobs that stopped mattering.',
+    text: 'Track every background job id returned by bash, pwsh, or terminal_send. These ids are not subagent Session ids: never pass a subagent Session id to job_output, job_list, or job_kill. '
+      + 'You are notified in-session when a job finishes; the notice names only the job id and its status — read the output with job_output. '
+      + 'Do not busy-poll or sleep on one; keep working on independent steps and do not duplicate a running job\'s work. '
+      + 'Before giving a final answer, collect every still-relevant shell or terminal job with job_output '
+      + '(set wait: true only when you are genuinely blocked on it; set extract: true when a delta was truncated or you need all of the output — '
+      + 'it writes the complete output to a file you read in pages), and job_kill jobs that stopped mattering.',
   })
 
   // Use the exact lifecycle owner; reusable ids could resolve to a replacement.
@@ -291,6 +332,7 @@ export function apply(ctx: Context, config: Config): void {
         plugin: 'tool-jobs',
         form: 'notice',
         summary: completionSummary(snapshot),
+        subject: { kind: 'job', id: snapshot.id },
       },
     })
     const spent = spentWakes.get(owner) ?? 0
@@ -313,6 +355,12 @@ export function apply(ctx: Context, config: Config): void {
       job_id: { type: 'string', required: true, description: 'Job id returned by bash, pwsh, terminal_send, or another job-producing tool; do not use a subagent Session id.' },
       wait: { type: 'boolean', description: 'Block until the job reaches a terminal status or the timeout expires. A timed-out wait returns [status: running] and leaves the job alive.' },
       timeout_ms: { type: 'number', description: `Max wait in milliseconds (only meaningful with wait: true). Defaults to ${waitDefault} ms; at most ${waitCap} ms, a higher value is capped.` },
+      extract: {
+        type: 'boolean' as const,
+        description: 'Write the job\'s complete output so far (stdout, then stderr) to a text file and return its path instead of a delta. '
+          + 'Progress-bar redraws collapse to their final line. The file is an ordinary text file you read in pages; '
+          + 'the job\'s read cursor is untouched, so this works on a running job and can be repeated.',
+      },
     },
     finalizeContent: finalizeTaskContent,
     output: {
@@ -322,22 +370,45 @@ export function apply(ctx: Context, config: Config): void {
         properties: {
           text: { type: 'string', required: true },
           job: { ...PUBLIC_TASK_SCHEMA, required: true },
+          extraction: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              path: { type: 'string', required: true },
+              bytes: { type: 'integer', required: true },
+              lines: { type: 'integer', required: true },
+            },
+          },
         },
       },
-      render: (_args, value) => {
-        const body = value.text.length > 0 ? value.text : '(no new output)'
-        const separator = body.endsWith('\n') ? '' : '\n'
-        return [{ type: 'text', text: `${body}${separator}${statusLine(value.job)}` }]
+      render: (_args, value) => [{
+        type: 'text',
+        text: `${value.text}${value.text.endsWith('\n') ? '' : '\n'}${statusLine(value.job)}`,
+      }],
+      presentationMeta: (_args, value) => {
+        const state = { status: value.job.status, ...value.job.detail !== undefined ? { detail: value.job.detail } : {} }
+        const { extraction } = value
+        return extraction === undefined
+          ? { kind: 'read', jobId: value.job.id, text: value.text, ...state }
+          : { kind: 'extract', jobId: value.job.id, path: extraction.path, bytes: extraction.bytes, lines: extraction.lines, ...state }
       },
     },
     async execute(args, exec) {
       const id = validateJobId(args.job_id)
-      if (args.wait === true) {
-        const timeout = Math.min(args.timeout_ms ?? waitDefault, waitCap)
-        await ctx.jobs.wait(id, timeout, exec.agent, exec.signal)
+      if (args.extract === true) {
+        const extraction = await ctx.jobs.extractOutput(id, exec.agent, exec.signal)
+        return {
+          text: `complete output extracted to ${extraction.path} (${extraction.lines} lines, ${extraction.bytes} bytes).`,
+          job: publicJob(ctx.jobs.get(id, exec.agent)),
+          extraction,
+        }
+      }
+      const waitedMs = args.wait === true ? Math.min(args.timeout_ms ?? waitDefault, waitCap) : undefined
+      if (waitedMs !== undefined) {
+        await ctx.jobs.wait(id, waitedMs, exec.agent, exec.signal)
       }
       const read = ctx.jobs.read(id, exec.agent)
-      return { text: read.text, job: publicJob(read.snapshot) }
+      return { text: read.text.length > 0 ? read.text : emptyReadText(read, waitedMs), job: publicJob(read.snapshot) }
     },
     presentCall: args => presentTaskCall(`Read output from background job ${args.job_id}`, 'read', args.job_id),
   }))
@@ -358,7 +429,8 @@ export function apply(ctx: Context, config: Config): void {
       }],
     },
     execute(_args, exec) {
-      const jobs = ctx.jobs.list(exec.agent)
+      // A foreground command's record belongs to the tool call that ran it.
+      const jobs = ctx.jobs.list(exec.agent).filter(snapshot => snapshot.foreground !== true)
       return Promise.resolve(jobs.map(publicJob))
     },
     presentCall: () => presentTaskCall('List background jobs', 'read'),

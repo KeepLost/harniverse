@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-/** ToolCallTree-owned root/subcall markers, selection projection, the program header, and the long-list fold. */
+/** ToolCallTree-owned root/subcall markers, selection projection, the program header, the long-list fold, and the fallback's wire face. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render } from '@testing-library/react'
-import type { ConversationSnapshot, ToolResultNode } from '@deepseek-ai/dsh-client-runtime/client'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import type { ConversationSnapshot, SessionId, ToolResultNode } from '@deepseek-ai/dsh-client-runtime/client'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import type { ToolCallOwnerProps, ToolTreeProps } from '../src/client/contract/slots.ts'
@@ -111,6 +111,32 @@ describe('ToolCallTree', () => {
     expect(wrapper.querySelector('[data-program-call]')).toBeNull()
     expect(wrapper.querySelector('[data-variant="bash"]')).not.toBeNull()
     expect(wrapper.querySelector('[data-subcalls] [data-chat-call-id="parent:code:1"] [data-variant="read"]')).not.toBeNull()
+  })
+
+  it('hands its wire face and session to the fallback row, whose artifact footer reads through them', async () => {
+    const reads: unknown[] = []
+    const api = {
+      artifacts: {
+        read: (payload: unknown): Promise<unknown> => {
+          reads.push(payload)
+          return Promise.resolve({ rpcId: 'r', result: { ok: true, value: { text: 'complete\n' } } })
+        },
+      },
+      jobs: {},
+    } as unknown as ToolTreeProps['api']
+    const block: ToolResultNode = {
+      ...root('c9', { name: 'fx-shell', argsRaw: '{"command":"ls"}' }),
+      callView: { card: 'terminal', title: 'ls' },
+      resultView: { card: 'terminal', output: 'a\n', exitCode: 0 },
+      artifact: { kind: 'full-result', locator: 'artifact:1', bytes: 12 },
+    }
+    const view = render(<ToolCallTree {...props(block)} api={api} sessionId={'s1' as SessionId} />)
+    // An unregistered terminal tool lands on the generic `others` fallback row.
+    fireEvent.click(view.container.querySelector('[data-variant="others"] [data-expandable]')!)
+    expect(view.getByText('完整结果已保留')).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: '查看完整' }))
+    expect((await screen.findByRole('dialog', { name: 'ls' })).textContent).toContain('complete')
+    expect(reads).toEqual([{ sessionId: 's1', locator: 'artifact:1' }])
   })
 
   it('closes a program row from its header and lists its rows again when reopened', () => {

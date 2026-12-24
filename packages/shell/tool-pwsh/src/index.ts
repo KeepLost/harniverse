@@ -35,9 +35,9 @@ import { ESCALATION_TARGETS, approveEscalation, normalizeRedundantEscalation, va
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import type { ShellBackendSelection, ShellExecutor, ShellRunResult, ShellTimeoutLimits } from '@deepseek-ai/dsh-shell'
 import { parseExitStatus } from '@deepseek-ai/dsh-shell'
-import { processJob } from './background.ts'
+import { processHooks, processJob } from './background.ts'
 import { runPromotableForeground } from './promotable.ts'
-import { renderPwshProcessRead, renderPwshResult } from './render.ts'
+import { renderPwshResult } from './render.ts'
 import type { RenderablePwshResult } from './render.ts'
 
 declare module '@deepseek-ai/dsh-jobs' {
@@ -91,8 +91,8 @@ interface PwshForegroundResult {
   timedOut: boolean
   aborted: boolean
   timeoutMs: number
-  stdout: { text: string; truncated: boolean; spillPath?: string }
-  stderr: { text: string; truncated: boolean; spillPath?: string }
+  stdout: { text: string; truncated: boolean; spillPath?: string; spillPaths?: string[] }
+  stderr: { text: string; truncated: boolean; spillPath?: string; spillPaths?: string[] }
   sandbox?: { mode: string; denied: boolean; enforcement?: string; runnerFailed?: boolean }
 }
 
@@ -265,6 +265,7 @@ function canonicalPwshResult(result: ShellRunResult): PwshForegroundResult {
     text: stream.text,
     truncated: stream.truncated,
     ...stream.spillPath !== undefined ? { spillPath: stream.spillPath } : {},
+    ...stream.spillPaths !== undefined ? { spillPaths: [...stream.spillPaths] } : {},
   })
   return {
     kind: 'foreground',
@@ -420,6 +421,7 @@ export function apply(ctx: Context, config: Config = {}): void {
                   text: { type: 'string', required: true },
                   truncated: { type: 'boolean', required: true },
                   spillPath: { type: 'string' },
+                  spillPaths: { type: 'array', items: { type: 'string' } },
                 },
               },
               stderr: {
@@ -430,6 +432,7 @@ export function apply(ctx: Context, config: Config = {}): void {
                   text: { type: 'string', required: true },
                   truncated: { type: 'boolean', required: true },
                   spillPath: { type: 'string' },
+                  spillPaths: { type: 'array', items: { type: 'string' } },
                 },
               },
               sandbox: {
@@ -505,7 +508,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           ...exec.agent ? { owner: exec.agent } : {},
           run: () => processJob(
             signal => ctx.shell.start(ctx.shell.resolve({ ...request, signal })),
-            proc => renderPwshProcessRead(proc.readOutput(), proc.sandbox, escalationModes),
+            process => processHooks(process, escalationModes),
           ),
         })
         return { kind: 'background' as const, jobId: id }

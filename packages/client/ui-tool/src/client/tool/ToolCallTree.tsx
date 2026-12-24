@@ -3,7 +3,7 @@ import { memo, useMemo, useState, type KeyboardEvent } from 'react'
 import type { ToolCallBlock } from '@deepseek-ai/dsh-client-runtime/client'
 import type { SentTextMask } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { DisclosureRow, IconEllipsisOutline16 } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { ToolCallOwnerProps, ToolTreeProps } from '../contract/slots.ts'
+import type { ToolCallOwnerProps, ToolTreeProps, ToolWireApi } from '../contract/slots.ts'
 import { ProgramCallRow } from './components/ProgramCallRow.tsx'
 import { classifyTool } from './models/tool-call-model.ts'
 import { GenericToolCard } from './toolviews/GenericToolCard.tsx'
@@ -22,9 +22,11 @@ function callName(node: ToolCallBlock): string {
 }
 
 /** Owner-currency shares every branch of the call tree threads down unchanged. */
-type BranchShares = Pick<ToolTreeProps, 'renderSlot' | 'openFile' | 'cwd' | 'inspectCall' | 'loadModelImage' | 't' | 'tTool'> & {
+type BranchShares = Pick<ToolTreeProps, 'renderSlot' | 'openFile' | 'cwd' | 'inspectCall' | 'loadModelImage' | 't' | 'tTool' | 'sessionId'> & {
   /** The conversation's display mask: every view draws its text through it. */
   maskText: SentTextMask
+  /** The connection's wire face: the fallback row's complete-result footer reads through it. */
+  api: ToolWireApi
 }
 
 /** What every branch of one call receives: the owner shares and the selection state. */
@@ -34,7 +36,7 @@ type BranchProps = BranchShares & Pick<ToolTreeProps, 'selectedCallId'> & {
 
 /** One atomic call dispatched through the Tool-owned keyed slot. */
 const ToolCallView = memo(function ToolCallView({
-  renderSlot, callId, toolName, block, openFile, cwd, inspectCall, loadModelImage, t, tTool, maskText, withoutSummary,
+  renderSlot, callId, toolName, block, openFile, cwd, inspectCall, loadModelImage, t, tTool, maskText, api, sessionId, withoutSummary,
 }: BranchShares & {
   callId: string
   toolName: string
@@ -57,7 +59,7 @@ const ToolCallView = memo(function ToolCallView({
   }), [callId, toolName, block, openFile, cwd, inspectCall, loadModelImage, tTool, maskText])
   return renderSlot('tool.call.toolview', owner, {
     entryKey: toolName,
-    fallback: <GenericToolCard {...owner} t={t} withoutSummary={withoutSummary} />,
+    fallback: <GenericToolCard {...owner} t={t} api={api} sessionId={sessionId} withoutSummary={withoutSummary} />,
   })
 })
 
@@ -167,7 +169,7 @@ const ToolCallBranch = memo(function ToolCallBranch(props: BranchProps) {
  * @returns the Tool call tree.
  */
 export function ToolCallTree({
-  renderSlot, node, selectedCallId, cwd, openFile, inspectCall, loadModelImage, t, tTool, useTextMask,
+  renderSlot, node, selectedCallId, cwd, openFile, inspectCall, loadModelImage, t, tTool, useTextMask, api, sessionId,
 }: ToolTreeProps) {
   const block = node.data.root
   const maskText = useTextMask(mask => mask)
@@ -183,6 +185,8 @@ export function ToolCallTree({
       t={t}
       tTool={tTool}
       maskText={maskText}
+      api={api}
+      sessionId={sessionId}
     />
   )
 }

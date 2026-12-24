@@ -936,3 +936,18 @@ export const IconArchiveOutline20 = ({ size = 20, className }: IconProps) => (
     <path d="M12.7962 12.5661V11.0832H7.20548V12.5661L12.7962 12.5661Z" fill="currentColor" />
   </svg>
 )
+
+/** ic_ds_command_prompt_outline_16 (hand-authored in the outline set's stroke style):
+ *  a `>` chevron over an underscore cursor — the command-prompt glyph. */
+export const IconCommandPrompt16 = ({ size = 16, className }: IconProps) => (
+  <svg width={size} height={size} className={className} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      d="M3 4.5L7 8L3 11.5"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <path d="M8.5 11.5H13" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+  </svg>
+)

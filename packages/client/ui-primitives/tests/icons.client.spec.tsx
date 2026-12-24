@@ -3,7 +3,7 @@ import { cleanup, render } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as primitives from '@deepseek-ai/dsh-client-ui-primitives'
 import {
-  IconApiOutline14, IconArchiveOutline20, IconFolderClose16, IconGoalOutline16, IconSendOutline16,
+  IconApiOutline14, IconArchiveOutline20, IconCommandPrompt16, IconFolderClose16, IconGoalOutline16, IconSendOutline16,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 
 afterEach(cleanup)
@@ -16,8 +16,28 @@ const icons = Object.fromEntries(
 const iconNames = Object.keys(icons)
 
 describe('ic_ds_ icon set', () => {
-  it('exports the full icon set (46 deepsuite + 20 figma extracts + eight product glyphs outside those sets)', () => {
-    expect(iconNames.length).toBe(75)
+  it('exports the full icon set (46 deepsuite + 20 figma extracts + nine product glyphs outside those sets)', () => {
+    expect(iconNames.length).toBe(76)
+  })
+
+  it('names the command-prompt glyph exactly as its importers do', () => {
+    expect(iconNames).toContain('IconCommandPrompt16')
+  })
+
+  it('draws the command-prompt glyph as a stroke outline at the 16px box', () => {
+    const { container } = render(<IconCommandPrompt16 />)
+    const svg = container.querySelector('svg')!
+    expect(svg.getAttribute('width')).toBe('16')
+    expect(svg.getAttribute('viewBox')).toBe('0 0 16 16')
+    const strokes = [...svg.querySelectorAll('path')].map(path => [
+      path.getAttribute('stroke'),
+      path.getAttribute('stroke-width'),
+      path.getAttribute('fill'),
+    ])
+    expect(strokes).toEqual([
+      ['currentColor', '1.3', null],
+      ['currentColor', '1.3', null],
+    ])
   })
 
   it.each(iconNames)('%s renders an svg with currentColor fills and no hardcoded palette', (name) => {

@@ -46,6 +46,15 @@ export interface ILayout {
   setCenterView(id: string, request?: string): void
   /** Return to the conversation in the center column. */
   clearCenterView(): void
+  /** Pin the background-jobs panel into its column, or unpin it back to the header popover. */
+  toggleJobsPinned(): void
+  /**
+   * Set the pinned jobs column's width.
+   * @param px - requested width in px, clamped to the column's range.
+   */
+  setJobsWidth(px: number): void
+  /** Restore the pinned jobs column's default width. */
+  resetJobsWidth(): void
 }
 
 /** Cross-plugin panel-action face (ctx.layout). */
@@ -113,6 +122,24 @@ export class LayoutController implements ILayout {
   /** Return to the conversation in the center column. */
   clearCenterView(): void {
     this.#require().setCenterView(undefined)
+  }
+
+  /** Pin the background-jobs panel into its column, or unpin it back to the header popover. */
+  toggleJobsPinned(): void {
+    this.#require().toggleJobsPinned()
+  }
+
+  /**
+   * Set the pinned jobs column's width.
+   * @param px - requested width in px, clamped to the column's range.
+   */
+  setJobsWidth(px: number): void {
+    this.#require().setJobsWidth(px)
+  }
+
+  /** Restore the pinned jobs column's default width. */
+  resetJobsWidth(): void {
+    this.#require().resetJobsWidth()
   }
 
   #require(): PanelActions {

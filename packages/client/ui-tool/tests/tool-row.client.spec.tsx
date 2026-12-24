@@ -319,6 +319,21 @@ describe('ToolRow', () => {
     expect(view.getByText(/"a": 1/)).toBeTruthy()
   })
 
+  it('Enter and Space on the path link stay the link\'s own: the row does not toggle', () => {
+    const open = vi.fn()
+    const view = render(
+      <ToolRow {...rowProps} variant="read" title="Read" summary="src/a.ts" filePath="src/a.ts" onOpenFile={open} />,
+    )
+    const row = view.getByRole('button', { name: /Read/ })
+    const link = view.getByText('src/a.ts')
+    fireEvent.keyDown(link, { key: 'Enter' })
+    fireEvent.keyDown(link, { key: ' ' })
+    expect(row.getAttribute('aria-expanded')).toBe('false')
+    // Any other key on the link is none of the row's business either.
+    fireEvent.keyDown(link, { key: 'Tab' })
+    expect(row.getAttribute('aria-expanded')).toBe('false')
+  })
+
   it('a file path without onOpenFile renders a plain summary on an expandable row', () => {
     const view = render(
       <ToolRow {...rowProps} variant="write" title="Write" summary="作文.md" filePath="作文.md" />,

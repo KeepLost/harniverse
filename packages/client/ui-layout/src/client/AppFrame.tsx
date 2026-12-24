@@ -1,24 +1,27 @@
 /**
- * Three-column shell frame, registered into the built-in 'root' slot (the web
- * shell renders only 'root'). Owns the grid tracks (sidebar | center |
+ * Four-column shell frame, registered into the built-in 'root' slot (the web
+ * shell renders only 'root'). Owns the grid tracks (sidebar | center | jobs |
  * details), the drag handles (pointer capture + rAF throttle), the concession
  * chain (columns.ts), and the child-slot render decisions: the sidebar slot
  * renders HERE with live parameters from the concession solve, and the
  * session-aware occupants render in fixed column positions; strict entries
  * gate themselves on current-session availability while session-maybe
- * entries retain identity. The `shell.backdrop` layer renders as the frame's
- * first child, only while a contributor occupies that slot. Pure component:
- * everything arrives through the framework shares — zero cordis or framework
- * imports, zero self-made hooks.
+ * entries retain identity. A pinned background-jobs panel docks as the
+ * column between the center column and the right region; without a track it
+ * overlays the conversation column or, narrower, covers the frame as a modal
+ * page. The `shell.backdrop` layer renders as the frame's first child, only
+ * while a contributor occupies that slot. Pure component: everything arrives
+ * through the framework shares — zero cordis or framework imports, zero
+ * self-made hooks.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { IconPanelLeftOutline16 } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconPanelLeftOutline16, isBehindModal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { HostObservable, InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
 import {
-  clampWidth, computeColumns, DETAILS_DRAWER_BREAKPOINT, DETAILS_MAX, DETAILS_MIN,
-  SIDEBAR_COLLAPSED, SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN, viewportForm, WORKBENCH_CENTER_MIN,
-  WORKBENCH_DRAWER_BREAKPOINT, WORKBENCH_MAX, WORKBENCH_MIN,
+  clampWidth, computeFrameColumns, DETAILS_DRAWER_BREAKPOINT, DETAILS_MAX, DETAILS_MIN,
+  JOBS_MAX, JOBS_MIN, SIDEBAR_COLLAPSED, SIDEBAR_DEFAULT, SIDEBAR_MAX,
+  SIDEBAR_MIN, viewportForm, WORKBENCH_CENTER_MIN, WORKBENCH_DRAWER_BREAKPOINT, WORKBENCH_MAX, WORKBENCH_MIN,
 } from './columns.ts'
 import {
   PROVISIONAL_RIGHT_ACCOUNT_PREFIX, rightPreferenceFor, UNGROUPED_RIGHT_ACCOUNT, workbenchWidthFor,
@@ -37,12 +40,15 @@ export type AppFrameInjected = {
 /** Full composed props: runtime share + child-slot render share + store share + inject face + locale. */
 export type AppFrameProps =
   & PropsRuntime<'root'>
-  & PropsRenderSlots<'sidebar' | 'conversation' | 'center.view' | 'details' | 'workbench' | 'shell.overlay' | 'shell.backdrop'>
+  & PropsRenderSlots<'sidebar' | 'conversation' | 'center.view' | 'details' | 'workbench' | 'jobs' | 'shell.overlay' | 'shell.backdrop'>
   & PropsStore<ReturnType<typeof createLayoutStore>>
   & InjectFace<AppFrameInjected>
   & PropsLocale<'layout'>
 
 const FOCUSABLE_SELECTOR = 'iframe, button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+/** Conversation width the jobs overlay always leaves visible to its left. */
+const JOBS_OVERLAY_REVEAL = 48
 
 function visibleFocusableDescendants(root: HTMLElement): HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)].filter((element) => {
@@ -80,8 +86,23 @@ function FrameRegion(props: { children?: ReactNode; className: string | undefine
   )
 }
 
-/** Details column grid item; width 0 keeps the subtree mounted (never unmount on close). */
-function DetailsColumn(props: { children?: ReactNode; drawer: boolean; blocked: boolean; label: string; onDismiss: () => void }) {
+/**
+ * One column that can cover the frame as a modal drawer: the right region,
+ * and the pinned jobs panel as a page. While `drawer` the column is a
+ * labelled `aria-modal` dialog — focus moves in on entry and is restored on
+ * exit, Tab stays inside, and Escape calls `onDismiss`. `drawerFlag` names the
+ * attribute the column carries while covering, which keys its covering CSS.
+ * Width 0 keeps a column's subtree mounted (never unmount on close).
+ */
+function DrawerColumn(props: {
+  className: string | undefined
+  drawerFlag?: string
+  drawer: boolean
+  blocked: boolean
+  label: string
+  onDismiss: () => void
+  children?: ReactNode
+}) {
   const ref = useRef<HTMLDivElement | null>(null)
   const restoreFocus = useRef<HTMLElement | null>(null)
   useLayoutEffect(() => { ref.current?.toggleAttribute('inert', props.blocked) }, [props.blocked])
@@ -99,6 +120,9 @@ function DetailsColumn(props: { children?: ReactNode; drawer: boolean; blocked: 
     }
     const onDocumentKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return
+      // A modal opened from inside the drawer (a viewer, a dialog) sits above
+      // it and owns this Escape; the drawer keeps the next one.
+      if (isBehindModal(panel)) return
       event.preventDefault()
       props.onDismiss()
     }
@@ -135,8 +159,8 @@ function DetailsColumn(props: { children?: ReactNode; drawer: boolean; blocked: 
   return (
     <div
       ref={ref}
-      className={css.detailsCol}
-      data-right-drawer={props.drawer || undefined}
+      className={props.className}
+      {...(props.drawerFlag === undefined ? {} : { [props.drawerFlag]: props.drawer || undefined })}
       role={props.drawer ? 'dialog' : undefined}
       aria-modal={props.drawer || undefined}
       aria-label={props.drawer ? props.label : undefined}
@@ -148,11 +172,28 @@ function DetailsColumn(props: { children?: ReactNode; drawer: boolean; blocked: 
 }
 
 /**
+ * One of the frame's fixed grid columns. Every column renders
+ * unconditionally with the frame, so a missing one is a frame defect rather
+ * than a state to tolerate.
+ * @param frame - the frame element.
+ * @param className - the column's module class.
+ * @returns the column element.
+ */
+function frameColumn(frame: HTMLElement, className: string | undefined): HTMLElement {
+  const column = frame.querySelector<HTMLElement>(`.${className}`)
+  /* v8 ignore next -- the sidebar, jobs, and details columns render unconditionally with the frame. */
+  if (column === null) throw new Error(`AppFrame: missing column .${className}`)
+  return column
+}
+
+/**
  * One drag handle: pointer capture, rAF-throttled dx reports against the drag-start origin.
- * `side` keys the hover-reveal CSS to the owning column.
+ * `side` keys the hover-reveal CSS to the owning column and the arrow-key
+ * orientation: the sidebar's right edge widens toward the left, every other
+ * column's left edge widens the same way.
  */
 function DragHandle(props: {
-  side: 'sidebar' | 'details'
+  side: 'sidebar' | 'details' | 'jobs'
   left: number
   value: number
   min: number
@@ -228,7 +269,7 @@ function DragHandle(props: {
   )
 }
 
-/** The three-column frame (see module doc). */
+/** The four-column frame (see module doc). */
 export function AppFrame({
   useStore,
   useSessions,
@@ -317,8 +358,9 @@ export function AppFrame({
     const el = frameRef.current
     /* v8 ignore next -- the ref is always attached by effect time: the frame div renders unconditionally. */
     if (el === null) return
-    const sidebar = el.querySelector<HTMLElement>(`.${css.sidebarCol}`)
-    const details = el.querySelector<HTMLElement>(`.${css.detailsCol}`)
+    const sidebar = frameColumn(el, css.sidebarCol)
+    const jobs = frameColumn(el, css.jobsCol)
+    const details = frameColumn(el, css.detailsCol)
     let raf: number | null = null
     const observer = new ResizeObserver(() => {
       raf ??= requestAnimationFrame(() => {
@@ -326,18 +368,21 @@ export function AppFrame({
         const width = el.getBoundingClientRect().width
         if (width > 0) setViewport(width)
         const frameBox = el.getBoundingClientRect()
-        const sidebarWidth = sidebar?.getBoundingClientRect().width
-        const detailsLeft = details?.getBoundingClientRect().left
-        if (sidebarWidth !== undefined) el.style.setProperty('--dsh-frame-sidebar-width', `${String(sidebarWidth)}px`)
-        if (detailsLeft !== undefined) {
-          const rightWidth = el.hasAttribute('data-right-drawer') ? 0 : Math.max(0, frameBox.right - detailsLeft)
-          el.style.setProperty('--dsh-frame-right-width', `${String(rightWidth)}px`)
-        }
+        // The jobs column renders at its docked track, its overlay width, or
+        // the frame's width as a page: the measured element covers all three.
+        // A right drawer covers the frame, so its region reports no width.
+        const sidebarWidth = sidebar.getBoundingClientRect().width
+        const jobsWidth = jobs.getBoundingClientRect().width
+        const rightWidth = el.hasAttribute('data-right-drawer') ? 0 : Math.max(0, frameBox.right - details.getBoundingClientRect().left)
+        el.style.setProperty('--dsh-frame-sidebar-width', `${String(sidebarWidth)}px`)
+        el.style.setProperty('--dsh-frame-jobs-width', `${String(jobsWidth)}px`)
+        el.style.setProperty('--dsh-frame-right-width', `${String(rightWidth)}px`)
       })
     })
     observer.observe(el)
-    if (sidebar !== null) observer.observe(sidebar)
-    if (details !== null) observer.observe(details)
+    observer.observe(sidebar)
+    observer.observe(jobs)
+    observer.observe(details)
     return () => {
       observer.disconnect()
       if (raf !== null) cancelAnimationFrame(raf)
@@ -377,24 +422,55 @@ export function AppFrame({
   const sidebarDrawerWidth = clampWidth(viewport - SIDEBAR_COLLAPSED, SIDEBAR_MIN, SIDEBAR_MAX)
   const right = rightPreferenceFor(panels, rightAccount)
   const rightOpen = detailsSession !== undefined && right.open
+  // Pinning is the active account's jobs preference, and lasts only while a
+  // Session is current. Unpinned, the jobs panel passes 0 and the solve is
+  // exactly the three-column chain.
+  const jobsPinned = detailsSession !== undefined && right.jobs.pinned
+  const preferredJobsWidth = jobsPinned ? right.jobs.width : 0
   const rightLimits = right.mode === 'workbench'
     ? { centerMin: WORKBENCH_CENTER_MIN, rightMin: WORKBENCH_MIN, rightMax: WORKBENCH_MAX }
     : { centerMin: 640, rightMin: DETAILS_MIN, rightMax: DETAILS_MAX }
   const preferredRightWidth = rightOpen
     ? (right.mode === 'workbench' ? workbenchWidthFor(right) : right.widths.details)
     : 0
-  const dockedCols = computeColumns(viewport, sidebarPreference, preferredRightWidth, rightLimits)
+  const dockedCols = computeFrameColumns(viewport, sidebarPreference, preferredRightWidth, preferredJobsWidth, rightLimits)
+  // A region the pinned jobs column squeezed out at a width that would
+  // otherwise dock it hides instead of becoming the modal drawer: pinning a
+  // column must not pop a drawer over the frame, and widening the window
+  // brings the region back on its own. Below the breakpoint the drawer stays
+  // the way to reach it, as without the jobs column.
+  const jobsDocked = dockedCols.jobsPlacement === 'column'
   const rightDrawer = rightOpen && (
     viewport < (right.mode === 'workbench' ? WORKBENCH_DRAWER_BREAKPOINT : DETAILS_DRAWER_BREAKPOINT)
-    || dockedCols.details === 0
+    || (dockedCols.details === 0 && !jobsDocked)
   )
-  const cols = rightDrawer ? computeColumns(viewport, sidebarPreference, 0, rightLimits) : dockedCols
+  const rightHidden = rightOpen && !rightDrawer && dockedCols.details === 0
+  // A right drawer covers the frame, so its preference must not also cost
+  // the jobs column a track: re-solve as if the region were closed.
+  const cols = rightDrawer
+    ? computeFrameColumns(viewport, sidebarPreference, 0, preferredJobsWidth, rightLimits)
+    : dockedCols
   // The workbench lays its body out by the width it renders at: the drawer
   // covers the whole frame, a docked column is its solved track.
   const workbenchWidth = rightDrawer ? viewport : cols.details
   // Phone form: the sidebar never holds a track (collapsed hides it outright,
   // expanded overlays), so the grid dedicates the frame to the center column.
   const sidebarTrack = form === 'phone' ? 0 : cols.sidebar
+  // The jobs panel is docked while it holds a track; without one it overlays
+  // the conversation column or, below JOBS_OVERLAY_BREAKPOINT, covers the
+  // frame as a page. It renders at the docked track, at its preference over
+  // the conversation column minus a reveal (never under JOBS_MIN), or at the
+  // frame's width — and at 0 while closed.
+  const jobsMode = cols.jobsPlacement === 'none' ? 'closed' : cols.jobsPlacement
+  const jobsWidth = jobsMode === 'page' ? viewport
+    : jobsMode === 'overlay'
+      ? clampWidth(preferredJobsWidth, JOBS_MIN, Math.max(JOBS_MIN, cols.center - JOBS_OVERLAY_REVEAL))
+      : cols.jobs
+  const jobsTrack = jobsMode === 'column' ? cols.jobs : 0
+  // The page is the frame's modal layer. An open right drawer outranks it
+  // (that drawer already covered the docked column); under it the page is an
+  // inert layer, not a second dialog.
+  const jobsDrawer = jobsMode === 'page' && !rightDrawer
   const colsRef = useRef(cols)
   colsRef.current = cols
 
@@ -403,20 +479,25 @@ export function AppFrame({
   // it stays frozen for the whole gesture so dx deltas do not compound.
   const sidebarBase = useRef(0)
   const detailsBase = useRef(0)
+  const jobsBase = useRef(0)
   // Track-level transitions pause for the whole gesture: eased tracks would
   // detach the column edge from the pointer (AppFrame.module.css).
   const [dragging, setDragging] = useState(false)
   const onDragEnd = useCallback(() => { setDragging(false) }, [])
   const onSidebarStart = useCallback(() => { sidebarBase.current = colsRef.current.sidebar; setDragging(true) }, [])
   const onDetailsStart = useCallback(() => { detailsBase.current = colsRef.current.details; setDragging(true) }, [])
-  // A docked right occupant's needs cap the sidebar drag: the pointer and
-  // keyboard paths stop at the widest sidebar that still fits the center floor
-  // and the right minimum, so a drag never flips the frame into the drawer
-  // form (a window narrower than the breakpoint still does). The solver keeps
-  // a docked sidebar at or under this cap by construction, so the drag only
-  // ever meets it from below.
-  const sidebarMax = rightOpen && !rightDrawer
-    ? clampWidth(viewport - rightLimits.centerMin - rightLimits.rightMin, SIDEBAR_MIN, SIDEBAR_MAX)
+  const onJobsStart = useCallback(() => { jobsBase.current = colsRef.current.jobs; setDragging(true) }, [])
+  // A docked right occupant's and the jobs column's needs cap the sidebar
+  // drag: the pointer and keyboard paths stop at the widest sidebar that
+  // still fits the center floor, the right minimum while the region is
+  // docked, and the jobs track, so a drag never flips the frame into the
+  // drawer form (a window narrower than the breakpoint still does). The
+  // solver keeps a docked sidebar at or under this cap by construction, so
+  // the drag only ever meets it from below.
+  const rightVisible = rightOpen && !rightHidden
+  const rightDocked = rightVisible && !rightDrawer
+  const sidebarMax = rightDocked || jobsTrack > 0
+    ? clampWidth(viewport - rightLimits.centerMin - (rightDocked ? rightLimits.rightMin : 0) - jobsTrack, SIDEBAR_MIN, SIDEBAR_MAX)
     : SIDEBAR_MAX
   const sidebarMaxRef = useRef(SIDEBAR_MAX)
   sidebarMaxRef.current = sidebarMax
@@ -429,6 +510,14 @@ export function AppFrame({
   const onDetailsReset = useCallback(() => {
     actions.resetRightWidth(right.mode)
   }, [actions, right.mode])
+  // The jobs handle sits on the column's left edge: like the details one, a
+  // leftward drag (negative dx) widens the column.
+  const onJobsDrag = useCallback((dx: number) => {
+    actions.setJobsWidth(jobsBase.current - dx)
+  }, [actions])
+  const onJobsReset = useCallback(() => {
+    actions.resetJobsWidth()
+  }, [actions])
   const closeRight = useCallback(() => {
     if (right.mode === 'workbench') actions.closeWorkbench()
     else actions.closeDetails()
@@ -459,12 +548,13 @@ export function AppFrame({
       ref={frameRef}
       className={css.frame}
       style={{
-        gridTemplateColumns: `${sidebarTrack}px minmax(0, 1fr) ${cols.details}px`,
+        gridTemplateColumns: `${sidebarTrack}px minmax(0, 1fr) ${jobsTrack}px ${cols.details}px`,
         // Initial target widths, published for surfaces outside the columns
         // (the shell.overlay layer spans the whole frame and has no other way
         // to learn where a column's edge sits). The observer above refines
         // them to the animated used widths after layout.
         '--dsh-frame-sidebar-width': `${String(sidebarTrack)}px`,
+        '--dsh-frame-jobs-width': `${String(jobsWidth)}px`,
         '--dsh-frame-right-width': `${String(cols.details)}px`,
         // Overlay width for the phone sidebar drawer; the CSS rule keyed on
         // data-sidebar-drawer reads it, so the column's presentation stays in
@@ -476,6 +566,7 @@ export function AppFrame({
       data-sidebar-drawer={sidebarDrawer || undefined}
       data-sidebar-collapsed={sidebarCollapsed || undefined}
       data-details-collapsed={cols.details === 0 || undefined}
+      data-jobs-mode={jobsMode}
       data-right-mode={right.mode}
       data-right-drawer={rightDrawer || undefined}
       data-dragging={dragging || undefined}
@@ -489,7 +580,7 @@ export function AppFrame({
           {renderSlot('shell.backdrop', {})}
         </div>
       )}
-      <FrameRegion className={css.sidebarCol} blocked={(rightDrawer || sidebarHidden) && !sidebarDrawer}>
+      <FrameRegion className={css.sidebarCol} blocked={(rightDrawer || jobsDrawer || sidebarHidden) && !sidebarDrawer}>
         {/* Render-site slot call with live concession output: a closed
             sidebar keeps the mounted slot at the compact-rail width, and the
             component sees its rendered state as owner params decided here
@@ -532,19 +623,20 @@ export function AppFrame({
         />
       )}
       <>
-        {/* Both column occupants stay at fixed tree positions from first
-            paint — no loading gate: a bare status line reads worse than the
-            shell's own pending rendering. The conversation
-            is session-maybe; the strict details entry naturally renders
-            empty while no session is current. */}
-        <FrameRegion className={css.centerCol} blocked={sidebarDrawer}>
-          {/* The conversation keeps its mounted identity under a center view;
-              inert removes it from the tab and a11y trees while covered. */}
-          <FrameRegion className={css.centerConversation} blocked={rightDrawer || centerView !== undefined}>
+        {/* The column occupants stay at fixed tree positions from first paint
+            — no loading gate: a bare status line reads worse than the shell's
+            own pending rendering. The conversation is session-maybe; the
+            strict details entry naturally renders empty while no session is
+            current, and the jobs entry mounts only while one is. */}
+        <FrameRegion className={css.centerCol} blocked={sidebarDrawer || jobsDrawer}>
+          {/* The conversation keeps its mounted identity under a center view
+              or the jobs page; inert removes it from the tab and a11y trees
+              while covered. A jobs overlay covers it visually only. */}
+          <FrameRegion className={css.centerConversation} blocked={rightDrawer || centerView !== undefined || jobsDrawer}>
             {renderSlot('conversation', {})}
           </FrameRegion>
           {centerView !== undefined && (
-            <FrameRegion className={css.centerViewLayer} blocked={rightDrawer}>
+            <FrameRegion className={css.centerViewLayer} blocked={rightDrawer || jobsDrawer}>
               {renderSlot(
                 'center.view',
                 {
@@ -556,15 +648,34 @@ export function AppFrame({
             </FrameRegion>
           )}
         </FrameRegion>
-        <DetailsColumn
+        {/* The pinned background-jobs column, between the conversation and
+            the right region: its track is 0 unless it is docked, and the
+            sheet turns the same element into the overlay or the page. */}
+        <DrawerColumn
+          className={css.jobsCol}
+          drawer={jobsDrawer}
+          blocked={jobsMode === 'closed' || rightDrawer || sidebarDrawer}
+          label={t('drawer.jobs')}
+          onDismiss={actions.toggleJobsPinned}
+        >
+          {/* 'jobs' is strict-session: it renders inside the scope area, only
+              while a Session is current — unpinned too, with the closed
+              placement, so the occupant can publish its pinned fact. */}
+          {detailsSession !== undefined && (
+            <SessionProvider>{renderSlot('jobs', { mode: jobsMode, width: jobsWidth })}</SessionProvider>
+          )}
+        </DrawerColumn>
+        <DrawerColumn
+          className={css.detailsCol}
+          drawerFlag="data-right-drawer"
           drawer={rightDrawer}
-          blocked={!rightOpen || sidebarDrawer}
+          blocked={!rightOpen || rightHidden || sidebarDrawer}
           label={t(right.mode === 'workbench' ? 'drawer.workbench' : 'drawer.details')}
           onDismiss={closeRight}
         >
           {right.mode === 'workbench'
             ? renderSlot('workbench', {
-              open: rightOpen,
+              open: rightVisible,
               width: workbenchWidth,
               drawer: rightDrawer,
               section: workbenchSection,
@@ -574,17 +685,20 @@ export function AppFrame({
             // 'details' is strict-session: it renders inside the scope area,
             // so an absent selection yields an empty drawer instead of a throw.
             : <SessionProvider>{renderSlot('details', {})}</SessionProvider>}
-        </DetailsColumn>
+        </DrawerColumn>
       </>
-      <FrameRegion className={css.overlayLayer} blocked={rightDrawer || sidebarDrawer} overlay>
+      <FrameRegion className={css.overlayLayer} blocked={rightDrawer || sidebarDrawer || jobsDrawer} overlay>
         {renderSlot('shell.overlay', {
           rightMode: right.mode,
-          rightOpen,
+          rightOpen: rightVisible,
           rightDrawer,
         })}
       </FrameRegion>
       {/* The collapsed rail is fixed-width: no resize handle while closed. */}
-      {!rightDrawer && !sidebarCollapsed && !sidebarDrawer && <DragHandle side="sidebar" left={cols.sidebar} value={cols.sidebar} min={SIDEBAR_MIN} label={t('resize.sidebar')} onSet={actions.setSidebar} onStart={onSidebarStart} onDrag={onSidebarDrag} onEnd={onDragEnd} max={sidebarMax} />}
+      {!rightDrawer && !jobsDrawer && !sidebarCollapsed && !sidebarDrawer && <DragHandle side="sidebar" left={cols.sidebar} value={cols.sidebar} min={SIDEBAR_MIN} label={t('resize.sidebar')} onSet={actions.setSidebar} onStart={onSidebarStart} onDrag={onSidebarDrag} onEnd={onDragEnd} max={sidebarMax} />}
+      {/* The jobs column keeps its left-edge handle only while it is docked
+          and no drawer covers it; an overlay or a page has no edge to drag. */}
+      {jobsMode === 'column' && !rightDrawer && !sidebarDrawer && <DragHandle side="jobs" left={viewport - cols.details - cols.jobs} value={cols.jobs} min={JOBS_MIN} max={JOBS_MAX} label={t('resize.jobs')} onSet={actions.setJobsWidth} onStart={onJobsStart} onDrag={onJobsDrag} onEnd={onDragEnd} onReset={onJobsReset} />}
       {cols.details > 0 && !rightDrawer && <DragHandle side="details" left={viewport - cols.details} value={cols.details} min={rightLimits.rightMin} max={rightLimits.rightMax} label={t('resize.right')} onSet={(value) => { actions.setRightWidth(right.mode, value) }} onStart={onDetailsStart} onDrag={onDetailsDrag} onEnd={onDragEnd} onReset={onDetailsReset} />}
     </div>
   )

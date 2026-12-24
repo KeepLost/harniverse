@@ -3,11 +3,12 @@
  * baseline is sent only for a session that has tasks, every registry change
  * pushes that owner's whole set, an unowned change fans out to every
  * subscribed session, the projection drops the three internal snapshot
- * fields, a composition without `ctx.jobs` emits nothing, and listing never
- * resumes a cold session.
+ * fields while carrying a record's foreground marker, tool call, working
+ * directory, exit code, and signal, a composition without `ctx.jobs` emits
+ * nothing, and listing never resumes a cold session.
  */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { Inbox } from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -15,9 +16,11 @@ import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import type { Session } from '@deepseek-ai/dsh-session'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
-import type { JobOutcome } from '@deepseek-ai/dsh-jobs'
+import { JobId } from '@deepseek-ai/dsh-jobs'
+import type { JobOutcome, JobSnapshot } from '@deepseek-ai/dsh-jobs'
 import type { MuxFrame, RpcRequest } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { RpcId } from '@deepseek-ai/dsh-host-apiproxy/api/rpc'
+import { muxFrameSchema } from '@deepseek-ai/dsh-host-apiproxy/api/events.schema'
 import { createApiProxy } from '@deepseek-ai/dsh-host-apiproxy'
 
 type JobFrame = Extract<MuxFrame, { type: 'session/jobs' }>
@@ -214,6 +217,52 @@ describe('session/jobs change pushes', () => {
     await collected
     expect(loaded).toBe(false)
     expect(ctx.agents.get(coldId)).toBeUndefined()
+  })
+})
+
+describe('session/jobs record fields', () => {
+  it('carries a record\'s foreground marker, tool call, cwd, exit code, and signal, and omits the ones it lacks', async () => {
+    const { ctx, session, agent } = await harness(true)
+    // The registry owns these record fields: the gateway only projects them,
+    // so the records are programmed the way a producer's start and settlement
+    // shape them. `null` is a recorded value (an exit without a signal, a
+    // signal without an exit code), not an absent one.
+    const record = (id: JobId, over: Partial<JobSnapshot>): JobSnapshot => ({
+      id, kind: 'bash', label: `job ${id}`, status: 'running', startedAt: 11, reported: false, ...over,
+    })
+    vi.spyOn(ctx.jobs, 'list').mockReturnValue([
+      record(JobId('bash-1'), {
+        status: 'completed', finishedAt: 20, foreground: true, toolCall: { callId: 'call-7' }, cwd: '/work',
+        exitCode: 0, signal: null,
+      }),
+      record(JobId('bash-2'), { status: 'killed', finishedAt: 22, detail: 'signal: SIGTERM', exitCode: null, signal: 'SIGTERM' }),
+      record(JobId('bash-3'), {}),
+    ])
+    const proxy = api(ctx)
+    const abort = new AbortController()
+    const stream = proxy.events.mux({ rpcId: RpcId('t-tasks-record-fields'), payload: {} }, abort.signal)
+    const collected = collect(stream, 2, abort)
+    const started = ctx.jobs.start({ ...producer('pnpm run build').spec, owner: agent })
+
+    const [baseline, pushed] = await collected
+    expect(baseline?.sessionId).toBe(session.id)
+    // The subscription baseline and the registry-commit push carry the same
+    // projection, and the wire validator admits every projected field.
+    for (const frame of [baseline, pushed]) {
+      expect(muxFrameSchema.parse(frame)).toEqual(frame)
+      expect(frame?.jobs.map(({ startedAt: _at, ...view }) => view)).toEqual([
+        {
+          operationId: 'job:bash-1', id: 'bash-1', kind: 'bash', label: 'job bash-1', status: 'completed',
+          finishedAt: 20, foreground: true, toolCall: { callId: 'call-7' }, cwd: '/work', exitCode: 0, signal: null,
+        },
+        {
+          operationId: 'job:bash-2', id: 'bash-2', kind: 'bash', label: 'job bash-2', status: 'killed',
+          detail: 'signal: SIGTERM', finishedAt: 22, exitCode: null, signal: 'SIGTERM',
+        },
+        { operationId: 'job:bash-3', id: 'bash-3', kind: 'bash', label: 'job bash-3', status: 'running' },
+      ])
+    }
+    expect(started).toBe(JobId('bash-1'))
   })
 })
 

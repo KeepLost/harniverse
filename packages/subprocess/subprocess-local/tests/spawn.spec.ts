@@ -586,7 +586,7 @@ describe('OutputCollector', () => {
     expect(out!.spillPath).toBeUndefined()
   })
 
-  it('discards a spill that exceeds its configured cap', () => {
+  it('rolls to a further spill file at the cap instead of discarding', () => {
     const collector = new OutputCollector(4, 'bounded', spillOptions(8).options)
     collector.push(Buffer.from('aaaa'))
     collector.push(Buffer.from('bbbb'))
@@ -598,32 +598,37 @@ describe('OutputCollector', () => {
     const out = collector.finalize()
     expect(out.text).toBe('dddd')
     expect(out.truncated).toBe(true)
-    expect(out.spillPath).toBeUndefined()
-    expect(() => readFileSync(spillPath)).toThrow()
+    expect(out.spillPath).toBe(spillPath)
+    expect(out.spillPaths).toHaveLength(2)
+    expect(readFileSync(spillPath, 'utf8')).toBe('aaaabbbb')
+    expect(readFileSync(out.spillPaths![1]!, 'utf8')).toBe('cdddd')
   })
 
-  it('does not create a spill when the first overflowing chunk exceeds the cap', () => {
+  it('splits a first overflowing chunk larger than the cap across spill files', () => {
     const collector = new OutputCollector(4, 'no-spill', spillOptions(4).options)
     collector.push(Buffer.from('abcdefgh'))
     const out = collector.finalize()
     expect(out.text).toBe('efgh')
     expect(out.truncated).toBe(true)
-    expect(out.spillPath).toBeUndefined()
+    expect(out.spillPaths).toHaveLength(2)
+    expect(out.spillPaths!.map(path => readFileSync(path, 'utf8')).join('')).toBe('abcdefgh')
   })
 
-  it('contains cleanup failures while disabling an oversize spill', () => {
-    const collector = new OutputCollector(4, 'cleanup-fail', spillOptions(8).options)
+  it('contains cleanup failures while rolling a full spill file', () => {
+    const collector = new OutputCollector(4, 'cleanup-fail', spillOptions(4).options)
     collector.push(Buffer.from('aaaa'))
     collector.push(Buffer.from('bbbb'))
-    const spillPath = collector.readFrom(0).spillPath!
+    const spillPaths = collector.readFrom(0).spillPaths!
 
+    // The full first file closes, the open second one fails to close and to unlink.
     failNextClose.value = true
     failNextUnlink.value = true
-    expect(() => { collector.push(Buffer.from('c')) }).not.toThrow()
+    expect(() => { collector.push(Buffer.from('cccc')) }).not.toThrow()
     expect(failNextClose.value).toBe(false)
     expect(failNextUnlink.value).toBe(false)
+    // The stream is no longer completely spilled, so no file is advertised as its full output.
     expect(collector.finalize().spillPath).toBeUndefined()
-    unlinkSync(spillPath)
+    for (const path of spillPaths) unlinkSync(path)
   })
 
   it('keeps collecting when the spill directory was removed (ENOENT on open)', () => {

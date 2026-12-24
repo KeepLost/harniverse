@@ -98,7 +98,8 @@ import {
 import type { BrowserStreamFrame, HoldStreamFrame, TerminalStreamFrame } from '../api/events.ts'
 import { apiDescribeRequestSchema } from '../api/contract.schema.ts'
 import { operationGetRequestSchema } from '../api/operations.schema.ts'
-import { jobsFollowRequestSchema, jobsKillRequestSchema } from '../api/jobs.schema.ts'
+import { jobsFollowRequestSchema, jobsKillRequestSchema, jobsOutputReadRequestSchema } from '../api/jobs.schema.ts'
+import { artifactsReadRequestSchema } from '../api/artifacts.schema.ts'
 import { speechPrepareRequestSchema, speechTranscribeRequestSchema } from '../api/speech.schema.ts'
 import { globalRulesReadRequestSchema, globalRulesWriteRequestSchema } from '../api/global-rules.schema.ts'
 import {
@@ -143,6 +144,8 @@ const UNARY_ROUTES: UnaryRoutes = {
   'operation.get': { schema: operationGetRequestSchema, invoke: (api, r) => api.operations?.get(r) ?? Promise.resolve({ rpcId: r.rpcId, result: { ok: false, error: { code: 'internal', message: 'operation lookup is unavailable', details: {} } } }) },
   'jobs.follow': { schema: jobsFollowRequestSchema, invoke: (api, r) => api.jobs?.follow(r) ?? Promise.resolve({ rpcId: r.rpcId, result: { ok: false, error: { code: 'internal', message: 'job follow is unavailable', details: {} } } }) },
   'jobs.kill': { schema: jobsKillRequestSchema, invoke: (api, r) => api.jobs?.kill(r) ?? Promise.resolve({ rpcId: r.rpcId, result: { ok: false, error: { code: 'internal', message: 'job kill is unavailable', details: {} } } }) },
+  'jobs.output.read': { schema: jobsOutputReadRequestSchema, invoke: (api, r, signal) => api.jobs?.readOutput(r, signal) ?? Promise.resolve({ rpcId: r.rpcId, result: { ok: false, error: { code: 'internal', message: 'job output paging is unavailable', details: {} } } }) },
+  'artifacts.read': { schema: artifactsReadRequestSchema, invoke: (api, r, signal) => api.artifacts?.read(r, signal) ?? Promise.resolve({ rpcId: r.rpcId, result: { ok: false, error: { code: 'internal', message: 'artifact reads are unavailable', details: {} } } }) },
   'speech.transcribe': { schema: speechTranscribeRequestSchema, invoke: (api, r, signal) => api.speech?.transcribe(r, signal) ?? Promise.resolve({ rpcId: r.rpcId, result: { ok: false, error: { code: 'internal', message: 'speech transcription is unavailable', details: {} } } }) },
   'speech.prepare': { schema: speechPrepareRequestSchema, invoke: (api, r) => api.speech?.prepare(r) ?? Promise.resolve({ rpcId: r.rpcId, result: { ok: false, error: { code: 'internal', message: 'speech preparation is unavailable', details: {} } } }) },
   'globalRules.read': { schema: globalRulesReadRequestSchema, invoke: (api, r) => api.globalRules?.read(r) ?? Promise.resolve({ rpcId: r.rpcId, result: { ok: false, error: { code: 'global-rules-unavailable', message: 'the global rules editor is unavailable', details: {} } } }) },

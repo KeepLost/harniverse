@@ -1,7 +1,8 @@
 /** Register the Tool call tree, details renderer, and built-in atomic views. */
 import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
+import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { ToolDetailsInjected, ToolTreeInjected } from './contract/slots.ts'
+import type { ToolDetailsInjected, ToolTreeInjected, ToolWireApi } from './contract/slots.ts'
 import { ToolCallTree } from './tool/ToolCallTree.tsx'
 import { ToolDetails } from './tool/ToolDetails.tsx'
 import { ToolImagesDefault } from './tool/ToolImagesDefault.tsx'
@@ -10,13 +11,14 @@ import { en, NS as TOOL_NS, zh } from './locales.ts'
 import { askQuestionToolview } from './tool/toolviews/ask-question-row.tsx'
 import { bashToolviewSample } from './tool/toolviews/bash-sample.tsx'
 import { fileMutationToolview } from './tool/toolviews/file-mutation-row.tsx'
+import { jobOutputToolview } from './tool/toolviews/job-output-row.tsx'
 import { readToolview } from './tool/toolviews/read-row.tsx'
 import { searchToolview } from './tool/toolviews/search-row.tsx'
 import { todoToolview } from './tool/toolviews/todo-row.tsx'
 import { webToolview } from './tool/toolviews/web-row.tsx'
 
-/** Required services: the slot registry, the locale plugin, and the conversation's display-rule face. */
-export const inject = ['slots', 'locale', 'conversation']
+/** Required services: the slot registry, the locale plugin, the conversation's display-rule face, and the connection. */
+export const inject = ['slots', 'locale', 'conversation', 'connection']
 
 /**
  * Mount the whole-Tool renderers and built-in atomic Tool registrations.
@@ -28,6 +30,10 @@ export function apply(ctx: ClientContext): void {
   // credential the display rules recognize is concealed in the chat flow and
   // the details panel alike, while the frozen call stays as it ran.
   const textMask = ctx.conversation.sentUserText.mask
+  // The wire face every Tool card reads the Host through, built once so the
+  // inject faces below keep one identity across their rows' renders.
+  const connection = ctx.get('connection') as ConnectionHandle
+  const api: ToolWireApi = { jobs: connection.api.jobs, artifacts: connection.api.artifacts }
 
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
     name: 'conversation.chat.node',
@@ -38,7 +44,7 @@ export function apply(ctx: ClientContext): void {
     },
     // The bound Tool-namespace translate is stable per namespace, so the
     // inject face never breaks the tree's memoization.
-    inject: (): ToolTreeInjected => ({ tTool: ctx.locale.bind(TOOL_NS), hooks: { textMask } }),
+    inject: (): ToolTreeInjected => ({ tTool: ctx.locale.bind(TOOL_NS), api, hooks: { textMask } }),
   }, ToolCallTree))
 
   ctx.slots.inject('conversation.details.tool', () => ctx.slots.register({
@@ -57,6 +63,7 @@ export function apply(ctx: ClientContext): void {
   }, ToolImagesDefault))
 
   ctx.plugin(bashToolviewSample)
+  ctx.plugin(jobOutputToolview)
   ctx.plugin(readToolview)
   ctx.plugin(fileMutationToolview)
   ctx.plugin(searchToolview)

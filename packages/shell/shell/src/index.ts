@@ -26,6 +26,8 @@ export { DSH_ENV_PREFIX } from './types.ts'
 export type {
   ShellExecRequest,
   ShellExecSpec,
+  ShellOutputStream,
+  ShellOutputStreams,
   ShellProcess,
   ShellProcessRead,
   ShellProcessStatus,

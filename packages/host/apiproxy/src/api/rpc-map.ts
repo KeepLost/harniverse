@@ -26,6 +26,7 @@ import type { WorkspaceFilesApi } from './workspace-files.ts'
 import type { EventsApi } from './events.ts'
 import type { WorkspaceGitApi } from './workspace-git.ts'
 import type { UsageApi } from './usage.ts'
+import type { ArtifactsApi } from './artifacts.ts'
 
 /**
  * Method name → method signature. Signatures are the single source of truth; payload/value
@@ -37,6 +38,8 @@ export interface RpcMethodMap {
   'operation.get': OperationsApi['get']
   'jobs.follow': JobsApi['follow']
   'jobs.kill': JobsApi['kill']
+  'jobs.output.read': JobsApi['readOutput']
+  'artifacts.read': ArtifactsApi['read']
   'speech.transcribe': SpeechApi['transcribe']
   'speech.prepare': SpeechApi['prepare']
   'globalRules.read': GlobalRulesApi['read']
@@ -132,6 +135,8 @@ export const RPC_METHOD_CAPABILITIES: { readonly [K in keyof RpcMethodMap]: Auth
   'operation.get': 'harniverse.observe',
   'jobs.follow': 'harniverse.operate',
   'jobs.kill': 'harniverse.operate',
+  'jobs.output.read': 'harniverse.operate',
+  'artifacts.read': 'harniverse.observe',
   'speech.transcribe': 'harniverse.operate',
   'speech.prepare': 'harniverse.operate',
   'globalRules.read': 'harniverse.observe',
@@ -227,6 +232,8 @@ export const RPC_METHOD_EFFECTS: { readonly [K in keyof RpcMethodMap]: 'read' | 
   'operation.get': 'read',
   'jobs.follow': 'read',
   'jobs.kill': 'mutate',
+  'jobs.output.read': 'read',
+  'artifacts.read': 'read',
   'speech.transcribe': 'mutate',
   'speech.prepare': 'mutate',
   'globalRules.read': 'read',

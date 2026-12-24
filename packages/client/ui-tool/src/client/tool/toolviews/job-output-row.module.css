@@ -1,0 +1,126 @@
+/* job_output toolview: the shared disclosure chrome (leading glyph, title with
+   the job id, chevron hover preview) over an expanded body that is either the
+   job's terminal card with the status line under it or the extraction's
+   receipt. The row only ever draws a settled call, so it carries no sweep. */
+
+.root {
+  display: flex;
+  flex-direction: column;
+}
+
+.leading {
+  flex-shrink: 0;
+}
+
+.chevron {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.bodyWrap {
+  display: flex;
+  flex-direction: column;
+}
+
+/* The read's terminal card, matching ToolRow's terminalBody: 4px indent, l1
+   hairline, and the max-height scroll on the card's own OUTPUT; the margin
+   replaces the primitive's standalone vertical margin with the flow's. */
+.terminal {
+  --dsl-terminal-font: var(--dsw-font-markdown-code-block-small);
+  --dsl-terminal-line-height: 18px;
+  --dsl-terminal-output-max-height: 224px;
+  margin: 4px 0 4px 4px;
+  border: 1px solid var(--dsw-alias-border-l1);
+}
+
+/* The status line stays the last line of the card, as it is of the result
+   the model read. */
+.status {
+  margin: 4px 0 4px 4px;
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xs-13);
+  line-height: 20px;
+}
+
+/* The extraction's receipt: the file path takes the remaining width and
+   ellipsizes; its copy control and the counts keep theirs. */
+.receipt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 4px 0 0 4px;
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xs-13);
+  line-height: 20px;
+}
+
+.path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-secondary);
+  font-family: var(--dsw-font-markdown-code-block-small-font-family);
+}
+
+.facts {
+  flex: none;
+}
+
+.control {
+  flex: none;
+  border: none;
+  padding: 0;
+  background: none;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  font: var(--dsw-font-xs-13);
+  line-height: 20px;
+}
+
+.control:hover {
+  color: var(--dsw-alias-label-primary);
+}
+
+/* Hover-revealed Inspect pill under the expanded body — ToolRow's treatment,
+   replicated per the registrant posture. */
+.inspectButton {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 0 2px 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 999px;
+  /* No fill: the pill sits in flow on the transcript pane, where an opaque
+     alias would patch a translucent pane; the hairline carries the shape. */
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 100ms ease;
+}
+
+.root:hover .inspectButton,
+.inspectButton:focus-visible {
+  opacity: 1;
+}
+
+/* Alpha hover fill: nothing sits under the pill, which reserves its own line. */
+.inspectButton:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

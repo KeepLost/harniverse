@@ -10,7 +10,7 @@ Use the edit tool for targeted changes to existing text files. It replaces liter
 
 Check the [exit code: N] marker on every bash result; investigate failures before moving on. Omit optional arguments that do not change this call. On ordinary calls, omit both sandbox_permissions and justification; include them only for a denied command retried in a strictly wider mode with a non-empty reason.
 
-Track every background job id returned by bash, pwsh, or terminal_send. These ids are not subagent Session ids: never pass a subagent Session id to job_output, job_list, or job_kill. You are notified in-session when a job finishes — do not busy-poll or sleep on one; keep working on independent steps and do not duplicate a running job's work. Before giving a final answer, collect every still-relevant shell or terminal job with job_output (set wait: true only when you are genuinely blocked on it), and job_kill jobs that stopped mattering.
+Track every background job id returned by bash, pwsh, or terminal_send. These ids are not subagent Session ids: never pass a subagent Session id to job_output, job_list, or job_kill. You are notified in-session when a job finishes; the notice names only the job id and its status — read the output with job_output. Do not busy-poll or sleep on one; keep working on independent steps and do not duplicate a running job's work. Before giving a final answer, collect every still-relevant shell or terminal job with job_output (set wait: true only when you are genuinely blocked on it; set extract: true when a delta was truncated or you need all of the output — it writes the complete output to a file you read in pages), and job_kill jobs that stopped mattering.
 
 Use goal tools for one long-running completion objective in the current session. create_goal may infer goal intent from a direct human request in any language; do not create a goal for routine single-turn work. Call get_goal before update_goal and copy its exact goal_id and revision. After session resume or fork, an active goal is disarmed: when a human asks to continue or resume in any wording or language, use update_goal action resume to rearm it. Mark complete only when the objective is actually achieved, and mark it paused when you stop an active goal by your own judgment; only a human request resumes it. Mark blocked only after the same blocking condition persists for at least 3 consecutive goal rounds, and report that concrete condition in blocked_reason; difficulty, uncertainty, or useful remaining work is not blocked.
 
@@ -268,6 +268,8 @@ interface ToolArgsMap {
     wait?: boolean;
     /** Max wait in milliseconds (only meaningful with wait: true). Defaults to 30000 ms; at most 600000 ms, a higher value is capped. */
     timeout_ms?: number;
+    /** Write the job's complete output so far (stdout, then stderr) to a text file and return its path instead of a delta. Progress-bar redraws collapse to their final line. The file is an ordinary text file you read in pages; the job's read cursor is untouched, so this works on a running job and can be repeated. */
+    extract?: boolean;
   } & Record<string, JsonValue>;
   /** Run a prompt on another Harniverse instance — a paired instance, or an SSH remote host this deployment configured — and return its settled reply. Use this when the user asks to delegate work to a paired instance or a remote host by name, or to continue a delegated conversation started earlier. Pass `target` as the instance's display name or its instance id, or the configured name of a remote host; an exact instance id always wins. A remote host that is not connected is connected first: its runtime is deployed and started when needed, which can take minutes on the first connection, and this instance pairs with it automatically. The first call starts a fresh delegated session and returns its `sessionId`; continue that conversation by passing `session` with the next prompt. Each turn waits up to `timeoutMs` (default and maximum 120000) for settlement — a turn still running past the budget reports `running` with the `sessionId`, and the result says whether its settled reply will arrive later as a queued message in this session or whether to re-check by continuing that session with a short status prompt. Pass `attachFiles` as absolute paths of readable files on this machine to deliver with the prompt (at most 4; a longer list fails the call); the peer's model reads them through its own attachment pipeline. Pass `fetchFiles` as paths inside the peer's delegated workspace to copy back after the turn; each lands under this home's `peer-downloads/<target>` and the reply names the local copy. The reply mirrors what the delegated instance's model produced. Failures name the closed peer reason (for example SESSION_NOT_FOUND for unknown sessions, TRANSPORT_FAILED when the instance is unreachable). */
   peer: {
@@ -442,16 +444,19 @@ interface ToolOutputMap {
     signal: string | null;
     timedOut: boolean;
     aborted: boolean;
+    stopped: boolean;
     timeoutMs: number;
     stdout: {
       text: string;
       truncated: boolean;
       spillPath?: string;
+      spillPaths?: string[];
     };
     stderr: {
       text: string;
       truncated: boolean;
       spillPath?: string;
+      spillPaths?: string[];
     };
     sandbox?: {
       mode: string;
@@ -554,6 +559,11 @@ interface ToolOutputMap {
       detail?: string;
       startedAt: number;
       finishedAt?: number;
+    };
+    extraction?: {
+      path: string;
+      bytes: number;
+      lines: number;
     };
   };
   peer: {

@@ -14,9 +14,9 @@ The session header was already the place where per-session background activity l
 
 ## Decision
 
-Task state reaches the browser as **one whole-snapshot mux frame per session**, pushed at every registry commit point that changes what that session can see. The client keeps a last-wins mirror; a header action renders it. There is no RPC, no polling, and no client-side staleness bookkeeping.
+Task state reaches the browser as **one whole-snapshot mux frame per session**, pushed at every registry commit point that changes what that session can see. The client keeps a last-wins mirror; a header action renders it. There is no RPC, no polling, and no client-side staleness bookkeeping for the list.
 
-This ships the list alone. Per-task streamed output and a human-initiated cancellation are separate phases, and the channel is shaped so neither has to undo it.
+The list rides this channel alone. Per-job output, the human stop, and the record of a foreground command are the [output ring decision](2026-10-05-jobs-output-ring-follow-and-human-stop.md) and the [command and job view decision](2026-12-24-command-and-job-view.md).
 
 ### Wire shape
 
@@ -39,6 +39,11 @@ export interface JobView {
   detail?: string
   startedAt: number
   finishedAt?: number
+  foreground?: true
+  toolCall?: { callId: string }
+  cwd?: string
+  exitCode?: number | null
+  signal?: string | null
 }
 ```
 
@@ -87,17 +92,13 @@ Two clears keep it honest. On re-subscribe the manager drops the session's mirro
 
 ### The header action
 
-[`@deepseek-ai/dsh-client-ui-jobs`](../../../../packages/client/ui-jobs/README.md) registers one entry in `conversation.session.header.actions`, ordered after the subagent catalog. Its own README owns the presentation contract; the decisions worth recording here are that the control does not render at all until the session has a task, that the live badge is omitted at zero so a history-only session keeps a quiet entry point, and that settled rows stay visible because a failed task's `detail` is the only place its failure is legible.
+[`@deepseek-ai/dsh-client-ui-jobs`](../../../../packages/client/ui-jobs/README.md) registers one entry in `conversation.session.header.utilities`, immediately left of the workbench button. Its own README owns the presentation contract; the decisions worth recording here are that settled rows stay visible because a failed task's `detail` is the only place its failure is legible, and that the list is one whole snapshot rather than an accumulation of deltas. The entry is always present, and its popover, the pinned column, and the foreground records it hides are the [command and job view decision](2026-12-24-command-and-job-view.md).
 
 Asynchronous subagent Sessions appear in the subagent catalog instead. The two views answer different questions: the catalog owns durable child-session navigation, while this list owns process-local shell and terminal jobs.
 
 ### What this deliberately does not do
 
-**No web path calls `ctx.jobs.read()`.** It consumes the single output cursor, so a browser read would silently take bytes the model's `job_output` will never see. This is an invariant worth a test rather than a convention, because the failure is invisible at the call site.
-
-**No cancellation.** That phase owes a decision the seam does not currently answer: `kill()` marks terminal delivery reported, so a human interrupt written against today's contract would leave the model believing its task is still running.
-
-**No output watermark on the frame.** The output phase's delta channel is where an anchor field earns its place; one added now would have no reader.
+**No web path calls `ctx.jobs.read()`.** It consumes the single output cursor, so a browser read would silently take bytes the model's `job_output` will never see. This is an invariant worth a test rather than a convention, because the failure is invisible at the call site. Output and stop ride `jobs.follow`, `jobs.output.read`, and `jobs.kill`; the list frame itself carries no output.
 
 ## Alternatives considered
 
@@ -127,9 +128,9 @@ Below it, [`jobs-local`](../../../../packages/jobs/jobs-local/tests/jobs.spec.ts
 
 **The UI set is not the registry's set.** The header shows what one session can see, so a task owned by another session never appears in it even though the registry holds it — and because the registry is process-local, a restart empties every list while the transcript still shows the `run_in_background` cards that started them. Unowned tasks are the opposite case: they reach every session's list, exactly as `list(caller)` reports them to every caller.
 
-**Settled rows accumulate.** The registry retains settled tasks until owner disposal, so a long session with many background commands grows a long list. Capping the settled tail is a presentation change, not a protocol one, if it becomes a real complaint.
+**Settled background rows accumulate.** The registry retains settled background tasks until owner disposal, so a long session with many background commands grows a long list. Settled foreground records are trimmed instead, at 50 per owner, as the [command and job view decision](2026-12-24-command-and-job-view.md) records. Capping the settled background tail is a presentation change, not a protocol one, if it becomes a real complaint.
 
-**`stopping` is nearly unreachable today.** Only the model's `job_kill` produces it, so the state is rendered but rarely seen until human cancellation lands. It is in the union now because leaving a status out would have made that phase a wire change.
+**`stopping` is short-lived.** The model's `job_kill` and a viewer's stop both pass through it, and it lasts only until the producer settles, so the state is rendered on both paths but rarely seen.
 
 **One entry point per lifecycle.** Subagent catalog rows own durable Session navigation; this list owns process-local shell and terminal jobs. Keeping the identities separate avoids presenting a Session id as a generic job id.
 

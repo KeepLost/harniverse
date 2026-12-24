@@ -6,7 +6,9 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { bindScopeParent, createScope, scopeOf } from '@deepseek-ai/dsh-scope'
 import type { ScopeKey } from '@deepseek-ai/dsh-scope'
 import { JobId } from '@deepseek-ai/dsh-jobs'
-import type { JobHooks, JobKind, JobOutcome, JobSnapshot, JobStart } from '@deepseek-ai/dsh-jobs'
+import type {
+  JobHooks, JobKind, JobOutcome, JobOutputStream, JobSnapshot, JobStart,
+} from '@deepseek-ai/dsh-jobs'
 import LocalJobRegistry, { type Config as JobsConfig } from '@deepseek-ai/dsh-jobs-local'
 
 declare module '@deepseek-ai/dsh-jobs' {
@@ -60,7 +62,9 @@ function producer(overrides: Partial<Omit<JobStart, 'run'> & JobHooks> = {}) {
   let settle!: (outcome: JobOutcome) => void
   let reject!: (error: unknown) => void
   const cancels: (string | undefined)[] = []
-  const { kind = 'bash', label = 'sleep 60', owner, outputLimitBytes, ...hookOverrides } = overrides
+  const {
+    kind = 'bash', label = 'sleep 60', owner, outputLimitBytes, foreground, toolCall, cwd, ...hookOverrides
+  } = overrides
   const hooks: JobHooks = {
     cancel(reason) { cancels.push(reason) },
     done: new Promise<JobOutcome>((res, rej) => { settle = res; reject = rej }),
@@ -71,9 +75,49 @@ function producer(overrides: Partial<Omit<JobStart, 'run'> & JobHooks> = {}) {
     label,
     ...owner !== undefined ? { owner } : {},
     ...outputLimitBytes !== undefined ? { outputLimitBytes } : {},
+    ...foreground !== undefined ? { foreground } : {},
+    ...toolCall !== undefined ? { toolCall } : {},
+    ...cwd !== undefined ? { cwd } : {},
     run: () => hooks,
   }
   return { spec, settle, reject, cancels }
+}
+
+/** A non-consuming tap over a queue: each pump drains what was pushed since. */
+function tapSource(): { queue: string[]; tapOutput: () => string } {
+  const queue: string[] = []
+  return { queue, tapOutput: () => queue.shift() ?? '' }
+}
+
+/** A producer whose cancel settles it as killed, so teardown completes. */
+function cooperative({ kind = 'bash', label = 'sleep 60', ...overrides }: Partial<Omit<JobStart, 'run'>> = {}) {
+  let settle!: (outcome: JobOutcome) => void
+  const cancels: (string | undefined)[] = []
+  const spec: JobStart = {
+    kind,
+    label,
+    ...overrides,
+    run: () => ({
+      cancel(reason) { cancels.push(reason); settle({ status: 'killed' }) },
+      done: new Promise<JobOutcome>((resolve) => { settle = resolve }),
+    }),
+  }
+  return { spec, cancels }
+}
+
+/** An in-memory complete-output stream over one ASCII text, read as byte-offset pages. */
+function paged(text: string, readPage?: JobOutputStream['readPage']): { stream: JobOutputStream; reads: [number, number][] } {
+  const reads: [number, number][] = []
+  const stream: JobOutputStream = {
+    totalBytes: () => text.length,
+    readPage(offsetBytes, maxBytes) {
+      if (readPage !== undefined) return readPage(offsetBytes, maxBytes)
+      reads.push([offsetBytes, maxBytes])
+      const end = Math.min(text.length, offsetBytes + maxBytes)
+      return Promise.resolve({ text: text.slice(offsetBytes, end), nextOffsetBytes: end, totalBytes: text.length })
+    },
+  }
+  return { stream, reads }
 }
 
 async function harness(config: JobsConfig = {}) {
@@ -311,6 +355,20 @@ describe('LocalJobRegistry reads and settlement', () => {
     expect(ctx.jobs.read(id).text).toBe('final answer') // idempotent, not consumed
   })
 
+  it('reports emittedChars for stream reads and omits it for final-output-only jobs', async () => {
+    const ctx = await harness()
+    const streamed = producer({ readOutput: () => 'ab' })
+    const streamedId = ctx.jobs.start(streamed.spec)
+    expect(ctx.jobs.read(streamedId)).toMatchObject({ text: 'ab', emittedChars: 2 })
+    expect(ctx.jobs.read(streamedId).emittedChars).toBe(4)
+
+    const final = producer({ kind: 'subagent' })
+    const finalId = ctx.jobs.start(final.spec)
+    expect('emittedChars' in ctx.jobs.read(finalId)).toBe(false)
+    final.settle({ status: 'completed' })
+    streamed.settle({ status: 'completed' })
+  })
+
   it('a settled job without output reads as empty text', async () => {
     const ctx = await harness()
     const p = producer({ kind: 'subagent' })
@@ -393,12 +451,12 @@ describe('LocalJobRegistry reads and settlement', () => {
 describe('LocalJobRegistry.follow', () => {
   it('reads the ring non-consumingly at independent offsets', async () => {
     const ctx = await harness()
-    let buffer = ''
-    const p = producer({ readOutput: () => { const delta = buffer; buffer = ''; return delta } })
+    const tap = tapSource()
+    const p = producer({ tapOutput: tap.tapOutput })
     const id = ctx.jobs.start(p.spec)
-    buffer = 'hello '
+    tap.queue.push('hello ')
     expect(ctx.jobs.follow(id)).toMatchObject({ text: 'hello ', nextOffsetBytes: 6, truncated: false, totalBytes: 6 })
-    buffer = 'world'
+    tap.queue.push('world')
     // A second follower from zero sees both chunks; the first offset is untouched.
     expect(ctx.jobs.follow(id, 0)).toMatchObject({ text: 'hello world', truncated: false, totalBytes: 11 })
     expect(ctx.jobs.follow(id, 6)).toMatchObject({ text: 'world', truncated: false })
@@ -410,16 +468,68 @@ describe('LocalJobRegistry.follow', () => {
 
   it('keeps the consuming model read independent of followers', async () => {
     const ctx = await harness()
-    let buffer = ''
-    const p = producer({ readOutput: () => { const delta = buffer; buffer = ''; return delta } })
+    const tap = tapSource()
+    const p = producer({ tapOutput: tap.tapOutput })
     const id = ctx.jobs.start(p.spec)
-    buffer = 'model-delta'
-    // A follower pumps first; the model read still gets the same bytes once.
-    expect(ctx.jobs.follow(id).text).toBe('model-delta')
+
+    // A viewer polls after every chunk the producer emits.
+    let seen = ''
+    for (let index = 0; index < 10; index += 1) {
+      tap.queue.push(`chunk-${index};`)
+      seen += `chunk-${index};`
+      expect(ctx.jobs.follow(id).text).toBe(seen)
+    }
+    // The viewer drained nothing from the model: its next read returns every unread byte.
+    expect(ctx.jobs.read(id)).toMatchObject({ text: seen, emittedChars: 80 })
+
+    // Polling between two model reads leaves each read its own incremental delta.
+    tap.queue.push('alpha', 'beta')
+    expect(ctx.jobs.follow(id, 80).text).toBe('alphabeta')
+    expect(ctx.jobs.read(id).text).toBe('alphabeta')
+    tap.queue.push('gamma')
+    expect(ctx.jobs.follow(id, 89).text).toBe('gamma')
+    expect(ctx.jobs.read(id).text).toBe('gamma')
     expect(ctx.jobs.read(id).text).toBe('')
-    buffer = 'next'
-    expect(ctx.jobs.read(id).text).toBe('next')
-    expect(ctx.jobs.follow(id, 0).text).toBe('model-deltanext')
+    p.settle({ status: 'completed', detail: 'exit code: 0' })
+    await tick()
+    await ctx.fiber.dispose()
+  })
+
+  it('adopts a tap that a producer exposes after registration', async () => {
+    const ctx = await harness()
+    const p = producer()
+    const hooks = p.spec.run()
+    const id = ctx.jobs.start(p.spec)
+
+    // Until the producer has a second cursor (its process is still being
+    // prepared), a viewer sees nothing.
+    expect(ctx.jobs.follow(id).text).toBe('')
+    let pending = 'published later;'
+    hooks.tapOutput = () => {
+      const text = pending
+      pending = ''
+      return text
+    }
+    expect(ctx.jobs.follow(id).text).toBe('published later;')
+    // From then on the model reads from the ring like for any tap producer.
+    expect(ctx.jobs.read(id).text).toBe('published later;')
+    expect(ctx.jobs.read(id).text).toBe('')
+    p.settle({ status: 'completed', detail: 'exit code: 0' })
+    await tick()
+    await ctx.fiber.dispose()
+  })
+
+  it('never pumps a consuming producer: the ring receives only what the model reads', async () => {
+    const ctx = await harness()
+    let buffer = ''
+    const readOutput = vi.fn(() => { const delta = buffer; buffer = ''; return delta })
+    const p = producer({ readOutput })
+    const id = ctx.jobs.start(p.spec)
+    buffer = 'model-only'
+    expect(ctx.jobs.follow(id)).toMatchObject({ text: '', totalBytes: 0 })
+    expect(readOutput).not.toHaveBeenCalled()
+    expect(ctx.jobs.read(id)).toMatchObject({ text: 'model-only', emittedChars: 10 })
+    expect(ctx.jobs.follow(id)).toMatchObject({ text: 'model-only', totalBytes: 10 })
     p.settle({ status: 'completed', detail: 'exit code: 0' })
     await tick()
     await ctx.fiber.dispose()
@@ -427,10 +537,10 @@ describe('LocalJobRegistry.follow', () => {
 
   it('bounds the ring and flags truncation beyond the retained window', async () => {
     const ctx = await harness({ followRingBytes: 10 })
-    let buffer = ''
-    const p = producer({ readOutput: () => { const delta = buffer; buffer = ''; return delta } })
+    const tap = tapSource()
+    const p = producer({ tapOutput: tap.tapOutput })
     const id = ctx.jobs.start(p.spec)
-    buffer = '0123456789ABCDEF'
+    tap.queue.push('0123456789ABCDEF')
     const first = ctx.jobs.follow(id)
     expect(first).toMatchObject({ text: '6789ABCDEF', truncated: true, totalBytes: 16, nextOffsetBytes: 16 })
     // Offsets inside the retained window read cleanly; before it, clamped.
@@ -443,14 +553,14 @@ describe('LocalJobRegistry.follow', () => {
 
   it('drops whole leading chunks before splitting the new head', async () => {
     const ctx = await harness({ followRingBytes: 10 })
-    let buffer = ''
-    const p = producer({ readOutput: () => { const delta = buffer; buffer = ''; return delta } })
+    const tap = tapSource()
+    const p = producer({ tapOutput: tap.tapOutput })
     const id = ctx.jobs.start(p.spec)
-    buffer = 'aaaa'
+    tap.queue.push('aaaa')
     expect(ctx.jobs.follow(id).text).toBe('aaaa')
     // Dropping the 4-byte 'aaaa' chunk whole still leaves 2 bytes over the
     // cap, so the 12-byte head splits: only its last 10 bytes stay retained.
-    buffer = 'bbbbbbbbcccc'
+    tap.queue.push('bbbbbbbbcccc')
     const second = ctx.jobs.follow(id, 4)
     expect(second).toMatchObject({ text: 'bbbbbbcccc', truncated: true, totalBytes: 16, nextOffsetBytes: 16 })
     p.settle({ status: 'completed', detail: 'exit code: 0' })
@@ -458,13 +568,25 @@ describe('LocalJobRegistry.follow', () => {
     await ctx.fiber.dispose()
   })
 
-  it('drains every distinct pending delta in one follow pump', async () => {
+  it('drains every pending tap chunk in one pump', async () => {
     const ctx = await harness()
-    const queue: string[] = []
-    const p = producer({ readOutput: () => queue.shift() ?? '' })
+    const tap = tapSource()
+    const p = producer({ tapOutput: tap.tapOutput })
     const id = ctx.jobs.start(p.spec)
-    queue.push('one', 'two')
+    tap.queue.push('one', 'two')
     expect(ctx.jobs.follow(id)).toMatchObject({ text: 'onetwo', totalBytes: 6, nextOffsetBytes: 6 })
+    p.settle({ status: 'completed', detail: 'exit code: 0' })
+    await tick()
+    await ctx.fiber.dispose()
+  })
+
+  it('bounds one pump to 128 tap chunks, so a constant tap cannot spin', async () => {
+    const ctx = await harness()
+    const p = producer({ tapOutput: () => 'ab' })
+    const id = ctx.jobs.start(p.spec)
+    expect(ctx.jobs.follow(id)).toMatchObject({ text: 'ab'.repeat(128), totalBytes: 256, nextOffsetBytes: 256 })
+    expect(ctx.jobs.follow(id, 256)).toMatchObject({ text: 'ab'.repeat(128), totalBytes: 512 })
+    expect(ctx.jobs.read(id)).toMatchObject({ text: 'ab'.repeat(384), emittedChars: 768 })
     p.settle({ status: 'completed', detail: 'exit code: 0' })
     await tick()
     await ctx.fiber.dispose()
@@ -490,6 +612,497 @@ describe('LocalJobRegistry.follow', () => {
     p.settle({ status: 'completed', output: 'done' })
     await tick()
     await ctx.fiber.dispose()
+  })
+})
+
+const LOSS_NOTICE = '[some output was dropped from memory; the complete output can be extracted to a file with job_output (extract: true)]'
+
+describe('LocalJobRegistry tap reads', () => {
+  it("serves the model's read at its own cursor and reports the ring total", async () => {
+    const ctx = await harness()
+    const tap = tapSource()
+    const p = producer({ tapOutput: tap.tapOutput })
+    const id = ctx.jobs.start(p.spec)
+    tap.queue.push('al', 'pha')
+    // A viewer's poll pumps every pending chunk into the ring first.
+    expect(ctx.jobs.follow(id).text).toBe('alpha')
+    expect(ctx.jobs.read(id)).toMatchObject({ text: 'alpha', emittedChars: 5 })
+    expect(ctx.jobs.read(id)).toMatchObject({ text: '', emittedChars: 5 })
+    tap.queue.push('beta')
+    expect(ctx.jobs.read(id)).toMatchObject({ text: 'beta', emittedChars: 9 })
+
+    p.settle({ status: 'completed', detail: 'exit code: 0' })
+    await tick()
+    tap.queue.push('tail')
+    const terminal = ctx.jobs.read(id)
+    expect(terminal).toMatchObject({ text: 'tail', emittedChars: 13 })
+    expect(terminal.snapshot).toMatchObject({ status: 'completed', reported: true })
+  })
+
+  it('adds the loss notice on its own line when the cursor slid before the retained window', async () => {
+    const ctx = await harness({ followRingBytes: 5 })
+    const tap = tapSource()
+    const p = producer({ tapOutput: tap.tapOutput })
+    const id = ctx.jobs.start(p.spec)
+    tap.queue.push('aaaaa', 'bbbbb')
+    expect(ctx.jobs.read(id)).toMatchObject({ text: `bbbbb\n${LOSS_NOTICE}`, emittedChars: 10 })
+    // The notice is part of that one delta: the next read is empty.
+    expect(ctx.jobs.read(id).text).toBe('')
+    p.settle({ status: 'completed', detail: 'exit code: 0' })
+  })
+
+  it('adds no blank line before the notice when the window ends with a newline', async () => {
+    const ctx = await harness({ followRingBytes: 5 })
+    const tap = tapSource()
+    const p = producer({ tapOutput: tap.tapOutput })
+    const id = ctx.jobs.start(p.spec)
+    // 5 + 3 units in a 5-unit ring drop the first 3: 'aabb\n' is retained.
+    tap.queue.push('aaaaa', 'bb\n')
+    expect(ctx.jobs.read(id).text).toBe(`aabb\n${LOSS_NOTICE}`)
+    p.settle({ status: 'completed', detail: 'exit code: 0' })
+  })
+
+  it('does not repeat a producer loss notice already in the window', async () => {
+    const ctx = await harness({ followRingBytes: 60 })
+    const tap = tapSource()
+    const p = producer({ tapOutput: tap.tapOutput })
+    const id = ctx.jobs.start(p.spec)
+    const producerNotice = '[some output was dropped from memory by the producer]\n'
+    tap.queue.push('x'.repeat(40), producerNotice)
+    // The 60-unit ring dropped the first 34 units, so 6 x's remain ahead of the notice.
+    expect(ctx.jobs.read(id).text).toBe('x'.repeat(60 - producerNotice.length).concat(producerNotice))
+    p.settle({ status: 'completed', detail: 'exit code: 0' })
+  })
+
+  it('adds no notice while the cursor stays inside the retained window', async () => {
+    const ctx = await harness({ followRingBytes: 5 })
+    const tap = tapSource()
+    const p = producer({ tapOutput: tap.tapOutput })
+    const id = ctx.jobs.start(p.spec)
+    tap.queue.push('aaaaa')
+    expect(ctx.jobs.read(id).text).toBe('aaaaa')
+    // The ring dropped everything before 'bbbbb', but the model had read it all.
+    tap.queue.push('bbbbb')
+    expect(ctx.jobs.read(id)).toMatchObject({ text: 'bbbbb', emittedChars: 10 })
+    expect(ctx.jobs.follow(id)).toMatchObject({ text: 'bbbbb', truncated: true })
+    p.settle({ status: 'completed', detail: 'exit code: 0' })
+  })
+})
+
+describe('LocalJobRegistry foreground jobs', () => {
+  const foreground = { foreground: true as const, toolCall: { callId: 'call-1' }, cwd: '/work' }
+
+  it('never counts or refuses a foreground record at the active-job cap', async () => {
+    const ctx = await harness({ maxConcurrentJobsPerOwner: 1 })
+    const first = producer(foreground)
+    expect(ctx.jobs.start(first.spec)).toBe('bash-1')
+    // A foreground record holds no capacity against an ordinary job.
+    const ordinary = producer()
+    expect(ctx.jobs.start(ordinary.spec)).toBe('bash-2')
+    // A full bucket still admits foreground records.
+    const second = producer(foreground)
+    expect(ctx.jobs.start(second.spec)).toBe('bash-3')
+    expect(() => ctx.jobs.start(producer().spec)).toThrow('(limit: 1)')
+    ordinary.settle({ status: 'completed' })
+    first.settle({ status: 'completed' })
+    second.settle({ status: 'completed' })
+  })
+
+  it('counts a promoted foreground record toward the cap', async () => {
+    const ctx = await harness({ maxConcurrentJobsPerOwner: 1 })
+    const promoted = producer(foreground)
+    const id = ctx.jobs.start(promoted.spec)
+    ctx.jobs.promote(id)
+    expect(() => ctx.jobs.start(producer().spec)).toThrow('(limit: 1)')
+    // Foreground records remain exempt while the promoted one holds the slot.
+    const exempt = producer(foreground)
+    expect(ctx.jobs.start(exempt.spec)).toBe('bash-2')
+    promoted.settle({ status: 'completed' })
+    exempt.settle({ status: 'completed' })
+  })
+
+  it('never announces a foreground settlement while observers and waiters still see it', async () => {
+    const ctx = await harness()
+    const done: JobId[] = []
+    const changes: (string | undefined)[] = []
+    ctx.jobs.onJobDone(snapshot => void done.push(snapshot.id))
+    ctx.jobs.onJobsChanged(owner => void changes.push(owner?.id))
+    const p = producer(foreground)
+    const id = ctx.jobs.start(p.spec)
+    changes.length = 0
+
+    const wait = ctx.jobs.wait(id, 5_000)
+    p.settle({ status: 'completed', detail: 'exit code: 0' })
+    await tick()
+    expect(done).toEqual([])
+    expect(changes).toEqual([undefined])
+    expect(await wait).toMatchObject({ id, status: 'completed', reported: true })
+    // Retained after settlement so its complete output stays readable.
+    expect(ctx.jobs.list()).toMatchObject([{ id, status: 'completed', foreground: true }])
+  })
+
+  it('carries the foreground flag, tool call, working directory, exit code, and signal in snapshots', async () => {
+    const ctx = await harness()
+    const exited = producer({ ...foreground, toolCall: { callId: 'call-7' }, cwd: '/repo' })
+    const exitedId = ctx.jobs.start(exited.spec)
+    expect(ctx.jobs.get(exitedId)).toMatchObject({ foreground: true, toolCall: { callId: 'call-7' }, cwd: '/repo' })
+    expect(ctx.jobs.get(exitedId)).not.toHaveProperty('exitCode')
+    expect(ctx.jobs.get(exitedId)).not.toHaveProperty('signal')
+    exited.settle({ status: 'completed', detail: 'exit code: 0', exitCode: 0, signal: null })
+    await tick()
+    expect(ctx.jobs.get(exitedId)).toMatchObject({ foreground: true, toolCall: { callId: 'call-7' }, cwd: '/repo', exitCode: 0, signal: null })
+
+    const signaled = producer({ foreground: true })
+    const signaledId = ctx.jobs.start(signaled.spec)
+    signaled.settle({ status: 'killed', detail: 'signal: SIGTERM', exitCode: null, signal: 'SIGTERM' })
+    const plain = producer({ foreground: true })
+    const plainId = ctx.jobs.start(plain.spec)
+    plain.settle({ status: 'failed', detail: 'max-tokens' })
+    await tick()
+    expect(ctx.jobs.get(signaledId)).toMatchObject({ exitCode: null, signal: 'SIGTERM' })
+    expect(ctx.jobs.get(plainId)).not.toHaveProperty('exitCode')
+    expect(ctx.jobs.get(plainId)).not.toHaveProperty('signal')
+    // A snapshot never aliases registry state: each tool call is a fresh copy.
+    expect(ctx.jobs.get(exitedId).toolCall).not.toBe(ctx.jobs.get(exitedId).toolCall)
+  })
+
+  it('keeps at most 50 settled foreground records per owner, dropping the oldest by finishedAt', async () => {
+    const ctx = await harness()
+    let now = 1_000
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+
+    for (let index = 0; index < 50; index += 1) {
+      now = 1_000 + index
+      const settled = producer({ foreground: true })
+      ctx.jobs.start(settled.spec)
+      now = 2_000 + index
+      settled.settle({ status: 'completed' })
+      await tick()
+    }
+    expect(ctx.jobs.list()).toHaveLength(50)
+
+    // Each observer notification reports the visible-set size at that commit.
+    const sizes: number[] = []
+    ctx.jobs.onJobsChanged(() => void sizes.push(ctx.jobs.list().length))
+    // This record started first but settled last: finishedAt decides, not startedAt.
+    now = 0
+    const latest = producer({ foreground: true })
+    const latestId = ctx.jobs.start(latest.spec)
+    now = 9_999
+    latest.settle({ status: 'completed' })
+    await tick()
+    clock.mockRestore()
+
+    const ids = ctx.jobs.list().map(job => job.id)
+    expect(ids).toHaveLength(50)
+    expect(ids).not.toContain('bash-1')
+    expect(ids[0]).toBe('bash-2')
+    expect(ids).toContain(latestId)
+    // Registration, then one notification covering both the settlement and the removal.
+    expect(sizes).toEqual([51, 50])
+  })
+
+  it('breaks a finishedAt tie by startedAt', async () => {
+    const ctx = await harness()
+    let now = 0
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+
+    for (let index = 0; index < 49; index += 1) {
+      now = 1_000 + index
+      const filler = producer({ foreground: true })
+      ctx.jobs.start(filler.spec)
+      now = 3_000 + index
+      filler.settle({ status: 'completed' })
+      await tick()
+    }
+    now = 20
+    const laterStart = producer({ foreground: true })
+    const laterStartId = ctx.jobs.start(laterStart.spec)
+    now = 500
+    laterStart.settle({ status: 'completed' })
+    await tick()
+    now = 10
+    const earlierStart = producer({ foreground: true })
+    const earlierStartId = ctx.jobs.start(earlierStart.spec)
+    now = 500
+    earlierStart.settle({ status: 'completed' })
+    await tick()
+    clock.mockRestore()
+
+    // Both settled at 500; the one that started earlier is the older record.
+    const ids = ctx.jobs.list().map(job => job.id)
+    expect(ids).toHaveLength(50)
+    expect(ids).toContain(laterStartId)
+    expect(ids).not.toContain(earlierStartId)
+  })
+
+  it('trims per exact owner and never a live or non-foreground record', async () => {
+    const ctx = await harness()
+    const owner = stubAgent(ctx, 'fg-owner')
+    ctx.agents.register(owner)
+    const bystander = stubAgent(ctx, 'bystander')
+    ctx.agents.register(bystander)
+    const live = cooperative({ ...foreground, owner })
+    const liveId = ctx.jobs.start(live.spec)
+    const ordinary = cooperative({ owner })
+    const ordinaryId = ctx.jobs.start(ordinary.spec)
+    const unowned = producer({ foreground: true })
+    const unownedId = ctx.jobs.start(unowned.spec)
+    unowned.settle({ status: 'completed' })
+    const foreign = producer({ foreground: true, owner: bystander })
+    const foreignId = ctx.jobs.start(foreign.spec)
+    foreign.settle({ status: 'completed' })
+    await tick()
+
+    for (let index = 0; index < 51; index += 1) {
+      const settled = producer({ foreground: true, owner })
+      ctx.jobs.start(settled.spec)
+      settled.settle({ status: 'completed' })
+      await tick()
+    }
+
+    // A listing shows caller-owned plus unowned jobs: 50 retained, the live
+    // foreground record, the ordinary job, and the unowned one.
+    const owned = ctx.jobs.list(owner)
+    expect(owned.filter(job => job.ownerSession === owner.id).map(job => job.id)).toHaveLength(52)
+    expect(owned.map(job => job.id)).toContain(liveId)
+    expect(owned.map(job => job.id)).toContain(ordinaryId)
+    expect(ctx.jobs.list(bystander).map(job => job.id)).toEqual([unownedId, foreignId])
+    expect(ctx.jobs.list().map(job => job.id)).toEqual([unownedId])
+    await disposeAgentScope(owner)
+    await disposeAgentScope(bystander)
+  })
+
+  it('cancels and drops a live foreground record when its owner disposes', async () => {
+    const ctx = await harness()
+    const owner = stubAgent(ctx, 'fg-owner')
+    ctx.agents.register(owner)
+    const live = cooperative({ ...foreground, owner })
+    ctx.jobs.start(live.spec)
+    const settled = producer({ foreground: true, owner })
+    ctx.jobs.start(settled.spec)
+    settled.settle({ status: 'completed' })
+    await tick()
+
+    await disposeAgentScope(owner)
+    expect(live.cancels).toEqual(['owner disposed'])
+    expect(ctx.jobs.list(owner).map(job => job.id)).toEqual([])
+  })
+
+  it('cancels a live foreground record when the service disposes', async () => {
+    const ctx = await harness()
+    const done: JobId[] = []
+    ctx.jobs.onJobDone(snapshot => void done.push(snapshot.id))
+    const live = cooperative(foreground)
+    ctx.jobs.start(live.spec)
+    const settled = producer(foreground)
+    ctx.jobs.start(settled.spec)
+    settled.settle({ status: 'completed' })
+    await tick()
+
+    await ctx.fiber.dispose()
+    expect(live.cancels).toEqual(['jobs service disposed'])
+    expect(done).toEqual([])
+    expect(ctx.get('jobs')).toBeUndefined()
+  })
+})
+
+describe('LocalJobRegistry.promote', () => {
+  it('clears the foreground flag under the same id, notifies observers, and lets the settlement announce', async () => {
+    const ctx = await harness()
+    const done: JobSnapshot[] = []
+    const changes: (string | undefined)[] = []
+    ctx.jobs.onJobDone(snapshot => void done.push(snapshot))
+    ctx.jobs.onJobsChanged(owner => void changes.push(owner?.id))
+    const p = producer({ foreground: true, toolCall: { callId: 'call-9' }, cwd: '/repo' })
+    const id = ctx.jobs.start(p.spec)
+    changes.length = 0
+
+    ctx.jobs.promote(id)
+    expect(ctx.jobs.get(id)).toMatchObject({ id, status: 'running', toolCall: { callId: 'call-9' }, cwd: '/repo' })
+    expect(ctx.jobs.get(id)).not.toHaveProperty('foreground')
+    expect(changes).toEqual([undefined])
+
+    p.settle({ status: 'completed', detail: 'exit code: 0' })
+    await tick()
+    expect(done).toMatchObject([{ id, status: 'completed' }])
+    expect(done[0]).not.toHaveProperty('foreground')
+  })
+
+  it('is idempotent: a second call changes nothing and notifies nobody', async () => {
+    const ctx = await harness()
+    const changes: (string | undefined)[] = []
+    ctx.jobs.onJobsChanged(owner => void changes.push(owner?.id))
+    const p = producer({ foreground: true })
+    const id = ctx.jobs.start(p.spec)
+    changes.length = 0
+
+    ctx.jobs.promote(id)
+    ctx.jobs.promote(id)
+    expect(changes).toEqual([undefined])
+
+    // An ordinary job is not promotable either: nothing to clear.
+    const ordinary = producer()
+    const ordinaryId = ctx.jobs.start(ordinary.spec)
+    changes.length = 0
+    ctx.jobs.promote(ordinaryId)
+    expect(changes).toEqual([])
+    p.settle({ status: 'completed' })
+    ordinary.settle({ status: 'completed' })
+  })
+
+  it('promotes a settled foreground record without replaying a completion notice', async () => {
+    const ctx = await harness()
+    const done: JobId[] = []
+    ctx.jobs.onJobDone(snapshot => void done.push(snapshot.id))
+    const p = producer({ foreground: true })
+    const id = ctx.jobs.start(p.spec)
+    p.settle({ status: 'completed' })
+    await tick()
+
+    ctx.jobs.promote(id)
+    expect(ctx.jobs.get(id)).toMatchObject({ id, status: 'completed' })
+    expect(ctx.jobs.get(id)).not.toHaveProperty('foreground')
+    expect(done).toEqual([])
+  })
+
+  it('throws for an unknown or foreign job', async () => {
+    const ctx = await harness()
+    const owner = stubAgent(ctx, 'promote-owner')
+    ctx.agents.register(owner)
+    const stranger = stubAgent(ctx, 'stranger')
+    const id = ctx.jobs.start(cooperative({ foreground: true, owner }).spec)
+    expect(() => { ctx.jobs.promote(id, stranger) }).toThrow(`job ${id} belongs to another session`)
+    expect(() => { ctx.jobs.promote(id) }).toThrow('belongs to another session')
+    expect(ctx.jobs.get(id, owner).foreground).toBe(true)
+    expect(() => { ctx.jobs.promote(JobId('bash-99')) }).toThrow('unknown job bash-99')
+    await disposeAgentScope(owner)
+  })
+
+  it('keeps a promoted record out of the foreground retention cap', async () => {
+    const ctx = await harness()
+    const promoted = producer({ foreground: true })
+    const promotedId = ctx.jobs.start(promoted.spec)
+    ctx.jobs.promote(promotedId)
+    promoted.settle({ status: 'completed' })
+    await tick()
+
+    for (let index = 0; index < 51; index += 1) {
+      const settled = producer({ foreground: true })
+      ctx.jobs.start(settled.spec)
+      settled.settle({ status: 'completed' })
+      await tick()
+    }
+    const ids = ctx.jobs.list().map(job => job.id)
+    expect(ids).toHaveLength(51)
+    expect(ids).toContain(promotedId)
+  })
+})
+
+describe('LocalJobRegistry.readOutputPage', () => {
+  const page = { stream: 'stdout', offsetBytes: 0, maxBytes: 16 } as const
+
+  it('returns the page a producer stream decodes, with the budget clamped to 256 KiB', async () => {
+    const ctx = await harness()
+    const out = paged('hello\nworld\n')
+    const id = ctx.jobs.start(producer({ outputStreams: () => ({ stdout: out.stream }) }).spec)
+    expect(await ctx.jobs.readOutputPage(id, undefined, { stream: 'stdout', offsetBytes: 6, maxBytes: 5 }))
+      .toEqual({ text: 'world', nextOffsetBytes: 11, totalBytes: 12 })
+    expect(await ctx.jobs.readOutputPage(id, undefined, { stream: 'stdout', offsetBytes: 12, maxBytes: 5 }))
+      .toEqual({ text: '', nextOffsetBytes: 12, totalBytes: 12 })
+    await ctx.jobs.readOutputPage(id, undefined, { stream: 'stdout', offsetBytes: 0, maxBytes: Number.MAX_SAFE_INTEGER })
+    expect(out.reads).toEqual([[6, 5], [12, 5], [0, 256 * 1024]])
+  })
+
+  it('validates the stream, the offset, and the page size before touching the producer', async () => {
+    const ctx = await harness()
+    const out = paged('hello\n')
+    const id = ctx.jobs.start(producer({ outputStreams: () => ({ stdout: out.stream }) }).spec)
+    await expect(ctx.jobs.readOutputPage(id, undefined, { ...page, stream: 'stdin' as never }))
+      .rejects.toThrow('invalid output stream: expected \'stdout\' or \'stderr\', got "stdin"')
+    for (const offsetBytes of [-1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1]) {
+      await expect(ctx.jobs.readOutputPage(id, undefined, { ...page, offsetBytes }))
+        .rejects.toThrow(`invalid output offset: expected a non-negative safe integer, got ${JSON.stringify(offsetBytes)}`)
+    }
+    for (const maxBytes of [0, -1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1]) {
+      await expect(ctx.jobs.readOutputPage(id, undefined, { ...page, maxBytes }))
+        .rejects.toThrow(`invalid output page size: expected a positive safe integer, got ${JSON.stringify(maxBytes)}`)
+    }
+    expect(out.reads).toEqual([])
+  })
+
+  it('names the job and stream when no paged stream exists', async () => {
+    const ctx = await harness()
+    const final = producer({ kind: 'subagent' })
+    const finalId = ctx.jobs.start(final.spec)
+    const stdoutOnly = producer({ outputStreams: () => ({ stdout: paged('out\n').stream }) })
+    const stdoutOnlyId = ctx.jobs.start(stdoutOnly.spec)
+    const none = producer({ outputStreams: () => undefined })
+    const noneId = ctx.jobs.start(none.spec)
+    await expect(ctx.jobs.readOutputPage(finalId, undefined, page))
+      .rejects.toThrow(`job ${finalId} exposes no paged stdout output`)
+    await expect(ctx.jobs.readOutputPage(stdoutOnlyId, undefined, { ...page, stream: 'stderr' }))
+      .rejects.toThrow(`job ${stdoutOnlyId} exposes no paged stderr output`)
+    await expect(ctx.jobs.readOutputPage(noneId, undefined, page))
+      .rejects.toThrow(`job ${noneId} exposes no paged stdout output`)
+    final.settle({ status: 'completed' })
+  })
+
+  it('rejects a page the producer can no longer recover', async () => {
+    const ctx = await harness()
+    const lost = paged('', async () => null)
+    const id = ctx.jobs.start(producer({ outputStreams: () => ({ stdout: lost.stream }) }).spec)
+    await expect(ctx.jobs.readOutputPage(id, undefined, { ...page, offsetBytes: 4 }))
+      .rejects.toThrow('output before byte 4 of job bash-1 is no longer available')
+  })
+
+  it('is fenced to the owning session and leaves every cursor untouched', async () => {
+    const ctx = await harness()
+    const owner = stubAgent(ctx, 'page-owner')
+    ctx.agents.register(owner)
+    const stranger = stubAgent(ctx, 'stranger')
+    const tap = tapSource()
+    const p = producer({ owner, tapOutput: tap.tapOutput, outputStreams: () => ({ stdout: paged('out\n').stream }) })
+    const id = ctx.jobs.start(p.spec)
+    tap.queue.push('unread')
+
+    expect(await ctx.jobs.readOutputPage(id, owner, page)).toEqual({ text: 'out\n', nextOffsetBytes: 4, totalBytes: 4 })
+    // A paged read consumes nothing: the model's delta and the report bit are untouched.
+    expect(ctx.jobs.get(id, owner).reported).toBe(false)
+    expect(ctx.jobs.read(id, owner).text).toBe('unread')
+    await expect(ctx.jobs.readOutputPage(id, stranger, page)).rejects.toThrow(`job ${id} belongs to another session`)
+    await expect(ctx.jobs.readOutputPage(id, undefined, page)).rejects.toThrow('belongs to another session')
+    await expect(ctx.jobs.readOutputPage(JobId('bash-99'), undefined, page)).rejects.toThrow('unknown job bash-99')
+    p.settle({ status: 'completed' })
+    await tick()
+    await disposeAgentScope(owner)
+  })
+})
+
+describe('LocalJobRegistry.extractOutput', () => {
+  it('requires paged stdout', async () => {
+    const ctx = await harness()
+    const final = producer({ kind: 'subagent' })
+    const finalId = ctx.jobs.start(final.spec)
+    const stderrOnly = producer({ outputStreams: () => ({ stderr: paged('err\n').stream }) })
+    const stderrOnlyId = ctx.jobs.start(stderrOnly.spec)
+    const none = producer({ outputStreams: () => undefined })
+    const noneId = ctx.jobs.start(none.spec)
+    await expect(ctx.jobs.extractOutput(finalId, undefined)).rejects.toThrow(`job ${finalId} exposes no paged stdout output`)
+    await expect(ctx.jobs.extractOutput(stderrOnlyId, undefined)).rejects.toThrow(`job ${stderrOnlyId} exposes no paged stdout output`)
+    await expect(ctx.jobs.extractOutput(noneId, undefined)).rejects.toThrow(`job ${noneId} exposes no paged stdout output`)
+    await expect(ctx.jobs.extractOutput(JobId('bash-99'), undefined)).rejects.toThrow('unknown job bash-99')
+    final.settle({ status: 'completed' })
+  })
+
+  it('is fenced to the owning session', async () => {
+    const ctx = await harness()
+    const owner = stubAgent(ctx, 'extract-owner')
+    ctx.agents.register(owner)
+    const stranger = stubAgent(ctx, 'stranger')
+    const id = ctx.jobs.start(producer({ owner, outputStreams: () => ({ stdout: paged('out\n').stream }) }).spec)
+    await expect(ctx.jobs.extractOutput(id, stranger)).rejects.toThrow(`job ${id} belongs to another session`)
+    await expect(ctx.jobs.extractOutput(id, undefined)).rejects.toThrow('belongs to another session')
   })
 })
 

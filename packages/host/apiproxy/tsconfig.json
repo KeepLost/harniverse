@@ -138,6 +138,9 @@
       "path": "../../speech/speech"
     },
     {
+      "path": "../../spill/spill"
+    },
+    {
       "path": "../../subagent/subagent"
     },
     {

@@ -77,6 +77,7 @@ describe('the models through a mask', () => {
     expect(terminalCardModel(running, undefined, mask)).toEqual({
       description: `show ${CONCEALED}`,
       card: { command: `echo ${CONCEALED}`, cwd: '/w', output: undefined, exitCode: undefined, signal: undefined, running: true },
+      jobId: undefined, stopped: false, artifact: undefined, truncatedPaths: [],
     })
     const done = terminalCardModel(settled(), undefined, mask)
     expect(done?.card.command).toBe(`export KEY=${CONCEALED}`)

@@ -326,10 +326,15 @@ export function apply(ctx: Context, config: Config): void {
           try { await run.dispose() } catch { /* the engine never started user work before validation */ }
           throw new Error('run_in_background is unavailable: load @deepseek-ai/dsh-jobs and @deepseek-ai/dsh-tool-jobs')
         }
+        // Two cursors over the same lines: the model consumes `tail`, a
+        // viewer's ring is pumped from `viewed`, so neither takes the other's.
         const tail: string[] = []
+        const viewed: string[] = []
         const pushLine = (line: string): void => {
           tail.push(line)
           while (tail.length > 50) tail.shift()
+          viewed.push(line)
+          while (viewed.length > 50) viewed.shift()
         }
         const disposeLine = ctx.on('workflow/phase', (info, title) => {
           if (info.id === run.id) pushLine(`phase: ${title}`)
@@ -352,6 +357,7 @@ export function apply(ctx: Context, config: Config): void {
                 : { status: outcome.stopReason === 'cancelled' ? 'killed' as const : 'failed' as const, detail: error.message }
             }),
             readOutput: () => tail.splice(0).join('\n'),
+            tapOutput: () => viewed.splice(0).join('\n'),
           }),
         })
         return { kind: 'background' as const, jobId, runId: run.id }

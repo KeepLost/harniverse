@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
-import { Context } from '@deepseek-ai/cordis'
+import { Context, Service } from '@deepseek-ai/cordis'
 import { CallId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
@@ -10,7 +11,9 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { bindScopeParent, createScope, scopeOf } from '@deepseek-ai/dsh-scope'
 import { JobId } from '@deepseek-ai/dsh-jobs'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
-import type { JobHooks, JobOutcome, JobSnapshot, JobStart } from '@deepseek-ai/dsh-jobs'
+import type {
+  JobDoneListener, JobExtraction, JobHooks, JobOutcome, JobRead, JobSnapshot, JobStart,
+} from '@deepseek-ai/dsh-jobs'
 import * as ToolTasks from '@deepseek-ai/dsh-tool-jobs'
 import { statusLine } from '@deepseek-ai/dsh-tool-jobs'
 
@@ -27,6 +30,98 @@ async function setup(config: ToolTasks.Config = {}) {
   await ctx.plugin(LocalJobRegistry)
   const toolsFiber = await ctx.plugin(ToolTasks, config)
   return { ctx, agentsFiber, toolsFiber }
+}
+
+/** One job snapshot with the fields a scripted read, listing, or settlement needs. */
+function snapshot(overrides: Partial<JobSnapshot> = {}): JobSnapshot {
+  return {
+    id: JobId('bash-1'),
+    kind: 'bash',
+    label: 'sleep 60',
+    status: 'running',
+    startedAt: Date.now(),
+    reported: false,
+    ...overrides,
+  }
+}
+
+/**
+ * A stand-in registry for the contract members tool-jobs consumes: scripted
+ * reads, listings, and extractions, plus completion listeners a test settles
+ * by hand.
+ */
+class StandInJobs extends Service {
+  reads: JobRead[] = []
+  waits: number[] = []
+  listed: JobSnapshot[] = []
+  extraction: JobExtraction = { path: '/run/dsh-job-output-1.txt', bytes: 12, lines: 2 }
+  extractionFailure: Error | undefined
+  afterExtraction: JobSnapshot | undefined
+  private readonly doneListeners: JobDoneListener[] = []
+
+  constructor(ctx: Context) {
+    super(ctx, 'jobs')
+  }
+
+  list(): JobSnapshot[] {
+    return this.listed
+  }
+
+  get(id: JobId): JobSnapshot {
+    const found = this.listed.find(job => job.id === id) ?? this.afterExtraction
+    if (found === undefined || found.id !== id) throw new Error(`unknown job ${id}`)
+    return found
+  }
+
+  read(id: JobId): JobRead {
+    const read = this.reads.shift()
+    if (read === undefined) throw new Error(`no scripted read for ${id}`)
+    return read
+  }
+
+  wait(_id: JobId, timeoutMs: number): Promise<JobSnapshot> {
+    this.waits.push(timeoutMs)
+    return Promise.resolve(this.listed[0] ?? snapshot())
+  }
+
+  kill(): 'requested' {
+    throw new Error('unused')
+  }
+
+  onJobDone(listener: JobDoneListener): () => void {
+    this.doneListeners.push(listener)
+    return () => {}
+  }
+
+  onJobsChanged(): () => void {
+    return () => {}
+  }
+
+  attachController(): () => void {
+    return () => {}
+  }
+
+  extractOutput(): Promise<JobExtraction> {
+    return this.extractionFailure === undefined
+      ? Promise.resolve(this.extraction)
+      : Promise.reject(this.extractionFailure)
+  }
+
+  /** Deliver one settlement to the completion listeners, as the registry does. */
+  settle(settled: JobSnapshot, owner?: Agent): void {
+    for (const listener of this.doneListeners) listener(settled, owner)
+  }
+}
+
+/** A harness over the stand-in registry, for behavior the real registry only scripts through its contract. */
+async function setupStandIn(config: ToolTasks.Config = {}) {
+  const ctx = new Context()
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(ToolRuntime)
+  await ctx.plugin(AgentRegistry)
+  await ctx.plugin(StandInJobs)
+  await ctx.plugin(ToolTasks, config)
+  return { ctx, jobs: ctx.jobs as unknown as StandInJobs }
 }
 
 /** The delivery surface a completion notice may reach on a fake owner. */
@@ -100,6 +195,13 @@ function text(result: { content: { type: string; text?: string }[] }): string {
 }
 
 const tick = () => new Promise<void>(r => setTimeout(r, 0))
+
+/** The informative text of an empty read of a live stream job; the registry decides whether it reports an emitted size. */
+const informativeEmptyRead = new RegExp([
+  '^no new output since your last read',
+  '( \\(\\d+s elapsed, [\\d.]+ [KMG]B so far\\))?',
+  '; pass wait: true to block for more\\.\\n\\[status: running\\]$',
+].join(''), 'u')
 
 /** Start and settle `count` owned jobs one at a time, letting each notice land. */
 async function settleTasks(ctx: Context, owner: Agent, count: number): Promise<void> {
@@ -192,14 +294,16 @@ describe('job_output', () => {
     expect(firstValue.job).not.toHaveProperty('ownerSession')
     expect(firstValue.job).not.toHaveProperty('reported')
     expect(text(first)).toBe('line one\n[status: running]')
-    expect(text(await call(ctx, 'job_output', { job_id: 'bash-1' }))).toBe('(no new output)\n[status: running]')
+    // An empty read says the job is still working and names the blocking call.
+    expect(text(await call(ctx, 'job_output', { job_id: 'bash-1' }))).toMatch(informativeEmptyRead)
   })
 
   it('returns the final output of a settled final-output job', async () => {
     const { ctx } = await setup()
     const p = producer({ kind: 'subagent', label: 'research' })
     ctx.jobs.start(p.spec)
-    expect(text(await call(ctx, 'job_output', { job_id: 'subagent-1' }))).toBe('(no new output)\n[status: running]')
+    expect(text(await call(ctx, 'job_output', { job_id: 'subagent-1' })))
+      .toBe('no new output since your last read; pass wait: true to block for more.\n[status: running]')
 
     p.settle({ status: 'completed', detail: 'completed', output: 'the answer' })
     await tick()
@@ -218,7 +322,7 @@ describe('job_output', () => {
     expect(output).toContain('[status: running]')
   })
 
-  it('preserves empty and newline-terminated output under a producer limit', async () => {
+  it('bounds the informative empty read under a producer limit, status line last', async () => {
     const { ctx } = await setup()
     const chunks = ['', 'line\n']
     ctx.jobs.start(producer({
@@ -226,10 +330,23 @@ describe('job_output', () => {
       readOutput: () => chunks.shift() ?? '',
     }).spec)
 
-    expect(text(await call(ctx, 'job_output', { job_id: 'bash-1' })))
-      .toBe('(no new output)\n[status: running]')
+    const empty = text(await call(ctx, 'job_output', { job_id: 'bash-1' }))
+    expect(Buffer.byteLength(empty)).toBeLessThanOrEqual(64)
+    expect(empty).toMatch(/block for more\.\n\[output truncated\]\n\[status: running\]$/u)
     expect(text(await call(ctx, 'job_output', { job_id: 'bash-1' })))
       .toBe('line\n[status: running]')
+  })
+
+  it('reuses a producer truncation marker under a limit instead of adding a second one', async () => {
+    const { ctx } = await setup()
+    ctx.jobs.start(producer({
+      outputLimitBytes: 64,
+      readOutput: () => `${'x'.repeat(60)}[output truncated]`,
+    }).spec)
+
+    const output = text(await call(ctx, 'job_output', { job_id: 'bash-1' }))
+    expect(Buffer.byteLength(output)).toBeLessThanOrEqual(64)
+    expect(output).toBe(`${'x'.repeat(28)}[output truncated]\n[status: running]`)
   })
 
   it('bounds post-policy output without restoring the canonical status rendering', async () => {
@@ -333,9 +450,9 @@ describe('job_output', () => {
     ctx.jobs.start(producer().spec)
 
     // A model-supplied timeout far above the cap is clamped: this returns
-    // promptly (≤ the 20ms cap), not after ten minutes.
+    // promptly (≤ the 20ms cap), not after ten minutes, and says so.
     const result = await call(ctx, 'job_output', { job_id: 'bash-1', wait: true, timeout_ms: 600_000 })
-    expect(text(result)).toBe('(no new output)\n[status: running]')
+    expect(text(result)).toBe('no new output within 20ms.\n[status: running]')
   })
 
   it('rejects an empty or unknown job id as an errored result', async () => {
@@ -713,110 +830,44 @@ describe('completion notices', () => {
     expect(inject).toHaveBeenCalledWith({
       id: expect.any(String) as unknown,
       role: 'user',
-      content: [{ type: 'text', text: 'background job bash-1 (bash: pnpm test) finished [status: completed, exit code: 0]. Read its output with job_output.' }],
+      // The notice names the job and how it ended; the output is read with job_output.
+      content: [{ type: 'text', text: 'background job bash-1 finished [status: completed, exit code: 0].' }],
       source: {
         kind: 'plugin',
         plugin: 'tool-jobs',
         form: 'notice',
         summary: 'bash pnpm test [status: completed, exit code: 0]',
+        subject: { kind: 'job', id: 'bash-1' },
       },
     })
   })
 
-  it('preserves job ids and collection guidance in bounded completion notices', async () => {
+  it('drops the producer detail of a bounded notice before its id and status', async () => {
     const { ctx } = await setup()
     const inject = vi.fn()
     const owner = fakeAgent(ctx, 'sess-1', { inject })
-    const first = producer({
+    const p = producer({
       owner,
-      kind: 'subagent',
-      label: 'x'.repeat(1_000),
-      outputLimitBytes: 61,
-    })
-    ctx.jobs.start(first.spec)
-    first.settle({ status: 'completed', detail: 'd'.repeat(1_000) })
-    await tick()
-
-    expect(inject).toHaveBeenNthCalledWith(
-      1,
-      {
-        id: expect.any(String) as unknown,
-        role: 'user',
-        content: [{ type: 'text', text: 'background job subagent-1\nDone; job_output.' }],
-        // The label and status detail are unbounded caller text, so the durable
-        // one-line account caps itself rather than committing their full length.
-        source: {
-          kind: 'plugin',
-          plugin: 'tool-jobs',
-          form: 'notice',
-          summary: `subagent ${'x'.repeat(110)}…`,
-        },
-      },
-    )
-
-    const second = producer({
-      owner,
-      kind: 'subagent',
-      label: 'x'.repeat(1_000),
-      outputLimitBytes: 80,
-    })
-    ctx.jobs.start(second.spec)
-    second.settle({ status: 'completed', detail: 'd'.repeat(1_000) })
-    await tick()
-
-    const content = (inject.mock.calls[1]?.[0] as { content?: Array<{ type: string; text?: string }> } | undefined)?.content
-    const notice = content?.[0]?.text ?? ''
-    expect(Buffer.byteLength(notice)).toBeLessThanOrEqual(80)
-    expect(notice).toContain('background job subagent-2 (subagent: xxxx')
-    expect(notice).toContain('[notice truncated]\nDone; job_output.')
-  })
-
-  it('keeps the complete PTY job id and collection action at the minimum PTY limit', async () => {
-    const { ctx } = await setup()
-    for (let index = 0; index < 99; index += 1) {
-      const prior = producer({ kind: 'pty-send' })
-      ctx.jobs.start(prior.spec)
-      prior.settle({ status: 'completed' })
-      await tick()
-    }
-    const inject = vi.fn()
-    const owner = fakeAgent(ctx, 'sess-1', { inject })
-    const target = producer({
-      owner,
-      kind: 'pty-send',
       label: 'x'.repeat(1_000),
       outputLimitBytes: 64,
     })
-    ctx.jobs.start(target.spec)
-
-    target.settle({ status: 'completed', detail: 'd'.repeat(1_000) })
+    ctx.jobs.start(p.spec)
+    p.settle({ status: 'completed', detail: 'd'.repeat(1_000) })
     await tick()
 
-    const content = (inject.mock.calls[0]?.[0] as { content?: Array<{ type: string; text?: string }> } | undefined)?.content
-    const notice = content?.[0]?.text ?? ''
-    expect(Buffer.byteLength(notice)).toBeLessThanOrEqual(64)
-    expect(notice).toBe('background job pty-send-100\n[notice truncated]\nDone; job_output.')
-  })
-
-  it('reserves the collection-action tail when a producer supplies a smaller budget', async () => {
-    const { ctx } = await setup()
-    const inject = vi.fn()
-    const owner = fakeAgent(ctx, 'sess-1', { inject })
-    const tiny = producer({ owner, kind: 'pty-send', label: 'x'.repeat(100), outputLimitBytes: 8 })
-    const short = producer({ owner, kind: 'pty-send', label: 'x'.repeat(100), outputLimitBytes: 32 })
-    ctx.jobs.start(tiny.spec)
-    ctx.jobs.start(short.spec)
-
-    tiny.settle({ status: 'completed' })
-    short.settle({ status: 'completed' })
-    await tick()
-
-    const tinyNotice = (inject.mock.calls[0]?.[0] as { content?: Array<{ text?: string }> } | undefined)?.content?.[0]?.text ?? ''
-    const shortNotice = (inject.mock.calls[1]?.[0] as { content?: Array<{ text?: string }> } | undefined)?.content?.[0]?.text ?? ''
-    expect(Buffer.byteLength(tinyNotice)).toBeLessThanOrEqual(8)
-    expect(tinyNotice).toBe('_output.')
-    expect(Buffer.byteLength(shortNotice)).toBeLessThanOrEqual(32)
-    expect(shortNotice).toBe('background job\nDone; job_output.')
+    // The label never enters the notice; the collapsed row still carries it, bounded.
+    expect(inject).toHaveBeenNthCalledWith(1, {
+      id: expect.any(String) as unknown,
+      role: 'user',
+      content: [{ type: 'text', text: 'background job bash-1 finished [status: completed].' }],
+      source: {
+        kind: 'plugin',
+        plugin: 'tool-jobs',
+        form: 'notice',
+        summary: `bash ${'x'.repeat(114)}…`,
+        subject: { kind: 'job', id: 'bash-1' },
+      },
+    })
   })
 
   it('suppresses the notice for a job the model already killed', async () => {
@@ -904,5 +955,221 @@ describe('completion notices', () => {
     p2.settle({ status: 'failed' })
     await tick()
     expect(inject).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('bounded completion notices', () => {
+  /** A job id as long as a PTY send's, whose length drives the smaller rungs. */
+  const longId: Partial<JobSnapshot> = { id: JobId('pty-send-100') }
+
+  /** The notice one settlement with an oversized producer detail delivers under `outputLimitBytes`. */
+  async function boundedNotice(outputLimitBytes: number, overrides: Partial<JobSnapshot> = {}): Promise<string> {
+    const { ctx, jobs } = await setupStandIn()
+    const inject = vi.fn()
+    const owner = fakeAgent(ctx, 'sess-1', { inject })
+    jobs.settle(snapshot({ status: 'completed', detail: 'd'.repeat(1_000), outputLimitBytes, ...overrides }), owner)
+    expect(inject).toHaveBeenCalledTimes(1)
+    const message = inject.mock.calls[0]?.[0] as { content: Array<{ text: string }> }
+    return message.content[0]?.text ?? ''
+  }
+
+  it('keeps the id and status and marks the detail it dropped', async () => {
+    expect(await boundedNotice(80)).toBe('background job bash-1 finished [status: completed].\n[notice truncated]')
+  })
+
+  it('drops the marker before the id and status at the 64-byte PTY minimum', async () => {
+    const notice = await boundedNotice(64, longId)
+    expect(notice).toBe('background job pty-send-100 finished [status: completed].')
+    expect(Buffer.byteLength(notice)).toBeLessThanOrEqual(64)
+  })
+
+  it('keeps a complete id once the status no longer fits, exactly at its own length', async () => {
+    expect(await boundedNotice(37, longId)).toBe('background job pty-send-100 finished.')
+    expect(await boundedNotice(36, longId)).toBe('background job pty-send-100 finished')
+  })
+
+  it('retains the head of the notice under a budget too small for its id', async () => {
+    expect(await boundedNotice(8, longId)).toBe('backgrou')
+  })
+})
+
+describe('job_output extract', () => {
+  const path = '/run/dsh-job-output-1.txt'
+  const receipt = `complete output extracted to ${path} (2 lines, 12 bytes).`
+
+  it('writes the complete output to a file and reports its path, line count, and size', async () => {
+    const { ctx, jobs } = await setupStandIn()
+    jobs.afterExtraction = snapshot()
+
+    const result = await call(ctx, 'job_output', { job_id: 'bash-1', extract: true })
+
+    expect(result.isError).toBe(false)
+    expect(text(result)).toBe(`${receipt}\n[status: running]`)
+    expect(result.value).toMatchObject({
+      text: receipt,
+      job: { id: 'bash-1', status: 'running' },
+      extraction: { path, lines: 2, bytes: 12 },
+    })
+    expect(result.meta).toEqual({ kind: 'extract', jobId: 'bash-1', path, bytes: 12, lines: 2, status: 'running' })
+    // Extraction reads the complete streams: it neither waits nor moves the read cursor.
+    expect(jobs.waits).toEqual([])
+    expect(jobs.reads).toEqual([])
+  })
+
+  it('ignores wait and timeout_ms', async () => {
+    const { ctx, jobs } = await setupStandIn()
+    jobs.afterExtraction = snapshot()
+    const result = await call(ctx, 'job_output', { job_id: 'bash-1', extract: true, wait: true, timeout_ms: 5 })
+    expect(text(result)).toBe(`${receipt}\n[status: running]`)
+    expect(jobs.waits).toEqual([])
+  })
+
+  it('reports the settled state and its detail after the extraction', async () => {
+    const { ctx, jobs } = await setupStandIn()
+    jobs.afterExtraction = snapshot({ status: 'completed', detail: 'exit code: 0', reported: false })
+    const result = await call(ctx, 'job_output', { job_id: 'bash-1', extract: true })
+    expect(text(result)).toBe(`${receipt}\n[status: completed, exit code: 0]`)
+    expect(result.meta).toEqual({
+      kind: 'extract', jobId: 'bash-1', path, bytes: 12, lines: 2, status: 'completed', detail: 'exit code: 0',
+    })
+  })
+
+  it('reports a failed extraction as an errored result', async () => {
+    const { ctx, jobs } = await setupStandIn()
+    jobs.extractionFailure = new Error('job bash-1 exposes no paged stdout output')
+    const result = await call(ctx, 'job_output', { job_id: 'bash-1', extract: true })
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('job bash-1 exposes no paged stdout output')
+  })
+
+  it('rejects an empty job id before touching the job', async () => {
+    const { ctx, jobs } = await setupStandIn()
+    jobs.extractionFailure = new Error('must not be reached')
+    expect((await call(ctx, 'job_output', { job_id: '', extract: true })).isError).toBe(true)
+  })
+})
+
+describe('job_output empty reads', () => {
+  const quiet = 'no new output since your last read'
+
+  it('says how long the job has run and how much it emitted', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(10_000)
+      const { ctx, jobs } = await setupStandIn()
+      jobs.reads = [{ text: '', snapshot: snapshot({ startedAt: 7_500 }), emittedChars: 3482 }]
+      const body = `${quiet} (2s elapsed, 3.4 KB so far); pass wait: true to block for more.`
+
+      const result = await call(ctx, 'job_output', { job_id: 'bash-1' })
+
+      expect(text(result)).toBe(`${body}\n[status: running]`)
+      expect(result.value).toMatchObject({ text: body, job: { status: 'running' } })
+      expect(result.value).not.toHaveProperty('extraction')
+      expect(result.meta).toEqual({ kind: 'read', jobId: 'bash-1', text: body, status: 'running' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('leaves the progress out when the registry reports no emitted size', async () => {
+    const { ctx, jobs } = await setupStandIn()
+    jobs.reads = [{ text: '', snapshot: snapshot() }]
+    expect(text(await call(ctx, 'job_output', { job_id: 'bash-1' })))
+      .toBe(`${quiet}; pass wait: true to block for more.\n[status: running]`)
+  })
+
+  it.each([
+    [0, '0 KB'],
+    [1023, '0 KB'],
+    [1024, '1.0 KB'],
+    [3482, '3.4 KB'],
+    [1_258_291, '1.2 MB'],
+    [1_073_741_824, '1.0 GB'],
+  ] as const)('reports %i emitted characters as %s', async (emittedChars, formatted) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(4_000)
+      const { ctx, jobs } = await setupStandIn()
+      jobs.reads = [{ text: '', snapshot: snapshot({ startedAt: 3_000 }), emittedChars }]
+      expect(text(await call(ctx, 'job_output', { job_id: 'bash-1' })))
+        .toBe(`${quiet} (1s elapsed, ${formatted} so far); pass wait: true to block for more.\n[status: running]`)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('reports the clamped budget of a blocking read that timed out', async () => {
+    const { ctx, jobs } = await setupStandIn({ waitTimeoutMs: 10, maxWaitTimeoutMs: 20 })
+    jobs.listed = [snapshot()]
+    jobs.reads = [{ text: '', snapshot: snapshot() }]
+    const result = await call(ctx, 'job_output', { job_id: 'bash-1', wait: true, timeout_ms: 600_000 })
+    expect(jobs.waits).toEqual([20])
+    expect(text(result)).toBe('no new output within 20ms.\n[status: running]')
+  })
+
+  it('reports the default budget of a blocking read that omitted timeout_ms', async () => {
+    const { ctx, jobs } = await setupStandIn()
+    jobs.listed = [snapshot()]
+    jobs.reads = [{ text: '', snapshot: snapshot() }]
+    const result = await call(ctx, 'job_output', { job_id: 'bash-1', wait: true })
+    expect(jobs.waits).toEqual([30_000])
+    expect(text(result)).toBe('no new output within 30000ms.\n[status: running]')
+  })
+
+  it('says there is nothing unread once the job settled', async () => {
+    const { ctx, jobs } = await setupStandIn()
+    jobs.reads = [{ text: '', snapshot: snapshot({ status: 'completed', detail: 'exit code: 0', reported: true }) }]
+    const result = await call(ctx, 'job_output', { job_id: 'bash-1' })
+    expect(text(result)).toBe('no unread output.\n[status: completed, exit code: 0]')
+    expect(result.meta).toEqual({ kind: 'read', jobId: 'bash-1', text: 'no unread output.', status: 'completed', detail: 'exit code: 0' })
+  })
+
+  it('projects a delta read with its text, status, and detail', async () => {
+    const { ctx, jobs } = await setupStandIn()
+    jobs.reads = [{ text: 'line one\n', snapshot: snapshot({ status: 'completed', detail: 'exit code: 0' }) }]
+    const result = await call(ctx, 'job_output', { job_id: 'bash-1' })
+    expect(text(result)).toBe('line one\n[status: completed, exit code: 0]')
+    expect(result.meta).toEqual({
+      kind: 'read', jobId: 'bash-1', text: 'line one\n', status: 'completed', detail: 'exit code: 0',
+    })
+  })
+})
+
+describe('job_list and foreground records', () => {
+  it('omits the records of foreground commands', async () => {
+    const { ctx, jobs } = await setupStandIn()
+    jobs.listed = [
+      snapshot({ label: 'pnpm test' }),
+      snapshot({ id: JobId('bash-2'), label: 'echo hi', status: 'completed', foreground: true }),
+    ]
+    const result = await call(ctx, 'job_list', {})
+    expect((result.value as Array<{ id: string }>).map(job => job.id)).toEqual(['bash-1'])
+    expect(text(result)).toBe('bash-1 [bash] running — pnpm test')
+  })
+})
+
+describe('background-job guidance', () => {
+  it('says what a completion notice names and how complete output is read', async () => {
+    const { ctx } = await setupStandIn()
+    const section = (await ctx.systemPrompt.assemble()).sections.find(s => s.name === 'tool:jobs')?.text ?? ''
+    expect(section).toContain('the notice names only the job id and its status — read the output with job_output')
+    expect(section).toContain('set extract: true')
+    expect(section).toContain('writes the complete output to a file you read in pages')
+    expect(section).toContain('never pass a subagent Session id to job_output, job_list, or job_kill')
+    expect(section).not.toContain('You are notified in-session when a job finishes — do not busy-poll')
+    // The README quotes this model-visible text verbatim.
+    const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
+    expect(readme).toContain(`\`\`\`markdown\n${section}\n\`\`\``)
+  })
+
+  it('describes extract verbatim in the job_output schema', async () => {
+    const { ctx } = await setupStandIn()
+    const properties = ctx.tools.schemas().find(s => s.name === 'job_output')!.parameters.properties as Record<string, unknown>
+    expect(properties.extract).toEqual({
+      type: 'boolean',
+      description: 'Write the job\'s complete output so far (stdout, then stderr) to a text file and return its path instead of a delta. '
+        + 'Progress-bar redraws collapse to their final line. The file is an ordinary text file you read in pages; '
+        + 'the job\'s read cursor is untouched, so this works on a running job and can be repeated.',
+    })
   })
 })

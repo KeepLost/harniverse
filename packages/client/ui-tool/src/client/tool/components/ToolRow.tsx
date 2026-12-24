@@ -112,6 +112,12 @@ export interface ToolRowProps {
    * over the expanded body. Absent = no affordance.
    */
   inspect?: (() => void) | undefined
+  /**
+   * Content under the expanded body (callers compose truncation and
+   * artifact bars). A terminal card takes it inside its own footer, under
+   * the output box; a row with no other body expands to the footer alone.
+   */
+  footer?: ReactNode
 }
 
 /** Leading-slot state substitution: the tool icon yields to the terminal state
@@ -174,6 +180,7 @@ export function ToolRow({
   filePath,
   onOpenFile,
   inspect,
+  footer,
 }: ToolRowProps) {
   const [expanded, setExpanded] = useState(false)
   const terminalBody = terminal ?? null
@@ -183,11 +190,12 @@ export function ToolRow({
   const webBody = web ?? null
   const outputText = output ?? null
   // A card replaces the text body; a call carries at most one card kind, so the
-  // card props are mutually exclusive. Any of them, or a text body/output,
-  // makes the row expandable. A preparation has no dispatched material and
+  // card props are mutually exclusive. Any of them, a text body/output, or a
+  // footer makes the row expandable. A preparation has no dispatched material and
   // never expands.
   const card = terminalBody ?? diffBody ?? readBody ?? searchBody ?? webBody
-  const expandable = state !== 'preparing' && (body !== null || outputText !== null || card !== null)
+  const expandable = state !== 'preparing'
+    && (body !== null || outputText !== null || card !== null || footer !== undefined)
   const open = expanded && expandable
   // The run-state label AT needs: the StateDot and the running sweep are both
   // aria-hidden / colour-only, so a stopped or running row is otherwise silent.
@@ -206,6 +214,7 @@ export function ToolRow({
   }
   const openFile = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation()
+    /* v8 ignore next -- the link renders only with a path, so the guard never refuses */
     if (filePath !== undefined) onOpenFile?.(filePath)
   }
   // Keep Enter/Space on the focused path link from bubbling to the row's
@@ -270,6 +279,7 @@ export function ToolRow({
                 {...terminalBody.card}
                 maxLines={Infinity}
                 labels={terminalBlockLabels(t)}
+                footer={footer}
                 className={css.terminalBody}
               />
             )
@@ -320,6 +330,9 @@ export function ToolRow({
                         )}
                       </>
                     )}
+          {/* A terminal card takes the footer inside itself; every other row
+              draws it under its body, or as the body when it has none. */}
+          {terminalBody === null && footer}
           {inspect !== undefined && (
             <button
               type="button"

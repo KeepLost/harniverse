@@ -3,6 +3,8 @@
     - button "Use the ask_user_question tool to" [disabled]
   - img
   - text: Standard mode
+  - button "Background jobs":
+    - img
   - button "Open workspace workbench":
     - img
   - button "More actions":

@@ -24,6 +24,9 @@
       "path": "../../util/timeout"
     },
     {
+      "path": "../../util/home-paths"
+    },
+    {
       "path": "../../runtime-diagnostics/invariants"
     },
     {

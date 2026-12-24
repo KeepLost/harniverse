@@ -3,6 +3,8 @@
     - button "/user-invoke-demo and confirm the fixtur" [disabled]
   - img
   - text: Standard mode
+  - button "Background jobs":
+    - img
   - button "Open workspace workbench":
     - img
   - button "More actions":

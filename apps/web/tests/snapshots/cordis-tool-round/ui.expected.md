@@ -3,6 +3,8 @@
     - button "Use only Cordis tools. First" [disabled]
   - img
   - text: Creator mode
+  - button "Background jobs":
+    - img
   - button "Open workspace workbench":
     - img
   - button "More actions":

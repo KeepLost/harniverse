@@ -94,6 +94,7 @@ function rootResult(match: ConversationMatch, previous?: RunningToolCall): ToolR
     isError: result.isError === true,
     ...match.event.data.error === undefined ? {} : { error: match.event.data.error },
     meta: match.event.data.meta,
+    ...match.event.data.artifact === undefined ? {} : { artifact: match.event.data.artifact },
     callView: previous?.callView ?? null,
     resultView: match.view?.for === 'result' ? match.view.view : null,
     subCalls: [],

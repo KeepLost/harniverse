@@ -21,6 +21,9 @@ function fakePanels(): PanelActions {
     closeDetails: vi.fn(),
     openWorkbench: vi.fn(),
     closeWorkbench: vi.fn(),
+    toggleJobsPinned: vi.fn(),
+    setJobsWidth: vi.fn(),
+    resetJobsWidth: vi.fn(),
     setCenterView: vi.fn(),
     setWorkbenchSection: vi.fn(),
   }
@@ -80,6 +83,23 @@ describe('LayoutController', () => {
     expect(panels.setCenterView).toHaveBeenNthCalledWith(1, 'browser', 'https://example.test/')
   })
 
+  it('forwards the jobs pin, width, and reset to the attached set', () => {
+    const service = new LayoutController()
+    const panels = fakePanels()
+    service.attachPanels(panels)
+
+    service.toggleJobsPinned()
+    service.setJobsWidth(420)
+    service.resetJobsWidth()
+
+    expect(panels.toggleJobsPinned).toHaveBeenCalledExactlyOnceWith()
+    expect(panels.setJobsWidth).toHaveBeenCalledExactlyOnceWith(420)
+    expect(panels.resetJobsWidth).toHaveBeenCalledExactlyOnceWith()
+    // The jobs verbs are a class of their own: none of them touches a right-region width.
+    expect(panels.setRightWidth).not.toHaveBeenCalled()
+    expect(panels.resetRightWidth).not.toHaveBeenCalled()
+  })
+
   it('fails loud before the root entry wired its actions', () => {
     const service = new LayoutController()
     expect(() => { service.toggleSidebar() }).toThrow(/panel actions not wired/)
@@ -89,6 +109,9 @@ describe('LayoutController', () => {
     expect(() => { service.closeWorkbench() }).toThrow(/panel actions not wired/)
     expect(() => { service.setCenterView('schedules') }).toThrow(/panel actions not wired/)
     expect(() => { service.clearCenterView() }).toThrow(/panel actions not wired/)
+    expect(() => { service.toggleJobsPinned() }).toThrow(/panel actions not wired/)
+    expect(() => { service.setJobsWidth(360) }).toThrow(/panel actions not wired/)
+    expect(() => { service.resetJobsWidth() }).toThrow(/panel actions not wired/)
   })
 
   it('re-attach overwrites the stale action set (entry re-register)', () => {

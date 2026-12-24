@@ -27,7 +27,11 @@ function declarations(relative: string, selector: string): Map<string, string> {
   return found
 }
 
-const SHEETS = ['../src/client/tool/components/ToolRow.module.css', '../src/client/tool/toolviews/bash-sample.module.css']
+const SHEETS = [
+  '../src/client/tool/components/ToolRow.module.css',
+  '../src/client/tool/toolviews/bash-sample.module.css',
+  '../src/client/tool/toolviews/job-output-row.module.css',
+]
 
 describe.each(SHEETS)('%s inspect pill', (sheet) => {
   it('is transparent at rest with a hairline border', () => {

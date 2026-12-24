@@ -6,19 +6,19 @@
 
 ## 工具
 
-- `job_output(job_id, wait?, timeout_ms?)` 默认以非阻塞方式读取 shell 或终端 job。流任务只返回下一个增量；最终输出任务在终止后返回结果。每个响应都以 `[status: ...]` 结尾。`wait: true` 默认最多等待 `waitTimeoutMs`，且绝不超过 `maxWaitTimeoutMs`；工具描述与 `timeout_ms` 的说明写明注册时读到的这两个数字。超时时仍让运行中的 job 保持存活。Subagent Session id 在此无效。
-- `job_list()` 以 `<id> [<kind>] <status> — <label>` 返回调用方可见的 shell 和终端 job；Subagent Session 不会出现在这里。
+- `job_output(job_id, wait?, timeout_ms?, extract?)` 默认以非阻塞方式读取 shell 或终端 job。流任务只返回下一个增量；最终输出任务在终止后返回结果。每个响应都以 `[status: ...]` 结尾，状态行始终是最后一行。`wait: true` 默认最多等待 `waitTimeoutMs`，且绝不超过 `maxWaitTimeoutMs`；工具描述与 `timeout_ms` 的说明写明注册时读到的这两个数字。超时时仍让运行中的 job 保持存活。没有返回任何内容的读取会说明原因：运行中的 job 报告 `no new output since your last read (<n>s elapsed, <x> so far); pass wait: true to block for more.`——注册表未报告已输出大小时省略括号部分，其中秒数为整数，大小按 1024 进制，如 `3.4 KB`；超时的 `wait: true` 读取报告 `no new output within <timeout>ms.`；已结算的 job 报告 `no unread output.`。`extract: true` 把 job 迄今的完整输出（先 stdout 后 stderr，进度条重绘折叠为最后一行）写入一个文本文件，并返回 `complete output extracted to <path> (<lines> lines, <bytes> bytes).` 而非增量；它忽略 `wait`，不触碰读取游标，因此可用于运行中的 job 且可重复，并在 job 不提供分页输出或写入失败时作为工具错误失败。Subagent Session id 在此无效。
+- `job_list()` 以 `<id> [<kind>] <status> — <label>` 返回调用方可见的 shell 和终端 job；Subagent Session 与前台命令的记录不会出现在这里。
 - `job_kill(job_id, reason?)` 立即请求取消 shell 或终端 job 并转发已记录的原因。Subagent Session 通过独立的 subagent/session 控制工具管理。终止 job 返回非消费式快照。
 
 三个工具都使用通用 UI 卡片：output 和 list 使用 `read`，kill 使用 `execute`。
 
-它们的规范值依次为 `{ text, job }`、`PublicJobSnapshot[]` 和 `{ outcome: 'cancellation-requested' | 'already-finished', job }`。公共快照携带 id、kind、label、status/detail 及开始／结束时间；它有意省略 `ownerSession` 和内部 `reported` 通知位。原生 renderer 保留上述状态与确认文本。
+它们的规范值依次为 `job_output` 的 `{ text, job }`（提取读取以 `extraction: { path, bytes, lines }` 收尾）、`PublicJobSnapshot[]` 和 `{ outcome: 'cancellation-requested' | 'already-finished', job }`。公共快照携带 id、kind、label、status/detail 及开始／结束时间；它有意省略 `ownerSession` 和内部 `reported` 通知位。原生 renderer 保留上述状态与确认文本。`output.presentationMeta` 持久化 Web UI 卡片从每个 `job_output` 结果读回的内容：`{ kind: 'read', jobId, text, status, detail? }`，或 `{ kind: 'extract', jobId, path, bytes, lines, status, detail? }`。
 
-当生产方提供 `outputLimitBytes` 时，`job_output`、针对已终止任务的 `job_kill` 和完成通知会在添加状态或通知文本后，对完整的原生 UTF-8 结果施加上限。只要能够容纳，读取就会保留输出尾部与控制后缀；有界完成通知则先为 `background job <id>` 和 `job_output` 收集指令预留空间，再把剩余字节用于可变的 kind、label、status、detail 与截断标记。一个前置 pre-execute 监听器会在策略运行前捕获调用方可见任务；每个任务控制定义的 final-content 回调会把其生产方上限应用到单文本拒绝、短路、规范化工具或流水线失败、替换和阻止；结构化多块策略结果保持自身形状。已有的生产方截断标记会复用，不会重复添加。省略该字段的生产方保留现有的无界控制器行为。
+当生产方提供 `outputLimitBytes` 时，`job_output`、针对已终止任务的 `job_kill` 和完成通知会在添加状态或通知文本后，对完整的原生 UTF-8 结果施加上限。只要能够容纳，读取就会保留输出尾部与状态后缀，信息性的空读取文本亦然；有界完成通知则让 job id 和终止状态优先于生产方的 detail：先连同 `[notice truncated]` 标记丢弃 detail，再让位于标记，再让位于状态，容不下 id 的预算保留通知的开头。一个前置 pre-execute 监听器会在策略运行前捕获调用方可见任务；每个任务控制定义的 final-content 回调会把其生产方上限应用到单文本拒绝、短路、规范化工具或流水线失败、替换和阻止；结构化多块策略结果保持自身形状。已有的生产方截断标记会复用，不会重复添加。省略该字段的生产方保留现有的无界控制器行为。
 
 ## 完成通知
 
-一项尚未报告的完成会把 `background job <id> (<kind>: <label>) finished [status: ...]. Read its output with job_output.` 交付给确切所有者。应用上限时，即使采用 PTY 支持的 64 字节下限，稳定 id 前缀和收集命令的优先级也高于可变 label/detail，因此通知仍可操作。kill 或针对已终止任务的 read/wait 会把交付标为已报告并抑制重复通知；排空 owner 或服务的 teardown 取消同样如此。
+一项尚未报告的完成会把 `background job <id> finished [status: ...].` 交付给确切所有者：只有 job id 及其状态行，不含命令，也不含收集指令，因为提示词区段已指引模型使用 `job_output`。消息来源携带 `subject: { kind: 'job', id }`，transcript 行无需解析文本即可链接到该 job；供人阅读的折叠行 `summary` 仍为 `<kind> <label> <statusLine>`，并且有界。有界通知按上述顺序保持可操作，即使采用 PTY 支持的 64 字节下限。前台命令的记录永不被通告；命令比调用活得更久时，`bash` 会把它晋升为普通任务。kill 或针对已终止任务的 read/wait 会把交付标为已报告并抑制重复通知；排空 owner 或服务的 teardown 取消同样如此。
 
 由哪条通道承载取决于所有者当时在做什么。繁忙的所有者走注入：通知进入 next-step inbox，而该 inbox 尚有内容时 turn 无法结束，因此同时结算的多个任务只花掉一步，而不是各占一轮。空闲的所有者则被 follow-up 唤醒，因为无人领取的待发通知等于模型永远不会知道的完成。`completionDelivery: quiet` 让空闲所有者也留在注入通道上，确定性 transcript 需要的正是这一点。
 
@@ -48,7 +48,7 @@
 ##### 后台任务指引
 
 ```markdown
-Track every background job id returned by bash, pwsh, or terminal_send. These ids are not subagent Session ids: never pass a subagent Session id to job_output, job_list, or job_kill. You are notified in-session when a job finishes — do not busy-poll or sleep on one; keep working on independent steps and do not duplicate a running job's work. Before giving a final answer, collect every still-relevant shell or terminal job with job_output (set wait: true only when you are genuinely blocked on it), and job_kill jobs that stopped mattering.
+Track every background job id returned by bash, pwsh, or terminal_send. These ids are not subagent Session ids: never pass a subagent Session id to job_output, job_list, or job_kill. You are notified in-session when a job finishes; the notice names only the job id and its status — read the output with job_output. Do not busy-poll or sleep on one; keep working on independent steps and do not duplicate a running job's work. Before giving a final answer, collect every still-relevant shell or terminal job with job_output (set wait: true only when you are genuinely blocked on it; set extract: true when a delta was truncated or you need all of the output — it writes the complete output to a file you read in pages), and job_kill jobs that stopped mattering.
 ```
 
 #### Token 影响
@@ -77,7 +77,7 @@ Track every background job id returned by bash, pwsh, or terminal_send. These id
 
 #### 模型看到的内容
 
-读取会返回输出或 `(no new output)`，随后是 `[status: <status>]` 和可选 detail。空列表返回 `(no background jobs)`。kill 返回 `requested cancellation of job <id>` 或现有终止状态。尚未报告且有 owner 的任务完成时使用上述通知。
+读取会返回输出，或“工具”一节引用的信息性空读取文本之一，随后是作为最后一行的 `[status: <status>]` 和可选 detail；提取读取以同一形状返回其回执。空列表返回 `(no background jobs)`。kill 返回 `requested cancellation of job <id>` 或现有终止状态。尚未报告且有 owner 的任务完成时使用上述通知，其来源以 `subject` 点名所属任务。
 
 #### Token 影响
 
@@ -92,5 +92,5 @@ Track every background job id returned by bash, pwsh, or terminal_send. These id
 - **落在 driver 退休窗口内的结算仍会让通知搁浅**：在轮次循环最后一次检查 inbox 与 driver 提交 idle 相位之间，所有者读起来仍是繁忙，因此通知走注入且无人唤醒。steer 有同样的洞；堵上它属于 `agent-loop`。
 - **已花掉的唤醒预算不会随时间恢复**：只有用户撰写的输入才能补充，因此预算耗尽的无人值守 agent 要等到其他原因开启下一轮时才收走剩余通知。
 - **待领于空闲所有者的通知无法在该所有者释放后存活**：释放时的取消会清空未领取的 inbox，日志保留插入/取消这一对作为记录。
-- **流读取只有单一消费方**：独立观察者需要另一套运行时 API。
+- **没有 tap 的生产方，其流读取仍是单一消费方**：这类生产方的输出只有一个消费游标，查看者与模型仍共享它；提供 tap 的生产方则让模型的游标保持私有。
 - **无 owner 的任务没有会话隔离**：外部调用方必须提供策略或避开这些任务。

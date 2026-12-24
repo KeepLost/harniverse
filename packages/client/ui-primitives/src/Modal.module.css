@@ -19,14 +19,16 @@
 }
 
 /* Dialog card: r24, shadow-lv3, dialog-seam fill (the layer-2 alias unless a
-   skin makes it translucent), inverted border, pb 24. */
+   skin makes it translucent), inverted border, pb 24. The width is rebindable
+   by a consumer whose class sits on the card (a reading surface sets
+   --dsl-modal-width), the way the block primitives rebind their content font. */
 .dialog {
   position: relative;
   z-index: 1;
   display: flex;
   flex-direction: column;
   gap: 20px;
-  width: min(380px, 100%);
+  width: var(--dsl-modal-width, min(380px, 100%));
   padding: 0 0 24px;
   overflow: hidden;
   border: 1px solid var(--dsw-alias-border-inverted);

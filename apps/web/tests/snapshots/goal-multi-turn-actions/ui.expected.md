@@ -3,6 +3,8 @@
     - button "workspace" [disabled]
   - img
   - text: Standard mode
+  - button "Background jobs":
+    - img
   - button "Open workspace workbench":
     - img
   - button "More actions":
@@ -30,10 +32,10 @@
   - img
   - text: "Think The user's goal is: \"做两个turn，每个turn输出随机一个包的文件结构。注意你做完一个turn之后，直接输出内容，停止，我们的系统会帮你再开一个turn，你看着做一个类似的\" — which translates to: \"Do two turns, each turn output the file structure of a random package. Note that after you finish one turn, directly output the content and stop; our system will help you open another turn, and you just do something similar.\""
 - text: deepseek-official · deepseek-v4-flash
-- button "Bash Show working directory and its contents":
+- button "pwd && ls -la Bash Show working directory and its contents {{duration}}":
   - img
   - img
-  - text: Bash Show working directory and its contents
+  - text: pwd && ls -la Bash Show working directory and its contents {{duration}}
 - 'button "Tool call get_goal · {}"':
   - img
   - img
@@ -43,36 +45,36 @@
   - img
   - text: "Think There's a `packages` directory. Let me look inside to see what packages are available."
 - text: deepseek-official · deepseek-v4-flash
-- button "Bash List packages directory contents":
+- button "ls packages && echo \"---\" && find packages -maxdepth 2 -type d Bash List packages directory contents {{duration}}":
   - img
   - img
-  - text: Bash List packages directory contents
+  - text: ls packages && echo "---" && find packages -maxdepth 2 -type d Bash List packages directory contents {{duration}}
 - button "Think There are 4 packages:":
   - img
   - img
   - text: "Think There are 4 packages:"
 - text: deepseek-official · deepseek-v4-flash
-- button "Failed Bash Randomly pick one package directory":
+- 'button "Failed find packages -maxdepth 2 -mindepth 2 -type d | sort | awk ''{print NR\": \"$0}'' && echo \"---random pick---\" && find packages -maxdepth 2 -mindepth 2 -type d | sort | PATH=/__dsh_fixture_missing__ shuf -n 1 Bash Randomly pick one package directory exit code 127 {{duration}}"':
   - img
-  - text: Failed Bash Randomly pick one package directory
+  - text: "Failed find packages -maxdepth 2 -mindepth 2 -type d | sort | awk '{print NR\": \"$0}' && echo \"---random pick---\" && find packages -maxdepth 2 -mindepth 2 -type d | sort | PATH=/__dsh_fixture_missing__ shuf -n 1 Bash Randomly pick one package directory exit code 127 {{duration}}"
 - 'button "Think shuf is not available on macOS. I''ll use a different approach for random selection. Let me use $RANDOM in bash or use `sort -R` or Python."':
   - img
   - img
   - text: "Think shuf is not available on macOS. I'll use a different approach for random selection. Let me use $RANDOM in bash or use `sort -R` or Python."
 - text: deepseek-official · deepseek-v4-flash
-- button "Bash Randomly select one package with Python":
+- button "find packages -maxdepth 2 -mindepth 2 -type d | sort > /tmp/pkglist.txt && python3 -c \" import random +3 lines Bash Randomly select one package with Python {{duration}}":
   - img
   - img
-  - text: Bash Randomly select one package with Python
+  - text: find packages -maxdepth 2 -mindepth 2 -type d | sort > /tmp/pkglist.txt && python3 -c " import random +3 lines Bash Randomly select one package with Python {{duration}}
 - 'button "Think The random pick for turn 1 is `packages/context/session-reference`. Now I''ll output its file structure. Let me get the file tree."':
   - img
   - img
   - text: "Think The random pick for turn 1 is `packages/context/session-reference`. Now I'll output its file structure. Let me get the file tree."
 - text: deepseek-official · deepseek-v4-flash
-- button "Bash List all files in session-reference package":
+- button "find packages/context/session-reference -type f -not -path '*/node_modules/*' -not -path '*/.git/*' | sort Bash List all files in session-reference package {{duration}}":
   - img
   - img
-  - text: Bash List all files in session-reference package
+  - text: find packages/context/session-reference -type f -not -path '*/node_modules/*' -not -path '*/.git/*' | sort Bash List all files in session-reference package {{duration}}
 - 'button "Think Turn 1 is done. Per the objective: \"你做完一个turn之后，直接输出内容，停止\" — after finishing a turn, directly output the content and stop. The system will open another turn."':
   - img
   - img
@@ -106,23 +108,23 @@
   - img
   - text: "Think This is turn 2 of 2. I need to randomly pick another package and output its file structure. In the first turn I picked `packages/context/session-reference`. Let me pick a different one randomly this time."
 - text: deepseek-official · deepseek-v4-flash
-- button "Bash Randomly select another package with Python":
+- button "find packages -maxdepth 2 -mindepth 2 -type d | sort > /tmp/pkglist.txt && python3 -c \" import random +3 lines Bash Randomly select another package with Python {{duration}}":
   - img
   - img
-  - text: Bash Randomly select another package with Python
+  - text: find packages -maxdepth 2 -mindepth 2 -type d | sort > /tmp/pkglist.txt && python3 -c " import random +3 lines Bash Randomly select another package with Python {{duration}}
 - 'button "Think The random pick returned the same package as turn 1. Since turn 1 already covered `session-reference`, it would be better to pick a different one for variety. Let me re-roll, excluding the already-covered package."':
   - img
   - img
   - text: "Think The random pick returned the same package as turn 1. Since turn 1 already covered `session-reference`, it would be better to pick a different one for variety. Let me re-roll, excluding the already-covered package."
 - text: deepseek-official · deepseek-v4-flash
-- button "Bash Re-roll excluding the package from turn 1":
+- button "python3 -c \" import random +5 lines Bash Re-roll excluding the package from turn 1 {{duration}}":
   - img
   - img
-  - text: Bash Re-roll excluding the package from turn 1
-- button "Bash List all files in token-meter package":
+  - text: python3 -c " import random +5 lines Bash Re-roll excluding the package from turn 1 {{duration}}
+- button "find packages/llm/token-meter -type f -not -path '*/node_modules/*' -not -path '*/.git/*' | sort Bash List all files in token-meter package {{duration}}":
   - img
   - img
-  - text: Bash List all files in token-meter package
+  - text: find packages/llm/token-meter -type f -not -path '*/node_modules/*' -not -path '*/.git/*' | sort Bash List all files in token-meter package {{duration}}
 - 'button "Think This is turn 2 of 2. I''ve output the file structure for `packages/llm/token-meter`. Both turns are done. I should output the content, stop, and then mark the goal as complete since both turns are finished."':
   - img
   - img

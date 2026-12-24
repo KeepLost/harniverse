@@ -89,7 +89,7 @@ export type {
   CommandNode, CompactionSummaryNode, ComposerPhase,
   CompactionProgressSnapshot, ContextMessageNode, ConversationNode, ConversationSnapshot, ModelRetryNode, QueuedMessage,
   LegacyConversationSlice, PartialAssistant, RunningToolCall,
-  SteeringMessageNode, TodoItem, ToolCallBlock, ToolResultNode, TurnErrorNode, TurnMaxTokensNode,
+  SteeringMessageNode, TodoItem, ToolCallBlock, ToolResultArtifactView, ToolResultNode, TurnErrorNode, TurnMaxTokensNode,
   UnknownSurfaceNode, UserMessageNode,
 } from './contract/conversation-snapshot.ts'
 export {

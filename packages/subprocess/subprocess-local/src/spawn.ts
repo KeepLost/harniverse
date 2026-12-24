@@ -60,7 +60,7 @@ export function childEnv(extra?: Readonly<NodeJS.ProcessEnv>, ambient: 'full' | 
 export interface SpawnInternals {
   /** Process spawner (defaults to `node:child_process` `spawn`). */
   spawn?: SpawnProcess
-  /** Directory for spill files (defaults to the OS temp dir). */
+  /** Directory for spill files (defaults to the private per-process directory under the run-time temp root). */
   spillDir?: string
   /** Receives spill open/write failures; the runtime supplies its plugin logger, bare callers get a stderr line. */
   onSpillFailure?: SpillFailureReporter

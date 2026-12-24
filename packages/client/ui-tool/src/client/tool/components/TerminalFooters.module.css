@@ -1,0 +1,44 @@
+/* Complete-output footer bars under a terminal card: one line each, in the
+   small text size, on the card's own surface. The locator takes the remaining
+   width and ellipsizes; the note, the byte count, and the control keep theirs. */
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 8px;
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xs-13);
+  line-height: 20px;
+}
+
+.note,
+.facts {
+  flex: none;
+}
+
+.locator {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-secondary);
+  font-family: var(--dsw-font-markdown-code-block-small-font-family);
+}
+
+.action {
+  flex: none;
+  border: none;
+  padding: 0;
+  background: none;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  font: var(--dsw-font-xs-13);
+  line-height: 20px;
+}
+
+.action:hover {
+  color: var(--dsw-alias-label-primary);
+}

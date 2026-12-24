@@ -3,7 +3,8 @@ import type { HostObservable, InjectFace, PropsLocale, PropsRenderSlots, PropsRu
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SentTextMask } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import type { ToolCallBlock } from '@deepseek-ai/dsh-client-runtime/client'
+import type { IApiClient } from '@deepseek-ai/dsh-client-connection/client'
+import type { SessionId, ToolCallBlock } from '@deepseek-ai/dsh-client-runtime/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 
@@ -83,12 +84,43 @@ export interface ToolCallOwnerProps {
 }
 
 /**
- * Inject face of the Tool call-tree registration: the bound tool dictionary and
- * the conversation's display mask, bound to the `useTextMask` hook.
+ * The wire face a Tool view reads the Host through: a job's output ring and
+ * complete stream, the human stop, and paged artifact reads — narrowed to
+ * what the Tool layer calls.
+ */
+export type ToolWireApi = Pick<IApiClient, 'jobs' | 'artifacts'>
+
+/** Inject face of a keyed Tool view that follows and stops its call's job. */
+export interface ToolWireInjected {
+  /** Job follow/kill/output paging and artifact reads for the current Host. */
+  api: ToolWireApi
+}
+
+/**
+ * Inject face of a keyed Tool view that opens a file it produced as a
+ * document of the workbench.
+ */
+export interface ToolDocumentInjected {
+  /**
+   * Ask the workbench to open one Host file as a document tab.
+   * @param sessionId - the Session whose workbench takes the request.
+   * @param path - the file's absolute path.
+   * @param fallback - the requester's own opener, for a workbench that cannot show the file.
+   * @returns true once the workbench took the request; false when none did.
+   */
+  openDocument: (sessionId: SessionId, path: string, fallback: () => void) => boolean
+}
+
+/**
+ * Inject face of the Tool call-tree registration: the bound tool dictionary,
+ * the connection's wire face, and the conversation's display mask, bound to
+ * the `useTextMask` hook.
  */
 export interface ToolTreeInjected {
   /** Stable Tool-namespace translate (see `locales.ts`). */
   tTool: TranslateNS<'tool'>
+  /** Wire face the render-site fallback row's complete-result footer reads through. */
+  api: ToolWireApi
   hooks: {
     /**
      * The conversation's combined text mask over its display rules. Riding the

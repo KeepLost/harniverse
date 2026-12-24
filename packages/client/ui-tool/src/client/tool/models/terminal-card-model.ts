@@ -9,10 +9,12 @@
  * @module
  */
 import { resolveWorkspacePath } from '@deepseek-ai/dsh-client-runtime/client'
-import type { TerminalBlockLabels, TerminalBlockProps } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { ToolResultArtifactView } from '@deepseek-ai/dsh-client-runtime/client'
+import type { PagedTextViewerLabels, TerminalBlockLabels, TerminalBlockProps } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ToolCallBlock } from './tool-call-model.ts'
 import { unmaskedText, type SentTextMask } from './text-mask.ts'
+
 
 /**
  * Build the TerminalBlock display copy from the conversation locale seat —
@@ -40,6 +42,114 @@ export function terminalBlockLabels(t: TranslateNS<'conversation'>): TerminalBlo
 }
 
 /**
+ * The opt-in TerminalBlock controls' labels: merged beside
+ * {@link terminalBlockLabels}, they turn on the copy-command control, the
+ * wrap toggle, and the search field.
+ * @param t - the render site's Tool-namespace locale seat.
+ * @returns the labels of every opt-in control.
+ */
+export function terminalChromeLabels(t: TranslateNS<'tool'>): Pick<TerminalBlockLabels,
+  'copyCommand' | 'commandCopied' | 'wrap' | 'unwrap' | 'searchAria' | 'searchPlaceholder' | 'searchCount' | 'searchEmpty'> {
+  return {
+    copyCommand: t('terminal.copyCommand'),
+    commandCopied: t('terminal.commandCopied'),
+    wrap: t('terminal.wrap'),
+    unwrap: t('terminal.unwrap'),
+    searchAria: t('terminal.searchAria'),
+    searchPlaceholder: t('terminal.searchPlaceholder'),
+    searchCount: matched => t('terminal.searchCount', { matched }),
+    searchEmpty: t('terminal.searchEmpty'),
+  }
+}
+
+/**
+ * The {@link PagedTextViewer} labels for the complete-output footers: copy
+ * copy comes from the conversation seat, the rest from the Tool dictionary.
+ * @param t - the render site's conversation locale seat.
+ * @param tTool - the render site's Tool-namespace locale seat.
+ * @returns the full label set of the paged reading surface.
+ */
+export function pagedTextLabels(t: TranslateNS<'conversation'>, tTool: TranslateNS<'tool'>): PagedTextViewerLabels {
+  return {
+    close: tTool('viewer.close'),
+    copy: t('copy'),
+    copied: t('copied'),
+    wrap: tTool('viewer.wrap'),
+    unwrap: tTool('viewer.unwrap'),
+    loadMore: tTool('viewer.loadMore'),
+    loading: tTool('viewer.loading'),
+    error: message => tTool('viewer.error', { message }),
+  }
+}
+
+/** The job facts a shell tool persists beside its result view. */
+interface ResultJobFacts {
+  /** Registry id of the job the command continues as; absent for a foreground settle. */
+  jobId: string | undefined
+  /** A human stopped the command while it ran. */
+  stopped: boolean
+}
+
+/**
+ * Read the job facts off a settled result's persisted `meta`. The meta is
+ * wire JSON, so every field is checked rather than trusted: a blank id and a
+ * non-boolean stop flag read as absent.
+ * @param meta - the result node's persisted presentation meta.
+ * @returns the facts the meta names.
+ */
+function jobFacts(meta: unknown): ResultJobFacts {
+  if (typeof meta !== 'object' || meta === null) return { jobId: undefined, stopped: false }
+  const { jobId, stopped } = meta as { jobId?: unknown; stopped?: unknown }
+  return {
+    jobId: typeof jobId === 'string' && jobId !== '' ? jobId : undefined,
+    stopped: stopped === true,
+  }
+}
+
+/** What a settled result says about the job its command continues as. */
+export interface ResultContinuation {
+  /** Registry id of the background job. */
+  jobId: string
+  /** The complete-result artifact the result node carries. */
+  artifact: ToolResultArtifactView | undefined
+}
+
+/**
+ * The background job a settled result names in its persisted `meta`: the one
+ * its command continues as. Read softly, whatever the result view's card.
+ * @param block - running or settled call.
+ * @returns the continuation, or undefined while the call runs and for a foreground settle.
+ */
+export function resultContinuation(block: ToolCallBlock): ResultContinuation | undefined {
+  if (!('kind' in block)) return undefined
+  const jobId = jobFacts(block.meta).jobId
+  return jobId === undefined ? undefined : { jobId, artifact: block.artifact }
+}
+
+/** The truncation notices the shell renderers append to a stream, capturing their spill file list. */
+const TRUNCATION_NOTICE = /\[(?:output truncated|some output was dropped from memory); full output: ([^\]\n]*)\]/g
+
+/** The notice's stand-in when no spill file exists. */
+const NO_SPILL_FILE = '(unavailable)'
+
+/**
+ * Collect the spill paths a terminal output's own truncation notices name,
+ * first-mentioned order, each once. A `(unavailable)` notice names none.
+ * @param output - the result view's output as the tool rendered it.
+ * @returns the masked paths, empty when no notice names one.
+ */
+function truncatedPaths(output: string | undefined, mask: SentTextMask): string[] {
+  const paths: string[] = []
+  for (const [, list = ''] of (output ?? '').matchAll(TRUNCATION_NOTICE)) {
+    for (const path of list.split(', ')) {
+      if (path === '' || path === NO_SPILL_FILE || paths.includes(path)) continue
+      paths.push(path)
+    }
+  }
+  return paths.map(mask)
+}
+
+/**
  * The {@link TerminalBlock} props this derivation owns. Picked off the
  * primitive's props so the two stay in step; `home` is absent because the web
  * client has no home path for the session host (a cwd renders as its last
@@ -59,6 +169,18 @@ export interface TerminalCardModel {
    * a row then keeps its args-derived summary.
    */
   description: string | undefined
+  /**
+   * Registry id of the job a settled result names: the command outlived the
+   * call and continues as that background job. Absent while running and for
+   * a foreground settle.
+   */
+  jobId: string | undefined
+  /** The settled result reports that a human stopped the command. */
+  stopped: boolean
+  /** The complete-result artifact that took the settled result over; absent for an inline result. */
+  artifact: ToolResultArtifactView | undefined
+  /** Spill paths the output's own truncation notices name, masked for display; empty when none do. */
+  truncatedPaths: string[]
 }
 
 /**
@@ -119,7 +241,7 @@ function normalizeSegments(path: string): string {
     const root = `\\\\${String(server)}\\${String(share)}`
     // Rooted: what follows the share hangs off it, so a `..` at the top is
     // dropped rather than kept — Windows cannot climb above a share.
-    const rest = collapse(path.slice(matched.length), true)
+    const rest = collapse(path.slice(matched.length), true, '\\')
     return rest === '' ? root : `${root}\\${rest}`
   }
   const backslashed = path.includes('\\') && !path.includes('/')
@@ -127,8 +249,9 @@ function normalizeSegments(path: string): string {
   const rooted = /^[/\\]/.test(path)
   const drive = /^[A-Za-z]:/.exec(path)?.[0] ?? ''
   const body = collapse(path.slice(drive.length), rooted || drive !== '', separator)
-  const leading = rooted ? separator : ''
-  return drive === '' ? `${leading}${body}` : `${drive}${rooted ? leading : separator}${body}`
+  // A drive letter and a leading separator cannot both start one path, so a
+  // drive-qualified result always takes the separator between them.
+  return drive === '' ? `${rooted ? separator : ''}${body}` : `${drive}${separator}${body}`
 }
 
 /**
@@ -196,10 +319,15 @@ export function terminalCardModel(block: ToolCallBlock, sessionCwd?: string, mas
         signal: undefined,
         running: true,
       },
+      jobId: undefined,
+      stopped: false,
+      artifact: undefined,
+      truncatedPaths: [],
     }
   }
   const result = block.resultView?.card === 'terminal' ? block.resultView : null
   if (result === null) return null
+  const facts = jobFacts(block.meta)
   return {
     description: call?.description === undefined ? undefined : mask(call.description),
     card: {
@@ -218,5 +346,9 @@ export function terminalCardModel(block: ToolCallBlock, sessionCwd?: string, mas
       signal: result.signal,
       running: false,
     },
+    jobId: facts.jobId,
+    stopped: facts.stopped,
+    artifact: block.artifact,
+    truncatedPaths: truncatedPaths(result.output, mask),
   }
 }

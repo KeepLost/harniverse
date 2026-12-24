@@ -182,19 +182,67 @@
   border-left: none;
 }
 
-/* Panel glass (--dsw-material-panel-filter) for the docked sidebar and details
-   columns, applied while a backdrop exists. The filter rides a ::before plate:
-   on the column itself it would make the column the containing block of its
-   position:fixed descendants (tooltips). The plate sits in the frame's
-   stacking context above the backdrop layer and below the column's fill and
-   content. The drawers are opaque and cover other columns, so they skip it. */
+/* The pinned background-jobs column, between the conversation and the right
+   region: like the details column, the one layer that paints its surface —
+   the occupant stays transparent, so a translucent surface is applied once. */
+.jobsCol {
+  min-width: 0;
+  overflow: hidden;
+  border-left: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-surface-pane);
+}
+
+/* A closed jobs column keeps its subtree mounted at zero width: no seam. */
+.frame[data-jobs-mode='closed'] .jobsCol {
+  border-left: none;
+}
+
+/* Without a track the jobs panel overlays the right part of the conversation
+   column: a non-modal layer, full height, flush with that column's right edge
+   (the right region holds no track here), at the frame's solved width. It
+   covers conversation content, so it keeps the opaque alias and carries a
+   shadow edge. Ranked above the columns and their handles, under the drawers
+   and the shell.overlay layer (z 20). */
+.frame[data-jobs-mode='overlay'] .jobsCol {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  z-index: 6;
+  box-sizing: border-box;
+  width: var(--dsh-frame-jobs-width);
+  border-left: 0;
+  background: var(--dsw-alias-bg-base);
+  box-shadow: var(--dsw-shadow-lv3);
+}
+
+/* Below the overlay breakpoint the jobs panel covers the whole frame as a
+   modal page: opaque again, ranked under the right drawer (z 15) and the
+   phone sidebar drawer (z 18), which therefore cover it. */
+.frame[data-jobs-mode='page'] .jobsCol {
+  position: absolute;
+  inset: 0;
+  z-index: 14;
+  border-left: 0;
+  background: var(--dsw-alias-bg-base);
+}
+
+/* Panel glass (--dsw-material-panel-filter) for the docked sidebar, details,
+   and jobs columns, applied while a backdrop exists. The filter rides a
+   ::before plate: on the column itself it would make the column the
+   containing block of its position:fixed descendants (tooltips). The plate
+   sits in the frame's stacking context above the backdrop layer and below
+   the column's fill and content. The drawers and the jobs overlay and page
+   are opaque and cover other columns, so they skip it. */
 .frame[data-backdrop]:not([data-sidebar-drawer]) .sidebarCol,
-.frame[data-backdrop] .detailsCol:not([data-right-drawer]) {
+.frame[data-backdrop] .detailsCol:not([data-right-drawer]),
+.frame[data-backdrop][data-jobs-mode='column'] .jobsCol {
   position: relative;
 }
 
 .frame[data-backdrop]:not([data-sidebar-drawer]) .sidebarCol::before,
-.frame[data-backdrop] .detailsCol:not([data-right-drawer])::before {
+.frame[data-backdrop] .detailsCol:not([data-right-drawer])::before,
+.frame[data-backdrop][data-jobs-mode='column'] .jobsCol::before {
   content: '';
   position: absolute;
   inset: 0;
@@ -204,8 +252,9 @@
 }
 
 /* Drag handles are frame children (columns clip overflow): an 8px hit strip
-   centered on the column border via inline left, above column content. Details
-   adds a visible 12x32 pill at vertical center; sidebar keeps only the hit strip. */
+   centered on the column border via inline left, above column content. The
+   details and jobs columns add a visible 12x32 pill at vertical center;
+   sidebar keeps only the hit strip. */
 .handle {
   position: absolute;
   top: 0;
@@ -230,7 +279,8 @@
   }
 }
 
-.handle[data-side='details']::after {
+.handle[data-side='details']::after,
+.handle[data-side='jobs']::after {
   content: '';
   position: absolute;
   top: 50%;
@@ -242,8 +292,8 @@
   box-sizing: border-box;
   background: var(--dsw-alias-button-floating-fill);
   border: 1px solid var(--dsw-alias-border-l2-darkmode-thin);
-  /* Hover affordance: the details pill hides until the pointer is over its
-     column, the strip itself, or a drag. */
+  /* Hover affordance: the pill hides until the pointer is over its column,
+     the strip itself, or a drag. */
   opacity: 0;
   transition:
     opacity var(--ds-transition-duration-slow) var(--ds-ease-in-out),
@@ -251,13 +301,18 @@
 }
 
 .detailsCol:hover ~ .handle[data-side='details']::after,
+.jobsCol:hover ~ .handle[data-side='jobs']::after,
 .handle[data-side='details']:hover::after,
-.handle[data-side='details'][data-dragging='true']::after {
+.handle[data-side='jobs']:hover::after,
+.handle[data-side='details'][data-dragging='true']::after,
+.handle[data-side='jobs'][data-dragging='true']::after {
   opacity: 1;
 }
 
 .handle[data-side='details']:hover::after,
-.handle[data-side='details'][data-dragging='true']::after {
+.handle[data-side='jobs']:hover::after,
+.handle[data-side='details'][data-dragging='true']::after,
+.handle[data-side='jobs'][data-dragging='true']::after {
   background: var(--dsw-alias-button-floating-hover);
   border-color: var(--dsw-alias-border-l3);
 }

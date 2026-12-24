@@ -14,6 +14,8 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
+import { JobId } from '@deepseek-ai/dsh-jobs'
+import type { JobHooks, JobSnapshot, JobStart } from '@deepseek-ai/dsh-jobs'
 import * as ToolTasks from '@deepseek-ai/dsh-tool-jobs'
 import ApprovalService from '@deepseek-ai/dsh-user-approval'
 import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
@@ -23,7 +25,7 @@ import SandboxPolicyService from '@deepseek-ai/dsh-sandbox-policy'
 import * as ToolBash from '@deepseek-ai/dsh-tool-bash'
 import * as BashEnvPlugin from '@deepseek-ai/dsh-shell-env'
 import { processOutcome } from '../src/background.ts'
-import { renderProcessRead, renderResult } from '../src/render.ts'
+import { hasSandboxNotice, renderProcessRead, renderResult } from '../src/render.ts'
 
 const testToolSignal = new AbortController().signal
 
@@ -179,6 +181,124 @@ class CountingStartExecutor extends ShellExecutor {
       readOutput: () => ({ delta: '', lossy: false }),
       kill: () => false,
     }
+  }
+}
+
+/** A successful foreground result over the given stdout; overrides script the other shapes. */
+function runResult(stdout: string, overrides?: Partial<ShellRunResult>): ShellRunResult {
+  return {
+    exitCode: 0,
+    signal: null,
+    timedOut: false,
+    aborted: false,
+    timeoutMs: 1000,
+    stdout: { text: stdout, truncated: false },
+    stderr: { text: '', truncated: false },
+    ...overrides,
+  }
+}
+
+/** A live-looking process handle: it settles only when its kill runs, and its output is readable. */
+function observedProcess(delta = ''): ShellProcess {
+  const process: ShellProcess = {
+    status: 'running',
+    exitCode: null,
+    signal: null,
+    done: new Promise(() => {}),
+    readOutput: () => ({ delta, lossy: false }),
+    kill: () => {
+      process.status = 'killed'
+      process.signal = 'SIGTERM'
+      return true
+    },
+  }
+  return process
+}
+
+/**
+ * A stand-in executor that publishes its foreground process handle through
+ * `spec.onProcess`, the way a live-followable executor does, and records each
+ * resolved request.
+ */
+class ObservingExecutor extends ShellExecutor {
+  readonly requests: ShellExecRequest[] = []
+  handler: (spec: ShellExecSpec) => ShellRunResult = () => runResult('ok\n')
+  process: () => ShellProcess = () => observedProcess()
+
+  override resolve(request: ShellExecRequest): ShellExecSpec {
+    this.requests.push(request)
+    return {
+      command: request.command,
+      workdir: request.workdir ?? process.cwd(),
+      timeoutMs: request.timeoutMs ?? 1000,
+      stdoutMaxBytes: request.stdoutMaxBytes ?? 64_000,
+      ...request.signal !== undefined ? { signal: request.signal } : {},
+      ...request.onProcess !== undefined ? { onProcess: request.onProcess } : {},
+      sandboxPolicy: request.sandboxPolicy,
+    }
+  }
+
+  override async run(spec: ShellExecSpec): Promise<ShellRunResult> {
+    spec.onProcess?.(this.process())
+    return this.handler(spec)
+  }
+
+  override start(): ShellProcess {
+    throw new Error('unused')
+  }
+}
+
+/**
+ * A stand-in job registry for the contract members the bash tool uses: it
+ * records registrations, runs each starter for its hooks the way a registry
+ * does, and lets a test script the lifecycle state a later lookup returns.
+ */
+class StandInJobs extends Service {
+  readonly starts: JobStart[] = []
+  readonly hooks: JobHooks[] = []
+  readonly snapshots = new Map<JobId, JobSnapshot>()
+  refuse = false
+  lookupFailure: Error | undefined
+
+  constructor(ctx: Context) {
+    super(ctx, 'jobs')
+  }
+
+  start(spec: JobStart): JobId {
+    if (this.refuse) throw new Error('no job controller serves this agent')
+    this.starts.push(spec)
+    this.hooks.push(spec.run())
+    const id = JobId(`bash-${this.starts.length}`)
+    this.snapshots.set(id, {
+      id,
+      kind: spec.kind,
+      label: spec.label,
+      status: 'running',
+      startedAt: 0,
+      reported: false,
+      ...spec.foreground !== undefined ? { foreground: spec.foreground } : {},
+    })
+    return id
+  }
+
+  get(id: JobId): JobSnapshot {
+    if (this.lookupFailure !== undefined) throw this.lookupFailure
+    const snapshot = this.snapshots.get(id)
+    if (snapshot === undefined) throw new Error(`unknown job ${id}`)
+    return snapshot
+  }
+
+  /** Ask a registered job's hooks to cancel, as a registry stop does. */
+  cancel(jobId: string): void {
+    this.hooks[Number(jobId.slice('bash-'.length)) - 1]?.cancel('stopped by the user')
+  }
+
+  /** Rewrite the lifecycle state a later lookup of the job returns. */
+  settle(jobId: string, status: JobSnapshot['status'], reported = false): void {
+    const snapshot = this.snapshots.get(JobId(jobId))
+    if (snapshot === undefined) return
+    snapshot.status = status
+    snapshot.reported = reported
   }
 }
 
@@ -557,6 +677,7 @@ describe('background execution through the job runtime', () => {
     if (started.isError) throw new Error('expected background bash success')
     expect(started.value).toEqual({ kind: 'background', jobId: 'bash-1' })
     expect(text(started)).toBe('started background job bash-1')
+    expect(started.meta).toEqual({ jobId: 'bash-1' })
 
     const read = await callUntilText(ctx, 'job_output', { job_id: 'bash-1' }, 'bg-ok')
     expect(text(read)).toContain('bg-ok')
@@ -607,6 +728,7 @@ describe('background execution through the job runtime', () => {
     expect(started.isError).toBe(false)
     if (started.isError) throw new Error('expected promotable success')
     expect(started.value).toEqual({ kind: 'timeout-background', jobId: 'bash-1', timeoutMs: 100 })
+    expect(started.meta).toEqual({ jobId: 'bash-1' })
 
     const killed = await call(ctx, 'job_kill', { job_id: 'bash-1' })
     expect(killed.isError).toBe(false)
@@ -728,6 +850,195 @@ describe('background execution through the job runtime', () => {
     expect(text(forced)).toContain('run_in_background is disabled for this deployment')
     const foreground = await call(ctx, 'bash', { command: 'echo hi', description: 'test command' })
     expect(foreground.isError).toBe(false)
+  })
+})
+
+/** Foreground harness over the stand-in executor and registry: the bash tool can follow and look up its commands. */
+async function setupObserved() {
+  const ctx = new Context()
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(ToolRuntime)
+  await ctx.plugin(AgentRegistry)
+  await ctx.plugin(BashEnvPlugin)
+  await ctx.plugin(StandInJobs)
+  await ctx.plugin(ObservingExecutor)
+  await ctx.plugin(ToolBash)
+  return { ctx, jobs: ctx.jobs as unknown as StandInJobs, executor: ctx.shell as ObservingExecutor }
+}
+
+describe('foreground commands as jobs', () => {
+  it('registers the running command as a foreground job the viewer can follow', async () => {
+    const { ctx, jobs } = await setupObserved()
+    const agent = registerFakeAgent(ctx, 'sess-foreground')
+    const result = await ctx.tools.execute({
+      signal: testToolSignal,
+      callId: CallId('fg-registered'),
+      name: 'bash',
+      arguments: { command: 'echo hi', description: 'foreground', workdir: '/tmp/foreground' },
+      agent,
+    })
+
+    expect(result.isError).toBe(false)
+    expect(text(result)).toBe('ok\n')
+    expect(jobs.starts).toHaveLength(1)
+    expect(jobs.starts[0]).toMatchObject({
+      kind: 'bash',
+      label: 'echo hi',
+      foreground: true,
+      toolCall: { callId: 'fg-registered' },
+      cwd: '/tmp/foreground',
+    })
+    expect(jobs.starts[0]?.owner).toBe(agent)
+    expect(result.value).toMatchObject({ kind: 'foreground', stopped: false })
+    expect(result.meta).toBeNull()
+  })
+
+  it('omits the owner and cwd a call without an agent or workdir does not have', async () => {
+    const { ctx, jobs, executor } = await setupObserved()
+    const result = await ctx.tools.execute({
+      signal: testToolSignal,
+      callId: CallId('fg-anonymous'),
+      name: 'bash',
+      arguments: { command: 'echo hi', description: 'anonymous' },
+    })
+
+    expect(result.isError).toBe(false)
+    expect(executor.requests[0]?.workdir).toBeUndefined()
+    expect(jobs.starts[0]).not.toHaveProperty('owner')
+    expect(jobs.starts[0]).not.toHaveProperty('cwd')
+    expect(jobs.starts[0]?.toolCall).toEqual({ callId: 'fg-anonymous' })
+  })
+
+  it('hands the registered job the hooks of the published process', async () => {
+    const { ctx, jobs, executor } = await setupObserved()
+    const process = observedProcess('so far\n')
+    executor.process = () => process
+    await call(ctx, 'bash', { command: 'echo hi', description: 'hooks' })
+
+    const [hooks] = jobs.hooks
+    expect(hooks?.readOutput?.()).toBe('so far\n')
+    hooks?.cancel('stopped by the user')
+    expect(process.status).toBe('killed')
+  })
+
+  it('renders a human stop as an ordinary result carrying the stop marker and no signal marker', async () => {
+    const { ctx, jobs, executor } = await setupObserved()
+    executor.handler = () => {
+      jobs.cancel('bash-1')
+      jobs.settle('bash-1', 'killed')
+      return runResult('partial', { exitCode: null, signal: 'SIGTERM' })
+    }
+    const result = await call(ctx, 'bash', { command: 'sleep 60', description: 'stopped while running' })
+
+    expect(result.isError).toBe(false)
+    expect(text(result)).toBe('partial\n[stopped by the user]')
+    expect(result.value).toMatchObject({ kind: 'foreground', stopped: true, aborted: false, signal: 'SIGTERM' })
+    expect(result.meta).toEqual({ stopped: true })
+  })
+
+  it('detects a stop that is still in progress when the run resolves', async () => {
+    const { ctx, jobs, executor } = await setupObserved()
+    executor.handler = () => {
+      jobs.cancel('bash-1')
+      jobs.settle('bash-1', 'stopping')
+      return runResult('', { exitCode: null, signal: 'SIGTERM' })
+    }
+    const result = await call(ctx, 'bash', { command: 'sleep 60', description: 'stopping' })
+
+    expect(text(result)).toBe('(no output)\n[stopped by the user]')
+    expect(result.meta).toEqual({ stopped: true })
+  })
+
+  it('leaves a model kill, a timeout, and a clean exit unmarked', async () => {
+    const killed = { exitCode: null, signal: 'SIGTERM' as const }
+    const cases: Array<[string, (jobs: StandInJobs) => void, Partial<ShellRunResult>, string]> = [
+      ['a model job_kill claimed the report', (jobs) => {
+        jobs.cancel('bash-1')
+        jobs.settle('bash-1', 'killed', true)
+      }, killed, 'partial\n[killed by signal: SIGTERM]'],
+      ['an executor timeout killed the command', (jobs) => {
+        jobs.settle('bash-1', 'killed')
+      }, { ...killed, timedOut: true }, '(no output)\n[timed out after 1000ms]\n[killed by signal: SIGTERM]'],
+      ['the command exited on its own', (jobs) => {
+        jobs.settle('bash-1', 'completed')
+      }, { exitCode: 0, signal: null }, 'partial'],
+    ]
+    for (const [what, arrange, overrides, expected] of cases) {
+      const { ctx, jobs, executor } = await setupObserved()
+      executor.handler = (spec) => {
+        arrange(jobs)
+        return runResult(expected.startsWith('(no output)') ? '' : 'partial', { ...overrides, timeoutMs: spec.timeoutMs })
+      }
+      const result = await call(ctx, 'bash', { command: 'sleep 60', description: what })
+      expect(result.isError, what).toBe(false)
+      expect(text(result), what).toBe(expected)
+      expect(result.value, what).toMatchObject({ stopped: false })
+      expect(result.meta, what).toBeNull()
+    }
+  })
+
+  it('contains a refused registration with one warning and the command runs unregistered', async () => {
+    const { ctx, jobs, executor } = await setupObserved()
+    jobs.refuse = true
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    executor.handler = () => runResult('still ran\n', { exitCode: null, signal: 'SIGTERM' })
+
+    const result = await call(ctx, 'bash', { command: 'echo hi', description: 'refused' })
+
+    expect(result.isError).toBe(false)
+    expect(text(result)).toBe('still ran\n[killed by signal: SIGTERM]')
+    expect(result.value).toMatchObject({ kind: 'foreground', stopped: false })
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('no job controller serves this agent'))
+  })
+
+  it('contains a failing stop lookup with one warning and reads the command as not stopped', async () => {
+    const { ctx, jobs, executor } = await setupObserved()
+    jobs.lookupFailure = new Error('unknown job bash-1')
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    executor.handler = () => runResult('partial', { exitCode: null, signal: 'SIGTERM' })
+
+    const result = await call(ctx, 'bash', { command: 'sleep 60', description: 'lookup fails' })
+
+    expect(result.isError).toBe(false)
+    expect(text(result)).toBe('partial\n[killed by signal: SIGTERM]')
+    expect(result.value).toMatchObject({ stopped: false })
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn).toHaveBeenCalledWith('tool-bash: reading the foreground job record failed: Error: unknown job bash-1')
+  })
+
+  it('passes no observer and nothing to look up without a job registry', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(ToolRuntime)
+    await ctx.plugin(AgentRegistry)
+    await ctx.plugin(BashEnvPlugin)
+    await ctx.plugin(ObservingExecutor)
+    await ctx.plugin(ToolBash)
+
+    const result = await call(ctx, 'bash', { command: 'echo hi', description: 'no registry' })
+
+    expect(result.isError).toBe(false)
+    expect((ctx.shell as ObservingExecutor).requests[0]?.onProcess).toBeUndefined()
+    expect(result.value).toMatchObject({ kind: 'foreground', stopped: false })
+    expect(result.meta).toBeNull()
+  })
+
+  it('carries every spill path of a stream beside its first path in the canonical result', async () => {
+    const { ctx, executor } = await setupObserved()
+    executor.handler = () => runResult('tail', {
+      stdout: { text: 'tail', truncated: true, spillPath: '/spill/out.1.log', spillPaths: ['/spill/out.1.log', '/spill/out.2.log'] },
+      stderr: { text: '', truncated: false },
+    })
+    const result = await call(ctx, 'bash', { command: 'noisy', description: 'truncated' })
+
+    expect(result.value).toMatchObject({
+      kind: 'foreground',
+      stdout: { text: 'tail', truncated: true, spillPath: '/spill/out.1.log', spillPaths: ['/spill/out.1.log', '/spill/out.2.log'] },
+      stderr: { text: '', truncated: false },
+    })
+    expect((result.value as { stderr: object }).stderr).not.toHaveProperty('spillPaths')
+    expect(text(result)).toBe('tail\n[output truncated; full output: /spill/out.1.log, /spill/out.2.log]')
   })
 })
 
@@ -972,6 +1283,25 @@ describe('renderProcessRead', () => {
       .toBe('[some output was dropped from memory; full output: /spill/err.log]')
   })
 
+  it('lists every spill file of both streams in byte order', () => {
+    expect(renderProcessRead({
+      ...base,
+      lossy: true,
+      stdoutSpillPaths: ['/spill/out.1.log', '/spill/out.2.log'],
+      stderrSpillPaths: ['/spill/err.1.log'],
+    })).toBe('out\n[some output was dropped from memory; full output: /spill/out.1.log, /spill/out.2.log, /spill/err.1.log]')
+  })
+
+  it('falls back to the first-path fields when a stream lists no files', () => {
+    expect(renderProcessRead({
+      ...base,
+      lossy: true,
+      stdoutSpillPaths: [],
+      stdoutSpillPath: '/spill/out.log',
+      stderrSpillPaths: ['/spill/err.1.log', '/spill/err.2.log'],
+    })).toBe('out\n[some output was dropped from memory; full output: /spill/out.log, /spill/err.1.log, /spill/err.2.log]')
+  })
+
   it('inserts the separating newline only when the delta lacks one', () => {
     expect(renderProcessRead({ delta: 'tail', lossy: true }))
       .toBe('tail\n[some output was dropped from memory; full output: (unavailable)]')
@@ -991,6 +1321,13 @@ describe('renderProcessRead', () => {
     )
     expect(runner).toContain('sandbox runner itself failed under workspace-write mode')
     expect(runner).not.toContain('file access denied')
+  })
+
+  it('reports which settled sandbox facts carry a notice', () => {
+    expect(hasSandboxNotice(undefined)).toBe(false)
+    expect(hasSandboxNotice({ mode: 'read-only', denied: false })).toBe(false)
+    expect(hasSandboxNotice({ mode: 'read-only', denied: true })).toBe(true)
+    expect(hasSandboxNotice({ mode: 'read-only', denied: false, runnerFailed: true })).toBe(true)
   })
 })
 
@@ -1130,6 +1467,23 @@ describe('renderResult', () => {
   it('notes truncation with a fallback when the spill path is missing', () => {
     expect(renderResult({ ...base, stdout: { text: 'tail', truncated: true } }))
       .toBe('tail\n[output truncated; full output: (unavailable)]')
+  })
+
+  it('lists every spill file of a truncated stream, falling back to its first path', () => {
+    expect(renderResult({
+      ...base,
+      stdout: { text: 'out', truncated: true, spillPath: '/spill/out.1.log', spillPaths: ['/spill/out.1.log', '/spill/out.2.log'] },
+      stderr: { text: 'err', truncated: true, spillPaths: [], spillPath: '/spill/err.log' },
+    })).toBe('out\n[output truncated; full output: /spill/out.1.log, /spill/out.2.log]\n[stderr]\nerr\n[output truncated; full output: /spill/err.log]')
+  })
+
+  it('marks a human stop in place of the signal or exit marker, as the last marker', () => {
+    expect(renderResult({ ...base, exitCode: null, signal: 'SIGTERM', stopped: true }))
+      .toBe('(no output)\n[stopped by the user]')
+    expect(renderResult({ ...base, exitCode: null, signal: 'SIGTERM', timedOut: true, stopped: true }))
+      .toBe('(no output)\n[timed out after 1000ms]\n[stopped by the user]')
+    expect(renderResult({ ...base, exitCode: 1, stopped: true, sandbox: { mode: 'read-only', denied: true } }))
+      .toBe('(no output)\n[sandbox: file access denied under read-only mode]\n[stopped by the user]')
   })
 
   it('reports sandbox denials before exit status and hints only when escalation is advertised', () => {

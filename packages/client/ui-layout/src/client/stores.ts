@@ -10,6 +10,7 @@
 import { defineStore, type EngineStoreHandle } from '@deepseek-ai/dsh-client-runtime/client'
 import {
   clampWidth, DETAILS_DEFAULT, DETAILS_MAX, DETAILS_MIN,
+  JOBS_DEFAULT, JOBS_MAX, JOBS_MIN,
   SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN,
   WORKBENCH_DEFAULT, WORKBENCH_MAX, WORKBENCH_MIN, WORKBENCH_UNTOUCHED_WIDTHS,
 } from './columns.ts'
@@ -26,11 +27,19 @@ export function isUntouchedWorkbenchWidth(px: number): boolean {
 /** The two plugin-owned surfaces sharing the shell's physical right region. */
 export type RightPanelMode = 'details' | 'workbench'
 
+/** The background-jobs panel preference of one Workspace account: whether it is pinned, and its docked width. */
+export interface JobsPanelPreference {
+  pinned: boolean
+  width: number
+}
+
 /** Persisted right-region preferences for one Workspace account. */
 export interface RightPanelPreference {
   mode: RightPanelMode
   open: boolean
   widths: { details: number; workbench: number }
+  /** The account's jobs panel; absent only in documents stored before the panel existed. */
+  jobs: JobsPanelPreference
 }
 
 /** Empty string is the browser-local account for Sessions outside a Workspace. */
@@ -45,12 +54,21 @@ function defaultRightPreference(): RightPanelPreference {
     mode: 'details',
     open: false,
     widths: { details: DETAILS_DEFAULT, workbench: WORKBENCH_DEFAULT },
+    jobs: { pinned: false, width: JOBS_DEFAULT },
   }
+}
+
+function jobsPreference(value: unknown): JobsPanelPreference {
+  const defaults = defaultRightPreference().jobs
+  if (typeof value !== 'object' || value === null) return defaults
+  const candidate = value as { pinned?: unknown; width?: unknown }
+  if (typeof candidate.pinned !== 'boolean' || typeof candidate.width !== 'number' || !Number.isFinite(candidate.width)) return defaults
+  return { pinned: candidate.pinned, width: clampWidth(candidate.width, JOBS_MIN, JOBS_MAX) }
 }
 
 function rightPreference(value: unknown): RightPanelPreference | undefined {
   if (typeof value !== 'object' || value === null) return undefined
-  const candidate = value as { mode?: unknown; open?: unknown; widths?: unknown }
+  const candidate = value as { mode?: unknown; open?: unknown; widths?: unknown; jobs?: unknown }
   if (candidate.mode !== 'details' && candidate.mode !== 'workbench') return undefined
   if (typeof candidate.open !== 'boolean' || typeof candidate.widths !== 'object' || candidate.widths === null) return undefined
   const widths = candidate.widths as Partial<RightPanelPreference['widths']>
@@ -65,6 +83,7 @@ function rightPreference(value: unknown): RightPanelPreference | undefined {
       // (workbenchWidthFor); a dragged width stays where the operator left it.
       workbench: clampWidth(widths.workbench, WORKBENCH_MIN, WORKBENCH_MAX),
     },
+    jobs: jobsPreference(candidate.jobs),
   }
 }
 
@@ -121,6 +140,9 @@ type LayoutActions = {
   closeDetails: (draft: LayoutState) => void
   openWorkbench: (draft: LayoutState) => void
   closeWorkbench: (draft: LayoutState) => void
+  toggleJobsPinned: (draft: LayoutState) => void
+  setJobsWidth: (draft: LayoutState, px: number) => void
+  resetJobsWidth: (draft: LayoutState) => void
   setCenterView: (draft: LayoutState, id: string | undefined, request?: string) => void
   setWorkbenchSection: (draft: LayoutState, section: string, request?: string) => void
 }
@@ -179,6 +201,11 @@ export function createLayoutStore(): EngineStoreHandle<LayoutState, LayoutAction
                     ? existing.widths.workbench
                     : provisional.widths.workbench,
                 },
+                // An untouched provisional jobs preference never displaces
+                // the account's own; a pinned or dragged one does.
+                jobs: provisional.jobs.pinned || provisional.jobs.width !== JOBS_DEFAULT
+                  ? provisional.jobs
+                  : existing.jobs,
               }
             }
             d.rightByAccount = Object.fromEntries(
@@ -220,6 +247,12 @@ export function createLayoutStore(): EngineStoreHandle<LayoutState, LayoutAction
       closeDetails: (d) => { ensureRight(d).open = false },
       openWorkbench: (d) => { const right = ensureRight(d); right.mode = 'workbench'; right.open = true },
       closeWorkbench: (d) => { ensureRight(d).open = false },
+      toggleJobsPinned: (d) => {
+        const right = ensureRight(d)
+        right.jobs.pinned = !right.jobs.pinned
+      },
+      setJobsWidth: (d, px: number) => { ensureRight(d).jobs.width = clampWidth(px, JOBS_MIN, JOBS_MAX) },
+      resetJobsWidth: (d) => { ensureRight(d).jobs.width = JOBS_DEFAULT },
       // Center views are transient viewing state: assigning undefined returns
       // to the conversation. Session selection clears the view in AppFrame.
       setCenterView: (d, id: string | undefined, request?: string) => {

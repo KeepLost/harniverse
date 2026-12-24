@@ -12,7 +12,7 @@ Wave-4 吸收行 R1/R2/R3/R10：官方树为 jobs 提供了逐作业输出环与
 
 ## 决策
 
-- 每作业一个有界、不消费的字节窗口（`OutputRing`），默认容量 `DEFAULT_FOLLOW_RING_BYTES = 256 * 1024`，归配置所有；生产者保持其唯一的消费型 `read` 游标不动。
+- 每作业一个有界、不消费的字节窗口（`OutputRing`），默认容量 `DEFAULT_FOLLOW_RING_BYTES = 256 * 1024`，归配置所有；生产者保持其唯一的消费型 `read` 游标不动。注册表用生产者的 `tapOutput` 泵填充 ring——对没有分接的生产者则只用模型的读取——因此查看方的轮询永远不会移动模型的游标；[命令和任务视图决策](2026-12-24-command-and-job-view.md)记录了这一供料方式、分页的完整输出，以及共用该 ring 的前台记录。
 - `follow` 从绝对偏移读取环内字节（钳制到保留窗口内），且绝不将作业标记为已上报。
 - `kill` 增加 `{reason, reported}` 载荷：模型普通 kill 保持 `reported`；人工停止传 `reported: false`，使普通完成通知仍送达 owner。
 - apiproxy 以 `harniverse.operate` 能力暴露 `jobs.follow` / `jobs.kill`。

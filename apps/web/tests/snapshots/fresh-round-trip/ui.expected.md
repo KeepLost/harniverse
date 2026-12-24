@@ -3,6 +3,8 @@
     - button "Use the bash tool to" [disabled]
   - img
   - text: Standard mode
+  - button "Background jobs":
+    - img
   - button "Open workspace workbench":
     - img
   - button "More actions":
@@ -24,10 +26,10 @@
   - img
   - text: Think The user wants me to run a simple bash command and reply with "DONE".
 - text: deepseek-official · deepseek-v4-flash
-- button "Bash Echo the test string":
+- button "echo WEB_E2E_OK Bash Echo the test string {{duration}}":
   - img
   - img
-  - text: Bash Echo the test string
+  - text: echo WEB_E2E_OK Bash Echo the test string {{duration}}
 - button "Think The command executed successfully and output \"WEB_E2E_OK\". I just need to reply with \"DONE\".":
   - img
   - img

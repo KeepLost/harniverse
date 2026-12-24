@@ -31,8 +31,13 @@ interface CollectedOutput {
   text: string
   /** True when bytes were dropped from `text`. */
   truncated: boolean
-  /** Path to a file holding the COMPLETE stream, when truncated and available. */
+  /** Path of the first spill file, when truncated; absent unless the spill files together hold the complete stream. */
   spillPath?: string
+  /**
+   * Every spill file in byte order — together the complete stream — when
+   * truncation produced at least one; absent under the same condition as `spillPath`.
+   */
+  spillPaths?: readonly string[]
 }
 ```
 
@@ -59,9 +64,13 @@ type SubprocessStdinMode = 'ignore' | 'pipe' | { readonly data: string }
 interface SubprocessCollect {
   /** In-memory cap in bytes; overflow keeps the TAIL. */
   maxBytes: number
-  /** Full-stream spill file; absent disables spilling entirely. */
+  /** Full-stream spill files; absent disables spilling entirely. */
   spill?: {
-    /** Whole-stream byte cap; a larger stream discards its now-incomplete spill. */
+    /**
+     * Byte cap for ONE spill file. A longer stream rolls to a further file
+     * instead of discarding what it already wrote: every byte that left the
+     * in-memory tail stays recoverable from the spill files.
+     */
     maxBytes: number
   }
   /** Output decoding; omitted means UTF-8. */
@@ -220,6 +229,35 @@ interface SubprocessOutputReader {
    * @returns the delta text, the next offset, the `lossy` flag, and the spill path when one exists.
    */
   readFrom(fromByte: number): SubprocessOutputRead
+  /**
+   * Byte length of the complete observed stream so far. Absent on a reader
+   * without whole-stream access.
+   */
+  totalBytes?(): number
+  /**
+   * Read one page of the COMPLETE observed stream — spill files plus the
+   * in-memory tail — in whole-stream byte coordinates. A page that does not
+   * reach the end of the stream ends at the last line break that fits, or at
+   * a character boundary when none fits, so text never splits a multi-byte
+   * character. Absent on a reader without whole-stream access.
+   * @param offsetBytes - whole-stream offset to start from.
+   * @param maxBytes - page byte budget.
+   * @returns the page (empty at or past the end of the stream), or null when bytes before the in-memory tail are no
+   *   longer recoverable (no intact spill covers the offset).
+   */
+  readPage?(offsetBytes: number, maxBytes: number): Promise<SubprocessOutputPage | null>
+}
+```
+
+```ts type-equiv
+/** One page of the complete observed stream, decoded. */
+interface SubprocessOutputPage {
+  /** The page's decoded text; empty at or past the end of the stream. */
+  text: string
+  /** Whole-stream byte offset just past the page. */
+  nextOffsetBytes: number
+  /** Byte length of the complete stream at read time. */
+  totalBytes: number
 }
 ```
 
@@ -232,8 +270,10 @@ interface SubprocessOutputRead {
   nextOffset: number
   /** True when the requested offset slid out of the in-memory tail window. */
   lossy: boolean
-  /** Path to the full-stream spill file, when one was created and remains intact. */
+  /** Path to the first spill file, when the spill files together hold the complete stream. */
   spillPath?: string
+  /** Every spill file of the stream in byte order, under the same condition as `spillPath`. */
+  spillPaths?: readonly string[]
 }
 ```
 
@@ -333,7 +373,7 @@ abstract spawn(spec: SubprocessSpawnSpec): SubprocessHandle
 abstract spawnTerminal(spec: SubprocessTerminalSpawnSpec): Promise<SubprocessTerminalHandle>
 ```
 
-Source: [`packages/subprocess/subprocess/src/index.ts:181`](../../packages/subprocess/subprocess/src/index.ts)
+Source: [`packages/subprocess/subprocess/src/index.ts:182`](../../packages/subprocess/subprocess/src/index.ts)
 
 <a id="subprocess-events"></a>
 
@@ -355,7 +395,7 @@ One metered spawn's tree fully exited. Follows the matching `subprocess/spawned`
 'subprocess/exited'(event: SubprocessMeteredExit): void
 ```
 
-Source: [`packages/subprocess/subprocess/src/index.ts:110`](../../packages/subprocess/subprocess/src/index.ts)
+Source: [`packages/subprocess/subprocess/src/index.ts:111`](../../packages/subprocess/subprocess/src/index.ts)
 
 <a id="subprocessspawned--emit"></a>
 
@@ -375,7 +415,7 @@ One metered spawn started: a process spawned with a SubprocessCorrelation is now
 'subprocess/spawned'(event: SubprocessMeteredSpawn): void
 ```
 
-Source: [`packages/subprocess/subprocess/src/index.ts:103`](../../packages/subprocess/subprocess/src/index.ts)
+Source: [`packages/subprocess/subprocess/src/index.ts:104`](../../packages/subprocess/subprocess/src/index.ts)
 
 <a id="subprocessterminal-exited--emit"></a>
 
@@ -392,7 +432,7 @@ One metered terminal session fully exited.
 'subprocess/terminal-exited'(event: SubprocessMeteredTerminalExit): void
 ```
 
-Source: [`packages/subprocess/subprocess/src/index.ts:123`](../../packages/subprocess/subprocess/src/index.ts)
+Source: [`packages/subprocess/subprocess/src/index.ts:124`](../../packages/subprocess/subprocess/src/index.ts)
 
 <a id="subprocessterminal-spawned--emit"></a>
 
@@ -410,5 +450,5 @@ One metered terminal session became live (PTY spawns carry their own POSIX sessi
 'subprocess/terminal-spawned'(event: SubprocessMeteredTerminalSpawn): void
 ```
 
-Source: [`packages/subprocess/subprocess/src/index.ts:117`](../../packages/subprocess/subprocess/src/index.ts)
+Source: [`packages/subprocess/subprocess/src/index.ts:118`](../../packages/subprocess/subprocess/src/index.ts)
 <!-- END GENERATED cordis-surface -->

@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-模型侧 `bash` 工具，注册在 `ctx.shell` 执行器 seam 上。前台执行始终位于该 seam 之后；后台进程句柄会注册到通用 `ctx.jobs` 运行时，并通过 `job_output`、`job_list` 和 `job_kill` 控制；这些工具由 `@deepseek-ai/dsh-tool-jobs` 提供。
+模型侧 `bash` 工具，注册在 `ctx.shell` 执行器 seam 上。执行始终位于该 seam 之后：后台进程句柄会注册到通用 `ctx.jobs` 运行时，并通过 `job_output`、`job_list` 和 `job_kill` 控制；这些工具由 `@deepseek-ai/dsh-tool-jobs` 提供。前台命令在运行期间会注册为前台任务，使查看者可以跟随或停止它。
 
 需要加载执行器 Service Provider（例如 `@deepseek-ai/dsh-bash-local`）与 [`@deepseek-ai/dsh-shell-env`](../shell-env/README.md) 注册表；在每个注入服务就绪之前，插件会保持等待状态（`inject: ['tools', 'bash', 'systemPrompt', 'bashEnv']`）。工具约定是 bash 方言——请挂载能解析 bash 的执行器。
 
@@ -30,15 +30,19 @@
 
 每次模型发起的前台或后台 bash 调用都会通过共享的 [`dsh-shell-env`](../shell-env/README.md) 注册表收到新收集的一组可信 `DSH_*` 环境变量：`DSH_HOME`（Harness home 绝对路径）、`DSH_SHELL=1`、agent 的 `DSH_SESSION_ID`，以及当活跃持久化后端能定位时的 `DSH_SESSION_JSONL`。注册表约定——贡献方注册、重复键／未声明键的显式报错机制、内置项保留与贡献方示例——载于该包的 README。快照通过专用的 `ShellExecRequest.dshEnv` 通道传递；本地执行器会先删除继承的所有 `DSH_*` 再合并，因此嵌套 harness 和并发的父／子 agent 不会泄漏陈旧身份，且绝不修改 `process.env`。工具说明只教授通用 `$DSH_*` 约定，不会点名持久化专用变量，也不会添加永久的系统提示词段落。
 
-结果文本依次包含 stdout、可选的 `[stderr]` 段落和适用的沙箱拒绝、超时、信号、退出代码及截断标记。超时与最终退出状态分别报告；非零退出仍是由模型解释的结果，不会成为 `isError`。截断结果会链接安全的完整 spill 文件，或报告文件不可用。只有 spawn 错误和中止等基础设施故障才会产生 `isError`。
+结果文本依次包含 stdout、可选的 `[stderr]` 段落和适用的沙箱拒绝、超时、信号、退出代码、停止及截断标记。超时与最终退出状态分别报告；非零退出仍是由模型解释的结果，不会成为 `isError`。被人在运行期间停止的命令是一个普通结果，其最后一个标记为 `[stopped by the user]`，取代信号或退出代码标记。截断会按字节顺序列出该流的每一个 spill 文件，没有任何文件时报告文件不可用。只有 spawn 错误和中止等基础设施故障才会产生 `isError`。
 
-已完成前台进程的规范成功值为 `{ kind: 'foreground', ...ShellRunResult }`，显式 `timeoutMs` 到期并转为后台任务时为 `{ kind: 'timeout-background', jobId, timeoutMs }`，已发布任务则为 `{ kind: 'background', jobId }`。Native renderer 保留上述文本，包括精确的 `started background job <id>` 与 `timed out after <timeoutMs>ms; the command keeps running as background job <jobId>`；程序化消费方使用带类型字段，无需解析这些字符串。执行器的流上限仍是 `ShellRunResult` 的采集限制，并携带其 spill 路径。
+已完成前台进程的规范成功值为 `{ kind: 'foreground', ...ShellRunResult }`，以 `stopped: boolean` 收尾，并在每个流上于 `spillPath` 之外携带 `spillPaths`；显式 `timeoutMs` 到期并转为后台任务时为 `{ kind: 'timeout-background', jobId, timeoutMs }`，已发布任务则为 `{ kind: 'background', jobId }`。Native renderer 保留上述文本，包括精确的 `started background job <id>` 与 `timed out after <timeoutMs>ms; the command keeps running as background job <jobId>`；程序化消费方使用带类型字段，无需解析这些字符串。执行器的流上限仍是 `ShellRunResult` 的采集限制，并携带其 spill 路径。
 
-当 `run_in_background` 为 true 时，此插件会在 spawn 前预检 `ctx.jobs.start()`，把调用方 agent 注册为持有者，并将返回的 `ShellProcess` 句柄适配为通用的取消／完成／增量输出钩子。任务运行时负责 job id、跨会话隔离、完成通知、等待和 dispose（资源释放）清理；此插件只把 bash 退出／沙箱事实映射为任务输出和结果详情。`enableRunInBackground: false` 会移除该参数，并在执行时拒绝强制后台调用。
+`output.presentationMeta` 随每个 `tool/result` 持久化 Web UI 读取的任务事实：`background` 与 `timeout-background` 结果为 `{ jobId: <id> }`，被人停止的前台结果为 `{ stopped: true }`，结果不携带此类事实时为 `null`。`presentCall` 与 `presentResult` 只读取其参数和持久结果。
+
+当 `run_in_background` 为 true 时，此插件会在 spawn 前预检 `ctx.jobs.start()`，把调用方 agent 注册为持有者，并将返回的 `ShellProcess` 句柄适配为通用的 `ctx.jobs` 钩子：`cancel` 终止进程，`done` 报告结果并带上进程的退出代码和信号，模型消费式的 `readOutput` 游标与句柄非消费式的 `tapOutput` 泵经由同一个增量渲染器渲染，句柄的 `outputStreams` 支撑输出分页与 `job_output (extract: true)`。每个游标至多收到一次沙箱拒绝或 runner 故障通知，因为执行器在结算时才加盖沙箱事实。任务运行时负责 job id、跨会话隔离、完成通知、等待和 dispose（资源释放）清理；此插件只把 bash 退出／沙箱事实映射为任务输出和结果详情。`enableRunInBackground: false` 会移除该参数，并在执行时拒绝强制后台调用。
+
+前台命令在运行期间就是任务。挂载 `ctx.jobs` 时，工具传入 `ShellExecRequest.onProcess`，观察者以相同的钩子注册 `{ kind: 'bash', label: <command>, owner, foreground: true, toolCall: { callId }, cwd }`；该记录不计入任务上限，永不被通告，也不会出现在 `job_list` 中。注册表拒绝（例如没有控制器服务该 agent）只记录一次日志并让命令保持未注册，停止查询失败也只记录一次日志并视为未停止：命令的结果绝不依赖其记录。运行结束后，若注册表曾要求钩子取消且记录处于 `stopping`，或为 `killed` 且其报告未被认领，则该调用是被人停止的；此时结果携带 `stopped: true`。显式超时的命令在开始时以同样方式注册，到期时通过 `ctx.jobs.promote` 晋升该记录而非注册新任务，因此查看者跟随的 id 就是模型收集的 id；若注册表拒绝该记录，运行保持未注册，到期时改为把活动进程接管为新任务。
 
 ## UI 展示
 
-工具持有自己的 `presentCall`/`presentResult` 渲染意图。前台调用是终端卡片，包含命令、说明、cwd、输出和解析后的退出状态。由于卡片以独立的 pill 展示退出状态，解析所消耗的 `[exit code: N]` / `[killed by signal: …]` 标记会从输出中移除；其他所有标记（截断、超时、沙箱）都保留在输出中。后台启动只返回 job id，因此使用通用执行卡片；通用 `job_*` 工具持有各自的卡片。这些 presenter 是纯函数，可安全回放。
+工具持有自己的 `presentCall`/`presentResult` 渲染意图。前台调用是终端卡片，包含命令、说明、cwd、输出和解析后的退出状态。由于卡片以独立的 pill 展示退出状态，解析所消耗的 `[exit code: N]` / `[killed by signal: …]` 标记会从输出中移除；其他所有标记（截断、超时、沙箱、停止）都保留在输出中。后台启动只返回 job id，因此使用通用执行卡片；通用 `job_*` 工具持有各自的卡片。这些 presenter 是纯函数，可安全回放。
 
 ## 工具仅使用具名参数构建请求
 
@@ -102,7 +106,7 @@ On ordinary calls, omit both sandbox_permissions and justification; include them
 
 #### 模型看到的内容
 
-renderer 先输出依数据而定的 stdout 尾部，再输出可选的 `[stderr]` 和 stderr 尾部。没有输出时，它会精确输出 `(no output)`。条件行精确为 `[output truncated; full output: <path-or-(unavailable)>]`、`[sandbox: file access denied under <mode> mode]`、`[timed out after <timeoutMs>ms]`、`[killed by signal: <signal>]` 和 `[exit code: <exitCode>]`；沙箱升权与 runner 故障行原文列于 [`dsh-bash-sandbox`](../bash-sandbox/README.md)。
+renderer 先输出依数据而定的 stdout 尾部，再输出可选的 `[stderr]` 和 stderr 尾部。没有输出时，它会精确输出 `(no output)`。条件行精确为 `[output truncated; full output: <paths-or-(unavailable)>]`、`[sandbox: file access denied under <mode> mode]`、`[timed out after <timeoutMs>ms]`、`[killed by signal: <signal>]`、`[exit code: <exitCode>]` 和 `[stopped by the user]`（被人停止的命令以它取代信号或退出代码标记）；沙箱升权与 runner 故障行原文列于 [`dsh-bash-sandbox`](../bash-sandbox/README.md)。
 
 #### Token 影响
 
@@ -116,7 +120,7 @@ renderer 先输出依数据而定的 stdout 尾部，再输出可选的 `[stderr
 
 #### 模型看到的内容
 
-启动会精确返回 `started background job <jobId>`。此生产方会向通用任务运行时提供增量进程输出、可选的 `[some output was dropped from memory; full output: <paths-or-(unavailable)>]`、沙箱事实，以及 `exit code: <exitCode>` 或 `signal: <signal>` 等终止详情。[`dsh-tool-jobs`](../../jobs/tool-jobs/README.md) 负责模型可见的状态行、完成通知、列表和取消响应。
+启动会精确返回 `started background job <jobId>`。此生产方会向通用任务运行时提供增量进程输出、可选的 `[some output was dropped from memory; full output: <paths-or-(unavailable)>]`、每个游标一次的沙箱拒绝或 runner 故障通知，以及 `exit code: <exitCode>` 或 `signal: <signal>` 等终止详情；被晋升的命令沿用其前台记录在开始时注册所得的 id。[`dsh-tool-jobs`](../../jobs/tool-jobs/README.md) 负责模型可见的状态行、完成通知、列表和取消响应。
 
 #### Token 影响
 

@@ -12,6 +12,9 @@ describe('legacy RPC capability map', () => {
     ['respond', 'harniverse.operate'],
     ['workspace.git.commitFiles', 'harniverse.observe'],
     ['workspace.git.commitDiff', 'harniverse.observe'],
+    // Reading a job's complete output serves the same viewer as following its ring.
+    ['jobs.output.read', 'harniverse.operate'],
+    ['artifacts.read', 'harniverse.observe'],
   ])('resolves %s to %s', (endpoint, capability) => {
     expect(legacyRpcCapability(endpoint)).toBe(capability)
   })
@@ -25,6 +28,8 @@ describe('legacy RPC capability map', () => {
     ['session.list', false],
     ['workspace.git.commitFiles', false],
     ['workspace.git.commitDiff', false],
+    ['jobs.output.read', false],
+    ['artifacts.read', false],
   ] as const)('reports whether %s mutates state', (method, mutates) => {
     expect(isMutatingRpcMethod(method)).toBe(mutates)
   })

@@ -395,6 +395,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [],
       },
       {
+        signature: 'artifacts?: ArtifactsApi',
+        description: 'Optional only for compositions without the spill storage seam; the Host service always provides it.',
+        parameters: [],
+      },
+      {
         signature: 'speech?: SpeechApi',
         description: 'Optional only for compositions without the speech seam; the Host service always provides it.',
         parameters: [],
@@ -1540,7 +1545,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   {
     key: 'jobs',
     summary: 'Abstract background job registry.',
-    description: 'Abstract background job registry. Subclass, implement the abstract methods, and load the subclass as a plugin — it registers as `ctx.jobs` (one implementation per context; loading a second throws, which is cordis\' standard duplicate-service behavior).\n\nImplementations must honor these semantics:\n\n- Registrations outlive producer and controller fibers. Owner and service disposal cancel live work and await compliant producers; a throwing teardown cancel force-fails only the record. Teardown cancellation also marks the record reported, because a record its owner is being destroyed for has no reader left.\n- Owned-job access is fenced by the owner\'s session id. Ids are predictable, so authorization — not secrecy — is the boundary.\n- Settlement is first-wins: one terminal record, released waiters, and one round of contained listener notification, even against a late producer outcome. Completion is announced last, after the record is committed and every other observer of the settlement has seen it, because a reporter may open a model turn synchronously.\n- start refuses work while no attached job controller serves the spec\'s owner, so a producer cannot start work that owner cannot collect or stop. One registry serves every composition in the process, so this question — and completion-listener delivery — is owner-relative rather than process-wide: registrations made from an unscoped context serve every owner, and registrations made under an agent composition\'s scope serve exactly the agents composed under it.',
+    description: 'Abstract background job registry. Subclass, implement the abstract methods, and load the subclass as a plugin — it registers as `ctx.jobs` (one implementation per context; loading a second throws, which is cordis\' standard duplicate-service behavior).\n\nImplementations must honor these semantics:\n\n- Registrations outlive producer and controller fibers. Owner and service disposal cancel live work and await compliant producers; a throwing teardown cancel force-fails only the record. Teardown cancellation also marks the record reported, because a record its owner is being destroyed for has no reader left.\n- Owned-job access is fenced by the owner\'s session id. Ids are predictable, so authorization — not secrecy — is the boundary.\n- Settlement is first-wins: one terminal record, released waiters, and one round of contained listener notification, even against a late producer outcome. Completion is announced last, after the record is committed and every other observer of the settlement has seen it, because a reporter may open a model turn synchronously.\n- Output has one consuming cursor per producer. A producer with a JobHooks.tapOutput pump feeds the retained ring from that tap, so read serves the model at its own ring cursor and a viewer\'s follow never takes output away from it; a producer without a tap is never pumped for a viewer, and its ring holds only what the model has read. Ring offsets are string units, whatever their wire names say.\n- A JobStart.foreground start is exempt from any active-job cap, is not announced while it stays foreground, and is retained after settlement under a bounded per-owner cap; promote restores the ordinary semantics under the same id.\n- start refuses work while no attached job controller serves the spec\'s owner, so a producer cannot start work that owner cannot collect or stop. One registry serves every composition in the process, so this question — and completion-listener delivery — is owner-relative rather than process-wide: registrations made from an unscoped context serve every owner, and registrations made under an agent composition\'s scope serve exactly the agents composed under it.',
     methods: [
       {
         signature: 'abstract start(spec: JobStart): JobId',
@@ -1562,13 +1567,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'abstract read(id: JobId, caller?: Agent): JobRead',
-        description: 'Read the next stream delta, or the idempotent final output after settlement. A terminal read marks the job reported. Throws for an unknown or foreign job.',
+        description: 'Read the next stream delta, or the idempotent final output after settlement. A producer with a JobHooks.tapOutput pump serves the delta from the retained ring at the model\'s own cursor, so a viewer\'s follow never takes output away from the model. When that cursor slid before the ring\'s retained window, the delta is the retained text followed on its own line by the notice `[some output was dropped from memory; the complete output can be extracted to a file with job_output (extract: true)]`, unless the text already carries a producer\'s loss notice. A terminal read marks the job reported. Throws for an unknown or foreign job.',
         parameters: [{ name: 'id', description: 'job to read.' }, { name: 'caller', description: 'reading agent checked against the owner.' }],
-        returns: 'output text and the post-read snapshot.',
+        returns: 'output text, the post-read snapshot, and for a stream job the output produced so far.',
       },
       {
         signature: 'abstract follow(id: JobId, offsetBytes?: number, caller?: Agent): JobFollow',
-        description: 'Non-consumingly read one job\'s retained output ring. Never marks the job reported and never disturbs the model\'s consuming read cursor; ideal for a human live viewer. Throws for an unknown or foreign job.',
+        description: 'Non-consumingly read one job\'s retained output ring. A tap producer\'s ring is pumped first; a producer without a tap is never pumped here, so the ring holds only what the model has read. Never marks the job reported and never disturbs the model\'s consuming read cursor; ideal for a human live viewer. Throws for an unknown or foreign job.',
         parameters: [{ name: 'id', description: 'job to follow.' }, { name: 'offsetBytes', description: 'ring offset to read from (default 0, the start).' }, { name: 'caller', description: 'following agent checked against the owner.' }],
         returns: 'the ring window, the next offset, and the snapshot.',
       },
@@ -1592,7 +1597,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'abstract onJobsChanged(listener: JobsChangedListener): () => void',
-        description: '/** Register an effect-scoped observer of visible-set changes. It fires after every commit that changes what list returns for that owner — registration, every stopping transition (including the one teardown performs before it awaits a slow producer), settlement, owner-disposal removal, and the emptying that service disposal commits — so an observer re-reads rather than accumulating deltas.\n\nDelivery is owner-relative on the same terms as onJobDone: an observer registered from an unscoped context — a host composition\'s own carrier — sees every owner, while one registered under an agent composition\'s scope sees exactly the agents composed under it.\n\nThis is not a superset of onJobDone: that one delivers the terminal record under first-wins semantics a job controller couples to notice delivery, while this one carries no delivery meaning and marks nothing reported. Listeners are contained and never awaited.',
+        description: 'Register an effect-scoped observer of visible-set changes. It fires after every commit that changes what list returns for that owner — registration, every stopping transition (including the one teardown performs before it awaits a slow producer), settlement, promotion, the retention removal of a settled foreground record, owner-disposal removal, and the emptying that service disposal commits — so an observer re-reads rather than accumulating deltas.\n\nDelivery is owner-relative on the same terms as onJobDone: an observer registered from an unscoped context — a host composition\'s own carrier — sees every owner, while one registered under an agent composition\'s scope sees exactly the agents composed under it.\n\nThis is not a superset of onJobDone: that one delivers the terminal record under first-wins semantics a job controller couples to notice delivery, while this one carries no delivery meaning and marks nothing reported. Listeners are contained and never awaited.',
         parameters: [{ name: 'listener', description: 'receives the owner whose visible set changed, or `undefined` when an unowned job changed and every caller\'s set did.' }],
         returns: 'disposer that unregisters the listener.',
       },
@@ -1601,6 +1606,23 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Attach an effect-scoped controller that can read and stop jobs. It serves the owners its registering context\'s scope covers, and start refuses an owner no attached controller serves.',
         parameters: [{ name: 'name', description: 'diagnostic label; duplicate names remain independent.' }],
         returns: 'disposer that detaches this controller.',
+      },
+      {
+        signature: 'abstract promote(id: JobId, caller?: Agent): void',
+        description: 'Turn a foreground job into an ordinary background job under the same id: from then on it counts against the active-job cap, announces its completion when it settles, and is no longer subject to foreground retention. Idempotent. Throws for an unknown or foreign job.',
+        parameters: [{ name: 'id', description: 'the foreground job to promote.' }, { name: 'caller', description: 'requesting agent checked against the owner.' }],
+      },
+      {
+        signature: 'abstract readOutputPage(id: JobId, caller: Agent | undefined, request: JobOutputPageRequest): Promise<JobOutputPage>',
+        description: 'Read one page of a job\'s COMPLETE output stream — what the producer spilled plus what it still holds — without touching any read cursor or notice state. Throws for an unknown or foreign job, a job without paged output, an invalid request, or an offset that is no longer recoverable.',
+        parameters: [{ name: 'id', description: 'job to page.' }, { name: 'caller', description: 'reading agent checked against the owner.' }, { name: 'request', description: 'stream, offset, and byte budget.' }],
+        returns: 'the decoded page.',
+      },
+      {
+        signature: 'abstract extractOutput(id: JobId, caller: Agent | undefined, signal?: AbortSignal): Promise<JobExtraction>',
+        description: 'Write the job\'s COMPLETE output so far — stdout, then stderr behind a `[stderr]` line when it holds bytes — through terminal-replay normalization (a carriage-return redraw keeps only its final frame, ANSI escape sequences are dropped, backspaces are resolved) to one private text file in the run temp directory. Leaves every read cursor untouched, so it works on a running job and may repeat. Throws for an unknown or foreign job, a job without paged stdout, or a failed write.',
+        parameters: [{ name: 'id', description: 'job to extract.' }, { name: 'caller', description: 'requesting agent checked against the owner.' }, { name: 'signal', description: 'aborts the extraction and removes the partial file.' }],
+        returns: 'the written file\'s path, byte length, and line count.',
       },
     ],
   },
@@ -5988,6 +6010,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ArchiveSessionOptions {\n    stopActivity?: boolean;\n}',
   },
   {
+    name: 'ArtifactPageView',
+    declaration: 'export interface ArtifactPageView {\n    text: string;\n    nextCursor?: string;\n}',
+  },
+  {
+    name: 'ArtifactsApi',
+    declaration: 'export interface ArtifactsApi {\n    read(request: RpcRequest<{\n        sessionId: SessionId;\n        locator: string;\n        cursor?: string;\n        maxChars?: number;\n    }>, signal?: AbortSignal): Promise<RpcResponse<ArtifactPageView>>;\n}',
+  },
+  {
     name: 'AskUserQuestionAnswer',
     declaration: 'export interface AskUserQuestionAnswer {\n    answers: AskUserQuestionAnswerItem[];\n}',
   },
@@ -6473,7 +6503,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'CollectedOutput',
-    declaration: 'export interface CollectedOutput {\n    text: string;\n    truncated: boolean;\n    spillPath?: string;\n}',
+    declaration: 'export interface CollectedOutput {\n    text: string;\n    truncated: boolean;\n    spillPath?: string;\n    spillPaths?: readonly string[];\n}',
   },
   {
     name: 'CollectExecOptions',
@@ -7336,6 +7366,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type JobDoneListener = (snapshot: JobSnapshot, owner: Agent | undefined) => void | PromiseLike<void>;',
   },
   {
+    name: 'JobExtraction',
+    declaration: 'export interface JobExtraction {\n    path: string;\n    bytes: number;\n    lines: number;\n}',
+  },
+  {
     name: 'JobFollow',
     declaration: 'export interface JobFollow {\n    text: string;\n    nextOffsetBytes: number;\n    truncated: boolean;\n    totalBytes: number;\n    snapshot: JobSnapshot;\n}',
   },
@@ -7345,7 +7379,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'JobHooks',
-    declaration: 'export interface JobHooks {\n    cancel(reason?: string): void;\n    done: Promise<JobOutcome>;\n    readOutput?(): string;\n}',
+    declaration: 'export interface JobHooks {\n    cancel(reason?: string): void;\n    done: Promise<JobOutcome>;\n    readOutput?(): string;\n    tapOutput?(): string | undefined;\n    outputStreams?(): JobOutputStreams | undefined;\n}',
   },
   {
     name: 'JobId',
@@ -7365,15 +7399,35 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'JobOutcome',
-    declaration: 'export interface JobOutcome {\n    status: \'completed\' | \'killed\' | \'failed\';\n    detail?: string;\n    output?: string;\n}',
+    declaration: 'export interface JobOutcome {\n    status: \'completed\' | \'killed\' | \'failed\';\n    detail?: string;\n    output?: string;\n    exitCode?: number | null;\n    signal?: string | null;\n}',
+  },
+  {
+    name: 'JobOutputPage',
+    declaration: 'export interface JobOutputPage {\n    text: string;\n    nextOffsetBytes: number;\n    totalBytes: number;\n}',
+  },
+  {
+    name: 'JobOutputPageRequest',
+    declaration: 'export interface JobOutputPageRequest {\n    stream: \'stdout\' | \'stderr\';\n    offsetBytes: number;\n    maxBytes: number;\n}',
+  },
+  {
+    name: 'JobOutputPageView',
+    declaration: 'export interface JobOutputPageView {\n    text: string;\n    nextOffsetBytes: number;\n    totalBytes: number;\n}',
+  },
+  {
+    name: 'JobOutputStream',
+    declaration: 'export interface JobOutputStream {\n    totalBytes(): number;\n    readPage(offsetBytes: number, maxBytes: number): Promise<JobOutputPage | null>;\n}',
+  },
+  {
+    name: 'JobOutputStreams',
+    declaration: 'export interface JobOutputStreams {\n    stdout?: JobOutputStream;\n    stderr?: JobOutputStream;\n}',
   },
   {
     name: 'JobRead',
-    declaration: 'export interface JobRead {\n    text: string;\n    snapshot: JobSnapshot;\n}',
+    declaration: 'export interface JobRead {\n    text: string;\n    snapshot: JobSnapshot;\n    emittedChars?: number;\n}',
   },
   {
     name: 'JobsApi',
-    declaration: 'export interface JobsApi {\n    follow(request: RpcRequest<{\n        sessionId: SessionId;\n        jobId: JobId;\n        offsetBytes?: number;\n    }>): Promise<RpcResponse<JobFollowView>>;\n    kill(request: RpcRequest<{\n        sessionId: SessionId;\n        jobId: JobId;\n    }>): Promise<RpcResponse<{\n        result: \'requested\' | \'already-finished\';\n    }>>;\n}',
+    declaration: 'export interface JobsApi {\n    follow(request: RpcRequest<{\n        sessionId: SessionId;\n        jobId: JobId;\n        offsetBytes?: number;\n    }>): Promise<RpcResponse<JobFollowView>>;\n    kill(request: RpcRequest<{\n        sessionId: SessionId;\n        jobId: JobId;\n    }>): Promise<RpcResponse<{\n        result: \'requested\' | \'already-finished\';\n    }>>;\n    readOutput(request: RpcRequest<{\n        sessionId: SessionId;\n        jobId: JobId;\n        stream: \'stdout\' | \'stderr\';\n        offsetBytes?: number;\n        maxBytes?: number;\n    }>, signal?: AbortSignal): Promise<RpcResponse<JobOutputPageView>>;\n}',
   },
   {
     name: 'JobsChangedListener',
@@ -7381,11 +7435,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'JobSnapshot',
-    declaration: 'export interface JobSnapshot {\n    id: JobId;\n    kind: JobKind;\n    label: string;\n    outputLimitBytes?: number;\n    ownerSession?: SessionId;\n    status: JobStatus;\n    detail?: string;\n    startedAt: number;\n    finishedAt?: number;\n    reported: boolean;\n}',
+    declaration: 'export interface JobSnapshot {\n    id: JobId;\n    kind: JobKind;\n    label: string;\n    outputLimitBytes?: number;\n    ownerSession?: SessionId;\n    status: JobStatus;\n    detail?: string;\n    startedAt: number;\n    finishedAt?: number;\n    reported: boolean;\n    foreground?: true;\n    toolCall?: {\n        callId: string;\n    };\n    cwd?: string;\n    exitCode?: number | null;\n    signal?: string | null;\n}',
   },
   {
     name: 'JobStart',
-    declaration: 'export interface JobStart {\n    kind: JobKind;\n    label: string;\n    outputLimitBytes?: number;\n    owner?: Agent;\n    run(): JobHooks;\n}',
+    declaration: 'export interface JobStart {\n    kind: JobKind;\n    label: string;\n    outputLimitBytes?: number;\n    owner?: Agent;\n    run(): JobHooks;\n    foreground?: true;\n    toolCall?: {\n        callId: string;\n    };\n    cwd?: string;\n}',
   },
   {
     name: 'JobStatus',
@@ -7393,7 +7447,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'JobView',
-    declaration: 'export interface JobView {\n    operationId?: string;\n    id: JobId;\n    kind: string;\n    label: string;\n    status: \'running\' | \'stopping\' | \'completed\' | \'killed\' | \'failed\';\n    detail?: string;\n    startedAt: number;\n    finishedAt?: number;\n}',
+    declaration: 'export interface JobView {\n    operationId?: string;\n    id: JobId;\n    kind: string;\n    label: string;\n    status: \'running\' | \'stopping\' | \'completed\' | \'killed\' | \'failed\';\n    detail?: string;\n    startedAt: number;\n    finishedAt?: number;\n    foreground?: true;\n    toolCall?: {\n        callId: string;\n    };\n    cwd?: string;\n    exitCode?: number | null;\n    signal?: string | null;\n}',
   },
   {
     name: 'JsonSchemaNode',
@@ -7761,7 +7815,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MessageSourceMap',
-    declaration: 'export interface MessageSourceMap {\n    user: {\n        kind: \'user\';\n        files?: readonly FileAttachmentRef[];\n        origin?: DurablePromptOrigin;\n    };\n    plugin: {\n        kind: \'plugin\';\n        plugin: string;\n    } & ContextFormed;\n    model: ModelMessageSource;\n    tool: ToolMessageSource;\n}',
+    declaration: 'export interface MessageSourceMap {\n    user: {\n        kind: \'user\';\n        files?: readonly FileAttachmentRef[];\n        origin?: DurablePromptOrigin;\n    };\n    plugin: {\n        kind: \'plugin\';\n        plugin: string;\n    } & ContextFormed & {\n        readonly subject?: {\n            readonly kind: \'job\';\n            readonly id: string;\n        };\n    };\n    model: ModelMessageSource;\n    tool: ToolMessageSource;\n}',
   },
   {
     name: 'ModelMessageSource',
@@ -9545,19 +9599,27 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ShellExecRequest',
-    declaration: 'export interface ShellExecRequest {\n    command: string;\n    workdir?: string | undefined;\n    timeoutMs?: number | undefined;\n    stdoutMaxBytes?: number | undefined;\n    signal?: AbortSignal | undefined;\n    stdin?: string | undefined;\n    env?: Record<string, string> | undefined;\n    dshEnv?: DshEnvironment | undefined;\n    sandboxPolicy?: SandboxExecutionPolicy | undefined;\n    correlation?: SubprocessCorrelation | undefined;\n    limits?: SubprocessLimits | undefined;\n    family?: ShellBackendSelection | undefined;\n    shellPath?: string | undefined;\n}',
+    declaration: 'export interface ShellExecRequest {\n    command: string;\n    workdir?: string | undefined;\n    timeoutMs?: number | undefined;\n    stdoutMaxBytes?: number | undefined;\n    signal?: AbortSignal | undefined;\n    stdin?: string | undefined;\n    env?: Record<string, string> | undefined;\n    dshEnv?: DshEnvironment | undefined;\n    sandboxPolicy?: SandboxExecutionPolicy | undefined;\n    correlation?: SubprocessCorrelation | undefined;\n    limits?: SubprocessLimits | undefined;\n    family?: ShellBackendSelection | undefined;\n    shellPath?: string | undefined;\n    onProcess?: ((process: ShellProcess) => void) | undefined;\n}',
   },
   {
     name: 'ShellExecSpec',
-    declaration: 'export interface ShellExecSpec {\n    command: string;\n    workdir: string;\n    timeoutMs: number;\n    stdoutMaxBytes: number;\n    signal?: AbortSignal | undefined;\n    stdin?: string | undefined;\n    env?: Record<string, string> | undefined;\n    dshEnv?: DshEnvironment | undefined;\n    sandboxPolicy: SandboxExecutionPolicy | undefined;\n    shellPath?: string | undefined;\n    correlation?: SubprocessCorrelation | undefined;\n    limits?: SubprocessLimits | undefined;\n}',
+    declaration: 'export interface ShellExecSpec {\n    command: string;\n    workdir: string;\n    timeoutMs: number;\n    stdoutMaxBytes: number;\n    signal?: AbortSignal | undefined;\n    stdin?: string | undefined;\n    env?: Record<string, string> | undefined;\n    dshEnv?: DshEnvironment | undefined;\n    sandboxPolicy: SandboxExecutionPolicy | undefined;\n    shellPath?: string | undefined;\n    correlation?: SubprocessCorrelation | undefined;\n    limits?: SubprocessLimits | undefined;\n    onProcess?: ((process: ShellProcess) => void) | undefined;\n}',
+  },
+  {
+    name: 'ShellOutputStream',
+    declaration: 'export interface ShellOutputStream {\n    totalBytes(): number;\n    readPage(offsetBytes: number, maxBytes: number): Promise<SubprocessOutputPage | null>;\n}',
+  },
+  {
+    name: 'ShellOutputStreams',
+    declaration: 'export interface ShellOutputStreams {\n    stdout?: ShellOutputStream;\n    stderr?: ShellOutputStream;\n}',
   },
   {
     name: 'ShellProcess',
-    declaration: 'export interface ShellProcess {\n    status: ShellProcessStatus;\n    exitCode: number | null;\n    signal: NodeJS.Signals | null;\n    readonly done: Promise<void>;\n    sandbox?: ShellSandboxInfo;\n    readOutput(): ShellProcessRead;\n    kill(): boolean;\n}',
+    declaration: 'export interface ShellProcess {\n    status: ShellProcessStatus;\n    exitCode: number | null;\n    signal: NodeJS.Signals | null;\n    readonly done: Promise<void>;\n    sandbox?: ShellSandboxInfo;\n    readOutput(): ShellProcessRead;\n    kill(): boolean;\n    tapOutput?(): ShellProcessRead;\n    outputStreams?(): ShellOutputStreams | undefined;\n}',
   },
   {
     name: 'ShellProcessRead',
-    declaration: 'export interface ShellProcessRead {\n    delta: string;\n    lossy: boolean;\n    stdoutSpillPath?: string;\n    stderrSpillPath?: string;\n}',
+    declaration: 'export interface ShellProcessRead {\n    delta: string;\n    lossy: boolean;\n    stdoutSpillPath?: string;\n    stderrSpillPath?: string;\n    stdoutSpillPaths?: readonly string[];\n    stderrSpillPaths?: readonly string[];\n}',
   },
   {
     name: 'ShellProcessStatus',
@@ -9876,12 +9938,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type SubprocessOutputMode = \'pipe\' | \'inherit\' | SubprocessCollect;',
   },
   {
+    name: 'SubprocessOutputPage',
+    declaration: 'export interface SubprocessOutputPage {\n    text: string;\n    nextOffsetBytes: number;\n    totalBytes: number;\n}',
+  },
+  {
     name: 'SubprocessOutputRead',
-    declaration: 'export interface SubprocessOutputRead {\n    text: string;\n    nextOffset: number;\n    lossy: boolean;\n    spillPath?: string;\n}',
+    declaration: 'export interface SubprocessOutputRead {\n    text: string;\n    nextOffset: number;\n    lossy: boolean;\n    spillPath?: string;\n    spillPaths?: readonly string[];\n}',
   },
   {
     name: 'SubprocessOutputReader',
-    declaration: 'export interface SubprocessOutputReader {\n    readFrom(fromByte: number): SubprocessOutputRead;\n}',
+    declaration: 'export interface SubprocessOutputReader {\n    readFrom(fromByte: number): SubprocessOutputRead;\n    totalBytes?(): number;\n    readPage?(offsetBytes: number, maxBytes: number): Promise<SubprocessOutputPage | null>;\n}',
   },
   {
     name: 'SubprocessSpawnSpec',

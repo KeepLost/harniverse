@@ -254,18 +254,18 @@ describe('bash tool through the agent loop', () => {
     // Two turns: the user's, then the one the completion opened by itself.
     expect(events(agent).filter(event => event.type === 'turn/start')).toHaveLength(2)
 
-    // The notice carries the gated command as its label, so this pins the id,
-    // the terminal status, and the producer identity; the verbatim notice text
-    // and its bounding are pinned in the tool-jobs unit tests.
+    // The notice carries the job id and terminal status, so this pins the id,
+    // the terminal status, and the link to the job; the verbatim bounding of
+    // notices is pinned in the tool-jobs unit tests.
     const notice = events(agent).find(isNotice)!
     const noticeText = notice.data.content
       .filter(block => block.type === 'text').map(block => block.text).join('')
-    expect(noticeText).toContain('background job bash-1 (bash: ')
-    expect(noticeText).toContain('finished [status: completed, exit code: 0]')
+    expect(noticeText).toBe('background job bash-1 finished [status: completed, exit code: 0].')
     expect(notice.data.source).toMatchObject({
       kind: 'plugin',
       plugin: 'tool-jobs',
       form: 'notice',
+      subject: { kind: 'job', id: 'bash-1' },
     })
     const readResult = findEvent(events(agent), 'tool/result', 'last')
     expect(readResult.data.message.content[0].isError).toBe(false)

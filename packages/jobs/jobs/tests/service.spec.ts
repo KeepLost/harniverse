@@ -3,7 +3,8 @@ import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { JobId, JobRegistry } from '@deepseek-ai/dsh-jobs'
 import type {
-  JobDoneListener, JobFollow, JobRead, JobSnapshot, JobStart, JobsChangedListener,
+  JobDoneListener, JobExtraction, JobFollow, JobOutputPage, JobOutputPageRequest, JobRead, JobSnapshot, JobStart,
+  JobsChangedListener,
 } from '@deepseek-ai/dsh-jobs'
 
 /**
@@ -63,6 +64,16 @@ class StubJobRegistry extends JobRegistry {
   attachController(_name: string): () => void {
     return () => {}
   }
+
+  promote(_id: JobId, _caller?: Agent): void {}
+
+  readOutputPage(_id: JobId, _caller: Agent | undefined, _request: JobOutputPageRequest): Promise<JobOutputPage> {
+    return Promise.resolve({ text: '', nextOffsetBytes: 0, totalBytes: 0 })
+  }
+
+  extractOutput(_id: JobId, _caller: Agent | undefined, _signal?: AbortSignal): Promise<JobExtraction> {
+    return Promise.resolve({ path: '/run/dsh-job-output-0000000000000000.txt', bytes: 0, lines: 0 })
+  }
 }
 
 describe('JobRegistry seam', () => {
@@ -78,6 +89,12 @@ describe('JobRegistry seam', () => {
     expect(ctx.jobs.read(id).text).toBe('')
     expect(ctx.jobs.kill(id)).toBe('requested')
     await expect(ctx.jobs.wait(id, 5)).resolves.toMatchObject({ id })
+    ctx.jobs.promote(id)
+    const pageRequest: JobOutputPageRequest = { stream: 'stdout', offsetBytes: 0, maxBytes: 1 }
+    await expect(ctx.jobs.readOutputPage(id, undefined, pageRequest))
+      .resolves.toEqual({ text: '', nextOffsetBytes: 0, totalBytes: 0 })
+    await expect(ctx.jobs.extractOutput(id, undefined))
+      .resolves.toEqual({ path: '/run/dsh-job-output-0000000000000000.txt', bytes: 0, lines: 0 })
     const detachListener = ctx.jobs.onJobDone(() => {})
     detachListener()
     const detachChanges = ctx.jobs.onJobsChanged(() => {})

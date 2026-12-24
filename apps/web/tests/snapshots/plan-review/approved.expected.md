@@ -3,6 +3,8 @@
     - 'button "Plan a small change: add" [disabled]'
   - img
   - text: Standard mode
+  - button "Background jobs":
+    - img
   - button "Open workspace workbench":
     - img
   - button "More actions":

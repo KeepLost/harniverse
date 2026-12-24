@@ -235,6 +235,17 @@ export interface RpcErrorDetailsMap {
   'operation-not-found': { operationId: string }
   /** The job registry is absent or rejected the job read/stop (unknown or foreign id). */
   'job-unavailable': {}
+  /**
+   * The job registry refused a complete-output page: an unknown or foreign
+   * job, a job without paged output, or an offset no longer recoverable. The
+   * message is the registry's own text.
+   */
+  'job-output-unavailable': {}
+  /**
+   * The spill store is absent from this deployment or refused an artifact
+   * page. The message is the store's own text.
+   */
+  'artifact-unavailable': {}
   /** The speech seam is absent, disabled, or selected to an unknown recognizer. */
   'speech-unavailable': {}
   /** Audio intake or recognizer execution failed. */
@@ -383,6 +394,8 @@ export const RPC_ERROR_CODES = [
   'expired-code',
   'usage-unavailable',
   'usage-request-rejected',
+  'job-output-unavailable',
+  'artifact-unavailable',
 ] as const satisfies readonly RpcErrorCode[]
 
 /** Compile-time exhaustiveness: a missing registry entry names itself here. */

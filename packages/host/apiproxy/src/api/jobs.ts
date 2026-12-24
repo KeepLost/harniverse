@@ -37,6 +37,19 @@ export interface JobView {
   startedAt: number
   /** Epoch ms when the task settled; absent while live. */
   finishedAt?: number
+  /**
+   * True for a foreground command's record: the transcript card of the tool
+   * call that started it follows it, so a background-task list never shows it.
+   */
+  foreground?: true
+  /** The tool call that started the job, when a tool did. */
+  toolCall?: { callId: string }
+  /** Working directory the job runs in, when its producer named one. */
+  cwd?: string
+  /** Exit code recorded at settlement; null when the work ended by a signal. */
+  exitCode?: number | null
+  /** Signal name recorded at settlement, when one ended the work. */
+  signal?: string | null
 }
 
 /** Window returned by one non-consuming output-ring read. */
@@ -51,6 +64,16 @@ export interface JobFollowView {
   totalBytes: number
   /** The job's lifecycle state at read time. */
   status: JobView['status']
+}
+
+/** One page of a job's complete output stream. */
+export interface JobOutputPageView {
+  /** The page's text; empty at or past the end of the stream. */
+  text: string
+  /** Whole-stream byte offset just past the page. */
+  nextOffsetBytes: number
+  /** Byte length of the complete stream at read time. */
+  totalBytes: number
 }
 
 /**
@@ -79,4 +102,19 @@ export interface JobsApi {
     sessionId: SessionId
     jobId: JobId
   }>): Promise<RpcResponse<{ result: 'requested' | 'already-finished' }>>
+
+  /**
+   * Page through one job's COMPLETE output stream — what the producer spilled
+   * plus what it still holds — without touching any read cursor. The page
+   * budget is clamped to the host's maximum.
+   */
+  readOutput(request: RpcRequest<{
+    sessionId: SessionId
+    jobId: JobId
+    stream: 'stdout' | 'stderr'
+    /** Whole-stream byte offset to start from; omitted starts at 0. */
+    offsetBytes?: number
+    /** Page byte budget; omitted uses the host's default page size. */
+    maxBytes?: number
+  }>, signal?: AbortSignal): Promise<RpcResponse<JobOutputPageView>>
 }

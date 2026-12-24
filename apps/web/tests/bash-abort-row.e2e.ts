@@ -65,8 +65,11 @@ describe.skipIf(MODE === 'record')('web e2e: cancelled Bash row disclosure', () 
     await expect.poll(() => row.getAttribute('aria-expanded')).toBe('true')
     await call.getByText('IN', { exact: true }).waitFor()
     await call.getByText('OUT', { exact: true }).waitFor()
-    await call.getByText('Wait until cancellation', { exact: false }).waitFor()
-    await call.getByText('setInterval(() => {}, 1000)', { exact: false }).waitFor()
+    // The collapsed header shows the command too, so the body is addressed
+    // through its IN/OUT card.
+    const body = call.locator('[class*="ioCard"]')
+    await body.getByText('Wait until cancellation', { exact: false }).waitFor()
+    await body.getByText('setInterval(() => {}, 1000)', { exact: false }).waitFor()
     await expect.poll(() => call.getByText('Error: tool call aborted', { exact: true }).count()).toBe(2)
 
     const snapshot = (await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd))

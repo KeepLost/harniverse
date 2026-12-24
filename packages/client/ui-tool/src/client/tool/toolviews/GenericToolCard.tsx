@@ -5,16 +5,18 @@
 // base, feeding the same owner payload through.
 
 import type { ReactNode } from 'react'
+import type { SessionId } from '@deepseek-ai/dsh-client-runtime/client'
 import {
   IconApiOutline14, IconBrowseOutline16, IconCodeOutline16, IconEditOutline16, IconSearchOutline16, IconSparkle16,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { ToolCallOwnerProps, ToolTreeProps } from '../../contract/slots.ts'
+import type { ToolCallOwnerProps, ToolTreeProps, ToolWireApi } from '../../contract/slots.ts'
 import { readCardModel } from '../models/read-card-model.ts'
 import { diffCardModel } from '../models/diff-card-model.ts'
 import { searchCardModel } from '../models/search-card-model.ts'
 import { terminalCardModel, terminalFailed } from '../models/terminal-card-model.ts'
 import { webCardModel } from '../models/web-card-model.ts'
 import { toolRowModel, type ToolRowVariant } from '../models/tool-call-model.ts'
+import { TerminalFooters } from '../components/TerminalFooters.tsx'
 import { ToolRow } from '../components/ToolRow.tsx'
 
 /** Variant leading icons (figma table); all glyphs render at 14 inside the 16px leading box. */
@@ -36,10 +38,18 @@ export interface GenericToolCardProps extends ToolCallOwnerProps {
    * call's source row under its program header), so the row carries none.
    */
   withoutSummary?: boolean | undefined
+  /**
+   * Wire face a terminal result's complete-artifact footer reads through.
+   * Absent when the render site has no connection; the row then draws no
+   * footer.
+   */
+  api?: ToolWireApi | undefined
+  /** Session the footer's reads authorize through; absent with `api` draws no footer either. */
+  sessionId?: SessionId | undefined
 }
 
 export function GenericToolCard({
-  toolName, block, cwd, openFile, inspect, loadModelImage, t, tTool, maskText, withoutSummary,
+  toolName, block, cwd, openFile, inspect, loadModelImage, t, tTool, maskText, withoutSummary, api, sessionId,
 }: GenericToolCardProps) {
   const model = toolRowModel(toolName, block, cwd, maskText)
   const terminal = terminalCardModel(block, cwd, maskText)
@@ -53,6 +63,23 @@ export function GenericToolCard({
     ? 'error'
     : model.state
   const singleFile = model.filePath !== undefined
+  // A terminal result that an artifact took over keeps a complete-output
+  // footer under its card. The generic row reads the job mirror nowhere, so
+  // the truncation bar belongs to the keyed bash row alone.
+  const footer = terminal?.artifact !== undefined && api !== undefined && sessionId !== undefined
+    ? (
+      <TerminalFooters
+        artifact={terminal.artifact}
+        truncatedPaths={[]}
+        jobId={undefined}
+        api={api}
+        sessionId={sessionId}
+        title={terminal.card.command}
+        t={t}
+        tTool={tTool}
+      />
+    )
+    : undefined
   return (
     <ToolRow
       t={t}
@@ -82,6 +109,7 @@ export function GenericToolCard({
       filePath={model.filePath}
       onOpenFile={singleFile ? openFile : undefined}
       inspect={inspect}
+      footer={footer}
     />
   )
 }

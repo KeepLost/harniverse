@@ -516,6 +516,22 @@ describe('execution through the bash seam', () => {
     expect(text(result)).toBe('tail\n[output truncated; full output: (unavailable)]')
   })
 
+  it('lists every spill file of a truncated stream in the notice and the canonical result', async () => {
+    const { ctx, bash } = await setup()
+    bash.handler = () => runResult('tail', {
+      stdout: { text: 'tail', truncated: true, spillPath: 'C:\\spill\\out.1.log', spillPaths: ['C:\\spill\\out.1.log', 'C:\\spill\\out.2.log'] },
+      stderr: { text: '', truncated: false, spillPaths: [], spillPath: 'C:\\spill\\err.log' },
+    })
+    const result = await call(ctx, 'pwsh', { command: 'noisy', description: 'noise' })
+    expect(result.isError).toBe(false)
+    expect(result.value).toMatchObject({
+      kind: 'foreground',
+      stdout: { text: 'tail', truncated: true, spillPath: 'C:\\spill\\out.1.log', spillPaths: ['C:\\spill\\out.1.log', 'C:\\spill\\out.2.log'] },
+    })
+    expect((result.value as { stderr: object }).stderr).toEqual({ text: '', truncated: false, spillPath: 'C:\\spill\\err.log', spillPaths: [] })
+    expect(text(result)).toBe('tail\n[output truncated; full output: C:\\spill\\out.1.log, C:\\spill\\out.2.log]')
+  })
+
   it('translates an aborted run into the TOOL_ABORTED HarnessError', async () => {
     const { ctx, bash } = await setup()
     bash.handler = () => runResult('', { aborted: true, exitCode: null, signal: 'SIGTERM' })
@@ -1212,6 +1228,25 @@ describe('renderPwshProcessRead', () => {
   it('an empty lossy delta is the notice alone', () => {
     expect(renderPwshProcessRead({ delta: '', lossy: true, stderrSpillPath: 'C:\\spill\\err.log' }))
       .toBe('[some output was dropped from memory; full output: C:\\spill\\err.log]')
+  })
+
+  it('lists every spill file of both streams in byte order', () => {
+    expect(renderPwshProcessRead({
+      ...base,
+      lossy: true,
+      stdoutSpillPaths: ['C:\\spill\\out.1.log', 'C:\\spill\\out.2.log'],
+      stderrSpillPaths: ['C:\\spill\\err.1.log'],
+    })).toBe('out\n[some output was dropped from memory; full output: C:\\spill\\out.1.log, C:\\spill\\out.2.log, C:\\spill\\err.1.log]')
+  })
+
+  it('falls back to the first-path fields when a stream lists no files', () => {
+    expect(renderPwshProcessRead({
+      ...base,
+      lossy: true,
+      stdoutSpillPaths: [],
+      stdoutSpillPath: 'C:\\spill\\out.log',
+      stderrSpillPaths: ['C:\\spill\\err.1.log', 'C:\\spill\\err.2.log'],
+    })).toBe('out\n[some output was dropped from memory; full output: C:\\spill\\out.log, C:\\spill\\err.1.log, C:\\spill\\err.2.log]')
   })
 
   it('inserts the separating newline only when the delta lacks one', () => {

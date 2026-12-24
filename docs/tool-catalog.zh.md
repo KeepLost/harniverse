@@ -2313,6 +2313,10 @@ Source: [`packages/subagent/tool-subagent-oar/src/index.ts`](../packages/subagen
     "timeout_ms": {
       "type": "number",
       "description": "Max wait in milliseconds (only meaningful with wait: true). Defaults to 30000 ms; at most 600000 ms, a higher value is capped."
+    },
+    "extract": {
+      "type": "boolean",
+      "description": "Write the job's complete output so far (stdout, then stderr) to a text file and return its path instead of a delta. Progress-bar redraws collapse to their final line. The file is an ordinary text file you read in pages; the job's read cursor is untouched, so this works on a running job and can be repeated."
     }
   },
   "required": [

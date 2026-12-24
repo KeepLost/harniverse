@@ -1,12 +1,15 @@
 /**
- * Human follow/stop carrier paths of the host ApiProxy: `jobs.follow` returns
- * the registry ring window (offset passthrough included) without touching the
- * consuming `read` cursor, `jobs.kill` forwards the human stop with
- * `{ reported: false }` so the owner's completion notice still flows, and the
+ * Human follow/stop/output carrier paths of the host ApiProxy: `jobs.follow`
+ * returns the registry ring window (offset passthrough included) without
+ * touching the consuming `read` cursor, `jobs.kill` forwards the human stop
+ * with `{ reported: false }` so the owner's completion notice still flows,
+ * `jobs.output.read` pages a job's complete stream under the session fence
+ * with its offset defaulted and its byte budget clamped, and the
  * session/registry fences answer with their own error codes.
  */
 
 import { describe, expect, it, vi } from 'vitest'
+import type { Mock } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { Inbox } from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -16,25 +19,28 @@ import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import { JobId } from '@deepseek-ai/dsh-jobs'
 import type { JobOutcome } from '@deepseek-ai/dsh-jobs'
+import type JobRegistry from '@deepseek-ai/dsh-jobs'
 import type { JobsApi, RpcRequest } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { RpcId } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { createApiProxy } from '../src/api-proxy.ts'
 
 /**
  * A stream producer whose pending output the test emits and whose settlement
- * the test drives. `readOutput` drains a pending queue, so the ring grows only
- * between follows.
+ * the test drives. `readOutput` and the non-consuming `tapOutput` both drain a
+ * pending queue, so the ring grows only between reads.
  */
 function producer(label = 'tail -f build.log') {
   let settle!: (outcome: JobOutcome) => void
   const pending: string[] = []
+  const drain = (): string => pending.splice(0).join('')
   const spec = {
     kind: 'bash' as const,
     label,
     run: () => ({
       cancel: () => {},
       done: new Promise<JobOutcome>((resolve) => { settle = resolve }),
-      readOutput: () => pending.splice(0).join(''),
+      readOutput: drain,
+      tapOutput: drain,
     }),
   }
   return {
@@ -185,5 +191,95 @@ describe('jobs.kill', () => {
       ok: false,
       error: { code: 'session-not-found', message: expect.any(String), details: { sessionId: 'session-none' } }, // oxlint-disable-line typescript/no-unsafe-assignment
     })
+  })
+})
+
+describe('jobs.output.read', () => {
+  /** One complete-output page, as a producer's collected stream serves it. */
+  const PAGE = { text: '$ pnpm run build\n', nextOffsetBytes: 18, totalBytes: 18 }
+
+  /** Replace the registry's paged read with a double that records the page request it receives. */
+  function pagedRead(ctx: Context): Mock<JobRegistry['readOutputPage']> {
+    const read = vi.fn<JobRegistry['readOutputPage']>().mockResolvedValue(PAGE)
+    ctx.jobs.readOutputPage = read
+    return read
+  }
+
+  it('pages the complete stream from offset 0 within the 256 KiB budget and maps the page onto the value', async () => {
+    const { ctx, session, agent } = await harness(true)
+    const jobs = jobsFace(ctx)
+    const jobId = ctx.jobs.start({ ...producer().spec, owner: agent })
+    const read = pagedRead(ctx)
+
+    const page = await jobs.readOutput(request({ sessionId: session.id, jobId, stream: 'stdout' }))
+    expect(page.rpcId).toBeTruthy()
+    expect(page.result).toEqual({ ok: true, value: PAGE })
+    expect(read).toHaveBeenCalledExactlyOnceWith(jobId, agent, { stream: 'stdout', offsetBytes: 0, maxBytes: 256 * 1024 })
+  })
+
+  it('forwards an explicit offset and stream, passes a smaller budget through, and clamps a larger one to 256 KiB', async () => {
+    const { ctx, session, agent } = await harness(true)
+    const jobs = jobsFace(ctx)
+    const jobId = ctx.jobs.start({ ...producer().spec, owner: agent })
+    const read = pagedRead(ctx)
+
+    const clamped = await jobs.readOutput(request({
+      sessionId: session.id, jobId, stream: 'stderr', offsetBytes: 7, maxBytes: 64 * 1024 * 1024,
+    }))
+    expect(clamped.result).toEqual({ ok: true, value: PAGE })
+    expect(read).toHaveBeenLastCalledWith(jobId, agent, { stream: 'stderr', offsetBytes: 7, maxBytes: 256 * 1024 })
+
+    const narrowed = await jobs.readOutput(request({ sessionId: session.id, jobId, stream: 'stdout', maxBytes: 1024 }))
+    expect(narrowed.result).toEqual({ ok: true, value: PAGE })
+    expect(read).toHaveBeenLastCalledWith(jobId, agent, { stream: 'stdout', offsetBytes: 0, maxBytes: 1024 })
+  })
+
+  it('answers session-not-found for an unknown session and job-unavailable without the registry', async () => {
+    const attached = await harness(true)
+    const read = pagedRead(attached.ctx)
+    const unknown = await jobsFace(attached.ctx).readOutput(request({
+      sessionId: SessionId('session-none'), jobId: JobId('bash-1'), stream: 'stdout',
+    }))
+    expect(unknown.result).toEqual({
+      ok: false,
+      error: { code: 'session-not-found', message: expect.any(String), details: { sessionId: 'session-none' } }, // oxlint-disable-line typescript/no-unsafe-assignment
+    })
+
+    const bare = await harness(false)
+    const absent = await jobsFace(bare.ctx).readOutput(request({
+      sessionId: bare.session.id, jobId: JobId('bash-1'), stream: 'stdout',
+    }))
+    expect(absent.result).toEqual({
+      ok: false,
+      error: { code: 'job-unavailable', message: 'background jobs are unavailable in this deployment', details: {} },
+    })
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('answers job-output-unavailable with the registry\'s own message when the page is refused', async () => {
+    const { ctx, session, agent } = await harness(true)
+    const jobs = jobsFace(ctx)
+    const jobId = ctx.jobs.start({ ...producer().spec, owner: agent })
+    const read = pagedRead(ctx)
+    read.mockRejectedValue(new Error('job bash-1 has no paged output'))
+
+    const refused = await jobs.readOutput(request({ sessionId: session.id, jobId, stream: 'stdout' }))
+    expect(refused.result).toEqual({
+      ok: false,
+      error: { code: 'job-output-unavailable', message: 'job bash-1 has no paged output', details: {} },
+    })
+  })
+
+  it('rejects an already-aborted signal without consulting the registry', async () => {
+    const { ctx, session, agent } = await harness(true)
+    const jobs = jobsFace(ctx)
+    const jobId = ctx.jobs.start({ ...producer().spec, owner: agent })
+    const read = pagedRead(ctx)
+    const abort = new AbortController()
+    abort.abort(new Error('viewer navigated away'))
+
+    await expect(jobs.readOutput(request({ sessionId: session.id, jobId, stream: 'stdout' }), abort.signal))
+      .rejects.toThrow('viewer navigated away')
+    expect(read).not.toHaveBeenCalled()
   })
 })

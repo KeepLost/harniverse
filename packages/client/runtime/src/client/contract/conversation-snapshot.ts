@@ -191,6 +191,20 @@ export interface TurnMaxTokensNode {
   step: number
 }
 
+/**
+ * Durable reference to the complete text of a tool result too large to carry
+ * inline: the `tool/result` event's artifact, as the human-facing artifact
+ * reader addresses it.
+ */
+export interface ToolResultArtifactView {
+  /** The artifact's role; the wire contract emits `full-result` today. */
+  kind: string
+  /** Opaque locator accepted by the artifact reader. */
+  locator: string
+  /** Exact UTF-8 byte length of the retained complete text. */
+  bytes: number
+}
+
 /** A tool result paired (when in-window) with its call head. */
 export interface ToolResultNode {
   kind: 'tool-result'
@@ -206,6 +220,8 @@ export interface ToolResultNode {
   isError: boolean
   error?: { name: string; code: string }
   meta?: unknown
+  /** Complete-result artifact that took this result over; present only when the tool/result event carried one. */
+  artifact?: ToolResultArtifactView
   /** Host-computed render intent from the paired tool/call's wire view; null = generic JSON card (documented default). */
   callView: ToolCallView | null
   /** Host-computed render intent from this tool/result's wire view; null = same default. */
