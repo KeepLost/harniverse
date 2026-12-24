@@ -111,7 +111,6 @@
     "@deepseek-ai/dsh-supervision": "workspace:^",
     "@deepseek-ai/dsh-typert-protocol": "workspace:^",
     "@deepseek-ai/dsh-typert-registry": "workspace:^",
-    "@deepseek-ai/dsh-subprocess-local": "workspace:^",
-    "@deepseek-ai/dsh-spill": "workspace:^"
+    "@deepseek-ai/dsh-subprocess-local": "workspace:^"
   }
 }

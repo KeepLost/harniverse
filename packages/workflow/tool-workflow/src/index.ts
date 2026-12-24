@@ -326,13 +326,10 @@ export function apply(ctx: Context, config: Config): void {
           try { await run.dispose() } catch { /* the engine never started user work before validation */ }
           throw new Error('run_in_background is unavailable: load @deepseek-ai/dsh-jobs and @deepseek-ai/dsh-tool-jobs')
         }
-        // Two cursors over the same lines: the model consumes `tail`, a
-        // viewer's ring is pumped from `viewed`, so neither takes the other's.
-        const tail: string[] = []
+        // The registry's ring is pumped from these lines, so the model and
+        // any viewer each read them at their own offset.
         const viewed: string[] = []
         const pushLine = (line: string): void => {
-          tail.push(line)
-          while (tail.length > 50) tail.shift()
           viewed.push(line)
           while (viewed.length > 50) viewed.shift()
         }
@@ -356,7 +353,6 @@ export function apply(ctx: Context, config: Config): void {
                 ? { status: 'completed' as const, detail: `agents: ${outcome.agentsStarted}`, output: renderResult(args.meta.name, outcome.agentsStarted, outcome.value as JsonValue, maxResultChars) }
                 : { status: outcome.stopReason === 'cancelled' ? 'killed' as const : 'failed' as const, detail: error.message }
             }),
-            readOutput: () => tail.splice(0).join('\n'),
             tapOutput: () => viewed.splice(0).join('\n'),
           }),
         })

@@ -64,13 +64,13 @@ export interface FollowWindow {
 }
 
 /** What the kill face answers next. */
-export type KillOutcome =
+type KillOutcome =
   | { readonly ok: true; readonly result: 'requested' | 'already-finished' }
   | { readonly ok: false; readonly message: string }
   | { readonly reject: unknown }
 
 /** One complete-output read as the face received it. */
-export interface ReadCall {
+interface ReadCall {
   readonly jobId: string
   readonly stream: 'stdout' | 'stderr'
   readonly offsetBytes: number | undefined
@@ -78,7 +78,7 @@ export interface ReadCall {
 }
 
 /** One follow read as the face received it. */
-export interface FollowCall {
+interface FollowCall {
   readonly jobId: string
   readonly offsetBytes: number | undefined
 }
