@@ -519,6 +519,39 @@ describe('LocalJobRegistry.follow', () => {
     await ctx.fiber.dispose()
   })
 
+  it('leaves the consuming cursor to the model while a tap offers no cursor yet', async () => {
+    const ctx = await harness()
+    let buffer = ''
+    const readOutput = vi.fn(() => { const delta = buffer; buffer = ''; return delta })
+    const tapOutput = vi.fn((): string | undefined => undefined)
+    const p = producer({ tapOutput, readOutput })
+    const id = ctx.jobs.start(p.spec)
+    buffer = 'consuming'
+    // No cursor from the tap: a viewer pumps nothing and sees nothing.
+    expect(ctx.jobs.follow(id).text).toBe('')
+    expect(tapOutput).toHaveBeenCalledTimes(1)
+    // The model's read falls back to the producer's consuming cursor.
+    expect(ctx.jobs.read(id)).toMatchObject({ text: 'consuming', emittedChars: 9 })
+    expect(readOutput).toHaveBeenCalledTimes(1)
+    expect(ctx.jobs.follow(id).text).toBe('consuming')
+    p.settle({ status: 'completed', detail: 'exit code: 0' })
+    await tick()
+    await ctx.fiber.dispose()
+  })
+
+  it('stops one pump at the first undefined tap answer and keeps what it took', async () => {
+    const ctx = await harness()
+    const answers: (string | undefined)[] = ['ab', undefined, 'cd']
+    const p = producer({ tapOutput: () => answers.shift() })
+    const id = ctx.jobs.start(p.spec)
+    expect(ctx.jobs.follow(id)).toMatchObject({ text: 'ab', totalBytes: 2, nextOffsetBytes: 2 })
+    // The next pump resumes where the tap left off.
+    expect(ctx.jobs.follow(id, 2)).toMatchObject({ text: 'cd', totalBytes: 4, nextOffsetBytes: 4 })
+    p.settle({ status: 'completed', detail: 'exit code: 0' })
+    await tick()
+    await ctx.fiber.dispose()
+  })
+
   it('never pumps a consuming producer: the ring receives only what the model reads', async () => {
     const ctx = await harness()
     let buffer = ''
