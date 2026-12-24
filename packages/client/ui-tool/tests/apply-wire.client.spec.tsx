@@ -1,6 +1,6 @@
 /**
  * ui-tool browser half against a real SlotRegistry: the services it binds,
- * the keyed views it registers (the command-first bash row and the job_output
+ * the keyed views it registers (the bash row and the job_output
  * card among them), the wire face each registration hands its row off the
  * connection handle, and the teardown that removes them (HMR safety).
  */
@@ -70,7 +70,7 @@ describe('ui-tool browser half', () => {
     expect(jobOutputToolview.inject).toEqual(['slots'])
   })
 
-  it('registers the command-first bash row and the job_output card into the keyed view hole', async () => {
+  it('registers the bash row and the job_output card into the keyed view hole', async () => {
     const { ctx } = await bench()
     const keys = ctx.slots.entries('tool.call.toolview').map(entry => entry.options.key)
     expect(keys).toEqual(expect.arrayContaining(['bash', 'job_output', 'read', 'grep', 'glob']))

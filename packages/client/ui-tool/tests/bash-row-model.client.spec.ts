@@ -13,14 +13,12 @@ import { zh as zhTool } from '../src/client/locales.ts'
 import {
   bashRunStatus, isLiveJob, type BashRunFacts,
 } from '../src/client/tool/models/bash-row-status.ts'
-import { latestOutputLine } from '../src/client/tool/models/latest-output-line.ts'
 import { artifactReader, jobOutputReader } from '../src/client/tool/models/result-text-reads.ts'
 
 const t = makeTranslate(zh, commonZh)
 const tTool = makeTranslate(zhTool)
 const SID = 's1' as SessionId
 const START = 1_700_000_000_000
-const ESC = '\u001b'
 
 function job(over: Partial<JobView> = {}): JobView {
   return {
@@ -140,24 +138,6 @@ describe('bashRunStatus duration', () => {
 
   it('counts a settled command without a finish time as zero-duration', () => {
     expect(bashRunStatus(facts({ finishedAt: undefined }), t, tTool).duration).toBe('0秒')
-  })
-})
-
-describe('latestOutputLine', () => {
-  it('names the last non-empty line of the polled ring', () => {
-    expect(latestOutputLine('compiling\nbuilt\n')).toBe('built')
-    expect(latestOutputLine('done\n\n')).toBe('done')
-  })
-
-  it('draws a progress redraw as its final frame, without its color', () => {
-    expect(latestOutputLine(`${ESC}[32m100%${ESC}[0m\rOK\n`)).toBe('OK')
-    expect(latestOutputLine(`${ESC}[32mbuilt${ESC}[0m`)).toBe('built')
-  })
-
-  it('answers null while the ring holds nothing visible', () => {
-    expect(latestOutputLine('')).toBeNull()
-    expect(latestOutputLine('\n \n')).toBeNull()
-    expect(latestOutputLine(`${ESC}]0;title${ESC}\\`)).toBeNull()
   })
 })
 

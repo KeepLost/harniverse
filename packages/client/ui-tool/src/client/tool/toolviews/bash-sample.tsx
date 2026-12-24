@@ -1,20 +1,18 @@
 // Bash toolview registrant: third-party posture over the keyed toolview hole
 // (ctx.slots.register + the slot's own props — never imports the chat domain).
 //
-// The collapsed row is command-first. The COMMAND is the primary text —
-// monospace, soft-wrapped, two lines at most, `+N 行` past that — over the
-// model-authored description as one muted line. The right-hand status area
-// shows an elapsed timer while the command runs, then a status dot with
-// `退出码 N` / `已停止` / `已失败` and the duration. While the command runs,
-// a two-press 停止 control stops its job through the connection api and the
-// row names the latest non-empty output line: the job's output ring is polled
-// every 500 ms, and the expanded card is the TerminalBlock over that live
-// output. A settled call whose result names a `jobId` did not finish: the row
+// The collapsed row shows no input and no output: the Bash title over the
+// model-authored description as one muted line, nothing else. The right-hand
+// status area shows an elapsed timer while the command runs, then a status
+// dot with `退出码 N` / `已停止` / `已失败` and the duration, and while the
+// command runs a two-press 停止 control stops its job through the connection
+// api. A settled call whose result names a `jobId` did not finish: the row
 // stays running with a 后台 tag and follows that job to its own settlement.
-// Execution failures that settle without terminal material keep the bounded
-// generic IN/OUT fallback. Both expand through the whole summary row (click /
-// Enter / Space, icon→chevron hover preview), and the expanded card
-// max-height-scrolls inside its own surface with the full output.
+// Expansion reveals both sides: the expanded card is the TerminalBlock — the
+// whole command scrolling sideways in its own banner lane, the output bounded
+// and scrolling both ways — and execution failures without terminal material
+// keep the bounded generic IN/OUT fallback. Both expand through the whole
+// summary row (click / Enter / Space, icon→chevron hover preview).
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
@@ -31,8 +29,7 @@ import {
   resultContinuation, terminalBlockLabels, terminalCardModel, terminalChromeLabels, type TerminalCardModel,
 } from '../models/terminal-card-model.ts'
 import { bashRunStatus, isLiveJob, type BashRunStatus } from '../models/bash-row-status.ts'
-import { latestOutputLine } from '../models/latest-output-line.ts'
-import { isPreparingCall, toolRowModel, type ToolCallBlock, type ToolRowState } from '../models/tool-call-model.ts'
+import { isPreparingCall, toolRowModel, type ToolRowState } from '../models/tool-call-model.ts'
 import { unmaskedText, type SentTextMask } from '../models/text-mask.ts'
 import { PreparingToolRow } from '../components/PreparingToolRow.tsx'
 import { TerminalFooters } from '../components/TerminalFooters.tsx'
@@ -48,8 +45,6 @@ const FOLLOW_INTERVAL_MS = 500
 const STOP_CONFIRM_MS = 2_500
 /** Clock cadence of the elapsed timer, in milliseconds. */
 const CLOCK_INTERVAL_MS = 1_000
-/** Command lines the collapsed row shows before it counts the rest. */
-const COLLAPSED_COMMAND_LINES = 2
 
 /** Stable empty list so a session whose mirror holds no job keeps one array identity. */
 const NO_JOBS: readonly JobView[] = []
@@ -236,38 +231,6 @@ function StopControl({ api, sessionId, jobId, tTool }: {
   )
 }
 
-/**
- * The command a non-terminal bash call names in its arguments; absent when the
- * arguments carry none.
- * @param block - running or settled call.
- * @param mask - the display text mask.
- * @returns the masked command, or undefined.
- */
-function argsCommand(block: ToolCallBlock, mask: SentTextMask): string | undefined {
-  const raw = 'kind' in block ? block.call?.argsRaw : block.argsRaw
-  if (raw === undefined) return undefined
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(raw)
-  } catch {
-    // Arguments that are not JSON (a stream cut mid-call) name no command; the row falls back to its summary.
-    return undefined
-  }
-  if (typeof parsed !== 'object' || parsed === null) return undefined
-  const command = (parsed as { command?: unknown }).command
-  return typeof command === 'string' && command !== '' ? mask(command) : undefined
-}
-
-/**
- * The terminal card of a background start whose result presented as a generic
- * card: the job stands in for the missing result view. Its label is the
- * command and its working directory the prompt's; the followed ring, not the
- * result's acknowledgement, is the output the row draws.
- * @param job - the registry record of the background job.
- * @param artifact - the complete-result artifact the result node carries.
- * @param mask - the display text mask.
- * @returns the card the row expands to.
- */
 function jobCard(job: JobView, artifact: ToolResultArtifactView | undefined, mask: SentTextMask): TerminalCardModel {
   return {
     description: undefined,
@@ -354,12 +317,6 @@ function StartedBashRow({ toolName, block, sessionId, useSessions, inspect, t, t
     finishedAt: callRunning ? undefined : background && record !== undefined ? record.finishedAt ?? record.startedAt : block.time,
     now,
   }, t, tTool)
-  const command = card?.card.command ?? argsCommand(block, mask) ?? model.summary
-  // Two command lines at most; the rest is counted, not drawn.
-  const commandLines = command.split('\n')
-  const shownCommand = commandLines.slice(0, COLLAPSED_COMMAND_LINES).join('\n')
-  const hiddenLines = commandLines.length - COLLAPSED_COMMAND_LINES
-  const latest = status.running ? latestOutputLine(followed.text) : null
   const toggleExpand = () => {
     setExpanded(v => !v)
   }
@@ -400,10 +357,6 @@ function StartedBashRow({ toolName, block, sessionId, useSessions, inspect, t, t
         <span className={css.leading}>{leading}</span>
         {statusWord !== null && <span className={css.visuallyHidden}>{statusWord}</span>}
         <span className={css.text}>
-          <span className={css.command}>
-            {shownCommand}
-            {hiddenLines > 0 && <span className={css.moreLines}> {tTool('bash.moreLines', { count: hiddenLines })}</span>}
-          </span>
           <span className={css.line}>
             {/* The terminal presenter's description is the contractual
                 above-card summary; a failure's first line outranks both. */}
@@ -413,7 +366,6 @@ function StartedBashRow({ toolName, block, sessionId, useSessions, inspect, t, t
               {failureLine ?? card?.description ?? model.summary}
             </span>
           </span>
-          {latest !== null && <span className={css.latest}>{tTool('bash.latest', { line: mask(latest) })}</span>}
         </span>
         <span className={css.statusArea}>
           {background && <span className={css.tag}>{tTool('bash.background')}</span>}

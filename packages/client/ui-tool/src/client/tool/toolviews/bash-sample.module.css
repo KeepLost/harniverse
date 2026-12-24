@@ -162,32 +162,14 @@
   opacity: 1;
 }
 
-/* The text column: the command leads, the muted title line follows, and the
-   latest output line (while the command runs) closes. Only the column shrinks;
-   the leading box and the status area keep their width. */
+/* The text column: the Bash title and the muted description line — the row
+   names no input or output while collapsed. Only the column shrinks; the
+   leading box and the status area keep their width. */
 .text {
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
-}
-
-/* The command is the primary text: the code size, soft-wrapped, and clamped
-   to two lines (the row counts the logical lines beyond that itself). */
-.command {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  color: var(--dsw-alias-label-primary);
-  font: var(--dsw-font-markdown-code-block-small);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.moreLines {
-  margin-left: 6px;
-  color: var(--dsw-alias-label-tertiary);
 }
 
 .line {
@@ -221,14 +203,6 @@
   font-size: calc(14px + var(--dsw-content-font-delta, 0px));
   line-height: calc(24px + var(--dsw-content-font-delta, 0px));
   color: var(--dsw-alias-label-tertiary);
-}
-
-.latest {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--dsw-alias-label-tertiary);
-  font: var(--dsw-font-markdown-code-block-small);
 }
 
 /* Error row's collapsed summary: the failure's first line in the error color. */

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-// The command-first bash row: the collapsed chrome (command over description,
-// the right-hand status area), the elapsed timer, the two-press stop through
-// the connection api, the 500 ms live follow of the job's output ring with its
-// `最近` hint, the background continuation of a settled call whose result
-// names a job, and the two complete-output footers.
+// The bash row: the collapsed chrome shows no input and no output (the Bash
+// title over the model description, the right-hand status area), the elapsed
+// timer, the two-press stop through the connection api, the 500 ms live follow
+// of the job's output ring into the expanded card, the background continuation
+// of a settled call whose result names a job, and the complete-output footers.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
@@ -168,26 +168,25 @@ async function advance(ms: number): Promise<void> {
 }
 
 describe('BashRow collapsed chrome', () => {
-  it('leads with the command and keeps the tool title and description on one muted line', () => {
+  it('shows no input while collapsed and keeps the tool title and description on one muted line', () => {
     const view = render(<BashRow {...props(settled())} />)
     const row = rowOf(view.container)
-    expect(within(row).getByText('ls -la').getAttribute('class')).toContain('_command_')
+    expect(view.queryByText('ls -la')).toBeNull()
     const muted = row.querySelector('[class*="_line_"]')!
     expect([...muted.children].map(child => child.textContent)).toEqual(['Bash', '', 'List files'])
     expect(view.queryByText('a.ts')).toBeNull()
   })
 
-  it('shows two command lines and counts the rest', () => {
+  it('keeps a multi-line command out of the collapsed row', () => {
     const four = settled({ callView: callTerminal({ title: 'echo one\necho two\necho three\necho four' }) })
     const view = render(<BashRow {...props(four)} />)
-    const command = rowOf(view.container).querySelector('[class*="_command_"]')!
-    expect(command.textContent).toBe('echo one\necho two +2 行')
-    cleanup()
-    const two = render(<BashRow {...props(settled({ callView: callTerminal({ title: 'echo one\necho two' }) }))} />)
-    expect(two.queryByText(/\+\d+ 行/u)).toBeNull()
+    const row = rowOf(view.container)
+    expect(row.textContent).not.toContain('echo one')
+    expect(row.querySelector('[class*="_command_"]')).toBeNull()
+    expect(view.queryByText(/\+\d+ 行/u)).toBeNull()
   })
 
-  it('leads a non-terminal error row with the args command over the failure line', () => {
+  it('leads a non-terminal error row with the failure line alone', () => {
     const failed = settled({
       callView: { card: 'generic', title: 'boom' }, resultView: { card: 'generic' }, isError: true,
       content: [{ type: 'text', text: 'Error: command aborted' }],
@@ -195,30 +194,30 @@ describe('BashRow collapsed chrome', () => {
     })
     const view = render(<BashRow {...props(failed)} />)
     const row = rowOf(view.container)
-    expect(within(row).getByText('boom')).toBeTruthy()
+    expect(within(row).queryByText('boom')).toBeNull()
     expect(row.textContent).toContain('Error: command aborted')
     expect(row.getAttribute('data-state')).toBe('error')
   })
 
-  it('falls back to the summary when the args name no command', () => {
+  it('shows only the failure line while collapsed, whatever the arguments carry', () => {
     const failed = settled({
       callView: null, resultView: null, isError: true,
       content: [{ type: 'text', text: 'Error: command aborted' }],
       call: { name: 'bash', argsRaw: '{"command":42}' },
     })
     const view = render(<BashRow {...props(failed)} />)
-    // The args summary is the raw arguments line; the failure stays on the muted line.
-    expect(rowOf(view.container).textContent).toContain('{"command":42}')
+    // The muted line states the failure; argument text never leaks into the row.
     expect(rowOf(view.container).textContent).toContain('Error: command aborted')
-    // Mid-stream arguments that are not JSON name no command either.
+    expect(rowOf(view.container).textContent).not.toContain('{"command":42}')
+    // Mid-stream arguments that are not JSON stay hidden too.
     view.rerender(<BashRow {...props({ ...failed, call: { name: 'bash', argsRaw: '{"comm' } })} />)
-    expect(rowOf(view.container).textContent).toContain('{"comm')
-    // Arguments that parse to something other than an object name none.
+    expect(rowOf(view.container).textContent).not.toContain('{"comm')
+    // Arguments that parse to something other than an object stay hidden.
     view.rerender(<BashRow {...props({ ...failed, call: { name: 'bash', argsRaw: '"just-a-string"' } })} />)
-    expect(rowOf(view.container).textContent).toContain('"just-a-string"')
-    // No call head at all leaves the call id as the summary.
+    expect(rowOf(view.container).textContent).not.toContain('"just-a-string"')
+    // No call head at all leaves no summary fragment either.
     view.rerender(<BashRow {...props({ ...failed, call: null })} />)
-    expect(rowOf(view.container).textContent).toContain('c1')
+    expect(rowOf(view.container).textContent).not.toContain('c1')
   })
 
   it('expands from Enter and Space on the row, and ignores other keys', () => {
@@ -306,25 +305,21 @@ describe('BashRow running command', () => {
     expect(screen.queryByRole('button', { name: '停止' })).toBeNull()
     await advance(2_000)
     expect(calls.follow).toEqual([])
-    expect(view.queryByText(/^最近: /u)).toBeNull()
+    expect(view.queryByText('tick')).toBeNull()
   })
 
-  it('follows the job ring every 500 ms from the last offset and names the latest line', async () => {
+  it('follows the job ring every 500 ms from the last offset and draws the followed output in the card', async () => {
     const { api, calls } = wire({ windows: ['tick 1\n', `${ESC}[32m100%${ESC}[0m\rtick 2\n`, ''] })
     const view = render(<BashRow {...props(running(), { api, jobs: [job()] })} />)
     await flush()
     expect(calls.follow).toEqual([{ sessionId: SID, jobId: 'bash-1', offsetBytes: 0 }])
-    expect(within(rowOf(view.container)).getByText('最近: tick 1')).toBeTruthy()
-
-    await advance(500)
-    expect(calls.follow[1]).toEqual({ sessionId: SID, jobId: 'bash-1', offsetBytes: 7 })
-    expect(within(rowOf(view.container)).getByText('最近: tick 2')).toBeTruthy()
-
-    // The expanded card is the terminal over the live output.
     expandRow(view.container)
     const card = view.container.querySelector('[data-terminal]')!
     expect(card.getAttribute('data-running')).toBe('')
     expect(card.textContent).toContain('tick 1')
+
+    await advance(500)
+    expect(calls.follow[1]).toEqual({ sessionId: SID, jobId: 'bash-1', offsetBytes: 7 })
     expect(card.textContent).toContain('tick 2')
     expect(view.getByRole('button', { name: '复制' })).toBeTruthy()
 
@@ -351,12 +346,14 @@ describe('BashRow running command', () => {
     const { api, calls } = wire({ windows: ['one\n', 'two\n'] })
     const view = render(<BashRow {...props(running(), { api, jobs: [job()] })} />)
     await flush()
-    expect(within(rowOf(view.container)).getByText('最近: one')).toBeTruthy()
+    expandRow(view.container)
+    const card = view.container.querySelector('[data-terminal]')!
+    expect(card.textContent).toContain('one')
     view.rerender(<BashRow {...props(running(), { api, jobs: [job({ id: 'bash-2' as JobView['id'] })] })} />)
     await flush()
     expect(calls.follow[1]).toEqual({ sessionId: SID, jobId: 'bash-2', offsetBytes: 0 })
-    expect(within(rowOf(view.container)).getByText('最近: two')).toBeTruthy()
-    expect(within(rowOf(view.container)).queryByText('最近: one')).toBeNull()
+    expect(view.container.querySelector('[data-terminal]')!.textContent).toContain('two')
+    expect(view.container.querySelector('[data-terminal]')!.textContent).not.toContain('one')
   })
 
   it('drops its last read error once the job left the mirror', async () => {
@@ -371,15 +368,15 @@ describe('BashRow running command', () => {
     expect(view.container.querySelector('[role="alert"]')).toBeNull()
   })
 
-  it('draws the followed output and the latest line through the mask', async () => {
+  it('draws the followed output through the mask', async () => {
     const token = 'sk-secret-value'
     const { api } = wire({ windows: [`token=${token}\n`] })
     const mask = (text: string): string => text.replace(token, 'sk-***')
     const view = render(<BashRow {...props(running(), { api, jobs: [job()], maskText: mask })} />)
     await flush()
-    expect(within(rowOf(view.container)).getByText('最近: token=sk-***')).toBeTruthy()
-    expandRow(view.container)
     expect(view.container.textContent).not.toContain(token)
+    expandRow(view.container)
+    expect(view.container.querySelector('[data-terminal]')!.textContent).toContain('token=sk-***')
   })
 
   it('shows a refused follow inline and keeps following', async () => {
@@ -396,7 +393,8 @@ describe('BashRow running command', () => {
     refused = false
     await advance(500)
     expect(within(rowOf(view.container).parentElement!).queryByRole('alert')).toBeNull()
-    expect(within(rowOf(view.container)).getByText('最近: back')).toBeTruthy()
+    expandRow(view.container)
+    expect(view.container.querySelector('[data-terminal]')!.textContent).toContain('back')
   })
 
   it('shows a transport failure of the follow through its string form', async () => {
@@ -535,15 +533,15 @@ describe('BashRow background continuation', () => {
     expect(row.getAttribute('data-state')).toBe('running')
     expect(row.getAttribute('data-background')).toBe('')
     expect(within(row).getByText('后台')).toBeTruthy()
-    expect(within(row).getByText('sleep 30')).toBeTruthy()
     await flush()
     expect(calls.follow).toEqual([{ sessionId: SID, jobId: 'bash-3', offsetBytes: 0 }])
-    expect(within(row).getByText('最近: still running')).toBeTruthy()
     expect(within(statusArea(view.container)).getByText('1分5秒')).toBeTruthy()
     expect(screen.getByRole('button', { name: '停止' })).toBeTruthy()
     expandRow(view.container)
-    expect(view.container.querySelector('[data-terminal]')!.textContent).toContain('still running')
-    expect(view.container.querySelector('[data-terminal]')!.textContent).not.toContain('timed out after')
+    const card = view.container.querySelector('[data-terminal]')!
+    expect(card.textContent).toContain('sleep 30')
+    expect(card.textContent).toContain('still running')
+    expect(card.textContent).not.toContain('timed out after')
     await advance(500)
     expect(calls.follow).toHaveLength(2)
   })
@@ -621,7 +619,6 @@ describe('BashRow background continuation', () => {
       expect(within(row).getByText('后台')).toBeTruthy()
       await flush()
       expect(calls.follow).toEqual([{ sessionId: SID, jobId: 'bash-3', offsetBytes: 0 }])
-      expect(within(row).getByText('最近: working')).toBeTruthy()
       expandRow(view.container)
       const card = view.container.querySelector<HTMLElement>('[data-terminal]')!
       expect(card.getAttribute('data-running')).toBe('')

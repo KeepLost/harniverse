@@ -16,7 +16,7 @@ function placeholders(text: string): string[] {
 const DRAWN_KEYS = [
   'terminal.copyCommand', 'terminal.commandCopied', 'terminal.wrap', 'terminal.unwrap',
   'terminal.searchAria', 'terminal.searchPlaceholder', 'terminal.searchCount', 'terminal.searchEmpty',
-  'bash.moreLines', 'bash.latest', 'bash.background', 'bash.jobFailed',
+  'bash.background', 'bash.jobFailed',
   'bash.stop', 'bash.stopConfirm', 'bash.stopFailed', 'bash.outputError',
   'bash.elapsed', 'bash.duration',
   'bash.artifactRetained', 'bash.outputTruncated', 'bash.viewFull', 'bash.viewFullOutput', 'size.bytes',
