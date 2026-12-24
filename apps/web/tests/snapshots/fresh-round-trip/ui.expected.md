@@ -26,10 +26,10 @@
   - img
   - text: Think The user wants me to run a simple bash command and reply with "DONE".
 - text: deepseek-official · deepseek-v4-flash
-- button "echo WEB_E2E_OK Bash Echo the test string {{duration}}":
+- button "Bash Echo the test string {{duration}}":
   - img
   - img
-  - text: echo WEB_E2E_OK Bash Echo the test string {{duration}}
+  - text: Bash Echo the test string {{duration}}
 - button "Think The command executed successfully and output \"WEB_E2E_OK\". I just need to reply with \"DONE\".":
   - img
   - img

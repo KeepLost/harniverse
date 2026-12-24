@@ -28,45 +28,45 @@
   - img
   - text: Code
 - img
-- text: echo CODE_ROUND_OK Bash Echo CODE_ROUND_OK {{duration}}
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: echo CODE_ROUND_OK Bash Echo CODE_ROUND_OK {{duration}}
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: echo CODE_ROUND_OK Bash Echo CODE_ROUND_OK {{duration}}
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: echo CODE_ROUND_OK Bash Echo CODE_ROUND_OK {{duration}}
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: echo CODE_ROUND_OK Bash Echo CODE_ROUND_OK {{duration}}
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: echo CODE_ROUND_OK Bash Echo CODE_ROUND_OK {{duration}}
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: echo CODE_ROUND_OK Bash Echo CODE_ROUND_OK {{duration}}
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: echo CODE_ROUND_OK Bash Echo CODE_ROUND_OK {{duration}}
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: echo CODE_ROUND_OK Bash Echo CODE_ROUND_OK {{duration}}
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: echo CODE_ROUND_OK Bash Echo CODE_ROUND_OK {{duration}}
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: echo CODE_ROUND_OK Bash Echo CODE_ROUND_OK {{duration}}
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: echo CODE_ROUND_OK Bash Echo CODE_ROUND_OK {{duration}}
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: echo CODE_ROUND_OK Bash Echo CODE_ROUND_OK {{duration}}
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: echo CODE_ROUND_OK Bash Echo CODE_ROUND_OK {{duration}}
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: echo CODE_ROUND_OK Bash Echo CODE_ROUND_OK {{duration}}
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: echo CODE_ROUND_OK Bash Echo CODE_ROUND_OK {{duration}}
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: echo CODE_ROUND_OK Bash Echo CODE_ROUND_OK {{duration}}
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: echo CODE_ROUND_OK Bash Echo CODE_ROUND_OK {{duration}}
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: echo CODE_ROUND_OK Bash Echo CODE_ROUND_OK {{duration}}
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: echo CODE_ROUND_OK Bash Echo CODE_ROUND_OK {{duration}}
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - button "Show more (6 hidden)":
   - img
   - text: Show more (6 hidden)

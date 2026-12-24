@@ -34,7 +34,7 @@
   - img
   - text: Code
 - img
-- text: echo CODE_ROUND_OK Bash Echo CODE_ROUND_OK {{duration}} Failed
+- text: Bash Echo CODE_ROUND_OK {{duration}} Failed
 - 'button "Read Error: cannot read \"{{cwd}}/workspace/missing.txt\": not found"':
   - img
   - text: "Read Error: cannot read \"{{cwd}}/workspace/missing.txt\": not found"
