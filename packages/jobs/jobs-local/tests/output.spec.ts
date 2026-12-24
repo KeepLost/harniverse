@@ -80,7 +80,7 @@ describe('LocalJobRegistry.extractOutput', () => {
     expect(extraction).toEqual({ path: join(temp.dir, basename(extraction.path)), bytes: 19, lines: 3 })
     expect(basename(extraction.path)).toMatch(/^dsh-job-output-[0-9a-f]{16}\.txt$/)
     expect(await readFile(extraction.path, 'utf8')).toBe('build\n100%\nwarning\n')
-    expect((await stat(extraction.path)).mode & 0o777).toBe(0o600)
+    if (process.platform !== 'win32') expect((await stat(extraction.path)).mode & 0o777).toBe(0o600)
     expect(extractions()).toEqual([basename(extraction.path)])
   })
 

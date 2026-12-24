@@ -158,8 +158,10 @@ describe('OutputCollector — rolling spill files', () => {
     expect(out.spillPaths).toHaveLength(2)
     expect(spillContent(out.spillPaths!)).toBe('aaaabbbbcdddd')
     const second = out.spillPaths![1]!
-    expect(statSync(first).mode & 0o777).toBe(0o600)
-    expect(statSync(second).mode & 0o777).toBe(0o600)
+    if (process.platform !== 'win32') {
+      expect(statSync(first).mode & 0o777).toBe(0o600)
+      expect(statSync(second).mode & 0o777).toBe(0o600)
+    }
     expect(basename(second)).toMatch(/^dsh-subprocess-\d+-\d+-[0-9a-f]{12}-roll\.log$/)
   })
 
@@ -487,7 +489,7 @@ describe('privateSpillDir', () => {
       const dir = fresh.privateSpillDir()
       expect(dirname(dir)).toBe(join(home, 'tmp'))
       expect(basename(dir)).toMatch(/^dsh-subprocess-/)
-      expect(statSync(dir).mode & 0o777).toBe(0o700)
+      if (process.platform !== 'win32') expect(statSync(dir).mode & 0o777).toBe(0o700)
       // The directory is created once per process.
       expect(fresh.privateSpillDir()).toBe(dir)
     } finally {
