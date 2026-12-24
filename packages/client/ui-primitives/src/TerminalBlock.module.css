@@ -129,13 +129,22 @@
 
 /* `pre`, not `nowrap`: the prompt row renders the command verbatim, and
    `nowrap` collapses the repeated spaces, tabs, and alignment of an indented
-   continuation. Both hold the single row and the ellipsis. */
+   continuation. The command is never ellipsized: a long line scrolls sideways
+   under the pinned banner controls, so the card always holds the whole input. */
 .command {
   min-width: 0;
   color: var(--dsw-alias-label-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-x: auto;
+  overflow-y: hidden;
   white-space: pre;
+}
+
+/* The command's own horizontal scrollbar floats like the output's, so the
+   slide affordance reads as part of the same surface. */
+.command::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  border-radius: 6px;
 }
 
 /* Soft wrap on request: command and output fold at any point instead of

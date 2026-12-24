@@ -106,22 +106,14 @@ export const IconVolumeOutline16 = ({ size = 16, className }: IconProps) => (
   </svg>
 )
 
-/** Pin glyph: an upward arrow whose tip meets the top bar (the CJK 置顶 mark), stroke style of the outline set. */
+/** Pushpin glyph: a diagonal pin — rounded head up-right, flared skirt, needle down-left — in the stroke style of the outline set. */
 export const IconPinOutline16 = ({ size = 16, className }: IconProps) => (
   <svg width={size} height={size} className={className} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
-    <path
-      d="M1.5 3h13"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-    />
-    <path
-      d="M3.4 7.7L8 3.2L12.6 7.7M8 3.2v10.3"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
+    <g transform="rotate(45 8 8)" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="5.9" y="1.6" width="4.2" height="4.2" rx="1.1" />
+      <path d="M6.5 5.8L4.9 9.2h6.2L9.5 5.8" />
+      <path d="M8 9.2v4.6" />
+    </g>
   </svg>
 )
 

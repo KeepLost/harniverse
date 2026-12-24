@@ -22,7 +22,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import clsx from 'clsx'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import {
-  IconApiOutline14, IconChevronDownOutline14, IconInspectOutline12, StateDot, TerminalBlock,
+  IconApiOutline14, IconChevronDownOutline14, IconChevronRightOutline14, IconInspectOutline12, StateDot, TerminalBlock,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { JobView, SessionId, ToolResultArtifactView } from '@deepseek-ai/dsh-client-runtime/client'
 import type { InjectFace, PropsLocale, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
@@ -374,7 +374,7 @@ function StartedBashRow({ toolName, block, sessionId, useSessions, inspect, t, t
       ? (
         <>
           <span className={css.iconIdle}>{leadingFor(status.state)}</span>
-          <IconChevronDownOutline14 className={clsx(css.chevron, css.chevronHover)} />
+          <IconChevronRightOutline14 className={clsx(css.chevron, css.chevronHover)} />
         </>
       )
       : leadingFor(status.state)

@@ -61,6 +61,10 @@ The viewer polls `jobs.follow` every 500 ms from its own cursor while its row is
 
 ## Consequences
 
+### Review pass (same PR)
+
+Owner review of the assembled page drove four refinements, all verified in the real browser lane: the expanded terminal banner never ellipsizes the command — a long row scrolls sideways in its own lane under the pinned banner controls (`TerminalBlock`), while the collapsed row keeps its two-line cap; the disclosure hover preview points right (">") and only an open row points down ("v") across `DisclosureRow`, the bash row, and skill rows; the pin glyph is a diagonal pushpin instead of the CJK pin-to-top mark; and a spill read whose root or leaf is gone rejects as `complete output is no longer available ...` instead of a raw errno, so the complete-output viewer states the cleanup instead of printing ENOENT.
+
 - **Foreground commands consume job ids.** Every foreground `bash` command takes a `bash-N` id, so a background job's id depends on how many foreground commands ran before it. Ids are opaque handles and no durable format records them, but recorded fixtures that print an id change with the count.
 - **Settled foreground records are retained.** Up to 50 per owner stay in the registry with their complete output on disk, so a long session keeps bounded memory and unbounded spill files.
 - **Spill files are never deleted by the runtime.** Complete output survives any length, and the temp root grows until something external cleans it; a crash leaves its files behind.
