@@ -67,7 +67,7 @@ const TEXT_OUTPUT = {
 
 const PROMPT_TEXT =
   'Session research: session_search finds prior sessions and their events. '
-  + 'With query it searches content and returns each session\'s strongest matching event with seq and snippet; any language matches, including sub-word CJK terms and camel-case identifier parts, and compacted turns remain searchable. '
+  + 'With query it searches content and returns each session\'s strongest matching event with seq and snippet. Write the query as plain words in any language: a session matches when its events hold any of them, the sessions holding more of them rank first, and the words may sit in different events of one session. Sub-word CJK terms and camel-case identifier parts match, and compacted turns remain searchable. '
   + 'Pass exactly one session_ids entry — the literal "current" names this session — to list every matching event of that one session instead; the current session stops before the active step. '
   + 'With that one session, omit query to list its events by event_types, sequence, or time: event_types ["compaction/summary"] lists each compaction round with the span it covers. '
   + 'Pass title instead of query, or neither, to list sessions by current title, creation time, or activity window; that listing returns session metadata only. '
@@ -87,7 +87,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'session_search',
-    description: 'Search session content and return each session\'s strongest matching event with seq and snippet. Pass exactly one session_ids entry ("current" names this session) to return every matching event in that session instead, the current session up to the previous step; with that one session, omit query to list events by type, sequence, or time. Pass title, or neither, to list sessions by current title, creation time, or activity window instead; parent_session_ids ["current"] lists the sessions whose direct parent is this one. Compacted turns stay searchable; CJK sub-words and camel-case identifier parts match.',
+    description: 'Search session content and return each session\'s strongest matching event with seq and snippet. Write the query as plain words in any language: a session matches when its events hold any of them, sessions holding more of them rank first, and the words may sit in different events of that session. Pass exactly one session_ids entry ("current" names this session) to return every matching event in that session instead, the current session up to the previous step; with that one session, omit query to list events by type, sequence, or time. Pass title, or neither, to list sessions by current title, creation time, or activity window instead; parent_session_ids ["current"] lists the sessions whose direct parent is this one. Compacted turns stay searchable; CJK sub-words and camel-case identifier parts match.',
     parameters: toolInput.sessionSearchParameters,
     output: TEXT_OUTPUT,
     timeoutMs: resolved.searchTimeoutMs,

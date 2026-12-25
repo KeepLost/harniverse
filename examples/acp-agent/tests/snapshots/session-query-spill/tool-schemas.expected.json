@@ -345,13 +345,13 @@
     },
     {
       "name": "session_search",
-      "description": "Search session content and return each session's strongest matching event with seq and snippet. Pass exactly one session_ids entry (\"current\" names this session) to return every matching event in that session instead, the current session up to the previous step; with that one session, omit query to list events by type, sequence, or time. Pass title, or neither, to list sessions by current title, creation time, or activity window instead; parent_session_ids [\"current\"] lists the sessions whose direct parent is this one. Compacted turns stay searchable; CJK sub-words and camel-case identifier parts match.",
+      "description": "Search session content and return each session's strongest matching event with seq and snippet. Write the query as plain words in any language: a session matches when its events hold any of them, sessions holding more of them rank first, and the words may sit in different events of that session. Pass exactly one session_ids entry (\"current\" names this session) to return every matching event in that session instead, the current session up to the previous step; with that one session, omit query to list events by type, sequence, or time. Pass title, or neither, to list sessions by current title, creation time, or activity window instead; parent_session_ids [\"current\"] lists the sessions whose direct parent is this one. Compacted turns stay searchable; CJK sub-words and camel-case identifier parts match.",
       "parameters": {
         "type": "object",
         "properties": {
           "query": {
             "type": "string",
-            "description": "Full-text terms over session content; every term must appear in one event, in any order. Omit to list by the filters instead."
+            "description": "Plain words over session content in any language: a session matches when its events hold any term, and sessions holding more terms rank first. Omit to list by the filters instead."
           },
           "title": {
             "type": "string",

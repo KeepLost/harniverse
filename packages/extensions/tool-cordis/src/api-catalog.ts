@@ -9323,7 +9323,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionMatchMode',
-    declaration: 'export type SessionMatchMode = \'all\' | \'any\';',
+    declaration: 'export type SessionMatchMode = \'all\';',
   },
   {
     name: 'SessionMessageProjection',

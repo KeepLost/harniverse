@@ -1332,29 +1332,6 @@ function searchTokenSpans(value: string): { text: string; tokens: FixtureSearchT
   return { text, tokens }
 }
 
-interface FixturePhraseMatch {
-  count: number
-  start: number
-  end: number
-}
-
-/** Count exact contiguous token-phrase occurrences and retain the first display span. */
-function phraseMatch(document: readonly FixtureSearchToken[], phrase: readonly string[]): FixturePhraseMatch {
-  if (phrase.length === 0 || phrase.length > document.length) return { count: 0, start: 0, end: 0 }
-  let count = 0
-  let firstStart = 0
-  let firstEnd = 0
-  for (let start = 0; start <= document.length - phrase.length; start++) {
-    if (!phrase.every((token, offset) => document[start + offset]?.value === token)) continue
-    count++
-    if (count === 1) {
-      firstStart = document[start]?.start ?? 0
-      firstEnd = document[start + phrase.length - 1]?.end ?? firstStart
-    }
-  }
-  return { count, start: firstStart, end: firstEnd }
-}
-
 /** Match-centered fixture excerpt, bounded by Unicode code points for the sidebar. */
 function searchSnippet(value: string, matchStart: number, matchEnd: number): string {
   const characters = Array.from(value)
@@ -1383,19 +1360,34 @@ interface FixtureSearchCandidate {
   seq: number
   time: number
   text: string
-  matchCount: number
+  /** Distinct query tokens the event holds, in query order. */
+  terms: string[]
   matchStart: number
   matchEnd: number
   documentLength: number
 }
 
-/** Mirrors `packages/session-query/session-query-sqlite/src/index.ts`; update both together. */
-function compareSearchCandidates(a: FixtureSearchCandidate, b: FixtureSearchCandidate): number {
-  if (a.matchCount !== b.matchCount) return b.matchCount - a.matchCount
+interface FixtureSessionCandidate extends FixtureSearchCandidate {
+  /** Distinct query tokens the session's current events hold together. */
+  coverage: number
+}
+
+/**
+ * Mirrors the event rank of `packages/session-query/session-query-sqlite/src/index.ts`;
+ * update both together.
+ */
+function compareSearchEvents(a: FixtureSearchCandidate, b: FixtureSearchCandidate): number {
+  if (a.terms.length !== b.terms.length) return b.terms.length - a.terms.length
   if (a.documentLength !== b.documentLength) return a.documentLength - b.documentLength
   if (a.time !== b.time) return b.time - a.time
   if (a.sessionId !== b.sessionId) return a.sessionId < b.sessionId ? -1 : 1
   return b.seq - a.seq
+}
+
+/** Mirrors the session rank of the same engine: joint coverage, then the strongest event. */
+function compareSearchSessions(a: FixtureSessionCandidate, b: FixtureSessionCandidate): number {
+  if (a.coverage !== b.coverage) return b.coverage - a.coverage
+  return compareSearchEvents(a, b)
 }
 
 /**
@@ -2403,29 +2395,33 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
             details: {},
           })
         }
-        const query = searchTokenSpans(request.payload.query).tokens.map(token => token.value)
-        const matches = sessions.flatMap((summary) => {
+        const query = [...new Set(searchTokenSpans(request.payload.query).tokens.map(token => token.value))]
+        const matches = sessions.flatMap((summary): FixtureSessionCandidate[] => {
           const log = logs.get(summary.sessionId) ?? []
           const current = new Set(foldSurface(log).nodes)
-          const best = log.flatMap((event): FixtureSearchCandidate[] => {
+          const events = log.flatMap((event): FixtureSearchCandidate[] => {
             if (!current.has(event.seq)) return []
             const eventText = searchEventText(event)
             const document = searchTokenSpans(eventText)
-            const match = phraseMatch(document.tokens, query)
-            if (match.count === 0) return []
+            // An event that holds any query token matches; the snippet opens on
+            // the first one.
+            const terms = query.filter(token => document.tokens.some(candidate => candidate.value === token))
+            const first = document.tokens.find(token => token.value === terms[0])
+            if (terms.length === 0 || first === undefined) return []
             return [{
               sessionId: summary.sessionId,
               seq: event.seq,
               time: event.time,
               text: document.text,
-              matchCount: match.count,
-              matchStart: match.start,
-              matchEnd: match.end,
+              terms,
+              matchStart: first.start,
+              matchEnd: first.end,
               documentLength: Array.from(eventText).length,
             }]
-          }).sort(compareSearchCandidates)[0]
-          return best === undefined ? [] : [best]
-        }).sort(compareSearchCandidates)
+          })
+          const best = events.sort(compareSearchEvents)[0]
+          return best === undefined ? [] : [{ ...best, coverage: new Set(events.flatMap(event => event.terms)).size }]
+        }).sort(compareSearchSessions)
         return ok(request, {
           items: matches.slice(0, SESSION_SEARCH_RESULT_LIMIT).map(match => ({
             sessionId: match.sessionId,

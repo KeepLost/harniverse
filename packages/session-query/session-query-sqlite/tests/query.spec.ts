@@ -12,6 +12,7 @@ import {
   normalizeFindRequest,
   normalizeSessionRequest,
   quoteFtsData,
+  relevanceExpression,
   requestFingerprint,
   SQLITE_FTS5_OUTER_PREDICATE_LIMIT,
   SQLITE_MAX_PAGE_LIMIT,
@@ -252,29 +253,45 @@ describe('SQLite query identity and presentation', () => {
     expect(quoteFtsData('say "needle" OR *')).toBe('"say" """needle""" "OR" "*"')
   })
 
-  it('combines terms with OR only under match any and binds the mode into request identity', () => {
-    expect(quoteFtsData('alpha beta', 'any')).toBe('"alpha" OR "beta"')
-    expect(normalizeSessionRequest({ query: 'needle', match: 'any' }, limits)).toMatchObject({ match: 'any' })
-    expect(normalizeEventRequest({ sessionId: SessionId('s'), query: 'needle', match: 'any' }, limits))
-      .toMatchObject({ match: 'any' })
+  it('binds the strict conjunction into request identity and rejects every other mode', () => {
+    expect(normalizeSessionRequest({ query: 'needle', match: 'all' }, limits)).toMatchObject({ match: 'all' })
+    expect(normalizeEventRequest({ sessionId: SessionId('s'), query: 'needle', match: 'all' }, limits))
+      .toMatchObject({ match: 'all' })
     expect(normalizeSessionRequest({ query: 'needle' }, limits)).not.toHaveProperty('match')
-    expect(() => normalizeSessionRequest({ query: 'needle', match: 'sometimes' as never }, limits))
-      .toThrow(expectCode('SESSION_QUERY_INVALID_FILTER'))
-    expect(() => normalizeEventRequest({ sessionId: SessionId('s'), query: 'needle', match: 'sometimes' as never }, limits))
-      .toThrow(expectCode('SESSION_QUERY_INVALID_FILTER'))
+    expect(normalizeEventRequest({ sessionId: SessionId('s'), query: 'needle' }, limits)).not.toHaveProperty('match')
+    for (const match of ['any', 'sometimes']) {
+      expect(() => normalizeSessionRequest({ query: 'needle', match: match as never }, limits))
+        .toThrow(expectCode('SESSION_QUERY_INVALID_FILTER'))
+      expect(() => normalizeEventRequest({ sessionId: SessionId('s'), query: 'needle', match: match as never }, limits))
+        .toThrow(expectCode('SESSION_QUERY_INVALID_FILTER'))
+    }
 
     const events: NormalizedEventRequest = {
       kind: 'events', sessionId: SessionId('s'), query: 'needle', limit: 2, filters: [],
     }
-    expect(requestFingerprint(events)).not.toBe(requestFingerprint({ ...events, match: 'any' }))
+    expect(requestFingerprint(events)).not.toBe(requestFingerprint({ ...events, match: 'all' as const }))
     const sessions: NormalizedSessionRequest = {
       kind: 'sessions', query: 'needle', limit: 2, sessionFilters: [], eventFilters: [],
     }
-    expect(requestFingerprint(sessions)).not.toBe(requestFingerprint({ ...sessions, match: 'any' }))
+    expect(requestFingerprint(sessions)).not.toBe(requestFingerprint({ ...sessions, match: 'all' as const }))
+  })
+
+  it('recalls every token and weighs every whole word of the relevance query', () => {
+    expect(relevanceExpression('renderLoginPage 登录超时 timeout')).toBe(
+      '"render" OR "Login" OR "Page" OR "登录" OR "录超" OR "超时" OR "timeout"'
+      + ' OR "render Login Page" OR "登录 录超 超时"',
+    )
+    // Tokens FTS5 splits from a chunk, a quoted word, and separator-only text
+    // all stay literal phrases.
+    expect(relevanceExpression('p12-13 say "needle" *')).toBe(
+      '"p12" OR "p" OR "12" OR "13" OR "say" OR "needle" OR "p12 p 12-13" OR """needle""" OR "*"',
+    )
+    expect(relevanceExpression('p103')).toBe('"p103" OR "p" OR "103" OR "p103 p 103"')
   })
 
   it('splits camel-case identifiers into their parts on both sides of the index', () => {
-    expect(ngramFtsText('renderLoginPage XMLHttpRequest v4Pro iOS TODO 登录页面')).toBe('render Login Page XML Http Request v4 Pro i OS TODO 登录 录页 页面')
+    expect(ngramFtsText('renderLoginPage XMLHttpRequest v4Pro iOS TODO 登录页面'))
+      .toBe('render Login Page XML Http Request v4 v 4 Pro i OS TODO 登录 录页 页面')
     expect(ftsTermList(ngramFtsText('renderLoginPage'))).toEqual(['render', 'Login', 'Page'])
   })
 

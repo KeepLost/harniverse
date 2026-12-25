@@ -6,7 +6,7 @@ import { mkdir, open } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 
 /** Current derived-index schema version. Incompatible versions reset in place. */
-export const SESSION_QUERY_SQLITE_SCHEMA_VERSION = 15
+export const SESSION_QUERY_SQLITE_SCHEMA_VERSION = 16
 
 /** SQLite application id protecting unrelated databases from derived resets. */
 export const SESSION_QUERY_SQLITE_APPLICATION_ID = 0x44534851
@@ -22,6 +22,12 @@ const SQLITE_BUSY = 5
 
 /** Supported SQLite journal modes. */
 export type JournalMode = 'wal' | 'delete' | 'truncate' | 'persist'
+
+/**
+ * Tokenizer of every full-text table: `unicode61` folding wrapped in the
+ * Porter stemmer, so `timeouts` and `timeout` are one term.
+ */
+const FTS5_TOKENIZER = "tokenize = 'porter unicode61'"
 
 /**
  * Every table a recognized derived index may contain: the current schema and
@@ -220,7 +226,7 @@ function ensurePersistentSchema(db: DatabaseSync): void {
   db.exec(`
     CREATE VIRTUAL TABLE IF NOT EXISTS docs USING fts5(
       text,
-      tokenize = 'unicode61'
+      ${FTS5_TOKENIZER}
     )
   `)
   db.exec(`
@@ -255,7 +261,7 @@ function ensurePersistentSchema(db: DatabaseSync): void {
       session_id UNINDEXED,
       updated_at UNINDEXED,
       codepoint_length UNINDEXED,
-      tokenize = 'unicode61'
+      ${FTS5_TOKENIZER}
     )
   `)
   db.exec(`
@@ -320,13 +326,13 @@ function ensureTemporarySchema(db: DatabaseSync): void {
       last_seq  INTEGER NOT NULL
     ) STRICT
   `)
-  // Tokenizer oracle: SQLite folds caller queries with the same `unicode61`
-  // configuration the document indexes use, so ranking terms need no
-  // reimplementation of case folding or diacritic removal in JavaScript.
+  // Tokenizer oracle: SQLite folds and stems caller queries with the
+  // tokenizer the document indexes use, so ranking terms need no
+  // reimplementation of folding in JavaScript.
   db.exec(`
     CREATE VIRTUAL TABLE IF NOT EXISTS temp.query_tokens USING fts5(
       text,
-      tokenize = 'unicode61'
+      ${FTS5_TOKENIZER}
     )
   `)
   db.exec(`

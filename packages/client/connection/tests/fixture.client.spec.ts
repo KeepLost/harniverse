@@ -62,6 +62,33 @@ describe('createFixtureApi', () => {
     expect(response.result.value.items[1]?.parentSessionId).toBe('fx-alpha') // lineage material
   })
 
+  it('ranks sessions by the query tokens their events jointly hold', async () => {
+    const api = createFixtureApi()
+    const signal = new AbortController().signal
+    timing().appendUser('fx-beta', 'zirconium only')
+    timing().appendUser('fx-gamma', 'ytterbium note')
+    timing().appendUser('fx-gamma', 'later zirconium note')
+
+    // No event holds both words: the session whose events hold both leads the
+    // session that holds one.
+    const split = await api.sessions.search(req({ query: 'zirconium ytterbium' }), signal)
+    expect(split.result).toMatchObject({
+      ok: true,
+      value: { items: [{ sessionId: 'fx-gamma' }, { sessionId: 'fx-beta' }], hasMore: false },
+    })
+
+    // One event holding both words still outranks a session that scatters them.
+    timing().appendUser('fx-alpha', 'zirconium ytterbium together')
+    const together = await api.sessions.search(req({ query: 'zirconium ytterbium' }), signal)
+    expect(together.result).toMatchObject({
+      ok: true,
+      value: {
+        items: [{ sessionId: 'fx-alpha' }, { sessionId: 'fx-gamma' }, { sessionId: 'fx-beta' }],
+        hasMore: false,
+      },
+    })
+  })
+
   it('searches current message text with literal unicode61-style token phrases', async () => {
     const api = createFixtureApi()
     const signal = new AbortController().signal

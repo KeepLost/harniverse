@@ -158,7 +158,7 @@ interface SessionEventSearchDocument extends SessionEventRecord {
 
 ## 发现与全文搜索结果页
 
-`findSessions()` 按当前标题和会话/原始活动元数据发现会话；其结果不包含内容命中。两个全文搜索范围仍彼此独立：`searchSessions()` 按匹配度最强的事件对语料库分组，`searchEvents()` 搜索单个会话。请求将不透明游标与规范化后的查询或发现字段、元数据过滤器和结果数量上限绑定。提供方的元数据过滤器有意不包含事件文本扫描。
+`findSessions()` 按当前标题和会话/原始活动元数据发现会话；其结果不包含内容命中。两个全文搜索范围仍彼此独立：`searchSessions()` 按匹配度最强的事件对语料库分组，`searchEvents()` 搜索单个会话。两者都召回包含任一查询词的事件并按相关性排序；`match: 'all'` 则改为要求每个词都出现在同一条匹配事件内。请求将不透明游标与规范化后的查询或发现字段、元数据过滤器和结果数量上限绑定。提供方的元数据过滤器有意不包含事件文本扫描。
 
 ```ts type-equiv
 /** Provider-owned opaque continuation token returned by session search. */
@@ -198,7 +198,7 @@ interface SessionFindHit extends SessionRecord {
 interface SessionSearchRequest {
   /** Full-text query interpreted as data, never executable FTS syntax. */
   query: string
-  /** Term combination; `any` ranks sessions by how many distinct terms their best event contains. Defaults to `all`. */
+  /** Require every term inside one matching event; omit to rank partial matches by relevance. */
   match?: SessionMatchMode
   /** Logical-session predicates applied before event ranking. */
   sessionFilters?: readonly SessionResultFilter[]
@@ -218,7 +218,7 @@ interface SessionEventSearchRequest {
   sessionId: SessionId
   /** Full-text query interpreted as data, never executable FTS syntax. */
   query: string
-  /** Term combination; `any` ranks events by how many distinct terms they contain. Defaults to `all`. */
+  /** Require every term inside one matching event; omit to rank the events that hold any term. */
   match?: SessionMatchMode
   /** Event predicates applied before ranking. */
   filters?: readonly SessionEventMetadataFilter[]

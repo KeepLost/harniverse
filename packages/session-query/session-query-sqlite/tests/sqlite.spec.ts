@@ -360,7 +360,9 @@ describe('SQLite session search', () => {
       { surfaceOp: 'append' },
     )
 
-    await expect(ctx.sessionQuery.searchSessions({ query: 'private-chain-marker' }))
+    // Reasoning never reaches the index, so a word of the marker matches
+    // nothing even though the visible answer shares its last word.
+    await expect(ctx.sessionQuery.searchSessions({ query: 'private chain' }))
       .resolves.toEqual({ items: [] })
     await expect(ctx.sessionQuery.searchSessions({ query: 'visible-answer-marker' }))
       .resolves.toMatchObject({
@@ -550,16 +552,20 @@ describe('SQLite session search', () => {
     ctx.sessions.create(SessionId('quote'), { seed: messageEvents('say "needle" exactly', 10), meta: { createdAt: 1 } })
 
     const phrase = await ctx.sessionQuery.searchSessions({ query: 'alpha beta' })
-    // Terms are ANDed independent phrases: 'c' matches both terms across the
-    // middle word, so it ranks below the adjacent 'b'/'d' pair.
+    // bm25 ranks the two-token events of 'b' and 'd' above the three-token
+    // events of 'a' and 'c'; the remaining ties fall back to the session id.
     expect(phrase.items.map(item => item.header.id))
-      .toEqual([SessionId('b'), SessionId('d'), SessionId('c'), SessionId('a')])
+      .toEqual([SessionId('b'), SessionId('d'), SessionId('a'), SessionId('c')])
     expect(phrase.items.every(item => Array.from(item.bestMatch.snippet).length <= 5)).toBe(true)
     await expect(ctx.sessionQuery.searchSessions({ query: 'AI' })).resolves.toEqual({ items: [] })
-    await expect(ctx.sessionQuery.searchSessions({ query: 'needle OR absent' }))
-      .resolves.toMatchObject({ items: [{ header: { id: SessionId('operator') } }] })
-    await expect(ctx.sessionQuery.searchSessions({ query: 'say "needle"' }))
-      .resolves.toMatchObject({ items: [{ header: { id: SessionId('quote') } }] })
+    // FTS syntax stays literal data: 'OR' is a term, and the session that
+    // holds every term leads the partial matches.
+    const operator = await ctx.sessionQuery.searchSessions({ query: 'needle OR absent' })
+    expect(operator.items.map(item => item.header.id))
+      .toEqual([SessionId('operator'), SessionId('only'), SessionId('quote')])
+    const quoted = await ctx.sessionQuery.searchSessions({ query: 'say "needle"' })
+    expect(quoted.items.map(item => item.header.id))
+      .toEqual([SessionId('quote'), SessionId('only'), SessionId('operator')])
     await expect(ctx.sessionQuery.searchSessions({ query: '*' })).resolves.toEqual({ items: [] })
   })
 
@@ -823,7 +829,7 @@ describe('SQLite session search', () => {
       .resolves.toMatchObject({ items: [] })
   })
 
-  it('requires every term by default and ranks partial matches under match any', async () => {
+  it('recalls partial matches by default and requires every term in one event under match all', async () => {
     const ctx = await liveContext()
     const target = ctx.sessions.create(SessionId('any'), {
       seed: [
@@ -833,26 +839,97 @@ describe('SQLite session search', () => {
         { ...messageEvents('neither word', 13)[0]!, seq: 3 },
       ],
     })
-
     ctx.sessions.create(SessionId('partial'), {
       seed: [
         ...messageEvents('needle only', 10),
         { ...messageEvents('thread only', 11)[0]!, seq: 1 },
       ],
     })
+    for (let index = 0; index < 6; index++) {
+      ctx.sessions.create(SessionId(`filler-${index}`), { seed: messageEvents(`unrelated entry ${index}`, 10) })
+    }
+
+    // The event holding both terms leads; the single-term events follow by
+    // bm25, newest first on a tie; the event without a term is not returned.
     await expect(ctx.sessionQuery.searchEvents({ sessionId: target.id, query: 'needle thread' }))
-      .resolves.toMatchObject({ items: [{ seq: 0 }] })
-    await expect(ctx.sessionQuery.searchEvents({ sessionId: target.id, query: 'needle thread', match: 'any' }))
       .resolves.toMatchObject({ items: [{ seq: 0 }, { seq: 2 }, { seq: 1 }] })
-    await expect(ctx.sessionQuery.searchSessions({ query: 'needle thread' }))
+    await expect(ctx.sessionQuery.searchSessions({ query: 'needle thread' })).resolves.toMatchObject({
+      items: [{ header: { id: target.id } }, { header: { id: SessionId('partial') } }],
+    })
+    await expect(ctx.sessionQuery.searchEvents({ sessionId: target.id, query: 'needle thread', match: 'all' }))
+      .resolves.toMatchObject({ items: [{ seq: 0 }] })
+    await expect(ctx.sessionQuery.searchSessions({ query: 'needle thread', match: 'all' }))
       .resolves.toMatchObject({ items: [{ header: { id: target.id } }] })
-    await expect(ctx.sessionQuery.searchSessions({ query: 'needle thread', match: 'any' }))
-      .resolves.toMatchObject({ items: [{ header: { id: target.id } }, { header: { id: SessionId('partial') } }] })
+    await expect(ctx.sessionQuery.searchSessions({ query: 'needle thread', match: 'all' }))
+      .resolves.toHaveProperty('items.length', 1)
     await expect(ctx.sessionQuery.searchEvents({
-      sessionId: target.id, query: 'needle', match: 'sometimes' as never,
+      sessionId: target.id, query: 'needle', match: 'any' as never,
     })).rejects.toThrow(expectCode('SESSION_QUERY_INVALID_FILTER'))
-    await expect(ctx.sessionQuery.searchSessions({ query: 'needle', match: 'sometimes' as never }))
+    await expect(ctx.sessionQuery.searchSessions({ query: 'needle', match: 'any' as never }))
       .rejects.toThrow(expectCode('SESSION_QUERY_INVALID_FILTER'))
+  })
+
+  it('ranks sessions by how many distinct query terms their events jointly hold', async () => {
+    const ctx = await liveContext()
+    const verbatim = ctx.sessions.create(SessionId('verbatim'), { seed: messageEvents('登录超时', 10) })
+    const apart = ctx.sessions.create(SessionId('apart'), {
+      seed: [
+        ...messageEvents('登录之后一直转圈', 11),
+        { ...messageEvents('最后超时了', 12)[0]!, seq: 1 },
+      ],
+    })
+    const single = ctx.sessions.create(SessionId('single'), { seed: messageEvents('登录页样式', 13) })
+    ctx.sessions.create(SessionId('unrelated'), { seed: messageEvents('打印当前日期', 14) })
+
+    // An unspaced sentence folds into overlapping two-character terms, and the
+    // terms may sit in different events of one session.
+    const sentence = await ctx.sessionQuery.searchSessions({ query: '登录超时' })
+    expect(sentence.items.map(item => item.header.id)).toEqual([verbatim.id, apart.id, single.id])
+    expect(sentence.items[1]?.bestMatch.seq).toBe(1)
+    const words = await ctx.sessionQuery.searchSessions({ query: '登录 超时' })
+    expect(words.items.map(item => item.header.id)).toEqual([verbatim.id, apart.id, single.id])
+    expect(words.items[1]?.bestMatch.seq).toBe(1)
+    await expect(ctx.sessionQuery.searchSessions({ query: '登录超时', match: 'all' }))
+      .resolves.toMatchObject({ items: [{ header: { id: verbatim.id } }] })
+  })
+
+  it('ranks an exact identifier above a session that only scatters its parts', async () => {
+    const ctx = await liveContext()
+    const exact = ctx.sessions.create(SessionId('exact'), { seed: messageEvents('Fixed in renderLoginPage.', 10) })
+    ctx.sessions.create(SessionId('scattered'), { seed: messageEvents('render the login page', 11) })
+    for (let index = 0; index < 8; index++) {
+      ctx.sessions.create(SessionId(`filler-${index}`), { seed: messageEvents(`unrelated entry ${index}`, 10) })
+    }
+
+    const page = await ctx.sessionQuery.searchSessions({ query: 'renderLoginPage' })
+    expect(page.items.map(item => item.header.id)).toEqual([exact.id, SessionId('scattered')])
+    expect(page.items[0]?.bestMatch.snippet).toBe('Fixed in renderLoginPage.')
+  })
+
+  it('matches inflected English word forms through stemming', async () => {
+    const ctx = await liveContext()
+    const session = ctx.sessions.create(SessionId('stem'), {
+      seed: messageEvents('Several timeouts were resolved after retrying the export.', 10),
+    })
+
+    for (const query of ['timeout', 'timeouts', 'resolve', 'resolved', 'retry', 'retrying', 'export', 'exporting']) {
+      await expect(ctx.sessionQuery.searchEvents({ sessionId: session.id, query }), query)
+        .resolves.toMatchObject({ items: [{ seq: 0 }] })
+    }
+    await expect(ctx.sessionQuery.searchEvents({ sessionId: session.id, query: 'imports' }))
+      .resolves.toMatchObject({ items: [] })
+  })
+
+  it('matches the letters and the digits of an alphanumeric token without losing the token', async () => {
+    const ctx = await liveContext()
+    const session = ctx.sessions.create(SessionId('alnum'), {
+      seed: messageEvents('See p103 and the utf8 table.', 10),
+    })
+
+    for (const query of ['p103', '103', 'utf8', 'utf', '8']) {
+      await expect(ctx.sessionQuery.searchEvents({ sessionId: session.id, query, match: 'all' }), query)
+        .resolves.toMatchObject({ items: [{ seq: 0 }] })
+    }
   })
 })
 
@@ -1990,8 +2067,9 @@ describe('SQLite incremental index', () => {
     const before = rowsOf(derived(ctx), 'doc_rows').map(row => [row.rid, row.seq])
 
     appendMessage(session, 'needle second')
+    // Equal bm25 falls back to the newer event first.
     await expect(ctx.sessionQuery.searchEvents({ sessionId: session.id, query: 'needle' }))
-      .resolves.toMatchObject({ items: [{ seq: 0 }, { seq: 1 }] })
+      .resolves.toMatchObject({ items: [{ seq: 1 }, { seq: 0 }] })
     const after = rowsOf(derived(ctx), 'doc_rows').map(row => [row.rid, row.seq])
     expect(after).toEqual([...before, [Number(before[0]![0]) + 1, 1]])
   })
@@ -2047,7 +2125,7 @@ describe('SQLite incremental index', () => {
 
     appendMessage(session, 'needle fresh')
     await expect(ctx.sessionQuery.searchEvents({ sessionId: session.id, query: 'needle' }))
-      .resolves.toMatchObject({ items: [{ seq: 0 }, { seq: 1 }] })
+      .resolves.toMatchObject({ items: [{ seq: 1 }, { seq: 0 }] })
     expect(db.prepare('SELECT count(*) AS n FROM docs WHERE docs MATCH ?').get('stale')).toEqual({ n: 0 })
     expect(rowsOf(db, 'doc_rows').map(row => row.seq)).toEqual([0, 1])
   })
@@ -2065,7 +2143,7 @@ describe('SQLite incremental index', () => {
     expect(sessionState(db, session.id)).toEqual({ complete: 0, staged_last_seq: 255, last_seq: -1 })
     expect(db.prepare('SELECT count(*) AS n FROM session_flags').get()).toEqual({ n: 0 })
 
-    await expect(ctx.sessionQuery.searchEvents({ sessionId: session.id, query: 'needle 599' }))
+    await expect(ctx.sessionQuery.searchEvents({ sessionId: session.id, query: 'needle 599', match: 'all' }))
       .resolves.toMatchObject({ items: [{ seq: 599 }] })
     expect(sessionState(db, session.id)).toEqual({ complete: 1, staged_last_seq: 599, last_seq: 599 })
     expect(db.prepare('SELECT count(*) AS n FROM doc_rows').get()).toEqual({ n: 600 })
@@ -2185,7 +2263,7 @@ describe('SQLite incremental index', () => {
     ctx.sessions.announce(live)
 
     await expect(ctx.sessionQuery.searchEvents({ sessionId: base.id, query: 'needle' }))
-      .resolves.toMatchObject({ items: [{ seq: 2 }, { seq: 0 }, { seq: 1 }] })
+      .resolves.toMatchObject({ items: [{ seq: 2 }, { seq: 1 }, { seq: 0 }] })
     expect(rowsOf(derived(ctx), 'doc_rows').map(row => [row.rid, row.seq]))
       .toEqual([[rid, 0], [Number(rid) + 1, 1], [Number(rid) + 2, 2]])
     detach()
@@ -2247,7 +2325,7 @@ describe('SQLite incremental index', () => {
     })).resolves.toMatchObject({ items: [{ seq: 1, surface: 'shadowed' }] })
     await expect(ctx.sessionQuery.searchEvents({
       sessionId: session.id, query: 'needle', filters: [{ kind: 'surface', values: ['current'] }],
-    })).resolves.toMatchObject({ items: [{ seq: 0 }, { seq: 2 }] })
+    })).resolves.toMatchObject({ items: [{ seq: 2 }, { seq: 0 }] })
   })
 
   it('relabels staged rows when a replacement lands while a first index is paused', async () => {
@@ -2266,7 +2344,7 @@ describe('SQLite incremental index', () => {
     await expect(ctx.sessionQuery.searchEvents({
       sessionId: session.id, query: 'needle', filters: [{ kind: 'surface', values: ['shadowed'] }],
     })).resolves.toMatchObject({ items: [{ seq: 0, surface: 'shadowed' }] })
-    await expect(ctx.sessionQuery.searchEvents({ sessionId: session.id, query: 'needle summary' }))
+    await expect(ctx.sessionQuery.searchEvents({ sessionId: session.id, query: 'needle summary', match: 'all' }))
       .resolves.toMatchObject({ items: [{ seq: 601, surface: 'current' }] })
     detach()
   })
@@ -2290,7 +2368,7 @@ describe('SQLite incremental index', () => {
     expect(db.prepare('SELECT count(*) AS n FROM doc_rows').get()).toEqual({ n: 1 })
     db.exec('DROP TRIGGER refuse_stage')
     await expect(ctx.sessionQuery.searchEvents({ sessionId: session.id, query: 'needle' }))
-      .resolves.toMatchObject({ items: [{ seq: 0 }, { seq: 1 }] })
+      .resolves.toMatchObject({ items: [{ seq: 1 }, { seq: 0 }] })
   })
 
   it('serves current titles from the index and folds every other title from the corpus', async () => {

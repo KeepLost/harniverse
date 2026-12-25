@@ -232,8 +232,13 @@ export interface SessionResultRange {
 /** Source availability predicates understood by logical-session filters. */
 export type SessionAvailability = 'live' | 'persisted'
 
-/** How the terms of one full-text query must combine inside a matching event. */
-export type SessionMatchMode = 'all' | 'any'
+/**
+ * Strict term combination for callers who need every term inside one matching
+ * event. Without it a search recalls partial matches and ranks them by
+ * relevance: sessions by how many distinct terms their events jointly hold,
+ * events by how many distinct terms they hold, then by bm25.
+ */
+export type SessionMatchMode = 'all'
 
 /**
  * One logical-session predicate. A filter array is ANDed; `values` within a
@@ -314,7 +319,7 @@ export interface SessionSearchExecContext {
 export interface SessionSearchRequest {
   /** Full-text query interpreted as data, never executable FTS syntax. */
   query: string
-  /** Term combination; `any` ranks sessions by how many distinct terms their best event contains. Defaults to `all`. */
+  /** Require every term inside one matching event; omit to rank partial matches by relevance. */
   match?: SessionMatchMode
   /** Logical-session predicates applied before event ranking. */
   sessionFilters?: readonly SessionResultFilter[]
@@ -356,7 +361,7 @@ export interface SessionEventSearchRequest {
   sessionId: SessionId
   /** Full-text query interpreted as data, never executable FTS syntax. */
   query: string
-  /** Term combination; `any` ranks events by how many distinct terms they contain. Defaults to `all`. */
+  /** Require every term inside one matching event; omit to rank the events that hold any term. */
   match?: SessionMatchMode
   /** Event predicates applied before ranking. */
   filters?: readonly SessionEventMetadataFilter[]

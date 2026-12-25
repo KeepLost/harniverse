@@ -14,7 +14,7 @@ Status: implemented
 
 - **`session_search` 是唯一的搜索工具。** [`tool-session-query`](../../../../packages/session-query/tool-session-query/README.md) 只注册 `session_search` 和 `session_inspect`。`session_search` 有三种读取形态。带 `query` 时跨会话搜索内容。`session_ids` 恰好一个条目时列出该会话的全部匹配事件，字面量 `current` 指调用方会话，其列出止于活动步骤之前。带 `title`，或两种词都不带时，按当前标题、创建时间、原始事件活动时间和元数据列出会话，也就是原先 `session_find` 做的事。`query` 与 `title` 互斥，`title` 也不能与单个 session id 组合。
 - **压缩轮次通过会话查询工具列出和读取。** 不带 `query` 时，单会话列出按时间顺序保留通过类型、序列和时间过滤器的事件。每个 `compaction/summary` 行给出其轮次覆盖的跨度、token 数、并入的更早轮次，以及是否已提交。这些事实来自引擎新增的一次读取 [`readCompactionRounds`](../../../../packages/session-query/session-query/src/index.ts)，它从原始日志推导出每一轮：当紧随摘要之后的事件是以第二位来源引用该摘要的检查点替换时，该轮即已提交，而该检查点是后来替换它的轮次的父链接。`session_inspect` 把单独读取的摘要渲染为摘要文本和轮次事实；其他任何事件以及任何上下文窗口都保持完整的原始 JSON。
-- **一无所获的多词查询回退到按排序的部分匹配。** 两遍搜索都在同一个工具超时之内。严格那一遍保持不变；当它在调用方会话之外没有找到任何事件、且查询有多个词时，以 `match: 'any'` 再跑一遍——这是两种搜索请求上的新选项，用 OR 连接各词，并按事件包含的不同词数排序。结果会说明没有任何事件包含全部词。单词查询不跑这一遍，调用方会话已经持有全部匹配时也不跑。
+- **一无所获的多词查询回退到按排序的部分匹配。** [相关性排序决策](../bug-fix/2026-12-25-session-search-relevance-recall.md) 取代了这一遍：每个查询都是一次相关性请求，`match` 只接受 `'all'`。 两遍搜索都在同一个工具超时之内。严格那一遍保持不变；当它在调用方会话之外没有找到任何事件、且查询有多个词时，以 `match: 'any'` 再跑一遍——这是两种搜索请求上的新选项，用 OR 连接各词，并按事件包含的不同词数排序。结果会说明没有任何事件包含全部词。单词查询不跑这一遍，调用方会话已经持有全部匹配时也不跑。
 - **标识符的大小写转折在搜索索引的两侧同样折叠。** [`session-query-sqlite`](../../../../packages/session-query/session-query-sqlite/src/query.ts) 中的 `ngramFtsText` 在索引侧和查询侧做同样的切分：ASCII 小写字母或数字紧跟大写字母处，以及缩略词串后接待大写词处。`render` 和 `LoginPage` 都能命中 `renderLoginPage`，整个标识符则作为其各部分的短语命中。折叠后的索引文本变了，因此派生 schema 版本升到 12，已部署的搜索索引会从会话日志重建一次。
 - **调用方会话可以被指名，其独占的匹配会被报告。** 当跨会话的内容搜索只在调用方会话里找到匹配时，结果会说明这一点并点名 `session_ids: ["current"]`，而不是报告没有结果。
 - **`context_compact` 先列出位置，模型再选跨度。** [`tool-compaction`](../../../../packages/compaction/tool-compaction/README.md) 接受 `outline: true`，它不压缩任何内容，而是按“每段从一条 user 角色消息开始”列出已结束回合的位置，并引用该消息的开头文字；工具结果或 assistant 消息并入它之前的那一段。只有在压缩时才需要 `reason`。显式跨度会回报它实际压缩的位置，并说明位置在压缩后会变化。提示可以使用该工具的上下文通知把两步都写了出来。
@@ -36,7 +36,7 @@ Status: implemented
 - 同时传 `query` 和 `title`，或把 `title` 与单个 session id 一起传的模型，现在得到的是错误，而不是两种读取之一。按名字使用 `session_find` 的模型得到的是未知工具。
 - 单独读取的摘要不再显示事件的 `rawOutput`、用量或来源列表。history 视图和带窗口的读取仍返回完整事件，在检查点 seq 上用 `session_inspect` 的 `view: lineage` 会列出一轮覆盖的每个事件。
 - 原先 `locate` 的读取，对“已写出但尚未提交”的轮次没有精确的等价物：行和摘要会说明该轮尚未提交，lineage 把该事件显示为尚未被替换。
-- 部分匹配的页面可能包含只含若干词中一个词的事件。其提示会把这一点告诉模型，而只要严格那一遍找到了东西，仍由它决定结果。
+- 页面可能包含只含若干词中一个词的事件；由相关性排序对其排序，见[相关性排序决策](../bug-fix/2026-12-25-session-search-relevance-recall.md)。
 - 全小写的标识符是一个 token：`renderloginpage` 够不到 `renderLoginPage`，session-query 的 README 写明了这一点。
 - `ralph` 保留它在引擎上的两个启动字段，以及面向仍然挂载它的组合的测试。
 

@@ -1072,16 +1072,21 @@ describe('watchWorkspaceFiles generator boundary', () => {
     try {
       const project = join(root, 'project')
       mkdirSync(join(project, 'deep'), { recursive: true })
-      const watchFeed = openFeed(project, 'deep/nested/notes.md')
+      // A platform may leave a sibling that does not touch the target
+      // unreported, so the watcher seam announces both events.
+      const { opener, handles } = scriptedWatcher()
+      const watchFeed = openFeed(project, 'deep/nested/notes.md', { open: opener })
       try {
         expect(await nextRaw(watchFeed.feed)).toEqual({ kind: 'ready' })
         writeFileSync(join(project, 'deep', 'notes.md'), 'sibling')
+        handles[0]?.fire('rename', 'notes.md')
         expect(await nextRaw(watchFeed.feed)).toEqual({
           kind: 'change',
           change: { absolutePath: join(project, 'deep', 'nested', 'notes.md'), absent: true },
         })
         mkdirSync(join(project, 'deep', 'nested'))
         writeFileSync(join(project, 'deep', 'nested', 'notes.md'), 'created')
+        handles[0]?.fire('rename', 'nested/notes.md')
         const created = presentChange(await nextRaw(watchFeed.feed))
         expect(created.absolutePath).toBe(join(project, 'deep', 'nested', 'notes.md'))
       } finally {
