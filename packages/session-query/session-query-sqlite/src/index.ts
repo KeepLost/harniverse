@@ -93,6 +93,7 @@ import {
   normalizeFindRequest,
   normalizeSessionRequest,
   quoteFtsData,
+  relevanceExpression,
   requestFingerprint,
   ngramFtsText,
   SQLITE_MAX_PAGE_LIMIT,
@@ -211,10 +212,12 @@ interface ScoredRow extends SessionHeaderRow {
   type: string
   time: number
   surface: string
-  /** Query-term instances in this document; `null` when no indexed term matched it. */
-  match_count: number | null
+  /** Distinct indexed query terms this event holds. */
   term_count: number
-  document_length: number
+  /** Distinct indexed query terms the scoped events of this session hold. */
+  term_coverage: number
+  /** FTS5 bm25 of this event for the query; a lower rank is a stronger match. */
+  rank: number
 }
 
 interface SearchRow extends ScoredRow {
@@ -952,36 +955,34 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
 
   private _querySessions(request: NormalizedSessionRequest, offset: number): SearchRow[] {
     const terms = this._indexedQueryTerms(request.query)
-    const match = request.match ?? 'all'
     const sessionWhere = buildSessionWhere(request.sessionFilters)
     const eventWhere = buildEventWhere(request.eventFilters)
     assertFts5OuterPredicateCount(sessionWhere.predicateCount + eventWhere.predicateCount)
-    const scored = scoredDocumentsSql(quoteFtsData(ngramFtsText(request.query), match), terms, match, sessionWhere, eventWhere, undefined)
+    const scored = scoredDocumentsSql(
+      matchExpression(request.query, request.match), terms, sessionWhere, eventWhere, undefined,
+    )
     const bindings = [...scored.params, request.limit + 1, offset]
     assertPortableBindingCount(bindings.length)
     // The browser fixture mirrors these rank keys in
     // `packages/client/connection/src/client/fixture.ts`; update both together.
-    // `match: any` leads with the distinct-term count, which is constant
-    // under the default and so leaves the mirrored ordering unchanged.
-    const distinct = match === 'any' ? 'term_count DESC, ' : ''
     return this._requireDb().prepare(`
       ${scored.sql}, page AS (
         SELECT * FROM (
           SELECT *, ROW_NUMBER() OVER (
             PARTITION BY session_id
-            ORDER BY ${distinct}match_count DESC, document_length ASC, time DESC, seq DESC
+            ORDER BY term_count DESC, rank ASC, time DESC, seq DESC
           ) AS event_rank
           FROM scored
         )
         WHERE event_rank = 1
-        ORDER BY ${distinct}match_count DESC, document_length ASC, time DESC, session_id ASC, seq DESC
+        ORDER BY term_coverage DESC, rank ASC, time DESC, session_id ASC, seq DESC
         LIMIT ? OFFSET ?
       )
       SELECT page.*, COALESCE(r.raw_text, d.text) AS body
       FROM page
       JOIN doc_rows AS r ON r.rid = page.rid
       JOIN docs AS d ON d.rowid = page.rid
-      ORDER BY ${distinct}page.match_count DESC, page.document_length ASC, page.time DESC, page.session_id ASC, page.seq DESC
+      ORDER BY page.term_coverage DESC, page.rank ASC, page.time DESC, page.session_id ASC, page.seq DESC
     `).all(...bindings) as unknown as SearchRow[]
   }
 
@@ -1017,26 +1018,24 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
 
   private _queryEvents(request: NormalizedEventRequest, offset: number): SearchRow[] {
     const terms = this._indexedQueryTerms(request.query)
-    const match = request.match ?? 'all'
     const eventWhere = buildEventWhere(request.filters)
     assertFts5OuterPredicateCount(1 + eventWhere.predicateCount)
     const scored = scoredDocumentsSql(
-      quoteFtsData(ngramFtsText(request.query), match), terms, match, NO_WHERE, eventWhere, request.sessionId,
+      matchExpression(request.query, request.match), terms, NO_WHERE, eventWhere, request.sessionId,
     )
     const bindings = [...scored.params, request.limit + 1, offset]
     assertPortableBindingCount(bindings.length)
-    const distinct = match === 'any' ? 'term_count DESC, ' : ''
     return this._requireDb().prepare(`
       ${scored.sql}, page AS (
         SELECT * FROM scored
-        ORDER BY ${distinct}match_count DESC, document_length ASC, time DESC, seq DESC
+        ORDER BY term_count DESC, rank ASC, time DESC, seq DESC
         LIMIT ? OFFSET ?
       )
       SELECT page.*, COALESCE(r.raw_text, d.text) AS body
       FROM page
       JOIN doc_rows AS r ON r.rid = page.rid
       JOIN docs AS d ON d.rowid = page.rid
-      ORDER BY ${distinct}page.match_count DESC, page.document_length ASC, page.time DESC, page.seq DESC
+      ORDER BY page.term_count DESC, page.rank ASC, page.time DESC, page.seq DESC
     `).all(...bindings) as unknown as SearchRow[]
   }
 
@@ -1062,9 +1061,9 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
 
   /**
    * Fold the caller query the way the document indexes are folded, then let
-   * SQLite tokenize it with the same `unicode61` configuration. The resulting
-   * terms address the index exactly, including its case folding and diacritic
-   * removal, without reimplementing either in JavaScript.
+   * SQLite tokenize it with the tokenizer those indexes use. The resulting
+   * terms address the index exactly, including its case folding, diacritic
+   * removal, and stemming, without reimplementing any of them in JavaScript.
    */
   private _indexedQueryTerms(query: string): string[] {
     const db = this._requireDb()
@@ -1123,15 +1122,27 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
 const NO_WHERE: SqlWhere = { sql: '', params: [], predicateCount: 0 }
 
 /**
+ * FTS5 expression of one search: the strict conjunction of every term, or the
+ * relevance recall that also weighs each whole query word as a phrase.
+ * @param query - normalized caller query.
+ * @param match - `all` for the strict conjunction, absent for relevance.
+ * @returns FTS5 expression of escaped literal phrases.
+ */
+function matchExpression(query: string, match: SessionMatchMode | undefined): string {
+  return match === 'all' ? quoteFtsData(ngramFtsText(query)) : relevanceExpression(query)
+}
+
+/**
  * Compile the selection both document scopes rank over.
  *
- * The MATCH runs alone over the inverted index, each hit is then scoped by its
- * session row and the caller's filters, and only those hits are counted
- * through the `fts5vocab` companion, so ranking never reads a document it does
- * return and never joins an unindexed intermediate.
- * @param expression - quoted FTS5 phrase expression of the folded query.
+ * The MATCH runs alone over the inverted index and scores every hit with
+ * bm25, each hit is then scoped by its session row and the caller's filters,
+ * and only those hits are counted through the `fts5vocab` companion: an event
+ * by the distinct query terms it holds, a session by the distinct terms its
+ * scoped events hold. Ranking never reads a document it does not return and
+ * never joins an unindexed intermediate.
+ * @param expression - FTS5 phrase expression of the folded query.
  * @param terms - indexed query terms bound to the instance counters.
- * @param match - `any` also counts the distinct matched terms, the rank key that orders partial matches.
  * @param sessionWhere - compiled logical-session predicates.
  * @param eventWhere - compiled event metadata predicates.
  * @param sessionId - one target session, absent for a cross-session search.
@@ -1140,32 +1151,37 @@ const NO_WHERE: SqlWhere = { sql: '', params: [], predicateCount: 0 }
 function scoredDocumentsSql(
   expression: string,
   terms: readonly string[],
-  match: SessionMatchMode,
   sessionWhere: SqlWhere,
   eventWhere: SqlWhere,
   sessionId: string | undefined,
 ): { sql: string; params: Array<string | number> } {
-  const distinct = match === 'any' ? ', COUNT(DISTINCT term) AS term_count' : ', 0 AS term_count'
+  const marks = terms.map(() => '?').join(', ')
   const counters = terms.length === 0
-    ? 'SELECT NULL AS rid, NULL AS match_count, 0 AS term_count FROM docs_vocab WHERE 0'
-    : `SELECT doc AS rid, COUNT(*) AS match_count${distinct} FROM docs_vocab
-       WHERE term IN (${terms.map(() => '?').join(', ')}) AND doc IN (SELECT rid FROM scoped)
+    ? 'SELECT NULL AS rid, 0 AS term_count FROM docs_vocab WHERE 0'
+    : `SELECT doc AS rid, COUNT(DISTINCT term) AS term_count FROM docs_vocab
+       WHERE term IN (${marks}) AND doc IN (SELECT rid FROM scoped)
        GROUP BY doc`
+  const coverage = terms.length === 0
+    ? 'SELECT NULL AS session_id, 0 AS term_coverage FROM docs_vocab WHERE 0'
+    : `SELECT r.session_id AS session_id, COUNT(DISTINCT v.term) AS term_coverage
+       FROM docs_vocab AS v JOIN doc_rows AS r ON r.rid = v.doc
+       WHERE v.term IN (${marks}) AND v.doc IN (SELECT rid FROM scoped)
+       GROUP BY r.session_id`
   const where = [sessionId === undefined ? '' : 'r.session_id = ?', sessionWhere.sql, eventWhere.sql]
     .filter(Boolean)
     .join(' AND ')
   return {
     sql: `WITH hits AS MATERIALIZED (
-      SELECT rowid AS rid FROM docs WHERE docs MATCH ?
+      SELECT rowid AS rid, bm25(docs) AS rank FROM docs WHERE docs MATCH ?
     ), scoped AS MATERIALIZED (
       SELECT
-        r.rid AS rid,
+        hits.rid AS rid,
         r.session_id AS session_id,
         r.seq AS seq,
         r.type AS type,
         r.time AS time,
         r.surface AS surface,
-        r.codepoint_length AS document_length,
+        hits.rank AS rank,
         s.version AS version,
         s.created_at AS created_at,
         s.cwd AS cwd,
@@ -1182,17 +1198,22 @@ function scoredDocumentsSql(
       ${where.length === 0 ? '' : `WHERE ${where}`}
     ), counts AS MATERIALIZED (
       ${counters}
+    ), coverage AS MATERIALIZED (
+      ${coverage}
     ), scored AS MATERIALIZED (
-      SELECT scoped.*, counts.match_count AS match_count, counts.term_count AS term_count
-      FROM scoped JOIN counts ON counts.rid = scoped.rid
+      SELECT scoped.*, counts.term_count AS term_count, COALESCE(coverage.term_coverage, 0) AS term_coverage
+      FROM scoped
+      JOIN counts ON counts.rid = scoped.rid
+      LEFT JOIN coverage ON coverage.session_id = scoped.session_id
       UNION ALL
-      SELECT scoped.*, NULL, 0 FROM scoped WHERE scoped.rid NOT IN (SELECT rid FROM counts)
+      SELECT scoped.*, 0, 0 FROM scoped WHERE scoped.rid NOT IN (SELECT rid FROM counts)
     )`,
     params: [
       expression,
       ...sessionId === undefined ? [] : [sessionId],
       ...sessionWhere.params,
       ...eventWhere.params,
+      ...terms,
       ...terms,
     ],
   }

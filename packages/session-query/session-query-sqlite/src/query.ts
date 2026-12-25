@@ -72,7 +72,7 @@ export interface NormalizedSessionRequest {
   query: string
   sessionFilters: readonly SessionResultFilter[]
   eventFilters: readonly SessionEventMetadataFilter[]
-  /** Present only when the caller selected a non-default term combination. */
+  /** Present only when the caller requires every term inside one matching event. */
   match?: SessionMatchMode
   limit: number
   cursor?: SessionSearchCursor
@@ -94,7 +94,7 @@ export interface NormalizedEventRequest {
   sessionId: SessionEventSearchRequest['sessionId']
   query: string
   filters: readonly SessionEventMetadataFilter[]
-  /** Present only when the caller selected a non-default term combination. */
+  /** Present only when the caller requires every term inside one matching event. */
   match?: SessionMatchMode
   limit: number
   cursor?: SessionSearchCursor
@@ -191,9 +191,9 @@ function normalizeMatch(value: SessionMatchMode | undefined): SessionMatchMode |
   // A caller can send any JSON here; narrow from `unknown` so the rejected
   // values stay reachable for the type checker too.
   const match: unknown = value
-  if (match === undefined || match === 'all') return undefined
-  if (match === 'any') return 'any'
-  throw new SessionQueryError('session-search match must be "all" or "any"', 'SESSION_QUERY_INVALID_FILTER')
+  if (match === undefined) return undefined
+  if (match === 'all') return 'all'
+  throw new SessionQueryError('session-search match must be "all"', 'SESSION_QUERY_INVALID_FILTER')
 }
 
 /**
@@ -293,14 +293,38 @@ export function buildActivityWhere(activity: SessionResultRange | undefined): Sq
  * FTS5 treats them as ANDed phrases instead of one adjacency-demanding
  * phrase, matching both adjacent and reordered term order.
  * @param query - normalized caller query with single-space separators.
- * @param match - `any` joins the phrases with OR so an event holding some terms still matches.
  * @returns FTS5 expression of escaped literal phrases.
  */
-export function quoteFtsData(query: string, match: SessionMatchMode = 'all'): string {
+export function quoteFtsData(query: string): string {
   return query.split(' ')
     .filter(term => term.length > 0)
-    .map(term => `"${term.replaceAll('"', '""')}"`)
-    .join(match === 'any' ? ' OR ' : ' ')
+    .map(term => quotePhrase([term]))
+    .join(' ')
+}
+
+/**
+ * Build the MATCH expression of the default relevance search.
+ *
+ * Every token of the folded caller query becomes one phrase on its own and
+ * every whitespace-separated word becomes one phrase of its folded tokens, and
+ * OR joins them all, so an event that holds any token matches. FTS5 weighs a
+ * phrase by how few events contain it, so an event that holds a whole word
+ * ranks above one that only scatters its tokens. The phrases keep the caller's
+ * token forms: FTS5 stems them exactly as it stemmed the index.
+ * @param query - normalized caller query with single-space separators.
+ * @returns FTS5 expression of escaped literal phrases.
+ */
+export function relevanceExpression(query: string): string {
+  const phrases = new Set<string>()
+  for (const token of ngramFtsText(query).match(WORD_OR_NUMBER) ?? []) phrases.add(quotePhrase([token]))
+  for (const word of query.split(' ')) {
+    phrases.add(quotePhrase(ngramFtsText(word).split(' ').filter(part => part.length > 0)))
+  }
+  return [...phrases].join(' OR ')
+}
+
+function quotePhrase(terms: readonly string[]): string {
+  return `"${terms.map(term => term.replaceAll('"', '""')).join(' ')}"`
 }
 
 /**
@@ -339,18 +363,42 @@ function splitIdentifierHumps(text: string): string {
 }
 
 /**
+ * One `unicode61` token: a contiguous run of letters and digits, such as
+ * `p103`, `utf8`, or `第50页`.
+ */
+const WORD_OR_NUMBER = /[\p{L}\p{N}]+/gu
+
+/** Letter and digit meeting inside one token. */
+const LETTER_DIGIT_BOUNDARY = /(\p{L}\p{N})|(\p{N}\p{L})/u
+
+/**
+ * Follow every token that joins letters and digits with its parts.
+ * `unicode61` keeps `p103` whole, so a query for the page number alone would
+ * miss it; the whole token stays beside its parts, so an exact lookup of the
+ * token is as selective as before.
+ */
+function emitWordNumberParts(text: string): string {
+  if (!LETTER_DIGIT_BOUNDARY.test(text)) return text
+  return text.replace(WORD_OR_NUMBER, (run: string): string => {
+    if (!LETTER_DIGIT_BOUNDARY.test(run)) return run
+    return [run, ...run.match(/[\p{L}]+|[\p{N}]+/gu) as string[]].join(' ')
+  })
+}
+
+/**
  * Normalize text for both index and query sides of FTS5 `unicode61`: every
  * script continuum longer than two characters becomes space-joined overlapping
  * bigrams, so a two-character query matches inside longer runs and multi-word
  * queries match as contiguous bigram phrases. Runs of one or two characters
  * stay verbatim (they are already matchable tokens). Identifier humps become
  * word boundaries, so one part of a camel-case identifier matches on its own
- * and the whole identifier matches as the phrase of its parts.
+ * and the whole identifier matches as the phrase of its parts. A token that
+ * joins letters and digits is followed by those parts.
  * @param text - extracted document text or normalized caller query.
  * @returns sanitized text with split identifiers and bigram-separated script continua.
  */
 export function ngramFtsText(text: string): string {
-  return splitIdentifierHumps(sanitizeFtsText(text)).replace(UNSPACED_SCRIPT_RUN, (run) => {
+  return emitWordNumberParts(splitIdentifierHumps(sanitizeFtsText(text))).replace(UNSPACED_SCRIPT_RUN, (run) => {
     const characters = Array.from(run)
     if (characters.length <= 2) return run
     return Array.from({ length: characters.length - 1 }, (_, index) => characters.slice(index, index + 2).join(''))
