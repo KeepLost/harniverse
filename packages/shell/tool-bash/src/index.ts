@@ -16,22 +16,29 @@ import type { GenericCallView, TerminalCallView, ToolExecution, ToolResult, Tool
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-system-prompt'
-import type {} from '@deepseek-ai/dsh-jobs'
+import type { JobId } from '@deepseek-ai/dsh-jobs'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import type {} from '@deepseek-ai/dsh-shell-env'
 import type { SandboxExecutionPolicy, SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import { ESCALATION_TARGETS, approveEscalation, canonicalPath, normalizeRedundantEscalation, validateEscalationArgs } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import { DSH_ENV_PREFIX, defaultShellName } from '@deepseek-ai/dsh-shell'
-import type { ShellBackendSelection, ShellExecutor, ShellRunResult, ShellTimeoutLimits } from '@deepseek-ai/dsh-shell'
+import type { ShellBackendSelection, ShellExecutor, ShellProcess, ShellRunResult, ShellTimeoutLimits } from '@deepseek-ai/dsh-shell'
 import { effectiveCwd } from '@deepseek-ai/dsh-working-directory'
-import { processJob } from './background.ts'
+import { isHumanStop, processHooks, processJob, tolerate } from './background.ts'
+import type { ProcessHooks } from './background.ts'
 import { runPromotableForeground } from './promotable.ts'
-import { parseExitStatus, renderProcessRead, renderResult } from './render.ts'
+import { parseExitStatus, renderResult } from './render.ts'
 
 /** Structural face of the session-shell service, when the composition carries it. */
 interface SessionShellFace {
   dispatchTarget(agent: Agent): { entryId: string; stack: 'bash' | 'pwsh'; executablePath: string | undefined } | undefined
+}
+
+/** The job record of one foreground command while it runs. */
+interface ForegroundRecord {
+  jobId: JobId
+  hooks: ProcessHooks
 }
 
 export const name = 'tool-bash'
@@ -261,18 +268,26 @@ function resolveWorkdir(
   return modelWorkdir
 }
 
-/** Detach the executor DTO from readonly Service Definition types into plain JSON data. */
-function canonicalBashResult(result: ShellRunResult) {
+/**
+ * Detach the executor DTO from readonly Service Definition types into plain
+ * JSON data, closing it with whether a human stopped the command.
+ * @param result - the settled foreground run.
+ * @param stopped - whether the command's job record reports a human stop.
+ * @returns the canonical `foreground` value the output schema validates.
+ */
+function canonicalBashResult(result: ShellRunResult, stopped: boolean) {
   const output = (stream: ShellRunResult['stdout']) => ({
     text: stream.text,
     truncated: stream.truncated,
     ...stream.spillPath !== undefined ? { spillPath: stream.spillPath } : {},
+    ...stream.spillPaths !== undefined ? { spillPaths: [...stream.spillPaths] } : {},
   })
   return {
     exitCode: result.exitCode,
     signal: result.signal,
     timedOut: result.timedOut,
     aborted: result.aborted,
+    stopped,
     timeoutMs: result.timeoutMs,
     stdout: output(result.stdout),
     stderr: output(result.stderr),
@@ -312,6 +327,10 @@ export function apply(ctx: Context, config: Config = {}): void {
   // Optional governor: stamps spawn limits and reports quota breaches; absent
   // means unmetered commands (the structural read keeps this plugin decoupled).
   const governor = ctx.get('governor') as GovernorCollaborator | undefined
+  /** One diagnostic line for a job-registry interaction that failed on a command's behalf. */
+  const warn = (message: string): void => {
+    ctx.logger.warn(message)
+  }
   /** Resolve the complete standing policy for this call when a confining executor is mounted. */
   const resolveSandboxPolicy = (exec: ToolExecution): SandboxExecutionPolicy | undefined =>
     sandboxPolicy?.resolve(exec.agent === undefined ? {} : { session: exec.agent.session })
@@ -409,6 +428,7 @@ export function apply(ctx: Context, config: Config = {}): void {
               signal: { required: true, oneOf: [{ type: 'string' }, { type: 'null' }] },
               timedOut: { type: 'boolean', required: true },
               aborted: { type: 'boolean', required: true },
+              stopped: { type: 'boolean', required: true },
               timeoutMs: { type: 'number', required: true },
               stdout: {
                 type: 'object',
@@ -418,6 +438,7 @@ export function apply(ctx: Context, config: Config = {}): void {
                   text: { type: 'string', required: true },
                   truncated: { type: 'boolean', required: true },
                   spillPath: { type: 'string' },
+                  spillPaths: { type: 'array', items: { type: 'string' } },
                 },
               },
               stderr: {
@@ -428,6 +449,7 @@ export function apply(ctx: Context, config: Config = {}): void {
                   text: { type: 'string', required: true },
                   truncated: { type: 'boolean', required: true },
                   spillPath: { type: 'string' },
+                  spillPaths: { type: 'array', items: { type: 'string' } },
                 },
               },
               sandbox: {
@@ -460,11 +482,14 @@ export function apply(ctx: Context, config: Config = {}): void {
           : value.kind === 'timeout-background'
             ? `timed out after ${value.timeoutMs}ms; the command keeps running as background job ${value.jobId}`
             : renderResult(
-              value as { kind: 'foreground' } & ShellRunResult,
+              value as { kind: 'foreground' } & ShellRunResult & { stopped: boolean },
               escalationModes,
               (value as { governor?: import('./render.ts').GovernorBreachInfo }).governor,
             ),
       }],
+      presentationMeta: (_args, value) => value.kind === 'foreground'
+        ? (value.stopped ? { stopped: true } : null)
+        : { jobId: value.jobId },
     },
     async execute(args: BashToolArgs, exec) {
       // Description is display metadata; workdir defaults to the caller's session.
@@ -526,7 +551,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           ...exec.agent ? { owner: exec.agent } : {},
           run: () => processJob(
             signal => ctx.shell.start(ctx.shell.resolve({ ...request, signal })),
-            proc => renderProcessRead(proc.readOutput(), proc.sandbox, escalationModes),
+            process => processHooks(process, escalationModes),
           ),
         })
         return { kind: 'background' as const, jobId: id }
@@ -544,7 +569,9 @@ export function apply(ctx: Context, config: Config = {}): void {
           jobs: jobsService,
           command: call.command,
           agent: exec.agent,
+          toolCall: { callId: exec.callId },
           escalationModes,
+          warn,
           abortedError: () => {
             const error = new HarnessError('tool call aborted', TOOL_ABORTED)
             error.name = 'AbortError'
@@ -553,17 +580,43 @@ export function apply(ctx: Context, config: Config = {}): void {
           breach: correlation === undefined ? undefined : governor?.breachFor(correlation.commandId),
         })
       }
+      // The command is a job while it runs, so a viewer can follow or stop it;
+      // a registry that refuses the record never fails the command.
+      let record: ForegroundRecord | undefined
       const result = await ctx.shell.run(ctx.shell.resolve({
         ...request,
         signal: exec.signal,
+        ...jobsService !== undefined ? {
+          onProcess: (process: ShellProcess) => {
+            const hooks = processHooks(process, escalationModes)
+            const jobId = tolerate(warn, `registering the foreground job for ${JSON.stringify(call.command)}`, undefined, () => jobsService.start({
+              kind: 'bash',
+              label: call.command,
+              ...exec.agent ? { owner: exec.agent } : {},
+              foreground: true,
+              toolCall: { callId: exec.callId },
+              ...workdir !== undefined ? { cwd: workdir } : {},
+              run: () => hooks,
+            }))
+            if (jobId !== undefined) record = { jobId, hooks }
+          },
+        } : {},
       }))
       if (result.aborted) {
         const error = new HarnessError('tool call aborted', TOOL_ABORTED)
         error.name = 'AbortError'
         throw error
       }
+      // A human stop is reported in the result; the record itself never fails it.
+      const registered = record
+      const stopped = registered !== undefined && jobsService !== undefined
+        && tolerate(warn, 'reading the foreground job record', false, () => isHumanStop(registered.hooks, jobsService.get(registered.jobId, exec.agent)))
       const breach = correlation === undefined ? undefined : governor?.breachFor(correlation.commandId)
-      return { kind: 'foreground' as const, ...canonicalBashResult(result), ...breach !== undefined ? { governor: breach } : {} }
+      return {
+        kind: 'foreground' as const,
+        ...canonicalBashResult(result, stopped),
+        ...breach !== undefined ? { governor: breach } : {},
+      }
     },
     presentCall: presentBashCall,
     presentResult: presentBashResult,

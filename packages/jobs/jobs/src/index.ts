@@ -9,17 +9,25 @@
 import { Context, Service } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {
-  JobDoneListener, JobFollow, JobId, JobKillOptions, JobRead, JobSnapshot, JobStart, JobsChangedListener,
+  JobDoneListener, JobExtraction, JobFollow, JobId, JobKillOptions, JobOutputPage, JobOutputPageRequest, JobRead,
+  JobSnapshot, JobStart, JobsChangedListener,
 } from './types.ts'
 
 export { JobId } from './types.ts'
 export type {
   JobDoneListener,
+  JobExtraction,
   JobHooks,
   JobKind,
   JobKindMap,
   JobOutcome,
-  JobFollow, JobKillOptions, JobRead,
+  JobFollow,
+  JobKillOptions,
+  JobOutputPage,
+  JobOutputPageRequest,
+  JobOutputStream,
+  JobOutputStreams,
+  JobRead,
   JobSnapshot,
   JobStart,
   JobStatus,
@@ -51,6 +59,16 @@ declare module '@deepseek-ai/cordis' {
  *   outcome. Completion is announced last, after the record is committed and
  *   every other observer of the settlement has seen it, because a reporter
  *   may open a model turn synchronously.
+ * - Output has one consuming cursor per producer. A producer with a
+ *   {@link JobHooks.tapOutput} pump feeds the retained ring from that tap, so
+ *   {@link read} serves the model at its own ring cursor and a viewer's
+ *   {@link follow} never takes output away from it; a producer without a tap
+ *   is never pumped for a viewer, and its ring holds only what the model has
+ *   read. Ring offsets are string units, whatever their wire names say.
+ * - A {@link JobStart.foreground} start is exempt from any active-job cap, is
+ *   not announced while it stays foreground, and is retained after settlement
+ *   under a bounded per-owner cap; {@link promote} restores the ordinary
+ *   semantics under the same id.
  * - {@link start} refuses work while no attached job controller serves the
  *   spec's owner, so a producer cannot start work that owner cannot collect
  *   or stop. One registry serves every composition in the process, so this
@@ -100,16 +118,25 @@ export abstract class JobRegistry extends Service {
 
   /**
    * Read the next stream delta, or the idempotent final output after settlement.
-   * A terminal read marks the job reported. Throws for an unknown or foreign
-   * job.
+   * A producer with a {@link JobHooks.tapOutput} pump serves the delta from
+   * the retained ring at the model's own cursor, so a viewer's
+   * {@link follow} never takes output away from the model. When that cursor
+   * slid before the ring's retained window, the delta is the retained text
+   * followed on its own line by the notice `[some output was dropped from
+   * memory; the complete output can be extracted to a file with job_output
+   * (extract: true)]`, unless the text already carries a producer's loss
+   * notice. A terminal read marks the job reported. Throws for an unknown or
+   * foreign job.
    * @param id - job to read.
    * @param caller - reading agent checked against the owner.
-   * @returns output text and the post-read snapshot.
+   * @returns output text, the post-read snapshot, and for a stream job the output produced so far.
    */
   abstract read(id: JobId, caller?: Agent): JobRead
 
   /**
-   * Non-consumingly read one job's retained output ring. Never marks the job
+   * Non-consumingly read one job's retained output ring. A tap producer's
+   * ring is pumped first; a producer without a tap is never pumped here, so
+   * the ring holds only what the model has read. Never marks the job
    * reported and never disturbs the model's consuming {@link read} cursor;
    * ideal for a human live viewer. Throws for an unknown or foreign job.
    * @param id - job to follow.
@@ -155,11 +182,11 @@ export abstract class JobRegistry extends Service {
   abstract onJobDone(listener: JobDoneListener): () => void
 
   /**
-  /**
    * Register an effect-scoped observer of visible-set changes. It fires after
    * every commit that changes what {@link list} returns for that owner —
    * registration, every stopping transition (including the one teardown
-   * performs before it awaits a slow producer), settlement, owner-disposal
+   * performs before it awaits a slow producer), settlement, promotion, the
+   * retention removal of a settled foreground record, owner-disposal
    * removal, and the emptying that service disposal commits — so an observer
    * re-reads rather than accumulating deltas.
    *
@@ -186,6 +213,43 @@ export abstract class JobRegistry extends Service {
    * @returns disposer that detaches this controller.
    */
   abstract attachController(name: string): () => void
+
+  /**
+   * Turn a foreground job into an ordinary background job under the same id:
+   * from then on it counts against the active-job cap, announces its
+   * completion when it settles, and is no longer subject to foreground
+   * retention. Idempotent. Throws for an unknown or foreign job.
+   * @param id - the foreground job to promote.
+   * @param caller - requesting agent checked against the owner.
+   */
+  abstract promote(id: JobId, caller?: Agent): void
+
+  /**
+   * Read one page of a job's COMPLETE output stream — what the producer
+   * spilled plus what it still holds — without touching any read cursor or
+   * notice state. Throws for an unknown or foreign job, a job without paged
+   * output, an invalid request, or an offset that is no longer recoverable.
+   * @param id - job to page.
+   * @param caller - reading agent checked against the owner.
+   * @param request - stream, offset, and byte budget.
+   * @returns the decoded page.
+   */
+  abstract readOutputPage(id: JobId, caller: Agent | undefined, request: JobOutputPageRequest): Promise<JobOutputPage>
+
+  /**
+   * Write the job's COMPLETE output so far — stdout, then stderr behind a
+   * `[stderr]` line when it holds bytes — through terminal-replay
+   * normalization (a carriage-return redraw keeps only its final frame, ANSI
+   * escape sequences are dropped, backspaces are resolved) to one private
+   * text file in the run temp directory. Leaves every read cursor untouched,
+   * so it works on a running job and may repeat. Throws for an unknown or
+   * foreign job, a job without paged stdout, or a failed write.
+   * @param id - job to extract.
+   * @param caller - requesting agent checked against the owner.
+   * @param signal - aborts the extraction and removes the partial file.
+   * @returns the written file's path, byte length, and line count.
+   */
+  abstract extractOutput(id: JobId, caller: Agent | undefined, signal?: AbortSignal): Promise<JobExtraction>
 }
 
 export default JobRegistry

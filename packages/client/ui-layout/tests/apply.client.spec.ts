@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Client apply wiring under the terminal register form: ctx.layout provided,
-// ONE register() call declares the seven child slots + seats the store factory
+// ONE register() call declares the eight child slots + seats the store factory
 // + wires the panel actions and the backdrop-occupancy source through the
 // inject hook; teardown cascades
 // (service unprovided + declarations gone + registration cleared). Node half
@@ -42,19 +42,21 @@ describe('ui-layout client apply', () => {
     expect(inject).toEqual(['slots', 'theme', 'locale'])
   })
 
-  it('provides ctx.layout and registers AppFrame into root with the seven child declarations', async () => {
+  it('provides ctx.layout and registers AppFrame into root with the eight child declarations', async () => {
     const { ctx, slots } = await bench()
     const fiber = ctx.plugin({ inject: [...inject], apply })
     await fiber.await()
     expect(ctx.get('layout')).toBeInstanceOf(LayoutController)
     // The one register() call occupied 'root'…
     expect(slots.entries('root')).toHaveLength(1)
-    // …and declared the seven children in the ledger.
+    // …and declared the eight children in the ledger.
     expect(slots.spec('sidebar')).toEqual({ kind: 'single', scope: 'root' })
     expect(slots.spec('conversation')).toEqual({ kind: 'single', scope: 'session-maybe' })
     expect(slots.spec('center.view')).toEqual({ kind: 'list', scope: 'root' })
     expect(slots.spec('details')).toEqual({ kind: 'single', scope: 'session' })
     expect(slots.spec('workbench')).toEqual({ kind: 'single', scope: 'root' })
+    // The jobs panel is session-scoped like details: it mounts under a Session only.
+    expect(slots.spec('jobs')).toEqual({ kind: 'single', scope: 'session' })
     expect(slots.spec('shell.overlay')).toEqual({ kind: 'list', scope: 'root' })
     expect(slots.spec('shell.backdrop')).toEqual({ kind: 'list', scope: 'root' })
   })

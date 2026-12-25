@@ -1,6 +1,8 @@
-- list "Background jobs":
-  - listitem:
-    - text: bash sleep 45 running {{duration}}
-    - button "Show output":
-      - img
-    - button "Stop"
+- dialog "Background jobs":
+  - text: Background jobs
+  - button "Pin panel":
+    - img
+  - list "Background job list":
+    - listitem:
+      - button "sleep 45 {{duration}}"
+      - button "Stop"

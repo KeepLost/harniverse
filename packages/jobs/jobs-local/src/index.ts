@@ -9,14 +9,20 @@
  * @module @deepseek-ai/dsh-jobs-local
  */
 
+import { randomBytes } from 'node:crypto'
+import { open, rm } from 'node:fs/promises'
+import type { FileHandle } from 'node:fs/promises'
+import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { resolveRunTempDir } from '@deepseek-ai/dsh-home-paths'
 import { AnonymousEntries, ScopedLayers, scopeOf } from '@deepseek-ai/dsh-scope'
 import type { ScopeLayer } from '@deepseek-ai/dsh-scope'
 import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import type { SessionActivity } from '@deepseek-ai/dsh-workspace'
 import { JobRegistry, JobId } from '@deepseek-ai/dsh-jobs'
+import type { JobHooks } from '@deepseek-ai/dsh-jobs'
 
 declare module '@deepseek-ai/dsh-workspace' {
   interface SessionActivityKindMap {
@@ -25,9 +31,11 @@ declare module '@deepseek-ai/dsh-workspace' {
   }
 }
 import type {
-  JobDoneListener, JobFollow, JobId as _JobId, JobKillOptions, JobKind, JobOutcome, JobRead,
-  JobSnapshot, JobStart, JobStatus, JobsChangedListener,
+  JobDoneListener, JobExtraction, JobFollow, JobId as _JobId, JobKillOptions, JobKind, JobOutcome, JobOutputPage,
+  JobOutputPageRequest, JobOutputStream, JobOutputStreams, JobRead, JobSnapshot, JobStart, JobStatus,
+  JobsChangedListener,
 } from '@deepseek-ai/dsh-jobs'
+import { TerminalReplayNormalizer } from './normalize.ts'
 
 /** Timeout code that distinguishes a bounded wait from caller cancellation. */
 export const TASK_WAIT_TIMEOUT = 'TASK_WAIT_TIMEOUT'
@@ -38,11 +46,30 @@ const DEFAULT_MAX_CONCURRENT_TASKS_PER_OWNER = 10
 /** Default byte capacity of one job's non-consuming follow ring. */
 export const DEFAULT_FOLLOW_RING_BYTES = 256 * 1024
 
+/** Most tap chunks one read or follow pumps, so a tap that never runs dry cannot spin. */
+const TAP_PUMP_CHUNKS = 128
+
+/** Largest page a paged read or an extraction requests from a producer stream. */
+const MAX_OUTPUT_PAGE_BYTES = 256 * 1024
+
+/** Most settled foreground records one exact owner retains. */
+const MAX_SETTLED_FOREGROUND_PER_OWNER = 50
+
+/** Opening words shared by the registry's loss notice and a producer's own one. */
+const OUTPUT_LOSS_NOTICE_PREFIX = '[some output was dropped from memory'
+
+/** Line the registry appends when a model read lost output to the ring's capacity. */
+const RING_LOSS_NOTICE = `${OUTPUT_LOSS_NOTICE_PREFIX}; the complete output can be extracted to a file with job_output (extract: true)]`
+
+/** File name prefix of an extraction in the run temp directory. */
+const EXTRACTION_FILE_PREFIX = 'dsh-job-output-'
+
 /**
- * A bounded, non-consuming byte window over one job's output. Producers keep
- * their single consuming cursor; the ring retains the most recent
- * {@link capacity} bytes so any number of followers can read at their own
- * offsets. Byte-based (not chunk-based) so offsets stay meaningful across
+ * A bounded, non-consuming window over one job's output. The registry feeds
+ * it from a producer's `tapOutput` pump — from the model's reads only when
+ * the producer has no tap — and retains the most recent {@link capacity}
+ * units, so the model and any number of followers read at their own offsets.
+ * Offsets count JS string units, not UTF-8 bytes, and stay meaningful across
  * drops.
  */
 class OutputRing {
@@ -122,16 +149,31 @@ interface TrackedTask {
   outputLimitBytes: number | undefined
   /** Exact lifecycle owner; session-id authorization is derived from it. */
   owner: Agent | undefined
+  /** True while the job is a foreground command's record: cap-exempt, unannounced, trimmed by its own cap. */
+  foreground: boolean
+  toolCall: { callId: string } | undefined
+  cwd: string | undefined
   cancel: (reason?: string) => void
-  readOutput: (() => string) | undefined
-  /** Non-consuming retained window fed from the consuming producer reads. */
+  /**
+   * The producer's hooks. The output members are read at every use rather
+   * than bound at registration, because a producer whose process starts
+   * asynchronously exposes its tap and streams only once it published them.
+   */
+  hooks: JobHooks
+  /** Retained window of the job's output, in string units. */
   ring: OutputRing
+  /** The model's own read offset into {@link ring}, advanced only by its reads. */
+  modelCursor: number
   status: JobStatus
   detail: string | undefined
   output: string | undefined
   startedAt: number
   finishedAt: number | undefined
   reported: boolean
+  /** Process exit code recorded at settlement, when the producer's work ended by exiting. */
+  exitCode: number | null | undefined
+  /** Signal name recorded at settlement, when one ended the producer's work. */
+  signal: string | null | undefined
   /** Resolves once the terminal snapshot is recorded and listeners notified. */
   settled: Promise<void>
   /** Resolver for {@link settled}, called by the first effective settlement. */
@@ -145,6 +187,91 @@ interface TrackedTask {
 /** True for the three terminal {@link JobStatus} values. */
 function isTerminal(status: JobStatus): boolean {
   return status === 'completed' || status === 'killed' || status === 'failed'
+}
+
+/**
+ * Append the registry's loss notice to a model read whose cursor slid before
+ * the ring's retained window. A window that already carries a producer's own
+ * loss notice is not told twice.
+ */
+function withRingLossNotice(window: string): string {
+  if (window.includes(OUTPUT_LOSS_NOTICE_PREFIX)) return window
+  return `${window}${window.endsWith('\n') ? '' : '\n'}${RING_LOSS_NOTICE}`
+}
+
+/**
+ * The paged stream `stream` of one job's complete output.
+ * @param id - the job, named by the failure.
+ * @param streams - the producer's complete-output streams, when it exposes any.
+ * @param stream - the stream to page.
+ * @returns the stream.
+ * @throws when the job exposes no such stream.
+ */
+function pagedStream(id: JobId, streams: JobOutputStreams | undefined, stream: 'stdout' | 'stderr'): JobOutputStream {
+  const found = streams?.[stream]
+  if (found === undefined) throw new Error(`job ${id} exposes no paged ${stream} output`)
+  return found
+}
+
+/** UTF-8 byte length and newline count of one extracted file. */
+interface WrittenTally {
+  bytes: number
+  lines: number
+}
+
+/**
+ * Write one job's complete output to an already open file through
+ * terminal-replay normalization: successive pages of stdout, then — when
+ * stderr holds any bytes — a `[stderr]` line and the pages of stderr.
+ * @param handle - the open target file.
+ * @param id - the job, named by the failure for an unrecoverable page.
+ * @param stdout - the job's complete stdout stream.
+ * @param stderr - the job's complete stderr stream, when it exposes one.
+ * @param signal - aborts between pages; an aborted extraction rejects with the abort reason.
+ * @returns the bytes and newlines written.
+ * @throws when a page is no longer recoverable or a write fails.
+ */
+async function writeOutput(
+  handle: FileHandle,
+  id: JobId,
+  stdout: JobOutputStream,
+  stderr: JobOutputStream | undefined,
+  signal: AbortSignal | undefined,
+): Promise<WrittenTally> {
+  const tally = { bytes: 0, lines: 0, last: '' }
+  const emit = async (text: string): Promise<void> => {
+    if (text.length === 0) return
+    const data = Buffer.from(text, 'utf8')
+    let written = 0
+    // A single write may be short; the remainder is retried rather than lost.
+    while (written < data.length) {
+      const result = await handle.write(data, written, data.length - written)
+      written += result.bytesWritten
+    }
+    tally.bytes += data.length
+    tally.lines += text.split('\n').length - 1
+    tally.last = text.charAt(text.length - 1)
+  }
+  const copy = async (stream: JobOutputStream): Promise<void> => {
+    const normalizer = new TerminalReplayNormalizer()
+    let offsetBytes = 0
+    for (;;) {
+      const page = await stream.readPage(offsetBytes, MAX_OUTPUT_PAGE_BYTES)
+      signal?.throwIfAborted()
+      if (page === null) throw new Error(`output before byte ${offsetBytes} of job ${id} is no longer available`)
+      if (page.text.length === 0) break
+      await emit(normalizer.push(page.text))
+      if (page.nextOffsetBytes >= page.totalBytes) break
+      offsetBytes = page.nextOffsetBytes
+    }
+    await emit(normalizer.finish())
+  }
+  await copy(stdout)
+  if (stderr !== undefined && stderr.totalBytes() > 0) {
+    await emit(`${tally.bytes > 0 && tally.last !== '\n' ? '\n' : ''}[stderr]\n`)
+    await copy(stderr)
+  }
+  return { bytes: tally.bytes, lines: tally.lines }
 }
 
 /**
@@ -206,6 +333,8 @@ export class LocalJobRegistry extends JobRegistry {
   private ownerCleanups = new Map<Agent, () => Promise<void> | void>()
   /** Service context used by detached settlement continuations and teardown. */
   private readonly selfCtx: Context
+  /** Run temp directory that extractions write into, resolved on the first extraction. */
+  private runTempDir: string | undefined
 
   constructor(ctx: Context, config: Config) {
     super(ctx)
@@ -258,8 +387,8 @@ export class LocalJobRegistry extends JobRegistry {
     }
     if (spec.owner !== undefined) this.ensureOwnerCleanup(spec.owner)
 
-    const active = this.activeTaskCount(spec.owner)
-    if (active >= this.maxConcurrentJobsPerOwner) {
+    // A foreground record never occupies its owner's bucket.
+    if (spec.foreground !== true && this.activeTaskCount(spec.owner) >= this.maxConcurrentJobsPerOwner) {
       throw new Error(
         `background job limit reached for this owner (limit: ${this.maxConcurrentJobsPerOwner}); use job_kill to stop an unneeded job, wait for it to finish, then retry`,
       )
@@ -278,15 +407,21 @@ export class LocalJobRegistry extends JobRegistry {
       label: spec.label,
       outputLimitBytes: spec.outputLimitBytes,
       owner: spec.owner,
+      foreground: spec.foreground === true,
+      toolCall: spec.toolCall === undefined ? undefined : { callId: spec.toolCall.callId },
+      cwd: spec.cwd,
       cancel: hooks.cancel.bind(hooks),
-      readOutput: hooks.readOutput?.bind(hooks),
+      hooks,
       ring: new OutputRing(this.followRingBytes),
+      modelCursor: 0,
       status: 'running',
       detail: undefined,
       output: undefined,
       startedAt: Date.now(),
       finishedAt: undefined,
       reported: false,
+      exitCode: undefined,
+      signal: undefined,
       settled,
       markSettled,
       waiters: 0,
@@ -325,14 +460,24 @@ export class LocalJobRegistry extends JobRegistry {
     const job = this.expect(id)
     this.assertAccess(job, caller)
     let text: string
-    if (job.readOutput !== undefined) {
-      text = job.readOutput()
+    let emittedChars: number | undefined
+    const tap = job.hooks.tapOutput?.bind(job.hooks)
+    if (tap !== undefined && this.pump(job, tap)) {
+      // The tap producer's output reaches the model from the ring at its own
+      // cursor, so a viewer's follow never takes a delta away from it.
+      const window = job.ring.slice(job.modelCursor)
+      job.modelCursor = window.nextOffsetBytes
+      text = window.truncated ? withRingLossNotice(window.text) : window.text
+      emittedChars = job.ring.totalBytes
+    } else if (job.hooks.readOutput !== undefined) {
+      text = job.hooks.readOutput()
       job.ring.append(text)
+      emittedChars = job.ring.totalBytes
     } else {
       text = isTerminal(job.status) ? job.output ?? '' : ''
     }
     if (isTerminal(job.status)) job.reported = true
-    return { text, snapshot: this.snapshot(job) }
+    return { text, snapshot: this.snapshot(job), ...emittedChars !== undefined ? { emittedChars } : {} }
   }
 
   follow(id: JobId, offsetBytes = 0, caller?: Agent): JobFollow {
@@ -341,7 +486,8 @@ export class LocalJobRegistry extends JobRegistry {
     if (!Number.isSafeInteger(offsetBytes) || offsetBytes < 0) {
       throw new Error(`invalid follow offset: expected a non-negative safe integer, got ${JSON.stringify(offsetBytes)}`)
     }
-    this.drainRing(job)
+    const tap = job.hooks.tapOutput?.bind(job.hooks)
+    if (tap !== undefined) this.pump(job, tap)
     const window = job.ring.slice(offsetBytes)
     return {
       text: window.text,
@@ -446,6 +592,59 @@ export class LocalJobRegistry extends JobRegistry {
     )
   }
 
+  promote(id: JobId, caller?: Agent): void {
+    const job = this.expect(id)
+    this.assertAccess(job, caller)
+    // Idempotent: an ordinary record — promoted or never foreground — changes nothing.
+    if (!job.foreground) return
+    job.foreground = false
+    this.notifyChanged(job.owner)
+  }
+
+  async readOutputPage(id: JobId, caller: Agent | undefined, request: JobOutputPageRequest): Promise<JobOutputPage> {
+    const job = this.expect(id)
+    this.assertAccess(job, caller)
+    const { offsetBytes, maxBytes } = request
+    // The request may arrive from the wire, so each field is checked as unknown input.
+    const stream: unknown = request.stream
+    if (stream !== 'stdout' && stream !== 'stderr') {
+      throw new Error(`invalid output stream: expected 'stdout' or 'stderr', got ${JSON.stringify(stream)}`)
+    }
+    if (!Number.isSafeInteger(offsetBytes) || offsetBytes < 0) {
+      throw new Error(`invalid output offset: expected a non-negative safe integer, got ${JSON.stringify(offsetBytes)}`)
+    }
+    if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
+      throw new Error(`invalid output page size: expected a positive safe integer, got ${JSON.stringify(maxBytes)}`)
+    }
+    const page = await pagedStream(job.id, job.hooks.outputStreams?.(), stream)
+      .readPage(offsetBytes, Math.min(maxBytes, MAX_OUTPUT_PAGE_BYTES))
+    if (page === null) throw new Error(`output before byte ${offsetBytes} of job ${id} is no longer available`)
+    return page
+  }
+
+  async extractOutput(id: JobId, caller: Agent | undefined, signal?: AbortSignal): Promise<JobExtraction> {
+    const job = this.expect(id)
+    this.assertAccess(job, caller)
+    const streams = job.hooks.outputStreams?.()
+    const stdout = pagedStream(id, streams, 'stdout')
+    signal?.throwIfAborted()
+    this.runTempDir ??= resolveRunTempDir()
+    const path = join(this.runTempDir, `${EXTRACTION_FILE_PREFIX}${randomBytes(8).toString('hex')}.txt`)
+    const handle = await open(path, 'wx', 0o600)
+    try {
+      try {
+        const written = await writeOutput(handle, id, stdout, streams?.stderr, signal)
+        return { path, ...written }
+      } finally {
+        await handle.close()
+      }
+    } catch (error) {
+      // An aborted, failed, or unrecoverable extraction leaves no partial file behind.
+      await rm(path, { force: true })
+      throw error
+    }
+  }
+
   /**
    * Whether an attached job controller can collect and stop work owned by
    * `owner`. The global layer holds every controller attached from an unscoped
@@ -460,11 +659,11 @@ export class LocalJobRegistry extends JobRegistry {
       .some(layer => !layer.controllers.isEmpty())
   }
 
-  /** Count authoritative active records for one exact owner or the shared unowned bucket. */
+  /** Count authoritative active records, foreground ones excluded, for one exact owner or the shared unowned bucket. */
   private activeTaskCount(owner: Agent | undefined): number {
     let count = 0
     for (const job of this.store.values()) {
-      if (job.owner === owner && (job.status === 'running' || job.status === 'stopping')) count += 1
+      if (!job.foreground && job.owner === owner && (job.status === 'running' || job.status === 'stopping')) count += 1
     }
     return count
   }
@@ -501,26 +700,26 @@ export class LocalJobRegistry extends JobRegistry {
     }
   }
 
-  /** Project a fresh read-only snapshot from the mutable record. */
   /**
-   * Pump the producer's consuming cursor into the ring without consuming the
-   * model's: {@link read} keeps its one-delta-per-call contract, and only
-   * {@link follow} pulls whatever accumulated since the last pump. Breaks on
-   * an empty or repeated delta so constant test stubs cannot spin.
+   * Feed the retained ring from a producer's non-consuming tap until the tap
+   * runs dry, without touching any consuming cursor. One pump is bounded so a
+   * tap that never runs dry cannot spin; the next read or follow pumps again.
+   * A producer without a tap is left alone: its ring receives only what the
+   * model reads.
+   * @returns whether the tap offered a cursor; false means the producer has
+   *   none (yet, or at all) and nothing was pumped.
    */
-  private drainRing(job: TrackedTask): void {
-    if (job.readOutput === undefined) return
-    let delta = job.readOutput()
-    let guard = 0
-    while (delta.length > 0 && guard < 128) {
+  private pump(job: TrackedTask, tap: () => string | undefined): boolean {
+    for (let pumped = 0; pumped < TAP_PUMP_CHUNKS; pumped += 1) {
+      const delta = tap()
+      if (delta === undefined) return pumped > 0
+      if (delta.length === 0) return true
       job.ring.append(delta)
-      guard += 1
-      const next = job.readOutput()
-      if (next.length === 0 || next === delta) break
-      delta = next
     }
+    return true
   }
 
+  /** Project a fresh read-only snapshot from the mutable record. */
   private snapshot(job: TrackedTask): JobSnapshot {
     const ownerSession = job.owner?.id
     return {
@@ -534,6 +733,11 @@ export class LocalJobRegistry extends JobRegistry {
       startedAt: job.startedAt,
       ...job.finishedAt !== undefined ? { finishedAt: job.finishedAt } : {},
       reported: job.reported,
+      ...job.foreground ? { foreground: true as const } : {},
+      ...job.toolCall !== undefined ? { toolCall: { callId: job.toolCall.callId } } : {},
+      ...job.cwd !== undefined ? { cwd: job.cwd } : {},
+      ...job.exitCode !== undefined ? { exitCode: job.exitCode } : {},
+      ...job.signal !== undefined ? { signal: job.signal } : {},
     }
   }
 
@@ -567,18 +771,40 @@ export class LocalJobRegistry extends JobRegistry {
   }
 
   /**
+   * Keep at most {@link MAX_SETTLED_FOREGROUND_PER_OWNER} settled foreground
+   * records for one exact owner, the shared unowned bucket counting as one
+   * owner. The oldest by `finishedAt`, then `startedAt`, is removed first. A
+   * live foreground record and any promoted or ordinary record never count.
+   * The caller's own change notification publishes the removal.
+   */
+  private trimSettledForeground(owner: Agent | undefined): void {
+    const settled = [...this.store.values()].filter(
+      (job): job is TrackedTask & { finishedAt: number } =>
+        job.foreground && job.owner === owner && job.finishedAt !== undefined,
+    )
+    const excess = settled.length - MAX_SETTLED_FOREGROUND_PER_OWNER
+    if (excess <= 0) return
+    settled.sort((left, right) => left.finishedAt - right.finishedAt || left.startedAt - right.startedAt)
+    for (const job of settled.slice(0, excess)) this.store.delete(job.id)
+  }
+
+  /**
    * Record the first terminal outcome, release waiters, then announce
    * completion. First-wins preserves a teardown force-failure against late
    * producer settlement. Pending waits mark the job reported before listeners
    * run. Completion is announced last because a reporter may open a model turn
    * synchronously: every other observer of this settlement must already have
-   * seen the committed record.
+   * seen the committed record. A foreground record is never announced: its
+   * settlement is observed, its retention cap is applied under the same
+   * change notification, and no completion listener runs for it.
    */
   private settle(job: TrackedTask, outcome: JobOutcome): void {
     if (isTerminal(job.status)) return
     job.status = outcome.status
     job.detail = outcome.detail
     job.output = outcome.output
+    job.exitCode = outcome.exitCode
+    job.signal = outcome.signal
     job.finishedAt = Date.now()
     if (job.waiters > 0) job.reported = true
     const snapshot = this.snapshot(job)
@@ -586,8 +812,10 @@ export class LocalJobRegistry extends JobRegistry {
     job.waitResolvers.clear()
     for (const resolveWait of waitResolvers) resolveWait()
     job.markSettled()
+    const foreground = job.foreground
+    if (foreground) this.trimSettledForeground(job.owner)
     this.notifyChanged(job.owner)
-    if (this.listenersClosed) return
+    if (foreground || this.listenersClosed) return
     for (const listener of this.listenersFor(job.owner)) {
       try {
         const returned = listener(snapshot, job.owner)

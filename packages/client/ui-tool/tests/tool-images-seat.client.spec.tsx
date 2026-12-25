@@ -16,7 +16,7 @@ import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import { zh } from '../src/client/locales.ts'
-import { apply } from '../src/client/apply.ts'
+import { apply, inject } from '../src/client/apply.ts'
 import { ToolDetails } from '../src/client/tool/ToolDetails.tsx'
 import { ToolImagesDefault } from '../src/client/tool/ToolImagesDefault.tsx'
 import { useTextMask } from './tool-details-render.client.tsx'
@@ -87,9 +87,11 @@ describe('registry wiring', () => {
       },
     } as never, () => null)
     ctx.provide('locale', new LocaleRuntime(ctx))
-    // ui-tool reads the conversation's text mask through its declared inject.
+    // ui-tool reads the conversation's text mask and the connection's job and
+    // artifact faces through its declared inject.
     ctx.provide('conversation', { sentUserText: { mask: { subscribe: () => () => {}, getSnapshot: () => (text: string) => text } } } as never)
-    const fiber = ctx.plugin({ inject: ['slots', 'locale', 'conversation'], apply })
+    ctx.provide('connection', { api: { jobs: {}, artifacts: {} }, isLoopback: false } as never)
+    const fiber = ctx.plugin({ inject: [...inject], apply })
     await fiber.await()
     return { slots, fiber }
   }

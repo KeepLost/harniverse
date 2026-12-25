@@ -85,6 +85,13 @@ interface ShellExecRequest {
    * the model was told about is the shell that runs.
    */
   shellPath?: string | undefined
+  /**
+   * Observer called once with the live process handle right after the spawn,
+   * before {@link ShellExecutor.run} awaits it, so a caller can follow output,
+   * page the complete streams, or stop a foreground command while it runs. An
+   * executor that cannot expose its live process never calls it.
+   */
+  onProcess?: ((process: ShellProcess) => void) | undefined
 }
 ```
 
@@ -124,6 +131,8 @@ interface ShellExecSpec {
   correlation?: SubprocessCorrelation | undefined
   /** Resource bounds carried verbatim from {@link ShellExecRequest.limits}. */
   limits?: SubprocessLimits | undefined
+  /** Live-process observer carried verbatim from {@link ShellExecRequest.onProcess}. */
+  onProcess?: ((process: ShellProcess) => void) | undefined
 }
 ```
 
@@ -226,6 +235,17 @@ interface ShellProcess {
    * (no-op); idempotent.
    */
   kill(): boolean
+  /**
+   * Non-consuming pump over the output {@link readOutput} walks: the output
+   * produced since this pump's own previous call, never touching the model's
+   * cursor. Absent on a handle that offers no second cursor.
+   */
+  tapOutput?(): ShellProcessRead
+  /**
+   * The complete-output streams for paged reads (spill files plus the
+   * in-memory tail). Undefined while the executor exposes no paged stream.
+   */
+  outputStreams?(): ShellOutputStreams | undefined
 }
 ```
 
@@ -238,10 +258,42 @@ interface ShellProcessRead {
   delta: string
   /** True when truncation dropped unread bytes the delta cannot include. */
   lossy: boolean
-  /** Full stdout spill file, when stdout truncation occurred and a safe path is available. */
+  /** First stdout spill file, when stdout truncation occurred and a safe path is available. */
   stdoutSpillPath?: string
-  /** Full stderr spill file, when stderr truncation occurred and a safe path is available. */
+  /** First stderr spill file, when stderr truncation occurred and a safe path is available. */
   stderrSpillPath?: string
+  /** Every stdout spill file in byte order, when stdout truncation produced any. */
+  stdoutSpillPaths?: readonly string[]
+  /** Every stderr spill file in byte order, when stderr truncation produced any. */
+  stderrSpillPaths?: readonly string[]
+}
+```
+
+`outputStreams()` 整体暴露每一条已收集的 stream，因此查看方可以对完整输出分页读取，而不会触碰消费游标：
+
+```ts type-equiv
+/** Page-wise access to one complete output stream of a process. */
+interface ShellOutputStream {
+  /** Byte length of the complete stream so far. */
+  totalBytes(): number
+  /**
+   * Read one decoded page of the complete stream.
+   * @param offsetBytes - whole-stream offset to start from.
+   * @param maxBytes - page byte budget.
+   * @returns the page, or null when the offset is no longer recoverable.
+   */
+  readPage(offsetBytes: number, maxBytes: number): Promise<SubprocessOutputPage | null>
+}
+```
+
+```ts type-equiv
+/**
+ * The complete-output streams of one process; a stream is present only when
+ * the executor collected it and the subprocess provider pages it.
+ */
+interface ShellOutputStreams {
+  stdout?: ShellOutputStream
+  stderr?: ShellOutputStream
 }
 ```
 
@@ -378,7 +430,7 @@ abstract run(spec: ShellExecSpec): Promise<ShellRunResult>
 abstract start(spec: ShellExecSpec): ShellProcess | Promise<ShellProcess>
 ```
 
-Source: [`packages/shell/shell/src/index.ts:99`](../../packages/shell/shell/src/index.ts)
+Source: [`packages/shell/shell/src/index.ts:101`](../../packages/shell/shell/src/index.ts)
 
 <a id="ctxshellenv--shellenvregistry"></a>
 

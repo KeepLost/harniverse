@@ -54,10 +54,22 @@ interface JobStart {
    * partially started resources.
    */
   run(): JobHooks
+  /**
+   * True for the record of a FOREGROUND command: a viewer follows it while
+   * the tool call runs. It never counts against the active-job cap, is never
+   * announced while it stays foreground, stays out of `job_list`, and is
+   * retained after settlement so its complete output stays readable.
+   * {@link JobRegistry.promote} turns it into an ordinary background job.
+   */
+  foreground?: true
+  /** The tool call that started the job, so a viewer can link its card to it. */
+  toolCall?: { callId: string }
+  /** Working directory the job runs in. */
+  cwd?: string
 }
 ```
 
-`JobHooks.done` resolves after the producer releases its resources, not merely when work finishes. Optional `readOutput` distinguishes consuming stream jobs from final-output-only jobs.
+`JobHooks.done` resolves after the producer releases its resources, not merely when work finishes. Optional `readOutput` distinguishes consuming stream jobs from final-output-only jobs. Optional `tapOutput` is a second, non-consuming cursor: the registry feeds its retained ring from it, so a viewer's `follow` never takes output away from the model's `read` cursor. Optional `outputStreams` exposes the complete output for paged reads and extraction.
 
 ```ts type-equiv
 /** Hooks through which the runtime controls and observes producer work. */
@@ -80,6 +92,21 @@ interface JobHooks {
    * job has one consuming cursor.
    */
   readOutput?(): string
+  /**
+   * Non-consuming pump: output produced since this pump's own previous call,
+   * never touching the {@link readOutput} cursor. The registry feeds its
+   * retained ring from it, so a viewer following the job never takes output
+   * away from the model. Absent on a producer without a second cursor; a
+   * producer whose handle publishes asynchronously returns `undefined` until
+   * it has one — or for good when the handle never offers one — and the
+   * registry then falls back to the consuming {@link readOutput}.
+   */
+  tapOutput?(): string | undefined
+  /**
+   * The complete-output streams for paged reads and extraction. Undefined
+   * while the producer exposes none (a final-output-only job).
+   */
+  outputStreams?(): JobOutputStreams | undefined
 }
 ```
 
@@ -92,6 +119,73 @@ interface JobOutcome {
   detail?: string
   /** Final output for jobs without `readOutput`; stream jobs leave it unset. */
   output?: string
+  /** Process exit code, when the producer's work ended by exiting. */
+  exitCode?: number | null
+  /** Signal name that ended the producer's work, when one did. */
+  signal?: string | null
+}
+```
+
+## Complete output
+
+A producer that collects its complete output exposes it through `JobHooks.outputStreams`. The retained ring that `follow` reads is bounded and non-consuming; the streams are the whole record, so a viewer pages them from the start and the model can extract them to a file that outlives the ring.
+
+```ts type-equiv
+/** One decoded page of a job's complete output stream. */
+interface JobOutputPage {
+  /** The page's text; empty at or past the end of the stream. */
+  text: string
+  /** Whole-stream byte offset just past the page. */
+  nextOffsetBytes: number
+  /** Byte length of the complete stream at read time. */
+  totalBytes: number
+}
+```
+
+```ts type-equiv
+/** Page-wise access to one complete output stream of a job. */
+interface JobOutputStream {
+  /** Byte length of the complete stream so far. */
+  totalBytes(): number
+  /**
+   * Read one decoded page.
+   * @param offsetBytes - whole-stream offset to start from.
+   * @param maxBytes - page byte budget.
+   * @returns the page, or null when the offset is no longer recoverable.
+   */
+  readPage(offsetBytes: number, maxBytes: number): Promise<JobOutputPage | null>
+}
+```
+
+```ts type-equiv
+/** A job's complete-output streams; a stream is present only when the producer collected it. */
+interface JobOutputStreams {
+  stdout?: JobOutputStream
+  stderr?: JobOutputStream
+}
+```
+
+```ts type-equiv
+/** One page request against a job's complete output. */
+interface JobOutputPageRequest {
+  /** Which stream to page. */
+  stream: 'stdout' | 'stderr'
+  /** Whole-stream byte offset to start from. */
+  offsetBytes: number
+  /** Page byte budget. */
+  maxBytes: number
+}
+```
+
+```ts type-equiv
+/** The text file an extraction wrote. */
+interface JobExtraction {
+  /** Absolute path of the extracted text file. */
+  path: string
+  /** Byte length of the file. */
+  bytes: number
+  /** Number of lines in the file. */
+  lines: number
 }
 ```
 
@@ -135,6 +229,16 @@ interface JobSnapshot {
    * otherwise spend a model request per teardown layer.
    */
   reported: boolean
+  /** True while the job is a foreground command's record (see {@link JobStart.foreground}). */
+  foreground?: true
+  /** The tool call that started the job. */
+  toolCall?: { callId: string }
+  /** Working directory the job runs in. */
+  cwd?: string
+  /** Process exit code recorded at settlement, when the producer's work ended by exiting. */
+  exitCode?: number | null
+  /** Signal name recorded at settlement, when one ended the producer's work. */
+  signal?: string | null
 }
 ```
 
@@ -149,12 +253,14 @@ interface JobRead {
   text: string
   /** The job's state at read time. */
   snapshot: JobSnapshot
+  /** Output the job has produced so far, in ring units, including what the ring no longer retains; absent for a final-output-only job. */
+  emittedChars?: number
 }
 ```
 
 ## Service behavior
 
-The abstract [`JobRegistry`](../../packages/jobs/jobs/src/index.ts) Service Definition specifies atomic `start`, caller-scoped `get` and `list`, `read`, `kill`, bounded `wait`, failure-isolated `onJobDone` and `onJobsChanged` listeners, and when `attachController` becomes available; [`LocalJobRegistry`](../../packages/jobs/jobs-local/src/index.ts) is the process-local Service Provider. Authorization compares owner sessions; owner cleanup and admission use the exact registered `Agent` instance. The local provider's positive-safe-integer `maxConcurrentJobsPerOwner` config defaults to `10` and counts `running` plus `stopping` records per exact owner, with one shared bucket for unowned jobs; terminal producer settlement releases capacity. See [`dsh-jobs`](../../packages/jobs/jobs/README.md) for the Service Definition contract, [`dsh-jobs-local`](../../packages/jobs/jobs-local/README.md) for the registry lifecycle and admission policy, and [`dsh-tool-jobs`](../../packages/jobs/tool-jobs/README.md) for the model-facing Consumer.
+The abstract [`JobRegistry`](../../packages/jobs/jobs/src/index.ts) Service Definition specifies atomic `start`, caller-scoped `get` and `list`, `read`, non-consuming `follow`, `kill`, bounded `wait`, failure-isolated `onJobDone` and `onJobsChanged` listeners, and when `attachController` becomes available. Three operations serve the complete output and the foreground lifecycle: `promote` turns a foreground record into an ordinary background job under the same id, `readOutputPage` reads one page of a complete output stream without touching any read cursor, and `extractOutput` writes the complete output through terminal-replay normalization to one private text file in the run temp directory. [`LocalJobRegistry`](../../packages/jobs/jobs-local/src/index.ts) is the process-local Service Provider. Authorization compares owner sessions; owner cleanup and admission use the exact registered `Agent` instance. The local provider's positive-safe-integer `maxConcurrentJobsPerOwner` config defaults to `10` and counts `running` plus `stopping` records per exact owner, with one shared bucket for unowned jobs; terminal producer settlement releases capacity. See [`dsh-jobs`](../../packages/jobs/jobs/README.md) for the Service Definition contract, [`dsh-jobs-local`](../../packages/jobs/jobs-local/README.md) for the registry lifecycle and admission policy, and [`dsh-tool-jobs`](../../packages/jobs/tool-jobs/README.md) for the model-facing Consumer.
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -175,6 +281,8 @@ Implementations must honor these semantics:
 - Registrations outlive producer and controller fibers. Owner and service disposal cancel live work and await compliant producers; a throwing teardown cancel force-fails only the record. Teardown cancellation also marks the record reported, because a record its owner is being destroyed for has no reader left.
 - Owned-job access is fenced by the owner's session id. Ids are predictable, so authorization — not secrecy — is the boundary.
 - Settlement is first-wins: one terminal record, released waiters, and one round of contained listener notification, even against a late producer outcome. Completion is announced last, after the record is committed and every other observer of the settlement has seen it, because a reporter may open a model turn synchronously.
+- Output has one consuming cursor per producer. A producer with a JobHooks.tapOutput pump feeds the retained ring from that tap, so read serves the model at its own ring cursor and a viewer's follow never takes output away from it; a producer without a tap is never pumped for a viewer, and its ring holds only what the model has read. Ring offsets are string units, whatever their wire names say.
+- A JobStart.foreground start is exempt from any active-job cap, is not announced while it stays foreground, and is retained after settlement under a bounded per-owner cap; promote restores the ordinary semantics under the same id.
 - start refuses work while no attached job controller serves the spec's owner, so a producer cannot start work that owner cannot collect or stop. One registry serves every composition in the process, so this question — and completion-listener delivery — is owner-relative rather than process-wide: registrations made from an unscoped context serve every owner, and registrations made under an agent composition's scope serve exactly the agents composed under it.
 
 ```ts cordis-catalog
@@ -208,16 +316,25 @@ abstract get(id: JobId, caller?: Agent): JobSnapshot
 
 /**
  * Read the next stream delta, or the idempotent final output after settlement.
- * A terminal read marks the job reported. Throws for an unknown or foreign
- * job.
+ * A producer with a {@link JobHooks.tapOutput} pump serves the delta from
+ * the retained ring at the model's own cursor, so a viewer's
+ * {@link follow} never takes output away from the model. When that cursor
+ * slid before the ring's retained window, the delta is the retained text
+ * followed on its own line by the notice `[some output was dropped from
+ * memory; the complete output can be extracted to a file with job_output
+ * (extract: true)]`, unless the text already carries a producer's loss
+ * notice. A terminal read marks the job reported. Throws for an unknown or
+ * foreign job.
  * @param id - job to read.
  * @param caller - reading agent checked against the owner.
- * @returns output text and the post-read snapshot.
+ * @returns output text, the post-read snapshot, and for a stream job the output produced so far.
  */
 abstract read(id: JobId, caller?: Agent): JobRead
 
 /**
- * Non-consumingly read one job's retained output ring. Never marks the job
+ * Non-consumingly read one job's retained output ring. A tap producer's
+ * ring is pumped first; a producer without a tap is never pumped here, so
+ * the ring holds only what the model has read. Never marks the job
  * reported and never disturbs the model's consuming {@link read} cursor;
  * ideal for a human live viewer. Throws for an unknown or foreign job.
  * @param id - job to follow.
@@ -263,11 +380,11 @@ abstract wait(id: JobId, timeoutMs: number, caller?: Agent, signal?: AbortSignal
 abstract onJobDone(listener: JobDoneListener): () => void
 
 /**
-/**
  * Register an effect-scoped observer of visible-set changes. It fires after
  * every commit that changes what {@link list} returns for that owner —
  * registration, every stopping transition (including the one teardown
- * performs before it awaits a slow producer), settlement, owner-disposal
+ * performs before it awaits a slow producer), settlement, promotion, the
+ * retention removal of a settled foreground record, owner-disposal
  * removal, and the emptying that service disposal commits — so an observer
  * re-reads rather than accumulating deltas.
  *
@@ -294,9 +411,46 @@ abstract onJobsChanged(listener: JobsChangedListener): () => void
  * @returns disposer that detaches this controller.
  */
 abstract attachController(name: string): () => void
+
+/**
+ * Turn a foreground job into an ordinary background job under the same id:
+ * from then on it counts against the active-job cap, announces its
+ * completion when it settles, and is no longer subject to foreground
+ * retention. Idempotent. Throws for an unknown or foreign job.
+ * @param id - the foreground job to promote.
+ * @param caller - requesting agent checked against the owner.
+ */
+abstract promote(id: JobId, caller?: Agent): void
+
+/**
+ * Read one page of a job's COMPLETE output stream — what the producer
+ * spilled plus what it still holds — without touching any read cursor or
+ * notice state. Throws for an unknown or foreign job, a job without paged
+ * output, an invalid request, or an offset that is no longer recoverable.
+ * @param id - job to page.
+ * @param caller - reading agent checked against the owner.
+ * @param request - stream, offset, and byte budget.
+ * @returns the decoded page.
+ */
+abstract readOutputPage(id: JobId, caller: Agent | undefined, request: JobOutputPageRequest): Promise<JobOutputPage>
+
+/**
+ * Write the job's COMPLETE output so far — stdout, then stderr behind a
+ * `[stderr]` line when it holds bytes — through terminal-replay
+ * normalization (a carriage-return redraw keeps only its final frame, ANSI
+ * escape sequences are dropped, backspaces are resolved) to one private
+ * text file in the run temp directory. Leaves every read cursor untouched,
+ * so it works on a running job and may repeat. Throws for an unknown or
+ * foreign job, a job without paged stdout, or a failed write.
+ * @param id - job to extract.
+ * @param caller - requesting agent checked against the owner.
+ * @param signal - aborts the extraction and removes the partial file.
+ * @returns the written file's path, byte length, and line count.
+ */
+abstract extractOutput(id: JobId, caller: Agent | undefined, signal?: AbortSignal): Promise<JobExtraction>
 ```
 
 Types: [Agent](core.md)
 
-Source: [`packages/jobs/jobs/src/index.ts:62`](../../packages/jobs/jobs/src/index.ts)
+Source: [`packages/jobs/jobs/src/index.ts:80`](../../packages/jobs/jobs/src/index.ts)
 <!-- END GENERATED cordis-surface -->

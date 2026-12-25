@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 // TerminalBlock: the prompt label's cwd shortening, the running/empty/settled
-// arms, the prompt line's run-state dot, the exit-status pill, the head/tail height cap and its expand control,
-// and the copy control writing the raw output on both the accepted and the
+// arms, the live output follow, the prompt line's run-state dot, the
+// exit-status pill, the head/tail height cap and its expand control, the
+// label-opt-in copy-command, wrap, and search controls, the footer, and
+// the copy control writing the raw output on both the accepted and the
 // refused clipboard paths. writeClipboard's own return contract is pinned here
 // too, since it is the return contract both copy controls in this package share; the
 // resolution of ANSI runs into styles is pinned in ansi.spec.ts, so only its
@@ -94,13 +96,23 @@ describe('TerminalBlock prompt label', () => {
 })
 
 describe('TerminalBlock states', () => {
-  it('running shows the command line only: no output, no placeholder, no copy', () => {
-    const view = render(<TerminalBlock command="sleep 5" running output="partial" />)
+  it('running with no output yet shows the command line only: no output box, no placeholder, no copy', () => {
+    const view = render(<TerminalBlock command="sleep 5" running />)
     expect(view.getByText('sleep 5')).toBeTruthy()
-    expect(view.queryByText('partial')).toBeNull()
+    expect(view.container.querySelector('[class*="_output_"]')).toBeNull()
     expect(view.queryByText('无输出')).toBeNull()
     expect(view.queryByRole('button')).toBeNull()
     expect(view.container.firstElementChild?.getAttribute('data-running')).toBe('')
+    expect(view.container.firstElementChild?.hasAttribute('data-body')).toBe(false)
+  })
+
+  it('running with output renders the live output box and keeps the copy control reachable', () => {
+    const view = render(<TerminalBlock command="sleep 5" running output="partial" />)
+    expect(outputLines(view.container)).toEqual(['partial'])
+    expect(view.getByRole('button', { name: '复制' })).toBeTruthy()
+    expect(view.queryByText('无输出')).toBeNull()
+    // The body divider follows the output box, not the run state.
+    expect(view.container.firstElementChild?.getAttribute('data-body')).toBe('')
   })
 
   it('running still shows a settled-looking status pill when one is supplied', () => {
@@ -370,6 +382,241 @@ describe('TerminalBlock copy', () => {
     })
     expect(screen.getByRole('button', { name: '复制' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: '复制成功' })).toBeNull()
+  })
+})
+
+/** The scroll geometry a test controls on an output box. */
+interface ScrollGeometry {
+  scrollTop: number
+  clientHeight: number
+  scrollHeight: number
+}
+
+/** An output box whose scroll geometry the test controls; every follow write lands in `writes`. */
+function scrollable(pane: HTMLElement): { writes: number[]; resize: (next: Partial<ScrollGeometry>) => void } {
+  const writes: number[] = []
+  let geometry: ScrollGeometry = { scrollTop: 0, clientHeight: 0, scrollHeight: 0 }
+  Object.defineProperties(pane, {
+    scrollTop: {
+      configurable: true,
+      get: () => geometry.scrollTop,
+      set: (value: number) => {
+        geometry.scrollTop = value
+        writes.push(value)
+      },
+    },
+    clientHeight: { configurable: true, get: () => geometry.clientHeight },
+    scrollHeight: { configurable: true, get: () => geometry.scrollHeight },
+  })
+  return { writes, resize: (next) => { geometry = { ...geometry, ...next } } }
+}
+
+describe('TerminalBlock live follow', () => {
+  const outputBox = (container: HTMLElement): HTMLElement =>
+    container.querySelector<HTMLElement>('[class*="_output_"]')!
+
+  it('follows the latest line while the reader stays at the bottom', () => {
+    const view = render(<TerminalBlock command="tail -f log" running output={'a\n'} />)
+    const scroll = scrollable(outputBox(view.container))
+    scroll.resize({ scrollHeight: 40 })
+    view.rerender(<TerminalBlock command="tail -f log" running output={'a\nb\n'} />)
+    expect(scroll.writes).toEqual([40])
+  })
+
+  it('stops following once the reader scrolled up, and follows again back at the bottom', () => {
+    const view = render(<TerminalBlock command="tail -f log" running output={'a\n'} />)
+    const pane = outputBox(view.container)
+    const scroll = scrollable(pane)
+    scroll.resize({ clientHeight: 10, scrollHeight: 100 })
+    // The reader sits 90px above the bottom: new lines must not move the view.
+    fireEvent.scroll(pane)
+    view.rerender(<TerminalBlock command="tail -f log" running output={'a\nb\n'} />)
+    expect(scroll.writes).toEqual([])
+
+    scroll.resize({ scrollTop: 90 })
+    fireEvent.scroll(pane)
+    scroll.resize({ scrollHeight: 140 })
+    view.rerender(<TerminalBlock command="tail -f log" running output={'a\nb\nc\n'} />)
+    expect(scroll.writes).toEqual([140])
+  })
+
+  it('counts a reader within the bottom edge as following', () => {
+    const view = render(<TerminalBlock command="tail -f log" running output={'a\n'} />)
+    const pane = outputBox(view.container)
+    const scroll = scrollable(pane)
+    scroll.resize({ clientHeight: 10, scrollHeight: 100, scrollTop: 85 })
+    fireEvent.scroll(pane)
+    view.rerender(<TerminalBlock command="tail -f log" running output={'a\nb\n'} />)
+    expect(scroll.writes).toEqual([])
+
+    scroll.resize({ scrollTop: 86 })
+    fireEvent.scroll(pane)
+    view.rerender(<TerminalBlock command="tail -f log" running output={'a\nb\nc\n'} />)
+    expect(scroll.writes).toEqual([100])
+  })
+
+  it('starts a new output box pinned to the bottom again', () => {
+    const view = render(<TerminalBlock command="tail -f log" running output={'a\n'} />)
+    const first = outputBox(view.container)
+    const scroll = scrollable(first)
+    scroll.resize({ clientHeight: 10, scrollHeight: 100 })
+    fireEvent.scroll(first)
+    // The box leaves with the output and returns with new output.
+    view.rerender(<TerminalBlock command="tail -f log" running output={undefined} />)
+    expect(view.container.querySelector('[class*="_output_"]')).toBeNull()
+    view.rerender(<TerminalBlock command="tail -f log" running output={'x\n'} />)
+    const second = outputBox(view.container)
+    expect(second).not.toBe(first)
+    const follow = scrollable(second)
+    follow.resize({ scrollHeight: 60 })
+    view.rerender(<TerminalBlock command="tail -f log" running output={'x\ny\n'} />)
+    expect(follow.writes).toEqual([60])
+  })
+})
+
+describe('TerminalBlock copy command', () => {
+  it('renders no copy-command control until its label arrives', () => {
+    render(<TerminalBlock command="make" output="a" />)
+    expect(screen.queryByRole('button', { name: '复制命令' })).toBeNull()
+  })
+
+  it('copies the raw command without the prompt label or the cwd', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    render(<TerminalBlock command={'cd ~\nls -la'} cwd="/Users/me/app" home="/Users/me"
+      labels={{ copyCommand: '复制命令', commandCopied: '命令已复制' }} />)
+    fireEvent.click(screen.getByRole('button', { name: '复制命令' }))
+    expect(writeText).toHaveBeenCalledWith('cd ~\nls -la')
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(screen.getByRole('button', { name: '命令已复制' })).toBeTruthy()
+  })
+
+  it('keeps its idle label through the copied window when no copied label is supplied', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    render(<TerminalBlock command="ls" output="a" labels={{ copyCommand: '复制命令' }} />)
+    fireEvent.click(screen.getByRole('button', { name: '复制命令' }))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(writeText).toHaveBeenCalledTimes(1)
+    expect(writeText).toHaveBeenCalledWith('ls')
+    expect(screen.getByRole('button', { name: '复制命令' })).toBeTruthy()
+    // The output copy is its own control and keeps its own idle label.
+    expect(screen.getByRole('button', { name: '复制' })).toBeTruthy()
+  })
+})
+
+describe('TerminalBlock wrap toggle', () => {
+  it('renders no wrap toggle until its label arrives', () => {
+    render(<TerminalBlock command="ls" output="a" />)
+    expect(screen.queryByRole('button', { name: '自动换行' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '不换行' })).toBeNull()
+  })
+
+  it('switches the card between column-preserving and soft-wrapped, and back', () => {
+    const view = render(<TerminalBlock command="ls" output="a" labels={{ wrap: '自动换行', unwrap: '不换行' }} />)
+    const toggle = view.getByRole('button', { name: '自动换行' })
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    expect(view.container.firstElementChild?.hasAttribute('data-wrapped')).toBe(false)
+    fireEvent.click(toggle)
+    expect(view.container.firstElementChild?.getAttribute('data-wrapped')).toBe('')
+    expect(view.getByRole('button', { name: '不换行' }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(view.getByRole('button', { name: '不换行' }))
+    expect(view.container.firstElementChild?.hasAttribute('data-wrapped')).toBe(false)
+  })
+
+  it('keeps one label for both states when only one is supplied', () => {
+    const view = render(<TerminalBlock command="ls" output="a" labels={{ wrap: '换行' }} />)
+    const toggle = view.getByRole('button', { name: '换行' })
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    expect(view.container.firstElementChild?.getAttribute('data-wrapped')).toBe('')
+  })
+})
+
+describe('TerminalBlock search', () => {
+  const searchLabels = {
+    searchAria: '搜索输出',
+    searchPlaceholder: '查找输出行',
+    searchCount: (matched: number) => `${String(matched)} 行匹配`,
+    searchEmpty: '无匹配行',
+  }
+
+  it('renders no search toggle until its label arrives', () => {
+    render(<TerminalBlock command="ls" output="a" />)
+    expect(screen.queryByRole('button', { name: '搜索输出' })).toBeNull()
+    expect(screen.queryByRole('searchbox')).toBeNull()
+  })
+
+  it('opens a search field on demand that keeps only the matching lines, case-insensitively', () => {
+    const view = render(<TerminalBlock command="ls" output={'alpha\nBeta one\nalpha two\n'} labels={searchLabels} />)
+    const toggle = view.getByRole('button', { name: '搜索输出' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(view.queryByRole('searchbox')).toBeNull()
+    fireEvent.click(toggle)
+    const input = view.getByRole('searchbox', { name: '搜索输出' })
+    expect(input.getAttribute('placeholder')).toBe('查找输出行')
+    // An empty query leaves every line in place and draws no count.
+    expect(outputLines(view.container)).toEqual(['alpha', 'Beta one', 'alpha two'])
+    expect(view.container.querySelector('[class*="_searchCount_"]')).toBeNull()
+
+    fireEvent.change(input, { target: { value: 'ALPHA' } })
+    expect(outputLines(view.container)).toEqual(['alpha', 'alpha two'])
+    expect(view.getByText('2 行匹配')).toBeTruthy()
+
+    fireEvent.change(input, { target: { value: 'gamma' } })
+    expect(outputLines(view.container)).toEqual([])
+    expect(view.getByText('无匹配行')).toBeTruthy()
+
+    // Closing the field drops the filter with it.
+    fireEvent.click(toggle)
+    expect(view.queryByRole('searchbox')).toBeNull()
+    expect(outputLines(view.container)).toEqual(['alpha', 'Beta one', 'alpha two'])
+  })
+
+  it('caps the matching lines, not the whole output, and counts every match', () => {
+    const output = Array.from({ length: 10 }, (_value, index) => `hit ${String(index + 1)}\nmiss ${String(index + 1)}`).join('\n')
+    const view = render(<TerminalBlock command="ls" output={output} maxLines={4} labels={searchLabels} />)
+    fireEvent.click(view.getByRole('button', { name: '搜索输出' }))
+    fireEvent.change(view.getByRole('searchbox'), { target: { value: 'hit' } })
+    expect(view.getByText('10 行匹配')).toBeTruthy()
+    expect(outputLines(view.container)).toEqual(['hit 1', 'hit 2', 'hit 9', 'hit 10'])
+    fireEvent.click(view.getByRole('button', { name: '展开其余 6 行输出' }))
+    expect(outputLines(view.container)).toHaveLength(10)
+  })
+
+  it('falls back to the toggle label as the placeholder and draws no notes without their labels', () => {
+    const view = render(<TerminalBlock command="ls" output={'alpha\nbeta\n'} labels={{ searchAria: '搜索' }} />)
+    fireEvent.click(view.getByRole('button', { name: '搜索' }))
+    const input = view.getByRole('searchbox', { name: '搜索' })
+    expect(input.getAttribute('placeholder')).toBe('搜索')
+    fireEvent.change(input, { target: { value: 'alpha' } })
+    expect(outputLines(view.container)).toEqual(['alpha'])
+    expect(view.container.querySelector('[class*="_searchCount_"]')).toBeNull()
+    fireEvent.change(input, { target: { value: 'gamma' } })
+    expect(outputLines(view.container)).toEqual([])
+    expect(view.container.querySelector('[class*="_searchCount_"]')).toBeNull()
+  })
+})
+
+describe('TerminalBlock footer', () => {
+  it('draws nothing extra when absent', () => {
+    const view = render(<TerminalBlock command="ls" output="a" />)
+    expect(view.container.firstElementChild?.children).toHaveLength(2)
+  })
+
+  it('renders under the output box, and under the banner alone while a running command has no output', () => {
+    const footer = <span>输出已截断</span>
+    const view = render(<TerminalBlock command="ls" output="a" footer={footer} />)
+    const block = view.container.firstElementChild!
+    expect(block.lastElementChild?.textContent).toBe('输出已截断')
+    expect(block.lastElementChild?.previousElementSibling?.getAttribute('class')).toContain('_output_')
+    view.rerender(<TerminalBlock command="ls" running footer={footer} />)
+    expect(view.container.firstElementChild?.lastElementChild?.textContent).toBe('输出已截断')
+    expect(view.getByText('输出已截断')).toBeTruthy()
   })
 })
 

@@ -528,6 +528,33 @@ describe('built-in conversation node Definitions', () => {
     expect(node(snapshot(replayed), 'tool-call')?.data).toEqual(settled?.data)
   })
 
+  it('carries a tool result artifact on the live fold and on replay alike', () => {
+    const artifact = { kind: 'full-result' as const, locator: 'artifact:7f3a', bytes: 4096 }
+    const events = (): ConversationEventInput[] => [
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      at(3, 'tool/call', { turn: 1, step: 1, callId: 'call-a', name: 'bash', arguments: '{"command":"ls"}' }),
+    ]
+    const spilled = at(4, 'tool/result', {
+      turn: 1, step: 1, message: toolResult('call-a', '…'), artifact,
+    }, { surfaceOp: 'append' })
+
+    const live = assembler(events())
+    live.append(spilled)
+    live.flush()
+    const settled = node(snapshot(live), 'tool-call')
+    expect(settled?.data).toMatchObject({ root: { kind: 'tool-result', callId: 'call-a', artifact } })
+
+    const replayed = assembler([...events(), spilled])
+    expect(node(snapshot(replayed), 'tool-call')?.data).toEqual(settled?.data)
+
+    // A result whose event carries no artifact leaves the node free of the field.
+    const plain = assembler([...events(), at(4, 'tool/result', {
+      turn: 1, step: 1, message: toolResult('call-a', 'done'),
+    }, { surfaceOp: 'append' })])
+    expect((node(snapshot(plain), 'tool-call')?.data as ToolChatData).root).not.toHaveProperty('artifact')
+  })
+
   it('keeps one keyed Tool node from running through settlement and replays nested dispatch after prepend', () => {
     const value = assembler([
       at(1, 'turn/start', { turn: 1 }),

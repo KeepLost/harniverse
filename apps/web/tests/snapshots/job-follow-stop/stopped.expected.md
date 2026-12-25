@@ -1,5 +1,13 @@
-- list "Background jobs":
-  - listitem:
-    - text: "bash for i in $(seq 1 120); do echo \"job-follow-stop tick $i\"; sleep 1; done signal: SIGTERM {{duration}}"
-    - button "Hide output" [expanded]:
-      - img
+- dialog "Background jobs":
+  - text: Background jobs
+  - button "Pin panel":
+    - img
+  - list "Background job list":
+    - listitem:
+      - button "for i in $(seq 1 120); do echo \"job-follow-stop tick $i\"; sleep 1; done Stopped {{duration}}" [expanded]
+      - text: Stopped $ for i in $(seq 1 120); do echo "job-follow-stop tick $i"; sleep 1; done
+      - button "Copy command"
+      - button "Wrap"
+      - button "Search output"
+      - text: Signal SIGTERM
+      - button "Copy"

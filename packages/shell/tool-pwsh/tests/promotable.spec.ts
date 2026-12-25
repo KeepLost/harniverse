@@ -8,8 +8,10 @@ import { runPromotableForeground } from '../src/promotable.ts'
 
 interface AdoptedRun {
   readonly cancel: () => void
-  readonly done: Promise<{ status: string; detail: string }>
+  readonly done: Promise<{ status: string; detail: string; exitCode?: number | null; signal?: string | null }>
   readonly readOutput: () => string
+  readonly tapOutput?: () => string
+  readonly outputStreams?: () => { stdout?: unknown; stderr?: unknown } | undefined
 }
 
 /** A live process whose settlement the test controls. */
@@ -17,7 +19,7 @@ interface DeferredProcess extends ShellProcess {
   settle(status: 'completed' | 'killed', exitCode: number | null, signal: NodeJS.Signals | null): void
 }
 
-function deferredProcess(read: ShellProcessRead = { delta: 'out', lossy: false }): { process: DeferredProcess; kill: ReturnType<typeof vi.fn> } {
+function deferredProcess(read: ShellProcessRead = { delta: 'out', lossy: false }, extra: Partial<ShellProcess> = {}): { process: DeferredProcess; kill: ReturnType<typeof vi.fn> } {
   const done = Promise.withResolvers<undefined>()
   const kill = vi.fn((): boolean => true)
   const process = {
@@ -33,6 +35,7 @@ function deferredProcess(read: ShellProcessRead = { delta: 'out', lossy: false }
       process.signal = signal
       done.resolve(undefined)
     },
+    ...extra,
   } as DeferredProcess
   return { process, kill }
 }
@@ -84,7 +87,22 @@ describe('pwsh runPromotableForeground', () => {
     run.cancel()
     expect(kill).toHaveBeenCalledOnce()
     process.settle('completed', 0, null)
-    expect(await run.done).toEqual({ status: 'completed', detail: 'exit code: 0' })
+    expect(await run.done).toEqual({ status: 'completed', detail: 'exit code: 0', exitCode: 0, signal: null })
+  })
+
+  it('hands the adopted job the tap and complete-output streams of the live process', async () => {
+    const streams = { stdout: { totalBytes: () => 0, readPage: async () => null } }
+    const { process } = deferredProcess(
+      { delta: 'out', lossy: false },
+      { tapOutput: () => ({ delta: 'tapped', lossy: false }), outputStreams: () => streams },
+    )
+    const shell = fakeShell(process, 20)
+    const { registry, adopted } = fakeJobs()
+    await runPromotableForeground(inputs(shell, registry, new AbortController().signal))
+    const run = adopted[0]!.run()
+    expect(run.tapOutput?.()).toBe('tapped')
+    expect(Object.keys(run.outputStreams?.() ?? {})).toEqual(['stdout'])
+    process.settle('completed', 0, null)
   })
 
   it('stamps the owning agent on the adopted pwsh job when present', async () => {

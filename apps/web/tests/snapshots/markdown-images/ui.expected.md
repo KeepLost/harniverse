@@ -1,6 +1,8 @@
 - banner:
   - navigation "Session hierarchy":
     - button "Markdown image policy" [disabled]
+  - button "Background jobs":
+    - img
   - button "Open workspace workbench":
     - img
   - button "More actions":

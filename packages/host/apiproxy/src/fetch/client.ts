@@ -92,7 +92,8 @@ import {
 } from '../api/subagents.schema.ts'
 import { apiDescribeValueSchema } from '../api/contract.schema.ts'
 import { operationGetValueSchema } from '../api/operations.schema.ts'
-import { jobsFollowValueSchema, jobsKillValueSchema } from '../api/jobs.schema.ts'
+import { jobsFollowValueSchema, jobsKillValueSchema, jobsOutputPageValueSchema } from '../api/jobs.schema.ts'
+import { artifactsReadValueSchema } from '../api/artifacts.schema.ts'
 import { speechPrepareValueSchema, speechTranscribeValueSchema } from '../api/speech.schema.ts'
 import { globalRulesReadValueSchema, globalRulesWriteValueSchema } from '../api/global-rules.schema.ts'
 import {
@@ -134,6 +135,10 @@ export interface IApiClient {
   jobs: {
     follow(payload: RequestPayload<'jobs.follow'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'jobs.follow'>>>
     kill(payload: RequestPayload<'jobs.kill'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'jobs.kill'>>>
+    readOutput(payload: RequestPayload<'jobs.output.read'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'jobs.output.read'>>>
+  }
+  artifacts: {
+    read(payload: RequestPayload<'artifacts.read'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'artifacts.read'>>>
   }
   speech: {
     transcribe(payload: RequestPayload<'speech.transcribe'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'speech.transcribe'>>>
@@ -274,6 +279,8 @@ const UNARY_VALUE_SCHEMAS: { [K in keyof RpcMethodMap]: z.ZodType<Wire<ResponseV
   'operation.get': operationGetValueSchema,
   'jobs.follow': jobsFollowValueSchema,
   'jobs.kill': jobsKillValueSchema,
+  'jobs.output.read': jobsOutputPageValueSchema,
+  'artifacts.read': artifactsReadValueSchema,
   'speech.transcribe': speechTranscribeValueSchema,
   'speech.prepare': speechPrepareValueSchema,
   'globalRules.read': globalRulesReadValueSchema,
@@ -640,6 +647,11 @@ export abstract class AbstractApiClient implements IApiClient {
   readonly jobs: IApiClient['jobs'] = {
     follow: (payload, signal) => this.callUnary('jobs.follow', payload, signal),
     kill: (payload, signal) => this.callUnary('jobs.kill', payload, signal),
+    readOutput: (payload, signal) => this.callUnary('jobs.output.read', payload, signal),
+  }
+
+  readonly artifacts: IApiClient['artifacts'] = {
+    read: (payload, signal) => this.callUnary('artifacts.read', payload, signal),
   }
 
   readonly speech: IApiClient['speech'] = {

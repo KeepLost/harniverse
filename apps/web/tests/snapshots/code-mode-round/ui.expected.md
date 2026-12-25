@@ -3,6 +3,8 @@
     - 'button "Using ONE run_code program: run" [disabled]'
   - img
   - text: Standard mode
+  - button "Background jobs":
+    - img
   - button "Open workspace workbench":
     - img
   - button "More actions":
@@ -32,7 +34,7 @@
   - img
   - text: Code
 - img
-- text: Bash Echo CODE_ROUND_OK Failed
+- text: Bash Echo CODE_ROUND_OK {{duration}} Failed
 - 'button "Read Error: cannot read \"{{cwd}}/workspace/missing.txt\": not found"':
   - img
   - text: "Read Error: cannot read \"{{cwd}}/workspace/missing.txt\": not found"

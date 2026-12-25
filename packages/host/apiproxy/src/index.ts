@@ -115,6 +115,7 @@ export class ApiProxyService extends Service implements ApiProxy {
   readonly api: NonNullable<ApiProxy['api']>
   readonly operations: NonNullable<ApiProxy['operations']>
   readonly jobs: NonNullable<ApiProxy['jobs']>
+  readonly artifacts: NonNullable<ApiProxy['artifacts']>
   readonly speech: NonNullable<ApiProxy['speech']>
   readonly globalRules: NonNullable<ApiProxy['globalRules']>
   readonly subagents: ApiProxy['subagents']
@@ -164,6 +165,8 @@ export class ApiProxyService extends Service implements ApiProxy {
     this.operations = api.operations
     if (api.jobs === undefined) throw new Error('api-proxy: the job follow/stop surface was not created')
     this.jobs = api.jobs
+    if (api.artifacts === undefined) throw new Error('api-proxy: the artifact read surface was not created')
+    this.artifacts = api.artifacts
     if (api.speech === undefined) throw new Error('api-proxy: the speech surface was not created')
     this.speech = api.speech
     if (api.globalRules === undefined) throw new Error('api-proxy: the global rules surface was not created')

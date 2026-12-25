@@ -1,2 +1,7 @@
-- list "Background jobs":
-  - listitem: "bash sleep 45 signal: SIGTERM {{duration}}"
+- dialog "Background jobs":
+  - text: Background jobs
+  - button "Pin panel":
+    - img
+  - list "Background job list":
+    - listitem:
+      - button "sleep 45 Stopped {{duration}}"

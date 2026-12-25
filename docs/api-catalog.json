@@ -26,6 +26,18 @@
       "stability": "stable"
     },
     {
+      "method": "jobs.output.read",
+      "requiredCapability": "harniverse.operate",
+      "effect": "read",
+      "stability": "stable"
+    },
+    {
+      "method": "artifacts.read",
+      "requiredCapability": "harniverse.observe",
+      "effect": "read",
+      "stability": "stable"
+    },
+    {
       "method": "speech.transcribe",
       "requiredCapability": "harniverse.operate",
       "effect": "mutate",
@@ -726,6 +738,8 @@
     "invalid-code",
     "expired-code",
     "usage-unavailable",
-    "usage-request-rejected"
+    "usage-request-rejected",
+    "job-output-unavailable",
+    "artifact-unavailable"
   ]
 }

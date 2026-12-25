@@ -7,6 +7,7 @@ import { conversationSnapshot, makeTranslate } from '@deepseek-ai/dsh-client-tes
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import { zh as conversationZh } from '@deepseek-ai/dsh-client-ui-conversation/src/client/locales.ts'
 import { zh } from '../src/client/locales.ts'
+import type { ToolWireApi } from '../src/client/contract/slots.ts'
 import { GenericToolCard } from '../src/client/tool/toolviews/GenericToolCard.tsx'
 import { FileMutationRow } from '../src/client/tool/toolviews/file-mutation-row.tsx'
 import { ReadRow } from '../src/client/tool/toolviews/read-row.tsx'
@@ -24,7 +25,7 @@ const useSession = ((selector: (snapshot: ReturnType<typeof conversationSnapshot
   typeof ReadRow
 >[0]['useSession']
 
-type PreparationProps = Parameters<typeof ReadRow>[0] & Pick<Parameters<typeof BashRow>[0], 'useSessions'>
+type PreparationProps = Parameters<typeof ReadRow>[0] & Pick<Parameters<typeof BashRow>[0], 'useSessions' | 'api'>
 
 function preparation(name: string): PreparationProps {
   return {
@@ -34,7 +35,7 @@ function preparation(name: string): PreparationProps {
       phase: 'preparing', callId: 'call', name, turn: 1, step: 1, time: 1,
       argsRaw: '', callView: null, subCalls: [],
     } satisfies RunningToolCall,
-    useSession,
+    useSession, api: { jobs: {}, artifacts: {} } as unknown as ToolWireApi,
     t, tTool, openFile: vi.fn(), loadModelImage: async () => 'data:image/png;base64,AA==',
   } as unknown as PreparationProps
 }

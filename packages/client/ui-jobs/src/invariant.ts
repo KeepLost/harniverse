@@ -15,10 +15,11 @@ export const name = 'client-ui-jobs-invariant'
 export const inject = ['invariants']
 
 /**
- * No runtime invariant: this package is a read-only projection of the
- * `jobsBySession` mirror onto one header slot entry. It emits no cordis
- * events, owns no cross-plugin mutable state, and its single slot registration
- * proves disposal through the HMR-safety spec.
+ * No runtime invariant: a pure-consumer browser plugin registering the header
+ * entry, the panel occupant, a notice Definition with its keyed renderer, and
+ * locale dictionaries. Its plugin-level snapshot stores carry view state only,
+ * the job mirror it renders is owned by the runtime, its one wire write is the
+ * Host's `jobs.kill` contract, and tests prove every registration's disposal.
  */
 const install: InvariantInstaller = () => {}
 

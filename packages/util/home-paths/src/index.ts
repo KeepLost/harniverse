@@ -4,8 +4,9 @@
  * @module @deepseek-ai/dsh-home-paths
  */
 
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { opendir, realpath } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 
 /** Directory name for the default DeepSeek Harness home under the OS home. */
@@ -25,6 +26,9 @@ export const DEFAULT_AGENTS_HOME_DISPLAY = `~/${AGENTS_HOME_DIR_NAME}`
 
 /** Environment variable that overrides the default shared agent configuration root. */
 export const DSH_AGENTS_HOME_ENV = 'DSH_AGENTS_HOME'
+
+/** Directory name of the scratch root under the harness home, used when the OS temp area is unusable. */
+export const FALLBACK_TEMP_DIR_NAME = 'tmp'
 
 /**
  * Give a native filesystem watcher one canonical spelling of a path, even
@@ -154,4 +158,24 @@ export function resolveAgentsHome(configured?: string, env: Record<string, strin
  */
 export function agentsHomeDisplay(resolvedHome: string): string {
   return resolvedHome === resolve(defaultAgentsHome()) ? DEFAULT_AGENTS_HOME_DISPLAY : `$${DSH_AGENTS_HOME_ENV}`
+}
+
+/**
+ * Resolve the scratch root for run-time files (spilled command output, an
+ * extracted job log): the OS temp directory when a private directory can be
+ * created in it, otherwise `tmp` under the harness home. Not cached, so
+ * callers that need the value often memoize it themselves.
+ * @returns an absolute directory that accepted a create-and-remove probe, or the created fallback.
+ * @throws when neither location is usable.
+ */
+export function resolveRunTempDir(): string {
+  try {
+    const probe = mkdtempSync(join(tmpdir(), 'dsh-probe-'))
+    rmSync(probe, { recursive: true, force: true })
+    return tmpdir()
+  } catch {
+    const fallback = dshHomePath(FALLBACK_TEMP_DIR_NAME)
+    mkdirSync(fallback, { recursive: true })
+    return fallback
+  }
 }

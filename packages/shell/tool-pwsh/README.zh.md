@@ -30,11 +30,11 @@
 
 每次前台与后台模型 pwsh 调用都会通过共享的 [`dsh-shell-env`](../shell-env/) 注册表收到一份新收集的受信任 `DSH_*` 环境：`DSH_HOME`（Harness 主目录绝对路径）、`DSH_SHELL=1`、agent 的 `DSH_SESSION_ID`，以及活跃持久化后端定位到 JSONL 时的 `DSH_SESSION_JSONL`。向 `ctx.shellEnv` 贡献 `DSH_*` 事实的插件对 pwsh 调用与 bash 调用一视同仁。快照通过专用的 `ShellExecRequest.dshEnv` 通道传递；`process.env` 永不被修改。描述只教授通用的 `$env:DSH_*` 约定，而不是点名持久化相关的变量。
 
-结果文本包含 stdout、可选的 `[stderr]` 段，然后是适用的截断、sandbox 拒绝（组合公开升级能力时带同轮次升级提示）、超时、signal 与退出 marker。干净退出（0、无 signal）不产生 marker；空体渲染为 `(no output)`。截断会链接一个安全的完整 spill 文件，或报告其不可用。超时独立于最终退出状态报告；非零退出仍是模型解读的结果而非 `isError`。Windows 上强制终止以无 signal 的 exit 1 结算，因此 `[killed by signal: …]` 仅适用于 POSIX。只有基础设施失败——spawn 错误与中止（`tool call aborted`）——产生 `isError`。
+结果文本包含 stdout、可选的 `[stderr]` 段，然后是适用的截断、sandbox 拒绝（组合公开升级能力时带同轮次升级提示）、超时、signal 与退出 marker。干净退出（0、无 signal）不产生 marker；空体渲染为 `(no output)`。截断会按字节顺序列出该流的每一个 spill 文件，没有任何文件时报告文件不可用。超时独立于最终退出状态报告；非零退出仍是模型解读的结果而非 `isError`。Windows 上强制终止以无 signal 的 exit 1 结算，因此 `[killed by signal: …]` 仅适用于 POSIX。只有基础设施失败——spawn 错误与中止（`tool call aborted`）——产生 `isError`。
 
-规范成功形态是已完成前台进程的 `{ kind: 'foreground', ...ShellRunResult }`（存在时投影执行器的 `sandbox` 事实——`mode`/`denied`、可选的 `enforcement`/`runnerFailed`）、显式 `timeoutMs` 到期并转为后台 `pwsh` 任务时的 `{ kind: 'timeout-background', jobId, timeoutMs }`，或已发布任务的 `{ kind: 'background', jobId }`。渲染器对后台 ack 精确保留 `started background job <id>`，对超时晋升精确保留 `timed out after <timeoutMs>ms; the command keeps running as background job <jobId>`；编程消费者使用类型化字段而不解析渲染文本。
+规范成功形态是已完成前台进程的 `{ kind: 'foreground', ...ShellRunResult }`（存在时投影执行器的 `sandbox` 事实——`mode`/`denied`、可选的 `enforcement`/`runnerFailed`——并在每个流上于 `spillPath` 之外携带 `spillPaths`）、显式 `timeoutMs` 到期并转为后台 `pwsh` 任务时的 `{ kind: 'timeout-background', jobId, timeoutMs }`，或已发布任务的 `{ kind: 'background', jobId }`。渲染器对后台 ack 精确保留 `started background job <id>`，对超时晋升精确保留 `timed out after <timeoutMs>ms; the command keeps running as background job <jobId>`；编程消费者使用类型化字段而不解析渲染文本。
 
-当 `run_in_background` 为 true 时，本插件在 spawn 前预检 `ctx.jobs.start()`，把调用 agent 注册为 owner，并将返回的 `ShellProcess` 句柄适配为通用的 cancel/done/增量输出钩子。当前台调用携带显式 `timeoutMs` 且 `promoteOnTimeout !== false`（默认值）并挂载 `ctx.jobs` 时，超时会将活动进程接管为后台 `pwsh` 任务而不终止它；省略 `timeoutMs`、设置 `promoteOnTimeout: false` 或未挂载 `ctx.jobs` 时均保持超时终止行为。任务运行时负责 job id、跨会话隔离、完成通知、等待和 dispose（资源释放）清理；本插件只把 pwsh 退出事实映射进任务输出与结果明细。`enableRunInBackground: false` 会移除参数并在执行时拒绝强制的后台调用。
+当 `run_in_background` 为 true 时，本插件在 spawn 前预检 `ctx.jobs.start()`，把调用 agent 注册为 owner，并将返回的 `ShellProcess` 句柄适配为通用的 `ctx.jobs` 钩子：`cancel` 终止进程，`done` 报告结果并带上进程的退出代码和 signal，模型消费式的 `readOutput` 游标与句柄非消费式的 `tapOutput` 泵经由同一个增量渲染器渲染，句柄的 `outputStreams` 支撑输出分页与 `job_output (extract: true)`。每个游标至多收到一次 sandbox 拒绝或 runner 故障通知，因为执行器在结算时才加盖 sandbox 事实。当前台调用携带显式 `timeoutMs` 且 `promoteOnTimeout !== false`（默认值）并挂载 `ctx.jobs` 时，超时会使用相同的钩子把活动进程接管为后台 `pwsh` 任务而不终止它；省略 `timeoutMs`、设置 `promoteOnTimeout: false` 或未挂载 `ctx.jobs` 时均保持超时终止行为。任务运行时负责 job id、跨会话隔离、完成通知、等待和 dispose（资源释放）清理；本插件只把 pwsh 退出事实映射进任务输出与结果明细。`enableRunInBackground: false` 会移除参数并在执行时拒绝强制的后台调用。
 
 ## UI presentation
 
@@ -86,7 +86,7 @@ On ordinary calls, omit both sandbox_permissions and justification; include them
 
 #### 模型看到的内容
 
-渲染器输出数据相关的 stdout 尾部，然后是可选的 `[stderr]` 与 stderr 尾部。条件行精确为 `[output truncated; full output: <path>]`、`[sandbox: file access denied under <mode> mode]` 加升级提示 `[sandbox: escalation available — …]`（仅当组合公开升级能力时）、`[timed out after <timeoutMs>ms]`、`[killed by signal: <signal>]` 与 `[exit code: <exitCode>]`（仅非零退出）；空体渲染为 `(no output)`。
+渲染器输出数据相关的 stdout 尾部，然后是可选的 `[stderr]` 与 stderr 尾部。条件行精确为 `[output truncated; full output: <paths-or-(unavailable)>]`、`[sandbox: file access denied under <mode> mode]` 加升级提示 `[sandbox: escalation available — …]`（仅当组合公开升级能力时）、`[timed out after <timeoutMs>ms]`、`[killed by signal: <signal>]` 与 `[exit code: <exitCode>]`（仅非零退出）；空体渲染为 `(no output)`。
 
 #### Token 影响
 
@@ -100,7 +100,7 @@ On ordinary calls, omit both sandbox_permissions and justification; include them
 
 #### 模型看到的内容
 
-后台启动精确渲染为 `started background job <id>`，显式超时晋升精确渲染为 `timed out after <timeoutMs>ms; the command keeps running as background job <jobId>`；随后的读取与状态通过通用 `job_output`/`job_kill` 工具流转，包括内存截断丢弃未读字节时的 lossy 读取 spill 通知。
+后台启动精确渲染为 `started background job <id>`，显式超时晋升精确渲染为 `timed out after <timeoutMs>ms; the command keeps running as background job <jobId>`；随后的读取与状态通过通用 `job_output`/`job_kill` 工具流转，包括内存截断丢弃未读字节时的 lossy 读取 spill 通知（列出两个流的每一个 spill 文件），以及每个游标一次的 sandbox 拒绝或 runner 故障通知。
 
 #### Token 影响
 

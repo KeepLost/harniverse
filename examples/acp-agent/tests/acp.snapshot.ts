@@ -299,7 +299,9 @@ const SCENARIOS: Scenario[] = [
     posixOnly: true,
   },
   // A valid cwd plus a missing provider executable exercises the assembled
-  // foreground error and background job marker without a platform runner.
+  // foreground error and background job marker without a platform runner. The
+  // failed foreground command keeps `bash-1` as its foreground record, so the
+  // background job it starts afterwards is `bash-2`.
   {
     name: 'missing-sandbox-runner',
     hasModelTurn: true,

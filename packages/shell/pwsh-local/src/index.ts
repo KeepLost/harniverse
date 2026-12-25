@@ -3,7 +3,9 @@
  * as `pwsh -NoLogo -NoProfile -NonInteractive -Command <command>` in a managed
  * process spawned through `ctx.subprocess`; the executor owns command
  * defaulting, deadlines and cause classification, the model-friendly terminal
- * environment, and the model-facing stdout/stderr merge for background reads.
+ * environment, and the process handle every caller reads: the model-facing
+ * stdout/stderr merge of the consuming `readOutput()` cursor, the independent
+ * `tapOutput()` cursor, paged access to the complete streams, and `kill()`.
  *
  * The command string is passed as ONE argv element to `-Command`: PowerShell
  * itself parses the text, and no intermediate shell exists, so there is no
@@ -14,11 +16,21 @@
  */
 
 /* jscpd:ignore-start -- this executor mirrors dsh-bash-local call-for-call by
-   design (see this package's README), so the two import the same seam surface */
+    design (see this package's README), so the two import the same seam surface */
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { SHELL_SETTINGS_NAMESPACE, ShellExecutor } from '@deepseek-ai/dsh-shell'
-import type { ShellExecRequest, ShellExecSpec, ShellProcess, ShellProcessRead, ShellRunResult, ShellTimeoutLimits, CollectedOutput } from '@deepseek-ai/dsh-shell'
+import type {
+  CollectedOutput,
+  ShellExecRequest,
+  ShellExecSpec,
+  ShellOutputStream,
+  ShellOutputStreams,
+  ShellProcess,
+  ShellProcessRead,
+  ShellRunResult,
+  ShellTimeoutLimits,
+} from '@deepseek-ai/dsh-shell'
 import { dshEnvTombstones } from '@deepseek-ai/dsh-subprocess'
 import type { SubprocessCollect, SubprocessHandle, SubprocessOutputReader, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import { installSettingsSection } from '@deepseek-ai/dsh-settings'
@@ -66,9 +78,12 @@ export interface Config {
   timeoutMs?: number
   /** Upper bound for per-call timeout overrides. */
   maxTimeoutMs?: number
-  /** Per-stream in-memory output cap; overflow spills to a temp file. */
+  /** Per-stream in-memory output cap; overflow spills to temp files. */
   maxOutputBytes?: number
-  /** Per-stream spill-file cap; larger streams retain only their in-memory tail. */
+  /**
+   * Per-FILE spill cap. A stream that reaches it rolls to a further spill
+   * file, so nothing is discarded and every file stays bounded by this cap.
+   */
   maxSpillBytes?: number
   /** Grace period for kill escalation and inherited pipes; at most `MAX_TIMER_DELAY_MS`. */
   graceMs?: number
@@ -108,7 +123,20 @@ function finalOutput(reader: SubprocessOutputReader): CollectedOutput {
     text: read.text,
     truncated: read.lossy,
     ...read.spillPath !== undefined ? { spillPath: read.spillPath } : {},
+    ...read.spillPaths !== undefined ? { spillPaths: read.spillPaths } : {},
   }
+}
+
+/**
+ * The paging face of one collect-mode reader, which a provider exposes only
+ * when it keeps whole-stream access; a reader without it yields no stream.
+ * @param reader - a reader this executor requested from the subprocess provider.
+ * @returns the reader itself as a paged stream, or `undefined` when it cannot page.
+ */
+function pagingStream(reader: SubprocessOutputReader): ShellOutputStream | undefined {
+  return reader.readPage !== undefined && reader.totalBytes !== undefined
+    ? reader as SubprocessOutputReader & ShellOutputStream
+    : undefined
 }
 
 function assertPositiveFinite(name: string, value: number): void {
@@ -237,6 +265,8 @@ export class PwshLocalExecutor extends ShellExecutor {
       sandboxPolicy: request.sandboxPolicy,
       // Materialized family executable; absent means the configured pwsh.
       ...request.shellPath !== undefined ? { shellPath: request.shellPath } : {},
+      // Live-process observer, called by run() right after the spawn; absent means none.
+      ...request.onProcess !== undefined ? { onProcess: request.onProcess } : {},
     }
   }
 
@@ -316,11 +346,23 @@ export class PwshLocalExecutor extends ShellExecutor {
     return this.runArgv(spec, this.argv(spec))
   }
 
-  /** Foreground run of an exact argv (the confining subclass re-wraps it). */
+  /**
+   * Foreground run of an exact argv (the confining subclass re-wraps it).
+   * {@link ShellExecSpec.onProcess} receives the live handle right after the
+   * spawn, before the run awaits the process.
+   */
   protected async runArgv(spec: ShellExecSpec, argv: readonly string[]): Promise<ShellRunResult> {
     // One deadline combines timeout and upstream cancellation; disposal clears its timer.
     using d = deadline(spec.signal, spec.timeoutMs, 'BASH_TIMEOUT')
     const handle = this.ctx.subprocess.spawn(this.spawnSpec(spec, spec.stdoutMaxBytes, d.signal, argv))
+    if (spec.onProcess !== undefined) {
+      try {
+        spec.onProcess(this.processHandle(handle, d.signal))
+      } catch (error) {
+        // The command already runs: a failing observer must neither fail the run nor leave the command unowned.
+        this.ctx.logger.warn(`pwsh-local: the onProcess observer failed; the command keeps running: ${String(error)}`)
+      }
+    }
     const outcome = await handle.done
     const collected = PwshLocalExecutor.collected(handle)
     // Only this executor's timeout reason counts as timedOut; outer deadlines count as aborts.
@@ -344,38 +386,33 @@ export class PwshLocalExecutor extends ShellExecutor {
   protected startArgv(spec: ShellExecSpec, argv: readonly string[]): ShellProcess {
     // Background runs ignore timeoutMs; callers stop them through kill() or spec.signal.
     const running = this.ctx.subprocess.spawn(this.spawnSpec(spec, this.config.maxOutputBytes, spec.signal, argv))
+    return this.processHandle(running, spec.signal)
+  }
+
+  /**
+   * The `ShellProcess` handle over one live subprocess: status facts that
+   * settle with the process, the consuming model cursor (`readOutput`), the
+   * independent non-consuming cursor (`tapOutput`) with the same
+   * stdout/`[stderr]` merge, the paged complete streams, and the kill verb. A
+   * spawn failure settles the handle as killed, and each cursor delivers the
+   * note exactly once.
+   * @param running - the handle the subprocess provider returned.
+   * @param signal - the signal whose abort counts as a kill: a background spec's own signal, or a foreground run's fused deadline.
+   * @returns the live handle, running until the process closes.
+   */
+  private processHandle(running: SubprocessHandle, signal: AbortSignal | undefined): ShellProcess {
     const collected = PwshLocalExecutor.collected(running)
 
     // A spawn failure produces no process output, so the subprocess service has nothing
-    // to buffer; the note is delivered exactly once through the read path.
+    // to buffer; the note is delivered exactly once through each cursor.
     let spawnFailureNote: string | undefined
-    const consumeSpawnFailure = (): string => {
-      const note = spawnFailureNote ?? ''
-      spawnFailureNote = undefined
-      return note
-    }
 
-    let stdoutOffset = 0
-    let stderrOffset = 0
-    const proc: ShellProcess = {
-      status: 'running',
-      exitCode: null,
-      signal: null,
-      done: running.done.then((outcome) => {
-        // Any signal termination is killed, including a command signaling itself.
-        if (proc.status === 'running') {
-          proc.status = spec.signal?.aborted === true || outcome.signal !== null ? 'killed' : 'completed'
-        }
-        proc.exitCode = outcome.exitCode
-        proc.signal = outcome.signal
-        this.onProcessDone(proc, collected.stderr.readFrom(0).text, false)
-      }, (error: unknown) => {
-        // Background spawn failures settle as killed and surface through the read path.
-        proc.status = 'killed'
-        spawnFailureNote = `spawn failed: ${String(error)}`
-        this.onProcessDone(proc, spawnFailureNote, true, error)
-      }),
-      readOutput: (): ShellProcessRead => {
+    /** One consuming cursor with its own offsets: the stdout/[stderr] merge and one delivery of the spawn-failure note. */
+    const cursor = (): (() => ShellProcessRead) => {
+      let stdoutOffset = 0
+      let stderrOffset = 0
+      let spawnFailureDelivered = false
+      return () => {
         const out = collected.stdout.readFrom(stdoutOffset)
         const err = collected.stderr.readFrom(stderrOffset)
         stdoutOffset = out.nextOffset
@@ -383,7 +420,11 @@ export class PwshLocalExecutor extends ShellExecutor {
 
         // A failed spawn never produced process output, so the note and real
         // stderr text are mutually exclusive.
-        const errText = err.text.length > 0 ? err.text : consumeSpawnFailure()
+        let errText = err.text
+        if (errText.length === 0 && spawnFailureNote !== undefined && !spawnFailureDelivered) {
+          spawnFailureDelivered = true
+          errText = spawnFailureNote
+        }
         // Single newline between sections: stdout chunks usually end with one
         // already; add it only when missing.
         const separator = out.text.length > 0 && !out.text.endsWith('\n') ? '\n' : ''
@@ -393,8 +434,38 @@ export class PwshLocalExecutor extends ShellExecutor {
           delta,
           lossy: out.lossy || err.lossy,
           ...out.spillPath !== undefined ? { stdoutSpillPath: out.spillPath } : {},
+          ...out.spillPaths !== undefined ? { stdoutSpillPaths: out.spillPaths } : {},
           ...err.spillPath !== undefined ? { stderrSpillPath: err.spillPath } : {},
+          ...err.spillPaths !== undefined ? { stderrSpillPaths: err.spillPaths } : {},
         }
+      }
+    }
+
+    const proc: ShellProcess = {
+      status: 'running',
+      exitCode: null,
+      signal: null,
+      done: running.done.then((outcome) => {
+        // Any signal termination is killed, including a command signaling itself.
+        if (proc.status === 'running') {
+          proc.status = signal?.aborted === true || outcome.signal !== null ? 'killed' : 'completed'
+        }
+        proc.exitCode = outcome.exitCode
+        proc.signal = outcome.signal
+        this.onProcessDone(proc, collected.stderr.readFrom(0).text, false)
+      }, (error: unknown) => {
+        // Spawn failures settle the handle as killed and surface through the read path.
+        proc.status = 'killed'
+        spawnFailureNote = `spawn failed: ${String(error)}`
+        this.onProcessDone(proc, spawnFailureNote, true, error)
+      }),
+      readOutput: cursor(),
+      tapOutput: cursor(),
+      outputStreams: (): ShellOutputStreams | undefined => {
+        const stdout = pagingStream(collected.stdout)
+        const stderr = pagingStream(collected.stderr)
+        if (stdout === undefined && stderr === undefined) return undefined
+        return { ...stdout !== undefined ? { stdout } : {}, ...stderr !== undefined ? { stderr } : {} }
       },
       kill: (): boolean => {
         if (proc.status !== 'running') return false

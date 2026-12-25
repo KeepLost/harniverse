@@ -27,6 +27,9 @@
       "path": "../../util/timeout"
     },
     {
+      "path": "../../util/home-paths"
+    },
+    {
       "path": "../jobs"
     },
     {

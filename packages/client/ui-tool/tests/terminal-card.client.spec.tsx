@@ -18,7 +18,9 @@ import type { ToolCallView, ToolResultView } from '@deepseek-ai/dsh-api-remotes/
 import type { SelectionTarget } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
-import { terminalCardModel, terminalFailed } from '../src/client/tool/models/terminal-card-model.ts'
+import {
+  pagedTextLabels, terminalBlockLabels, terminalCardModel, terminalChromeLabels, terminalFailed,
+} from '../src/client/tool/models/terminal-card-model.ts'
 import { createChatStore } from '@deepseek-ai/dsh-client-ui-conversation/src/client/stores.ts'
 import { GenericToolCard, type GenericToolCardProps } from '../src/client/tool/toolviews/GenericToolCard.tsx'
 import { DetailsPanel } from '@deepseek-ai/dsh-client-ui-conversation/src/client/skeleton/DetailsPanel.tsx'
@@ -87,13 +89,14 @@ const settled = (over?: Partial<ToolResultNode>): ToolResultNode => ({
 
 
 describe('terminalCardModel', () => {
-  it('derives a running card from the call view alone', () => {
+  it('derives a running card from the call view alone, carrying no result facts', () => {
     expect(terminalCardModel(running({ callView: callTerminal({ cwd: '/projects/app' }) }))).toEqual({
       description: 'List files',
       card: {
         command: 'ls -la', cwd: '/projects/app', output: undefined,
         exitCode: undefined, signal: undefined, running: true,
       },
+      jobId: undefined, stopped: false, artifact: undefined, truncatedPaths: [],
     })
   })
 
@@ -108,6 +111,7 @@ describe('terminalCardModel', () => {
         command: 'ls -la', cwd: '/projects/app', output: 'boom\n',
         exitCode: 2, signal: undefined, running: false,
       },
+      jobId: undefined, stopped: false, artifact: undefined, truncatedPaths: [],
     })
     expect(terminalCardModel(settled({
       resultView: { card: 'terminal', output: '', signal: 'SIGTERM' },
@@ -262,6 +266,97 @@ describe('terminalCardModel', () => {
     expect(terminalCardModel(settled({
       callView: future, resultView: { card: 'chart' } as unknown as ToolResultView,
     }))).toBeNull()
+  })
+})
+
+
+describe('terminalCardModel result facts', () => {
+  it('reads the job facts off the result meta softly', () => {
+    expect(terminalCardModel(settled({ meta: { jobId: 'bash-3' } }))).toMatchObject({ jobId: 'bash-3', stopped: false })
+    expect(terminalCardModel(settled({ meta: { stopped: true } }))).toMatchObject({ jobId: undefined, stopped: true })
+    // A blank id, a non-boolean stop flag, and a non-object meta name nothing.
+    expect(terminalCardModel(settled({ meta: { jobId: '', stopped: 'yes' } }))).toMatchObject({ jobId: undefined, stopped: false })
+    expect(terminalCardModel(settled({ meta: null }))).toMatchObject({ jobId: undefined, stopped: false })
+    expect(terminalCardModel(settled({ meta: 'bash-3' }))).toMatchObject({ jobId: undefined, stopped: false })
+  })
+
+
+  it('exposes the complete-result artifact the node carries', () => {
+    const artifact = { kind: 'full-result', locator: 'artifact:7', bytes: 4096 }
+    expect(terminalCardModel(settled({ artifact }))?.artifact).toEqual(artifact)
+    expect(terminalCardModel(settled())?.artifact).toBeUndefined()
+  })
+
+
+  it('collects the spill paths of every truncation notice in the output, once each', () => {
+    const output = [
+      'head',
+      '[output truncated; full output: /spill/a.log, /spill/b.log]',
+      '[stderr]',
+      '[output truncated; full output: /spill/a.log]',
+      '[some output was dropped from memory; full output: C:\\spill\\c.log]',
+      '',
+    ].join('\n')
+    expect(terminalCardModel(settled({ resultView: resultTerminal({ output }) }))?.truncatedPaths)
+      .toEqual(['/spill/a.log', '/spill/b.log', 'C:\\spill\\c.log'])
+    // An unavailable notice names no path, and a notice-free output names none.
+    expect(terminalCardModel(settled({
+      resultView: resultTerminal({ output: 'tail\n[output truncated; full output: (unavailable)]' }),
+    }))?.truncatedPaths).toEqual([])
+    expect(terminalCardModel(settled())?.truncatedPaths).toEqual([])
+  })
+
+
+  it('draws the spill paths through the mask', () => {
+    const masked = terminalCardModel(settled({
+      resultView: resultTerminal({ output: 'tail\n[output truncated; full output: /spill/token.log]' }),
+    }), undefined, text => text.replace('token', 'tk-***'))
+    expect(masked?.truncatedPaths).toEqual(['/spill/tk-***.log'])
+  })
+
+
+  it('carries no description, no output, and no spill path when the views omit them', () => {
+    expect(terminalCardModel(running({ callView: { card: 'terminal', title: 'ls' } }))?.description).toBeUndefined()
+    const bare = terminalCardModel(settled({ resultView: { card: 'terminal' } }))
+    expect(bare?.card.output).toBeUndefined()
+    expect(bare?.truncatedPaths).toEqual([])
+  })
+
+
+  it('keeps the directories a UNC path still has after its climb', () => {
+    expect(terminalCardModel(settled({
+      callView: callTerminal({ cwd: 'a\\b\\c\\..' }),
+    }), '\\\\server\\share')?.card.cwd).toBe('\\\\server\\share\\a\\b')
+  })
+})
+
+
+describe('terminal control and paged viewer labels', () => {
+  it('words the signal pill and the expand control from the conversation dictionary', () => {
+    const labels = terminalBlockLabels(t)
+    expect(labels.signal('SIGKILL')).toBe('信号 SIGKILL')
+    expect(labels.expandAria(4)).toBe('展开其余 4 行输出')
+    expect(labels.expand(4)).toBe('… 其余 4 行')
+  })
+
+  it('pairs every opt-in terminal control with the Tool dictionary', () => {
+    const labels = terminalChromeLabels(tTool)
+    expect({ ...labels, searchCount: undefined }).toEqual({
+      copyCommand: '复制命令', commandCopied: '命令已复制',
+      wrap: '自动换行', unwrap: '不换行',
+      searchAria: '搜索输出', searchPlaceholder: '搜索输出', searchCount: undefined, searchEmpty: '无匹配行',
+    })
+    expect(labels.searchCount?.(3)).toBe('3 行匹配')
+  })
+
+
+  it('pairs the paged viewer with the conversation and Tool dictionaries', () => {
+    const { error, ...labels } = pagedTextLabels(t, tTool)
+    expect(labels).toEqual({
+      close: '关闭', copy: '复制', copied: '复制成功',
+      wrap: '自动换行', unwrap: '不换行', loadMore: '加载更多', loading: '加载中…',
+    })
+    expect(error('wire down')).toBe('加载失败：wire down')
   })
 })
 

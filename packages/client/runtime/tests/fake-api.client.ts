@@ -269,6 +269,13 @@ export class FakeApiClient implements IApiClient {
       text: '', nextOffsetBytes: 0, truncated: false, totalBytes: 0, status: 'running' as const,
     }))),
     kill: payload => this.record('jobs.kill', payload, Promise.resolve(ok({ result: 'requested' as const }))),
+    readOutput: payload => this.record('jobs.output.read', payload, Promise.resolve(ok({
+      text: '', nextOffsetBytes: 0, totalBytes: 0,
+    }))),
+  }
+
+  readonly artifacts: IApiClient['artifacts'] = {
+    read: payload => this.record('artifacts.read', payload, Promise.resolve(ok({ text: '' }))),
   }
 
   readonly speech: IApiClient['speech'] = {

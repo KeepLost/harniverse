@@ -27,6 +27,7 @@ export type {
   SubprocessOutcome,
   SubprocessOutputMode,
   SubprocessOutputDecoding,
+  SubprocessOutputPage,
   SubprocessOutputRead,
   SubprocessOutputReader,
   SubprocessSpawnSpec,

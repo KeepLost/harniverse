@@ -11,6 +11,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { constants } from 'node:fs'
 import type { Stats } from 'node:fs'
+import type { FileHandle } from 'node:fs/promises'
 import { lstat, mkdir, open, realpath } from 'node:fs/promises'
 import { dirname, join, parse, relative, resolve, sep } from 'node:path'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
@@ -241,9 +242,20 @@ export async function readTextFile(options: {
   }
   const offset = parseCursor(options.cursor)
   const path = pathForLocator(options.root, options.locator)
-  await validateStoragePath(options.root, dirname(path))
-  options.signal.throwIfAborted()
-  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+  let handle: FileHandle
+  try {
+    await validateStoragePath(options.root, dirname(path))
+    options.signal.throwIfAborted()
+    handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+  } catch (error: unknown) {
+    // A removed artifact root, session directory, or leaf reads as "gone", not
+    // as a storage fault: spill files live in run-scoped directories an
+    // external sweep may delete, and the reader can still serve other pages.
+    if (isErrno(error, 'ENOENT') || isErrno(error, 'ENOTDIR')) {
+      throw new Error('complete output is no longer available: the artifact file does not exist and may have been cleaned up')
+    }
+    throw error
+  }
   try {
     options.signal.throwIfAborted()
     const stat = await handle.stat()

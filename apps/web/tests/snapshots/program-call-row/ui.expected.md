@@ -1,6 +1,8 @@
 - banner:
   - navigation "Session hierarchy":
     - 'button "Using ONE run_code program: run" [disabled]'
+  - button "Background jobs":
+    - img
   - button "Open workspace workbench":
     - img
   - button "More actions":
@@ -26,45 +28,45 @@
   - img
   - text: Code
 - img
-- text: Bash Echo CODE_ROUND_OK
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: Bash Echo CODE_ROUND_OK
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: Bash Echo CODE_ROUND_OK
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: Bash Echo CODE_ROUND_OK
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: Bash Echo CODE_ROUND_OK
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: Bash Echo CODE_ROUND_OK
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: Bash Echo CODE_ROUND_OK
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: Bash Echo CODE_ROUND_OK
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: Bash Echo CODE_ROUND_OK
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: Bash Echo CODE_ROUND_OK
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: Bash Echo CODE_ROUND_OK
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: Bash Echo CODE_ROUND_OK
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: Bash Echo CODE_ROUND_OK
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: Bash Echo CODE_ROUND_OK
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: Bash Echo CODE_ROUND_OK
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: Bash Echo CODE_ROUND_OK
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: Bash Echo CODE_ROUND_OK
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: Bash Echo CODE_ROUND_OK
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: Bash Echo CODE_ROUND_OK
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - img
-- text: Bash Echo CODE_ROUND_OK
+- text: Bash Echo CODE_ROUND_OK {{duration}}
 - button "Show more (6 hidden)":
   - img
   - text: Show more (6 hidden)

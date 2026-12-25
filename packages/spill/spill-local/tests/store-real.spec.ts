@@ -63,6 +63,17 @@ describe('readTextFile validation edges', () => {
       .rejects.toThrow('does not identify a regular file')
   })
 
+  it('describes a cleaned-up artifact root or leaf as unavailable instead of a raw errno', async () => {
+    const { locator, path } = await save('sess-1', 'payload')
+    // Missing leaf: the session directory still exists, the swept file is gone.
+    rmSync(path)
+    await expect(readTextFile({ signal: TEST_SIGNAL, root, locator, maxChars: 10 }))
+      .rejects.toThrow('complete output is no longer available')
+    // Missing root: the whole artifact store was removed.
+    await expect(readTextFile({ signal: TEST_SIGNAL, root: join(root, 'swept'), locator, maxChars: 10 }))
+      .rejects.toThrow('complete output is no longer available')
+  })
+
   it('rejects a cursor beyond the artifact and returns an empty final page', async () => {
     const { locator } = await save('sess-1', 'hello')
     await expect(readTextFile({ signal: TEST_SIGNAL, root, locator, cursor: 'v1:999999', maxChars: 10 }))
@@ -93,7 +104,7 @@ describe('readTextFile validation edges', () => {
   it('rejects reads when the configured root does not exist', async () => {
     const { locator } = await save()
     await expect(readTextFile({ signal: TEST_SIGNAL, root: join(root, 'missing'), locator, maxChars: 10 }))
-      .rejects.toMatchObject({ code: 'ENOENT' })
+      .rejects.toThrow('complete output is no longer available')
   })
 })
 

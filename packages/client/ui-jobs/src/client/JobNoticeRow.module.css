@@ -1,0 +1,91 @@
+/* The tool-jobs completion notice in the transcript: the context rows' text
+   scale, with the command on its own line in the code face. */
+
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 4px 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: calc(14px + var(--dsw-content-font-delta, 0px));
+  line-height: calc(24px + var(--dsw-content-font-delta, 0px));
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.facts {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.outcome {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.outcome[data-tone='failure'] {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.note {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.commandLine {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* The first line by default; expanded, the whole command scrolls inside. */
+.command {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-markdown-code-block-small);
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.commandExpanded {
+  max-height: 96px;
+  overflow: auto;
+  text-overflow: clip;
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+}
+
+.control {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xxs-12);
+  cursor: pointer;
+}
+
+.control:hover,
+.control:focus-visible {
+  color: var(--dsw-alias-label-primary);
+}

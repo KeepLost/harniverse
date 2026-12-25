@@ -11,8 +11,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { JobRegistry } from '@deepseek-ai/dsh-jobs'
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import type { ShellExecRequest, ShellExecSpec, ShellProcess, ShellExecutor } from '@deepseek-ai/dsh-shell'
-import { processOutcome } from './background.ts'
-import { renderPwshProcessRead } from './render.ts'
+import { processHooks } from './background.ts'
 
 /* jscpd:ignore-start -- deliberate twin of dsh-tool-bash/promotable.ts (pwsh-tool-and-executor Agent Note). */
 
@@ -76,11 +75,7 @@ export async function runPromotableForeground(inputs: PromotableInputs): Promise
         kind: 'pwsh',
         label: command,
         ...agent !== undefined ? { owner: agent } : {},
-        run: () => ({
-          cancel: () => process.kill(),
-          done: process.done.then(() => processOutcome(process)),
-          readOutput: () => renderPwshProcessRead(process.readOutput(), process.sandbox, escalationModes),
-        }),
+        run: () => processHooks(process, escalationModes),
       })
       return { kind: 'timeout-background', jobId, timeoutMs: spec.timeoutMs }
     }

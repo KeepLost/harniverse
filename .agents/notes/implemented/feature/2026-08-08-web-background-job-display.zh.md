@@ -14,9 +14,9 @@ Status: implemented
 
 ## 决策
 
-任务状态以**每会话一帧的整份快照**到达浏览器，在注册表每一个会改变该会话可见内容的提交点推出。客户端保持一份 last-wins 镜像，由一个 header 入口渲染。没有 RPC，没有轮询，客户端不需要任何过期状态管理。
+任务状态以**每会话一帧的整份快照**到达浏览器，在注册表每一个会改变该会话可见内容的提交点推出。客户端保持一份 last-wins 镜像，由一个 header 入口渲染。就列表而言，没有 RPC，没有轮询，客户端不需要任何过期状态管理。
 
-本次只交付列表。每个任务的流式输出与人类发起的中断是各自独立的阶段，而通道的形状让两者都不必推翻它。
+列表独自骑着这条通道。每个任务的输出、人工停止，以及前台命令的记录，见[输出 ring 决策](2026-10-05-jobs-output-ring-follow-and-human-stop.md)与[命令和任务视图决策](2026-12-24-command-and-job-view.md)。
 
 ### 线路形状
 
@@ -39,6 +39,11 @@ export interface JobView {
   detail?: string
   startedAt: number
   finishedAt?: number
+  foreground?: true
+  toolCall?: { callId: string }
+  cwd?: string
+  exitCode?: number | null
+  signal?: string | null
 }
 ```
 
@@ -87,17 +92,13 @@ abstract onJobsChanged(listener: JobsChangedListener): () => void
 
 ### header 入口
 
-[`@deepseek-ai/dsh-client-ui-jobs`](../../../../packages/client/ui-jobs/README.md) 在 `conversation.session.header.actions` 注册一个条目，排在 subagent 目录之后。呈现契约归它自己的 README；值得记在这里的决策是：会话没有任务时控件根本不渲染；活跃角标为零时省略，让只剩历史的会话保留一个安静的入口；终态行保持可见，因为失败任务的 `detail` 是其失败唯一可读之处。
+[`@deepseek-ai/dsh-client-ui-jobs`](../../../../packages/client/ui-jobs/README.md) 在 `conversation.session.header.utilities` 注册一个条目，紧邻工作台按钮左侧。呈现契约归它自己的 README；值得记在这里的决策是：终态行保持可见，因为失败任务的 `detail` 是其失败唯一可读之处；列表是一份整份快照，而不是增量的累积。入口常驻，它的弹层、固定栏，以及它隐藏的前台记录，见[命令和任务视图决策](2026-12-24-command-and-job-view.md)。
 
 异步 subagent Session 则出现在 subagent 目录中。两种视图回答不同的问题：目录负责持久 child Session 的导航，这里负责进程内 shell 和终端 job。
 
 ### 刻意不做的事
 
-**没有任何 Web 路径调用 `ctx.jobs.read()`。** 它消费唯一的输出游标，浏览器读一次就悄悄拿走了模型 `job_output` 永远看不到的字节。这该是一条有测试兜底的不变量而不是一条约定，因为它的故障在调用点完全不可见。
-
-**不做中断。** 那一期欠一个 seam 目前没有回答的决策：`kill()` 会把终态投递标为已上报，所以照今天的契约写出来的人类中断，会让模型一直以为它的任务还在跑。
-
-**帧上不带输出水位。** 输出那一期的增量通道才是锚点字段该出现的地方；现在加就是一个没有读者的字段。
+**没有任何 Web 路径调用 `ctx.jobs.read()`。** 它消费唯一的输出游标，浏览器读一次就悄悄拿走了模型 `job_output` 永远看不到的字节。这该是一条有测试兜底的不变量而不是一条约定，因为它的故障在调用点完全不可见。输出与停止走 `jobs.follow`、`jobs.output.read` 与 `jobs.kill`；列表帧本身不带输出。
 
 ## 备选方案
 
@@ -127,9 +128,9 @@ abstract onJobsChanged(listener: JobsChangedListener): () => void
 
 **UI 的集合不等于注册表的集合。** header 显示的是「一个会话能看到什么」，所以别的会话拥有的任务在这里永远不出现，尽管注册表里有它；而由于注册表是进程本地的，一次重启会清空所有列表，transcript 里那些启动它们的 `run_in_background` 卡片却还在。无主任务是反过来的情形：它们会进入每一个会话的列表，正如 `list(caller)` 对每个调用方都报告它们。
 
-**终态行会堆积。** 注册表把已结算任务留到 owner 销毁，所以一个跑了很多后台命令的长会话会积出长列表。如果真的成为抱怨，给终态尾巴加上限是呈现层改动而非协议改动。
+**已结束的后台行会堆积。** 注册表把已结算的后台任务留到 owner 销毁，所以一个跑了很多后台命令的长会话会积出长列表。已结束的前台记录则按每 owner 50 条修剪，见[命令和任务视图决策](2026-12-24-command-and-job-view.md)。如果真的成为抱怨，给已结算的后台尾巴加上限是呈现层改动而非协议改动。
 
-**`stopping` 今天几乎不可达。** 只有模型的 `job_kill` 会产生它，所以这个状态会被渲染但在人类中断落地之前很少见到。现在就纳入联合类型，是因为把它留在外面会让那一期变成一次线路变更。
+**`stopping` 很短暂。** 模型的 `job_kill` 与查看方的停止都要经过它，而它只持续到生产者结算，所以两条路径上都会渲染这个状态，但很少见到。
 
 **每种生命周期一个入口。** Subagent 目录行负责持久 Session 导航；这里负责进程内 shell 和终端 job。分离两种身份，避免把 Session id 展示为通用 job id。
 

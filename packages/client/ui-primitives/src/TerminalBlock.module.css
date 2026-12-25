@@ -2,7 +2,8 @@
    markdown code-block font) so a terminal card and a fenced code block read as
    one family. The one deliberate divergence: output keeps `white-space: pre`
    and scrolls horizontally, because folding a column-aligned command's output
-   destroys its alignment. */
+   destroys its alignment. A wrap toggle the consumer opts into switches
+   command and output to soft wrap through the card's data-wrapped state. */
 
 .block {
   --dsl-terminal-radius: 12px;
@@ -32,11 +33,11 @@
   overflow: hidden;
 }
 
-/* The status pill and copy control top-align to the FIRST prompt row (their
-   heights are capped to the prompt line, so on a multi-line command they sit
-   with the first command instead of floating mid-banner). */
+/* The banner is a wrapping row: the prompt and its controls share the first
+   line, and the search field (order 1, full basis) takes a line of its own. */
 .header {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 12px;
   /* Pulled back across the card's gutter padding so the banner spans the FULL
@@ -65,14 +66,24 @@
 }
 
 /* Full-width l2 hairline between the command banner and the body — the same
-   divider the IN/OUT card draws between its sections. A running card is
-   banner-only, so it draws none. */
-.block:not([data-running]) .header {
+   divider the IN/OUT card draws between its sections. The body presence drives
+   it: a running card with no output yet is banner-only and draws none. */
+.block[data-body] .header {
   border-bottom: 1px solid var(--dsw-alias-border-l2);
 }
 
+/* Chrome never joins a drag selection: a sweep across the card takes the
+   command text and the output text only, never the prompt label, the
+   run-state label, the status pill, or a button. */
+.cwd,
+.runStateLabel,
+.status,
+.block button {
+  user-select: none;
+}
+
 /* One row per command line. The prompt column is the only element allowed to
-   shrink; the status pill and the copy control keep their intrinsic width. */
+   shrink; the controls keep their intrinsic width. */
 .prompt {
   display: flex;
   flex-direction: column;
@@ -118,41 +129,107 @@
 
 /* `pre`, not `nowrap`: the prompt row renders the command verbatim, and
    `nowrap` collapses the repeated spaces, tabs, and alignment of an indented
-   continuation. Both hold the single row and the ellipsis. */
+   continuation. The command is never ellipsized: a long line scrolls sideways
+   under the pinned banner controls, so the card always holds the whole input. */
 .command {
   min-width: 0;
   color: var(--dsw-alias-label-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-x: auto;
+  overflow-y: hidden;
   white-space: pre;
 }
 
-/* Capped to the prompt's line height (Pill's own 24px height would exceed a
-   smaller-font prompt row and stretch the banner). Sticky against the
-   banner's own scroll so the pill and the copy control stay in reach while a
-   long command scrolls underneath. */
-.status {
+/* The command's own horizontal scrollbar floats like the output's, so the
+   slide affordance reads as part of the same surface. */
+.command::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  border-radius: 6px;
+}
+
+/* Soft wrap on request: command and output fold at any point instead of
+   scrolling sideways. */
+.block[data-wrapped] .command,
+.block[data-wrapped] .line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Every banner control (status pill, copy controls, toggles) is capped to the
+   prompt's line height (Pill's own 24px height would exceed a smaller-font
+   prompt row and stretch the banner) and sticky against the banner's own
+   scroll, so it stays in reach while a long command scrolls underneath. */
+.status,
+.copyButton,
+.copyCommand,
+.toggle {
   flex: none;
   position: sticky;
   top: 0;
   height: var(--dsl-terminal-line-height);
+}
+
+.status {
   color: var(--dsw-alias-state-error-primary);
 }
 
-.copyButton {
-  flex: none;
-  position: sticky;
-  top: 0;
-  /* Card surface, not transparent: the control is sticky over the banner's
-     own scroll, so scrolled command text must not bleed through it. */
-  background-color: var(--dsw-alias-markdown-code-block);
+/* The text controls paint the card surface behind themselves: being sticky
+   over the banner's own scroll, scrolled command text must not bleed through. */
+.copyButton,
+.copyCommand,
+.toggle {
   border: none;
   padding: 0;
   margin: 0;
+  background-color: var(--dsw-alias-markdown-code-block);
   color: var(--dsw-alias-label-secondary);
   cursor: pointer;
   font: var(--dsw-font-xs-13);
   line-height: var(--dsl-terminal-line-height);
+}
+
+.copyButton:hover,
+.copyCommand:hover,
+.toggle:hover,
+.toggle[aria-expanded='true'],
+.toggle[aria-pressed='true'] {
+  color: var(--dsw-alias-label-primary);
+}
+
+/* The search field spans the banner's second line; `order` keeps it after the
+   controls however the JSX interleaves them. */
+.search {
+  order: 1;
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* The banner's bottom padding closes the row; only its gap to the controls
+     above is added here. */
+  padding-bottom: 2px;
+}
+
+.searchInput {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xs-13);
+}
+
+.searchInput:focus {
+  border-color: var(--dsw-alias-brand-primary);
+  outline: none;
+}
+
+.searchCount {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xs-13);
 }
 
 /* Vertical scrolling lives on the OUTPUT, not the card root: a root scroller
@@ -165,6 +242,13 @@
   font: var(--dsl-terminal-font);
   overflow-x: auto;
   overflow-y: auto;
+}
+
+/* A running command's live output is bounded by default so the box scrolls
+   inside the card and the follow keeps its latest line in view; a consumer's
+   own output cap still wins over the live default. */
+.block[data-running] .output {
+  max-height: var(--dsl-terminal-live-max-height, var(--dsl-terminal-output-max-height, 224px));
 }
 
 /* Both output scrollbars (vertical cap, horizontal pre overflow) float 2px
@@ -208,4 +292,14 @@
   padding: 12px 14px 12px 0;
   font: var(--dsl-terminal-font);
   color: var(--dsw-alias-label-tertiary);
+}
+
+/* The caller's footer (truncation and artifact bars) closes the card body on
+   the output column; under a banner-only running card it opens its own gap. */
+.footer {
+  padding: 0 14px 12px 0;
+}
+
+.block:not([data-body]) .footer {
+  padding-top: 12px;
 }

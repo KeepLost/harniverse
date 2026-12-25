@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-06-20-generic-long-running-tool-runtime.md
-2026-06-20-generic-long-running-tool-runtime.md: 4f7cec4f939c08d5b1f270b98b51a0ea4cac4327
-2026-06-20-generic-long-running-tool-runtime.zh.md: 667c2fcfa5a8d1505bf050e7ca6cea93e9d4aa33
+2026-06-20-generic-long-running-tool-runtime.md: ca57668815097c4b39197e52124ca48121c28cef
+2026-06-20-generic-long-running-tool-runtime.zh.md: 27d3aef201b4ca392ee7e9b4409204b104ea59ac

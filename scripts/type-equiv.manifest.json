@@ -623,6 +623,11 @@
     },
     {
       "doc": "docs/subsystems/jobs.md",
+      "symbol": "JobExtraction",
+      "source": "packages/jobs/jobs/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/jobs.md",
       "symbol": "JobHooks",
       "source": "packages/jobs/jobs/src/types.ts"
     },
@@ -634,6 +639,26 @@
     {
       "doc": "docs/subsystems/jobs.md",
       "symbol": "JobOutcome",
+      "source": "packages/jobs/jobs/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/jobs.md",
+      "symbol": "JobOutputPage",
+      "source": "packages/jobs/jobs/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/jobs.md",
+      "symbol": "JobOutputPageRequest",
+      "source": "packages/jobs/jobs/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/jobs.md",
+      "symbol": "JobOutputStream",
+      "source": "packages/jobs/jobs/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/jobs.md",
+      "symbol": "JobOutputStreams",
       "source": "packages/jobs/jobs/src/types.ts"
     },
     {
@@ -1597,6 +1622,16 @@
     },
     {
       "doc": "docs/subsystems/shell.md",
+      "symbol": "ShellOutputStream",
+      "source": "packages/shell/shell/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/shell.md",
+      "symbol": "ShellOutputStreams",
+      "source": "packages/shell/shell/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/shell.md",
       "symbol": "ShellRunResult",
       "source": "packages/shell/shell/src/types.ts"
     },
@@ -1899,6 +1934,11 @@
     {
       "doc": "docs/subsystems/subprocess.md",
       "symbol": "SubprocessOutputMode",
+      "source": "packages/subprocess/subprocess/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/subprocess.md",
+      "symbol": "SubprocessOutputPage",
       "source": "packages/subprocess/subprocess/src/types.ts"
     },
     {

@@ -1,0 +1,360 @@
+/* Background-task surfaces: the session-header entry with its live ring and
+   popover, the task list the popover and the pinned panel share, and the panel
+   itself. The frame owns the panel's column and paints its surface; the
+   occupant stays transparent so a translucent skin applies once. */
+
+.root {
+  position: relative;
+}
+
+/* A 28×28 icon button beside the Session header's other utilities. */
+.trigger {
+  display: inline-grid;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  color: var(--dsw-alias-label-secondary);
+  background: transparent;
+  cursor: pointer;
+  transition: background var(--ds-transition-duration-fast) var(--ds-ease-in-out),
+    color var(--ds-transition-duration-fast) var(--ds-ease-in-out);
+}
+
+.trigger:hover,
+.trigger:focus-visible {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.trigger[aria-pressed='true'] {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-active);
+}
+
+.icon {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+}
+
+/* The live ring: a half arc in the business color, turning around the icon
+   while at least one background task runs. */
+.ring {
+  position: absolute;
+  inset: -3px;
+  border: 2px solid transparent;
+  border-top-color: var(--dsw-alias-state-business-primary);
+  border-right-color: var(--dsw-alias-state-business-primary);
+  border-radius: 50%;
+  animation: jobs-ring-spin 900ms linear infinite;
+}
+
+@keyframes jobs-ring-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Reduced motion keeps the live fact as a static ring instead of a turning one. */
+@media (prefers-reduced-motion: reduce) {
+  .ring {
+    animation: none;
+    border-color: var(--dsw-alias-state-business-primary);
+  }
+}
+
+/* Menu-like popover anchored under the trigger, hanging left from the header's
+   right edge so it never leaves the viewport. The card reads the popover
+   surface and material so a skin can make it translucent or glassy. */
+.popover {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 360px;
+  max-width: min(400px, calc(100vw - 32px));
+  max-height: min(480px, calc(100vh - 140px));
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background: var(--dsw-surface-popover);
+  backdrop-filter: var(--dsw-material-popover-filter);
+  box-shadow: var(--dsw-shadow-lv3);
+}
+
+/* The title bar the popover and the panel share: the surface's name at the
+   left, the pin control at the far right end. */
+.titleBar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 6px 6px 14px;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+}
+
+.title {
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xs-strong-13);
+}
+
+.pin {
+  display: inline-grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  color: var(--dsw-alias-label-tertiary);
+  background: transparent;
+  cursor: pointer;
+}
+
+.pin:hover,
+.pin:focus-visible {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.pin[aria-pressed='true'] {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-active);
+}
+
+/* The list fills whatever height its surface has and scrolls inside. */
+.list {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 4px;
+  overflow: auto;
+  list-style: none;
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+}
+
+.empty {
+  margin: 0;
+  padding: 20px 14px;
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xs-13);
+  text-align: center;
+}
+
+.row {
+  border-radius: 8px;
+}
+
+.row:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.rowHeader {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Clicking the row toggles its output; the marker, the command, and the facts
+   are one button so the whole row reads as one target. */
+.rowToggle {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 6px 4px 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.marker {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+}
+
+/* The stopped marker has no StateDot state: the same halo-and-core shape as
+   the solid dots, in the grey of a fact no longer changing. */
+.stoppedDot {
+  position: relative;
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.stoppedDot::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.1;
+}
+
+.stoppedDot::after {
+  content: '';
+  position: absolute;
+  inset: 20%;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+/* The command, monospace and at most two lines; a longer one is read in the
+   expanded output card. */
+.command {
+  display: -webkit-box;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-markdown-code-block-small);
+}
+
+/* The elapsed time while live; the outcome and the duration once settled. */
+.facts {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xxs-12);
+  font-variant-numeric: tabular-nums;
+}
+
+.outcome {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.outcome[data-tone='failure'] {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.stopButton {
+  flex: none;
+  min-height: 22px;
+  margin-right: 4px;
+  padding: 1px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xxs-12);
+  cursor: pointer;
+}
+
+.stopButton:hover,
+.stopButton:focus-visible {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* The armed confirm posture is the one destructive step, so it carries the
+   error emphasis until it fires or times out. */
+.stopButton[data-confirming] {
+  background: var(--dsw-alias-interactive-bg-hover-danger);
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.stopping {
+  flex: none;
+  margin-right: 4px;
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xxs-12);
+}
+
+.stopError,
+.outputError {
+  margin: 0 8px 6px 26px;
+  color: var(--dsw-alias-state-error-primary);
+  font: var(--dsw-font-xxs-12);
+}
+
+/* The output card: the terminal's small code font, its output scrolling
+   inside a bounded box so the follow keeps the latest line in view. */
+.terminal {
+  --dsl-terminal-font: var(--dsw-font-markdown-code-block-small);
+  --dsl-terminal-line-height: 18px;
+  --dsl-terminal-output-max-height: 260px;
+
+  margin: 0 4px 8px;
+  border: 1px solid var(--dsw-alias-border-l1);
+}
+
+.footerBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xs-13);
+}
+
+.streams {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.streamTab {
+  padding: 0 6px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xs-13);
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.streamTab:hover,
+.streamTab[aria-selected='true'] {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-active);
+}
+
+.viewFull {
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.viewFull:hover {
+  color: var(--dsw-alias-label-primary);
+}
+
+/* The pinned panel: the title bar over the list, filling the column the frame
+   sizes through --dsh-jobs-width. */
+.panel {
+  --dsh-jobs-width: 360px;
+
+  display: flex;
+  flex-direction: column;
+  width: var(--dsh-jobs-width);
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}

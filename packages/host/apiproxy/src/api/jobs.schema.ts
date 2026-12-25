@@ -1,6 +1,6 @@
 /**
  * tasks domain zod schemas: the branded job id, the wire view carried by
- * `session/jobs` frames, and the follow/kill request and value validators.
+ * `session/jobs` frames, and the follow/output-page/kill request and value validators.
  */
 
 import { z } from 'zod'
@@ -33,6 +33,11 @@ export const taskViewSchema = z.object({
   detail: z.string().optional(),
   startedAt: z.number().int().nonnegative(),
   finishedAt: z.number().int().nonnegative().optional(),
+  foreground: z.literal(true).optional(),
+  toolCall: z.object({ callId: z.string().min(1) }).optional(),
+  cwd: z.string().min(1).optional(),
+  exitCode: z.number().int().nullable().optional(),
+  signal: z.string().min(1).nullable().optional(),
 }) satisfies z.ZodType<Wire<JobView>>
 
 /** Wire validator for one output-ring follow request. */
@@ -56,6 +61,22 @@ export const jobsFollowValueSchema = z.object({
     z.literal('failed'),
   ]),
 }) satisfies z.ZodType<Wire<ResponseValue<'jobs.follow'>>>
+
+/** Wire validator for one complete-output page request. */
+export const jobsOutputReadRequestSchema = z.object({
+  sessionId: sessionIdSchema,
+  jobId: taskIdSchema,
+  stream: z.union([z.literal('stdout'), z.literal('stderr')]),
+  offsetBytes: z.number().int().nonnegative().optional(),
+  maxBytes: z.number().int().positive().optional(),
+}) satisfies z.ZodType<Wire<RequestPayload<'jobs.output.read'>>>
+
+/** Wire validator for one complete-output page. */
+export const jobsOutputPageValueSchema = z.object({
+  text: z.string(),
+  nextOffsetBytes: z.number().int().nonnegative(),
+  totalBytes: z.number().int().nonnegative(),
+}) satisfies z.ZodType<Wire<ResponseValue<'jobs.output.read'>>>
 
 /** Wire validator for one human-stop request. */
 export const jobsKillRequestSchema = z.object({

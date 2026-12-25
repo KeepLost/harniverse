@@ -1,3 +1,6 @@
 - text: Done {{workspace}} echo NAVIGATION_OK
+- button "Copy command"
+- button "Wrap"
+- button "Search output"
 - button "Copy"
 - text: NAVIGATION_OK

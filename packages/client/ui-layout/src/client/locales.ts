@@ -2,6 +2,8 @@
 export const zh = {
   'resize.sidebar': '调整侧栏宽度',
   'resize.right': '调整右侧面板宽度',
+  'resize.jobs': '调整后台任务栏宽度',
+  'drawer.jobs': '后台任务',
   'drawer.details': '会话详情',
   'drawer.workbench': '工作区工作台',
   'sidebar.dismiss': '关闭侧栏遮罩',
@@ -12,6 +14,8 @@ export const zh = {
 export const en: Record<keyof typeof zh, string> = {
   'resize.sidebar': 'Resize sidebar',
   'resize.right': 'Resize right panel',
+  'resize.jobs': 'Resize background jobs column',
+  'drawer.jobs': 'Background jobs',
   'drawer.details': 'Session details',
   'drawer.workbench': 'Workspace workbench',
   'sidebar.dismiss': 'Dismiss sidebar overlay',

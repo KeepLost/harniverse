@@ -24,8 +24,13 @@ export interface CollectedOutput {
   text: string
   /** True when bytes were dropped from `text`. */
   truncated: boolean
-  /** Path to a file holding the COMPLETE stream, when truncated and available. */
+  /** Path of the first spill file, when truncated; absent unless the spill files together hold the complete stream. */
   spillPath?: string
+  /**
+   * Every spill file in byte order — together the complete stream — when
+   * truncation produced at least one; absent under the same condition as `spillPath`.
+   */
+  spillPaths?: readonly string[]
 }
 
 /**
@@ -57,9 +62,13 @@ export type SubprocessOutputDecoding =
 export interface SubprocessCollect {
   /** In-memory cap in bytes; overflow keeps the TAIL. */
   maxBytes: number
-  /** Full-stream spill file; absent disables spilling entirely. */
+  /** Full-stream spill files; absent disables spilling entirely. */
   spill?: {
-    /** Whole-stream byte cap; a larger stream discards its now-incomplete spill. */
+    /**
+     * Byte cap for ONE spill file. A longer stream rolls to a further file
+     * instead of discarding what it already wrote: every byte that left the
+     * in-memory tail stays recoverable from the spill files.
+     */
     maxBytes: number
   }
   /** Output decoding; omitted means UTF-8. */
@@ -188,8 +197,20 @@ export interface SubprocessOutputRead {
   nextOffset: number
   /** True when the requested offset slid out of the in-memory tail window. */
   lossy: boolean
-  /** Path to the full-stream spill file, when one was created and remains intact. */
+  /** Path to the first spill file, when the spill files together hold the complete stream. */
   spillPath?: string
+  /** Every spill file of the stream in byte order, under the same condition as `spillPath`. */
+  spillPaths?: readonly string[]
+}
+
+/** One page of the complete observed stream, decoded. */
+export interface SubprocessOutputPage {
+  /** The page's decoded text; empty at or past the end of the stream. */
+  text: string
+  /** Whole-stream byte offset just past the page. */
+  nextOffsetBytes: number
+  /** Byte length of the complete stream at read time. */
+  totalBytes: number
 }
 
 /**
@@ -208,6 +229,23 @@ export interface SubprocessOutputReader {
    * @returns the delta text, the next offset, the `lossy` flag, and the spill path when one exists.
    */
   readFrom(fromByte: number): SubprocessOutputRead
+  /**
+   * Byte length of the complete observed stream so far. Absent on a reader
+   * without whole-stream access.
+   */
+  totalBytes?(): number
+  /**
+   * Read one page of the COMPLETE observed stream — spill files plus the
+   * in-memory tail — in whole-stream byte coordinates. A page that does not
+   * reach the end of the stream ends at the last line break that fits, or at
+   * a character boundary when none fits, so text never splits a multi-byte
+   * character. Absent on a reader without whole-stream access.
+   * @param offsetBytes - whole-stream offset to start from.
+   * @param maxBytes - page byte budget.
+   * @returns the page (empty at or past the end of the stream), or null when bytes before the in-memory tail are no
+   *   longer recoverable (no intact spill covers the offset).
+   */
+  readPage?(offsetBytes: number, maxBytes: number): Promise<SubprocessOutputPage | null>
 }
 
 /** Offset-based readers for the streams spawned in collect mode. */

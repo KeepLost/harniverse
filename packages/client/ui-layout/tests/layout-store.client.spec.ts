@@ -7,15 +7,18 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
-  createLayoutStore, PROVISIONAL_RIGHT_ACCOUNT_PREFIX, UNGROUPED_RIGHT_ACCOUNT, workbenchWidthFor,
+  activeRightPreference, createLayoutStore, PROVISIONAL_RIGHT_ACCOUNT_PREFIX, UNGROUPED_RIGHT_ACCOUNT, workbenchWidthFor,
 } from '@deepseek-ai/dsh-client-ui-layout/src/client/stores.ts'
 import {
   DETAILS_DEFAULT, DETAILS_MAX, DETAILS_MIN,
+  JOBS_DEFAULT, JOBS_MAX, JOBS_MIN,
   SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN,
   WORKBENCH_DEFAULT, WORKBENCH_MAX, WORKBENCH_MIN,
 } from '@deepseek-ai/dsh-client-ui-layout/src/client/columns.ts'
 
 const PERSIST_KEY = 'dsh.layout.right.v1'
+/** The jobs preference every account starts from. */
+const JOBS_UNTOUCHED = { pinned: false, width: JOBS_DEFAULT }
 
 beforeEach(() => { localStorage.clear() })
 
@@ -127,6 +130,7 @@ describe('createLayoutStore', () => {
       mode: 'workbench',
       open: false,
       widths: { details: 500, workbench: 900 },
+      jobs: JOBS_UNTOUCHED,
     })
     actions.openDetails()
     expect(store.getSnapshot().rightByAccount['']).toMatchObject({ mode: 'details', open: true })
@@ -160,6 +164,43 @@ describe('createLayoutStore', () => {
     expect(workbenchWidthFor(restored['dragged']!)).toBe(700)
   })
 
+  it('drops malformed account entries instead of failing the whole restore', () => {
+    const valid = { mode: 'details', open: true, widths: { details: DETAILS_DEFAULT, workbench: WORKBENCH_DEFAULT } }
+    localStorage.setItem(PERSIST_KEY, JSON.stringify({
+      'not-an-object': 7,
+      'null-entry': null,
+      'unknown-mode': { ...valid, mode: 'terminal' },
+      'open-not-boolean': { ...valid, open: 'yes' },
+      'widths-not-an-object': { ...valid, widths: WORKBENCH_DEFAULT },
+      'widths-null': { ...valid, widths: null },
+      'details-not-a-number': { ...valid, widths: { details: 'wide', workbench: WORKBENCH_DEFAULT } },
+      'details-not-finite': { ...valid, widths: { details: null, workbench: WORKBENCH_DEFAULT } },
+      'workbench-missing': { ...valid, widths: { details: DETAILS_DEFAULT } },
+      'workbench-not-finite': { ...valid, widths: { details: DETAILS_DEFAULT, workbench: null } },
+      good: valid,
+    }))
+    expect(createLayoutStore().create().getSnapshot().rightByAccount).toEqual({
+      good: { ...valid, jobs: JOBS_UNTOUCHED },
+    })
+  })
+
+  it('starts with no account when the stored document is not an object map', () => {
+    for (const stored of ['null', '[]', '"text"', '7']) {
+      localStorage.setItem(PERSIST_KEY, stored)
+      expect(createLayoutStore().create().getSnapshot().rightByAccount, stored).toEqual({})
+    }
+  })
+
+  it('carries a dragged provisional workbench width over the account\'s own', () => {
+    const { store, actions } = createLayoutStore().create()
+    actions.setActiveRightAccount('workspace-a')
+    actions.setRightWidth('workbench', 900)
+    actions.setActiveRightAccount(`${PROVISIONAL_RIGHT_ACCOUNT_PREFIX}s-a`)
+    actions.setRightWidth('workbench', 640)
+    actions.setActiveRightAccount('workspace-a')
+    expect(store.getSnapshot().rightByAccount['workspace-a']?.widths.workbench).toBe(640)
+  })
+
   it('persists only per-Workspace right preferences and retains transient sidebar defaults', () => {
     const first = createLayoutStore().create()
     first.actions.setSidebar(400)
@@ -168,7 +209,7 @@ describe('createLayoutStore', () => {
     first.actions.setRightWidth('details', 500)
     expect(JSON.parse(localStorage.getItem(PERSIST_KEY)!)).toEqual({
       'workspace-a': {
-        mode: 'details', open: true, widths: { details: 500, workbench: WORKBENCH_DEFAULT },
+        mode: 'details', open: true, widths: { details: 500, workbench: WORKBENCH_DEFAULT }, jobs: JOBS_UNTOUCHED,
       },
     })
 
@@ -176,8 +217,57 @@ describe('createLayoutStore', () => {
     expect(second.store.getSnapshot().sidebar).toBe(SIDEBAR_DEFAULT)
     expect(second.store.getSnapshot().activeRightAccount).toBe(UNGROUPED_RIGHT_ACCOUNT)
     expect(second.store.getSnapshot().rightByAccount['workspace-a']).toEqual({
-      mode: 'details', open: true, widths: { details: 500, workbench: WORKBENCH_DEFAULT },
+      mode: 'details', open: true, widths: { details: 500, workbench: WORKBENCH_DEFAULT }, jobs: JOBS_UNTOUCHED,
     })
+  })
+
+  it('restores a document stored before the jobs panel existed with the default jobs preference', () => {
+    localStorage.setItem(PERSIST_KEY, JSON.stringify({
+      'workspace-a': { mode: 'details', open: true, widths: { details: 500, workbench: 900 } },
+      'malformed': { mode: 'details', open: true, widths: { details: 360, workbench: 760 }, jobs: { pinned: 'yes', width: 360 } },
+      'partial': { mode: 'details', open: true, widths: { details: 360, workbench: 760 }, jobs: { pinned: true } },
+      'out-of-range': { mode: 'details', open: true, widths: { details: 360, workbench: 760 }, jobs: { pinned: true, width: 10 } },
+    }))
+    const restored = createLayoutStore().create().getSnapshot().rightByAccount
+    for (const key of ['workspace-a', 'malformed', 'partial']) {
+      expect(restored[key]?.jobs, key).toEqual(JOBS_UNTOUCHED)
+    }
+    // A well-formed width outside the contract range clamps on restore.
+    expect(restored['out-of-range']?.jobs).toEqual({ pinned: true, width: JOBS_MIN })
+  })
+
+  it('the jobs preference round-trips per Workspace account', () => {
+    const first = createLayoutStore().create()
+    first.actions.setActiveRightAccount('workspace-a')
+    first.actions.toggleJobsPinned()
+    first.actions.setJobsWidth(420)
+    expect(JSON.parse(localStorage.getItem(PERSIST_KEY)!)).toEqual({
+      'workspace-a': {
+        mode: 'details', open: false, widths: { details: DETAILS_DEFAULT, workbench: WORKBENCH_DEFAULT },
+        jobs: { pinned: true, width: 420 },
+      },
+    })
+
+    const second = createLayoutStore().create()
+    expect(second.store.getSnapshot().rightByAccount['workspace-a']?.jobs).toEqual({ pinned: true, width: 420 })
+  })
+
+  it('jobs writes clamp on write, reset returns the default, and the pin toggles per account', () => {
+    const { store, actions } = createLayoutStore().create()
+    actions.setJobsWidth(1)
+    expect(store.getSnapshot().rightByAccount['']?.jobs.width).toBe(JOBS_MIN)
+    actions.setJobsWidth(9999)
+    expect(store.getSnapshot().rightByAccount['']?.jobs.width).toBe(JOBS_MAX)
+    actions.resetJobsWidth()
+    expect(store.getSnapshot().rightByAccount['']?.jobs.width).toBe(JOBS_DEFAULT)
+    actions.toggleJobsPinned()
+    expect(store.getSnapshot().rightByAccount['']?.jobs.pinned).toBe(true)
+    actions.toggleJobsPinned()
+    expect(store.getSnapshot().rightByAccount['']?.jobs.pinned).toBe(false)
+    actions.toggleJobsPinned()
+    // The pin belongs to the account that set it.
+    actions.setActiveRightAccount('workspace-b')
+    expect(activeRightPreference(store.getSnapshot()).jobs).toEqual(JOBS_UNTOUCHED)
   })
 
   it('does not persist provisional accounts and migrates their explicit choices when baselines resolve', () => {
@@ -189,8 +279,31 @@ describe('createLayoutStore', () => {
 
     actions.setActiveRightAccount('workspace-a')
     expect(store.getSnapshot().rightByAccount).toEqual({
-      'workspace-a': { mode: 'workbench', open: true, widths: { details: DETAILS_DEFAULT, workbench: WORKBENCH_DEFAULT } },
+      'workspace-a': {
+        mode: 'workbench', open: true, widths: { details: DETAILS_DEFAULT, workbench: WORKBENCH_DEFAULT }, jobs: JOBS_UNTOUCHED,
+      },
     })
+  })
+
+  it('an untouched provisional jobs preference never displaces the account\'s own; a pinned or dragged one does', () => {
+    const { store, actions } = createLayoutStore().create()
+    actions.setActiveRightAccount('workspace-a')
+    actions.toggleJobsPinned()
+    actions.setJobsWidth(400)
+
+    actions.setActiveRightAccount(`${PROVISIONAL_RIGHT_ACCOUNT_PREFIX}s-a`)
+    actions.setActiveRightAccount('workspace-a')
+    expect(store.getSnapshot().rightByAccount['workspace-a']?.jobs).toEqual({ pinned: true, width: 400 })
+
+    actions.setActiveRightAccount(`${PROVISIONAL_RIGHT_ACCOUNT_PREFIX}s-b`)
+    actions.toggleJobsPinned()
+    actions.setActiveRightAccount('workspace-a')
+    expect(store.getSnapshot().rightByAccount['workspace-a']?.jobs).toEqual({ pinned: true, width: JOBS_DEFAULT })
+
+    actions.setActiveRightAccount(`${PROVISIONAL_RIGHT_ACCOUNT_PREFIX}s-c`)
+    actions.setJobsWidth(300)
+    actions.setActiveRightAccount('workspace-a')
+    expect(store.getSnapshot().rightByAccount['workspace-a']?.jobs).toEqual({ pinned: false, width: 300 })
   })
 
   it('merges provisional choices over an existing account without resetting untouched widths', () => {
@@ -207,7 +320,7 @@ describe('createLayoutStore', () => {
     actions.setActiveRightAccount('workspace-a')
 
     expect(store.getSnapshot().rightByAccount['workspace-a']).toEqual({
-      mode: 'workbench', open: true, widths: { details: 420, workbench: 900 },
+      mode: 'workbench', open: true, widths: { details: 420, workbench: 900 }, jobs: JOBS_UNTOUCHED,
     })
     actions.setActiveRightAccount(`${PROVISIONAL_RIGHT_ACCOUNT_PREFIX}s-b`)
     actions.setActiveRightAccount('workspace-b')
@@ -224,7 +337,9 @@ describe('createLayoutStore', () => {
     expect(store.getSnapshot().rightByAccount.b?.mode).toBe('workbench')
     actions.retainRightAccounts(['b'])
     expect(store.getSnapshot().rightByAccount).toEqual({
-      b: { mode: 'workbench', open: true, widths: { details: DETAILS_DEFAULT, workbench: WORKBENCH_DEFAULT } },
+      b: {
+        mode: 'workbench', open: true, widths: { details: DETAILS_DEFAULT, workbench: WORKBENCH_DEFAULT }, jobs: JOBS_UNTOUCHED,
+      },
     })
   })
 

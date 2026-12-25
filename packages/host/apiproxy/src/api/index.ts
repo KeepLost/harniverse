@@ -25,6 +25,7 @@ import type { GlobalRulesApi } from './global-rules.ts'
 import type { WorkspaceFilesApi } from './workspace-files.ts'
 import type { WorkspaceGitApi } from './workspace-git.ts'
 import type { UsageApi } from './usage.ts'
+import type { ArtifactsApi } from './artifacts.ts'
 
 /** Root interface of the unified API. New client-request domain = one new file pair + one field here + one map row. */
 export interface ApiProxy {
@@ -33,6 +34,8 @@ export interface ApiProxy {
   operations?: OperationsApi
   /** Optional only for compositions without the job registry; the Host service always provides it. */
   jobs?: JobsApi
+  /** Optional only for compositions without the spill storage seam; the Host service always provides it. */
+  artifacts?: ArtifactsApi
   /** Optional only for compositions without the speech seam; the Host service always provides it. */
   speech?: SpeechApi
   /** Optional only for compositions without the global-rules seam; the Host service always provides it. */
@@ -78,7 +81,8 @@ export type {
   SubagentAddress, SubagentCatalog, SubagentInterruptReceipt, SubagentListEntry,
   SubagentPromptReceipt, SubagentsApi,
 } from './subagents.ts'
-export type { JobFollowView, JobView, JobsApi } from './jobs.ts'
+export type { ArtifactPageView, ArtifactsApi } from './artifacts.ts'
+export type { JobFollowView, JobOutputPageView, JobView, JobsApi } from './jobs.ts'
 export type { SpeechApi, SpeechPrepareView } from './speech.ts'
 export type { GlobalRulesApi, GlobalRulesReadView } from './global-rules.ts'
 export type { WorkspaceApi, WorkspaceId, WorkspaceView } from './workspace.ts'

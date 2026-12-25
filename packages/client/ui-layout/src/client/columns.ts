@@ -17,6 +17,20 @@
 export interface Columns { sidebar: number; center: number; details: number }
 
 /**
+ * Where a pinned background-jobs panel renders: not pinned, its own docked
+ * column between the conversation and the right region, an overlay over the
+ * conversation column, or a full-frame page.
+ */
+export type JobsPlacement = 'none' | 'column' | 'overlay' | 'page'
+
+/** Resolved widths of the four-column frame, with the jobs panel's placement. */
+export interface FrameColumns extends Columns {
+  /** Docked jobs track width; 0 unless `jobsPlacement` is `column`. */
+  jobs: number
+  jobsPlacement: JobsPlacement
+}
+
+/**
  * The frame's coarse form factor, published as `data-viewport` on the frame
  * element. It is the ONE breakpoint scale for the whole client: feature CSS
  * selects on the frame attribute instead of declaring its own media query, so
@@ -71,6 +85,17 @@ export const WORKBENCH_UNTOUCHED_WIDTHS: readonly number[] = [WORKBENCH_DEFAULT,
 export const WORKBENCH_CENTER_MIN = 480
 /** Workbench switches to a full-frame drawer below this width. */
 export const WORKBENCH_DRAWER_BREAKPOINT = 1040
+/** Pinned background-jobs column drag clamp floor. */
+export const JOBS_MIN = 280
+/** Pinned background-jobs column drag clamp ceiling. */
+export const JOBS_MAX = 480
+/** Pinned background-jobs column width before any user drag. */
+export const JOBS_DEFAULT = 360
+/**
+ * Below this width a pinned jobs panel that lost its track becomes a
+ * full-frame page instead of an overlay; a phone frame is always a page.
+ */
+export const JOBS_OVERLAY_BREAKPOINT = 760
 
 /**
  * Classify a frame width into its form factor. Pure and hysteresis-free, like
@@ -135,4 +160,66 @@ export function computeColumns(
   // Step 3: auto-close details (derived — preferences untouched); center
   // absorbs any remaining deficit (may drop below CENTER_MIN).
   return { sidebar: s, center: Math.max(0, viewport - s), details: 0 }
+}
+
+/**
+ * Solve the four column widths for one viewport frame. Pure, like
+ * {@link computeColumns}: the output is a function of (viewport, preferences)
+ * only, so recovery on re-widening is automatic and no stored preference is
+ * ever rewritten by a squeeze.
+ *
+ * Without a pinned jobs panel the result is exactly the three-column chain.
+ * With one, space is conceded in this order: the right region shrinks to its
+ * minimum, then auto-closes; the conversation column then gives up width down
+ * to {@link CENTER_MIN}; the jobs column shrinks to {@link JOBS_MIN}; last, the
+ * jobs panel leaves the track (an overlay, or a page below
+ * {@link JOBS_OVERLAY_BREAKPOINT}) and the conversation column takes the rest.
+ * @param viewport - available frame width in px.
+ * @param sidebar - sidebar width preference in px (0 = closed).
+ * @param right - right-region width preference in px (0 = closed).
+ * @param jobs - pinned jobs panel width preference in px (0 = not pinned).
+ * @param limits - active right mode's center and width constraints.
+ * @returns resolved widths and the jobs panel's placement.
+ */
+export function computeFrameColumns(
+  viewport: number,
+  sidebar: number,
+  right: number,
+  jobs: number,
+  limits: RightColumnLimits = DETAILS_LIMITS,
+): FrameColumns {
+  const s = sidebar === 0 ? SIDEBAR_COLLAPSED : clampWidth(sidebar, SIDEBAR_MIN, SIDEBAR_MAX)
+  const j0 = jobs === 0 ? 0 : clampWidth(jobs, JOBS_MIN, JOBS_MAX)
+  if (j0 === 0) return { ...computeColumns(viewport, sidebar, right, limits), jobs: 0, jobsPlacement: 'none' }
+  // A closed right region has nothing to concede: the chain starts at step 3.
+  const d0 = right === 0 ? 0 : clampWidth(right, limits.rightMin, limits.rightMax)
+  if (d0 > 0) {
+    // Step 1: everything fits at preferred widths.
+    if (s + j0 + d0 + limits.centerMin <= viewport) {
+      return { sidebar: s, center: viewport - s - j0 - d0, details: d0, jobs: j0, jobsPlacement: 'column' }
+    }
+    // Step 2: the right region shrinks toward its minimum.
+    const d1 = Math.max(limits.rightMin, viewport - s - j0 - limits.centerMin)
+    if (s + j0 + d1 + limits.centerMin <= viewport) {
+      return { sidebar: s, center: limits.centerMin, details: d1, jobs: j0, jobsPlacement: 'column' }
+    }
+  }
+  // Step 3: the right region is closed (by preference or by concession);
+  // the conversation floor is the plain CENTER_MIN once nothing is docked.
+  if (s + j0 + CENTER_MIN <= viewport) {
+    return { sidebar: s, center: viewport - s - j0, details: 0, jobs: j0, jobsPlacement: 'column' }
+  }
+  // Step 4: the jobs column shrinks toward its minimum.
+  const j1 = Math.max(JOBS_MIN, viewport - s - CENTER_MIN)
+  if (s + j1 + CENTER_MIN <= viewport) {
+    return { sidebar: s, center: CENTER_MIN, details: 0, jobs: j1, jobsPlacement: 'column' }
+  }
+  // Step 5: the jobs panel leaves the track.
+  return {
+    sidebar: s,
+    center: Math.max(0, viewport - s),
+    details: 0,
+    jobs: 0,
+    jobsPlacement: viewport < JOBS_OVERLAY_BREAKPOINT ? 'page' : 'overlay',
+  }
 }

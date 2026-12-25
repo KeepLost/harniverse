@@ -115,6 +115,7 @@ import type {} from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-jobs'
 import type { JobSnapshot } from '@deepseek-ai/dsh-jobs'
 import { JobId } from '@deepseek-ai/dsh-jobs/brand'
+import { SpillLocator } from '@deepseek-ai/dsh-spill'
 // Type-only: resolves `ctx.get('sessionProjectionCache')` (the cold listing column).
 import type {} from '@deepseek-ai/dsh-session-projection-cache'
 // The speech seam: the resolver reads the settings-selected recognizer; the
@@ -287,6 +288,12 @@ const SESSION_SEARCH_PROVIDER_CALL_LIMIT = 100
 
 /** Bound cold-log stat fan-out and settle each started batch before cancellation returns. */
 const COLD_SUMMARY_BATCH_SIZE = 16
+/** Upper bound of one complete-output page read by a viewer, in bytes. */
+const JOB_OUTPUT_PAGE_BYTES = 256 * 1024
+
+/** Upper bound of one artifact page read by a viewer, in characters. */
+const ARTIFACT_PAGE_CHARS = 50_000
+
 /** Default maximum artifact size eligible for one cold blankness read. */
 export const DEFAULT_COLD_BLANK_PROBE_MAX_BYTES = 1024
 /** Default number of frames retained for one slow stream consumer. */
@@ -945,7 +952,9 @@ function underArchivedSession(ctx: Context, agent: Agent): boolean {
 
 /**
  * Project registry snapshots onto the wire view, dropping the three internal
- * fields {@link JobView} documents as absent.
+ * fields {@link JobView} documents as absent. A record's optional fields ride
+ * along when present; a recorded `null` exit code or signal is a value and
+ * rides along too.
  */
 function jobViews(snapshots: readonly JobSnapshot[]): JobView[] {
   return snapshots.map(job => ({
@@ -957,6 +966,11 @@ function jobViews(snapshots: readonly JobSnapshot[]): JobView[] {
     ...job.detail === undefined ? {} : { detail: job.detail },
     startedAt: job.startedAt,
     ...job.finishedAt === undefined ? {} : { finishedAt: job.finishedAt },
+    ...job.foreground === undefined ? {} : { foreground: job.foreground },
+    ...job.toolCall === undefined ? {} : { toolCall: job.toolCall },
+    ...job.cwd === undefined ? {} : { cwd: job.cwd },
+    ...job.exitCode === undefined ? {} : { exitCode: job.exitCode },
+    ...job.signal === undefined ? {} : { signal: job.signal },
   }))
 }
 
@@ -4934,6 +4948,76 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         } catch (error: unknown) {
           return err(request, {
             code: 'job-unavailable',
+            message: error instanceof Error ? error.message : String(error),
+            details: {},
+          })
+        }
+      },
+
+      async readOutput(request, signal) {
+        // A page nobody waits for must not resume a cold session just to be discarded.
+        signal?.throwIfAborted()
+        const { sessionId, jobId, stream, offsetBytes, maxBytes } = request.payload
+        const found = await activeAgentFor(sessionId)
+        if ('error' in found) return err(request, found.error)
+        const jobs = ctx.get('jobs')
+        if (jobs === undefined) {
+          return err(request, {
+            code: 'job-unavailable',
+            message: 'background jobs are unavailable in this deployment',
+            details: {},
+          })
+        }
+        try {
+          const page = await jobs.readOutputPage(JobId(jobId), found.agent, {
+            stream,
+            offsetBytes: offsetBytes ?? 0,
+            maxBytes: Math.min(maxBytes ?? JOB_OUTPUT_PAGE_BYTES, JOB_OUTPUT_PAGE_BYTES),
+          })
+          return ok(request, {
+            text: page.text,
+            nextOffsetBytes: page.nextOffsetBytes,
+            totalBytes: page.totalBytes,
+          })
+        } catch (error: unknown) {
+          return err(request, {
+            code: 'job-output-unavailable',
+            message: error instanceof Error ? error.message : String(error),
+            details: {},
+          })
+        }
+      },
+    },
+
+    // Paged reads of a spilled tool result: the same artifact the model reads
+    // through `artifact_read`, shown to a person without a model in between.
+    artifacts: {
+      async read(request, signal) {
+        const { sessionId, locator, cursor, maxChars } = request.payload
+        const found = await activeAgentFor(sessionId)
+        if ('error' in found) return err(request, found.error)
+        const store = ctx.get('spillStore')
+        if (store === undefined) {
+          return err(request, {
+            code: 'artifact-unavailable',
+            message: 'artifact storage is unavailable in this deployment',
+            details: {},
+          })
+        }
+        try {
+          const page = await store.readText({
+            signal: signal ?? new AbortController().signal,
+            locator: SpillLocator(locator),
+            ...cursor !== undefined ? { cursor } : {},
+            maxChars: Math.min(maxChars ?? ARTIFACT_PAGE_CHARS, ARTIFACT_PAGE_CHARS),
+          })
+          return ok(request, {
+            text: page.text,
+            ...page.nextCursor !== undefined ? { nextCursor: page.nextCursor } : {},
+          })
+        } catch (error: unknown) {
+          return err(request, {
+            code: 'artifact-unavailable',
             message: error instanceof Error ? error.message : String(error),
             details: {},
           })

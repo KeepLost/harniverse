@@ -9,11 +9,11 @@
  * writes CRLF on Windows, so exact text assertions normalize line endings.
  */
 
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { PwshLocalExecutor, ENCODING_PREAMBLE, candidatePwshPaths, pwshOutputDecoding, resolvePwshPath } from '@deepseek-ai/dsh-pwsh-local'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
@@ -64,6 +64,36 @@ async function readUntil(proc: ShellProcess, expected: string, timeoutMs = 5_000
   }
   throw new Error(`process output did not include ${JSON.stringify(expected)}; accumulated ${JSON.stringify(lf(all))}`)
 }
+
+/**
+ * Poll one non-consuming cursor until the ACCUMULATED delta contains
+ * `expected`; the cursor never consumes, so the caller reads what it needs.
+ */
+async function tapUntil(proc: ShellProcess, expected: string, timeoutMs = 5_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  let all = ''
+  while (Date.now() < deadline) {
+    all += proc.tapOutput!().delta
+    if (lf(all).includes(expected)) return
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+  throw new Error(`tapped output did not include ${JSON.stringify(expected)}; accumulated ${JSON.stringify(lf(all))}`)
+}
+
+/** The paged complete-output streams a handle must expose; fails the test when the handle offers none. */
+function pagedStreams(proc: ShellProcess): NonNullable<ReturnType<NonNullable<ShellProcess['outputStreams']>>> {
+  const streams = proc.outputStreams?.()
+  if (streams === undefined) throw new Error('the handle exposes no complete-output stream')
+  return streams
+}
+
+/** The concatenation of every spill file, in byte order, with PowerShell's line endings normalized. */
+function spillContent(paths: readonly string[]): string {
+  return lf(paths.map(path => readFileSync(path, 'utf8')).join(''))
+}
+
+/** 40 numbered lines of one stream; each `1..40` stream in the spill tests below needs five spill files at a cap of 80. */
+const numbered = (prefix: string): string => Array.from({ length: 40 }, (_, index) => `${prefix}-${String(index + 1).padStart(4, '0')}\n`).join('')
 
 describe('resolvePwshPath and candidatePwshPaths (pure, every platform)', () => {
   it('trusts an explicit configured path verbatim', () => {
@@ -259,6 +289,142 @@ describe('spawn construction (pure, every platform)', () => {
       sandboxPolicy: { mode: 'danger-full-access', workspaceRoot: root },
     }))
     expect(subprocess.specs.map(spec => spec.ambientEnv)).toEqual(['full', 'full', 'full'])
+  })
+})
+
+describe('live process observer and output cursors (pure, every platform)', () => {
+  /** A provider with scripted readers whose pages and outcome a test controls, so the executor's handle is observable without pwsh. */
+  class ScriptedRuntime extends SubprocessRuntime {
+    constructor(
+      ctx: Context,
+      private readonly paging: { stdout: boolean; stderr: boolean },
+      private readonly outcome: 'exit' | 'kill' | 'spawn-failure' = 'exit',
+      private readonly text: { stdout: string; stderr: string } = { stdout: '', stderr: '' },
+    ) {
+      super(ctx)
+    }
+
+    override async resolveExecutable(command: string): Promise<string> { return command }
+
+    override spawnTerminal(): Promise<never> { throw new Error('pwsh spawns pipes, never terminals') }
+
+    override spawn(_spec: SubprocessSpawnSpec): SubprocessHandle {
+      // A "kill" outcome stays pending until terminate() settles it with a signal death.
+      const settled = Promise.withResolvers<{ exitCode: number | null; signal: NodeJS.Signals | null }>()
+      if (this.outcome === 'exit') settled.resolve({ exitCode: 0, signal: null })
+      const reader = (text: string, pages: boolean): SubprocessOutputReader => ({
+        readFrom: fromByte => ({ text: text.slice(fromByte), lossy: false, nextOffset: text.length }),
+        ...pages ? { totalBytes: () => text.length, readPage: async () => null } : {},
+      })
+      return {
+        pid: -1,
+        control: undefined,
+        stdin: undefined,
+        stdout: undefined,
+        stderr: undefined,
+        collected: { stdout: reader(this.text.stdout, this.paging.stdout), stderr: reader(this.text.stderr, this.paging.stderr) },
+        done: this.outcome === 'spawn-failure' ? Promise.reject(new Error('spawn failed: ENOENT')) : settled.promise,
+        terminate: () => { settled.resolve({ exitCode: null, signal: 'SIGKILL' }) },
+        waitForExit: async () => true,
+      }
+    }
+  }
+
+  /** Boot the executor over a scripted provider and dispose the composition afterwards. */
+  async function withScripted(
+    paging: { stdout: boolean; stderr: boolean },
+    outcome: 'exit' | 'kill' | 'spawn-failure' = 'exit',
+    text: { stdout: string; stderr: string } = { stdout: '', stderr: '' },
+  ) {
+    const ctx = new Context()
+    new ScriptedRuntime(ctx, paging, outcome, text)
+    await ctx.plugin(PwshLocalExecutor, { graceMs: 200 })
+    return ctx
+  }
+
+  it('resolve() carries onProcess verbatim and omits it when the request has none', async () => {
+    const ctx = await withScripted({ stdout: false, stderr: false })
+    const onProcess = (): void => {}
+    expect(ctx.shell.resolve({ command: '$true', onProcess }).onProcess).toBe(onProcess)
+    expect('onProcess' in ctx.shell.resolve({ command: '$true' })).toBe(false)
+    await ctx.fiber.dispose()
+  })
+
+  it('run() hands onProcess a live handle; kill() through it ends the run with the signal outcome', async () => {
+    const ctx = await withScripted({ stdout: true, stderr: true }, 'kill', { stdout: 'out\n', stderr: 'err\n' })
+    let live: ShellProcess | undefined
+    // The provider settles only on terminate(), so the run ends through the handle and nothing else.
+    const pending = ctx.shell.run(ctx.shell.resolve({ command: '$true', onProcess: (process) => { live = process } }))
+    const proc = live!
+    expect(proc.status).toBe('running')
+    const streams = pagedStreams(proc)
+    expect(Object.keys(streams).sort()).toEqual(['stderr', 'stdout'])
+    expect(streams.stdout!.totalBytes()).toBe(4)
+    await expect(streams.stdout!.readPage(0, 1_000)).resolves.toBeNull()
+    expect(proc.readOutput().delta).toBe('out\n[stderr]\nerr\n')
+    expect(proc.tapOutput!().delta).toBe('out\n[stderr]\nerr\n')
+
+    expect(proc.kill()).toBe(true)
+    const result = await pending
+    expect(result).toMatchObject({ exitCode: null, signal: 'SIGKILL', timedOut: false, aborted: false })
+    expect(proc.status).toBe('killed')
+    expect(proc.signal).toBe('SIGKILL')
+    await expect(proc.done).resolves.toBeUndefined()
+    await ctx.fiber.dispose()
+  })
+
+  it('a throwing onProcess observer neither fails the run nor orphans the command', async () => {
+    const ctx = await withScripted({ stdout: false, stderr: false }, 'exit', { stdout: 'survived\n', stderr: '' })
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    try {
+      const result = await ctx.shell.run(ctx.shell.resolve({
+        command: '$true',
+        onProcess: () => { throw new Error('observer exploded') },
+      }))
+      expect(result).toMatchObject({ exitCode: 0, signal: null, stdout: { text: 'survived\n' } })
+      expect(warn).toHaveBeenCalledOnce()
+      expect(String(warn.mock.calls[0]![0])).toContain('observer exploded')
+    } finally {
+      warn.mockRestore()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('exposes a complete-output stream only when the provider pages that stream', async () => {
+    const exposed = async (paging: { stdout: boolean; stderr: boolean }): Promise<string[] | undefined> => {
+      const ctx = await withScripted(paging)
+      let live: ShellProcess | undefined
+      await ctx.shell.run(ctx.shell.resolve({ command: '$true', onProcess: (process) => { live = process } }))
+      const streams = live!.outputStreams!()
+      await ctx.fiber.dispose()
+      return streams === undefined ? undefined : Object.keys(streams).sort()
+    }
+    expect(await exposed({ stdout: false, stderr: false })).toBeUndefined()
+    expect(await exposed({ stdout: true, stderr: false })).toEqual(['stdout'])
+    expect(await exposed({ stdout: false, stderr: true })).toEqual(['stderr'])
+  })
+
+  it('readOutput and tapOutput are independent cursors with the same stdout/[stderr] merge', async () => {
+    const ctx = await withScripted({ stdout: false, stderr: false }, 'exit', { stdout: 'out\n', stderr: 'err\n' })
+    const proc = await ctx.shell.start(ctx.shell.resolve({ command: '$true' }))
+    await proc.done
+    // The tap never consumes: it still holds what the model's cursor already read.
+    expect(proc.readOutput().delta).toBe('out\n[stderr]\nerr\n')
+    expect(proc.readOutput().delta).toBe('')
+    expect(proc.tapOutput!().delta).toBe('out\n[stderr]\nerr\n')
+    expect(proc.tapOutput!().delta).toBe('')
+    await ctx.fiber.dispose()
+  })
+
+  it('delivers a spawn-failure note once to each cursor', async () => {
+    const ctx = await withScripted({ stdout: false, stderr: false }, 'spawn-failure')
+    const proc = await ctx.shell.start(ctx.shell.resolve({ command: '$true' }))
+    await expect(proc.done).resolves.toBeUndefined()
+    expect(proc.readOutput().delta).toContain('spawn failed:')
+    expect(proc.readOutput().delta).toBe('')
+    expect(proc.tapOutput!().delta).toContain('spawn failed:')
+    expect(proc.tapOutput!().delta).toBe('')
+    await ctx.fiber.dispose()
   })
 })
 
@@ -567,5 +733,95 @@ describe.skipIf(!hasPwsh)('process lifecycle ownership (the subprocess service, 
     expect(finished.status).toBe('completed')
     await running.done
     expect(running.status).toBe(process.platform === 'win32' ? 'completed' : 'killed')
+  })
+})
+
+describe.skipIf(!hasPwsh)('live process observer and output cursors (real pwsh)', () => {
+  it('run() hands onProcess a live handle whose tapOutput, outputStreams, and kill work', async () => {
+    const { bash } = await setup({ timeoutMs: 60_000 })
+    let live: ShellProcess | undefined
+    // The observer runs right after the spawn, before run() awaits the process.
+    const pending = bash.run(bash.resolve({
+      command: 'Write-Output first; Start-Sleep -Seconds 60',
+      onProcess: (process) => { live = process },
+    }))
+    try {
+      const proc = live!
+      expect(proc.status).toBe('running')
+
+      await tapUntil(proc, 'first\n')
+      const streams = pagedStreams(proc)
+      const page = await streams.stdout!.readPage(0, 1_000)
+      expect(lf(page!.text)).toBe('first\n')
+      expect(page!.nextOffsetBytes).toBe(streams.stdout!.totalBytes())
+
+      expect(proc.kill()).toBe(true)
+      const result = await pending
+      // POSIX pwsh exits with code 143 on SIGTERM; a force-killed Windows process exits 1.
+      expect(result.exitCode === 0 && result.signal === null).toBe(false)
+      expect(result.timedOut).toBe(false)
+      expect(result.aborted).toBe(false)
+      await expect(proc.done).resolves.toBeUndefined()
+    } finally {
+      // A failed assertion must not leave the sleeping command behind.
+      live?.kill()
+      await pending.catch(() => {})
+    }
+  })
+
+  it('readOutput and tapOutput are independent cursors: interleaved reads each see every byte exactly once', async () => {
+    const { bash } = await setup()
+    const proc = await bash.start(bash.resolve({
+      command: '1..6 | ForEach-Object { Write-Output "line-$_"; Start-Sleep -Milliseconds 50 }',
+    }))
+    const model: string[] = []
+    const tap: string[] = []
+    while (proc.status === 'running') {
+      model.push(lf(proc.readOutput().delta))
+      tap.push(lf(proc.tapOutput!().delta))
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    model.push(lf(proc.readOutput().delta))
+    tap.push(lf(proc.tapOutput!().delta))
+
+    const expected = Array.from({ length: 6 }, (_, index) => `line-${index + 1}\n`).join('')
+    expect(model.join('')).toBe(expected)
+    expect(tap.join('')).toBe(expected)
+    // Both cursors are drained, and neither re-delivers.
+    expect(lf(proc.readOutput().delta)).toBe('')
+    expect(lf(proc.tapOutput!().delta)).toBe('')
+  })
+
+  it('readOutput and tapOutput report every spill file of both streams', async () => {
+    const { bash } = await setup({ maxOutputBytes: 100, maxSpillBytes: 80 })
+    const proc = await bash.start(bash.resolve({
+      command: '1..40 | ForEach-Object { [Console]::Out.WriteLine("out-{0:D4}" -f $_); [Console]::Error.WriteLine("err-{0:D4}" -f $_) }',
+    }))
+    await proc.done
+
+    const read = proc.readOutput()
+    expect(read.lossy).toBe(true)
+    expect(read.stdoutSpillPath).toBe(read.stdoutSpillPaths![0])
+    expect(read.stderrSpillPath).toBe(read.stderrSpillPaths![0])
+    expect(read.stdoutSpillPaths).toHaveLength(5)
+    expect(read.stderrSpillPaths).toHaveLength(5)
+    expect(spillContent(read.stdoutSpillPaths!)).toBe(numbered('out'))
+    expect(spillContent(read.stderrSpillPaths!)).toBe(numbered('err'))
+
+    const tap = proc.tapOutput!()
+    expect(tap.stdoutSpillPaths).toEqual(read.stdoutSpillPaths)
+    expect(tap.stderrSpillPaths).toEqual(read.stderrSpillPaths)
+  })
+
+  it('a foreground result reports every spill file of a truncated stream', async () => {
+    const { bash } = await setup({ maxOutputBytes: 100, maxSpillBytes: 80 })
+    const result = await bash.run(bash.resolve({
+      command: '1..40 | ForEach-Object { [Console]::Out.WriteLine("out-{0:D4}" -f $_) }',
+    }))
+    expect(result.stdout.truncated).toBe(true)
+    expect(result.stdout.spillPath).toBe(result.stdout.spillPaths![0])
+    expect(result.stdout.spillPaths).toHaveLength(5)
+    expect(spillContent(result.stdout.spillPaths!)).toBe(numbered('out'))
+    expect(result.stderr).toEqual({ text: '', truncated: false })
   })
 })

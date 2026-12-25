@@ -5,6 +5,8 @@
     - button "event-sourcing researcher"
     - text: /
     - button "example editor" [disabled]
+  - button "Background jobs":
+    - img
   - button "Open workspace workbench":
     - img
   - button "More actions":

@@ -1,7 +1,7 @@
 /**
  * Layout plugin, browser half: one register() call contributes AppFrame into
  * the runtime's built-in 'root' slot and, in the same breath, declares the
- * seven child slots (declaration = exclusive render authority), seats the
+ * eight child slots (declaration = exclusive render authority), seats the
  * layout store (panel geometry + the center-view switch), and wires the
  * panel-action service face. ctx.layout is the cross-plugin panel-action
  * contract; navigation state lives
@@ -116,6 +116,16 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
      */
     'workbench': { kind: 'single'; scope: 'root'; owner: WorkbenchOwnerProps }
     /**
+     * The pinned background-jobs panel, docked as the column between the
+     * conversation and the right region. The frame mounts the slot whenever a
+     * Session is current — while unpinned too, so the occupant can publish
+     * its pinned fact — and hands it the placement the concession solve gave
+     * it (`closed`, its own `column`, an `overlay` over the conversation, or
+     * a full-frame `page`) with the width it renders at. Absent a current
+     * Session the slot does not mount.
+     */
+    'jobs': { kind: 'single'; scope: 'session'; owner: JobsOwnerProps }
+    /**
      * Frame-wide floating layer, above every column and outside their scroll
      * containers. Deliberately generic and unowned by any feature: a badge, a
      * toast stack or a status pill all belong here, and entries order among
@@ -183,6 +193,21 @@ export interface CenterViewOwnerProps {
 
 /** Details owner share: empty — sessionId arrives as a framework-standard prop. */
 export interface DetailsOwnerProps {}
+
+/**
+ * Jobs owner share: the placement the frame's concession solve gave the
+ * pinned background-jobs panel, and the width it renders at.
+ */
+export interface JobsOwnerProps {
+  /**
+   * `closed` while the panel is unpinned or no Session is current; `column`
+   * docked between the conversation and the right region; `overlay` over the
+   * right part of the conversation column; `page` covering the whole frame.
+   */
+  mode: 'closed' | 'column' | 'overlay' | 'page'
+  /** Rendered width in px: the docked track, the overlay width, the frame's width as a page, or 0 while closed. */
+  width: number
+}
 
 /**
  * Overlay-layer owner share: the frame geometry a frame-wide surface needs.
@@ -256,7 +281,7 @@ export const inject = ['slots', 'theme', 'locale']
 
 /**
  * Client plugin body: provide ctx.layout, then one register() call — AppFrame
-  * into 'root' with the seven child-slot declarations, the layout store seat,
+ * into 'root' with the eight child-slot declarations, the layout store seat,
  * and the inject hook that hands the store's bound actions to the service and
  * the backdrop-occupancy source to the frame.
  * @param ctx - client root context.
@@ -282,6 +307,7 @@ export function apply(ctx: ClientContext): void {
         'center.view': { kind: 'list', scope: 'root' },
         'details': { kind: 'single', scope: 'session' },
         'workbench': { kind: 'single', scope: 'root' },
+        'jobs': { kind: 'single', scope: 'session' },
         'shell.overlay': { kind: 'list', scope: 'root' },
         'shell.backdrop': { kind: 'list', scope: 'root' },
       },

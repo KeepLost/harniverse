@@ -1,6 +1,8 @@
 /**
- * `tool` namespace dictionaries: preparation copy for atomic Tool views, and
- * the titles of a program call's header row. The conversation namespace is
+ * `tool` namespace dictionaries: preparation copy for atomic Tool views, the
+ * titles of a program call's header row, the bash row's command-first chrome
+ * (status words, stop, and the complete-output footers), the job_output card,
+ * and the terminal card's opt-in controls. The conversation namespace is
  * frozen to the conversation owner, so the Tool layer's own keys live here and
  * reach views through the owner's `tTool` seat.
  */
@@ -28,6 +30,39 @@ export const zh = {
   'tool.activity.plugins': '管理插件',
   'tool.activity.workflows': '工作流',
   'tool.row.subCallsOmitted': '显示更多（已折叠 {count} 项）',
+  'terminal.copyCommand': '复制命令',
+  'terminal.commandCopied': '命令已复制',
+  'terminal.wrap': '自动换行',
+  'terminal.unwrap': '不换行',
+  'terminal.searchAria': '搜索输出',
+  'terminal.searchPlaceholder': '搜索输出',
+  'terminal.searchCount': '{matched} 行匹配',
+  'terminal.searchEmpty': '无匹配行',
+  'bash.background': '后台',
+  'bash.jobFailed': '已失败',
+  'bash.stop': '停止',
+  'bash.stopConfirm': '确认停止',
+  'bash.stopFailed': '停止失败：{message}',
+  'bash.outputError': '输出读取失败：{message}',
+  'bash.elapsed': '已运行 {duration}',
+  'bash.duration': '耗时 {duration}',
+  'bash.artifactRetained': '完整结果已保留',
+  'bash.outputTruncated': '输出已截断',
+  'bash.viewFull': '查看完整',
+  'bash.viewFullOutput': '查看完整输出',
+  'size.bytes': '{bytes} 字节',
+  'jobOutput.readTitle': '读取后台任务输出',
+  'jobOutput.extractTitle': '已提取后台任务输出',
+  'jobOutput.lines': '{lines} 行',
+  'jobOutput.copyPath': '复制路径',
+  'jobOutput.pathCopied': '路径已复制',
+  'jobOutput.open': '打开',
+  'viewer.close': '关闭',
+  'viewer.wrap': '自动换行',
+  'viewer.unwrap': '不换行',
+  'viewer.loadMore': '加载更多',
+  'viewer.loading': '加载中…',
+  'viewer.error': '加载失败：{message}',
 } satisfies Record<string, string>
 
 /** The tool namespace key union. */
@@ -53,6 +88,39 @@ export const en = {
   'tool.activity.plugins': 'Manage plugin',
   'tool.activity.workflows': 'Workflow',
   'tool.row.subCallsOmitted': 'Show more ({count} hidden)',
+  'terminal.copyCommand': 'Copy command',
+  'terminal.commandCopied': 'Command copied',
+  'terminal.wrap': 'Wrap',
+  'terminal.unwrap': 'No wrap',
+  'terminal.searchAria': 'Search output',
+  'terminal.searchPlaceholder': 'Search output',
+  'terminal.searchCount': '{matched} matching lines',
+  'terminal.searchEmpty': 'No matching lines',
+  'bash.background': 'Background',
+  'bash.jobFailed': 'Failed',
+  'bash.stop': 'Stop',
+  'bash.stopConfirm': 'Confirm stop',
+  'bash.stopFailed': 'Stop failed: {message}',
+  'bash.outputError': 'Failed to read output: {message}',
+  'bash.elapsed': 'Running for {duration}',
+  'bash.duration': 'Took {duration}',
+  'bash.artifactRetained': 'Full result retained',
+  'bash.outputTruncated': 'Output truncated',
+  'bash.viewFull': 'View full',
+  'bash.viewFullOutput': 'View full output',
+  'size.bytes': '{bytes} bytes',
+  'jobOutput.readTitle': 'Read background job output',
+  'jobOutput.extractTitle': 'Extracted background job output',
+  'jobOutput.lines': '{lines} lines',
+  'jobOutput.copyPath': 'Copy path',
+  'jobOutput.pathCopied': 'Path copied',
+  'jobOutput.open': 'Open',
+  'viewer.close': 'Close',
+  'viewer.wrap': 'Wrap',
+  'viewer.unwrap': 'No wrap',
+  'viewer.loadMore': 'Load more',
+  'viewer.loading': 'Loading…',
+  'viewer.error': 'Load failed: {message}',
 } satisfies Record<ToolKey, string>
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {

@@ -1,68 +1,184 @@
 /**
- * ui-job plugin halves: the browser entry's dictionary and header-slot
- * registrations against the real SlotRegistry (with fiber teardown proving
- * removal — HMR safety), the inert node entry, and the invariant companion's
+ * ui-jobs plugin halves: the browser entry's registrations against the real
+ * SlotRegistry and conversation Definition registry (with fiber teardown
+ * proving removal — HMR safety), the shared plugin-level store set behind the
+ * entries' inject face, the inert node entry, and the invariant companion's
  * ownership reservation.
  */
 import { Context } from '@deepseek-ai/cordis'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import InvariantRegistry from '@deepseek-ai/dsh-invariants'
-import { SlotRegistry } from '@deepseek-ai/dsh-client-runtime/client'
+import { ConversationEventRegistry, SlotRegistry } from '@deepseek-ai/dsh-client-runtime/client'
 import { stubSettingsScope } from '@deepseek-ai/dsh-client-test-runtime'
 import { apply as applyLocale, inject as localeInject } from '@deepseek-ai/dsh-client-locale/client'
 import { apply, inject } from '../src/client/index.ts'
 import { apply as applyNode } from '../src/index.ts'
+import type { JobsInjected } from '../src/client/contract.ts'
+import type { JobId } from '../src/client/jobs-model.ts'
 import * as JobInvariant from '../src/invariant.ts'
 import { en, NS, zh } from '../src/client/locales.ts'
 
-/** Slot ledger reader: entry ids currently registered in the header list. */
-function headerEntryIds(ctx: Context): (string | undefined)[] {
-  return ctx.slots
-    .entries('conversation.session.header.actions')
-    .map(entry => entry.options.id)
+/** The slots this plugin contributes to, as a frame would declare them. */
+const CHILDREN = {
+  'conversation.session.header.actions': { kind: 'list', scope: 'session' },
+  'conversation.session.header.utilities': { kind: 'list', scope: 'session' },
+  'conversation.chat.node': { kind: 'keyed', scope: 'session' },
+  'jobs': { kind: 'single', scope: 'session' },
+} as const
+
+/** Entry ids of one list slot, in ledger order. */
+function entryIds(ctx: Context, slot: Parameters<SlotRegistry['entries']>[0]): (string | undefined)[] {
+  return ctx.slots.entries(slot).map(entry => entry.options.id)
 }
 
-/** Boot the browser half over a real slot tree that declares the header list. */
-async function bench(): Promise<{ ctx: Context; fiber: ReturnType<Context['plugin']> }> {
+/** The inject face of a slot's single entry, as the outlet would resolve it. */
+function faceOf(ctx: Context, slot: Parameters<SlotRegistry['entries']>[0]): JobsInjected {
+  const entry = ctx.slots.entries(slot)[0]
+  if (entry === undefined || entry.inject === undefined) throw new Error(`no inject face in ${slot}`)
+  return (entry.inject as unknown as () => JobsInjected)()
+}
+
+/**
+ * Boot the browser half over a real slot tree declaring every target slot.
+ * @param declare - whether the frame declares the target slots before the plugin activates.
+ * @returns the context, the plugin fiber, and the layout fake.
+ */
+async function bench(declare = true): Promise<{ ctx: Context; fiber: ReturnType<Context['plugin']>; toggleJobsPinned: ReturnType<typeof vi.fn> }> {
   const ctx = new Context()
   await ctx.plugin(SlotRegistry).await()
-  ctx.slots.register({
-    name: 'root',
-    children: {
-      'conversation.session.header.actions': { kind: 'list', scope: 'session' },
-    },
-  } as never, () => null)
+  new ConversationEventRegistry(ctx)
+  const toggleJobsPinned = vi.fn()
+  ctx.provide('layout', { toggleJobsPinned })
   ctx.provide('sessions', {})
   // The locale plugin binds a settings scope, which reads the connection handle
   // and the forwarded-event port.
-  ctx.provide('connection', { api: { settings: {} }, isLoopback: false } as never)
-  ctx.provide('remote', { $on: () => () => {} } as never)
-  ctx.provide('settingsScope', { bind: () => stubSettingsScope().scope } as never)
+  ctx.provide('connection', { api: { settings: {} }, isLoopback: false })
+  ctx.provide('remote', { $on: () => () => {} })
+  ctx.provide('settingsScope', { bind: () => stubSettingsScope().scope })
   await ctx.plugin({ inject: localeInject, apply: applyLocale }).await()
+  if (declare) {
+    ctx.slots.register({ name: 'root', children: CHILDREN } as never, () => null)
+  }
   const fiber = ctx.plugin({ inject: [...inject], apply })
   await fiber.await()
-  return { ctx, fiber }
+  return { ctx, fiber, toggleJobsPinned }
 }
 
-describe('ui-job browser half', () => {
+describe('ui-jobs browser half', () => {
   it('declares the services it binds', () => {
-    expect(inject).toEqual(['sessions', 'slots', 'locale', 'connection'])
+    expect(inject).toEqual(['sessions', 'slots', 'locale', 'connection', 'layout', 'conversationEvents'])
   })
 
-  it('registers the header action, and fiber teardown removes it (HMR safety)', async () => {
-    const { ctx, fiber } = await bench()
-    expect(headerEntryIds(ctx)).toContain('job-list')
-    await fiber.dispose()
-    expect(headerEntryIds(ctx)).not.toContain('job-list')
-  })
-
-  it('resolves the header action inject face off the ledger the way the outlet would', async () => {
+  it('registers the header entry in the utilities row, left of the workbench button, and leaves the action row', async () => {
     const { ctx, fiber } = await bench()
     try {
-      const entry = ctx.slots.entries('conversation.session.header.actions').find(candidate => candidate.options.id === 'job-list')
-      expect(entry).toBeDefined()
-      const injected = (entry as unknown as { inject: () => { api: unknown } }).inject()
-      expect(injected.api).toEqual({ settings: {} })
+      const utilities = ctx.slots.entries('conversation.session.header.utilities')
+      const entry = utilities.find(candidate => candidate.options.id === 'job-list')
+      expect(entry?.options.order).toBe(10)
+      expect(entry?.locale).toBe(NS)
+      // The workbench button there is order 20; entries render by ascending order.
+      expect(entryIds(ctx, 'conversation.session.header.utilities')).toEqual(['job-list'])
+      expect(entryIds(ctx, 'conversation.session.header.actions')).toEqual([])
+    } finally {
+      await fiber.dispose()
+    }
+  })
+
+  it('waits for the jobs slot declaration instead of registering into an undeclared slot', async () => {
+    const { ctx, fiber } = await bench(false)
+    try {
+      expect(ctx.slots.entries('jobs')).toHaveLength(0)
+      expect(ctx.slots.entries('conversation.chat.node')).toHaveLength(0)
+      ctx.slots.register({ name: 'root', children: CHILDREN } as never, () => null)
+      await Promise.resolve()
+      expect(ctx.slots.entries('jobs')).toHaveLength(1)
+      expect(ctx.slots.entries('conversation.chat.node')).toHaveLength(1)
+    } finally {
+      await fiber.dispose()
+    }
+  })
+
+  it('seats the panel in the jobs slot and the notice row behind the keyed Chat node', async () => {
+    const { ctx, fiber } = await bench()
+    try {
+      expect(ctx.slots.entries('jobs')).toHaveLength(1)
+      expect(ctx.slots.entries('jobs')[0]?.locale).toBe(NS)
+      const notice = ctx.slots.entries('conversation.chat.node')
+      expect(notice.map(entry => entry.options.key)).toEqual(['job-notice'])
+      expect(notice[0]?.locale).toBe(NS)
+    } finally {
+      await fiber.dispose()
+    }
+  })
+
+  it('registers the notice Definition beside whatever else claims user messages', async () => {
+    const { ctx, fiber } = await bench()
+    try {
+      const definitions = (ctx.get('conversationEvents') as ConversationEventRegistry).entries()
+      expect(definitions.map(definition => definition.kind)).toContain('job-notice')
+    } finally {
+      await fiber.dispose()
+    }
+  })
+
+  it('removes every registration with its fiber (HMR safety)', async () => {
+    const { ctx, fiber } = await bench()
+    await fiber.dispose()
+    expect(ctx.slots.entries('conversation.session.header.utilities')).toHaveLength(0)
+    expect(ctx.slots.entries('jobs')).toHaveLength(0)
+    expect(ctx.slots.entries('conversation.chat.node')).toHaveLength(0)
+    expect((ctx.get('conversationEvents') as ConversationEventRegistry).entries().map(definition => definition.kind))
+      .not.toContain('job-notice')
+  })
+
+  it('hands the header entry and the panel one shared set of plugin-level facts and verbs', async () => {
+    const { ctx, fiber, toggleJobsPinned } = await bench()
+    try {
+      const header = faceOf(ctx, 'conversation.session.header.utilities')
+      const panel = faceOf(ctx, 'jobs')
+      expect(header.api).toEqual({ settings: {} })
+      expect(panel.api).toBe(header.api)
+
+      header.togglePinned()
+      expect(toggleJobsPinned).toHaveBeenCalledOnce()
+
+      // The panel publishes the column's open fact; the header reads the same source.
+      expect(panel.hooks.jobsPinned).toBe(header.hooks.jobsPinned)
+      expect(header.hooks.jobsPinned.getSnapshot()).toBe(false)
+      panel.setPinned(true)
+      expect(header.hooks.jobsPinned.getSnapshot()).toBe(true)
+      panel.setPinned(false)
+      expect(header.hooks.jobsPinned.getSnapshot()).toBe(false)
+
+      // Rows publish expanded output into one set.
+      expect(header.hooks.expandedJobs).toBe(panel.hooks.expandedJobs)
+      panel.setJobExpanded('bash-7' as JobId, true)
+      expect(header.hooks.expandedJobs.getSnapshot()).toEqual(['bash-7'])
+      header.setJobExpanded('bash-7' as JobId, false)
+      expect(header.hooks.expandedJobs.getSnapshot()).toEqual([])
+
+      // A reveal request is sequenced so a repeat of the same job is a new request.
+      expect(header.hooks.revealRequest).toBe(panel.hooks.revealRequest)
+      header.revealJob('bash-7' as JobId)
+      expect(header.hooks.revealRequest.getSnapshot()).toEqual({ jobId: 'bash-7', seq: 1 })
+      panel.clearReveal()
+      expect(header.hooks.revealRequest.getSnapshot()).toBeNull()
+      header.revealJob('bash-7' as JobId)
+      expect(header.hooks.revealRequest.getSnapshot()).toEqual({ jobId: 'bash-7', seq: 2 })
+    } finally {
+      await fiber.dispose()
+    }
+  })
+
+  it('hands the notice row only the reveal verb, over the same request channel', async () => {
+    const { ctx, fiber } = await bench()
+    try {
+      const entry = ctx.slots.entries('conversation.chat.node')[0]
+      const notice = (entry?.inject as undefined | (() => { revealJob: (jobId: 'bash-7') => void }))?.()
+      const header = faceOf(ctx, 'conversation.session.header.utilities')
+      notice?.revealJob('bash-7')
+      expect(header.hooks.revealRequest.getSnapshot()).toEqual({ jobId: 'bash-7', seq: 1 })
+      expect(Object.keys(notice ?? {})).toEqual(['revealJob'])
     } finally {
       await fiber.dispose()
     }
@@ -71,13 +187,13 @@ describe('ui-job browser half', () => {
   it('registers both dictionaries under its own namespace and releases them with the fiber', async () => {
     const { ctx, fiber } = await bench()
     const translate = ctx.locale.bind(NS)
-    expect(translate('list.aria')).toBe(zh['list.aria'])
+    expect(translate('list.empty')).toBe(zh['list.empty'])
     ctx.locale.setLocale('en')
-    expect(translate('list.aria')).toBe(en['list.aria'])
+    expect(translate('list.empty')).toBe(en['list.empty'])
 
     // Withdrawn dictionaries leave the key unresolved rather than translated.
     await fiber.dispose()
-    expect(translate('list.aria')).not.toBe(en['list.aria'])
+    expect(translate('list.empty')).not.toBe(en['list.empty'])
   })
 
   it('keeps the English dictionary key-identical to the Chinese source of truth', () => {
@@ -85,14 +201,14 @@ describe('ui-job browser half', () => {
   })
 })
 
-describe('ui-job node half', () => {
+describe('ui-jobs node half', () => {
   it('contributes no host behavior', () => {
     // The node half exists only so the plugin appears in the Loader tree.
     expect(applyNode).not.toThrow()
   })
 })
 
-describe('ui-job invariant companion', () => {
+describe('ui-jobs invariant companion', () => {
   it('reserves package ownership under its declared companion name', async () => {
     const ctx = new Context()
     await ctx.plugin(InvariantRegistry, { enabled: true })

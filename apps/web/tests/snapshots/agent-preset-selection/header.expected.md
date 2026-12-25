@@ -5,6 +5,8 @@
 - button "1 subagent":
   - text: 1 subagent
   - img
+- button "Background jobs":
+  - img
 - button "Open workspace workbench":
   - img
 - button "More actions":

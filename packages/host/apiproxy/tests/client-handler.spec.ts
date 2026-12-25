@@ -39,6 +39,8 @@ function scriptedApi(overrides: {
   usage?: Partial<NonNullable<ApiProxy['usage']>>
   api?: Partial<NonNullable<ApiProxy['api']>>
   operations?: Partial<NonNullable<ApiProxy['operations']>>
+  jobs?: Partial<NonNullable<ApiProxy['jobs']>>
+  artifacts?: Partial<NonNullable<ApiProxy['artifacts']>>
   respond?: ApiProxy['respond']
 } = {}): ApiProxy {
   async function *empty<F>(): AsyncGenerator<RpcRequest<F>> { /* no frames */ }
@@ -208,6 +210,17 @@ function scriptedApi(overrides: {
     },
     ...overrides.usage === undefined ? {} : {
       usage: { read: r => err(r), summarize: r => err(r), ...overrides.usage },
+    },
+    ...overrides.jobs === undefined ? {} : {
+      jobs: {
+        follow: r => err(r),
+        kill: r => err(r),
+        readOutput: r => err(r),
+        ...overrides.jobs,
+      },
+    },
+    ...overrides.artifacts === undefined ? {} : {
+      artifacts: { read: r => err(r), ...overrides.artifacts },
     },
     respond: overrides.respond ?? (() => Promise.resolve({ accepted: false as const, reason: 'not-pending' as const })),
     downloads: {
@@ -418,6 +431,10 @@ describe('unary round trip', () => {
       .toBe('job follow is unavailable')
     expect(reasonOf((await c.jobs.kill({ sessionId: sid('s1'), jobId: JobId('bash-1') })).result ?? { ok: true, value: 0 }))
       .toBe('job kill is unavailable')
+    expect(reasonOf((await c.jobs.readOutput({ sessionId: sid('s1'), jobId: JobId('bash-1'), stream: 'stdout' })).result ?? { ok: true, value: 0 }))
+      .toBe('job output paging is unavailable')
+    expect(reasonOf((await c.artifacts.read({ sessionId: sid('s1'), locator: 'spill://grep-66' })).result ?? { ok: true, value: 0 }))
+      .toBe('artifact reads are unavailable')
     expect(reasonOf((await c.speech.transcribe({ wavBase64: 'x'.repeat(44) })).result ?? { ok: true, value: 0 }))
       .toBe('speech transcription is unavailable')
     expect(reasonOf((await c.speech.prepare({})).result ?? { ok: true, value: 0 }))
@@ -435,6 +452,7 @@ describe('unary round trip', () => {
     api.jobs = {
       follow: record('jobs.follow', r => ok(r, { text: 'hello', nextOffsetBytes: 5, truncated: false, totalBytes: 5, status: 'running' as const })),
       kill: record('jobs.kill', r => ok(r, { result: 'requested' as const })),
+      readOutput: record('jobs.output.read', r => ok(r, { text: '', nextOffsetBytes: 0, totalBytes: 0 })),
     }
     api.speech = {
       transcribe: record('speech.transcribe', r => ok(r, { text: 'recognized' })),
@@ -768,6 +786,144 @@ describe('unary round trip', () => {
       sessions: { list: r => Promise.resolve({ rpcId: r.rpcId, result: { ok: true, value: { items: 'not-an-array' } } }) as never },
     })
     await expect(client(api).sessions.list({})).rejects.toThrow()
+  })
+})
+
+describe('paged job-output and artifact reads', () => {
+  const output = { text: 'line-1\n', nextOffsetBytes: 7, totalBytes: 7 }
+  const page = { text: 'Found 9 of 42 matches', nextCursor: '4200' }
+  const outputPayload = { sessionId: sid('s1'), jobId: JobId('bash-1'), stream: 'stdout' as const }
+  const artifactPayload = { sessionId: sid('s1'), locator: 'spill://session-hash/grep-66.txt' }
+
+  it('routes both reads through their handler rows and value schemas with the optional fields intact or absent', async () => {
+    const seen: { method: string; payload: unknown }[] = []
+    const record = recorderInto(seen)
+    const api = scriptedApi({
+      jobs: { readOutput: record('jobs.output.read', r => ok(r, output)) },
+      artifacts: { read: record('artifacts.read', r => ok(r, page)) },
+    })
+    const c = client(api)
+
+    const whole = await c.jobs.readOutput(outputPayload)
+    expect(whole.result).toEqual({ ok: true, value: output })
+    const windowed = await c.jobs.readOutput({ ...outputPayload, stream: 'stderr', offsetBytes: 3, maxBytes: 1024 })
+    expect(windowed.result).toEqual({ ok: true, value: output })
+    const first = await c.artifacts.read(artifactPayload)
+    expect(first.result).toEqual({ ok: true, value: page })
+    const continued = await c.artifacts.read({ ...artifactPayload, cursor: '2100', maxChars: 1_200 })
+    expect(continued.result).toEqual({ ok: true, value: page })
+    expect(seen).toEqual([
+      { method: 'jobs.output.read', payload: outputPayload },
+      { method: 'jobs.output.read', payload: { sessionId: 's1', jobId: JobId('bash-1'), stream: 'stderr', offsetBytes: 3, maxBytes: 1024 } },
+      { method: 'artifacts.read', payload: artifactPayload },
+      { method: 'artifacts.read', payload: { sessionId: 's1', locator: 'spill://session-hash/grep-66.txt', cursor: '2100', maxChars: 1_200 } },
+    ])
+  })
+
+  it('hands the carrier request signal to both reads', async () => {
+    const signals: (AbortSignal | undefined)[] = []
+    const api = scriptedApi({
+      jobs: { readOutput: (r, signal) => { signals.push(signal); return ok(r, output) } },
+      artifacts: { read: (r, signal) => { signals.push(signal); return ok(r, page) } },
+    })
+    const handler = toFetchHandler(api)
+    const gate = new AbortController()
+    const post = async (method: string, payload: unknown): Promise<void> => {
+      const response = await handler.fetch(`http://dsh.internal/api/${method}`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, signal: gate.signal,
+        body: JSON.stringify({ type: 'client-request', rpcId: `r-${method}`, method, payload }),
+      })
+      expect(response.status).toBe(200)
+      await response.json()
+    }
+
+    await post('jobs.output.read', outputPayload)
+    await post('artifacts.read', artifactPayload)
+    expect(signals).toEqual([expect.any(AbortSignal), expect.any(AbortSignal)])
+    gate.abort()
+    for (const signal of signals) expect(signal?.aborted).toBe(true)
+  })
+
+  it('rejects a malformed read payload at the handler schema before either impl runs', async () => {
+    const readOutput = vi.fn((r: RpcRequest<unknown>) => ok(r, output))
+    const read = vi.fn((r: RpcRequest<unknown>) => ok(r, page))
+    const c = client(scriptedApi({ jobs: { readOutput }, artifacts: { read } }))
+
+    // The stream is a closed pair, the offset is never negative, a byte budget
+    // is positive, and a job id is never empty.
+    for (const payload of [
+      { sessionId: sid('s1'), jobId: JobId('bash-1') },
+      { sessionId: sid('s1'), jobId: JobId('bash-1'), stream: 'stdin' },
+      { sessionId: sid('s1'), jobId: JobId('bash-1'), stream: 'stdout', offsetBytes: -1 },
+      { sessionId: sid('s1'), jobId: JobId('bash-1'), stream: 'stdout', maxBytes: 0 },
+      { sessionId: sid('s1'), jobId: JobId(''), stream: 'stdout' },
+    ]) {
+      const response = await c.jobs.readOutput(payload as never)
+      expect(response.result).toMatchObject({ ok: false, error: { code: 'bad-request' } })
+    }
+    // A locator and a cursor are never empty, and a character budget is a
+    // positive whole number.
+    for (const payload of [
+      { sessionId: sid('s1') },
+      { sessionId: sid('s1'), locator: '' },
+      { sessionId: sid('s1'), locator: 'spill://x', cursor: '' },
+      { sessionId: sid('s1'), locator: 'spill://x', maxChars: 0 },
+      { sessionId: sid('s1'), locator: 'spill://x', maxChars: 1.5 },
+    ]) {
+      const response = await c.artifacts.read(payload as never)
+      expect(response.result).toMatchObject({ ok: false, error: { code: 'bad-request' } })
+    }
+    expect(readOutput).not.toHaveBeenCalled()
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('throws on an ok page that fails the method value schema (second-level parse)', async () => {
+    const negative = scriptedApi({
+      jobs: {
+        readOutput: r => Promise.resolve({
+          rpcId: r.rpcId, result: { ok: true, value: { text: 'x', nextOffsetBytes: -1, totalBytes: 1 } },
+        }),
+      },
+    })
+    await expect(client(negative).jobs.readOutput(outputPayload)).rejects.toThrow()
+
+    const blankCursor = scriptedApi({
+      artifacts: {
+        read: r => Promise.resolve({ rpcId: r.rpcId, result: { ok: true, value: { text: 'x', nextCursor: '' } } }),
+      },
+    })
+    await expect(client(blankCursor).artifacts.read(artifactPayload)).rejects.toThrow()
+  })
+
+  it('carries a refused page across the wire as 200 + its own err result, not a throw', async () => {
+    // Both codes belong to the closed error set: the client's envelope parse
+    // admits them, so the refusal reaches the caller as a result.
+    const api = scriptedApi({
+      jobs: {
+        readOutput: r => Promise.resolve({
+          rpcId: r.rpcId,
+          result: { ok: false, error: { code: 'job-output-unavailable', message: 'job bash-1 has no paged output', details: {} } },
+        }),
+      },
+      artifacts: {
+        read: r => Promise.resolve({
+          rpcId: r.rpcId,
+          result: { ok: false, error: { code: 'artifact-unavailable', message: 'locator names no stored artifact', details: {} } },
+        }),
+      },
+    })
+    const c = client(api)
+
+    const refused = await c.jobs.readOutput(outputPayload)
+    expect(refused.result).toEqual({
+      ok: false,
+      error: { code: 'job-output-unavailable', message: 'job bash-1 has no paged output', details: {} },
+    })
+    const missing = await c.artifacts.read(artifactPayload)
+    expect(missing.result).toEqual({
+      ok: false,
+      error: { code: 'artifact-unavailable', message: 'locator names no stored artifact', details: {} },
+    })
   })
 })
 

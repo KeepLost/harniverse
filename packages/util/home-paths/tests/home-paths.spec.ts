@@ -1,3 +1,4 @@
+import { rmSync } from 'node:fs'
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -6,6 +7,7 @@ import {
   AGENTS_HOME_DIR_NAME,
   DEFAULT_AGENTS_HOME_DISPLAY,
   DEFAULT_DSH_HOME_DISPLAY,
+  FALLBACK_TEMP_DIR_NAME,
   DSH_HOME_DIR_NAME,
   canonicalizeWatchPath,
   defaultAgentsHome,
@@ -16,7 +18,17 @@ import {
   expandHomePath,
   resolveAgentsHome,
   resolveDshHome,
+  resolveRunTempDir,
 } from '@deepseek-ai/dsh-home-paths'
+
+/** The platform temp directory before any test stubs the environment variables it reads. */
+const realTmpdir = tmpdir()
+
+/** Point every variable `os.tmpdir()` consults at a directory that does not exist. */
+function stubMissingTemp(): void {
+  const missing = join(realTmpdir, 'dsh-missing-temp', 'deeper')
+  for (const name of ['TMPDIR', 'TMP', 'TEMP']) vi.stubEnv(name, missing)
+}
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -82,6 +94,35 @@ describe('dsh path helpers', () => {
   it('labels a resolved agents root by whether it is the default root', () => {
     expect(agentsHomeDisplay(resolve(defaultAgentsHome()))).toBe('~/.agents')
     expect(agentsHomeDisplay('/some/other/root')).toBe('$DSH_AGENTS_HOME')
+  })
+
+  it('resolves the OS temp directory while it accepts a private directory', () => {
+    expect(resolveRunTempDir()).toBe(tmpdir())
+  })
+
+  it('falls back to tmp under the harness home when the OS temp directory is unusable', () => {
+    vi.stubEnv('DSH_HOME', '~/fallback-dsh')
+    stubMissingTemp()
+    try {
+      expect(resolveRunTempDir()).toBe(join(homedir(), 'fallback-dsh', FALLBACK_TEMP_DIR_NAME))
+    } finally {
+      vi.unstubAllEnvs()
+      rmSync(join(homedir(), 'fallback-dsh'), { recursive: true, force: true })
+    }
+  })
+
+  it('fails loud when the fallback cannot be created either', async () => {
+    const root = await mkdtemp(join(realTmpdir, 'dsh-temp-fallback-'))
+    const file = join(root, 'file')
+    await writeFile(file, 'not a directory')
+    try {
+      vi.stubEnv('DSH_HOME', join(file, 'dsh'))
+      stubMissingTemp()
+      expect(() => { resolveRunTempDir() }).toThrow()
+    } finally {
+      vi.unstubAllEnvs()
+      await rm(root, { recursive: true, force: true })
+    }
   })
 
   it('canonicalizes a watcher ancestor while preserving a missing suffix', async () => {

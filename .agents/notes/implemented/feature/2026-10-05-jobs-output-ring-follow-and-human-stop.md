@@ -12,7 +12,7 @@ Wave-4 absorption rows R1/R2/R3/R10: the official tree gave jobs a per-job outpu
 
 ## Decision
 
-- One bounded, non-consuming byte window per job (`OutputRing`), default capacity `DEFAULT_FOLLOW_RING_BYTES = 256 * 1024`, configuration-owned; producers keep their single consuming `read` cursor untouched.
+- One bounded, non-consuming byte window per job (`OutputRing`), default capacity `DEFAULT_FOLLOW_RING_BYTES = 256 * 1024`, configuration-owned; producers keep their single consuming `read` cursor untouched. The registry fills the ring from a producer's `tapOutput` pump — from the model's reads only for a producer without a tap — so a viewer's poll never moves the model's cursor; the [command and job view decision](2026-12-24-command-and-job-view.md) records that feed, the paged complete output, and the foreground records that share the ring.
 - `follow` reads ring bytes from an absolute offset (clamped to the retained window) and never marks the job reported.
 - `kill` grows a `{reason, reported}` payload: the model's ordinary kill keeps `reported`, a human stop passes `reported: false` so the ordinary completion notice still flows to the owner.
 - The apiproxy surfaces `jobs.follow` / `jobs.kill` under the `harniverse.operate` capability.

@@ -80,7 +80,13 @@ interface MessageSourceMap {
    * prompt whose producer declares none.
    */
   user: { kind: 'user'; files?: readonly FileAttachmentRef[]; origin?: DurablePromptOrigin }
-  plugin: { kind: 'plugin'; plugin: string } & ContextFormed
+  plugin: { kind: 'plugin'; plugin: string } & ContextFormed & {
+    /**
+     * The job a notice reports, when it reports one, so a transcript row can
+     * link to it without parsing the model-facing text.
+     */
+    readonly subject?: { readonly kind: 'job'; readonly id: string }
+  }
   model: ModelMessageSource
   tool: ToolMessageSource
 }

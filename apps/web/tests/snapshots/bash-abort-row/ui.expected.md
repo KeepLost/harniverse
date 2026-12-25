@@ -1,6 +1,8 @@
 - banner:
   - navigation "Session hierarchy":
     - 'button "Run two shell commands: wait" [disabled]'
+  - button "Background jobs":
+    - img
   - button "Open workspace workbench":
     - img
   - button "More actions":
@@ -17,14 +19,14 @@
 - text: "Run two shell commands: wait for cancellation, then write skipped.txt. {{date}} {{clock}}"
 - button "Copy":
   - img
-- 'button "Failed Bash Error: tool call aborted" [expanded]':
+- 'button "Failed Bash Error: tool call aborted Failed {{duration}}" [expanded]':
   - img
-  - text: "Failed Bash Error: tool call aborted"
+  - text: "Failed Bash Error: tool call aborted Failed {{duration}}"
 - text: "IN { \"command\": \"node -e \\\"require('node:fs').writeFileSync('started.txt', 'started'); setInterval(() => {}, 1000)\\\"\", \"description\": \"Wait until cancellation\" } OUT Error: tool call aborted"
 - button "Inspect"
-- 'button "Failed Bash Error: tool call aborted before dispatch"':
+- 'button "Failed Bash Error: tool call aborted before dispatch Failed {{duration}}"':
   - img
-  - text: "Failed Bash Error: tool call aborted before dispatch"
+  - text: "Failed Bash Error: tool call aborted before dispatch Failed {{duration}}"
 - textbox "Message the agent"
 - button "Commands":
   - img

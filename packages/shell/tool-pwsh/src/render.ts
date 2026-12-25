@@ -16,10 +16,21 @@ import { escalationHintMarker, sandboxDenialMarker } from '@deepseek-ai/dsh-sand
 
 /* jscpd:ignore-start -- deliberate twin of dsh-tool-bash/render.ts (Agent Note). */
 
-/** Append the truncation notice (with the full-output spill path) to a stream's text. */
+/** Every spill file of one stream in byte order: its complete list, else its first path, else none. */
+function spillFiles(paths: readonly string[] | undefined, first: string | undefined): readonly string[] {
+  if (paths !== undefined && paths.length > 0) return paths
+  return first === undefined ? [] : [first]
+}
+
+/** The `full output` clause of a loss or truncation notice: every spill path, or `(unavailable)`. */
+function fullOutput(paths: readonly string[]): string {
+  return paths.length > 0 ? paths.join(', ') : '(unavailable)'
+}
+
+/** Append the truncation notice (with every full-output spill path) to a stream's text. */
 function streamText(output: CollectedOutput): string {
   if (!output.truncated) return output.text
-  return `${output.text}\n[output truncated; full output: ${output.spillPath ?? '(unavailable)'}]`
+  return `${output.text}\n[output truncated; full output: ${fullOutput(spillFiles(output.spillPaths, output.spillPath))}]`
 }
 
 /** The renderable foreground result shape (the schema-derived value, no `kind`). */
@@ -81,9 +92,32 @@ export function renderPwshResult(
 }
 
 /**
+ * Whether a read of this settled process appends the sandbox denial or runner-failure notice.
+ * @param sandbox - the sandbox record attached to the result, if any.
+ * @returns whether the record carries a denial or a runner failure.
+ */
+export function hasSandboxNotice(sandbox: ShellSandboxInfo | undefined): sandbox is ShellSandboxInfo {
+  return sandbox?.runnerFailed === true || sandbox?.denied === true
+}
+
+/**
+ * The sandbox notice one read of a settled confined process appends: a runner
+ * failure outranks a denial, and a denial carries the escalation hint while
+ * the composition advertises escalation.
+ */
+function sandboxNotice(sandbox: ShellSandboxInfo | undefined, escalationModes: readonly SandboxMode[]): string[] {
+  if (!hasSandboxNotice(sandbox)) return []
+  if (sandbox.runnerFailed) {
+    return [`[sandbox: the sandbox runner itself failed under ${sandbox.mode} mode — the command did not run; this is a sandbox problem, not a command failure]`]
+  }
+  return [sandboxDenialMarker(sandbox.mode), ...escalationModes.length > 0 ? [escalationHintMarker('command')] : []]
+}
+
+/**
  * Shape one background-process read into the `job_output` delta the model
- * sees: the incremental delta, plus the lossy-read notice (with full-stream
- * spill paths) when in-memory truncation dropped unread bytes.
+ * sees: the incremental delta, plus the lossy-read notice (with every
+ * full-stream spill path of both streams) when in-memory truncation dropped
+ * unread bytes, plus the settled sandbox notice.
  * @param read - one incremental read from the process handle.
  * @param sandbox - settled sandbox facts, when this was a confined process.
  * @param escalationModes - escalation targets advertised by this composition.
@@ -96,17 +130,13 @@ export function renderPwshProcessRead(
 ): string {
   const notices: string[] = []
   if (read.lossy) {
-    const paths = [read.stdoutSpillPath, read.stderrSpillPath].filter((path): path is string => path !== undefined)
-    notices.push(`[some output was dropped from memory; full output: ${paths.length > 0 ? paths.join(', ') : '(unavailable)'}]`)
+    const paths = [
+      ...spillFiles(read.stdoutSpillPaths, read.stdoutSpillPath),
+      ...spillFiles(read.stderrSpillPaths, read.stderrSpillPath),
+    ]
+    notices.push(`[some output was dropped from memory; full output: ${fullOutput(paths)}]`)
   }
-  if (sandbox?.runnerFailed) {
-    notices.push(`[sandbox: the sandbox runner itself failed under ${sandbox.mode} mode — the command did not run; this is a sandbox problem, not a command failure]`)
-  } else if (sandbox?.denied) {
-    notices.push(sandboxDenialMarker(sandbox.mode))
-    if (escalationModes.length > 0) {
-      notices.push(escalationHintMarker('command'))
-    }
-  }
+  notices.push(...sandboxNotice(sandbox, escalationModes))
   if (notices.length === 0) return read.delta
   return `${read.delta}${read.delta.length > 0 && !read.delta.endsWith('\n') ? '\n' : ''}${notices.join('\n')}`
 }

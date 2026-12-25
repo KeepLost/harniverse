@@ -36,6 +36,10 @@ export interface JobOutcome {
   detail?: string
   /** Final output for jobs without `readOutput`; stream jobs leave it unset. */
   output?: string
+  /** Process exit code, when the producer's work ended by exiting. */
+  exitCode?: number | null
+  /** Signal name that ended the producer's work, when one did. */
+  signal?: string | null
 }
 
 /**
@@ -66,6 +70,18 @@ export interface JobStart {
    * partially started resources.
    */
   run(): JobHooks
+  /**
+   * True for the record of a FOREGROUND command: a viewer follows it while
+   * the tool call runs. It never counts against the active-job cap, is never
+   * announced while it stays foreground, stays out of `job_list`, and is
+   * retained after settlement so its complete output stays readable.
+   * {@link JobRegistry.promote} turns it into an ordinary background job.
+   */
+  foreground?: true
+  /** The tool call that started the job, so a viewer can link its card to it. */
+  toolCall?: { callId: string }
+  /** Working directory the job runs in. */
+  cwd?: string
 }
 
 /** Hooks through which the runtime controls and observes producer work. */
@@ -88,6 +104,70 @@ export interface JobHooks {
    * job has one consuming cursor.
    */
   readOutput?(): string
+  /**
+   * Non-consuming pump: output produced since this pump's own previous call,
+   * never touching the {@link readOutput} cursor. The registry feeds its
+   * retained ring from it, so a viewer following the job never takes output
+   * away from the model. Absent on a producer without a second cursor; a
+   * producer whose handle publishes asynchronously returns `undefined` until
+   * it has one — or for good when the handle never offers one — and the
+   * registry then falls back to the consuming {@link readOutput}.
+   */
+  tapOutput?(): string | undefined
+  /**
+   * The complete-output streams for paged reads and extraction. Undefined
+   * while the producer exposes none (a final-output-only job).
+   */
+  outputStreams?(): JobOutputStreams | undefined
+}
+
+/** One decoded page of a job's complete output stream. */
+export interface JobOutputPage {
+  /** The page's text; empty at or past the end of the stream. */
+  text: string
+  /** Whole-stream byte offset just past the page. */
+  nextOffsetBytes: number
+  /** Byte length of the complete stream at read time. */
+  totalBytes: number
+}
+
+/** Page-wise access to one complete output stream of a job. */
+export interface JobOutputStream {
+  /** Byte length of the complete stream so far. */
+  totalBytes(): number
+  /**
+   * Read one decoded page.
+   * @param offsetBytes - whole-stream offset to start from.
+   * @param maxBytes - page byte budget.
+   * @returns the page, or null when the offset is no longer recoverable.
+   */
+  readPage(offsetBytes: number, maxBytes: number): Promise<JobOutputPage | null>
+}
+
+/** A job's complete-output streams; a stream is present only when the producer collected it. */
+export interface JobOutputStreams {
+  stdout?: JobOutputStream
+  stderr?: JobOutputStream
+}
+
+/** One page request against a job's complete output. */
+export interface JobOutputPageRequest {
+  /** Which stream to page. */
+  stream: 'stdout' | 'stderr'
+  /** Whole-stream byte offset to start from. */
+  offsetBytes: number
+  /** Page byte budget. */
+  maxBytes: number
+}
+
+/** The text file an extraction wrote. */
+export interface JobExtraction {
+  /** Absolute path of the extracted text file. */
+  path: string
+  /** Byte length of the file. */
+  bytes: number
+  /** Number of lines in the file. */
+  lines: number
 }
 
 /**
@@ -125,6 +205,16 @@ export interface JobSnapshot {
    * otherwise spend a model request per teardown layer.
    */
   reported: boolean
+  /** True while the job is a foreground command's record (see {@link JobStart.foreground}). */
+  foreground?: true
+  /** The tool call that started the job. */
+  toolCall?: { callId: string }
+  /** Working directory the job runs in. */
+  cwd?: string
+  /** Process exit code recorded at settlement, when the producer's work ended by exiting. */
+  exitCode?: number | null
+  /** Signal name recorded at settlement, when one ended the producer's work. */
+  signal?: string | null
 }
 
 /** Non-consuming window into one job's retained output ring. */
@@ -164,6 +254,8 @@ export interface JobRead {
   text: string
   /** The job's state at read time. */
   snapshot: JobSnapshot
+  /** Output the job has produced so far, in ring units, including what the ring no longer retains; absent for a final-output-only job. */
+  emittedChars?: number
 }
 
 /**

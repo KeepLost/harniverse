@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-10-05-jobs-output-ring-follow-and-human-stop.md
-2026-10-05-jobs-output-ring-follow-and-human-stop.md: ae27dace58a207827fa7db5450a41c4976bbe69e
-2026-10-05-jobs-output-ring-follow-and-human-stop.zh.md: 062ce03c15bd7fff41b8ea705cc3217bfdfb6e67
+2026-10-05-jobs-output-ring-follow-and-human-stop.md: 53d41dc020345a6e6ebdc0eb16e6e850c4b9cb38
+2026-10-05-jobs-output-ring-follow-and-human-stop.zh.md: c83ee4f86cdb9882c58b3c096dd780b6d50374f3

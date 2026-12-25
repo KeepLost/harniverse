@@ -1,0 +1,78 @@
+/* A reading surface for one complete text. The card is wider than the default
+   dialog because complete command output needs the measure; the width rides
+   Modal's rebindable seam. The text region keeps terminal columns and scrolls
+   inside a viewport-bounded height; soft wrap is the reader's choice. */
+
+.dialog {
+  --dsl-modal-width: min(880px, 100%);
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.control {
+  border: none;
+  padding: 0;
+  background: none;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  font: var(--dsw-font-xs-13);
+  line-height: 20px;
+}
+
+.control:hover,
+.control[aria-pressed='true'] {
+  color: var(--dsw-alias-label-primary);
+}
+
+.text {
+  max-height: 60vh;
+  overflow: auto;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 12px;
+  background: var(--dsw-alias-markdown-code-block);
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-markdown-code-block-small);
+}
+
+.text:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 2px;
+}
+
+/* No wrapping by default: alignment is the payload of command output. */
+.line {
+  min-height: 18px;
+  white-space: pre;
+}
+
+.text[data-wrapped] .line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 20px;
+  margin-top: 8px;
+}
+
+.note {
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xs-13);
+  line-height: 20px;
+}
+
+.error {
+  color: var(--dsw-alias-state-error-primary);
+  font: var(--dsw-font-xs-13);
+  line-height: 20px;
+}

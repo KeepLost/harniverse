@@ -138,6 +138,12 @@ describe('rpcErrorSchema', () => {
     }
   })
 
+  it('carries a refused complete-output page and a refused artifact page on the closed vocabulary', () => {
+    for (const code of ['job-output-unavailable', 'artifact-unavailable'] as const) {
+      expect(rpcErrorSchema.parse({ code, message: 'm', details: {} })).toEqual({ code, message: 'm', details: {} })
+    }
+  })
+
   it('rejects a known code with missing details', () => {
     expect(() => rpcErrorSchema.parse({ code: 'agent-busy', message: 'm', details: {} })).toThrow()
     expect(() => rpcErrorSchema.parse({ code: 'title-invalid', message: 'm', details: {} })).toThrow()
@@ -623,6 +629,13 @@ describe('events frame schemas', () => {
       { type: 'session/jobs', sessionId: 's', jobs: [
         { id: 'bash-1', kind: 'bash', label: 'pnpm run build', status: 'running', startedAt: 5 },
         { id: 'pty-send-2', kind: 'pty-send', label: 'send keys', status: 'failed', detail: 'exit code: 3', startedAt: 5, finishedAt: 9 },
+        // A foreground command's record names the tool call that started it; a
+        // settled one may carry an exit code or a signal, each also as null.
+        {
+          id: 'bash-3', kind: 'bash', label: 'pnpm run check', status: 'completed', startedAt: 5, finishedAt: 9,
+          foreground: true, toolCall: { callId: 'call-7' }, cwd: '/work', exitCode: 0, signal: null,
+        },
+        { id: 'bash-4', kind: 'bash', label: 'sleep 60', status: 'killed', startedAt: 5, finishedAt: 9, exitCode: null, signal: 'SIGTERM' },
       ] },
       { type: 'compaction/progress', sessionId: 's', compactionId: 'c1', phase: 'reasoning', text: 'thinking...' },
       { type: 'stream/error', error: { code: 'internal', message: 'm', details: {} } },
@@ -641,6 +654,13 @@ describe('events frame schemas', () => {
       { type: 'session/jobs', sessionId: 's', jobs: [{ id: 'bash-1', kind: 'bash', label: 'l', status: 'pending', startedAt: 0 }] },
       { type: 'session/jobs', sessionId: 's', jobs: [{ id: 'bash-1', kind: 'bash', label: 'l', status: 'running', startedAt: -1 }] },
       { type: 'session/jobs', sessionId: 's', jobs: [{ id: 'bash-1', kind: 'bash', label: 'l', status: 'completed', startedAt: 0, finishedAt: 0.5 }] },
+      // Only a foreground record carries the marker, its tool call needs a call id,
+      // its working directory is non-empty, and neither settlement value is a string.
+      { type: 'session/jobs', sessionId: 's', jobs: [{ id: 'bash-1', kind: 'bash', label: 'l', status: 'running', startedAt: 0, foreground: false }] },
+      { type: 'session/jobs', sessionId: 's', jobs: [{ id: 'bash-1', kind: 'bash', label: 'l', status: 'running', startedAt: 0, toolCall: {} }] },
+      { type: 'session/jobs', sessionId: 's', jobs: [{ id: 'bash-1', kind: 'bash', label: 'l', status: 'running', startedAt: 0, cwd: '' }] },
+      { type: 'session/jobs', sessionId: 's', jobs: [{ id: 'bash-1', kind: 'bash', label: 'l', status: 'running', startedAt: 0, exitCode: '0' }] },
+      { type: 'session/jobs', sessionId: 's', jobs: [{ id: 'bash-1', kind: 'bash', label: 'l', status: 'running', startedAt: 0, signal: 15 }] },
     ]) expect(() => muxFrameSchema.parse(invalid)).toThrow()
     expect(askUserQuestionItemSchema.parse({ id: 'q', question: 'Q?' }).id).toBe('q')
   })
