@@ -270,11 +270,13 @@ async function openSeed(page: Page, fixture: ChatScrollFixture, tailMarker?: str
   // Cold summaries initially show the temporary workspace basename, so the
   // persisted first-prompt marker is the stable user-facing identity. The
   // query itself triggers lazy content-index reconciliation; no transient
-  // empty-state paint is used as a barrier.
+  // empty-state paint is used as a barrier. A sibling seed that shares the
+  // marker's words matches as well and ranks below the seed that holds them
+  // all, so the top row is opened once its excerpt carries the whole marker.
   await search.fill(fixture.markers.user(1))
-  const results = page.getByRole('tree', { name: 'Search results' }).getByRole('treeitem')
-  await expect.poll(() => results.count(), { timeout: 60_000 }).toBe(1)
-  await results.click()
+  const top = page.getByRole('tree', { name: 'Search results' }).getByRole('treeitem').first()
+  await expect.poll(async () => (await top.textContent()) ?? '', { timeout: 60_000 }).toContain(fixture.markers.user(1))
+  await top.click()
   await page.getByRole('tab', { name: 'Chat', exact: true }).waitFor({ timeout: 30_000 })
   if (tailMarker !== undefined) {
     await page.getByText(tailMarker, { exact: false }).last().waitFor({ timeout: 30_000 })
