@@ -38,8 +38,6 @@ interface SessionSearchCallArgs {
 
 /** How one event listing or search result was matched and what rounds it mentions. */
 interface EventSearchRendering {
-  /** The result ranks events that hold some query terms because none holds all. */
-  readonly partial?: boolean
   /** The result lists events by filters instead of matching terms. */
   readonly listing?: boolean
   /** Compaction rounds keyed by their summary seq. */
@@ -55,10 +53,8 @@ function formatSessionSearch(
   collected: SearchCollection<SessionSearchHit>,
   titles: CompleteTitleMap,
   authorizedParents: ReadonlySet<SessionId>,
-  rendering: { readonly partial?: boolean } = {},
 ): string {
   const lines = [`Session search results (${collected.items.length}):`]
-  if (rendering.partial === true) lines.push('', PARTIAL_MATCH_NOTE)
   for (const [index, hit] of collected.items.entries()) {
     const parent = hit.header.parentSession === undefined
       ? 'root'
@@ -117,9 +113,6 @@ function formatCurrentSessionOnly(): string {
   return 'Matches were found only in the current session. Pass session_ids: ["current"] to list its matching events.'
 }
 
-/** Said once above a result whose events hold some, not all, of the query terms. */
-const PARTIAL_MATCH_NOTE = 'No event contains every term of the query; these partial matches rank by how many terms each event holds.'
-
 /** Longest excerpt one listed event shows, in code points; a matched search keeps its provider snippet. */
 const LISTING_SNIPPET_CHARS = 240
 
@@ -149,7 +142,6 @@ function formatEventSearch(
     return lines.join('\n')
   }
   lines.push('', listing ? `Listed events (${collected.items.length}):` : `Event search results (${collected.items.length}):`)
-  if (rendering.partial === true) lines.push(PARTIAL_MATCH_NOTE)
   for (const [index, hit] of collected.items.entries()) {
     lines.push(
       `${index + 1}. seq ${hit.seq} | ${hit.type} | ${hit.surface} | ${formatTime(hit.time)}`,

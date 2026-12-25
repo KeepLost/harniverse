@@ -70,7 +70,7 @@ interface EventFilterInput {
 const sessionSearchParameters = {
   query: {
     type: 'string',
-    description: 'Full-text terms over session content; every term must appear in one event, in any order. Omit to list by the filters instead.',
+    description: 'Plain words over session content in any language: a session matches when its events hold any term, and sessions holding more terms rank first. Omit to list by the filters instead.',
   },
   title: {
     type: 'string',

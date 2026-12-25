@@ -2678,41 +2678,37 @@ describe('merged search', () => {
     expect(FakeQuery.eventRequests[0]?.sessionId).toBe('caller')
   })
 
-  it('ranks partial matches when no event holds every term, in one session and across sessions', async () => {
+  it('asks the provider once per query and leaves term ranking to it', async () => {
     const mounted = await mount()
     const other = createSession(mounted.ctx, 'partial', '/work')
     FakeQuery.eventSearch = request => Promise.resolve({
       session: header(request.sessionId, '/work'),
-      items: request.match === 'any' ? [eventHit(request.sessionId, 4)] : [],
+      items: [eventHit(request.sessionId, 4)],
     })
-    FakeQuery.sessionSearch = request => Promise.resolve({
-      items: request.match === 'any' ? [sessionHit('partial-hit', '/work')] : [],
-    })
+    FakeQuery.sessionSearch = () => Promise.resolve({ items: [sessionHit('partial-hit', '/work')] })
 
+    // Words that no single event holds together still return the provider's
+    // ranked matches, as one request without a match mode or a note.
     const within = text(await mounted.call('session_search', { session_ids: ['partial'], query: 'alpha beta' }))
     expect(within).toContain('Event search results (1):')
-    expect(within).toContain('No event contains every term of the query; these partial matches rank by how many terms each event holds.')
     expect(within).toContain('1. seq 4 | user/message | current | ')
-    expect(FakeQuery.eventRequests).toEqual([
-      { sessionId: other.id, query: 'alpha beta', filters: [], limit: 100 },
-      { sessionId: other.id, query: 'alpha beta', filters: [], limit: 100, match: 'any' },
-    ])
+    expect(within).not.toContain('No event contains')
+    expect(FakeQuery.eventRequests).toEqual([{ sessionId: other.id, query: 'alpha beta', filters: [], limit: 100 }])
 
     const across = text(await mounted.call('session_search', { query: 'alpha beta' }))
     expect(across).toContain('Session search results (1):')
-    expect(across).toContain('these partial matches rank by how many terms each event holds')
-    expect(FakeQuery.sessionRequests[1]).toMatchObject({ query: 'alpha beta', match: 'any' })
+    expect(across).not.toContain('No event contains')
+    expect(FakeQuery.sessionRequests).toEqual([{ query: 'alpha beta', sessionFilters: [], eventFilters: [], limit: 100 }])
+    // An unspaced CJK sentence is one request as well.
+    await mounted.call('session_search', { query: '登录超时怎么解决' })
+    expect(FakeQuery.sessionRequests.at(-1))
+      .toEqual({ query: '登录超时怎么解决', sessionFilters: [], eventFilters: [], limit: 100 })
 
-    // One term has nothing to relax into, and a relaxed search can stay empty.
     FakeQuery.eventSearch = () => Promise.resolve({ session: header(other.id, '/work'), items: [] })
     const before = FakeQuery.eventRequests.length
-    expect(text(await mounted.call('session_search', { session_ids: ['partial'], query: 'alpha' })))
-      .toContain('No prior event matches found.')
-    expect(FakeQuery.eventRequests).toHaveLength(before + 1)
     expect(text(await mounted.call('session_search', { session_ids: ['partial'], query: 'alpha beta' })))
       .toContain('No prior event matches found.')
-    expect(FakeQuery.eventRequests).toHaveLength(before + 3)
-    expect(FakeQuery.eventRequests.at(-1)).toMatchObject({ match: 'any' })
+    expect(FakeQuery.eventRequests).toHaveLength(before + 1)
   })
 
   it('points back to the current session when it holds the only matches', async () => {

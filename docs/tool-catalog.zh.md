@@ -1877,7 +1877,7 @@ hook 工具等待 Claude-Code 桥发布的 `ctx.hookExecutor`，因此一个组�
 
 ### `session_search`
 
-搜索会话内容，返回每个会话匹配度最高的事件（含 seq 与片段）。传入恰好一个 session_ids 条目（"current" 指当前会话）时改为返回该会话的全部匹配事件，当前会话止于上一个步骤；对单个会话省略 query 时按类型、序列或时间列出事件。传入 title 或两者都不传时，改为按当前标题、创建时间或活动时间窗口列出会话；parent_session_ids ["current"] 列出以本会话为直接父级的那些会话。被压缩的轮次仍可搜索；中日韩子词和驼峰标识符的各部分可命中。
+搜索会话内容，返回每个会话匹配度最高的事件（含 seq 与片段）。查询用任意语言写成普通词即可：会话的事件只要包含其中任一词，该会话就命中；包含越多词的会话越靠前，各词也可以分布在该会话的不同事件里。传入恰好一个 session_ids 条目（"current" 指当前会话）时改为返回该会话的全部匹配事件，当前会话止于上一个步骤；对单个会话省略 query 时按类型、序列或时间列出事件。传入 title 或两者都不传时，改为按当前标题、创建时间或活动时间窗口列出会话；parent_session_ids ["current"] 列出以本会话为直接父级的那些会话。被压缩的轮次仍可搜索；中日韩子词和驼峰标识符的各部分可命中。
 
 ```json
 {
@@ -1885,7 +1885,7 @@ hook 工具等待 Claude-Code 桥发布的 `ctx.hookExecutor`，因此一个组�
   "properties": {
     "query": {
       "type": "string",
-      "description": "Full-text terms over session content; every term must appear in one event, in any order. Omit to list by the filters instead."
+      "description": "Plain words over session content in any language: a session matches when its events hold any term, and sessions holding more terms rank first. Omit to list by the filters instead."
     },
     "title": {
       "type": "string",

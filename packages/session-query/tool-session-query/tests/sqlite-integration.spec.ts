@@ -377,10 +377,14 @@ describe('tool-session-query with the real SQLite provider', () => {
     expect(phraseText).toContain('Session cjk-persisted')
     expect(phraseText).not.toContain('Session cjk-caller')
 
-    const absent = await execute('session_search', { query: '解压缩包' })
+    // A sentence no event holds still recalls the session that shares one of
+    // its two-character windows; a sentence sharing none matches nothing.
+    const shared = await execute('session_search', { query: '解压缩包' })
+    expect(shared.isError).toBe(false)
+    expect(shared.content.map(block => block.type === 'text' ? block.text : '').join('\n')).toContain('Session cjk-persisted')
+    const absent = await execute('session_search', { query: '解压安装' })
     expect(absent.isError).toBe(false)
-    expect(absent.content.map(block => block.type === 'text' ? block.text : '').join('\n'))
-      .toContain('No prior session matches found.')
+    expect(absent.content.map(block => block.type === 'text' ? block.text : '').join('\n')).toContain('No prior session matches found.')
 
     const mixedScript = await execute('session_search', { query: '压缩 问题' })
     expect(mixedScript.isError).toBe(false)
@@ -437,7 +441,7 @@ describe('tool-session-query with the real SQLite provider', () => {
     // never reach the model: no duplicated characters, no eaten author spaces.
     expect(text).toContain(`Snippet: ${prose}`)
   })
-  it('folds identifier humps, lists rounds, falls back to partial matches, and names the calling session', { timeout: 20_000 }, async () => {
+  it('folds identifier humps, lists rounds, ranks split terms, and names the calling session', { timeout: 20_000 }, async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-tool-session-query-merged-'))
     temporaryDirectories.push(root)
     const ctx = new Context()
@@ -519,12 +523,12 @@ describe('tool-session-query with the real SQLite provider', () => {
       `It covers seq ${needle.seq}–${reply.seq}: 2 events, ~12 tokens. It folds in no earlier round.`,
     )
 
-    // No event holds both terms: the second pass ranks what holds one of them.
-    const partial = await text('session_search', { session_ids: ['current'], query: 'needle thread' })
-    expect(partial).toContain('No event contains every term of the query')
-    // Ties fall back to the newest event first.
-    expect(partial).toContain(`1. seq ${thread.seq} | `)
-    expect(partial).toContain(`2. seq ${needle.seq} | `)
+    // No event holds both terms: the events that hold one of them follow the
+    // strongest first, and ties fall back to the newest event first.
+    const split = await text('session_search', { session_ids: ['current'], query: 'needle thread' })
+    expect(split).not.toContain('partial')
+    expect(split).toContain(`1. seq ${thread.seq} | `)
+    expect(split).toContain(`2. seq ${needle.seq} | `)
 
     // Across sessions the caller is omitted, so its exclusive matches are named.
     expect(await text('session_search', { query: 'needle thread' }))

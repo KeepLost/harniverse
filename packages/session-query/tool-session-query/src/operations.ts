@@ -54,10 +54,6 @@ interface SearchCollection<T> {
 /** Inline facts about the compaction rounds one result mentions, keyed by summary seq. */
 type RoundIndex = ReadonlyMap<number, SessionCompactionRound>
 
-function hasSeveralTerms(query: string): boolean {
-  return query.trim().split(/\s+/u).filter(Boolean).length > 1
-}
-
 /**
  * Collect the rounds behind the `compaction/summary` hits of one result. A
  * result that mentions no summary never reads the log for rounds.
@@ -110,7 +106,6 @@ async function executeSessionSearch(
     return presentation.formatEmptySessionSearch()
   }
   const search = (
-    match: 'all' | 'any',
     cursor: SessionSearchCursor | undefined,
     limit: number,
   ): Promise<SessionSearchPage<SessionSearchHit>> =>
@@ -121,7 +116,6 @@ async function executeSessionSearch(
         eventFilters,
         limit,
         ...cursor === undefined ? {} : { cursor },
-        ...match === 'any' ? { match } : {},
       }, { signal: exec.signal }))
   let callerMatches = 0
   const outsideCaller = (hit: SessionSearchHit): boolean => {
@@ -129,14 +123,7 @@ async function executeSessionSearch(
     callerMatches += 1
     return false
   }
-  let partial = false
-  let collected = await collectPages(maxResults, exec.signal, (cursor, limit) => search('all', cursor, limit), outsideCaller)
-  if (collected.items.length === 0 && callerMatches === 0 && hasSeveralTerms(query)) {
-    // No event outside this session holds every term: rank the events that
-    // hold some of them rather than answer nothing.
-    collected = await collectPages(maxResults, exec.signal, (cursor, limit) => search('any', cursor, limit), outsideCaller)
-    partial = collected.items.length > 0
-  }
+  const collected = await collectPages(maxResults, exec.signal, search, outsideCaller)
   if (collected.items.length === 0) {
     return callerMatches > 0 ? presentation.formatCurrentSessionOnly() : presentation.formatEmptySessionSearch()
   }
@@ -151,7 +138,7 @@ async function executeSessionSearch(
     collected.items.map(hit => hit.header.id),
     exec.signal,
   )
-  return presentation.formatSessionSearch(collected, titles, authorizedParents, { partial })
+  return presentation.formatSessionSearch(collected, titles, authorizedParents)
 }
 
 /** List sessions by current title, creation time, or activity window without a content match. */
@@ -234,7 +221,6 @@ async function executeOneSessionContentSearch(
       { items: hits, capped: documents.length > maxResults }, { listing: true, rounds })
   }
   const search = (
-    match: 'all' | 'any',
     cursor: SessionSearchCursor | undefined,
     limit: number,
   ): Promise<SessionEventSearchPage> =>
@@ -245,20 +231,14 @@ async function executeOneSessionContentSearch(
         filters,
         limit,
         ...cursor === undefined ? {} : { cursor },
-        ...match === 'any' ? { match } : {},
       }, { signal: exec.signal }))
   const observe = (page: SessionEventSearchPage): SessionEventSearchPage => {
     workspaceAccess.assertObservedTargetAuthorized(caller, sessionId, page.session)
     return page
   }
-  let partial = false
-  let collected = await collectPages(maxResults, exec.signal, async (cursor, limit) => observe(await search('all', cursor, limit)), () => true)
-  if (collected.items.length === 0 && hasSeveralTerms(query)) {
-    collected = await collectPages(maxResults, exec.signal, async (cursor, limit) => observe(await search('any', cursor, limit)), () => true)
-    partial = collected.items.length > 0
-  }
+  const collected = await collectPages(maxResults, exec.signal, async (cursor, limit) => observe(await search(cursor, limit)), () => true)
   const rounds = await roundsFor(ctx, exec.signal, sessionId, collected.items)
-  return presentation.formatEventSearch(sessionId, title, collected, { partial, rounds })
+  return presentation.formatEventSearch(sessionId, title, collected, { rounds })
 }
 
 async function executeSessionTrace(
