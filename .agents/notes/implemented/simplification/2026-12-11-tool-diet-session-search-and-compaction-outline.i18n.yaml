@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/simplification/2026-12-11-tool-diet-session-search-and-compaction-outline.md
-2026-12-11-tool-diet-session-search-and-compaction-outline.md: 242fa464b56e3b3ce9cf498ba3db50d941f1ce7a
-2026-12-11-tool-diet-session-search-and-compaction-outline.zh.md: 6aec2d1ee42c0c1c79d903a1de383c277c2ade8d
+2026-12-11-tool-diet-session-search-and-compaction-outline.md: 21979b2a9c62454a306b1dffad8df08fe5a99d69
+2026-12-11-tool-diet-session-search-and-compaction-outline.zh.md: 49dd9758c7da71c2ba11aa73499e2d183fb142e6
