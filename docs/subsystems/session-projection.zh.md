@@ -100,7 +100,7 @@ interface HostProjectionDefinition<S> {
 interface HostProjection<S> {
   /**
    * The unit's state covering every event the session has committed so far,
-   * folded from `init` over the in-memory log on first read. The value is
+   * folded from `init` over the session's log on first read. The value is
    * live: treat it as immutable.
    * @param session - the session whose state is read.
    * @returns the state at the session's current cursor.
@@ -220,7 +220,7 @@ Source: [`packages/session/session-projection-cache/src/index.ts:72`](../../pack
 
 ### `ctx.sessionProjections` — `SessionProjectionRegistry`
 
-`ctx.sessionProjections`: the projection unit table and its drive. The service subscribes to `session/event` once; every committed event passes every registered unit's `apply` (eager drive). A changed state reference computes the next client view; the change feed is notified only when its raw result changes by `Object.is`. Cells build lazily — a unit registered after events flowed, or a session older than the registry, folds `init` over the in-memory log on first touch (event or read). Registration is an effect (disposer rides the calling fiber): an unloaded domain plugin's key disappears from snapshots and clients read it as capability absence. Domain plugins register under `ctx.inject(['sessionProjections'], …)` so headless assemblies without the registry stay unaffected. Registrants sharing a key share one unit and are counted: the same tool package mounted in N agent presets registers N times, and the key survives until the last one unloads.
+`ctx.sessionProjections`: the projection unit table and its drive. The service subscribes to `session/event` once; every committed event passes every registered unit's `apply` (eager drive). A changed state reference computes the next client view; the change feed is notified only when its raw result changes by `Object.is`. Cells build lazily — a unit registered after events flowed, or a session older than the registry, folds `init` over the session's log on first touch (event or read). A lazy fold streams the part of a resumed session that stays in storage instead of materialising it — once for every cell a read or an event builds — and a cell the drive or a hydration already installed reads nothing before the window. Registration is an effect (disposer rides the calling fiber): an unloaded domain plugin's key disappears from snapshots and clients read it as capability absence. Domain plugins register under `ctx.inject(['sessionProjections'], …)` so headless assemblies without the registry stay unaffected. Registrants sharing a key share one unit and are counted: the same tool package mounted in N agent presets registers N times, and the key survives until the last one unloads.
 
 ```ts cordis-catalog
 /**
@@ -264,7 +264,7 @@ onChanged(listener: ProjectionChangeListener): () => void
 /**
  * One consistent cut over every registered client unit for one session,
  * read from the watermark cache (missing cells fold lazily over the
- * in-memory log). Fully synchronous — every value and `asOfSeq` reflect the
+ * session's log). Fully synchronous — every value and `asOfSeq` reflect the
  * same log position. Each value passes its unit's schema before leaving.
  * A host-only unit contributes no value and is not folded by this read.
  * @param session - the session whose projection values are read.
@@ -274,7 +274,7 @@ snapshot(session: Session): ProjectionSnapshot
 
 /**
  * State-level checkpoint of every registered unit for one session, read
- * from the watermark cache (missing cells fold lazily over the in-memory
+ * from the watermark cache (missing cells fold lazily over the session's
  * log). This is the write side of the persisted projection cache: the
  * returned rows are the `(key → {ver, seq, val})` part of the durable
  * `(sessionId, key, ver, seq, val)`
@@ -361,5 +361,5 @@ hydrate( session: Session, checkpoint: ProjectionCheckpoint, events: readonly Se
 
 Types: [Session](session.md) · [SessionEvent](session.md)
 
-Source: [`packages/session/session-projection/src/index.ts:232`](../../packages/session/session-projection/src/index.ts)
+Source: [`packages/session/session-projection/src/index.ts:247`](../../packages/session/session-projection/src/index.ts)
 <!-- END GENERATED cordis-surface -->

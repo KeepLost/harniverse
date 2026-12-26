@@ -15,12 +15,12 @@ import z from '@deepseek-ai/schemastery'
 import { z as zod } from 'zod'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
-import { SANDBOX_MODES, effectiveSandboxMode, setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
+import { SANDBOX_MODES, setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 // Side-effect type import: declaration-merges `ctx.shell` (the capability fact
 // `sandboxMode` this service reads), without a value dependency on the seam.
 import type {} from '@deepseek-ai/dsh-shell'
 import type { ApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
-import { APPROVAL_POLICIES, effectiveApprovalPolicy, setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
+import { APPROVAL_POLICIES, setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import { installSettingsSection, settingsNamespace } from '@deepseek-ai/dsh-settings'
 // Type-only: resolves ctx.sessionProjections / ctx.commands for the optional children.
 import type {} from '@deepseek-ai/dsh-session-projection'
@@ -128,6 +128,18 @@ function foldKnobs(events: readonly SessionEvent[]): KnobState {
   let state = EMPTY_KNOBS
   for (const event of events) state = applyKnobEvent(state, event)
   return state
+}
+
+/** A live session's knob state: each knob's latest logged payload, or null before one. */
+function latestKnobs(session: Session): KnobState {
+  const preset = session.latestEvent(['permission/preset'])
+  const sandbox = session.latestEvent(['sandbox/mode'])
+  const approval = session.latestEvent(['approval/policy'])
+  return {
+    preset: preset?.type === 'permission/preset' ? preset.data.preset : null,
+    sandbox: sandbox?.type === 'sandbox/mode' ? sandbox.data.mode : null,
+    approval: approval?.type === 'approval/policy' ? approval.data.policy : null,
+  }
 }
 
 /** User setting resolved when a new session receives its initial permission. */
@@ -278,7 +290,7 @@ export class PermissionPresetService extends Service {
         handler: ({ agent, rawInput }) => {
           const name = rawInput.trim()
           if (name === '') {
-            return { kind: 'success', text: `current preset ${this.current(agent.session.events)} (available: ${this.names.join(', ')})` }
+            return { kind: 'success', text: `current preset ${this.derive(latestKnobs(agent.session))} (available: ${this.names.join(', ')})` }
           }
           if (!this.names.includes(name)) {
             return { kind: 'error', text: `unknown preset "${name}" (available: ${this.names.join(', ')})` }
@@ -397,14 +409,14 @@ export class PermissionPresetService extends Service {
   /** Apply one preset with the caller-selected live or initialization policy writer. */
   private apply(session: Session, name: string, setApproval: (policy: ApprovalPolicy) => void): void {
     const spec = this.resolve(name)
-    if (this.current(session.events) !== name) {
+    const knobs = latestKnobs(session)
+    if (this.derive(knobs) !== name) {
       session.append('permission/preset', { preset: name })
     }
-    const events = session.events
-    if (spec.sandbox !== (effectiveSandboxMode(events) ?? this.ctx.shell.sandboxMode)) {
+    if (spec.sandbox !== (knobs.sandbox ?? this.ctx.shell.sandboxMode)) {
       setSandboxMode(session, spec.sandbox)
     }
-    if (spec.approval !== (effectiveApprovalPolicy(events) ?? this.ctx.approval.config.policy ?? 'ask')) {
+    if (spec.approval !== (knobs.approval ?? this.ctx.approval.config.policy ?? 'ask')) {
       setApproval(spec.approval)
     }
   }
@@ -416,12 +428,9 @@ export class PermissionPresetService extends Service {
    * the missing durable facts.
    */
   private pinInitialPermission(session: Session): void {
-    const events = session.events
-    const selected = effectivePermissionPreset(events)
-    const sandbox = effectiveSandboxMode(events)
-    const approval = effectiveApprovalPolicy(events)
-    const seeded = events.some(event => event.type === 'session/end-seed')
-    if (selected === undefined && sandbox === undefined && approval === undefined && !seeded) {
+    const seeded = session.hasEvent('session/end-seed')
+    const { preset: selected, sandbox, approval } = latestKnobs(session)
+    if (selected === null && sandbox === null && approval === null && !seeded) {
       const name = this.defaultPreset
       const spec = this.resolve(name)
       session.append('permission/preset', { preset: name })
@@ -430,19 +439,14 @@ export class PermissionPresetService extends Service {
       return
     }
 
-    const state: KnobState = {
-      preset: selected ?? null,
-      sandbox: sandbox ?? null,
-      approval: approval ?? null,
-    }
-    const effective = this.derive(state)
-    if (selected === undefined && effective !== CUSTOM_PRESET) {
+    const effective = this.derive({ preset: selected, sandbox, approval })
+    if (selected === null && effective !== CUSTOM_PRESET) {
       session.append('permission/preset', { preset: effective })
     }
-    if (sandbox === undefined) {
+    if (sandbox === null) {
       setSandboxMode(session, this.ctx.shell.sandboxMode as SandboxMode)
     }
-    if (approval === undefined) {
+    if (approval === null) {
       setApprovalPolicy(session, this.ctx.approval.config.policy ?? 'ask')
     }
   }

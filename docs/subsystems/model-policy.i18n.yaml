@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/model-policy.md
-model-policy.md: 138c72aa02a35b10fb1bd369f99401b4ed0de4e9
-model-policy.zh.md: 179065b72cc509b6bda32d5c7dffc1e57f89fa4c
+model-policy.md: c57698e0d91264eb40e24041284105153013d275
+model-policy.zh.md: 0179b56d25d3472516722a5bb749a55e26325757

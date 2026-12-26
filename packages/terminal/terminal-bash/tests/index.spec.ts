@@ -3,6 +3,7 @@ import { PassThrough } from 'node:stream'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionEvent, SessionTurnBoundary } from '@deepseek-ai/dsh-session'
 import AgentRegistry, { Inbox, type Agent } from '@deepseek-ai/dsh-agent'
 import SandboxProvider from '@deepseek-ai/dsh-sandbox'
 import type { ConfinedArgv, SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
@@ -486,5 +487,71 @@ describe('terminal-bash plugin shape', () => {
     const created = await spawning
     await ctx.terminals.kill(owner, created.sessionId)
     expect(ctx.terminals.hasOwnerActivity(owner)).toBe(false)
+  })
+
+  it('fences a windowed owner session from its one stored sandbox switch', async ({ onTestFinished }) => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(AgentRegistry)
+    await ctx.plugin(TerminalSessionService)
+    await ctx.plugin(RecordingSandbox)
+    await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/tmp' })
+    await ctx.plugin(StubSubprocessRuntime)
+
+    // The owner resumed through a window: its sandbox switch stays in storage, before the window.
+    const original = Session.create(SessionId('window-source'))
+    setSandboxMode(original, 'danger-full-access')
+    original.append('turn/start', { turn: 1 })
+    original.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const boundary = original.turnBoundaryState() as SessionTurnBoundary
+    const id = SessionId('windowed-mode-owner')
+    let armed = false
+    const stored = new Set<number>()
+    const session = ctx.sessions.prepare(id, {
+      seed: structuredClone(original.eventsFrom(boundary.baseSeq)) as SessionEvent[],
+      meta: { ...structuredClone(original.header), id },
+      seedSource: 'persistence',
+      history: {
+        firstSeq: boundary.baseSeq,
+        eventAt: (seq) => {
+          if (armed) stored.add(seq)
+          return original.eventAt(seq)
+        },
+        // The agent's inbox replays the stored prefix while it is built; nothing later may stream it.
+        readRange: (from, to, visit) => {
+          if (armed) throw new Error('the stored prefix was streamed')
+          for (let seq = from; seq < to; seq += 1) visit(original.eventAt(seq)!)
+        },
+      },
+      surface: boundary.surface,
+      boundary,
+    })
+    onTestFinished(ctx.sessions.enter(session))
+    ctx.sessions.announce(session)
+    const ownerFiber = await ctx.plugin(() => {})
+    const owner: Agent = {
+      id: session.id, options: {}, session, inbox: new Inbox(session, { inserted: () => {}, discarded: () => {}, claimed: () => {} }),
+      status: 'idle',
+      ctx: ownerFiber.ctx,
+      send: () => {},
+      followup: () => {}, steer: () => {}, inject: () => {}, cancel() {},
+      runMaintenance: task => task(new AbortController().signal),
+      whenIdle: () => Promise.resolve(),
+    }
+    ctx.agents.register(owner)
+    armed = true
+    await registerStubLocalBackend(ctx, () => stubLocalSession())
+    const created = await ctx.terminals.spawn(owner, { type: 'stub' })
+
+    expect(() => { setSandboxMode(session, 'read-only') }).toThrow(
+      'cannot change sandbox mode from "danger-full-access" to "read-only" while persistent terminal sessions are open or being created; wait for creation to settle and close them first',
+    )
+    expect(session.countOfEvent('sandbox/mode')).toBe(1)
+    expect([...stored]).toEqual([0])
+
+    await ctx.terminals.kill(owner, created.sessionId)
+    expect(() => { setSandboxMode(session, 'read-only') }).not.toThrow()
+    expect([...stored]).toEqual([0])
+    expect(session.countOfEvent('sandbox/mode')).toBe(2)
   })
 })

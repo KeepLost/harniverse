@@ -58,12 +58,11 @@ export const internals: { stdout: HeadlessIo['stdout']; stderr: HeadlessIo['stde
 }
 
 /** Aggregate the last assistant text and turn outcome in one owned interval. */
-function summarize(events: readonly SessionEvent[], firstSeq: number): RunOutcome {
+function summarize(events: readonly SessionEvent[]): RunOutcome {
   let started = false
   let text = ''
   let reason: SessionEvent<'turn/end'>['data']['reason'] | undefined
   for (const event of events) {
-    if (event.seq < firstSeq) continue
     if (event.type === 'turn/start') {
       started = true
       continue
@@ -125,7 +124,7 @@ async function run(ctx: Context, task: string, io: HeadlessIo): Promise<void> {
   }))
   await agent.whenIdle()
   await sessions.flush(agent.session)
-  const outcome = summarize(agent.session.events, firstSeq)
+  const outcome = summarize(agent.session.eventsFrom(firstSeq))
   io.stdout.write(outcome.text + '\n')
   if (outcome.reason?.kind === 'error') {
     io.stderr.write(`dsh: ${outcome.reason.error.code}: ${outcome.reason.error.message}\n`)

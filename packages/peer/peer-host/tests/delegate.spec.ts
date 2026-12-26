@@ -36,7 +36,7 @@ const other = peerInstanceId('77777777-1111-4222-8333-444455556666')
 /** A scripted agent registry whose followups settle through a real event log. */
 class FakeAgentRegistry extends Service {
   /** Created entries by session id: the agent facet and its scripted behavior. */
-  readonly entries = new Map<string, { status: 'idle' | 'running'; followup: (message: { id: string; content: Array<{ type: string; text?: string }> }) => void; whenIdle: () => Promise<void>; session: { id: string; seq: number; events: Array<{ type: string; seq: number; data: unknown }>; eventsFrom: (from: number) => Array<{ type: string; data: unknown }> } }>()
+  readonly entries = new Map<string, { status: 'idle' | 'running'; followup: (message: { id: string; content: Array<{ type: string; text?: string }> }) => void; whenIdle: () => Promise<void>; session: { id: string; seq: number; events: Array<{ type: string; seq: number; data: unknown }>; firstResidentSeq: number; latestEvent: (types: readonly string[]) => { type: string; seq: number; data: unknown } | undefined; eventsFrom: (from: number) => Array<{ type: string; data: unknown }> } }>()
   /** Every delivered user message in full, including its source fields. */
   readonly delivered: Array<{
     id: string
@@ -90,6 +90,8 @@ class FakeAgentRegistry extends Service {
       id: options.sessionId,
       events,
       get seq() { return events.length },
+      firstResidentSeq: 0,
+      latestEvent: (types: readonly string[]) => events.findLast(event => types.includes(event.type)),
       eventsFrom: (from: number) => events.filter(event => event.seq >= from),
     }
     let idle: Promise<void> = Promise.resolve()

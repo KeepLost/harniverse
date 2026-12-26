@@ -5,14 +5,16 @@ import { CallId } from '@deepseek-ai/dsh-llm'
 import { carrierKeyOf, createScope } from '@deepseek-ai/dsh-scope'
 import type { Scope } from '@deepseek-ai/dsh-scope'
 import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import type { SessionEvent, SessionTurnBoundary } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import type { ApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import ApprovalService, { ApprovalOutcome, ApprovalRequest, effectiveApprovalPolicy, setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 
 /**
  * A minimal Agent stand-in — the service only reaches `agent.session.append`
- * and folds `.events`. Seeded inside an open turn by default (request()'s
- * turn-enclosure precondition); pass `seed` to stage idle/closed logs.
+ * and asks `latestEvent` for the turn edge and policy fold. Seeded inside an
+ * open turn by default (request()'s turn-enclosure precondition); pass `seed`
+ * to stage idle/closed logs.
  * Returns the recorded audit appends alongside the fake.
  */
 function fakeAgent(seed: Array<{ type: string }> = [{ type: 'turn/start' }, { type: 'user/message' }]): { agent: Agent; appended: Array<{ type: string; data: Record<string, unknown> }> } {
@@ -20,6 +22,7 @@ function fakeAgent(seed: Array<{ type: string }> = [{ type: 'turn/start' }, { ty
   const agent = {
     session: {
       events: seed,
+      latestEvent: (types: readonly string[]) => seed.findLast(event => types.includes(event.type)),
       append: (type: string, data: Record<string, unknown>) => {
         appended.push({ type, data })
         return { type, data } as unknown as SessionEvent
@@ -177,6 +180,7 @@ describe('ApprovalService.request', () => {
     const agent = {
       session: {
         events: [{ type: 'turn/start' }],
+        latestEvent: () => ({ type: 'turn/start' }),
         append: () => { throw failure },
       },
     } as unknown as Agent
@@ -592,5 +596,59 @@ describe('ApprovalService.choose (a request that offers the requester’s own ch
     await expect(ctx.approval.choose(requestOf(agent), CHOICES)).resolves.toBe('unavailable')
     expect(listener).not.toHaveBeenCalled()
     expect(session.events.find(event => event.type === 'approval/asked')?.data).toMatchObject({ choices: CHOICES })
+  })
+})
+
+describe('windowed resume', () => {
+  /** A session whose policy and first turn precede the window a resume opens. */
+  function source(policy: ApprovalPolicy): Session {
+    const session = Session.create(SessionId('approval-source'))
+    session.append('approval/policy', { policy })
+    session.append('turn/start', { turn: 1 })
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    return session
+  }
+
+  /** `original` restored as the window a resume opens after its completed turn; `stored` collects the events read for it. */
+  function windowOf(original: Session, stored: Set<number>): { agent: Agent; session: Session } {
+    const id = SessionId('approval-window')
+    const boundary = original.turnBoundaryState() as SessionTurnBoundary
+    const session = Session.fromRestore(id, [], { ...structuredClone(original.header), id }, {
+      firstSeq: boundary.baseSeq,
+      eventAt: (seq) => {
+        stored.add(seq)
+        return original.eventAt(seq)
+      },
+    }, boundary.surface, undefined, boundary)
+    return { agent: { id, session } as unknown as Agent, session }
+  }
+
+  it('reads the override from the one stored policy event, then from the resident log', async () => {
+    const ctx = await mounted()
+    const stored = new Set<number>()
+    const { session } = windowOf(source('never'), stored)
+
+    expect(ctx.approval.overrideOf(session)).toBe('never')
+    expect([...stored]).toEqual([0])
+
+    setApprovalPolicy(session, 'ask')
+    expect(ctx.approval.overrideOf(session)).toBe('ask')
+    expect([...stored]).toEqual([0])
+  })
+
+  it('refuses a request between the stored turns and audits one inside a resident turn', async () => {
+    const ctx = await mounted()
+    ctx.on('approval/request', () => Promise.resolve<ApprovalOutcome>('allowed-once'))
+    const stored = new Set<number>()
+    const { agent, session } = windowOf(source('ask'), stored)
+
+    await expect(ctx.approval.request({ agent, toolName: 'echo' })).rejects.toThrow(/outside an open turn/)
+    expect([...stored]).toEqual([2])
+
+    session.append('turn/start', { turn: 2 })
+    await expect(ctx.approval.request({ agent, toolName: 'echo' })).resolves.toBe('allowed-once')
+    expect([...stored].sort()).toEqual([0, 2])
+    expect(session.eventsFrom(session.firstResidentSeq).map(event => event.type))
+      .toEqual(['session/end-seed', 'turn/start', 'approval/asked', 'approval/decided'])
   })
 })

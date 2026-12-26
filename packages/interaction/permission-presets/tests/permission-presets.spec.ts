@@ -4,6 +4,7 @@ import AgentRegistry, { Inbox } from '@deepseek-ai/dsh-agent'
 import type { Agent, AgentStatus } from '@deepseek-ai/dsh-agent'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
 import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionEvent, SessionHistorySource, SessionTurnBoundary } from '@deepseek-ai/dsh-session'
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import type { ApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import PermissionPresetService, {
@@ -390,5 +391,100 @@ describe('new-session default', () => {
       defaultPreset: 'missing',
     })).rejects.toThrow()
     expect(ctx.permissionPresets.defaultPreset).toBe('workspace-write')
+  })
+})
+
+describe('windowed resume', () => {
+  /** A session whose permission facts, whichever it has, precede the window a resume opens. */
+  function source(knobs: 'full' | 'partial' | 'none'): Session {
+    const session = Session.create(SessionId('permission-source'))
+    if (knobs === 'full') {
+      session.append('permission/preset', { preset: 'danger-full-access' })
+      session.append('sandbox/mode', { mode: 'danger-full-access' })
+      session.append('approval/policy', { policy: 'never' })
+    }
+    if (knobs === 'partial') session.append('sandbox/mode', { mode: 'read-only' })
+    session.append('turn/start', { turn: 1 })
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    return session
+  }
+
+  /** The last completed turn of `source`, the boundary a resume opens its window at. */
+  function boundaryOf(original: Session): SessionTurnBoundary {
+    return original.turnBoundaryState() as SessionTurnBoundary
+  }
+
+  /** Record every stored event read for a window over `original`. */
+  function historyOf(original: Session, stored: Set<number>): SessionHistorySource {
+    return {
+      firstSeq: boundaryOf(original).baseSeq,
+      eventAt: (seq) => {
+        stored.add(seq)
+        return original.eventAt(seq)
+      },
+    }
+  }
+
+  it('switches a windowed session after reading its three stored knob events alone', async () => {
+    const ctx = await mounted()
+    const original = source('full')
+    const id = SessionId('permission-window')
+    const boundary = boundaryOf(original)
+    const stored = new Set<number>()
+    const session = Session.fromRestore(id, [], { ...structuredClone(original.header), id },
+      historyOf(original, stored), boundary.surface, undefined, boundary)
+
+    ctx.permissionPresets.set(session, 'workspace-write')
+    expect(session.eventsFrom(session.firstResidentSeq).map(event => [event.type, event.data])).toEqual([
+      ['session/end-seed', {}],
+      ['permission/preset', { preset: 'workspace-write' }],
+      ['sandbox/mode', { mode: 'workspace-write' }],
+      ['approval/policy', { policy: 'ask' }],
+    ])
+    expect([...stored].sort()).toEqual([0, 1, 2])
+
+    // The switched preset is the effective one: selecting it again appends nothing.
+    ctx.permissionPresets.set(session, 'workspace-write')
+    expect(session.countOfEvent('permission/preset')).toBe(2)
+    expect([...stored].sort()).toEqual([0, 1, 2])
+  })
+
+  it('keeps the stored permission facts of a resumed window and fills only the missing ones', async ({ onTestFinished }) => {
+    const ctx = await mountedStore()
+    const pinned = new Set<number>()
+    const partial = new Set<number>()
+    const bare = new Set<number>()
+    const resume = (original: Session, id: SessionId, stored: Set<number>): Session => {
+      const boundary = boundaryOf(original)
+      const session = ctx.sessions.prepare(id, {
+        seed: structuredClone(original.eventsFrom(boundary.baseSeq)) as SessionEvent[],
+        meta: { ...structuredClone(original.header), id },
+        seedSource: 'persistence',
+        history: historyOf(original, stored),
+        surface: boundary.surface,
+        boundary,
+      })
+      onTestFinished(ctx.sessions.enter(session))
+      ctx.sessions.announce(session)
+      return session
+    }
+    const kept = resume(source('full'), SessionId('pinned-window'), pinned)
+    const completed = resume(source('partial'), SessionId('partial-window'), partial)
+    const filled = resume(source('none'), SessionId('bare-window'), bare)
+
+    expect(kept.eventsFrom(kept.firstResidentSeq).map(event => event.type)).toEqual(['session/end-seed'])
+    expect([...pinned].sort()).toEqual([0, 1, 2])
+    expect(completed.eventsFrom(completed.firstResidentSeq).map(event => [event.type, event.data])).toEqual([
+      ['session/end-seed', {}],
+      ['approval/policy', { policy: 'ask' }],
+    ])
+    expect([...partial]).toEqual([0])
+    expect(filled.eventsFrom(filled.firstResidentSeq).map(event => [event.type, event.data])).toEqual([
+      ['session/end-seed', {}],
+      ['permission/preset', { preset: 'workspace-write' }],
+      ['sandbox/mode', { mode: 'workspace-write' }],
+      ['approval/policy', { policy: 'ask' }],
+    ])
+    expect([...bare]).toEqual([])
   })
 })

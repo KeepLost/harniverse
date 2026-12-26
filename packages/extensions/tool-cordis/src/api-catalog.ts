@@ -3408,7 +3408,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   {
     key: 'sessionProjections',
     summary: '`ctx.sessionProjections`: the projection unit table and its drive.',
-    description: '`ctx.sessionProjections`: the projection unit table and its drive. The service subscribes to `session/event` once; every committed event passes every registered unit\'s `apply` (eager drive). A changed state reference computes the next client view; the change feed is notified only when its raw result changes by `Object.is`. Cells build lazily — a unit registered after events flowed, or a session older than the registry, folds `init` over the in-memory log on first touch (event or read). Registration is an effect (disposer rides the calling fiber): an unloaded domain plugin\'s key disappears from snapshots and clients read it as capability absence. Domain plugins register under `ctx.inject([\'sessionProjections\'], …)` so headless assemblies without the registry stay unaffected. Registrants sharing a key share one unit and are counted: the same tool package mounted in N agent presets registers N times, and the key survives until the last one unloads.',
+    description: '`ctx.sessionProjections`: the projection unit table and its drive. The service subscribes to `session/event` once; every committed event passes every registered unit\'s `apply` (eager drive). A changed state reference computes the next client view; the change feed is notified only when its raw result changes by `Object.is`. Cells build lazily — a unit registered after events flowed, or a session older than the registry, folds `init` over the session\'s log on first touch (event or read). A lazy fold streams the part of a resumed session that stays in storage instead of materialising it — once for every cell a read or an event builds — and a cell the drive or a hydration already installed reads nothing before the window. Registration is an effect (disposer rides the calling fiber): an unloaded domain plugin\'s key disappears from snapshots and clients read it as capability absence. Domain plugins register under `ctx.inject([\'sessionProjections\'], …)` so headless assemblies without the registry stay unaffected. Registrants sharing a key share one unit and are counted: the same tool package mounted in N agent presets registers N times, and the key survives until the last one unloads.',
     methods: [
       {
         signature: 'register<K extends keyof SessionProjectionMap, S>(definition: ProjectionDefinition<K, S>): () => void',
@@ -3436,13 +3436,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'snapshot(session: Session): ProjectionSnapshot',
-        description: 'One consistent cut over every registered client unit for one session, read from the watermark cache (missing cells fold lazily over the in-memory log). Fully synchronous — every value and `asOfSeq` reflect the same log position. Each value passes its unit\'s schema before leaving. A host-only unit contributes no value and is not folded by this read.',
+        description: 'One consistent cut over every registered client unit for one session, read from the watermark cache (missing cells fold lazily over the session\'s log). Fully synchronous — every value and `asOfSeq` reflect the same log position. Each value passes its unit\'s schema before leaving. A host-only unit contributes no value and is not folded by this read.',
         parameters: [{ name: 'session', description: 'the session whose projection values are read.' }],
         returns: 'the snapshot; `values` is empty when no client unit is registered.',
       },
       {
         signature: 'checkpoint(session: Session): ProjectionCheckpoint',
-        description: 'State-level checkpoint of every registered unit for one session, read from the watermark cache (missing cells fold lazily over the in-memory log). This is the write side of the persisted projection cache: the returned rows are the `(key → {ver, seq, val})` part of the durable `(sessionId, key, ver, seq, val)` rows. Every `val` is a DETACHED structured clone — never the live cell reference: the watermark cache is this registry\'s authoritative mutable state, and a caller reaching the live reference could corrupt every subsequent snapshot and frame through it (plain JSON by the unit contract, so the clone is total).',
+        description: 'State-level checkpoint of every registered unit for one session, read from the watermark cache (missing cells fold lazily over the session\'s log). This is the write side of the persisted projection cache: the returned rows are the `(key → {ver, seq, val})` part of the durable `(sessionId, key, ver, seq, val)` rows. Every `val` is a DETACHED structured clone — never the live cell reference: the watermark cache is this registry\'s authoritative mutable state, and a caller reaching the live reference could corrupt every subsequent snapshot and frame through it (plain JSON by the unit contract, so the clone is total).',
         parameters: [{ name: 'session', description: 'the session whose unit states are checkpointed.' }],
         returns: 'one row per registered key; empty when no unit is registered.',
       },
@@ -7295,7 +7295,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Inbox',
-    declaration: 'export class Inbox {\n    constructor(private readonly session: Session, private readonly notifications: InboxNotifications);\n    get nextTurn(): readonly UserMessage[];\n    get nextStep(): readonly UserMessage[];\n    get hasPending(): boolean;\n    clear(): void;\n    claim(target: InboxTarget, turn: number): UserMessage[];\n    returnClaims(): void;\n    restoreInterrupted(): void;\n    settle(event: SessionEvent): void;\n    append(target: InboxTarget, message: UserMessage): void;\n    prepend(target: InboxTarget, message: UserMessage): void;\n    replace(messageId: MessageId, newMessage: UserMessage): boolean;\n    remove(messageId: MessageId): boolean;\n    splice(target: InboxTarget, start: number, deleteCount: number, inserted: UserMessage[]): UserMessage[];\n}',
+    declaration: 'export class Inbox {\n    constructor(private readonly session: Session, private readonly notifications: InboxNotifications);\n    get nextTurn(): readonly UserMessage[];\n    get nextStep(): readonly UserMessage[];\n    get hasPending(): boolean;\n    clear(): void;\n    claim(target: InboxTarget, turn: number): UserMessage[];\n    returnClaims(): void;\n    restoreInterrupted(): void;\n    settle(event: SessionEvent): void;\n    storeCheckpoint(): void;\n    append(target: InboxTarget, message: UserMessage): void;\n    prepend(target: InboxTarget, message: UserMessage): void;\n    replace(messageId: MessageId, newMessage: UserMessage): boolean;\n    remove(messageId: MessageId): boolean;\n    splice(target: InboxTarget, start: number, deleteCount: number, inserted: UserMessage[]): UserMessage[];\n}',
   },
   {
     name: 'InboxEntry',
@@ -8907,7 +8907,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'RestoredSessionOptions',
-    declaration: 'export interface RestoredSessionOptions {\n    readonly seed: SessionEvent[];\n    readonly meta: SessionHeader;\n    readonly seedSource: \'persistence\';\n    readonly history?: SessionHistorySource;\n    readonly surface?: {\n        readonly nodes: readonly number[];\n        readonly replaceGeneration: number;\n    };\n}',
+    declaration: 'export interface RestoredSessionOptions {\n    readonly seed: SessionEvent[];\n    readonly meta: SessionHeader;\n    readonly seedSource: \'persistence\';\n    readonly history?: SessionHistorySource;\n    readonly surface?: {\n        readonly nodes: readonly number[];\n        readonly replaceGeneration: number;\n    };\n    readonly boundary?: SessionBoundaryState;\n}',
   },
   {
     name: 'ResumeAgentOptions',
@@ -9131,7 +9131,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Session',
-    declaration: 'export class Session {\n    get surface(): SessionSurface;\n    readonly header: SessionHeader;\n    get id(): SessionId;\n    readonly firstLiveSeq: number;\n    get firstResidentSeq(): number;\n    static create(id: SessionId, seed?: readonly SessionEvent[], header?: SessionHeader, projections?: readonly SessionMessageProjection[]): Session;\n    static fromRestore(id: SessionId, seed: readonly SessionEvent[], header: SessionHeader, history?: SessionHistorySource, surface?: {\n        readonly nodes: readonly number[];\n        readonly replaceGeneration: number;\n    }, projections?: readonly SessionMessageProjection[]): Session;\n    get events(): readonly SessionEvent[];\n    eventAt(seq: number): SessionEvent | undefined;\n    eventsFrom(fromSeq: number): readonly SessionEvent[];\n    get seq(): number;\n    get currentBatchPublication(): SessionEvent | undefined;\n    append<T extends SessionEventType>(type: T, data: SessionEventMap[T], ...opts: T extends SurfaceEventType ? [\n        opts: SurfaceIntent\n    ] : [\n    ]): SessionEvent<T>;\n    append(inputs: readonly SessionEventInput[]): readonly SessionEvent[];\n    append(type: SessionEventType | readonly SessionEventInput[], data?: SessionEventMap[SessionEventType], ...opts: [\n        opts?: SurfaceIntent\n    ]): SessionEvent | readonly SessionEvent[];\n    #appendEvents(inputs: readonly SessionEventInput[]): readonly SessionEvent[];\n    #snapshotAppend(type: SessionEventType, data: unknown, surfaceOpts: SessionEventSurfaceOptions | u /* …truncated — full shape in source */',
+    declaration: 'export class Session {\n    get surface(): SessionSurface;\n    readonly header: SessionHeader;\n    get id(): SessionId;\n    readonly firstLiveSeq: number;\n    get firstResidentSeq(): number;\n    static create(id: SessionId, seed?: readonly SessionEvent[], header?: SessionHeader, projections?: readonly SessionMessageProjection[]): Session;\n    static fromRestore(id: SessionId, seed: readonly SessionEvent[], header: SessionHeader, history?: SessionHistorySource, surface?: {\n        readonly nodes: readonly number[];\n        readonly replaceGeneration: number;\n    }, projections?: readonly SessionMessageProjection[], boundary?: SessionBoundaryState): Session;\n    get events(): readonly SessionEvent[];\n    eventAt(seq: number): SessionEvent | undefined;\n    eventsFrom(fromSeq: number): readonly SessionEvent[];\n    get historySummary(): SessionHistorySummary;\n    countOfEvent(type: string): number;\n    #countStored(type: string): number;\n    hasEvent(type: string): boolean;\n    latestEvent(types: readonly string[], beforeSeq?: number): SessionEvent | undefined;\n    #latestResident(type: string, end: number): number | undefined;\n    #firstAtOrAfter(seqs: readonly number[], bound: number): number;\n    readEvents(fromSeq: number, toSeq: number, visit: (event: SessionEvent) => void): void;\n    get historicalReadCount(): number;\n    setCheckpointState(key: string, value: unknown): void;\n    checkpointState(key: string): unknown;\n    turnBoundaryState(): SessionTurnBoundary | undefined;\n /* …truncated — full shape in source */',
   },
   {
     name: 'SessionActivity',
@@ -9160,6 +9160,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionAvailability',
     declaration: 'export type SessionAvailability = \'live\' | \'persisted\';',
+  },
+  {
+    name: 'SessionBoundaryState',
+    declaration: 'export interface SessionBoundaryState {\n    readonly baseSeq: number;\n    readonly summary: SessionHistorySummary;\n    readonly contributors?: Readonly<Record<string, unknown>>;\n    readonly projectionOverrides?: readonly SessionProjectionOverride[];\n}',
   },
   {
     name: 'SessionClosedData',
@@ -9196,10 +9200,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionEvent',
     declaration: 'export type SessionEvent<T extends SessionEventType = SessionEventType> = {\n    [K in SessionEventType]: {\n        type: K;\n        seq: number;\n        time: number;\n        data: SessionEventMap[K];\n        ignorable?: true;\n    } & (K extends SurfaceEventType ? {\n        sourceEventSeqs?: number[];\n        surfaceOp?: SurfaceOp;\n    } : object);\n}[T];',
-  },
-  {
-    name: 'SessionEventInput',
-    declaration: 'export type SessionEventInput = {\n    [K in SessionEventType]: readonly [\n        type: K,\n        data: SessionEventMap[K],\n        ...opts: K extends SurfaceEventType ? [\n            opts: SurfaceIntent | SessionEventSurfaceOptions\n        ] : [\n        ]\n    ];\n}[SessionEventType];',
   },
   {
     name: 'SessionEventMap',
@@ -9240,10 +9240,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionEventSurface',
     declaration: 'export type SessionEventSurface = \'current\' | \'shadowed\' | \'log-only\';',
-  },
-  {
-    name: 'SessionEventSurfaceOptions',
-    declaration: 'export type SessionEventSurfaceOptions = {\n    sourceEventSeqs?: number[];\n    surfaceOp?: SurfaceOp;\n};',
   },
   {
     name: 'SessionEventTrace',
@@ -9291,7 +9287,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionHistorySource',
-    declaration: 'export interface SessionHistorySource {\n    readonly firstSeq: number;\n    eventAt(seq: number): SessionEvent | undefined;\n}',
+    declaration: 'export interface SessionHistorySource {\n    readonly firstSeq: number;\n    eventAt(seq: number): SessionEvent | undefined;\n    readRange?(fromSeq: number, toSeq: number, visit: (event: SessionEvent) => void): void;\n}',
+  },
+  {
+    name: 'SessionHistorySummary',
+    declaration: 'export interface SessionHistorySummary {\n    readonly countByType: Readonly<Record<string, number>>;\n    readonly lastSeqByType: Readonly<Record<string, number>>;\n}',
   },
   {
     name: 'SessionId',
@@ -9364,6 +9364,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionProjectionMap',
     declaration: 'export interface SessionProjectionMap {\n}',
+  },
+  {
+    name: 'SessionProjectionOverride',
+    declaration: 'export interface SessionProjectionOverride {\n    readonly seq: number;\n    readonly message: Message;\n}',
   },
   {
     name: 'SessionQuotaState',
@@ -9508,6 +9512,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionTitleUserMessage',
     declaration: 'export interface SessionTitleUserMessage {\n    readonly seq: number;\n    readonly text: string;\n}',
+  },
+  {
+    name: 'SessionTurnBoundary',
+    declaration: 'export interface SessionTurnBoundary extends SessionBoundaryState {\n    readonly surface: {\n        readonly nodes: readonly number[];\n        readonly replaceGeneration: number;\n    };\n}',
   },
   {
     name: 'SessionTurnSettledData',
@@ -10000,10 +10008,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SurfaceEventType',
     declaration: 'export type SurfaceEventType = \'user/message\' | \'assistant/message\' | \'tool/result\';',
-  },
-  {
-    name: 'SurfaceIntent',
-    declaration: 'export interface SurfaceIntent {\n    surfaceOp: SurfaceOp;\n    sourceEventSeqs?: number[];\n}',
   },
   {
     name: 'SurfaceOp',

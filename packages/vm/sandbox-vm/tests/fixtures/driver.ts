@@ -16,7 +16,7 @@ if (configPath === undefined) throw new Error('sandbox-vm driver requires a conf
 
 const ctx = await boot('sandbox-vm-loader-smoke', resolveConfigPath(configPath, undefined))
 try {
-  const policy = ctx.get('sandboxPolicy')!.resolve({ session: { header: { cwd: '/workspace' }, events: [], id: 'sandbox-vm-loader' } as never })
+  const policy = ctx.get('sandboxPolicy')!.resolve({ session: { header: { cwd: '/workspace' }, events: [], latestEvent: () => undefined, id: 'sandbox-vm-loader' } as never })
   const report: Record<string, unknown> = {
     mode: policy.mode,
     workspaceRoot: policy.workspaceRoot,

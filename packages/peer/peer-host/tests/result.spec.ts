@@ -48,6 +48,7 @@ class Registry extends Service {
         session: {
           id,
           events: this.logs.get(id),
+          firstResidentSeq: 0,
           eventsFrom: (from: number) => (this.logs.get(id) as LoggedEvent[]).filter(event => event.seq >= from),
         },
         followup: (message: { id: string; content: Array<{ type: string; text?: string }> }) => {

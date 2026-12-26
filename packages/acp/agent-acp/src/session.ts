@@ -7,7 +7,7 @@
 
 import type { AcpProtocol } from '@deepseek-ai/dsh-acp-client'
 import type { AgentContextEventData } from '@deepseek-ai/dsh-agent'
-import type { Session } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent, SessionEventType } from '@deepseek-ai/dsh-session'
 
 /** Payload of the log-only `acp/session` event. */
 export interface AcpSessionEventData {
@@ -67,19 +67,47 @@ declare module '@deepseek-ai/dsh-session/types' {
 }
 
 /**
+ * The latest event of one type a session's log holds, narrowed to that type
+ * as the single-type lookup guarantees; `undefined` without one.
+ * @param session - the session whose log to read.
+ * @param type - the event type to look for.
+ * @returns the latest event of `type`, or `undefined`.
+ */
+function latestOf<K extends SessionEventType>(session: Session, type: K): SessionEvent<K> | undefined {
+  return session.latestEvent([type]) as SessionEvent<K> | undefined
+}
+
+/**
  * The binding this session made itself. A fork replays its parent's events,
  * so an event below the seed boundary belongs to the parent.
  * @param session - the session whose log to read.
  * @param accepts - narrows the search to the bindings of one agent; every binding when omitted.
  * @returns the latest binding of the session's own log that was accepted, or `undefined`.
+ * @throws when storage cannot supply a stored event the search passes.
  */
 export function recordedBinding(
   session: Session,
   accepts: (data: AcpSessionEventData) => boolean = () => true,
 ): AcpSessionEventData | undefined {
   const own = session.header.seedLength ?? 0
-  const event = session.events.findLast(item => item.type === 'acp/session' && item.seq >= own && accepts(item.data))
-  return event?.type === 'acp/session' ? event.data : undefined
+  const window = session.firstResidentSeq
+  const newest = latestOf(session, 'acp/session')
+  // A binding below the seed boundary is the parent's, and so is every earlier one.
+  if (newest === undefined || newest.seq < own) return undefined
+  if (newest.seq < window) {
+    if (accepts(newest.data)) return newest.data
+  } else {
+    const resident = session.eventsFrom(Math.max(window, own)).findLast(
+      (event): event is SessionEvent<'acp/session'> => event.type === 'acp/session' && accepts(event.data),
+    )
+    if (resident !== undefined) return resident.data
+  }
+  for (let seq = Math.min(newest.seq, window) - 1; seq >= own; seq -= 1) {
+    const event = session.eventAt(seq)
+    if (event === undefined) throw new Error(`session "${session.id}" has no event at seq ${seq}`)
+    if (event.type === 'acp/session' && accepts(event.data)) return event.data
+  }
+  return undefined
 }
 
 /**
@@ -91,8 +119,7 @@ export function recordedBinding(
  * @returns the name last recorded, or `undefined` when none is.
  */
 export function recordedAgent(session: Session): string | undefined {
-  const event = session.events.findLast(item => item.type === 'acp/agent')
-  return event?.type === 'acp/agent' ? event.data.agent : undefined
+  return latestOf(session, 'acp/agent')?.data.agent
 }
 
 /**
@@ -101,9 +128,8 @@ export function recordedAgent(session: Session): string | undefined {
  * @returns the latest title this session's own log records the agent applying, or `undefined`.
  */
 export function appliedTitle(session: Session): string | undefined {
-  const own = session.header.seedLength ?? 0
-  const event = session.events.findLast(item => item.type === 'acp/title' && item.seq >= own)
-  return event?.type === 'acp/title' ? event.data.title : undefined
+  const event = latestOf(session, 'acp/title')
+  return event !== undefined && event.seq >= (session.header.seedLength ?? 0) ? event.data.title : undefined
 }
 
 /**
@@ -112,7 +138,6 @@ export function appliedTitle(session: Session): string | undefined {
  * @returns the latest context report, or `undefined` before one.
  */
 export function recordedContext(session: Session): AgentContextEventData | undefined {
-  const own = session.header.seedLength ?? 0
-  const event = session.events.findLast(item => item.type === 'agent/context' && item.seq >= own)
-  return event?.type === 'agent/context' ? event.data : undefined
+  const event = latestOf(session, 'agent/context')
+  return event !== undefined && event.seq >= (session.header.seedLength ?? 0) ? event.data : undefined
 }

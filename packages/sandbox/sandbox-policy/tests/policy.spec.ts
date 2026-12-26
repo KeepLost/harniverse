@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionTurnBoundary } from '@deepseek-ai/dsh-session'
 import { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import type { SubprocessHandle, SubprocessSpawnSpec, SubprocessTerminalHandle, SubprocessTerminalSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import SandboxPolicyService, { SANDBOX_MODES, effectiveSandboxMode, setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
@@ -118,6 +119,40 @@ describe('SandboxPolicyService', () => {
       mode: 'workspace-write',
       workspaceRoot: resolve('/fallback'),
     })
+  })
+
+  it('resolves a windowed session from its one stored switch, then from the resident log', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(SandboxPolicyService, { mode: 'read-only', workspaceRoot: '/fallback' })
+    const original = session('sess-resume-source', '/projects/current')
+    setSandboxMode(original, 'workspace-write')
+    original.append('turn/start', { turn: 1 })
+    original.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    // A resume keeps only the end of the last completed turn in memory.
+    const boundary = original.turnBoundaryState() as SessionTurnBoundary
+    const id = SessionId('sess-resume-window')
+    const stored = new Set<number>()
+    const resumed = Session.fromRestore(id, [], { ...structuredClone(original.header), id }, {
+      firstSeq: boundary.baseSeq,
+      eventAt: (seq) => {
+        stored.add(seq)
+        return original.eventAt(seq)
+      },
+    }, boundary.surface, undefined, boundary)
+
+    expect(ctx.sandboxPolicy.overrideOf(resumed)).toBe('workspace-write')
+    expect(ctx.sandboxPolicy.resolve({ session: resumed })).toEqual({
+      mode: 'workspace-write',
+      workspaceRoot: resolve('/projects/current'),
+      sessionId: 'sess-resume-window',
+    })
+    expect(await policyContext(ctx, resumed)).toContain('workspace-write')
+    expect([...stored]).toEqual([0])
+
+    setSandboxMode(resumed, 'danger-full-access')
+    expect(ctx.sandboxPolicy.overrideOf(resumed)).toBe('danger-full-access')
+    expect([...stored]).toEqual([0])
   })
 
   it.skipIf(process.platform === 'win32')('resolves a symlink-sensitive session cwd with POSIX component semantics', async () => {
