@@ -14,6 +14,9 @@ import { SessionQueryError } from '@deepseek-ai/dsh-session-query'
 import type { SessionUsageReadPage, SessionUsageSummaryPage } from '@deepseek-ai/dsh-session-query'
 import { RpcId } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { createApiProxy } from '@deepseek-ai/dsh-host-apiproxy'
+import type { RpcRequest } from '../src/api/rpc.ts'
+import type { UsageStreamFrame } from '../src/api/usage.ts'
+import { toFetchHandler } from '../src/fetch/handler.ts'
 import { usageReadRequestSchema, usageReadValueSchema, usageSummaryRequestSchema, usageSummaryValueSchema } from '../src/api/usage.schema.ts'
 
 const defaults = { defaultModelSelection: () => ({ provider: 'p', model: 'm' }), cwd: '/tmp' }
@@ -24,11 +27,13 @@ const page: SessionUsageReadPage = {
       family: 'attempt', sessionId: SessionId('a'), seq: 3, time: 3000, turn: 1, step: 1,
       provider: 'deepseek', model: 'chat', api: 'openai-completions', endpoint: 'https://api.deepseek.com',
       attempt: 1, outcome: 'success', status: 200, code: '', durationMs: 900, requestBytes: 420, retryAfterMs: null,
+      parentSessionId: null, origin: null, delegationDepth: null, agentProfile: null,
     },
     {
       family: 'llm', sessionId: SessionId('a'), seq: 4, time: 4000, turn: 1, step: 1, kind: 'step',
       provider: 'deepseek', model: 'chat', inputTokens: 10, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0,
       finish: 'stop', attempts: 1, retries: 0, ttftMs: 300, decodeMs: null, durationMs: 900, code: '', status: null, endpoint: 'https://api.deepseek.com',
+      params: null, parentSessionId: null, origin: null, delegationDepth: null, agentProfile: null,
     },
   ],
   deletions: [],
@@ -151,6 +156,116 @@ describe('usage.summary', () => {
   })
 })
 
+describe('usage.read stream', () => {
+  const emptyPage: SessionUsageReadPage = { rows: [], deletions: [], pendingSessions: 0 }
+
+  it('replays the ledger from the cursor, then follows live settlements without polling', async () => {
+    const ctx = await baseContext()
+    const controller = new AbortController()
+    const readUsage = vi.fn()
+      .mockImplementationOnce(() => Promise.resolve({ ...page, nextCursor: 'cursor-1' }))
+      .mockImplementationOnce(() => Promise.resolve({ ...page, nextCursor: 'cursor-2' }))
+      .mockImplementationOnce(() => Promise.resolve(emptyPage))
+      .mockImplementationOnce(() => Promise.resolve({ rows: [], deletions: [{ sessionId: SessionId('gone'), deletedAt: 5 }], pendingSessions: 0 }))
+    ctx.provide('sessionQuery', { readUsage } as never)
+
+    const iterator = createApiProxy(ctx, defaults).usage!.stream({ rpcId: RpcId('stream-1'), payload: {} }, controller.signal)[Symbol.asyncIterator]()
+    const first = (await iterator.next()).value as RpcRequest<UsageStreamFrame>
+    expect(first.payload).toMatchObject({ type: 'usage/page', page: { nextCursor: 'cursor-1' } })
+    expect(readUsage).toHaveBeenLastCalledWith({}, { signal: controller.signal })
+    const second = (await iterator.next()).value as RpcRequest<UsageStreamFrame>
+    expect(second.payload).toMatchObject({ type: 'usage/page', page: { nextCursor: 'cursor-2' } })
+    expect(readUsage).toHaveBeenLastCalledWith({ after: 'cursor-1' }, { signal: controller.signal })
+
+    // Drained: the tail waits, and a settlement that lands — even while the
+    // next page is being read — wakes it into the deletions page.
+    const pending = iterator.next()
+    ctx.emit('session/event', {} as never, {} as never)
+    ctx.emit('session/event', {} as never, {} as never)
+    const third = (await pending).value as RpcRequest<UsageStreamFrame>
+    expect(third.payload).toMatchObject({ type: 'usage/page', page: { deletions: [{ sessionId: 'gone' }] } })
+    expect(readUsage).toHaveBeenCalledTimes(4)
+    controller.abort()
+    await expect(iterator.next()).resolves.toMatchObject({ done: true })
+  })
+
+  it('names the request cursor, family, and scope in the reads it makes', async () => {
+    const ctx = await baseContext()
+    const readUsage = vi.fn()
+      .mockImplementationOnce(() => Promise.resolve({ ...page, nextCursor: 'cursor-1' }))
+      .mockImplementationOnce(() => Promise.resolve(emptyPage))
+      .mockImplementationOnce(() => Promise.resolve({ ...page, restarted: true }))
+    ctx.provide('sessionQuery', { readUsage } as never)
+    const controller = new AbortController()
+
+    const iterator = createApiProxy(ctx, defaults).usage!.stream({
+      rpcId: RpcId('stream-2'),
+      payload: { after: 'cursor-9', limit: 5, family: 'llm', sessionIds: [SessionId('a')] },
+    }, controller.signal)[Symbol.asyncIterator]()
+    await iterator.next()
+    expect(readUsage).toHaveBeenNthCalledWith(
+      1,
+      { after: 'cursor-9', limit: 5, family: 'llm', sessionIds: [SessionId('a')] },
+      { signal: controller.signal },
+    )
+    // Drained: the wake lands while the next page is being read, and the tail delivers its state.
+    const pending = iterator.next()
+    ctx.emit('session/event', {} as never, {} as never)
+    const second = (await pending).value as RpcRequest<UsageStreamFrame>
+    expect(second.payload).toMatchObject({ type: 'usage/page', page: { restarted: true } })
+    expect(readUsage).toHaveBeenNthCalledWith(2, { after: 'cursor-1', limit: 5, family: 'llm', sessionIds: [SessionId('a')] }, { signal: controller.signal })
+    controller.abort()
+    await expect(iterator.next()).resolves.toMatchObject({ done: true })
+  })
+
+  it('fails the stream when no ledger serves the deployment', async () => {
+    const ctx = await baseContext()
+    const controller = new AbortController()
+    const iterator = createApiProxy(ctx, defaults).usage!.stream({ rpcId: RpcId('stream-3'), payload: {} }, controller.signal)[Symbol.asyncIterator]()
+    await expect(iterator.next()).rejects.toThrow(expect.objectContaining({ code: 'SESSION_QUERY_USAGE_UNAVAILABLE' }) as Error)
+    controller.abort()
+  })
+
+  it('answers GET /api/usage.read with server-sent events, query parameters, and Last-Event-ID', async () => {
+    const ctx = await baseContext()
+    const readUsage = vi.fn()
+      .mockImplementationOnce(() => Promise.resolve({ ...page, nextCursor: 'cursor-1' }))
+      .mockImplementation(() => Promise.resolve(emptyPage))
+    ctx.provide('sessionQuery', { readUsage } as never)
+    const { fetch } = toFetchHandler(createApiProxy(ctx, defaults))
+
+    const response = await fetch('http://dsh.internal/api/usage.read?limit=5&family=llm')
+    expect(response.headers.get('content-type')).toBe('text/event-stream')
+    const reader = response.body!.getReader()
+    const decoder = new TextDecoder()
+    const read = async (): Promise<string> => {
+      const chunk = await reader.read()
+      return chunk.value === undefined ? '' : decoder.decode(chunk.value)
+    }
+    // The carrier opens with the comment line and the authenticated envelope, then delivers the replayed page.
+    expect(await read()).toBe(': connected\n\n')
+    expect(await read()).toContain('"method":"connection.authenticated"')
+    expect(await read()).toContain('"usage/page"')
+    expect(readUsage).toHaveBeenNthCalledWith(1, { limit: 5, family: 'llm' }, { signal: expect.any(AbortSignal) as AbortSignal })
+
+    // A consumer catches up from the cursor a page returned, by query param or Last-Event-ID header.
+    const byParam = await fetch('http://dsh.internal/api/usage.read?after=cursor-9')
+    await byParam.body!.cancel()
+    expect(readUsage).toHaveBeenLastCalledWith({ after: 'cursor-9' }, { signal: expect.any(AbortSignal) as AbortSignal })
+    const byHeader = await fetch('http://dsh.internal/api/usage.read', { headers: { 'last-event-id': 'cursor-8' } })
+    await byHeader.body!.cancel()
+    expect(readUsage).toHaveBeenLastCalledWith({ after: 'cursor-8' }, { signal: expect.any(AbortSignal) as AbortSignal })
+    await reader.cancel()
+  })
+
+  it('answers GET /api/usage.read with one error frame when no ledger serves the deployment', async () => {
+    const ctx = await baseContext()
+    const { fetch } = toFetchHandler(createApiProxy(ctx, defaults))
+    const response = await fetch('http://dsh.internal/api/usage.read')
+    expect(await response.text()).toContain('"usage-unavailable"')
+  })
+})
+
 describe('usage wire schemas', () => {
   it('accept a read and a summary payload and refuse malformed or unknown fields', () => {
     expect(usageReadRequestSchema.parse({ after: 'c', limit: 5000, family: 'vendor', sessionIds: ['a'] }))
@@ -176,7 +291,7 @@ describe('usage wire schemas', () => {
   it('validate the pages the host answers', () => {
     expect(usageReadValueSchema.parse(page)).toEqual(page)
     expect(usageReadValueSchema.parse({
-      rows: [{ family: 'vendor', sessionId: 'a', seq: 3, time: 3000, turn: 1, step: 1, tool: 'web_fetch', vendor: 'http', requests: 1, ok: true, durationMs: 1000 }],
+      rows: [{ family: 'vendor', sessionId: 'a', seq: 3, time: 3000, turn: 1, step: 1, tool: 'web_fetch', vendor: 'http', requests: 1, ok: true, durationMs: 1000, callId: 'c', parentSessionId: null, origin: null, delegationDepth: null, agentProfile: null }],
       deletions: [{ sessionId: 'gone', deletedAt: 9 }],
       pendingSessions: 1,
       nextCursor: 'next',
@@ -191,6 +306,20 @@ describe('usage wire schemas', () => {
       pendingSessions: 0,
     })).toMatchObject({ family: 'vendor' })
     expect(usageSummaryValueSchema.safeParse({ family: 'llm', rows: [], totals: { requests: 0 }, pendingSessions: 0 }).success).toBe(false)
+    const lineage = { parentSessionId: null, origin: null, delegationDepth: null, agentProfile: null }
+    expect(usageReadValueSchema.parse({
+      rows: [
+        { family: 'turn', sessionId: 'a', seq: 1, time: 1000, turn: 1, step: null, kind: 'start', finish: '', durationMs: null, ...lineage },
+        { family: 'tool', sessionId: 'a', seq: 3, time: 3000, turn: 1, step: 1, tool: 'web_search', callId: 'c', ok: true, durationMs: 1000, ...lineage },
+      ],
+      deletions: [],
+      pendingSessions: 0,
+    })).toMatchObject({ rows: [{ family: 'turn' }, { family: 'tool' }] })
+    expect(usageReadValueSchema.safeParse({
+      rows: [{ family: 'turn', sessionId: 'a', seq: 1, time: 1000, turn: 1, step: null, kind: 'other', finish: '', durationMs: null, ...lineage }],
+      deletions: [],
+      pendingSessions: 0,
+    }).success).toBe(false)
     const duration = { count: 2, min: 100, p50: 100, p95: 150, p99: 150, max: 150, mean: 125 }
     const attempts = {
       family: 'attempt' as const,
@@ -203,5 +332,24 @@ describe('usage wire schemas', () => {
     }
     expect(usageSummaryValueSchema.parse(attempts)).toEqual(attempts)
     expect(usageSummaryValueSchema.safeParse({ ...attempts, rows: [{ outcome: 'timeout' }] }).success).toBe(false)
+  })
+
+  it('admit the cumulative snapshot request and validate its response', () => {
+    expect(usageSummaryRequestSchema.parse({ cumulative: true })).toEqual({ cumulative: true })
+    expect(usageSummaryRequestSchema.safeParse({ cumulative: true, from: 1 }).success).toBe(false)
+    expect(usageSummaryRequestSchema.safeParse({ cumulative: false }).success).toBe(false)
+    const histogram = { boundaries: [10, 25], counts: [1, 2], count: 3, sum: 90 }
+    const snapshot = {
+      startTime: 1000,
+      pendingSessions: 1,
+      counters: {
+        requests: 2, attempts: 3, toolCalls: 1, turns: 1, vendorRequests: 4,
+        inputTokens: 10, outputTokens: 5, cacheReadTokens: 2, cacheWriteTokens: 0, reasoningTokens: 1,
+      },
+      histograms: { ttftMs: histogram, decodeMs: histogram, durationMs: histogram, inputTokens: histogram, outputTokens: histogram },
+    }
+    expect(usageSummaryValueSchema.parse(snapshot)).toEqual(snapshot)
+    expect(usageSummaryValueSchema.safeParse({ ...snapshot, counters: { requests: -1 } }).success).toBe(false)
+    expect(usageSummaryValueSchema.safeParse({ startTime: 1000, pendingSessions: 0, counters: snapshot.counters }).success).toBe(false)
   })
 })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CallId, createAssistantMessage, createToolResultMessage } from '@deepseek-ai/dsh-llm'
+import { CallId, createAssistantMessage, createToolResultMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { RetryId } from '@deepseek-ai/dsh-llm-retry'
 import type { FinishReason, LlmFailure, LlmWireAttempt, LlmWireAttemptOutcome, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { CompactionId } from '@deepseek-ai/dsh-compaction'
@@ -28,12 +28,17 @@ function header(extra: Partial<SessionHeader> = {}): SessionHeader {
   return { version: SESSION_FORMAT_VERSION, id: SESSION, createdAt: 1, ...extra }
 }
 
-function requestHeader(seq: number, provider: string, model: string): SessionEvent {
+function requestHeader(
+  seq: number,
+  provider: string,
+  model: string,
+  params: { maxTokens?: number; temperature?: number; stop?: string[]; reasoningEffort?: ReasoningEffortId } = {},
+): SessionEvent {
   return {
     type: 'request/header',
     seq,
     time: seq,
-    data: { header: { config: { provider, model } }, reason: 'initial' },
+    data: { header: { config: { provider, model, ...params } }, reason: 'initial' },
   }
 }
 
@@ -157,13 +162,19 @@ const flat = (events: readonly SessionEvent[], extra: Partial<SessionHeader> = {
 /** The outcome fields of a step row whose log detailed no wire attempt. */
 const UNDETAILED = { finish: '', attempts: 0, retries: 0, ttftMs: null, decodeMs: null, durationMs: null, code: '', status: null, endpoint: '' }
 
+/** The lineage fields of a row under the default header: an ordinary session. */
+const PLAIN = { parentSessionId: null, origin: null, delegationDepth: null, agentProfile: null }
+
+/** The request params of a row whose `request/header` named none. */
+const NO_PARAMS = { params: null }
+
 describe('usage fold', () => {
   it('records one step row for an assistant message that reports usage, with absent buckets at zero', () => {
     const rows = flat([requestHeader(0, 'deepseek', 'chat'), message(1, 1, 1, { inputTokens: 10, outputTokens: 4, reasoningTokens: 2 })])
     expect(rows).toEqual([{
       family: 'llm', sessionId: SESSION, seq: 1, time: 1, turn: 1, step: 1, kind: 'step',
       provider: 'deepseek', model: 'chat', inputTokens: 10, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 2,
-      ...UNDETAILED,
+      ...UNDETAILED, ...NO_PARAMS, ...PLAIN,
     }])
   })
 
@@ -172,7 +183,7 @@ describe('usage fold', () => {
     expect(rows).toEqual([{
       family: 'llm', sessionId: SESSION, seq: 1, time: 1, turn: 1, step: 1, kind: 'step',
       provider: 'deepseek', model: 'reasoner', inputTokens: 7, outputTokens: 3, cacheReadTokens: 5, cacheWriteTokens: 0, reasoningTokens: 0,
-      ...UNDETAILED,
+      ...UNDETAILED, ...NO_PARAMS, ...PLAIN,
     }])
   })
 
@@ -189,7 +200,7 @@ describe('usage fold', () => {
 
   it('closes an unsettled chunk at the next step, at step end, at the next turn, and at turn end', () => {
     for (const closer of [stepStart(2, 1, 2), stepEnd(2, 1, 1), turnStart(2, 2), turnEnd(2, 1)]) {
-      const rows = flat([usageChunk(1, 1, 1, 9), closer])
+      const rows = flat([usageChunk(1, 1, 1, 9), closer]).filter(row => row.family === 'llm')
       expect(rows).toHaveLength(1)
       expect(rows[0]).toMatchObject({ seq: 1, inputTokens: 9 })
     }
@@ -232,11 +243,11 @@ describe('usage fold', () => {
       codeDispatch(6, false),
       codeDispatch(7, true),
     ])
-    expect(rows).toEqual([
-      { family: 'vendor', sessionId: SESSION, seq: 3, time: 3, turn: 1, step: 1, tool: 'web_search', vendor: 'tavily', requests: 3, ok: true, durationMs: 2 },
-      { family: 'vendor', sessionId: SESSION, seq: 5, time: 5, turn: 1, step: 1, tool: 'web_fetch', vendor: 'http', requests: 1, ok: true, durationMs: 3 },
-      { family: 'vendor', sessionId: SESSION, seq: 6, time: 6, turn: null, step: null, tool: 'web_fetch', vendor: 'firecrawl', requests: 1, ok: true, durationMs: null },
-      { family: 'vendor', sessionId: SESSION, seq: 7, time: 7, turn: null, step: null, tool: 'web_fetch', vendor: 'firecrawl', requests: 1, ok: false, durationMs: null },
+    expect(rows.filter(row => row.family === 'vendor')).toEqual([
+      { family: 'vendor', sessionId: SESSION, seq: 3, time: 3, turn: 1, step: 1, tool: 'web_search', vendor: 'tavily', requests: 3, ok: true, durationMs: 2, callId: 'a', ...PLAIN },
+      { family: 'vendor', sessionId: SESSION, seq: 5, time: 5, turn: 1, step: 1, tool: 'web_fetch', vendor: 'http', requests: 1, ok: true, durationMs: 3, callId: 'b', ...PLAIN },
+      { family: 'vendor', sessionId: SESSION, seq: 6, time: 6, turn: null, step: null, tool: 'web_fetch', vendor: 'firecrawl', requests: 1, ok: true, durationMs: null, callId: null, ...PLAIN },
+      { family: 'vendor', sessionId: SESSION, seq: 7, time: 7, turn: null, step: null, tool: 'web_fetch', vendor: 'firecrawl', requests: 1, ok: false, durationMs: null, callId: null, ...PLAIN },
     ])
   })
 
@@ -248,8 +259,10 @@ describe('usage fold', () => {
     const fold = createUsageFold(header())
     fold.push(toolCall(1, 'a', 'web_search'))
     const resumed = createUsageFold(header(), fold.state())
-    expect(resumed.push(toolResult(2, 'a', { vendor: 'tavily', requests: 1 }))).toMatchObject([{ tool: 'web_search' }])
-    expect(resumed.push(toolResult(3, 'never-called', { vendor: 'x', requests: 1 }))).toMatchObject([{ tool: '' }])
+    expect(resumed.push(toolResult(2, 'a', { vendor: 'tavily', requests: 1 })).filter(row => row.family === 'vendor'))
+      .toMatchObject([{ tool: 'web_search' }])
+    expect(resumed.push(toolResult(3, 'never-called', { vendor: 'x', requests: 1 })).filter(row => row.family === 'vendor'))
+      .toMatchObject([{ tool: '' }])
     expect(resumed.state().openCalls).toEqual([])
   })
 
@@ -337,6 +350,7 @@ const ENDPOINT = 'https://api.deepseek.com'
 const ATTEMPT_ROW = {
   family: 'attempt', sessionId: SESSION, turn: 1, step: 1, provider: 'deepseek', model: 'chat', api: 'openai-completions',
   endpoint: ENDPOINT, attempt: 1, requestBytes: 420,
+  ...PLAIN,
 }
 
 /** A step row of turn 1 / step 1 on the route a `request/header` named, with no usage. */
@@ -344,6 +358,8 @@ const STEP_ROW = {
   family: 'llm', sessionId: SESSION, turn: 1, step: 1, kind: 'step',
   provider: 'deepseek', model: 'chat', inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0,
   ...UNDETAILED,
+  ...NO_PARAMS,
+  ...PLAIN,
 }
 
 describe('usage request outcomes', () => {
@@ -539,6 +555,77 @@ describe('usage request outcomes', () => {
     expect(resumed.push(stepEndAt(4, 110))).toEqual([])
     expect(resumed.state().step).toBeNull()
   })
+
+  it('records both boundaries of every turn, with the end reason and the start → end span', () => {
+    const rows = flat([turnStart(1, 1), turnEnd(2, 1)])
+    expect(rows).toEqual([
+      { family: 'turn', sessionId: SESSION, seq: 1, time: 1, turn: 1, step: null, kind: 'start', finish: '', durationMs: null, ...PLAIN },
+      { family: 'turn', sessionId: SESSION, seq: 2, time: 2, turn: 1, step: null, kind: 'end', finish: 'completed', durationMs: 1, ...PLAIN },
+    ])
+    // A turn the log opens but never closes states no end row; a later pass closes it with the span.
+    const fold = createUsageFold(header())
+    fold.push(turnStart(1, 1))
+    expect(fold.finish(true)).toEqual([])
+    const resumed = createUsageFold(header(), fold.state())
+    expect(resumed.push(turnEnd(2, 1))).toMatchObject([{ family: 'turn', kind: 'end', durationMs: 1 }])
+    // An end whose start the indexed log does not hold states the reason without a span.
+    expect(flat([turnEnd(1, 1)])).toEqual([{
+      family: 'turn', sessionId: SESSION, seq: 1, time: 1, turn: 1, step: null, kind: 'end', finish: 'completed', durationMs: null, ...PLAIN,
+    }])
+    expect(flat([turnStart(1, 1), {
+      type: 'turn/end', seq: 2, time: 2, data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } },
+    }])).toMatchObject([{ family: 'turn', kind: 'start' }, { family: 'turn', kind: 'end', finish: 'aborted' }])
+  })
+
+  it('records every tool call once its result lands, whatever tool it named', () => {
+    const rows = flat([
+      toolCall(1, 'a', 'web_search'),
+      toolResult(3, 'a', { vendor: 'tavily', requests: 2 }),
+      toolCall(4, 'b', 'shell'),
+      toolResult(6, 'b', undefined, true),
+      toolResult(7, 'never-called'),
+      codeDispatch(8, false),
+    ])
+    expect(rows).toEqual([
+      { family: 'tool', sessionId: SESSION, seq: 3, time: 3, turn: 1, step: 1, tool: 'web_search', callId: 'a', ok: true, durationMs: 2, ...PLAIN },
+      { family: 'vendor', sessionId: SESSION, seq: 3, time: 3, turn: 1, step: 1, tool: 'web_search', vendor: 'tavily', requests: 2, ok: true, durationMs: 2, callId: 'a', ...PLAIN },
+      { family: 'tool', sessionId: SESSION, seq: 6, time: 6, turn: 1, step: 1, tool: 'shell', callId: 'b', ok: false, durationMs: 2, ...PLAIN },
+      { family: 'tool', sessionId: SESSION, seq: 7, time: 7, turn: 1, step: 1, tool: '', callId: 'never-called', ok: true, durationMs: null, ...PLAIN },
+      { family: 'vendor', sessionId: SESSION, seq: 8, time: 8, turn: null, step: null, tool: 'web_fetch', vendor: 'firecrawl', requests: 1, ok: true, durationMs: null, callId: null, ...PLAIN },
+    ])
+  })
+
+  it('carries the session header\'s lineage and the request header\'s parameters onto every row', () => {
+    const extra = { parentSession: SessionId('parent'), origin: 'subagent' as const, delegationDepth: 2, agentProfile: 'scout' }
+    const rows = flat(
+      [
+        requestHeader(0, 'deepseek', 'chat', { maxTokens: 4096, temperature: 0.7, stop: ['END'], reasoningEffort: ReasoningEffortId('high') }),
+        stepStart(1, 1, 1),
+        deltaAt(2, 1400),
+        usageAt(3, 1500, 9, 1),
+        wireAt(4, 1600, 'success', { durationMs: 100, response: { status: 200 } }),
+        messageAt(5, 2000, { inputTokens: 9, outputTokens: 1 }),
+        toolCall(6, 'a', 'web_search'),
+        toolResult(7, 'a'),
+      ],
+      extra,
+    )
+    const expected = { parentSessionId: 'parent', origin: 'subagent', delegationDepth: 2, agentProfile: 'scout' }
+    expect(rows.map(row => row.family)).toEqual(['attempt', 'llm', 'tool'])
+    expect(rows[0]).toMatchObject({ family: 'attempt', ...expected })
+    expect(rows[1]).toMatchObject({
+      family: 'llm', params: { maxTokens: 4096, temperature: 0.7, stopSequences: ['END'], reasoningEffort: ReasoningEffortId('high') }, ...expected,
+    })
+    expect(rows[2]).toMatchObject({ family: 'tool', ...expected })
+    // A row settled before any request header names no parameters.
+    expect(flat([message(1, 1, 1, { inputTokens: 1, outputTokens: 1 })])[0]).toMatchObject({ params: null })
+    // The lineage rides the fold state, so a later pass stamps it too.
+    const fold = createUsageFold(header(extra))
+    fold.push(turnStart(1, 1))
+    const resumed = createUsageFold(header(extra), fold.state())
+    expect(resumed.push(turnEnd(2, 1)))
+      .toMatchObject([{ family: 'turn', parentSessionId: 'parent', origin: 'subagent', delegationDepth: 2, agentProfile: 'scout' }])
+  })
 })
 
 describe('usage request normalization', () => {
@@ -568,7 +655,7 @@ describe('usage request normalization', () => {
   it('validates a summary family, bounds, bucket, and group keys per family', () => {
     expect(normalizeUsageSummaryRequest({ family: 'llm', from: 5, bucket: 'hour', by: ['model', 'bucket', 'model'] }))
       .toEqual({ family: 'llm', from: 5, to: undefined, bucket: 'hour', by: ['model', 'bucket'], stats: [], sessionIds: undefined })
-    expect(normalizeUsageSummaryRequest({ family: 'vendor', by: ['tool', 'vendor', 'ok'] }).by).toEqual(['tool', 'vendor', 'ok'])
+    expect(normalizeUsageSummaryRequest({ family: 'vendor', by: ['tool', 'vendor', 'ok'] })).toMatchObject({ by: ['tool', 'vendor', 'ok'] })
     const invalid = expectCode('SESSION_QUERY_INVALID_FILTER')
     expect(() => normalizeUsageSummaryRequest({ family: 'other' as 'llm' })).toThrow(invalid)
     expect(() => normalizeUsageSummaryRequest({ family: 'llm', from: 10, to: 9 })).toThrow(invalid)
@@ -580,13 +667,26 @@ describe('usage request normalization', () => {
     })).toEqual({
       family: 'attempt', from: undefined, to: undefined, bucket: 'minute', by: ['outcome', 'code'], stats: ['durationMs'], sessionIds: undefined,
     })
-    expect(normalizeUsageSummaryRequest({ family: 'llm', stats: ['ttftMs', 'tokensPerSecond'] }).stats).toEqual(['ttftMs', 'tokensPerSecond'])
+    expect(normalizeUsageSummaryRequest({ family: 'llm', stats: ['ttftMs', 'tokensPerSecond'] })).toMatchObject({ stats: ['ttftMs', 'tokensPerSecond'] })
     expect(() => normalizeUsageSummaryRequest({ family: 'attempt', by: ['tool'] })).toThrow(invalid)
     expect(() => normalizeUsageSummaryRequest({ family: 'llm', stats: ['tool' as 'ttftMs'] })).toThrow(invalid)
     expect(() => normalizeUsageSummaryRequest({ family: 'vendor', stats: ['ttftMs'] })).toThrow(invalid)
     expect(() => normalizeUsageSummaryRequest({ family: 'llm', by: ['tool'] })).toThrow(invalid)
     expect(() => normalizeUsageSummaryRequest({ family: 'vendor', by: ['model'] })).toThrow(invalid)
     expect(() => normalizeUsageSummaryRequest({ family: 'llm', by: ['bucket'] })).toThrow(invalid)
+    expect(() => normalizeUsageSummaryRequest({ family: 'turn', by: ['model'] })).toThrow(invalid)
+    expect(() => normalizeUsageSummaryRequest({ family: 'tool', by: ['vendor'] })).toThrow(invalid)
+    expect(() => normalizeUsageSummaryRequest({ family: 'tool', stats: ['tokensPerSecond'] })).toThrow(invalid)
+    expect(normalizeUsageSummaryRequest({ family: 'turn', by: ['kind', 'finish'] })).toMatchObject({ by: ['kind', 'finish'] })
+    expect(normalizeUsageSummaryRequest({ family: 'tool', by: ['tool', 'ok'] })).toMatchObject({ by: ['tool', 'ok'] })
+  })
+
+  it('answers a cumulative summary request and refuses fields beside its marker', () => {
+    expect(normalizeUsageSummaryRequest({ cumulative: true })).toEqual({ cumulative: true })
+    const invalid = expectCode('SESSION_QUERY_INVALID_FILTER')
+    expect(() => normalizeUsageSummaryRequest({ cumulative: false as true })).toThrow(invalid)
+    expect(() => normalizeUsageSummaryRequest({ cumulative: true, family: 'llm' })).toThrow(invalid)
+    expect(() => normalizeUsageSummaryRequest({ cumulative: true, from: 5 })).toThrow(invalid)
   })
 
   it('fails both reads on a provider that keeps no ledger', async () => {

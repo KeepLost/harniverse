@@ -13,6 +13,8 @@ import {
   type UsageLlmRow,
   type UsageRow,
   type UsageStepState,
+  type UsageToolRow,
+  type UsageTurnRow,
   type UsageVendorRow,
 } from '@deepseek-ai/dsh-session-query'
 import type { SessionTitleSnapshot } from '@deepseek-ai/dsh-session-title'
@@ -287,6 +289,8 @@ const NO_BINDINGS: Record<UsageColumn, UsageBinding> = {
   finish: null, attempts: null, retries: null, ttft_ms: null, decode_ms: null, duration_ms: null, code: null, status: null, endpoint: null,
   api: null, attempt: null, outcome: null, request_bytes: null, retry_after_ms: null,
   tool: null, vendor: null, requests: null, ok: null,
+  call_id: null, parent_session_id: null, origin: null, delegation_depth: null, agent_profile: null,
+  max_tokens: null, temperature: null, stop_sequences: null, reasoning_effort: null,
 }
 
 type UsageLead = Pick<Record<UsageColumn, UsageBinding>, 'family' | 'session_id' | 'seq' | 'time' | 'turn' | 'step'>
@@ -294,11 +298,18 @@ type UsageLead = Pick<Record<UsageColumn, UsageBinding>, 'family' | 'session_id'
 /** The `usage_rows` column values of one ledger row, in {@link USAGE_ROW_COLUMNS} order. */
 function usageBindings(row: UsageRow, id: SessionId): UsageBinding[] {
   const lead: UsageLead = { family: row.family, session_id: id, seq: row.seq, time: row.time, turn: row.turn, step: row.step }
+  const lineage: Partial<Record<UsageColumn, UsageBinding>> = {
+    parent_session_id: row.parentSessionId, origin: row.origin, delegation_depth: row.delegationDepth, agent_profile: row.agentProfile,
+  }
   const bindings: Record<UsageColumn, UsageBinding> = row.family === 'llm'
-    ? { ...NO_BINDINGS, ...lead, ...llmBindings(row) }
+    ? { ...NO_BINDINGS, ...lead, ...lineage, ...llmBindings(row) }
     : row.family === 'attempt'
-      ? { ...NO_BINDINGS, ...lead, ...attemptBindings(row) }
-      : { ...NO_BINDINGS, ...lead, ...vendorBindings(row) }
+      ? { ...NO_BINDINGS, ...lead, ...lineage, ...attemptBindings(row) }
+      : row.family === 'vendor'
+        ? { ...NO_BINDINGS, ...lead, ...lineage, ...vendorBindings(row) }
+        : row.family === 'turn'
+          ? { ...NO_BINDINGS, ...lead, ...lineage, ...turnBindings(row) }
+          : { ...NO_BINDINGS, ...lead, ...lineage, ...toolBindings(row) }
   return USAGE_ROW_COLUMNS.map(column => bindings[column])
 }
 
@@ -310,6 +321,9 @@ function llmBindings(row: UsageLlmRow): Partial<Record<UsageColumn, UsageBinding
     cache_write_tokens: row.cacheWriteTokens, reasoning_tokens: row.reasoningTokens,
     finish: row.finish, attempts: row.attempts, retries: row.retries, ttft_ms: row.ttftMs, decode_ms: row.decodeMs,
     duration_ms: row.durationMs, code: row.code, status: row.status, endpoint: row.endpoint,
+    max_tokens: row.params?.maxTokens ?? null, temperature: row.params?.temperature ?? null,
+    stop_sequences: row.params?.stopSequences == null ? null : JSON.stringify(row.params.stopSequences),
+    reasoning_effort: row.params?.reasoningEffort ?? null,
   }
 }
 
@@ -323,7 +337,19 @@ function attemptBindings(row: UsageAttemptRow): Partial<Record<UsageColumn, Usag
 
 /** The `vendor` columns of one tool call report. */
 function vendorBindings(row: UsageVendorRow): Partial<Record<UsageColumn, UsageBinding>> {
-  return { duration_ms: row.durationMs, tool: row.tool, vendor: row.vendor, requests: row.requests, ok: row.ok ? 1 : 0 }
+  return {
+    duration_ms: row.durationMs, tool: row.tool, vendor: row.vendor, requests: row.requests, ok: row.ok ? 1 : 0, call_id: row.callId,
+  }
+}
+
+/** The `turn` columns of one turn boundary. */
+function turnBindings(row: UsageTurnRow): Partial<Record<UsageColumn, UsageBinding>> {
+  return { kind: row.kind, finish: row.finish, duration_ms: row.durationMs }
+}
+
+/** The `tool` columns of one tool call. */
+function toolBindings(row: UsageToolRow): Partial<Record<UsageColumn, UsageBinding>> {
+  return { tool: row.tool, call_id: row.callId, ok: row.ok ? 1 : 0, duration_ms: row.durationMs }
 }
 
 /**

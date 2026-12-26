@@ -6,7 +6,7 @@ import { mkdir, open } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 
 /** Current derived-index schema version. Incompatible versions reset in place. */
-export const SESSION_QUERY_SQLITE_SCHEMA_VERSION = 16
+export const SESSION_QUERY_SQLITE_SCHEMA_VERSION = 17
 
 /** SQLite application id protecting unrelated databases from derived resets. */
 export const SESSION_QUERY_SQLITE_APPLICATION_ID = 0x44534851
@@ -276,7 +276,7 @@ function ensurePersistentSchema(db: DatabaseSync): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS usage_rows (
       id                 INTEGER PRIMARY KEY AUTOINCREMENT,
-      family             TEXT NOT NULL CHECK (family IN ('llm', 'attempt', 'vendor', 'deleted')),
+      family             TEXT NOT NULL CHECK (family IN ('llm', 'attempt', 'vendor', 'turn', 'tool', 'deleted')),
       session_id         TEXT NOT NULL,
       seq                INTEGER NOT NULL,
       time               INTEGER NOT NULL,
@@ -307,7 +307,16 @@ function ensurePersistentSchema(db: DatabaseSync): void {
       tool               TEXT,
       vendor             TEXT,
       requests           INTEGER,
-      ok                 INTEGER
+      ok                 INTEGER,
+      call_id            TEXT,
+      parent_session_id  TEXT,
+      origin             TEXT,
+      delegation_depth   INTEGER,
+      agent_profile      TEXT,
+      max_tokens         INTEGER,
+      temperature        REAL,
+      stop_sequences     TEXT,
+      reasoning_effort   TEXT
     ) STRICT
   `)
   db.exec('CREATE INDEX IF NOT EXISTS usage_rows_time_idx ON usage_rows (time, id)')

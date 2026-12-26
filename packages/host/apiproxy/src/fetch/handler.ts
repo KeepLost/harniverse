@@ -13,6 +13,8 @@ import {
 } from '@deepseek-ai/dsh-authentication'
 import type { z } from 'zod'
 import type { ApiProxy, MuxFrame, HostFrame } from '../api/index.ts'
+import type { UsageStreamFrame } from '../api/usage.ts'
+import { SessionQueryError } from '@deepseek-ai/dsh-session-query'
 import type { WorkspaceFileWatchFrame } from '../api/index.ts'
 import { sessionLogQuerySchema, sessionMarkdownQuerySchema, pluginExportQuerySchema } from '../api/downloads.schema.ts'
 import { isMutatingRpcMethod, type RequestPayload, type ResponseValue, type RpcMethodMap } from '../api/rpc-map.ts'
@@ -368,6 +370,7 @@ type CarrierFrame =
   | TerminalStreamFrame
   | HoldStreamFrame
   | WorkspaceFileWatchFrame
+  | UsageStreamFrame
 
 /**
  * Wrap a frame stream as an SSE Response; stops when req.signal aborts. An
@@ -422,6 +425,111 @@ function sseResponse(
   return new Response(stream, {
     headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' },
   })
+}
+
+/**
+ * Wrap the usage ledger's frame stream as an SSE response whose production is
+ * pull-based: the impl reads the ledger only when the consumer wants the next
+ * frame, so a slow consumer bounds server memory to one page and falls behind
+ * on the durable ledger instead of buffering. An impl throw mid-stream emits
+ * one stream/error frame and then closes.
+ */
+function usageStreamResponse(
+  open: (signal: AbortSignal) => AsyncIterable<RpcRequest<CarrierFrame>>,
+  reqSignal: AbortSignal,
+  principal?: AuthenticationPrincipal,
+  reportFailure?: ApiProxyFailureReporter,
+): Response {
+  const encoder = new TextEncoder()
+  // The stream's cancellation is this response's, not the request's: a
+  // consumer that closes the body must stop the tail's next poll at once,
+  // which only an abort the builder owns can interrupt.
+  const streamAbort = new AbortController()
+  const onReqAbort = (): void => {
+    streamAbort.abort(reqSignal.reason)
+  }
+  if (reqSignal.aborted) onReqAbort()
+  else reqSignal.addEventListener('abort', onReqAbort, { once: true })
+  const iterator = open(streamAbort.signal)[Symbol.asyncIterator]()
+  let opened = false
+  let failed = false
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (failed) {
+        controller.close()
+        return
+      }
+      try {
+        if (!opened) {
+          opened = true
+          // The same open-time frames every SSE carrier sends: a comment line
+          // so proxies see a live channel, then the authenticated envelope.
+          controller.enqueue(encoder.encode(': connected\n\n'))
+          const authenticated: ServerRequest = {
+            type: 'server-request',
+            rpcId: RpcId(randomUUID()),
+            method: CONNECTION_AUTHENTICATED_METHOD,
+            payload: carrierIdentity(principal),
+          }
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(authenticated)}\n\n`))
+        }
+        const next = await iterator.next()
+        if (next.done) {
+          controller.close()
+          return
+        }
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify(fullFrame(next.value))}\n\n`))
+      } catch (error: unknown) {
+        failed = true
+        // A deployment without the ledger is a condition the stream states,
+        // not a failure to log: the same refusal the unary read answers.
+        const unavailable = error instanceof SessionQueryError && error.code === 'SESSION_QUERY_USAGE_UNAVAILABLE'
+        if (!unavailable) reportFailure?.('usage.read', error)
+        const failure: CarrierFrame = unavailable
+          ? { type: 'stream/error', error: { code: 'usage-unavailable', message: 'the usage ledger is unavailable', details: {} } }
+          : { type: 'stream/error', error: { code: 'internal', message: 'event stream failed', details: {} } }
+        try {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(fullFrame({ rpcId: RpcId(randomUUID()), payload: failure }))}\n\n`))
+        } catch {
+          // Consumer already cancelled the stream: there is no one left to tell.
+        }
+        controller.close()
+      }
+    },
+    async cancel() {
+      reqSignal.removeEventListener('abort', onReqAbort)
+      streamAbort.abort()
+      await iterator.return?.()
+    },
+  })
+  return new Response(stream, {
+    headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' },
+  })
+}
+
+/** One-frame stream answering a composition without the usage ledger. */
+function unavailableUsageStream(): AsyncIterable<RpcRequest<CarrierFrame>> {
+  const failure: RpcRequest<CarrierFrame> = {
+    rpcId: RpcId(randomUUID()),
+    payload: {
+      type: 'stream/error',
+      error: { code: 'usage-unavailable', message: 'the usage ledger is unavailable', details: {} },
+    },
+  }
+  let delivered = false
+  return {
+    [Symbol.asyncIterator](): AsyncIterator<RpcRequest<CarrierFrame>> {
+      return {
+        next: () => {
+          const result = delivered
+            ? { done: true as const, value: undefined }
+            : { done: false as const, value: failure }
+          delivered = true
+          return Promise.resolve(result)
+        },
+      }
+    },
+  }
 }
 
 /**
@@ -568,6 +676,35 @@ export function toFetchHandler(
           payload: parsed.data as Parameters<NonNullable<ApiProxy['workspaceFiles']>['watchFiles']>[0]['payload'],
           ...(principal !== undefined && { principal }),
         }, req.signal), 'workspace.files.watch', principal, reportFailure)
+      }
+      if (path === '/api/usage.read' && req.method === 'GET') {
+        // Query params are a different boundary from the POST envelope; the
+        // same schema validates both, and `Last-Event-ID` names the same
+        // cursor a page's `nextCursor` returns.
+        const limit = url.searchParams.get('limit')
+        const family = url.searchParams.get('family')
+        const sessionIds = url.searchParams.get('sessionIds')
+        const parsed = usageReadRequestSchema.safeParse({
+          after: url.searchParams.get('after') ?? req.headers.get('last-event-id') ?? undefined,
+          ...(limit === null ? {} : { limit: Number(limit) }),
+          ...(family === null ? {} : { family }),
+          ...(sessionIds === null ? {} : { sessionIds: sessionIds.split(',').filter(id => id !== '') }),
+        })
+        if (!parsed.success) return new Response('invalid usage.read query parameters', { status: 400 })
+        const usage = api.usage
+        if (usage === undefined) {
+          return usageStreamResponse(() => unavailableUsageStream(), req.signal, principal, reportFailure)
+        }
+        return usageStreamResponse(
+          signal => usage.stream({
+            rpcId: RpcId(randomUUID()),
+            payload: parsed.data as Parameters<NonNullable<ApiProxy['usage']>['stream']>[0]['payload'],
+            ...(principal !== undefined && { principal }),
+          }, signal),
+          req.signal,
+          principal,
+          reportFailure,
+        )
       }
       if (path === '/api/session.export' && (req.method === 'GET' || req.method === 'HEAD')) {
         // Query params are a different boundary from the POST envelope, but
