@@ -577,10 +577,7 @@ export class Session {
       : undefined
     this.surfaceManager = new SurfaceManager(this.log)
     if (seed !== undefined && seed.length === 0 && history !== undefined && initialSurface !== undefined) {
-      // A window may open exactly at its boundary, before anything follows it.
-      if (mode !== 'restore') {
-        throw new Error(`seed starts at seq ${String(history.firstSeq)}; only a restore may adopt a window (seeds must be contiguous from 0)`)
-      }
+      // Only a restore hands a window in: it may open exactly at its boundary, before anything follows it.
       this.baseSeq = history.firstSeq
       if (boundary !== undefined && boundary.baseSeq !== history.firstSeq) {
         throw new Error(`session "${id}" restores a window at seq ${String(history.firstSeq)}, but its boundary state describes seq ${String(boundary.baseSeq)}`)
@@ -790,7 +787,8 @@ export class Session {
     let high = seqs.length
     while (low < high) {
       const middle = (low + high) >>> 1
-      if ((seqs[middle] ?? bound) < bound) low = middle + 1
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- `middle` is below `high`, which is at most the length.
+      if (seqs[middle]! < bound) low = middle + 1
       else high = middle
     }
     return low
@@ -809,9 +807,10 @@ export class Session {
     const end = Math.min(toSeq, this.seq)
     if (start >= end) return
     const storedEnd = Math.min(end, this.baseSeq)
-    if (start < storedEnd && this.history?.readRange !== undefined) {
+    const history = this.history
+    if (start < storedEnd && history?.readRange !== undefined) {
       let expected = start
-      this.history.readRange(start, storedEnd, (source) => {
+      history.readRange(start, storedEnd, (source) => {
         visit(this.#adoptHistorical(source, expected))
         expected += 1
       })
@@ -822,10 +821,9 @@ export class Session {
         visit(event)
       }
     }
-    for (let seq = Math.max(start, this.baseSeq); seq < end; seq += 1) {
-      const event = this.log[seq - this.baseSeq]
-      if (event !== undefined) visit(event)
-    }
+    const from = Math.max(start, this.baseSeq) - this.baseSeq
+    const to = end - this.baseSeq
+    if (from < to) for (const event of this.log.slice(from, to)) visit(event)
   }
 
   /** How many events before the window this instance has read from storage. */
@@ -916,11 +914,12 @@ export class Session {
     const countByType: Record<string, number> = { ...this.inherited?.countByType }
     const lastSeqByType: Record<string, number> = { ...this.inherited?.lastSeqByType }
     for (const [type, seqs] of this.residentByType) {
-      const count = this.#firstAtOrAfter(seqs, throughSeq)
-      if (count === 0) continue
-      countByType[type] = (countByType[type] ?? 0) + count
-      const last = seqs[count - 1]
-      if (last !== undefined && last > (lastSeqByType[type] ?? -1)) lastSeqByType[type] = last
+      const below = this.#firstAtOrAfter(seqs, throughSeq)
+      const last = below === 0 ? undefined : seqs[below - 1]
+      if (last === undefined) continue
+      countByType[type] = (countByType[type] ?? 0) + below
+      // Resident events follow every stored one, so this is the latest of the type.
+      lastSeqByType[type] = last
     }
     return { countByType, lastSeqByType }
   }

@@ -1093,7 +1093,7 @@ fork(source: SessionForkSource, boundary?: number, childSessionId?: SessionId): 
 
 Types: [CreateSessionOptions](persistence.md) · [PrepareSessionOptions](persistence.md) · [SessionId](core.md)
 
-Source: [`packages/core/session/src/index.ts:1413`](../../packages/core/session/src/index.ts)
+Source: [`packages/core/session/src/index.ts:1412`](../../packages/core/session/src/index.ts)
 
 <a id="ctxworkingdirectory--workingdirectoryservice"></a>
 

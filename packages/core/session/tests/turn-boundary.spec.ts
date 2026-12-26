@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { createUserMessage, freezeMessage } from '@deepseek-ai/dsh-llm'
+import { CallId, createToolResultMessage, createUserMessage, freezeMessage } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import { Session, SessionId, SessionStore, SESSION_FORMAT_VERSION } from '../src/index.ts'
 import type { SessionEvent, SessionHistorySource, SessionTurnBoundary } from '../src/types.ts'
@@ -52,6 +52,14 @@ function resolver(source: Session, reads: { count: number }, firstSeq: number): 
       return source.eventAt(seq)
     },
   }
+}
+
+/** A source continued past its completed first turn, so its window has a suffix. */
+async function continued() {
+  const { ctx } = await world()
+  const source = completedSource(ctx)
+  source.append('turn/start', { turn: 2 })
+  return { ctx, source, boundary: source.turnBoundaryState() as SessionTurnBoundary }
 }
 
 describe('turn boundaries and stored-history access', () => {
@@ -110,14 +118,6 @@ describe('turn boundaries and stored-history access', () => {
 })
 
 describe('window restore from a turn boundary', () => {
-  /** Continue `source` past its boundary so the window has a suffix, then restore it. */
-  async function continued() {
-    const { ctx } = await world()
-    const source = completedSource(ctx)
-    source.append('turn/start', { turn: 2 })
-    return { ctx, source, boundary: source.turnBoundaryState() as SessionTurnBoundary }
-  }
-
   function windowOptions(source: Session, boundary: SessionTurnBoundary, reads: { count: number }) {
     return {
       seed: structuredClone(source.events.slice(boundary.baseSeq)),
@@ -163,6 +163,38 @@ describe('window restore from a turn boundary', () => {
     expect(reads.count).toBe(boundary.surface.nodes.length)
   })
 
+  it('refuses an empty window whose boundary state describes another sequence', async () => {
+    const { ctx, source, boundary } = await continued()
+    const options = windowOptions(source, boundary, { count: 0 })
+    expect(() => ctx.sessions.prepare(windowId, { ...options, seed: [], boundary: { ...boundary, baseSeq: boundary.baseSeq + 1 } }))
+      .toThrow(`restores a window at seq ${String(boundary.baseSeq)}, but its boundary state describes seq ${String(boundary.baseSeq + 1)}`)
+  })
+
+  it('reads the stored surface node of an empty window when a rewrite targets it', async () => {
+    const { ctx } = await world()
+    const source = Session.create(sourceId)
+    const original = source.append('tool/result', {
+      turn: 1, step: 1,
+      message: createToolResultMessage({ callId: CallId('call-boundary'), content: [{ type: 'text', text: 'original' }], isError: false }),
+    }, { surfaceOp: 'append' })
+    source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const boundary = source.turnBoundaryState() as SessionTurnBoundary
+    const reads = { count: 0 }
+    const session = ctx.sessions.prepare(windowId, { ...windowOptions(source, boundary, reads), seed: [] })
+    expect(reads.count).toBe(0)
+    const block = original.data.message.content[0]
+    if (block.type !== 'tool-result') throw new Error('the fixture result is not a tool-result block')
+    const rewritten = { ...block, content: [{ type: 'text' as const, text: 'rewritten' }] }
+    session.append('tool/result', {
+      ...original.data,
+      message: freezeMessage({ ...original.data.message, content: [rewritten] }),
+    }, { surfaceOp: { op: 'replace', start: 0, end: 0 }, sourceEventSeqs: [0] })
+    // The rewrite check reads the one node it targets, and nothing else.
+    expect(reads.count).toBe(1)
+    expect(session.deriveMessages().map(message => message.content)).toEqual([[rewritten]])
+    expect(reads.count).toBeLessThanOrEqual(2)
+  })
+
   it('resolves the latest stored event of a type with that one read', async () => {
     const { ctx, source, boundary } = await continued()
     const reads = { count: 0 }
@@ -170,6 +202,8 @@ describe('window restore from a turn boundary', () => {
     expect(session.latestEvent(['request/context'])?.seq).toBe(2)
     expect(reads.count).toBe(1)
     expect(session.latestEvent(['turn/start'])?.seq).toBe(boundary.baseSeq)
+    // A bound that excludes every resident match leaves only what the summary knows.
+    expect(session.latestEvent(['session/end-seed'], 0)).toBeUndefined()
     expect(session.latestEvent(['turn/end', 'user/message'], 2)?.seq).toBe(1)
     expect(reads.count).toBe(2)
   })
@@ -264,5 +298,71 @@ describe('window restore without boundary state', () => {
     const session = await restoreWithoutState(source, baseSeq, reads)
     expect(session.deriveMessages()).toEqual(source.deriveMessages())
     expect(reads.count).toBeGreaterThanOrEqual(4)
+  })
+})
+
+describe('boundary state derived from a resident log', () => {
+  it('equals the boundary the same turn captured', async () => {
+    const { source } = await continued()
+    expect(source.boundaryStateAt(4)).toEqual(source.turnBoundaryState())
+  })
+
+  it('describes the start of an empty log', async () => {
+    const { ctx } = await world()
+    expect(ctx.sessions.create(SessionId('empty')).boundaryStateAt(0)).toEqual({
+      baseSeq: 0,
+      summary: { countByType: {}, lastSeqByType: {} },
+      surface: { nodes: [], replaceGeneration: 0 },
+      projectionOverrides: [],
+    })
+  })
+
+  it('describes the start of a log whose types all come later', async () => {
+    const plain = Session.create(SessionId('plain'))
+    plain.append('turn/start', { turn: 1 })
+    expect(plain.boundaryStateAt(0)).toEqual({
+      baseSeq: 0,
+      summary: { countByType: {}, lastSeqByType: {} },
+      surface: { nodes: [], replaceGeneration: 0 },
+      projectionOverrides: [],
+    })
+  })
+
+  it('finds no stored request state in a log that never recorded one', async () => {
+    const { ctx } = await world()
+    const source = Session.create(sourceId)
+    source.append('turn/start', { turn: 1 })
+    source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const boundary = source.turnBoundaryState() as SessionTurnBoundary
+    const session = ctx.sessions.prepare(windowId, {
+      seed: [], meta: header, seedSource: 'persistence',
+      history: resolver(source, { count: 0 }, boundary.baseSeq), surface: boundary.surface, boundary,
+    })
+    expect(session.requestHeader()).toBeUndefined()
+    expect(session.requestContext()).toBeUndefined()
+    expect(session.countOfEvent('request/header')).toBe(0)
+    expect(session.historicalReadCount).toBe(0)
+  })
+
+  it('is undefined wherever it could not be exact', async () => {
+    const { ctx, source, boundary } = await continued()
+    // Not after a completed turn, past the end, or not a sequence at all.
+    expect(source.boundaryStateAt(3)).toBeUndefined()
+    expect(source.boundaryStateAt(6)).toBeUndefined()
+    expect(source.boundaryStateAt(-1)).toBeUndefined()
+    expect(source.boundaryStateAt(1.5)).toBeUndefined()
+    // A rewrite produced after the boundary would have replaced the one in force there.
+    source.append('request/context', { provider: 'mock', model: 'later' })
+    expect(source.boundaryStateAt(4)).toBeUndefined()
+    // A windowed session holds no resident history to derive from.
+    const session = ctx.sessions.prepare(windowId, {
+      seed: structuredClone(source.events.slice(boundary.baseSeq)),
+      meta: header,
+      seedSource: 'persistence',
+      history: resolver(source, { count: 0 }, boundary.baseSeq),
+      surface: boundary.surface,
+      boundary,
+    })
+    expect(session.boundaryStateAt(4)).toBeUndefined()
   })
 })
