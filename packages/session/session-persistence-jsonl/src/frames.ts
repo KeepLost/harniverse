@@ -11,6 +11,7 @@
 
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
 import { open, type FileHandle } from 'node:fs/promises'
+import { scheduler } from 'node:timers/promises'
 import { zstdDecompressSync } from 'node:zlib'
 import { decodeStorageRecord } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
@@ -61,6 +62,7 @@ async function scanRange(handle: FileHandle, from: number, to: number, signal?: 
     signal?.throwIfAborted()
     const buffer = Buffer.allocUnsafe(Math.min(SCAN_CHUNK_BYTES, to - offset))
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset)
+    /* v8 ignore next -- a log only grows between the size read and this scan */
     if (bytesRead === 0) break
     const scan = scanZstdFrames(buffer.subarray(0, bytesRead))
     for (const frame of scan.frames) frames.push({ start: offset + frame.start, end: offset + frame.end })
@@ -78,6 +80,7 @@ function scanRangeSync(fd: number, from: number, to: number): FrameScan {
   while (offset < to) {
     const buffer = Buffer.allocUnsafe(Math.min(SCAN_CHUNK_BYTES, to - offset))
     const bytesRead = readSync(fd, buffer, 0, buffer.length, offset)
+    /* v8 ignore next -- a log only grows between the size read and this scan */
     if (bytesRead === 0) break
     const scan = scanZstdFrames(buffer.subarray(0, bytesRead))
     for (const frame of scan.frames) frames.push({ start: offset + frame.start, end: offset + frame.end })
@@ -198,7 +201,8 @@ export class LogFrames {
       torn,
       frames: Object.freeze(frames),
     })
-    this.spans.set(directory, base !== undefined ? this.spans.get(base) ?? new Map<number, FrameSpan>() : new Map<number, FrameSpan>())
+    const inherited = base === undefined ? undefined : this.spans.get(base)
+    this.spans.set(directory, inherited ?? new Map<number, FrameSpan>())
     this.directories.set(path, directory)
     return directory
   }
@@ -242,17 +246,15 @@ export class LogFrames {
     const cached = known?.get(index)
     if (cached !== undefined) return cached
     const frame = directory.frames[index]
+    /* v8 ignore next -- every caller passes an index the directory holds */
     if (frame === undefined) throw new Error(`frame ${String(index)} is outside the directory of "${directory.path}"`)
     const fd = openSync(directory.path, 'r')
     try {
       const body = decodeFrameSync(fd, frame)
-      let first = -1
-      let last = -1
-      for (const event of decodeBody(body, firstSeqOf(body))) {
-        if (first === -1) first = event.seq
-        last = event.seq
-      }
-      const span: FrameSpan = first === -1 ? { first: frame.start, last: frame.start - 1 } : { first, last }
+      const start = firstSeqOf(body)
+      let last = start - 1
+      for (const event of decodeBody(body, start)) last = event.seq
+      const span: FrameSpan = { first: start, last }
       known?.set(index, span)
       return span
     } finally {
@@ -300,9 +302,7 @@ export class LogFrames {
       const events: SessionEvent[] = []
       let expected = this.firstSeq(directory, index)
       let deadline = performance.now() + SCAN_SLICE_BUDGET_MS
-      for (let at = index; at < directory.frames.length; at += 1) {
-        const frame = directory.frames[at]
-        if (frame === undefined) continue
+      for (const frame of directory.frames.slice(index)) {
         for (const event of decodeBody(await decompressZstdFrame(await readFrame(handle, frame)), expected)) {
           if (event.seq >= fromSeq) events.push(event)
           expected = event.seq + 1
@@ -333,9 +333,7 @@ export class LogFrames {
     try {
       const events: SessionEvent[] = []
       let expected = this.firstSeq(directory, index)
-      for (let at = index; at < directory.frames.length; at += 1) {
-        const frame = directory.frames[at]
-        if (frame === undefined) continue
+      for (const frame of directory.frames.slice(index)) {
         for (const event of decodeBody(decodeFrameSync(fd, frame), expected)) {
           if (event.seq >= fromSeq && (toSeq === undefined || event.seq < toSeq)) events.push(event)
           expected = event.seq + 1

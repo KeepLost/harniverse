@@ -150,12 +150,11 @@ export function chainOffset(prefixBytes: number): number {
  * @param path - log file to read.
  * @param from - first byte to hash.
  * @param to - byte after the last one to hash.
- * @param seed - digest the hash starts from, when the bytes extend a chain.
+ * @param seed - digest of the chain so far, which the bytes extend.
  * @returns the lowercase hex digest.
  */
-export async function hashBytes(path: string, from: number, to: number, seed?: string): Promise<string> {
-  const hash = createHash('sha256')
-  if (seed !== undefined) hash.update(Buffer.from(seed, 'hex'))
+export async function hashBytes(path: string, from: number, to: number, seed: string): Promise<string> {
+  const hash = createHash('sha256').update(Buffer.from(seed, 'hex'))
   const handle = await open(path, 'r')
   try {
     const buffer = Buffer.allocUnsafe(Math.min(HASH_READ_BYTES, Math.max(to - from, 1)))
