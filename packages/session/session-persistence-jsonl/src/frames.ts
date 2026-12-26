@@ -54,21 +54,37 @@ interface FrameScan {
   readonly torn: boolean
 }
 
-/** Walk the frame headers of `[from, to)` without decoding any payload. */
+/**
+ * Walk the frame headers of `[from, to)` without decoding any payload. A frame
+ * larger than one read starts over in a read that grows to hold it; a read that
+ * already spans the end and still cuts a frame found a torn tail.
+ * @param handle - open handle of the log.
+ * @param from - first byte to scan.
+ * @param to - byte after the last one to scan.
+ * @param signal - optional cancellation observed between reads.
+ * @returns the complete frames, and whether bytes remain that form none.
+ */
 async function scanRange(handle: FileHandle, from: number, to: number, signal?: AbortSignal): Promise<FrameScan> {
   const frames: ZstdFrameRange[] = []
   let offset = from
+  let readBytes = SCAN_CHUNK_BYTES
   while (offset < to) {
     signal?.throwIfAborted()
-    const buffer = Buffer.allocUnsafe(Math.min(SCAN_CHUNK_BYTES, to - offset))
+    const remaining = to - offset
+    const buffer = Buffer.allocUnsafe(Math.min(readBytes, remaining))
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset)
     /* v8 ignore next -- a log only grows between the size read and this scan */
     if (bytesRead === 0) break
     const scan = scanZstdFrames(buffer.subarray(0, bytesRead))
     for (const frame of scan.frames) frames.push({ start: offset + frame.start, end: offset + frame.end })
-    // A frame cut by the end of this pass starts over in the next one.
-    offset += scan.tornStart ?? bytesRead
-    if (scan.tornStart !== undefined) break
+    if (scan.tornStart === undefined) {
+      offset += bytesRead
+      readBytes = SCAN_CHUNK_BYTES
+      continue
+    }
+    offset += scan.tornStart
+    if (remaining <= readBytes) break
+    readBytes = Math.min(readBytes * 4, to - offset)
   }
   return { frames, torn: offset < to }
 }
@@ -77,15 +93,23 @@ async function scanRange(handle: FileHandle, from: number, to: number, signal?: 
 function scanRangeSync(fd: number, from: number, to: number): FrameScan {
   const frames: ZstdFrameRange[] = []
   let offset = from
+  let readBytes = SCAN_CHUNK_BYTES
   while (offset < to) {
-    const buffer = Buffer.allocUnsafe(Math.min(SCAN_CHUNK_BYTES, to - offset))
+    const remaining = to - offset
+    const buffer = Buffer.allocUnsafe(Math.min(readBytes, remaining))
     const bytesRead = readSync(fd, buffer, 0, buffer.length, offset)
     /* v8 ignore next -- a log only grows between the size read and this scan */
     if (bytesRead === 0) break
     const scan = scanZstdFrames(buffer.subarray(0, bytesRead))
     for (const frame of scan.frames) frames.push({ start: offset + frame.start, end: offset + frame.end })
-    offset += scan.tornStart ?? bytesRead
-    if (scan.tornStart !== undefined) break
+    if (scan.tornStart === undefined) {
+      offset += bytesRead
+      readBytes = SCAN_CHUNK_BYTES
+      continue
+    }
+    offset += scan.tornStart
+    if (remaining <= readBytes) break
+    readBytes = Math.min(readBytes * 4, to - offset)
   }
   return { frames, torn: offset < to }
 }
@@ -273,13 +297,13 @@ export class LogFrames {
    * before the sequence ends it, so a later append continues the same window.
    * @param directory - the log's directory.
    * @param baseSeq - first sequence of the window.
-   * @returns the frame a suffix read starts from and the byte the hashed prefix ends at,
-   *   or undefined when the sequence precedes every event frame.
+   * @returns the frame a suffix read starts from and the byte the hashed prefix ends at.
    */
-  windowStart(directory: FrameDirectory, baseSeq: number): { readonly index: number; readonly prefixBytes: number } | undefined {
+  windowStart(directory: FrameDirectory, baseSeq: number): { readonly index: number; readonly prefixBytes: number } {
     const index = this.frameIndexFor(directory, baseSeq)
     const frame = directory.frames[index]
-    if (index < 1 || frame === undefined) return undefined
+    /* v8 ignore next -- every caller names a sequence after an event frame of this directory */
+    if (frame === undefined) throw new Error(`frame ${String(index)} is outside the directory of "${directory.path}"`)
     if (directory.frames[index + 1] !== undefined || this.span(directory, index).last + 1 > baseSeq) {
       return { index, prefixBytes: frame.start }
     }

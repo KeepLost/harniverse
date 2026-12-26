@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { appendFile, mkdtemp, rm, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -42,7 +43,7 @@ describe('LogFrames', () => {
     expect(await frames.directory(path)).toBe(directory)
     expect(frames.frameIndexFor(directory, 1)).toBe(0)
     expect(frames.frameIndexFor(directory, 2)).toBe(1)
-    expect(frames.windowStart(directory, 0)).toBeUndefined()
+    expect(frames.windowStart(directory, 0)).toEqual({ index: 0, prefixBytes: 0 })
     expect(frames.windowStart(directory, 2)).toEqual({ index: 1, prefixBytes: first.length })
     expect(seqs(frames.rangeSync(path, directory, 1, 2, 4).events)).toEqual([2, 3])
     expect(seqs(frames.rangeSync(path, directory, 0, 1).events)).toEqual([1, 2, 3, 4])
@@ -107,6 +108,25 @@ describe('LogFrames', () => {
     expect(frames.frameIndexFor(directory, 5)).toBe(2)
     expect(seqs(frames.rangeSync(path, directory, 0, 0).events)).toEqual([0, 1, 2, 3, 4])
     expect(seqs((await frames.suffix(path, directory, 1, 3)).events)).toEqual([3, 4])
+  })
+
+  it('scans a frame larger than one read, and reports a torn tail longer than one', async () => {
+    // Incompressible text, so the frame takes more than one scan read.
+    const large = await compressZstdFrame(randomBytes(1_500_000).toString('base64'))
+    expect(large.length).toBeGreaterThan(1024 * 1024)
+    const path = await freshLog([await frame([event(0)]), large])
+    const frames = new LogFrames()
+    const directory = await frames.directory(path)
+    expect(directory.torn).toBe(false)
+    expect(directory.frames.map(range => range.end - range.start)).toEqual([directory.frames[0]!.end, large.length])
+    expect(frames.directorySync(path)).toBe(directory)
+    await appendFile(path, (await compressZstdFrame(randomBytes(1_500_000).toString('base64'))).subarray(0, 1_200_000))
+    const torn = frames.directorySync(path)
+    expect(torn.torn).toBe(true)
+    expect(torn.frames).toEqual(directory.frames)
+    await appendFile(path, await frame([event(1)]))
+    // The partial frame is still cut: only the complete frames after it count when it is repaired elsewhere.
+    expect(frames.directorySync(path).torn).toBe(true)
   })
 
   it('refuses a frame whose first record has no sequence and a frame with a sequence gap', async () => {

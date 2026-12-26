@@ -538,7 +538,7 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     const { directory, revision } = await this.stableDirectory(path, signal)
     if (directory.torn) return undefined
     const start = this.frames.windowStart(directory, record.baseSeq)
-    if (start === undefined || start.prefixBytes !== record.prefixBytes) return undefined
+    if (start.prefixBytes !== record.prefixBytes) return undefined
     if (chainOffset(start.prefixBytes) !== record.chainBytes) return undefined
     if (await hashBytes(path, record.chainBytes, start.prefixBytes, record.chainHash) !== record.prefixHash) return undefined
     const meta = await this.headerFrom(path, directory, id, signal)
@@ -581,8 +581,9 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     const path = logPath(this.root, meta.cwd, meta.id, this.compression)
     const { directory } = await this.stableDirectory(path)
     if (directory.torn) return
+    // The first completed turn ends at sequence 1 at the earliest; nothing before it is a window.
+    if (boundary.baseSeq < 1) return
     const start = this.frames.windowStart(directory, boundary.baseSeq)
-    if (start === undefined) return
     const previous = await readCheckpoint(checkpointPath(path))
     const chainBytes = chainOffset(start.prefixBytes)
     const linked = await chainHash(path, chainBytes, previous?.sessionId === id ? previous : undefined)
