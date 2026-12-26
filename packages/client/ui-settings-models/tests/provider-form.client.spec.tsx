@@ -217,6 +217,16 @@ function within_(scope: HTMLElement, label: string): HTMLElement {
   return found
 }
 
+/** The picker's candidate checkboxes, in listing order. */
+function pickerBoxes(): HTMLInputElement[] {
+  return [...document.querySelectorAll<HTMLInputElement>('[role="dialog"] input[type="checkbox"]')]
+}
+
+/** Whether each candidate is checked, in listing order. */
+function checkedState(): boolean[] {
+  return pickerBoxes().map(box => box.checked)
+}
+
 describe('protocolChoices', () => {
   it('reads the protocols out of the namespace schema and nothing else', async () => {
     const { namespace } = scriptedFace()
@@ -609,7 +619,7 @@ describe('endpoint interrogation', () => {
     })
   })
 
-  it('adopts only the picked candidates, keeping a row the user already tuned', async () => {
+  it('opens on the current list and adds a checked candidate without rewriting a tuned row', async () => {
     const discover = vi.fn(() => Promise.resolve(ok({
       models: [{ id: 'kept', contextWindow: 999 }, { id: 'fresh', contextWindow: 4096, name: 'Fresh' }],
     })))
@@ -621,13 +631,20 @@ describe('endpoint interrogation', () => {
 
     fireEvent.click(screen.getByText(en.fetchModels))
     await screen.findByText(en.fetchTitle)
-    // The already-configured row starts unchecked; the new one starts checked.
-    const boxes = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
-    expect(boxes.map(box => box.checked)).toEqual([false, true])
-    fireEvent.click(screen.getByText(en.fetchAdopt))
+    // The picker reads the list it opened on: a configured model is checked,
+    // and a candidate the list does not name is not.
+    expect(checkedState()).toEqual([true, false])
+    fireEvent.click(pickerBoxes()[1] as HTMLInputElement)
+    const update = within_(screen.getByRole('dialog'), en.fetchAdopt) as HTMLButtonElement
+    // An update that leaves a model in the list needs no explanation.
+    expect(update.disabled).toBe(false)
+    expect(update.title).toBe('')
+    fireEvent.click(update)
 
     fireEvent.click(screen.getByText(en.apply))
     await waitFor(() => { expect(mutate).toHaveBeenCalled() })
+    // The kept row keeps the capacity the user tuned; the provider's own
+    // number rides along only with the candidate that is new.
     expect(firstMutate(mutate).ops[0]?.value).toEqual([
       { id: 'kept', contextWindow: 111 },
       { id: 'fresh', contextWindow: 4096, name: 'Fresh' },
@@ -871,8 +888,10 @@ describe('endpoint interrogation', () => {
     // The toggle offers the opposite of the list's current state.
     fireEvent.click(within_(dialog, en.fetchDeselectAll))
     expect(within_(dialog, en.fetchSelectAll)).toBeTruthy()
-    expect([zh.fetchSelectAll, zh.fetchDeselectAll, zh.cancel, zh.fetchAdopt])
-      .toEqual(['全选', '取消全选', '取消', '更新列表'])
+    // The copy names the list the checked candidates make, not an addition.
+    expect([
+      en.fetchTitle, zh.fetchTitle, zh.fetchSelectAll, zh.fetchDeselectAll, zh.cancel, zh.fetchAdopt, zh.fetchKeepOne,
+    ]).toEqual(['Choose models', '选择模型', '全选', '取消全选', '取消', '更新列表', '请至少保留一个勾选的模型。'])
   })
 
   it('filters candidates by id or display name and toggles only the visible ones', async () => {
@@ -937,7 +956,7 @@ describe('endpoint interrogation', () => {
     expect((within_(dialog, en.fetchSelectAll) as HTMLButtonElement).disabled).toBe(true)
   })
 
-  it('reopens the picker without the query typed into it last time', async () => {
+  it('reopens the picker without the query or the flips left in it last time', async () => {
     const discover = vi.fn(() => Promise.resolve(ok({ models: [{ id: 'alpha' }, { id: 'beta' }] })))
     await mountSection({ discover })
     openEditor('openai')
@@ -945,15 +964,180 @@ describe('endpoint interrogation', () => {
     fireEvent.click(screen.getByText(en.fetchModels))
     await screen.findByRole('dialog')
     fireEvent.change(screen.getByLabelText(en.fetchSearch), { target: { value: 'beta' } })
+    fireEvent.click(within_(screen.getByRole('dialog'), en.fetchDeselectAll))
     fireEvent.click(within_(screen.getByRole('dialog'), en.cancel))
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
 
     fireEvent.click(screen.getByText(en.fetchModels))
     await screen.findByRole('dialog')
 
-    // Each fetch answers a fresh question, so the list opens whole again.
+    // Each fetch answers a fresh question, so the list opens whole again:
+    // nothing typed, and nothing still flipped.
     expect(screen.getByLabelText<HTMLInputElement>(en.fetchSearch).value).toBe('')
+    expect(checkedState()).toEqual([true, true])
     expect(screen.getByText('alpha')).toBeTruthy()
+  })
+
+  it('removes a configured model that is unchecked and leaves the rows the listing never named', async () => {
+    const discover = vi.fn(() => Promise.resolve(ok({ models: [{ id: 'first' }, { id: 'second' }] })))
+    await mountSection({
+      discover,
+      providers: {
+        openai: {
+          baseURL: 'https://proxy.example/v1',
+          models: [{ id: 'first', name: 'Tuned' }, { id: 'second' }, { id: 'hand-written' }, { id: '' }],
+        },
+      },
+    })
+    openEditor('openai')
+
+    fireEvent.click(screen.getByText(en.fetchModels))
+    await screen.findByRole('dialog')
+    expect(checkedState()).toEqual([true, true])
+    fireEvent.click(pickerBoxes()[1] as HTMLInputElement)
+    fireEvent.click(screen.getByText(en.fetchAdopt))
+
+    // 'second' left. 'first' stays as tuned, and the hand-written model and
+    // the half-typed row are outside the listing, so the picker leaves them.
+    expect(screen.getByLabelText<HTMLInputElement>(`${en.modelId} 1`).value).toBe('first')
+    expect(screen.getByLabelText<HTMLInputElement>(`${en.modelName} 1`).value).toBe('Tuned')
+    expect(screen.getByLabelText<HTMLInputElement>(`${en.modelId} 2`).value).toBe('hand-written')
+    expect(screen.getByLabelText<HTMLInputElement>(`${en.modelId} 3`).value).toBe('')
+    expect(screen.queryByLabelText(`${en.modelId} 4`)).toBeNull()
+  })
+
+  it('moves each remaining row\u2019s open capacities with it when an earlier row leaves through the picker', async () => {
+    const discover = vi.fn(() => Promise.resolve(ok({ models: [{ id: 'first' }, { id: 'second' }, { id: 'third' }] })))
+    await mountSection({
+      discover,
+      providers: {
+        openai: {
+          baseURL: 'https://proxy.example/v1',
+          models: [{ id: 'first' }, { id: 'second' }, { id: 'third' }],
+        },
+      },
+    })
+    openEditor('openai')
+
+    // 'first' stays open where it is; 'third' is open with its own count;
+    // 'second', the row about to leave, is open with a count of its own.
+    expandModel(1)
+    expandModel(3)
+    fireEvent.change(screen.getByLabelText(`${en.modelContextWindow} 3`), { target: { value: '777' } })
+    expandModel(2)
+    fireEvent.change(screen.getByLabelText(`${en.modelContextWindow} 2`), { target: { value: '5' } })
+
+    fireEvent.click(screen.getByText(en.fetchModels))
+    await screen.findByRole('dialog')
+    fireEvent.click(pickerBoxes()[1] as HTMLInputElement)
+    fireEvent.click(screen.getByText(en.fetchAdopt))
+
+    // 'third' takes 'second's position with its own state rather than the
+    // departed row's; 'first' keeps its position and stays open.
+    expect(screen.getByLabelText<HTMLInputElement>(`${en.modelId} 2`).value).toBe('third')
+    expect(screen.getByLabelText<HTMLInputElement>(`${en.modelContextWindow} 2`).value).toBe('777')
+    expect(screen.queryByLabelText(`${en.modelContextWindow} 3`)).toBeNull()
+    expect(screen.getByLabelText(`${en.modelContextWindow} 1`)).toBeTruthy()
+  })
+
+  it('refuses to empty the list, since an empty one serves the whole catalog', async () => {
+    const discover = vi.fn(() => Promise.resolve(ok({ models: [{ id: 'only' }, { id: 'spare' }] })))
+    const { mutate } = await mountSection({
+      discover,
+      providers: { openai: { baseURL: 'https://proxy.example/v1', models: [{ id: 'only' }] } },
+    })
+    openEditor('openai')
+
+    fireEvent.click(screen.getByText(en.fetchModels))
+    const dialog = await screen.findByRole('dialog')
+    expect(checkedState()).toEqual([true, false])
+    fireEvent.click(pickerBoxes()[0] as HTMLInputElement)
+    // Unchecking the one configured model and nothing else would leave no
+    // model behind, which is not a removal but a return to the whole catalog.
+    const update = within_(dialog, en.fetchAdopt) as HTMLButtonElement
+    expect(update.disabled).toBe(true)
+    expect(update.title).toBe(en.fetchKeepOne)
+
+    // A checked candidate gives the list a model to hold.
+    fireEvent.click(pickerBoxes()[1] as HTMLInputElement)
+    expect(update.disabled).toBe(false)
+    fireEvent.click(update)
+    fireEvent.click(screen.getByText(en.apply))
+    await waitFor(() => { expect(mutate).toHaveBeenCalled() })
+    expect(firstMutate(mutate).ops[0]?.value).toEqual([{ id: 'spare' }])
+  })
+
+  it('applies the bulk actions against the list and never drops a configured model the search hides', async () => {
+    const discover = vi.fn(() => Promise.resolve(ok({ models: [{ id: 'alpha' }, { id: 'beta' }] })))
+    await mountSection({
+      discover,
+      providers: { openai: { baseURL: 'https://proxy.example/v1', models: [{ id: 'alpha' }] } },
+    })
+    openEditor('openai')
+
+    fireEvent.click(screen.getByText(en.fetchModels))
+    const dialog = await screen.findByRole('dialog')
+    // Select all reaches the candidate the list does not name; deselect all
+    // reaches the configured one.
+    fireEvent.click(within_(dialog, en.fetchSelectAll))
+    expect(checkedState()).toEqual([true, true])
+    fireEvent.click(within_(dialog, en.fetchDeselectAll))
+    expect(checkedState()).toEqual([false, false])
+
+    // Deselecting only what the search shows leaves the model it hides.
+    fireEvent.click(within_(dialog, en.fetchSelectAll))
+    fireEvent.change(screen.getByLabelText(en.fetchSearch), { target: { value: 'beta' } })
+    fireEvent.click(within_(dialog, en.fetchDeselectAll))
+    expect(checkedState()).toEqual([false])
+    fireEvent.change(screen.getByLabelText(en.fetchSearch), { target: { value: '' } })
+    expect(checkedState()).toEqual([true, false])
+
+    // The list comes back as it was: the configured model kept, the other
+    // candidate still not in it.
+    fireEvent.click(screen.getByText(en.fetchAdopt))
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    expect(screen.getByLabelText<HTMLInputElement>(`${en.modelId} 1`).value).toBe('alpha')
+    expect(screen.queryByLabelText(`${en.modelId} 2`)).toBeNull()
+  })
+
+  it('counts a row drafted while the listing was in flight as part of the list', async () => {
+    const listing = Promise.withResolvers<RpcResponse<{ models: { id: string }[] }>>()
+    const discover = vi.fn(() => listing.promise)
+    await mountSection({ discover, providers: { openai: { baseURL: 'https://proxy.example/v1' } } })
+    openEditor('openai')
+
+    fireEvent.click(screen.getByText(en.fetchModels))
+    // The listing takes a while; meanwhile a model is added by hand.
+    fireEvent.click(screen.getByRole('button', { name: en.addModel }))
+    fireEvent.change(screen.getByLabelText(`${en.modelId} 1`), { target: { value: 'late' } })
+    listing.resolve(ok({ models: [{ id: 'late' }, { id: 'early' }] }))
+    await screen.findByRole('dialog')
+
+    // The default is read from the list when the picker renders, so the late
+    // row is checked rather than treated as a candidate the list lacks.
+    expect(checkedState()).toEqual([true, false])
+    fireEvent.click(screen.getByText(en.fetchAdopt))
+    expect(screen.getByLabelText<HTMLInputElement>(`${en.modelId} 1`).value).toBe('late')
+    expect(screen.queryByLabelText(`${en.modelId} 2`)).toBeNull()
+  })
+
+  it('holds a model the listing repeats once', async () => {
+    const discover = vi.fn(() => Promise.resolve(ok({
+      models: [{ id: 'twin', maxTokens: 1024 }, { id: 'twin', maxTokens: 2048 }],
+    })))
+    const { mutate } = await mountSection({ discover, providers: { openai: { baseURL: 'https://proxy.example/v1' } } })
+    openEditor('openai')
+
+    fireEvent.click(screen.getByText(en.fetchModels))
+    await screen.findByRole('dialog')
+    expect(checkedState()).toEqual([true])
+    fireEvent.click(screen.getByText(en.fetchAdopt))
+    fireEvent.click(screen.getByText(en.apply))
+
+    await waitFor(() => { expect(mutate).toHaveBeenCalled() })
+    // The picker and the list hold the model once, under the last spelling
+    // the listing gave it.
+    expect(firstMutate(mutate).ops[0]?.value).toEqual([{ id: 'twin', maxTokens: 2048 }])
   })
 })
 
