@@ -8,6 +8,13 @@
  * form **as it currently shows** — including a key typed but not yet saved —
  * so adding a provider is one pass instead of save-then-return; the reply is
  * candidates the user picks from, never configuration written behind them.
+ * The picker opens on that list, checked where the list already names a
+ * candidate, and searches the candidates with **Select all** / **Deselect
+ * all** for the ones the search leaves visible. **Update list** makes the
+ * list what the picker shows: an unchecked candidate leaves it, a checked one
+ * joins or stays as tuned, and a row the listing never named stays untouched.
+ * An update that would leave no model behind is refused, because an empty
+ * list restores the built-in catalog instead of removing the unchecked.
  *
  * A route the adapter already ships answers from its installed catalog, which
  * is the better first answer (no network, no key); a second action forces the
@@ -166,6 +173,15 @@ function adopt(candidate: DiscoveredModelView): ModelDraft {
 }
 
 /**
+ * Whether a candidate shows every whitespace-separated term of `query` in its
+ * id or display name, ignoring case.
+ */
+function matchesQuery(candidate: DiscoveredModelView, query: string): boolean {
+  const shown = `${candidate.id} ${candidate.name ?? ''}`.toLocaleLowerCase()
+  return query.toLocaleLowerCase().trim().split(/\s+/u).every(term => shown.includes(term))
+}
+
+/**
  * Render the model list with its fetch action.
  * @param props - the drafted rows, probe target, wire face, and copy.
  * @returns the model-list editor.
@@ -176,7 +192,13 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
   const [busy, setBusy] = useState<'default' | 'endpoint' | undefined>(undefined)
   const [failure, setFailure] = useState<string | undefined>(undefined)
   const [candidates, setCandidates] = useState<readonly DiscoveredModelView[] | undefined>(undefined)
-  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
+  // Candidates whose checkbox the user flipped from its default. The default
+  // is read from the list at render, so a row drafted while the fetch was in
+  // flight opens checked rather than being removed by a stale selection.
+  const [flipped, setFlipped] = useState<ReadonlySet<string>>(new Set())
+  // What the picker's search box holds; the checkboxes and the bulk toggle
+  // act on the candidates it leaves visible.
+  const [candidateQuery, setCandidateQuery] = useState('')
   // Rows carry an id and a name; capacities are the exception, so they stay
   // folded until asked for rather than crowding every row with four inputs.
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set())
@@ -200,19 +222,40 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
   const capacityText = (model: ModelDraft, index: number, field: CapacityField): string =>
     editing.get(bufferKey(index, field)) ?? capacitySpelling(numberOf(model, field))
 
-  /** Drop one row's entries and shift the rows after it down, in one pass. */
-  const reindexOnRemove = (
-    current: ReadonlyMap<string, string>,
-    index: number,
-  ): Map<string, string> => {
-    const next = new Map<string, string>()
-    for (const [key, value] of current) {
-      const at = Number(key.slice(0, key.indexOf(':')))
-      if (at === index) continue
-      // Only the row number moves; the field half of the key is untouched.
-      next.set(at > index ? key.replace(/^\d+/, String(at - 1)) : key, value)
+  /**
+   * Move the remaining rows' fold and text state onto the positions they take
+   * once the rows in `removed` leave, dropping the state of the removed rows.
+   * Both stores are keyed by position, so a row after a removed one would
+   * otherwise inherit its neighbour's state — a different row's capacities
+   * popping open, or its half-typed text appearing in another row's field.
+   */
+  const compactRows = (removed: ReadonlySet<number>): void => {
+    const landed = (at: number): number | undefined => {
+      if (removed.has(at)) return undefined
+      let before = 0
+      for (const gone of removed) {
+        if (gone < at) before += 1
+      }
+      return at - before
     }
-    return next
+    setExpanded((current) => {
+      const next = new Set<number>()
+      for (const at of current) {
+        const to = landed(at)
+        if (to !== undefined) next.add(to)
+      }
+      return next
+    })
+    setEditing((current) => {
+      const next = new Map<string, string>()
+      for (const [key, value] of current) {
+        const colon = key.indexOf(':')
+        // Only the row number moves; the field half of the key is untouched.
+        const to = landed(Number(key.slice(0, colon)))
+        if (to !== undefined) next.set(`${String(to)}${key.slice(colon)}`, value)
+      }
+      return next
+    })
   }
 
   const toggleExpanded = (index: number): void => {
@@ -261,11 +304,10 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
         setFailure(t('fetchEmpty'))
         return
       }
-      // Everything already configured starts unchecked, so adopting a
-      // selection never silently rewrites a capacity the user corrected.
-      const known = new Set(models.map(model => textOf(model, 'id')))
-      setCandidates(found)
-      setPicked(new Set(found.filter(model => !known.has(model.id)).map(model => model.id)))
+      setCandidateQuery('')
+      setFlipped(new Set())
+      // A listing may repeat an id; the picker and the list hold each model once.
+      setCandidates([...new Map(found.map(model => [model.id, model])).values()])
     } catch (error) {
       // The transport rejected rather than answering; without this the button
       // would stay busy with nothing shown.
@@ -277,29 +319,64 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
 
   const closePicker = (): void => {
     setCandidates(undefined)
-    setPicked(new Set())
+    setFlipped(new Set())
+    setCandidateQuery('')
   }
 
+  // The picker opens on the current list so a few models can be added or
+  // removed in one place. A list with no identified model serves the whole
+  // catalog or nothing yet, so every candidate starts checked.
+  const configuredIds = new Set(models.map(model => textOf(model, 'id')).filter(id => id.length > 0))
+  const pickedByDefault = (id: string): boolean => configuredIds.size === 0 || configuredIds.has(id)
+  const isPicked = (id: string): boolean => pickedByDefault(id) !== flipped.has(id)
+
+  const activeCandidates = candidates ?? []
+  const visibleCandidates = activeCandidates.filter(candidate => matchesQuery(candidate, candidateQuery))
+  const allVisibleCandidatesPicked = visibleCandidates.length > 0
+    && visibleCandidates.every(candidate => isPicked(candidate.id))
+
+  const listed = new Set(activeCandidates.map(candidate => candidate.id))
+  // An unchecked candidate leaves the list. A row the listing does not name,
+  // including a half-typed row without an id, is outside the picker and stays.
+  const removedRows = new Set<number>()
+  models.forEach((model, at) => {
+    const id = textOf(model, 'id')
+    if (listed.has(id) && !isPicked(id)) removedRows.add(at)
+  })
+  // A kept row the user already tuned wins over the provider's own numbers.
+  const keptRows = models.filter((_model, at) => !removedRows.has(at))
+  const keptIds = new Set(keptRows.map(model => textOf(model, 'id')))
+  const addedRows = activeCandidates
+    .filter(candidate => isPicked(candidate.id) && !keptIds.has(candidate.id))
+    .map(adopt)
+  // An empty list serves the whole catalog, so emptying a non-empty list
+  // would restore every model instead of removing the unchecked ones.
+  const emptiesList = models.length > 0 && keptRows.length === 0 && addedRows.length === 0
+
   const adoptPicked = (): void => {
-    /* v8 ignore next -- the dialog only renders with candidates loaded */
-    if (candidates === undefined) return
-    const byId = new Map(models.map(model => [textOf(model, 'id'), model]))
-    for (const candidate of candidates) {
-      if (!picked.has(candidate.id)) continue
-      // A row the user already tuned wins over the provider's own numbers.
-      // Keyed by id, so a half-typed row whose id is still empty is not a
-      // match and the candidate joins as its own row — correct, since a row
-      // without an id is not yet a model and the create/apply gates refuse it.
-      byId.set(candidate.id, byId.get(candidate.id) ?? adopt(candidate))
-    }
-    onChange([...byId.values()])
+    onChange([...keptRows, ...addedRows])
+    compactRows(removedRows)
     closePicker()
   }
 
   const toggle = (id: string): void => {
-    setPicked((current) => {
+    setFlipped((current) => {
       const next = new Set(current)
       if (!next.delete(id)) next.add(id)
+      return next
+    })
+  }
+
+  const toggleVisibleCandidates = (): void => {
+    // Only the visible candidates change: a hidden checked one may be a
+    // configured model, and clearing it would remove that model unseen.
+    const target = !allVisibleCandidatesPicked
+    setFlipped((current) => {
+      const next = new Set(current)
+      for (const candidate of visibleCandidates) {
+        if (pickedByDefault(candidate.id) === target) next.delete(candidate.id)
+        else next.add(candidate.id)
+      }
       return next
     })
   }
@@ -405,19 +482,7 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
               disabled={disabled}
               onClick={() => {
                 onChange(models.filter((_model, at) => at !== index))
-                // Both stores are keyed by position, so every row after this
-                // one shifts down and would otherwise inherit its neighbour's
-                // state — a different row's capacities popping open, or its
-                // half-typed text appearing in another row's field.
-                setExpanded((current) => {
-                  const next = new Set<number>()
-                  for (const at of current) {
-                    if (at < index) next.add(at)
-                    else if (at > index) next.add(at - 1)
-                  }
-                  return next
-                })
-                setEditing(current => reindexOnRemove(current, index))
+                compactRows(new Set([index]))
               }}
             >
               <IconTrash />
@@ -506,32 +571,61 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
         footer={(
           <>
             <Button variant="outline" onClick={closePicker}>{t('cancel')}</Button>
-            <Button variant="outline" onClick={adoptPicked}>{t('fetchAdopt')}</Button>
+            <Button
+              variant="outline"
+              disabled={emptiesList}
+              title={emptiesList ? t('fetchKeepOne') : undefined}
+              onClick={adoptPicked}
+            >
+              {t('fetchAdopt')}
+            </Button>
           </>
         )}
       >
-        <ul className={styles['candidateList']}>
-          {(candidates ?? []).map(candidate => (
-            <li key={candidate.id} className={styles['candidate']}>
-              <label className={styles['candidateLabel']}>
-                <input
-                  type="checkbox"
-                  checked={picked.has(candidate.id)}
-                  onChange={() => { toggle(candidate.id) }}
-                />
-                {/* The id alone: it is the string adoption writes, and the
-                    capacities the endpoint reported are adopted with it and
-                    editable in the row that appears. Rows the installed
-                    catalog answered wear its tag: those numbers came from the
-                    adapter's own registry, not the endpoint. */}
-                <span className={styles['candidateId']}>{candidate.id}</span>
-                {candidate.source === 'catalog'
-                  ? <span className={styles['candidateSource']}>{t('sourceCatalog')}</span>
-                  : null}
-              </label>
-            </li>
-          ))}
-        </ul>
+        <div className={styles['candidateToolbar']}>
+          <input
+            className={`${styles['input']} ${styles['candidateSearch']}`}
+            type="search"
+            value={candidateQuery}
+            placeholder={t('fetchSearch')}
+            aria-label={t('fetchSearch')}
+            onChange={(event) => { setCandidateQuery(event.target.value) }}
+          />
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={visibleCandidates.length === 0}
+            onClick={toggleVisibleCandidates}
+          >
+            {t(allVisibleCandidatesPicked ? 'fetchDeselectAll' : 'fetchSelectAll')}
+          </Button>
+        </div>
+        {visibleCandidates.length === 0
+          ? <p className={styles['candidateEmpty']} role="status">{t('fetchNoMatches')}</p>
+          : (
+            <ul className={styles['candidateList']}>
+              {visibleCandidates.map(candidate => (
+                <li key={candidate.id} className={styles['candidate']}>
+                  <label className={styles['candidateLabel']}>
+                    <input
+                      type="checkbox"
+                      checked={isPicked(candidate.id)}
+                      onChange={() => { toggle(candidate.id) }}
+                    />
+                    {/* The id alone: it is the string the list stores, and the
+                      capacities the endpoint reported join the row that
+                      appears when the candidate is new. Rows the installed
+                      catalog answered wear its tag: those numbers came from
+                      the adapter's own registry, not the endpoint. */}
+                    <span className={styles['candidateId']}>{candidate.id}</span>
+                    {candidate.source === 'catalog'
+                      ? <span className={styles['candidateSource']}>{t('sourceCatalog')}</span>
+                      : null}
+                  </label>
+                </li>
+              ))}
+            </ul>
+          )}
       </Modal>
     </section>
   )
