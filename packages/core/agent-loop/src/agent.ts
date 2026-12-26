@@ -276,10 +276,10 @@ class ModelLoopDriver implements StepDriver<PromptAssembly> {
     const requestMessages = session.seq === boundaryEventCount
       ? boundaryMessages
       : session.deriveMessages()
-    const requestHeaderSeq = session.events.findLast(event => event.type === 'request/header')?.seq
+    const requestHeaderSeq = session.latestEvent(['request/header'])?.seq
     /* v8 ignore next -- the request/header event is committed above before wire dispatch. */
     if (requestHeaderSeq === undefined) throw new Error('agent request header was not logged before wire dispatch')
-    const requestContextSeq = session.events.findLast(event => event.type === 'request/context')?.seq
+    const requestContextSeq = session.latestEvent(['request/context'])?.seq
     const historyCutSeq = session.eventAt(session.seq - 1)?.seq
     const wireExchangeId = crypto.randomUUID()
     const onWireAttempt = (attempt: LlmWireAttempt): void => {
@@ -301,7 +301,7 @@ class ModelLoopDriver implements StepDriver<PromptAssembly> {
     // model as the last message, derived from the log on every build.
     const request = markAgentLoopRequest(deepFreeze({
       ...header.config,
-      messages: modelRequestMessages(session.events, requestMessages),
+      messages: modelRequestMessages(session, requestMessages),
       ...header.system !== undefined ? { system: header.system } : {},
       ...header.tools !== undefined ? { tools: header.tools } : {},
       sessionId: this.host.session.id,

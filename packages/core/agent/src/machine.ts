@@ -10,7 +10,7 @@ import { assertNever, errorChain, LlmError } from '@deepseek-ai/dsh-llm'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import type { Scope } from '@deepseek-ai/dsh-scope'
 import { ToolCallRecovery } from '@deepseek-ai/dsh-session'
-import type { Session, SessionId, TurnEndReason, UserMessage } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent, SessionId, TurnEndReason, UserMessage } from '@deepseek-ai/dsh-session'
 import { agentEvents } from './dispatch.ts'
 import type { AgentEventDispatch } from './dispatch.ts'
 import { Inbox } from './inbox.ts'
@@ -124,6 +124,8 @@ export class AgentMachine implements Agent {
   private phase: Phase
   private accepting = true
   private activityDone: Promise<void> = Promise.resolve()
+  /** The turn whose `turn/end` is being published, while this machine appends it. */
+  private endingTurn: number | undefined
 
   /** The agent-scoped registration boundary; the lifecycle owner unwinds it after the driver exits. */
   readonly scope: Scope
@@ -148,10 +150,12 @@ export class AgentMachine implements Agent {
       discarded: (message) => { this.dispatch.emit('agent/inbox/discarded', { message }) },
       claimed: (message, turn) => { this.dispatch.emit('agent/inbox/claimed', { message, turn }) },
     })
-    const lastTurn = session.events.findLast(event => event.type === 'turn/start')?.data.turn ?? 0
+    const lastStart = session.latestEvent(['turn/start'])
+    const lastTurn = lastStart?.type === 'turn/start' ? lastStart.data.turn : 0
     this.phase = { kind: 'idle', lastTurn }
     this.scope = createScope(ownerCtx, this)
     this.ctx = this.scope.ctx.extend({ agent: this })
+    this.ctx.on('session/event', (source, event) => { this.settleTurnEnd(source, event) }, { global: true })
     this.host = {
       agent: this,
       id,
@@ -189,6 +193,19 @@ export class AgentMachine implements Agent {
     if (status !== previousStatus) {
       this.dispatch.emit('agent/status', { status })
     }
+  }
+
+  /**
+   * Settle the inbox at the turn ending this machine is publishing and store
+   * its state for that boundary: the session keeps a stored state only while
+   * the boundary's `turn/end` is being published, before the append returns.
+   * @param source - the session whose event was published.
+   * @param event - the published event.
+   */
+  private settleTurnEnd(source: Session, event: SessionEvent): void {
+    if (source !== this.session || event.type !== 'turn/end' || event.data.turn !== this.endingTurn) return
+    this.inbox.settle(event)
+    this.inbox.storeCheckpoint()
   }
 
   /** Stop new work admission before lifecycle teardown begins. */
@@ -468,12 +485,15 @@ export class AgentMachine implements Agent {
       if (cause !== undefined) throw error
       this.throwError(error)
     } finally {
+      this.endingTurn = turn
       try {
         // oxlint-disable-next-line typescript/no-non-null-assertion -- every exit assigns a turn ending
         const ended = this.session.append('turn/end', { turn, reason: turnEnds! })
         this.inbox.settle(ended)
       } catch (error: unknown) {
         this.throwError(error)
+      } finally {
+        this.endingTurn = undefined
       }
     }
     if (!this.inbox.hasPending) return false

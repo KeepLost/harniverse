@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import SessionStore, { SessionId, type Session } from '@deepseek-ai/dsh-session'
+import SessionStore, { SESSION_FORMAT_VERSION, Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionEvent, SessionHistorySummary } from '@deepseek-ai/dsh-session'
 import { createUserMessage, ProviderRequestId } from '@deepseek-ai/dsh-llm'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import InvariantRegistry from '@deepseek-ai/dsh-invariants'
@@ -331,5 +332,105 @@ describe('llm-retry invariants', () => {
     })
     await ctx.plugin(InvariantRegistry)
     await expect(ctx.plugin(RetryInvariant)).resolves.toBeDefined()
+  })
+})
+
+/** Per-type facts about a stored prefix, as the boundary of a window describes it. */
+function summaryOf(prefix: readonly SessionEvent[]): SessionHistorySummary {
+  const countByType: Record<string, number> = {}
+  const lastSeqByType: Record<string, number> = {}
+  for (const event of prefix) {
+    countByType[event.type] = (countByType[event.type] ?? 0) + 1
+    lastSeqByType[event.type] = event.seq
+  }
+  return { countByType, lastSeqByType }
+}
+
+/** The stored log of a turn that scheduled and started one retry, with a chunk the validators never search. */
+const RETRIED_TURN: readonly SessionEvent[] = [
+  { type: 'turn/start', seq: 0, time: 0, data: { turn: 1 } },
+  { type: 'step/start', seq: 1, time: 0, data: { turn: 1, step: 1 } },
+  {
+    type: 'request/header',
+    seq: 2,
+    time: 0,
+    data: { header: { config: { provider: 'mock', model: 'mock' } }, reason: 'initial' },
+  },
+  {
+    type: 'assistant/chunk',
+    seq: 3,
+    time: 0,
+    data: { turn: 1, step: 1, chunk: { type: 'finish', reason: { kind: 'error', failure } } },
+  },
+  { type: 'llm/retry', seq: 4, time: 0, data: { turn: 1, step: 1, ...normal } },
+  { type: 'llm/retry-started', seq: 5, time: 0, data: { retryId: normal.retryId, turn: 1, step: 1, retry: 1 } },
+  { type: 'step/end', seq: 6, time: 0, data: { turn: 1, step: 1 } },
+  { type: 'turn/end', seq: 7, time: 0, data: { turn: 1, reason: { kind: 'error', error: failure } } },
+]
+
+/** Enter, with the invariant registry listening, the window that opens after a stored log. */
+async function windowOver(
+  events: readonly SessionEvent[],
+  seekable: boolean,
+): Promise<{ ctx: Context; session: Session; reads: number[]; ranges: [number, number][] }> {
+  const ctx = await setup()
+  const reads: number[] = []
+  const ranges: [number, number][] = []
+  const id = SessionId('retry-invariant-window')
+  const session = ctx.sessions.prepare(id, {
+    seed: [],
+    meta: { id, version: SESSION_FORMAT_VERSION, createdAt: 1 },
+    seedSource: 'persistence',
+    history: {
+      firstSeq: events.length,
+      eventAt: (seq) => {
+        reads.push(seq)
+        return events[seq]
+      },
+      ...seekable ? {
+        readRange: (fromSeq: number, toSeq: number, visit: (event: SessionEvent) => void) => {
+          ranges.push([fromSeq, toSeq])
+          for (let seq = fromSeq; seq < toSeq; seq += 1) visit(events[seq]!)
+        },
+      } : {},
+    },
+    surface: { nodes: [], replaceGeneration: 0 },
+    boundary: { baseSeq: events.length, summary: summaryOf(events) },
+  })
+  ctx.sessions.enter(session)
+  return { ctx, session, reads, ranges }
+}
+
+describe('llm-retry invariants over a windowed session', () => {
+  it.each([false, true])('validate the stored records by streaming the stored log once (seekable source: %s)', async (seekable) => {
+    const { ctx, session, reads, ranges } = await windowOver(RETRIED_TURN, seekable)
+    const snapshot = vi.spyOn(Session.prototype, 'events', 'get')
+    try {
+      expect(() => { ctx.sessions.announce(session) }).not.toThrow()
+      session.append('turn/start', { turn: 2 })
+      session.append('step/start', { turn: 2, step: 1 })
+      session.append('request/header', { header: { config: { provider: 'mock', model: 'mock' } }, reason: 'resume' })
+      const chain = { ...normal, retryId: RetryId('resumed-retry-chain') }
+      expect(() => { session.append('llm/retry', { turn: 2, step: 1, ...chain }) }).not.toThrow()
+      // A record appended later is checked against the collected history alone.
+      expect(() => { session.append('llm/retry', { turn: 2, step: 1, ...chain }) }).toThrow(/must equal provider policy retry 2/)
+
+      expect(snapshot).not.toHaveBeenCalled()
+      expect(reads).toEqual(seekable ? [] : RETRIED_TURN.map(event => event.seq))
+      expect(ranges).toEqual(seekable ? [[0, RETRIED_TURN.length]] : [])
+    } finally {
+      snapshot.mockRestore()
+    }
+  })
+
+  it('rejects an invalid stored record of a windowed session as it is published', async () => {
+    const { ctx, session, reads } = await windowOver([
+      { type: 'turn/start', seq: 0, time: 0, data: { turn: 1 } },
+      { type: 'turn/end', seq: 1, time: 0, data: { turn: 1, reason: { kind: 'completed' } } },
+      { type: 'llm/retry', seq: 2, time: 0, data: { turn: 1, step: 1, ...normal } },
+    ], false)
+
+    expect(() => { ctx.sessions.announce(session) }).toThrow(/inside an open turn/)
+    expect(reads).toEqual([0, 1, 2])
   })
 })

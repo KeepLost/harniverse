@@ -6,7 +6,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { isAgentLoopRequest, type GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { InvariantFailure, InvariantInstaller } from '@deepseek-ai/dsh-invariants'
-import { foldRequestHeader } from '@deepseek-ai/dsh-session'
 import { modelRequestMessages } from './reasoning-drop.ts'
 
 const PACKAGE_NAME = '@deepseek-ai/dsh-agent-loop'
@@ -29,15 +28,14 @@ const install: InvariantInstaller = Object.assign((ctx: Context, fail: Invariant
       fail('a loop-built request must carry a frozen messages array')
     }
 
-    const events = session.events
-    if (!events.some(event => event.type === 'step/start')) {
+    if (session.latestEvent(['step/start']) === undefined) {
       return fail('a loop-built request with no step/start in its session log')
     }
-    const header = foldRequestHeader(events)
+    const header = session.requestHeader()
     if (header === undefined) {
       return fail('a loop-built request with no request/header event in its session log')
     }
-    const expected = modelRequestMessages(events, session.deriveMessages())
+    const expected = modelRequestMessages(session, session.deriveMessages())
     if (JSON.stringify(options.messages) !== JSON.stringify(expected)) {
       fail(`llm request for session "${String(session.id)}" diverges from the dispatch-time durable derivation (log-reconstruction desync)`)
     }

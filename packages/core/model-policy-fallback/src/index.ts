@@ -5,9 +5,8 @@ import z from '@deepseek-ai/schemastery'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import type { LlmCallConfig, LlmFailure, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { RequestErrorAction } from '@deepseek-ai/dsh-agent'
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import { effectiveModelTarget } from '@deepseek-ai/dsh-model-policy'
-import type { ModelSelection } from '@deepseek-ai/dsh-model-policy/types'
+import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
+import type { ModelSelection, ModelTarget } from '@deepseek-ai/dsh-model-policy/types'
 import type {} from '@deepseek-ai/dsh-model-policy'
 
 export const name = 'model-policy-fallback'
@@ -18,10 +17,27 @@ export type Config = Readonly<Record<string, never>>
 /** Runtime schema for the empty executor configuration. */
 export const Config = z.object({}) as unknown as z<Config>
 
+/**
+ * The events recorded inside the step a request error belongs to: those after
+ * the latest `step/start`, which the step's own fallback records follow.
+ * @param session - session holding the step.
+ * @returns the step's events in log order, or the whole window when the session holds no step.
+ */
+function stepEvents(session: Session): readonly SessionEvent[] {
+  const stepStart = session.latestEvent(['step/start'])
+  return session.eventsFrom(stepStart === undefined ? session.firstResidentSeq : Math.max(stepStart.seq + 1, session.firstResidentSeq))
+}
+
 /** Return the latest fallback transition for one request step. */
-function latestFallback(events: readonly SessionEvent[], turn: number, step: number): Extract<SessionEvent, { type: 'model/fallback' }> | undefined {
-  return events.findLast((event): event is Extract<SessionEvent, { type: 'model/fallback' }> =>
+function latestFallback(session: Session, turn: number, step: number): Extract<SessionEvent, { type: 'model/fallback' }> | undefined {
+  return stepEvents(session).findLast((event): event is Extract<SessionEvent, { type: 'model/fallback' }> =>
     event.type === 'model/fallback' && event.data.turn === turn && event.data.step === step)
+}
+
+/** Return the latest logical target a session logged, or undefined before its first `model/target` event. */
+function latestTarget(session: Session): ModelTarget | undefined {
+  const event = session.latestEvent(['model/target'])
+  return event?.type === 'model/target' ? event.data : undefined
 }
 
 function sameModel(a: ModelSelection, b: { provider: string; model: string }): boolean {
@@ -79,7 +95,7 @@ export function apply(ctx: Context, _config: Config = {}): void {
   ): Promise<LlmCallConfig> => {
     const config = await next()
     if (lifetime.signal.aborted) return config
-    const fallback = latestFallback(payload.agent.session.events, payload.turn, payload.step)
+    const fallback = latestFallback(payload.agent.session, payload.turn, payload.step)
     return fallback === undefined ? config : replaceModel(config, fallback.data.to)
   })
 
@@ -91,11 +107,11 @@ export function apply(ctx: Context, _config: Config = {}): void {
     if (downstream?.kind === 'retry' || lifetime.signal.aborted || payload.signal.aborted || isCancellation(payload.failure)) {
       return downstream
     }
-    const target = effectiveModelTarget(payload.agent.session.events)
+    const target = latestTarget(payload.agent.session)
     if (target === undefined || target.kind !== 'route') return downstream
     const targets = policy.targetsFor(payload.agent.session, target)
     if (targets.length < 2) return downstream
-    const prior = latestFallback(payload.agent.session.events, payload.turn, payload.step)
+    const prior = latestFallback(payload.agent.session, payload.turn, payload.step)
     const current: ModelSelection = {
       provider: payload.provider,
       model: payload.model ?? (targets[0] as ModelSelection).model,

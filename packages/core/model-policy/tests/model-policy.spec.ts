@@ -53,6 +53,16 @@ async function boot(): Promise<{ ctx: Context; policy: ModelPolicyService }> {
 }
 
 describe('ModelPolicyService', () => {
+  it('leaves the array folds empty before the first snapshot or target', async () => {
+    const { ctx } = await boot()
+    const session = ctx.sessions.create()
+    session.append('turn/start', { turn: 1 })
+
+    expect(effectiveModelProfile([])).toBeUndefined()
+    expect(effectiveModelTarget(session.events)).toBeUndefined()
+    await ctx.fiber.dispose()
+  })
+
   it('pins legacy sessions as unrestricted and preserves the snapshot', async () => {
     const { ctx, policy } = await boot()
     const session = ctx.sessions.create()
