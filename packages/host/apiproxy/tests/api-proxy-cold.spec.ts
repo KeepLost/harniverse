@@ -546,9 +546,9 @@ describe('subagent ownership fence', () => {
     if (!create.result.ok) expect(create.result.error.code).toBe('agent-busy')
     expect(resume).not.toHaveBeenCalled()
     expect(ctx.agents.get(sessionId)).toBeUndefined()
-    // History and create read the log; prompt is fenced from the stored header
-    // alone, so refusing a child no longer loads its events.
-    expect(inspect).toHaveBeenCalledTimes(2)
+    // History reads the log; prompt and create are fenced from the stored
+    // header alone, so refusing a child no longer loads its events.
+    expect(inspect).toHaveBeenCalledTimes(1)
   })
 
   it('no longer treats a descriptor-only cold child without origin as subagent-owned', async () => {

@@ -180,16 +180,21 @@ export function collectSessionTitleMessages(
   const messages: SessionTitleUserMessage[] = []
   for (const event of events) {
     if (throughSeq !== undefined && event.seq > throughSeq) break
-    if (event.type !== 'user/message' || event.data.source.kind !== 'user') continue
-    const content = event.data.content
-    const text = content
-      .filter((block): block is Extract<(typeof content)[number], { type: 'text' }> => block.type === 'text')
-      .map(block => block.text)
-      .join('\n')
-    if (normalizeSessionTitle(text, Number.MAX_SAFE_INTEGER).length === 0) continue
-    messages.push({ seq: event.seq, text })
+    appendSessionTitleMessage(event, messages)
   }
   return messages
+}
+
+/** Append `event` to `messages` when it is an eligible human text message. */
+function appendSessionTitleMessage(event: SessionEvent, messages: SessionTitleUserMessage[]): void {
+  if (event.type !== 'user/message' || event.data.source.kind !== 'user') return
+  const content = event.data.content
+  const text = content
+    .filter((block): block is Extract<(typeof content)[number], { type: 'text' }> => block.type === 'text')
+    .map(block => block.text)
+    .join('\n')
+  if (normalizeSessionTitle(text, Number.MAX_SAFE_INTEGER).length === 0) return
+  messages.push({ seq: event.seq, text })
 }
 
 /**
@@ -223,6 +228,37 @@ function copySessionTitleSource(source: SessionTitleSource): SessionTitleSource 
     /* v8 ignore next -- closed-union exhaustiveness guard */
     default: return assertNever(source, 'SessionTitleSource')
   }
+}
+
+/** Checkpoint key of the state the title service stores at a completed turn. */
+const CHECKPOINT_KEY = 'session-title'
+
+/** Whether one value is an event sequence strictly between `after` and `before`. */
+function isSeqBetween(value: unknown, after: number, before: number): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > after && value < before
+}
+
+/**
+ * The eligible human messages a restored boundary state carries, or `undefined` when it carries none this service can
+ * trust: every message must be a `{ seq, text }` record strictly before the session's resident window.
+ * @param state - value a windowed session restored under the service's checkpoint key.
+ * @param firstSeq - first sequence of the session's resident window.
+ * @returns detached messages in ascending seq order, or `undefined`.
+ */
+function restoredTitleMessages(state: unknown, firstSeq: number): SessionTitleUserMessage[] | undefined {
+  if (state === null || typeof state !== 'object') return undefined
+  const { messages } = state as { messages?: unknown }
+  if (!Array.isArray(messages)) return undefined
+  let previous = -1
+  const restored: SessionTitleUserMessage[] = []
+  for (const entry of messages) {
+    if (entry === null || typeof entry !== 'object') return undefined
+    const { seq, text } = entry as { seq?: unknown; text?: unknown }
+    if (!isSeqBetween(seq, previous, firstSeq) || typeof text !== 'string') return undefined
+    restored.push({ seq, text })
+    previous = seq
+  }
+  return restored
 }
 
 /** Service-owned resolved limits. */
@@ -316,6 +352,8 @@ export class SessionTitleService extends Service {
   private readonly work = new Map<Session, SessionTitleWorkState>()
   private readonly lifetime = new AbortController()
   private readonly inFlight = new Set<Promise<unknown>>()
+  /** Eligible human messages before each windowed session's resident window, resolved once per session. */
+  private readonly storedMessages = new WeakMap<Session, readonly SessionTitleUserMessage[]>()
 
   constructor(ctx: Context, config: Config) {
     super(ctx, 'sessionTitle')
@@ -368,6 +406,9 @@ export class SessionTitleService extends Service {
         case 'request/header':
           this.onRequestHeader(session, event)
           break
+        case 'turn/end':
+          this.onTurnEnd(session)
+          break
         default:
           break
       }
@@ -390,7 +431,8 @@ export class SessionTitleService extends Service {
    * @returns latest title snapshot, or `undefined` before eligible input.
    */
   get(session: Session): SessionTitleSnapshot | undefined {
-    return foldSessionTitle(session.events)
+    const latest = session.latestEvent(['session/title'])
+    return latest === undefined ? undefined : foldSessionTitle([latest])
   }
 
   /**
@@ -440,7 +482,7 @@ export class SessionTitleService extends Service {
       throw new Error(`session "${session.id}" is not live in this store`)
     }
     const registration = this.registration
-    const messages = collectSessionTitleMessages(session.events)
+    const messages = this.messagesThrough(session)
     const latest = messages.at(-1)
     if (registration === undefined || registration.closing || latest === undefined) {
       // Explicit refresh is the unpin even without a provider: a standing
@@ -512,7 +554,7 @@ export class SessionTitleService extends Service {
     if (this.get(session)?.source.kind === 'user') return
     const registration = this.registration
     if (registration !== undefined && !registration.closing) {
-      const messages = collectSessionTitleMessages(session.events, event.seq)
+      const messages = this.messagesThrough(session, event.seq)
       const shouldSchedule = registration.provider.automatic === 'all-prompts'
         || (session.header.parentSession === undefined && messages.length === 1 && this.get(session) === undefined)
       if (shouldSchedule) {
@@ -551,13 +593,52 @@ export class SessionTitleService extends Service {
     const state = session === undefined ? undefined : this.work.get(session)
     const pending = state?.pending
     if (session === undefined || state === undefined || pending === undefined) return
-    const boundary = session.events.findLast(event => event.type === 'step/start' || event.type === 'step/end')
+    const boundary = session.latestEvent(['step/start', 'step/end'])
     const route = session.requestHeader()?.config
     if (boundary?.type !== 'step/start'
       || boundary.seq <= pending.throughSeq
       || route?.provider !== options.provider
       || route.model !== options.model) return
     this.startPending(session, state, pending, { provider: options.provider, model: options.model })
+  }
+
+  /** Store the eligible human messages before a completed turn as the state a windowed restore resumes from. */
+  private onTurnEnd(session: Session): void {
+    session.setCheckpointState(CHECKPOINT_KEY, { messages: this.messagesThrough(session) })
+  }
+
+  /**
+   * Every eligible human message of `session` through `throughSeq`, or through its end when omitted. A windowed
+   * session contributes the messages it keeps in storage from the service's checkpoint state, and the resident
+   * events fold forward from the window.
+   */
+  private messagesThrough(session: Session, throughSeq?: number): SessionTitleUserMessage[] {
+    const through = throughSeq ?? session.seq - 1
+    const messages = this.storedMessagesOf(session).filter(message => message.seq <= through)
+    session.readEvents(session.firstResidentSeq, through + 1, (event) => {
+      appendSessionTitleMessage(event, messages)
+    })
+    return messages
+  }
+
+  /**
+   * The eligible human messages a windowed session keeps before its resident window: the checkpoint state its
+   * restored boundary carries, or else one fold of the stored prefix. A session that keeps its whole log has none.
+   */
+  private storedMessagesOf(session: Session): readonly SessionTitleUserMessage[] {
+    const firstSeq = session.firstResidentSeq
+    if (firstSeq === 0) return []
+    const cached = this.storedMessages.get(session)
+    if (cached !== undefined) return cached
+    const restored = restoredTitleMessages(session.checkpointState(CHECKPOINT_KEY), firstSeq)
+    const messages: SessionTitleUserMessage[] = restored ?? []
+    if (restored === undefined) {
+      session.readEvents(0, firstSeq, (event) => {
+        appendSessionTitleMessage(event, messages)
+      })
+    }
+    this.storedMessages.set(session, messages)
+    return messages
   }
 
   /** Consume one pending revision and schedule its non-blocking provider call. */
@@ -603,7 +684,7 @@ export class SessionTitleService extends Service {
       this.assertCurrent(session, work)
       await this.ensureFallback(session)
       this.assertCurrent(session, work)
-      const messages = collectSessionTitleMessages(session.events, work.throughSeq)
+      const messages = this.messagesThrough(session, work.throughSeq)
       const result = await work.registration.provider.generate({
         session,
         messages,
@@ -805,7 +886,7 @@ export class SessionTitleService extends Service {
     this.assertServiceActive()
     const current = this.get(session)
     if (current !== undefined) return current
-    const [first] = collectSessionTitleMessages(session.events)
+    const [first] = this.messagesThrough(session)
     if (first === undefined) return undefined
     const title = fallbackSessionTitle(
       first.text,

@@ -101,9 +101,9 @@ export interface SubagentsApi {
   ): Promise<RpcResponse<{ profiles: SubagentProfileSnapshot[] }>>
 
   /**
-   * Reads one healthy catalog child's transcript — the in-memory snapshot of
-   * a live child, the persisted log of a cold one — with ordinary
-   * message-aligned pagination and render intents, without Agent activation.
+   * Reads one healthy catalog child's transcript — a live child's own log,
+   * a cold child's persisted log — with ordinary message-aligned pagination
+   * and render intents, without Agent activation.
    */
   history(
     request: RpcRequest<SubagentAddress & { beforeSeq?: number; maxMessages?: number }>,

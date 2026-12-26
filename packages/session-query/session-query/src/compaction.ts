@@ -1,6 +1,6 @@
 /** Compaction-round facts derived from a session's raw event log. */
 
-import type { SessionEvent, SurfaceEventType } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-compaction'
 import type { SessionCompactionRound } from './types.ts'
 
@@ -39,15 +39,36 @@ function summaryText(event: SessionEvent<'compaction/summary'>): string {
  * @returns one record per `compaction/summary` event, in ascending seq order.
  */
 export function readSessionCompactionRounds(events: readonly SessionEvent[]): SessionCompactionRound[] {
+  return foldCompactionRounds((visit) => {
+    for (const event of events) visit(event)
+  })
+}
+
+/**
+ * Read every compaction round one live session's log records, oldest first,
+ * folding the log as it streams so the part a resumed session keeps in storage
+ * is never materialised. Rounds commit as in {@link readSessionCompactionRounds}.
+ * @param session - live session whose rounds are read.
+ * @returns one record per `compaction/summary` event, in ascending seq order.
+ */
+export function readLiveSessionCompactionRounds(session: Session): SessionCompactionRound[] {
+  return foldCompactionRounds((visit) => {
+    session.readEvents(0, session.seq, visit)
+  })
+}
+
+/** Fold a contiguous log's summaries and the checkpoints that commit them into rounds. */
+function foldCompactionRounds(stream: (visit: (event: SessionEvent) => void) => void): SessionCompactionRound[] {
   const summaries = new Map<number, SessionEvent<'compaction/summary'>>()
-  for (const event of events) {
-    if (isCompactionSummaryType(event.type)) summaries.set(event.seq, event as SessionEvent<'compaction/summary'>)
-  }
   const checkpoints = new Set<number>()
-  for (const seq of summaries.keys()) {
-    const next: SessionEvent<SurfaceEventType> | undefined = events[seq + 1] as SessionEvent<SurfaceEventType> | undefined
-    if (next?.type === 'user/message' && next.sourceEventSeqs?.[1] === seq) checkpoints.add(seq)
-  }
+  let summarySeq: number | undefined
+  stream((event) => {
+    if (summarySeq !== undefined && event.type === 'user/message' && event.sourceEventSeqs?.[1] === summarySeq) {
+      checkpoints.add(summarySeq)
+    }
+    summarySeq = isCompactionSummaryType(event.type) ? event.seq : undefined
+    if (summarySeq !== undefined) summaries.set(event.seq, event as SessionEvent<'compaction/summary'>)
+  })
   return [...summaries].map(([seq, event]) => {
     const checkpointSeq = checkpoints.has(seq) ? seq + 1 : undefined
     return {

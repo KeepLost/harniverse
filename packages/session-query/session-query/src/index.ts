@@ -5,7 +5,7 @@
  */
 
 import { Context, Service } from '@deepseek-ai/cordis'
-import { deriveEventMessage, Session, snapshotSessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
+import { deriveEventMessage, Session, snapshotSessionEvent, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
 import { foldSessionTitle } from '@deepseek-ai/dsh-session-title'
 import type { SessionTitleSnapshot } from '@deepseek-ai/dsh-session-title'
 import type {
@@ -42,8 +42,16 @@ import {
   SessionQueryError,
   type Config,
 } from './config.ts'
-import { readSessionCompactionRounds } from './compaction.ts'
-import { SessionCorpus } from './corpus.ts'
+import { readLiveSessionCompactionRounds, readSessionCompactionRounds } from './compaction.ts'
+import {
+  SessionCorpus,
+  logicalCompleteEvents,
+  logicalEventCount,
+  logicalLastSeq,
+  logicalLatestEvent,
+  visitLogicalEvents,
+} from './corpus.ts'
+import type { LogicalSession } from './corpus.ts'
 import { buildSessionEventSearchDocuments } from './documents.ts'
 import {
   filterSessionEventDocuments,
@@ -241,7 +249,7 @@ export abstract class SessionQueryEngine extends Service {
       header: structuredClone(observed.header),
       loaded: session !== undefined,
       running: session !== undefined && agent?.session === session && agent.status === 'running',
-      lastSeq: observed.events.at(-1)?.seq ?? null,
+      lastSeq: logicalLastSeq(observed),
     }
   }
 
@@ -253,11 +261,9 @@ export abstract class SessionQueryEngine extends Service {
    */
   async readSession(sessionId: SessionId): Promise<SessionLogSnapshot> {
     const loaded = await this._corpus.load(sessionId)
-    Session.create(sessionId, loaded.events, loaded.header)
-    return {
-      session: structuredClone(loaded.header),
-      events: loaded.events.map(snapshotSessionEvent),
-    }
+    const events = detachedEvents(loaded, 0, logicalEventCount(loaded))
+    Session.create(sessionId, events, loaded.header)
+    return { session: structuredClone(loaded.header), events }
   }
 
   /**
@@ -316,7 +322,8 @@ export abstract class SessionQueryEngine extends Service {
     signal?: AbortSignal,
   ): Promise<SessionTitleObservationResult[]> {
     return this._corpus.projectMany(sessionIds, (source): SessionTitleObservation => {
-      const title = foldSessionTitle(source.events)
+      const latest = logicalLatestEvent(source, ['session/title'])
+      const title = latest === undefined ? undefined : foldSessionTitle([latest])
       return {
         session: structuredClone(source.header),
         ...title === undefined ? {} : { title },
@@ -331,7 +338,7 @@ export abstract class SessionQueryEngine extends Service {
    */
   async listEvents(sessionId: SessionId): Promise<SessionEventRecord[]> {
     const loaded = await this._corpus.load(sessionId)
-    return tracing.eventRecords(sessionId, loaded.events)
+    return tracing.eventRecords(sessionId, logicalCompleteEvents(loaded))
   }
 
   /**
@@ -360,7 +367,7 @@ export abstract class SessionQueryEngine extends Service {
     filters: readonly SessionEventResultFilter[],
   ): Promise<SessionEventSearchDocument[]> {
     const loaded = await this._corpus.load(sessionId)
-    const documents = buildSessionEventSearchDocuments(sessionId, loaded.events)
+    const documents = buildSessionEventSearchDocuments(sessionId, logicalCompleteEvents(loaded))
     return filterSessionEventDocuments(documents, filters)
   }
 
@@ -375,8 +382,10 @@ export abstract class SessionQueryEngine extends Service {
     const loaded = await this._corpus.load(sessionId, signal)
     return {
       session: structuredClone(loaded.header),
-      capturedThroughSeq: loaded.events.at(-1)?.seq ?? null,
-      events: tracing.currentSurfaceEvents(sessionId, loaded.events),
+      capturedThroughSeq: logicalLastSeq(loaded),
+      events: loaded.kind === 'live'
+        ? tracing.liveSurfaceEvents(loaded.session)
+        : tracing.currentSurfaceEvents(sessionId, loaded.events),
     }
   }
 
@@ -432,11 +441,11 @@ export abstract class SessionQueryEngine extends Service {
     }
     const loaded = await this._corpus.load(sessionId, signal)
     signal?.throwIfAborted()
-    const start = Math.max(0, loaded.events.length - limit)
+    const start = Math.max(0, logicalEventCount(loaded) - limit)
     return {
       session: structuredClone(loaded.header),
-      capturedThroughSeq: loaded.events.at(-1)?.seq ?? null,
-      events: loaded.events.slice(start).map(snapshotSessionEvent),
+      capturedThroughSeq: logicalLastSeq(loaded),
+      events: detachedEvents(loaded, start, logicalEventCount(loaded)),
       truncated: start > 0,
     }
   }
@@ -466,7 +475,7 @@ export abstract class SessionQueryEngine extends Service {
     signal?.throwIfAborted()
     return {
       session: structuredClone(loaded.header),
-      ...tracing.traceEvent(request.sessionId, loaded.events, request.seq),
+      ...tracing.traceEvent(request.sessionId, logicalCompleteEvents(loaded), request.seq),
     }
   }
 
@@ -479,7 +488,9 @@ export abstract class SessionQueryEngine extends Service {
   async readCompactionRounds(sessionId: SessionId, signal?: AbortSignal): Promise<SessionCompactionRound[]> {
     const loaded = await this._corpus.load(sessionId, signal)
     signal?.throwIfAborted()
-    return readSessionCompactionRounds(loaded.events)
+    return loaded.kind === 'live'
+      ? readLiveSessionCompactionRounds(loaded.session)
+      : readSessionCompactionRounds(loaded.events)
   }
 
   /**
@@ -505,7 +516,7 @@ export abstract class SessionQueryEngine extends Service {
   ): Promise<SessionEventWindow> {
     const loaded = await this._corpus.load(sessionId, signal)
     signal?.throwIfAborted()
-    const target = loaded.events[seq]
+    const target = eventOf(loaded, seq)
     if (target === undefined || target.seq !== seq) {
       throw new SessionQueryError(
         `session "${sessionId}" has no event at seq ${seq}`,
@@ -513,12 +524,12 @@ export abstract class SessionQueryEngine extends Service {
       )
     }
     const startSeq = Math.max(0, seq - before)
-    const endSeq = Math.min(loaded.events.length - 1, seq + after)
+    const endSeq = Math.min(logicalEventCount(loaded) - 1, seq + after)
     const targetSnapshot = snapshotSessionEvent(target)
-    const events = loaded.events.slice(startSeq, endSeq + 1)
-      .map(event => event === target
-        ? targetSnapshot
-        : snapshotSessionEvent(event))
+    const events: SessionEvent[] = []
+    visitLogicalEvents(loaded, startSeq, endSeq + 1, (event) => {
+      events.push(event.seq === seq ? targetSnapshot : snapshotSessionEvent(event))
+    })
     return {
       session: structuredClone(loaded.header),
       target: targetSnapshot,
@@ -538,6 +549,28 @@ export abstract class SessionQueryEngine extends Service {
     }
     return value
   }
+}
+
+/** The event of one source at an absolute sequence. */
+function eventOf(source: LogicalSession, seq: number): SessionEvent | undefined {
+  return source.kind === 'live' ? source.session.eventAt(seq) : source.events[seq]
+}
+
+/**
+ * Detached copies of a source's events of `[fromSeq, toSeq)`. A live session
+ * clones each event as its log streams, so a whole-log read never holds a
+ * second copy of the log.
+ * @param source - source that owns the events.
+ * @param fromSeq - first absolute sequence to clone.
+ * @param toSeq - exclusive end.
+ * @returns cloned events in seq order.
+ */
+function detachedEvents(source: LogicalSession, fromSeq: number, toSeq: number): SessionEvent[] {
+  const events: SessionEvent[] = []
+  visitLogicalEvents(source, fromSeq, toSeq, (event) => {
+    events.push(snapshotSessionEvent(event))
+  })
+  return events
 }
 
 function usageUnavailable(): SessionQueryError {

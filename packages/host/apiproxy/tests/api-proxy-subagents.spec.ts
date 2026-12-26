@@ -71,8 +71,14 @@ function bench(options: {
   const childEvents = [
     { type: 'user/message', seq: 0, time: 1, data: { content: [{ type: 'text', text: 'work' }], source: { kind: 'user' } } },
   ] as unknown as SessionEvent[]
+  // A non-windowed live child: everything the gateway reads is resident.
   const liveChildSession = {
     id: CHILD, header: childHeader, events: childEvents, seq: childEvents.length,
+    firstResidentSeq: 0,
+    eventsFrom: (fromSeq: number) => childEvents.slice(fromSeq),
+    readEvents: (fromSeq: number, toSeq: number, visit: (event: SessionEvent) => void) => {
+      for (let seq = fromSeq; seq < toSeq; seq += 1) visit(childEvents[seq] as SessionEvent)
+    },
   } as unknown as Session
   const inspect = vi.fn(() => Promise.resolve({ meta: childHeader, events: childEvents }))
   const liveBlock = { values: {}, asOfSeq: 3 }

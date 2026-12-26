@@ -183,7 +183,7 @@ async function executeOneSessionContentSearch(
   const query = args.query === undefined ? undefined : toolInput.normalizeQuery(args.query)
   const range = toolInput.sequenceRange(args.event_seq_from, args.event_seq_to)
   if (sessionId === caller.id) {
-    const stepStart = caller.events.findLast(event => event.type === 'step/start')
+    const stepStart = caller.stepStart
     if (stepStart === undefined) {
       throw new HarnessError(
         'current-session search requires an active step boundary',

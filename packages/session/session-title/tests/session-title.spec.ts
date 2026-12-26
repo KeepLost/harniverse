@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
 import SessionTitleService, {
   SessionTitleProviderId,
+  collectSessionTitleMessages,
   fallbackSessionTitle,
   foldSessionTitle,
   normalizeSessionTitle,
@@ -174,5 +175,29 @@ describe('SessionTitleService', () => {
     })
 
     expect(foldSessionTitle(seed.events)).not.toHaveProperty('usage')
+  })
+
+  it('collects eligible human text through a boundary and folds no title before one is logged', () => {
+    const seed = Session.create(SessionId('source'))
+    seed.append('turn/start', { turn: 1 })
+    const first = seed.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'first prompt' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    seed.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'plugin text' }],
+      source: { kind: 'plugin', plugin: 'seed' },
+    }), { surfaceOp: 'append' })
+    const second = seed.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: ' \n\t ' }, { type: 'text', text: 'second prompt' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+
+    expect(collectSessionTitleMessages(seed.events, second.seq - 1)).toEqual([{ seq: first.seq, text: 'first prompt' }])
+    expect(collectSessionTitleMessages(seed.events)).toEqual([
+      { seq: first.seq, text: 'first prompt' },
+      { seq: second.seq, text: ' \n\t \nsecond prompt' },
+    ])
+    expect(foldSessionTitle(seed.events)).toBeUndefined()
   })
 })
