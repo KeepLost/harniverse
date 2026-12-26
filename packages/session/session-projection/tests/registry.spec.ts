@@ -7,14 +7,16 @@
  * validation, and effect-tied removal of registrations and change listeners
  * (HMR safety). Host-only units: read through their face, folded and
  * checkpointed like any unit, absent from snapshots, summary rows, the change
- * feed and restored client values.
+ * feed and restored client values. Windowed sessions: a hydrated or driven
+ * cell reads nothing before the window, and a lazy fold streams the stored
+ * prefix once into the same state a complete log folds.
  */
 
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
 import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import type { SessionEvent, SessionHistorySource } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import type { HostProjection, HostProjectionDefinition, ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 
@@ -642,5 +644,164 @@ describe('SessionProjectionRegistry host-only units', () => {
     expect(host?.stateOf(session)).toBe(1)
     await fiber.dispose()
     expect(() => host?.stateOf(session)).toThrow('no longer registered')
+  })
+})
+
+describe('SessionProjectionRegistry windowed sessions', () => {
+  /** First sequence after the completed turn of {@link sourceLog}. */
+  const BASE_SEQ = 4
+
+  /** A log whose first turn completed at seq 3; a window may open at {@link BASE_SEQ}. */
+  function sourceLog(): Session {
+    const source = Session.create(SessionId('window-source'))
+    source.append('turn/start', { turn: 1 })
+    mark(source, ['a'])
+    mark(source, ['b'])
+    source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    source.append('turn/start', { turn: 2 })
+    return source
+  }
+
+  /** Stored-prefix resolver over `source`: ranges stream from the log and a one-by-one read throws. */
+  function streamingResolver(source: Session, ranges: [number, number][]): SessionHistorySource {
+    return {
+      firstSeq: BASE_SEQ,
+      eventAt: () => {
+        throw new Error('stored prefix read one event at a time')
+      },
+      readRange: (from, to, visit) => {
+        ranges.push([from, to])
+        for (let seq = from; seq < to; seq += 1) visit(source.eventAt(seq)!)
+      },
+    }
+  }
+
+  /** Restore options for the window of `source` under the live id `id`. */
+  function windowOptions(id: string, source: Session, history: SessionHistorySource) {
+    return {
+      seed: structuredClone(source.events.slice(BASE_SEQ)),
+      meta: { ...structuredClone(source.header), id: SessionId(id) },
+      seedSource: 'persistence' as const,
+      history,
+      surface: { nodes: [...source.surface.nodes], replaceGeneration: source.surface.replaceGeneration },
+    }
+  }
+
+  /** Publish the window of `source` as live session `id`. */
+  function publishWindow(ctx: Context, id: string, source: Session, history: SessionHistorySource): Session {
+    const session = ctx.sessions.prepare(SessionId(id), windowOptions(id, source, history))
+    ctx.sessions.enter(session)
+    ctx.sessions.announce(session)
+    return session
+  }
+
+  /** Values of a window restored after the two marks and its first completed turn. */
+  const WINDOW_VALUES = { 'test/marks': { marks: ['b'] }, 'test/count': BASE_SEQ + 2 }
+
+  /** Checkpoint rows of {@link WINDOW_VALUES} at the end of the restored window. */
+  const WINDOW_ROWS = {
+    'test/marks': { ver: 1, seq: BASE_SEQ + 1, val: { marks: ['b'] } },
+    'test/count': { ver: 1, seq: BASE_SEQ + 1, val: BASE_SEQ + 2 },
+  }
+
+  it('serves a hydrated windowed session and its live drive without reading the stored prefix', async () => {
+    const { ctx } = await harness()
+    ctx.sessionProjections.register(marksUnit())
+    ctx.sessionProjections.register(countUnit())
+    const source = sourceLog()
+    const ranges: [number, number][] = []
+    const session = publishWindow(ctx, 'hydrated-window', source, streamingResolver(source, ranges))
+    const snapshot = ctx.sessionProjections.hydrate(
+      session,
+      {
+        'test/marks': { ver: 1, seq: BASE_SEQ - 1, val: { marks: ['b'] } },
+        'test/count': { ver: 1, seq: BASE_SEQ - 1, val: BASE_SEQ },
+      },
+      session.eventsFrom(BASE_SEQ),
+      BASE_SEQ,
+    )
+    expect(snapshot).toEqual({ asOfSeq: BASE_SEQ + 1, values: WINDOW_VALUES })
+    const live = mark(session, ['live'])
+    expect(ctx.sessionProjections.snapshot(session)).toEqual({
+      asOfSeq: live.seq,
+      values: { 'test/marks': { marks: ['live'] }, 'test/count': BASE_SEQ + 3 },
+    })
+    expect(ctx.sessionProjections.checkpoint(session)).toEqual({
+      'test/marks': { ver: 1, seq: live.seq, val: { marks: ['live'] } },
+      'test/count': { ver: 1, seq: live.seq, val: BASE_SEQ + 3 },
+    })
+    expect(ranges).toEqual([])
+    expect(session.historicalReadCount).toBe(0)
+  })
+
+  it('builds the cells a windowed session lacks by streaming the stored prefix once', async () => {
+    const { ctx } = await harness()
+    ctx.sessionProjections.register(marksUnit())
+    ctx.sessionProjections.register(countUnit())
+    const source = sourceLog()
+    const ranges: [number, number][] = []
+    const session = publishWindow(ctx, 'lazy-window', source, streamingResolver(source, ranges))
+    // The window holds `turn/start` and its end-of-seed marker: both units streamed exactly the stored prefix, together.
+    expect(ctx.sessionProjections.snapshot(session)).toEqual({ asOfSeq: BASE_SEQ + 1, values: WINDOW_VALUES })
+    expect(ranges).toEqual([[0, BASE_SEQ]])
+    expect(session.historicalReadCount).toBe(BASE_SEQ)
+    expect(ctx.sessionProjections.checkpoint(session)).toEqual(WINDOW_ROWS)
+    // A second read and a later driven event reuse the cells: nothing streams again.
+    const live = mark(session, ['lazy'])
+    expect(ctx.sessionProjections.snapshot(session)).toEqual({
+      asOfSeq: live.seq,
+      values: { 'test/marks': { marks: ['lazy'] }, 'test/count': BASE_SEQ + 3 },
+    })
+    expect(ranges).toEqual([[0, BASE_SEQ]])
+  })
+
+  it('folds the same state over a windowed session as over the complete log', async () => {
+    const { ctx } = await harness()
+    ctx.sessionProjections.register(marksUnit())
+    ctx.sessionProjections.register(countUnit())
+    // The source holds the six events the restored window holds once it marks its own seed end.
+    const source = sourceLog()
+    source.append('session/end-seed', {})
+    const ranges: [number, number][] = []
+    const session = ctx.sessions.prepare(SessionId('same-window'), windowOptions('same-window', source, streamingResolver(source, ranges)))
+    expect(session.historicalReadCount).toBe(0)
+    expect(ctx.sessionProjections.snapshot(session).values).toEqual(ctx.sessionProjections.snapshot(source).values)
+    expect(ctx.sessionProjections.checkpoint(session)).toEqual(WINDOW_ROWS)
+    expect(ranges).toEqual([[0, BASE_SEQ]])
+  })
+
+  it('folds history before a late-built cell by streaming the stored prefix once for every unit', async () => {
+    const { ctx } = await harness()
+    const source = sourceLog()
+    const ranges: [number, number][] = []
+    const session = publishWindow(ctx, 'late-window', source, streamingResolver(source, ranges))
+    // Registered after the session went live: the first committed event builds both cells.
+    ctx.sessionProjections.register(marksUnit())
+    ctx.sessionProjections.register(countUnit())
+    const live = mark(session, ['late'])
+    expect(ctx.sessionProjections.snapshot(session)).toEqual({
+      asOfSeq: live.seq,
+      values: { 'test/marks': { marks: ['late'] }, 'test/count': BASE_SEQ + 3 },
+    })
+    expect(ranges).toEqual([[0, BASE_SEQ]])
+    expect(session.historicalReadCount).toBe(BASE_SEQ)
+  })
+
+  it('catches a host-only unit up over appended events without reading the stored prefix again', async () => {
+    const { ctx } = await harness()
+    const host = ctx.sessionProjections.registerHost(hostCountUnit())
+    const source = sourceLog()
+    const ranges: [number, number][] = []
+    // Unpublished: no drive observes its appends, so every read folds forward from the cell.
+    const session = ctx.sessions.prepare(SessionId('catch-up-window'), windowOptions('catch-up-window', source, streamingResolver(source, ranges)))
+    expect(host.stateOf(session)).toBe(2)
+    expect(ranges).toEqual([[0, BASE_SEQ]])
+    mark(session, ['c'])
+    session.append('turn/start', { turn: 3 })
+    mark(session, ['d'])
+    expect(host.stateOf(session)).toBe(4)
+    expect(host.stateOf(session)).toBe(4)
+    expect(session.historicalReadCount).toBe(BASE_SEQ)
+    expect(ranges).toEqual([[0, BASE_SEQ]])
   })
 })

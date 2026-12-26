@@ -12,6 +12,7 @@ The JSONL durable session-persistence backend — a concrete `SessionPersistence
     <encoded-id>/                # session-owned directory
       session.jsonl.zstd         # default: checksummed header frame + append frames
       session.jsonl              # only with compression: 'none'
+      session.checkpoint.json        # derived turn checkpoint beside a zstd log; see Window restore
       session.lock               # POSIX kernel write-lease file; see Cross-process write lease
 ```
 
@@ -65,6 +66,15 @@ Every durable write — append, crash repair, or deletion — holds one kernel-a
 
 There is deliberately no expiry and no heartbeat: the kernel releases the lease when the holder's descriptor or last semaphore handle closes — including on any process death — so a crashed holder never blocks its successor, whose first write then runs the normal torn-tail recovery. A live but wedged holder keeps the lease until its process exits, because expropriating a stalled writer whose resumed appends would tear the log is worse than waiting. POSIX locks name an inode, so after locking, the holder verifies the locked inode still matches the lock path (bounded retries against a recreated file); manually removing a live session's `session.lock` therefore forfeits exclusion on POSIX — nothing in the harness does this. Release never removes the lock file: it preserves the stable inode later lockers verify against. The lease primitives are injectable per acquire, keeping each platform's protocol testable on every host.
 
+## Window restore and frame directory
+
+A `zstd` log opens at a window instead of replaying completely. The backend scans frame headers without decoding them to keep an offset-to-frame directory in memory, and a derived sidecar `session.checkpoint.json` beside the log names the window: the first sequence after the latest completed turn, the surface and per-type facts there, the projection rewrites and service states in force, the byte offset of the stored prefix, and a hash chain over the raw compressed bytes.
+
+- **Writing.** After each durable append the coordinator hands the session's latest completed-turn boundary to the backend, which rewrites the record; the chain extends by hashing only the bytes appended since its last link, one link per 4 MiB.
+- **Opening.** The backend reads the record, repairs a torn tail, checks the prefix offset against the frame directory, re-hashes only the segment after the last chain link, and decodes from the frame that holds the base sequence to the end. A missing, stale, or damaged record, a prefix that no longer matches, or a window that does not start at its base sequence is a cache miss: the log replays completely, and the backend then records the turn that replay reached.
+- **On demand.** `readStoredEventAt` locates the frame by binary search and decodes that one frame; `readStoredRange` streams a range frame by frame; `loadStoredFrom` seeks to its first frame; history and raw-event pages read only the tail bytes they need.
+- **Plain logs.** With `compression: 'none'` no window opens and every path stays complete.
+
 ## Model Experience
 
 ### Resumed conversation history
@@ -89,3 +99,5 @@ JSONL storage does not mutate live request prefixes. A resumed loop can reuse pr
 - **Decoding and parsing stay on the main thread** — slices bound each turn, but the work itself does not move to a worker thread. One JSON record larger than a slice (a huge tool output) is parsed in one turn; `compression: 'none'` logs, `decodeZstdArtifact`, and torn-final-frame recovery parse in one synchronous step. A worker-thread decoder measured no main-thread saving on a 55 MiB log (structured-clone deserialization costs about what `JSON.parse` costs) at twice the wall time; revisit only if the governor's event-loop monitor shows restores still starving the Host.
 - **One live writer per session** — writes are kernel-arbitrated per session directory: a second backend instance or process writing the same session rejects with `SessionAlreadyOwnedError` until the holder retires, deletes, or dies (see [Cross-process write lease](#cross-process-write-lease)). A wedged live holder keeps the lease until process exit; on POSIX, removing `session.lock` manually forfeits its exclusion.
 - **POSIX materialization requires hard-link support** — first append uses `link()` so same-id races fail instead of overwriting a committed log; Windows uses write-through rename without replacement.
+- **Chain links are trusted once written** — a cold open re-hashes only the bytes after the last 4 MiB link; a log edited behind that link together with a consistent record passes the chain check, and the canonical validation of the window still applies.
+- **Plain logs have no window** — `compression: 'none'` keeps complete replay on every restore; the frame directory and the checkpoint record exist only for `zstd` logs.

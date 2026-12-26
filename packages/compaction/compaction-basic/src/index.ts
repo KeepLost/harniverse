@@ -15,7 +15,6 @@ import type { TokenMeasurement } from '@deepseek-ai/dsh-token-meter'
 import { CONTEXT_WINDOW_EXCEEDED_CODE, assertNever } from '@deepseek-ai/dsh-llm'
 import type { LlmCallConfig } from '@deepseek-ai/dsh-llm'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
-import { effectiveModelTarget } from '@deepseek-ai/dsh-model-policy'
 // Type-only: makes the optional sibling service available to `ctx.get()`.
 import type {} from '@deepseek-ai/dsh-model-policy'
 import type { CommandId } from '@deepseek-ai/dsh-commands/brand'
@@ -96,7 +95,7 @@ function routedTarget(session: Session): SummaryRoute | undefined {
  */
 function conversationTarget(ctx: Context, agent: Agent, answered: AnsweredRoute): SummaryRoute | undefined {
   const policy = ctx.get('modelPolicy')
-  const logicalTarget = effectiveModelTarget(agent.session.events)
+  const logicalTarget = policy?.targetOf(agent.session)
   const policyTarget = policy === undefined || logicalTarget === undefined
     ? undefined
     : policy.concreteTarget(agent.session, logicalTarget)
@@ -391,11 +390,10 @@ export class BasicCompactionEngine extends CompactionEngine {
     measurement: TokenMeasurement,
     policyRetainTokens: number,
   ): number {
-    const closedEnd = session.events.findLast(event => event.type === 'turn/end')?.seq ?? -1
-    const openTurnStart = session.events.findLast(event => event.type === 'turn/start' && event.seq > closedEnd)?.seq
-    if (openTurnStart === undefined) return policyRetainTokens
+    const openTurn = session.latestEvent(['turn/start', 'turn/end'])
+    if (openTurn?.type !== 'turn/start') return policyRetainTokens
     const openTurnTokens = measurement.nodes
-      .filter(node => node.seq >= openTurnStart)
+      .filter(node => node.seq >= openTurn.seq)
       .reduce((sum, node) => sum + node.tokens, 0)
     return Math.min(policyRetainTokens, openTurnTokens)
   }

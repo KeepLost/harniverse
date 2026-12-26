@@ -84,7 +84,7 @@ const OUTLINE_EXCERPT_CHARS = 80
 
 /** Surface nodes of the closed turns, in the order positions count them. */
 function closedTurnNodes(session: Session): number[] {
-  const closedEnd = session.events.findLast(event => event.type === 'turn/end')?.seq ?? -1
+  const closedEnd = session.latestEvent(['turn/end'])?.seq ?? -1
   return session.surface.nodes.filter(seq => seq <= closedEnd)
 }
 
@@ -118,7 +118,7 @@ function compactionOutline(session: Session): CompactionOutline | { error: strin
   if (closed.length === 0) return { error: 'No closed-turn history is available to compact yet.' }
   const rows: OutlineRow[] = []
   closed.forEach((seq, index) => {
-    const event = session.events[seq]
+    const event = session.eventAt(seq)
     /* v8 ignore next -- a surface node always names an appended event */
     const message = event === undefined ? null : deriveEventMessage(event)
     const kind = outlineKind(message)

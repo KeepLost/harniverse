@@ -90,7 +90,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 }[T]
 ```
 
-Sources: [`packages/core/session/src/types.ts:432`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:439`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:468`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:500`](../packages/core/session/src/types.ts)
+Sources: [`packages/core/session/src/types.ts:483`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:490`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:519`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:551`](../packages/core/session/src/types.ts)
 
 ## Events
 
@@ -269,7 +269,7 @@ Source: [`packages/interaction/user-approval/src/index.ts:73`](../packages/inter
 
 Types: [StreamChunk](subsystems/llm-streaming.md)
 
-Source: [`packages/core/session/src/types.ts:316`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:367`](../packages/core/session/src/types.ts)
 
 <a id="assistantmessage--surface"></a>
 
@@ -294,7 +294,7 @@ Source: [`packages/core/session/src/types.ts:316`](../packages/core/session/src/
 
 Types: [TokenUsage](subsystems/llm-streaming.md)
 
-Source: [`packages/core/session/src/types.ts:323`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:374`](../packages/core/session/src/types.ts)
 
 ### `command/*`
 
@@ -655,7 +655,7 @@ Source: [`packages/session/session-import/src/types.ts:59`](../packages/session/
 'llm/reasoning-drop': LlmReasoningDropEventData
 ```
 
-Source: [`packages/core/session/src/types.ts:381`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:432`](../packages/core/session/src/types.ts)
 
 <a id="llmretry--log-only"></a>
 
@@ -688,7 +688,7 @@ Source: [`packages/llm/llm-retry/src/types.ts:11`](../packages/llm/llm-retry/src
 'llm/wire-attempt': LlmWireAttemptEventData
 ```
 
-Source: [`packages/core/session/src/types.ts:374`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:425`](../packages/core/session/src/types.ts)
 
 ### `model/*`
 
@@ -774,7 +774,7 @@ Source: [`packages/plan/plan-mode/src/index.ts:54`](../packages/plan/plan-mode/s
 'request/context': RequestContext
 ```
 
-Source: [`packages/core/session/src/types.ts:372`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:423`](../packages/core/session/src/types.ts)
 
 <a id="requestheader--log-only"></a>
 
@@ -788,7 +788,7 @@ Source: [`packages/core/session/src/types.ts:372`](../packages/core/session/src/
 'request/header': { header: EpochHeader; reason: RequestHeaderReason }
 ```
 
-Source: [`packages/core/session/src/types.ts:367`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:418`](../packages/core/session/src/types.ts)
 
 ### `reset/*`
 
@@ -887,7 +887,7 @@ Source: [`packages/schedule/scheduler/src/index.ts:44`](../packages/schedule/sch
 'session/end-seed': Record<string, never>
 ```
 
-Source: [`packages/core/session/src/types.ts:404`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:455`](../packages/core/session/src/types.ts)
 
 <a id="sessiontitle--log-only"></a>
 
@@ -945,7 +945,7 @@ Source: [`packages/shell/session-shell/src/index.ts:68`](../packages/shell/sessi
 'step/end': { turn: number; step: number }
 ```
 
-Source: [`packages/core/session/src/types.ts:297`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:348`](../packages/core/session/src/types.ts)
 
 <a id="stepstart--log-only"></a>
 
@@ -956,7 +956,7 @@ Source: [`packages/core/session/src/types.ts:297`](../packages/core/session/src/
 'step/start': { turn: number; step: number }
 ```
 
-Source: [`packages/core/session/src/types.ts:295`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:346`](../packages/core/session/src/types.ts)
 
 ### `subagent/*`
 
@@ -1003,7 +1003,7 @@ Source: [`packages/interaction/supervision/src/index.ts:38`](../packages/interac
 
 Types: [TodoItem](subsystems/session.md)
 
-Source: [`packages/core/session/src/types.ts:362`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:413`](../packages/core/session/src/types.ts)
 
 ### `tool/*`
 
@@ -1022,7 +1022,7 @@ Source: [`packages/core/session/src/types.ts:362`](../packages/core/session/src/
 
 Types: [CallId](subsystems/core.md)
 
-Source: [`packages/core/session/src/types.ts:336`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:387`](../packages/core/session/src/types.ts)
 
 <a id="toolcode-dispatch--log-only"></a>
 
@@ -1105,7 +1105,7 @@ Source: [`packages/core/tools/src/types.ts:43`](../packages/core/tools/src/types
 }
 ```
 
-Source: [`packages/core/session/src/types.ts:351`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:402`](../packages/core/session/src/types.ts)
 
 ### `tool-workflow/*`
 
@@ -1185,7 +1185,7 @@ Source: [`packages/workflow/tool-workflow/src/types.ts:47`](../packages/workflow
 
 Types: [TurnEndReason](subsystems/session.md)
 
-Source: [`packages/core/session/src/types.ts:293`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:344`](../packages/core/session/src/types.ts)
 
 <a id="turnstart--log-only"></a>
 
@@ -1201,7 +1201,7 @@ Source: [`packages/core/session/src/types.ts:293`](../packages/core/session/src/
 'turn/start': { turn: number }
 ```
 
-Source: [`packages/core/session/src/types.ts:284`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:335`](../packages/core/session/src/types.ts)
 
 ### `user/*`
 
@@ -1221,7 +1221,7 @@ Source: [`packages/core/session/src/types.ts:284`](../packages/core/session/src/
 'user/file': { files: readonly FileAttachmentRef[] }
 ```
 
-Source: [`packages/core/session/src/types.ts:314`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:365`](../packages/core/session/src/types.ts)
 
 <a id="usermessage--surface"></a>
 
@@ -1238,7 +1238,7 @@ Source: [`packages/core/session/src/types.ts:314`](../packages/core/session/src/
 'user/message': UserMessage
 ```
 
-Source: [`packages/core/session/src/types.ts:305`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:356`](../packages/core/session/src/types.ts)
 
 ### `working-directory/*`
 

@@ -25,3 +25,5 @@ The canonical log remains complete and append-only. Partial replacements require
 ## Alternatives considered
 
 Rebasing the window to seq 0 is rejected: absolute seqs are durable identifiers used by sourceEventSeqs, display history, and provenance. A reset-only optimization cannot cover partial compaction replacements that retain earlier nodes; storing pre-boundary surface state and resolving those nodes preserves the generic replacement contract.
+
+The two gaps left here — the complete JSONL load and the full-history consumers — are closed by [session restore on demand](2026-12-26-session-restore-on-demand.md), which also links back to this note.

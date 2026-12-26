@@ -145,23 +145,59 @@ function validateStarted(
   }
 }
 
-/** Validate every retry record already present in one loaded session. */
-function validateSession(session: Session, fail: InvariantFailure): void {
-  for (const [index, event] of session.events.entries()) {
-    if (event.type === 'llm/retry') validateRetry(session.events.slice(0, index), event, fail)
-    else if (event.type === 'llm/retry-started') validateStarted(session.events.slice(0, index), event, fail)
-  }
+/** Event types the retry validators search a log for, besides its latest request header. */
+const SEARCHED_TYPES = new Set(['turn/start', 'turn/end', 'step/start', 'step/end', 'llm/retry', 'llm/retry-started'])
+
+/** What the retry validators search of a log: its turn and step boundaries, its retry records, and its latest request header. */
+interface RetryHistory {
+  readonly events: SessionEvent[]
+  header: SessionEvent<'request/header'> | undefined
+}
+
+/** The history as {@link validateRetry} searches it: the records so far, followed by the latest request header. */
+function searched(history: RetryHistory): readonly SessionEvent[] {
+  return history.header === undefined ? history.events : [...history.events, history.header]
+}
+
+/** Fold one logged event into the history the validators search. */
+function record(history: RetryHistory, event: SessionEvent): void {
+  if (event.type === 'request/header') history.header = event
+  else if (SEARCHED_TYPES.has(event.type)) history.events.push(event)
+}
+
+/** Validate one retry record against the history that precedes it in the log. */
+function validateRecord(history: RetryHistory, event: SessionEvent, fail: InvariantFailure): void {
+  if (event.type === 'llm/retry') validateRetry(searched(history), event, fail)
+  else if (event.type === 'llm/retry-started') validateStarted(history.events, event, fail)
 }
 
 /** Install validation for loaded and newly appended retry records. */
 const install: InvariantInstaller = Object.assign((ctx: Context, fail: InvariantFailure) => {
-  for (const session of ctx.sessions.list()) validateSession(session, fail)
-  ctx.on('session/created', (session) => { validateSession(session, fail) }, { global: true })
+  // Each session's log is streamed once: the history keeps only what the
+  // validators search, never the log itself.
+  const progress = new WeakMap<Session, { history: RetryHistory; through: number }>()
+  /** Collect the history of `session` through `toSeq`, validating every retry record passed. */
+  const collect = (session: Session, toSeq: number): RetryHistory => {
+    let state = progress.get(session)
+    if (state === undefined) {
+      state = { history: { events: [], header: undefined }, through: 0 }
+      progress.set(session, state)
+    }
+    const { history } = state
+    session.readEvents(state.through, toSeq, (event) => {
+      validateRecord(history, event, fail)
+      record(history, event)
+    })
+    state.through = Math.max(state.through, Math.min(toSeq, session.seq))
+    return history
+  }
+  for (const session of ctx.sessions.list()) collect(session, session.seq)
+  ctx.on('session/created', (session) => { collect(session, session.seq) }, { global: true })
   ctx.on('internal/dispatch', (_mode, eventName, args) => {
     if (eventName !== 'session/event') return
     const [session, event] = args as [Session, SessionEvent]
-    if (event.type === 'llm/retry') validateRetry(session.events, event, fail)
-    else if (event.type === 'llm/retry-started') validateStarted(session.events, event, fail)
+    // The hook resolves before the log push, so the event's sequence bounds its own history.
+    validateRecord(collect(session, event.seq), event, fail)
   }, { global: true })
 }, { inject: ['sessions'] })
 

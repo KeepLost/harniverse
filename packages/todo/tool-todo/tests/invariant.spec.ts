@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import SessionStore, { type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
+import SessionStore, { SESSION_FORMAT_VERSION, SessionId, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import * as ToolTodo from '@deepseek-ai/dsh-tool-todo'
 import * as TodoInvariant from '@deepseek-ai/dsh-tool-todo/invariant'
@@ -47,7 +47,7 @@ describe('todo snapshot invariants', () => {
     [[{ content: ' padded ', status: 'pending' }], /already trimmed/],
     [[{ content: 'same', status: 'pending' }, { content: 'same', status: 'completed' }], /repeats content/],
     [[{ content: 'task', status: 42 }], /unknown status/],
-    [[{ content: 'task', status: 'paused' }], /unknown status/],
+    [[{ content: 'task', status: 'paused' as unknown as 'pending' }], /unknown status/],
   ])('rejects an incoherent durable todo snapshot', async (todos, message) => {
     const ctx = await setup()
     expect(() => { ctx.emit('session/event', {} as Session, event(todos)) }).toThrow(message)
@@ -75,5 +75,39 @@ describe('todo snapshot invariants', () => {
     await ctx.plugin(InvariantRegistry, { enabled: true })
 
     await expect(ctx.plugin(TodoInvariant).then(() => undefined)).rejects.toThrow(/repeats content "duplicate"/)
+  })
+
+  it('streams the stored prefix of a windowed session at registration and rejects an invalid stored list', async () => {
+    const plain = new Context()
+    await plain.plugin(SessionStore)
+    const source = plain.sessions.create(SessionId('todo-window-source'))
+    source.append('todo/write', { todos: [{ content: 'task', status: 'paused' as unknown as 'pending' }] })
+    source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const boundary = source.turnBoundaryState()
+    const ranges: [number, number][] = []
+    const sessionId = SessionId('todo-window')
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const session = ctx.sessions.prepare(sessionId, {
+      seed: [],
+      meta: { id: sessionId, version: SESSION_FORMAT_VERSION, createdAt: 1 },
+      seedSource: 'persistence',
+      history: {
+        firstSeq: boundary?.baseSeq ?? 0,
+        eventAt: () => { throw new Error('a stream resolves no stored event one by one') },
+        readRange: (from: number, to: number, visit: (event: SessionEvent) => void) => {
+          ranges.push([from, to])
+          for (let seq = from; seq < to; seq += 1) visit(source.eventAt(seq)!)
+        },
+      },
+      surface: boundary?.surface ?? { nodes: [], replaceGeneration: 0 },
+      ...boundary === undefined ? {} : { boundary },
+    })
+    onTestFinished(ctx.sessions.enter(session))
+    ctx.sessions.announce(session)
+    await ctx.plugin(InvariantRegistry, { enabled: true })
+
+    await expect(ctx.plugin(TodoInvariant).then(() => undefined)).rejects.toThrow(/unknown status "paused"/)
+    expect(ranges).toEqual([[0, boundary?.baseSeq ?? 0]])
   })
 })

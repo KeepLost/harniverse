@@ -132,19 +132,14 @@ export function effectiveApprovalPolicy(events: readonly SessionEvent[]): Approv
 }
 
 /**
- * Whether the log currently sits inside an open turn (a `turn/start` not yet
+ * Whether the session currently sits inside an open turn (a `turn/start` not yet
  * closed by a `turn/end`) — the {@link ApprovalService.request} precondition.
  * The audit pair must be turn-enclosed: the turn is the durable log's
  * commit/replay boundary, so a bare event appended between turns is
  * indistinguishable from a crash tail and silently dropped on reload.
  */
-function hasOpenTurn(events: readonly SessionEvent[]): boolean {
-  for (let index = events.length - 1; index >= 0; index -= 1) {
-    const type = (events[index] as SessionEvent).type
-    if (type === 'turn/start') return true
-    if (type === 'turn/end') return false
-  }
-  return false
+function hasOpenTurn(session: Session): boolean {
+  return session.latestEvent(['turn/start', 'turn/end'])?.type === 'turn/start'
 }
 
 /**
@@ -301,7 +296,7 @@ export class ApprovalService extends Service {
     const session = req.agent.session
     // A system refusal, not a person's decision: `rejected` is reserved for a user's no.
     if (this.ctx.get('supervision')?.allowsHumanInteraction(session) === false) return 'unavailable'
-    if (!hasOpenTurn(session.events)) {
+    if (!hasOpenTurn(session)) {
       throw new Error(
         'approval.request() outside an open turn: the approval/asked + approval/decided audit pair '
         + 'must be turn-enclosed (a bare event between turns is crash-tail garbage on reload). '
@@ -342,7 +337,8 @@ export class ApprovalService extends Service {
    * @returns the last logged policy, or `undefined` without one.
    */
   overrideOf(session: Session): ApprovalPolicy | undefined {
-    return effectiveApprovalPolicy(session.events)
+    const event = session.latestEvent(['approval/policy'])
+    return event?.type === 'approval/policy' ? event.data.policy : undefined
   }
 
   /**

@@ -210,7 +210,13 @@ class SettlingAgentRegistry extends Service {
       id: options.sessionId,
       events,
       get seq() { return events.length },
+      firstResidentSeq: 0,
       eventsFrom: (from: number) => events.filter(event => event.seq >= from),
+      eventAt: (seq: number) => events[seq],
+      readEvents: (from: number, to: number, visit: (event: { type: string; seq: number; data: unknown }) => void) => {
+        for (let seq = from; seq < to; seq += 1) visit(events[seq]!)
+      },
+      latestEvent: (types: readonly string[]) => events.findLast(event => types.includes(event.type)),
     }
     let idle: Promise<void> = Promise.resolve()
     let settle: (() => void) | undefined
@@ -493,7 +499,7 @@ it('submits asynchronously, reads the settlement later, and lists the ledger', a
   const sessionId = sessionLine.split('\t')[1]!
   const messageId = receiptLine.split('\t')[2]!
   const read = await invoke(['result', targetId, sessionId, messageId], initiator)
-  expect(read.code).toBe(0)
+  expect(read.code, `result stderr: ${read.err}`).toBe(0)
   expect(read.out).toContain('settled')
   expect(read.out).toContain('echo: slow job')
 

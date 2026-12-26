@@ -27,7 +27,6 @@ import { canonicalPath, type SandboxExecutionPolicy, type SandboxMode } from '@d
 import type { Session } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-system-prompt'
-import { effectiveSandboxMode } from './session-mode.ts'
 
 export { SANDBOX_MODES, effectiveSandboxMode, setSandboxMode } from './session-mode.ts'
 
@@ -229,7 +228,8 @@ export class SandboxPolicyService extends Service {
    * @returns the last logged mode, or `undefined` without one.
    */
   overrideOf(session: Session): SandboxMode | undefined {
-    return effectiveSandboxMode(session.events)
+    const event = session.latestEvent(['sandbox/mode'])
+    return event?.type === 'sandbox/mode' ? event.data.mode : undefined
   }
 }
 

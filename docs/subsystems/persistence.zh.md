@@ -161,11 +161,13 @@ interface RestoredSessionOptions {
   /** Fresh detached storage metadata to validate and freeze in place. */
   readonly meta: SessionHeader
   /** Select the persistence ownership-transfer path. */
-   readonly seedSource: 'persistence'
-   /** Optional complete-history resolver for a windowed persistence seed. */
-   readonly history?: SessionHistorySource
-   /** Existing surface state at the window boundary, in model-visible order. */
-   readonly surface?: { readonly nodes: readonly number[]; readonly replaceGeneration: number }
+  readonly seedSource: 'persistence'
+  /** Optional complete-history resolver for a windowed persistence seed. */
+  readonly history?: SessionHistorySource
+  /** Existing surface state at the window boundary, in model-visible order. */
+  readonly surface?: { readonly nodes: readonly number[]; readonly replaceGeneration: number }
+  /** State the live session captured at the window boundary. */
+  readonly boundary?: SessionBoundaryState
 }
 ```
 
@@ -259,6 +261,10 @@ interface SessionPersistenceSnapshot {
   revision: SessionPersistenceRevision
 }
 ```
+
+## 窗口恢复
+
+实现了 `loadStoredWindow` 的后端在某个回合边界处恢复冷会话，而不是完整重放：只有基准序号之后的后缀进入常驻内存，协调器为 `Session` 提供一个按绝对序号解析的历史来源（`readStoredEventAt`，可流式时再加 `readStoredRange`）来读取此前的内容。后端打开窗口所依据的记录还携带在线会话在该回合处捕获的边界状态——surface、分类型事实、投影改写与服务状态——因此 `deriveMessages()`、`latestEvent()` 与类型计数无需读取前缀即可作答。每次持久写入完成一个回合后，协调器把这份状态交给后端的 `writeCheckpoint`，完整重放之后也会再交一次，旧日志由此只付一次完整加载的代价。`inspect()` 与 `load()` 仍返回完整的逻辑视图。[窗口契约](../../packages/session/session-persistence/tests/window-contract.ts)会在每个支持窗口的后端上运行；SQLite 后端保留它写在 replacement 处的检查点规则，不提供边界状态，普通 JSONL 日志则不打开窗口。
 
 ## 后端
 

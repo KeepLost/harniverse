@@ -1,8 +1,9 @@
-import { CallId, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { CallId, createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { type Agent, type AgentOptions } from '@deepseek-ai/dsh-agent'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionTurnBoundary, UserMessage } from '@deepseek-ai/dsh-session'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import InvariantRegistry from '@deepseek-ai/dsh-invariants'
@@ -244,6 +245,61 @@ describe('startInProcessRun', () => {
     const child = ctx.agents.get(run.id)!
     expect(child.session.header.seedLength).toBe(seed.length)
     expect(child.session.events.slice(0, seed.length)).toEqual(seed)
+    await run.dispose()
+  })
+
+  it('reads the child result from the resident suffix when the child session opened through a window', async () => {
+    const { parent } = await setup([])
+    const source = Session.create(SessionId('window-source'))
+    source.append('turn/start', { turn: 1 })
+    source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const boundary = source.turnBoundaryState() as SessionTurnBoundary
+    const childId = SessionId('windowed-child')
+    let storedReads = 0
+    const session = Session.fromRestore(childId, [], { ...structuredClone(source.header), id: childId }, {
+      firstSeq: boundary.baseSeq,
+      eventAt: () => {
+        storedReads += 1
+        throw new Error('the stored prefix was read')
+      },
+    }, boundary.surface, undefined, boundary)
+    // A factory that hands back a child already resumed through a window: the
+    // prompt's turn is appended to the resident suffix exactly as a live loop would.
+    const child = {
+      id: childId,
+      options: {},
+      session,
+      status: 'idle',
+      followup: (message: UserMessage) => {
+        session.append('turn/start', { turn: 2 })
+        session.append('step/start', { turn: 2, step: 1 })
+        session.append('user/message', message, { surfaceOp: 'append' })
+        session.append('assistant/message', {
+          turn: 2,
+          step: 1,
+          message: createAssistantMessage({
+            content: [{ type: 'text', text: 'windowed answer' }],
+            source: { provider: 'mock', model: 'mock' },
+          }),
+        }, { surfaceOp: 'append' })
+        session.append('step/end', { turn: 2, step: 1 })
+        session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+      },
+      whenIdle: () => Promise.resolve(),
+      cancel: () => {},
+    } as unknown as Agent
+    const windowParent = {
+      options: parent.options,
+      session: parent.session,
+      ctx: {
+        get: () => undefined,
+        agents: { create: async () => ({ agent: child, dispose: async () => {} }) },
+      },
+    } as unknown as Agent
+
+    const run = await startInProcessRun(request(windowParent), {})
+    expect(await run.result).toEqual({ output: [{ type: 'text', text: 'windowed answer' }], stopReason: 'completed' })
+    expect(storedReads).toBe(0)
     await run.dispose()
   })
 

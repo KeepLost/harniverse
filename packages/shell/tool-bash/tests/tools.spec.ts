@@ -72,7 +72,7 @@ function registerFakeAgent(ctx: Context, sessionId: string, inject: (...args: un
     id,
     ctx: scopeFiber.ctx,
     inject,
-    session: { id, header: { version: 0, id, createdAt: 0 } },
+    session: { id, header: { version: 0, id, createdAt: 0 }, latestEvent: () => undefined },
   } as unknown as Agent
   ctx.agents.register(agent)
   return agent
@@ -332,6 +332,7 @@ function sandboxAgent(
       id,
       header: { version: 0, id, createdAt: 0 },
       events,
+      latestEvent: (types: readonly string[]) => events.findLast(event => types.includes(event.type)),
       append: (type: string, data: Record<string, unknown>) => {
         const event = { type, data }
         events.push(event)

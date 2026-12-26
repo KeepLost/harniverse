@@ -44,6 +44,16 @@
 - `session.seq`、`session.id`：当前序号和只读类型化身份。
 - `session.header: SessionHeader`：脱离、深冻结的创建元数据（`version`、`id`、`createdAt`，以及可选的 `cwd`／`parentSession`／`seedLength`／`delegationDepth`）。构造时会校验持久记录，并要求其中的 id 与 `session.id` 一致。
 
+### 已存历史与回合边界
+
+经持久化窗口恢复的会话只常驻窗口起点之后的事件，更早的事件留在存储里，直到有调用方明确索取。在线路径通过下列访问器读取这段历史，它们的代价不随已存前缀增长：
+
+- `session.latestEvent(types, beforeSeq?)` 返回给定类型中最新的一条事件，优先由常驻内存和窗口边界状态携带的分类型事实作答；没有边界状态时只回溯到命中处为止，途经的每个事件各读一次。
+- `session.hasEvent(type)` 与 `session.countOfEvent(type)` 用同一份事实作答，`session.historySummary` 直接暴露这份事实；没有边界状态时它们把已存前缀流式读一遍。
+- `session.readEvents(fromSeq, toSeq, visit)` 按序访问 `[fromSeq, toSeq)`，来源可寻址时对其中的已存部分流式读取；`session.eventsFrom(fromSeq)` 返回常驻后缀而不触碰存储，`session.historicalReadCount` 统计本实例读过多少窗口之前的事件。
+- `session.events` 仍表示完整日志；在窗口会话上它会把已存前缀物化一次，因此只应出现在用户明确发起的路径上，例如导出、完整重放与搜索建索引。
+- `session.turnBoundaryState()` 是某个完整回合发布其 `turn/end` 时捕获的状态：该回合之后的第一条序号、surface、分类型事实、生效中的投影改写，以及各服务在该边界发布期间通过 `session.setCheckpointState(key, value)` 存入的全部状态。持久化后端把它记录为检查点，之后的恢复从这个检查点打开窗口；`session.checkpointState(key)` 把窗口边界携带的状态交还给恢复后的会话。`session.boundaryStateAt(baseSeq)` 为完全常驻的日志推导同样的状态，无法精确推导时返回 `undefined`。
+
 ### 无损 JSON 工具
 
 持久值需要一种已接受的表示，不能先检查再二次读取。`isJsonValue(value)` 是布尔判断函数；`snapshotJsonValue(value)` 在一趟迭代中校验并复制普通值，无效输入返回 `undefined`，getter 抛出的异常则向外传播。快照辅助函数接受除 `-0` 外的有限 JSON 数值（JSON 会将其改写为 `0`）、稠密普通数组、普通对象或 null 原型对象；它会在规范化前拒绝循环引用、不支持的标量和特殊原型，同时不施加调用栈深度限制。
@@ -144,3 +154,4 @@
 - **`fork()` 仅在实时会话的稳定边界处切分**：所选前缀结束时不得有开放轮次，且源会话必须位于存储中；[fork API](../../../.agents/notes/implemented/feature/2026-06-30-session-store-fork-api.md) 不支持对已持久化但未加载的会话进行 fork。
 - **`SESSION_FORMAT_VERSION` 固定为 `0`**：预发布阶段不承诺广泛兼容性；`Session` 只接受当前 seed 形状，后端拒绝其他任何版本并说明方向（更新的版本提示"由更新的 harness 写入，请升级"；更旧的版本说明尚无升级路径）。不认识的事件类型同样被拒绝，除非信封带 `ignorable` 标记；版本机制见 [session-log 版本机制 Agent Note](../../../.agents/notes/implemented/architecture/2026-08-10-session-log-version-mechanism.md)。范围受限的存储导入升级应由持久化边界负责（[政策](../../../AGENTS.md)、[消息标识机制引入前的消息恢复](../../../.agents/notes/implemented/bug-fix/2026-07-28-load-pre-identity-session-messages.md)）。
 - **`TurnEndReasonMap` 不含 ACP（Agent Client Protocol）命名的 `refusal`／`max_turn_requests` 变体**：受生产方约束；只有当适配器或循环首次产生这些变体时才加入。
+- **没有边界状态的窗口仍需回放历史**：打开了窗口却没有记录边界状态的后端，依然能正确回答每一个已存历史访问器，但 `latestEvent`、类型计数与投影回放都要读取已存前缀才能作答；只有检查点携带这份状态的后端才能把这些读取保持为零，详见[按需恢复决策记录](../../../.agents/notes/implemented/feature/2026-12-26-session-restore-on-demand.md)。

@@ -17,6 +17,58 @@ type InboxClaims = Record<'pending' | 'interrupted', UserMessage[]>
 /** A normalized durable inbox splice. */
 type InboxSplice = SessionEventMap['agent/inbox/spliced']
 
+/** Key of the inbox state a live session captures at its turn boundaries. */
+const CHECKPOINT_KEY = 'agent-inbox'
+
+/** Whether `value` is a plain JSON record. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** Whether `value` is one identified user message as a durable splice carries it. */
+function isQueuedMessage(value: unknown): value is UserMessage {
+  if (!isRecord(value)) return false
+  const { id, role, content, source } = value
+  return typeof id === 'string' && id !== ''
+    && role === 'user'
+    && Array.isArray(content)
+    && isRecord(source) && typeof source['kind'] === 'string'
+}
+
+/** The list of messages `value` names, or undefined when it is not one. */
+function messageList(value: unknown): UserMessage[] | undefined {
+  return Array.isArray(value) && value.every(isQueuedMessage) ? value : undefined
+}
+
+/** The inbox state a windowed session resumes from: everything its constructor cannot derive from the window. */
+interface InboxCheckpoint {
+  readonly 'next-turn': UserMessage[]
+  readonly 'next-step': UserMessage[]
+  readonly pending: UserMessage[]
+  readonly interrupted: UserMessage[]
+  readonly claimDiscarded: boolean
+}
+
+/**
+ * Rebuild the inbox state a live session stored at the boundary a window
+ * starts from, or undefined when `value` is not one.
+ * @param value - the stored state, exactly as the session restored it.
+ * @returns the state to resume from, or undefined when none was stored or it is not shaped like one.
+ */
+function restoreCheckpoint(value: unknown): InboxCheckpoint | undefined {
+  if (!isRecord(value)) return undefined
+  const nextTurn = messageList(value['next-turn'])
+  const nextStep = messageList(value['next-step'])
+  const pending = messageList(value['pending'])
+  const interrupted = messageList(value['interrupted'])
+  if (nextTurn === undefined || nextStep === undefined || pending === undefined || interrupted === undefined) return undefined
+  if (typeof value['claimDiscarded'] !== 'boolean') return undefined
+  const queued = [...nextTurn, ...nextStep].map(message => message.id)
+  // A live inbox never queues one identity twice, so neither does a restored one.
+  if (new Set(queued).size !== queued.length) return undefined
+  return { 'next-turn': nextTurn, 'next-step': nextStep, pending, interrupted, claimDiscarded: value['claimDiscarded'] }
+}
+
 /** Live notifications committed by inbox mutations. */
 export interface InboxNotifications {
   /** Publish one inserted message. */
@@ -42,17 +94,19 @@ export class Inbox {
     private readonly session: Session,
     private readonly notifications: InboxNotifications,
   ) {
-    for (const event of session.events.slice(session.header.seedLength ?? 0)) {
-      if (event.type !== 'agent/inbox/spliced') {
-        this.settle(event)
-        continue
-      }
-      try {
-        this.record(event.data, this.apply(event.data))
-      } catch (error: unknown) {
-        throw new Error(`invalid persisted inbox splice at session seq ${event.seq}`, { cause: error })
-      }
+    const checkpoint = restoreCheckpoint(session.checkpointState(CHECKPOINT_KEY))
+    if (checkpoint !== undefined) {
+      this.state['next-turn'].push(...checkpoint['next-turn'])
+      this.state['next-step'].push(...checkpoint['next-step'])
+      this.claims.pending.push(...checkpoint.pending)
+      this.claims.interrupted.push(...checkpoint.interrupted)
+      this.claimDiscarded = checkpoint.claimDiscarded
     }
+    const own = session.header.seedLength ?? 0
+    const fromSeq = checkpoint === undefined ? own : Math.max(own, session.firstResidentSeq)
+    session.readEvents(fromSeq, session.seq, (event) => {
+      this.replay(event)
+    })
   }
 
   /** Prompts awaiting individual turns. */
@@ -120,8 +174,9 @@ export class Inbox {
    * Settle the claim record at a durable boundary the machine appended:
    * `step/start` settles the batch it opens, and `turn/end` settles the batch
    * its turn took, keeping it only when the turn was interrupted. The
-   * constructor replays the same events, so a resumed agent reads what a live
-   * one wrote; a seeded session replays only its own events.
+   * constructor reaches the same record — from the state a windowed session
+   * stored, or by replaying the same events — so a resumed agent reads what a
+   * live one wrote; a seeded session replays only its own events.
    * @param event - `step/start` or `turn/end` event.
    * @internal - The agent machine's boundary operation, not a plugin extension point.
    */
@@ -140,6 +195,23 @@ export class Inbox {
         // Other Session events leave the claim record unchanged.
         break
     }
+  }
+
+  /**
+   * Store the inbox state for the turn boundary being published: both queued
+   * lists, both claim lists, and the discarded flag of the latest claim. The
+   * session keeps a stored state only while that boundary's `turn/end` is
+   * being published.
+   * @internal - The agent machine's turn-boundary operation, not a plugin extension point.
+   */
+  storeCheckpoint(): void {
+    this.session.setCheckpointState(CHECKPOINT_KEY, {
+      'next-turn': [...this.state['next-turn']],
+      'next-step': [...this.state['next-step']],
+      pending: [...this.claims.pending],
+      interrupted: [...this.claims.interrupted],
+      claimDiscarded: this.claimDiscarded,
+    })
   }
 
   /**
@@ -208,6 +280,19 @@ export class Inbox {
     inserted: UserMessage[],
   ): UserMessage[] {
     return this.mutate(target, start, deleteCount, inserted, true)
+  }
+
+  /** Fold one event of the session log into the state this inbox started from. */
+  private replay(event: SessionEvent): void {
+    if (event.type !== 'agent/inbox/spliced') {
+      this.settle(event)
+      return
+    }
+    try {
+      this.record(event.data, this.apply(event.data))
+    } catch (error: unknown) {
+      throw new Error(`invalid persisted inbox splice at session seq ${event.seq}`, { cause: error })
+    }
   }
 
   /** Prepend one claim list in order, skipping any occurrence already queued. */

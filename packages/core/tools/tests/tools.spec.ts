@@ -5,7 +5,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { createUserMessage, CallId, HarnessError, type ContentBlock  } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { ToolUsage } from '@deepseek-ai/dsh-session'
+import type { SessionEvent, ToolUsage } from '@deepseek-ai/dsh-session'
 import ApprovalService, { type ApprovalOutcome, type ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
 import ToolRuntime, {
   defineContentToolFixture, defineTool, JsonSchemaError, parameterSchemaSpecToJsonSchema, validateArgs, ToolArgsError, ToolNotFoundError,
@@ -966,12 +966,18 @@ describe('ToolRuntime', () => {
   describe('ask routing through ctx.approval', () => {
     /**
      * A minimal Agent stand-in — the approval seam reaches
-     * `agent.session.append` and folds `.events`; the seeded open turn
-     * satisfies request()'s enclosure precondition.
+     * `agent.session.append` and asks the session for its latest turn or
+     * policy event; the seeded open turn satisfies request()'s enclosure
+     * precondition.
      */
     function fakeAgent(): Agent {
+      const events: SessionEvent[] = [{ type: 'turn/start', seq: 0, time: 0, data: { turn: 1 } }]
       return {
-        session: { events: [{ type: 'turn/start' }], append: () => ({}) },
+        session: {
+          events,
+          latestEvent: (types: readonly string[]) => events.findLast(event => types.includes(event.type)),
+          append: () => ({}),
+        },
       } as unknown as Agent
     }
 

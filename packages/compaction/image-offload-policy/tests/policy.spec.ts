@@ -7,13 +7,17 @@ import { describe, expect, it } from 'vitest'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import {
+  createImageOffloadFold,
+  decideImageOffload,
+  isImageOffloadOccurrences,
   OFFLOADED_IMAGE_STUB_TEXT,
   parseImageOffloadSetting,
   resolveImageOffloadDecisions,
 } from '@deepseek-ai/dsh-image-offload-policy'
+import type { ImageOffloadOptions } from '@deepseek-ai/dsh-image-offload-policy'
 
 function images(count: number): ContentBlock[] {
-  return Array.from({ length: count }, () => ({ type: 'image', attachment: {} }) as ContentBlock)
+  return Array.from({ length: count }, (_, index) => ({ type: 'image', attachment: { attachmentId: `a${index}` } }) as ContentBlock)
 }
 
 function userMessage(seq: number, imageCount = 0): SessionEvent {
@@ -239,5 +243,90 @@ describe('resolveImageOffloadDecisions', () => {
     expect(resolveImageOffloadDecisions(events, { setting: 'unlimited', routeAcceptsImages: false })).toEqual([
       { target: { messageSeq: 3, imageIndex: 0 }, reason: 'modality' },
     ])
+  })
+})
+
+describe('image-offload fold', () => {
+  const original = toolResult(0, 2) as SessionEvent<'tool/result'>
+  const rewritten = {
+    ...original, seq: 3, sourceEventSeqs: [0], surfaceOp: { op: 'replace', start: 0, end: 0 },
+  } as SessionEvent<'tool/result'>
+  const log: SessionEvent[] = [
+    original,
+    userMessage(1, 1),
+    userMessage(2),
+    rewritten,
+    offload(4, [{ messageSeq: 1, imageIndex: 0 }]),
+    userMessage(5),
+    compactionReplace(6, [1]),
+    userMessage(7),
+  ]
+  const variants: readonly ImageOffloadOptions[] = [
+    { setting: 2 },
+    { setting: 3, pressureCount: 1 },
+    { setting: 'unlimited', pressureCount: 3 },
+    { setting: 5, routeAcceptsImages: false },
+  ]
+
+  it('agrees with the one-pass decision wherever the log is split and the fold state is stored in between', () => {
+    for (const options of variants) {
+      const expected = resolveImageOffloadDecisions(log, options)
+      const whole = createImageOffloadFold()
+      for (const event of log) whole.apply(event)
+      expect(decideImageOffload(whole.occurrences, options)).toEqual(expected)
+      for (let split = 0; split <= log.length; split += 1) {
+        const head = createImageOffloadFold()
+        for (const event of log.slice(0, split)) head.apply(event)
+        const stored: unknown = JSON.parse(JSON.stringify(head.occurrences))
+        if (!isImageOffloadOccurrences(stored)) throw new Error('expected a stored occurrence state')
+        const tail = createImageOffloadFold(stored)
+        for (const event of log.slice(split)) tail.apply(event)
+        expect(decideImageOffload(tail.occurrences, options)).toEqual(expected)
+      }
+    }
+    expect(resolveImageOffloadDecisions(log, variants[0]!).map(decision => decision.target)).toEqual([
+      { messageSeq: 3, imageIndex: 0 },
+      { messageSeq: 3, imageIndex: 1 },
+    ])
+  })
+
+  it('copies restored occurrences so the stored state is never mutated', () => {
+    const head = createImageOffloadFold()
+    head.apply(userMessage(1, 1))
+    const stored: unknown = JSON.parse(JSON.stringify(head.occurrences))
+    if (!isImageOffloadOccurrences(stored)) throw new Error('expected a stored occurrence state')
+    const tail = createImageOffloadFold(stored)
+    tail.apply(userMessage(2))
+    expect(tail.occurrences.map(occurrence => occurrence.age)).toEqual([1])
+    expect(stored.map(occurrence => occurrence.age)).toEqual([0])
+  })
+
+  it('keeps only the occurrences still active', () => {
+    const fold = createImageOffloadFold()
+    fold.apply(userMessage(1, 2))
+    fold.apply(userMessage(2, 1))
+    fold.apply(offload(3, [{ messageSeq: 1, imageIndex: 0 }]))
+    expect(fold.occurrences.map(occurrence => occurrence.target)).toEqual([
+      { messageSeq: 1, imageIndex: 1 },
+      { messageSeq: 2, imageIndex: 0 },
+    ])
+    fold.apply(compactionReplace(4, [1]))
+    expect(fold.occurrences.map(occurrence => occurrence.target)).toEqual([{ messageSeq: 2, imageIndex: 0 }])
+    fold.apply(offload(5, [{ messageSeq: 99, imageIndex: 0 }]))
+    expect(fold.occurrences).toHaveLength(1)
+  })
+
+  it('accepts only a stored occurrence state this contract produced', () => {
+    const occurrence = { target: { messageSeq: 1, imageIndex: 0 }, messageId: 'm1', attachmentId: 'a', age: 0 }
+    expect(isImageOffloadOccurrences([occurrence])).toBe(true)
+    const damaged: unknown[] = [
+      undefined, 'x', [1], [null], [{ ...occurrence, target: null }], [{ ...occurrence, target: 7 }],
+      [{ ...occurrence, target: { messageSeq: 0.5, imageIndex: 0 } }],
+      [{ ...occurrence, target: { messageSeq: 1, imageIndex: -1 } }],
+      [{ ...occurrence, messageId: '' }], [{ ...occurrence, messageId: 7 }],
+      [{ ...occurrence, attachmentId: '' }], [{ ...occurrence, attachmentId: 3 }],
+      [{ ...occurrence, age: 'x' }], [{ ...occurrence, age: 1.5 }], [{ ...occurrence, age: -1 }],
+    ]
+    for (const value of damaged) expect(isImageOffloadOccurrences(value), JSON.stringify(value)).toBe(false)
   })
 })

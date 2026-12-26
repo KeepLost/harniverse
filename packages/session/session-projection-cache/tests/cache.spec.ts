@@ -22,6 +22,7 @@ import { checkpointRecord } from '../src/spec.ts'
 declare module '@deepseek-ai/dsh-session-projection/types' {
   interface SessionProjectionMap {
     'cache-test/marks': { marks: string[] }
+    'cache-test/count': number
   }
 }
 
@@ -137,6 +138,49 @@ describe('SessionProjectionCache write policy', () => {
       mark(restored, ['after'])
       expect(second.ctx.sessionProjections.snapshot(restored).values['cache-test/marks']).toEqual({ marks: ['after'] })
       expect(read).not.toHaveBeenCalled()
+    } finally {
+      detach()
+    }
+  })
+
+  it('checkpoints a windowed session that has no cached rows by streaming its stored prefix once for every unit', async () => {
+    const { ctx, pool } = await harness()
+    ctx.sessionProjections.register<'cache-test/count', number>({
+      key: 'cache-test/count',
+      schema: z.number().int().nonnegative(),
+      init: () => 0,
+      apply: state => state + 1,
+      view: state => state,
+      stateVersion: 1,
+    })
+    const source = Session.create(SessionId('uncached-window'), undefined, headerOf(SessionId('uncached-window')))
+    mark(source, ['a'])
+    endTurn(source)
+    source.append('turn/start', { turn: 2 })
+    const events = [...source.events]
+    const ranges: [number, number][] = []
+    const read = vi.fn((seq: number) => events[seq])
+    const restored = Session.fromRestore(source.id, events.slice(2), structuredClone(source.header), {
+      firstSeq: 2,
+      eventAt: read,
+      readRange: (from, to, visit) => {
+        ranges.push([from, to])
+        for (let seq = from; seq < to; seq += 1) visit(events[seq]!)
+      },
+    })
+    const detach = ctx.sessions.enter(restored)
+    try {
+      ctx.sessions.announce(restored)
+      // No cached row hydrated it: the mandatory turn/end write folds both cells over one stream of the prefix.
+      const end = endTurn(restored)
+      await settle()
+      expect(storedRows(pool, restored.id)).toEqual({
+        'cache-test/marks': { ver: 1, seq: end.seq, val: { marks: ['a'] } },
+        'cache-test/count': { ver: 1, seq: end.seq, val: 5 },
+      })
+      expect(ranges).toEqual([[0, 2]])
+      expect(read).not.toHaveBeenCalled()
+      expect(restored.historicalReadCount).toBe(2)
     } finally {
       detach()
     }

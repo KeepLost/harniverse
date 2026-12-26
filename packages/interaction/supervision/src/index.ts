@@ -139,7 +139,8 @@ export class SupervisionService extends Service {
    * @returns the session mode or the deployment fallback.
    */
   modeOf(session: Session): SupervisionMode {
-    return effectiveSupervisionMode(session.events) ?? this.defaultMode
+    const event = session.latestEvent(['supervision/mode'])
+    return event?.type === 'supervision/mode' ? event.data.mode : this.defaultMode
   }
 
   /** Whether a human-dependent operation may enter an answerer/provider.
@@ -169,7 +170,7 @@ export class SupervisionService extends Service {
   }
 
   private pinInitialMode(session: Session): void {
-    if (effectiveSupervisionMode(session.events) === undefined) setSupervisionMode(session, this.defaultMode)
+    if (!session.hasEvent('supervision/mode')) setSupervisionMode(session, this.defaultMode)
   }
 
   private selectFor(mode: SupervisionMode | null): SupervisionSelect {

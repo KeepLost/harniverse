@@ -689,7 +689,7 @@ describe('request stability across the loop', () => {
       // Messages: the entered batch is logged after step/start, so rebuild the
       // complete dispatch prefix through a completely fresh Session.
       const rebuilt = Session.create(SessionId(`rebuild-${index}`), structuredClone(events.slice(0, firstChunk.seq)))
-      expect(structuredClone(request.messages)).toEqual(modelRequestMessages(rebuilt.events, rebuilt.deriveMessages()))
+      expect(structuredClone(request.messages)).toEqual(modelRequestMessages(rebuilt, rebuilt.deriveMessages()))
 
       // Header: the latest request/header snapshot up to this step's dispatch
       // (its header event sits between step/start and the first chunk).
@@ -732,7 +732,7 @@ describe('request stability across the loop', () => {
         && e.data.step === stepStart.data.step,
       )!
       const rebuilt = Session.create(SessionId(`rebuild-drop-${index}`), structuredClone(events.slice(0, firstChunk.seq)))
-      expect(structuredClone(request.messages)).toEqual(modelRequestMessages(rebuilt.events, rebuilt.deriveMessages()))
+      expect(structuredClone(request.messages)).toEqual(modelRequestMessages(rebuilt, rebuilt.deriveMessages()))
     })
   })
 })

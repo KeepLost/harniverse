@@ -5,9 +5,9 @@ import { createUserMessage, CallId, HarnessError , createMessage } from '@deepse
 import { MAX_TIMER_DELAY_MS, TimeoutReason } from '@deepseek-ai/dsh-timeout'
 import * as TimeoutPolicy from '@deepseek-ai/dsh-tool-call-timeout-policy'
 import SessionStore, {
+  Session,
   SESSION_FORMAT_VERSION,
   SessionId,
-  type Session,
   type SessionEvent,
   type SessionHeader,
   type SessionId as SessionIdValue,
@@ -2660,6 +2660,48 @@ describe('merged search', () => {
     expect(listing).toContain('2. seq 2 | compaction/summary | log-only | ')
     expect(listing).not.toContain('later question')
     expect(listing).toContain('Result cap reached. Narrow the query or add filters to find additional matches.')
+  })
+
+  it('scopes a search of the calling session to before its active step without reading a resumed session\'s stored prefix', async () => {
+    const mounted = await mount()
+    // A resumed caller keeps its first turn and the prompt of its second in storage; the active step is resident.
+    const source = Session.create(SessionId('resumed'))
+    openStep(source)
+    source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    source.append('turn/start', { turn: 2 })
+    source.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'later question' }], source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    source.append('step/start', { turn: 2, step: 1 })
+    const boundary = source.turnBoundaryState()!
+    const resumed = mounted.ctx.sessions.prepare(source.id, {
+      seed: structuredClone(source.events.slice(boundary.baseSeq)),
+      meta: { ...structuredClone(source.header), cwd: '/work' },
+      seedSource: 'persistence',
+      history: {
+        firstSeq: boundary.baseSeq,
+        eventAt: () => {
+          throw new Error('stored prefix read one event at a time')
+        },
+        readRange: () => {
+          throw new Error('stored prefix streamed')
+        },
+      },
+      surface: boundary.surface,
+      boundary,
+    })
+    mounted.ctx.sessions.enter(resumed)
+    mounted.ctx.sessions.announce(resumed)
+
+    const result = await mounted.call(
+      'session_search',
+      { session_ids: ['current'], query: 'needle' },
+      { agent: fakeAgent(resumed) },
+    )
+
+    expect(result.isError).toBe(false)
+    expect(FakeQuery.eventRequests).toHaveLength(1)
+    expect(FakeQuery.eventRequests[0]).toMatchObject({ sessionId: resumed.id, filters: [{ kind: 'seq', to: 5 }] })
   })
 
   it('names the calling session through "current" and lists its events before the active step', async () => {

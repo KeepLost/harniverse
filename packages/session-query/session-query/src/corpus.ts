@@ -7,26 +7,87 @@ import type { SessionRecord } from './types.ts'
 import { SessionQueryError } from './config.ts'
 import { assertSessionHeadersCompatible } from './sources.ts'
 
-/** Source selected for one exact read. */
-export interface LogicalSession {
-  /** Header the source owns; frozen or detached, never mutated by a reader. */
-  header: SessionHeader
-  /** Raw event log the source owns; readers clone whatever they retain. */
-  events: readonly SessionEvent[]
-}
-
-/** Borrowed source visible only during one synchronous batch projection. */
-export interface LogicalSessionSource {
-  /** Header selected with `events`; callers must clone retained output. */
-  readonly header: SessionHeader
-  /** Raw events selected with `header`; valid only for the projection call. */
-  readonly events: readonly SessionEvent[]
-}
+/**
+ * One logical source selected for a read. A live session is lent as itself, so
+ * a read asks it for exactly the events it needs and the stored prefix a
+ * resumed session keeps in storage stays unread unless the read needs it; a
+ * persisted session is lent as its detached log.
+ */
+export type LogicalSession =
+  | { readonly kind: 'live'; readonly header: SessionHeader; readonly session: Session }
+  | { readonly kind: 'persisted'; readonly header: SessionHeader; readonly events: readonly SessionEvent[] }
 
 /** One source-projection result in a batch logical-corpus observation. */
 export type LogicalProjectionResult<Value> =
   | { sessionId: SessionId; status: 'fulfilled'; value: Value }
   | { sessionId: SessionId; status: 'rejected'; reason: unknown }
+
+/**
+ * The sequence of a source's last event.
+ * @param source - source that owns the log.
+ * @returns the last event's seq, or `null` for an empty log.
+ */
+export function logicalLastSeq(source: LogicalSession): number | null {
+  if (source.kind === 'live') return source.session.seq === 0 ? null : source.session.seq - 1
+  return source.events.at(-1)?.seq ?? null
+}
+
+/**
+ * How many events a source holds.
+ * @param source - source that owns the log.
+ * @returns the event count of the complete log.
+ */
+export function logicalEventCount(source: LogicalSession): number {
+  return source.kind === 'live' ? source.session.seq : source.events.length
+}
+
+/**
+ * Visit the events of `[fromSeq, toSeq)` of a source in seq order. A live
+ * session reads the range through its window-aware log, streaming the part it
+ * keeps in storage.
+ * @param source - source that owns the events.
+ * @param fromSeq - first absolute sequence to visit.
+ * @param toSeq - exclusive end, cut at the source's log end.
+ * @param visit - receives the events as the source holds them.
+ */
+export function visitLogicalEvents(
+  source: LogicalSession,
+  fromSeq: number,
+  toSeq: number,
+  visit: (event: SessionEvent) => void,
+): void {
+  if (source.kind === 'live') {
+    source.session.readEvents(fromSeq, toSeq, visit)
+    return
+  }
+  for (let seq = Math.max(fromSeq, 0); seq < Math.min(toSeq, source.events.length); seq += 1) {
+    // The loop bound proves the index is inside the persisted log.
+    // oxlint-disable-next-line typescript/no-non-null-assertion
+    visit(source.events[seq]!)
+  }
+}
+
+/**
+ * The complete log of a source, for a read whose result needs every event.
+ * A resumed live session reads its stored prefix here.
+ * @param source - source that owns the log.
+ * @returns every event in seq order; the caller clones whatever it retains.
+ */
+export function logicalCompleteEvents(source: LogicalSession): readonly SessionEvent[] {
+  return source.kind === 'live' ? source.session.events : source.events
+}
+
+/**
+ * The latest event of `types` a source holds. A live session answers from
+ * memory and reads at most one stored event.
+ * @param source - source that owns the log.
+ * @param types - event types to accept.
+ * @returns the latest matching event, or `undefined`.
+ */
+export function logicalLatestEvent(source: LogicalSession, types: readonly string[]): SessionEvent | undefined {
+  if (source.kind === 'live') return source.session.latestEvent(types)
+  return source.events.findLast(event => types.includes(event.type))
+}
 
 /** Resolves a live-preferred corpus against the persistence service mounted now. */
 export class SessionCorpus {
@@ -80,13 +141,13 @@ export class SessionCorpus {
    * Load one logical source, preferring the live session.
    *
    * A known live target never consults persistence, so an optional backend's
-   * failure cannot make current in-memory history unreadable. Both sources
-   * lend their immutable header and log: the live log is frozen at
-   * acceptance, and `inspect()` already returns detached values, so a reader
-   * clones only the events it returns instead of the whole log.
+   * failure cannot make current in-memory history unreadable. A live source
+   * lends the session itself, whose log is frozen at acceptance, and a
+   * persisted source lends the detached values `inspect()` already returned,
+   * so a reader clones only the events it returns instead of the whole log.
    * @param sessionId - session to resolve.
    * @param signal - optional cancellation for persisted source resolution.
-   * @returns borrowed live-preferred header and events.
+   * @returns the borrowed live-preferred source.
    */
   async load(sessionId: SessionId, signal?: AbortSignal): Promise<LogicalSession> {
     signal?.throwIfAborted()
@@ -103,14 +164,15 @@ export class SessionCorpus {
     if (attached !== undefined) return sourceLive(attached)
     assertSessionHeadersCompatible(loaded.meta, listed)
     signal?.throwIfAborted()
-    return { header: loaded.meta, events: loaded.events }
+    return { kind: 'persisted', header: loaded.meta, events: loaded.events }
   }
 
   /**
    * Project unique logical sources immediately from one persistence listing.
    *
    * The synchronous projector runs before a persisted worker claims its next id.
-   * Full logs are borrowed only for that call and never retained by the batch.
+   * A persisted log is borrowed only for that call and never retained by the
+   * batch.
    * @param sessionIds - sessions to resolve in first-occurrence order.
    * @param project - synchronous fold that owns/clones every retained value.
    * @param signal - cancellation shared by listing and every persisted inspection.
@@ -118,7 +180,7 @@ export class SessionCorpus {
    */
   async projectMany<Value>(
     sessionIds: readonly SessionId[],
-    project: (source: LogicalSessionSource) => Value,
+    project: (source: LogicalSession) => Value,
     signal?: AbortSignal,
   ): Promise<LogicalProjectionResult<Value>[]> {
     const ids = [...new Set(sessionIds)]
@@ -175,6 +237,7 @@ export class SessionCorpus {
         }
         assertSessionHeadersCompatible(loaded.meta, listed)
         resolved.set(sessionId, projectSource(sessionId, {
+          kind: 'persisted',
           header: loaded.meta,
           events: loaded.events,
         }, project, signal))
@@ -213,8 +276,8 @@ export class SessionCorpus {
 
 function projectSource<Value>(
   sessionId: SessionId,
-  source: LogicalSessionSource,
-  project: (source: LogicalSessionSource) => Value,
+  source: LogicalSession,
+  project: (source: LogicalSession) => Value,
   signal?: AbortSignal,
 ): LogicalProjectionResult<Value> {
   try {
@@ -229,8 +292,8 @@ function projectSource<Value>(
   }
 }
 
-function sourceLive(session: Session): LogicalSessionSource {
-  return { header: session.header, events: session.events }
+function sourceLive(session: Session): LogicalSession {
+  return { kind: 'live', header: session.header, session }
 }
 
 function orderedResults<Value>(

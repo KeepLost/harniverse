@@ -25,16 +25,16 @@ import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
-import type { JsonValue } from '@deepseek-ai/dsh-session'
+import type { JsonValue, SessionEvent } from '@deepseek-ai/dsh-session'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 import {
   approveHookFile,
-  foldSessionHooks,
   homeHookAdapterPath,
   isHookFileApproved,
   type PortableHookEvent,
   projectHookDirs,
   readHookApprovals,
+  sessionHooks,
   type SessionHookSpec,
 } from '@deepseek-ai/dsh-hook-protocol'
 import { effectiveSupervisionMode } from '@deepseek-ai/dsh-supervision'
@@ -206,12 +206,24 @@ function requireCwd(exec: ToolExecution): string {
   return cwd
 }
 
+/**
+ * The session's durable supervision mode when no supervision service is
+ * composed: its newest `supervision/mode` event alone, because the owned fold
+ * is last-event-wins and nothing older can change its answer.
+ * @param agent - the agent whose pinned mode is read.
+ * @returns the one-event log the fold needs; empty before any pin.
+ */
+function supervisionLog(agent: Agent): readonly SessionEvent[] {
+  const latest = agent.session.latestEvent(['supervision/mode'])
+  return latest === undefined ? [] : [latest]
+}
+
 /** Whether the executing session may change hooks (supervised only, fail-closed). */
 function sessionChangesAllowed(ctx: Context, agent: Agent): boolean {
   const service = ctx.get('supervision')
   const mode = service !== undefined
     ? service.modeOf(agent.session)
-    : effectiveSupervisionMode(agent.session.events) ?? 'unsupervised'
+    : effectiveSupervisionMode(supervisionLog(agent)) ?? 'unsupervised'
   return mode === 'supervised'
 }
 
@@ -326,7 +338,7 @@ export function apply(ctx: Context, config: Config): void {
       if (scope === 'session') {
         const agent = requireAgent(exec)
         requireSupervised(ctx, agent)
-        const specs = foldSessionHooks(agent.session.events)
+        const specs = sessionHooks(agent.session)
         validateAdd(entry, specs.map(spec => spec.name))
         if (specs.length >= resolved.maxHooks) {
           throw new Error(`this session already carries ${specs.length} hooks (limit ${resolved.maxHooks}); remove some first`)
@@ -378,7 +390,7 @@ export function apply(ctx: Context, config: Config): void {
       if (scope === 'session') {
         const agent = requireAgent(exec)
         requireSupervised(ctx, agent)
-        const specs = foldSessionHooks(agent.session.events)
+        const specs = sessionHooks(agent.session)
         const removed = specs.find(spec => spec.name === args.name)
         if (removed === undefined) {
           throw new Error(`no session hook named "${args.name}"; call hook_list for every scope's current names`)
@@ -412,7 +424,7 @@ export function apply(ctx: Context, config: Config): void {
       const globalStore = openStore(dshHomePath('hooks'))
       return {
         session: {
-          hooks: foldSessionHooks(agent.session.events).map(viewOfSpec),
+          hooks: sessionHooks(agent.session).map(viewOfSpec),
           changeable: sessionChangesAllowed(ctx, agent),
         },
         workspace: { hooks: listEntries(workspaceStore).map(viewOf), approved: fileTrusted(workspaceStore.configPath) },

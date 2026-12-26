@@ -8,13 +8,16 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { assembleContextFor } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { ContextSnapshotSection } from '@deepseek-ai/dsh-llm'
+import type { ContextSnapshotSection, Message } from '@deepseek-ai/dsh-llm'
 import type { Session, UserMessage } from '@deepseek-ai/dsh-session'
 import { renderContextSections } from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-compaction'
 
 export const name = 'context-snapshot'
 export const inject = ['agents', 'systemPrompt']
+
+/** Key of the published-record state a completed turn's boundary carries. */
+const BOUNDARY_STATE_KEY = 'context-snapshot'
 
 const SOURCE = '@deepseek-ai/dsh-context-snapshot'
 const COMPLETE_FRAME = 'Current runtime context. This snapshot supersedes earlier runtime-context snapshots.'
@@ -27,8 +30,8 @@ type OwnedRecord =
   | { kind: 'complete'; sections: readonly ContextSnapshotSection[] }
   | { kind: 'partial'; sections: readonly ContextSnapshotSection[] }
 
-function isOwned(message: UserMessage): boolean {
-  return message.source.kind === 'plugin' && message.source.plugin === SOURCE
+function isOwned(message: Message | undefined): message is UserMessage {
+  return message?.role === 'user' && message.source.kind === 'plugin' && message.source.plugin === SOURCE
 }
 
 function singleText(message: UserMessage): string | undefined {
@@ -40,12 +43,12 @@ function singleText(message: UserMessage): string | undefined {
  * Sections of one owned durable record, or undefined when the record is not a
  * usable snapshot.
  *
- * `agent.session.events` may be a resumed, forked, or externally written seed,
- * and seed validation only guarantees a source object with a non-empty `kind`;
- * no per-plugin field is checked there. An unreadable record is therefore
- * treated as "not this plugin's snapshot" — it contributes neither retained
- * state nor the published flag — rather than throwing inside a step or request
- * listener, which would fail every subsequent turn of that session.
+ * The session log may be a resumed, forked, or externally written seed, and
+ * seed validation only guarantees a source object with a non-empty `kind`; no
+ * per-plugin field is checked there. An unreadable record is therefore treated
+ * as "not this plugin's snapshot" — it contributes neither retained state nor
+ * the published flag — rather than throwing inside a step or request listener,
+ * which would fail every subsequent turn of that session.
  */
 function readSnapshotSections(source: unknown): ContextSnapshotSection[] | undefined {
   const sections = (source as { sections?: unknown }).sections
@@ -90,22 +93,38 @@ interface Retained {
 }
 
 /**
- * Fold every visible owned message in event order into the retained state.
- * @param agent - the agent whose session log and surface decide the fold.
+ * Whether a usable owned record exists anywhere in the log. A windowed session
+ * takes the events before its window from the state its boundary carries, and
+ * folds that stored prefix only when the boundary captured none.
+ * @param session - the session whose log decides the fact.
+ * @returns whether an owned record was ever published.
+ */
+function ownedRecordPublished(session: Session): boolean {
+  const stored = session.checkpointState(BOUNDARY_STATE_KEY)
+  let published = stored === true
+  session.readEvents(typeof stored === 'boolean' ? session.firstResidentSeq : 0, session.seq, (event) => {
+    if (event.type === 'user/message' && isOwned(event.data) && ownedRecord(event.data) !== undefined) published = true
+  })
+  return published
+}
+
+/**
+ * Fold every visible owned message in log order into the retained state. The
+ * surface supplies the visible records, so a windowed session reaches nothing
+ * before its window but its own surface nodes.
+ * @param agent - the agent whose session surface and window decide the fold.
  * @returns the retained state, with no in-memory caching between calls.
  */
 function retainedState(agent: Agent): Retained {
-  const visibleNodes = new Set(agent.session.surface.nodes)
+  const session = agent.session
   const sections = new Map<string, string>()
   let last: OwnedRecord['kind'] | undefined
   let visible = false
-  let published = false
-  for (const event of agent.session.events) {
-    if (event.type !== 'user/message' || !isOwned(event.data)) continue
-    const record = ownedRecord(event.data)
+  for (const seq of [...session.surface.nodes].sort((left, right) => left - right)) {
+    const message = session.projectedMessageAt(seq)
+    if (!isOwned(message)) continue
+    const record = ownedRecord(message)
     if (record === undefined) continue
-    published = true
-    if (!visibleNodes.has(event.seq)) continue
     visible = true
     last = record.kind
     if (record.kind === 'cleared') {
@@ -117,7 +136,7 @@ function retainedState(agent: Agent): Retained {
       for (const section of record.sections) sections.set(section.name, section.text)
     }
   }
-  return { sections, last, visible, published }
+  return { sections, last, visible, published: ownedRecordPublished(session) }
 }
 
 function completeMessage(sections: readonly ContextSnapshotSection[]): UserMessage {
@@ -228,6 +247,10 @@ export function apply(ctx: Context): void {
   }, { prepend: true })
 
   ctx.on('session/event', (subject: Session, event) => {
+    if (event.type === 'turn/end') {
+      subject.setCheckpointState(BOUNDARY_STATE_KEY, ownedRecordPublished(subject))
+      return
+    }
     if (event.type !== 'compaction/end' || event.data.error !== undefined) return
     const agent = ctx.agents.get(subject.id)
     if (agent === undefined) return

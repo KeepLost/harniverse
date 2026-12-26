@@ -5,8 +5,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { chmod, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import SessionStore, { SESSION_FORMAT_VERSION, SessionId } from '@deepseek-ai/dsh-session'
-import type { Session, SessionEvent, SessionHeader, SessionId as SessionIdType } from '@deepseek-ai/dsh-session'
+import SessionStore, { Session, SESSION_FORMAT_VERSION, SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionEvent, SessionHeader, SessionId as SessionIdType } from '@deepseek-ai/dsh-session'
 import SessionPersistence, { SessionPersistenceRevision } from '@deepseek-ai/dsh-session-persistence'
 import type { SessionPersistenceSnapshot } from '@deepseek-ai/dsh-session-persistence'
 import SqliteSessionPersistence from '@deepseek-ai/dsh-session-persistence-sqlite'
@@ -2267,6 +2267,100 @@ describe('SQLite incremental index', () => {
     expect(rowsOf(derived(ctx), 'doc_rows').map(row => [row.rid, row.seq]))
       .toEqual([[rid, 0], [Number(rid) + 1, 1], [Number(rid) + 2, 2]])
     detach()
+  })
+
+  it('relabels the rows of a persisted session whose stored log grew a replacement', async () => {
+    const durable = header('persisted-relabel')
+    const turnEnd: SessionEvent = { type: 'turn/end', seq: 1, time: 2, data: { turn: 1, reason: { kind: 'completed' } } }
+    TestPersistence.reset([{ meta: durable, events: [...messageEvents('needle original'), turnEnd] }])
+    const ctx = await liveContext()
+    await ctx.plugin(TestPersistence)
+    await ctx.sessionQuery.searchSessions({ query: 'needle' })
+    const rid = rowsOf(derived(ctx), 'doc_rows')[0]!.rid
+
+    TestPersistence.set({ meta: durable, events: [
+      ...messageEvents('needle original'),
+      turnEnd,
+      { type: 'user/message', seq: 2, time: 3, data: createUserMessage({
+        content: [{ type: 'text', text: 'needle summary' }], source: { kind: 'plugin', plugin: 'test' },
+      }), surfaceOp: { op: 'replace', start: 0, end: 0 }, sourceEventSeqs: [0] },
+    ] })
+    await expect(ctx.sessionQuery.searchEvents({
+      sessionId: durable.id, query: 'needle', filters: [{ kind: 'surface', values: ['shadowed'] }],
+    })).resolves.toMatchObject({ items: [{ seq: 0, surface: 'shadowed' }] })
+    await expect(ctx.sessionQuery.searchEvents({
+      sessionId: durable.id, query: 'needle', filters: [{ kind: 'surface', values: ['current'] }],
+    })).resolves.toMatchObject({ items: [{ seq: 2, surface: 'current' }] })
+    expect(rowsOf(derived(ctx), 'doc_rows').map(row => [row.rid, row.seq, row.surface]))
+      .toEqual([[rid, 0, 'shadowed'], [Number(rid) + 1, 2, 'current']])
+  })
+
+  it('indexes a windowed live session by streaming its stored prefix into the rows a complete log produces', async () => {
+    const ctx = await liveContext()
+    const source = Session.create(SessionId('index-source'))
+    appendMessage(source, 'needle original')
+    source.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'needle summary' }], source: { kind: 'plugin', plugin: 'test' },
+    }), { surfaceOp: { op: 'replace', start: 0, end: 0 }, sourceEventSeqs: [0] })
+    source.append('session/title', { title: 'Needle title', messageSeqs: [0], source: { kind: 'fallback' } })
+    source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    source.append('turn/start', { turn: 2 })
+    const boundary = source.turnBoundaryState()!
+    const ranges: [number, number][] = []
+    const singles: number[] = []
+    const window = ctx.sessions.prepare(SessionId('index-window'), {
+      seed: structuredClone(source.events.slice(boundary.baseSeq)),
+      meta: { ...structuredClone(source.header), id: SessionId('index-window') },
+      seedSource: 'persistence',
+      history: {
+        firstSeq: boundary.baseSeq,
+        eventAt: (seq) => {
+          singles.push(seq)
+          return source.eventAt(seq)
+        },
+        readRange: (from, to, visit) => {
+          ranges.push([from, to])
+          for (let seq = from; seq < to; seq += 1) visit(source.eventAt(seq)!)
+        },
+      },
+      surface: boundary.surface,
+      boundary,
+    })
+    const whole = ctx.sessions.prepare(SessionId('index-whole'), { seed: structuredClone(source.events) })
+    for (const session of [window, whole]) {
+      ctx.sessions.enter(session)
+      ctx.sessions.announce(session)
+    }
+    const db = derived(ctx)
+    const documents = (id: string): unknown[] => db
+      .prepare('SELECT seq, type, surface, raw_text FROM doc_rows WHERE session_id = ? ORDER BY seq').all(id)
+    const titles = (id: string): unknown[] => db.prepare('SELECT snapshot FROM title_rows WHERE session_id = ?').all(id)
+
+    await ctx.sessionQuery.searchSessions({ query: 'needle' })
+    expect(documents(String(window.id))).toEqual(documents(String(whole.id)))
+    expect(documents(String(window.id)).map(row => (row as { seq: number; surface: string }).seq)).toEqual([0, 1])
+    expect(titles(String(window.id))).toEqual(titles(String(whole.id)))
+    // A fresh index streams the stored prefix once; the stored title is the one event resolved alone.
+    expect(ranges).toEqual([[0, boundary.baseSeq]])
+    expect(singles.length).toBeGreaterThan(0)
+    expect(singles.every(seq => seq === 2)).toBe(true)
+
+    // An appended event extends the rows from the window alone, then a replacement relabels them through one more stream.
+    for (const session of [window, whole]) {
+      appendMessage(session, 'needle follow-up')
+      session.append('user/message', createUserMessage({
+        content: [{ type: 'text', text: 'needle follow-up summary' }], source: { kind: 'plugin', plugin: 'test' },
+      }), { surfaceOp: { op: 'replace', start: 6, end: 6 }, sourceEventSeqs: [6] })
+    }
+    const shadowed = await ctx.sessionQuery.searchEvents({
+      sessionId: window.id, query: 'needle', filters: [{ kind: 'surface', values: ['shadowed'] }],
+    })
+    expect(shadowed.items.map(item => [item.seq, item.surface])).toEqual([[0, 'shadowed'], [6, 'shadowed']])
+    expect(documents(String(window.id))).toEqual(documents(String(whole.id)))
+    expect(documents(String(window.id)).map(row => (row as { seq: number; surface: string }).surface))
+      .toEqual(['shadowed', 'current', 'shadowed', 'current'])
+    expect(ranges).toEqual([[0, boundary.baseSeq], [0, boundary.baseSeq]])
+    expect(singles.every(seq => seq === 2)).toBe(true)
   })
 
   it('indexes an empty live session and extends it once events arrive', async () => {

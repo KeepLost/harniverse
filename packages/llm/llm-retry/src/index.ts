@@ -10,7 +10,7 @@ import type { Context, Events } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent, RequestErrorAction } from '@deepseek-ai/dsh-agent'
 import type { LlmFailure, ResolvedRetryPolicy } from '@deepseek-ai/dsh-llm'
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import { RetryId } from './brand.ts'
 import type { LlmRetryEventData } from './types.ts'
 
@@ -153,6 +153,33 @@ export function apply(ctx: Context, config: Config = {}, internals: RetryInterna
     return { kind: 'retry' }
   }
 
+  /**
+   * The latest retry one provider policy scheduled inside the step a request
+   * error belongs to: every retry of a step follows that step's `step/start`.
+   * @param session - session holding the step.
+   * @param turn - turn that owns the failed step.
+   * @param step - failed step.
+   * @param provider - provider route the failed request used.
+   * @param policyKey - the retry policy in force.
+   * @returns the latest matching `llm/retry` event, or undefined when the step scheduled none.
+   */
+  function latestScheduledRetry(
+    session: Session,
+    turn: number,
+    step: number,
+    provider: string,
+    policyKey: string,
+  ): SessionEvent<'llm/retry'> | undefined {
+    const stepStart = session.latestEvent(['step/start'])
+    const fromSeq = stepStart === undefined ? session.firstResidentSeq : Math.max(stepStart.seq + 1, session.firstResidentSeq)
+    return session.eventsFrom(fromSeq).findLast((event): event is SessionEvent<'llm/retry'> =>
+      event.type === 'llm/retry'
+      && event.data.turn === turn
+      && event.data.step === step
+      && event.data.provider === provider
+      && event.data.policyKey === policyKey)
+  }
+
   async function recover(
     { agent, turn, step, provider, failure, retryPolicy: policy, signal }: Parameters<Events['agent/request-error']>[0],
     next: () => Promise<RequestErrorAction>,
@@ -179,13 +206,7 @@ export function apply(ctx: Context, config: Config = {}, internals: RetryInterna
     }
 
     const policyKey = retryPolicyKey(policy)
-    const priorPolicyRetry = agent.session.events.findLast((event): event is SessionEvent<'llm/retry'> =>
-      event.type === 'llm/retry'
-      && event.data.turn === turn
-      && event.data.step === step
-      && event.data.provider === provider
-      && event.data.policyKey === policyKey,
-    )
+    const priorPolicyRetry = latestScheduledRetry(agent.session, turn, step, provider, policyKey)
     const previousRetry = priorPolicyRetry?.data.retry ?? 0
     if (policy.mode === 'normal' && previousRetry >= policy.maxRetries) return next()
     const retry = previousRetry + 1

@@ -161,11 +161,13 @@ interface RestoredSessionOptions {
   /** Fresh detached storage metadata to validate and freeze in place. */
   readonly meta: SessionHeader
   /** Select the persistence ownership-transfer path. */
-   readonly seedSource: 'persistence'
-   /** Optional complete-history resolver for a windowed persistence seed. */
-   readonly history?: SessionHistorySource
-   /** Existing surface state at the window boundary, in model-visible order. */
-   readonly surface?: { readonly nodes: readonly number[]; readonly replaceGeneration: number }
+  readonly seedSource: 'persistence'
+  /** Optional complete-history resolver for a windowed persistence seed. */
+  readonly history?: SessionHistorySource
+  /** Existing surface state at the window boundary, in model-visible order. */
+  readonly surface?: { readonly nodes: readonly number[]; readonly replaceGeneration: number }
+  /** State the live session captured at the window boundary. */
+  readonly boundary?: SessionBoundaryState
 }
 ```
 
@@ -259,6 +261,10 @@ interface SessionPersistenceSnapshot {
   revision: SessionPersistenceRevision
 }
 ```
+
+## Window restore
+
+A backend that implements `loadStoredWindow` restores a cold session at a turn boundary instead of replaying it completely: only the suffix after the base sequence becomes resident, and the coordinator hands the `Session` an absolute-sequence history resolver (`readStoredEventAt`, plus `readStoredRange` for streaming) for everything before it. The record a backend opens from also carries the boundary state the live session captured at that turn — the surface, per-type facts, projection rewrites, and service states — so `deriveMessages()`, `latestEvent()`, and the type counts answer without reading the prefix. The coordinator offers that state to the backend's `writeCheckpoint` after every durable append that completes a turn, and again after a complete replay, which is how an older log pays the complete load exactly once. `inspect()` and `load()` keep returning the complete logical view. The [window contract](../../packages/session/session-persistence/tests/window-contract.ts) runs against every window-capable backend; the SQLite backend keeps its replacement-written checkpoint rule and supplies no boundary state, and plain JSONL logs open no window.
 
 ## The backends
 

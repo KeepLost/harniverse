@@ -20,7 +20,7 @@
 | `load(id): Promise<{ meta; events }>` | 转换同一格式版本中受支持的旧记录后，返回不可变、平衡的逻辑日志，并提交冷恢复。实时 load 先 flush 其快照，并在轮次开放时拒绝；冷 load 保留中断的最终轮次，并用合成 `tool/result`/`step/end?`/`turn/end {interrupted}` 事件持久关闭它。只丢弃撕裂尾部碎片；已提交损坏和格式错误的记录以 `SessionPersistenceCorruptionError` 拒绝，不支持的格式 `version` 或本构建不认识且信封未带 `ignorable` 标记的事件类型以 `SessionFormatUnsupportedError` 拒绝，消息说明拒绝方向，并在后端为每个会话保留独立文件时给出原始日志路径。 |
 | `inspect(id, signal?): Promise<{ meta; events }>` | 返回已经升级、验证和深度冻结的逻辑视图，但不提交恢复或发布 Session。冷视图会获得仅存在于内存的合成恢复 closer，物理撕裂尾部保持不变；实时状态下的视图则是当前不可变快照，可能包含开放的轮次。基于协调器的实现会在有界 LRU 中保留该冷状态下未发布的 Session 本身，供后续 `prepare` 使用，但已存储修订值变化后会丢弃并重新读取。同 id 检查共享进行中的读取。 |
 | `readFrom(id, fromSeq, signal?): Promise<{ meta; events }>` | 返回 `seq >= fromSeq` 的有效已存储事件，不进入 preparation 缓存、不截断、不合成 closer，也不发布协调器状态。`fromSeq` 达到或超过已存储末尾时返回空事件列表；负数或非安全整数 `fromSeq` 会被拒绝。可寻址后端（SQLite）只读后缀，除非转换受支持的旧记录需要读取更早的记录；顺序后端（JSONL）解析整个产物并向前跳过。未知类型拒绝遵循同一读取方式：寻址读取只检查返回的后缀，顺序回退路径还会拒绝窗口以下的未知必需事件。供 checkpoint 消费方只应用已存序号之后的事件。 |
-| `loadStoredWindow?` / `readStoredEventAt?`（后端钩子） | SQLite 可以从 replacement 之前已验证的 surface 状态恢复，包括 reset 和部分 compaction。协调器接收带绝对序列的常驻后缀和历史 resolver；缺少钩子、撕裂尾部、格式错误标记或前缀 hash 不匹配都会回退普通全量路径。 |
+| `loadStoredWindow?` / `readStoredEventAt?` / `readStoredRange?` / `writeCheckpoint?`（后端钩子） | 支持窗口的后端从某个回合边界处已验证的状态恢复：SQLite 从 replacement 之前的 surface 恢复，包括 reset 与部分压缩；JSONL 从其检查点记录指明的最近一个完整回合恢复。协调器为常驻后缀配一个按绝对序号解析的历史来源，存在 `readStoredRange?` 时它按区间流式读取，并把记录携带的边界状态交给窗口，使派生历史与分类型事实无需读取存储。钩子缺失、尾部残帧、标记格式错误或前缀哈希不匹配时，回退到普通的完整日志路径。 |
 | `readRequestHeader(id, signal?): Promise<EpochHeader \| undefined>` | 从有效已存储前缀观察最后一条 `request/header`，不 prepare 或发布 Session。第一方协调器允许这一非变更读取与同 id 的 detached history 读取并行，而不加入 per-id 变更链，因此小型 selection 查询不会排在大型展示页之后。顺序后端仍可能解析物理日志；结果是该次读取观察到的稳定前缀。第三方直接实现若未覆写，则继承通过 `inspect` 完成的安全逻辑回退。 |
 | `readHistoryPage(id, request): Promise<{ meta; events; hasMore }>` | 返回一个脱离 Session 的倒序显示历史页，不恢复 Session。`beforeSeq` 为排他上界，`maxMessages` 只计算 append-origin 的 user/assistant 消息。初始请求启用 `preferLatestCheckpoint` 时，会返回最近的 compact 插件 replacement 检查点事务及其后的全部原始事件，即使超过 `maxMessages`；`hasMore` 仍使被替代前缀可达。该搜索最多再多扫描 `CHECKPOINT_SEARCH_MESSAGE_BUDGET` 条 append-origin 消息，绝不会走到日志头部，因此没有压缩的会话只付出普通的有界尾部读取代价，而不是全产物扫描。该窗口内没有检查点时，返回普通配额页。SQLite 直接查询候选消息与连续范围；JSONL 从产物尾部反向读取，遇到损坏或旧布局时回退到完整校验。 |
 | `readRawEventPage(id, request): Promise<{ meta; events; hasMore }>` | 返回一个按原始事件数量而非显示消息边界限制的脱离 Session 页面。`beforeSeq` 为排他上界，`maxEvents` 是原始事件配额。SQLite 查询最新物理行并只解码有界逻辑范围；JSONL 从最新存储记录开始解码，达到配额即停止；第三方后端继承通过已验证检查完成的回退路径。 |
@@ -43,6 +43,8 @@
 
 崩溃修复只适用于冷状态。对于已有活动会话的 id，`load(id)` 为权威内存日志制作快照，等待该快照持久，并只在平衡时返回；活动会话中开放的轮次会被拒绝，而不会收到合成中断 closer。对于冷 id，检查只读取、验证、冻结并构造一次未发布 Session；只有来源修订值仍然是当前值时，重复检查才会复用该对象图。`prepare(id)` 在修复前执行相同校验，预留该 Session 本身，提交任何待处理的撕裂尾部或中断轮次修复，并将其返回用于发布。HMR（热模块替换）接管通过 `loadStored` 读取，应用协调器 cwd 检查，并绝不关闭活动轮次。
 
+回合检查点是派生的，并且会自愈。每次持久写入落盘后，协调器把会话最近一个完整回合的边界交给 `writeCheckpoint?`，每个边界只写一次；完整重放之后，它改用重放已经物化的日志推导出同样的状态再交给后端，于是长会话只付一次完整加载的代价，此后都从窗口打开。`inspect()` 与 `load()` 仍返回完整的逻辑视图：窗口化的来源会从存储流式读出窗口之前的事件。
+
 后端读取会在验证当前记录前，转换同一格式版本中明确受支持的旧记录。消息标识机制引入前的消息会获得确定性的 id `legacy-message:<session-id>:<event-seq>`；工具结果的内容替换会继承其目标导入后的 id。react-loop 引入前的 `turn/start` 会移除过时的 trigger，已移除的 steering（中途引导）事件 `steering/message` 会转换为同一条带标识的 `user/message`；旧版 `turn/end` 会映射终止原因，但不会虚构旧记录中没有记载的调用方。协调器对 `load`、`inspect`、`readFrom`、无所有者状态的认领和 HMR 前缀接管使用同一份转换后视图。存储仍然仅追加：读取不会重写旧记录，此后追加的事件使用当前格式。这些是[消息标识机制引入前的消息](../../../.agents/notes/implemented/bug-fix/2026-07-28-load-pre-identity-session-messages.md)与 [react-loop 引入前会话](../../../.agents/notes/implemented/bug-fix/2026-08-04-load-pre-react-loop-sessions.md)决策所规定的范围受限的导入例外，并不构成通用的 v0 迁移承诺。
 
 活动会话发出 `session/disposed` 时，协调器等待其 controller，以串行方式执行最终 drain，然后释放该精确 `Session` 对象拥有的状态。失败退役会将 controller 保留在活动会话 map 中，使后端拆卸可重试。后端拆卸先停止事件接纳，flush 每个剩余 controller，等待每 id 操作，最后才关闭存储句柄。
@@ -57,6 +59,10 @@
 | `loadStored(id, signal?)` | 在全部存储范围中按 id 读取已存储前缀。用于恢复／加载、非修改式 inspect、活动会话接管和 create 冲突探测。可选信号属于仅观察读取。返回元数据标识 `id`；`revision` 精确标识返回的 header 和事件；当且仅当必须截断撕裂尾部时才存在不透明 `tornMarker`。 |
 | `readStoredRevision(id, signal?)` | 在不加载事件日志的情况下读取一个 id 当前的来源限定修订值。它使用与 `loadStored` 相同的修订值表示；id 不存在时返回 `undefined`。 |
 | `loadStoredFrom?(id, fromSeq, signal?)` | 服务 `readFrom` 背后的可选可寻址后缀读取：返回 header 和 `seq >= fromSeq` 的已存储事件，非修改式、无撕裂标记。SQLite 实现它（`WHERE seq >= ?`）；不实现的后端使用协调器回退——`loadStored` 加向前跳过。 |
+| `loadStoredWindow?(id, signal?)` | 读取派生检查点及其基准序号之后的已存事件：header、后缀、surface 状态，以及记录携带的边界状态。只有当首个事件恰好位于基准序号，或后缀在日志末尾为空时，协调器才采纳它。 |
+| `readStoredEventAt?(id, seq)` | 按绝对序号解析一条已存事件，供窗口化的 Session 使用，不物化前缀。 |
+| `readStoredRange?(id, fromSeq, toSeq, visit)` | 按序流式读取 `[fromSeq, toSeq)` 的已存事件且不保留它们；没有它的后端通过 `readStoredEventAt?` 逐条解析。 |
+| `writeCheckpoint?(id, boundary, meta)` | 记录在线会话在其最近一个完整回合处捕获的边界状态。持久写入到达新的边界后调用，完整重放之后会针对重放所到达的回合再次调用；失败绝不拒绝这次写入。 |
 | `appendBatch(meta, events, isMaterialized)` | 持久追加连续批次；尚未实体化时以原子方式延迟实体化。 |
 | `commitRepair(meta, tornMarker, closers)` | 使崩溃修复持久：截断撕裂尾部（当且仅当 `tornMarker !== undefined`；标记可为 falsy，例如 seq/offset `0`），并追加 `closers`。不要求原子性。由 load（截断 + closer）和活动会话接管（仅截断）使用。 |
 | `deleteStored(id)` | 删除一个权威存储身份，并返回其是否存在。协调器负责排除实时状态/preparation 并串行化同 id 操作；后端负责物理持久性。 |
@@ -95,3 +101,4 @@
 - **没有保留调度器或附件垃圾回收器**：调用方选择显式删除哪些 Session；共享内容寻址附件以及按时间／配额的策略仍是独立事项。
 - **`list()` 无分页且无过滤**：它返回每个已存储会话的 header；适合本地存储，大规模时无索引。
 - **修复时合成 closer 是唯一崩溃方案**：后端必须在 load 时合成 `tool/result`/`step/end`/`turn/end` closer；没有继续中断轮次而不先关闭它的部分轮次恢复。
+- **只有后端记录了边界状态，窗口才携带它**：SQLite 后端保留它写在 replacement 处的检查点，不提供边界状态，因此它的窗口会话在 `latestEvent`、类型计数与投影回放上仍要读取已存前缀；目前只有 JSONL zstd 后端会记录携带该状态的回合检查点。

@@ -24,9 +24,10 @@ import {
   type SessionInspection, type SessionPersistenceRevision as PersistenceRevision, type SessionRawArtifact,
   type SessionHistoryPageRequest, type SessionHistoryPage, type SessionRawEventPage,
   type SessionRawEventPageRequest, type StoredHistoryPage, type StoredRawEventPage, type StoredPrefix,
+  type StoredSuffix, type StoredWindow,
 } from '@deepseek-ai/dsh-session-persistence'
 import { decodeStorageRecord, isAppendSurfaceEvent } from '@deepseek-ai/dsh-session'
-import type { EpochHeader, SessionEvent, SessionId, SessionHeader, SessionPreparation } from '@deepseek-ai/dsh-session'
+import type { EpochHeader, SessionEvent, SessionId, SessionHeader, SessionPreparation, SessionTurnBoundary } from '@deepseek-ai/dsh-session'
 import {
   encodeSegment, eventLines, logPath, logSuffix, parseHeaderMeta, projectDir, scanLog, sessionDir,
   SessionLogScanner, toHeaderLine,
@@ -37,6 +38,10 @@ import {
 } from './zstd.ts'
 import type { ZstdDecodeSlice } from './zstd.ts'
 import { SessionWriteLease } from './lease.ts'
+import { LogFrames, readFrame, type FrameDirectory } from './frames.ts'
+import {
+  CHECKPOINT_VERSION, chainHash, chainOffset, checkpointPath, hashBytes, readCheckpoint, removeCheckpoint, writeCheckpoint,
+} from './checkpoint.ts'
 import { ensureDurableDirectoryWin32, publishNewFileWin32 } from './win32.ts'
 
 export type { JsonlCompression } from './format.ts'
@@ -274,6 +279,10 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
   private readonly leases = new Map<SessionId, SessionWriteLease>()
   /** Parsed header of each listed log, valid until the log's stat identity moves. */
   private readonly listedHeaders = new Map<string, { identity: string; header: SessionHeader | undefined }>()
+  /** Frame directories and on-demand reads of the logs this backend serves. */
+  private readonly frames = new LogFrames()
+  /** Log path of each session restored through a window, for the synchronous resolver hooks. */
+  private readonly windowPaths = new Map<SessionId, string>()
 
   constructor(ctx: Context, public config: Config) {
     super(ctx)
@@ -327,8 +336,8 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     return this.coordinator.inspect(id, signal)
   }
 
-  // JSONL is sequential media: no loadStoredFrom hook, so the coordinator
-  // parses the stored prefix (both encodings) and skips forward to fromSeq.
+  // The coordinator reads a suffix through this backend's `loadStoredFrom`
+  // hook on Zstandard logs and skips forward on plain ones.
   readFrom(id: SessionId, fromSeq: number, signal?: AbortSignal): Promise<{ meta: SessionHeader; events: SessionEvent[] }> {
     return this.coordinator.readFrom(id, fromSeq, signal)
   }
@@ -371,8 +380,8 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
 
   /**
    * Read a backward page by decoding storage records from the artifact tail.
-   * The stable file read preserves revision safety; only the records needed to
-   * locate the message boundary are decoded on the normal path.
+   * A Zstandard log yields its frames newest first, so only the records needed
+   * to locate the message boundary are read and decoded.
    */
   async loadHistoryPage(
     id: SessionId,
@@ -384,45 +393,21 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     signal?.throwIfAborted()
     const path = await this.findLog(id, signal)
     if (path === undefined) return undefined
-    const { buffer } = await this.readStableFile(path, signal)
     try {
-      if (this.compression === 'none') {
-        const headerEnd = buffer.indexOf(0x0A)
-        if (headerEnd === -1) throw new Error('empty or header-less session log')
-        const meta = parseHeaderMeta(buffer.subarray(0, headerEnd).toString('utf8'))
-        if (meta === undefined || meta.id !== id) throw new Error(`corrupt session log: invalid header line in "${path}"`)
-        const page = await pageFromReverseRecords(reverseStorageRecords(buffer.subarray(headerEnd + 1)), request)
-        return { meta, ...page }
-      }
-
-      const { frames } = scanZstdFrames(buffer)
-      const headerFrame = frames[0]
-      if (headerFrame === undefined) throw new Error('empty or header-less Zstandard session log')
-      const header = await decompressZstdFrame(buffer.subarray(headerFrame.start, headerFrame.end))
-      const meta = parseHeaderMeta(header.subarray(0, -1).toString('utf8'))
-      if (meta === undefined || meta.id !== id) throw new Error(`corrupt session log: invalid header line in "${path}"`)
-      const page = await pageFromReverseRecords((async function* () {
-        for (const frame of frames.slice(1).reverse()) {
-          signal?.throwIfAborted()
-          const body = await decompressZstdFrame(buffer.subarray(frame.start, frame.end))
-          yield* reverseStorageRecords(body)
-        }
-      })(), request)
-      return { meta, ...page }
+      const { meta, records } = await this.reverseRecords(path, id, signal)
+      return { meta, ...await pageFromReverseRecords(records, request) }
     } catch {
       if (signal?.aborted) signal.throwIfAborted()
       // Preserve the existing full-prefix validation and torn-tail behavior
       // for malformed or legacy records that the bounded reader cannot decode.
       const stored = await this.readPrefix(path, id, signal)
-      const page = paginateSessionHistory(stored.events, request)
-      return { meta: stored.meta, ...page }
+      return { meta: stored.meta, ...paginateSessionHistory(stored.events, request) }
     }
   }
 
   /**
    * Read a bounded raw-event page by decoding only the newest records needed
-   * for the requested sequence window. The stable file read still protects the
-   * revision boundary; it does not materialize the complete event log.
+   * for the requested sequence window.
    */
   async loadRawEventPage(
     id: SessionId,
@@ -434,40 +419,62 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     signal?.throwIfAborted()
     const path = await this.findLog(id, signal)
     if (path === undefined) return undefined
-    const { buffer } = await this.readStableFile(path, signal)
     try {
-      if (this.compression === 'none') {
-        const headerEnd = buffer.indexOf(0x0A)
-        if (headerEnd === -1) throw new Error('empty or header-less session log')
-        const meta = parseHeaderMeta(buffer.subarray(0, headerEnd).toString('utf8'))
-        if (meta === undefined || meta.id !== id) throw new Error(`corrupt session log: invalid header line in "${path}"`)
-        const page = await rawEventPageFromReverseRecords(
-          reverseStorageRecords(buffer.subarray(headerEnd + 1)),
-          request,
-        )
-        return { meta, ...page }
-      }
-
-      const { frames } = scanZstdFrames(buffer)
-      const headerFrame = frames[0]
-      if (headerFrame === undefined) throw new Error('empty or header-less Zstandard session log')
-      const header = await decompressZstdFrame(buffer.subarray(headerFrame.start, headerFrame.end))
-      const meta = parseHeaderMeta(header.subarray(0, -1).toString('utf8'))
-      if (meta === undefined || meta.id !== id) throw new Error(`corrupt session log: invalid header line in "${path}"`)
-      const page = await rawEventPageFromReverseRecords((async function* () {
-        for (const frame of frames.slice(1).reverse()) {
-          signal?.throwIfAborted()
-          const body = await decompressZstdFrame(buffer.subarray(frame.start, frame.end))
-          yield* reverseStorageRecords(body)
-        }
-      })(), request)
-      return { meta, ...page }
+      const { meta, records } = await this.reverseRecords(path, id, signal)
+      return { meta, ...await rawEventPageFromReverseRecords(records, request) }
     } catch {
       if (signal?.aborted) signal.throwIfAborted()
       const stored = await this.readPrefix(path, id, signal)
-      const page = paginateRawEventPage(stored.events, request)
-      return { meta: stored.meta, ...page }
+      return { meta: stored.meta, ...paginateRawEventPage(stored.events, request) }
     }
+  }
+
+  /**
+   * Newest-first storage records of a log with its parsed header. A plain log
+   * is read whole; a Zstandard log is read one frame at a time from its tail.
+   * @param path - log file to read.
+   * @param id - the session the log must belong to.
+   * @param signal - optional cancellation observed between frames.
+   * @returns the header and the reversed record stream.
+   */
+  private async reverseRecords(
+    path: string,
+    id: SessionId,
+    signal?: AbortSignal,
+  ): Promise<{ meta: SessionHeader; records: Iterable<SessionEvent[]> | AsyncIterable<SessionEvent[]> }> {
+    if (this.compression === 'none') {
+      const { buffer } = await this.readStableFile(path, signal)
+      const headerEnd = buffer.indexOf(0x0A)
+      if (headerEnd === -1) throw new Error('empty or header-less session log')
+      return {
+        meta: this.headerOf(buffer.subarray(0, headerEnd).toString('utf8'), path, id),
+        records: reverseStorageRecords(buffer.subarray(headerEnd + 1)),
+      }
+    }
+    const directory = await this.frames.directory(path, signal)
+    const headerFrame = directory.frames[0]
+    if (headerFrame === undefined) throw new Error('empty or header-less Zstandard session log')
+    const meta = this.headerOf((await this.frames.decodeFrame(path, headerFrame)).subarray(0, -1).toString('utf8'), path, id)
+    return {
+      meta,
+      records: (async function* () {
+        const handle = await open(path, 'r')
+        try {
+          for (const frame of directory.frames.slice(1).reverse()) {
+            signal?.throwIfAborted()
+            yield* reverseStorageRecords(await decompressZstdFrame(await readFrame(handle, frame)))
+          }
+        } finally {
+          await handle.close()
+        }
+      })(),
+    }
+  }
+
+  private headerOf(line: string, path: string, id: SessionId): SessionHeader {
+    const meta = parseHeaderMeta(line)
+    if (meta === undefined || meta.id !== id) throw new Error(`corrupt session log: invalid header line in "${path}"`)
+    return meta
   }
 
   /**
@@ -488,6 +495,135 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
       signal?.throwIfAborted()
       if (isENOENT(error)) return undefined
       throw error
+    }
+  }
+
+  // --- window hooks: a completed turn lets a cold open start at its boundary ---
+
+  /**
+   * Read the stored events from `fromSeq` to the end. A Zstandard log decodes
+   * only the frames from the one that holds `fromSeq`; a plain log is read
+   * whole and cut at the sequence.
+   */
+  async loadStoredFrom(id: SessionId, fromSeq: number, signal?: AbortSignal): Promise<StoredSuffix | undefined> {
+    signal?.throwIfAborted()
+    await this.ensureRootEncoding()
+    signal?.throwIfAborted()
+    const path = await this.findLog(id, signal)
+    if (path === undefined) return undefined
+    if (this.compression !== 'zstd') {
+      const stored = await this.readPrefix(path, id, signal)
+      return { meta: stored.meta, events: stored.events.filter(event => event.seq >= fromSeq) }
+    }
+    const { directory } = await this.stableDirectory(path, signal)
+    const index = this.frames.frameIndexFor(directory, fromSeq)
+    if (index < 1) return { meta: await this.headerFrom(path, directory, id, signal), events: [] }
+    const meta = await this.headerFrom(path, directory, id, signal)
+    return { meta, events: (await this.frames.suffix(path, directory, index, fromSeq, signal)).events }
+  }
+
+  /**
+   * The window of a recorded completed turn: the record is accepted only when
+   * the bytes before the window still hash to it and the tail is intact, so a
+   * damaged or stale record is a cache miss that leads to a complete replay.
+   */
+  async loadStoredWindow(id: SessionId, signal?: AbortSignal): Promise<StoredWindow<JsonlTornMarker> | undefined> {
+    signal?.throwIfAborted()
+    await this.ensureRootEncoding()
+    if (this.compression !== 'zstd') return undefined
+    const path = await this.findLog(id, signal)
+    if (path === undefined) return undefined
+    const record = await readCheckpoint(checkpointPath(path))
+    if (record === undefined || record.sessionId !== id) return undefined
+    const { directory, revision } = await this.stableDirectory(path, signal)
+    if (directory.torn) return undefined
+    const start = this.frames.windowStart(directory, record.baseSeq)
+    if (start.prefixBytes !== record.prefixBytes) return undefined
+    if (chainOffset(start.prefixBytes) !== record.chainBytes) return undefined
+    if (await hashBytes(path, record.chainBytes, start.prefixBytes, record.chainHash) !== record.prefixHash) return undefined
+    const meta = await this.headerFrom(path, directory, id, signal)
+    const read = await this.frames.suffix(path, directory, start.index, record.baseSeq, signal)
+    // An empty window is valid only exactly at the end of the stored events.
+    if (read.events.length === 0 ? read.endsAt !== record.baseSeq : read.events[0]?.seq !== record.baseSeq) return undefined
+    this.windowPaths.set(id, path)
+    return { meta, revision, events: read.events, baseSeq: record.baseSeq, surface: record.boundary.surface, boundary: record.boundary }
+  }
+
+  /** Absolute lookup for a live windowed session: one frame is located and decoded. */
+  readStoredEventAt(id: SessionId, seq: number): SessionEvent | undefined {
+    const path = this.windowPaths.get(id)
+    if (path === undefined || !Number.isSafeInteger(seq) || seq < 0) return undefined
+    const directory = this.frames.directorySync(path)
+    const index = this.frames.frameIndexFor(directory, seq)
+    if (index < 1) return undefined
+    const event = this.frames.rangeSync(path, directory, index, seq, seq + 1).events[0]
+    return event?.seq === seq ? event : undefined
+  }
+
+  /** Stream a stretch of stored events for a live windowed session, decoding each frame once. */
+  readStoredRange(id: SessionId, fromSeq: number, toSeq: number, visit: (event: SessionEvent) => void): void {
+    const path = this.windowPaths.get(id)
+    if (path === undefined) throw new Error(`session "${id}" was not restored through a window`)
+    const directory = this.frames.directorySync(path)
+    const index = this.frames.frameIndexFor(directory, fromSeq)
+    if (index < 1) return
+    for (const event of this.frames.rangeSync(path, directory, index, fromSeq, toSeq).events) visit(event)
+  }
+
+  /**
+   * Record a completed turn once its events are stored. The chain hash of the
+   * bytes before the window extends the log's earlier record when there is
+   * one, so each byte is hashed once into the chain.
+   */
+  async writeCheckpoint(id: SessionId, boundary: SessionTurnBoundary, meta: SessionHeader): Promise<void> {
+    await this.ensureRootEncoding()
+    if (this.compression !== 'zstd') return
+    const path = logPath(this.root, meta.cwd, meta.id, this.compression)
+    const { directory } = await this.stableDirectory(path)
+    if (directory.torn) return
+    // The first completed turn ends at sequence 1 at the earliest; nothing before it is a window.
+    if (boundary.baseSeq < 1) return
+    const start = this.frames.windowStart(directory, boundary.baseSeq)
+    const previous = await readCheckpoint(checkpointPath(path))
+    const chainBytes = chainOffset(start.prefixBytes)
+    const linked = await chainHash(path, chainBytes, previous?.sessionId === id ? previous : undefined)
+    await writeCheckpoint(checkpointPath(path), {
+      version: CHECKPOINT_VERSION,
+      sessionId: id,
+      baseSeq: boundary.baseSeq,
+      prefixBytes: start.prefixBytes,
+      chainBytes,
+      chainHash: linked,
+      prefixHash: await hashBytes(path, chainBytes, start.prefixBytes, linked),
+      boundary,
+    })
+  }
+
+  /** Parse and check the header frame of a directory's log. */
+  private async headerFrom(path: string, directory: FrameDirectory, id: SessionId, signal?: AbortSignal): Promise<SessionHeader> {
+    const headerFrame = directory.frames[0]
+    if (headerFrame === undefined) throw new Error('empty or header-less Zstandard session log')
+    signal?.throwIfAborted()
+    return this.headerOf((await this.frames.decodeFrame(path, headerFrame)).subarray(0, -1).toString('utf8'), path, id)
+  }
+
+  /**
+   * The directory and revision of one unchanged file state. A writer appending
+   * between the two stats would describe a different file, so the read repeats.
+   */
+  private async stableDirectory(
+    path: string,
+    signal?: AbortSignal,
+  ): Promise<{ directory: FrameDirectory; revision: PersistenceRevision }> {
+    for (;;) {
+      signal?.throwIfAborted()
+      const before = await stat(path, { bigint: true })
+      const directory = await this.frames.directory(path, signal)
+      signal?.throwIfAborted()
+      const after = await stat(path, { bigint: true })
+      if (before.size === after.size && before.mtimeNs === after.mtimeNs && Number(after.size) === directory.size) {
+        return { directory, revision: fileRevision(after) }
+      }
     }
   }
 
@@ -753,6 +889,8 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
         if (isENOENT(error)) return false
         throw error
       }
+      this.windowPaths.delete(id)
+      await removeCheckpoint(checkpointPath(path))
       if (process.platform !== 'win32') await this.syncDirPosix(dirname(path))
       return true
     } finally {

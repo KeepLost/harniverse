@@ -159,4 +159,47 @@ describe('hook/config session-layer invariants', () => {
     await ctx.plugin(InvariantRegistry)
     await expect(ctx.plugin(HookInvariant).then(() => undefined)).rejects.toThrow(/delegation seed is only legal/)
   })
+
+  it('carries a stored snapshot into a windowed session and validates later events from memory', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const source = ctx.sessions.create(SessionId('windowed-hook-source'))
+    source.append('hook/config', { hooks: [], source: 'delegation' })
+    startTurn(source, 1)
+    source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const events = [...source.events]
+    const boundary = events.at(-1)!.seq + 1
+    const streamed: number[] = []
+    const id = SessionId('windowed-hook-session')
+    const windowed = ctx.sessions.prepare(id, {
+      seedSource: 'persistence',
+      seed: [],
+      meta: { ...source.header, id },
+      history: {
+        firstSeq: boundary,
+        eventAt: () => { throw new Error('per-sequence stored lookup') },
+        readRange: (from, to, visit) => {
+          for (let seq = from; seq < to; seq += 1) {
+            streamed.push(seq)
+            visit(structuredClone(events[seq]!))
+          }
+        },
+      },
+      surface: { nodes: [...source.surface.nodes], replaceGeneration: source.surface.replaceGeneration },
+    })
+    await ctx.plugin(InvariantRegistry)
+    await ctx.plugin(HookInvariant)
+    const detach = ctx.sessions.enter(windowed)
+    try {
+      ctx.sessions.announce(windowed)
+      expect(streamed).toEqual([0, 1, 2])
+      startTurn(windowed, 2)
+      expect(() => windowed.append('hook/config', { hooks: [], source: 'delegation' }))
+        .toThrow(/delegation seed is only legal/)
+      expect(() => windowed.append('hook/config', { hooks: [] })).not.toThrow()
+      expect(streamed).toEqual([0, 1, 2])
+    } finally {
+      detach()
+    }
+  })
 })

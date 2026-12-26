@@ -8,7 +8,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { createUserMessage, BlockAssembler, deepFreeze } from '@deepseek-ai/dsh-llm'
 import type { FinishReason, GenerateOptions, Message } from '@deepseek-ai/dsh-llm'
-import { effectiveModelTarget } from '@deepseek-ai/dsh-model-policy'
+// Type-only: resolves ctx.get('modelPolicy') for the optional policy the route may follow.
 import type {} from '@deepseek-ai/dsh-model-policy'
 import { deadline, MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import {
@@ -246,7 +246,7 @@ export async function generateSessionTitleWithLlm(
     throw new Error(`session-title-llm: input is ${inputBytes} bytes, exceeding maxInputBytes ${config.maxInputBytes}`)
   }
   const policy = ctx.get('modelPolicy')
-  const logicalTarget = effectiveModelTarget(request.session.events)
+  const logicalTarget = policy?.targetOf(request.session)
   const policyRoute = policy === undefined || logicalTarget === undefined
     ? undefined
     : policy.concreteTarget(request.session, logicalTarget)

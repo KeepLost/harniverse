@@ -61,7 +61,12 @@ describe('ACP machine permission policy', () => {
     harness = await makeBridgeHarness()
     const request = await ownedRequest()
     const foreign = {
-      session: { id: request.agent.session.id, events: [{ type: 'turn/start' }], append: () => ({}) },
+      session: {
+        id: request.agent.session.id,
+        events: [{ type: 'turn/start' }],
+        latestEvent: (types: readonly string[]) => types.includes('turn/start') ? { type: 'turn/start' } : undefined,
+        append: () => ({}),
+      },
     } as unknown as Agent
     await expect(harness.ctx.approval.request({ agent: foreign, toolName: 'bash', callId: CallId('call') }))
       .resolves.toBe('unavailable')

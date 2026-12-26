@@ -900,13 +900,15 @@ describe('sandbox escalation API (write/edit)', () => {
     return { ctx, fs: ctx.fs as SandboxingFakeFs }
   }
 
-  /** A fake agent whose session records appends (the approval audit trail), mid-turn, carrying the given events for the fold. */
+  /** A fake agent whose session records appends (the approval audit trail), mid-turn, carrying the given events for the policy reads. */
   function escalationAgent(events: Array<{ type: string; data?: Record<string, unknown> }> = []): object {
+    const logged: Array<{ type: string; data?: Record<string, unknown> }> = [{ type: 'turn/start' }, ...events]
     return {
       id: 'agent-fs-esc',
       session: {
         header: { version: 0, id: 'sess-fs-esc', createdAt: 0, cwd: '/session-project' },
-        events: [{ type: 'turn/start' }, ...events],
+        events: logged,
+        latestEvent: (types: readonly string[]) => logged.findLast(event => types.includes(event.type)),
         append: (type: string, data: Record<string, unknown>) => { events.push({ type, data }) },
       },
     }

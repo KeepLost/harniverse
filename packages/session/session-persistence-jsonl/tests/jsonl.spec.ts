@@ -12,6 +12,7 @@ import {
 } from '../src/format.ts'
 import { runPersistenceContract, meta, oneTurnLog, appendLog } from '../../session-persistence/tests/contract.ts'
 import { runCoordinatorContract, type CoordinatorFixture } from '../../session-persistence/tests/coordinator-contract.ts'
+import { runWindowContract, type WindowFixture } from '../../session-persistence/tests/window-contract.ts'
 
 const statRace = vi.hoisted(() => ({
   path: undefined as string | undefined,
@@ -129,6 +130,15 @@ runCoordinatorContract('jsonl-none', async (): Promise<CoordinatorFixture> => {
       // the coordinator sees a tornMarker to truncate.
       await appendFile(rawLogPath(dir, cwd, id), '{"type":"assistant/chunk","seq":8,"ti')
     },
+    cleanup: async () => { await rm(dir, { recursive: true, force: true }) },
+  }
+})
+
+// A zstd log records every completed turn with the boundary state its live session captured.
+runWindowContract('jsonl-zstd', { boundaryState: true }, async (): Promise<WindowFixture> => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-jsonl-window-'))
+  return {
+    mount: async ctx => ctx.plugin(JsonlSessionPersistence, { root: dir, compression: 'zstd' }),
     cleanup: async () => { await rm(dir, { recursive: true, force: true }) },
   }
 })

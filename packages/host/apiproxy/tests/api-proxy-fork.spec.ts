@@ -116,6 +116,64 @@ describe('sessions.fork', () => {
     await ctx.fiber.dispose()
   })
 
+  it('streams a windowed source\u2019s whole log once to find the boundary and seed the fork', async () => {
+    const ctx = await composed()
+    const author = ctx.sessions.prepare(sid('session-windowed-author'), { meta: { cwd: '/proj' } })
+    for (const turn of [1, 2]) {
+      author.append('turn/start', { turn })
+      author.append('user/message', createUserMessage({
+        content: [{ type: 'text', text: `prompt ${String(turn)}` }],
+        source: { kind: 'user' },
+      }), { surfaceOp: 'append' })
+      author.append('turn/end', { turn, reason: { kind: 'completed' } })
+    }
+    const events = [...author.events]
+    const reads: number[] = []
+    const sourceId = sid('session-windowed')
+    // Windowed after the first turn: the fork boundary and the seed reach into the stored prefix.
+    const source = ctx.sessions.prepare(sourceId, {
+      seed: events.slice(3).map(event => structuredClone(event)),
+      meta: { ...author.header, id: sourceId },
+      seedSource: 'persistence',
+      history: {
+        firstSeq: 3,
+        eventAt: (seq) => {
+          reads.push(seq)
+          return structuredClone(events[seq] as SessionEvent)
+        },
+        readRange: (fromSeq, toSeq, visit) => {
+          for (let seq = fromSeq; seq < toSeq; seq += 1) {
+            reads.push(seq)
+            visit(structuredClone(events[seq] as SessionEvent))
+          }
+        },
+      },
+      surface: { nodes: [...author.surface.nodes], replaceGeneration: author.surface.replaceGeneration },
+      boundary: {
+        baseSeq: 3,
+        summary: {
+          countByType: { 'turn/start': 1, 'user/message': 1, 'turn/end': 1 },
+          lastSeqByType: { 'turn/start': 0, 'user/message': 1, 'turn/end': 2 },
+        },
+      },
+    })
+    const detach = ctx.sessions.enter(source)
+    try {
+      const response = await api(ctx).sessions.fork(request({ sessionId: sourceId }))
+      expect(response.result.ok).toBe(true)
+      if (!response.result.ok) return
+      const child = ctx.sessions.get(response.result.value.sessionId)
+      expect(child?.header.parentSession).toBe(sourceId)
+      expect(child?.events.filter(event => event.type !== 'session/end-seed').map(event => event.seq)).toEqual([0, 1, 2, 3, 4, 5])
+      // The fork is an explicit whole-history read: the stored prefix streamed once, unretained.
+      expect(reads).toEqual([0, 1, 2])
+      expect(source.historicalReadCount).toBe(3)
+    } finally {
+      detach()
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('attaches a subagent fork to its nearest workspace-owning ancestor', async () => {
     const accounted: SessionId[] = []
     const attachSession = vi.fn<(sessionId: SessionId) => Promise<void>>()

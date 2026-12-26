@@ -18,6 +18,7 @@ import {
   createUserMessage,
 } from '@deepseek-ai/dsh-llm'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
@@ -651,5 +652,62 @@ describe('context_compact', () => {
       .toContain('outline lists positions and takes no from or to')
     expect(test.compact.compactIfNeeded).not.toHaveBeenCalled()
     expect(test.compact.compactRegionMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('context_compact on a windowed session', () => {
+  /** Three closed turns of one user message, as a full log and as the empty window at its last turn end. */
+  function logs(): { source: Session; windowed: Session; reads: number[] } {
+    const source = Session.create(SessionId('windowed-source'))
+    for (let turn = 1; turn <= 3; turn += 1) {
+      source.append('turn/start', { turn })
+      source.append('user/message', createUserMessage({
+        content: [{ type: 'text', text: `closed user ${turn}` }],
+        source: { kind: 'user' },
+      }), { surfaceOp: 'append' })
+      source.append('turn/end', { turn, reason: { kind: 'completed' } })
+    }
+    const events = [...source.events]
+    const boundary = source.seq
+    const state = source.boundaryStateAt(boundary)
+    if (state === undefined) throw new Error(`no turn boundary at seq ${boundary}`)
+    const id = SessionId('windowed')
+    const reads: number[] = []
+    const windowed = Session.fromRestore(id, [] as SessionEvent[], structuredClone({ ...source.header, id }), {
+      firstSeq: boundary,
+      eventAt: (seq) => {
+        reads.push(seq)
+        return events[seq]
+      },
+    }, { nodes: [...source.surface.nodes], replaceGeneration: source.surface.replaceGeneration }, undefined, state)
+    for (const session of [source, windowed]) {
+      session.append('turn/start', { turn: 4 })
+      session.append('user/message', createUserMessage({
+        content: [{ type: 'text', text: 'open turn' }],
+        source: { kind: 'user' },
+      }), { surfaceOp: 'append' })
+    }
+    return { source, windowed, reads }
+  }
+
+  it('outlines and resolves the stored closed turns exactly as a full log does, reading only the turn end and the surface nodes', async () => {
+    const test = await setup()
+    const { source, windowed, reads } = logs()
+    const outline = (session: Session) => test.ctx.tools.execute({
+      signal: new AbortController().signal,
+      callId: CallId('windowed-outline'),
+      name: 'context_compact',
+      arguments: { outline: true },
+      agent: { session, options: {} } as Agent,
+    })
+
+    const expected = await outline(source)
+    const actual = await outline(windowed)
+    expect(actual.content).toEqual(expected.content)
+    expect(actual.content[0]?.type === 'text' ? actual.content[0].text : '').toContain('2  user: "closed user 2"')
+    expect(toolCompaction.resolveSpan(windowed, 1, 99)).toEqual(toolCompaction.resolveSpan(source, 1, 99))
+    expect(toolCompaction.resolveSpan(windowed, 1, 99)).toMatchObject({ start: 1, end: 7, startPosition: 1, endPosition: 3, snapped: 0 })
+    // The closed-turn boundary and the three stored surface nodes are the only facts that live before the window.
+    expect([...new Set(reads)].sort((a, b) => a - b)).toEqual([1, 4, 7, 8])
   })
 })

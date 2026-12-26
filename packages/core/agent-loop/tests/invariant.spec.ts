@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore, { SESSION_FORMAT_VERSION, SessionId } from '@deepseek-ai/dsh-session'
 import InvariantRegistry from '@deepseek-ai/dsh-invariants'
 import * as AgentLoopInvariant from '@deepseek-ai/dsh-agent-loop/invariant'
 import { createUserMessage, markAgentLoopRequest, type GenerateOptions  } from '@deepseek-ai/dsh-llm'
@@ -85,7 +85,7 @@ describe('request-reconstruction invariant', () => {
     const { ctx, session } = await requestSetup()
     // Nothing is owed: the derived request carries no note, and an invented one diverges.
     expect(() => {
-      dispatch(ctx, loopRequest({ model: 'm', messages: Object.freeze(modelRequestMessages(session.events, session.deriveMessages())), sessionId: session.id }))
+      dispatch(ctx, loopRequest({ model: 'm', messages: Object.freeze(modelRequestMessages(session, session.deriveMessages())), sessionId: session.id }))
     }).not.toThrow()
     expect(() => {
       dispatch(ctx, loopRequest({ model: 'm', messages: Object.freeze([...session.deriveMessages(), handMadeNote()]), sessionId: session.id }))
@@ -97,7 +97,7 @@ describe('request-reconstruction invariant', () => {
     }).not.toThrow()
 
     const drop = session.append('llm/reasoning-drop', providerDrop())
-    const derived = modelRequestMessages(session.events, session.deriveMessages())
+    const derived = modelRequestMessages(session, session.deriveMessages())
     expect(derived.at(-1)?.id).toBe(`reasoning-drop-note-${drop.seq}`)
     expect(() => {
       dispatch(ctx, loopRequest({ model: 'm', messages: Object.freeze(derived), sessionId: session.id }))
@@ -201,5 +201,38 @@ describe('request-reconstruction invariant', () => {
       sessionId: session.id,
     })
     expect(() => { dispatch(ctx, divergent) }).toThrow(/diverges from the dispatch-time durable derivation/)
+  })
+
+  it('rebuilds a loop request over a windowed session without reading its stored prefix', async () => {
+    const ctx = await setup()
+    const id = SessionId('req-window')
+    const session = ctx.sessions.prepare(id, {
+      seed: [],
+      meta: { id, version: SESSION_FORMAT_VERSION, createdAt: 1 },
+      seedSource: 'persistence',
+      history: { firstSeq: 2, eventAt: () => { throw new Error('stored read') } },
+      surface: { nodes: [], replaceGeneration: 0 },
+      boundary: {
+        baseSeq: 2,
+        summary: { countByType: { 'turn/start': 1, 'turn/end': 1 }, lastSeqByType: { 'turn/start': 0, 'turn/end': 1 } },
+      },
+    })
+    const detach = ctx.sessions.enter(session)
+    try {
+      session.append('turn/start', { turn: 2 })
+      session.append('user/message', createUserMessage({
+        content: [{ type: 'text', text: 'after resume' }], source: { kind: 'user' },
+      }), { surfaceOp: 'append' })
+      session.append('step/start', { turn: 2, step: 1 })
+      session.append('request/header', { header: { config: { provider: 'mock', model: 'm' } }, reason: 'resume' })
+
+      const messages = Object.freeze(modelRequestMessages(session, session.deriveMessages()))
+      expect(() => { dispatch(ctx, loopRequest({ model: 'm', messages, sessionId: id })) }).not.toThrow()
+      expect(() => { dispatch(ctx, loopRequest({ model: 'm', messages: Object.freeze([]), sessionId: id })) })
+        .toThrow(/diverges from the dispatch-time durable derivation/)
+      expect(session.historicalReadCount).toBe(0)
+    } finally {
+      detach()
+    }
   })
 })

@@ -245,7 +245,7 @@ export function apply(ctx: Context, config: Config): void {
     ctx.on('agent/turn-stopping', ({ agent }) => {
       const state = stateFor(agent)
       if (!state.initialized) {
-        const latestTodo = agent.session.events.findLast(event => event.type === 'todo/write')
+        const latestTodo = agent.session.latestEvent(['todo/write'])
         updateTodos(agent, latestTodo?.type === 'todo/write' ? latestTodo.data.todos : undefined)
       }
       const { todos } = state

@@ -2,9 +2,10 @@ import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
 import LlmRuntime, { createUserMessage, CallId, isAgentLoopRequest, LlmAdapter  } from '@deepseek-ai/dsh-llm'
 import type { FinishReason, GenerateOptions, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { SessionTitleProviderId } from '@deepseek-ai/dsh-session-title'
 import type { SessionTitleProviderRequest } from '@deepseek-ai/dsh-session-title'
+import ModelPolicy from '@deepseek-ai/dsh-model-policy'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import {
   generateSessionTitleWithLlm,
@@ -254,7 +255,7 @@ describe('generateSessionTitleWithLlm', () => {
     const logicalTarget = { kind: 'model' as const, selection: { provider: 'logical-provider', model: 'logical-model' } }
     providerRequest.session.append('model/target', logicalTarget)
     const concreteTarget = vi.fn(() => ({ provider: 'policy-route', model: 'policy-model' }))
-    ctx.provide('modelPolicy', { concreteTarget } as never)
+    ctx.provide('modelPolicy', { targetOf: () => logicalTarget, concreteTarget } as never)
 
     const result = await generateSessionTitleWithLlm(
       ctx,
@@ -274,7 +275,7 @@ describe('generateSessionTitleWithLlm', () => {
     const { ctx, adapter } = await withScript(SCRIPT)
     const providerRequest = request(ctx)
     const concreteTarget = vi.fn()
-    ctx.provide('modelPolicy', { concreteTarget } as never)
+    ctx.provide('modelPolicy', { targetOf: () => undefined, concreteTarget } as never)
 
     const result = await generateSessionTitleWithLlm(
       ctx,
@@ -288,6 +289,97 @@ describe('generateSessionTitleWithLlm', () => {
     expect(adapter.requests).toHaveLength(1)
     expect(adapter.requests[0]).toMatchObject({ provider: 'current-route', model: 'current-model' })
     expect(result.model).toEqual({ provider: 'current-route', model: 'current-model' })
+  })
+
+  it('asks the policy for the target of a windowed session without streaming its stored prefix', async () => {
+    const { ctx, adapter } = await withScript(SCRIPT)
+    ctx.llm.registerAdapter(['policy-route'], adapter)
+    const source = Session.create(SessionId('policy-window-source'))
+    source.append('turn/start', { turn: 1 })
+    source.append('model/target', { kind: 'route', route: 'fallback' })
+    source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const boundary = source.turnBoundaryState()!
+    const { baseSeq, surface } = boundary
+    const ranges: [number, number][] = []
+    const session = ctx.sessions.prepare(SessionId('policy-window'), {
+      seed: structuredClone(source.events.slice(baseSeq)),
+      meta: { ...structuredClone(source.header), id: SessionId('policy-window') },
+      seedSource: 'persistence',
+      history: {
+        firstSeq: baseSeq,
+        eventAt: seq => source.eventAt(seq),
+        readRange: (from, to) => {
+          ranges.push([from, to])
+        },
+      },
+      surface,
+      boundary,
+    })
+    // The session, not a log, reaches the policy: it answers from the latest target event alone.
+    const concreteTarget = vi.fn(() => ({ provider: 'policy-route', model: 'policy-model' }))
+    ctx.provide('modelPolicy', {
+      targetOf: (target: Session) => target.latestEvent(['model/target'])?.data,
+      concreteTarget,
+    } as never)
+    const message = { seq: 0, text: 'first prompt' }
+
+    const result = await generateSessionTitleWithLlm(
+      ctx,
+      resolveSessionTitleLlmConfig(CONFIG),
+      { session, messages: [message], signal: new AbortController().signal },
+      [message],
+      TITLE_PROVIDER,
+    )
+
+    expect(concreteTarget).toHaveBeenCalledWith(session, { kind: 'route', route: 'fallback' })
+    expect(result.model).toEqual({ provider: 'policy-route', model: 'policy-model' })
+    expect(ranges).toEqual([])
+    expect(session.historicalReadCount).toBe(1)
+  })
+
+  it('follows the policy target of a windowed session through the stored policy events alone', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(ModelPolicy)
+    const adapter = new RecordingAdapter(SCRIPT)
+    ctx.llm.registerAdapter(['main-provider'], adapter)
+    const source = Session.create(SessionId('policy-source'))
+    source.append('turn/start', { turn: 1 })
+    source.append('model/profile', ctx.modelPolicy.snapshotFor('unrestricted'))
+    source.append('model/target', { kind: 'model', selection: { provider: 'main-provider', model: 'main-model' } })
+    source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const boundary = source.turnBoundaryState()!
+    const ranges: [number, number][] = []
+    const session = ctx.sessions.prepare(SessionId('policy-window'), {
+      seed: [],
+      meta: { ...structuredClone(source.header), id: SessionId('policy-window') },
+      seedSource: 'persistence',
+      history: {
+        firstSeq: boundary.baseSeq,
+        eventAt: seq => source.eventAt(seq),
+        readRange: (from, to) => {
+          ranges.push([from, to])
+        },
+      },
+      surface: boundary.surface,
+      boundary,
+    })
+    const message = { seq: 0, text: 'first prompt' }
+
+    const result = await generateSessionTitleWithLlm(
+      ctx,
+      resolveSessionTitleLlmConfig(CONFIG),
+      { session, messages: [message], signal: new AbortController().signal },
+      [message],
+      TITLE_PROVIDER,
+    )
+
+    expect(result.model).toEqual({ provider: 'main-provider', model: 'main-model' })
+    expect(adapter.requests[0]).toMatchObject({ provider: 'main-provider', model: 'main-model' })
+    // The profile and the target sit in the stored prefix: each is resolved once and the prefix never streams.
+    expect(ranges).toEqual([])
+    expect(session.historicalReadCount).toBe(2)
   })
 
   it('requires every deployment limit and a complete optional route pair', () => {

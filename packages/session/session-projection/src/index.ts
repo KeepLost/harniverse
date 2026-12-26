@@ -112,7 +112,7 @@ export interface HostProjectionDefinition<S> {
 export interface HostProjection<S> {
   /**
    * The unit's state covering every event the session has committed so far,
-   * folded from `init` over the in-memory log on first read. The value is
+   * folded from `init` over the session's log on first read. The value is
    * live: treat it as immutable.
    * @param session - the session whose state is read.
    * @returns the state at the session's current cursor.
@@ -194,6 +194,17 @@ interface UnitCell {
   readonly views: [unknown, unknown]
 }
 
+/** One unit's cell paired with the registration that owns it. */
+interface OwnedCell {
+  readonly registration: Registration
+  readonly cell: UnitCell
+}
+
+/** A cell of one unit at its initial state, watermarked at the event before `toSeq`. */
+function freshCell(def: ErasedDefinition, toSeq: number): UnitCell {
+  return { state: def.init(), observedSeq: toSeq - 1, views: [undefined, undefined] }
+}
+
 /**
  * One live registration: the unit plus its per-session cells (dropped whole
  * once the last registrant releases it).
@@ -219,8 +230,12 @@ interface Registration {
  * computes the next client view; the change feed is notified only when its
  * raw result changes by `Object.is`.
  * Cells build lazily — a unit registered after events flowed, or a session
- * older than the registry, folds `init` over the in-memory log on first
- * touch (event or read). Registration is an effect (disposer rides the
+ * older than the registry, folds `init` over the session's log on first
+ * touch (event or read). A lazy fold streams the part of a resumed session
+ * that stays in storage instead of materialising it — once for every cell a
+ * read or an event builds — and a cell the drive or a hydration already
+ * installed reads nothing before the window.
+ * Registration is an effect (disposer rides the
  * calling fiber): an unloaded domain plugin's key disappears from snapshots
  * and clients read it as capability absence. Domain
  * plugins register under `ctx.inject(['sessionProjections'], …)` so headless
@@ -334,11 +349,11 @@ export class SessionProjectionRegistry extends Service {
     if (registration === undefined) {
       throw new Error(`session projection ${JSON.stringify(key)} is no longer registered`)
     }
-    const cell = this.cellFor(registration, session)
+    const cell = this.cellOf(registration, session, session.seq)
     if (session.seq - 1 > cell.observedSeq) {
-      for (const event of session.events) {
-        if (event.seq > cell.observedSeq) cell.state = registration.def.apply(cell.state, event)
-      }
+      session.readEvents(cell.observedSeq + 1, session.seq, (event) => {
+        cell.state = registration.def.apply(cell.state, event)
+      })
       cell.observedSeq = session.seq - 1
     }
     return cell.state
@@ -379,26 +394,32 @@ export class SessionProjectionRegistry extends Service {
   /**
    * One consistent cut over every registered client unit for one session,
    * read from the watermark cache (missing cells fold lazily over the
-   * in-memory log). Fully synchronous — every value and `asOfSeq` reflect the
+   * session's log). Fully synchronous — every value and `asOfSeq` reflect the
    * same log position. Each value passes its unit's schema before leaving.
    * A host-only unit contributes no value and is not folded by this read.
    * @param session - the session whose projection values are read.
    * @returns the snapshot; `values` is empty when no client unit is registered.
    */
   snapshot(session: Session): ProjectionSnapshot {
+    this.buildCells(this.clientRegistrations(), session, session.seq)
     const values: Record<string, unknown> = {}
     for (const registration of this.registrations.values()) {
       const wire = registration.def.wire
       if (wire === undefined) continue
-      const cell = this.cellFor(registration, session)
+      const cell = this.cellOf(registration, session, session.seq)
       values[registration.def.key] = wire.schema.parse(wire.view(cell.state))
     }
     return { asOfSeq: session.seq - 1, values: values }
   }
 
+  /** Every registered client unit, in registration order. */
+  private clientRegistrations(): Registration[] {
+    return [...this.registrations.values()].filter(registration => registration.def.wire !== undefined)
+  }
+
   /**
    * State-level checkpoint of every registered unit for one session, read
-   * from the watermark cache (missing cells fold lazily over the in-memory
+   * from the watermark cache (missing cells fold lazily over the session's
    * log). This is the write side of the persisted projection cache: the
    * returned rows are the `(key → {ver, seq, val})` part of the durable
    * `(sessionId, key, ver, seq, val)`
@@ -411,9 +432,10 @@ export class SessionProjectionRegistry extends Service {
    * @returns one row per registered key; empty when no unit is registered.
    */
   checkpoint(session: Session): ProjectionCheckpoint {
+    this.buildCells([...this.registrations.values()], session, session.seq)
     const rows: ProjectionCheckpoint = {}
     for (const registration of this.registrations.values()) {
-      const cell = this.cellFor(registration, session)
+      const cell = this.cellOf(registration, session, session.seq)
       rows[registration.def.key] = {
         ver: registration.def.stateVersion,
         seq: cell.observedSeq,
@@ -563,33 +585,45 @@ export class SessionProjectionRegistry extends Service {
     return restored.snapshot
   }
 
-  /** Fold one unit from init over `events`, producing a cell watermarked at the last folded event. */
-  private buildCell(def: ErasedDefinition, events: readonly SessionEvent[]): UnitCell {
-    let state = def.init()
-    for (const event of events) state = def.apply(state, event)
-    return { state, observedSeq: (events.at(-1)?.seq ?? -1), views: [undefined, undefined] }
+  /** Fold the events before `toSeq` into cells that start from `init`, then install them. */
+  private foldCells(session: Session, toSeq: number, cells: readonly OwnedCell[]): void {
+    session.readEvents(0, toSeq, (event) => {
+      for (const { registration, cell } of cells) cell.state = registration.def.apply(cell.state, event)
+    })
+    for (const { registration, cell } of cells) registration.cells.set(session, cell)
   }
 
-  /** Read (or lazily build, folding the full in-memory log) one unit's cell. */
-  private cellFor(registration: Registration, session: Session): UnitCell {
-    let cell = registration.cells.get(session)
-    if (cell === undefined) {
-      cell = this.buildCell(registration.def, session.events)
-      registration.cells.set(session, cell)
-    }
+  /** The cell of one registered unit for `session`, folded from init over the events before `toSeq` when the session has none. */
+  private cellOf(registration: Registration, session: Session, toSeq: number): UnitCell {
+    const held = registration.cells.get(session)
+    if (held !== undefined) return held
+    const cell = freshCell(registration.def, toSeq)
+    this.foldCells(session, toSeq, [{ registration, cell }])
     return cell
+  }
+
+  /**
+   * Fold the events before `toSeq` into every cell of `registrations` that
+   * `session` lacks. The missing cells share one stream, so a resumed
+   * session's stored prefix is read once for all of them.
+   */
+  private buildCells(registrations: readonly Registration[], session: Session, toSeq: number): void {
+    const missing: OwnedCell[] = []
+    for (const registration of registrations) {
+      if (registration.cells.get(session) === undefined) {
+        missing.push({ registration, cell: freshCell(registration.def, toSeq) })
+      }
+    }
+    if (missing.length > 0) this.foldCells(session, toSeq, missing)
   }
 
   /** Eager drive: pass one committed event through every registered unit; notify on changed raw view references. */
   private drive(session: Session, event: SessionEvent): void {
+    // A unit without a cell was registered after this session went live: its
+    // history before this event folds here, then the normal gate applies.
+    this.buildCells([...this.registrations.values()], session, event.seq)
     for (const registration of this.registrations.values()) {
-      let cell = registration.cells.get(session)
-      if (cell === undefined) {
-        // Late build mid-stream: fold history before this event (seq = log
-        // index, so the prefix slice is exact), then take the normal gate.
-        cell = this.buildCell(registration.def, session.events.slice(0, event.seq))
-        registration.cells.set(session, cell)
-      }
+      const cell = this.cellOf(registration, session, event.seq)
       const previousState = cell.state
       const next = registration.def.apply(previousState, event)
       const changed = !Object.is(next, previousState)

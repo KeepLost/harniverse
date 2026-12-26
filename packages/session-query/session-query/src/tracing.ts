@@ -1,7 +1,7 @@
 /** One-shot session-lineage and event-relationship tracing helpers. */
 
 import { foldSurface, isSurfaceEvent, snapshotSessionEvent } from '@deepseek-ai/dsh-session'
-import type { SessionEvent, SessionId, SurfaceEvent, SurfaceEventType } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent, SessionId, SurfaceEvent, SurfaceEventType } from '@deepseek-ai/dsh-session'
 import { SessionQueryError } from './config.ts'
 import type {
   SessionEventRecord,
@@ -41,17 +41,51 @@ export function currentSurfaceEvents(
   sessionId: SessionId,
   events: readonly SessionEvent[],
 ): SurfaceEvent[] {
-  const analysis = analyzeEventLog(sessionId, events)
-  return analysis.currentSeqs.map((seq) => {
-    const event = events[seq]
-    /* v8 ignore next 6 -- analyzeEventLog validated contiguous seqs and foldSurface returned only surface-event seqs. */
+  const { currentSeqs } = analyzeEventLog(sessionId, events)
+  return detachSurface(currentSeqs, (visit) => {
+    for (const event of events) visit(event)
+  })
+}
+
+/**
+ * The current surface of a live session, read from the surface the session
+ * keeps instead of folding its whole log. Every current node is cloned as the
+ * log streams past it, so a resumed session's stored prefix is read at most
+ * once and never materialised.
+ * @param session - live session whose surface is read.
+ * @returns detached current surface events in folded order.
+ */
+export function liveSurfaceEvents(session: Session): SurfaceEvent[] {
+  return detachSurface(session.surface.nodes, (visit) => {
+    session.readEvents(0, session.seq, visit)
+  })
+}
+
+/**
+ * Detached surface events in node order, each cloned once from the event its node names.
+ * @param nodes - current surface node seqs.
+ * @param stream - visits the events that may hold the nodes.
+ * @returns detached surface events in node order.
+ */
+function detachSurface(
+  nodes: readonly number[],
+  stream: (visit: (event: SessionEvent) => void) => void,
+): SurfaceEvent[] {
+  const current = new Set(nodes)
+  const events = new Map<number, SessionEvent>()
+  stream((event) => {
+    if (current.has(event.seq)) events.set(event.seq, snapshotSessionEvent(event))
+  })
+  return nodes.map((seq) => {
+    const event = events.get(seq)
+    /* v8 ignore next 6 -- every current node is an event of the folded log that entered the surface with its marker. */
     if (event === undefined || event.seq !== seq || !isSurfaceEvent(event)) {
       throw new SessionQueryError(
         `invalid session surface: current node ${seq} is not a surface event`,
         'SESSION_QUERY_INVALID_SURFACE',
       )
     }
-    return snapshotSessionEvent(event)
+    return event
   })
 }
 

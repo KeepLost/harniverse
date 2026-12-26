@@ -26,7 +26,7 @@ import type {
   PeerSessionsRequest,
   PeerUploadRef,
 } from '@deepseek-ai/dsh-peer-protocol'
-import type { SessionId, SessionEvent } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import type { PeerSessionEntry } from './session-registry.ts'
@@ -289,13 +289,22 @@ function defaultAgentOptions(ctx: Context): AgentOptions | undefined {
   return { provider, model }
 }
 
+/** Whether one event is the claim of `messageId`.
+ * @param event - a session event.
+ * @param messageId - the accepted prompt's message id.
+ * @returns whether the event is that prompt's claim.
+ */
+function isClaim(event: SessionEvent, messageId: string): boolean {
+  return event.type === 'user/message' && event.data.id === messageId
+}
+
 /** Derive one delivered prompt's settlement from the session's appended event window.
  * @param events - events appended since before the prompt's delivery.
  * @param messageId - the accepted prompt's message id.
  * @returns the terminal state, reply, and end reason; `undefined` while the turn is still outstanding.
  */
 function settlementOf(events: readonly SessionEvent[], messageId: string): Omit<PeerRunResult, 'sessionId' | 'messageId'> | undefined {
-  const claimIndex = events.findIndex(event => event.type === 'user/message' && event.data.id === messageId)
+  const claimIndex = events.findIndex(event => isClaim(event, messageId))
   if (claimIndex < 0) return undefined
   const end = events.slice(claimIndex).find(event => event.type === 'turn/end')
   if (end === undefined) return undefined
@@ -525,7 +534,44 @@ export async function followupPeerSession(
  * @returns whether the claim is present.
  */
 function claimed(events: readonly SessionEvent[], messageId: string): boolean {
-  return events.some(event => event.type === 'user/message' && event.data.id === messageId)
+  return events.some(event => isClaim(event, messageId))
+}
+
+/**
+ * The sequence of one claimed prompt in a live session: inside the resident
+ * suffix while the turn is in memory, otherwise in the stored prefix before
+ * the window, searched back from the window so the newest claim of that id
+ * wins and nothing before the claim is read.
+ * @param session - the live session whose log may carry the claim.
+ * @param messageId - the accepted prompt's message id.
+ * @returns the claim's sequence, or `undefined` when the session holds no such claim.
+ * @throws when storage cannot supply an event the search passes.
+ */
+function claimSeqOf(session: Session, messageId: string): number | undefined {
+  const window = session.firstResidentSeq
+  const resident = session.eventsFrom(window).findIndex(event => isClaim(event, messageId))
+  if (resident >= 0) return window + resident
+  for (let seq = window - 1; seq >= 0; seq -= 1) {
+    const event = session.eventAt(seq)
+    if (event === undefined) throw new Error(`session "${session.id}" has no event at seq ${seq}`)
+    if (isClaim(event, messageId)) return seq
+  }
+  return undefined
+}
+
+/**
+ * A live session's events from one claim to the end of its log. The stored
+ * part of that stretch is read and kept; nothing before the claim is touched.
+ * @param session - the live session to read.
+ * @param claimSeq - the claim's sequence.
+ * @returns the events from the claim on, in log order.
+ */
+function eventsSince(session: Session, claimSeq: number): readonly SessionEvent[] {
+  const window = session.firstResidentSeq
+  if (claimSeq >= window) return session.eventsFrom(claimSeq)
+  const events: SessionEvent[] = []
+  session.readEvents(claimSeq, window, (event) => { events.push(event) })
+  return [...events, ...session.eventsFrom(window)]
 }
 
 /** Read one owned turn's settlement without delivering another prompt.
@@ -546,12 +592,12 @@ export async function resultPeerSession(
   if (entry === undefined || entry.peerInstanceId !== instanceId) throw new PeerError('SESSION_NOT_FOUND')
   const agent = ctx.get('agents')?.get(entry.sessionId as SessionId)
   if (agent !== undefined) {
-    const events = agent.session.events
-    if (!claimed(events, request.messageId)) {
-      // The claim fell outside the resident suffix (compacted while outstanding).
+    const claimSeq = claimSeqOf(agent.session, request.messageId)
+    // The claim is in neither the resident suffix nor the stored prefix before it.
+    if (claimSeq === undefined) {
       throw new PeerError('SESSION_NOT_FOUND', 'turn is no longer observable live')
     }
-    const settled = settlementOf(events, request.messageId)
+    const settled = settlementOf(eventsSince(agent.session, claimSeq), request.messageId)
     return { sessionId: entry.sessionId, messageId: request.messageId, ...settled ?? { state: 'running' } }
   }
   const persistence = ctx.get('sessionPersistence')
@@ -576,15 +622,6 @@ function liveState(ctx: Context, entry: PeerSessionEntry): PeerSessionState {
   return agent.status === 'running' ? 'running' : 'idle'
 }
 
-/** Derive the newest delivered prompt's message id inside the resident event window. */
-function lastClaimOf(events: readonly SessionEvent[]): string | undefined {
-  let last: string | undefined
-  for (const event of events) {
-    if (event.type === 'user/message') last = event.data.id
-  }
-  return last
-}
-
 /** Cancel the current turn of one session the verified caller owns.
  * @param ctx - host context.
  * @param home - absolute Harness home directory.
@@ -603,14 +640,14 @@ export async function cancelPeerSession(
   if (entry === undefined || entry.peerInstanceId !== instanceId) throw new PeerError('SESSION_NOT_FOUND')
   const agent = ctx.get('agents')?.get(entry.sessionId as SessionId)
   if (agent === undefined) throw new PeerError('SESSION_NOT_FOUND', 'session is not live')
-  const lastClaim = lastClaimOf(agent.session.events)
-  if (lastClaim === undefined) throw new PeerError('SESSION_NOT_FOUND', 'turn is no longer observable live')
+  const claim = agent.session.latestEvent(['user/message'])
+  if (claim?.type !== 'user/message') throw new PeerError('SESSION_NOT_FOUND', 'turn is no longer observable live')
   if (agent.status === 'running') {
     agent.cancel({ kind: 'user' }, { keepInbox: true })
     await agent.whenIdle()
   }
-  const settled = settlementOf(agent.session.events, lastClaim)
-  return { sessionId: entry.sessionId, messageId: lastClaim, ...settled ?? { state: 'running' } }
+  const settled = settlementOf(eventsSince(agent.session, claim.seq), claim.data.id)
+  return { sessionId: entry.sessionId, messageId: claim.data.id, ...settled ?? { state: 'running' } }
 }
 
 /** Enumerate the verified caller's own delegated sessions.

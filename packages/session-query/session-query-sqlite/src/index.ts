@@ -10,6 +10,7 @@ import { isAbsolute } from 'node:path'
 import { Context, Service, type Fiber } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
+import { isSurfaceEvent } from '@deepseek-ai/dsh-session'
 import type { Session, SessionEvent, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import { foldSessionTitle } from '@deepseek-ai/dsh-session-title'
 import type { SessionTitleSnapshot } from '@deepseek-ai/dsh-session-title'
@@ -37,6 +38,7 @@ import type {
   SessionEventSearchHit,
   SessionEventSearchPage,
   SessionEventSearchRequest,
+  SessionEventSurface,
   SessionEventSurfaceClassifier,
   SessionFindHit,
   SessionFindRequest,
@@ -796,8 +798,11 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
    * The session's log is append-only, so when the last staged event still
    * matches the source the pass indexes only the events after it; otherwise it
    * discards the staged suffix, or the whole session when even the visible
-   * state is no longer a prefix, and starts over. Events are staged in slices,
-   * each committed on its own, and the session becomes visible with the last.
+   * state is no longer a prefix, and starts over. Events are staged in slices
+   * read from the source as the pass reaches them and committed one slice at a
+   * time, and the session becomes visible with the last: the stored prefix of
+   * a resumed session streams once and is never held beside the rows it
+   * produces.
    */
   private async _ensureIndexed(source: IndexedSource, signal: AbortSignal | undefined): Promise<void> {
     const db = this._requireDb()
@@ -835,33 +840,47 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     const endSeq = source.kind === 'live' ? source.session.seq : source.events.length
 
     // Without a replacement since the rows were labeled, an appended event is
-    // current while it stays on the surface and log-only otherwise, so the
-    // resident suffix suffices. Otherwise the whole log is folded once.
+    // current while it stays on the surface and log-only otherwise, so a live
+    // session's own surface labels the events. Otherwise every label derives
+    // again: a live session classifies each event as its log streams, and a
+    // persisted log folds once.
     const nodes = session !== undefined && row !== undefined && row.replacements === session.surface.replaceGeneration
       ? new Set(session.surface.nodes)
       : undefined
+    let surfaceOf: (event: SessionEvent) => SessionEventSurface | undefined
+    // Labels for the rows this pass leaves in place, which an earlier pass may have labeled differently.
     let classifyAll: SessionEventSurfaceClassifier | undefined
-    let suffix: readonly SessionEvent[]
-    let classifySuffix: SessionEventSurfaceClassifier
     let replacements: number
     // A fresh or rebuilt session takes the title of its whole log; an extended
-    // one keeps its title unless the suffix carries a newer title event.
+    // one keeps its title unless the indexed events carry a newer title event.
     let title: SessionTitleSnapshot | undefined
     let retainTitle: boolean
     if (nodes !== undefined && session !== undefined) {
       replacements = session.surface.replaceGeneration
-      suffix = residentSuffix(session, startSeq)
-      classifySuffix = seq => (nodes.has(seq) ? 'current' : undefined)
-      title = foldSessionTitle(suffix)
+      surfaceOf = event => (nodes.has(event.seq) ? 'current' : undefined)
+      title = liveTitle(session, startSeq)
       retainTitle = title === undefined
-    } else {
-      const fullEvents = source.kind === 'live' ? source.session.events : source.events
-      const fold = classifySessionEventSurface(fullEvents)
+    } else if (source.kind === 'persisted') {
+      const fold = classifySessionEventSurface(source.events)
       replacements = fold.replacements
+      surfaceOf = event => fold.surfaceBySeq.get(event.seq)
       classifyAll = seq => fold.surfaceBySeq.get(seq)
-      classifySuffix = classifyAll
-      suffix = fullEvents.slice(startSeq)
-      title = foldSessionTitle(row === undefined ? fullEvents : suffix)
+      title = foldSessionTitle(row === undefined ? source.events : source.events.slice(startSeq))
+      retainTitle = row !== undefined && title === undefined
+    } else {
+      const current = new Set(source.session.surface.nodes)
+      replacements = source.session.surface.replaceGeneration
+      surfaceOf = event => (current.has(event.seq) ? 'current' : isSurfaceEvent(event) ? 'shadowed' : undefined)
+      // Only rows below the indexed range stay in place, so only they need their labels again.
+      if (row !== undefined) {
+        const labeled = new Map<number, SessionEventSurface>()
+        source.session.readEvents(0, startSeq, (event) => {
+          const surface = surfaceOf(event)
+          if (surface !== undefined) labeled.set(event.seq, surface)
+        })
+        classifyAll = seq => labeled.get(seq)
+      }
+      title = liveTitle(source.session, row === undefined ? 0 : startSeq)
       retainTitle = row !== undefined && title === undefined
     }
 
@@ -883,15 +902,17 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
         if (row.complete === 1 && relabeled > 0) this._bumpGeneration(db)
       }
     }
-    for (let index = 0; index < suffix.length; index += INDEX_SLICE_EVENTS) {
-      if (index > 0) {
+    let staged: readonly SessionEvent[] = []
+    for (let sliceFrom = startSeq; sliceFrom < endSeq; sliceFrom += INDEX_SLICE_EVENTS) {
+      if (sliceFrom > startSeq) {
         await yieldThread()
         assertNotAborted(signal)
       }
-      const events = suffix.slice(index, index + INDEX_SLICE_EVENTS)
+      const events = indexedSlice(source, sliceFrom, Math.min(sliceFrom + INDEX_SLICE_EVENTS, endSeq))
       // The loop bound proves the slice holds at least one event.
       // oxlint-disable-next-line typescript/no-non-null-assertion
       const last = events.at(-1)!
+      const labels = new Map(events.map(event => [event.seq, surfaceOf(event)]))
       inTransaction(db, () => {
         prepare()
         stageSlice(db, {
@@ -901,14 +922,15 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
           fingerprint,
           replacements,
           events,
-          documents: buildSessionEventSearchDocumentsFrom(source.header.id, events, 0, classifySuffix),
+          documents: buildSessionEventSearchDocumentsFrom(source.header.id, events, 0, seq => labels.get(seq)),
           stagedLastSeq: last.seq,
           stagedBoundary: boundaryOf(last),
           usage: { rows: events.flatMap(event => usage.push(event)), state: usage.state() },
         })
       })
+      staged = events
     }
-    const finalEvent = suffix.length > 0 ? suffix[suffix.length - 1] : eventAt(source, endSeq - 1)
+    const finalEvent = staged.length > 0 ? staged.at(-1) : eventAt(source, endSeq - 1)
     const finalBoundary = finalEvent === undefined ? '' : boundaryOf(finalEvent)
     const visibleBefore = row?.complete === 1 ? row : undefined
     const visibleChanged = visibleBefore === undefined
@@ -1364,19 +1386,20 @@ function eventAt(source: IndexedSource, seq: number): SessionEvent | undefined {
   return source.kind === 'live' ? source.session.eventAt(seq) : source.events[seq]
 }
 
-/**
- * The resident events of a live session from `fromSeq`.
- *
- * A suffix older than the resident window of a windowed session expands the
- * complete log instead.
- */
-function residentSuffix(session: Session, fromSeq: number): readonly SessionEvent[] {
-  try {
-    return session.eventsFrom(fromSeq)
-  } catch {
-    // `eventsFrom` refuses a start before the resident window; the complete log covers it.
-    return session.events.slice(fromSeq)
-  }
+/** The events of `[fromSeq, toSeq)` of one indexing source. */
+function indexedSlice(source: IndexedSource, fromSeq: number, toSeq: number): readonly SessionEvent[] {
+  if (source.kind === 'persisted') return source.events.slice(fromSeq, toSeq)
+  const events: SessionEvent[] = []
+  source.session.readEvents(fromSeq, toSeq, (event) => {
+    events.push(event)
+  })
+  return events
+}
+
+/** The latest logged title of a live session at or after `fromSeq`, when one sits there. */
+function liveTitle(session: Session, fromSeq: number): SessionTitleSnapshot | undefined {
+  const latest = session.latestEvent(['session/title'])
+  return latest !== undefined && latest.seq >= fromSeq ? foldSessionTitle([latest]) : undefined
 }
 
 function yieldThread(): Promise<void> {

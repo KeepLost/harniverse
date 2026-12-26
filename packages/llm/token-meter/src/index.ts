@@ -32,6 +32,13 @@ interface MeasurementAnchor {
   readonly baseline: Exclude<TokenMeasurementBaseline, { kind: 'none' }>
 }
 
+/**
+ * One session's replay state: what {@link TokenMeter.measure} serves and what
+ * the fold continues from. A live meter stores the state, as
+ * {@link StoredReplayState}, while a session's `turn/end` is published, and a
+ * windowed restore resumes from a stored state whose `consumedEvents` is the
+ * first sequence the window holds.
+ */
 interface ReplayState {
   consumedEvents: number
   header: EpochHeader | undefined
@@ -39,6 +46,118 @@ interface ReplayState {
   surfaceTokens: number
   stepStart: { turn: number; step: number; surfaceTokens: number } | undefined
   anchor: MeasurementAnchor | undefined
+}
+
+/** Key of the replay state a live meter stores at a session's turn boundaries. */
+const CHECKPOINT_KEY = 'token-meter'
+
+/** A measurement anchor as a stored replay state carries it. */
+interface StoredAnchor {
+  readonly header?: EpochHeader
+  readonly surfaceTokens: number
+  readonly baseline: Exclude<TokenMeasurementBaseline, { kind: 'none' }>
+}
+
+/**
+ * A replay state as a live meter stores it: every field of {@link ReplayState}
+ * except the optional sections that are absent, which lossless JSON cannot
+ * carry as `undefined`.
+ */
+interface StoredReplayState {
+  readonly consumedEvents: number
+  readonly header?: EpochHeader
+  readonly surface: TokenSurfaceNode[]
+  readonly surfaceTokens: number
+  readonly stepStart?: NonNullable<ReplayState['stepStart']>
+  readonly anchor?: StoredAnchor
+}
+
+/** The stored form of a live replay state. */
+function storedState(state: ReplayState): StoredReplayState {
+  const anchor = state.anchor
+  return {
+    consumedEvents: state.consumedEvents,
+    ...state.header === undefined ? {} : { header: state.header },
+    surface: state.surface,
+    surfaceTokens: state.surfaceTokens,
+    ...state.stepStart === undefined ? {} : { stepStart: state.stepStart },
+    ...anchor === undefined ? {} : {
+      anchor: {
+        ...anchor.header === undefined ? {} : { header: anchor.header },
+        surfaceTokens: anchor.surfaceTokens,
+        baseline: anchor.baseline,
+      },
+    },
+  }
+}
+
+/** Whether `value` is a plain JSON record. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** Whether `value` is a token count. */
+function isTokens(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+/** Whether `value` is a request envelope a stored replay state may carry. */
+function isStoredHeader(value: unknown): value is EpochHeader {
+  if (value === undefined) return true
+  if (!isRecord(value) || !isRecord(value['config'])) return false
+  const { provider, model } = value['config']
+  return typeof provider === 'string' && provider !== ''
+    && typeof model === 'string' && model !== ''
+    && (value['system'] === undefined || typeof value['system'] === 'string')
+    && (value['tools'] === undefined || Array.isArray(value['tools']))
+}
+
+/** Whether `value` is the priced surface of a stored replay state. */
+function isStoredSurface(value: unknown): value is TokenSurfaceNode[] {
+  return Array.isArray(value) && value.every(node => isRecord(node)
+    && Number.isSafeInteger(node['seq']) && isTokens(node['tokens']))
+}
+
+/** Whether `value` is the open step of a stored replay state. */
+function isStoredStepStart(value: unknown): value is NonNullable<ReplayState['stepStart']> {
+  if (value === undefined) return true
+  return isRecord(value) && Number.isSafeInteger(value['turn']) && Number.isSafeInteger(value['step'])
+    && isTokens(value['surfaceTokens'])
+}
+
+/** Whether `value` is a measurement baseline of a stored replay state. */
+function isStoredBaseline(value: unknown): value is TokenMeasurementBaseline {
+  if (!isRecord(value) || !isTokens(value['tokens'])) return false
+  switch (value['kind']) {
+    case 'none':
+    case 'estimated':
+      return true
+    case 'usage':
+      return isRecord(value['usage'])
+    default:
+      return false
+  }
+}
+
+/** Whether `value` is the usage anchor of a stored replay state, or its absence. */
+function isStoredAnchor(value: unknown): value is MeasurementAnchor | undefined {
+  if (value === undefined) return true
+  return isRecord(value) && isStoredHeader(value['header']) && isTokens(value['surfaceTokens'])
+    && isStoredBaseline(value['baseline']) && value['baseline'].kind !== 'none'
+}
+
+/**
+ * Rebuild the replay state a windowed session resumes from.
+ * @param value - the state the session restored for this meter, if any.
+ * @param consumedEvents - the first sequence the window holds, which a stored state must have consumed through.
+ * @returns the state to resume from, or undefined when none was stored or it is not shaped like one.
+ */
+function restoreReplayState(value: unknown, consumedEvents: number): ReplayState | undefined {
+  if (!isRecord(value) || value['consumedEvents'] !== consumedEvents) return undefined
+  const { header, surface, surfaceTokens, stepStart, anchor } = value
+  if (!isStoredHeader(header) || !isStoredSurface(surface) || !isTokens(surfaceTokens)
+    || !isStoredStepStart(stepStart) || !isStoredAnchor(anchor)) return undefined
+  return { consumedEvents, header, surface, surfaceTokens, stepStart, anchor }
 }
 
 /** Sum disjoint provider usage buckets without double-counting reasoning output. */
@@ -93,8 +212,10 @@ export class TokenMeter extends Service {
 
     // Readers catch up independently, while eager observation bounds ordinary
     // read latency without creating state for sessions no consumer has read.
-    ctx.on('session/event', (session) => {
-      if (this.states.has(session)) this._sync(session)
+    ctx.on('session/event', (session, event) => {
+      if (!this.states.has(session)) return
+      const state = this._sync(session)
+      if (event.type === 'turn/end') session.setCheckpointState(CHECKPOINT_KEY, storedState(state))
     })
   }
 
@@ -161,28 +282,41 @@ export class TokenMeter extends Service {
   private _sync(session: Session): ReplayState {
     let state = this.states.get(session)
     if (state === undefined) {
-      state = {
-        consumedEvents: 0,
-        header: undefined,
-        surface: [],
-        surfaceTokens: 0,
-        stepStart: undefined,
-        anchor: undefined,
-      }
+      state = this._initialState(session)
       this.states.set(session, state)
     }
 
     // One absolute sequence at a time: the full snapshot copies the whole log
-    // once per append, which every streamed chunk pays.
-    const durableTail = session.seq
-    while (state.consumedEvents < durableTail) {
-      const event = session.eventAt(state.consumedEvents)
-      if (event === undefined) {
-        throw new Error(`session "${session.id}" has no event at seq ${state.consumedEvents}`)
-      }
+    // once per append, which every streamed chunk pays. The cursor never
+    // precedes the window, so every event visited here is resident.
+    session.readEvents(state.consumedEvents, session.seq, (event) => {
       this._foldEvent(session, state, event)
-      state.consumedEvents += 1
+      state.consumedEvents = event.seq + 1
+    })
+    return state
+  }
+
+  /**
+   * The replay state one session starts from. A windowed session resumes from
+   * the state its live meter stored at the window's boundary; without one it
+   * folds the stored prefix once, streaming it.
+   */
+  private _initialState(session: Session): ReplayState {
+    const stored = session.firstResidentSeq
+    const restored = stored === 0 ? undefined : restoreReplayState(session.checkpointState(CHECKPOINT_KEY), stored)
+    if (restored !== undefined) return restored
+    const state: ReplayState = {
+      consumedEvents: 0,
+      header: undefined,
+      surface: [],
+      surfaceTokens: 0,
+      stepStart: undefined,
+      anchor: undefined,
     }
+    session.readEvents(0, stored, (event) => {
+      this._foldEvent(session, state, event)
+    })
+    state.consumedEvents = stored
     return state
   }
 

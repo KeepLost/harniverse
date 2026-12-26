@@ -22,7 +22,8 @@ import { serviceBoundary } from './service-boundary.ts'
 interface Caller {
   readonly id: SessionIdValue
   readonly header: SessionHeader
-  readonly events: readonly SessionEvent[]
+  /** Latest `step/start` of the calling session; absent before its first step. */
+  readonly stepStart: SessionEvent | undefined
 }
 
 interface TitleView {
@@ -62,7 +63,7 @@ function callerOf(exec: ToolRunContext): Caller {
   return {
     id: agent.session.id,
     header: agent.session.header,
-    events: agent.session.events,
+    stepStart: agent.session.latestEvent(['step/start']),
   }
 }
 

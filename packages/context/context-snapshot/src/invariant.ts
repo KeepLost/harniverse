@@ -40,19 +40,27 @@ function isPartialOwned(event: SessionEvent): boolean {
     && source.partial === true
 }
 
+/** The event of one surface node: the complete log always holds it. */
+function surfaceEvent(session: Session, seq: number): SessionEvent {
+  // oxlint-disable-next-line typescript/no-non-null-assertion
+  return session.eventAt(seq)!
+}
+
 /**
  * Validate every owned partial snapshot already present in one session log:
- * each visible partial must follow a visible usable owned record.
+ * each visible partial must follow a visible usable owned record. Only surface
+ * nodes are read, so a windowed session reaches nothing before its window but
+ * its own visible events.
  */
 function validateSession(session: Session, fail: InvariantFailure): void {
-  const visible = new Set(session.surface.nodes)
   let preceded = false
-  for (const event of session.events) {
-    if (isPartialOwned(event) && visible.has(event.seq) && !preceded) {
+  for (const seq of [...session.surface.nodes].sort((left, right) => left - right)) {
+    const event = surfaceEvent(session, seq)
+    if (isPartialOwned(event) && !preceded) {
       fail('a visible partial runtime-context snapshot must follow a visible usable owned record')
     }
     // A usable partial legitimately precedes later partials; it cannot precede itself.
-    if (isUsableOwned(event) && visible.has(event.seq)) preceded = true
+    if (isUsableOwned(event)) preceded = true
   }
 }
 
@@ -67,9 +75,7 @@ const install: InvariantInstaller = Object.assign((ctx: Context, fail: Invariant
     if (!isPartialOwned(event)) return
     // The appended event is the one under test; its own visibility is the
     // append in progress, so only the preceding prefix decides.
-    const visible = new Set(session.surface.nodes)
-    const preceded = session.events.some(candidate => candidate.seq < event.seq
-      && isUsableOwned(candidate) && visible.has(candidate.seq))
+    const preceded = session.surface.nodes.some(seq => seq < event.seq && isUsableOwned(surfaceEvent(session, seq)))
     if (!preceded) {
       fail('a visible partial runtime-context snapshot must follow a visible usable owned record')
     }

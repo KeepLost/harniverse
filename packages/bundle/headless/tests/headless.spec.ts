@@ -5,9 +5,9 @@ import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { Inbox } from '@deepseek-ai/dsh-agent'
 import type { Agent, AgentHandle, CreateAgentOptions } from '@deepseek-ai/dsh-agent'
 import AgentDefaultModelConfig from '@deepseek-ai/dsh-agent-default-model'
-import { createAssistantMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore from '@deepseek-ai/dsh-session'
-import type { Session, UserMessage } from '@deepseek-ai/dsh-session'
+import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionTurnBoundary, UserMessage } from '@deepseek-ai/dsh-session'
 import { apply, Config, internals } from '../src/index.ts'
 
 const originalInternals = { ...internals }
@@ -16,6 +16,8 @@ afterEach(() => { Object.assign(internals, originalInternals) })
 interface Script {
   before?(session: Session): void
   afterPrompt(session: Session, message: UserMessage): Promise<void> | void
+  /** Supplies the session the runner's Agent runs on, in place of a freshly created one. */
+  resume?(ctx: Context, sessionId: SessionId): Session
 }
 
 function appendTurn(
@@ -58,7 +60,7 @@ async function bench(script: Script): Promise<{
   await ctx.plugin(AgentDefaultModelConfig, { provider: 'test-provider', model: 'test-model' })
   ctx.agents.setFactory({
     async createAgent(ownerCtx: Context, options: CreateAgentOptions): Promise<AgentHandle> {
-      const session = ctx.sessions.create(options.sessionId, {
+      const session = script.resume?.(ctx, options.sessionId) ?? ctx.sessions.create(options.sessionId, {
         ...options.meta === undefined ? {} : { meta: options.meta },
       })
       let idle = Promise.resolve()
@@ -142,6 +144,43 @@ describe('headless runner', () => {
     })
     expect(await test.run()).toMatchObject({ code: 0, out: 'cli answer\n', err: '' })
     expect(sent?.source).toEqual({ kind: 'user', origin: { channel: 'cli' } })
+    await test.ctx.fiber.dispose()
+  })
+
+  it('summarizes the owned interval of a session that resumed through a window without reading its stored prefix', async () => {
+    const source = Session.create(SessionId('headless-source'))
+    appendTurn(source, 0, createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'setup' }] }), 'earlier answer', true)
+    const boundary = source.turnBoundaryState() as SessionTurnBoundary
+    let armed = false
+    const test = await bench({
+      resume: (ctx, sessionId) => {
+        const session = ctx.sessions.prepare(sessionId, {
+          seed: [],
+          meta: { ...structuredClone(source.header), id: sessionId },
+          seedSource: 'persistence',
+          history: {
+            firstSeq: boundary.baseSeq,
+            eventAt: seq => source.eventAt(seq),
+            // The agent's inbox replays the stored prefix while it is built; nothing after the prompt may read it.
+            readRange: (from, to, visit) => {
+              if (armed) throw new Error('the stored prefix was read')
+              for (let seq = from; seq < to; seq += 1) visit(source.eventAt(seq)!)
+            },
+          },
+          surface: boundary.surface,
+          boundary,
+        })
+        ctx.sessions.enter(session)
+        return session
+      },
+      afterPrompt(session, message) {
+        armed = true
+        appendTurn(session, 1, message, 'windowed answer', true)
+      },
+    })
+
+    expect(await test.run()).toEqual({ code: 0, out: 'windowed answer\n', err: '', order: ['flush', 'exit'] })
+    expect(armed).toBe(true)
     await test.ctx.fiber.dispose()
   })
 

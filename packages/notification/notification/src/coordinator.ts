@@ -54,10 +54,9 @@ export class NotificationCoordinator {
   /** Project compaction settlements restored without `session/event` publication. */
   private projectSeededCompactions(session: Session): void {
     const ownSeedStart = session.header.seedLength ?? 0
-    for (let seq = ownSeedStart; seq < session.firstLiveSeq; seq += 1) {
-      const event = session.events[seq] as SessionEvent
+    session.readEvents(ownSeedStart, session.firstLiveSeq, (event) => {
       if (event.type === 'compaction/end') this.projectSessionEvent(session, event)
-    }
+    })
   }
 
   /** Project one supported durable event; unrelated session events remain local. */
@@ -224,25 +223,28 @@ function subjectOf(session: Session): NotificationSubject {
   }
 }
 
-/** Find the open turn enclosing one audit event. */
+/** Find the open turn enclosing one audit event: the latest turn boundary before it. */
 function enclosingTurn(session: Session, seq: number): number {
-  for (let index = session.events.length - 1; index >= 0; index -= 1) {
-    const candidate = session.events[index] as SessionEvent
-    if (candidate.seq >= seq) continue
-    if (candidate.type === 'turn/start') return candidate.data.turn
-    if (candidate.type === 'turn/end') break
-  }
+  const boundary = session.latestEvent(['turn/start', 'turn/end'], seq)
+  if (boundary?.type === 'turn/start') return boundary.data.turn
   throw new Error(`session "${session.id}" event ${seq} is not enclosed by a turn`)
 }
 
-/** Find the matching call metadata already recorded in the same session log. */
+/**
+ * Find the matching call metadata already recorded in the same session log.
+ * The resident events are walked back from the result; the stored prefix is
+ * folded only when the call precedes the window.
+ */
 function priorToolName(session: Session, seq: number, callId: CallId): string | undefined {
-  for (let index = session.events.length - 1; index >= 0; index -= 1) {
-    const candidate = session.events[index] as SessionEvent
-    if (candidate.seq >= seq || candidate.type !== 'tool/call') continue
-    if (candidate.data.callId === callId) return candidate.data.name
+  for (let index = seq - 1; index >= session.firstResidentSeq; index -= 1) {
+    const candidate = session.eventAt(index)
+    if (candidate?.type === 'tool/call' && candidate.data.callId === callId) return candidate.data.name
   }
-  return undefined
+  let name: string | undefined
+  session.readEvents(0, Math.min(session.firstResidentSeq, seq), (event) => {
+    if (event.type === 'tool/call' && event.data.callId === callId) name = event.data.name
+  })
+  return name
 }
 
 /** Remove provider and human-readable detail from the merge-extensible turn reason. */

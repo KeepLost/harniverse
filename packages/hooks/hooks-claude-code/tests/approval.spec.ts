@@ -374,4 +374,50 @@ describe('hooks-claude-code — subagents inherit session hooks', () => {
     await seeded(parent, undefined)
     expect(unknown.events).toHaveLength(0)
   })
+
+  /** A completed one-turn source whose newest snapshot is `hooks`, restored as the empty window at its boundary under `id`. */
+  function windowed(id: SessionId, hooks: SessionHookSpec[], reads: number[]): Session {
+    const source = Session.create(SessionId('windowed-source'))
+    source.append('hook/config', { hooks: [{ name: 'stale', event: 'stop', command: 'stale' }] })
+    source.append('turn/start', { turn: 1 })
+    source.append('hook/config', { hooks })
+    source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const boundary = source.seq
+    const events = [...source.events]
+    return Session.fromRestore(id, structuredClone(events.slice(boundary)), { ...source.header, id }, {
+      firstSeq: boundary,
+      eventAt: (seq) => {
+        reads.push(seq)
+        return events[seq]
+      },
+    }, { nodes: [], replaceGeneration: 0 }, undefined, source.boundaryStateAt(boundary))
+  }
+
+  it('seeds a fresh child from a windowed parent by reading only its newest stored snapshot', async () => {
+    process.env.DSH_HOME = temp('dsh-hooks-home-')
+    const reads: number[] = []
+    const parent = windowed(SessionId('parent'), [spec], reads)
+    const child = Session.create(SessionId('child'))
+    await seeded(parent, child)
+    expect(reads).toEqual([2])
+    const last = child.events.at(-1)
+    expect(last?.type).toBe('hook/config')
+    if (last?.type === 'hook/config') {
+      expect(last.data.source).toBe('delegation')
+      expect(last.data.hooks).toEqual([spec])
+    }
+  })
+
+  it('leaves a windowed child that already carries a stored snapshot untouched without reading it again', async () => {
+    process.env.DSH_HOME = temp('dsh-hooks-home-')
+    const reads: number[] = []
+    const child = windowed(SessionId('child'), [spec], reads)
+    expect(child.firstResidentSeq).toBeGreaterThan(0)
+    const parent = Session.create(SessionId('parent'))
+    parent.append('hook/config', { hooks: [spec] })
+    await seeded(parent, child)
+    expect(child.eventsFrom(child.firstResidentSeq).some(event => event.type === 'hook/config')).toBe(false)
+    // The SubagentStart point reads the child's newest snapshot once to run it; the seed check reads nothing more.
+    expect(reads).toEqual([2])
+  })
 })

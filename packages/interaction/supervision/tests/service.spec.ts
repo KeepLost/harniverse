@@ -8,6 +8,7 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionEvent, SessionHistorySource, SessionTurnBoundary } from '@deepseek-ai/dsh-session'
 import SystemPrompt, { renderContextSnapshot } from '@deepseek-ai/dsh-system-prompt'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
@@ -156,6 +157,8 @@ describe('SupervisionService', () => {
       await ctx.plugin(SessionProjectionRegistry)
       const session = ctx.sessions.create()
       session.append('session/title', { title: 'unrelated', messageSeqs: [], source: { kind: 'fallback' } })
+      // The exported fold steps over events that are not a mode.
+      expect(effectiveSupervisionMode(session.events)).toBeUndefined()
       await ctx.plugin(SupervisionService, { mode: 'unsupervised' })
 
       expect(ctx.sessionProjections.snapshot(session).values['supervision'])
@@ -270,6 +273,82 @@ describe('SupervisionService', () => {
   it('states the blocked-interaction result without inviting a retry', () => {
     expect(UNSUPERVISED_INTERACTION_MESSAGE).toContain('Do not retry')
     expect(UNSUPERVISED_INTERACTION_MESSAGE).toContain('final report')
+  })
+})
+
+describe('windowed resume', () => {
+  /** A session whose mode, when it has one, was pinned before a completed turn; a resume keeps only that turn's end in memory. */
+  function source(mode?: SupervisionMode): Session {
+    const session = Session.create(SessionId('supervision-source'))
+    if (mode !== undefined) session.append('supervision/mode', { mode })
+    session.append('turn/start', { turn: 1 })
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    return session
+  }
+
+  /** The last completed turn of `source`, the boundary a resume opens its window at. */
+  function boundaryOf(source: Session): SessionTurnBoundary {
+    return source.turnBoundaryState() as SessionTurnBoundary
+  }
+
+  /** Record every stored event read for a window over `source`. */
+  function historyOf(source: Session, stored: Set<number>): SessionHistorySource {
+    return {
+      firstSeq: boundaryOf(source).baseSeq,
+      eventAt: (seq) => {
+        stored.add(seq)
+        return source.eventAt(seq)
+      },
+    }
+  }
+
+  it('resolves the mode from the one stored mode event, then from the resident log', async () => {
+    const ctx = await mount({ mode: 'supervised' })
+    const original = source('unsupervised')
+    const boundary = boundaryOf(original)
+    const stored = new Set<number>()
+    const resumed = Session.fromRestore(SessionId('supervision-window'), [], {
+      ...structuredClone(original.header),
+      id: SessionId('supervision-window'),
+    }, historyOf(original, stored), boundary.surface, undefined, boundary)
+
+    expect(ctx.supervision.modeOf(resumed)).toBe('unsupervised')
+    expect([...stored]).toEqual([0])
+
+    ctx.supervision.set(resumed, 'supervised')
+    expect(ctx.supervision.modeOf(resumed)).toBe('supervised')
+    expect([...stored]).toEqual([0])
+  })
+
+  it('pins the deployment fallback on a windowed session without reading its stored prefix', async ({ onTestFinished }) => {
+    // No projection registry here: its watermark cache folds the whole log on the first live event.
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(SupervisionService)
+    const pinned = source('unsupervised')
+    const unpinned = source()
+    const stored = new Set<number>()
+    const resume = (original: Session, id: SessionId): Session => {
+      const boundary = boundaryOf(original)
+      const session = ctx.sessions.prepare(id, {
+        seed: structuredClone(original.eventsFrom(boundary.baseSeq)) as SessionEvent[],
+        meta: { ...structuredClone(original.header), id },
+        seedSource: 'persistence',
+        history: historyOf(original, stored),
+        surface: boundary.surface,
+        boundary,
+      })
+      onTestFinished(ctx.sessions.enter(session))
+      ctx.sessions.announce(session)
+      return session
+    }
+    const kept = resume(pinned, SessionId('pinned-window'))
+    const filled = resume(unpinned, SessionId('unpinned-window'))
+
+    expect(kept.eventsFrom(kept.firstResidentSeq).map(event => event.type)).toEqual(['session/end-seed'])
+    expect(filled.eventsFrom(filled.firstResidentSeq).map(event => event.type)).toEqual(['session/end-seed', 'supervision/mode'])
+    expect([...stored]).toEqual([])
   })
 })
 

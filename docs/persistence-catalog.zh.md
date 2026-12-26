@@ -92,7 +92,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 }[T]
 ```
 
-来源：[`packages/core/session/src/types.ts:432`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:439`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:468`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:500`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:483`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:490`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:519`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:551`](../packages/core/session/src/types.ts)
 
 ## 事件
 
@@ -271,7 +271,7 @@ Source: [`packages/acp/agent-acp/src/session.ts:65`](../packages/acp/agent-acp/s
 
 类型：[StreamChunk](subsystems/llm-streaming.md)
 
-来源：[`packages/core/session/src/types.ts:316`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:367`](../packages/core/session/src/types.ts)
 
 <a id="assistantmessage--surface"></a>
 
@@ -296,7 +296,7 @@ Source: [`packages/acp/agent-acp/src/session.ts:65`](../packages/acp/agent-acp/s
 
 类型：[TokenUsage](subsystems/llm-streaming.md)
 
-来源：[`packages/core/session/src/types.ts:323`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:374`](../packages/core/session/src/types.ts)
 
 ### `command/*`
 
@@ -657,7 +657,7 @@ Source: [`packages/acp/agent-acp/src/session.ts:65`](../packages/acp/agent-acp/s
 'llm/reasoning-drop': LlmReasoningDropEventData
 ```
 
-来源：[`packages/core/session/src/types.ts:381`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:432`](../packages/core/session/src/types.ts)
 
 <a id="llmretry--log-only"></a>
 
@@ -690,7 +690,7 @@ Source: [`packages/acp/agent-acp/src/session.ts:65`](../packages/acp/agent-acp/s
 'llm/wire-attempt': LlmWireAttemptEventData
 ```
 
-来源：[`packages/core/session/src/types.ts:374`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:425`](../packages/core/session/src/types.ts)
 
 ### `model/*`
 
@@ -776,7 +776,7 @@ Source: [`packages/acp/agent-acp/src/session.ts:65`](../packages/acp/agent-acp/s
 'request/context': RequestContext
 ```
 
-来源：[`packages/core/session/src/types.ts:372`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:423`](../packages/core/session/src/types.ts)
 
 <a id="requestheader--log-only"></a>
 
@@ -790,7 +790,7 @@ Source: [`packages/acp/agent-acp/src/session.ts:65`](../packages/acp/agent-acp/s
 'request/header': { header: EpochHeader; reason: RequestHeaderReason }
 ```
 
-来源：[`packages/core/session/src/types.ts:367`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:418`](../packages/core/session/src/types.ts)
 
 ### `reset/*`
 
@@ -890,7 +890,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 'session/end-seed': Record<string, never>
 ```
 
-来源：[`packages/core/session/src/types.ts:404`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:455`](../packages/core/session/src/types.ts)
 
 <a id="sessiontitle--log-only"></a>
 
@@ -948,7 +948,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 'step/end': { turn: number; step: number }
 ```
 
-来源：[`packages/core/session/src/types.ts:297`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:348`](../packages/core/session/src/types.ts)
 
 <a id="stepstart--log-only"></a>
 
@@ -959,7 +959,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 'step/start': { turn: number; step: number }
 ```
 
-来源：[`packages/core/session/src/types.ts:295`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:346`](../packages/core/session/src/types.ts)
 
 ### `subagent/*`
 
@@ -1006,7 +1006,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 
 类型：[TodoItem](subsystems/session.md)
 
-来源：[`packages/core/session/src/types.ts:362`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:413`](../packages/core/session/src/types.ts)
 
 ### `tool/*`
 
@@ -1025,7 +1025,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 
 类型：[CallId](subsystems/core.md)
 
-来源：[`packages/core/session/src/types.ts:336`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:387`](../packages/core/session/src/types.ts)
 
 <a id="toolcode-dispatch--log-only"></a>
 
@@ -1108,7 +1108,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 }
 ```
 
-来源：[`packages/core/session/src/types.ts:351`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:402`](../packages/core/session/src/types.ts)
 
 ### `tool-workflow/*`
 
@@ -1188,7 +1188,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 
 类型：[TurnEndReason](subsystems/session.md)
 
-来源：[`packages/core/session/src/types.ts:305`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:356`](../packages/core/session/src/types.ts)
 
 <a id="turnstart--log-only"></a>
 
@@ -1204,7 +1204,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 'turn/start': { turn: number }
 ```
 
-来源：[`packages/core/session/src/types.ts:284`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:335`](../packages/core/session/src/types.ts)
 
 ### `user/*`
 
@@ -1224,7 +1224,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 'user/file': { files: readonly FileAttachmentRef[] }
 ```
 
-来源：[`packages/core/session/src/types.ts:314`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:365`](../packages/core/session/src/types.ts)
 
 <a id="usermessage--surface"></a>
 
@@ -1241,7 +1241,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 'user/message': UserMessage
 ```
 
-来源：[`packages/core/session/src/types.ts:305`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:356`](../packages/core/session/src/types.ts)
 
 ### `working-directory/*`
 

@@ -10,6 +10,13 @@
  * and authorized re-reads; display surfaces that read events directly keep
  * showing the original images.
  *
+ * The decision input is a per-session fold of the active image occurrences.
+ * While a turn boundary is published the fold is stored as
+ * `compaction-image-offload` checkpoint state — the active occurrences, each
+ * `{ target: { messageSeq, imageIndex }, messageId, attachmentId, age }` — so
+ * a windowed session resumes from it and folds only its resident part; a
+ * window without that state streams the stored prefix once instead.
+ *
  * @module @deepseek-ai/dsh-compaction-image-offload
  */
 
@@ -18,12 +25,12 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import { COMPACTION_SETTINGS_NAMESPACE } from '@deepseek-ai/dsh-compaction-settings'
 import type { CompactionSettings } from '@deepseek-ai/dsh-compaction-settings'
-import { parseImageOffloadSetting, resolveImageOffloadDecisions } from '@deepseek-ai/dsh-image-offload-policy'
-import type { ImageOffloadSetting } from '@deepseek-ai/dsh-image-offload-policy'
+import { createImageOffloadFold, decideImageOffload, isImageOffloadOccurrences, parseImageOffloadSetting } from '@deepseek-ai/dsh-image-offload-policy'
+import type { ImageOffloadFold, ImageOffloadOccurrence, ImageOffloadSetting } from '@deepseek-ai/dsh-image-offload-policy'
 import { deepFreeze } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, GenerateOptions, Message } from '@deepseek-ai/dsh-llm'
 import { imageHandleText } from '@deepseek-ai/dsh-attachment'
-import type { Session } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import { imageOffloadProjection } from './projection.ts'
 import { imageCarrier } from './project-message.ts'
 
@@ -31,6 +38,44 @@ import { imageCarrier } from './project-message.ts'
 export const name = 'compaction-image-offload'
 /** The session store owns message-projection registration. */
 export const inject = ['sessions']
+
+/** Key of the occurrence fold this plugin stores while a turn boundary is published. */
+const CHECKPOINT_KEY = 'compaction-image-offload'
+
+/** One session's occurrence fold and the first sequence it has not applied yet. */
+interface OccurrenceFold {
+  throughSeq: number
+  readonly fold: ImageOffloadFold
+}
+
+const occurrenceFolds = new WeakMap<Session, OccurrenceFold>()
+
+/**
+ * Start a session's occurrence fold where its window begins: from the state
+ * its boundary stored, or from the first event when the boundary stored none.
+ * @param session - the session to fold.
+ * @returns a fold that has applied nothing yet.
+ */
+function startFold(session: Session): OccurrenceFold {
+  const stored = session.checkpointState(CHECKPOINT_KEY)
+  if (isImageOffloadOccurrences(stored)) return { throughSeq: session.firstResidentSeq, fold: createImageOffloadFold(stored) }
+  return { throughSeq: 0, fold: createImageOffloadFold() }
+}
+
+/**
+ * The image occurrences still active at the end of a session's log. A windowed
+ * session resumes from the state its boundary stored and folds only its
+ * resident part; without such a state the stored prefix is streamed once.
+ * @param session - the session whose log is folded.
+ * @returns the active occurrences, in creation order.
+ */
+function occurrencesOf(session: Session): readonly ImageOffloadOccurrence[] {
+  const held = occurrenceFolds.get(session) ?? startFold(session)
+  occurrenceFolds.set(session, held)
+  session.readEvents(held.throughSeq, session.seq, held.fold.apply)
+  held.throughSeq = session.seq
+  return held.fold.occurrences
+}
 
 /**
  * Read the effective age limit: the stored compaction setting when a settings
@@ -51,11 +96,14 @@ function readSetting(ctx: Context): ImageOffloadSetting {
  */
 export function apply(ctx: Context): void {
   ctx.sessions.registerMessageProjection(imageOffloadProjection)
+  ctx.on('session/event', (session: Session, event: SessionEvent) => {
+    if (event.type === 'turn/end') session.setCheckpointState(CHECKPOINT_KEY, occurrencesOf(session))
+  })
   // Prepend so the modality settlement runs outermost: `await next()` then
   // observes the final request config, including any model a fallback
   // listener substituted inside the waterfall.
   ctx.on('agent/request', async ({ agent }, next) => {
-    const decisions = resolveImageOffloadDecisions(agent.session.events, { setting: readSetting(ctx) })
+    const decisions = decideImageOffload(occurrencesOf(agent.session), { setting: readSetting(ctx) })
     if (decisions.length > 0) {
       agent.session.append('image/offload', { targets: decisions.map(decision => decision.target) })
     }
@@ -67,7 +115,7 @@ export function apply(ctx: Context): void {
     const options = next()
     const session = options.sessionId === undefined ? undefined : ctx.sessions.get(options.sessionId)
     if (session === undefined) return options
-    const decisions = resolveImageOffloadDecisions(session.events, { setting: readSetting(ctx) })
+    const decisions = decideImageOffload(occurrencesOf(session), { setting: readSetting(ctx) })
     if (decisions.length > 0) session.append('image/offload', { targets: decisions.map(decision => decision.target) })
     return projectRequest(session, options)
   })
@@ -88,7 +136,7 @@ export function apply(ctx: Context): void {
  * @param config - the final request config after the whole agent/request waterfall.
  */
 async function settleModalityOffload(ctx: Context, session: Session, config: { provider?: string; model?: string }): Promise<void> {
-  const decisions = resolveImageOffloadDecisions(session.events, { setting: readSetting(ctx), routeAcceptsImages: false })
+  const decisions = decideImageOffload(occurrencesOf(session), { setting: readSetting(ctx), routeAcceptsImages: false })
   if (decisions.length === 0 || config.provider === undefined || config.model === undefined) return
   const llm = ctx.get('llm')
   /* v8 ignore next 1 -- the waterfall only runs beside the injected llm service; defensive for llm-free compositions. */

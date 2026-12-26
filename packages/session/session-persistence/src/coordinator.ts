@@ -16,7 +16,7 @@ import {
   snapshotJsonValue,
   snapshotSessionEvent,
 } from '@deepseek-ai/dsh-session'
-import type { EpochHeader, Session, SessionEvent, SessionHistorySource, SessionId, SessionHeader } from '@deepseek-ai/dsh-session'
+import type { EpochHeader, Session, SessionBoundaryState, SessionEvent, SessionHistorySource, SessionId, SessionHeader, SessionTurnBoundary } from '@deepseek-ai/dsh-session'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import type { SessionInspection, SessionLocation } from './index.ts'
 import { paginateRawEventPage, paginateSessionHistory } from './history.ts'
@@ -144,6 +144,8 @@ export interface StoredWindow<TornMarker = unknown> extends StoredSuffix {
   revision: SessionPersistenceRevision
   /** Surface state immediately before baseSeq, validated against the stored prefix. */
   surface: { readonly nodes: readonly number[]; readonly replaceGeneration: number }
+  /** State the live session captured at the boundary, when the backend stores one. */
+  boundary?: SessionBoundaryState
   /** Physical torn-tail marker, when the bounded read found one. */
   tornMarker?: TornMarker
 }
@@ -228,6 +230,29 @@ export interface PersistenceBackend<TornMarker = unknown> {
 
   /** Synchronous absolute event lookup used by a live windowed Session on demand. */
   readStoredEventAt?(id: SessionId, seq: number): SessionEvent | undefined
+
+  /**
+   * Optional synchronous stream of the stored events of `[fromSeq, toSeq)` in
+   * sequence order, visited without being retained. A windowed Session uses it
+   * wherever a consumer genuinely needs a stretch of history; without it the
+   * Session resolves the range one sequence at a time.
+   * @param id - persisted session id to resolve.
+   * @param fromSeq - first sequence to visit (non-negative safe integer).
+   * @param toSeq - exclusive end of the range.
+   * @param visit - receives each stored event in order.
+   */
+  readStoredRange?(id: SessionId, fromSeq: number, toSeq: number, visit: (event: SessionEvent) => void): void
+
+  /**
+   * Optional durable record of a completed turn. The coordinator calls it once
+   * the boundary's events are stored, and again whenever a later turn
+   * completes, so a cold open can start from that boundary instead of the
+   * first sequence. The record is derived: losing it costs a complete replay.
+   * @param id - persisted session id the boundary belongs to.
+   * @param boundary - the state captured at the completed turn.
+   * @param meta - header of the stored session.
+   */
+  writeCheckpoint?(id: SessionId, boundary: SessionTurnBoundary, meta: SessionHeader): Promise<void>
 
   /**
    * Optional native backward display-history page. Backends may inspect only
@@ -323,6 +348,8 @@ interface SessionState {
    * same id (a collision) instead of silently no-opping.
    */
   owner?: Session
+  /** Base of the boundary this process last handed to the backend, when any. */
+  checkpointBase?: number
 }
 
 /** One live session's initialization and bounded write-behind controller. */
@@ -849,6 +876,45 @@ export class PersistenceCoordinator<TornMarker = unknown> {
     state.materialized = true
     state.cursor += events.length
     this.preparations.invalidate(id)
+    await this.writeCheckpoint(id, state)
+  }
+
+  /**
+   * Hand the backend the latest completed turn once its events are durable.
+   * Each boundary is written once per process.
+   * @param id - persisted session id.
+   * @param state - the session's write state after the append committed.
+   */
+  private async writeCheckpoint(id: SessionId, state: SessionState): Promise<void> {
+    const owner = state.owner
+    if (this.backend.writeCheckpoint === undefined || owner === undefined) return
+    const boundary = owner.turnBoundaryState()
+    if (boundary === undefined || boundary.baseSeq > state.cursor || boundary.baseSeq === state.checkpointBase) return
+    try {
+      await this.backend.writeCheckpoint(id, boundary, state.meta)
+      state.checkpointBase = boundary.baseSeq
+    } catch {
+      /* The record is derived: a failed write leaves the next boundary to retry. */
+    }
+  }
+
+  /**
+   * Derive the record of the last completed turn after a complete replay made
+   * the whole log resident, so the next open of a long session starts there.
+   * @param id - persisted session id.
+   * @param session - the session restored from the complete log.
+   * @param stored - the complete stored prefix it came from.
+   */
+  private async healCheckpoint(id: SessionId, session: Session, stored: StoredPrefix<TornMarker>): Promise<void> {
+    if (this.backend.writeCheckpoint === undefined || stored.tornMarker !== undefined) return
+    try {
+      const turnEnd = session.latestEvent(['turn/end'], session.firstLiveSeq)
+      if (turnEnd === undefined) return
+      const boundary = session.boundaryStateAt(turnEnd.seq + 1)
+      if (boundary !== undefined) await this.backend.writeCheckpoint(id, boundary, session.header)
+    } catch {
+      /* The record is derived: without it the next open replays the log again. */
+    }
   }
 
   /**
@@ -1173,8 +1239,10 @@ export class PersistenceCoordinator<TornMarker = unknown> {
     if (this.backend.readStoredEventAt !== undefined) {
       try {
         const window = await this.backend.loadStoredWindow?.(id)
+        // A window is empty when the boundary sits at the end of the stored events.
         if (window !== undefined && window.tornMarker === undefined
-          && Number.isSafeInteger(window.baseSeq) && window.baseSeq > 0 && window.events[0]?.seq === window.baseSeq) {
+          && Number.isSafeInteger(window.baseSeq) && window.baseSeq > 0
+          && (window.events.length === 0 || window.events[0]?.seq === window.baseSeq)) {
           return this.prepareStored(id, window, window)
         }
       } catch {
@@ -1184,7 +1252,9 @@ export class PersistenceCoordinator<TornMarker = unknown> {
     const stored = await this.backend.loadStored(id)
     if (stored === undefined) throw new Error(`session "${id}" not found`)
     try {
-      return this.prepareStored(id, stored)
+      const source = this.prepareStored(id, stored)
+      await this.healCheckpoint(id, source.session, stored)
+      return source
     } catch (error: unknown) {
       if (error instanceof SessionFormatUnsupportedError) throw error
       throw new SessionPersistenceCorruptionError(
@@ -1209,10 +1279,14 @@ export class PersistenceCoordinator<TornMarker = unknown> {
     // Preserve complete interrupted events and synthesize only missing closers.
     const closers = interruptedTurnClosers(storedEvents).map(adoptSessionEvent)
     const balanced = [...storedEvents, ...closers]
-    const history: SessionHistorySource | undefined = window !== undefined && this.backend.readStoredEventAt !== undefined
+    const backend = this.backend
+    const history: SessionHistorySource | undefined = window !== undefined && backend.readStoredEventAt !== undefined
       ? {
         firstSeq: window.baseSeq,
-        eventAt: seq => this.backend.readStoredEventAt?.(id, seq),
+        eventAt: seq => backend.readStoredEventAt?.(id, seq),
+        ...backend.readStoredRange === undefined ? {} : {
+          readRange: (fromSeq, toSeq, visit) => backend.readStoredRange?.(id, fromSeq, toSeq, visit),
+        },
       }
       : undefined
     const session = this.ctx.sessions.prepare(id, {
@@ -1220,7 +1294,7 @@ export class PersistenceCoordinator<TornMarker = unknown> {
       meta,
       seedSource: 'persistence',
       ...history === undefined ? {} : { history },
-      ...window === undefined ? {} : { surface: window.surface },
+      ...window === undefined ? {} : { surface: window.surface, ...window.boundary === undefined ? {} : { boundary: window.boundary } },
     })
     let inspection: SessionInspection | undefined
     return {

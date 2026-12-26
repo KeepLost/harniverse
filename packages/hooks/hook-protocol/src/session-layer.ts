@@ -18,7 +18,7 @@
  */
 
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { MatcherGroup } from './types.ts'
 
 /** Model-facing hook event identifiers, in disclosure order. */
@@ -87,6 +87,17 @@ export function foldSessionHooks(events: readonly SessionEvent[]): readonly Sess
     if (event.type === 'hook/config') return [...event.data.hooks]
   }
   return []
+}
+
+/**
+ * A session's effective managed hook set, read from its newest `hook/config`
+ * event without materializing the log.
+ * @param session - the session holding the hook set, resident or windowed.
+ * @returns the last `hook/config` snapshot's hooks (freshly rearrayed), or an empty set before any install.
+ */
+export function sessionHooks(session: Session): readonly SessionHookSpec[] {
+  const latest = session.latestEvent(['hook/config'])
+  return latest === undefined ? [] : foldSessionHooks([latest])
 }
 
 /** The generated adapter's filename under the harness home hooks directory. */

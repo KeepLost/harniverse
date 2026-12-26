@@ -8,7 +8,7 @@
 
 import { freezeMessage, MessageId } from '@deepseek-ai/dsh-llm'
 import type { Message } from '@deepseek-ai/dsh-llm'
-import type { SessionEvent, UserMessage } from '@deepseek-ai/dsh-session'
+import type { Session, UserMessage } from '@deepseek-ai/dsh-session'
 
 const NOTE_SOURCE = '@deepseek-ai/dsh-agent-loop'
 
@@ -40,24 +40,32 @@ function noteText(count: number, reasons: ReadonlySet<string>): string {
  * the live one. The wire attempt of the request that reported the drop
  * follows the record, so the comparison reads that attempt's `historyCutSeq`,
  * never event order. A wire attempt without a history cut was assembled from
- * an empty log, so every drop follows it.
- * @param events - the session log the request is assembled from.
+ * an empty log, so every drop follows it. Only the events from that history
+ * cut through the latest drop record are read, and the stored prefix only
+ * while the last dispatch precedes a windowed session's window.
+ * @param session - the session whose log the request is assembled from.
  * @returns the note, or `undefined` when no provider drop is untold.
  */
-function providerDropNote(events: readonly SessionEvent[]): UserMessage | undefined {
-  const lastDispatch = events.findLast(
-    (event): event is SessionEvent<'llm/wire-attempt'> => event.type === 'llm/wire-attempt',
-  )
-  const lastDispatchCut = lastDispatch?.data.historyCutSeq ?? -1
+function providerDropNote(session: Session): UserMessage | undefined {
+  const lastDispatch = session.latestEvent(['llm/wire-attempt'])
+  const lastDispatchCut = lastDispatch?.type === 'llm/wire-attempt' ? lastDispatch.data.historyCutSeq ?? -1 : -1
+  const fromSeq = lastDispatchCut + 1
+  let toSeq = session.seq
+  if (fromSeq < session.firstResidentSeq) {
+    const lastDrop = session.latestEvent(['llm/reasoning-drop'])
+    // No drop is untold once the latest one lies at or before the last history cut.
+    if (lastDrop === undefined || lastDrop.seq <= lastDispatchCut) return undefined
+    toSeq = lastDrop.seq + 1
+  }
   let count = 0
   let lastDropSeq = -1
   const reasons = new Set<string>()
-  for (const event of events) {
-    if (event.type !== 'llm/reasoning-drop' || event.data.origin !== 'provider' || event.seq <= lastDispatchCut) continue
+  session.readEvents(fromSeq, toSeq, (event) => {
+    if (event.type !== 'llm/reasoning-drop' || event.data.origin !== 'provider') return
     count += event.data.count
     lastDropSeq = event.seq
     for (const reason of event.data.reasons ?? []) reasons.add(reason)
-  }
+  })
   if (lastDropSeq === -1) return undefined
   return freezeMessage({
     id: MessageId(`reasoning-drop-note-${lastDropSeq}`),
@@ -68,15 +76,15 @@ function providerDropNote(events: readonly SessionEvent[]): UserMessage | undefi
 }
 
 /**
- * The messages of the request a loop builds over `events`: the derived
+ * The messages of the request a loop builds over `session`'s log: the derived
  * `history`, then the provider-drop note as the last message when the log
  * owes the model one. The note's identity is a function of the log, so two
  * builds over one log produce byte-equal messages.
- * @param events - the session log the request is assembled from.
+ * @param session - the session whose log the request is assembled from.
  * @param history - the derived model history of that log.
  * @returns the request messages.
  */
-export function modelRequestMessages(events: readonly SessionEvent[], history: Message[]): Message[] {
-  const note = providerDropNote(events)
+export function modelRequestMessages(session: Session, history: Message[]): Message[] {
+  const note = providerDropNote(session)
   return note === undefined ? history : [...history, note]
 }

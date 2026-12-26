@@ -48,6 +48,83 @@ export function emptyGoalFoldState(): GoalFoldState {
   }
 }
 
+/** JSON form of a {@link GoalFoldState}, as a completed turn's boundary stores it. */
+export interface StoredGoalFoldState {
+  /** Current goal, absent without one. */
+  readonly goal?: GoalSnapshot
+  /** Highest admitted round for the current goal; zero without one. */
+  readonly roundsStarted: number
+  /** Creation time of the current goal, absent without one. */
+  readonly createdAt?: number
+  /** Latest mutation time of the current goal, absent without one. */
+  readonly updatedAt?: number
+  /** Latest mutation ref, including a clear tombstone; absent before the first mutation. */
+  readonly lastRef?: GoalRef
+  /** Every goal id a create has admitted so far. */
+  readonly seenGoalIds: readonly GoalSnapshot['id'][]
+}
+
+/** Fields a stored fold state may carry. */
+const STORED_STATE_KEYS: ReadonlySet<string> = new Set([
+  'goal',
+  'roundsStarted',
+  'createdAt',
+  'updatedAt',
+  'lastRef',
+  'seenGoalIds',
+])
+
+/**
+ * Convert a fold state to the form a turn boundary stores.
+ * @param state - the fold state as of the boundary.
+ * @returns a losslessly JSON-serializable value carrying the same facts.
+ */
+export function storeGoalFoldState(state: GoalFoldState): StoredGoalFoldState {
+  return {
+    ...state.goal === undefined ? {} : { goal: state.goal },
+    roundsStarted: state.roundsStarted,
+    ...state.createdAt === undefined ? {} : { createdAt: state.createdAt },
+    ...state.updatedAt === undefined ? {} : { updatedAt: state.updatedAt },
+    ...state.lastRef === undefined ? {} : { lastRef: state.lastRef },
+    seenGoalIds: [...state.seenGoalIds],
+  }
+}
+
+/** Decode a stored fold state through the strict field decoders, failing loudly on any other value. */
+function decodeStoredGoalFoldState(value: Record<string, unknown>): GoalFoldState {
+  if (Object.keys(value).some(key => !STORED_STATE_KEYS.has(key))) {
+    throw new Error('stored goal fold state carries unknown fields')
+  }
+  const { goal, roundsStarted, createdAt, updatedAt, lastRef, seenGoalIds } = value
+  if (!Array.isArray(seenGoalIds)) throw new Error('stored goal fold state has invalid seen goal ids')
+  const seen = (seenGoalIds as unknown[]).map((id) => {
+    if (typeof id !== 'string' || id.length === 0) throw new Error('stored goal fold state has invalid seen goal ids')
+    return GoalId(id)
+  })
+  return {
+    goal: goal === undefined ? undefined : decodeSnapshot(goal),
+    roundsStarted: nonNegativeInteger(roundsStarted, 'roundsStarted'),
+    createdAt: createdAt === undefined ? undefined : nonNegativeInteger(createdAt, 'createdAt'),
+    updatedAt: updatedAt === undefined ? undefined : nonNegativeInteger(updatedAt, 'updatedAt'),
+    lastRef: lastRef === undefined ? undefined : decodeRef(lastRef),
+    seenGoalIds: new Set(seen),
+  }
+}
+
+/**
+ * Restore a fold state from the value a turn boundary stored.
+ * @param value - the stored value, or undefined when the boundary captured none.
+ * @returns the fold state, or undefined when the value is not one this package stored.
+ */
+export function restoreGoalFoldState(value: unknown): GoalFoldState | undefined {
+  if (!isRecord(value)) return undefined
+  try {
+    return decodeStoredGoalFoldState(value)
+  } catch (_malformedStoredGoalFoldState) {
+    return undefined
+  }
+}
+
 /** Whether a value is a JSON record rather than an array. */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)

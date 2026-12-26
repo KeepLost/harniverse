@@ -46,8 +46,33 @@ interface Occurrence {
   readonly attachmentId: string
   /** Later user-message turns appended after the carrying event. */
   age: number
-  /** False once a prior offload or a compaction replacement settled this occurrence. */
-  active: boolean
+}
+
+/**
+ * One image occurrence an offload fold still tracks: an image that no earlier
+ * `image/offload` settled and whose carrying event no compaction replacement
+ * shadowed. The durable shape of the fold state a service stores and restores.
+ */
+export interface ImageOffloadOccurrence {
+  /** Where the image rides: the carrying event and its index among that event's images. */
+  readonly target: ImageOffloadTarget
+  /** Identity of the message carrying the image; a same-message rewrite inherits the occurrence. */
+  readonly messageId: MessageId
+  /** Attachment the image reads; an inherited occurrence is matched by it. */
+  readonly attachmentId: string
+  /** Later user-message turns appended after the carrying event. */
+  readonly age: number
+}
+
+/** One image-offload fold over a durable log, applied one event at a time. */
+export interface ImageOffloadFold {
+  /**
+   * Carry one later event, in log order, into the fold.
+   * @param event - the event that follows every event the fold has applied.
+   */
+  apply(this: void, event: SessionEvent): void
+  /** The occurrences still active at the fold's current position, in creation order. */
+  readonly occurrences: readonly ImageOffloadOccurrence[]
 }
 
 /** Options for one offload decision point. */
@@ -68,24 +93,139 @@ export interface ImageOffloadOptions {
   readonly routeAcceptsImages?: boolean
 }
 
+/** Whether a runtime value is a non-negative safe integer. */
+function isCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+/**
+ * Whether a value is a stored occurrence state this contract produced: an
+ * array of occurrences whose target, identities, and age are well-formed.
+ * @param value - the state read back from a boundary or a store.
+ * @returns whether the value can seed {@link createImageOffloadFold}.
+ */
+export function isImageOffloadOccurrences(value: unknown): value is readonly ImageOffloadOccurrence[] {
+  if (!Array.isArray(value)) return false
+  return value.every((entry: unknown) => {
+    if (entry === null || typeof entry !== 'object') return false
+    const { target, messageId, attachmentId, age } = entry as Record<string, unknown>
+    return target !== null && typeof target === 'object'
+      && isCount((target as Record<string, unknown>)['messageSeq'])
+      && isCount((target as Record<string, unknown>)['imageIndex'])
+      && typeof messageId === 'string' && messageId.length > 0
+      && typeof attachmentId === 'string' && attachmentId.length > 0
+      && isCount(age)
+  })
+}
+
+/**
+ * Start one offload fold, optionally from the occurrences a stored state holds.
+ * The fold keeps only active occurrences, which is all later events and the
+ * decision can observe.
+ * @param initial - occurrences restored from a boundary state; copied, never mutated.
+ * @returns a fold positioned before the first event it will apply.
+ */
+export function createImageOffloadFold(initial: readonly ImageOffloadOccurrence[] = []): ImageOffloadFold {
+  let occurrences: Occurrence[] = initial.map(occurrence => ({ ...occurrence, target: { ...occurrence.target } }))
+  const apply = (event: SessionEvent): void => {
+    if (event.type === 'user/message') {
+      for (const occurrence of occurrences) occurrence.age += 1
+    }
+    if (event.type === 'image/offload') {
+      for (const target of event.data.targets) {
+        const settled = occurrences.findIndex(candidate =>
+          candidate.target.messageSeq === target.messageSeq && candidate.target.imageIndex === target.imageIndex)
+        if (settled >= 0) occurrences.splice(settled, 1)
+      }
+      return
+    }
+    const shadowed = 'surfaceOp' in event && typeof event.surfaceOp === 'object'
+      && 'sourceEventSeqs' in event ? event.sourceEventSeqs
+      : undefined
+    // A rewrite retaining message identity is the same read occurrence. Only
+    // a new tool result / message starts a fresh age, even with identical bytes.
+    const messageId = event.type === 'user/message' ? event.data.id
+      : event.type === 'tool/result' ? event.data.message.id : undefined
+    const inherited = messageId === undefined || shadowed === undefined
+      ? []
+      : occurrences.filter(occurrence => occurrence.messageId === messageId && shadowed.includes(occurrence.target.messageSeq))
+    if (shadowed !== undefined) {
+      occurrences = occurrences.filter(occurrence => !shadowed.includes(occurrence.target.messageSeq))
+    }
+    if (messageId === undefined) return
+    /* v8 ignore next -- messageId is defined only for these two carrier event types. */
+    if (event.type !== 'user/message' && event.type !== 'tool/result') return
+    for (const [imageIndex, image] of imagesOf(event).entries()) {
+      const index = inherited.findIndex(occurrence => occurrence.attachmentId === image.attachment.attachmentId)
+      const previous = index < 0 ? undefined : inherited.splice(index, 1)[0]
+      occurrences.push({
+        target: { messageSeq: event.seq, imageIndex },
+        messageId,
+        attachmentId: image.attachment.attachmentId,
+        age: previous?.age ?? 0,
+      })
+    }
+  }
+  return { apply, get occurrences() { return occurrences } }
+}
+
+/**
+ * Choose the image occurrences to offload at one request-assembly point,
+ * given the occurrences a fold still tracks.
+ *
+ * A finite setting unloads each occurrence whose age has reached the limit —
+ * immediately, not at the next compaction boundary — and `pressureCount`
+ * additionally takes the oldest still-active occurrences.
+ * `routeAcceptsImages: false` bypasses both rules and settles every active
+ * occurrence with reason `'modality'` — the routed model accepts no image
+ * input, so the whole retained image history unloads at this boundary.
+ * @param occurrences - the active occurrences a fold holds, in any order.
+ * @param options - the setting, optional pressure demand, and route modality for this decision.
+ * @returns the decisions to append as one `image/offload` event, oldest
+ * (smallest message seq, then image index) first; empty when nothing unloads.
+ */
+export function decideImageOffload(
+  occurrences: readonly ImageOffloadOccurrence[],
+  options: ImageOffloadOptions,
+): ImageOffloadDecision[] {
+  const oldestFirst = (a: ImageOffloadTarget, b: ImageOffloadTarget): number =>
+    a.messageSeq - b.messageSeq || a.imageIndex - b.imageIndex
+  if (options.routeAcceptsImages === false) {
+    // A text-only route settles the entire retained image history at once:
+    // age and pressure are moot when nothing may ride the request.
+    return occurrences
+      .map(occurrence => ({ target: occurrence.target, reason: 'modality' as const }))
+      .sort((a, b) => oldestFirst(a.target, b.target))
+  }
+  const limit = options.setting === 'unlimited' ? Number.POSITIVE_INFINITY : options.setting
+  const decisions: ImageOffloadDecision[] = occurrences
+    .filter(occurrence => occurrence.age >= limit)
+    .map(occurrence => ({ target: occurrence.target, reason: 'age' as const }))
+  const pressureCount = options.pressureCount ?? 0
+  if (pressureCount > 0) {
+    const remaining = occurrences
+      .filter(occurrence => !decisions.some(decision => decision.target === occurrence.target))
+      .map(occurrence => occurrence.target)
+      .sort(oldestFirst)
+    for (const target of remaining.slice(0, pressureCount)) {
+      decisions.push({ target, reason: 'pressure' })
+    }
+  }
+  return decisions.sort((a, b) => oldestFirst(a.target, b.target))
+}
+
 /**
  * Choose the image occurrences to offload at one request-assembly point,
  * given the durable log so far.
  *
  * Aging counts later `user/message` events (direct prompts, injected context,
  * and continuation rounds alike); assistant messages, tool traffic, and
- * context snapshots never increment it. A finite setting unloads each active
- * occurrence whose age has reached the limit — immediately, not at the next
- * compaction boundary — and `pressureCount` additionally takes the oldest
- * still-active occurrences. An occurrence already named by a prior
+ * context snapshots never increment it. An occurrence already named by a prior
  * `image/offload`, or whose carrying event was shadowed by a compaction
  * replacement (a replace surface operation whose `sourceEventSeqs` cites it), is finished and is
  * never chosen again. Compaction replaces without `sourceEventSeqs` cite
  * nothing and settle no occurrences. A same-message rewrite inherits surviving
  * occurrences' ages; only a newly identified read starts at age zero.
- * `routeAcceptsImages: false` bypasses both rules and settles every active
- * occurrence with reason `'modality'` — the routed model accepts no image
- * input, so the whole retained image history unloads at this boundary.
  * @param events - the durable session log, in seq order.
  * @param options - the setting, optional pressure demand, and route modality for this decision.
  * @returns the decisions to append as one `image/offload` event, oldest
@@ -95,72 +235,7 @@ export function resolveImageOffloadDecisions(
   events: readonly SessionEvent[],
   options: ImageOffloadOptions,
 ): ImageOffloadDecision[] {
-  const occurrences: Occurrence[] = []
-  const pressureCount = options.pressureCount ?? 0
-  for (const event of events) {
-    if (event.type === 'user/message') {
-      for (const occurrence of occurrences) {
-        occurrence.age += 1
-      }
-    }
-    if (event.type === 'image/offload') {
-      for (const target of event.data.targets) {
-        const settled = occurrences.find(candidate =>
-          candidate.target.messageSeq === target.messageSeq && candidate.target.imageIndex === target.imageIndex)
-        if (settled !== undefined) settled.active = false
-      }
-      continue
-    }
-    const shadowed = 'surfaceOp' in event && typeof event.surfaceOp === 'object'
-      && 'sourceEventSeqs' in event ? event.sourceEventSeqs
-      : undefined
-    // A rewrite retaining message identity is the same read occurrence. Only
-    // a new tool result / message starts a fresh age, even with identical bytes.
-    const messageId = event.type === 'user/message' ? event.data.id
-      : event.type === 'tool/result' ? event.data.message.id : undefined
-    const inherited = occurrences.filter(occurrence => occurrence.active
-      && occurrence.messageId === messageId && shadowed?.includes(occurrence.target.messageSeq))
-    if (shadowed !== undefined) {
-      for (const occurrence of occurrences) {
-        if (shadowed.includes(occurrence.target.messageSeq)) occurrence.active = false
-      }
-    }
-    if (messageId === undefined) continue
-    /* v8 ignore next -- messageId is defined only for these two carrier event types. */
-    if (event.type !== 'user/message' && event.type !== 'tool/result') continue
-    for (const [imageIndex, image] of imagesOf(event).entries()) {
-      const index = inherited.findIndex(occurrence => occurrence.attachmentId === image.attachment.attachmentId)
-      const previous = index < 0 ? undefined : inherited.splice(index, 1)[0]
-      occurrences.push({
-        target: { messageSeq: event.seq, imageIndex },
-        messageId,
-        attachmentId: image.attachment.attachmentId,
-        age: previous?.age ?? 0,
-        active: true,
-      })
-    }
-  }
-  const active = occurrences.filter(occurrence => occurrence.active)
-  const decisions: ImageOffloadDecision[] = []
-  if (options.routeAcceptsImages === false) {
-    // A text-only route settles the entire retained image history at once:
-    // age and pressure are moot when nothing may ride the request.
-    for (const occurrence of active) {
-      decisions.push({ target: occurrence.target, reason: 'modality' })
-    }
-    return decisions.sort((a, b) => a.target.messageSeq - b.target.messageSeq || a.target.imageIndex - b.target.imageIndex)
-  }
-  const limit = options.setting === 'unlimited' ? Number.POSITIVE_INFINITY : options.setting
-  for (const occurrence of active) {
-    if (occurrence.age >= limit) decisions.push({ target: occurrence.target, reason: 'age' })
-  }
-  if (pressureCount > 0) {
-    const remaining = active
-      .filter(occurrence => !decisions.some(decision => decision.target === occurrence.target))
-      .sort((a, b) => a.target.messageSeq - b.target.messageSeq || a.target.imageIndex - b.target.imageIndex)
-    for (const occurrence of remaining.slice(0, pressureCount)) {
-      decisions.push({ target: occurrence.target, reason: 'pressure' })
-    }
-  }
-  return decisions.sort((a, b) => a.target.messageSeq - b.target.messageSeq || a.target.imageIndex - b.target.imageIndex)
+  const fold = createImageOffloadFold()
+  for (const event of events) fold.apply(event)
+  return decideImageOffload(fold.occurrences, options)
 }

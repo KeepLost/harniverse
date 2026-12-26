@@ -121,6 +121,18 @@ export function effectiveModelTarget(events: readonly SessionEvent[]): ModelTarg
   return undefined
 }
 
+/** The Profile snapshot of a Session's latest `model/profile` event, located without scanning the log. */
+function latestProfile(session: Session): ModelProfileSnapshot | undefined {
+  const event = session.latestEvent(['model/profile'])
+  return event?.type === 'model/profile' ? event.data : undefined
+}
+
+/** The logical target of a Session's latest `model/target` event, located without scanning the log. */
+function latestTarget(session: Session): ModelTarget | undefined {
+  const event = session.latestEvent(['model/target'])
+  return event?.type === 'model/target' ? event.data : undefined
+}
+
 function stableJson(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value)
   if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`
@@ -319,7 +331,7 @@ export class ModelPolicyService extends Service {
    * @returns the existing or newly appended snapshot.
    */
   initialize(session: Session, profileId: string = this.defaultProfileId()): ModelProfileSnapshot {
-    const existing = effectiveModelProfile(session.events)
+    const existing = latestProfile(session)
     if (existing !== undefined) return existing
     const snapshot = this.snapshotFor(profileId)
     session.append('model/profile', snapshot)
@@ -346,7 +358,7 @@ export class ModelPolicyService extends Service {
    * @returns the effective durable snapshot.
    */
   profileOf(session: Session): ModelProfileSnapshot {
-    return effectiveModelProfile(session.events) ?? this.initialize(session, UNRESTRICTED_MODEL_PROFILE_ID)
+    return latestProfile(session) ?? this.initialize(session, UNRESTRICTED_MODEL_PROFILE_ID)
   }
 
   /**
@@ -355,7 +367,7 @@ export class ModelPolicyService extends Service {
    * @returns the latest target, when selected.
    */
   targetOf(session: Session): ModelTarget | undefined {
-    return effectiveModelTarget(session.events)
+    return latestTarget(session)
   }
 
   /**

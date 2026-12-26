@@ -292,6 +292,62 @@ describe('compaction invariants', () => {
       .rejects.toThrow(/turn\/start cannot cross an open standalone compaction/)
   })
 
+  it('reads the stored prefix of a restored window once while seeding and validates later events from memory', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const source = Session.create(SessionId('stale-window-compaction-source'))
+    source.append('compaction/start', { compactionId: TEST_COMPACTION_ID, turn: null })
+    startTurn(source)
+    source.append('turn/end', { turn: 1, reason: { kind: 'interrupted' } })
+    const replayed = ctx.sessions.create(SessionId('stale-window-compaction-replay'), { seed: source.events })
+    startTurn(replayed, 2)
+    appendUser(replayed, 'two')
+    replayed.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+    startTurn(replayed, 3)
+    const events = [...replayed.events]
+    const boundary = events.findLast(event => event.type === 'turn/end')!.seq + 1
+    const prefix = events.slice(0, boundary).map(event => event.seq)
+    const streamed: number[] = []
+    const lookedUp: number[] = []
+    const id = SessionId('stale-window-compaction-window')
+    const windowed = ctx.sessions.prepare(id, {
+      seedSource: 'persistence',
+      seed: structuredClone(events.slice(boundary)),
+      meta: { ...replayed.header, id },
+      history: {
+        firstSeq: boundary,
+        eventAt: (seq) => {
+          lookedUp.push(seq)
+          return structuredClone(events[seq]!)
+        },
+        readRange: (from, to, visit) => {
+          for (let seq = from; seq < to; seq += 1) {
+            streamed.push(seq)
+            visit(structuredClone(events[seq]!))
+          }
+        },
+      },
+      surface: { nodes: [...replayed.surface.nodes], replaceGeneration: replayed.surface.replaceGeneration },
+    })
+
+    await ctx.plugin(InvariantRegistry)
+    await ctx.plugin(CompactionInvariant)
+    const detach = ctx.sessions.enter(windowed)
+    try {
+      ctx.sessions.announce(windowed)
+      expect(streamed).toEqual(prefix)
+      expect(lookedUp).toEqual([])
+      expect(() => {
+        windowed.append('compaction/start', { compactionId: NEXT_COMPACTION_ID, turn: 3 })
+        windowed.append('compaction/end', { compactionId: NEXT_COMPACTION_ID, turn: 3, error: 'window attempt failed' })
+      }).not.toThrow()
+      expect(streamed).toEqual(prefix)
+      expect(lookedUp).toEqual([])
+    } finally {
+      detach()
+    }
+  })
+
   it('rebuilds an open trace when the companion loads after the session', async () => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)

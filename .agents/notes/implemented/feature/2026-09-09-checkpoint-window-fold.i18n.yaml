@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-09-09-checkpoint-window-fold.md
-2026-09-09-checkpoint-window-fold.md: bb2c92acad1952e8fa6f110d948ea2c89f8fd6c5
-2026-09-09-checkpoint-window-fold.zh.md: 1d2db3801634076c676711811155732f5646d6e5
+2026-09-09-checkpoint-window-fold.md: c90f8d4bdab8fcc95894a6db411cac1e09203ba8
+2026-09-09-checkpoint-window-fold.zh.md: d80e3c71ca0fbeed8c3ec5ab20c455cc932adc68

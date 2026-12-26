@@ -22,7 +22,7 @@ import type {} from '@deepseek-ai/dsh-agent-presets/types'
 import type {} from '@deepseek-ai/dsh-permission-presets'
 import { GoalId } from '@deepseek-ai/dsh-goal'
 import { createApiProxy } from '../src/api-proxy.ts'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 declare module '@deepseek-ai/dsh-session/types' {
   interface SessionEventMap {
@@ -148,6 +148,8 @@ async function harness(
     profilePermissions?: Readonly<Record<string, string>>
     profileSupervision?: Readonly<Record<string, 'supervised' | 'unsupervised'>>
     profileChoices?: Readonly<Record<string, readonly AgentPresetChoiceView[]>>
+    /** How the composed agent factory resumes a persisted identity; absent, resume fails. */
+    resume?: AgentFactory['resume']
   } = {},
 ) {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-apiproxy-preset-')))
@@ -185,9 +187,7 @@ async function harness(
       const unregister = ctx.agents.register(agent)
       return { agent, dispose: () => { unregister(); return Promise.resolve() } }
     },
-    async resume() {
-      throw new Error('test harness has no persisted sessions')
-    },
+    resume: options.resume ?? (() => Promise.reject(new Error('test harness has no persisted sessions'))),
   }
   ctx.agents.setFactory(factory)
   const api = createApiProxy(ctx, {
@@ -283,6 +283,49 @@ describe('session.create with an agent profile', () => {
     await api.sessions.create(request({ sessionId: SessionId('s2') }))
 
     expect(ctx.sessions.get(SessionId('s2'))?.header.agentProfile).toBe('standard')
+  })
+
+  it('adopts a persisted session from its listed header alone, never reading its log', async () => {
+    const persisted = {
+      version: 0, id: SessionId('persisted'), createdAt: 1, cwd: '/tmp/persisted', agentProfile: 'minimal',
+    }
+    const elsewhere = { version: 0, id: SessionId('elsewhere'), createdAt: 1, cwd: '/tmp/elsewhere' }
+    const inspect = vi.fn(() => Promise.reject(new Error('the stored log must stay unread')))
+    const resumed: string[] = []
+    const { api, ctx } = await harness(['standard', 'minimal'], {
+      list: () => Promise.resolve([persisted, elsewhere]),
+      inspect,
+    }, {
+      resume: async (ownerCtx, options) => {
+        resumed.push(String(options.resumeSessionId))
+        const session = ctx.sessions.create(options.resumeSessionId, {
+          meta: { cwd: '/tmp/persisted', agentProfile: 'minimal' },
+        })
+        const agent = stubAgent(session)
+        const agentCtx = ownerCtx.extend({ agent })
+        ;(agent as { ctx?: Context }).ctx = agentCtx
+        await options.setup?.(agentCtx)
+        const unregister = ctx.agents.register(agent)
+        return { agent, dispose: () => { unregister(); return Promise.resolve() } }
+      },
+    })
+
+    const adopted = await api.sessions.create(request({ sessionId: SessionId('persisted'), cwd: '/tmp/persisted' }))
+    expect(adopted.result).toMatchObject({ ok: true, value: { sessionId: 'persisted', agentProfile: 'minimal' } })
+    expect(ctx.agents.get(SessionId('persisted'))?.session.header.agentProfile).toBe('minimal')
+
+    // A cwd the listed header does not name is refused before any resume.
+    const conflict = await api.sessions.create(request({ sessionId: SessionId('elsewhere'), cwd: '/tmp/somewhere-else' }))
+    expect(conflict.result).toMatchObject({
+      ok: false,
+      error: {
+        code: 'session-conflict',
+        details: { sessionId: 'elsewhere', requestedCwd: '/tmp/somewhere-else', existingCwd: '/tmp/elsewhere' },
+      },
+    })
+    expect(resumed).toEqual(['persisted'])
+    expect(inspect).not.toHaveBeenCalled()
+    await ctx.fiber.dispose()
   })
 
   it('applies the profile default permission before publication', async () => {

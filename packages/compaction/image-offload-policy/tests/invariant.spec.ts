@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import SessionStore, { type Session } from '@deepseek-ai/dsh-session'
+import SessionStore, { type Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import InvariantRegistry, { InvariantError } from '@deepseek-ai/dsh-invariants'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import * as ImageOffloadInvariant from '@deepseek-ai/dsh-image-offload-policy/invariant'
@@ -94,4 +95,63 @@ describe('image-offload-policy invariants', () => {
     const { session } = await setup()
     expect(() => session.append('turn/start', { turn: 1 })).not.toThrow()
   })
+
+  it('validates a dispatched offload the log does not hold against the session’s settled targets', async () => {
+    const { ctx, session } = await setup()
+    const carrierSeq = await appendCarrier(session, 1)
+    session.append('image/offload', { targets: [{ messageSeq: carrierSeq, imageIndex: 0 }] })
+    expect(() => { ctx.emit('session/event', session, offload(session.seq, [{ messageSeq: carrierSeq, imageIndex: 0 }])) })
+      .toThrow(/re-settles target/)
+    // A session seen for the first time through a dispatch is replayed before that dispatch is validated.
+    const fresh = ctx.sessions.create()
+    expect(() => { ctx.emit('session/event', fresh, offload(0, [{ messageSeq: 3, imageIndex: 0 }])) })
+      .toThrow(/which no earlier event carries/)
+  })
+
+  it('keeps the targets a stored offload settled across a restored window, adding no stored read per later event', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const source = ctx.sessions.create(SessionId('windowed-source'))
+    await appendCarrier(source, 1)
+    source.append('image/offload', { targets: [{ messageSeq: 0, imageIndex: 0 }] })
+    source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const events = [...source.events]
+    const boundary = source.seq
+    const state = source.boundaryStateAt(boundary)
+    if (state === undefined) throw new Error(`no turn boundary at seq ${boundary}`)
+    const reads: number[] = []
+    const id = SessionId('windowed')
+    const windowed = ctx.sessions.prepare(id, {
+      seedSource: 'persistence',
+      seed: [] as SessionEvent[],
+      meta: { ...source.header, id },
+      history: {
+        firstSeq: boundary,
+        eventAt: (seq) => {
+          reads.push(seq)
+          return events[seq]
+        },
+      },
+      surface: { nodes: [...source.surface.nodes], replaceGeneration: source.surface.replaceGeneration },
+      boundary: state,
+    })
+    const detach = ctx.sessions.enter(windowed)
+    try {
+      ctx.sessions.announce(windowed)
+      await ctx.plugin(InvariantRegistry, { enabled: true })
+      await ctx.plugin(ImageOffloadInvariant)
+      // The late registration replays the whole log once; every later event reads nothing more.
+      expect(reads).toEqual([0, 1, 2])
+      windowed.append('turn/start', { turn: 2 })
+      expect(() => windowed.append('image/offload', { targets: [{ messageSeq: 0, imageIndex: 0 }] }))
+        .toThrow(/re-settles target \(0, 0\) an earlier offload already recorded/)
+      expect(reads).toEqual([0, 1, 2])
+    } finally {
+      detach()
+    }
+  })
 })
+
+function offload(seq: number, targets: { messageSeq: number; imageIndex: number }[]): SessionEvent {
+  return { type: 'image/offload', seq, time: seq, data: { targets } }
+}
