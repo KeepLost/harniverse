@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import SessionStore, { SESSION_FORMAT_VERSION, SessionId, type Session } from '@deepseek-ai/dsh-session'
 import InvariantRegistry from '@deepseek-ai/dsh-invariants'
 import * as ContextSnapshotInvariant from '@deepseek-ai/dsh-context-snapshot/invariant'
 
@@ -44,6 +44,25 @@ function shadowSeed(seq: number, shadowed: number) {
     }),
     surfaceOp: { op: 'replace' as const, start: shadowed, end: shadowed },
     sourceEventSeqs: [shadowed],
+  }
+}
+
+/** Options for a live session whose window opens at `firstSeq` and resolves surface nodes alone. */
+function windowOptions(id: string, source: Session, firstSeq: number, nodes: readonly number[], reads: number[]) {
+  const sessionId = SessionId(id)
+  return {
+    seed: [],
+    meta: { id: sessionId, version: SESSION_FORMAT_VERSION, createdAt: 1 },
+    seedSource: 'persistence' as const,
+    history: {
+      firstSeq,
+      eventAt: (seq: number) => {
+        reads.push(seq)
+        if (!nodes.includes(seq)) throw new Error(`stored read of event ${String(seq)} outside the surface`)
+        return source.eventAt(seq)
+      },
+    },
+    surface: { nodes, replaceGeneration: 0 },
   }
 }
 
@@ -203,5 +222,54 @@ describe('context-snapshot invariants', () => {
     await ctx.plugin(InvariantRegistry, { enabled: true })
     await expect(ctx.plugin(ContextSnapshotInvariant).then(() => undefined))
       .rejects.toThrow(/must follow a visible usable owned record/)
+  })
+
+  it('validates a windowed session and its later partials from the surface alone', async () => {
+    const ctx = await setup()
+    const source = ctx.sessions.create(SessionId('context-invariant-window-source'))
+    const reply = source.append('assistant/message', {
+      turn: 1,
+      step: 1,
+      message: createAssistantMessage({ content: [{ type: 'text', text: 'ack' }], source: { provider: 'mock', model: 'mock' } }),
+    }, { surfaceOp: 'append' })
+    const complete = source.append('user/message', snapshotMessage([{ name: 'policy', text: 'read-only' }], false), { surfaceOp: 'append' })
+    const partial = source.append('user/message', snapshotMessage([{ name: 'policy', text: 'full-access' }], true), { surfaceOp: 'append' })
+    const nodes = [reply.seq, complete.seq, partial.seq]
+    const reads: number[] = []
+    const restored = ctx.sessions.create(SessionId('context-invariant-window'),
+      windowOptions('context-invariant-window', source, 3, nodes, reads))
+
+    expect(restored.firstResidentSeq).toBe(3)
+    expect(() => {
+      restored.append('user/message', snapshotMessage([{ name: 'policy', text: 'read-only' }], true), { surfaceOp: 'append' })
+    }).not.toThrow()
+    expect(reads.length).toBeGreaterThan(0)
+    expect(reads.every(seq => nodes.includes(seq))).toBe(true)
+  })
+
+  it('rejects a windowed session whose visible partial lost its record, reading the surface alone', async () => {
+    const plain = new Context()
+    await plain.plugin(SessionStore)
+    const source = plain.sessions.create(SessionId('context-invariant-shadowed-source'))
+    const complete = source.append('user/message', snapshotMessage([{ name: 'policy', text: 'read-only' }], false), { surfaceOp: 'append' })
+    const summary = source.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'compacted summary' }],
+      source: { kind: 'plugin', plugin: 'test-compaction' },
+    }), {
+      surfaceOp: { op: 'replace', start: complete.seq, end: complete.seq },
+      sourceEventSeqs: [complete.seq],
+    })
+    const partial = source.append('user/message', snapshotMessage([{ name: 'policy', text: 'full-access' }], true), { surfaceOp: 'append' })
+    const nodes = [summary.seq, partial.seq]
+    const reads: number[] = []
+    const ctx = await setup()
+
+    expect(() => {
+      ctx.sessions.create(SessionId('context-invariant-shadowed-window'),
+        windowOptions('context-invariant-shadowed-window', source, 3, nodes, reads))
+    }).toThrow(/must follow a visible usable owned record/)
+    expect(ctx.sessions.get(SessionId('context-invariant-shadowed-window'))).toBeUndefined()
+    expect(reads.length).toBeGreaterThan(0)
+    expect(reads.every(seq => nodes.includes(seq))).toBe(true)
   })
 })

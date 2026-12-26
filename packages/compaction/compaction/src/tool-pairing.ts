@@ -38,9 +38,9 @@ function eventDelta(event: SessionEvent): number {
 }
 
 /** Read and validate the event named by a surface sequence. */
-function eventForSeq(events: readonly SessionEvent[], seq: number): SessionEvent {
-  const event = events[seq]
-  if (event === undefined || event.seq !== seq) {
+function eventForSeq(session: Session, seq: number): SessionEvent {
+  const event = session.eventAt(seq)
+  if (event === undefined) {
     throw new Error(`tool-pairing balance: surface seq ${seq} has no matching session event (corrupt surface)`)
   }
   return event
@@ -56,11 +56,10 @@ function extendCache(
   const tail = seqs.slice(processed)
   // Validate the unseen tail before mutating the live cache, so a corrupt
   // append cannot leave a partially advanced state behind.
-  const events = session.events
   const pendingCuts: boolean[] = []
   let inProgressToolCalls = cache.inProgressToolCalls
   for (const seq of tail) {
-    inProgressToolCalls += eventDelta(eventForSeq(events, seq))
+    inProgressToolCalls += eventDelta(eventForSeq(session, seq))
     if (inProgressToolCalls < 0) {
       throw new Error(`tool-pairing balance: tool/result at surface seq ${seq} has no matching tool-call (corrupt surface)`)
     }

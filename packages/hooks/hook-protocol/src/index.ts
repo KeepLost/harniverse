@@ -36,6 +36,7 @@ export {
   MATCHER_EVENTS as SESSION_MATCHER_EVENTS,
   PORTABLE_TO_CLAUDE_CODE,
   quoteHookCommandArgument,
+  sessionHooks,
 } from './session-layer.ts'
 export type { PortableHookEvent, SessionHookSpec } from './session-layer.ts'
 export { createDetachedRuns } from './detached.ts'

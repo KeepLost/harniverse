@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime, { createUserMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { type Session } from '@deepseek-ai/dsh-session'
+import SessionStore, { type Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import {
@@ -92,6 +93,80 @@ describe('lossless compaction summary DAG', () => {
 
     expect(ctx.compactionHistory.stats(session.id)).toEqual({ summaries: 0, maxDepth: 0 })
     detach()
+  })
+
+  it('streams the stored prefix once when indexing a restored window and serves the DAG from the index afterwards', async () => {
+    ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(CompactionHistory)
+    const source = ctx.sessions.create(SessionId('windowed-source'))
+    const first = appendText(source, 'alpha requirement with exact value 41')
+    const second = appendText(source, 'beta decision')
+    const leafCheckpoint = appendSummary(source, [first, second], 'alpha and beta summary')
+    const third = appendText(source, 'gamma follow-up')
+    appendSummary(source, [leafCheckpoint, third], 'condensed alpha beta gamma')
+    source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const expected = ctx.compactionHistory.list(source.id).map(({ id: _id, lineage, ...node }) => ({
+      ...node,
+      lineage: lineage.map(({ id: _parent, ...ref }) => ref),
+    }))
+    const events = [...source.events]
+    const boundary = source.seq
+    const state = source.boundaryStateAt(boundary)
+    if (state === undefined) throw new Error(`no turn boundary at seq ${boundary}`)
+    const streamed: number[] = []
+    const lookedUp: number[] = []
+    const id = SessionId('windowed')
+    const windowed = ctx.sessions.prepare(id, {
+      seedSource: 'persistence',
+      seed: [] as SessionEvent[],
+      meta: { ...source.header, id },
+      history: {
+        firstSeq: boundary,
+        eventAt: (seq) => {
+          lookedUp.push(seq)
+          return events[seq]
+        },
+        readRange: (from, to, visit) => {
+          for (let seq = from; seq < to; seq += 1) {
+            streamed.push(seq)
+            visit(structuredClone(events[seq]!))
+          }
+        },
+      },
+      surface: { nodes: [...source.surface.nodes], replaceGeneration: source.surface.replaceGeneration },
+      boundary: state,
+    })
+    const detach = ctx.sessions.enter(windowed)
+    try {
+      ctx.sessions.announce(windowed)
+      expect(streamed).toEqual(events.map(event => event.seq))
+      expect(lookedUp).toEqual([])
+
+      expect(ctx.compactionHistory.stats(id)).toEqual({ summaries: 2, maxDepth: 1 })
+      expect(ctx.compactionHistory.list(id).map(({ id: _id, lineage, ...node }) => ({
+        ...node,
+        lineage: lineage.map(({ id: _parent, ...ref }) => ref),
+      }))).toEqual(expected)
+      const [hit] = ctx.compactionHistory.search(id, 'condensed gamma')
+      expect(hit).toMatchObject({ kind: 'summary', nodeKind: 'condensed', depth: 1 })
+      expect(ctx.compactionHistory.locate(id, first)).toMatchObject({ status: 'shadowed', relation: 'source' })
+      expect(() => ctx!.compactionHistory.locate(id, windowed.seq)).toThrow(/outside the session log/)
+      expect(lookedUp).toEqual([])
+
+      const expansion = ctx.compactionHistory.expand(id, summaryHit(hit).id, { maxDepth: 2, includeSources: true, tokenCap: 2_000 })
+      expect(expansion.sources.map(source => source.eventSeq)).toEqual([third])
+      expect(expansion.parents[0]?.sources.map(source => source.eventSeq)).toEqual([first, second])
+      expect([...new Set(lookedUp)].sort((a, b) => a - b)).toEqual([first, second, third])
+      expect(streamed).toEqual(events.map(event => event.seq))
+
+      appendText(windowed, 'delta follow-up')
+      appendSummary(windowed, [windowed.surface.nodes[0]!], 'delta summary')
+      expect(ctx.compactionHistory.stats(id)).toEqual({ summaries: 3, maxDepth: 2 })
+      expect(streamed).toEqual(events.map(event => event.seq))
+    } finally {
+      detach()
+    }
   })
 
   it('rebuilds leaf and condensed nodes with expandable source lineage', async () => {

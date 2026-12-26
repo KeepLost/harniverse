@@ -22,7 +22,7 @@ import z from '@deepseek-ai/schemastery'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, MessageSource } from '@deepseek-ai/dsh-llm'
-import type { SessionEvent, UserMessage } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent, UserMessage } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import type { PostToolDecision, PreToolDecision, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import {
@@ -34,7 +34,6 @@ import {
   DEFAULT_HOOK_TIMEOUT_MS,
   DEFAULT_STDERR_SUMMARY_MAX_CHARS,
   discoverHookConfigSources,
-  foldSessionHooks,
   homeHookAdapterPath,
   HookExecutor,
   isHookFileApproved,
@@ -44,6 +43,7 @@ import {
   readHookApprovals,
   readHookConfigSnapshot,
   runHook,
+  sessionHooks,
   type HookConfigDiscovery,
   type HookOutput,
   type MatcherGroup,
@@ -194,18 +194,29 @@ const UNAPPROVED_BLOCK = 'blocked by the system: this session is unsupervised an
 const CHANGED_BLOCK = 'blocked by the system: a workspace hook file changed or disappeared after the user approved it, and this session is unsupervised. A user must review the hooks with /hooks approve before tools run here again'
 
 /**
+ * The session's durable supervision mode when no supervision service is
+ * composed: its newest `supervision/mode` event alone, because the owned fold
+ * is last-event-wins and nothing older can change its answer.
+ * @param session - the session whose pinned mode is read.
+ * @returns the one-event log the fold needs; empty before any pin.
+ */
+function supervisionLog(session: Session): readonly SessionEvent[] {
+  const latest = session.latestEvent(['supervision/mode'])
+  return latest === undefined ? [] : [latest]
+}
+
+/**
  * Whether the session runs without a human, where hooks constrain the model instead of serving it.
  * @param ctx - context carrying the optional supervision service.
  * @param agent - the session's agent; undefined for an agent-less call, which is never unsupervised.
- * @param events - the session's durable events, the fallback when no supervision service is composed.
  * @returns whether the effective supervision mode is `unsupervised`.
  */
-function unsupervised(ctx: Context, agent: Agent | undefined, events: readonly SessionEvent[]): boolean {
+function unsupervised(ctx: Context, agent: Agent | undefined): boolean {
   if (agent === undefined) return false
   const service = ctx.get('supervision')
   const mode = service !== undefined
     ? service.modeOf(agent.session)
-    : effectiveSupervisionMode(events) ?? 'unsupervised'
+    : effectiveSupervisionMode(supervisionLog(agent.session)) ?? 'unsupervised'
   return mode === 'unsupervised'
 }
 
@@ -374,16 +385,16 @@ export function apply(ctx: Context, config: Config): void {
     opts: { agent?: Agent; turn?: number; readonly signal: AbortSignal },
   ): Promise<PointOutcome> {
     const files = fileSources(opts.agent?.session.header.cwd)
-    const events = opts.agent?.session.events ?? []
+    const session = opts.agent?.session
     // The session-held layer runs FIRST — the specificity order
     // session → user → project → plugin → policy — ahead of every file source.
     // An explicit configPath overrides file discovery only, never the session.
-    const sessionGroups = claudeCodeSessionGroups(foldSessionHooks(events), homeHookAdapterPath())[point] ?? []
+    const sessionGroups = claudeCodeSessionGroups(session === undefined ? [] : sessionHooks(session), homeHookAdapterPath())[point] ?? []
     const groups: readonly MatcherGroup[] = [...sessionGroups, ...files.groups[point] ?? []]
     const outputs: HookOutput[] = []
     // Run the hook in the agent's session workspace (the `session/new` cwd on the session
     // header), not the executor or entry-point process's launch dir.
-    const workdir = opts.agent?.session.header.cwd
+    const workdir = session?.header.cwd
     // CLAUDE_PROJECT_DIR: an explicit config value wins; otherwise default it to the session
     // workspace (the same dir the hook runs in).
     const projectDir = config.projectDir ?? workdir
@@ -393,7 +404,6 @@ export function apply(ctx: Context, config: Config): void {
       if (!matchesMatcher(group.matcher, matchQuery, 'claude-code')) continue
       for (const hook of group.hooks) {
         const handlerId = nextHandlerId(point)
-        const session = opts.agent?.session
         if (session && opts.turn !== undefined) {
           appendHookInvoked(session, {
             turn: opts.turn, point, dialect: 'claude-code', handlerId,
@@ -424,7 +434,7 @@ export function apply(ctx: Context, config: Config): void {
         }
       }
     }
-    const strict = unsupervised(ctx, opts.agent, events)
+    const strict = unsupervised(ctx, opts.agent)
     if (strict && files.fault !== undefined) {
       ctx.logger.warn(`hooks-claude-code: ${files.fault === 'unapproved' ? 'workspace hooks are not approved by a user' : 'an approved workspace hook file changed or disappeared'} while the session is unsupervised; blocking ${point}`)
     }
@@ -551,8 +561,8 @@ export function apply(ctx: Context, config: Config): void {
     const parent = carrierKeyOf(this) as Agent | undefined
     const child = ctx.get('agents')?.get(info.id)
     if (parent === undefined || child === undefined) return
-    const inherited = foldSessionHooks(parent.session.events)
-    if (inherited.length === 0 || child.session.events.some(event => event.type === 'hook/config')) return
+    const inherited = sessionHooks(parent.session)
+    if (inherited.length === 0 || child.session.hasEvent('hook/config')) return
     child.session.append('hook/config', { hooks: [...inherited], source: 'delegation' })
   }, { global: true })
 
@@ -563,7 +573,7 @@ export function apply(ctx: Context, config: Config): void {
       order: 107,
       text: (assembly) => {
         const agent = assembly.agent
-        if (agent === undefined || unsupervised(ctx, agent, agent.session.events)) return ''
+        if (agent === undefined || unsupervised(ctx, agent)) return ''
         const files = fileSources(agent.session.header.cwd)
         if (files.unapproved.length === 0) return ''
         const hooks = files.unapproved.reduce((total, file) => total + countHooks(file.bytes), 0)
@@ -619,7 +629,7 @@ const SUBAGENT_TYPE = 'general-purpose'
 /** The last open turn number in the agent's log, or 0 without an agent. */
 function lastTurn(agent: Agent | undefined): number {
   if (!agent) return 0
-  const last = [...agent.session.events].findLast(e => e.type === 'turn/start')
+  const last = agent.session.latestEvent(['turn/start'])
   /* v8 ignore next -- agent-present callers are tool/stop extension points inside an open turn. */
   return last?.type === 'turn/start' ? last.data.turn : 0
 }

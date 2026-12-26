@@ -54,19 +54,19 @@ function noticeText(usedTokens: number, contextWindow: number | undefined): stri
  * Whether the open step still owes a tool result. Nothing may stand between a
  * tool call and its results, so a step that is running tools takes its notice
  * only once it has ended.
- * @param events - the session log through its current tail.
+ * @param session - the session whose log is visited from its newest `step/start`.
  * @returns whether the open step owes a tool result.
  */
-function stepOwesToolResult(events: readonly SessionEvent[]): boolean {
-  const open = events.findLast((event): event is SessionEvent<'step/start'> => event.type === 'step/start')
+function stepOwesToolResult(session: Session): boolean {
+  const open = session.latestEvent(['step/start'])
   if (open === undefined) return false
-  let owed = 0
-  for (const event of events.slice(events.indexOf(open) + 1)) {
-    if (event.type === 'step/end') return false
-    if (event.type === 'tool/call') owed += 1
-    else if (event.type === 'tool/result' && event.surfaceOp === 'append') owed -= 1
-  }
-  return owed > 0
+  const step = { open: true, owed: 0 }
+  session.readEvents(open.seq + 1, session.seq, (event) => {
+    if (event.type === 'step/end') step.open = false
+    else if (event.type === 'tool/call') step.owed += 1
+    else if (event.type === 'tool/result' && event.surfaceOp === 'append') step.owed -= 1
+  })
+  return step.open && step.owed > 0
 }
 
 /**
@@ -117,7 +117,7 @@ export function apply(ctx: Context): void {
       content: [{ type: 'text', text: noticeText(usedTokens, contextWindow) }],
       source,
     })
-    if (stepOwesToolResult(session.events)) owed.set(session, message)
+    if (stepOwesToolResult(session)) owed.set(session, message)
     else appendNotice(ctx, session, message)
   })
 }

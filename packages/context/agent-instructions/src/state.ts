@@ -139,13 +139,12 @@ function visibleInstructionChanges(
   agent: Agent,
   authorityMessages: readonly UserMessage[],
 ): Map<string, AgentInstructionChange> {
-  const visibleSeqs = new Set(agent.session.surface.nodes)
   const visible = new Map<string, AgentInstructionChange>()
-  for (const [seq, event] of agent.session.events.entries()) {
-    if (event.type !== 'user/message' || !isWorkspaceContextSource(event.data.source)) continue
-    const changes = workspaceInstructionChanges(event.data.source)
-    for (const change of changes) {
-      if (visibleSeqs.has(seq)) visible.set(change.scope, change)
+  for (const seq of [...agent.session.surface.nodes].sort((left, right) => left - right)) {
+    const message = agent.session.projectedMessageAt(seq)
+    if (message?.role !== 'user' || !isWorkspaceContextSource(message.source)) continue
+    for (const change of workspaceInstructionChanges(message.source)) {
+      visible.set(change.scope, change)
     }
   }
   for (const message of authorityMessages) {

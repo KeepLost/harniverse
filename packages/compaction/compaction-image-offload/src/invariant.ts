@@ -37,7 +37,7 @@ function isIndex(value: unknown): value is number {
  * target is still a current surface node is deliberately NOT checked: a later
  * compaction replacement may legitimately shadow it.
  */
-function validateOffload(event: SessionEvent, events: readonly SessionEvent[], fail: InvariantFailure): void {
+function validateOffload(event: SessionEvent, session: Session, fail: InvariantFailure): void {
   if (event.type !== 'image/offload') return
   const { targets } = event.data
   if (!Array.isArray(targets) || targets.length === 0) {
@@ -61,7 +61,7 @@ function validateOffload(event: SessionEvent, events: readonly SessionEvent[], f
       fail(`image/offload target seq ${messageSeq} must reference an earlier event`)
       continue
     }
-    const source = events[messageSeq]
+    const source = session.eventAt(messageSeq)
     if (source?.type !== 'user/message' && source?.type !== 'tool/result') {
       fail(`image/offload target seq ${messageSeq} must reference a user/message or tool/result event`)
       continue
@@ -73,19 +73,19 @@ function validateOffload(event: SessionEvent, events: readonly SessionEvent[], f
 
 /* jscpd:ignore-start -- package companions share replay and dispatch plumbing */
 /** Validate the package-owned event fields and ignore unrelated events. */
-function validateEvent(event: SessionEvent, events: readonly SessionEvent[], fail: InvariantFailure): void {
-  validateOffload(event, events, fail)
+function validateEvent(event: SessionEvent, session: Session, fail: InvariantFailure): void {
+  validateOffload(event, session, fail)
 }
 
 /** Install validation for loaded and newly appended offload decisions. */
 const install: InvariantInstaller = Object.assign((ctx: Context, fail: InvariantFailure) => {
   for (const session of ctx.sessions.list()) {
-    for (const event of session.events) validateEvent(event, session.events, fail)
+    for (const event of session.events) validateEvent(event, session, fail)
   }
   ctx.on('internal/dispatch', (_mode, eventName, args) => {
     if (eventName !== 'session/event') return
     const [session, event] = args as [Session, SessionEvent]
-    validateEvent(event, session.events, fail)
+    validateEvent(event, session, fail)
   }, { global: true })
 }, { inject: ['sessions'] })
 /* jscpd:ignore-end */

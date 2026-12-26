@@ -171,6 +171,16 @@ describe('NotificationCoordinator projection', () => {
     expect(new Set(backend.events.map(event => event.eventId)).size).toBe(3)
   })
 
+  it('projects the explicit close of a root session without a parent subject', async () => {
+    const { ctx, backend } = await setup()
+
+    ctx.emit('session/closed', { sessionId: SessionId('root-closed') })
+
+    expect(backend.events.map(event => [event.type, event.subject])).toEqual([
+      ['session.closed', { sessionId: SessionId('root-closed') }],
+    ])
+  })
+
   it('represents interruption as a turn reason rather than another event type', async () => {
     const { ctx, backend } = await setup()
     const current = session(ctx, 'aborted')

@@ -15,7 +15,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import { isDeepStrictEqual } from 'node:util'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { Session, UserMessage } from '@deepseek-ai/dsh-session'
+import type { Message } from '@deepseek-ai/dsh-llm'
+import type { Session, SessionEvent, UserMessage } from '@deepseek-ai/dsh-session'
 import type { ToolExecution, ToolExecutionResult, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import { effectiveCwd } from '@deepseek-ai/dsh-working-directory'
 import { Config, resolveConfig, workspaceBaselineIdentity, type ResolvedConfig } from './config.ts'
@@ -53,31 +54,48 @@ function visibleBaselineSource(
     }
   }
   for (const seq of agent.session.surface.nodes.toReversed()) {
-    const event = agent.session.events[seq]
-    if (event?.type === 'user/message'
-      && event.data.source.kind === 'agent-instructions'
-      && event.data.source.baseline === true) return event.data.source
+    const message = agent.session.projectedMessageAt(seq)
+    if (message?.role === 'user'
+      && message.source.kind === 'agent-instructions'
+      && message.source.baseline === true) return message.source
   }
   return undefined
+}
+
+/** Key of the published-baseline state a completed turn's boundary carries. */
+const BOUNDARY_STATE_KEY = 'agent-instructions'
+
+/** Whether one event publishes an instruction baseline. */
+function publishesBaseline(event: SessionEvent): boolean {
+  return event.type === 'user/message'
+    && event.data.source.kind === 'agent-instructions'
+    && event.data.source.baseline === true
 }
 
 /**
  * Whether the session ever published an instruction baseline. A published
  * baseline that {@link visibleBaselineSource} cannot find was shadowed by a
  * compaction; a session that never published one owes nothing at a request
- * boundary, because its first entering pre-step still composes it.
+ * boundary, because its first entering pre-step still composes it. A windowed
+ * session takes the events before its window from the state its boundary
+ * carries, and folds that stored prefix only when the boundary captured none.
+ * @param session - the session whose log decides the fact.
+ * @returns whether a baseline was ever published.
  */
-function baselinePublished(agent: Agent): boolean {
-  return agent.session.events.some(event => event.type === 'user/message'
-    && event.data.source.kind === 'agent-instructions'
-    && event.data.source.baseline === true)
+function baselinePublished(session: Session): boolean {
+  const stored = session.checkpointState(BOUNDARY_STATE_KEY)
+  let published = stored === true
+  session.readEvents(typeof stored === 'boolean' ? session.firstResidentSeq : 0, session.seq, (event) => {
+    if (publishesBaseline(event)) published = true
+  })
+  return published
 }
 
 function isWorkspaceContext(message: UserMessage): boolean {
   return message.source.kind === 'agent-instructions'
 }
 
-function sameContextPayload(left: UserMessage, right: UserMessage): boolean {
+function sameContextPayload(left: Message, right: UserMessage): boolean {
   return isDeepStrictEqual(left.content, right.content)
     && isDeepStrictEqual(left.source, right.source)
 }
@@ -242,8 +260,8 @@ export function apply(ctx: Context, config: Config): void {
     const alreadySupplied = desired !== undefined && (
       claimed.some(message => sameContextPayload(message, desired))
       || agent.session.surface.nodes.some((seq) => {
-        const event = agent.session.events[seq]
-        return event?.type === 'user/message' && sameContextPayload(event.data, desired)
+        const message = agent.session.projectedMessageAt(seq)
+        return message?.role === 'user' && sameContextPayload(message, desired)
       })
     )
     if (desired === undefined || alreadySupplied) {
@@ -298,11 +316,7 @@ export function apply(ctx: Context, config: Config): void {
   const stepIsOpen = (session: Session): boolean => {
     const known = openSteps.get(session)
     if (known !== undefined) return known
-    let open = false
-    for (const event of session.events) {
-      if (event.type === 'step/start') open = true
-      else if (event.type === 'step/end' || event.type === 'turn/end') open = false
-    }
+    const open = session.latestEvent(['step/start', 'step/end', 'turn/end'])?.type === 'step/start'
     openSteps.set(session, open)
     return open
   }
@@ -324,6 +338,7 @@ export function apply(ctx: Context, config: Config): void {
       return
     }
     if (event.type === 'turn/end') {
+      session.setCheckpointState(BOUNDARY_STATE_KEY, baselinePublished(session))
       openSteps.set(session, false)
       return
     }
@@ -372,7 +387,7 @@ export function apply(ctx: Context, config: Config): void {
   // composition's load order.
   ctx.on('agent/request', async ({ agent, signal }, next) => {
     const config = await next()
-    if (visibleBaselineSource(agent, []) !== undefined || !baselinePublished(agent)) return config
+    if (visibleBaselineSource(agent, []) !== undefined || !baselinePublished(agent.session)) return config
     // A scope the provider cannot read right now stays owed to the next
     // entering pre-step, exactly as at a step boundary.
     const desired = await compose(agent, signal, [], [], [])

@@ -20,6 +20,8 @@ import {
   decodeGoalChange,
   emptyGoalFoldState,
   goalChangeRef,
+  restoreGoalFoldState,
+  storeGoalFoldState,
 } from './fold.ts'
 import type { GoalFoldState } from './fold.ts'
 import {
@@ -132,6 +134,24 @@ interface GoalCache {
   pendingActivation: { readonly seq: number; readonly activation: GoalActivation } | undefined
 }
 
+/** Key of the fold state a completed turn's boundary carries. */
+const BOUNDARY_STATE_KEY = 'goal'
+
+/**
+ * The strict fold as of the first resident event. A windowed session takes it
+ * from the state its boundary carries, and folds the stored prefix only when
+ * the boundary captured none.
+ * @param session - the session whose log decides the state.
+ * @returns the fold state before the resident events.
+ */
+function boundaryFoldState(session: Session): GoalFoldState {
+  const stored = restoreGoalFoldState(session.checkpointState(BOUNDARY_STATE_KEY))
+  if (stored !== undefined) return stored
+  const state = emptyGoalFoldState()
+  session.readEvents(0, session.firstResidentSeq, (event) => { applyGoalEvent(state, event) })
+  return state
+}
+
 /** Validated create input with every deployment default materialized. */
 interface ResolvedCreateGoal {
   readonly objective: string
@@ -197,6 +217,15 @@ export class GoalService extends TypertRemoteService {
     }
     ctx.on('agent/session-start', ({ agent }) => {
       this.cache(agent.session).activation = 'disarmed'
+    })
+    // A completed turn's boundary carries the fold forward, so a later
+    // windowed resume owes no read of the stored prefix for it.
+    ctx.on('session/event', (session: Session, event: SessionEvent) => {
+      if (event.type !== 'turn/end') return
+      const cache = this.caches.get(session)
+      if (cache === undefined) return
+      this.sync(session, cache)
+      session.setCheckpointState(BOUNDARY_STATE_KEY, storeGoalFoldState(cache.state))
     })
     // The `goal` projection unit: last-wins fold of goal/change whole values
     // (see applyGoalProjection). The unit child activates only when a
@@ -417,25 +446,24 @@ export class GoalService extends TypertRemoteService {
     }
   }
 
-  /** Return the per-session cache, folding a seed once with activation disarmed. */
+  /** Return the per-session cache, folding the log once with activation disarmed. */
   private cache(session: Session): GoalCache {
-    let cache = this.caches.get(session)
-    if (cache !== undefined) return cache
-    const state = emptyGoalFoldState()
-    for (const event of session.events) applyGoalEvent(state, event)
-    cache = {
-      state,
+    const existing = this.caches.get(session)
+    if (existing !== undefined) return existing
+    const cache: GoalCache = {
+      state: boundaryFoldState(session),
       activation: 'disarmed',
-      observedSeq: session.seq,
+      observedSeq: session.firstResidentSeq,
       pendingActivation: undefined,
     }
+    this.sync(session, cache)
     this.caches.set(session, cache)
     return cache
   }
 
   /** Incrementally observe durable events and reconcile local activation intent. */
   private sync(session: Session, cache: GoalCache): void {
-    for (const event of session.events.slice(cache.observedSeq)) {
+    for (const event of session.eventsFrom(Math.max(cache.observedSeq, session.firstResidentSeq))) {
       applyGoalEvent(cache.state, event)
       if (event.type === 'goal/change') {
         cache.activation = cache.pendingActivation?.seq === event.seq

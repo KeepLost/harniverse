@@ -24,6 +24,7 @@ import type {
   TokenUsage,
 } from '@deepseek-ai/dsh-llm'
 import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { effectiveModelTarget } from '@deepseek-ai/dsh-model-policy'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { agentEvents, type Agent, type RequestErrorAction } from '@deepseek-ai/dsh-agent'
@@ -1753,7 +1754,7 @@ describe('default one-shot summarizer', () => {
     ctx.llm.registerAdapter(['policy-provider'], policyAdapter)
     const logicalTarget = { kind: 'model', selection: { provider: 'logical-provider', model: 'logical-model' } } as const
     const concreteTarget = vi.fn(() => ({ provider: 'policy-provider', model: 'policy-model' }))
-    ctx.provide('modelPolicy', { concreteTarget })
+    ctx.provide('modelPolicy', { targetOf: (subject: Session) => effectiveModelTarget(subject.events), concreteTarget })
     const session = Session.create(SessionId('selected-without-answer'))
     session.append('request/header', {
       header: { config: { provider: 'routed', model: 'routed' } },
@@ -1790,6 +1791,7 @@ describe('default one-shot summarizer', () => {
     const policyAdapter = new ScriptedAdapter([{ type: 'text', text: 'unused' }])
     ctx.llm.registerAdapter(['policy-provider'], policyAdapter)
     ctx.provide('modelPolicy', {
+      targetOf: (subject: Session) => effectiveModelTarget(subject.events),
       concreteTarget: () => ({ provider: 'policy-provider', model: 'policy-model' }),
     })
     const session = conversation(1)

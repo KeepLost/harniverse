@@ -6,11 +6,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { CallId } from '@deepseek-ai/dsh-llm'
 import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import ToolRuntime, { type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Supervision from '@deepseek-ai/dsh-supervision'
-import { approveHookFile, homeHookAdapterPath, readHookApprovals } from '@deepseek-ai/dsh-hook-protocol'
+import { approveHookFile, homeHookAdapterPath, readHookApprovals, type SessionHookSpec } from '@deepseek-ai/dsh-hook-protocol'
 import { parseClaudeCodeConfig } from '@deepseek-ai/dsh-hooks-claude-code/src/config.ts'
 import * as ToolHooks from '../src/index.ts'
 import { ADAPTER_SOURCE, bridgeCommand, installAdapter } from '../src/adapter.ts'
@@ -387,6 +388,95 @@ describe('hook_add at session scope', () => {
     expect(listed.session.hooks.map(hook => hook.name)).toEqual(['log-stop'])
     const unknown = await mounted.call('hook_remove', { name: 'ask-bash' })
     expect(errorText(unknown)).toContain('no session hook named')
+  })
+})
+
+describe('windowed sessions', () => {
+  const STORED: SessionHookSpec = { name: 'stored', event: 'pre_tool', command: 'printf stored' }
+  const LATER = { name: 'later', event: 'stop', command: 'printf later' }
+
+  /** Mount the hook tools over the unpublished empty window at the first completed turn of a stored log. */
+  async function mountWindowed(): Promise<{
+    session: Session
+    reads: number[]
+    call: (tool: string, args: unknown) => Promise<ToolExecutionResult>
+  }> {
+    const source = Session.create(SessionId('windowed-source'))
+    source.append('hook/config', { hooks: [{ name: 'stale', event: 'stop', command: 'printf stale' }] })
+    source.append('turn/start', { turn: 1 })
+    source.append('hook/config', { hooks: [STORED] })
+    source.append('supervision/mode', { mode: 'supervised' })
+    source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const boundary = source.seq
+    const events = [...source.events]
+    const reads: number[] = []
+    const ctx = new Context()
+    activeContexts.push(ctx)
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(ToolRuntime)
+    await ctx.plugin(HookExecutorStub)
+    await ctx.plugin(ToolHooks)
+    const id = SessionId('windowed')
+    const state = source.boundaryStateAt(boundary)
+    if (state === undefined) throw new Error(`no turn boundary at seq ${boundary}`)
+    const session = ctx.sessions.prepare(id, {
+      seedSource: 'persistence',
+      seed: [] as SessionEvent[],
+      meta: { ...source.header, id, cwd: workspace() },
+      history: { firstSeq: boundary, eventAt: (seq) => { reads.push(seq); return events[seq] } },
+      surface: { nodes: [], replaceGeneration: 0 },
+      boundary: state,
+    })
+    ctx.effect(() => ctx.sessions.enter(session), 'windowed hook session')
+    const agent = fakeAgent(session)
+    let calls = 0
+    return {
+      session,
+      reads,
+      call: (tool, args) => ctx.tools.execute({
+        name: tool,
+        arguments: args,
+        callId: CallId(`call-${++calls}`),
+        signal: new AbortController().signal,
+        agent,
+      }),
+    }
+  }
+
+  it('lists, adds to, and removes from the stored session layer while reading only the events that hold it', async () => {
+    home()
+    const mounted = await mountWindowed()
+    expect(mounted.session.firstResidentSeq).toBeGreaterThan(0)
+
+    const before = json(await mounted.call('hook_list', {})) as ListShape
+    expect(before.session).toEqual({
+      hooks: [{ name: 'stored', event: 'pre_tool', command: 'printf stored', managed: true }],
+      changeable: true,
+    })
+    const added = await mounted.call('hook_add', LATER)
+    expect(added.isError).not.toBe(true)
+    const removed = await mounted.call('hook_remove', { name: 'stored' })
+    expect(json(removed)).toEqual({
+      scope: 'session',
+      removed: { name: 'stored', event: 'pre_tool', command: 'printf stored', managed: true },
+    })
+    const after = json(await mounted.call('hook_list', {})) as ListShape
+    expect(after.session.hooks).toEqual([{ name: 'later', event: 'stop', command: 'printf later', managed: true }])
+    const duplicate = await mounted.call('hook_add', LATER)
+    expect(errorText(duplicate)).toContain('already exists in this scope')
+    // Only the newest stored snapshot and the stored supervision pin live before the window.
+    expect([...new Set(mounted.reads)].sort()).toEqual([2, 3])
+  })
+
+  it('refuses a change for a windowed session pinned unsupervised before the window', async () => {
+    home()
+    const mounted = await mountWindowed()
+    mounted.session.append('supervision/mode', { mode: 'unsupervised' })
+    const readsBefore = mounted.reads.length
+    const refused = await mounted.call('hook_add', LATER)
+    expect(errorText(refused)).toContain('blocked by the system: hooks can be added or removed only in a supervised session')
+    expect(mounted.reads.slice(readsBefore)).toEqual([])
   })
 })
 

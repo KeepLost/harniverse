@@ -10,7 +10,8 @@ import z from '@deepseek-ai/schemastery'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { defineTool, ToolArgsError } from '@deepseek-ai/dsh-tools'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { UserMessage } from '@deepseek-ai/dsh-session'
+import type { Message } from '@deepseek-ai/dsh-llm'
+import type { Session, SessionEvent, UserMessage } from '@deepseek-ai/dsh-session'
 import {
   escapeText,
   isSkillName,
@@ -264,6 +265,12 @@ export function apply(ctx: Context, config: Config = {}): void {
     agent.session.append('user/message', renderCatalogUpdate(catalogSourceEntries(snapshot.skills, catalogDescriptionMaxLength)), { surfaceOp: 'append' })
     return config
   }, { prepend: true })
+
+  // A completed turn's boundary carries the published fact forward, so the
+  // next windowed resume owes no read of the stored prefix for it.
+  ctx.on('session/event', (session: Session, event: SessionEvent) => {
+    if (event.type === 'turn/end') session.setCheckpointState(BOUNDARY_STATE_KEY, catalogPublished(session))
+  })
 }
 
 function renderCatalogMessage(entries: SkillCatalogSource['entries']): UserMessage {
@@ -353,9 +360,9 @@ function digestCatalogEntries(entries: SkillCatalogSource['entries']): string {
  * Entries of one durable catalog message, or undefined when the record is not a
  * usable catalog.
  *
- * `agent.session.events` may be a resumed, forked, or externally written seed,
- * and seed validation only guarantees a source object with a non-empty `kind`;
- * no per-kind field is checked there. An unreadable record is therefore treated
+ * The session log may be a resumed, forked, or externally written seed, and
+ * seed validation only guarantees a source object with a non-empty `kind`; no
+ * per-kind field is checked there. An unreadable record is therefore treated
  * as "not this plugin's catalog" — the posture the replaced content digest had —
  * rather than throwing inside the step listener, which would fail every
  * subsequent turn of that session.
@@ -373,22 +380,49 @@ function readCatalogEntries(source: unknown): SkillCatalogSource['entries'] | un
   return readable
 }
 
+/** Key of the published-catalog state a completed turn's boundary carries. */
+const BOUNDARY_STATE_KEY = 'tool-skill'
+
+/** Whether one event is a user message carrying a usable catalog. */
+function publishesCatalog(event: SessionEvent): boolean {
+  return event.type === 'user/message' && readCatalogEntries(event.data.source) !== undefined
+}
+
+/** The entries of one user-role catalog record, or undefined when it is not a usable catalog. */
+function usableCatalogEntries(message: Message | undefined): SkillCatalogSource['entries'] | undefined {
+  return message?.role === 'user' && message.source.kind === 'skill-catalog'
+    ? readCatalogEntries(message.source)
+    : undefined
+}
+
+/**
+ * Whether a usable catalog was published anywhere in the log. A windowed
+ * session takes the events before its window from the state its boundary
+ * carries, and folds that stored prefix only when the boundary captured none.
+ * @param session - the session whose log decides the fact.
+ * @returns whether a usable catalog was ever published.
+ */
+function catalogPublished(session: Session): boolean {
+  const stored = session.checkpointState(BOUNDARY_STATE_KEY)
+  let published = stored === true
+  session.readEvents(typeof stored === 'boolean' ? session.firstResidentSeq : 0, session.seq, (event) => {
+    if (publishesCatalog(event)) published = true
+  })
+  return published
+}
+
+/**
+ * The digest of the newest visible usable catalog, and whether a usable
+ * catalog was ever published. The surface supplies the visible catalogs, so a
+ * windowed session reaches nothing before its window but its own surface nodes.
+ */
 function catalogHistory(agent: Agent): { visibleDigest?: string; published: boolean } {
-  const visible = new Set(agent.session.surface.nodes)
-  const events = agent.session.events
-  let published = false
-  for (let index = events.length - 1; index >= 0; index -= 1) {
-    // The loop bounds prove the read-only event view contains this index.
-    // oxlint-disable-next-line typescript/no-non-null-assertion
-    const event = events[index]!
-    if (event.type !== 'user/message' || event.data.source.kind !== 'skill-catalog') continue
-    const entries = readCatalogEntries(event.data.source)
+  for (const seq of [...agent.session.surface.nodes].sort((left, right) => right - left)) {
+    const entries = usableCatalogEntries(agent.session.projectedMessageAt(seq))
     if (entries === undefined) continue
-    const digest = digestCatalogEntries(entries)
-    published = true
-    if (visible.has(event.seq)) return { visibleDigest: digest, published }
+    return { visibleDigest: digestCatalogEntries(entries), published: true }
   }
-  return { published }
+  return { published: catalogPublished(agent.session) }
 }
 
 function catalogMessage(

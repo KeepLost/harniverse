@@ -241,41 +241,32 @@ describe('tool-pairing cache refresh', () => {
     ]
     const nodes: number[] = [0, 1, 2]
     let generation = 0
-    let eventCollectionReads = 0
-    let eventIndexReads = 0
-    const trackedEvents = new Proxy(events, {
-      get(target, property, receiver) {
-        if (typeof property === 'string' && /^\d+$/.test(property)) eventIndexReads += 1
-        return Reflect.get(target, property, receiver) as unknown
-      },
-    })
+    let eventAtReads = 0
     const surface = {
       get nodes() { return nodes },
       get replaceGeneration() { return generation },
     }
     const session = {
       surface,
-      get events() {
-        eventCollectionReads += 1
-        return trackedEvents
+      eventAt(seq: number) {
+        eventAtReads += 1
+        return events[seq]
       },
+      get events(): never { throw new Error('tool-pairing read the complete log') },
     } as unknown as Session
 
     expect(toolPairingBalancedAfter(session, nodes[2]!)).toBe(true)
-    expect(eventCollectionReads).toBe(1)
-    expect(eventIndexReads).toBe(3)
+    expect(eventAtReads).toBe(3)
 
     expect(toolPairingBalancedBefore(session, nodes[0]!)).toBe(true)
     expect(toolPairingBalancedAfter(session, nodes[1]!)).toBe(false)
-    expect(eventCollectionReads).toBe(1)
-    expect(eventIndexReads).toBe(3)
+    expect(eventAtReads).toBe(3)
 
     events.push({
       type: 'turn/end', seq: 3, time: 3, data: { turn: 1, reason: { kind: 'completed' } },
     })
     expect(toolPairingBalancedAfter(session, nodes[2]!)).toBe(true)
-    expect(eventCollectionReads).toBe(1)
-    expect(eventIndexReads).toBe(3)
+    expect(eventAtReads).toBe(3)
 
     events.push({
       type: 'user/message', seq: 4, time: 4,
@@ -286,8 +277,7 @@ describe('tool-pairing cache refresh', () => {
     })
     nodes.push(4)
     expect(toolPairingBalancedAfter(session, nodes[3]!)).toBe(true)
-    expect(eventCollectionReads).toBe(2)
-    expect(eventIndexReads).toBe(4)
+    expect(eventAtReads).toBe(4)
 
     events.push(
       {
@@ -321,8 +311,7 @@ describe('tool-pairing cache refresh', () => {
     )
     nodes.push(5, 6)
     expect(toolPairingBalancedAfter(session, nodes[5]!)).toBe(true)
-    expect(eventCollectionReads).toBe(3)
-    expect(eventIndexReads).toBe(6)
+    expect(eventAtReads).toBe(6)
 
     events.push({
       type: 'user/message', seq: 7, time: 7,
@@ -334,8 +323,7 @@ describe('tool-pairing cache refresh', () => {
     nodes.splice(0, nodes.length, 7)
     generation += 1
     expect(toolPairingBalancedAfter(session, nodes[0]!)).toBe(true)
-    expect(eventCollectionReads).toBe(4)
-    expect(eventIndexReads).toBe(7)
+    expect(eventAtReads).toBe(7)
   })
 
   it('rebuilds defensively when a same-generation surface entry count regresses', () => {
@@ -355,7 +343,7 @@ describe('tool-pairing cache refresh', () => {
     ]
     const nodes: number[] = [0, 1]
     const session = {
-      events,
+      eventAt: (seq: number) => events[seq],
       surface: { nodes, replaceGeneration: 0 },
     } as unknown as Session
     expect(toolPairingBalancedAfter(session, nodes[1]!)).toBe(true)
@@ -396,29 +384,60 @@ describe('tool-pairing corrupt surfaces', () => {
     expect(() => toolPairingBalancedAfter(session, session.surface.nodes[1]!)).toThrow(/no matching tool-call/)
   })
 
-  it('throws when a current surface seq has no matching event or indexes the wrong event', () => {
+  it('throws when a current surface seq has no matching event', () => {
     const missingSeq = 1
     const missing = {
-      events: [{
-        type: 'user/message', seq: 0, time: 0,
-        data: createUserMessage({
-          content: [], source: { kind: 'user' },
-        }), surfaceOp: 'append',
-      } satisfies SessionEvent],
+      eventAt: () => undefined,
       surface: { nodes: [missingSeq], replaceGeneration: 0 },
     } as unknown as Session
     expect(() => toolPairingBalancedBefore(missing, missingSeq)).toThrow(/no matching session event/)
+  })
+})
 
-    const mismatchedSeq = 0
-    const mismatched = {
-      events: [{
-        type: 'user/message', seq: 99, time: 0,
-        data: createUserMessage({
-          content: [], source: { kind: 'user' },
-        }), surfaceOp: 'append',
-      } satisfies SessionEvent],
-      surface: { nodes: [mismatchedSeq], replaceGeneration: 0 },
-    } as unknown as Session
-    expect(() => toolPairingBalancedBefore(mismatched, mismatchedSeq)).toThrow(/no matching session event/)
+describe('tool-pairing windowed sessions', () => {
+  /** One closed tool step followed by an open turn, as a full in-memory log. */
+  function sourceLog(): Session {
+    const source = closedToolStep()
+    source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    source.append('turn/start', { turn: 2 })
+    source.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'next turn' }],
+      source: { kind: 'user' },
+    }), SURFACE)
+    return source
+  }
+
+  it('reads only the stored surface nodes once and answers later queries from memory', () => {
+    const source = sourceLog()
+    const boundary = source.events.findLast(event => event.type === 'turn/end')!.seq + 1
+    const storedNodes = source.surface.nodes.filter(seq => seq < boundary)
+    const id = SessionId('windowed-pairing')
+    const windowed = Session.fromRestore(id, structuredClone(source.events.slice(boundary)), structuredClone({ ...source.header, id }), {
+      firstSeq: boundary,
+      eventAt: (seq) => {
+        if (!storedNodes.includes(seq)) throw new Error(`read stored event ${seq} outside the surface`)
+        return source.eventAt(seq)
+      },
+    }, { nodes: [...source.surface.nodes], replaceGeneration: 0 })
+
+    for (const seq of source.surface.nodes) {
+      expect(toolPairingBalancedBefore(windowed, seq)).toBe(toolPairingBalancedBefore(source, seq))
+      expect(toolPairingBalancedAfter(windowed, seq)).toBe(toolPairingBalancedAfter(source, seq))
+    }
+    expect(windowed.historicalReadCount).toBe(storedNodes.length)
+
+    windowed.append('assistant/message', {
+      turn: 2,
+      step: 1,
+      message: createMessage({
+        role: 'assistant',
+        content: [{ type: 'tool-call', id: CallId('c9'), name: 'bash', arguments: '{}' }],
+        source: { kind: 'model', provider: 'mock', model: 'mock' },
+      }),
+    }, SURFACE)
+    const open = windowed.surface.nodes.at(-1)!
+    expect(toolPairingBalancedBefore(windowed, open)).toBe(true)
+    expect(toolPairingBalancedAfter(windowed, open)).toBe(false)
+    expect(windowed.historicalReadCount).toBe(storedNodes.length)
   })
 })

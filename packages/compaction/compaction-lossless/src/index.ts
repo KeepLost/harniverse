@@ -166,7 +166,7 @@ function lineageOf(index: SessionIndex, node: CompactionHistoryNode): Compaction
 }
 
 function messageText(session: Session, seq: number): CompactionSummarySource | undefined {
-  const event = session.events[seq]
+  const event = session.eventAt(seq)
   if (event === undefined) return undefined
   const message = session.deriveEventMessage(event)
   if (message === null) return undefined
@@ -293,7 +293,7 @@ export class CompactionHistory extends Service {
    */
   locate(sessionId: SessionId, eventSeq: number): CompactionHistoryLocation {
     const index = this.requireIndex(sessionId)
-    if (!Number.isSafeInteger(eventSeq) || eventSeq < 0 || eventSeq >= index.session.events.length) {
+    if (!Number.isSafeInteger(eventSeq) || eventSeq < 0 || eventSeq >= index.session.seq) {
       throw new Error(`compaction history locate: event seq ${String(eventSeq)} is outside the session log`)
     }
     let covering: CompactionHistoryNode | undefined
@@ -381,7 +381,7 @@ export class CompactionHistory extends Service {
       pendingByCompactionId: new Map(),
     }
     this.indexes.set(session.id, index)
-    for (const event of session.events) this.indexEvent(index, event)
+    session.readEvents(0, session.seq, (event) => { this.indexEvent(index, event) })
   }
 
   private indexEvent(index: SessionIndex, event: Session['events'][number]): void {
