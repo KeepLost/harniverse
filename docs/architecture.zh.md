@@ -103,6 +103,8 @@ Agent teardown 由 AgentLoop 的单一完全停稳边界持有。它依次拒绝
 
 会话日志是模型所见上下文的来源。`deriveMessages()` 从中投影出模型历史，原始 `assistant/chunk` 事件则保证回放和 UI 保真。fork、恢复、transcript（文本记录）、遥测和持久化都派生自该事件流。非 surface 的 `llm/wire-attempt` 事件补充适配器传输事实，但不复制对话内容。非 surface 的 `llm/reasoning-drop` 事件记录路由无法回放或提供方移除的每一条推理链；提供方丢弃之后，agent loop 的下一次请求会以一条派生且不记入日志的说明作为最后一条消息，让模型得知记录并不完整（见 [Sessions](subsystems/session.md#the-reasoning-drop-event-llmreasoning-drop)）。窗口化恢复保留绝对事件标识和请求边界；检查点恢复归持久化和投影插件所有，不归 agent loop 所有。
 
+恢复长会话的开销不随其历史增长。`zstd` JSONL 日志在每个完整回合处记录一份派生检查点，冷恢复只加载最近一份之后的窗口；更早的事件留在磁盘上，通过 [session.md](subsystems/session.md) 中的访问器按需读取。在线路径——代理循环、审批、沙箱与监管模式、标题、计划、todo、目标、钩子与压缩——都通过这些访问器读取已存事实，只有导出、完整重放、搜索建索引这类用户明确发起的操作才会物化完整日志（[决策记录](../.agents/notes/implemented/feature/2026-12-26-session-restore-on-demand.md)）。
+
 **模型可见即已记录。** 抵达模型请求的一切都必须能从日志重建，并由一项运行时不变量断言这一点。因此，新增一项模型可见输入就需要新增一个会话事件：扩展 `SessionEventMap` 并从日志渲染。
 
 ## 能力 seam

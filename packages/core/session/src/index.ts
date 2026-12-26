@@ -14,9 +14,9 @@ import type { Scoped } from '@deepseek-ai/dsh-scope'
 import type { Message } from '@deepseek-ai/dsh-llm'
 import { SESSION_FORMAT_VERSION, SessionId } from './types.ts'
 import type { TypertLookup } from '@deepseek-ai/dsh-typert-protocol'
-import type { CreateSessionOptions, EpochHeader, PrepareSessionOptions, RequestContext, SessionEvent, SessionEventInput, SessionEventMap, SessionEventSurfaceOptions, SessionEventType, SessionHeader, SessionHistorySource, SurfaceIntent, SurfaceEventType } from './types.ts'
+import type { CreateSessionOptions, EpochHeader, PrepareSessionOptions, RequestContext, SessionBoundaryState, SessionEvent, SessionEventInput, SessionEventMap, SessionEventSurfaceOptions, SessionEventType, SessionHeader, SessionHistorySource, SessionHistorySummary, SessionTurnBoundary, SurfaceIntent, SurfaceEventType } from './types.ts'
 import { snapshotJsonValue } from './json.ts'
-import { deriveEventMessage, SurfaceManager } from './surface.ts'
+import { deriveEventMessage, foldSurface, SurfaceManager } from './surface.ts'
 import type { SessionMessageProjection, SessionSurface } from './surface.ts'
 import { foldRequestHeader } from './request-header.ts'
 
@@ -447,6 +447,22 @@ export class Session {
   private readonly history: SessionHistorySource | undefined
   /** Keep historical payloads collectible after complete-history consumers release their snapshots. */
   private readonly historical = new Map<number, WeakRef<SessionEvent>>()
+  /** Resident event sequences grouped by type, ascending. */
+  private readonly residentByType = new Map<string, number[]>()
+  /** Per-type facts about every event before a windowed restore. */
+  private readonly inherited: SessionHistorySummary | undefined
+  /** The boundary state a windowed restore started from. */
+  private readonly restoredBoundary: SessionBoundaryState | undefined
+  /** States services stored while a boundary is published, with the sequence each covers. */
+  private readonly boundaryContributions = new Map<string, { readonly value: unknown; readonly throughSeq: number }>()
+  /** The latest completed-turn boundary this instance published through. */
+  private turnBoundary: SessionTurnBoundary | undefined
+  /** Projection rewrites a windowed restore brought back for nodes before the window. */
+  private readonly restoredOverrides: Map<number, Message>
+  /** Projection rewrites in force, keyed by surface node with the event that produced each. */
+  private readonly projectionOverrides = new Map<number, { readonly message: Message; readonly eventSeq: number }>()
+  /** How many events before the window this instance has read from storage. */
+  private historicalReads = 0
 
   /** The ordered surface over this session's event log. */
   get surface(): SessionSurface {
@@ -525,6 +541,7 @@ export class Session {
    * @param history - optional absolute-sequence resolver for a windowed seed.
    * @param surface - optional surface state already folded at the window boundary.
    * @param projections - pure interpreters for plugin-owned message changes.
+   * @param boundary - optional state the live session captured at the window boundary.
    * @returns a restored detached session.
    */
   static fromRestore(
@@ -534,8 +551,9 @@ export class Session {
     history?: SessionHistorySource,
     surface?: { readonly nodes: readonly number[]; readonly replaceGeneration: number },
     projections?: readonly SessionMessageProjection[],
+    boundary?: SessionBoundaryState,
   ): Session {
-    return new Session(id, seed, header, 'restore', history, surface, projections)
+    return new Session(id, seed, header, 'restore', history, surface, projections, boundary)
   }
 
   private constructor(
@@ -546,13 +564,33 @@ export class Session {
     history?: SessionHistorySource,
     initialSurface?: { readonly nodes: readonly number[]; readonly replaceGeneration: number },
     projections: readonly SessionMessageProjection[] = [],
+    boundary?: SessionBoundaryState,
   ) {
     this.history = history
+    this.replayStoredProjections = history !== undefined && boundary === undefined
+    this.inherited = boundary?.summary
+    this.restoredBoundary = boundary
+    this.restoredOverrides = new Map((boundary?.projectionOverrides ?? []).map(override => [override.seq, override.message]))
     this.projectionByType = new Map(projections.map(projection => [projection.type as string, projection]))
     const restoredHeader = mode === 'restore'
       ? validateRestoredSessionHeader(id, header)
       : undefined
     this.surfaceManager = new SurfaceManager(this.log)
+    if (seed !== undefined && seed.length === 0 && history !== undefined && initialSurface !== undefined) {
+      // A window may open exactly at its boundary, before anything follows it.
+      if (mode !== 'restore') {
+        throw new Error(`seed starts at seq ${String(history.firstSeq)}; only a restore may adopt a window (seeds must be contiguous from 0)`)
+      }
+      this.baseSeq = history.firstSeq
+      if (boundary !== undefined && boundary.baseSeq !== history.firstSeq) {
+        throw new Error(`session "${id}" restores a window at seq ${String(history.firstSeq)}, but its boundary state describes seq ${String(boundary.baseSeq)}`)
+      }
+      this.surfaceManager = new SurfaceManager(this.log, history.firstSeq, {
+        nodes: initialSurface.nodes,
+        replaceGeneration: initialSurface.replaceGeneration,
+        eventAt: seq => this.eventAt(seq),
+      })
+    }
     if (seed !== undefined) {
       // Validate the seed to the SAME invariants `append` enforces, so a
       // replay/fork (`ctx.sessions.create(id, { seed })`) cannot construct a
@@ -580,6 +618,9 @@ export class Session {
             throw new Error(`seed starts at seq ${String(snapshot.seq)}; only a restore may adopt a window (seeds must be contiguous from 0)`)
           }
           this.baseSeq = snapshot.seq
+          if (boundary !== undefined && boundary.baseSeq !== snapshot.seq) {
+            throw new Error(`session "${id}" restores a window at seq ${String(snapshot.seq)}, but its boundary state describes seq ${String(boundary.baseSeq)}`)
+          }
           this.surfaceManager = new SurfaceManager(this.log, snapshot.seq, {
             nodes: initialSurface?.nodes ?? [],
             replaceGeneration: initialSurface?.replaceGeneration ?? 0,
@@ -597,10 +638,15 @@ export class Session {
         } catch (error: unknown) {
           throw new Error(`invalid seed event at index ${index}: ${error instanceof Error ? error.message : 'invalid surface metadata'}`)
         }
-        this.log.push(mode === 'restore' ? freezeRestoredObject(snapshot) : deepFreeze(snapshot))
+        const accepted = mode === 'restore' ? freezeRestoredObject(snapshot) : deepFreeze(snapshot)
+        this.log.push(accepted)
+        this.#track(accepted)
       }
     }
     this.firstLiveSeq = this.baseSeq + this.log.length
+    // Projection events before a window are represented by the rewrites restored
+    // with it; without boundary state the replay walks them through history.
+    this.projectionCursor = this.replayStoredProjections ? 0 : this.baseSeq
     this.header = restoredHeader ?? snapshotSessionHeader(id, header)
     // Appended here so the marker is already in `events` when a backend
     // captures the creation seed: no load-time write. Re-marking is skipped
@@ -623,13 +669,20 @@ export class Session {
   get events(): readonly SessionEvent[] {
     const cached = this.eventsSnapshot instanceof WeakRef ? this.eventsSnapshot.deref() : this.eventsSnapshot
     if (cached !== undefined) return cached
-    const snapshot = Object.freeze(this.history === undefined ? [...this.log] : Array.from({ length: this.seq }, (_, seq) => {
-      const event = this.eventAt(seq)
-      if (event === undefined) throw new Error(`session "${this.id}" has no event at seq ${seq}`)
-      return event
-    }))
+    const snapshot = Object.freeze(this.completeEvents())
     this.eventsSnapshot = this.history === undefined ? snapshot : new WeakRef(snapshot)
     return snapshot
+  }
+
+  /**
+   * The complete log in absolute order. Events before a window are read from
+   * storage once, in sequence, when the source can stream them.
+   */
+  private completeEvents(): SessionEvent[] {
+    if (this.history === undefined) return [...this.log]
+    const prefix: SessionEvent[] = []
+    this.readEvents(0, this.baseSeq, (event) => { prefix.push(event) })
+    return [...prefix, ...this.log]
   }
 
   /**
@@ -654,18 +707,249 @@ export class Session {
     return Object.freeze([...this.log.slice(fromSeq - this.baseSeq)])
   }
 
+  /**
+   * Per-type facts about every event of this session so far, stored or resident.
+   * @returns counts and last positions by event type.
+   */
+  get historySummary(): SessionHistorySummary {
+    return this.#summaryThrough(this.seq)
+  }
+
+  /**
+   * How many events of one type the session holds.
+   * @param type - event type to count.
+   * @returns the number of such events, stored or resident.
+   */
+  countOfEvent(type: string): number {
+    const resident = this.residentByType.get(type)?.length ?? 0
+    // Without a boundary summary the stored side is unknown and must be counted.
+    return this.inherited === undefined ? resident + this.#countStored(type) : resident + (this.inherited.countByType[type] ?? 0)
+  }
+
+  /** Count the stored events of one type when no boundary summary describes them. */
+  #countStored(type: string): number {
+    if (this.history === undefined) return 0
+    let count = 0
+    this.readEvents(0, this.baseSeq, (event) => {
+      if (event.type === type) count += 1
+    })
+    return count
+  }
+
+  /**
+   * Whether the session holds at least one event of one type.
+   * @param type - event type to look for.
+   * @returns whether such an event exists, stored or resident.
+   */
+  hasEvent(type: string): boolean {
+    return this.countOfEvent(type) > 0
+  }
+
+  /**
+   * The latest event of any of the given types. Only the returned event is
+   * read from storage; nothing else before the window is touched.
+   * @param types - event types to accept.
+   * @param beforeSeq - optional exclusive upper bound; defaults to the log end.
+   * @returns the latest matching event, or undefined when none exists.
+   */
+  latestEvent(types: readonly string[], beforeSeq?: number): SessionEvent | undefined {
+    const end = beforeSeq === undefined ? this.seq : Math.min(beforeSeq, this.seq)
+    let bestSeq = -1
+    for (const type of types) {
+      for (const seq of [this.#latestResident(type, end), this.inherited?.lastSeqByType[type]]) {
+        if (seq !== undefined && seq < end && seq > bestSeq) bestSeq = seq
+      }
+    }
+    // A resident match is later than every stored event, so it ends the search.
+    if (bestSeq >= this.baseSeq) return this.eventAtInternal(bestSeq)
+    // Without a boundary summary the stored side is unknown: walk back only as
+    // far as the match instead of reading the whole prefix.
+    if (this.inherited === undefined && this.history !== undefined) {
+      const accepted = new Set(types)
+      for (let seq = Math.min(end, this.baseSeq) - 1; seq >= 0; seq -= 1) {
+        const event = this.eventAtInternal(seq)
+        if (event === undefined) throw new Error(`session "${this.id}" has no event at seq ${seq}`)
+        if (accepted.has(event.type)) return event
+      }
+    }
+    if (bestSeq < 0) return undefined
+    return this.eventAtInternal(bestSeq)
+  }
+
+  /** The last resident sequence of one type below an exclusive bound. */
+  #latestResident(type: string, end: number): number | undefined {
+    const seqs = this.residentByType.get(type)
+    if (seqs === undefined || seqs.length === 0) return undefined
+    const index = this.#firstAtOrAfter(seqs, end)
+    return index === 0 ? undefined : seqs[index - 1]
+  }
+
+  /** Binary search: the first index whose sequence is at or above a bound. */
+  #firstAtOrAfter(seqs: readonly number[], bound: number): number {
+    let low = 0
+    let high = seqs.length
+    while (low < high) {
+      const middle = (low + high) >>> 1
+      if ((seqs[middle] ?? bound) < bound) low = middle + 1
+      else high = middle
+    }
+    return low
+  }
+
+  /**
+   * Visit the events of `[fromSeq, toSeq)` in sequence order. Resident events
+   * come from memory; events before the window come from storage, streamed
+   * when the source can seek and resolved one by one otherwise.
+   * @param fromSeq - first absolute sequence to visit.
+   * @param toSeq - exclusive end of the range.
+   * @param visit - receives each validated, immutable event.
+   */
+  readEvents(fromSeq: number, toSeq: number, visit: (event: SessionEvent) => void): void {
+    const start = Math.max(fromSeq, 0)
+    const end = Math.min(toSeq, this.seq)
+    if (start >= end) return
+    const storedEnd = Math.min(end, this.baseSeq)
+    if (start < storedEnd && this.history?.readRange !== undefined) {
+      let expected = start
+      this.history.readRange(start, storedEnd, (source) => {
+        visit(this.#adoptHistorical(source, expected))
+        expected += 1
+      })
+    } else {
+      for (let seq = start; seq < storedEnd; seq += 1) {
+        const event = this.eventAtInternal(seq)
+        if (event === undefined) throw new Error(`session "${this.id}" has no event at seq ${seq}`)
+        visit(event)
+      }
+    }
+    for (let seq = Math.max(start, this.baseSeq); seq < end; seq += 1) {
+      const event = this.log[seq - this.baseSeq]
+      if (event !== undefined) visit(event)
+    }
+  }
+
+  /** How many events before the window this instance has read from storage. */
+  get historicalReadCount(): number {
+    return this.historicalReads
+  }
+
+  /**
+   * Store a service-owned state for the turn boundary being published. Services
+   * call it from a `session/event` listener while that boundary's `turn/end` is
+   * published; a state stored at any other moment never reaches a boundary.
+   * @param key - the contributing service's name.
+   * @param value - the state; it must be losslessly JSON-serializable.
+   */
+  setCheckpointState(key: string, value: unknown): void {
+    const snapshot = snapshotJsonValue(value)
+    if (snapshot === undefined) throw new Error(`session "${this.id}" checkpoint state "${key}" is not losslessly JSON-serializable`)
+    this.boundaryContributions.set(key, { value: snapshot, throughSeq: this.seq })
+  }
+
+  /**
+   * The state a contributing service stored for the boundary this window
+   * starts at.
+   * @param key - the contributing service's name.
+   * @returns the stored state, or undefined outside a window or when none was stored.
+   */
+  checkpointState(key: string): unknown {
+    return this.restoredBoundary?.contributors?.[key]
+  }
+
+  /**
+   * The latest completed-turn boundary this instance published through, with
+   * the surface and service states in force there.
+   * @returns the boundary, or undefined before this instance completes a turn.
+   */
+  turnBoundaryState(): SessionTurnBoundary | undefined {
+    return this.turnBoundary
+  }
+
+  /**
+   * Capture the state at a completed turn once its `turn/end` has been
+   * published: the surface and per-type facts through the boundary, the
+   * projection rewrites in force, and every service state stored while the
+   * boundary was published.
+   * @param baseSeq - the first sequence after the completed turn.
+   */
+  private captureTurnBoundary(baseSeq: number): void {
+    // The rewrites in force are current only once every surface node is derived.
+    this.refreshDerivedMessages()
+    const contributors: Record<string, unknown> = {}
+    for (const [key, stored] of this.boundaryContributions) {
+      if (stored.throughSeq === baseSeq) contributors[key] = stored.value
+    }
+    this.turnBoundary = deepFreeze({
+      baseSeq,
+      summary: this.#summaryThrough(baseSeq),
+      surface: { nodes: [...this.surfaceManager.nodes], replaceGeneration: this.surfaceManager.replaceGeneration },
+      projectionOverrides: [...this.projectionOverrides].map(([seq, override]) => ({ seq, message: override.message })),
+      ...Object.keys(contributors).length === 0 ? {} : { contributors },
+    })
+  }
+
+  /**
+   * The boundary state a completed turn would have captured at `baseSeq`,
+   * computed from a fully resident log. No service contributes to it.
+   * @param baseSeq - the first sequence after a completed turn.
+   * @returns the boundary state, or undefined when it cannot be derived exactly.
+   */
+  boundaryStateAt(baseSeq: number): SessionTurnBoundary | undefined {
+    if (this.baseSeq !== 0 || !Number.isSafeInteger(baseSeq) || baseSeq < 0 || baseSeq > this.seq) return undefined
+    if (baseSeq > 0 && this.log[baseSeq - 1]?.type !== 'turn/end') return undefined
+    this.refreshDerivedMessages()
+    // A rewrite produced after the boundary would have replaced the one in force there.
+    for (const override of this.projectionOverrides.values()) {
+      if (override.eventSeq >= baseSeq) return undefined
+    }
+    const fold = foldSurface(this.log.slice(0, baseSeq))
+    return deepFreeze({
+      baseSeq,
+      summary: this.#summaryThrough(baseSeq),
+      surface: { nodes: fold.nodes, replaceGeneration: fold.replacements.length },
+      projectionOverrides: [...this.projectionOverrides].map(([seq, override]) => ({ seq, message: override.message })),
+    })
+  }
+
+  /** Count and position every event of the log below a bound, by type. */
+  #summaryThrough(throughSeq: number): SessionHistorySummary {
+    const countByType: Record<string, number> = { ...this.inherited?.countByType }
+    const lastSeqByType: Record<string, number> = { ...this.inherited?.lastSeqByType }
+    for (const [type, seqs] of this.residentByType) {
+      const count = this.#firstAtOrAfter(seqs, throughSeq)
+      if (count === 0) continue
+      countByType[type] = (countByType[type] ?? 0) + count
+      const last = seqs[count - 1]
+      if (last !== undefined && last > (lastSeqByType[type] ?? -1)) lastSeqByType[type] = last
+    }
+    return { countByType, lastSeqByType }
+  }
+
+  /** Record one accepted event's type and position. */
+  #track(event: SessionEvent): void {
+    const seqs = this.residentByType.get(event.type)
+    if (seqs === undefined) this.residentByType.set(event.type, [event.seq])
+    else seqs.push(event.seq)
+  }
+
+  /** Validate, freeze, and count one event read from storage at an expected sequence. */
+  #adoptHistorical(source: SessionEvent, seq: number): SessionEvent {
+    this.historicalReads += 1
+    const snapshot = snapshotJsonValue(source)
+    if (snapshot === undefined) throw new Error(`session "${this.id}" history event at seq ${seq} is not losslessly JSON-serializable`)
+    if (snapshot.seq !== seq) throw new Error(`session "${this.id}" history event has seq ${String(snapshot.seq)}, expected ${seq}`)
+    assertSessionEventEnvelope(snapshot, seq)
+    assertSupportedRequestHeader(snapshot.type, snapshot.data, `history event at seq ${seq}`)
+    return deepFreeze(snapshot)
+  }
+
   private eventAtInternal(seq: number): SessionEvent | undefined {
     if (seq >= this.baseSeq) return this.log[seq - this.baseSeq]
     const cached = this.historical.get(seq)?.deref()
     if (cached !== undefined) return cached
     const source = this.history?.eventAt(seq)
     if (source === undefined) return undefined
-    const snapshot = snapshotJsonValue(source)
-    if (snapshot === undefined) throw new Error(`session "${this.id}" history event at seq ${seq} is not losslessly JSON-serializable`)
-    if (snapshot.seq !== seq) throw new Error(`session "${this.id}" history event has seq ${snapshot.seq}, expected ${seq}`)
-    assertSessionEventEnvelope(snapshot, seq)
-    assertSupportedRequestHeader(snapshot.type, snapshot.data, `history event at seq ${seq}`)
-    const frozen = deepFreeze(snapshot)
+    const frozen = this.#adoptHistorical(source, seq)
     this.historical.set(seq, new WeakRef(frozen))
     return frozen
   }
@@ -759,10 +1043,12 @@ export class Session {
         callbacks = collectSessionCallbacks(entry.emitCtx, [entry.carrier, 'session/event', ...callbackArgs])
       }
       this.log.push(event)
+      this.#track(event)
       this.eventsSnapshot = undefined
       if (callbacks !== undefined && entry !== undefined) {
         invokeContainedSessionObservers(entry.emitCtx, 'session/event', entry.id, callbackArgs, callbacks)
       }
+      if (event.type === 'turn/end') this.captureTurnBoundary(event.seq + 1)
     } finally {
       if (entry !== undefined) {
         entry.appending = false
@@ -804,7 +1090,10 @@ export class Session {
         const callbacks = collectSessionCallbacks(entry.emitCtx, [entry.carrier, 'session/event', ...args])
         return { args, callbacks }
       })
-      for (const event of events) this.log.push(event)
+      for (const event of events) {
+        this.log.push(event)
+        this.#track(event)
+      }
       this.eventsSnapshot = undefined
       acceptSurface()
       if (entry !== undefined) {
@@ -813,6 +1102,8 @@ export class Session {
           invokeContainedSessionObservers(entry.emitCtx, 'session/event', entry.id, args, callbacks)
         }
       }
+      const turnEnd = events.findLast(event => event.type === 'turn/end')
+      if (turnEnd !== undefined) this.captureTurnBoundary(turnEnd.seq + 1)
     } finally {
       this.batchPublication = undefined
       if (entry !== undefined) {
@@ -929,19 +1220,16 @@ export class Session {
     return this.contextFold
   }
 
-  /** Seed incremental request projections from a lazy prefix only when needed. */
+  /**
+   * Seed incremental request projections from the stored prefix only when a
+   * windowed session first needs them: one read per event type.
+   */
   private loadHistoricalRequestState(): void {
     if (this.historicalRequestStateLoaded || this.history === undefined) return
-    let header: EpochHeader | undefined
-    let context: RequestContext | undefined
-    for (let seq = this.seq - 1; seq >= 0 && (header === undefined || context === undefined); seq -= 1) {
-      const event = this.eventAtInternal(seq)
-      if (event === undefined) throw new Error(`session "${this.id}" has no event at seq ${seq}`)
-      if (header === undefined && event.type === 'request/header') header = deepFreeze(foldRequestHeader([event]))
-      if (context === undefined && event.type === 'request/context') context = deepFreeze({ ...event.data })
-    }
-    this.headerFold = header
-    this.contextFold = context
+    const headerEvent = this.latestEvent(['request/header'])
+    const contextEvent = this.latestEvent(['request/context'])
+    this.headerFold = headerEvent?.type === 'request/header' ? deepFreeze(foldRequestHeader([headerEvent])) : undefined
+    this.contextFold = contextEvent?.type === 'request/context' ? deepFreeze({ ...contextEvent.data }) : undefined
     this.headerFoldSeq = this.log.length
     this.contextFoldSeq = this.log.length
     this.historicalRequestStateLoaded = true
@@ -957,6 +1245,11 @@ export class Session {
   private readonly projectionByType: Map<string, SessionMessageProjection>
   /** Log position (exclusive) through which projection events were interpreted. */
   private projectionCursor = 0
+  /**
+   * Whether projection events before the window replay through history. A
+   * window that brought no boundary state has no other record of them.
+   */
+  private readonly replayStoredProjections: boolean
   /**
    * Base derivation plus projection overrides, keyed by original event seq.
    * Doubles as the composing history handed to each projection's `project`.
@@ -999,10 +1292,11 @@ export class Session {
       this.derivedNodes = 0
       this.derivedGeneration = generation
       this.messagesBySeq.clear()
-      // The base fold restarts, so the projection history must replay over it
-      // from the beginning — otherwise stubs applied to nodes that survive
-      // the replacement would be silently dropped.
-      this.projectionCursor = 0
+      // The base fold restarts, so the projection history replays over it from
+      // the window — otherwise stubs applied to nodes that survive the
+      // replacement would be silently dropped. Rewrites restored from before
+      // the window re-enter with their nodes below.
+      this.projectionCursor = this.replayStoredProjections ? 0 : this.baseSeq
     }
     for (const seq of nodes.slice(this.derivedNodes)) {
       const event = this.eventAt(seq)
@@ -1012,8 +1306,11 @@ export class Session {
       // empty-content assistant/message (a max-tokens step that hosts only
       // usage) derives to null and must not enter the transcript.
       if (msg) {
-        this.derived.push(msg)
-        this.messagesBySeq.set(seq, msg)
+        const override = this.restoredOverrides.get(seq)
+        const message = override ?? msg
+        this.derived.push(message)
+        this.messagesBySeq.set(seq, message)
+        if (override !== undefined) this.projectionOverrides.set(seq, { message: override, eventSeq: -1 })
       }
     }
     this.derivedNodes = nodes.length
@@ -1034,7 +1331,7 @@ export class Session {
     let changed = false
     while (this.projectionCursor < this.seq) {
       const event = this.eventAt(this.projectionCursor)
-      if (event === undefined) throw new Error(`session "${this.id}" has no projection event at seq ${this.projectionCursor}`)
+      if (event === undefined) throw new Error(`session "${this.id}" has no projection event at seq ${String(this.projectionCursor)}`)
       const projection = this.projectionByType.get(event.type)
       if (projection === undefined) {
         this.projectionCursor += 1
@@ -1047,6 +1344,7 @@ export class Session {
       })
       for (const [seq, message] of updates) {
         this.messagesBySeq.set(seq, message)
+        this.projectionOverrides.set(seq, { message, eventSeq: event.seq })
         changed = true
       }
       this.projectionCursor += 1
@@ -1222,7 +1520,9 @@ export class SessionStore extends Service {
     }
     if (this.store.has(sessionId)) throw new Error(`session "${sessionId}" already exists`)
     if (options?.seedSource === 'persistence') {
-      return Session.fromRestore(sessionId, options.seed, options.meta, options.history, options.surface, this.messageProjections)
+      return Session.fromRestore(
+        sessionId, options.seed, options.meta, options.history, options.surface, this.messageProjections, options.boundary,
+      )
     }
     const seed = options?.seed
     const meta = options?.meta

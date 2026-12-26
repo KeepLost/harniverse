@@ -7,6 +7,7 @@ import type {
   LlmFailure,
   LlmReasoningDrop,
   LlmWireAttempt,
+  Message,
   StreamChunk,
   TokenUsage,
   ToolResultMessage,
@@ -154,12 +155,62 @@ export interface RestoredSessionOptions {
   readonly history?: SessionHistorySource
   /** Existing surface state at the window boundary, in model-visible order. */
   readonly surface?: { readonly nodes: readonly number[]; readonly replaceGeneration: number }
+  /** State the live session captured at the window boundary. */
+  readonly boundary?: SessionBoundaryState
 }
 
 /** Absolute-sequence lookup for the portion of a restored log outside its seed window. */
 export interface SessionHistorySource {
   readonly firstSeq: number
   eventAt(seq: number): SessionEvent | undefined
+  /**
+   * Stream the stored events of `[fromSeq, toSeq)` in sequence order without
+   * retaining them. A source that cannot seek yields to {@link eventAt} per
+   * sequence instead.
+   */
+  readRange?(fromSeq: number, toSeq: number, visit: (event: SessionEvent) => void): void
+}
+
+/**
+ * Per-type facts about the events before a windowed seed: how many of each type
+ * exist and where the last one sits. Enough to answer "does this type exist"
+ * and "where is the latest one" without reading the stored prefix.
+ */
+export interface SessionHistorySummary {
+  readonly countByType: Readonly<Record<string, number>>
+  readonly lastSeqByType: Readonly<Record<string, number>>
+}
+
+/**
+ * One message a registered projection rewrote before the window. Identified by
+ * the surface node it belongs to, so the rewrite survives a restore that never
+ * sees the projection event which produced it.
+ */
+export interface SessionProjectionOverride {
+  readonly seq: number
+  readonly message: Message
+}
+
+/**
+ * State a live session captured at one of its completed turn boundaries: the
+ * first sequence after that turn, the surface and per-type facts at that point,
+ * and the states services stored while the boundary was published.
+ */
+export interface SessionBoundaryState {
+  /** Absolute sequence of the first event after the completed turn. */
+  readonly baseSeq: number
+  /** Per-type facts about every event before `baseSeq`. */
+  readonly summary: SessionHistorySummary
+  /** Service-owned states keyed by their contributor, exactly as stored. */
+  readonly contributors?: Readonly<Record<string, unknown>>
+  /** Projection rewrites in force for surface nodes before `baseSeq`. */
+  readonly projectionOverrides?: readonly SessionProjectionOverride[]
+}
+
+/** Everything a live session captured at one of its completed turn boundaries. */
+export interface SessionTurnBoundary extends SessionBoundaryState {
+  /** The surface at the boundary, in model-visible order. */
+  readonly surface: { readonly nodes: readonly number[]; readonly replaceGeneration: number }
 }
 
 /** Inputs accepted while constructing an unpublished Session. */

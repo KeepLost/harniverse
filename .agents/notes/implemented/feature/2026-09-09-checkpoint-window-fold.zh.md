@@ -25,3 +25,5 @@ SQLite 检查点保存 replacement 之前最后一个已完成 turn 之后的 su
 ## Alternatives considered
 
 不采用恢复时将窗口重定基到 seq 0 的方案：sourceEventSeqs、展示历史和溯源依赖绝对 seq 这一持久标识。仅针对 reset 的优化无法覆盖保留早期节点的部分 compaction replacement；保存边界前 surface 状态并解析这些节点，才能保留通用 replacement 约定。
+
+这里留下的两个缺口——JSONL 的完整加载与读取完整历史的消费方——由[按需恢复会话](2026-12-26-session-restore-on-demand.md)补上，该记录也回链到本文。

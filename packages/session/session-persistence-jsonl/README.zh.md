@@ -12,6 +12,7 @@ JSONL 持久会话存储后端：`SessionPersistence` 的一个具体实现（`d
     <encoded-id>/                # session-owned directory
       session.jsonl.zstd         # default: checksummed header frame + append frames
       session.jsonl              # only with compression: 'none'
+      session.checkpoint.json        # derived turn checkpoint beside a zstd log; see Window restore
       session.lock               # POSIX kernel write-lease file; see Cross-process write lease
 ```
 
@@ -67,6 +68,15 @@ JSONL 持久会话存储后端：`SessionPersistence` 的一个具体实现（`d
 
 刻意不设过期时间、也没有心跳：内核在持有者描述符或最后一个信号量 handle 关闭时释放租约——包括任何进程死亡——因此崩溃的持有者绝不会阻塞后继者，后继者的第一次写入随即运行正常的 torn-tail（撕裂尾部）恢复。存活但卡死的持有者会保留租约直到其进程退出，因为剥夺一个可能恢复写入的停滞 writer（其恢复的 append 会撕裂日志）比等待更糟。POSIX 锁针对 inode，因此持有者在加锁后会校验被锁 inode 仍匹配锁路径（针对重建文件的有界重试）；手动移除存活会话的 `session.lock` 因此在 POSIX 上等于放弃排他——harness 内部不会这么做。释放绝不删除锁文件：它保留后续加锁者校验所需的稳定 inode。租约原语可按次注入，使各平台协议在任意宿主上都可测试。
 
+## 窗口恢复与帧目录
+
+`zstd` 日志从窗口打开，而不是完整重放。后端只扫描帧头、不解码，在内存里维护一张“文件偏移 → 帧”的目录；日志旁的派生旁车文件 `session.checkpoint.json` 指明窗口：最近一个完整回合之后的第一条序号、该处的 surface 与分类型事实、生效中的投影改写与服务状态、已存前缀的字节偏移，以及针对原始压缩字节的哈希链。
+
+- **写入。** 每次持久写入落盘后，协调器把会话最近一个完整回合的边界交给后端，由后端重写这份记录；哈希链只对上一个链环之后新追加的字节计算，每 4 MiB 一个链环。
+- **打开。** 后端读取记录，修复残帧，对照帧目录核对前缀偏移，只对最后一个链环之后的区段重新计算哈希，然后从包含窗口起点序号的那一帧解码到文件末尾。记录缺失、过期或损坏，前缀不再匹配，或者窗口并非从其起点序号开始，都视为缓存未命中：日志完整重放，随后后端记录重放所到达的回合。
+- **按需读取。** `readStoredEventAt` 二分定位帧并只解码那一帧；`readStoredRange` 逐帧流式读取一个区间；`loadStoredFrom` 直接寻址到首帧；历史分页与原始事件分页只读取所需的尾部字节。
+- **普通日志。** `compression: 'none'` 时不打开窗口，所有路径保持完整加载。
+
 ## 模型体验
 
 ### 恢复的对话历史
@@ -91,3 +101,5 @@ JSONL 存储不修改实时请求前缀。只有重建历史、当前 envelope �
 - **解码与解析仍在主线程**——切片限制了每个回合的时长，但工作本身没有移到 worker 线程。大于一个切片的单条 JSON 记录（超大工具输出）在一个回合内解析；`compression: 'none'` 日志、`decodeZstdArtifact` 与末帧截断恢复仍是一次同步解析。在 55 MiB 日志上，worker 线程解码器原型没有带来主线程节省（结构化克隆反序列化的代价与 `JSON.parse` 相当），墙钟时间却翻倍；仅当 governor 事件循环监测显示恢复仍在拖垮 Host 时再重新评估。
 - **每会话一个活动 writer**：写入按会话目录由内核仲裁。第二个后端实例或进程写入同一会话时，会以 `SessionAlreadyOwnedError` 拒绝，直到持有者 retire、删除或进程死亡（见 [跨进程写租约](#cross-process-write-lease)）。卡死但存活的持有者会保留租约直到进程退出；在 POSIX 上手动移除 `session.lock` 会使其排他失效。
 - **POSIX 实体化需要硬链接支持**：第一次 append 使用 `link()`，使同 id 竞态失败，而不覆盖已提交日志；Windows 使用无替换 write-through rename。
+- **链环一经写入即被信任**：冷打开只对最后一个 4 MiB 链环之后的字节重新计算哈希；在该链环之前被改动且记录自洽的日志能通过链校验，窗口的规范化校验仍然适用。
+- **普通日志没有窗口**：`compression: 'none'` 的每次恢复都完整重放；帧目录与检查点记录只存在于 `zstd` 日志。

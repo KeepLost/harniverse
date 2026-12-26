@@ -512,7 +512,7 @@ export class SqliteSessionPersistence extends SessionPersistence implements Pers
       for (const record of packChunkRuns(events)) this.insertRecord(insertEvent, meta.id, bindRecord(record))
       this.db.prepare('UPDATE sessions SET revision = revision + 1 WHERE id = ?').run(meta.id)
       const replacement = events.findLast(event => 'surfaceOp' in event && typeof event.surfaceOp === 'object')
-      if (replacement !== undefined) this.writeCheckpoint(meta.id, replacement.seq)
+      if (replacement !== undefined) this.writeReplacementCheckpoint(meta.id, replacement.seq)
       this.db.exec('COMMIT')
     } catch (error) {
       this.db.exec('ROLLBACK')
@@ -651,7 +651,7 @@ export class SqliteSessionPersistence extends SessionPersistence implements Pers
   }
 
   /** Cache the surface before the last completed turn boundary preceding a replacement. */
-  private writeCheckpoint(id: SessionId, replacementSeq: number): void {
+  private writeReplacementCheckpoint(id: SessionId, replacementSeq: number): void {
     try {
       const row = this.rowFor(id) as SessionRow
       const meta = rowToMeta(row)

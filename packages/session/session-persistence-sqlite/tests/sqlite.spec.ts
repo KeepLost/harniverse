@@ -23,6 +23,7 @@ import {
 import { bindRecord } from '../src/compression.ts'
 import { runPersistenceContract, meta, oneTurnLog, appendLog } from '../../session-persistence/tests/contract.ts'
 import { runCoordinatorContract, type CoordinatorFixture } from '../../session-persistence/tests/coordinator-contract.ts'
+import { runWindowContract, type WindowFixture } from '../../session-persistence/tests/window-contract.ts'
 
 const dirs: string[] = []
 afterEach(async () => { for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true }) })
@@ -99,6 +100,17 @@ runCoordinatorContract('sqlite', async (): Promise<CoordinatorFixture> => {
         .run(id, next, 'assistant/chunk', 99, '{not valid json')
       db.close()
     },
+    cleanup: async () => { await rm(dir, { recursive: true, force: true }) },
+  }
+})
+
+// SQLite keeps its replacement-written checkpoint and supplies no boundary state;
+// the window opens at the turn boundary preceding the replacement.
+runWindowContract('sqlite', { boundaryState: false }, async (): Promise<WindowFixture> => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-sqlite-window-'))
+  const path = join(dir, 'sessions.db')
+  return {
+    mount: async ctx => ctx.plugin(SqliteSessionPersistence, { path }),
     cleanup: async () => { await rm(dir, { recursive: true, force: true }) },
   }
 })
