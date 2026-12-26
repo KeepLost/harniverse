@@ -26,7 +26,7 @@ Choose **Add a custom provider** for a company gateway, self-hosted server, or p
 
 The Provider ID is permanent because requests, saved sessions, model defaults, and credential references use it. To rename a provider, add a new provider and delete the old one. The display name, base URL, protocol, credential, and models remain editable.
 
-Under **Model catalog**, choose **Fetch available models** to query the base URL and credential currently shown in the form. Selecting candidates updates the draft; the provider is not stored until you save. Catalog providers use their installed catalog without a network request.
+Under **Model catalog**, choose **Fetch available models** to query the base URL and credential currently shown in the form. The picker lists every model the provider serves, checked except for models already configured; search by model ID or display name to narrow it, use **Select all** / **Deselect all** on the visible rows, and choose **Update list** to add the checked models to the draft. The provider is not stored until you save. Catalog providers use their installed catalog without a network request.
 
 ### Image input
 

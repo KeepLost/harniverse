@@ -28,7 +28,7 @@ import type { ModelsSectionInjected } from '../src/client/ModelsSection.tsx'
 import { CustomProviderCard } from '../src/client/CustomProviderCard.tsx'
 import { formatCapacity, parseCapacity } from '../src/client/DeepSeekModelsEditor.tsx'
 import { ModelsSettingsStore as SharedModelsSettingsStore, deriveKeyRef, protocolChoices } from '../src/client/store.ts'
-import { en } from '../src/client/locales.ts'
+import { en, zh } from '../src/client/locales.ts'
 
 afterEach(cleanup)
 
@@ -855,6 +855,105 @@ describe('endpoint interrogation', () => {
     await waitFor(() => { expect(mutate).toHaveBeenCalled() })
     // A disclosed output cap rides along with the candidate that has one.
     expect(firstMutate(mutate).ops[0]?.value).toEqual([{ id: 'a' }, { id: 'b', maxTokens: 2048 }])
+  })
+
+  it('names the picker actions in both languages', async () => {
+    const discover = vi.fn(() => Promise.resolve(ok({ models: [{ id: 'alpha' }] })))
+    await mountSection({ discover })
+    openEditor('openai')
+
+    fireEvent.click(screen.getByText(en.fetchModels))
+    const dialog = await screen.findByRole('dialog')
+
+    // The confirming action is named for what it does to the model list.
+    expect(within_(dialog, en.cancel)).toBeTruthy()
+    expect(within_(dialog, 'Update list')).toBeTruthy()
+    // The toggle offers the opposite of the list's current state.
+    fireEvent.click(within_(dialog, en.fetchDeselectAll))
+    expect(within_(dialog, en.fetchSelectAll)).toBeTruthy()
+    expect([zh.fetchSelectAll, zh.fetchDeselectAll, zh.cancel, zh.fetchAdopt])
+      .toEqual(['全选', '取消全选', '取消', '更新列表'])
+  })
+
+  it('filters candidates by id or display name and toggles only the visible ones', async () => {
+    const discover = vi.fn(() => Promise.resolve(ok({
+      models: [{ id: 'alpha' }, { id: 'opaque-id', name: 'Beta Display' }, { id: 'gamma' }],
+    })))
+    const { mutate } = await mountSection({ discover })
+    openEditor('openai')
+
+    fireEvent.click(screen.getByText(en.fetchModels))
+    const dialog = await screen.findByRole('dialog')
+    const search = screen.getByLabelText<HTMLInputElement>(en.fetchSearch)
+    const checked = (): boolean[] =>
+      [...dialog.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].map(box => box.checked)
+    // A route with no configured model starts with every candidate checked, so
+    // emptying a long listing costs one click rather than one per row.
+    expect(checked()).toEqual([true, true, true])
+    expect(within_(dialog, en.fetchDeselectAll)).toBeTruthy()
+
+    // Every term of the query must appear in the id or the display name.
+    fireEvent.change(search, { target: { value: 'ALP' } })
+    expect(dialog.textContent).toContain('alpha')
+    expect(dialog.textContent).not.toContain('opaque-id')
+    fireEvent.change(search, { target: { value: 'beta DISPLAY' } })
+    expect(dialog.textContent).toContain('opaque-id')
+    expect(dialog.textContent).not.toContain('alpha')
+
+    // A checked candidate the query hides keeps its state.
+    fireEvent.click(within_(dialog, en.fetchDeselectAll))
+    expect(checked()).toEqual([false])
+    fireEvent.change(search, { target: { value: '' } })
+    expect(checked()).toEqual([true, false, true])
+
+    fireEvent.click(within_(dialog, en.fetchSelectAll))
+    expect(checked()).toEqual([true, true, true])
+    expect(within_(dialog, en.fetchDeselectAll)).toBeTruthy()
+    fireEvent.click(within_(dialog, en.fetchDeselectAll))
+    expect(checked()).toEqual([false, false, false])
+
+    // Selecting while filtered picks the visible candidates alone.
+    fireEvent.change(search, { target: { value: 'gamma' } })
+    fireEvent.click(within_(dialog, en.fetchSelectAll))
+    fireEvent.click(screen.getByText(en.fetchAdopt))
+    fireEvent.click(screen.getByText(en.apply))
+
+    await waitFor(() => { expect(mutate).toHaveBeenCalled() })
+    expect(firstMutate(mutate).ops[0]?.value).toEqual([{ id: 'gamma' }])
+  })
+
+  it('reports a query that matches nothing and idles the toggle', async () => {
+    const discover = vi.fn(() => Promise.resolve(ok({ models: [{ id: 'alpha' }] })))
+    await mountSection({ discover })
+    openEditor('openai')
+
+    fireEvent.click(screen.getByText(en.fetchModels))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.change(screen.getByLabelText(en.fetchSearch), { target: { value: 'missing' } })
+
+    expect(screen.getByText(en.fetchNoMatches)).toBeTruthy()
+    expect(dialog.querySelector('input[type="checkbox"]')).toBeNull()
+    // With nothing shown there is nothing to select.
+    expect((within_(dialog, en.fetchSelectAll) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('reopens the picker without the query typed into it last time', async () => {
+    const discover = vi.fn(() => Promise.resolve(ok({ models: [{ id: 'alpha' }, { id: 'beta' }] })))
+    await mountSection({ discover })
+    openEditor('openai')
+
+    fireEvent.click(screen.getByText(en.fetchModels))
+    await screen.findByRole('dialog')
+    fireEvent.change(screen.getByLabelText(en.fetchSearch), { target: { value: 'beta' } })
+    fireEvent.click(within_(screen.getByRole('dialog'), en.cancel))
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+
+    fireEvent.click(screen.getByText(en.fetchModels))
+    await screen.findByRole('dialog')
+
+    // Each fetch answers a fresh question, so the list opens whole again.
+    expect(screen.getByLabelText<HTMLInputElement>(en.fetchSearch).value).toBe('')
+    expect(screen.getByText('alpha')).toBeTruthy()
   })
 })
 

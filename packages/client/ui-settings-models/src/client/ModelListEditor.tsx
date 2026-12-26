@@ -8,6 +8,10 @@
  * form **as it currently shows** — including a key typed but not yet saved —
  * so adding a provider is one pass instead of save-then-return; the reply is
  * candidates the user picks from, never configuration written behind them.
+ * The picker searches those candidates and offers **Select all** /
+ * **Deselect all** for the ones the search leaves visible, so a long listing
+ * narrows to a few picks without unchecking the rest one by one; **Update
+ * list** writes the picks into the draft.
  *
  * A route the adapter already ships answers from its installed catalog, which
  * is the better first answer (no network, no key); a second action forces the
@@ -166,6 +170,15 @@ function adopt(candidate: DiscoveredModelView): ModelDraft {
 }
 
 /**
+ * Whether a candidate shows every whitespace-separated term of `query` in its
+ * id or display name, ignoring case.
+ */
+function matchesQuery(candidate: DiscoveredModelView, query: string): boolean {
+  const shown = `${candidate.id} ${candidate.name ?? ''}`.toLocaleLowerCase()
+  return query.toLocaleLowerCase().trim().split(/\s+/u).every(term => shown.includes(term))
+}
+
+/**
  * Render the model list with its fetch action.
  * @param props - the drafted rows, probe target, wire face, and copy.
  * @returns the model-list editor.
@@ -177,6 +190,9 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
   const [failure, setFailure] = useState<string | undefined>(undefined)
   const [candidates, setCandidates] = useState<readonly DiscoveredModelView[] | undefined>(undefined)
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
+  // What the picker's search box holds; the checkboxes and the bulk toggle
+  // act on the candidates it leaves visible.
+  const [candidateQuery, setCandidateQuery] = useState('')
   // Rows carry an id and a name; capacities are the exception, so they stay
   // folded until asked for rather than crowding every row with four inputs.
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set())
@@ -264,6 +280,7 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
       // Everything already configured starts unchecked, so adopting a
       // selection never silently rewrites a capacity the user corrected.
       const known = new Set(models.map(model => textOf(model, 'id')))
+      setCandidateQuery('')
       setCandidates(found)
       setPicked(new Set(found.filter(model => !known.has(model.id)).map(model => model.id)))
     } catch (error) {
@@ -278,6 +295,7 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
   const closePicker = (): void => {
     setCandidates(undefined)
     setPicked(new Set())
+    setCandidateQuery('')
   }
 
   const adoptPicked = (): void => {
@@ -300,6 +318,24 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
     setPicked((current) => {
       const next = new Set(current)
       if (!next.delete(id)) next.add(id)
+      return next
+    })
+  }
+
+  const visibleCandidates = (candidates ?? []).filter(candidate => matchesQuery(candidate, candidateQuery))
+  const allVisibleCandidatesPicked = visibleCandidates.length > 0
+    && visibleCandidates.every(candidate => picked.has(candidate.id))
+
+  const toggleVisibleCandidates = (): void => {
+    // Only the visible candidates change: a checked one the query hides keeps
+    // its state, since clearing it unseen would drop a model meant for the list.
+    const target = !allVisibleCandidatesPicked
+    setPicked((current) => {
+      const next = new Set(current)
+      for (const candidate of visibleCandidates) {
+        if (target) next.add(candidate.id)
+        else next.delete(candidate.id)
+      }
       return next
     })
   }
@@ -510,28 +546,50 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
           </>
         )}
       >
-        <ul className={styles['candidateList']}>
-          {(candidates ?? []).map(candidate => (
-            <li key={candidate.id} className={styles['candidate']}>
-              <label className={styles['candidateLabel']}>
-                <input
-                  type="checkbox"
-                  checked={picked.has(candidate.id)}
-                  onChange={() => { toggle(candidate.id) }}
-                />
-                {/* The id alone: it is the string adoption writes, and the
-                    capacities the endpoint reported are adopted with it and
-                    editable in the row that appears. Rows the installed
-                    catalog answered wear its tag: those numbers came from the
-                    adapter's own registry, not the endpoint. */}
-                <span className={styles['candidateId']}>{candidate.id}</span>
-                {candidate.source === 'catalog'
-                  ? <span className={styles['candidateSource']}>{t('sourceCatalog')}</span>
-                  : null}
-              </label>
-            </li>
-          ))}
-        </ul>
+        <div className={styles['candidateToolbar']}>
+          <input
+            className={`${styles['input']} ${styles['candidateSearch']}`}
+            type="search"
+            value={candidateQuery}
+            placeholder={t('fetchSearch')}
+            aria-label={t('fetchSearch')}
+            onChange={(event) => { setCandidateQuery(event.target.value) }}
+          />
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={visibleCandidates.length === 0}
+            onClick={toggleVisibleCandidates}
+          >
+            {t(allVisibleCandidatesPicked ? 'fetchDeselectAll' : 'fetchSelectAll')}
+          </Button>
+        </div>
+        {visibleCandidates.length === 0
+          ? <p className={styles['candidateEmpty']} role="status">{t('fetchNoMatches')}</p>
+          : (
+            <ul className={styles['candidateList']}>
+              {visibleCandidates.map(candidate => (
+                <li key={candidate.id} className={styles['candidate']}>
+                  <label className={styles['candidateLabel']}>
+                    <input
+                      type="checkbox"
+                      checked={picked.has(candidate.id)}
+                      onChange={() => { toggle(candidate.id) }}
+                    />
+                    {/* The id alone: it is the string adoption writes, and the
+                      capacities the endpoint reported are adopted with it and
+                      editable in the row that appears. Rows the installed
+                      catalog answered wear its tag: those numbers came from the
+                      adapter's own registry, not the endpoint. */}
+                    <span className={styles['candidateId']}>{candidate.id}</span>
+                    {candidate.source === 'catalog'
+                      ? <span className={styles['candidateSource']}>{t('sourceCatalog')}</span>
+                      : null}
+                  </label>
+                </li>
+              ))}
+            </ul>
+          )}
       </Modal>
     </section>
   )
