@@ -4,6 +4,8 @@ Status: implemented
 
 [English](2026-08-30-agent-profile-capability-defaults.md) | 中文
 
+> 本记录中的 Firecrawl 抓取 opt-in 机制——为保住本地公网目标策略而在启动期用注册设门——已被[Web 抓取路线是用户的选择，provider 目录负责描述它们](2026-12-27-web-fetch-routes-and-provider-catalog.md)取代；它记录的发货默认值（`http` 为抓取默认值、Scrape 关闭）仍然有效。
+
 ## Problem
 
 已发布 Profile 的能力列表没有表达一致的能力策略。Minimal 仍携带不符合评测用途的辅助工具与持久化 shell，而 Standard 系列没有启用产品契约中描述的用户扩展和 Web 能力。用户配置也缺少一个 plugin-native 路径来发现多个 MCP server 与方言专属 Hook。
@@ -35,7 +37,7 @@ base composition 拥有一个 `mcp` settings Provider。Standard、Code 与 Cord
 
 ## Web fetch
 
-Standard、Code 与 Cordis 明确暴露 `web_search` 与 `web_fetch`。本地 HTTP fetch Provider 会校验协议和 URL 凭据，拒绝非公开的字面或解析地址，检查全部 DNS 答案，在保留 Host/SNI 的同时将 Node 直连固定到已校验地址，拒绝 redirect，并保持有界响应解码。`maxRedirects` 固定为零。Firecrawl fetch 仍为显式 opt-in；已发布 base 只使用 Firecrawl search，因此 provider 参数不能绕过本地公开目标策略。Minimal 不挂载模型可见 Web 工具。
+Standard、Code 与 Cordis 明确暴露 `web_search` 与 `web_fetch`。本地 HTTP fetch Provider 会校验协议和 URL 凭据，拒绝非公开的字面或解析地址，检查全部 DNS 答案，在保留 Host/SNI 的同时将 Node 直连固定到已校验地址，拒绝 redirect，并保持有界响应解码。`maxRedirects` 固定为零。Firecrawl Scrape 始终注册，但在实时设置 `enableFetch` 打开之前不可用；已发布 base 保持该设置关闭，因此在用户允许该路线之前 Firecrawl 只服务 search。Minimal 不挂载模型可见 Web 工具。
 
 ## 权限姿态
 
@@ -51,7 +53,7 @@ Standard、Code 与 Cordis 明确暴露 `web_search` 与 `web_fetch`。本地 HT
 
 **在 base composition 中挂载用户 MCP 与 Hook 集成。** 这样会简化 Standard 系列的发现，却会把模型可见扩展泄漏到 Minimal，并破坏 Profile 作用域所有权。当前设计将 MCP settings provider 留在 base，将 consumer 留在选中的 Profile；Hook bridge 则继续作为 Profile row。
 
-**默认启用 Firecrawl fetch provider。** 远程 provider 可以在本地公开地址策略之外抓取模型提供的任意 URL。因此已发布 base 保持 Firecrawl fetch 仅显式启用，并将加固后的直连 HTTP provider 作为默认 fetch 路径。
+**默认启用 Firecrawl fetch provider。** 该路线把每个目标 URL 发给第三方，按页计费，且没有 key 也能调用。因此已发布 base 默认关闭 Scrape，并将加固后的直连 HTTP provider 作为默认 fetch 路径；[抓取路线记录](2026-12-27-web-fetch-routes-and-provider-catalog.md)说明了为什么 opt-in 是一个实时的用户开关而非注册门禁。
 
 ## 后果与限制
 

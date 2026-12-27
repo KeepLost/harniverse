@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-08-30-agent-profile-capability-defaults.md
-2026-08-30-agent-profile-capability-defaults.md: 2ff4575264edb7794061358cb44eca8637d4071a
-2026-08-30-agent-profile-capability-defaults.zh.md: 9f0b1a6fcf9c5d36dce77f25f24a88a0b86e5a0d
+2026-08-30-agent-profile-capability-defaults.md: 20c4a02474b10bd02dd308f91a2341ac6231d353
+2026-08-30-agent-profile-capability-defaults.zh.md: 57fc5c5db2692eabed985b9ebc686a39c83d7921

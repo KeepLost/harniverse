@@ -19,7 +19,7 @@ Web 能力包含独立的搜索与抓取操作，而同一个厂商可能同时�
 
 两者都没有时，操作以 `WEB_PROVIDER_DEFAULT_MISSING` 失败。选中的 provider 未知或不可用时，直接返回结构化 `WebError`；运行时不会自动选择、聚合、重试或回退到另一个 provider。搜索与抓取在实时 `web` settings 分节中拥有独立默认值。settings 和 composition 环境值表示默认选择，不表示凭据，也不引入隐藏重试行为。
 
-`listProviders(capability?)` 返回脱离注册表且不含机密的 provider id 与能力类型。面向模型的 `dsh-tool-web` consumer 在动态提示词上下文中使用这份实时目录，并保持 provider 参数为开放字符串，而不是生成静态枚举。因此，工具 schema 组装后注册的 provider 可以参与下一次操作，其 id 也会出现在下一次提示词组装中。未知 provider 的错误同样会列出当前已注册的 id。
+`listProviders(capability?)` 返回脱离注册表且不含机密的 provider id、能力类型、各能力注册时声明的描述，以及每个 provider 当前报告可用的能力。面向模型的 `dsh-tool-web` consumer 在动态提示词上下文中使用这份实时目录，只点名可用的 provider 及其描述，并保持 provider 参数为开放字符串，而不是生成静态枚举。因此，工具 schema 组装后注册的 provider 可以参与下一次操作，其 id 也会出现在下一次提示词组装中。未知 provider 的错误同样会列出当前已注册的 id。
 
 Provider 插件拥有完整的厂商集成：端点构造、凭据、请求与响应映射、取消、边界和 provider 错误。一个 provider 可以暴露多项操作，但这些操作不因此共用面向模型的 schema。Firecrawl 采用这种聚合形状提供 Search 与 Markdown Scrape；Tavily、Brave、Kagi、Exa、Perplexity 和 DeepSeek 提供搜索，匿名 HTTP provider 提供抓取。
 
@@ -43,6 +43,6 @@ Provider 凭据使用已有的 `ctx.credentials` contract，并在每次操作�
 
 ## Consequences
 
-模型可以选择具体的搜索或抓取后端，并直接收到该后端的成功或失败，不会发生隐藏替换。成功运行的 Host 动态插件添加的 provider 可以在下一次 Web 操作中使用，而仅执行 `cordis_define` 不会产生运行时效果。实时目录只是 metadata，不承诺凭据、健康状态或网络一定成功。Provider 实现仍可独立测试，并能在有具体 consumer 时增加厂商能力而不改变面向模型工具。
+模型可以选择具体的搜索或抓取后端，并直接收到该后端的成功或失败，不会发生隐藏替换。成功运行的 Host 动态插件添加的 provider 可以在下一次 Web 操作中使用，而仅执行 `cordis_define` 不会产生运行时效果。实时目录携带注册元数据、各能力的描述，以及按能力给出的选择时可用性判定；它不承诺健康状态或网络一定成功（见[抓取路线记录](2026-12-27-web-fetch-routes-and-provider-catalog.md)）。Provider 实现仍可独立测试，并能在有具体 consumer 时增加厂商能力而不改变面向模型工具。
 
 规范化的搜索与抓取 contract 保持精简。Provider 专属过滤器、AI answer、爬取任务和结构化提取不会被偷偷塞进 `web_search` 或 `web_fetch`；有具体 consumer 时再定义独立 capability contract。HTTP fetch provider 现有的私有网络限制继续单独记录，因此不能把 `web_fetch` 当作通用的 SSRF 安全边界。
