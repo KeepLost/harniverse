@@ -576,6 +576,7 @@ describe('tool-web registration', () => {
         listProviders: (capability: 'search' | 'fetch') => [
           { id: `${capability}-plain`, capabilities: [capability], descriptions: {}, available: [capability] },
           { id: `${capability}-described`, capabilities: [capability], descriptions: { [capability]: 'renders pages; costs credits' }, available: [capability] },
+          { id: `${capability}-zz`, capabilities: [capability], descriptions: {}, available: [capability] },
           { id: `${capability}-off`, capabilities: [capability], descriptions: {}, available: [] },
         ],
       },
@@ -591,8 +592,8 @@ describe('tool-web registration', () => {
     ToolWeb.applyWebFetchTool(ctx, 30_000, 100)
     const guidance = 'Pass one of these ids as the optional provider parameter; omitting it uses the configured default. A provider result or failure is returned as is, never retried through another provider; when a provider fails or returns a blocked page, you may retry once with a different listed provider.'
     expect(contextText).toEqual([
-      `Current web_search providers: search-described (renders pages; costs credits), search-plain. ${guidance}`,
-      `Current web_fetch providers: fetch-described (renders pages; costs credits), fetch-plain. ${guidance}`,
+      `Current web_search providers: search-described (renders pages; costs credits), search-plain, search-zz. ${guidance}`,
+      `Current web_fetch providers: fetch-described (renders pages; costs credits), fetch-plain, fetch-zz. ${guidance}`,
     ])
   })
 })
