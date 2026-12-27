@@ -4,9 +4,11 @@
  *
  * The section declares `settings.plugins.tab`; its own `configurable` tab then
  * declares `settings.plugin.item` and renders whatever cards were registered
- * into it. The four cards this package ships are the host-plane sections the
+ * into it. The five cards this package ships are the host-plane sections the
  * deployment already exposes; each binds its namespace through the client
  * settings scope, which keeps them unaware of one another and of other tabs.
+ * The Web search and Web fetch cards read one staged form, so a vendor that
+ * serves both capabilities is configured once.
  */
 
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
@@ -32,6 +34,7 @@ import type { ConfigurablePluginsTabInjected } from './ConfigurablePluginsTab.ts
 import { PluginsNavIcon } from './NavIcon.tsx'
 import { PluginsSettingsSection } from './PluginsSettingsSection.tsx'
 import type { PluginsSettingsSectionInjected, PluginsSettingsTabEntry } from './PluginsSettingsSection.tsx'
+import { WebFetchCard } from './WebFetchCard.tsx'
 import { WebSearchCard } from './WebSearchCard.tsx'
 import { AGENT_LOOP_NS, AgentLoopCardController } from './agent-loop-card-controller.ts'
 import { SHELL_NS, BashCardController } from './bash-card-controller.ts'
@@ -158,7 +161,7 @@ export function apply(ctx: ClientContext): void {
   }, PluginsNavIcon))
 
   // The existing configuration page is one ordinary tab. It keeps ownership
-  // of the card slot and the three shipped card contributions below.
+  // of the card slot and the shipped card contributions below.
   ctx.slots.inject('settings.plugins.tab', () => ctx.slots.register({
     name: 'settings.plugins.tab',
     id: 'configurable',
@@ -200,5 +203,13 @@ export function apply(ctx: ClientContext): void {
       locale: NS,
       inject: () => webSearch.inject(),
     }, WebSearchCard)
+    // The fetch card reads the same staged form: one controller, one Save.
+    yield ctx.slots.register({
+      name: 'settings.plugin.item',
+      id: 'web-fetch',
+      order: 40,
+      locale: NS,
+      inject: () => webSearch.inject(),
+    }, WebFetchCard)
   })
 }

@@ -12,7 +12,7 @@ import { SettingsDescribeMirror } from '@deepseek-ai/dsh-client-ui-settings/src/
 const TEST_AUTHENTICATION = { getSnapshot: () => ({ kind: 'bypass' as const }), subscribe: () => () => {}, validate: () => true }
 import { apply, inject } from '@deepseek-ai/dsh-client-ui-settings-plugins/client'
 import type {
-  ConfigurablePluginsTabInjected, PluginsSettingsSectionInjected,
+  ConfigurablePluginsTabInjected, PluginsSettingsSectionInjected, WebSearchCardFace,
 } from '@deepseek-ai/dsh-client-ui-settings-plugins/client'
 import { PluginsNavIcon } from '../src/client/NavIcon.tsx'
 
@@ -99,17 +99,22 @@ describe('ui-settings-plugins apply', () => {
     await ctx.plugin({ inject: [...inject], apply }).await()
 
     expect(slots.entries('settings.plugin.item').map(entry => entry.options.id))
-      .toEqual(['bash', 'agent-loop', 'compaction', 'web-search'])
+      .toEqual(['bash', 'agent-loop', 'compaction', 'web-search', 'web-fetch'])
   })
 
-  it('binds all scopes through one shared settings description while keeping one web-search card', async () => {
+  it('binds all scopes through one shared settings description while the search and fetch cards share one staged form', async () => {
     const { ctx, slots, describeSettings } = await bench()
     declareRoot(slots)
 
     await ctx.plugin({ inject: [...inject], apply }).await()
 
     await vi.waitFor(() => { expect(describeSettings).toHaveBeenCalledOnce() })
-    expect(slots.entries('settings.plugin.item').filter(entry => entry.options.id === 'web-search')).toHaveLength(1)
+    const webCards = slots.entries('settings.plugin.item').filter(entry => String(entry.options.id).startsWith('web-'))
+    expect(webCards.map(entry => entry.options.id)).toEqual(['web-search', 'web-fetch'])
+    const searchFace = (webCards[0]!.inject as unknown as () => WebSearchCardFace)()
+    const fetchFace = (webCards[1]!.inject as unknown as () => WebSearchCardFace)()
+    // Two cards, one store: an edit in either is the same staged form.
+    expect(fetchFace.hooks.webSearchCard).toBe(searchFace.hooks.webSearchCard)
   })
 
   it('injects a live tab projection, a card count, and one business face per card', async () => {
@@ -135,7 +140,7 @@ describe('ui-settings-plugins apply', () => {
     unsubscribe()
 
     const tab = slots.entries('settings.plugins.tab')[0]!
-    expect((tab.inject as unknown as () => ConfigurablePluginsTabInjected)()).toEqual({ cardCount: 4 })
+    expect((tab.inject as unknown as () => ConfigurablePluginsTabInjected)()).toEqual({ cardCount: 5 })
     for (const entry of slots.entries('settings.plugin.item')) {
       const face = (entry as { inject?: () => unknown }).inject?.() as { hooks: Record<string, unknown> }
       // Each card injects exactly one snapshot store plus its own actions.
@@ -201,7 +206,7 @@ describe('ui-settings-plugins apply', () => {
     declareRoot(slots)
     const fiber = ctx.plugin({ inject: [...inject], apply })
     await fiber.await()
-    expect(slots.entries('settings.plugin.item')).toHaveLength(4)
+    expect(slots.entries('settings.plugin.item')).toHaveLength(5)
 
     await fiber.dispose()
 

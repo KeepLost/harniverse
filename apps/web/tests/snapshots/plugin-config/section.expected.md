@@ -88,12 +88,6 @@
           - option "Cloudflare"
           - option "Firecrawl"
         - paragraph: 新的网页搜索将使用这个提供方。
-        - text: 抓取提供方
-        - combobox "抓取提供方":
-          - option "HTTP" [selected]
-          - option "DeepSeek Fetch API"
-          - option "Firecrawl"
-        - paragraph: 抓取网页时使用的提供方。
         - text: DeepSeek API Key 未配置密钥；配置之前搜索不可用。
         - textbox "DeepSeek API Key"
         - paragraph: 不写入设置文件。留空表示保持当前密钥。
@@ -114,3 +108,7 @@
         - paragraph: 把触发本次搜索的用户问题(截断到 128 字符)一并发送,以改进结果排序。
         - button "放弃修改" [disabled]
         - button "保存" [disabled]
+      - listitem:
+        - 'button "展开设置: 网页抓取"':
+          - text: 网页抓取 选择并配置抓取网页时使用的提供方。
+          - img

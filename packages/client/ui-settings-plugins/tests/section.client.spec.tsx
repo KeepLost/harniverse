@@ -6,6 +6,7 @@
  */
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import type { ComponentType } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-web-react'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
@@ -19,6 +20,7 @@ import { ConfigurablePluginsTab } from '../src/client/ConfigurablePluginsTab.tsx
 import type { ConfigurablePluginsTabProps } from '../src/client/ConfigurablePluginsTab.tsx'
 import { PluginsSettingsSection } from '../src/client/PluginsSettingsSection.tsx'
 import type { PluginsSettingsSectionProps, PluginsSettingsTabEntry } from '../src/client/PluginsSettingsSection.tsx'
+import { WebFetchCard } from '../src/client/WebFetchCard.tsx'
 import { WebSearchCard } from '../src/client/WebSearchCard.tsx'
 import type { WebSearchCardProps } from '../src/client/WebSearchCard.tsx'
 import type { AgentLoopCardState } from '../src/client/agent-loop-card-controller.ts'
@@ -383,79 +385,90 @@ describe('CompactionCard', () => {
   })
 })
 
-describe('WebSearchCard', () => {
-  const deepseekState = () => ({
-    ...settled,
-    apiKey: field(''), apiKeyConfigured: false, apiKeyWritable: true,
-    baseURL: field(''), count: field('10'), sendOriginalQuestion: field('true'),
-  })
-  const exaState = () => ({
-    ...settled,
-    apiKey: field(''), apiKeyConfigured: false, apiKeyWritable: true,
-    baseURL: field(''), searchType: field('auto'), numResults: field(''), highlightsPerResult: field('1'),
-  })
-  const perplexityState = () => ({
-    ...settled,
-    apiKey: field(''), apiKeyConfigured: false, apiKeyWritable: true,
-    baseURL: field(''), model: field('sonar'), maxTokens: field('1024'), searchRecency: field(''),
-  })
-  const tavilyState = () => ({
-    ...settled,
-    apiKey: field(''), apiKeyConfigured: false, apiKeyWritable: true,
-    baseURL: field(''), includeRawContent: field('false'), maxResults: field(''),
-  })
-  const braveState = () => ({
-    ...settled,
-    apiKey: field(''), apiKeyConfigured: false, apiKeyWritable: true,
-    baseURL: field(''), maxResults: field(''),
-  })
-  const kagiState = () => ({
-    ...settled,
-    apiKey: field(''), apiKeyConfigured: false, apiKeyWritable: true,
-    baseURL: field(''),
-  })
-  const cloudflareState = () => ({
-    ...settled,
-    apiKey: field(''), apiKeyConfigured: false, apiKeyWritable: true,
-    accountId: field(''), gatewayId: field('default'), engine: field('ceramic'),
-    byokAlias: field(''), baseURL: field(''), snippetMaxChars: field('2000'),
-  })
-  const firecrawlState = () => ({
-    ...settled,
-    apiKey: field(''), apiKeyConfigured: false, apiKeyWritable: true,
-    baseURL: field(''), includeSearchContent: field('false'),
-    searchContentMaxChars: field(''), maxChars: field(''),
-  })
+const deepseekState = () => ({
+  ...settled,
+  apiKey: field(''), apiKeyConfigured: false, apiKeyWritable: true,
+  baseURL: field(''), count: field('10'), sendOriginalQuestion: field('true'),
+})
+const exaState = () => ({
+  ...settled,
+  apiKey: field(''), apiKeyConfigured: false, apiKeyWritable: true,
+  baseURL: field(''), searchType: field('auto'), numResults: field(''), highlightsPerResult: field('1'),
+})
+const perplexityState = () => ({
+  ...settled,
+  apiKey: field(''), apiKeyConfigured: false, apiKeyWritable: true,
+  baseURL: field(''), model: field('sonar'), maxTokens: field('1024'), searchRecency: field(''),
+})
+const tavilyState = () => ({
+  ...settled,
+  apiKey: field(''), apiKeyConfigured: false, apiKeyWritable: true,
+  baseURL: field(''), includeRawContent: field('false'), maxResults: field(''),
+})
+const braveState = () => ({
+  ...settled,
+  apiKey: field(''), apiKeyConfigured: false, apiKeyWritable: true,
+  baseURL: field(''), maxResults: field(''),
+})
+const kagiState = () => ({
+  ...settled,
+  apiKey: field(''), apiKeyConfigured: false, apiKeyWritable: true,
+  baseURL: field(''),
+})
+const cloudflareState = () => ({
+  ...settled,
+  apiKey: field(''), apiKeyConfigured: false, apiKeyWritable: true,
+  accountId: field(''), gatewayId: field('default'), engine: field('ceramic'),
+  byokAlias: field(''), baseURL: field(''), snippetMaxChars: field('2000'),
+})
+const firecrawlState = () => ({
+  ...settled,
+  apiKey: field(''), apiKeyConfigured: false, apiKeyWritable: true,
+  baseURL: field(''), includeSearchContent: field('false'),
+  searchContentMaxChars: field(''), maxChars: field(''), enableFetch: field('false'),
+})
 
-  function renderWebSearch(state: Partial<WebSearchCardState> = {}) {
-    const store = createSnapshotStore<WebSearchCardState>({
+/** A complete Web card state with every provider form settled and `state` applied over it. */
+function webCardState(state: Partial<WebSearchCardState> = {}): WebSearchCardState {
+  return {
+    ...settled,
+    selectedProvider: 'deepseek-search-api',
+    selectedFetchProvider: 'http',
+    fetchProviderAvailable: true,
+    selector: {
       ...settled,
-      selectedProvider: 'deepseek-search-api',
-      selectedFetchProvider: 'http',
-      selector: {
-        ...settled,
-        searchProvider: field('deepseek-search-api'),
-        fetchProvider: field('http'),
-        extraSearchOptions: [],
-        extraFetchOptions: [],
-      },
-      deepseek: deepseekState(),
-      exa: exaState(),
-      perplexity: perplexityState(),
-      tavily: tavilyState(),
-      brave: braveState(),
-      kagi: kagiState(),
-      cloudflare: cloudflareState(),
-      firecrawl: firecrawlState(),
-      ...state,
-    })
-    const actions = cardActions()
-    const props = { ...actions, t, useWebSearchCard: bindSnapshotSelector(store) } as unknown as WebSearchCardProps
-    render(<WebSearchCard {...props} />)
-    return actions
+      searchProvider: field('deepseek-search-api'),
+      fetchProvider: field('http'),
+      extraSearchOptions: [],
+      extraFetchOptions: [],
+    },
+    deepseek: deepseekState(),
+    exa: exaState(),
+    perplexity: perplexityState(),
+    tavily: tavilyState(),
+    brave: braveState(),
+    kagi: kagiState(),
+    cloudflare: cloudflareState(),
+    firecrawl: firecrawlState(),
+    ...state,
+  }
+}
+
+/** Render one Web card over a fresh store of `state`; the two cards share one state shape. */
+function renderWebCard(Card: ComponentType<WebSearchCardProps>, state: Partial<WebSearchCardState>) {
+  const store = createSnapshotStore<WebSearchCardState>(webCardState(state))
+  const actions = cardActions()
+  const props = { ...actions, t, useWebSearchCard: bindSnapshotSelector(store) } as unknown as WebSearchCardProps
+  render(<Card {...props} />)
+  return actions
+}
+
+describe('WebSearchCard', () => {
+  function renderWebSearch(state: Partial<WebSearchCardState> = {}) {
+    return renderWebCard(WebSearchCard, state)
   }
 
-  it('renders all search and fetch options and only the selected search fields initially', () => {
+  it('renders all search options and only the selected search fields initially', () => {
     renderWebSearch()
     fireEvent.click(screen.getByText(en.webSearchTitle))
 
@@ -464,34 +477,33 @@ describe('WebSearchCard', () => {
       en.webSearchProviderTavily, en.webSearchProviderBrave, en.webSearchProviderKagi,
       en.webSearchProviderCloudflare, en.webSearchProviderFirecrawl,
     ])
-    expect([...screen.getByLabelText(en.webSearchFetchProvider).querySelectorAll('option')].map(option => option.textContent)).toEqual([
-      en.webSearchFetchProviderHttp, en.webSearchFetchProviderDeepSeek, en.webSearchFetchProviderFirecrawl,
-    ])
+    expect(screen.queryByLabelText(en.webSearchFetchProvider)).toBeNull()
     expect(screen.getByLabelText(en.webSearchDeepSeekCount)).toBeTruthy()
     expect(screen.getByLabelText(en.webSearchDeepSeekOriginalQuestion)).toBeTruthy()
     expect(screen.queryByLabelText(en.webSearchExaSearchType)).toBeNull()
     expect(screen.queryByLabelText(en.webSearchPerplexitySearchRecency)).toBeNull()
   })
 
-  it('renders fields for a selected search provider and a Firecrawl fetch provider', () => {
+  it('renders only the fields of the selected search provider', () => {
     renderWebSearch({ selectedProvider: 'tavily', selectedFetchProvider: 'firecrawl' })
     fireEvent.click(screen.getByText(en.webSearchTitle))
 
     expect(screen.getByLabelText(en.webSearchTavilyApiKey)).toBeTruthy()
     expect(screen.getByLabelText(en.webSearchTavilyIncludeRawContent)).toBeTruthy()
     expect(screen.getByLabelText(en.webSearchTavilyMaxResults)).toBeTruthy()
-    expect(screen.getByLabelText(en.webSearchFirecrawlApiKey)).toBeTruthy()
-    expect(screen.getByLabelText(en.webSearchFirecrawlIncludeSearchContent)).toBeTruthy()
-    expect(screen.getByLabelText(en.webSearchFirecrawlSearchContentMaxChars)).toBeTruthy()
-    expect(screen.getByLabelText(en.webSearchFirecrawlMaxChars)).toBeTruthy()
+    expect(screen.queryByLabelText(en.webSearchFirecrawlApiKey)).toBeNull()
     expect(screen.queryByLabelText(en.webSearchDeepSeekCount)).toBeNull()
   })
 
-  it('renders one shared Firecrawl key when both capabilities select Firecrawl', () => {
+  it('renders only the Firecrawl search fields when Firecrawl is selected', () => {
     renderWebSearch({ selectedProvider: 'firecrawl', selectedFetchProvider: 'firecrawl' })
     fireEvent.click(screen.getByText(en.webSearchTitle))
 
     expect(screen.getAllByLabelText(en.webSearchFirecrawlApiKey)).toHaveLength(1)
+    expect(screen.getByLabelText(en.webSearchFirecrawlIncludeSearchContent)).toBeTruthy()
+    expect(screen.getByLabelText(en.webSearchFirecrawlSearchContentMaxChars)).toBeTruthy()
+    expect(screen.queryByLabelText(en.webSearchFirecrawlMaxChars)).toBeNull()
+    expect(screen.queryByLabelText(en.webFetchFirecrawlEnable)).toBeNull()
   })
 
   it.each([
@@ -623,19 +635,6 @@ describe('WebSearchCard', () => {
     expect(actions.resetField).toHaveBeenCalledWith('perplexity.searchRecency')
   })
 
-  it('routes fetch-provider selection and reset with scoped addresses', () => {
-    const actions = renderWebSearch({
-      selector: { ...settled, searchProvider: field('deepseek-search-api'), fetchProvider: field('http', { overridden: true }), extraSearchOptions: [], extraFetchOptions: [] },
-    })
-    fireEvent.click(screen.getByText(en.webSearchTitle))
-
-    fireEvent.change(screen.getByLabelText(en.webSearchFetchProvider), { target: { value: 'firecrawl' } })
-    fireEvent.click(screen.getByRole('button', { name: en.reset }))
-
-    expect(actions.edit).toHaveBeenCalledWith('selector.fetchProvider', 'firecrawl')
-    expect(actions.resetField).toHaveBeenCalledWith('selector.fetchProvider')
-  })
-
   it('routes the Tavily boolean control edits and resets', () => {
     const actions = renderWebSearch({
       selectedProvider: 'tavily',
@@ -678,8 +677,8 @@ describe('WebSearchCard', () => {
         searchProvider: field('gone-plugin'),
         fetchProvider: field('http'),
         extraSearchOptions: [
-          { id: 'site-search', title: 'Site Search', capabilities: ['search'] },
-          { id: 'bare-plugin', capabilities: ['search'] },
+          { id: 'site-search', title: 'Site Search', capabilities: ['search'], available: ['search'] },
+          { id: 'bare-plugin', capabilities: ['search'], available: ['search'] },
         ],
         extraFetchOptions: [],
       },
@@ -703,7 +702,7 @@ describe('WebSearchCard', () => {
         ...settled,
         searchProvider: field('site-search'),
         fetchProvider: field('http'),
-        extraSearchOptions: [{ id: 'site-search', title: 'Site Search', capabilities: ['search'] }],
+        extraSearchOptions: [{ id: 'site-search', title: 'Site Search', capabilities: ['search'], available: ['search'] }],
         extraFetchOptions: [],
       },
     })
@@ -711,5 +710,113 @@ describe('WebSearchCard', () => {
     // No provider secret or base-url control renders for a plugin-owned selection.
     expect(screen.queryByLabelText(/API ?Key|密钥/)).toBeNull()
     expect(screen.queryByText('Base URL')).toBeNull()
+  })
+})
+
+describe('WebFetchCard', () => {
+  const renderWebFetch = (state: Partial<WebSearchCardState> = {}) => renderWebCard(WebFetchCard, state)
+
+  it('renders the fetch options and describes the direct HTTP provider', () => {
+    renderWebFetch()
+    fireEvent.click(screen.getByText(en.webFetchTitle))
+
+    expect([...screen.getByLabelText(en.webSearchFetchProvider).querySelectorAll('option')].map(option => option.textContent)).toEqual([
+      en.webSearchFetchProviderHttp, en.webSearchFetchProviderDeepSeek, en.webSearchFetchProviderFirecrawl,
+    ])
+    expect(screen.queryByLabelText(en.webSearchProvider)).toBeNull()
+    expect(screen.getByText(en.webFetchHttpNote)).toBeTruthy()
+    expect(screen.queryByLabelText(en.webSearchFirecrawlApiKey)).toBeNull()
+  })
+
+  it('renders the Firecrawl fetch fields with the remote-scrape switch and routes their edits', () => {
+    const actions = renderWebFetch({
+      selectedFetchProvider: 'firecrawl',
+      firecrawl: { ...firecrawlState(), enableFetch: field('false', { overridden: true }) },
+    })
+    fireEvent.click(screen.getByText(en.webFetchTitle))
+
+    expect(screen.getByLabelText(en.webSearchFirecrawlApiKey)).toBeTruthy()
+    expect(screen.getByLabelText(en.webSearchBaseUrl)).toBeTruthy()
+    expect(screen.getByLabelText(en.webSearchFirecrawlMaxChars)).toBeTruthy()
+    expect(screen.getByLabelText(en.webFetchFirecrawlEnable)).toBeTruthy()
+    expect(screen.queryByLabelText(en.webSearchFirecrawlIncludeSearchContent)).toBeNull()
+
+    fireEvent.change(screen.getByLabelText(en.webFetchFirecrawlEnable), { target: { value: 'true' } })
+    fireEvent.change(screen.getByLabelText(en.webSearchFirecrawlMaxChars), { target: { value: '4000' } })
+    fireEvent.click(screen.getByRole('button', { name: en.reset }))
+
+    expect(actions.edit).toHaveBeenCalledWith('firecrawl.enableFetch', 'true')
+    expect(actions.edit).toHaveBeenCalledWith('firecrawl.maxChars', '4000')
+    expect(actions.resetField).toHaveBeenCalledWith('firecrawl.enableFetch')
+  })
+
+  it('renders the shared DeepSeek credential and endpoint for the Fetch API', () => {
+    const actions = renderWebFetch({ selectedFetchProvider: 'deepseek-fetch-api' })
+    fireEvent.click(screen.getByText(en.webFetchTitle))
+
+    expect(screen.getByLabelText(en.webSearchDeepSeekApiKey)).toBeTruthy()
+    expect(screen.getByLabelText(en.webSearchBaseUrl)).toBeTruthy()
+    expect(screen.queryByLabelText(en.webSearchDeepSeekCount)).toBeNull()
+
+    fireEvent.change(screen.getByLabelText(en.webSearchBaseUrl), { target: { value: 'https://deepseek.test' } })
+
+    expect(actions.edit).toHaveBeenCalledWith('deepseek.baseURL', 'https://deepseek.test')
+  })
+
+  it('routes fetch-provider selection and reset with scoped addresses', () => {
+    const actions = renderWebFetch({
+      selector: { ...settled, searchProvider: field('deepseek-search-api'), fetchProvider: field('http', { overridden: true }), extraSearchOptions: [], extraFetchOptions: [] },
+    })
+    fireEvent.click(screen.getByText(en.webFetchTitle))
+
+    fireEvent.change(screen.getByLabelText(en.webSearchFetchProvider), { target: { value: 'firecrawl' } })
+    fireEvent.click(screen.getByRole('button', { name: en.reset }))
+
+    expect(actions.edit).toHaveBeenCalledWith('selector.fetchProvider', 'firecrawl')
+    expect(actions.resetField).toHaveBeenCalledWith('selector.fetchProvider')
+  })
+
+  it('reports a selected fetch provider the Host registry does not currently serve', () => {
+    renderWebFetch({ fetchProviderAvailable: false })
+    fireEvent.click(screen.getByText(en.webFetchTitle))
+
+    expect(screen.getByText(en.webFetchProviderUnavailable)).toBeTruthy()
+  })
+
+  it('renders registry-enumerated fetch options after the first-party set', () => {
+    renderWebFetch({
+      selectedFetchProvider: undefined,
+      selector: {
+        ...settled,
+        searchProvider: field('deepseek-search-api'),
+        fetchProvider: field('site-fetch'),
+        extraSearchOptions: [],
+        extraFetchOptions: [{ id: 'site-fetch', title: 'Site Fetch', capabilities: ['fetch'], available: ['fetch'] }],
+      },
+    })
+    fireEvent.click(screen.getByText(en.webFetchTitle))
+    const select = screen.getByLabelText(en.webSearchFetchProvider) as HTMLSelectElement
+
+    expect([...select.options].map(option => option.value)).toEqual(['http', 'deepseek-fetch-api', 'firecrawl', 'site-fetch'])
+    expect(screen.getByText('Site Fetch')).toBeDefined()
+    // A registry-enumerated selection owns its own configuration: no detail pane.
+    expect(screen.queryByText(en.webFetchHttpNote)).toBeNull()
+    expect(screen.queryByLabelText(/API ?Key|密钥/)).toBeNull()
+  })
+
+  it('keeps the fetch selector visible when the Firecrawl settings are unavailable', () => {
+    renderWebFetch({ selectedFetchProvider: 'firecrawl', firecrawl: { ...firecrawlState(), available: false } })
+    fireEvent.click(screen.getByText(en.webFetchTitle))
+
+    expect(screen.getByLabelText(en.webSearchFetchProvider)).toBeTruthy()
+    expect(screen.getByText(en.webSearchProviderUnavailable)).toBeTruthy()
+  })
+
+  it('keeps the fetch selector visible when the DeepSeek settings are unavailable', () => {
+    renderWebFetch({ selectedFetchProvider: 'deepseek-fetch-api', deepseek: { ...deepseekState(), available: false } })
+    fireEvent.click(screen.getByText(en.webFetchTitle))
+
+    expect(screen.getByLabelText(en.webSearchFetchProvider)).toBeTruthy()
+    expect(screen.getByText(en.webSearchProviderUnavailable)).toBeTruthy()
   })
 })
