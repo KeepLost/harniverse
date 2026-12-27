@@ -43,8 +43,9 @@ import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type {} from '@deepseek-ai/dsh-client-session-reading/client'
 import type { SessionReadingUnreadRows } from '@deepseek-ai/dsh-client-session-reading/client'
 import type {
-  ClientContext, ConversationSnapshot, RpcResult, SessionId, SessionSearchResultItem, WorkspaceId, WorkspaceView,
+  ClientContext, ConversationSnapshot, RpcResult, SessionId, SessionSearchResultItem, SessionSearchScope, WorkspaceId, WorkspaceView,
 } from '@deepseek-ai/dsh-client-runtime/client'
+import type { SentTextMask } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { IWorkspaces, WorkspaceFileWatch } from '@deepseek-ai/dsh-client-runtime/client'
 import type { createWorkspaceViewStore, createWorkspaceWorkbenchStore } from '../stores.ts'
 
@@ -181,6 +182,7 @@ export type DirectoryPickingHooks = {
  * browsing region drives.
  */
 export type WorkspaceBrowserInjected = DirectoryPickingInjected & {
+  hooks: { textMask: HostObservable<SentTextMask> }
   /**
    * Start a New Session in a Workspace: reuse-or-create its blank session and
    * open it; without an explicit workspace, inherit the current Session
@@ -190,12 +192,13 @@ export type WorkspaceBrowserInjected = DirectoryPickingInjected & {
   /** Open a real Session. */
   open: (sessionId: SessionId) => void
   /**
-   * Search current visible conversation messages. The Host fixes the result
+   * Search the selected events in active sessions. The Host fixes the result
    * bound; `hasMore` means the query needs narrowing.
    */
   searchSessions: (
     query: string,
     signal: AbortSignal,
+    scope: SessionSearchScope,
   ) => Promise<{ items: readonly SessionSearchResultItem[]; hasMore: boolean }>
   /** Maximum number of merged rows rendered for one search. */
   searchResultLimit: number
@@ -277,6 +280,7 @@ export type WorkspaceBrowserProps =
   & PropsRenderSlots<'sidebar.workspaces.directoryFlow' | 'sidebar.workspaces.machine'>
   & PropsStore<ReturnType<typeof createWorkspaceViewStore>>
   & Omit<WorkspaceBrowserInjected, 'hooks'>
+  & { useTextMask: SnapshotSelectorHook<SentTextMask> }
   & DirectoryPickingHooks
   & PropsLocale<'workspace'>
 

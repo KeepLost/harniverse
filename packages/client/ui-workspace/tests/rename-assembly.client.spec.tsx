@@ -35,6 +35,10 @@ async function createRuntime(): Promise<SlotTestRuntime> {
   runtime.provide('connection', { target: { getSnapshot: () => host, subscribe: () => () => {} } })
   const locale = new LocaleRuntime(runtime.ctx)
   runtime.provide('locale', locale)
+  runtime.provide('conversation', { sentUserText: {
+    register: () => () => {}, list: () => [], subscribe: () => () => {}, getSnapshot: () => [],
+    mask: { getSnapshot: () => String, subscribe: () => () => {} },
+  } })
   runtime.provide('layout', {
     toggleSidebar: vi.fn(), openDetails: vi.fn(), closeDetails: vi.fn(),
     openWorkbench: vi.fn(), closeWorkbench: vi.fn(),

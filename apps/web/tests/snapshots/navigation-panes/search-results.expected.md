@@ -1,2 +1,7 @@
 - tree "Search results":
-  - 'treeitem "{{workspace}} {{workspace}} ## Navigation Summary - alpha nav - beta nav ``` echo WATERFALL ```"'
+  - 'treeitem "{{workspace}} {{workspace}} Assistant message {{age}} …ta nav ``` echo WATERFALL ```"':
+    - text: {{workspace}} {{workspace}} Assistant message
+    - time: {{age}}
+    - text: "…ta nav ``` echo"
+    - mark: WATERFALL
+    - text: "```"

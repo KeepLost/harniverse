@@ -29,7 +29,7 @@ import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { SessionFace } from '../contract/session.ts'
 import type { AgentContext, ISessions } from '../contract/sessions.ts'
 import type {
-  SessionBinding, SessionListState, SessionProvideDescriptor, SessionSearchResultItem, SessionSummary,
+  SessionBinding, SessionListState, SessionProvideDescriptor, SessionSearchResultItem, SessionSearchScope, SessionSummary,
 } from '../contract/session-state.ts'
 import { createScope, sameScope, scopeOf as scopeTagOf } from '../agent-scope.ts'
 import type { ConversationRuntime } from './conversation-assembler.ts'
@@ -446,17 +446,19 @@ export class SessionRuntime implements ISessions {
   }
 
   /**
-   * Search the Host's visible message-content index. Results stay
+   * Search active sessions visible to this client. Results stay
    * request-local; the list snapshot remains the metadata authority.
-   * @param query - non-blank literal phrase.
+   * @param query - non-blank search text.
    * @param signal - cancellation for a superseded search.
+   * @param scope - event selection; defaults to current messages.
    * @returns bounded results or a business/transport error.
    */
   search(
     query: string,
     signal: AbortSignal,
+    scope?: SessionSearchScope,
   ): Promise<RpcResult<{ items: SessionSearchResultItem[]; hasMore: boolean }>> {
-    return this.manager.search(query, signal)
+    return this.manager.search(query, signal, scope)
   }
 
   /**

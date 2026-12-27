@@ -5,7 +5,7 @@
  */
 import {
   indexSubagentDescendants, type PendingInteractionStatus, type SessionId, type SessionListState,
-  type SessionSearchResultItem, type SessionSummary, type SubagentDescendantSummary,
+  type SessionSearchResultItem, type SessionSearchScope, type SessionSummary, type SubagentDescendantSummary,
   type WorkspaceId, type WorkspaceView,
 } from '@deepseek-ai/dsh-client-runtime/client'
 // Type-only: the unread-row shape the optional `useSessionReading` root hook publishes.
@@ -74,7 +74,7 @@ export interface SearchResultNode {
   unread: boolean
   /** The unacknowledged completed turn ended with an error; meaningful only while `unread`. */
   unreadFailed: boolean
-  snippet?: string
+  match?: SessionSearchResultItem
 }
 
 /** Bounded merged search projection plus the refine-query hint bit. */
@@ -347,14 +347,14 @@ export interface RelativeTime {
 }
 
 /**
- * Merge immediate title/Workspace substring matches with ranked Host content
- * matches. Local rows lead newest-first, content-only rows retain backend
- * order, and duplicate sessions receive the backend snippet in place.
+ * Combine local title, Workspace and ID matches with ranked Host hits.
+ * Up to five local rows lead, followed by content and any remaining local
+ * matches. Tool scopes retain only Host hits.
  * @param list - session metadata authority.
  * @param workspaces - Workspace membership and display labels.
  * @param query - caller text; surrounding whitespace is ignored.
  * @param archivedSessionIds - registry-global archive set (members never match).
- * @param content - ranked Host content-search page.
+ * @param content - ranked Host content-search page and selected scope.
  * @param limit - protocol-owned maximum merged row count.
  * @param unread - unread rows of the reading ledger; absent while no session-reading plugin is composed.
  * @returns bounded deduplicated flat rows and a refine-query hint bit.
@@ -364,7 +364,7 @@ export function deriveSearchResults(
   workspaces: readonly WorkspaceView[],
   query: string,
   archivedSessionIds: readonly SessionId[],
-  content: { items: readonly SessionSearchResultItem[]; hasMore: boolean },
+  content: { items: readonly SessionSearchResultItem[]; hasMore: boolean; scope?: SessionSearchScope },
   limit: number,
   unread?: SessionReadingUnreadRows,
 ): SearchResultSet {
@@ -387,7 +387,8 @@ export function deriveSearchResults(
   }
 
   const local: SessionSummary[] = []
-  for (const id of list.ids) {
+  const includeLocal = content.scope !== 'calls' && content.scope !== 'results'
+  for (const id of includeLocal ? list.ids : []) {
     const summary = list.byId[id]
     // Blank placeholders never match a query (their canonical title displays
     // localized, so matching it would tie search to one language).
@@ -395,11 +396,12 @@ export function deriveSearchResults(
     if (
       sessionTitle(summary).toLowerCase().includes(q)
       || labelOf(summary).toLowerCase().includes(q)
+      || id.toLowerCase().includes(q)
     ) {
       local.push(summary)
     }
   }
-  local.sort(byRecency)
+  local.sort((a, b) => Number(b.id.toLowerCase() === q) - Number(a.id.toLowerCase() === q) || byRecency(a, b))
 
   const ordered: SessionSummary[] = []
   const included = new Set<SessionId>()
@@ -408,11 +410,13 @@ export function deriveSearchResults(
     included.add(summary.id)
     ordered.push(summary)
   }
-  for (const summary of local) include(summary)
+  const localLead = 5
+  for (const summary of local.slice(0, localLead)) include(summary)
   for (const item of content.items) {
     const summary = list.byId[item.sessionId]
     if (summary !== undefined && !summary.blank && sessionVisible(summary, list.current, archived)) include(summary)
   }
+  for (const summary of local.slice(localLead)) include(summary)
 
   return {
     items: ordered.slice(0, limit).map((summary) => {
@@ -428,7 +432,7 @@ export function deriveSearchResults(
           : { pendingInteraction: summary.pendingInteraction }),
         unread: unread?.[summary.id] !== undefined,
         unreadFailed: unread?.[summary.id]?.failed === true,
-        ...match === undefined ? {} : { snippet: match.snippet },
+        ...match === undefined ? {} : { match },
       }
     }),
     hasMore: content.hasMore || ordered.length > limit,

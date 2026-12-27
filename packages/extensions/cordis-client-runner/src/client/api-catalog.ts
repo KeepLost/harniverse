@@ -184,9 +184,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'completion of the current or newly started refresh.',
       },
       {
-        signature: 'search( query: string, signal: AbortSignal, ): Promise<RpcResult<{ items: SessionSearchResultItem[]; hasMore: boolean }>>',
-        description: 'Search the Host\'s visible message-content index. Results stay request-local; the list snapshot remains the metadata authority.',
-        parameters: [{ name: 'query', description: 'non-blank literal phrase.' }, { name: 'signal', description: 'cancellation for a superseded search.' }],
+        signature: 'search( query: string, signal: AbortSignal, scope?: SessionSearchScope, ): Promise<RpcResult<{ items: SessionSearchResultItem[]; hasMore: boolean }>>',
+        description: 'Search active sessions visible to this client. Results stay request-local; the list snapshot remains the metadata authority.',
+        parameters: [{ name: 'query', description: 'non-blank search text.' }, { name: 'signal', description: 'cancellation for a superseded search.' }, { name: 'scope', description: 'event selection; defaults to current messages.' }],
         returns: 'bounded results, or a business/transport error.',
       },
       {
@@ -788,7 +788,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionSearchResultItem',
-    declaration: 'export interface SessionSearchResultItem {\n    sessionId: SessionId;\n    snippet: string;\n}',
+    declaration: 'export type SessionSearchResultItem = SessionSearchItem;',
+  },
+  {
+    name: 'SessionSearchScope',
+    declaration: 'export type SessionSearchScope = NonNullable<RequestPayload<\'session.search\'>[\'scope\']>;',
   },
   {
     name: 'SessionStandardProps',
@@ -911,8 +915,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ToolCallBlock = RunningToolCall | ToolResultNode;',
   },
   {
+    name: 'ToolResultArtifactView',
+    declaration: 'export interface ToolResultArtifactView {\n    kind: string;\n    locator: string;\n    bytes: number;\n}',
+  },
+  {
     name: 'ToolResultNode',
-    declaration: 'export interface ToolResultNode {\n    kind: \'tool-result\';\n    seq: number;\n    time: number;\n    callId: string;\n    call: {\n        name: string;\n        argsRaw: string;\n    } | null;\n    callTime: number | null;\n    content: readonly ContentBlock[];\n    isError: boolean;\n    error?: {\n        name: string;\n        code: string;\n    };\n    meta?: unknown;\n    callView: ToolCallView | null;\n    resultView: ToolResultView | null;\n    subCalls: readonly ToolCallBlock[];\n}',
+    declaration: 'export interface ToolResultNode {\n    kind: \'tool-result\';\n    seq: number;\n    time: number;\n    callId: string;\n    call: {\n        name: string;\n        argsRaw: string;\n    } | null;\n    callTime: number | null;\n    content: readonly ContentBlock[];\n    isError: boolean;\n    error?: {\n        name: string;\n        code: string;\n    };\n    meta?: unknown;\n    artifact?: ToolResultArtifactView;\n    callView: ToolCallView | null;\n    resultView: ToolResultView | null;\n    subCalls: readonly ToolCallBlock[];\n}',
   },
   {
     name: 'Translate',

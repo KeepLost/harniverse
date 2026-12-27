@@ -43,6 +43,7 @@ import {
   compileGlobFilter, WORKSPACE_SEARCH_DEFAULT_EXCLUDES,
 } from '@deepseek-ai/dsh-host-apiproxy/api/workspace-glob'
 import { AbstractApiClient, RpcId, SESSION_SEARCH_RESULT_LIMIT } from './api.ts'
+import { SESSION_SEARCH_TYPES } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { randomUuid } from './random-uuid.ts'
 import type { ClientConnectionRpc } from '../rpc.ts'
 
@@ -450,7 +451,11 @@ function buildAlphaLog(): SessionEvent[] {
       blocks.push({ type: 'tool-call', id: callId, name: 'echo', arguments: `{"text":"turn ${turn}"}` } as ContentBlock)
       push({ type: 'assistant/message', surfaceOp: 'append', data: { turn, step: 0, message: assistantMessage(blocks) } })
       push({ type: 'tool/call', data: { turn, step: 0, callId, name: 'echo', arguments: `{"text":"turn ${turn}"}` } })
-      push({ type: 'tool/result', surfaceOp: 'append', data: { turn, step: 0, message: toolResultMessage(callId, text(`ECHO: TURN ${turn}`), turn % 25 === 12) } })
+      const failed = turn % 25 === 12
+      push({ type: 'tool/result', surfaceOp: 'append', data: {
+        turn, step: 0, message: toolResultMessage(callId, text(`ECHO: TURN ${turn}`), failed),
+        ...failed ? { error: { name: 'EchoError', code: 'FIXTURE_ECHO_FAILED' } } : {},
+      } })
       push({ type: 'step/end', data: { turn, step: 0 } })
       push({ type: 'step/start', data: { turn, step: 1 } })
       push({ type: 'assistant/message', surfaceOp: 'append', data: { turn, step: 1, message: assistantMessage(text(`工具结果已消化（turn ${turn}）。`)) } })
@@ -1276,15 +1281,16 @@ function searchBlockText(block: ContentBlock): string[] {
   }
 }
 
-/** One current-surface user/assistant document, if searchable. */
+/** Searchable text after the scope and placement checks. */
 function searchEventText(event: SessionEvent): string {
-  const content = event.type === 'user/message'
-    ? event.data.content
-    : event.type === 'assistant/message'
-      ? event.data.message.content
-      : undefined
-  if (content === undefined) return ''
-  return content.flatMap(searchBlockText).map(part => part.trim()).filter(Boolean).join('\n')
+  const parts: string[] = []
+  if (event.type === 'tool/call') parts.push(event.data.name, event.data.arguments)
+  if (event.type === 'user/message') parts.push(...event.data.content.flatMap(searchBlockText))
+  if (event.type === 'assistant/message' || event.type === 'tool/result') {
+    parts.push(...event.data.message.content.flatMap(searchBlockText))
+  }
+  if (event.type === 'tool/result' && event.data.error) parts.push(event.data.error.name, event.data.error.code)
+  return parts.map(part => part.trim()).filter(Boolean).join('\n')
 }
 
 interface FixtureSearchToken {
@@ -1356,6 +1362,7 @@ function searchSnippet(value: string, matchStart: number, matchEnd: number): str
 }
 
 interface FixtureSearchCandidate {
+  type: typeof SESSION_SEARCH_TYPES.all[number]
   sessionId: SessionId
   seq: number
   time: number
@@ -2396,11 +2403,14 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
           })
         }
         const query = [...new Set(searchTokenSpans(request.payload.query).tokens.map(token => token.value))]
+        const types = SESSION_SEARCH_TYPES[request.payload.scope ?? 'messages']
         const matches = sessions.flatMap((summary): FixtureSessionCandidate[] => {
+          if (request.payload.archive === 'active' && (summary.blank || archivedSessionIds.includes(summary.sessionId))) return []
           const log = logs.get(summary.sessionId) ?? []
           const current = new Set(foldSurface(log).nodes)
           const events = log.flatMap((event): FixtureSearchCandidate[] => {
-            if (!current.has(event.seq)) return []
+            const type = types.find(candidate => candidate === event.type)
+            if (type === undefined || (type !== 'tool/call' && !current.has(event.seq))) return []
             const eventText = searchEventText(event)
             const document = searchTokenSpans(eventText)
             // An event that holds any query token matches; the snippet opens on
@@ -2410,6 +2420,7 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
             if (terms.length === 0 || first === undefined) return []
             return [{
               sessionId: summary.sessionId,
+              type,
               seq: event.seq,
               time: event.time,
               text: document.text,
@@ -2425,6 +2436,10 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
         return ok(request, {
           items: matches.slice(0, SESSION_SEARCH_RESULT_LIMIT).map(match => ({
             sessionId: match.sessionId,
+            type: match.type,
+            seq: match.seq,
+            time: match.time,
+            surface: match.type === 'tool/call' ? 'log-only' : 'current',
             snippet: searchSnippet(match.text, match.matchStart, match.matchEnd),
           })),
           hasMore: matches.length > SESSION_SEARCH_RESULT_LIMIT,

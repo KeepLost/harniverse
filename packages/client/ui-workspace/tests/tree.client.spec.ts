@@ -9,6 +9,7 @@ import {
 import { createWorkspaceViewStore } from '../src/client/stores.ts'
 
 const sid = (id: string) => id as SessionId
+const message = { type: 'user/message', surface: 'current', time: 123, seq: 1 } as const
 const wid = (id: string) => id as WorkspaceId
 const summary = (id: string, updatedAt: number, cwd?: string): SessionSummary => ({
   id: sid(id), displayTitle: id, running: false, blank: false,
@@ -332,7 +333,7 @@ describe('deriveSearchResults archive filtering', () => {
       [],
       'needle',
       archived('gone'),
-      { items: [{ sessionId: gone.id, snippet: 'needle body' }], hasMore: false },
+      { items: [{ ...message, sessionId: gone.id, snippet: 'needle body' }], hasMore: false },
       10,
     )
     expect(result.items.map(item => item.id)).toEqual([hit.id])
@@ -340,6 +341,16 @@ describe('deriveSearchResults archive filtering', () => {
 })
 
 describe('deriveSearchResults', () => {
+  it('puts exact IDs first and keeps common workspace names from crowding out content', () => {
+    const rows = Array.from({ length: 10 }, (_, i) => summary(`local-${i}`, i + 5, '/needle'))
+    const exact = { ...summary('NEEDLE', 1), displayTitle: 'Older' }
+    const hit = { ...message, sessionId: sid('body'), snippet: 'needle' }
+    const result = deriveSearchResults(list(...rows, exact, summary('body', 2)), [], 'needle', noArchive,
+      { items: [hit], hasMore: false }, 7)
+    expect(result.items.map(item => item.id)).toEqual(['NEEDLE', 'local-9', 'local-8', 'local-7', 'local-6', 'body', 'local-5'])
+    expect(result.hasMore).toBe(true)
+  })
+
   it('merges local title/Workspace matches before ranked content hits and enriches duplicates', () => {
     const titleHit = summary('title-hit', 30, '/projects/a')
     titleHit.displayTitle = 'Needle title'
@@ -359,10 +370,10 @@ describe('deriveSearchResults', () => {
       noArchive,
       {
         items: [
-          { sessionId: contentHit.id, snippet: 'body needle excerpt' },
-          { sessionId: contentHit.id, snippet: 'ignored duplicate excerpt' },
-          { sessionId: titleHit.id, snippet: 'title session body excerpt' },
-          { sessionId: sid('unknown'), snippet: 'not in session.list' },
+          { ...message, sessionId: contentHit.id, snippet: 'body needle excerpt' },
+          { ...message, sessionId: contentHit.id, snippet: 'ignored duplicate excerpt' },
+          { ...message, sessionId: titleHit.id, snippet: 'title session body excerpt' },
+          { ...message, sessionId: sid('unknown'), snippet: 'not in session.list' },
         ],
         hasMore: false,
       },
@@ -380,7 +391,7 @@ describe('deriveSearchResults', () => {
           pendingInteraction: 'plan-review',
           unread: false,
           unreadFailed: false,
-          snippet: 'title session body excerpt',
+          match: { ...message, sessionId: titleHit.id, snippet: 'title session body excerpt' },
         },
         {
           id: workspaceHit.id,
@@ -399,7 +410,7 @@ describe('deriveSearchResults', () => {
           runningSubagentCount: 0,
           unread: false,
           unreadFailed: false,
-          snippet: 'body needle excerpt',
+          match: { ...message, sessionId: contentHit.id, snippet: 'body needle excerpt' },
         },
       ],
       hasMore: false,
@@ -422,8 +433,8 @@ describe('deriveSearchResults', () => {
       noArchive,
       {
         items: [
-          { sessionId: staleBlank.id, snippet: 'stale body' },
-          { sessionId: currentBlank.id, snippet: 'current body' },
+          { ...message, sessionId: staleBlank.id, snippet: 'stale body' },
+          { ...message, sessionId: currentBlank.id, snippet: 'current body' },
         ],
         hasMore: false,
       },
@@ -454,7 +465,7 @@ describe('deriveSearchResults', () => {
       [],
       'needle',
       noArchive,
-      { items: [{ sessionId: sid('body'), snippet: 'needle' }], hasMore: true },
+      { items: [{ ...message, sessionId: sid('body'), snippet: 'needle' }], hasMore: true },
       3,
     )
     expect(backendMore.items).toHaveLength(1)

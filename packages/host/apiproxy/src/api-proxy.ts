@@ -106,6 +106,7 @@ import type { PluginPackSpawn } from '@deepseek-ai/dsh-app-boot'
 import type { SessionRawArtifact } from '@deepseek-ai/dsh-session-persistence'
 import {
   SESSION_SEARCH_RESULT_LIMIT,
+  SESSION_SEARCH_TYPES,
   SESSION_SEARCH_SNIPPET_MAX_CODE_POINTS,
   truncateUnicodeCodePoints,
 } from './api/session-search.ts'
@@ -340,9 +341,6 @@ export const DEFAULT_ENTITY_STREAM_SUBS_MAX_PER_PAGE = 256
 export { DEFAULT_FILE_WATCH_DEBOUNCE_MS } from './workspace-watcher.ts'
 /** Default cap on concurrent workspace file watch subscriptions per workspace. */
 export { DEFAULT_FILE_WATCH_MAX_PER_WORKSPACE } from './workspace-watcher.ts'
-
-/** Conversation message event types (the pagination counting unit). */
-const MESSAGE_TYPES = new Set(['user/message', 'assistant/message'])
 
 /** Decode the browser payload while rejecting non-canonical base64 forms. */
 function decodeBase64(data: string): Uint8Array {
@@ -3938,8 +3936,14 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         try {
           const visible = await listVisibleSessionSummaries(signal)
           if (isAborted(signal)) return cancelled()
-          if (visible.length === 0) return ok(request, { items: [], hasMore: false })
-          const visibleIds = new Set(visible.map(item => item.sessionId))
+          const activeOnly = request.payload.archive === 'active'
+          const archived = new Set(ctx.get('workspaceRegistry')?.archivedSessionIds)
+          const visibleIds = new Set(visible
+            .filter(item => !activeOnly || (!item.blank && !archived.has(item.sessionId)))
+            .map(item => item.sessionId))
+          if (visibleIds.size === 0) return ok(request, { items: [], hasMore: false })
+          const types = SESSION_SEARCH_TYPES[request.payload.scope ?? 'messages']
+          const surfaces = [...new Set(types.map(type => type === 'tool/call' ? 'log-only' : 'current'))]
           const authorized: SessionSearchItem[] = []
           const acceptedIds = new Set<SessionId>()
           const seenCursors = new Set<SessionSearchCursor>()
@@ -3961,8 +3965,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
               page = await sessionQuery.searchSessions({
                 query: request.payload.query,
                 eventFilters: [
-                  { kind: 'type', values: ['user/message', 'assistant/message'] },
-                  { kind: 'surface', values: ['current'] },
+                  { kind: 'type', values: types },
+                  { kind: 'surface', values: surfaces },
                 ],
                 limit: requestedPageLimit,
                 ...requestedCursor === undefined ? {} : { cursor: requestedCursor },
@@ -4000,16 +4004,16 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             }
             // Host visibility is the authorization boundary. Consume the
             // provider's globally ranked results rather than binding every
-            // visible id into one SQLite statement, then require each hit to
-            // name a visible session and a current message from that same
-            // session before emitting its snippet.
+            // visible id into one SQLite statement. In the union scope only
+            // independent tool calls may come from the raw log.
             for (const hit of page.items) {
               if (authorized.length > SESSION_SEARCH_RESULT_LIMIT) continue
+              const type = types.find(candidate => candidate === hit.bestMatch.type)
+              const surface = type === 'tool/call' ? 'log-only' : 'current'
               if (
                 !visibleIds.has(hit.header.id)
                 || hit.bestMatch.sessionId !== hit.header.id
-                || hit.bestMatch.surface !== 'current'
-                || !MESSAGE_TYPES.has(hit.bestMatch.type)
+                || type === undefined || hit.bestMatch.surface !== surface
                 || acceptedIds.has(hit.header.id)
               ) continue
               const snippet = truncateUnicodeCodePoints(
@@ -4019,6 +4023,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
               acceptedIds.add(hit.header.id)
               authorized.push({
                 sessionId: hit.header.id,
+                type, surface, seq: hit.bestMatch.seq, time: hit.bestMatch.time,
                 snippet,
               })
             }

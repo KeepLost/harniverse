@@ -70,6 +70,7 @@ async function bench() {
     list: { getSnapshot: () => ({ current, byId: sessions }) },
   } as never)
   ctx.provide('layout', { openWorkbench, closeWorkbench } as never)
+  ctx.provide('conversation', { sentUserText: { mask: { getSnapshot: () => (text: string) => text } } } as never)
   const targetListeners = new Set<() => void>()
   let target: { kind: 'host' } | { kind: 'remote'; id: string } = { kind: 'host' }
   ctx.provide('connection', { target: { getSnapshot: () => target, subscribe: (listener: () => void) => {
@@ -118,7 +119,7 @@ function declare(slots: SlotRegistry, ...names: HoleName[]): () => void {
 
 describe('ui-workspace apply', () => {
   it('declares the services it drives', () => {
-    expect(inject).toEqual(['slots', 'sessions', 'workspaces', 'locale', 'layout', 'connection', 'remote.workspaceFileWrite'])
+    expect(inject).toEqual(['slots', 'sessions', 'workspaces', 'locale', 'layout', 'connection', 'conversation', 'remote.workspaceFileWrite'])
   })
 
   it('remounts machine surfaces and gives colliding workspace stores separate identities', async () => {
@@ -188,11 +189,11 @@ describe('ui-workspace apply', () => {
     browser.open('session' as never)
     expect(b.open).toHaveBeenCalledWith('session')
     const signal = new AbortController().signal
-    await expect(browser.searchSessions('match', signal)).resolves.toEqual({
+    await expect(browser.searchSessions('match', signal, 'all')).resolves.toEqual({
       items: [{ sessionId: 'session', snippet: 'match' }],
       hasMore: false,
     })
-    expect(b.search).toHaveBeenCalledWith('match', signal)
+    expect(b.search).toHaveBeenCalledWith('match', signal, 'all')
     expect(browser.searchResultLimit).toBe(20)
     await browser.renameSession('session' as never, 'renamed session')
     expect(b.binding).toHaveBeenCalledWith('session')
@@ -521,7 +522,7 @@ describe('ui-workspace apply', () => {
     declare(b.slots, 'sidebar.workspaces')
     await b.ctx.plugin({ inject: [...inject], apply }).await()
     const browser = (b.slots.entries('sidebar.workspaces')[0]!.inject as () => WorkspaceBrowserInjected)()
-    await expect(browser.searchSessions('needle', new AbortController().signal))
+    await expect(browser.searchSessions('needle', new AbortController().signal, 'calls'))
       .rejects.toThrow('index unavailable')
   })
 

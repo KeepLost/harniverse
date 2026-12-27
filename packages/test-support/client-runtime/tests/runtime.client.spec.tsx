@@ -252,13 +252,14 @@ describe('sessions', () => {
     expect(runtime.sessions.searchResultLimit).toBeGreaterThan(0)
     await expect(runtime.sessions.search('marker', signal))
       .resolves.toEqual({ ok: true, value: { items: [], hasMore: false } })
+    const match = { sessionId: 's1' as SessionId, seq: 1, time: 2, type: 'user/message', surface: 'current' } as const
     runtime.sessions.stubSearch(query => ({
-      items: [{ sessionId: 's1' as SessionId, snippet: `hit: ${query}` }],
+      items: [{ ...match, snippet: `hit: ${query}` }],
       hasMore: true,
     }))
     await expect(runtime.sessions.search('marker', signal)).resolves.toEqual({
       ok: true,
-      value: { items: [{ sessionId: 's1', snippet: 'hit: marker' }], hasMore: true },
+      value: { items: [{ ...match, snippet: 'hit: marker' }], hasMore: true },
     })
     expect(runtime.sessions.calls).toEqual([
       { method: 'search', args: ['marker', signal] },

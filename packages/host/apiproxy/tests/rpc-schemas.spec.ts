@@ -239,32 +239,37 @@ describe('sessions domain schemas', () => {
     expect(sessionListRequestSchema.parse({ cursor: 'c' }).cursor).toBe('c')
     expect(sessionListValueSchema.parse({ items: [] }).items).toEqual([])
     expect(sessionSearchRequestSchema.parse({ query: '  exact phrase  ' })).toEqual({ query: 'exact phrase' })
+    const scoped = { query: 'needle', scope: 'all', archive: 'active' }
+    expect(sessionSearchRequestSchema.parse(scoped)).toEqual(scoped)
+    expect(() => sessionSearchRequestSchema.parse({ ...scoped, scope: 'reasoning' })).toThrow()
+    expect(() => sessionSearchRequestSchema.parse({ ...scoped, archive: 'unknown' })).toThrow()
     expect(() => sessionSearchRequestSchema.parse({ query: '   ' })).toThrow()
     expect(() => sessionSearchRequestSchema.parse({ query: 'bad\0query' })).toThrow(/NUL/)
     expect(() => sessionSearchRequestSchema.parse({ query: 'x'.repeat(501) })).toThrow()
+    const event = { sessionId: 's1', seq: 1, time: 2, type: 'tool/call', surface: 'log-only', snippet: 'matching text' }
     expect(sessionSearchValueSchema.parse({
-      items: [{ sessionId: 's1', snippet: 'matching text' }],
+      items: [event],
       hasMore: true,
     })).toEqual({
-      items: [{ sessionId: 's1', snippet: 'matching text' }],
+      items: [event],
       hasMore: true,
     })
     expect(sessionSearchValueSchema.parse({
-      items: [{ sessionId: 's1', snippet: '😀'.repeat(240) }],
+      items: [{ ...event, snippet: '😀'.repeat(240) }],
       hasMore: false,
     }).items[0]?.snippet).toBe('😀'.repeat(240))
     expect(() => sessionSearchValueSchema.parse({
-      items: [{ sessionId: 's1', snippet: '😀'.repeat(241) }],
+      items: [{ ...event, snippet: '😀'.repeat(241) }],
       hasMore: false,
     })).toThrow(/240 Unicode code points/)
     expect(() => sessionSearchValueSchema.parse({
-      items: [{ sessionId: '', snippet: 'matching text' }],
+      items: [{ ...event, sessionId: '' }],
       hasMore: false,
     })).toThrow()
     expect(() => sessionSearchValueSchema.parse({
       items: Array.from(
         { length: 21 },
-        (_, index) => ({ sessionId: `s${index}`, snippet: 'matching text' }),
+        (_, index) => ({ ...event, sessionId: `s${index}` }),
       ),
       hasMore: true,
     })).toThrow()

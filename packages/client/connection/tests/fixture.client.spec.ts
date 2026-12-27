@@ -52,6 +52,21 @@ async function collect<F>(stream: AsyncIterable<RpcRequest<F>>, abort: AbortCont
 }
 
 describe('createFixtureApi', () => {
+  it('searches tool calls and current results separately or together and honors archives', async () => {
+    const api = createFixtureApi()
+    const find = async (scope: 'calls' | 'results' | 'all', query: string) => {
+      const response = await api.sessions.search(req({ query, scope, archive: 'active' as const }), new AbortController().signal)
+      if (!response.result.ok) throw new Error('search failed')
+      return response.result.value.items
+    }
+    expect(await find('calls', 'web_search')).toContainEqual(expect.objectContaining({ type: 'tool/call', surface: 'log-only' }))
+    expect(await find('results', 'plugin')).toContainEqual(expect.objectContaining({ type: 'tool/result', surface: 'current' }))
+    expect((await find('results', 'EchoError'))[0]?.snippet).toContain('FIXTURE_ECHO_FAILED')
+    expect(await find('all', 'plugin')).toContainEqual(expect.objectContaining({ sessionId: 'fx-alpha' }))
+    await api.workspace.archiveSession(req({ sessionId: sid('fx-alpha') }))
+    expect(await find('all', 'plugin')).not.toContainEqual(expect.objectContaining({ sessionId: 'fx-alpha' }))
+  })
+
   it('serves the session list sorted by updatedAt desc and echoes rpcIds on every unary', async () => {
     const api = createFixtureApi()
     const request = req({})

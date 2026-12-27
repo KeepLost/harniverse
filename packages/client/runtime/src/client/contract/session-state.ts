@@ -6,8 +6,9 @@
  * sessions domain.
  */
 import type {
-  JobView, RpcError, SessionId, SubagentAddress, SubagentCatalog,
+  JobView, RpcError, SessionId, SessionSearchItem, SubagentAddress, SubagentCatalog,
 } from '@deepseek-ai/dsh-api-remotes/client'
+import type { RequestPayload } from '@deepseek-ai/dsh-host-apiproxy/api'
 import type { HostObservable, KeyedStandardSource } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SessionProjectionMap } from '@deepseek-ai/dsh-session-projection/types'
 import type { AgentContext } from '../agent-scope.ts'
@@ -25,10 +26,10 @@ import type { SessionFace } from './session.ts'
 export type SessionListPhase = 'pending' | 'ready'
 
 /** Request-local content hit returned to sidebar search consumers. */
-export interface SessionSearchResultItem {
-  sessionId: SessionId
-  snippet: string
-}
+export type SessionSearchResultItem = SessionSearchItem
+
+/** Sidebar search scopes accepted by the Host. */
+export type SessionSearchScope = NonNullable<RequestPayload<'session.search'>['scope']>
 
 /** One parent-addressed durable catalog projected through the sessions snapshot. */
 export interface SubagentCatalogSnapshot extends SubagentCatalog {

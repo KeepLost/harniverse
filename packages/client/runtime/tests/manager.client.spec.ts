@@ -305,7 +305,7 @@ describe('search', () => {
   it('returns bounded Host results and forwards the caller signal', async () => {
     const api = new FakeApiClient()
     api.onSearch = () => Promise.resolve(ok({
-      items: [{ sessionId: S1, snippet: 'matching excerpt' }],
+      items: [{ sessionId: S1, seq: 1, time: 2, type: 'user/message', surface: 'current', snippet: 'matching excerpt' }],
       hasMore: true,
     }))
     const manager = new SessionManager(api, fakeRemote())
@@ -314,11 +314,11 @@ describe('search', () => {
     await expect(manager.search('exact phrase', signal)).resolves.toEqual({
       ok: true,
       value: {
-        items: [{ sessionId: S1, snippet: 'matching excerpt' }],
+        items: [{ sessionId: S1, seq: 1, time: 2, type: 'user/message', surface: 'current', snippet: 'matching excerpt' }],
         hasMore: true,
       },
     })
-    expect(api.callsOf('session.search')).toEqual([{ query: 'exact phrase' }])
+    expect(api.callsOf('session.search')).toEqual([{ query: 'exact phrase', scope: 'messages', archive: 'active' }])
     expect(api.lastSearchSignal).toBe(signal)
   })
 

@@ -14,7 +14,7 @@ import type {
 import type { HostObservable, StandardSourceBinding } from '@deepseek-ai/dsh-client-ui-slots'
 import type { AgentContext } from '../agent-scope.ts'
 import type {
-  SessionBinding, SessionListState, SessionProvideDescriptor, SessionSearchResultItem,
+  SessionBinding, SessionListState, SessionProvideDescriptor, SessionSearchResultItem, SessionSearchScope,
 } from './session-state.ts'
 import type { SessionFace } from './session.ts'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
@@ -83,15 +83,17 @@ export interface ISessions {
    */
   deleteSession(sessionId: SessionId): Promise<RpcResult<{ deleted: true; attachmentsRetained: true }>>
   /**
-   * Search the Host's visible message-content index. Results stay
+   * Search active sessions visible to this client. Results stay
    * request-local; the list snapshot remains the metadata authority.
-   * @param query - non-blank literal phrase.
+   * @param query - non-blank search text.
    * @param signal - cancellation for a superseded search.
+   * @param scope - event selection; defaults to current messages.
    * @returns bounded results, or a business/transport error.
    */
   search(
     query: string,
     signal: AbortSignal,
+    scope?: SessionSearchScope,
   ): Promise<RpcResult<{ items: SessionSearchResultItem[]; hasMore: boolean }>>
   /**
    * Fork a session from a completed-turn prefix of the source; on resolution
