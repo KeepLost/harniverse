@@ -27,7 +27,6 @@ export {
   CLOUDFLARE_ENGINES,
   CLOUDFLARE_MAX_RESULTS,
   CLOUDFLARE_PROVIDER_ID,
-  CLOUDFLARE_SEARCH_DESCRIPTION,
   mapCloudflareItem,
   mapCloudflareResponse,
 } from './provider.ts'

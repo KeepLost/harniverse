@@ -5083,7 +5083,7 @@ export interface WebRuntimeConfig {
 }
 ```
 
-Source: [`packages/web/web/src/index.ts:70`](../packages/web/web/src/index.ts)
+Source: [`packages/web/web/src/index.ts:69`](../packages/web/web/src/index.ts)
 
 <a id="deepseek-aidsh-web-app"></a>
 
@@ -5160,7 +5160,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/web/web-fetch-http/src/index.ts:38`](../packages/web/web-fetch-http/src/index.ts)
+Source: [`packages/web/web-fetch-http/src/index.ts:37`](../packages/web/web-fetch-http/src/index.ts)
 
 <a id="deepseek-aidsh-web-firecrawl"></a>
 
@@ -5194,7 +5194,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/web/web-firecrawl/src/index.ts:51`](../packages/web/web-firecrawl/src/index.ts)
+Source: [`packages/web/web-firecrawl/src/index.ts:48`](../packages/web/web-firecrawl/src/index.ts)
 
 <a id="deepseek-aidsh-web-search-brave"></a>
 
@@ -5216,7 +5216,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/web/web-search-brave/src/index.ts:35`](../packages/web/web-search-brave/src/index.ts)
+Source: [`packages/web/web-search-brave/src/index.ts:34`](../packages/web/web-search-brave/src/index.ts)
 
 <a id="deepseek-aidsh-web-search-cloudflare"></a>
 
@@ -5249,7 +5249,7 @@ export interface Config {
 export type CloudflareSearchEngine = typeof CLOUDFLARE_ENGINES[number]
 ```
 
-Source: [`packages/web/web-search-cloudflare/src/index.ts:44`](../packages/web/web-search-cloudflare/src/index.ts)
+Source: [`packages/web/web-search-cloudflare/src/index.ts:43`](../packages/web/web-search-cloudflare/src/index.ts)
 
 <a id="deepseek-aidsh-web-search-exa"></a>
 
@@ -5275,7 +5275,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/web/web-search-exa/src/index.ts:44`](../packages/web/web-search-exa/src/index.ts)
+Source: [`packages/web/web-search-exa/src/index.ts:43`](../packages/web/web-search-exa/src/index.ts)
 
 <a id="deepseek-aidsh-web-search-kagi"></a>
 
@@ -5295,7 +5295,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/web/web-search-kagi/src/index.ts:30`](../packages/web/web-search-kagi/src/index.ts)
+Source: [`packages/web/web-search-kagi/src/index.ts:29`](../packages/web/web-search-kagi/src/index.ts)
 
 <a id="deepseek-aidsh-web-search-perplexity"></a>
 
@@ -5321,7 +5321,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/web/web-search-perplexity/src/index.ts:38`](../packages/web/web-search-perplexity/src/index.ts)
+Source: [`packages/web/web-search-perplexity/src/index.ts:37`](../packages/web/web-search-perplexity/src/index.ts)
 
 <a id="deepseek-aidsh-web-search-tavily"></a>
 
@@ -5345,7 +5345,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/web/web-search-tavily/src/index.ts:35`](../packages/web/web-search-tavily/src/index.ts)
+Source: [`packages/web/web-search-tavily/src/index.ts:34`](../packages/web/web-search-tavily/src/index.ts)
 
 <a id="deepseek-aidsh-workflow-worker-thread"></a>
 

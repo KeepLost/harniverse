@@ -21,7 +21,6 @@ export {
   PERPLEXITY_DEFAULT_MAX_TOKENS,
   PERPLEXITY_DEFAULT_MODEL,
   PERPLEXITY_PROVIDER_ID,
-  PERPLEXITY_SEARCH_DESCRIPTION,
   PerplexitySearchProvider,
 } from './provider.ts'
 export type { PerplexityRecency, PerplexitySearchProviderOptions } from './provider.ts'

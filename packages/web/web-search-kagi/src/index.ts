@@ -13,7 +13,6 @@ export {
   KagiSearchProvider,
   KAGI_DEFAULT_BASE_URL,
   KAGI_PROVIDER_ID,
-  KAGI_SEARCH_DESCRIPTION,
   mapKagiResponse,
   mapKagiResult,
 } from './provider.ts'

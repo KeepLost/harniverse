@@ -18,7 +18,6 @@ export {
   BraveSearchProvider,
   BRAVE_DEFAULT_BASE_URL,
   BRAVE_PROVIDER_ID,
-  BRAVE_SEARCH_DESCRIPTION,
   mapBraveResponse,
   mapBraveResult,
 } from './provider.ts'

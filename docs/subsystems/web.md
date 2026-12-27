@@ -283,7 +283,7 @@ async search(request: WebSearchRequest, signal?: AbortSignal): Promise<ServedWeb
 async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<ServedWebFetchResult>
 ```
 
-Source: [`packages/web/web/src/index.ts:104`](../../packages/web/web/src/index.ts)
+Source: [`packages/web/web/src/index.ts:103`](../../packages/web/web/src/index.ts)
 
 <a id="web-events"></a>
 

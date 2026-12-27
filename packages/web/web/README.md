@@ -38,7 +38,7 @@ Providers register **capabilities**, not tools. `dsh-tool-web` is the only owner
 
 ## Target policy
 
-Every fetch provider validates its target through the seam before any dispatch: `parseHttpUrl` accepts http(s) only without embedded credentials (`WEB_INVALID_URL`, `WEB_BLOCKED_URL`), and `isPublicIp` classifies an address literal. A provider that hands the target to a remote service, which resolves it under its own network policy, also calls `assertPublicTarget`: it refuses a non-public address literal or a `localhost` name without resolving DNS, so an obviously non-public target never leaves for that service. The local HTTP provider composes the same functions with its DNS-pinned transport.
+Every fetch provider validates its target through the seam before any dispatch: `parseHttpUrl` accepts http(s) only without embedded credentials (`WEB_INVALID_URL`, `WEB_BLOCKED_URL`), and `isPublicIp` classifies an address literal. A provider that hands the target to a remote service, which resolves it under its own network policy, also calls `assertPublicTarget`: it refuses a non-public address literal or a `localhost` name without resolving DNS, so an obviously non-public target never leaves for that service. The local HTTP provider composes the same functions with its DNS-pinned transport. Provider packages reach the three functions through the `@deepseek-ai/dsh-web/target-policy` subpath, which loads no plugin entry.
 
 ## Selection
 

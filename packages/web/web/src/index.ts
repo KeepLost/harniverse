@@ -26,7 +26,6 @@ import { WebError } from './types.ts'
 export {
   WebError,
 } from './types.ts'
-export { assertPublicTarget, isPublicIp, parseHttpUrl } from './target-policy.ts'
 export type {
   ServedWebFetchResult,
   ServedWebSearchResult,

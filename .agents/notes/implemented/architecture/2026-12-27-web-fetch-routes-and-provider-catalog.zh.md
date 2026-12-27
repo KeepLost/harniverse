@@ -18,7 +18,7 @@ Status: implemented
 2. **provider 目录携带做出选择所需的信息。** `WebProviderInfo` 新增 `descriptions`（按能力：能力自身的描述，否则用聚合层的）和 `available`（每个 provider 当前报告可用的能力，列出时经 `available()` 读取）。`dsh-tool-web` 只点名可用的 provider，每个以 `id (description)` 呈现，并说明重试规则：provider 的结果或失败原样返回，绝不通过另一个 provider 重试，模型可以换一个列表中的 provider 重试一次。不引入自动回退；替换会掩盖来源与成本。
 3. **注册时的描述从模型的视角书写。** 每个已发布的 provider 声明一行——后端做什么、花费什么、请求发往哪里——同一行同时服务 provider 选择菜单和模型的 provider 列表。
 4. **工具的承诺是 provider 中立的。** "不绕过登录、CAPTCHA、付费墙或反爬保护"改为"登录、CAPTCHA、付费墙与反爬处理取决于提供方"，`web_fetch` 与 `web_search` 的描述和指引一并修改。
-5. **一套共享的目标底线适用于远端 fetch provider。** `dsh-web` 拥有 `parseHttpUrl`、`isPublicIp` 和 `assertPublicTarget`（从 `web-fetch-http` 上提，后者保留其 DNS 固定的组合）。Firecrawl Scrape 和 DeepSeek Fetch API 在派发前校验目标：仅限 http(s)、不允许内嵌凭据、不允许非公网地址字面量或 `localhost` 主机名，不做 DNS 解析。其余由远端服务自身的网络策略负责；自托管的 `baseURL` 是运维者的边界。
+5. **一套共享的目标底线适用于远端 fetch provider。** `dsh-web` 拥有 `parseHttpUrl`、`isPublicIp` 和 `assertPublicTarget`（从 `web-fetch-http` 上提，后者保留其 DNS 固定的组合），并通过其 `target-policy` 子路径提供给各 provider 包，而不是通过只导出 Loader 所读内容的插件入口。Firecrawl Scrape 和 DeepSeek Fetch API 在派发前校验目标：仅限 http(s)、不允许内嵌凭据、不允许非公网地址字面量或 `localhost` 主机名，不做 DNS 解析。其余由远端服务自身的网络策略负责；自托管的 `baseURL` 是运维者的边界。
 6. **设置界面按能力拆分，但共享一份暂存表单。** "网页抓取"卡片与"网页搜索"卡片并列，二者读取同一个控制器和 store：抓取卡片掌管抓取默认值、直连 provider 的说明、Firecrawl 的抓取上限和 `enableFetch` 开关，以及 Fetch API 共用的 DeepSeek 凭据与接口地址，并在注册表列出所选 provider 当前不可用时说明这一点。在任一张卡片编辑都会让两张显示未保存；任一张的保存都会写入整份表单，因为厂商的设置分节是同一个 scope。
 
 本记录部分取代[已发布 Agent Profile 能力默认值](2026-08-30-agent-profile-capability-defaults.md)：其 Firecrawl 抓取 opt-in 机制（启动期注册门禁）及其给出的理由（绕过本地公网目标策略）被实时 `enableFetch` 门禁和上述推理取代；其发货默认值——`http` 为抓取默认值、Scrape 关闭——及其"不作为默认抓取 provider"的备选仍然有效。它也收窄了[Web provider 注册表与选择](2026-08-29-web-provider-registry-and-selection.md)中"目录只是元数据"的说法：目录现在按能力报告选择时的可用性判定。

@@ -13,7 +13,8 @@
  * @module @deepseek-ai/dsh-web-fetch-http/provider
  */
 
-import { isPublicIp, WebError } from '@deepseek-ai/dsh-web'
+import { isPublicIp } from '@deepseek-ai/dsh-web/target-policy'
+import { WebError } from '@deepseek-ai/dsh-web'
 import type { WebFetchBody, WebFetchProvider, WebFetchRequest, WebFetchResult } from '@deepseek-ai/dsh-web'
 import { operatorBypassed, proxyRouteFor, requestDirect as gatedDirect, requestViaProxy } from '@deepseek-ai/dsh-http-proxy'
 import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'

@@ -1,6 +1,7 @@
 /** Native Firecrawl v2 search and scrape adapters for the aggregate `ctx.web` seam. */
 
-import { assertPublicTarget, parseHttpUrl, WebError } from '@deepseek-ai/dsh-web'
+import { assertPublicTarget, parseHttpUrl } from '@deepseek-ai/dsh-web/target-policy'
+import { WebError } from '@deepseek-ai/dsh-web'
 import type {
   WebFetchProvider,
   WebFetchRequest,

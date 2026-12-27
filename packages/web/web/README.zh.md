@@ -38,7 +38,7 @@
 
 ## 目标策略
 
-每个 fetch provider 在派发前都经 seam 校验目标：`parseHttpUrl` 只接受不含内嵌凭据的 http(s)（`WEB_INVALID_URL`、`WEB_BLOCKED_URL`），`isPublicIp` 判定地址字面量。把目标交给远端服务（由其在自身网络策略下解析）的 provider 还会调用 `assertPublicTarget`：不做 DNS 解析即拒绝非公网地址字面量或 `localhost` 主机名，因此显而易见的非公网目标绝不会发往该服务。本地 HTTP provider 用同一组函数配合其 DNS 固定的传输层。
+每个 fetch provider 在派发前都经 seam 校验目标：`parseHttpUrl` 只接受不含内嵌凭据的 http(s)（`WEB_INVALID_URL`、`WEB_BLOCKED_URL`），`isPublicIp` 判定地址字面量。把目标交给远端服务（由其在自身网络策略下解析）的 provider 还会调用 `assertPublicTarget`：不做 DNS 解析即拒绝非公网地址字面量或 `localhost` 主机名，因此显而易见的非公网目标绝不会发往该服务。本地 HTTP provider 用同一组函数配合其 DNS 固定的传输层。各 provider 包通过 `@deepseek-ai/dsh-web/target-policy` 子路径取得这三个函数，该子路径不加载任何插件入口。
 
 ## 选择
 

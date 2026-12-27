@@ -18,7 +18,6 @@ export {
   TavilySearchProvider,
   TAVILY_DEFAULT_BASE_URL,
   TAVILY_PROVIDER_ID,
-  TAVILY_SEARCH_DESCRIPTION,
   mapTavilyResponse,
   mapTavilyResult,
 } from './provider.ts'

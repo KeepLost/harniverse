@@ -21,10 +21,10 @@ import {
 } from './search.ts'
 import type { DeepSeekSearchApiOptions } from './search.ts'
 
-export { DEEPSEEK_FETCH_API_DESCRIPTION, DEEPSEEK_FETCH_API_PROVIDER_ID, DeepSeekFetchApiProvider } from './fetch.ts'
+export { DEEPSEEK_FETCH_API_PROVIDER_ID, DeepSeekFetchApiProvider } from './fetch.ts'
 export type { DeepSeekFetchApiOptions } from './fetch.ts'
 export {
-  DEEPSEEK_DEFAULT_COUNT, DEEPSEEK_SEARCH_API_DESCRIPTION, DEEPSEEK_SEARCH_API_PROVIDER_ID, DEEPSEEK_WEB_API_BASE_URL,
+  DEEPSEEK_DEFAULT_COUNT, DEEPSEEK_SEARCH_API_PROVIDER_ID, DEEPSEEK_WEB_API_BASE_URL,
   DEEPSEEK_WEB_API_GUIDANCE, DeepSeekSearchApiProvider, mapSearchResponse,
 } from './search.ts'
 export type { DeepSeekSearchApiOptions } from './search.ts'

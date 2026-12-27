@@ -8,7 +8,8 @@
  * @module @deepseek-ai/dsh-web-fetch-http/policy
  */
 
-import { isPublicIp, parseHttpUrl, WebError } from '@deepseek-ai/dsh-web'
+import { isPublicIp, parseHttpUrl } from '@deepseek-ai/dsh-web/target-policy'
+import { WebError } from '@deepseek-ai/dsh-web'
 import { isIP } from 'node:net'
 
 /** The body kinds this provider decodes. */

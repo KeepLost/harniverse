@@ -3,7 +3,7 @@
  * a model request.
  * @module @deepseek-ai/dsh-web-deepseek-api/fetch
  */
-import { assertPublicTarget, parseHttpUrl } from '@deepseek-ai/dsh-web'
+import { assertPublicTarget, parseHttpUrl } from '@deepseek-ai/dsh-web/target-policy'
 import type { WebFetchProvider, WebFetchRequest, WebFetchResult } from '@deepseek-ai/dsh-web'
 import { DEEPSEEK_WEB_API_GUIDANCE } from './search.ts'
 import {
