@@ -60,4 +60,5 @@ Owner 要求这两个用量端点在不新增端点的前提下讲完整的消�
 - `packages/session-query/session-query/tests/usage.spec.ts` — turn 与 tool 行、血缘与请求参数、累计请求的规范化。
 - `packages/session-query/session-query-sqlite/tests/usage.spec.ts` — 新行族与列经索引往返、血缘与参数经存储存活、turn/tool 汇总、累计快照的计数器、桶计数与 `startTime` 过滤。
 - `packages/host/apiproxy/tests/api-proxy-usage.spec.ts` — 流的重放与追尾、游标命名、唤醒锁存、无账本拒答，以及 GET 载体的 SSE 帧、查询参数与 `Last-Event-ID`；累计 wire schema。
+- `apps/web/tests/smoke-real.e2e.ts` — 经组装后的 Host 跑一轮真实对话：账本里与计量行并列的 turn 与 tool 行、它们的汇总、累计快照，以及 `usage.read` 路径上的 GET 重放。
 - `pnpm run typecheck`、变更文件上的 oxlint，以及四个被触及的测试套件。

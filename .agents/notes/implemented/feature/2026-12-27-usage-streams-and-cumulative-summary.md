@@ -60,4 +60,5 @@ The [previous note](2026-12-23-usage-ledger-and-metered-tool-reports.md) rejecte
 - `packages/session-query/session-query/tests/usage.spec.ts` — turn and tool rows, lineage and parameters, cumulative normalization.
 - `packages/session-query/session-query-sqlite/tests/usage.spec.ts` — new families and columns round-trip through the index, lineage and parameters survive storage, turn/tool summaries, and the cumulative snapshot's counters, bucket counts, and `startTime` filter.
 - `packages/host/apiproxy/tests/api-proxy-usage.spec.ts` — the stream's replay-then-tail, cursor naming, wake latch, unavailable-ledger refusals, and the GET carrier's SSE framing, query parameters, and `Last-Event-ID`; the cumulative wire schemas.
+- `apps/web/tests/smoke-real.e2e.ts` — a real round through the assembled Host: the ledger's turn and tool rows beside the metered ones, their summaries, the cumulative snapshot, and the GET replay on the `usage.read` path.
 - `pnpm run typecheck`, oxlint over the changed files, and the four touched suites.

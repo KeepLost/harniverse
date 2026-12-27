@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-27-usage-streams-and-cumulative-summary.md
-2026-12-27-usage-streams-and-cumulative-summary.md: 46aeaac16cb3967699396639fd42ba069a562080
-2026-12-27-usage-streams-and-cumulative-summary.zh.md: 1bb5573507013bdc78d2d5c28586cb2860f29ddb
+2026-12-27-usage-streams-and-cumulative-summary.md: f5981f2d819ca50bf0fa8c8812f4c42176d77348
+2026-12-27-usage-streams-and-cumulative-summary.zh.md: 3ae9c49fc2e94447e8e6a0b82946bb5f539d15c9
