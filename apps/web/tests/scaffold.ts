@@ -722,10 +722,13 @@ export function fixtureUserPrompts(fixtureText: string): string[] {
  */
 /**
  * Realize a recorded seed fixture against one scaffold: substitute the
- * `{{sessionId}}`/`{{cwd}}` placeholders and rewrite the recorded cwd to the
- * scaffold's workspace. Idempotent, so a caller may realize early (e.g. to
- * price content exactly as the host will fold it) and still pass the result
- * through {@link seedSession}.
+ * `{{sessionId}}`/`{{cwd}}` placeholders, rewrite the recorded cwd to the
+ * scaffold's workspace, and realize the scrubbed `{{tools}}` token. Recording
+ * replaces every tool schema list with that token; the web lane pins no
+ * schemas to restore it from, and a tool list is the one header member a
+ * string cannot stand in for, so it realizes as no tools. Idempotent, so a
+ * caller may realize early (e.g. to price content exactly as the host will
+ * fold it) and still pass the result through {@link seedSession}.
  * @param scaffold - the booted scaffold whose workspace the seed targets.
  * @param fixtureText - the committed seed fixture text.
  * @param id - the session id the seed is realized for.
@@ -735,6 +738,7 @@ export function realizeSeedFixture(scaffold: WebScaffold, fixtureText: string, i
   const realized = fixtureText
     .split('{{sessionId}}').join(id)
     .split('{{cwd}}').join(scaffold.workspaceCwd)
+    .split('"tools":"{{tools}}"').join('"tools":[]')
   const fixtureCwd = (JSON.parse(realized.split('\n', 1)[0]!) as { cwd?: string }).cwd
   return fixtureCwd === undefined
     ? realized
