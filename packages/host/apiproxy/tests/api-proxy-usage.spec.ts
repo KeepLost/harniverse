@@ -14,6 +14,9 @@ import { SessionQueryError } from '@deepseek-ai/dsh-session-query'
 import type { SessionUsageReadPage, SessionUsageSummaryPage } from '@deepseek-ai/dsh-session-query'
 import { RpcId } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { createApiProxy } from '@deepseek-ai/dsh-host-apiproxy'
+import { authenticationGrantId } from '@deepseek-ai/dsh-authentication'
+import type { AuthenticationPrincipal } from '@deepseek-ai/dsh-authentication'
+import type { ApiProxy } from '@deepseek-ai/dsh-host-apiproxy/api'
 import type { RpcRequest } from '../src/api/rpc.ts'
 import type { UsageStreamFrame } from '../src/api/usage.ts'
 import { toFetchHandler } from '../src/fetch/handler.ts'
@@ -263,6 +266,51 @@ describe('usage.read stream', () => {
     const { fetch } = toFetchHandler(createApiProxy(ctx, defaults))
     const response = await fetch('http://dsh.internal/api/usage.read')
     expect(await response.text()).toContain('"usage-unavailable"')
+  })
+
+  it('answers GET /api/usage.read with the unavailable frame when the composition mounts no usage face', async () => {
+    const { fetch } = toFetchHandler({} as ApiProxy)
+    const response = await fetch('http://dsh.internal/api/usage.read')
+    expect(await response.text()).toContain('"usage-unavailable"')
+  })
+
+  it('refuses GET /api/usage.read query parameters the schemas do not admit', async () => {
+    const ctx = await baseContext()
+    const { fetch } = toFetchHandler(createApiProxy(ctx, defaults))
+    expect((await fetch('http://dsh.internal/api/usage.read?limit=abc')).status).toBe(400)
+    expect((await fetch('http://dsh.internal/api/usage.read?family=wire')).status).toBe(400)
+  })
+
+  it('names the session scope and principal of a GET stream in the read it makes', async () => {
+    const ctx = await baseContext()
+    const readUsage = vi.fn().mockImplementation(() => Promise.resolve(emptyPage))
+    ctx.provide('sessionQuery', { readUsage } as never)
+    const grant: AuthenticationPrincipal = {
+      kind: 'grant',
+      grantId: authenticationGrantId('grant-usage'),
+      grantRevision: 1,
+      capabilities: ['harniverse.observe'],
+      expiresAt: '2099-01-01T00:00:00.000Z',
+    }
+    const response = await toFetchHandler(createApiProxy(ctx, defaults), grant)
+      .fetch('http://dsh.internal/api/usage.read?sessionIds=a,,b')
+    await response.body!.cancel()
+    expect(readUsage).toHaveBeenNthCalledWith(1, { sessionIds: ['a', 'b'] }, { signal: expect.any(AbortSignal) as AbortSignal })
+  })
+
+  it('closes a GET stream at once when its request arrived already aborted', async () => {
+    const ctx = await baseContext()
+    const readUsage = vi.fn().mockImplementation(() => Promise.resolve(emptyPage))
+    ctx.provide('sessionQuery', { readUsage } as never)
+    const controller = new AbortController()
+    controller.abort()
+    const request = new Request('http://dsh.internal/api/usage.read', { signal: controller.signal })
+    const response = await toFetchHandler(createApiProxy(ctx, defaults)).fetch(request)
+    // The open-time frames go out and the stream ends: the aborted request aborts the tail before it reads.
+    const text = await response.text()
+    expect(text.startsWith(': connected\n\ndata: {"type":"server-request"')).toBe(true)
+    expect(text).toContain('"method":"connection.authenticated"')
+    expect(text).not.toContain('usage/page')
   })
 })
 

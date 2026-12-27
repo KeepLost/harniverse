@@ -464,12 +464,12 @@ function usageHistogram(db: DatabaseSync, startedAt: number, column: string, bou
     ...boundaries.map((boundary, index) => `COALESCE(SUM(CASE WHEN ${column} <= ${boundary} THEN 1 ELSE 0 END), 0) AS "b${index}"`),
   ]
   const row = db.prepare(`SELECT ${selects.join(', ')} FROM usage_rows WHERE family = 'llm' AND time >= ? AND ${column} IS NOT NULL`)
-    .get(startedAt) as unknown as { count: number | null; sum: number | null } & Record<string, number>
+    .get(startedAt) as unknown as { count: number; sum: number } & Record<`b${number}`, number>
   return {
     boundaries,
-    counts: boundaries.map((_, index) => row[`b${index}`] ?? 0),
-    count: row.count ?? 0,
-    sum: row.sum ?? 0,
+    counts: boundaries.map((_, index) => row[`b${index}`] as number),
+    count: row.count,
+    sum: row.sum,
   }
 }
 

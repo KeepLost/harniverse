@@ -619,6 +619,11 @@ describe('usage request outcomes', () => {
     expect(rows[2]).toMatchObject({ family: 'tool', ...expected })
     // A row settled before any request header names no parameters.
     expect(flat([message(1, 1, 1, { inputTokens: 1, outputTokens: 1 })])[0]).toMatchObject({ params: null })
+    // A header that names only some parameters states null for the rest.
+    expect(flat([requestHeader(0, 'p', 'm', { temperature: 0.5 }), message(1, 1, 1, { inputTokens: 1, outputTokens: 1 })])[0])
+      .toMatchObject({ params: { maxTokens: null, temperature: 0.5, stopSequences: null, reasoningEffort: null } })
+    expect(flat([requestHeader(0, 'p', 'm', { maxTokens: 4096 }), message(1, 1, 1, { inputTokens: 1, outputTokens: 1 })])[0])
+      .toMatchObject({ params: { maxTokens: 4096, temperature: null, stopSequences: null, reasoningEffort: null } })
     // The lineage rides the fold state, so a later pass stamps it too.
     const fold = createUsageFold(header(extra))
     fold.push(turnStart(1, 1))

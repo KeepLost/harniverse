@@ -455,6 +455,8 @@ function usageStreamResponse(
   let failed = false
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {
+      /* v8 ignore next 3 -- a failed pull closes the stream, so the runtime never schedules another;
+         the guard only keeps a re-entry from double-closing if that ever changes. */
       if (failed) {
         controller.close()
         return

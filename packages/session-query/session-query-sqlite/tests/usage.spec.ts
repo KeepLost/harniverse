@@ -217,12 +217,13 @@ class Log {
     return this
   }
 
-  tool(turn: number, step: number, callId: string, name: string, report?: { vendor: string; requests: number }): this {
+  /** One settled tool call; `isError` makes the result a failure. */
+  tool(turn: number, step: number, callId: string, name: string, report?: { vendor: string; requests: number }, isError = false): this {
     this.add('tool/call', { turn, step, callId: CallId(callId), name, arguments: '{}' })
     this.add('tool/result', {
       turn,
       step,
-      message: createToolResultMessage({ callId: CallId(callId), content: [{ type: 'text', text: 'done' }], isError: false }),
+      message: createToolResultMessage({ callId: CallId(callId), content: [{ type: 'text', text: 'done' }], isError }),
       ...report === undefined ? {} : { usage: report },
     }, 'append')
     return this
@@ -462,7 +463,7 @@ describe('SQLite usage ledger reads', () => {
   it('indexes turn boundaries and tool calls with the lineage the session header carries', async () => {
     const ctx = await context()
     ctx.sessions.create(SessionId('sub'), {
-      seed: new Log().turn(1).step(1, 1, 'deepseek', 'chat', T0).tool(1, 1, 'c', 'web_search').endTurn(1).events,
+      seed: new Log().turn(1).step(1, 1, 'deepseek', 'chat', T0).tool(1, 1, 'c', 'web_search').tool(1, 1, 'd', 'shell', undefined, true).endTurn(1).events,
       meta: { parentSession: SessionId('root'), origin: 'subagent', delegationDepth: 3, agentProfile: 'scout' },
     })
     const lineage = { parentSessionId: SessionId('root'), origin: 'subagent', delegationDepth: 3, agentProfile: 'scout' }
@@ -470,39 +471,50 @@ describe('SQLite usage ledger reads', () => {
     expect(turns.rows).toEqual([
       { family: 'turn', sessionId: SessionId('sub'), seq: 0, time: BASE_TIME, turn: 1, step: null, kind: 'start', finish: '', durationMs: null, ...lineage },
       {
-        family: 'turn', sessionId: SessionId('sub'), seq: 7, time: BASE_TIME + 7000, turn: 1, step: null,
-        kind: 'end', finish: 'completed', durationMs: 7000, ...lineage,
+        family: 'turn', sessionId: SessionId('sub'), seq: 9, time: BASE_TIME + 9000, turn: 1, step: null,
+        kind: 'end', finish: 'completed', durationMs: 9000, ...lineage,
       },
     ])
-    expect((await ctx.sessionQuery.readUsage({ family: 'tool' })).rows).toEqual([{
-      family: 'tool', sessionId: SessionId('sub'), seq: 6, time: BASE_TIME + 6000, turn: 1, step: 1,
-      tool: 'web_search', callId: 'c', ok: true, durationMs: 1000, ...lineage,
-    }])
+    expect((await ctx.sessionQuery.readUsage({ family: 'tool' })).rows).toEqual([
+      {
+        family: 'tool', sessionId: SessionId('sub'), seq: 6, time: BASE_TIME + 6000, turn: 1, step: 1,
+        tool: 'web_search', callId: 'c', ok: true, durationMs: 1000, ...lineage,
+      },
+      {
+        family: 'tool', sessionId: SessionId('sub'), seq: 8, time: BASE_TIME + 8000, turn: 1, step: 1,
+        tool: 'shell', callId: 'd', ok: false, durationMs: 1000, ...lineage,
+      },
+    ])
     await expect(ctx.sessionQuery.summarizeUsage({ family: 'turn', by: ['kind'] } satisfies SessionUsageSummaryRequest)).resolves.toMatchObject({
       family: 'turn',
       rows: [
-        { kind: 'end', requests: 1, firstTime: BASE_TIME + 7000, lastTime: BASE_TIME + 7000 },
+        { kind: 'end', requests: 1, firstTime: BASE_TIME + 9000, lastTime: BASE_TIME + 9000 },
         { kind: 'start', requests: 1, firstTime: BASE_TIME, lastTime: BASE_TIME },
       ],
     })
     await expect(ctx.sessionQuery.summarizeUsage({ family: 'tool', by: ['tool', 'ok'] } satisfies SessionUsageSummaryRequest)).resolves.toMatchObject({
       family: 'tool',
-      rows: [{ tool: 'web_search', ok: true, requests: 1, firstTime: BASE_TIME + 6000, lastTime: BASE_TIME + 6000 }],
+      rows: [
+        { tool: 'shell', ok: false, requests: 1, firstTime: BASE_TIME + 8000, lastTime: BASE_TIME + 8000 },
+        { tool: 'web_search', ok: true, requests: 1, firstTime: BASE_TIME + 6000, lastTime: BASE_TIME + 6000 },
+      ],
     })
   })
 
-  it('carries the request parameters a request header named onto the step row', async () => {
+  it('carries the request parameters a request header named onto the step row, stating null for the rest', async () => {
     const ctx = await context()
-    const log = new Log().request('deepseek', 'reasoner', { maxTokens: 4096, temperature: 0.7, stop: ['END'], reasoningEffort: ReasoningEffortId('high') })
-      .user('hi').turn(1).step(1, 1, 'deepseek', 'reasoner', T0).endTurn(1)
-    ctx.sessions.create(SessionId('a'), { seed: log.events })
-    expect((await ctx.sessionQuery.readUsage({ family: 'llm' })).rows).toEqual([{
-      family: 'llm', sessionId: SessionId('a'), seq: 5, time: BASE_TIME + 5000, turn: 1, step: 1, kind: 'step',
-      provider: 'deepseek', model: 'reasoner', inputTokens: 10, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0,
-      ...UNDETAILED,
-      params: { maxTokens: 4096, temperature: 0.7, stopSequences: ['END'], reasoningEffort: 'high' },
-      ...PLAIN,
-    }])
+    ctx.sessions.create(SessionId('a'), {
+      seed: new Log().request('deepseek', 'reasoner', { maxTokens: 4096, temperature: 0.7, stop: ['END'], reasoningEffort: ReasoningEffortId('high') })
+        .user('hi').turn(1).step(1, 1, 'deepseek', 'reasoner', T0).endTurn(1).events,
+    })
+    // The second session names one parameter; the row states null for the rest.
+    const second = new Log().request('deepseek', 'chat', { temperature: 0.5 }).user('hi').turn(1).step(1, 1, 'deepseek', 'chat', T0).endTurn(1)
+    for (const event of second.events) event.time += 100_000
+    ctx.sessions.create(SessionId('b'), { seed: second.events })
+    expect((await ctx.sessionQuery.readUsage({ family: 'llm' })).rows.map(row => row.family === 'llm' ? row.params : undefined)).toEqual([
+      { maxTokens: 4096, temperature: 0.7, stopSequences: ['END'], reasoningEffort: 'high' },
+      { maxTokens: null, temperature: 0.5, stopSequences: null, reasoningEffort: null },
+    ])
   })
 
   it('keeps a streaming request pending until it settles, and does not count a step that has not reached its request', async () => {
