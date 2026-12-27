@@ -67,7 +67,7 @@ export type { AgentContext, ISessions } from './contract/sessions.ts'
 export type { IWorkspaces, StartSessionOutcome, WorkspaceSearchFilters } from './contract/workspaces.ts'
 export type {
   SessionBinding, SessionListPhase, SessionListState, SessionProvideContribution,
-  SessionProvideDescriptor, SessionSearchResultItem, SessionSummary, SubagentCatalogSnapshot,
+  SessionProvideDescriptor, SessionSearchResultItem, SessionSearchScope, SessionSummary, SubagentCatalogSnapshot,
 } from './contract/session-state.ts'
 export type { SubagentAddress, JobView } from '@deepseek-ai/dsh-client-connection/client'
 export type { WorkspaceListPhase } from './contract/workspaces.ts'

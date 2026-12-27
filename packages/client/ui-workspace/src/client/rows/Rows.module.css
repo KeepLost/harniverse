@@ -70,26 +70,44 @@
   gap: 6px;
   min-width: 0;
   margin-left: 20px;
-}
-
-.searchResultWorkspace,
-.searchResultSnippet {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  color: var(--dsw-alias-label-secondary);
   font-size: 12px;
   line-height: 17px;
+  white-space: nowrap;
+}
+
+.searchResultMeta > :not(.searchResultWorkspace) {
+  flex: none;
+}
+
+.searchResultMeta time {
+  margin-left: auto;
+}
+
+.searchResultRow mark {
+  color: var(--dsw-alias-label-primary);
+  background: color-mix(in srgb, var(--dsw-alias-link) 20%, transparent);
+  font-weight: 600;
+  border-radius: 2px;
 }
 
 .searchResultWorkspace {
-  flex: none;
-  max-width: 40%;
-  color: var(--dsw-alias-label-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 .searchResultSnippet {
-  flex: 1;
-  min-width: 0;
+  margin: 2px 0 0 20px;
+  font-size: 12px;
+  line-height: 17px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: normal;
   color: var(--dsw-alias-label-secondary);
 }
 

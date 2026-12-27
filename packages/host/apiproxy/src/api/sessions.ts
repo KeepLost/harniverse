@@ -20,6 +20,7 @@ import type { HostBootId } from './host.ts'
 import type { JobView } from './jobs.ts'
 import type { QueuedInboxItem, ToolEventView } from './events.ts'
 import type { WorkspaceId } from './workspace.ts'
+import type { SESSION_SEARCH_TYPES } from './session-search.ts'
 
 declare module '@deepseek-ai/dsh-session-projection/types' {
   interface SessionProjectionMap {
@@ -345,7 +346,12 @@ export interface SessionSummary {
 /** One session-content search result; display metadata stays owned by `session.list`. */
 export interface SessionSearchItem {
   sessionId: SessionId
-  /** Plain-text excerpt around the strongest matching visible message. */
+  /** Position and epoch milliseconds of the best matching event. */
+  seq: number
+  time: number
+  type: typeof SESSION_SEARCH_TYPES.all[number]
+  surface: 'current' | 'log-only'
+  /** Plain-text excerpt around the strongest matching event. */
   snippet: string
 }
 
@@ -355,12 +361,13 @@ export interface SessionsApi {
   list(request: RpcRequest<{ cursor?: string }>): Promise<RpcResponse<{ items: SessionSummary[] }>>
 
   /**
-   * Searches the current user/assistant/steering message surface across
-   * sessions visible to `list`. Results contain at most 20 sessions and carry
+   * Searches current messages (default), logged calls, current results or their union.
+   * `archive: 'active'` excludes archived and blank rows from the list-visible set.
+   * Results contain at most 20 sessions and carry
    * no continuation cursor; `hasMore` asks the client to refine the query.
    */
   search(
-    request: RpcRequest<{ query: string }>,
+    request: RpcRequest<{ query: string; scope?: keyof typeof SESSION_SEARCH_TYPES; archive?: 'active' }>,
     signal: AbortSignal,
   ): Promise<RpcResponse<{ items: SessionSearchItem[]; hasMore: boolean }>>
 

@@ -57,17 +57,13 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 const NS = 'workspace'
 
 /**
- * Required services (cordis fiber inject). The target slots are declared by
- * the ui-sidebar / ui-conversation applies, whose activation order relative
- * to this one is NOT constrained: dsh.client.inject edges are informational
- * (loading/prefetch metadata, never apply sequencing) and neither owner
- * provides a waitable service. apply therefore depends on each slot
- * declaration through `slots.inject()` instead of assuming order. The typed
+ * The conversation service supplies the display mask for search snippets.
+ * Slot declarations have independent lifetimes and use `slots.inject()`. The typed
  * workspaceFileWrite Remote namespace is mounted by the client api-remotes
  * assembly in every web composition; the create and rename verbs ride it
  * under `harniverse.operate`.
  */
-export const inject = ['slots', 'sessions', 'workspaces', 'locale', 'layout', 'connection', 'remote.workspaceFileWrite']
+export const inject = ['slots', 'sessions', 'workspaces', 'locale', 'layout', 'connection', 'conversation', 'remote.workspaceFileWrite']
 
 /** A writable snapshot source: the rename request's channel to the tree. */
 type RenameRequestSource = ReturnType<typeof createSnapshotStore<WorkbenchRenameRequest | null>>
@@ -245,9 +241,9 @@ function* machineSurfaces(
     if (connection.target.getSnapshot() !== target) throw new Error('workspace view belongs to a retired machine')
   }
 
-  const searchSessions: WorkspaceBrowserInjected['searchSessions'] = async (query, signal) => {
+  const searchSessions: WorkspaceBrowserInjected['searchSessions'] = async (query, signal, scope) => {
     current()
-    const result = await ctx.sessions.search(query, signal)
+    const result = await ctx.sessions.search(query, signal, scope)
     current()
     if (!result.ok) throw new Error(result.error.message)
     return result.value
@@ -304,7 +300,7 @@ function* machineSurfaces(
       await ctx.workspaces.insertSessionBefore(workspaceId, sessionId, beforeSessionId)
     },
     createWorkspace: (input) => { current(); return ctx.workspaces.create(input) },
-    hooks: { directoryFlow: browserFlowSource },
+    hooks: { directoryFlow: browserFlowSource, textMask: ctx.conversation.sentUserText.mask },
   })
   const pickerInjected = (): WorkspacePickerInjected => ({
     createWorkspace: (input) => { current(); return ctx.workspaces.create(input) },

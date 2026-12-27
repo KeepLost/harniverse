@@ -16,7 +16,7 @@ import {
   IconProjectAddOutline16, IconSearchOutline16, IconTrashOutline16, Menu, Modal, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {
-  SessionId, SessionListState, SessionSearchResultItem, WorkspaceId, WorkspaceView,
+  SessionId, SessionListState, SessionSearchResultItem, SessionSearchScope, WorkspaceId, WorkspaceView,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import type { SessionReadingFace, WorkspaceBrowserProps } from './contract/slots.ts'
 import type { SessionNode, SessionOrderBy } from './tree.ts'
@@ -720,6 +720,7 @@ const ARCHIVE_ACTIVITY_FAMILY_LABEL_KEYS = {
 } as const
 
 interface RemoteSearchState {
+  scope: SessionSearchScope
   query: string
   status: 'idle' | 'loading' | 'ready' | 'error'
   items: readonly SessionSearchResultItem[]
@@ -733,21 +734,25 @@ function SearchResults({
   workspaces,
   archivedSessionIds,
   query,
+  scope,
+  useTextMask,
   remote,
   resultLimit,
   reading,
   t,
-}: Pick<SessionTreeProps, 'useSessions' | 'open' | 't' | 'reading'> & {
+}: Pick<SessionTreeProps, 'useSessions' | 'open' | 't' | 'reading'> & Pick<WorkspaceBrowserProps, 'useTextMask'> & {
   workspaces: readonly WorkspaceView[]
   archivedSessionIds: readonly SessionNode['id'][]
   query: string
+  scope: SessionSearchScope
   remote: RemoteSearchState
   resultLimit: number
 }) {
   const list = useSessions(s => s)
-  const currentRemote = remote.query === query
+  const mask = useTextMask(value => value)
+  const currentRemote = remote.query === query && remote.scope === scope
     ? remote
-    : { query, status: 'loading' as const, items: [], hasMore: false }
+    : { query, scope, status: 'loading' as const, items: [], hasMore: false }
   const results = useMemo(
     () => deriveSearchResults(list, workspaces, query, archivedSessionIds, currentRemote, resultLimit, reading?.unread),
     [list, workspaces, query, archivedSessionIds, currentRemote, resultLimit, reading],
@@ -763,6 +768,8 @@ function SearchResults({
             <SearchResultItem
               key={result.id}
               result={result}
+              query={query}
+              mask={mask}
               currentId={list.current}
               onOpen={open}
               t={t}
@@ -774,10 +781,10 @@ function SearchResults({
         )}
         {failed && (
           <div className={css.searchWarning} role="status">
-            {t('search.unavailable')}
+            {t(scope === 'calls' || scope === 'results' ? 'search.toolUnavailable' : 'search.unavailable')}
           </div>
         )}
-        {!pending && results.items.length === 0 && (
+        {!pending && !failed && results.items.length === 0 && (
           <div className={css.empty}>{t('search.noMatches')}</div>
         )}
         {results.hasMore && (
@@ -844,6 +851,7 @@ function WorkspaceBrowserBody({
   createWorkspace,
   searchSessions,
   searchResultLimit,
+  useTextMask,
   useDirectoryFlow,
   renderSlot,
   t,
@@ -901,8 +909,10 @@ function WorkspaceBrowserBody({
   // does not silently drop an in-progress filter.
   const [query, setQuery] = useState('')
   const [searchExpanded, setSearchExpanded] = useState(false)
+  const [scope, setScope] = useState<SessionSearchScope>('messages')
   const normalizedQuery = sanitizeSearchQuery(query).trim()
   const [remoteSearch, setRemoteSearch] = useState<RemoteSearchState>({
+    scope,
     query: '',
     status: 'idle',
     items: [],
@@ -944,6 +954,7 @@ function WorkspaceBrowserBody({
       if (!(event.target instanceof Node) || searchRoot.current?.contains(event.target) === true) return
       searchInput.current?.blur()
       if (normalizedQuery !== '') return
+      setScope('messages')
       setSearchExpanded(false)
     }
     document.addEventListener('click', onClick)
@@ -951,22 +962,24 @@ function WorkspaceBrowserBody({
   }, [normalizedQuery, wide, searchExpanded])
 
   useEffect(() => {
-    if (normalizedQuery === '') {
-      setRemoteSearch({ query: '', status: 'idle', items: [], hasMore: false })
+    if (normalizedQuery === '' || !wide) {
+      setRemoteSearch({ query: '', scope, status: 'idle', items: [], hasMore: false })
       return
     }
     const controller = new AbortController()
     setRemoteSearch({
       query: normalizedQuery,
+      scope,
       status: 'loading',
       items: [],
       hasMore: false,
     })
     const timer = window.setTimeout(() => {
-      searchSessions(normalizedQuery, controller.signal).then((result) => {
+      searchSessions(normalizedQuery, controller.signal, scope).then((result) => {
         if (controller.signal.aborted) return
         setRemoteSearch({
           query: normalizedQuery,
+          scope,
           status: 'ready',
           items: result.items,
           hasMore: result.hasMore,
@@ -975,6 +988,7 @@ function WorkspaceBrowserBody({
         if (controller.signal.aborted) return
         setRemoteSearch({
           query: normalizedQuery,
+          scope,
           status: 'error',
           items: [],
           hasMore: false,
@@ -985,7 +999,7 @@ function WorkspaceBrowserBody({
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [normalizedQuery, searchSessions])
+  }, [normalizedQuery, scope, wide, searchSessions])
 
   // Rename dialog (browser-owned so it outlives row unmounts during collapse).
   const [renameTarget, setRenameTarget] = useState<{ workspaceId: WorkspaceId; currentTitle: string } | null>(null)
@@ -1200,9 +1214,23 @@ function WorkspaceBrowserBody({
                 onKeyDown={(e) => {
                   if (e.key !== 'Escape') return
                   setQuery('')
+                  setScope('messages')
                   setSearchExpanded(false)
                 }}
               />
+              {searchExpanded && (
+                <select
+                  className={css.searchScope}
+                  aria-label={t('search.scope')}
+                  value={scope}
+                  onClick={(event) => { event.stopPropagation() }}
+                  onChange={(event) => { setScope(event.target.value as SessionSearchScope) }}
+                >
+                  {(['messages', 'calls', 'results', 'all'] as const).map(value => (
+                    <option key={value} value={value}>{t(`search.scope.${value}`)}</option>
+                  ))}
+                </select>
+              )}
               {searchExpanded && (
                 <button
                   type="button"
@@ -1211,6 +1239,7 @@ function WorkspaceBrowserBody({
                   onClick={(e) => {
                     e.stopPropagation()
                     setQuery('')
+                    setScope('messages')
                     setSearchExpanded(false)
                   }}
                 >
@@ -1324,6 +1353,9 @@ function WorkspaceBrowserBody({
       {/* Always-mounted seat keeps the region's flex slot while the list
           itself is wide-only. */}
       <div className={css.listArea}>
+        {wide && searchExpanded && (scope === 'calls' || scope === 'all') && (
+          <div className={css.searchStatus}>{t('search.callsHint')}</div>
+        )}
         {wide && !archiveMode && !batchArchiveMode && sessionArchiveError !== null && (
           <div className={css.renameError} role="alert">{sessionArchiveError}</div>
         )}
@@ -1355,6 +1387,8 @@ function WorkspaceBrowserBody({
                   workspaces={workspaces}
                   archivedSessionIds={archivedSessionIds}
                   query={normalizedQuery}
+                  scope={scope}
+                  useTextMask={useTextMask}
                   remote={remoteSearch}
                   resultLimit={searchResultLimit}
                   reading={readingFace}

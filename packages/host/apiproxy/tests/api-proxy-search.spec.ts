@@ -1,5 +1,5 @@
 /**
- * Host session.search projection: list-equivalent visibility, fixed message
+ * Host session.search projection: list-equivalent visibility, scoped event
  * filters and result bound, cancellation mapping, and unavailable/failure
  * behavior.
  */
@@ -68,6 +68,54 @@ async function baseContext(): Promise<Context> {
 }
 
 describe('session.search', () => {
+  it.each([
+    ['messages', ['user/message', 'assistant/message'], ['current'], ['message']],
+    ['calls', ['tool/call'], ['log-only'], ['call']],
+    ['results', ['tool/result'], ['current'], ['result']],
+    ['all', ['user/message', 'assistant/message', 'tool/call', 'tool/result'], ['current', 'log-only'], ['call', 'result', 'message']],
+  ] as const)('ranks %s once and rechecks each event type and placement', async (scope, types, surfaces, ids) => {
+    const ctx = await baseContext()
+    const items = [hit('call'), hit('result'), hit('message')]
+    Object.assign(items[0]!.bestMatch, { type: 'tool/call', surface: 'log-only' })
+    Object.assign(items[1]!.bestMatch, { type: 'tool/result' })
+    for (const item of items) ctx.sessions.create(item.header.id, { meta: item.header })
+    const searchSessions = vi.fn(async () => ({ items: [
+      { ...items[0]!, bestMatch: { ...items[0]!.bestMatch, surface: 'current', snippet: 'wrong' } },
+      { ...items[1]!, bestMatch: { ...items[1]!.bestMatch, surface: 'log-only', snippet: 'wrong' } },
+      ...items,
+    ] }))
+    ctx.provide('sessionQuery', { searchSessions } as never)
+    const response = await createApiProxy(ctx, defaults).sessions.search({
+      rpcId: RpcId('scope'), payload: { query: 'match', scope },
+    }, new AbortController().signal)
+    expect(response.result).toEqual({ ok: true, value: {
+      items: items.filter(item => (ids as readonly string[]).includes(item.header.id)).map(item => item.bestMatch),
+      hasMore: false,
+    } })
+    expect(searchSessions).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ eventFilters: [
+      { kind: 'type', values: types }, { kind: 'surface', values: surfaces },
+    ] }), expect.anything())
+  })
+
+  it('counts only active, nonblank sessions before the page boundary and lookahead', async () => {
+    const ctx = await baseContext()
+    const archived = Array.from({ length: 20 }, (_, i) => hit(`archived-${i}`))
+    const active = hit('active')
+    ctx.provide('workspaceRegistry', { archivedSessionIds: archived.map(item => item.header.id) } as never)
+    ctx.provide('sessionPersistence', {
+      list: async () => [...archived, active].map(item => item.header), locate: () => undefined,
+    } as never)
+    ctx.sessions.create(sid('blank'), { meta: header('blank') })
+    ctx.provide('sessionQuery', { searchSessions: vi.fn()
+      .mockResolvedValueOnce({ items: archived, nextCursor: 'more' })
+      .mockResolvedValueOnce({ items: [hit('blank'), active] }),
+    } as never)
+    const response = await createApiProxy(ctx, defaults).sessions.search({
+      rpcId: RpcId('active'), payload: { query: 'match', archive: 'active' },
+    }, new AbortController().signal)
+    expect(response.result).toEqual({ ok: true, value: { items: [active.bestMatch], hasMore: false } })
+  })
+
   it('searches only list-visible ids and current conversation-message events', async () => {
     const ctx = await baseContext()
     const live = ctx.sessions.create(sid('live'), { meta: header('live', '/live') })
@@ -124,7 +172,7 @@ describe('session.search', () => {
     expect(response.result).toEqual({
       ok: true,
       value: {
-        items: [{ sessionId: 'cold', snippet: 'the matching answer' }],
+        items: [{ sessionId: 'cold', type: 'assistant/message', seq: 4, time: 200, surface: 'current', snippet: 'the matching answer' }],
         hasMore: false,
       },
     })
@@ -195,7 +243,7 @@ describe('session.search', () => {
     expect(response.result).toEqual({
       ok: true,
       value: {
-        items: [{ sessionId: 'visible', snippet: 'allowed snippet' }],
+        items: [{ ...hit('visible', 3).bestMatch, snippet: 'allowed snippet' }],
         hasMore: false,
       },
     })
@@ -374,9 +422,9 @@ describe('session.search', () => {
       ok: true,
       value: {
         items: [
-          { sessionId: 'fresh-first', snippet: 'match 2' },
-          { sessionId: 'shared', snippet: 'match 1' },
-          { sessionId: 'fresh-last', snippet: 'match 3' },
+          hit('fresh-first', 2).bestMatch,
+          hit('shared', 1).bestMatch,
+          hit('fresh-last', 3).bestMatch,
         ],
         hasMore: false,
       },
@@ -612,7 +660,7 @@ describe('session.search', () => {
     expect(response.result).toEqual({
       ok: true,
       value: {
-        items: [{ sessionId: 'visible', snippet: expected }],
+        items: [{ ...hit('visible').bestMatch, snippet: expected }],
         hasMore: false,
       },
     })
@@ -742,7 +790,7 @@ describe('session.search', () => {
     expect(response.result).toEqual({
       ok: true,
       value: {
-        items: [{ sessionId: 'cold-32750', snippet: 'match 0' }],
+        items: [hit('cold-32750').bestMatch],
         hasMore: false,
       },
     })

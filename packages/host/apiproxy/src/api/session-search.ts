@@ -1,3 +1,11 @@
+/** Event kinds admitted by each sidebar scope, in provider filter order. */
+export const SESSION_SEARCH_TYPES = {
+  messages: ['user/message', 'assistant/message'],
+  calls: ['tool/call'],
+  results: ['tool/result'],
+  all: ['user/message', 'assistant/message', 'tool/call', 'tool/result'],
+} as const
+
 /** Maximum number of sessions returned by one sidebar search. */
 export const SESSION_SEARCH_RESULT_LIMIT = 20
 

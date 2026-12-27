@@ -20,6 +20,7 @@ import type { AttachmentIdType, ImageAttachmentLimits, ImageAttachmentRef } from
 import type { WorkspaceId } from './workspace.ts'
 import {
   SESSION_SEARCH_RESULT_LIMIT,
+  SESSION_SEARCH_TYPES,
   SESSION_SEARCH_SNIPPET_MAX_CODE_POINTS,
   truncateUnicodeCodePoints,
 } from './session-search.ts'
@@ -78,6 +79,8 @@ const SESSION_SEARCH_QUERY_MAX_CHARS = 500
 
 /** session.search request payload. */
 export const sessionSearchRequestSchema = z.object({
+  scope: z.enum(['messages', 'calls', 'results', 'all']).optional(),
+  archive: z.literal('active').optional(),
   query: z.string().trim().min(1).max(SESSION_SEARCH_QUERY_MAX_CHARS)
     .refine(query => !query.includes('\0'), { message: 'search query must not contain NUL' }),
 }) satisfies z.ZodType<Wire<RequestPayload<'session.search'>>>
@@ -85,6 +88,10 @@ export const sessionSearchRequestSchema = z.object({
 /** One session.search result. */
 export const sessionSearchItemSchema = z.object({
   sessionId: sessionIdSchema,
+  seq: z.number().int().nonnegative(),
+  time: z.number(),
+  type: z.enum(SESSION_SEARCH_TYPES.all),
+  surface: z.enum(['current', 'log-only']),
   snippet: z.string().refine(
     snippet => truncateUnicodeCodePoints(
       snippet,

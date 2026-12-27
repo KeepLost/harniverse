@@ -23,6 +23,7 @@ beforeEach(() => { localStorage.clear(); createWorkspaceViewStore().create().act
 const t: WorkspaceBrowserProps['t'] = makeTranslate(zh, commonZh)
 
 const sid = (id: string) => id as SessionId
+const message = { type: 'assistant/message', seq: 7, time: 123, surface: 'current' } as const
 const wid = (id: string) => id as WorkspaceId
 const summary = (id: string, updatedAt: number, overrides: Partial<SessionSummary> = {}): SessionSummary => ({
   id: sid(id), displayTitle: id, running: false, blank: false, updatedAt, ...overrides,
@@ -78,6 +79,7 @@ function mount(overrides: Partial<WorkspaceBrowserProps> = {}) {
     open: vi.fn(),
     searchSessions: vi.fn(async () => ({ items: [], hasMore: false })),
     searchResultLimit: 20,
+    useTextMask: hook((text: string) => text.replaceAll('secret', '***')),
     renameSession: vi.fn(async () => {}),
     forkSession: vi.fn(),
     renameWorkspace: vi.fn(async () => {}),
@@ -839,7 +841,7 @@ describe('WorkspaceBrowser', () => {
       const input = screen.getByPlaceholderText<HTMLInputElement>('搜索会话…')
       fireEvent.change(input, { target: { value: 'needle' } })
       const resultTree = screen.getByRole('tree', { name: '搜索结果' })
-      expect(screen.getByText('Needle row')).toBeTruthy()
+      expect(screen.getByRole('treeitem').textContent).toContain('Needle row')
       expect(screen.queryByText('Other row')).toBeNull()
       const status = screen.getByRole('status')
       expect(status.textContent).toBe('正在搜索会话历史…')
@@ -880,12 +882,53 @@ describe('WorkspaceBrowser', () => {
     expect(input.value).toBe('kept')
   })
 
+  it('switches scope without retyping, drops stale hits, and masks tool snippets before highlighting', async () => {
+    vi.useFakeTimers()
+    try {
+      const searchSessions = vi.fn<WorkspaceBrowserProps['searchSessions']>()
+        .mockResolvedValueOnce({ items: [{ ...message, sessionId: sid('other'), snippet: 'old excerpt' }], hasMore: false })
+        .mockRejectedValueOnce(new Error('index unavailable'))
+        .mockResolvedValue({ items: [{ ...message, sessionId: sid('other'), type: 'tool/result', snippet: 'secret a+b' }], hasMore: false })
+      mount({ useSessions: hook(sessionState([summary('id-A+B', 2, { displayTitle: 'Local' }), summary('other', 1)])), searchSessions })
+      fireEvent.click(screen.getByRole('button', { name: '搜索会话' }))
+      const scope = screen.getByRole<HTMLSelectElement>('combobox', { name: '搜索范围' })
+      fireEvent.click(scope)
+      expect(scope.value).toBe('messages')
+      fireEvent.change(screen.getByPlaceholderText('搜索会话…'), { target: { value: 'A+B' } })
+      expect(screen.getByText('Local')).toBeTruthy()
+      expect(screen.getByText('A+B').tagName).toBe('MARK')
+      await act(async () => { await vi.advanceTimersByTimeAsync(250) })
+      expect(screen.getByText('old excerpt')).toBeTruthy()
+      fireEvent.change(scope, { target: { value: 'calls' } })
+      expect(searchSessions.mock.calls[0]![1].aborted).toBe(true)
+      expect(screen.queryByText('old excerpt')).toBeNull()
+      expect(screen.queryByText('Local')).toBeNull()
+      await act(async () => { await vi.advanceTimersByTimeAsync(250) })
+      expect(screen.getByText('工具搜索暂不可用，请稍后重试。')).toBeTruthy()
+      expect(screen.queryByText('无匹配会话')).toBeNull()
+      fireEvent.change(scope, { target: { value: 'results' } })
+      await act(async () => { await vi.advanceTimersByTimeAsync(250) })
+      expect(screen.getByRole('treeitem').textContent).toContain('*** a+b')
+      expect(screen.getByText('a+b').tagName).toBe('MARK')
+      expect(screen.getByRole('treeitem').textContent).toContain('工具结果')
+      fireEvent.change(scope, { target: { value: 'all' } })
+      await act(async () => { await vi.advanceTimersByTimeAsync(250) })
+      expect(screen.getAllByRole('treeitem')).toHaveLength(2)
+      expect(searchSessions.mock.calls.map(call => call[2])).toEqual(['messages', 'calls', 'results', 'all'])
+      fireEvent.click(screen.getByRole('button', { name: '清除搜索' }))
+      fireEvent.click(screen.getByRole('button', { name: '搜索会话' }))
+      expect(screen.getByRole<HTMLSelectElement>('combobox').value).toBe('messages')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('adds Host content hits with context, shows the result bound, and opens without clearing the query', async () => {
     vi.useFakeTimers()
     try {
       const open = vi.fn()
       const searchSessions = vi.fn(async () => ({
-        items: [{ sessionId: sid('body-hit'), snippet: '…the waterfall token appears here…' }],
+        items: [{ ...message, sessionId: sid('body-hit'), snippet: '…the waterfall token appears here…' }],
         hasMore: true,
       }))
       mount({
@@ -905,10 +948,12 @@ describe('WorkspaceBrowser', () => {
 
       await act(async () => { await vi.advanceTimersByTimeAsync(250) })
 
-      expect(searchSessions).toHaveBeenCalledWith('waterfall token', expect.any(AbortSignal))
+      expect(searchSessions).toHaveBeenCalledWith('waterfall token', expect.any(AbortSignal), 'messages')
       expect(screen.getByText('Research notes')).toBeTruthy()
       expect(screen.getByText('Research Workspace')).toBeTruthy()
-      expect(screen.getByText('…the waterfall token appears here…')).toBeTruthy()
+      expect(screen.getByRole('treeitem').textContent).toContain('…the waterfall token appears here…')
+      expect(screen.getByText('waterfall').tagName).toBe('MARK')
+      expect(screen.getByText('token').tagName).toBe('MARK')
       expect(screen.getByText('仅显示前 20 条结果，请缩小搜索范围。')).toBeTruthy()
       fireEvent.click(screen.getByRole('treeitem'))
       expect(open).toHaveBeenCalledWith(sid('body-hit'))
@@ -937,7 +982,7 @@ describe('WorkspaceBrowser', () => {
       expect(input.value).not.toContain('\0')
       await act(async () => { await vi.advanceTimersByTimeAsync(250) })
       expect(searchSessions).toHaveBeenCalledOnce()
-      expect(searchSessions).toHaveBeenCalledWith(expected, expect.any(AbortSignal))
+      expect(searchSessions).toHaveBeenCalledWith(expected, expect.any(AbortSignal), 'messages')
     } finally {
       vi.useRealTimers()
     }
@@ -957,10 +1002,10 @@ describe('WorkspaceBrowser', () => {
       fireEvent.change(screen.getByPlaceholderText('搜索会话…'), {
         target: { value: 'needle' },
       })
-      expect(screen.getByText('Needle title')).toBeTruthy()
+      expect(screen.getByRole('treeitem').textContent).toContain('Needle title')
       await act(async () => { await vi.advanceTimersByTimeAsync(250) })
-      expect(screen.getByText('Needle title')).toBeTruthy()
-      expect(screen.getByText('内容搜索暂不可用，仅显示名称匹配。')).toBeTruthy()
+      expect(screen.getByRole('treeitem').textContent).toContain('Needle title')
+      expect(screen.getByText('内容搜索暂不可用，仅显示名称和 ID 匹配。')).toBeTruthy()
       expect(screen.queryByText('无匹配会话')).toBeNull()
     } finally {
       vi.useRealTimers()
@@ -971,17 +1016,17 @@ describe('WorkspaceBrowser', () => {
     vi.useFakeTimers()
     try {
       let resolveFirst!: (value: {
-        items: { sessionId: SessionId; snippet: string }[]
+        items: (typeof message & { sessionId: SessionId; snippet: string })[]
         hasMore: boolean
       }) => void
       const first = new Promise<{
-        items: { sessionId: SessionId; snippet: string }[]
+        items: (typeof message & { sessionId: SessionId; snippet: string })[]
         hasMore: boolean
       }>((resolve) => { resolveFirst = resolve })
       const searchSessions = vi.fn((query: string, _signal: AbortSignal) => query === 'first'
         ? first
         : Promise.resolve({
-          items: [{ sessionId: sid('second-hit'), snippet: 'second excerpt' }],
+          items: [{ ...message, sessionId: sid('second-hit'), snippet: 'second excerpt' }],
           hasMore: false,
         }))
       mount({
@@ -1004,7 +1049,7 @@ describe('WorkspaceBrowser', () => {
 
       await act(async () => {
         resolveFirst({
-          items: [{ sessionId: sid('first-hit'), snippet: 'stale excerpt' }],
+          items: [{ ...message, sessionId: sid('first-hit'), snippet: 'stale excerpt' }],
           hasMore: false,
         })
         await Promise.resolve()
@@ -1034,7 +1079,7 @@ describe('WorkspaceBrowser', () => {
         rejectFirst(new Error('stale failure'))
         await Promise.resolve()
       })
-      expect(screen.queryByText('内容搜索暂不可用，仅显示名称匹配。')).toBeNull()
+      expect(screen.queryByText('内容搜索暂不可用，仅显示名称和 ID 匹配。')).toBeNull()
     } finally {
       vi.useRealTimers()
     }
@@ -1506,7 +1551,7 @@ describe('WorkspaceBrowser', () => {
       useWorkspaces: hook(workspaceState([workspace('alpha', ['needle-a'])])),
     })
     fireEvent.change(screen.getByPlaceholderText('搜索会话…'), { target: { value: 'needle' } })
-    const row = screen.getByText('Needle A').closest('[role="treeitem"]') as HTMLElement
+    const row = screen.getByRole('treeitem', { name: /Needle A/ })
     expect(row.hasAttribute('draggable')).toBe(false)
   })
 })

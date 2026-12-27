@@ -16,7 +16,7 @@ import type { SessionListEntry, TitledSessionSummary } from './lineage.ts'
 import { flattenLineage } from './lineage.ts'
 import type { PendingInteractionStatus } from '../contract/pending.ts'
 import type {
-  SessionListPhase, SessionSearchResultItem, SubagentCatalogSnapshot,
+  SessionListPhase, SessionSearchResultItem, SessionSearchScope, SubagentCatalogSnapshot,
 } from '../contract/session-state.ts'
 // Type-only merge edge: the title domain's client-namespace outlet declares
 // the 'title' projection key this manager projects into list rows (and any
@@ -512,18 +512,20 @@ export class SessionManager {
   }
 
   /**
-   * Search visible session message content without adding transient query
+   * Search active sessions without adding transient query
    * state to the list snapshot.
-   * @param query - non-blank literal phrase.
+   * @param query - non-blank search text.
    * @param signal - cancellation for superseded UI queries.
+   * @param scope - event selection; defaults to current messages.
    * @returns the Host result or a folded transport error.
    */
   async search(
     query: string,
     signal: AbortSignal,
+    scope: SessionSearchScope = 'messages',
   ): Promise<RpcResult<{ items: SessionSearchResultItem[]; hasMore: boolean }>> {
     try {
-      return (await this.api.sessions.search({ query }, signal)).result
+      return (await this.api.sessions.search({ query, scope, archive: 'active' }, signal)).result
     } catch (error: unknown) {
       return transportError(error)
     }

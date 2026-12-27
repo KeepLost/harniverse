@@ -72,6 +72,19 @@ describe('workspace browser rows', () => {
     expect(screen.getByText('Flat Session').previousElementSibling?.querySelector('[data-state="ongoing"]')).toBeTruthy()
   })
 
+  it('keeps a late literal hit near the start of a long tool excerpt without cutting a surrogate pair', () => {
+    const result: SearchResultNode = {
+      id: sid('result'), title: 'Tools', workspace: 'workspace', running: false,
+      runningSubagentCount: 0, unread: false, unreadFailed: false,
+      match: { sessionId: sid('result'), seq: 8, time: 123, type: 'tool/result', surface: 'current',
+        snippet: `${'😀'.repeat(90)} ERROR_CODE detail` },
+    }
+    render(<SearchResultItem result={result} query="error_code" mask={String} currentId={undefined} onOpen={vi.fn()} t={t} />)
+    const excerpt = screen.getByText('ERROR_CODE').parentElement!
+    expect(excerpt.textContent).toMatch(/^…😀{0,16} ERROR_CODE detail$/u)
+    expect(excerpt.title).toBe(result.match!.snippet)
+  })
+
   it('renders a selected content-search row and opens only its session', () => {
     const onOpen = vi.fn()
     const result: SearchResultNode = {
@@ -81,13 +94,16 @@ describe('workspace browser rows', () => {
       running: true,
       runningSubagentCount: 0,
       unread: false, unreadFailed: false,
-      snippet: 'matching message excerpt',
+      match: { sessionId: sid('result'), seq: 42, time: 123, type: 'tool/call', surface: 'log-only', snippet: 'matching message excerpt' },
     }
-    render(<SearchResultItem result={result} currentId={result.id} onOpen={onOpen} t={t} />)
+    render(<SearchResultItem result={result} query="match" mask={String} currentId={result.id} onOpen={onOpen} t={t} />)
     const row = screen.getByRole('treeitem')
     expect(row.getAttribute('aria-selected')).toBe('true')
     expect(screen.getByText('Workspace context')).toBeTruthy()
-    expect(screen.getByText('matching message excerpt')).toBeTruthy()
+    expect(row.textContent).toContain('matching message excerpt')
+    expect(row.querySelector('mark')?.textContent).toBe('match')
+    expect(row.querySelector('time')?.dateTime).toBe(new Date(123).toISOString())
+    expect(screen.getByText('工具调用')).toBeTruthy()
     expect(row.querySelector('[data-state="ongoing"]')).toBeTruthy()
     expect(screen.getByText('进行中')).toBeTruthy()
     expect(row.hasAttribute('draggable')).toBe(false)
@@ -104,7 +120,7 @@ describe('workspace browser rows', () => {
       id: sid(pendingInteraction), title: 'Needs input', workspace: 'Project',
       pendingInteraction, running: true, runningSubagentCount: 0, unread: false, unreadFailed: false,
     }
-    render(<SearchResultItem result={result} currentId={undefined} onOpen={vi.fn()} t={t} />)
+    render(<SearchResultItem result={result} query="input" mask={String} currentId={undefined} onOpen={vi.fn()} t={t} />)
     const row = screen.getByRole('treeitem')
     expect(row.querySelector('[data-state="warning"]')).toBeTruthy()
     expect(row.querySelector('[data-state="ongoing"]')).toBeNull()
@@ -250,6 +266,7 @@ describe('workspace browser rows', () => {
 
   it('shows the unread dot and label on a search result row, and nothing on an idle one', () => {
     const view = render(<SearchResultItem
+      query="result" mask={String}
       result={{
         id: sid('result'), title: 'Done', workspace: 'Workspace', running: false,
         runningSubagentCount: 0, unread: true, unreadFailed: false,
@@ -259,6 +276,7 @@ describe('workspace browser rows', () => {
     expect(screen.getByRole('treeitem').querySelector('[data-state="done"]')).not.toBeNull()
     expect(screen.getByText('未读')).toBeTruthy()
     view.rerender(<SearchResultItem
+      query="result" mask={String}
       result={{
         id: sid('result'), title: 'Done', workspace: 'Workspace', running: false,
         runningSubagentCount: 0, unread: false, unreadFailed: false,

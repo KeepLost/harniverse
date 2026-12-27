@@ -14,6 +14,7 @@ import {
   IconPlusOutline16, IconTrashOutline16, IconTriangleRightFill14, Menu, StateDot,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { SentTextMask } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { WorkspaceBrowserProps } from '../contract/slots.ts'
 import type { GroupNode, SearchResultNode, SessionNode } from '../tree.ts'
 import { relativeTime } from '../tree.ts'
@@ -311,23 +312,54 @@ function SessionHoverContent({ node, now, t }: { node: SessionNode; now: number;
   )
 }
 
+/** Highlight only literal query words in the displayed text, preserving the original spelling. */
+function literalPattern(query: string): RegExp {
+  const words = query.split(/\s+/).sort((a, b) => b.length - a.length)
+  const alternatives = words.map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
+  return new RegExp(`(${alternatives})`, 'iu')
+}
+
+/** Keep late hits visible within the sidebar's three-line clamp. */
+function excerptStart(text: string, pattern: RegExp): string {
+  const index = text.search(pattern)
+  if (index < 0) return text
+  const before = Array.from(text.slice(0, index))
+  if (before.length <= 32) return text
+  return `…${before.slice(-16).join('')}${text.slice(index)}`
+}
+
+function highlight(text: string, pattern: RegExp) {
+  return text.split(pattern).map((part, index) => {
+    if (index % 2 === 0) return part
+    return <mark key={index}>{part}</mark>
+  })
+}
+
 /**
  * One flat search result: title, Workspace context, and optional content
  * excerpt. Search navigation opens the session only; it does not address an
  * event inside the conversation.
  * @param props.result - merged local/content search row.
+ * @param props.query - trimmed non-blank search text.
+ * @param props.mask - current display mask for indexed text.
  * @param props.currentId - selected session id.
  * @param props.onOpen - open the selected session.
  * @param props.t - Workspace-browser translation seat.
  * @returns the result button.
  */
-export function SearchResultItem({ result, currentId, onOpen, t }: {
+export function SearchResultItem({ result, query, mask, currentId, onOpen, t }: {
   result: SearchResultNode
+  query: string
+  mask: SentTextMask
   currentId: string | undefined
   onOpen: (id: SearchResultNode['id']) => void
   t: RowTranslate
 }) {
   const selected = result.id === currentId
+  const match = result.match
+  const pattern = literalPattern(query)
+  const snippet = match && mask(match.snippet)
+  const showId = result.id !== result.title && result.id.toLowerCase().includes(query.toLowerCase())
   const statuses = sessionStatuses(result, t)
   const primaryStatus = statuses[0]
   return (
@@ -344,14 +376,23 @@ export function SearchResultItem({ result, currentId, onOpen, t }: {
             <SessionStatusDots statuses={statuses} />
           )}
         </span>
-        <span className={css.searchResultTitle}>{result.title}</span>
+        <span className={css.searchResultTitle}>{highlight(mask(result.title), pattern)}</span>
       </span>
       <span className={css.searchResultMeta}>
-        <span className={css.searchResultWorkspace}>{result.workspace}</span>
-        {result.snippet !== undefined && (
-          <span className={css.searchResultSnippet}>{result.snippet}</span>
+        <span className={css.searchResultWorkspace}>{highlight(result.workspace, pattern)}</span>
+        {match !== undefined && (
+          <>
+            <span>{t(`search.${match.type}`)}</span>
+            <time dateTime={new Date(match.time).toISOString()} title={new Date(match.time).toLocaleString()}>
+              {timeLabel(match.time, Date.now(), t)}
+            </time>
+          </>
         )}
       </span>
+      {showId && <span className={css.searchResultSnippet}>{highlight(result.id, pattern)}</span>}
+      {snippet !== undefined && (
+        <span className={css.searchResultSnippet} title={snippet}>{highlight(excerptStart(snippet, pattern), pattern)}</span>
+      )}
     </button>
   )
 }

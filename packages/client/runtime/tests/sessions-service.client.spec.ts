@@ -96,19 +96,20 @@ describe('search', () => {
     await feedList(b, [{ id: 's1' }])
     const before = b.svc.list.getSnapshot()
     b.api.onSearch = () => Promise.resolve(ok({
-      items: [{ sessionId: sid('s1'), snippet: 'matching excerpt' }],
+      items: [{ sessionId: sid('s1'), seq: 1, time: 2, type: 'tool/result', surface: 'current', snippet: 'matching excerpt' }],
       hasMore: false,
     }))
     const signal = new AbortController().signal
 
-    await expect(b.svc.search('needle', signal)).resolves.toEqual({
+    await expect(b.svc.search('needle', signal, 'results')).resolves.toEqual({
       ok: true,
       value: {
-        items: [{ sessionId: 's1', snippet: 'matching excerpt' }],
+        items: [{ sessionId: 's1', seq: 1, time: 2, type: 'tool/result', surface: 'current', snippet: 'matching excerpt' }],
         hasMore: false,
       },
     })
     expect(b.api.lastSearchSignal).toBe(signal)
+    expect(b.api.callsOf('session.search')).toEqual([{ query: 'needle', scope: 'results', archive: 'active' }])
     expect(b.svc.list.getSnapshot()).toBe(before)
   })
 })

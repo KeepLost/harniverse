@@ -139,6 +139,7 @@ export type { AuthenticationPrincipal, AuthenticationPrincipalIdentity } from '@
 // ---- Fixed session-search product bounds ----
 export {
   SESSION_SEARCH_RESULT_LIMIT,
+  SESSION_SEARCH_TYPES,
   SESSION_SEARCH_SNIPPET_MAX_CODE_POINTS,
 } from './session-search.ts'
 
