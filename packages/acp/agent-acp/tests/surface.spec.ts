@@ -248,6 +248,11 @@ describe('sign-in', () => {
   it('goes through the agent, by the method the row names, and shows the address it prints once', async () => {
     const h = await harness([{ updates: [chunk('ok')] }], { authMethod: 'agent-login' }, {}, { auth: { method: 'agent', url: 'https://accounts.test/login', twice: true } })
     try {
+      h.ctx.on('agent/inbox/inserted', ({ message }) => {
+        if (message.source.kind === 'plugin' && message.source.plugin === 'agent-acp' && message.source.form === 'notice') {
+          writeFileSync(join(h.dir, 'log.jsonl.login-done'), 'ok')
+        }
+      })
       const agent = await run(h, 'go')
       expect(methods(h)).toEqual(['initialize', 'session/new', 'authenticate', 'session/new', 'session/prompt'])
       expect(noticeTexts(agent)).toEqual(['Sign in to fake-external: open https://accounts.test/login in a browser.'])

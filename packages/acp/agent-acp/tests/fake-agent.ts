@@ -5,8 +5,10 @@
  * the file that records every request the agent receives, and
  * `ACP_FAKE_EOF` the marker it writes when its client closes the connection.
  */
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, watch, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
+import { once } from 'node:events'
+import { dirname } from 'node:path'
 import { Readable, Writable } from 'node:stream'
 import { agent, methods, ndJsonStream, RequestError } from '@agentclientprotocol/sdk'
 
@@ -108,11 +110,20 @@ app.onRequest(methods.agent.initialize, ({ params }) => {
   }
 })
 
-app.onRequest(methods.agent.authenticate, ({ params }) => {
+app.onRequest(methods.agent.authenticate, async ({ params }) => {
   log({ method: 'authenticate', params })
   if (scenario.auth?.url !== undefined) {
-    process.stderr.write(`Sign in at ${scenario.auth.url} to continue.\n`)
-    if (scenario.auth.twice === true) process.stderr.write(`Still waiting on ${scenario.auth.url} ...\n`)
+    // The RPC response travels on stdout, independently of the browser link on stderr.
+    // Like a real browser login, finish only after the person has seen the link.
+    const changes = watch(dirname(logFile))
+    try {
+      const signal = AbortSignal.timeout(10_000)
+      process.stderr.write(`Sign in at ${scenario.auth.url} to continue.\n`
+        + (scenario.auth.twice === true ? `Still waiting on ${scenario.auth.url} ...\n` : ''))
+      while (!existsSync(`${logFile}.login-done`)) await once(changes, 'change', { signal })
+    } finally {
+      changes.close()
+    }
   }
   writeFileSync(`${logFile}.auth`, 'ok')
 })
