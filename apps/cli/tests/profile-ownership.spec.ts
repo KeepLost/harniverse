@@ -246,7 +246,7 @@ it.each(['web', 'headless', 'network'])('refuses a second %s before profile writ
   root = await mkdtemp(join(tmpdir(), 'dsh-profile-refused-'))
   const home = join(root, 'home')
   await mkdir(home, { mode: 0o700 })
-  privateTestHome(home)
+  if (profile === 'headless') privateTestHome(home)
   const owner = await acquireHomeOwnership(home)
   try {
     const result = await invoke(home, ['--profile', profile, '--help'])

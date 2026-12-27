@@ -10,12 +10,12 @@ export function privateTestHome(home: string): void {
   const command = `
     $ErrorActionPreference = 'Stop'
     $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
-    $acl = New-Object System.Security.AccessControl.DirectorySecurity
+    $acl = [System.Security.AccessControl.DirectorySecurity]::new()
     $acl.SetOwner($sid)
     $acl.SetAccessRuleProtection($true,$false)
-    $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow')
+    $rule = [System.Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow')
     $acl.AddAccessRule($rule)
-    Set-Acl -LiteralPath $env:DSH_TEST_DIRECTORY -AclObject $acl
+    [IO.Directory]::SetAccessControl($env:DSH_TEST_DIRECTORY,$acl)
   `
   const exe = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe')
   execFileSync(exe, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(command, 'utf16le').toString('base64')], {

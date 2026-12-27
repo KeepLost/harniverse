@@ -11,19 +11,23 @@ $sid = [System.Security.Principal.SecurityIdentifier]
 $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
 $user = $identity.Value
 $trusted = @($user, 'S-1-5-18', 'S-1-5-32-544')
-$paths = (ConvertFrom-Json -InputObject $env:DSH_CHECK_PATHS).paths
+$paths = $env:DSH_CHECK_PATHS.Split([char]10)
 if ($env:DSH_INITIALIZE_PRIVATE -eq '1') {
-  $policy = New-Object System.Security.AccessControl.DirectorySecurity
+  $policy = [System.Security.AccessControl.DirectorySecurity]::new()
   $policy.SetOwner($identity)
   $policy.SetAccessRuleProtection($true,$false)
-  $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($identity,'FullControl','ContainerInherit,ObjectInherit','None','Allow')
+  $rule = [System.Security.AccessControl.FileSystemAccessRule]::new($identity,'FullControl','ContainerInherit,ObjectInherit','None','Allow')
   $policy.AddAccessRule($rule)
-  [IO.Directory]::CreateDirectory($paths[0],$policy) | Out-Null
+  $null = [IO.Directory]::CreateDirectory($paths[0],$policy)
 }
 foreach ($path in $paths) {
-  $item = Get-Item -LiteralPath $path -Force
-  if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { exit 11 }
-  $acl = Get-Acl -LiteralPath $path
+  $attributes = [IO.File]::GetAttributes($path)
+  if ($attributes -band [IO.FileAttributes]::ReparsePoint) { exit 11 }
+  if ($attributes -band [IO.FileAttributes]::Directory) {
+    $acl = [IO.Directory]::GetAccessControl($path)
+  } else {
+    $acl = [IO.File]::GetAccessControl($path)
+  }
   $owner = $acl.GetOwner($sid).Value
   if ($owner -ne $user -and ($path -eq $paths[0] -or $owner -notin $trusted)) { exit 12 }
   $rights = 0
@@ -39,11 +43,11 @@ foreach ($path in $paths) {
 
 function windowsAccess(paths: string[], initialize: boolean): void {
   const system = process.env.SystemRoot
-  if (!system) rejectHome()
+  if (!system || paths.some(path => path.includes('\n'))) rejectHome()
   try {
     const script = Buffer.from(checkWindows, 'utf16le').toString('base64')
     execFileSync(join(system, 'System32/WindowsPowerShell/v1.0/powershell.exe'), ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', script], {
-      env: { ...process.env, DSH_CHECK_PATHS: JSON.stringify({ paths }), DSH_INITIALIZE_PRIVATE: initialize ? '1' : '0' },
+      env: { SystemRoot: system, DSH_CHECK_PATHS: paths.join('\n'), DSH_INITIALIZE_PRIVATE: initialize ? '1' : '0' },
       stdio: 'ignore', timeout: 10_000, windowsHide: true,
     })
   } catch (error) {
