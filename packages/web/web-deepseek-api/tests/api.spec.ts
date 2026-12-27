@@ -460,6 +460,21 @@ describe('DeepSeekFetchApiProvider', () => {
     expect(fetchProvider(baseOptions).available()).toBe(true)
     expect(fetchProvider({ baseURL: baseOptions.baseURL }).available()).toBe(false)
   })
+
+  it.each([
+    ['http://10.0.0.1/', 'WEB_BLOCKED_URL'],
+    ['http://169.254.169.254/latest/meta-data/', 'WEB_BLOCKED_URL'],
+    ['http://[::1]/', 'WEB_BLOCKED_URL'],
+    ['http://localhost/', 'WEB_BLOCKED_URL'],
+    ['https://user:pass@a.test/', 'WEB_BLOCKED_URL'],
+    ['ftp://a.test/', 'WEB_INVALID_URL'],
+    ['not a url', 'WEB_INVALID_URL'],
+  ])('refuses an obviously non-public or malformed target before contacting DeepSeek: %s', async (url, code) => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(fetchProvider(baseOptions).fetch({ url })).rejects.toMatchObject({ code })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
 })
 
 describe('provider identity', () => {

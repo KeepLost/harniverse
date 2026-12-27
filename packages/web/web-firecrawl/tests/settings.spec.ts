@@ -76,6 +76,20 @@ describe('web-firecrawl settings', () => {
     await bench.ctx.fiber.dispose()
   })
 
+  it('gates remote fetch through the live enableFetch setting without re-registration', async () => {
+    const bench = await boot()
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(input => Promise.resolve(response(input)))
+    await expect(bench.ctx.web.fetch({ url: 'https://requested.test' })).resolves.toMatchObject({ body: { content: '0123456789' } })
+    await bench.ctx.settings.update(WEB_FIRECRAWL_SETTINGS_NAMESPACE, { enableFetch: false })
+    await expect(bench.ctx.web.fetch({ url: 'https://requested.test' })).rejects.toMatchObject({ code: 'WEB_PROVIDER_CONFIGURED_UNAVAILABLE' })
+    expect(bench.ctx.web.listProviders('fetch')).toMatchObject([{ id: 'firecrawl', available: ['search'] }])
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    await bench.ctx.settings.update(WEB_FIRECRAWL_SETTINGS_NAMESPACE, { enableFetch: true })
+    await expect(bench.ctx.web.fetch({ url: 'https://requested.test' })).resolves.toMatchObject({ body: { content: '0123456789' } })
+    expect(fetchSpy).toHaveBeenCalledTimes(2)
+    await bench.ctx.fiber.dispose()
+  })
+
   it('releases the shared settings namespace on unload', async () => {
     const bench = await boot()
     expect(bench.ctx.settings.describe().map(row => String(row.ns))).toContain('web-firecrawl')

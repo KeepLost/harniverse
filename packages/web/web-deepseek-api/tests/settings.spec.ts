@@ -9,7 +9,13 @@ import { SettingsProvider } from '@deepseek-ai/dsh-settings'
 import type { SettingsNamespace } from '@deepseek-ai/dsh-settings'
 import WebRuntime from '@deepseek-ai/dsh-web'
 import * as deepseekApiPlugin from '@deepseek-ai/dsh-web-deepseek-api'
-import { DEEPSEEK_SEARCH_API_PROVIDER_ID, DEEPSEEK_WEB_API_BASE_URL, WEB_DEEPSEEK_API_SETTINGS_NAMESPACE } from '@deepseek-ai/dsh-web-deepseek-api'
+import {
+  DEEPSEEK_FETCH_API_DESCRIPTION,
+  DEEPSEEK_SEARCH_API_DESCRIPTION,
+  DEEPSEEK_SEARCH_API_PROVIDER_ID,
+  DEEPSEEK_WEB_API_BASE_URL,
+  WEB_DEEPSEEK_API_SETTINGS_NAMESPACE,
+} from '@deepseek-ai/dsh-web-deepseek-api'
 
 /** The smallest real provider: one in-memory document, always writable. */
 class MemorySettings extends SettingsProvider {
@@ -186,6 +192,15 @@ describe('web-deepseek-api settings section', () => {
     await bench.pluginFiber.dispose()
 
     expect(bench.ctx.settings.describe().map(row => String(row.ns))).not.toContain('web-deepseek-api')
+    await bench.ctx.fiber.dispose()
+  })
+
+  it('describes each capability to the model through the provider catalog', async () => {
+    const bench = await boot()
+    expect(bench.ctx.web.listProviders().map(provider => [provider.id, provider.descriptions])).toEqual([
+      ['deepseek-search-api', { search: DEEPSEEK_SEARCH_API_DESCRIPTION }],
+      ['deepseek-fetch-api', { fetch: DEEPSEEK_FETCH_API_DESCRIPTION }],
+    ])
     await bench.ctx.fiber.dispose()
   })
 

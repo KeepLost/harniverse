@@ -1,6 +1,6 @@
 /** Native Firecrawl v2 search and scrape adapters for the aggregate `ctx.web` seam. */
 
-import { WebError } from '@deepseek-ai/dsh-web'
+import { assertPublicTarget, parseHttpUrl, WebError } from '@deepseek-ai/dsh-web'
 import type {
   WebFetchProvider,
   WebFetchRequest,
@@ -21,6 +21,12 @@ import type {
 
 /** Stable id shared by Firecrawl's search and fetch capabilities. */
 export const FIRECRAWL_PROVIDER_ID = 'firecrawl'
+/** Picker title shared by Firecrawl's search and fetch capabilities. */
+export const FIRECRAWL_PROVIDER_TITLE = 'Firecrawl'
+/** What the model needs to know to choose Firecrawl Search. */
+export const FIRECRAWL_SEARCH_DESCRIPTION = 'Firecrawl Search; the query goes to Firecrawl and costs Firecrawl credits.'
+/** What the model needs to know to choose Firecrawl Scrape. */
+export const FIRECRAWL_FETCH_DESCRIPTION = 'Firecrawl Scrape; renders JavaScript and returns clean markdown; the target URL goes to Firecrawl and costs one credit per page.'
 /** Public Firecrawl API base; v2 operation paths are appended. */
 export const FIRECRAWL_DEFAULT_BASE_URL = 'https://api.firecrawl.dev'
 /** Default bound for optional per-result search content. */
@@ -194,6 +200,9 @@ export class FirecrawlFetchProvider implements WebFetchProvider {
   }
 
   async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchResult> {
+    // Firecrawl resolves the target under its own public-only policy; this is
+    // the local floor that keeps an obviously non-public target from leaving.
+    assertPublicTarget(parseHttpUrl(request.url))
     const options = this.resolveOptions()
     const apiKey = await resolveApiKey(options, 'fetch', signal)
     throwIfAborted('fetch', signal)

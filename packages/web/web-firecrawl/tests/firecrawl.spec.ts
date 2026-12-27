@@ -232,6 +232,21 @@ describe('Firecrawl providers', () => {
     expect(init.headers).not.toHaveProperty('authorization')
   })
 
+  it.each([
+    ['http://127.0.0.1/', 'WEB_BLOCKED_URL'],
+    ['http://169.254.169.254/latest/meta-data/', 'WEB_BLOCKED_URL'],
+    ['http://[fd00::1]/', 'WEB_BLOCKED_URL'],
+    ['http://localhost/', 'WEB_BLOCKED_URL'],
+    ['https://user:pass@example.com/', 'WEB_BLOCKED_URL'],
+    ['ftp://example.com/', 'WEB_INVALID_URL'],
+    ['not a url', 'WEB_INVALID_URL'],
+  ])('refuses an obviously non-public or malformed target before contacting Firecrawl: %s', async (url, code) => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(new FirecrawlFetchProvider(() => options).fetch({ url })).rejects.toMatchObject({ code })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it('allows anonymous requests, aborts, and reports API failures', async () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
@@ -416,15 +431,20 @@ describe('Firecrawl aggregate plugin', () => {
     await expect(ctx.web.fetch({ url: 'https://requested.test' })).rejects.toMatchObject({ code: 'WEB_PROVIDER_CONFIGURED_MISSING' })
   })
 
-  it('does not register remote fetch by default', async () => {
+  it('registers remote fetch but reports it unavailable until the live setting enables it', async () => {
     const ctx = new Context()
     await ctx.plugin(WebRuntime, {
       searchProvider: firecrawlPlugin.FIRECRAWL_PROVIDER_ID,
       fetchProvider: firecrawlPlugin.FIRECRAWL_PROVIDER_ID,
     })
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
     const fiber = await ctx.plugin(firecrawlPlugin, { apiKey: 'firecrawl-key' })
-    await expect(ctx.web.fetch({ url: 'https://requested.test' }))
-      .rejects.toMatchObject({ code: 'WEB_PROVIDER_CONFIGURED_MISSING' })
+    await expect(ctx.web.fetch({ url: 'https://requested.test' })).rejects.toMatchObject({ code: 'WEB_PROVIDER_CONFIGURED_UNAVAILABLE' })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(ctx.web.listProviders()).toMatchObject([
+      { id: 'firecrawl', capabilities: ['fetch', 'search'], available: ['search'] },
+    ])
     await fiber.dispose()
   })
 

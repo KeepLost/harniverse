@@ -3,6 +3,7 @@
  * a model request.
  * @module @deepseek-ai/dsh-web-deepseek-api/fetch
  */
+import { assertPublicTarget, parseHttpUrl } from '@deepseek-ai/dsh-web'
 import type { WebFetchProvider, WebFetchRequest, WebFetchResult } from '@deepseek-ai/dsh-web'
 import { DEEPSEEK_WEB_API_GUIDANCE } from './search.ts'
 import {
@@ -12,6 +13,9 @@ import {
 
 /** Stable id the Fetch API provider registers under in the fetch registry. */
 export const DEEPSEEK_FETCH_API_PROVIDER_ID = 'deepseek-fetch-api'
+
+/** What the model needs to know to choose the Fetch API. */
+export const DEEPSEEK_FETCH_API_DESCRIPTION = 'page markdown through the DeepSeek Fetch API; the target URL goes to DeepSeek under its credential.'
 
 /** Authentication and endpoint settings snapshotted for one fetch. */
 export interface DeepSeekFetchApiOptions extends DeepSeekWebAuth {
@@ -35,9 +39,12 @@ export class DeepSeekFetchApiProvider implements WebFetchProvider {
     return hasDeepSeekWebCredential(options) && URL.canParse(options.baseURL)
   }
 
-  fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchResult> {
+  async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchResult> {
+    // DeepSeek resolves the target server-side; this is the local floor that
+    // keeps an obviously non-public target from leaving.
+    assertPublicTarget(parseHttpUrl(request.url))
     const options = this.resolveOptions()
-    return dispatchDeepSeekWeb(options, {
+    const result = await dispatchDeepSeekWeb(options, {
       endpoint: `${options.baseURL.replace(/\/+$/u, '')}/fetch`,
       body: { url: request.url },
       decode: (payload): WebFetchResult => {
@@ -51,5 +58,6 @@ export class DeepSeekFetchApiProvider implements WebFetchProvider {
       },
       guidance: { subject: 'Fetch', ...DEEPSEEK_WEB_API_GUIDANCE },
     }, signal)
+    return result
   }
 }

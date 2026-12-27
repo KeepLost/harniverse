@@ -14,15 +14,17 @@ import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-web'
 import { installSettingsSection, settingsNamespace } from '@deepseek-ai/dsh-settings'
-import { DeepSeekFetchApiProvider } from './fetch.ts'
+import { DEEPSEEK_FETCH_API_DESCRIPTION, DeepSeekFetchApiProvider } from './fetch.ts'
 import type { DeepSeekFetchApiOptions } from './fetch.ts'
-import { DEEPSEEK_DEFAULT_COUNT, DEEPSEEK_WEB_API_BASE_URL, DeepSeekSearchApiProvider } from './search.ts'
+import {
+  DEEPSEEK_DEFAULT_COUNT, DEEPSEEK_SEARCH_API_DESCRIPTION, DEEPSEEK_WEB_API_BASE_URL, DeepSeekSearchApiProvider,
+} from './search.ts'
 import type { DeepSeekSearchApiOptions } from './search.ts'
 
-export { DEEPSEEK_FETCH_API_PROVIDER_ID, DeepSeekFetchApiProvider } from './fetch.ts'
+export { DEEPSEEK_FETCH_API_DESCRIPTION, DEEPSEEK_FETCH_API_PROVIDER_ID, DeepSeekFetchApiProvider } from './fetch.ts'
 export type { DeepSeekFetchApiOptions } from './fetch.ts'
 export {
-  DEEPSEEK_DEFAULT_COUNT, DEEPSEEK_SEARCH_API_PROVIDER_ID, DEEPSEEK_WEB_API_BASE_URL,
+  DEEPSEEK_DEFAULT_COUNT, DEEPSEEK_SEARCH_API_DESCRIPTION, DEEPSEEK_SEARCH_API_PROVIDER_ID, DEEPSEEK_WEB_API_BASE_URL,
   DEEPSEEK_WEB_API_GUIDANCE, DeepSeekSearchApiProvider, mapSearchResponse,
 } from './search.ts'
 export type { DeepSeekSearchApiOptions } from './search.ts'
@@ -140,11 +142,13 @@ export function apply(ctx: Context, config: Config): void {
   })
   ctx.web.registerSearchProvider({
     id: searchApi.id,
+    description: DEEPSEEK_SEARCH_API_DESCRIPTION,
     available: () => searchApi.available(),
     search: (request, signal) => searchApi.search(request, signal),
   })
   ctx.web.registerFetchProvider({
     id: fetchApi.id,
+    description: DEEPSEEK_FETCH_API_DESCRIPTION,
     available: () => fetchApi.available(),
     fetch: (request, signal) => fetchApi.fetch(request, signal),
   })
