@@ -12,7 +12,7 @@
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import { isTokenDelta } from '@deepseek-ai/dsh-llm/message'
 import type { LlmWireAttemptOutcome, TokenUsage } from '@deepseek-ai/dsh-llm'
-import type { SessionEvent, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionEvent, SessionHeader, SessionId, SessionOrigin } from '@deepseek-ai/dsh-session'
 // Type-only: declare the `tool/code-dispatch`, `llm/retry`, and `model/fallback` events the ledger reads.
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-llm-retry'
@@ -21,10 +21,34 @@ import { SessionQueryError } from './config.ts'
 
 /**
  * Which metered service a ledger row is about: a model request, one
- * provider-wire attempt of a model request, or the external requests one tool
- * call made.
+ * provider-wire attempt of a model request, the external requests one tool
+ * call made, one turn boundary, or one tool call.
  */
-export type UsageFamily = 'llm' | 'attempt' | 'vendor'
+export type UsageFamily = 'llm' | 'attempt' | 'vendor' | 'turn' | 'tool'
+
+/** The session lineage every ledger row carries, from the session header. */
+export interface UsageLineage {
+  /** Parent session of a delegated session; `null` for an ordinary one. */
+  readonly parentSessionId: SessionId | null
+  /** Durable origin classification of the session; `null` for an ordinary one. */
+  readonly origin: SessionOrigin | null
+  /** Delegation depth of the session; `null` when it is not delegated. */
+  readonly delegationDepth: number | null
+  /** Agent profile the session ran under; `null` when none was named. */
+  readonly agentProfile: string | null
+}
+
+/** The request parameters one `request/header` named, as an `llm` row carries them. */
+export interface UsageRequestParams {
+  /** Max output tokens the request named; `null` when the log records none. */
+  readonly maxTokens: number | null
+  /** Sampling temperature the request named; `null` when the log records none. */
+  readonly temperature: number | null
+  /** Stop sequences the request named; `null` when the log records none. */
+  readonly stopSequences: readonly string[] | null
+  /** Reasoning effort the request named; `null` when the log records none. */
+  readonly reasoningEffort: string | null
+}
 
 /** Which kind of model request an `llm` row is. */
 export type UsageLlmKind = 'step' | 'compaction' | 'title'
@@ -47,7 +71,7 @@ export interface UsageTokens {
  * row's attempt is the one that streamed the settled reply, or the last one a
  * request that settled without a reply took.
  */
-export interface UsageLlmRow extends UsageTokens {
+export interface UsageLlmRow extends UsageTokens, UsageLineage {
   readonly family: 'llm'
   readonly sessionId: SessionId
   readonly seq: number
@@ -85,10 +109,12 @@ export interface UsageLlmRow extends UsageTokens {
   readonly status: number | null
   /** Origin of the endpoint the row's attempt hit; `''` when the adapter reported no wire attempt. */
   readonly endpoint: string
+  /** Request parameters the step's `request/header` named; `null` fields when the log records none. */
+  readonly params: UsageRequestParams | null
 }
 
 /** One provider-wire attempt of a step's model request, as its adapter reported it. */
-export interface UsageAttemptRow {
+export interface UsageAttemptRow extends UsageLineage {
   readonly family: 'attempt'
   readonly sessionId: SessionId
   /** Seq of the `llm/wire-attempt` event that reported it. */
@@ -123,7 +149,7 @@ export interface UsageAttemptRow {
 }
 
 /** One tool call's report of the external service requests it consumed. */
-export interface UsageVendorRow {
+export interface UsageVendorRow extends UsageLineage {
   readonly family: 'vendor'
   readonly sessionId: SessionId
   /** Seq of the `tool/result` or `tool/code-dispatch` event that reported the requests. */
@@ -142,10 +168,52 @@ export interface UsageVendorRow {
   readonly ok: boolean
   /** Dispatch of the call → its result; `null` for a `run_code` sub-call or a call the log did not record. */
   readonly durationMs: number | null
+  /** Id the model's call and its result share; `null` for a `run_code` sub-call. */
+  readonly callId: string | null
 }
 
-/** One metered request or attempt, as the ledger reads it. */
-export type UsageRow = UsageLlmRow | UsageAttemptRow | UsageVendorRow
+/** One turn boundary a session log records. */
+export interface UsageTurnRow extends UsageLineage {
+  readonly family: 'turn'
+  readonly sessionId: SessionId
+  /** Seq of the `turn/start` or `turn/end` event that settled the row. */
+  readonly seq: number
+  /** Wall-clock time (epoch ms) of that event. */
+  readonly time: number
+  readonly turn: number
+  /** A turn boundary names no step. */
+  readonly step: null
+  /** Whether the row opens or closes the turn. */
+  readonly kind: 'start' | 'end'
+  /** Kind of the `TurnEndReason` that closed the turn; `''` for a start row. */
+  readonly finish: string
+  /** Turn start → turn end; `null` for a start row, and for an end row whose start the indexed log does not hold. */
+  readonly durationMs: number | null
+}
+
+/** One tool call a session log records, whatever tool it named and whether or not it reported usage. */
+export interface UsageToolRow extends UsageLineage {
+  readonly family: 'tool'
+  readonly sessionId: SessionId
+  /** Seq of the `tool/result` event that settled the call. */
+  readonly seq: number
+  /** Wall-clock time (epoch ms) of the result. */
+  readonly time: number
+  /** Turn and step the result settled in. */
+  readonly turn: number
+  readonly step: number
+  /** Tool name; `''` when its call event was not part of the indexed log. */
+  readonly tool: string
+  /** Id the model's call and its result share. */
+  readonly callId: string
+  /** Whether the call succeeded. */
+  readonly ok: boolean
+  /** Call → result; `null` when the log does not hold the call event. */
+  readonly durationMs: number | null
+}
+
+/** One metered request, attempt, turn boundary, or tool call, as the ledger reads it. */
+export type UsageRow = UsageLlmRow | UsageAttemptRow | UsageVendorRow | UsageTurnRow | UsageToolRow
 
 /** A session whose ledger rows were removed with it. */
 export interface UsageDeletion {
@@ -255,13 +323,18 @@ export type UsageOpenCall = readonly [callId: string, tool: string, time: number
 /**
  * The fold state one session carries between two indexing passes: its
  * unsettled usage chunk, the tool calls whose result it has not read, the
- * route its newest request header named, and the open step's request facts.
+ * route and request parameters its newest request header named, the turn it
+ * is inside, and the open step's request facts.
  */
 export interface UsageFoldState {
   readonly pendingChunk: UsagePendingChunk | null
   readonly openCalls: readonly UsageOpenCall[]
   /** Provider route of the latest `request/header`; a usage chunk names no route of its own. */
   readonly route: UsageRoute | null
+  /** Request parameters of the latest `request/header`; `null` before one lands. */
+  readonly params: UsageRequestParams | null
+  /** The turn the log has opened but not closed, and when it started; `null` outside a turn. */
+  readonly turnStart: { readonly turn: number; readonly time: number } | null
   /** The open step's request facts; `null` outside a step. */
   readonly step: UsageStepState | null
 }
@@ -273,7 +346,9 @@ export interface UsageRoute {
 }
 
 /** State of a session whose log was never folded. */
-export const EMPTY_USAGE_FOLD_STATE: UsageFoldState = { pendingChunk: null, openCalls: [], route: null, step: null }
+export const EMPTY_USAGE_FOLD_STATE: UsageFoldState = {
+  pendingChunk: null, openCalls: [], route: null, params: null, turnStart: null, step: null,
+}
 
 /** A per-session ledger fold over one contiguous run of events. */
 export interface UsageFold {
@@ -393,6 +468,8 @@ function stepRow(
   tokens: UsageTokens,
   slot: UsageStepState | null,
   attempt: UsageAttemptState | null,
+  params: UsageRequestParams | null,
+  lineage: UsageLineage,
   interrupted = false,
 ): UsageLlmRow {
   const outcome = outcomeOf(attempt)
@@ -411,6 +488,8 @@ function stepRow(
     finish: interrupted ? 'aborted' : outcome.finish,
     attempts: slot === null ? 0 : slot.attempts,
     retries: slot === null ? 0 : slot.retries,
+    params,
+    ...lineage,
   }
 }
 
@@ -438,9 +517,17 @@ function isOpen(step: UsageStepState | null, turn: number, stepNumber: number): 
 export function createUsageFold(header: SessionHeader, state: UsageFoldState = EMPTY_USAGE_FOLD_STATE): UsageFold {
   const sessionId = header.id
   const seedLength = header.seedLength ?? 0
+  const lineage: UsageLineage = {
+    parentSessionId: header.parentSession ?? null,
+    origin: header.origin ?? null,
+    delegationDepth: header.delegationDepth ?? null,
+    agentProfile: header.agentProfile ?? null,
+  }
   let pending: OpenChunk | null = state.pendingChunk === null ? null : { ...state.pendingChunk }
   const openCalls = new Map(state.openCalls.map(([callId, tool, time]) => [callId, { name: tool, time }]))
   let route = state.route
+  let params: UsageRequestParams | null = state.params ?? null
+  let turnStart: { turn: number; time: number } | null = state.turnStart ?? null
   let step = state.step === null ? null : { ...state.step, latest: { ...state.step.latest } }
   // A chunk of the open step's latest attempt shares that attempt again.
   if (pending !== null && pending.latest && step !== null) pending.attempt = step.latest
@@ -460,7 +547,7 @@ export function createUsageFold(header: SessionHeader, state: UsageFoldState = E
   }
   /** The row of a step whose request settled without a message of its own. */
   const unfinishedRow = (slot: UsageStepState, seq: number, time: number): UsageLlmRow =>
-    stepRow(sessionId, { seq, time, turn: slot.turn, step: slot.step, provider: route?.provider ?? '', model: route?.model ?? '' }, NO_TOKENS, slot, slot.latest, false)
+    stepRow(sessionId, { seq, time, turn: slot.turn, step: slot.step, provider: route?.provider ?? '', model: route?.model ?? '' }, NO_TOKENS, slot, slot.latest, params, lineage, false)
   /** Whether the unsettled usage chunk belongs to the step `(turn, step)` names. */
   const pendingIs = (turn: number, stepNumber: number): boolean =>
     pending !== null && pending.turn === turn && pending.step === stepNumber
@@ -472,6 +559,8 @@ export function createUsageFold(header: SessionHeader, state: UsageFoldState = E
       pending.tokens,
       isOpen(step, pending.turn, pending.step) ? step : null,
       pending.attempt,
+      params,
+      lineage,
     ))
     pending = null
   }
@@ -488,9 +577,20 @@ export function createUsageFold(header: SessionHeader, state: UsageFoldState = E
             lastSeq: event.seq, lastTime: event.time, latest: openAttempt(),
           }
           break
-        case 'request/header':
-          route = { provider: event.data.header.config.provider, model: event.data.header.config.model }
+        case 'request/header': {
+          const { config } = event.data.header
+          route = { provider: config.provider, model: config.model }
+          params = config.maxTokens === undefined && config.temperature === undefined && config.stop === undefined
+            && config.reasoningEffort === undefined
+            ? null
+            : {
+              maxTokens: config.maxTokens ?? null,
+              temperature: config.temperature ?? null,
+              stopSequences: config.stop === undefined ? null : [...config.stop],
+              reasoningEffort: config.reasoningEffort ?? null,
+            }
           break
+        }
         case 'assistant/chunk': {
           const { data } = event
           if (data.chunk.type === 'usage') {
@@ -530,6 +630,7 @@ export function createUsageFold(header: SessionHeader, state: UsageFoldState = E
             provider: data.provider, model: data.model, api: data.api, endpoint,
             attempt: data.attempt, outcome: data.outcome, status, code, durationMs: data.durationMs,
             requestBytes: data.request.bytes, retryAfterMs: data.failure?.providerRetryAfterMs ?? null,
+            ...lineage,
           })
           if (isOpen(step, data.turn, data.step)) {
             step.attempts += 1
@@ -570,6 +671,8 @@ export function createUsageFold(header: SessionHeader, state: UsageFoldState = E
               data.usage === undefined ? NO_TOKENS : tokensOf(data.usage),
               slot,
               slot === null ? null : slot.latest,
+              params,
+              lineage,
               data.interrupted === true,
             ))
           }
@@ -587,19 +690,34 @@ export function createUsageFold(header: SessionHeader, state: UsageFoldState = E
         }
         case 'turn/start':
           if (pending !== null && pending.turn < event.data.turn) settleChunk(rows)
+          turnStart = { turn: event.data.turn, time: event.time }
+          rows.push({
+            family: 'turn', sessionId, seq: event.seq, time: event.time, turn: event.data.turn, step: null,
+            kind: 'start', finish: '', durationMs: null,
+            ...lineage,
+          })
           break
-        case 'turn/end':
+        case 'turn/end': {
           if (pending !== null && pending.turn <= event.data.turn) settleChunk(rows)
+          const started = turnStart !== null && turnStart.turn === event.data.turn ? turnStart : null
+          turnStart = null
+          rows.push({
+            family: 'turn', sessionId, seq: event.seq, time: event.time, turn: event.data.turn, step: null,
+            kind: 'end', finish: event.data.reason.kind,
+            durationMs: started === null ? null : Math.max(0, event.time - started.time),
+            ...lineage,
+          })
           break
+        }
         case 'compaction/summary':
           if (event.data.usage !== undefined) {
-            rows.push(auxiliaryRow(sessionId, event, 'compaction', { provider: event.data.provider, model: event.data.model }, event.data.usage))
+            rows.push(auxiliaryRow(sessionId, event, 'compaction', { provider: event.data.provider, model: event.data.model }, event.data.usage, lineage))
           }
           break
         case 'session/title': {
           const { source, usage } = event.data
           if (usage !== undefined && source.kind === 'provider') {
-            rows.push(auxiliaryRow(sessionId, event, 'title', { provider: source.model?.provider ?? '', model: source.model?.model ?? '' }, usage))
+            rows.push(auxiliaryRow(sessionId, event, 'title', { provider: source.model?.provider ?? '', model: source.model?.model ?? '' }, usage, lineage))
           }
           break
         }
@@ -611,12 +729,20 @@ export function createUsageFold(header: SessionHeader, state: UsageFoldState = E
           const callId = data.message.source.callId
           const call = openCalls.get(callId)
           openCalls.delete(callId)
+          const ok = data.message.content[0].isError !== true
+          rows.push({
+            family: 'tool', sessionId, seq: event.seq, time: event.time, turn: data.turn, step: data.step,
+            tool: call?.name ?? '', callId, ok,
+            durationMs: call === undefined ? null : Math.max(0, event.time - call.time),
+            ...lineage,
+          })
           if (data.usage !== undefined) {
             rows.push({
               family: 'vendor', sessionId, seq: event.seq, time: event.time, turn: data.turn, step: data.step,
               tool: call?.name ?? '', vendor: data.usage.vendor, requests: data.usage.requests,
-              ok: data.message.content[0].isError !== true,
+              ok, callId,
               durationMs: call === undefined ? null : Math.max(0, event.time - call.time),
+              ...lineage,
             })
           }
           break
@@ -626,8 +752,9 @@ export function createUsageFold(header: SessionHeader, state: UsageFoldState = E
             rows.push({
               family: 'vendor', sessionId, seq: event.seq, time: event.time, turn: null, step: null,
               tool: event.data.name, vendor: event.data.usage.vendor, requests: event.data.usage.requests,
-              ok: !event.data.isError,
+              ok: !event.data.isError, callId: null,
               durationMs: null,
+              ...lineage,
             })
           }
           break
@@ -649,6 +776,8 @@ export function createUsageFold(header: SessionHeader, state: UsageFoldState = E
       pendingChunk: pending === null ? null : { ...pending, attempt: { ...pending.attempt } },
       openCalls: [...openCalls].map(([callId, call]) => [callId, call.name, call.time]),
       route,
+      params,
+      turnStart: turnStart === null ? null : { ...turnStart },
       step: step === null ? null : { ...step, latest: { ...step.latest } },
     }),
   }
@@ -661,6 +790,7 @@ function auxiliaryRow(
   kind: 'compaction' | 'title',
   route: UsageRoute,
   usage: TokenUsage,
+  lineage: UsageLineage,
 ): UsageLlmRow {
   return {
     family: 'llm',
@@ -676,6 +806,8 @@ function auxiliaryRow(
     ...UNRECORDED_OUTCOME,
     attempts: 0,
     retries: 0,
+    params: null,
+    ...lineage,
   }
 }
 
@@ -685,7 +817,7 @@ export interface SessionUsageReadRequest {
   after?: SessionUsageCursor
   /** Rows per page; at most {@link SESSION_QUERY_USAGE_MAX_LIMIT}, default {@link SESSION_QUERY_USAGE_DEFAULT_LIMIT}. */
   limit?: number
-  /** Read one family only; absent reads all three. */
+  /** Read one family only; absent reads all five. */
   family?: UsageFamily
   /** Read these sessions only; at most {@link SESSION_QUERY_USAGE_MAX_SESSIONS}. */
   sessionIds?: readonly SessionId[]
@@ -728,6 +860,8 @@ export const USAGE_DIMENSIONS: Readonly<Record<UsageFamily, readonly UsageDimens
   llm: ['bucket', 'session', 'provider', 'model', 'endpoint', 'kind', 'finish'],
   attempt: ['bucket', 'session', 'provider', 'model', 'endpoint', 'api', 'outcome', 'status', 'code'],
   vendor: ['bucket', 'session', 'tool', 'vendor', 'ok'],
+  turn: ['bucket', 'session', 'kind', 'finish'],
+  tool: ['bucket', 'session', 'tool', 'ok'],
 }
 
 /**
@@ -741,6 +875,8 @@ export const USAGE_STATS: Readonly<Record<UsageFamily, readonly UsageStat[]>> = 
   llm: ['ttftMs', 'decodeMs', 'durationMs', 'tokensPerSecond', 'inputTokens', 'outputTokens'],
   attempt: ['durationMs'],
   vendor: ['durationMs'],
+  turn: ['durationMs'],
+  tool: ['durationMs'],
 }
 
 /** Nearest-rank distribution of one measure over the rows of a group; a row without the measure is no sample. */
@@ -758,8 +894,78 @@ export interface UsageStatSummary {
 /** The stats a summary request named, each under its own name. */
 export type UsageStats = Readonly<Partial<Record<UsageStat, UsageStatSummary>>>
 
+/** Fixed bucket boundaries (ms) of the cumulative duration histograms: the OTel GenAI duration buckets, extended for long inferences. */
+export const SESSION_QUERY_USAGE_DURATION_BUCKETS_MS: readonly number[] =
+  [10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000, 60000, 120000, 300000, 600000]
+
+/** Fixed bucket boundaries of the cumulative per-request token histograms: the OTel GenAI token buckets. */
+export const SESSION_QUERY_USAGE_TOKEN_BUCKETS: readonly number[] =
+  [1, 4, 16, 64, 256, 1024, 4096, 16384, 65536, 262144, 1048576, 4194304, 16777216, 67108864]
+
+/** One fixed-bucket histogram of a cumulative snapshot. */
+export interface UsageHistogram {
+  /** Upper bounds of the buckets, ascending; values above the last boundary fall only into `count`. */
+  readonly boundaries: readonly number[]
+  /** Observations at or below each boundary, in boundary order. */
+  readonly counts: readonly number[]
+  /** All observations: the `+Inf` bucket. */
+  readonly count: number
+  /** Sum of all observations; divides by `count` for the mean. */
+  readonly sum: number
+}
+
+/** The counters of a cumulative snapshot. */
+export interface UsageCumulativeCounters {
+  /** Model requests, whether or not they succeeded. */
+  readonly requests: number
+  /** Provider-wire attempts. */
+  readonly attempts: number
+  /** Tool calls, whatever tool they named and whether or not they reported usage. */
+  readonly toolCalls: number
+  /** Turns a `turn/end` settled. */
+  readonly turns: number
+  /** External service requests the metered tools reported. */
+  readonly vendorRequests: number
+  readonly inputTokens: number
+  readonly outputTokens: number
+  readonly cacheReadTokens: number
+  readonly cacheWriteTokens: number
+  readonly reasoningTokens: number
+}
+
+/** The fixed-bucket histograms of a cumulative snapshot, over the `llm` rows that carry the measure. */
+export interface UsageCumulativeHistograms {
+  readonly ttftMs: UsageHistogram
+  readonly decodeMs: UsageHistogram
+  readonly durationMs: UsageHistogram
+  readonly inputTokens: UsageHistogram
+  readonly outputTokens: UsageHistogram
+}
+
+/**
+ * The cumulative snapshot of the whole ledger since the serving process
+ * started: counters and fixed-bucket histograms that a consumer samples on
+ * its own interval and differences, the way a Prometheus scraper works. Rows
+ * settled before `startTime` count nowhere, so deleting a session that no
+ * live run settled cannot lower a counter; deleting a session this run
+ * settled can, and remains the snapshot's one non-monotonic edge.
+ */
+export interface SessionUsageCumulativeSnapshot {
+  /** When the serving process started (epoch ms); the snapshot's zero. A changed `startTime` means the counters restarted. */
+  readonly startTime: number
+  /** Sessions whose in-flight model request has not settled. */
+  readonly pendingSessions: number
+  readonly counters: UsageCumulativeCounters
+  readonly histograms: UsageCumulativeHistograms
+}
+
+/** The request of a cumulative snapshot. */
+export interface SessionUsageCumulativeRequest {
+  readonly cumulative: true
+}
+
 /** A time-windowed summary of one family. */
-export interface SessionUsageSummaryRequest {
+export interface SessionUsageGroupedSummaryRequest {
   readonly family: UsageFamily
   /** Inclusive lower bound of the settling event's time (epoch ms). */
   readonly from?: number
@@ -773,6 +979,9 @@ export interface SessionUsageSummaryRequest {
   /** Summarize these sessions only; at most {@link SESSION_QUERY_USAGE_MAX_SESSIONS}. */
   readonly sessionIds?: readonly SessionId[]
 }
+
+/** A usage summary request: one family's windowed groups, or the whole-ledger cumulative snapshot. */
+export type SessionUsageSummaryRequest = SessionUsageGroupedSummaryRequest | SessionUsageCumulativeRequest
 
 /** Request and time totals of one `llm` group. */
 export interface UsageLlmTotals extends UsageTokens {
@@ -824,6 +1033,24 @@ export type UsageVendorSummaryRow = UsageRequestTotals & {
   readonly stats?: UsageStats
 }
 
+/** One `turn` group: the requested keys, then its totals and stats. */
+export type UsageTurnSummaryRow = UsageRequestTotals & {
+  readonly bucket?: string
+  readonly sessionId?: SessionId
+  readonly kind?: 'start' | 'end'
+  readonly finish?: string
+  readonly stats?: UsageStats
+}
+
+/** One `tool` group: the requested keys, then its totals and stats. */
+export type UsageToolSummaryRow = UsageRequestTotals & {
+  readonly bucket?: string
+  readonly sessionId?: SessionId
+  readonly tool?: string
+  readonly ok?: boolean
+  readonly stats?: UsageStats
+}
+
 /** The summary of one family: its groups, and the window totals with the stats the request named. */
 export type SessionUsageSummary =
   | {
@@ -841,11 +1068,21 @@ export type SessionUsageSummary =
     readonly rows: readonly UsageVendorSummaryRow[]
     readonly totals: UsageRequestTotals & { readonly stats?: UsageStats }
   }
+  | {
+    readonly family: 'turn'
+    readonly rows: readonly UsageTurnSummaryRow[]
+    readonly totals: UsageRequestTotals & { readonly stats?: UsageStats }
+  }
+  | {
+    readonly family: 'tool'
+    readonly rows: readonly UsageToolSummaryRow[]
+    readonly totals: UsageRequestTotals & { readonly stats?: UsageStats }
+  }
 
-/** The summary page of one request: one family's groups and totals, and how many sessions still settle a request. */
-export type SessionUsageSummaryPage = SessionUsageSummary & {
+/** The summary page of one request: one family's groups and totals, or the whole-ledger cumulative snapshot. */
+export type SessionUsageSummaryPage = (SessionUsageSummary & {
   readonly pendingSessions: number
-}
+}) | SessionUsageCumulativeSnapshot
 
 /** A decoded ledger position: the ledger a reader was in, and the last row id it saw there. */
 export interface UsageCursorPosition {
@@ -861,8 +1098,8 @@ export interface NormalizedUsageRead {
   readonly sessionIds: readonly SessionId[] | undefined
 }
 
-/** A validated summary request. */
-export interface NormalizedUsageSummary {
+/** A validated grouped summary. */
+export interface NormalizedGroupedUsageSummary {
   readonly family: UsageFamily
   readonly from: number | undefined
   readonly to: number | undefined
@@ -871,6 +1108,9 @@ export interface NormalizedUsageSummary {
   readonly stats: readonly UsageStat[]
   readonly sessionIds: readonly SessionId[] | undefined
 }
+
+/** A validated summary request: the grouped form, or the cumulative snapshot's marker. */
+export type NormalizedUsageSummary = NormalizedGroupedUsageSummary | { readonly cumulative: true }
 
 /**
  * Validate and default one ledger read.
@@ -897,14 +1137,28 @@ export function normalizeUsageReadRequest(request: SessionUsageReadRequest): Nor
 /**
  * Validate one summary request.
  * @param request - the caller's summary.
- * @returns the summary a provider executes, its group keys and stats deduplicated in first-occurrence order.
+ * @returns the summary a provider executes: the cumulative marker, or the grouped form
+ *   with its group keys and stats deduplicated in first-occurrence order.
  * @throws SessionQueryError `SESSION_QUERY_INVALID_FILTER`.
  */
 export function normalizeUsageSummaryRequest(request: SessionUsageSummaryRequest): NormalizedUsageSummary {
+  if ('cumulative' in request) {
+    // The request type is a hint for callers, not a guarantee: a wire payload reaches here untyped.
+    if ((request as { cumulative?: unknown }).cumulative !== true) {
+      throw new SessionQueryError('usage summary "cumulative" must be true', 'SESSION_QUERY_INVALID_FILTER')
+    }
+    if (Object.keys(request).length > 1) {
+      throw new SessionQueryError('a cumulative usage summary accepts no other field', 'SESSION_QUERY_INVALID_FILTER')
+    }
+    return { cumulative: true }
+  }
   // The request type is a hint for callers, not a guarantee: a wire payload reaches here untyped.
-  const families: readonly string[] = ['llm', 'attempt', 'vendor']
+  const families: readonly string[] = ['llm', 'attempt', 'vendor', 'turn', 'tool']
   if (!families.includes(request.family)) {
-    throw new SessionQueryError('usage summary family must be "llm", "attempt", or "vendor"', 'SESSION_QUERY_INVALID_FILTER')
+    throw new SessionQueryError(
+      'usage summary family must be "llm", "attempt", "vendor", "turn", or "tool"',
+      'SESSION_QUERY_INVALID_FILTER',
+    )
   }
   const family = request.family
   const from = request.from ?? undefined

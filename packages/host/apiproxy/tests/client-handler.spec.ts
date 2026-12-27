@@ -8,7 +8,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { MessageId } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import type { ApiProxy, BrowserStreamFrame, GoalRef, HoldStreamFrame, HostFrame, MuxFrame, RpcMessage, RpcRequest, RpcResponse, StreamsFrame, TerminalStreamFrame, WorkspaceFileWatchFrame } from '@deepseek-ai/dsh-host-apiproxy'
+import type { ApiProxy, BrowserStreamFrame, GoalRef, HoldStreamFrame, HostFrame, MuxFrame, RpcMessage, RpcRequest, RpcResponse, StreamsFrame, TerminalStreamFrame, UsageStreamFrame, WorkspaceFileWatchFrame } from '@deepseek-ai/dsh-host-apiproxy'
 import type { AuthenticationPrincipal } from '@deepseek-ai/dsh-host-apiproxy'
 import { ALL_AUTHENTICATION_CAPABILITIES } from '@deepseek-ai/dsh-authentication'
 import type { TerminalAttachmentId, WebTerminalId, WebTerminalInfo } from '@deepseek-ai/dsh-api-terminal-controller/types'
@@ -209,7 +209,12 @@ function scriptedApi(overrides: {
       ...overrides.events,
     },
     ...overrides.usage === undefined ? {} : {
-      usage: { read: r => err(r), summarize: r => err(r), ...overrides.usage },
+      usage: {
+        read: r => err(r),
+        summarize: r => err(r),
+        stream: () => empty<UsageStreamFrame>(),
+        ...(overrides.usage === undefined ? {} : overrides.usage),
+      },
     },
     ...overrides.jobs === undefined ? {} : {
       jobs: {
@@ -268,11 +273,13 @@ describe('unary round trip', () => {
       family: 'llm' as const, sessionId: sid('s1'), seq: 4, time: 4000, turn: 1, step: 1, kind: 'step' as const,
       provider: 'deepseek', model: 'chat', inputTokens: 10, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0,
       finish: 'tool-calls', attempts: 2, retries: 1, ttftMs: 300, decodeMs: 500, durationMs: 900, code: '', status: null, endpoint: 'https://api.deepseek.com',
+      params: null, parentSessionId: null, origin: null, delegationDepth: null, agentProfile: null,
     }
     const attempt = {
       family: 'attempt' as const, sessionId: sid('s1'), seq: 2, time: 2000, turn: 1, step: 1,
       provider: 'deepseek', model: 'chat', api: 'openai-completions', endpoint: 'https://api.deepseek.com', attempt: 1, outcome: 'http-error' as const,
       status: 429, code: 'RATE_LIMIT', durationMs: 120, requestBytes: 420, retryAfterMs: 1500,
+      parentSessionId: null, origin: null, delegationDepth: null, agentProfile: null,
     }
     const page = { rows: [attempt, row], deletions: [{ sessionId: sid('gone'), deletedAt: 9 }], pendingSessions: 1, nextCursor: 'next', restarted: true as const }
     const ttft = { count: 1, min: 300, p50: 300, p95: 300, p99: 300, max: 300, mean: 300 }

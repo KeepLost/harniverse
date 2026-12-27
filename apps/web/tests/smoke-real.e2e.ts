@@ -72,6 +72,41 @@ async function rpc<T>(baseUrl: string, method: string, payload: unknown): Promis
   return body.result.value
 }
 
+/** One `data:` frame of a server-sent event stream, before its payload is narrowed. */
+interface SseFrame {
+  type?: string
+  method?: string
+  payload: unknown
+}
+
+/**
+ * Read a server-sent event stream up to the first `data:` frame `accept`
+ * admits, leaving the reader open for the next frame.
+ * @param reader - the response body's reader.
+ * @param accept - picks the frame the caller is waiting for.
+ * @returns the first admitted frame.
+ */
+async function sseFrame<T extends SseFrame>(
+  reader: ReadableStreamDefaultReader<Uint8Array>, accept: (frame: SseFrame) => boolean,
+): Promise<T> {
+  const decoder = new TextDecoder()
+  let buffered = ''
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (done) throw new Error('event stream closed before the expected frame')
+    buffered += decoder.decode(value, { stream: true })
+    const frames = buffered.split('\n\n')
+    buffered = frames.pop() ?? ''
+    for (const frame of frames) {
+      // The open-time comment line carries no data.
+      const data = frame.split('\n').find(line => line.startsWith('data: '))
+      if (data === undefined) continue
+      const parsed = JSON.parse(data.slice('data: '.length)) as SseFrame
+      if (accept(parsed)) return parsed as T
+    }
+  }
+}
+
 interface HistoryPage {
   events: { event: { type: string; data: unknown } }[]
   hasMore: boolean
@@ -101,6 +136,10 @@ function hasAssistantMarker(page: HistoryPage, marker: string): boolean {
     return content.some(block =>
       isRecord(block) && block.type === 'text' && typeof block.text === 'string' && block.text.includes(marker))
   })
+}
+
+function hasTurnEnd(page: HistoryPage): boolean {
+  return page.events.some(({ event }) => event.type === 'turn/end')
 }
 
 async function history(baseUrl: string, sessionId: string): Promise<HistoryPage> {
@@ -554,10 +593,10 @@ describe('dsh web keyless CLI smoke', () => {
         mode: 'queue',
         content: [{ type: 'text', text: promptMarker }],
       })
-      // The round and its provider-backed title both land before the ledger is read.
+      // The round, its turn boundary, and its provider-backed title all land before the ledger is read.
       await expect.poll(async () => {
         const page = await history(baseUrl, created.sessionId)
-        return hasAssistantMarker(page, doneMarker) && providerTitle(page) !== undefined
+        return hasAssistantMarker(page, doneMarker) && hasTurnEnd(page) && providerTitle(page) !== undefined
       }, { timeout: 30_000 }).toBe(true)
 
       type UsageRow = {
@@ -592,14 +631,20 @@ describe('dsh web keyless CLI smoke', () => {
         row.family, row.kind ?? '', String(row.turn), String(row.step), String(row.inputTokens ?? 0), String(row.outputTokens ?? 0),
         row.provider ?? '', row.tool ?? '', row.vendor ?? '', String(row.requests ?? 0), String(row.ok ?? ''),
       ]
-      // Wire attempts are asserted below; the metered rows are these.
-      expect(page.rows.filter(row => row.family !== 'attempt').map(brief).sort()).toEqual([
+      // Wire attempts are asserted below; the metered rows are these, and the
+      // turn boundaries and tool calls ride along whether or not they metered anything.
+      const metered = [
         ['llm', 'step', '1', '1', '30', '5', 'deepseek-official', '', '', '0', ''],
         ['llm', 'step', '1', '2', '40', '7', 'deepseek-official', '', '', '0', ''],
         ['llm', 'title', 'null', 'null', '1', '1', 'deepseek-official', '', '', '0', ''],
         ['vendor', '', '1', '1', '0', '0', '', 'web_search', 'deepseek-search-api', '2', 'true'],
         ['vendor', '', '1', '1', '0', '0', '', 'web_fetch', 'deepseek-fetch-api', '1', 'true'],
-      ].sort())
+        ['turn', 'start', '1', 'null', '0', '0', '', '', '', '0', ''],
+        ['turn', 'end', '1', 'null', '0', '0', '', '', '', '0', ''],
+        ['tool', '', '1', '1', '0', '0', '', 'web_search', '', '0', 'true'],
+        ['tool', '', '1', '1', '0', '0', '', 'web_fetch', '', '0', 'true'],
+      ].sort()
+      expect(page.rows.filter(row => row.family !== 'attempt').map(brief).sort()).toEqual(metered)
 
       const llm = await rpc<{ rows: unknown[]; totals: { requests: number; inputTokens: number; outputTokens: number } }>(baseUrl, 'usage.summary', {
         family: 'llm', by: ['kind'], sessionIds: [created.sessionId],
@@ -646,6 +691,71 @@ describe('dsh web keyless CLI smoke', () => {
       })
       // A title request's dispatch path logs no attempt, so it times nothing.
       expect(finishes.rows.map(row => [row.finish ?? '', row.requests, row.stats.ttftMs.count])).toEqual([['', 1, 0], ['stop', 1, 1], ['tool-calls', 1, 1]])
+
+      // The turn boundaries and tool calls summarize over the same ledger as the metered families.
+      const boundaries = await rpc<{ rows: unknown[]; totals: { requests: number } }>(baseUrl, 'usage.summary', {
+        family: 'turn', by: ['kind'], sessionIds: [created.sessionId],
+      })
+      expect(boundaries.rows).toEqual([
+        { kind: 'end', requests: 1, firstTime: expect.any(Number) as number, lastTime: expect.any(Number) as number },
+        { kind: 'start', requests: 1, firstTime: expect.any(Number) as number, lastTime: expect.any(Number) as number },
+      ])
+      expect(boundaries.totals.requests).toBe(2)
+      const calls = await rpc<{ rows: unknown[]; totals: { requests: number } }>(baseUrl, 'usage.summary', {
+        family: 'tool', by: ['tool', 'ok'], sessionIds: [created.sessionId],
+      })
+      expect(calls.rows).toEqual([
+        { tool: 'web_fetch', ok: true, requests: 1, firstTime: expect.any(Number) as number, lastTime: expect.any(Number) as number },
+        { tool: 'web_search', ok: true, requests: 1, firstTime: expect.any(Number) as number, lastTime: expect.any(Number) as number },
+      ])
+      expect(calls.totals.requests).toBe(2)
+
+      // The cumulative snapshot is the whole ledger since this process started;
+      // a sampler diffs successive snapshots at its own interval.
+      type SnapshotHistograms = Record<'ttftMs' | 'decodeMs' | 'durationMs', { count: number }>
+        & Record<'inputTokens' | 'outputTokens', { count: number; sum: number }>
+      const snapshot = await rpc<{
+        startTime: number
+        pendingSessions: number
+        counters: Record<string, number>
+        histograms: SnapshotHistograms
+      }>(baseUrl, 'usage.summary', { cumulative: true })
+      expect(snapshot.startTime).toBeGreaterThan(0)
+      expect(snapshot.pendingSessions).toBe(0)
+      expect(snapshot.counters).toEqual({
+        requests: 3, attempts: 3, toolCalls: 2, turns: 1, vendorRequests: 3,
+        inputTokens: 71, outputTokens: 13, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0,
+      })
+      // Every request carries tokens; only the two stepped requests timed a wire attempt.
+      const observed = Object.fromEntries(Object.entries(snapshot.histograms).map(([measure, histogram]) => [measure, histogram.count]))
+      expect(observed).toEqual({ ttftMs: 2, decodeMs: 2, durationMs: 2, inputTokens: 3, outputTokens: 3 })
+      expect(snapshot.histograms.inputTokens.sum).toBe(71)
+
+      // GET on the same path streams the ledger as server-sent events: the
+      // open-time envelope, then the replay a consumer pulls one page at a time.
+      const stream = await fetch(`${baseUrl}/api/usage.read?sessionIds=${encodeURIComponent(created.sessionId)}`)
+      expect(stream.status).toBe(200)
+      expect(stream.headers.get('content-type')).toBe('text/event-stream')
+      if (stream.body === null) throw new Error('usage.read stream opened without a body')
+      const reader = stream.body.getReader()
+      // One replayed page frame: the unary page under the stream's own method name.
+      type StreamedPage = SseFrame & {
+        payload: { type: string; page: { rows: UsageRow[]; deletions: unknown[]; pendingSessions: number; nextCursor?: string } }
+      }
+      try {
+        const envelope = await sseFrame<SseFrame>(reader, frame => frame.method === 'connection.authenticated')
+        expect(envelope.type).toBe('server-request')
+        const replayed = await sseFrame<StreamedPage>(reader, frame => frame.method === 'usage/page')
+        expect(replayed.payload.type).toBe('usage/page')
+        // The replay carries what the unary read answered, in ledger order, within one page.
+        expect(replayed.payload.page.rows).toEqual(page.rows)
+        expect(replayed.payload.page.deletions).toEqual([])
+        expect(replayed.payload.page.pendingSessions).toBe(0)
+        expect(replayed.payload.page.nextCursor).toBeUndefined()
+      } finally {
+        // Past the replay the tail waits for the next settlement; a consumer ends by closing the body.
+        await reader.cancel()
+      }
 
       // A request the schemas admit but the ledger refuses carries the ledger's closed code.
       expect(await rpcResult(baseUrl, 'usage.summary', { family: 'llm', by: ['tool'] })).toEqual({

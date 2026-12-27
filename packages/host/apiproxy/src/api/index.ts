@@ -106,10 +106,14 @@ export type { ConfigurableProviderView, DiscoveredModelView, LlmApi } from './ll
 export type { DownloadsApi } from './downloads.ts'
 export type { ApiApi, ApiContractDescription, ApiMethodDescription, RpcMethodStability } from './contract.ts'
 export type {
-  UsageApi, UsageAttemptGroup, UsageAttemptOutcome, UsageAttemptRow, UsageBucket, UsageDeletion, UsageDimension, UsageFamily,
-  UsageLlmGroup, UsageLlmKind, UsageLlmRow, UsageLlmTotals, UsageReadRequest, UsageReadValue, UsageRequestTotals, UsageRow,
-  UsageStat, UsageStatSummary, UsageStats, UsageSummaryRequest, UsageSummaryValue, UsageTokens, UsageVendorGroup, UsageVendorRow,
+  UsageApi, UsageAttemptGroup, UsageAttemptOutcome, UsageAttemptRow, UsageBucket, UsageCumulativeCounters, UsageCumulativeHistograms,
+  UsageCumulativeSnapshot, UsageCumulativeSummaryRequest, UsageDeletion, UsageDimension, UsageFamily, UsageGroupedSummaryRequest,
+  UsageHistogram, UsageLineage, UsageLlmGroup, UsageLlmKind, UsageLlmRow, UsageLlmTotals, UsagePageFrame, UsageReadRequest,
+  UsageReadValue, UsageRequestParams, UsageRequestTotals, UsageRow, UsageStat, UsageStatSummary, UsageStats,
+  UsageStreamFrame, UsageSummaryRequest, UsageSummaryValue, UsageTokens, UsageToolGroup, UsageToolRow,
+  UsageTurnGroup, UsageTurnRow, UsageVendorGroup, UsageVendorRow,
 } from './usage.ts'
+export { USAGE_DURATION_BUCKETS_MS, USAGE_TOKEN_BUCKETS } from './usage.ts'
 export type { OperationStatus, OperationView, OperationsApi } from './operations.ts'
 export type { ApprovalResponsePayload } from './approvals.ts'
 

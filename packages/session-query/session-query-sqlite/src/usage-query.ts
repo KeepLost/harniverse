@@ -3,24 +3,30 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import {
+  SESSION_QUERY_USAGE_DURATION_BUCKETS_MS,
   SESSION_QUERY_USAGE_STATS_MAX_ROWS,
   SESSION_QUERY_USAGE_SUMMARY_MAX_ROWS,
+  SESSION_QUERY_USAGE_TOKEN_BUCKETS,
   SessionQueryError,
   type NormalizedUsageRead,
-  type NormalizedUsageSummary,
+  type NormalizedGroupedUsageSummary,
   type UsageAttemptOutcome,
   type UsageCursorPosition,
   type UsageBucket,
+  type UsageCumulativeCounters,
   type UsageDeletion,
   type UsageDimension,
   type UsageFamily,
+  type UsageHistogram,
   type UsageLlmKind,
   type UsageLlmTotals,
+  type UsageLineage,
   type UsageRequestTotals,
   type UsageRow,
   type UsageStat,
   type UsageStatSummary,
   type UsageStats,
+  type SessionUsageCumulativeSnapshot,
   type SessionUsageSummaryPage,
 } from '@deepseek-ai/dsh-session-query'
 
@@ -31,6 +37,8 @@ export const USAGE_ROW_COLUMNS = [
   'finish', 'attempts', 'retries', 'ttft_ms', 'decode_ms', 'duration_ms', 'code', 'status', 'endpoint',
   'api', 'attempt', 'outcome', 'request_bytes', 'retry_after_ms',
   'tool', 'vendor', 'requests', 'ok',
+  'call_id', 'parent_session_id', 'origin', 'delegation_depth', 'agent_profile',
+  'max_tokens', 'temperature', 'stop_sequences', 'reasoning_effort',
 ] as const
 
 /** The columns every ledger row writes. */
@@ -39,6 +47,10 @@ interface UsageLeadRecord {
   session_id: string
   seq: number
   time: number
+  parent_session_id: string | null
+  origin: string | null
+  delegation_depth: number | null
+  agent_profile: string | null
 }
 
 /** A tombstone of a session whose rows left the ledger. */
@@ -79,6 +91,10 @@ type UsageRowRecord = UsageLeadRecord
       code: string
       status: number | null
       endpoint: string
+      max_tokens: number | null
+      temperature: number | null
+      stop_sequences: string | null
+      reasoning_effort: string | null
     }
     | {
       family: 'attempt'
@@ -104,6 +120,24 @@ type UsageRowRecord = UsageLeadRecord
       tool: string
       vendor: string
       requests: number
+      ok: number
+      call_id: string | null
+    }
+    | {
+      family: 'turn'
+      turn: number
+      step: null
+      kind: string
+      finish: string
+      duration_ms: number | null
+    }
+    | {
+      family: 'tool'
+      turn: number
+      step: number
+      duration_ms: number | null
+      tool: string
+      call_id: string
       ok: number
     }
   )
@@ -170,6 +204,12 @@ function withUsageScope<T>(
 
 function usageRowOf(record: UsageRowRecord): UsageRow {
   const sessionId = SessionId(record.session_id)
+  const lineage: UsageLineage = {
+    parentSessionId: record.parent_session_id === null ? null : SessionId(record.parent_session_id),
+    origin: (record.origin ?? null) as UsageLineage['origin'],
+    delegationDepth: record.delegation_depth,
+    agentProfile: record.agent_profile,
+  }
   switch (record.family) {
     case 'attempt':
       return {
@@ -190,6 +230,7 @@ function usageRowOf(record: UsageRowRecord): UsageRow {
         durationMs: record.duration_ms,
         requestBytes: record.request_bytes,
         retryAfterMs: record.retry_after_ms,
+        ...lineage,
       }
     case 'llm':
       return {
@@ -216,6 +257,43 @@ function usageRowOf(record: UsageRowRecord): UsageRow {
         endpoint: record.endpoint,
         attempts: record.attempts,
         retries: record.retries,
+        params: record.max_tokens === null && record.temperature === null
+          && record.stop_sequences === null && record.reasoning_effort === null
+          ? null
+          : {
+            maxTokens: record.max_tokens,
+            temperature: record.temperature,
+            stopSequences: record.stop_sequences === null ? null : JSON.parse(record.stop_sequences) as string[],
+            reasoningEffort: record.reasoning_effort,
+          },
+        ...lineage,
+      }
+    case 'turn':
+      return {
+        family: 'turn',
+        sessionId,
+        seq: record.seq,
+        time: record.time,
+        turn: record.turn,
+        step: null,
+        kind: record.kind as 'start' | 'end',
+        finish: record.finish,
+        durationMs: record.duration_ms,
+        ...lineage,
+      }
+    case 'tool':
+      return {
+        family: 'tool',
+        sessionId,
+        seq: record.seq,
+        time: record.time,
+        turn: record.turn,
+        step: record.step,
+        tool: record.tool,
+        callId: record.call_id,
+        ok: record.ok === 1,
+        durationMs: record.duration_ms,
+        ...lineage,
       }
     default:
       return {
@@ -230,6 +308,8 @@ function usageRowOf(record: UsageRowRecord): UsageRow {
         requests: record.requests,
         ok: record.ok === 1,
         durationMs: record.duration_ms,
+        callId: record.call_id,
+        ...lineage,
       }
   }
 }
@@ -294,6 +374,8 @@ const MEASURES: Record<UsageFamily, string> = {
   llm: `COUNT(*) AS requests, ${TOKEN_COLUMNS.map(column => `COALESCE(SUM(${TOKEN_SQL[column]}), 0) AS ${column}`).join(', ')}, MIN(time) AS firstTime, MAX(time) AS lastTime`,
   attempt: 'COUNT(*) AS requests, MIN(time) AS firstTime, MAX(time) AS lastTime',
   vendor: 'COALESCE(SUM(requests), 0) AS requests, MIN(time) AS firstTime, MAX(time) AS lastTime',
+  turn: 'COUNT(*) AS requests, MIN(time) AS firstTime, MAX(time) AS lastTime',
+  tool: 'COUNT(*) AS requests, MIN(time) AS firstTime, MAX(time) AS lastTime',
 }
 
 /** The SQL value of one stat's sample; `NULL` for a row that carries none. */
@@ -322,17 +404,89 @@ type AggregateRow = {
   [alias: string]: unknown
 }
 
+/** One column of the counters aggregate row; every value is `COALESCE`d, so a count of zero rows reads 0. */
+type CountersRow = Record<keyof UsageCumulativeCounters, number>
+
+/**
+ * Read the cumulative snapshot of the whole ledger: the counters and
+ * fixed-bucket histograms of every row settled since `startedAt`, in one pass
+ * of aggregate queries that never reads rows back. Bucket bounds come from
+ * the contract constants; the histograms run over the `llm` rows that carry
+ * their measure.
+ * @param db - open derived index.
+ * @param startedAt - epoch ms the snapshot counts from.
+ * @param pendingSessions - sessions that still settle a model request.
+ * @returns the snapshot.
+ */
+export function cumulativeUsage(db: DatabaseSync, startedAt: number, pendingSessions: number): SessionUsageCumulativeSnapshot {
+  const counters = db.prepare(`
+    SELECT
+      COALESCE(SUM(family = 'llm'), 0) AS requests,
+      COALESCE(SUM(family = 'attempt'), 0) AS attempts,
+      COALESCE(SUM(family = 'tool'), 0) AS toolCalls,
+      COALESCE(SUM(family = 'turn' AND kind = 'end'), 0) AS turns,
+      COALESCE(SUM(CASE WHEN family = 'vendor' THEN requests ELSE 0 END), 0) AS vendorRequests,
+      COALESCE(SUM(CASE WHEN family = 'llm' THEN input_tokens ELSE 0 END), 0) AS inputTokens,
+      COALESCE(SUM(CASE WHEN family = 'llm' THEN output_tokens ELSE 0 END), 0) AS outputTokens,
+      COALESCE(SUM(CASE WHEN family = 'llm' THEN cache_read_tokens ELSE 0 END), 0) AS cacheReadTokens,
+      COALESCE(SUM(CASE WHEN family = 'llm' THEN cache_write_tokens ELSE 0 END), 0) AS cacheWriteTokens,
+      COALESCE(SUM(CASE WHEN family = 'llm' THEN reasoning_tokens ELSE 0 END), 0) AS reasoningTokens
+    FROM usage_rows
+    WHERE time >= ?
+  `).get(startedAt) as unknown as CountersRow
+  return {
+    startTime: startedAt,
+    pendingSessions,
+    counters: {
+      requests: counters.requests, attempts: counters.attempts, toolCalls: counters.toolCalls,
+      turns: counters.turns, vendorRequests: counters.vendorRequests, inputTokens: counters.inputTokens,
+      outputTokens: counters.outputTokens, cacheReadTokens: counters.cacheReadTokens,
+      cacheWriteTokens: counters.cacheWriteTokens, reasoningTokens: counters.reasoningTokens,
+    },
+    histograms: {
+      ttftMs: usageHistogram(db, startedAt, 'ttft_ms', SESSION_QUERY_USAGE_DURATION_BUCKETS_MS),
+      decodeMs: usageHistogram(db, startedAt, 'decode_ms', SESSION_QUERY_USAGE_DURATION_BUCKETS_MS),
+      durationMs: usageHistogram(db, startedAt, 'duration_ms', SESSION_QUERY_USAGE_DURATION_BUCKETS_MS),
+      inputTokens: usageHistogram(db, startedAt, 'input_tokens', SESSION_QUERY_USAGE_TOKEN_BUCKETS),
+      outputTokens: usageHistogram(db, startedAt, 'output_tokens', SESSION_QUERY_USAGE_TOKEN_BUCKETS),
+    },
+  }
+}
+
+/**
+ * Read one cumulative histogram: an aggregate query per measure whose bucket
+ * counts are cumulative (`value <= boundary`), the Prometheus `le` reading.
+ * The column name comes from the contract's fixed measures, never from a
+ * caller.
+ */
+function usageHistogram(db: DatabaseSync, startedAt: number, column: string, boundaries: readonly number[]): UsageHistogram {
+  const selects = [
+    'COUNT(*) AS count',
+    `COALESCE(SUM(${column}), 0) AS sum`,
+    ...boundaries.map((boundary, index) => `COALESCE(SUM(CASE WHEN ${column} <= ${boundary} THEN 1 ELSE 0 END), 0) AS "b${index}"`),
+  ]
+  const row = db.prepare(`SELECT ${selects.join(', ')} FROM usage_rows WHERE family = 'llm' AND time >= ? AND ${column} IS NOT NULL`)
+    .get(startedAt) as unknown as { count: number; sum: number } & Record<`b${number}`, number>
+  return {
+    boundaries,
+    counts: boundaries.map((_, index) => row[`b${index}`] as number),
+    count: row.count,
+    sum: row.sum,
+  }
+}
+
 /** One summary group: its public row, and the key its stat samples collect under. */
 interface GroupedRow {
   readonly key: string
   readonly row: Record<string, unknown>
 }
 
+
 /** The samples of each requested stat. */
 type UsageSamples = Record<UsageStat, number[]>
 
 /** The WHERE clause and bindings of one summary's family, time window, and session scope. */
-function usageFilter(request: NormalizedUsageSummary, scoped: boolean): { filter: string; params: (string | number)[] } {
+function usageFilter(request: NormalizedGroupedUsageSummary, scoped: boolean): { filter: string; params: (string | number)[] } {
   const where = ['family = ?']
   const params: Array<string | number> = [request.family]
   if (request.from !== undefined) {
@@ -348,7 +502,7 @@ function usageFilter(request: NormalizedUsageSummary, scoped: boolean): { filter
 }
 
 /** The select expressions of a summary's group keys. */
-function groupKeySelects(request: NormalizedUsageSummary): string[] {
+function groupKeySelects(request: NormalizedGroupedUsageSummary): string[] {
   return request.by.map(dimension => dimension === 'bucket'
     // Normalization refuses the `bucket` key without a width.
     // oxlint-disable-next-line typescript/no-non-null-assertion
@@ -383,7 +537,7 @@ function sampleKey(by: readonly UsageDimension[], record: Record<string, unknown
  */
 export function summarizeUsage(
   db: DatabaseSync,
-  request: NormalizedUsageSummary,
+  request: NormalizedGroupedUsageSummary,
   pendingSessions: number,
 ): SessionUsageSummaryPage {
   return withUsageScope(db, request.sessionIds, (scoped) => {
@@ -407,7 +561,7 @@ export function summarizeUsage(
 }
 
 /** The groups of one summary, in key order. */
-function groupRows(db: DatabaseSync, request: NormalizedUsageSummary, filter: string, params: (string | number)[]): GroupedRow[] {
+function groupRows(db: DatabaseSync, request: NormalizedGroupedUsageSummary, filter: string, params: (string | number)[]): GroupedRow[] {
   const aliases = request.by.map(dimension => GROUP_ALIASES[dimension]).join(', ')
   const groups = db.prepare(`
     SELECT ${groupKeySelects(request).join(', ')}, ${MEASURES[request.family]}
@@ -480,7 +634,7 @@ interface StatSamples {
  */
 function readStats(
   db: DatabaseSync,
-  request: NormalizedUsageSummary,
+  request: NormalizedGroupedUsageSummary,
   filter: string,
   params: (string | number)[],
   groups: readonly GroupedRow[],

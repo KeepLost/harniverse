@@ -71,7 +71,7 @@ import {
   type SessionFlag,
   type SessionIndexRow,
 } from './indexing.ts'
-import { countPendingUsageSessions, readUsageSlice, summarizeUsage } from './usage-query.ts'
+import { countPendingUsageSessions, cumulativeUsage, readUsageSlice, summarizeUsage } from './usage-query.ts'
 import {
   SessionQueryIndexLockedError,
   openSearchDatabase,
@@ -290,6 +290,8 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
   private _persistenceEpoch = 0
   private _globalGeneration = 0
   private _usageEpoch = ''
+  /** When this engine instance started serving: the zero a cumulative usage snapshot counts from. */
+  private readonly _startedAt = Date.now()
   private _tail: Promise<void> = Promise.resolve()
   private _closed = false
   private _closePromise: Promise<void> | undefined
@@ -441,7 +443,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     })
   }
 
-  /** Summarize one family of the usage ledger over a time window, after bringing it up to the corpus. */
+  /** Summarize the usage ledger — one family's windowed groups, or the cumulative snapshot — after bringing it up to the corpus. */
   override async summarizeUsage(
     request: SessionUsageSummaryRequest,
     exec?: SessionSearchExecContext,
@@ -454,7 +456,10 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
       await this._reconcile(signal)
       assertNotAborted(signal)
       const db = this._requireDb()
-      return summarizeUsage(db, normalized, countPendingUsageSessions(db))
+      const pendingSessions = countPendingUsageSessions(db)
+      return 'cumulative' in normalized
+        ? cumulativeUsage(db, this._startedAt, pendingSessions)
+        : summarizeUsage(db, normalized, pendingSessions)
     })
   }
 

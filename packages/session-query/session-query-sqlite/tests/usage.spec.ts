@@ -1,5 +1,5 @@
 import { Context, type Fiber } from '@deepseek-ai/cordis'
-import { CallId, createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { CallId, createAssistantMessage, createToolResultMessage, createUserMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { FinishReason, LlmWireAttempt, LlmWireAttemptOutcome } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SESSION_FORMAT_VERSION, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionEventMap, SessionHeader, SessionId as SessionIdType } from '@deepseek-ai/dsh-session'
@@ -10,6 +10,11 @@ import {
   SESSION_QUERY_USAGE_SUMMARY_MAX_ROWS,
   encodeUsageCursor,
   type SessionQueryErrorCode,
+  type SessionUsageCumulativeSnapshot,
+  type SessionUsageSummary,
+  type SessionUsageSummaryPage,
+  type SessionUsageSummaryRequest,
+  type UsageHistogram,
 } from '@deepseek-ai/dsh-session-query'
 import SqliteSessionQueryEngine, {
   SESSION_QUERY_SQLITE_SCHEMA_VERSION,
@@ -24,6 +29,24 @@ const BASE_TIME = Date.UTC(2026, 11, 22, 13, 30)
 const HOUR = 3_600_000
 const T0 = { inputTokens: 10, outputTokens: 4 }
 const T1 = { inputTokens: 100, outputTokens: 40, cacheReadTokens: 7 }
+
+/** The lineage fields of a row under the default header: an ordinary session. */
+const PLAIN = { parentSessionId: null, origin: null, delegationDepth: null, agentProfile: null }
+
+/** The request params of a row whose `request/header` named none. */
+const NO_PARAMS = { params: null }
+
+/** Narrow a summary page to its grouped form; these tests request the cumulative snapshot only where they say so. */
+function grouped(page: SessionUsageSummaryPage): SessionUsageSummary & { pendingSessions: number } {
+  if (!('family' in page)) throw new Error('expected a grouped summary page')
+  return page
+}
+
+/** Narrow a summary page to the cumulative snapshot. */
+function cumulative(page: SessionUsageSummaryPage): SessionUsageCumulativeSnapshot {
+  if (!('counters' in page)) throw new Error('expected the cumulative snapshot')
+  return page
+}
 
 /** The outcome fields of an `llm` row whose log detailed no wire attempt. */
 const UNDETAILED = { finish: '', attempts: 0, retries: 0, ttftMs: null, decodeMs: null, durationMs: null, code: '', status: null, endpoint: '' }
@@ -43,8 +66,13 @@ class Log {
     } as SessionEvent)
   }
 
-  request(provider: string, model: string): this {
-    this.add('request/header', { header: { config: { provider, model } }, reason: 'initial' })
+  /** One settled model request, optionally with the request parameters its header named. */
+  request(
+    provider: string,
+    model: string,
+    params: { maxTokens?: number; temperature?: number; stop?: string[]; reasoningEffort?: ReasoningEffortId } = {},
+  ): this {
+    this.add('request/header', { header: { config: { provider, model, ...params } }, reason: 'initial' })
     return this
   }
 
@@ -189,12 +217,13 @@ class Log {
     return this
   }
 
-  tool(turn: number, step: number, callId: string, name: string, report?: { vendor: string; requests: number }): this {
+  /** One settled tool call; `isError` makes the result a failure. */
+  tool(turn: number, step: number, callId: string, name: string, report?: { vendor: string; requests: number }, isError = false): this {
     this.add('tool/call', { turn, step, callId: CallId(callId), name, arguments: '{}' })
     this.add('tool/result', {
       turn,
       step,
-      message: createToolResultMessage({ callId: CallId(callId), content: [{ type: 'text', text: 'done' }], isError: false }),
+      message: createToolResultMessage({ callId: CallId(callId), content: [{ type: 'text', text: 'done' }], isError }),
       ...report === undefined ? {} : { usage: report },
     }, 'append')
     return this
@@ -300,17 +329,24 @@ describe('SQLite usage ledger reads', () => {
     ctx.sessions.create(SessionId('b'), { seed: new Log().user('hi').turn(1).step(1, 1, 'openai', 'gpt', T0).endTurn(1).events })
 
     const first = await ctx.sessionQuery.readUsage({ limit: 2 })
-    expect(ids(first.rows)).toEqual(['a#4', 'a#8'])
+    // The turn boundaries ride beside the request rows, in ledger order.
+    expect(ids(first.rows)).toEqual(['a#1', 'a#4'])
     expect(first).toMatchObject({ deletions: [], pendingSessions: 0 })
     expect(first.nextCursor).toBeDefined()
     const rest = await ctx.sessionQuery.readUsage({ after: first.nextCursor!, limit: 2 })
-    expect(ids(rest.rows)).toEqual(['b#4'])
-    expect(rest.nextCursor).toBeUndefined()
+    expect(ids(rest.rows)).toEqual(['a#8', 'a#10'])
+    expect(rest.nextCursor).toBeDefined()
     expect(rest.restarted).toBeUndefined()
+    const tail = await ctx.sessionQuery.readUsage({ after: rest.nextCursor!, limit: 2 })
+    expect(ids(tail.rows)).toEqual(['b#1', 'b#4'])
+    const last = await ctx.sessionQuery.readUsage({ after: tail.nextCursor!, limit: 2 })
+    expect(ids(last.rows)).toEqual(['b#6'])
+    expect(last.nextCursor).toBeUndefined()
+    expect(last.restarted).toBeUndefined()
     expect(first.rows[1]).toEqual({
-      family: 'llm', sessionId: SessionId('a'), seq: 8, time: BASE_TIME + 8000, turn: 1, step: 2, kind: 'step',
-      provider: 'deepseek', model: 'chat', inputTokens: 100, outputTokens: 40, cacheReadTokens: 7, cacheWriteTokens: 0, reasoningTokens: 0,
-      ...UNDETAILED,
+      family: 'llm', sessionId: SessionId('a'), seq: 4, time: BASE_TIME + 4000, turn: 1, step: 1, kind: 'step',
+      provider: 'deepseek', model: 'chat', inputTokens: 10, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0,
+      ...UNDETAILED, ...NO_PARAMS, ...PLAIN,
     })
   })
 
@@ -321,10 +357,10 @@ describe('SQLite usage ledger reads', () => {
 
     const vendor = await ctx.sessionQuery.readUsage({ family: 'vendor' })
     expect(vendor.rows).toEqual([
-      { family: 'vendor', sessionId: SessionId('a'), seq: 7, time: BASE_TIME + 7000, turn: 1, step: 1, tool: 'web_search', vendor: 'tavily', requests: 2, ok: true, durationMs: 1000 },
-      { family: 'vendor', sessionId: SessionId('b'), seq: 3, time: BASE_TIME + 3000, turn: 1, step: 1, tool: 'web_fetch', vendor: 'http', requests: 1, ok: true, durationMs: 1000 },
+      { family: 'vendor', sessionId: SessionId('a'), seq: 7, time: BASE_TIME + 7000, turn: 1, step: 1, tool: 'web_search', vendor: 'tavily', requests: 2, ok: true, durationMs: 1000, callId: 'c', ...PLAIN },
+      { family: 'vendor', sessionId: SessionId('b'), seq: 3, time: BASE_TIME + 3000, turn: 1, step: 1, tool: 'web_fetch', vendor: 'http', requests: 1, ok: true, durationMs: 1000, callId: 'd', ...PLAIN },
     ])
-    expect((await ctx.sessionQuery.readUsage({ sessionIds: [SessionId('b')] })).rows.map(row => row.seq)).toEqual([3])
+    expect((await ctx.sessionQuery.readUsage({ sessionIds: [SessionId('b')] })).rows.map(row => row.seq)).toEqual([1, 3, 3, 4])
     expect((await ctx.sessionQuery.readUsage({ family: 'llm', sessionIds: [SessionId('b')] })).rows).toEqual([])
   })
 
@@ -338,8 +374,8 @@ describe('SQLite usage ledger reads', () => {
     })
     expect((await ctx.sessionQuery.readUsage({ family: 'vendor' })).rows)
       .toEqual([
-        { family: 'vendor', sessionId: SessionId('a'), seq: 5, time: BASE_TIME + 5000, turn: null, step: null, tool: 'web_fetch', vendor: 'firecrawl', requests: 1, ok: true, durationMs: null },
-        { family: 'vendor', sessionId: SessionId('a'), seq: 7, time: BASE_TIME + 7000, turn: null, step: null, tool: 'web_search', vendor: 'tavily', requests: 2, ok: false, durationMs: null },
+        { family: 'vendor', sessionId: SessionId('a'), seq: 5, time: BASE_TIME + 5000, turn: null, step: null, tool: 'web_fetch', vendor: 'firecrawl', requests: 1, ok: true, durationMs: null, callId: null, ...PLAIN },
+        { family: 'vendor', sessionId: SessionId('a'), seq: 7, time: BASE_TIME + 7000, turn: null, step: null, tool: 'web_search', vendor: 'tavily', requests: 2, ok: false, durationMs: null, callId: null, ...PLAIN },
       ])
   })
 
@@ -349,7 +385,8 @@ describe('SQLite usage ledger reads', () => {
     const session = ctx.sessions.create(SessionId('a'), { seed: new Log().request('deepseek', 'chat').user('hi').turn(1).openStep(1, 1, T0).events })
 
     const pending = await ctx.sessionQuery.readUsage({})
-    expect(pending.rows).toEqual([])
+    // The turn the log opened is its only settled row so far.
+    expect(ids(pending.rows)).toEqual(['a#2'])
     expect(pending.pendingSessions).toBe(1)
 
     session.append('assistant/message', {
@@ -360,7 +397,7 @@ describe('SQLite usage ledger reads', () => {
     }, { surfaceOp: 'append' })
     // The store marks the end of a constructed seed with its own event, so the message lands at seq 6.
     const settled = await ctx.sessionQuery.readUsage({})
-    expect(ids(settled.rows)).toEqual(['a#6'])
+    expect(ids(settled.rows)).toEqual(['a#2', 'a#6'])
     expect(settled.pendingSessions).toBe(0)
   })
 
@@ -368,11 +405,14 @@ describe('SQLite usage ledger reads', () => {
     const ctx = await context()
     ctx.sessions.create(SessionId('a'), { seed: new Log().request('deepseek', 'reasoner').user('hi').turn(1).openStep(1, 1, T0).events })
     const page = await ctx.sessionQuery.readUsage({})
-    expect(page.rows).toEqual([{
-      family: 'llm', sessionId: SessionId('a'), seq: 4, time: BASE_TIME + 4000, turn: 1, step: 1, kind: 'step',
-      provider: 'deepseek', model: 'reasoner', inputTokens: 10, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0,
-      ...UNDETAILED,
-    }])
+    expect(page.rows).toEqual([
+      { family: 'turn', sessionId: SessionId('a'), seq: 2, time: BASE_TIME + 2000, turn: 1, step: null, kind: 'start', finish: '', durationMs: null, ...PLAIN },
+      {
+        family: 'llm', sessionId: SessionId('a'), seq: 4, time: BASE_TIME + 4000, turn: 1, step: 1, kind: 'step',
+        provider: 'deepseek', model: 'reasoner', inputTokens: 10, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0,
+        ...UNDETAILED, ...NO_PARAMS, ...PLAIN,
+      },
+    ])
     expect(page.pendingSessions).toBe(0)
   })
 
@@ -381,7 +421,8 @@ describe('SQLite usage ledger reads', () => {
     ctx.sessions.create(SessionId('a'), { seed: new Log().user('hi').turn(1).step(1, 1, 'deepseek', 'chat', T0).endTurn(1).events })
     const restarted = await ctx.sessionQuery.readUsage({ after: encodeUsageCursor({ epoch: 'another-ledger', id: 500 }) })
     expect(restarted).toMatchObject({ restarted: true })
-    expect(ids(restarted.rows)).toEqual(['a#4'])
+    // The turn boundaries ride beside the request row.
+    expect(ids(restarted.rows)).toEqual(['a#1', 'a#4', 'a#6'])
     await expect(ctx.sessionQuery.readUsage({ after: encodeUsageCursor({ epoch: 'x', id: -1 }) }))
       .rejects.toThrow(expectCode('SESSION_QUERY_INVALID_CURSOR'))
     await expect(ctx.sessionQuery.readUsage({ limit: 0 })).rejects.toThrow(expectCode('SESSION_QUERY_INVALID_LIMIT'))
@@ -398,21 +439,82 @@ describe('SQLite usage ledger reads', () => {
     ctx.sessions.create(SessionId('a'), {
       seed: new Log().user('hi').turn(1).reportedStep(1, 1, 'chat', T0, 4500).tool(1, 1, 'c', 'web_search', { vendor: 'tavily', requests: 2 }).endTurn(1).events,
     })
-    // user 0, turn/start 1, step/start 2, deltas 3 and 4, usage 5, finish 6, wire report 7, message 8, step/end 9, tool call 10, result 11.
+    // user 0, turn/start 1, step/start 2, deltas 3 and 4, usage 5, finish 6, wire report 7, message 8,
+    // step/end 9, tool call 10, result 11, turn/end 12.
     const everything = await ctx.sessionQuery.readUsage({})
-    expect(everything.rows.map(row => [row.family, row.seq])).toEqual([['attempt', 7], ['llm', 8], ['vendor', 11]])
+    expect(everything.rows.map(row => [row.family, row.seq]))
+      .toEqual([['turn', 1], ['attempt', 7], ['llm', 8], ['tool', 11], ['vendor', 11], ['turn', 12]])
     expect((await ctx.sessionQuery.readUsage({ family: 'attempt' })).rows).toEqual([{
       family: 'attempt', sessionId: SessionId('a'), seq: 7, time: BASE_TIME + 7000, turn: 1, step: 1,
       provider: 'deepseek', model: 'chat', api: 'openai-completions', endpoint: ENDPOINT,
       attempt: 1, outcome: 'success', status: 200, code: '', durationMs: 4500, requestBytes: 420, retryAfterMs: null,
+      ...PLAIN,
     }])
     expect((await ctx.sessionQuery.readUsage({ family: 'llm' })).rows).toEqual([{
       family: 'llm', sessionId: SessionId('a'), seq: 8, time: BASE_TIME + 8000, turn: 1, step: 1, kind: 'step',
       provider: 'deepseek', model: 'chat', inputTokens: 10, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0,
       // The report closed the attempt 4500 ms after a dispatch 500 ms before the first delta; the deltas span 1000 ms.
       finish: 'stop', ttftMs: 500, decodeMs: 1000, durationMs: 4500, code: '', status: null, endpoint: ENDPOINT, attempts: 1, retries: 0,
+      ...NO_PARAMS, ...PLAIN,
     }])
     expect((await ctx.sessionQuery.readUsage({ family: 'attempt', sessionIds: [SessionId('none')] })).rows).toEqual([])
+  })
+
+  it('indexes turn boundaries and tool calls with the lineage the session header carries', async () => {
+    const ctx = await context()
+    ctx.sessions.create(SessionId('sub'), {
+      seed: new Log().turn(1).step(1, 1, 'deepseek', 'chat', T0).tool(1, 1, 'c', 'web_search').tool(1, 1, 'd', 'shell', undefined, true).endTurn(1).events,
+      meta: { parentSession: SessionId('root'), origin: 'subagent', delegationDepth: 3, agentProfile: 'scout' },
+    })
+    const lineage = { parentSessionId: SessionId('root'), origin: 'subagent', delegationDepth: 3, agentProfile: 'scout' }
+    const turns = await ctx.sessionQuery.readUsage({ family: 'turn' })
+    expect(turns.rows).toEqual([
+      { family: 'turn', sessionId: SessionId('sub'), seq: 0, time: BASE_TIME, turn: 1, step: null, kind: 'start', finish: '', durationMs: null, ...lineage },
+      {
+        family: 'turn', sessionId: SessionId('sub'), seq: 9, time: BASE_TIME + 9000, turn: 1, step: null,
+        kind: 'end', finish: 'completed', durationMs: 9000, ...lineage,
+      },
+    ])
+    expect((await ctx.sessionQuery.readUsage({ family: 'tool' })).rows).toEqual([
+      {
+        family: 'tool', sessionId: SessionId('sub'), seq: 6, time: BASE_TIME + 6000, turn: 1, step: 1,
+        tool: 'web_search', callId: 'c', ok: true, durationMs: 1000, ...lineage,
+      },
+      {
+        family: 'tool', sessionId: SessionId('sub'), seq: 8, time: BASE_TIME + 8000, turn: 1, step: 1,
+        tool: 'shell', callId: 'd', ok: false, durationMs: 1000, ...lineage,
+      },
+    ])
+    await expect(ctx.sessionQuery.summarizeUsage({ family: 'turn', by: ['kind'] } satisfies SessionUsageSummaryRequest)).resolves.toMatchObject({
+      family: 'turn',
+      rows: [
+        { kind: 'end', requests: 1, firstTime: BASE_TIME + 9000, lastTime: BASE_TIME + 9000 },
+        { kind: 'start', requests: 1, firstTime: BASE_TIME, lastTime: BASE_TIME },
+      ],
+    })
+    await expect(ctx.sessionQuery.summarizeUsage({ family: 'tool', by: ['tool', 'ok'] } satisfies SessionUsageSummaryRequest)).resolves.toMatchObject({
+      family: 'tool',
+      rows: [
+        { tool: 'shell', ok: false, requests: 1, firstTime: BASE_TIME + 8000, lastTime: BASE_TIME + 8000 },
+        { tool: 'web_search', ok: true, requests: 1, firstTime: BASE_TIME + 6000, lastTime: BASE_TIME + 6000 },
+      ],
+    })
+  })
+
+  it('carries the request parameters a request header named onto the step row, stating null for the rest', async () => {
+    const ctx = await context()
+    ctx.sessions.create(SessionId('a'), {
+      seed: new Log().request('deepseek', 'reasoner', { maxTokens: 4096, temperature: 0.7, stop: ['END'], reasoningEffort: ReasoningEffortId('high') })
+        .user('hi').turn(1).step(1, 1, 'deepseek', 'reasoner', T0).endTurn(1).events,
+    })
+    // The second session names one parameter; the row states null for the rest.
+    const second = new Log().request('deepseek', 'chat', { temperature: 0.5 }).user('hi').turn(1).step(1, 1, 'deepseek', 'chat', T0).endTurn(1)
+    for (const event of second.events) event.time += 100_000
+    ctx.sessions.create(SessionId('b'), { seed: second.events })
+    expect((await ctx.sessionQuery.readUsage({ family: 'llm' })).rows.map(row => row.family === 'llm' ? row.params : undefined)).toEqual([
+      { maxTokens: 4096, temperature: 0.7, stopSequences: ['END'], reasoningEffort: 'high' },
+      { maxTokens: null, temperature: 0.5, stopSequences: null, reasoningEffort: null },
+    ])
   })
 
   it('keeps a streaming request pending until it settles, and does not count a step that has not reached its request', async () => {
@@ -421,7 +523,8 @@ describe('SQLite usage ledger reads', () => {
     const session = ctx.sessions.create(SessionId('a'), { seed: new Log().user('hi').turn(1).openStream(1, 1).events })
 
     const pending = await ctx.sessionQuery.readUsage({})
-    expect(pending.rows).toEqual([])
+    // The turn the log opened is its only settled row so far.
+    expect(ids(pending.rows)).toEqual(['a#1'])
     expect(pending.pendingSessions).toBe(1)
 
     session.append('assistant/message', {
@@ -452,7 +555,8 @@ describe('SQLite usage ledger reads', () => {
       await engine.dispose()
       const db = new DatabaseSync(path)
       expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(SESSION_QUERY_SQLITE_SCHEMA_VERSION)
-      expect(db.prepare('SELECT family, seq FROM usage_rows ORDER BY id').all()).toEqual([{ family: 'llm', seq: 4 }])
+      expect(db.prepare('SELECT family, seq FROM usage_rows ORDER BY id').all())
+        .toEqual([{ family: 'turn', seq: 1 }, { family: 'llm', seq: 4 }, { family: 'turn', seq: 6 }])
       db.close()
     } finally {
       await engine.dispose()
@@ -474,7 +578,7 @@ describe('SQLite usage ledger summaries', () => {
 
   it('groups llm rows by model with request, token, and time totals', async () => {
     const ctx = await seededContext()
-    const summary = await ctx.sessionQuery.summarizeUsage({ family: 'llm', by: ['model'] })
+    const summary = grouped(await ctx.sessionQuery.summarizeUsage({ family: 'llm', by: ['model'] }))
     expect(summary).toEqual({
       family: 'llm',
       rows: [
@@ -491,25 +595,25 @@ describe('SQLite usage ledger summaries', () => {
 
   it('buckets by UTC hour and day, bounds the window, and scopes sessions', async () => {
     const ctx = await seededContext()
-    const hours = await ctx.sessionQuery.summarizeUsage({ family: 'llm', bucket: 'hour', by: ['bucket'] })
+    const hours = grouped(await ctx.sessionQuery.summarizeUsage({ family: 'llm', bucket: 'hour', by: ['bucket'] }))
     expect(hours.rows).toEqual([
       { bucket: '2026-12-22T13', requests: 2, inputTokens: 110, outputTokens: 44, cacheReadTokens: 7, cacheWriteTokens: 0, reasoningTokens: 0, firstTime: BASE_TIME + 4000, lastTime: BASE_TIME + 8000 },
       { bucket: '2026-12-22T14', requests: 1, inputTokens: 10, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, firstTime: BASE_TIME + 4000 + HOUR, lastTime: BASE_TIME + 4000 + HOUR },
     ])
-    const days = await ctx.sessionQuery.summarizeUsage({ family: 'llm', bucket: 'day', by: ['session', 'bucket'] })
+    const days = grouped(await ctx.sessionQuery.summarizeUsage({ family: 'llm', bucket: 'day', by: ['session', 'bucket'] }))
     expect(days.rows).toEqual([
       { sessionId: SessionId('a'), bucket: '2026-12-22', requests: 2, inputTokens: 110, outputTokens: 44, cacheReadTokens: 7, cacheWriteTokens: 0, reasoningTokens: 0, firstTime: BASE_TIME + 4000, lastTime: BASE_TIME + 8000 },
       { sessionId: SessionId('b'), bucket: '2026-12-22', requests: 1, inputTokens: 10, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, firstTime: BASE_TIME + 4000 + HOUR, lastTime: BASE_TIME + 4000 + HOUR },
     ])
-    const window = await ctx.sessionQuery.summarizeUsage({ family: 'llm', from: BASE_TIME + 5000, to: BASE_TIME + 9000, by: ['model'] })
+    const window = grouped(await ctx.sessionQuery.summarizeUsage({ family: 'llm', from: BASE_TIME + 5000, to: BASE_TIME + 9000, by: ['model'] }))
     expect(window.totals.requests).toBe(1)
-    expect((await ctx.sessionQuery.summarizeUsage({ family: 'llm', sessionIds: [SessionId('b')], by: ['model'] })).rows).toHaveLength(1)
-    expect((await ctx.sessionQuery.summarizeUsage({ family: 'llm' })).rows).toEqual([])
+    expect(grouped(await ctx.sessionQuery.summarizeUsage({ family: 'llm', sessionIds: [SessionId('b')], by: ['model'] })).rows).toHaveLength(1)
+    expect(grouped(await ctx.sessionQuery.summarizeUsage({ family: 'llm' })).rows).toEqual([])
   })
 
   it('groups vendor rows by tool, vendor, and outcome', async () => {
     const ctx = await seededContext()
-    const summary = await ctx.sessionQuery.summarizeUsage({ family: 'vendor', by: ['tool', 'vendor'] })
+    const summary = grouped(await ctx.sessionQuery.summarizeUsage({ family: 'vendor', by: ['tool', 'vendor'] }))
     expect(summary).toEqual({
       family: 'vendor',
       rows: [
@@ -519,7 +623,7 @@ describe('SQLite usage ledger summaries', () => {
       totals: { requests: 3, firstTime: BASE_TIME + 11_000, lastTime: BASE_TIME + 7000 + HOUR },
       pendingSessions: 0,
     })
-    expect((await ctx.sessionQuery.summarizeUsage({ family: 'vendor', by: ['ok'] })).rows).toEqual([{ ok: true, requests: 3, firstTime: BASE_TIME + 11_000, lastTime: BASE_TIME + 7000 + HOUR }])
+    expect(grouped(await ctx.sessionQuery.summarizeUsage({ family: 'vendor', by: ['ok'] })).rows).toEqual([{ ok: true, requests: 3, firstTime: BASE_TIME + 11_000, lastTime: BASE_TIME + 7000 + HOUR }])
   })
 
   it('groups attempts by outcome, status, and code, and requests by finish and endpoint', async () => {
@@ -534,7 +638,7 @@ describe('SQLite usage ledger summaries', () => {
       firstTime: Math.min(...times), lastTime: Math.max(...times),
     })
 
-    const attempts = await ctx.sessionQuery.summarizeUsage({ family: 'attempt', by: ['outcome', 'status', 'code'] })
+    const attempts = grouped(await ctx.sessionQuery.summarizeUsage({ family: 'attempt', by: ['outcome', 'status', 'code'] }))
     expect(attempts.rows).toEqual([
       { outcome: 'http-error', status: 500, code: 'SERVER', requests: 1, ...span(reported('http-error')) },
       { outcome: 'success', status: 200, code: '', requests: 2, ...span(reported('success')) },
@@ -542,7 +646,7 @@ describe('SQLite usage ledger summaries', () => {
     ])
     expect(attempts.totals).toEqual({ requests: 4, ...span(log.events.filter(event => event.type === 'llm/wire-attempt').map(event => event.time)) })
 
-    const requests = await ctx.sessionQuery.summarizeUsage({ family: 'llm', by: ['finish', 'endpoint'] })
+    const requests = grouped(await ctx.sessionQuery.summarizeUsage({ family: 'llm', by: ['finish', 'endpoint'] }))
     expect(requests.rows).toMatchObject([
       { finish: 'error', endpoint: ENDPOINT, requests: 2, inputTokens: 0, outputTokens: 0 },
       { finish: 'stop', endpoint: ENDPOINT, requests: 2, inputTokens: 110, outputTokens: 44, cacheReadTokens: 7 },
@@ -552,9 +656,9 @@ describe('SQLite usage ledger summaries', () => {
 
   it('buckets by the UTC minute and states a vendor call duration', async () => {
     const ctx = await seededContext()
-    expect((await ctx.sessionQuery.summarizeUsage({ family: 'llm', bucket: 'minute', by: ['bucket'] })).rows.map(row => row.bucket))
+    expect(grouped(await ctx.sessionQuery.summarizeUsage({ family: 'llm', bucket: 'minute', by: ['bucket'] })).rows.map(row => row.bucket))
       .toEqual(['2026-12-22T13:30', '2026-12-22T14:30'])
-    const calls = await ctx.sessionQuery.summarizeUsage({ family: 'vendor', stats: ['durationMs'] })
+    const calls = grouped(await ctx.sessionQuery.summarizeUsage({ family: 'vendor', stats: ['durationMs'] }))
     expect(calls.totals).toEqual({
       requests: 3, firstTime: BASE_TIME + 11_000, lastTime: BASE_TIME + 7000 + HOUR,
       stats: { durationMs: { count: 2, min: 1000, p50: 1000, p95: 1000, p99: 1000, max: 1000, mean: 1000 } },
@@ -576,9 +680,9 @@ describe('SQLite usage ledger summaries', () => {
     const any = (count: number, value: number) => ({ count, min: value, p50: value, p95: value, p99: value, max: value, mean: value })
     const none = { count: 0, min: null, p50: null, p95: null, p99: null, max: null, mean: null }
     const time = expect.any(Number) as number
-    const summary = await ctx.sessionQuery.summarizeUsage({
+    const summary = grouped(await ctx.sessionQuery.summarizeUsage({
       family: 'llm', by: ['model'], stats: ['ttftMs', 'decodeMs', 'tokensPerSecond', 'inputTokens'],
-    })
+    }))
     expect(summary.rows).toEqual([
       {
         model: 'chat', requests: 2, inputTokens: 20, outputTokens: 8, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, firstTime: time, lastTime: time,
@@ -607,8 +711,8 @@ describe('SQLite usage ledger summaries', () => {
       },
     })
     // Totals only: the window's stats ride beside them.
-    expect((await ctx.sessionQuery.summarizeUsage({ family: 'llm', stats: ['durationMs'] })).rows).toEqual([])
-    expect((await ctx.sessionQuery.summarizeUsage({ family: 'llm', stats: ['durationMs'] })).totals).toMatchObject({
+    expect(grouped(await ctx.sessionQuery.summarizeUsage({ family: 'llm', stats: ['durationMs'] })).rows).toEqual([])
+    expect(grouped(await ctx.sessionQuery.summarizeUsage({ family: 'llm', stats: ['durationMs'] })).totals).toMatchObject({
       stats: { durationMs: { count: 3, min: 4500, p50: 5500, p95: 7500, p99: 7500, max: 7500, mean: 5833.333 } },
     })
   })
@@ -622,17 +726,17 @@ describe('SQLite usage ledger summaries', () => {
     db.exec('BEGIN')
     for (let seq = 0; seq <= SESSION_QUERY_USAGE_STATS_MAX_ROWS; seq += 1) insert.run(1000 + seq, BASE_TIME + seq)
     db.exec('COMMIT')
-    expect((await ctx.sessionQuery.summarizeUsage({ family: 'attempt' })).totals.requests).toBe(SESSION_QUERY_USAGE_STATS_MAX_ROWS + 1)
+    expect(grouped(await ctx.sessionQuery.summarizeUsage({ family: 'attempt' })).totals.requests).toBe(SESSION_QUERY_USAGE_STATS_MAX_ROWS + 1)
     await expect(ctx.sessionQuery.summarizeUsage({ family: 'attempt', stats: ['durationMs'] }))
       .rejects.toThrow(expectCode('SESSION_QUERY_INVALID_FILTER'))
   }, 60_000)
 
   it('returns zero totals and no time span for an empty window', async () => {
     const ctx = await context()
-    expect(await ctx.sessionQuery.summarizeUsage({ family: 'llm', by: ['model'] })).toEqual({
+    expect(grouped(await ctx.sessionQuery.summarizeUsage({ family: 'llm', by: ['model'] }))).toEqual({
       family: 'llm', rows: [], totals: { requests: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, firstTime: null, lastTime: null }, pendingSessions: 0,
     })
-    expect((await ctx.sessionQuery.summarizeUsage({ family: 'vendor' })).totals).toEqual({ requests: 0, firstTime: null, lastTime: null })
+    expect(grouped(await ctx.sessionQuery.summarizeUsage({ family: 'vendor' })).totals).toEqual({ requests: 0, firstTime: null, lastTime: null })
   })
 
   it('fails a summary whose groups exceed the bound instead of truncating them', async () => {
@@ -642,8 +746,60 @@ describe('SQLite usage ledger summaries', () => {
     ctx.sessions.create(SessionId('wide'), { seed: log.events })
     await expect(ctx.sessionQuery.summarizeUsage({ family: 'llm', by: ['model'] }))
       .rejects.toThrow(expectCode('SESSION_QUERY_INVALID_FILTER'))
-    expect((await ctx.sessionQuery.summarizeUsage({ family: 'llm' })).totals.requests).toBe(SESSION_QUERY_USAGE_SUMMARY_MAX_ROWS + 1)
+    expect(grouped(await ctx.sessionQuery.summarizeUsage({ family: 'llm' })).totals.requests).toBe(SESSION_QUERY_USAGE_SUMMARY_MAX_ROWS + 1)
   }, 60_000)
+
+  it('answers the cumulative snapshot of the rows settled since the engine started, and nothing earlier', async () => {
+    const ctx = await context()
+    // Seeded rows settle before the engine's start time, so they count nowhere.
+    ctx.sessions.create(SessionId('old'), { seed: new Log().user('hi').turn(1).step(1, 1, 'deepseek', 'chat', T0).tool(1, 1, 'c', 'web_search', { vendor: 'tavily', requests: 2 }).endTurn(1).events })
+    const empty = cumulative(await ctx.sessionQuery.summarizeUsage({ cumulative: true } satisfies SessionUsageSummaryRequest))
+    expect(empty.counters).toEqual({
+      requests: 0, attempts: 0, toolCalls: 0, turns: 0, vendorRequests: 0,
+      inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0,
+    })
+    expect(empty.startTime).toBeGreaterThan(0)
+    expect(empty.pendingSessions).toBe(0)
+    // Every histogram is empty: no observation landed before the engine started.
+    const histograms: readonly UsageHistogram[] = [
+      empty.histograms.ttftMs, empty.histograms.decodeMs, empty.histograms.durationMs,
+      empty.histograms.inputTokens, empty.histograms.outputTokens,
+    ]
+    for (const histogram of histograms) {
+      expect(histogram.count).toBe(0)
+      expect(histogram.counts.every(count => count === 0)).toBe(true)
+    }
+
+    // A live request settles now: its counters and histogram buckets appear.
+    const session = ctx.sessions.create(SessionId('live'))
+    session.append('turn/start', { turn: 1 })
+    session.append('step/start', { turn: 1, step: 1 })
+    session.append('assistant/chunk', { turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: 'a' } })
+    session.append('assistant/chunk', { turn: 1, step: 1, chunk: { type: 'usage', usage: { inputTokens: 3000, outputTokens: 50, cacheReadTokens: 200, reasoningTokens: 10 } } })
+    session.append('assistant/chunk', { turn: 1, step: 1, chunk: { type: 'finish', reason: { kind: 'stop' } } })
+    session.append('assistant/message', {
+      turn: 1,
+      step: 1,
+      message: createAssistantMessage({ content: [{ type: 'text', text: 'done' }], source: { provider: 'deepseek', model: 'chat' } }),
+      usage: { inputTokens: 3000, outputTokens: 50, cacheReadTokens: 200, reasoningTokens: 10 },
+    }, { surfaceOp: 'append' })
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const snapshot = cumulative(await ctx.sessionQuery.summarizeUsage({ cumulative: true } satisfies SessionUsageSummaryRequest))
+    expect(snapshot.counters).toEqual({
+      requests: 1, attempts: 0, toolCalls: 0, turns: 1, vendorRequests: 0,
+      inputTokens: 3000, outputTokens: 50, cacheReadTokens: 200, cacheWriteTokens: 0, reasoningTokens: 10,
+    })
+    expect(snapshot.histograms.inputTokens.count).toBe(1)
+    expect(snapshot.histograms.inputTokens.sum).toBe(3000)
+    const atOrBelow = (boundaries: readonly number[], value: number): number[] =>
+      boundaries.map(boundary => value <= boundary ? 1 : 0)
+    expect(snapshot.histograms.inputTokens.counts).toEqual(atOrBelow(snapshot.histograms.inputTokens.boundaries, 3000))
+    expect(snapshot.histograms.outputTokens.counts).toEqual(atOrBelow(snapshot.histograms.outputTokens.boundaries, 50))
+    // The step logged no wire attempt, so no duration histogram observes it.
+    expect(snapshot.histograms.durationMs.count).toBe(0)
+    expect(snapshot.histograms.ttftMs.count).toBe(0)
+    expect(snapshot.startTime).toBe(empty.startTime)
+  })
 })
 
 describe('SQLite usage ledger with persisted sessions', () => {
@@ -664,28 +820,31 @@ describe('SQLite usage ledger with persisted sessions', () => {
     await persistence.append(SessionId('fork'), [...inherited, ...own])
 
     const first = await ctx.sessionQuery.readUsage({ limit: 1 })
-    expect(first.rows.map(row => [row.sessionId, row.seq, row.turn])).toEqual([[SessionId('cold'), 4, 1]])
-    expect((await ctx.sessionQuery.summarizeUsage({ family: 'llm', by: ['session'] })).rows.map(row => [row.sessionId, row.requests]))
+    // The turn boundaries ride beside the request rows: cold's turn/start is the ledger's first row.
+    expect(first.rows.map(row => [row.sessionId, row.seq, row.turn])).toEqual([[SessionId('cold'), 1, 1]])
+    expect(grouped(await ctx.sessionQuery.summarizeUsage({ family: 'llm', by: ['session'] })).rows.map(row => [row.sessionId, row.requests]))
       .toEqual([[SessionId('cold'), 1], [SessionId('fork'), 1]])
 
     await persistence.delete(SessionId('cold'))
     const after = await ctx.sessionQuery.readUsage({ after: first.nextCursor! })
     expect(after.deletions.map(deletion => deletion.sessionId)).toEqual([SessionId('cold')])
-    expect(after.rows.map(row => [row.sessionId, row.seq, row.turn])).toEqual([[SessionId('fork'), 11, 2]])
-    expect((await ctx.sessionQuery.readUsage({})).rows.map(row => row.sessionId)).toEqual([SessionId('fork')])
+    expect(after.rows.map(row => [row.sessionId, row.seq, row.turn]))
+      .toEqual([[SessionId('fork'), 8, 2], [SessionId('fork'), 11, 2], [SessionId('fork'), 13, 2]])
+    expect((await ctx.sessionQuery.readUsage({})).rows.map(row => [row.sessionId, row.seq]))
+      .toEqual([[SessionId('fork'), 8], [SessionId('fork'), 11], [SessionId('fork'), 13]])
   })
 
   it('re-derives a session\'s rows when its stored log no longer extends the indexed prefix', async () => {
     const { ctx, persistence } = await persistedContext()
     await persistence.create(header('repaired', { cwd: '/work' }))
     await persistence.append(SessionId('repaired'), new Log().user('hi').turn(1).step(1, 1, 'deepseek', 'chat', T0).endTurn(1).events)
-    expect((await ctx.sessionQuery.readUsage({})).rows).toHaveLength(1)
+    expect((await ctx.sessionQuery.readUsage({})).rows).toHaveLength(3)
 
     // A crash-repair rewrite: the stored log is shorter and carries another text, so the indexed boundary is gone.
     MemoryPersistence.replace(SessionId('repaired'), new Log().user('other').turn(1).step(1, 1, 'openai', 'gpt', T1).events)
     const page = await ctx.sessionQuery.readUsage({})
-    expect(page.rows).toHaveLength(1)
-    expect(page.rows[0]).toMatchObject({ provider: 'openai', inputTokens: 100 })
+    expect(page.rows).toHaveLength(2)
+    expect(page.rows[1]).toMatchObject({ provider: 'openai', inputTokens: 100 })
   })
 
   it.each([
@@ -702,7 +861,7 @@ describe('SQLite usage ledger with persisted sessions', () => {
   ])('reads a stored fold state that is %s as never folded', async (_label, stored) => {
     const ctx = await context()
     const session = ctx.sessions.create(SessionId('a'), { seed: new Log().user('hi').turn(1).step(1, 1, 'deepseek', 'chat', T0).endTurn(1).events })
-    expect((await ctx.sessionQuery.readUsage({})).rows).toHaveLength(1)
+    expect((await ctx.sessionQuery.readUsage({})).rows).toHaveLength(3)
     const db = (ctx.sessionQuery as unknown as { _db: DatabaseSync })._db
     db.prepare('UPDATE sessions SET usage_open_staged = ? WHERE id = ?').run(stored, 'a')
     session.append('turn/start', { turn: 2 })
@@ -714,7 +873,7 @@ describe('SQLite usage ledger with persisted sessions', () => {
     }, { surfaceOp: 'append' })
     // The rows written before the damage stay, and the suffix folds from an empty state.
     const page = await ctx.sessionQuery.readUsage({})
-    expect(page.rows.map(row => [row.turn, row.family === 'llm' ? row.inputTokens : 0])).toEqual([[1, 10], [2, 100]])
+    expect(page.rows.map(row => [row.turn, row.family === 'llm' ? row.inputTokens : 0])).toEqual([[1, 0], [1, 10], [1, 0], [2, 0], [2, 100]])
     expect(page.pendingSessions).toBe(0)
   })
 })

@@ -927,6 +927,9 @@ function frame<F>(payload: F): RpcRequest<F> {
   return { rpcId: RpcId(randomUUID()), payload }
 }
 
+/** Wake interval of a usage stream's tail: the poll discovers rows sessions this process does not hold live settle. */
+const USAGE_STREAM_POLL_MS = 10_000
+
 /**
  * Narrow one allowlisted host event's argument list to the JSON values the
  * wrapper frame carries. A rejected argument is an allowlist mistake (the
@@ -3825,6 +3828,85 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           (query, signal) => query.summarizeUsage(request.payload, { signal }),
           signal,
         )
+      },
+      async *stream(request, signal) {
+        const query = ctx.get('sessionQuery')
+        if (query === undefined) {
+          throw new SessionQueryError(
+            'the usage ledger is unavailable: this deployment does not mount @deepseek-ai/dsh-session-query',
+            'SESSION_QUERY_USAGE_UNAVAILABLE',
+          )
+        }
+        let after: SessionUsageCursor | undefined
+          = request.payload.after === undefined ? undefined : SessionUsageCursor(request.payload.after)
+        // Live sessions wake the tail directly; the ledger of sessions this
+        // process does not hold live (harness logs it only persists) settles
+        // rows without any local event, and only the poll discovers them. A
+        // settlement that lands while the tail reads its next page latches,
+        // so the wait never sits out a wake that already happened.
+        let wake: (() => void) | undefined
+        let woken = false
+        const disposers = [ctx.on('session/event', () => {
+          woken = true
+          wake?.()
+        })]
+        try {
+          while (true) {
+            // An event that lands while this page is being read latches the
+            // wake, so the tail never sits out a settlement that already
+            // happened.
+            woken = false
+            const page = await query.readUsage({
+              ...(after === undefined ? {} : { after }),
+              ...request.payload.limit === undefined ? {} : { limit: request.payload.limit },
+              ...request.payload.family === undefined ? {} : { family: request.payload.family },
+              ...request.payload.sessionIds === undefined ? {} : { sessionIds: request.payload.sessionIds },
+            }, { signal })
+            if (page.rows.length > 0 || page.deletions.length > 0) {
+              yield {
+                rpcId: RpcId(randomUUID()),
+                payload: {
+                  type: 'usage/page',
+                  page: {
+                    rows: page.rows,
+                    deletions: page.deletions,
+                    pendingSessions: page.pendingSessions,
+                    ...page.nextCursor === undefined ? {} : { nextCursor: page.nextCursor },
+                    ...page.restarted === true ? { restarted: true as const } : {},
+                  },
+                },
+              }
+            }
+            if (page.nextCursor === undefined) {
+              if (signal.aborted) return
+              // The ledger holds nothing further at the cursor: wait for the
+              // next settlement, the poll, or the stream's end.
+              await new Promise<void>((resolve) => {
+                const done = (): void => {
+                  clearTimeout(timer)
+                  signal.removeEventListener('abort', onAbort)
+                  wake = undefined
+                  resolve()
+                }
+                const timer = setTimeout(done, USAGE_STREAM_POLL_MS)
+                const onAbort = (): void => {
+                  done()
+                }
+                if (signal.aborted || woken) {
+                  done()
+                  return
+                }
+                signal.addEventListener('abort', onAbort)
+                wake = done
+              })
+              continue
+            }
+            after = SessionUsageCursor(page.nextCursor)
+          }
+        } finally {
+          wake = undefined
+          for (const dispose of disposers) dispose()
+        }
       },
     },
 
