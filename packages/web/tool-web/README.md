@@ -66,7 +66,7 @@ The tool never calls a provider's `available()` directly. It publishes the usabl
 
 #### What the model sees
 
-Search and fetch contribute the web-search and web-fetch guidance below. Search chooses its fetch-enabled or search-only text from config at registration time. A scoped tool restriction does not remove these independently registered sections. Each enabled tool also contributes a dynamic provider-list context line, rebuilt per request from the seam's catalog: it names only the providers usable right now — a provider the deployment has not configured or allowed is not a choice — each as `id (description)` with the one line its registration declares (what it does, what it costs, where the request goes), followed by the choice and retry rule; the last block shows it for a deployment whose direct and Firecrawl fetch routes are both usable.
+Search and fetch contribute the web-search and web-fetch guidance below. Search chooses its fetch-enabled or search-only text from config at registration time. A scoped tool restriction does not remove these independently registered sections. Each enabled tool also contributes a dynamic provider-list context line, rebuilt per request from the seam's catalog: it names only the providers usable right now — a provider the deployment has not configured or allowed is not a choice — in id order, so the line never moves with plugin activation timing, each as `id (description)` with the one line its registration declares (what it does, what it costs, where the request goes), followed by the choice and retry rule; the last block shows it for a deployment whose direct and Firecrawl fetch routes are both usable.
 
 ##### Web search guidance with fetch enabled
 

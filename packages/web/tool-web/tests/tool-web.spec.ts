@@ -568,10 +568,11 @@ describe('tool-web registration', () => {
     await fiber.dispose()
   })
 
-  it('names the usable providers with their descriptions and leaves unusable ones out', () => {
+  it('names the usable providers by id with their descriptions and leaves unusable ones out', () => {
     const contextText: string[] = []
     const ctx = {
       web: {
+        // Registration order is activation timing; the model's line must not inherit it.
         listProviders: (capability: 'search' | 'fetch') => [
           { id: `${capability}-plain`, capabilities: [capability], descriptions: {}, available: [capability] },
           { id: `${capability}-described`, capabilities: [capability], descriptions: { [capability]: 'renders pages; costs credits' }, available: [capability] },
@@ -590,8 +591,8 @@ describe('tool-web registration', () => {
     ToolWeb.applyWebFetchTool(ctx, 30_000, 100)
     const guidance = 'Pass one of these ids as the optional provider parameter; omitting it uses the configured default. A provider result or failure is returned as is, never retried through another provider; when a provider fails or returns a blocked page, you may retry once with a different listed provider.'
     expect(contextText).toEqual([
-      `Current web_search providers: search-plain, search-described (renders pages; costs credits). ${guidance}`,
-      `Current web_fetch providers: fetch-plain, fetch-described (renders pages; costs credits). ${guidance}`,
+      `Current web_search providers: search-described (renders pages; costs credits), search-plain. ${guidance}`,
+      `Current web_fetch providers: fetch-described (renders pages; costs credits), fetch-plain. ${guidance}`,
     ])
   })
 })

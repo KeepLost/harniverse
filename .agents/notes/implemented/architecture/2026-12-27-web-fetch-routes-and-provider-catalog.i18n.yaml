@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-27-web-fetch-routes-and-provider-catalog.md
-2026-12-27-web-fetch-routes-and-provider-catalog.md: 2b1287e8aa4711ba119b6a62c2d83ca310ce21b6
-2026-12-27-web-fetch-routes-and-provider-catalog.zh.md: 536f2dc4e2ec21c9acf6c2ee5f47359b4950b9f2
+2026-12-27-web-fetch-routes-and-provider-catalog.md: f98f524ca894778b5024b13555f103d539fac77c
+2026-12-27-web-fetch-routes-and-provider-catalog.zh.md: b23a9c789fc363fcea4ee88f4d99f83228fb8536

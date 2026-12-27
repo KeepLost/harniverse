@@ -10,8 +10,10 @@ import type { WebProviderCapability } from '@deepseek-ai/dsh-web'
 
 /**
  * Render the provider-list context line for one capability. Only providers
- * usable right now are named: a provider the deployment has not configured or
- * allowed is not a choice, so the model never spends a call on it.
+ * usable right now are named — a provider the deployment has not configured or
+ * allowed is not a choice, so the model never spends a call on it — and they
+ * are named in id order: the registry lists in registration order, which is
+ * plugin activation timing, and a prompt line must not move with it.
  * @param ctx - context whose `web` seam lists providers.
  * @param capability - the capability the list is for.
  * @returns the `Current web_<capability> providers: …` line.
@@ -19,6 +21,7 @@ import type { WebProviderCapability } from '@deepseek-ai/dsh-web'
 export function providerListLine(ctx: Context, capability: WebProviderCapability): string {
   const providers = ctx.web.listProviders(capability)
     .filter(provider => provider.available.includes(capability))
+    .sort((left, right) => left.id < right.id ? -1 : 1)
     .map(provider => provider.descriptions[capability] === undefined
       ? provider.id
       : `${provider.id} (${provider.descriptions[capability]})`)

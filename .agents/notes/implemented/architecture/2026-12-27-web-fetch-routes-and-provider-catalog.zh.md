@@ -15,7 +15,7 @@ Status: implemented
 ## Decision
 
 1. **每个 fetch provider 都注册，可用性在选择时读取。** `web-firecrawl` 始终注册 Scrape，并用实时设置 `enableFetch` 组合它的 `available()`，因此开关在下一次选择即生效，无需重启。发货默认值保持 `false`——Scrape 每页消耗一个额度且没有 key 也能调用，所以在用户允许之前模型不会把抓取发过去——发货抓取默认值保持 `http`，即唯一无需 key、无成本就能工作的路线。两者都是用户在网页抓取卡片里做的决定，而不是改组合配置。
-2. **provider 目录携带做出选择所需的信息。** `WebProviderInfo` 新增 `descriptions`（按能力：能力自身的描述，否则用聚合层的）和 `available`（每个 provider 当前报告可用的能力，列出时经 `available()` 读取）。`dsh-tool-web` 只点名可用的 provider，每个以 `id (description)` 呈现，并说明重试规则：provider 的结果或失败原样返回，绝不通过另一个 provider 重试，模型可以换一个列表中的 provider 重试一次。不引入自动回退；替换会掩盖来源与成本。
+2. **provider 目录携带做出选择所需的信息。** `WebProviderInfo` 新增 `descriptions`（按能力：能力自身的描述，否则用聚合层的）和 `available`（每个 provider 当前报告可用的能力，列出时经 `available()` 读取）。`dsh-tool-web` 只点名可用的 provider——按 id 排序，因此这一行不会随插件激活时序移动——每个以 `id (description)` 呈现，并说明重试规则：provider 的结果或失败原样返回，绝不通过另一个 provider 重试，模型可以换一个列表中的 provider 重试一次。不引入自动回退；替换会掩盖来源与成本。
 3. **注册时的描述从模型的视角书写。** 每个已发布的 provider 声明一行——后端做什么、花费什么、请求发往哪里——同一行同时服务 provider 选择菜单和模型的 provider 列表。
 4. **工具的承诺是 provider 中立的。** "不绕过登录、CAPTCHA、付费墙或反爬保护"改为"登录、CAPTCHA、付费墙与反爬处理取决于提供方"，`web_fetch` 与 `web_search` 的描述和指引一并修改。
 5. **一套共享的目标底线适用于远端 fetch provider。** `dsh-web` 拥有 `parseHttpUrl`、`isPublicIp` 和 `assertPublicTarget`（从 `web-fetch-http` 上提，后者保留其 DNS 固定的组合），并通过其 `target-policy` 子路径提供给各 provider 包，而不是通过只导出 Loader 所读内容的插件入口。Firecrawl Scrape 和 DeepSeek Fetch API 在派发前校验目标：仅限 http(s)、不允许内嵌凭据、不允许非公网地址字面量或 `localhost` 主机名，不做 DNS 解析。其余由远端服务自身的网络策略负责；自托管的 `baseURL` 是运维者的边界。
