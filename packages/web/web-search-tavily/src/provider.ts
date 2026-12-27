@@ -13,6 +13,9 @@ import type { TavilyError, TavilyResult, TavilySearchResponse } from './types.ts
 
 /** Stable id registered in `ctx.web`. */
 export const TAVILY_PROVIDER_ID = 'tavily'
+
+/** What the model needs to know to choose Tavily. */
+export const TAVILY_SEARCH_DESCRIPTION = 'web results with snippets; the query goes to Tavily.'
 /** Public Tavily API base URL. */
 export const TAVILY_DEFAULT_BASE_URL = 'https://api.tavily.com'
 
@@ -65,6 +68,7 @@ export function mapTavilyResponse(response: TavilySearchResponse): WebSearchResu
 /** Tavily-backed search provider. Credential-bearing redirects are rejected. */
 export class TavilySearchProvider implements WebSearchProvider {
   readonly id = TAVILY_PROVIDER_ID
+  readonly description = TAVILY_SEARCH_DESCRIPTION
 
   constructor(private readonly resolveOptions: () => TavilySearchProviderOptions) {}
 

@@ -13,6 +13,9 @@ import type { BraveError, BraveResult, BraveSearchResponse } from './types.ts'
 
 /** Stable id registered in `ctx.web`. */
 export const BRAVE_PROVIDER_ID = 'brave'
+
+/** What the model needs to know to choose Brave Search. */
+export const BRAVE_SEARCH_DESCRIPTION = "results from Brave's independent index; the query goes to Brave."
 /** Brave Search web endpoint base; `/search` is appended. */
 export const BRAVE_DEFAULT_BASE_URL = 'https://api.search.brave.com/res/v1/web'
 
@@ -57,6 +60,7 @@ export function mapBraveResponse(response: BraveSearchResponse): WebSearchResult
 /** Brave-backed search provider. Credential-bearing redirects are rejected. */
 export class BraveSearchProvider implements WebSearchProvider {
   readonly id = BRAVE_PROVIDER_ID
+  readonly description = BRAVE_SEARCH_DESCRIPTION
 
   constructor(private readonly resolveOptions: () => BraveSearchProviderOptions) {}
 

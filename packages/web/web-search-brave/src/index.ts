@@ -10,6 +10,7 @@ import {
   BraveSearchProvider,
   BRAVE_DEFAULT_BASE_URL,
   BRAVE_PROVIDER_ID,
+  BRAVE_SEARCH_DESCRIPTION,
 } from './provider.ts'
 import type { BraveSearchProviderOptions } from './provider.ts'
 
@@ -17,6 +18,7 @@ export {
   BraveSearchProvider,
   BRAVE_DEFAULT_BASE_URL,
   BRAVE_PROVIDER_ID,
+  BRAVE_SEARCH_DESCRIPTION,
   mapBraveResponse,
   mapBraveResult,
 } from './provider.ts'
@@ -80,6 +82,7 @@ export function apply(ctx: Context, config: Config): void {
   const provider = new BraveSearchProvider(() => resolveOptions(ctx, current()))
   ctx.web.registerProvider({
     id: BRAVE_PROVIDER_ID,
+    description: BRAVE_SEARCH_DESCRIPTION,
     search: {
       available: () => provider.available(),
       search: (request, signal) => provider.search(request, signal),

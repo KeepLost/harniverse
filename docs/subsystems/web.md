@@ -143,18 +143,23 @@ type WebProviderCapability = 'search' | 'fetch'
 ```
 
 ```ts type-equiv
+/** The description one capability serves, keyed by capability name. */
+type WebProviderDescriptions = Readonly<Partial<Record<WebProviderCapability, string>>>
+```
+
+```ts type-equiv
 /** One provider's optional Web capabilities, registered as one lifecycle unit. */
 interface WebProvider {
   /** Stable provider id, unique within each capability it implements. */
   readonly id: string
   /** Display title for provider pickers; shared by every capability it implements. */
   readonly title?: string
-  /** One-line picker description; shared by every capability it implements. */
+  /** Description for every capability that declares none of its own. */
   readonly description?: string
   /** Search implementation, when this provider supports search. */
-  readonly search?: Omit<WebSearchProvider, 'id' | 'title' | 'description'>
+  readonly search?: Omit<WebSearchProvider, 'id' | 'title'>
   /** Fetch implementation, when this provider supports fetch. */
-  readonly fetch?: Omit<WebFetchProvider, 'id' | 'title' | 'description'>
+  readonly fetch?: Omit<WebFetchProvider, 'id' | 'title'>
 }
 ```
 
@@ -164,9 +169,17 @@ interface WebProviderInfo {
   readonly id: string
   /** Picker title carried by the registration; absent when the provider offered none. */
   readonly title?: string
-  /** Picker description carried by the registration; absent when the provider offered none. */
-  readonly description?: string
+  /** Each capability's description, present only when that capability's registration declared one. */
+  readonly descriptions: WebProviderDescriptions
   readonly capabilities: readonly WebProviderCapability[]
+  /**
+   * The capabilities this provider reports usable right now, a subset of
+   * `capabilities`. Read at listing time through each capability's
+   * `available()`, so an aggregate provider may serve one capability and not
+   * the other. Discovery surfaces advertise only these; it is the same cheap
+   * local check selection applies, not a health or reachability promise.
+   */
+  readonly available: readonly WebProviderCapability[]
 }
 ```
 
@@ -175,6 +188,8 @@ interface WebProviderInfo {
 A provider's `available(): boolean` is a cheap LOCAL check (credential source, parseable config) and **must not make network calls**. It is an input to execution-time selection, not a health system: `search()`/`fetch()` read it for the explicitly selected provider, and a selection failure surfaces as the structured `WebError` the caller routes on.
 
 Selection never depends on registration, config, or HMR order: an operation's explicit `provider` id wins over the configured `searchProvider`/`fetchProvider` default. Without either id, the operation fails with `WEB_PROVIDER_DEFAULT_MISSING`; the runtime never auto-selects or falls back to another provider.
+
+`listProviders()` carries the same verdict per capability as `available`, with each capability's registered `description`: the one line the model reads to choose a provider — what the backend does, what it costs, and where the request goes. Discovery surfaces name only the `available` capabilities, so a provider the deployment has not configured or allowed is never offered as a choice. Fetch providers validate every target through the seam before dispatch (`parseHttpUrl`: http(s) only, no embedded credentials); a provider that hands the target to a remote service also applies `assertPublicTarget`, which refuses a non-public address literal or a `localhost` name without resolving DNS, while the remote service's own network policy owns the rest.
 
 ## Errors
 
@@ -233,7 +248,8 @@ registerProvider(provider: WebProvider): () => void
 
 /**
  * List registered provider ids, capabilities, and picker metadata without
- * secrets. The Remote export serves provider menus; they re-read on every
+ * secrets, with the capabilities each provider reports usable right now.
+ * The Remote export serves provider menus; they re-read on every
  * `web/providers-changed`.
  * @param capability - optionally limit entries to providers supporting this capability.
  * @returns detached catalog entries in registration order (search
@@ -267,7 +283,7 @@ async search(request: WebSearchRequest, signal?: AbortSignal): Promise<ServedWeb
 async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<ServedWebFetchResult>
 ```
 
-Source: [`packages/web/web/src/index.ts:102`](../../packages/web/web/src/index.ts)
+Source: [`packages/web/web/src/index.ts:104`](../../packages/web/web/src/index.ts)
 
 <a id="web-events"></a>
 
@@ -291,5 +307,5 @@ The provider topology changed: a search or fetch provider registered or unregist
 'web/providers-changed'(): void
 ```
 
-Source: [`packages/web/web/src/types.ts:178`](../../packages/web/web/src/types.ts)
+Source: [`packages/web/web/src/types.ts:193`](../../packages/web/web/src/types.ts)
 <!-- END GENERATED cordis-surface -->

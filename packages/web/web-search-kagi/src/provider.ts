@@ -13,6 +13,9 @@ import type { KagiError, KagiResult, KagiSearchResponse } from './types.ts'
 
 /** Stable id registered in `ctx.web`. */
 export const KAGI_PROVIDER_ID = 'kagi'
+
+/** What the model needs to know to choose Kagi. */
+export const KAGI_SEARCH_DESCRIPTION = 'results from the Kagi Search API; the query goes to Kagi.'
 /** Public Kagi API base; `/search` is appended. */
 export const KAGI_DEFAULT_BASE_URL = 'https://kagi.com/api/v1'
 
@@ -55,6 +58,7 @@ export function mapKagiResponse(response: KagiSearchResponse): WebSearchResult {
 /** Kagi-backed search provider. Credential-bearing redirects are rejected. */
 export class KagiSearchProvider implements WebSearchProvider {
   readonly id = KAGI_PROVIDER_ID
+  readonly description = KAGI_SEARCH_DESCRIPTION
 
   constructor(private readonly resolveOptions: () => KagiSearchProviderOptions) {}
 

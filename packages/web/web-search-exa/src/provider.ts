@@ -20,6 +20,9 @@ import type { ExaError, ExaResult, ExaSearchResponse } from './types.ts'
 /** Stable id this provider registers under. */
 export const EXA_PROVIDER_ID = 'exa'
 
+/** What the model needs to know to choose Exa. */
+export const EXA_SEARCH_DESCRIPTION = 'neural or keyword search with optional highlighted passages; the query goes to Exa.'
+
 /** Default Exa search endpoint; `/search` is the operation. */
 export const EXA_DEFAULT_BASE_URL = 'https://api.exa.ai'
 
@@ -86,6 +89,7 @@ export function mapExaResponse(response: ExaSearchResponse): WebSearchResult {
 /** The Exa-backed search provider; HTTP redirects fail as `WEB_PROVIDER_ERROR`. */
 export class ExaSearchProvider implements WebSearchProvider {
   readonly id = EXA_PROVIDER_ID
+  readonly description = EXA_SEARCH_DESCRIPTION
 
   /**
    * @param resolveOptions - options for the next operation, snapshotted once at search entry.

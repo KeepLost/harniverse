@@ -8,7 +8,7 @@ This package owns the Service Definition role of the web capability. Unlike shel
 
 | Package | Role |
 |---|---|
-| `@deepseek-ai/dsh-web` (this) | Service Definition: the service, provider registries, selection policy, request/result vocabulary, the `WebError` taxonomy |
+| `@deepseek-ai/dsh-web` (this) | Service Definition: the service, provider registries, selection policy, request/result vocabulary, the shared fetch-target policy, the `WebError` taxonomy |
 | `@deepseek-ai/dsh-web-deepseek-api` | Search and fetch providers: DeepSeek Search / Fetch APIs |
 | `@deepseek-ai/dsh-web-search-exa` | Search provider: Exa |
 | `@deepseek-ai/dsh-web-search-perplexity` | Search provider: Perplexity |
@@ -26,15 +26,19 @@ Search and fetch share no request schema and no business logic, but they are del
 
 | Member | Semantics |
 |---|---|
-| `registerSearchProvider(provider)` / `registerFetchProvider(provider)` | Register a backend; an optional `title`/`description` on the provider reaches provider pickers. Throws `WebError` `WEB_DUPLICATE_PROVIDER` on a duplicate id within that capability kind. Returns a disposer. Disposed with the calling fiber. |
-| `registerProvider(provider)` | Register one provider's search and/or fetch capabilities as one lifecycle unit; its optional `title`/`description` apply to every capability it implements. |
-| `listProviders(capability?)` | Return non-secret registered provider entries — `id`, optional picker `title`/`description`, and capabilities — in registration order, optionally filtered by capability. Also a `harniverse.observe` Remote for provider menus. |
+| `registerSearchProvider(provider)` / `registerFetchProvider(provider)` | Register a backend; an optional `title`/`description` on the provider reaches provider pickers and the model's provider list. Throws `WebError` `WEB_DUPLICATE_PROVIDER` on a duplicate id within that capability kind. Returns a disposer. Disposed with the calling fiber. |
+| `registerProvider(provider)` | Register one provider's search and/or fetch capabilities as one lifecycle unit; its optional `title` applies to every capability it implements, each capability's own `description` wins over the aggregate's, and the aggregate's serves the rest. |
+| `listProviders(capability?)` | Return non-secret registered provider entries — `id`, optional picker `title`, the `descriptions` each capability declares, `capabilities`, and `available`, the capabilities the provider reports usable right now — in registration order, optionally filtered by capability. Also a `harniverse.observe` Remote for provider menus and the model's provider list. |
 | `search(request, signal?)` | Resolve the search provider and run one search. Enforces `request.maxResults` on the result (truncates `sources[]`, sets `truncated`). Resolves to a new `ServedWebSearchResult`: the provider's outcome plus `provider`, the id that served it; the provider's own result object is never mutated. Throws `WebError` when the capability cannot run. |
 | `fetch(request, signal?)` | Resolve the fetch provider and retrieve one URL. Resolves to a new `ServedWebFetchResult`: the provider's outcome plus `provider`, the id that served it; the provider's own result object is never mutated. A non-2xx response is a result, not a throw. Throws `WebError` for failures to safely retrieve or represent the resource. |
 
 Every registration and disposal emits the payload-free `web/providers-changed` cordis event (listener failures are contained and never veto the mutation); pickers re-read `listProviders()` on it. The event is forwarded to web clients verbatim.
 
-Providers register **capabilities**, not tools. `dsh-tool-web` is the only owner of model-facing names, descriptions, prompt guidance, JSON schemas, and presentation.
+Providers register **capabilities**, not tools. `dsh-tool-web` is the only owner of model-facing names, descriptions, prompt guidance, JSON schemas, and presentation. A registration's `description` is the one line the model reads to choose a provider: what the backend does, what it costs, and where the request goes.
+
+## Target policy
+
+Every fetch provider validates its target through the seam before any dispatch: `parseHttpUrl` accepts http(s) only without embedded credentials (`WEB_INVALID_URL`, `WEB_BLOCKED_URL`), and `isPublicIp` classifies an address literal. A provider that hands the target to a remote service, which resolves it under its own network policy, also calls `assertPublicTarget`: it refuses a non-public address literal or a `localhost` name without resolving DNS, so an obviously non-public target never leaves for that service. The local HTTP provider composes the same functions with its DNS-pinned transport.
 
 ## Selection
 
@@ -47,7 +51,7 @@ Selection never depends on registration, config, or HMR order. An operation uses
 | configured id registered but unavailable | `WEB_PROVIDER_CONFIGURED_UNAVAILABLE` |
 | no operation or configured id | `WEB_PROVIDER_DEFAULT_MISSING` |
 
-The failure branches throw `WebError`, whose structured code and provider ids in the message are the direct callers' routing data. A provider's own synchronous `available()` is a cheap local check that **must not make network calls** and cannot prove that an asynchronous credential store contains a key. A selected unavailable or keyless provider fails directly; the runtime never switches to another provider. `dsh-tool-web` never calls `available()` — the tool executes through `ctx.web.search()`/`fetch()` and routes on the thrown codes, so provider selection has one owner.
+The failure branches throw `WebError`, whose structured code and provider ids in the message are the direct callers' routing data. A provider's own synchronous `available()` is a cheap local check that **must not make network calls** and cannot prove that an asynchronous credential store contains a key. A selected unavailable or keyless provider fails directly; the runtime never switches to another provider. `dsh-tool-web` never calls `available()` — it names only the `available` capabilities the catalog reports and executes through `ctx.web.search()`/`fetch()`, routing on the thrown codes, so provider selection has one owner.
 
 ## Vocabulary
 

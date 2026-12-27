@@ -83,8 +83,8 @@ describe('WebRuntime registration', () => {
     web.registerFetchProvider(makeFetchProvider('zeta', available, fetchResult('zeta')))
     web.registerFetchProvider(makeFetchProvider('alpha', available, fetchResult('alpha')))
     expect(web.listProviders()).toEqual([
-      { id: 'zeta', capabilities: ['fetch'] },
-      { id: 'alpha', capabilities: ['fetch'] },
+      { id: 'zeta', capabilities: ['fetch'], available: ['fetch'], descriptions: {} },
+      { id: 'alpha', capabilities: ['fetch'], available: ['fetch'], descriptions: {} },
     ])
   })
 
@@ -97,8 +97,8 @@ describe('WebRuntime registration', () => {
     }
     web.registerProvider(provider)
 
-    expect(web.listProviders('search')).toEqual([{ id: 'shared', capabilities: ['fetch', 'search'] }])
-    expect(web.listProviders('fetch')).toEqual([{ id: 'shared', capabilities: ['fetch', 'search'] }])
+    expect(web.listProviders('search')).toEqual([{ id: 'shared', capabilities: ['fetch', 'search'], available: ['fetch', 'search'], descriptions: {} }])
+    expect(web.listProviders('fetch')).toEqual([{ id: 'shared', capabilities: ['fetch', 'search'], available: ['fetch', 'search'], descriptions: {} }])
     await expect(web.search({ query: 'q' })).resolves.toMatchObject({ content: 'search' })
     await expect(web.fetch({ url: 'https://example.com' })).resolves.toMatchObject({ body: { content: 'fetch' } })
   })
@@ -323,8 +323,8 @@ describe('WebRuntime provider directory', () => {
     })
     web.registerSearchProvider(makeSearchProvider('exa', available, () => Promise.resolve(searchResult('exa'))))
     expect(web.listProviders('search')).toEqual([
-      { id: 'brave', capabilities: ['search'], title: 'Brave Search', description: 'Independent index, privacy first.' },
-      { id: 'exa', capabilities: ['search'] },
+      { id: 'brave', capabilities: ['search'], available: ['search'], descriptions: { search: 'Independent index, privacy first.' }, title: 'Brave Search' },
+      { id: 'exa', capabilities: ['search'], available: ['search'], descriptions: {} },
     ])
   })
 
@@ -374,7 +374,33 @@ describe('WebRuntime provider directory', () => {
   it('registers a fetch provider without metadata and omits the absent keys', async () => {
     const { web } = await mountWeb()
     web.registerFetchProvider(makeFetchProvider('http', available, fetchResult('http')))
-    expect(web.listProviders('fetch')).toEqual([{ id: 'http', capabilities: ['fetch'] }])
+    expect(web.listProviders('fetch')).toEqual([{ id: 'http', capabilities: ['fetch'], available: ['fetch'], descriptions: {} }])
+  })
+
+  it('lists the capabilities usable right now, read at listing time', async () => {
+    const { web } = await mountWeb()
+    let keyConfigured = false
+    let scrapeEnabled = false
+    web.registerProvider({
+      id: 'firecrawl',
+      search: { available: () => true, search: () => Promise.resolve(searchResult('firecrawl')), description: 'Firecrawl Search.' },
+      fetch: { available: () => scrapeEnabled, fetch: () => Promise.resolve(fetchResult('firecrawl')), description: 'Firecrawl Scrape.' },
+    })
+    web.registerProvider({
+      id: 'exa',
+      description: 'Exa search.',
+      search: { available: () => keyConfigured, search: () => Promise.resolve(searchResult('exa')) },
+    })
+    const usable = () => web.listProviders().map(provider => [provider.id, provider.available])
+    expect(usable()).toEqual([['firecrawl', ['search']], ['exa', []]])
+    keyConfigured = true
+    scrapeEnabled = true
+    expect(usable()).toEqual([['firecrawl', ['fetch', 'search']], ['exa', ['search']]])
+    // A capability's own description wins; the aggregate's serves the rest.
+    expect(web.listProviders().map(provider => provider.descriptions)).toEqual([
+      { search: 'Firecrawl Search.', fetch: 'Firecrawl Scrape.' },
+      { search: 'Exa search.' },
+    ])
   })
 
   it('re-lists through the Remote face the settings menus read', async () => {
@@ -387,8 +413,9 @@ describe('WebRuntime provider directory', () => {
     expect(web.listProviders('fetch')).toEqual([{
       id: 'http',
       capabilities: ['fetch'],
+      available: ['fetch'],
+      descriptions: { fetch: 'Direct retrieval without a service.' },
       title: 'Plain HTTP',
-      description: 'Direct retrieval without a service.',
     }])
   })
 })

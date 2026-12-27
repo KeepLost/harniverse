@@ -20,6 +20,9 @@ import type { PerplexityError, PerplexityResponse, PerplexitySearchResult } from
 /** Stable id this provider registers under. */
 export const PERPLEXITY_PROVIDER_ID = 'perplexity'
 
+/** What the model needs to know to choose Perplexity. */
+export const PERPLEXITY_SEARCH_DESCRIPTION = 'a generated answer with cited sources; the query goes to Perplexity.'
+
 /** Default Perplexity endpoint; `/chat/completions` is the operation. */
 export const PERPLEXITY_DEFAULT_BASE_URL = 'https://api.perplexity.ai'
 
@@ -88,6 +91,7 @@ export function mapPerplexityResponse(response: PerplexityResponse): WebSearchRe
 /** The Perplexity-backed search provider; HTTP redirects fail as `WEB_PROVIDER_ERROR`. */
 export class PerplexitySearchProvider implements WebSearchProvider {
   readonly id = PERPLEXITY_PROVIDER_ID
+  readonly description = PERPLEXITY_SEARCH_DESCRIPTION
 
   /**
    * @param resolveOptions - options for the next operation, snapshotted exactly once at entry.

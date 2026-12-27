@@ -10,6 +10,7 @@ import {
   TavilySearchProvider,
   TAVILY_DEFAULT_BASE_URL,
   TAVILY_PROVIDER_ID,
+  TAVILY_SEARCH_DESCRIPTION,
 } from './provider.ts'
 import type { TavilySearchProviderOptions } from './provider.ts'
 
@@ -17,6 +18,7 @@ export {
   TavilySearchProvider,
   TAVILY_DEFAULT_BASE_URL,
   TAVILY_PROVIDER_ID,
+  TAVILY_SEARCH_DESCRIPTION,
   mapTavilyResponse,
   mapTavilyResult,
 } from './provider.ts'
@@ -86,6 +88,7 @@ export function apply(ctx: Context, config: Config): void {
   const provider = new TavilySearchProvider(() => resolveOptions(ctx, current()))
   ctx.web.registerProvider({
     id: TAVILY_PROVIDER_ID,
+    description: TAVILY_SEARCH_DESCRIPTION,
     search: {
       available: () => provider.available(),
       search: (request, signal) => provider.search(request, signal),

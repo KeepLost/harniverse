@@ -4832,7 +4832,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote({ exportName: \'listProviders\', requiredCapability: \'harniverse.observe\' }) listProviders(capability?: WebProviderCapability): WebProviderInfo[]',
-        description: 'List registered provider ids, capabilities, and picker metadata without secrets. The Remote export serves provider menus; they re-read on every `web/providers-changed`.',
+        description: 'List registered provider ids, capabilities, and picker metadata without secrets, with the capabilities each provider reports usable right now. The Remote export serves provider menus; they re-read on every `web/providers-changed`.',
         parameters: [{ name: 'capability', description: 'optionally limit entries to providers supporting this capability.' }],
         returns: 'detached catalog entries in registration order (search registrations first, then fetch-only ids).',
       },
@@ -10631,15 +10631,19 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WebProvider',
-    declaration: 'export interface WebProvider {\n    readonly id: string;\n    readonly title?: string;\n    readonly description?: string;\n    readonly search?: Omit<WebSearchProvider, \'id\' | \'title\' | \'description\'>;\n    readonly fetch?: Omit<WebFetchProvider, \'id\' | \'title\' | \'description\'>;\n}',
+    declaration: 'export interface WebProvider {\n    readonly id: string;\n    readonly title?: string;\n    readonly description?: string;\n    readonly search?: Omit<WebSearchProvider, \'id\' | \'title\'>;\n    readonly fetch?: Omit<WebFetchProvider, \'id\' | \'title\'>;\n}',
   },
   {
     name: 'WebProviderCapability',
     declaration: 'export type WebProviderCapability = \'search\' | \'fetch\';',
   },
   {
+    name: 'WebProviderDescriptions',
+    declaration: 'export type WebProviderDescriptions = Readonly<Partial<Record<WebProviderCapability, string>>>;',
+  },
+  {
     name: 'WebProviderInfo',
-    declaration: 'export interface WebProviderInfo {\n    readonly id: string;\n    readonly title?: string;\n    readonly description?: string;\n    readonly capabilities: readonly WebProviderCapability[];\n}',
+    declaration: 'export interface WebProviderInfo {\n    readonly id: string;\n    readonly title?: string;\n    readonly descriptions: WebProviderDescriptions;\n    readonly capabilities: readonly WebProviderCapability[];\n    readonly available: readonly WebProviderCapability[];\n}',
   },
   {
     name: 'WebResultView',

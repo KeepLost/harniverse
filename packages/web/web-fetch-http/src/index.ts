@@ -19,6 +19,7 @@ import type { HttpFetchLimits } from './provider.ts'
 const MAX_NODE_TIMER_DELAY_MS = 2_147_483_647
 
 export {
+  LOCAL_FETCH_DESCRIPTION,
   LOCAL_FETCH_PROVIDER_ID,
   HttpFetchProvider,
 } from './provider.ts'
