@@ -614,7 +614,17 @@ export class WebSearchCardController {
     return refOf(this.scope(provider).getSnapshot(), defaultRef(provider))
   }
 
-  private async readCredential(provider: WebSearchProviderId): Promise<void> {
+  /**
+   * Read one provider's credential status from the Host.
+   *
+   * Only the latest read of a provider publishes, so a newer status is never
+   * overwritten. A superseded read still answers its caller: it describes the
+   * same reference as stored after whatever write prompted it, which is what
+   * a key write needs to learn.
+   * @param provider - the provider whose current reference is read.
+   * @returns whether the reference is configured per this read; false when the read failed.
+   */
+  private async readCredential(provider: WebSearchProviderId): Promise<boolean> {
     const ref = this.ref(provider)
     const previous = this.credentials[provider]
     const generation = previous.generation + 1
@@ -630,20 +640,28 @@ export class WebSearchCardController {
     try {
       response = await this.api.credentials.describe({ refs: [ref] })
     } catch (_credentialReadFailure) {
-      return
+      return false
     }
+    const view = response.result.ok ? response.result.value.credentials[ref] : undefined
     const current = this.credentials[provider]
-    if (!response.result.ok || current.generation !== generation || current.ref !== ref || this.ref(provider) !== ref) return
-    const view = response.result.value.credentials[ref]
-    this.credentials[provider] = {
-      ref,
-      configured: view?.configured ?? false,
-      writable: view?.writable ?? true,
-      generation,
+    if (response.result.ok && current.generation === generation && current.ref === ref && this.ref(provider) === ref) {
+      this.credentials[provider] = {
+        ref,
+        configured: view?.configured ?? false,
+        writable: view?.writable ?? true,
+        generation,
+      }
+      this.publish()
     }
-    this.publish()
+    return view?.configured === true
   }
 
+  /**
+   * Write one provider's key, then read back whether the Host holds it.
+   * @param provider - the provider whose current reference receives the key.
+   * @param value - the staged key text.
+   * @returns whether the Host accepted the write and reports the reference configured.
+   */
   private async writeKey(provider: WebSearchProviderId, value: string): Promise<boolean> {
     const ref = this.ref(provider)
     let accepted = false
@@ -653,9 +671,8 @@ export class WebSearchCardController {
     } catch (_credentialWriteFailure) {
       // A refresh still publishes the authoritative status after transport failure.
     }
-    await this.readCredential(provider)
-    const state = this.credentials[provider]
-    return accepted && state.ref === ref && state.configured
+    const configured = await this.readCredential(provider)
+    return accepted && configured && this.ref(provider) === ref
   }
 
   private publish(): void {

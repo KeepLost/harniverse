@@ -1073,6 +1073,67 @@ describe('WebSearchCardController', () => {
     })
   })
 
+  it('does not report a key write failed when its own invalidation lands during the read-back', async () => {
+    // The Host announces the key it just stored before the write's read-back
+    // answers, so the forwarded invalidation re-reads the same reference while
+    // that read-back is still crossing the wire.
+    const fixture = webSearchController(credentialsApi({ DEEPSEEK_API_KEY: true, TAVILY_API_KEY: false }))
+    await vi.waitFor(() => {
+      expect(fixture.face.hooks.webSearchCard.getSnapshot().deepseek.apiKeyConfigured).toBe(true)
+    })
+    fixture.credentials.describe.mockClear()
+    const resolvers: Array<(value: Awaited<ReturnType<typeof fixture.credentials.describe>>) => void> = []
+    fixture.credentials.describe.mockImplementation(() => new Promise((resolve) => { resolvers.push(resolve) }))
+    const configured = {
+      rpcId: 'c-race' as never,
+      result: { ok: true as const, value: { credentials: { TAVILY_API_KEY: { configured: true, writable: true } } } },
+    }
+    fixture.face.edit('tavily.apiKey', 'tvly-secret')
+
+    const saved = fixture.controller.save()
+    await vi.waitFor(() => { expect(resolvers).toHaveLength(1) })
+    fixture.controller.refreshCredential('TAVILY_API_KEY')
+    await vi.waitFor(() => { expect(resolvers).toHaveLength(2) })
+    resolvers[0]!(configured)
+    await saved
+    // The verdict is the write's own; the badge follows the superseding read.
+    expect(fixture.face.hooks.webSearchCard.getSnapshot()).toMatchObject({ dirty: false, failed: false, tavily: { apiKey: { text: '' } } })
+    resolvers[1]!(configured)
+    await vi.waitFor(() => {
+      expect(fixture.face.hooks.webSearchCard.getSnapshot().tavily.apiKeyConfigured).toBe(true)
+    })
+  })
+
+  it('does not report a key write failed when the settings description reloads during the read-back', async () => {
+    // Every settings write reloads the shared description, and each reload
+    // republishes every scope; the key write's read-back must survive that.
+    const fixture = webSearchController(credentialsApi({ DEEPSEEK_API_KEY: true, TAVILY_API_KEY: false }))
+    await vi.waitFor(() => {
+      expect(fixture.face.hooks.webSearchCard.getSnapshot().deepseek.apiKeyConfigured).toBe(true)
+    })
+    fixture.credentials.describe.mockClear()
+    const resolvers: Array<(value: Awaited<ReturnType<typeof fixture.credentials.describe>>) => void> = []
+    fixture.credentials.describe.mockImplementation(() => new Promise((resolve) => { resolvers.push(resolve) }))
+    const configured = {
+      rpcId: 'c-race' as never,
+      result: { ok: true as const, value: { credentials: { TAVILY_API_KEY: { configured: true, writable: true } } } },
+    }
+    fixture.face.edit('tavily.apiKey', 'tvly-secret')
+
+    const saved = fixture.controller.save()
+    await vi.waitFor(() => { expect(resolvers).toHaveLength(1) })
+    fixture.tavily.publish({ base: {} })
+    await vi.waitFor(() => { expect(resolvers).toHaveLength(2) })
+    resolvers[0]!(configured)
+    await saved
+    // The verdict is the write's own; the badge follows the superseding read.
+    expect(fixture.face.hooks.webSearchCard.getSnapshot()).toMatchObject({ dirty: false, failed: false, tavily: { apiKey: { text: '' } } })
+    resolvers[1]!(configured)
+    await vi.waitFor(() => {
+      expect(fixture.face.hooks.webSearchCard.getSnapshot().tavily.apiKeyConfigured).toBe(true)
+    })
+  })
+
   it('derives aggregate writability from selector, selected scope, and credential independently', async () => {
     const credentials = credentialsApi()
     credentials.describe.mockImplementation(({ refs }: { refs: string[] }) => Promise.resolve({
