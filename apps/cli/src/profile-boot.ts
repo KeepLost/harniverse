@@ -25,6 +25,7 @@ import {
   composeGovernance,
   healProfilesModuleFallback,
   installFailLoud,
+  loadLayeredEnv,
   loadOptionalPatches,
   loadOverlayPatches,
   admitBoot,
@@ -46,6 +47,7 @@ import { DSH_LAUNCH_ENVIRONMENT_KEY, type LaunchEnvironmentSnapshot } from '@dee
 import { installOutboundTransport } from '@deepseek-ai/dsh-http-proxy'
 import { provideCmdline } from '@deepseek-ai/dsh-cmdline'
 import { createProcessShutdown, type ProcessShutdown } from './process-shutdown.ts'
+import { assertPrivateHome } from './private-home.ts'
 
 const NAME = 'dsh'
 
@@ -172,7 +174,7 @@ function composeProfile(
 /** Options for {@link runProfile}. */
 export interface RunProfileOptions {
   /** This run's frozen environment snapshot, provided before any entry mounts. */
-  environment: LaunchEnvironmentSnapshot
+  environment?: LaunchEnvironmentSnapshot
   /** The profile name to boot. */
   profile: string
   /** `--patch` overlay paths, in argv order. */
@@ -206,7 +208,15 @@ function suppressShutdownError(ctx: Context, signal: AbortSignal, error: unknown
 export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Context; shutdown: ProcessShutdown }> {
   // The host admission provider decides this start before any lease is taken; a refused start never owns a home.
   const admission = await admitBoot({ installAnchor: INSTALL_ANCHOR })
-  const { homeOwnership } = loadProfile(NAME, options.profile, INSTALL_ANCHOR, undefined, { readOnly: true, userLayer: false })
+  const home = resolveDshHome()
+  const direct = options.profile === 'headless'
+  if (direct) assertPrivateHome(home, !process.env.DSH_HOME?.trim())
+  const profile = loadProfile(NAME, options.profile, INSTALL_ANCHOR, home, { readOnly: true, userLayer: false })
+  const headless = profile.layers.some(layer => layer.packageName === '@deepseek-ai/dsh-headless')
+  if (direct && !headless) throw new Error('dsh: the headless profile must include the headless bundle')
+  if (headless && !direct) assertPrivateHome(home, false)
+  const { homeOwnership } = profile
+  const environment = options.environment ?? loadLayeredEnv(NAME)
   const homeOwner = homeOwnership === 'exclusive' ? await acquireHomeOwnership() : undefined
   let profileOwner: Awaited<ReturnType<typeof acquireHomeOwnership>>
   try {
@@ -229,18 +239,18 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
   let disposeTransport: Awaited<ReturnType<typeof installOutboundTransport>>
   try {
     disposeTransport = await installOutboundTransport(
-      options.environment,
+      environment,
       (message) => { process.stderr.write(`${NAME}: ${message}\n`) },
     )
   } catch (error) {
     await owner.release()
     throw error
   }
-  return runOwnedProfile(options, owner, disposeTransport, homeOwnership, admission)
+  return runOwnedProfile({ ...options, environment }, owner, disposeTransport, homeOwnership, admission)
 }
 
 async function runOwnedProfile(
-  options: RunProfileOptions, owner: { release(): Promise<void> },
+  options: Required<RunProfileOptions>, owner: { release(): Promise<void> },
   disposeTransport: Awaited<ReturnType<typeof installOutboundTransport>>, homeOwnership: Profile['homeOwnership'],
   admission: BootAdmission,
 ): Promise<{ ctx: Context; shutdown: ProcessShutdown }> {

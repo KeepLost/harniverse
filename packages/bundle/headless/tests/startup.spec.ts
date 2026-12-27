@@ -88,9 +88,19 @@ describe('headless command-line provider', () => {
     expect(observed.exits).toEqual([])
   })
 
-  it.each([{ args: [] }, { args: ['   '] }])('rejects an invocation with no non-whitespace task ($args)', async ({ args }) => {
+  it('accepts a pipe marker and an exact session id', async () => {
+    const { task } = await bootStartup(['--session-id', 'session-a', '--json', '-'])
+    expect(task).toEqual({ task: '-', json: true, sessionId: 'session-a' })
+  })
+
+  it('defaults to stdin when no positional task was supplied', async () => {
+    expect((await bootStartup([])).task).toEqual({ task: '-' })
+    expect((await bootStartup(['--session-id', ' '])).observed.exits).toEqual([1])
+  })
+
+  it.each([{ args: ['   '] }, { args: ['-', 'ambiguous'] }, { args: ['--json', '--progress', 'ambiguous'] }])('rejects invalid task syntax ($args)', async ({ args }) => {
     const { task, observed } = await bootStartup(args)
-    expect(observed.out).toContain('a task is required')
+    expect(observed.out).toContain('error:')
     expect(task).toBeUndefined()
     expect(observed.runnerConfig).toBeUndefined()
     expect(observed.exits).toEqual([1])

@@ -2,6 +2,8 @@
 
 English | [中文](README.zh.md)
 
+`ctx.sandboxPolicy.limitWrites()` caps future resolutions throughout the instance at `workspace-write`, including explicit overrides. A standing or requested `read-only` stays read-only. Disposing the registration or unloading its caller removes only that limit. Session events and already running processes do not change.
+
 The single owner of sandbox-policy resolution: the deployment's default [`SandboxMode`](../sandbox/README.md) and fallback root, plus each session's durable mode override and immutable workspace root. Every enforcing capability receives one resolved mode-and-root policy per call; before each request, the model receives the current policy without a separate capability inventory.
 
 ## Why a shared home

@@ -135,6 +135,7 @@ export class SandboxPolicyService extends Service {
   readonly additionalWritableRoots: readonly string[] | undefined
   /** Independently owned grants for each live Session; never restored from its log. */
   private readonly writableRootRegistrations = new WeakMap<Session, Map<symbol, string>>()
+  private readonly writeLimits = new Set<symbol>()
   constructor(ctx: Context, config: Config) {
     super(ctx, 'sandboxPolicy')
     // schemastery (static Config) already filled `mode`; the cast records that
@@ -156,6 +157,19 @@ export class SandboxPolicyService extends Service {
         },
       })
     })
+  }
+
+  /**
+   * Cap this instance's future resolutions at workspace-write, preserving read-only sessions.
+   * @returns the caller-owned disposer; concurrent limits remain in force.
+   */
+  limitWrites(): () => void {
+    const key = Symbol()
+    const dispose = this.ctx.effect(() => {
+      this.writeLimits.add(key)
+      return () => { this.writeLimits.delete(key) }
+    }, 'sandboxPolicy.limitWrites()')
+    return () => { void dispose() }
   }
 
   /**
@@ -181,8 +195,11 @@ export class SandboxPolicyService extends Service {
     const additionalWritableRoots = registrations === undefined
       ? this.additionalWritableRoots
       : resolveAdditionalWritableRoots([...(this.additionalWritableRoots ?? []), ...registrations.values()])
+    const standing = (session === undefined ? undefined : this.overrideOf(session)) ?? this.defaultMode
+    const mode = request.mode ?? standing
     return {
-      mode: request.mode ?? (session === undefined ? undefined : this.overrideOf(session)) ?? this.defaultMode,
+      mode: this.writeLimits.size === 0 ? mode
+        : standing === 'read-only' || mode === 'read-only' ? 'read-only' : 'workspace-write',
       workspaceRoot: resolveWorkspaceRoot(session?.header.cwd ?? this.workspaceRoot),
       ...additionalWritableRoots === undefined ? {} : { additionalWritableRoots },
       ...session === undefined ? {} : { sessionId: session.id },

@@ -2,19 +2,37 @@
 
 English | [中文](README.zh.md)
 
-The dsh one-shot bundle. [`cordis.patch.yml`](cordis.patch.yml) rides directly over [`dsh-base`](../base/README.md): it supplies the coding persona and tool mode, disables HMR, mounts the Node PTC runtime as a core execution capability, and inserts this package's `headless-runner` plugin (config `{task}`, resolved from the injected `headlessStartup` provider). It mounts no Host, HTTP server, Web runtime, or browser plugin.
+Run one local task through [base](../base/README.md) and exit. The [bundle](cordis.patch.yml) mounts no Web Host, listener or browser. The [launcher](../../../apps/cli/reference/README.md) retains host admission and exclusive home and profile leases. Stop Web before using the same home.
 
-After the Loader settles, the runner reads the shared [`ctx.agentDefaultModel`](../../core/agent-default-model/README.md), creates one fresh persisted Agent through `ctx.agents`, submits the task as a user message whose source declares the `cli` prompt origin, and waits for quiescence. It flushes the Session before folding the owned durable event interval, writes the last non-empty assistant text to stdout, and requests exit through the launcher-provided `ctx.appExit` host hook ([`dsh-cmdline`](../../boot/cmdline/README.md)) (final `turn/end` completed → 0, otherwise 1). A terminal `error` reason also writes its code and message to stderr; successful runs keep stderr empty. The process opens no listening port. The task text is this app's command line: the ordinary `headless-startup` provider ([`src/startup.ts`](src/startup.ts)) injects `ctx.cmdlineArgs` ([`dsh-cmdline`](../../boot/cmdline/README.md)), reads the positional argument of `dsh --profile headless "task"`, prints the app's `--help`, and provides `headlessStartup`; the runner injects that service and reads its task from lazy config. A missing or whitespace-only task is rejected before the runner activates.
+```sh
+dsh --profile headless "Summarize this project"
+dsh --profile headless --json - < task.md > run.jsonl
+dsh --profile headless --progress --session-id "$SID" "Continue the review"
+```
+
+## Local access
+
+Use a private directory you own and fully control. An explicit `DSH_HOME` must exist. The default `~/.dsh` can be created on first use. On POSIX the root requires mode `0700`; on Windows the launcher checks the current user SID and private ACL using Windows PowerShell. Incompatible ownership or permissions stop startup. The launcher never repairs permissions. Use separate OS accounts and homes for mutually untrusted workloads.
+
+The shipped task interface exposes a subset of Operator operations: submit one task and observe its run. It issues no Grant and offers no settings, credential, authorization, peer or network management. The instance uses its configured providers and model policy. The runner caps file policies at `workspace-write`, retains read-only restrictions, and refuses approval requests without changing saved policies. Ordinary cross-session delivery tools are disabled. The OS account, installed plugins, overlays and execution environment remain trusted. Write confinement does not hide files readable by that account. Treat prompts, answers and redirected logs as private.
+
+## Input and output
+
+Task words take precedence over stdin. A lone `-` or omitted task reads non-interactive UTF-8 input through EOF (1 MiB maximum), preserving whitespace. Blank input, mixed markers and interactive reads fail. `--session-id` takes an existing `session-` identity in the original working directory. The core restores the session with its recorded model when available. Busy or incompatible roots, pending input, imported archives, child and peer sessions, and sessions requiring agent profiles are refused. An unknown id never starts a new conversation.
+
+By default stdout receives the last nonempty assistant text of this run plus a newline. `--progress` adds phase and tool labels on stderr. Alternatively `--json` emits one JSON object per stdout line. `session` reports the id, resume flag, model and effective mode. `status`, `tool_call`, `tool_result`, `text` and `usage` report root activity. Text and counts come from committed assistant messages; counts omit discarded attempts. Check `tool_result.exitCode` separately for a foreground Bash or PowerShell command when available. Arguments, result bodies and reasoning are omitted.
+
+After the root and running descendants settle, the runner flushes the session. `final` carries `sessionId`, `text` and the last turn's `reason` (`null` for no terminal). A runner failure writes `error` instead; startup and argument errors can occur before the stream exists. Require exit 0 and `final.reason.kind` equal to `completed`, then verify the task independently. Failure diagnostics use stderr.
 
 ## Model Experience
 
-None, as the runner submits the task as an ordinary user message; prompts and tools belong to the base and headless bundle rows.
+None, as the runner submits a normal user message with `cli` origin and the sandbox and approval plugins supply the effective restrictions.
 
 #### KV Cache effect
 
-None; the runner adds nothing to the request prefix.
+Output selection adds no prompt prefix. Resuming a session can change the runtime context and tool inventory.
 
 ## Known Limitations and Deferred Work
 
-- **One submitted task only** — the runner has no interactive follow-up surface; it waits through any work the Agent completes before returning to idle and prints the last non-empty assistant message in that interval.
-- **`ctx.appExit` is launcher-owned** — booting the headless profile outside the `dsh` launcher fails loud at activation until the host provides the exit request.
+- One task per invocation. No live approval channel or automatic connection to another instance.
+- `ctx.appExit` is required. A lost stream or interrupted process does not establish completion.

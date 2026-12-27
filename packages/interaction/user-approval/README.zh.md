@@ -2,6 +2,8 @@
 
 [English](README.md) | 中文
 
+只要存在 `ctx.approval.suspendApprovals()` 注册的暂停，整个实例的新请求都按 `never` 处理。调用返回的释放函数或卸载调用方只解除该次暂停。已保存的会话策略不变。
+
 与通道无关的一次性审批 seam。`ctx.approval.request(req)` 返回 `allowed-once`、`rejected`、`cancelled` 或 `unavailable`；应答者缺失或失败时会以拒绝方式关闭，授权也只适用于所请求的操作。确切事件签名见 [approval.md](../../../docs/subsystems/approval.md#cordis-surface) 的生成区块。
 
 `ctx.approval.choose(req, choices)` 是同一个请求，带上请求方自己提供的回答选项，并按其原样交给该人：例如外部 agent 自己的“允许一次”“总是允许”“拒绝”。该人的选择以 `{ outcome: 'allowed-once', choice }` 落定；`approval/asked` 记录这些选项，`approval/decided` 记录被选中的那个。harness 仍然只授予所请求的那一个操作 —— 该选择此后意味着什么由请求方自己维持 —— 不展示选项的应答者仍可回答一个光秃秃的 `allowed-once`，带有一次性选项的请求方会把它映射到那个选项。

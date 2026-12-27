@@ -247,7 +247,7 @@ async function persistedLogs(cwd: string, root: string = join(cwd, '.sessions'))
 /** Install the keyless product-CLI adapter into the temporary headless profile. */
 async function prepareCliMockFixture(cwd: string): Promise<void> {
   const fixtureDir = join(cwd, '.dsh', 'profiles', 'headless', 'snapshot-fixtures')
-  await mkdir(fixtureDir, { recursive: true })
+  await mkdir(fixtureDir, { recursive: true, mode: 0o700 })
   await Promise.all([
     copyFile(cliMockLlmPluginPath, join(fixtureDir, 'cli-mock-llm.ts')),
     writeFile(join(fixtureDir, 'package.json'), '{"type":"module"}\n'),
@@ -255,8 +255,28 @@ async function prepareCliMockFixture(cwd: string): Promise<void> {
 }
 
 describe('headless stream-json snapshots', () => {
+  it('pairs committed headless JSON events with a foreground shell exit code', async () => {
+    const result = await runLoaderSmoke({
+      label: 'product headless JSON with a real tool',
+      tempDirPrefix: 'headless-json-profile-', binScript: dshBinScript, configPath: headlessOverlayPath,
+      binArgs: ['--profile', 'headless', '--patch', headlessOverlayPath, '--json', 'Use the fixture tool.'],
+      tsconfigPath, prepare: prepareCliMockFixture, processTimeoutMs: PRODUCT_PROFILE_PROCESS_TIMEOUT_MS,
+    })
+    const rows = result.stdout.trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>)
+    expect(rows[0]).toMatchObject({ type: 'session', mode: 'workspace-write', resumed: false })
+    expect(rows.filter(row => row.type === 'tool_call' || row.type === 'tool_result')).toEqual([
+      { type: 'tool_call', id: 'cli-smoke-call', name: 'bash' },
+      { type: 'tool_result', id: 'cli-smoke-call', status: 'completed', exitCode: 0 },
+    ])
+    expect(rows.at(-1)).toMatchObject({ type: 'final', reason: { kind: 'completed' } })
+  }, PRODUCT_PROFILE_PROCESS_TIMEOUT_MS + 15_000)
+
   it('runs one task through the product headless profile command', async () => {
     const task = 'Prove the product headless profile path with one real tool round trip.'
+    // Older Linux kernels add this exact runner notice to the real Bash result.
+    // The echo adapter repeats it, so compare both the log and reply with the same suffix.
+    const notice = '\n[stderr]\nlandlock-run: partial enforcement (older Landlock ABI)'
+    let suffix = ''
     const result = await runLoaderSmoke({
       label: 'product headless profile snapshot',
       tempDirPrefix: 'headless-snapshot-profile-',
@@ -275,7 +295,12 @@ describe('headless stream-json snapshots', () => {
         const actual = logs[0]
         if (actual === undefined) throw new Error('the headless profile did not persist its session')
         const context = contextFromLogs([actual.content])
-        const session = scrubRequestHeaders(normalizeSessionLog(actual.content, context))
+        const log = scrubRequestHeaders(normalizeSessionLog(actual.content, context))
+        const escaped = JSON.stringify(notice).slice(1, -1)
+        if (log.includes(escaped)) suffix = notice
+        const session = log.replaceAll(`CLI_TOOL_ROUND_TRIP${escaped}\\n`, 'CLI_TOOL_ROUND_TRIP')
+          .replaceAll(`CLI_TOOL_ROUND_TRIP${escaped}`, 'CLI_TOOL_ROUND_TRIP')
+        expect(session).toContain('Current DSH file policy: workspace-write.')
         if (refreshing) await writeFile(headlessSessionExpected, session)
         expect(session).toBe(await readFile(headlessSessionExpected, 'utf8'))
         expect(session).toContain(task)
@@ -284,7 +309,7 @@ describe('headless stream-json snapshots', () => {
       processTimeoutMs: PRODUCT_PROFILE_PROCESS_TIMEOUT_MS,
     })
 
-    expect(result.stdout).toBe('CLI tool round trip complete: CLI_TOOL_ROUND_TRIP\n')
+    expect(result.stdout).toBe(`CLI tool round trip complete: CLI_TOOL_ROUND_TRIP${suffix}\n`)
     expect(result.stderr).toBe('')
   }, PRODUCT_PROFILE_PROCESS_TIMEOUT_MS + 15_000)
 

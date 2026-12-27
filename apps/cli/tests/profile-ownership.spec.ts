@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto'
 import type { EventEmitter } from 'node:events'
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -13,6 +13,7 @@ import { createLaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environ
 import { afterEach, expect, it, vi } from 'vitest'
 import { acquireHomeOwnership, boot, loadOverlayPatches, loadProfile, PROFILE_TEMPLATES } from '@deepseek-ai/dsh-app-boot'
 import { INSTALL_ANCHOR, runProfile } from '../src/profile-boot.ts'
+import { assertPrivateHome } from '../src/private-home.ts'
 
 const disposeTransport = vi.fn(async () => {})
 vi.mock('@deepseek-ai/dsh-app-boot', async (importOriginal) => {
@@ -183,6 +184,54 @@ it('runs the real peer composition beside an exclusive home owner', async () => 
     await owner.release()
   }
 }, 45_000)
+
+it.skipIf(process.platform === 'win32')('creates only the default private home, refuses broad paths and does not repair them', async () => {
+  root = await mkdtemp(join(tmpdir(), 'dsh-private-home-'))
+  const home = join(root, '.dsh')
+  assertPrivateHome(home, true)
+  assertPrivateHome(home, false)
+  await chmod(root, 0o777)
+  expect(() => { assertPrivateHome(home, false) }).toThrow('DSH_HOME')
+  await chmod(root, 0o700)
+  const settings = join(home, 'settings.yaml')
+  await writeFile(settings, '')
+  await chmod(settings, 0o666)
+  expect(() => { assertPrivateHome(home, false) }).toThrow('DSH_HOME')
+  expect((await stat(settings)).mode & 0o777).toBe(0o666)
+  await chmod(settings, 0o600)
+  await writeFile(join(home, 'sessions'), '')
+  expect(() => { assertPrivateHome(home, false) }).toThrow('DSH_HOME')
+})
+
+it.skipIf(process.platform === 'win32')('refuses an otherwise accessible home owned by another OS identity', async () => {
+  root = await mkdtemp(join(tmpdir(), 'dsh-private-identity-'))
+  const other = process.getuid!() + 1
+  vi.spyOn(process, 'geteuid').mockReturnValue(other)
+  vi.spyOn(process, 'getuid').mockReturnValue(other)
+  expect(() => { assertPrivateHome(root!, false) }).toThrow('DSH_HOME')
+})
+
+it('refuses a missing explicit headless home without initializing a different instance', async () => {
+  root = await mkdtemp(join(tmpdir(), 'dsh-headless-absent-'))
+  const home = join(root, 'typo')
+  const result = await invoke(home, ['--profile', 'headless', '--help'])
+  expect(result.exitCode).toBe(1)
+  expect(result.stderr).toContain('DSH_HOME')
+  expect(existsSync(home)).toBe(false)
+}, 25_000)
+
+it.skipIf(process.platform === 'win32')('rejects a shared home before reading even its environment', async () => {
+  root = await mkdtemp(join(tmpdir(), 'dsh-headless-shared-'))
+  const home = join(root, 'home')
+  await mkdir(home)
+  await chmod(home, 0o770)
+  await writeFile(join(home, '.env'), 'DSH_BAD_MARKER=1\n')
+  const result = await invoke(home, ['--profile', 'headless', '--help'])
+  expect(result.exitCode).toBe(1)
+  expect(result.stderr).toContain('DSH_HOME')
+  expect(result.stderr).not.toContain('DSH_BAD_MARKER')
+  expect(await readdir(home)).toEqual(['.env'])
+}, 25_000)
 
 it.each(['web', 'headless', 'network'])('refuses a second %s before profile writes', async (profile) => {
   root = await mkdtemp(join(tmpdir(), 'dsh-profile-refused-'))

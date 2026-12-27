@@ -205,6 +205,7 @@ export interface Config {
  * changes to the model through the runtime-context snapshot and switch notices.
  */
 export class ApprovalService extends Service {
+  private readonly suspensions = new Set<symbol>()
   static Config: z<Config> = z.object({
     policy: z.union(['ask', 'never'] as const).default('ask'),
   })
@@ -321,13 +322,27 @@ export class ApprovalService extends Service {
   }
 
   /**
-   * The session's effective policy: its own `approval/policy` fold, else the
+   * Refuse new approval requests across this instance without changing saved policies.
+   * @returns the caller-owned disposer for this suspension only.
+   */
+  suspendApprovals(): () => void {
+    const key = Symbol()
+    const dispose = this.ctx.effect(() => {
+      this.suspensions.add(key)
+      return () => { this.suspensions.delete(key) }
+    }, 'approval.suspendApprovals()')
+    return () => { void dispose() }
+  }
+
+  /**
+   * The session's effective policy: never while suspended, otherwise its own `approval/policy` fold, else the
    * configured default (the schema already defaulted an omitted policy to
    * `'ask'`; the `??` only narrows the optional-input TYPE).
    * @param session - the exact accepted session whose policy applies.
    * @returns the policy every ask for this session resolves under right now.
    */
   effectivePolicy(session: Session): ApprovalPolicy {
+    if (this.suspensions.size > 0) return 'never'
     return this.overrideOf(session) ?? this.config.policy ?? 'ask'
   }
 

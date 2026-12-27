@@ -2,6 +2,8 @@
 
 English | [中文](README.zh.md)
 
+`ctx.approval.suspendApprovals()` forces the effective policy to `never` for new requests across the instance while any suspension remains. Releasing the returned disposer or unloading the caller removes just that suspension. Saved session policies stay unchanged.
+
 Channel-neutral one-shot approval seam. `ctx.approval.request(req)` returns `allowed-once`, `rejected`, `cancelled`, or `unavailable`; missing or failing answerers fail closed, and a grant applies only to the requested action. Exact event signatures live in the generated region of [approval.md](../../../docs/subsystems/approval.md#cordis-surface).
 
 `ctx.approval.choose(req, choices)` is the same request carrying answer options the requester brought itself, offered to the person as they came: an external agent's own "allow once", "always allow", "reject". The person's pick settles as `{ outcome: 'allowed-once', choice }`; `approval/asked` records the options and `approval/decided` the one picked. The harness still grants the one requested action alone — whatever the choice means later is the requester's to keep — and an answerer that shows no options may answer a bare `allowed-once`, which a requester with a one-time option maps to that.

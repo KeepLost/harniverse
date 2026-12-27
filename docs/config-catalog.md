@@ -1316,17 +1316,26 @@ Source: [`packages/monitor/governor/src/types.ts:209`](../packages/monitor/gover
 
 ## `@deepseek-ai/dsh-headless`
 
-Requires: `agentDefaultModel` · `agents` · `sessions`
+Requires: `agentDefaultModel` · `agents` · `sessions` · `sandboxPolicy` · `approval` · `modelPolicy`
 
 ```ts config-catalog
 /** Plugin config: the task resolved from this app's injected provider service. */
-export interface Config {
-  /** The prompt text for the single run. */
+export type Config = HeadlessStartupValues
+
+/** What the runner row reads from {@link HEADLESS_STARTUP_SERVICE}. */
+export interface HeadlessStartupValues {
+  /** The task text this invocation asked for. */
   task: string
+  /** Select newline-delimited events on stdout. */
+  json?: boolean
+  /** Report human-readable phases on stderr. */
+  progress?: boolean
+  /** Exact identity of a compatible stored conversation. */
+  sessionId?: string
 }
 ```
 
-Source: [`packages/bundle/headless/src/index.ts:31`](../packages/bundle/headless/src/index.ts)
+Source: [`packages/bundle/headless/src/index.ts:39`](../packages/bundle/headless/src/index.ts)
 
 <a id="deepseek-aidsh-hooks-claude-code"></a>
 

@@ -29,6 +29,11 @@
     {
       "path": "../../core/session"
     },
+    { "path": "../../core/model-policy" },
+    { "path": "../../sandbox/sandbox-policy" },
+    { "path": "../../interaction/user-approval" },
+    { "path": "../../core/tools" },
+    { "path": "../../session/working-directory" },
     {
       "path": "../../runtime-diagnostics/invariants"
     },

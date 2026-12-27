@@ -43,6 +43,20 @@ function requestOf(agent: Agent, overrides: Partial<ApprovalRequest> = {}): Appr
 }
 
 describe('ApprovalService.request', () => {
+  it('can suspend approvals across all sessions without persisting a policy change', async () => {
+    const ctx = await mounted()
+    const { agent, appended } = fakeAgent()
+    const answer = vi.fn(async () => 'allowed-once' as const)
+    ctx.on('approval/request', answer)
+    const resume = ctx.approval.suspendApprovals()
+    expect(await ctx.approval.request(requestOf(agent))).toBe('unavailable')
+    expect(answer).not.toHaveBeenCalled()
+    expect(appended.map(event => event.type)).toEqual(['approval/asked', 'approval/decided'])
+    resume()
+    expect(await ctx.approval.request(requestOf(agent))).toBe('allowed-once')
+    await ctx.fiber.dispose()
+  })
+
   it('throws before appending anything when no turn has ever opened (idle ask)', async () => {
     const ctx = await mounted()
     const { agent, appended } = fakeAgent([])

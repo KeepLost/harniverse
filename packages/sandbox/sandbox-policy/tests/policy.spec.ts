@@ -64,6 +64,21 @@ async function policyContext(ctx: Context, activeSession: Session): Promise<stri
 }
 
 describe('SandboxPolicyService', () => {
+  it('caps every local resolution, including explicit overrides, for the lifetime of a restriction', async () => {
+    const ctx = await mounted({ mode: 'danger-full-access' })
+    const target = session('restricted')
+    const first = ctx.sandboxPolicy.limitWrites()
+    const second = ctx.sandboxPolicy.limitWrites()
+    expect(ctx.sandboxPolicy.resolve().mode).toBe('workspace-write')
+    setSandboxMode(target, 'read-only')
+    expect(ctx.sandboxPolicy.resolve({ session: target }).mode).toBe('read-only')
+    first()
+    expect(ctx.sandboxPolicy.resolve({ mode: 'danger-full-access' }).mode).toBe('workspace-write')
+    second()
+    expect(ctx.sandboxPolicy.resolve().mode).toBe('danger-full-access')
+    await ctx.fiber.dispose()
+  })
+
   it('defaults to read-only under the process cwd', async () => {
     const ctx = await mounted()
     expect(ctx.sandboxPolicy.defaultMode).toBe('read-only')

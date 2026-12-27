@@ -19,7 +19,7 @@ Delete `@deepseek-ai/dsh-cli-demo` completely: its package, bin, parser, app plu
 ## Alternatives considered
 
 - **Keep `dsh-cli-demo` as an alias or wrapper around `dsh --profile headless`.** Rejected because a second bin and package would preserve two discoverable owners without adding capability.
-- **Move JSON and stream-JSON flags onto `dsh --profile headless`.** Rejected because no current product consumer requires them; adopting the old demo protocol would enlarge the canonical CLI contract solely to save test machinery.
+- **Move JSON and stream-JSON flags onto `dsh --profile headless`.** Rejected because adopting the old demo protocol solely for tests would enlarge the canonical CLI contract. [Private headless tasks](../feature/2026-12-28-headless-local-tasks.md) defines a separate projection for supervising scripts.
 - **Delete the canonical-event snapshots with the package.** Rejected because they pin model-visible assembled behavior that final-text product acceptance cannot observe.
 - **Keep the app plugin but delete only its bin.** Rejected because the hidden composition would still duplicate the explicit headless profile and conceal which services the test leaf mounts.
 
