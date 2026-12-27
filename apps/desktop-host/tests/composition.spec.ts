@@ -38,6 +38,14 @@ async function composition(existingHome?: string) {
   ]))
   const state = { running: false, terminal: false, schedule: false, emitAvailable: false }
   const teardown = deferred<undefined>()
+  // Admitted-request probes: each reports that it is in flight, then hangs
+  // until released, so a test can observe the admission gate around it.
+  const admitted = {
+    '/api/session.list': deferred<undefined>(),
+    '/api/session.prompt': deferred<undefined>(),
+    '/other': deferred<undefined>(),
+  }
+  const release = deferred<undefined>()
   const ctx = await boot('desktop-loader-test', config, undefined, async (ctx) => {
     await ctx.plugin(CallbackDesktopShell, { pickDirectory: async () => '/selected-by-shell', pickFile: async () => '/home/me/.ssh/id_ed25519' })
     Object.assign(ctx.loader.builtins, {
@@ -67,11 +75,18 @@ async function composition(existingHome?: string) {
           response.writeHead(auth.kind === 'accepted' ? 200 : 401)
           response.end(auth.kind)
         } }))
+        for (const [path, inFlight] of Object.entries(admitted)) ctx.effect(() => ctx.webServer.register({ kind: 'exact', path, handler: async (_request, response) => {
+          inFlight.resolve(undefined)
+          await release.promise
+          response.writeHead(200)
+          response.end('admitted')
+        } }))
       } },
     })
   })
+  cleanups.push(async () => { release.resolve(undefined) })
   cleanups.push(async () => { teardown.resolve(undefined); await ctx.fiber.dispose() })
-  return { ctx, state, teardown, home, url: `http://127.0.0.1:${String(ctx.webServer.port)}` }
+  return { ctx, state, teardown, home, url: `http://127.0.0.1:${String(ctx.webServer.port)}`, admitted, release }
 }
 
 describe('Loader desktop composition', () => {
@@ -149,5 +164,29 @@ describe('Loader desktop composition', () => {
     await ctx.desktopControl.enroll(key().publicKey)
     state.emitAvailable = true
     expect(await ctx.desktopControl.updateTasks('lock')).toEqual({ status: 'idle', sessions: 0, tasks: 0 })
+  })
+
+  it('counts an admitted request as work only when it mutates: a read RPC in flight leaves the Host idle', async () => {
+    // Every unary RPC rides a POST, so the verb alone cannot tell the session
+    // list a page polls from a prompt; only the method in the path can.
+    const { ctx, url, admitted, release } = await composition()
+    await ctx.desktopControl.enroll(key().publicKey)
+    const settle = (response: Response): Promise<void> => response.body?.cancel() ?? Promise.resolve()
+    const read = fetch(`${url}/api/session.list`, { method: 'POST' }).then(settle)
+    await admitted['/api/session.list'].promise
+    expect(await ctx.desktopControl.activity()).toEqual({ status: 'idle', sessions: 0, tasks: 0 })
+
+    const mutation = fetch(`${url}/api/session.prompt`, { method: 'POST' }).then(settle)
+    await admitted['/api/session.prompt'].promise
+    expect(await ctx.desktopControl.activity()).toEqual({ status: 'active', sessions: 0, tasks: 1 })
+
+    // A request outside the RPC surface has no method to vouch for it.
+    const other = fetch(`${url}/other`, { method: 'POST' }).then(settle)
+    await admitted['/other'].promise
+    expect(await ctx.desktopControl.activity()).toEqual({ status: 'active', sessions: 0, tasks: 2 })
+
+    release.resolve(undefined)
+    await Promise.all([read, mutation, other])
+    expect(await ctx.desktopControl.activity()).toEqual({ status: 'idle', sessions: 0, tasks: 0 })
   })
 })

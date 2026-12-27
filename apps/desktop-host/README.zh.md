@@ -25,7 +25,7 @@ Host home 必须为空，或携带 `.desktop-owned` 标记；它必须是真实�
 
 配对是显式的本地操作。Shell 创建 P-256 密钥对，只提供其规范化的 base64url DER SPKI 公钥。Host 只创建并批准这个请求，并把公钥、enrollment id、Grant id 和 revision 记录到仅所有者可访问的 `.desktop-device.json` 回执中，不接受调用方提供的待处理 enrollment id 或替换密钥。后续启动恢复这个精确关联，并重新检查当前 Grant；撤销、过期和认证不可用都不会重新创建权限。浏览器必须复用已保存的不可导出设备密钥，并使用普通 `/auth/challenge` 与 `/auth/exchange` 流程。恢复使用普通认证审批。Host 不返回 bearer credential，也不暴露公开 bootstrap bypass。
 
-在 enrollment 之前或认证／服务丢失时，活动状态为 `{ status: 'unknown' }`。其他情况下，它从现有的会话状态、`terminal/list`、`scheduler/listAll` 和已接纳的 HTTP mutation 中报告 `{ status: 'idle' | 'active', sessions, tasks }`，不会挂载 cold session。活动中的 schedule 会被计为待处理工作，因为它可能自主接纳工作；因此 update lock 要求这些 schedule 已暂停或完成。成功的 `lock` 返回 `active: false`，并且所有新的 HTTP／upgrade 接入在 `unlock` 或关闭前返回 503。
+在 enrollment 之前或认证／服务丢失时，活动状态为 `{ status: 'unknown' }`。其他情况下，它从现有的会话状态、`terminal/list`、`scheduler/listAll` 和已接纳的 HTTP mutation 中报告 `{ status: 'idle' | 'active', sessions, tasks }`，不会挂载 cold session。已接纳的一元 RPC 仅在其 method 会变更状态时才计数：每个 RPC 都是 POST，所以由路径中的 method 而非请求动词决定；RPC 面之外的请求一律计数。活动中的 schedule 会被计为待处理工作，因为它可能自主接纳工作；因此 update lock 要求这些 schedule 已暂停或完成。成功的 `lock` 返回 `active: false`，并且所有新的 HTTP／upgrade 接入在 `unlock` 或关闭前返回 503。
 
 关闭过程关闭接入，结算私有 enrollment／update 操作，通过注册表生命周期关闭存活的 Agent 以解除 scheduler 的 idle 等待，再等待完整的 root fiber disposal，包括 scheduler 与 terminal effects。只有完成这些步骤后才会确认关闭并断开 IPC。父进程断开和进程信号遵循同一条自有 teardown 路径。父进程适配器要求关闭确认和零状态的真实进程 `close`，并拒绝强制终止、缺失确认和非零退出。启动和请求默认期限分别为 60 秒和 10 秒；关闭先等待 15 秒，再分别在 SIGTERM 和 SIGKILL 后等待 5 秒。结算时清除计时器。`hasClosed()` 为显式 Quit／disconnect 恢复决定提供独立证据，不会使失败的 `stop()` 成为安全更新依据。
 
