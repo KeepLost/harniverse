@@ -9530,8 +9530,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SessionUnloadRequest {\n    sender: Agent;\n    targetSessionId: SessionId;\n    signal: AbortSignal;\n}',
   },
   {
+    name: 'SessionUsageCumulativeRequest',
+    declaration: 'export interface SessionUsageCumulativeRequest {\n    readonly cumulative: true;\n}',
+  },
+  {
+    name: 'SessionUsageCumulativeSnapshot',
+    declaration: 'export interface SessionUsageCumulativeSnapshot {\n    readonly startTime: number;\n    readonly pendingSessions: number;\n    readonly counters: UsageCumulativeCounters;\n    readonly histograms: UsageCumulativeHistograms;\n}',
+  },
+  {
     name: 'SessionUsageCursor',
     declaration: 'export type SessionUsageCursor = Branded<\'SessionUsageCursor\'>;',
+  },
+  {
+    name: 'SessionUsageGroupedSummaryRequest',
+    declaration: 'export interface SessionUsageGroupedSummaryRequest {\n    readonly family: UsageFamily;\n    readonly from?: number;\n    readonly to?: number;\n    readonly bucket?: UsageBucket;\n    readonly by?: readonly UsageDimension[];\n    readonly stats?: readonly UsageStat[];\n    readonly sessionIds?: readonly SessionId[];\n}',
   },
   {
     name: 'SessionUsageReadPage',
@@ -9543,15 +9555,15 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionUsageSummary',
-    declaration: 'export type SessionUsageSummary = {\n    readonly family: \'llm\';\n    readonly rows: readonly UsageLlmSummaryRow[];\n    readonly totals: UsageLlmTotals & {\n        readonly stats?: UsageStats;\n    };\n} | {\n    readonly family: \'attempt\';\n    readonly rows: readonly UsageAttemptSummaryRow[];\n    readonly totals: UsageRequestTotals & {\n        readonly stats?: UsageStats;\n    };\n} | {\n    readonly family: \'vendor\';\n    readonly rows: readonly UsageVendorSummaryRow[];\n    readonly totals: UsageRequestTotals & {\n        readonly stats?: UsageStats;\n    };\n};',
+    declaration: 'export type SessionUsageSummary = {\n    readonly family: \'llm\';\n    readonly rows: readonly UsageLlmSummaryRow[];\n    readonly totals: UsageLlmTotals & {\n        readonly stats?: UsageStats;\n    };\n} | {\n    readonly family: \'attempt\';\n    readonly rows: readonly UsageAttemptSummaryRow[];\n    readonly totals: UsageRequestTotals & {\n        readonly stats?: UsageStats;\n    };\n} | {\n    readonly family: \'vendor\';\n    readonly rows: readonly UsageVendorSummaryRow[];\n    readonly totals: UsageRequestTotals & {\n        readonly stats?: UsageStats;\n    };\n} | {\n    readonly family: \'turn\';\n    readonly rows: readonly UsageTurnSummaryRow[];\n    readonly totals: UsageRequestTotals & {\n        readonly stats?: UsageStats;\n    };\n} | {\n    readonly family: \'tool\';\n    readonly rows: readonly UsageToolSummaryRow[];\n    readonly totals: UsageRequestTotals & {\n        readonly stats?: UsageStats;\n    };\n};',
   },
   {
     name: 'SessionUsageSummaryPage',
-    declaration: 'export type SessionUsageSummaryPage = SessionUsageSummary & {\n    readonly pendingSessions: number;\n};',
+    declaration: 'export type SessionUsageSummaryPage = (SessionUsageSummary & {\n    readonly pendingSessions: number;\n}) | SessionUsageCumulativeSnapshot;',
   },
   {
     name: 'SessionUsageSummaryRequest',
-    declaration: 'export interface SessionUsageSummaryRequest {\n    readonly family: UsageFamily;\n    readonly from?: number;\n    readonly to?: number;\n    readonly bucket?: UsageBucket;\n    readonly by?: readonly UsageDimension[];\n    readonly stats?: readonly UsageStat[];\n    readonly sessionIds?: readonly SessionId[];\n}',
+    declaration: 'export type SessionUsageSummaryRequest = SessionUsageGroupedSummaryRequest | SessionUsageCumulativeRequest;',
   },
   {
     name: 'SettingsApplies',
@@ -10495,7 +10507,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'UsageApi',
-    declaration: 'export interface UsageApi {\n    read(request: RpcRequest<UsageReadRequest>, signal?: AbortSignal): Promise<RpcResponse<UsageReadValue>>;\n    summarize(request: RpcRequest<UsageSummaryRequest>, signal?: AbortSignal): Promise<RpcResponse<UsageSummaryValue>>;\n}',
+    declaration: 'export interface UsageApi {\n    read(request: RpcRequest<UsageReadRequest>, signal?: AbortSignal): Promise<RpcResponse<UsageReadValue>>;\n    summarize(request: RpcRequest<UsageSummaryRequest>, signal?: AbortSignal): Promise<RpcResponse<UsageSummaryValue>>;\n    stream(request: RpcRequest<UsageReadRequest>, signal: AbortSignal): AsyncIterable<RpcRequest<UsageStreamFrame>>;\n}',
   },
   {
     name: 'UsageAttemptGroup',
@@ -10506,12 +10518,28 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type UsageAttemptSummaryRow = UsageRequestTotals & {\n    readonly bucket?: string;\n    readonly sessionId?: SessionId;\n    readonly provider?: string;\n    readonly model?: string;\n    readonly endpoint?: string;\n    readonly api?: string;\n    readonly outcome?: UsageAttemptOutcome;\n    readonly status?: number | null;\n    readonly code?: string;\n    readonly stats?: UsageStats;\n};',
   },
   {
+    name: 'UsageCumulativeSnapshot',
+    declaration: 'export interface UsageCumulativeSnapshot {\n    startTime: number;\n    pendingSessions: number;\n    counters: UsageCumulativeCounters;\n    histograms: UsageCumulativeHistograms;\n}',
+  },
+  {
+    name: 'UsageCumulativeSummaryRequest',
+    declaration: 'export interface UsageCumulativeSummaryRequest {\n    cumulative: true;\n}',
+  },
+  {
+    name: 'UsageGroupedSummaryRequest',
+    declaration: 'export interface UsageGroupedSummaryRequest {\n    family: UsageFamily;\n    from?: number;\n    to?: number;\n    bucket?: UsageBucket;\n    by?: UsageDimension[];\n    stats?: UsageStat[];\n    sessionIds?: SessionId[];\n}',
+  },
+  {
     name: 'UsageLlmGroup',
     declaration: 'export interface UsageLlmGroup extends UsageLlmTotals {\n    bucket?: string;\n    sessionId?: SessionId;\n    provider?: string;\n    model?: string;\n    endpoint?: string;\n    kind?: UsageLlmKind;\n    finish?: string;\n    stats?: UsageStats;\n}',
   },
   {
     name: 'UsageLlmSummaryRow',
     declaration: 'export type UsageLlmSummaryRow = UsageLlmTotals & {\n    readonly bucket?: string;\n    readonly sessionId?: SessionId;\n    readonly provider?: string;\n    readonly model?: string;\n    readonly endpoint?: string;\n    readonly kind?: UsageLlmKind;\n    readonly finish?: string;\n    readonly stats?: UsageStats;\n};',
+  },
+  {
+    name: 'UsagePageFrame',
+    declaration: 'export interface UsagePageFrame {\n    type: \'usage/page\';\n    page: UsageReadValue;\n}',
   },
   {
     name: 'UsageReadRequest',
@@ -10522,12 +10550,32 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface UsageReadValue {\n    rows: readonly UsageRow[];\n    deletions: readonly UsageDeletion[];\n    pendingSessions: number;\n    nextCursor?: string;\n    restarted?: true;\n}',
   },
   {
+    name: 'UsageStreamFrame',
+    declaration: 'export type UsageStreamFrame = UsagePageFrame;',
+  },
+  {
     name: 'UsageSummaryRequest',
-    declaration: 'export interface UsageSummaryRequest {\n    family: UsageFamily;\n    from?: number;\n    to?: number;\n    bucket?: UsageBucket;\n    by?: UsageDimension[];\n    stats?: UsageStat[];\n    sessionIds?: SessionId[];\n}',
+    declaration: 'export type UsageSummaryRequest = UsageGroupedSummaryRequest | UsageCumulativeSummaryRequest;',
   },
   {
     name: 'UsageSummaryValue',
-    declaration: 'export type UsageSummaryValue = {\n    family: \'llm\';\n    rows: readonly UsageLlmGroup[];\n    totals: UsageLlmTotals & {\n        stats?: UsageStats;\n    };\n    pendingSessions: number;\n} | {\n    family: \'attempt\';\n    rows: readonly UsageAttemptGroup[];\n    totals: UsageRequestTotals & {\n        stats?: UsageStats;\n    };\n    pendingSessions: number;\n} | {\n    family: \'vendor\';\n    rows: readonly UsageVendorGroup[];\n    totals: UsageRequestTotals & {\n        stats?: UsageStats;\n    };\n    pendingSessions: number;\n};',
+    declaration: 'export type UsageSummaryValue = {\n    family: \'llm\';\n    rows: readonly UsageLlmGroup[];\n    totals: UsageLlmTotals & {\n        stats?: UsageStats;\n    };\n    pendingSessions: number;\n} | {\n    family: \'attempt\';\n    rows: readonly UsageAttemptGroup[];\n    totals: UsageRequestTotals & {\n        stats?: UsageStats;\n    };\n    pendingSessions: number;\n} | {\n    family: \'vendor\';\n    rows: readonly UsageVendorGroup[];\n    totals: UsageRequestTotals & {\n        stats?: UsageStats;\n    };\n    pendingSessions: number;\n} | {\n    family: \'turn\';\n    rows: readonly UsageTurnGroup[];\n    totals: UsageRequestTotals & {\n        stats?: UsageStats;\n    };\n    pendingSessions: number;\n} | {\n    family: \'tool\';\n    rows: readonly UsageToolGroup[];\n    totals: UsageRequestTotals & {\n        stats?: UsageStats;\n    };\n    pendingSessions: number;\n} | UsageCumulativeSnapshot;',
+  },
+  {
+    name: 'UsageToolGroup',
+    declaration: 'export interface UsageToolGroup extends UsageRequestTotals {\n    bucket?: string;\n    sessionId?: SessionId;\n    tool?: string;\n    ok?: boolean;\n    stats?: UsageStats;\n}',
+  },
+  {
+    name: 'UsageToolSummaryRow',
+    declaration: 'export type UsageToolSummaryRow = UsageRequestTotals & {\n    readonly bucket?: string;\n    readonly sessionId?: SessionId;\n    readonly tool?: string;\n    readonly ok?: boolean;\n    readonly stats?: UsageStats;\n};',
+  },
+  {
+    name: 'UsageTurnGroup',
+    declaration: 'export interface UsageTurnGroup extends UsageRequestTotals {\n    bucket?: string;\n    sessionId?: SessionId;\n    kind?: \'start\' | \'end\';\n    finish?: string;\n    stats?: UsageStats;\n}',
+  },
+  {
+    name: 'UsageTurnSummaryRow',
+    declaration: 'export type UsageTurnSummaryRow = UsageRequestTotals & {\n    readonly bucket?: string;\n    readonly sessionId?: SessionId;\n    readonly kind?: \'start\' | \'end\';\n    readonly finish?: string;\n    readonly stats?: UsageStats;\n};',
   },
   {
     name: 'UsageVendorGroup',

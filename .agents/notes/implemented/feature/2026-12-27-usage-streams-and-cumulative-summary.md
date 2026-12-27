@@ -39,11 +39,21 @@ A `{ cumulative: true }` request returns the whole-ledger snapshot since the hos
 
 The [previous note](2026-12-23-usage-ledger-and-metered-tool-reports.md) rejected a Prometheus text exposition endpoint; this change does not revive it. There is no new endpoint, no text format, and no scraper credential question: `usage.summary` keeps its POST JSON shape, and a consumer that wants counters samples the snapshot and differences it. The histograms exist because the consumer asked for distribution-shaped data a snapshot can carry without reading rows.
 
-## Alternatives rejected
+## Alternatives considered
 
 - **A dedicated `usage.events` endpoint beside the two reads** — rejected by the owner: no new endpoints for this; the two reads are the contract.
 - **A bounded per-subscriber queue with drop-oldest `gap` frames** — the first sketch. With a pull-based response the queue can never fill and the gap protocol would be dead machinery; falling behind on the durable ledger is strictly safer than dropping and asking the consumer to catch up.
 - **Deriving a gap frame from the ReadableStream's queue** — the eager-drain carrier never applies consumer backpressure to the producer, so a queue there bounds nothing; the memory would only move into the response stream's buffer.
+- **A Prometheus text exposition endpoint** — already rejected by [the ledger note](2026-12-23-usage-ledger-and-metered-tool-reports.md); the cumulative snapshot answers the same counters-and-buckets need without a new endpoint, a text format, or a scraper credential.
+
+## Consequences
+
+- A consumer follows consumption live from `GET /api/usage.read`, or samples `{ cumulative: true }` and differences it; both parse with the types the unary reads already publish, and no consumer needs a second connection family.
+- The first `usage.*` call after this change rebuilds the derived index once (schema 17) and re-derives the ledger from the logs, as any schema bump does.
+- Every ledger row names its session's lineage and an `llm` row names its request parameters, so a consumer can group by delegation depth, origin, or sampling settings without reading a message body.
+- The stream's tail is pull-based: a slow consumer bounds host memory to one page and falls behind on the durable ledger, catching up by cursor through the unary read; nothing is dropped and no gap protocol exists to implement.
+- A cumulative counter can only drop when a deletion removes a session the run settled; the edge is stated in both packages' READMEs and the snapshot's `startTime` exposes the restart a consumer must reset on.
+- Content — prompts, tool arguments and results, error messages — still never enters the ledger or the stream, by the same construction the ledger note introduced.
 
 ## Verification
 

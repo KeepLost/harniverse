@@ -405,7 +405,9 @@ type AggregateRow = {
 }
 
 /** One column of the counters aggregate row; every value is `COALESCE`d, so a count of zero rows reads 0. */
-type CountersRow = Record<keyof UsageCumulativeCounters, number>/**
+type CountersRow = Record<keyof UsageCumulativeCounters, number>
+
+/**
  * Read the cumulative snapshot of the whole ledger: the counters and
  * fixed-bucket histograms of every row settled since `startedAt`, in one pass
  * of aggregate queries that never reads rows back. Bucket bounds come from

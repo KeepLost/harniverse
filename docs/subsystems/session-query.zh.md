@@ -421,7 +421,7 @@ interface SessionEventTraceObservation extends SessionEventTrace {
  * row's attempt is the one that streamed the settled reply, or the last one a
  * request that settled without a reply took.
  */
-interface UsageLlmRow extends UsageTokens {
+interface UsageLlmRow extends UsageTokens, UsageLineage {
   readonly family: 'llm'
   readonly sessionId: SessionId
   readonly seq: number
@@ -459,12 +459,14 @@ interface UsageLlmRow extends UsageTokens {
   readonly status: number | null
   /** Origin of the endpoint the row's attempt hit; `''` when the adapter reported no wire attempt. */
   readonly endpoint: string
+  /** Request parameters the step's `request/header` named; `null` fields when the log records none. */
+  readonly params: UsageRequestParams | null
 }
 ```
 
 ```ts type-equiv
 /** One provider-wire attempt of a step's model request, as its adapter reported it. */
-interface UsageAttemptRow {
+interface UsageAttemptRow extends UsageLineage {
   readonly family: 'attempt'
   readonly sessionId: SessionId
   /** Seq of the `llm/wire-attempt` event that reported it. */
@@ -501,7 +503,7 @@ interface UsageAttemptRow {
 
 ```ts type-equiv
 /** One tool call's report of the external service requests it consumed. */
-interface UsageVendorRow {
+interface UsageVendorRow extends UsageLineage {
   readonly family: 'vendor'
   readonly sessionId: SessionId
   /** Seq of the `tool/result` or `tool/code-dispatch` event that reported the requests. */
@@ -520,6 +522,8 @@ interface UsageVendorRow {
   readonly ok: boolean
   /** Dispatch of the call → its result; `null` for a `run_code` sub-call or a call the log did not record. */
   readonly durationMs: number | null
+  /** Id the model's call and its result share; `null` for a `run_code` sub-call. */
+  readonly callId: string | null
 }
 ```
 
@@ -539,7 +543,7 @@ interface SessionUsageReadRequest {
   after?: SessionUsageCursor
   /** Rows per page; at most {@link SESSION_QUERY_USAGE_MAX_LIMIT}, default {@link SESSION_QUERY_USAGE_DEFAULT_LIMIT}. */
   limit?: number
-  /** Read one family only; absent reads all three. */
+  /** Read one family only; absent reads all five. */
   family?: UsageFamily
   /** Read these sessions only; at most {@link SESSION_QUERY_USAGE_MAX_SESSIONS}. */
   sessionIds?: readonly SessionId[]
@@ -647,31 +651,28 @@ type SessionUsageSummary =
     readonly rows: readonly UsageVendorSummaryRow[]
     readonly totals: UsageRequestTotals & { readonly stats?: UsageStats }
   }
+  | {
+    readonly family: 'turn'
+    readonly rows: readonly UsageTurnSummaryRow[]
+    readonly totals: UsageRequestTotals & { readonly stats?: UsageStats }
+  }
+  | {
+    readonly family: 'tool'
+    readonly rows: readonly UsageToolSummaryRow[]
+    readonly totals: UsageRequestTotals & { readonly stats?: UsageStats }
+  }
 ```
 
 ```ts type-equiv
-/** A time-windowed summary of one family. */
-interface SessionUsageSummaryRequest {
-  readonly family: UsageFamily
-  /** Inclusive lower bound of the settling event's time (epoch ms). */
-  readonly from?: number
-  /** Exclusive upper bound of the settling event's time (epoch ms). */
-  readonly to?: number
-  readonly bucket?: UsageBucket
-  /** Group keys, in row order; empty returns totals only. */
-  readonly by?: readonly UsageDimension[]
-  /** Distributions to compute per group and over the window; absent computes none. */
-  readonly stats?: readonly UsageStat[]
-  /** Summarize these sessions only; at most {@link SESSION_QUERY_USAGE_MAX_SESSIONS}. */
-  readonly sessionIds?: readonly SessionId[]
-}
+/** A usage summary request: one family's windowed groups, or the whole-ledger cumulative snapshot. */
+type SessionUsageSummaryRequest = SessionUsageGroupedSummaryRequest | SessionUsageCumulativeRequest
 ```
 
 ```ts type-equiv
-/** The summary page of one request: one family's groups and totals, and how many sessions still settle a request. */
-type SessionUsageSummaryPage = SessionUsageSummary & {
+/** The summary page of one request: one family's groups and totals, or the whole-ledger cumulative snapshot. */
+type SessionUsageSummaryPage = (SessionUsageSummary & {
   readonly pendingSessions: number
-}
+}) | SessionUsageCumulativeSnapshot
 ```
 
 来源：[`packages/session-query/session-query/src/usage.ts`](../../packages/session-query/session-query/src/usage.ts)
@@ -933,5 +934,5 @@ async readEvent(request: SessionEventReadRequest, signal?: AbortSignal): Promise
 
 Types: [SessionId](core.md) · [SessionTitleSnapshot](session-title.md)
 
-Source: [`packages/session-query/session-query/src/index.ts:127`](../../packages/session-query/session-query/src/index.ts)
+Source: [`packages/session-query/session-query/src/index.ts:129`](../../packages/session-query/session-query/src/index.ts)
 <!-- END GENERATED cordis-surface -->
