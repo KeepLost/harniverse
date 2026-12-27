@@ -13,6 +13,7 @@
  * @module @deepseek-ai/dsh-web-fetch-http/provider
  */
 
+import { isPublicIp } from '@deepseek-ai/dsh-web/target-policy'
 import { WebError } from '@deepseek-ai/dsh-web'
 import type { WebFetchBody, WebFetchProvider, WebFetchRequest, WebFetchResult } from '@deepseek-ai/dsh-web'
 import { operatorBypassed, proxyRouteFor, requestDirect as gatedDirect, requestViaProxy } from '@deepseek-ai/dsh-http-proxy'
@@ -21,7 +22,7 @@ import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 import type { IncomingMessage } from 'node:http'
 import { Readable } from 'node:stream'
-import { assertLiteralScope, classifyContentType, decoderForCharset, isPublicIp, parseCharset, validateFetchUrl } from './policy.ts'
+import { assertLiteralScope, classifyContentType, decoderForCharset, parseCharset, validateFetchUrl } from './policy.ts'
 
 /** Resolved provider limits (the plugin's schemastery Config supplies defaults). */
 export interface HttpFetchLimits {
@@ -41,6 +42,9 @@ export interface HttpFetchLimits {
 
 /** Stable id this provider registers under. */
 export const LOCAL_FETCH_PROVIDER_ID = 'http'
+
+/** What the model needs to know to choose the direct fetch. */
+export const LOCAL_FETCH_DESCRIPTION = 'direct fetch from this machine; public addresses only, no JavaScript rendering, HTML converted to markdown, no cost.'
 
 interface ResolvedAddress {
   readonly address: string
@@ -64,6 +68,7 @@ interface HttpFetchSeams {
 /** The anonymous public HTTP(S) fetch provider. */
 export class HttpFetchProvider implements WebFetchProvider {
   readonly id = LOCAL_FETCH_PROVIDER_ID
+  readonly description = LOCAL_FETCH_DESCRIPTION
 
   private readonly resolveHostname: HostnameResolver
   private readonly requestTransport: FetchTransport

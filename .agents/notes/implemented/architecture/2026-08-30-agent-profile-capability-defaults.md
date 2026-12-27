@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-08-30-agent-profile-capability-defaults.zh.md)
 
+> The Firecrawl fetch opt-in mechanism in this note — registration gated at boot to keep the local public-target policy — was superseded by [Web fetch routes are user choices and the provider catalog describes them](2026-12-27-web-fetch-routes-and-provider-catalog.md); the shipped defaults it records (`http` as the fetch default, Scrape off) remain current.
+
 ## Problem
 
 The shipped Profile roster did not express one consistent capability policy. Minimal carried helper and persistent-session tools that were outside its evaluation purpose, while Standard-family Profiles did not activate the user extensions and Web capabilities their product contract described. User configuration also lacked a plugin-native path for multiple MCP servers and dialect-specific Hook discovery.
@@ -35,7 +37,7 @@ The base composition owns one `mcp` settings Provider. Standard, Code, and Cordi
 
 ## Web fetch
 
-Standard, Code, and Cordis explicitly expose `web_search` and `web_fetch`. The local HTTP fetch Provider validates protocols and URL credentials, rejects non-public literal and resolved addresses, checks every DNS answer, pins the direct Node connection to a validated address while preserving Host/SNI, rejects redirects, and keeps bounded response decoding. `maxRedirects` is fixed at zero. Firecrawl fetch remains opt-in; the shipped base uses Firecrawl for search only, so it cannot bypass the local public-target policy through a provider argument. Minimal does not mount model-facing Web tools.
+Standard, Code, and Cordis explicitly expose `web_search` and `web_fetch`. The local HTTP fetch Provider validates protocols and URL credentials, rejects non-public literal and resolved addresses, checks every DNS answer, pins the direct Node connection to a validated address while preserving Host/SNI, rejects redirects, and keeps bounded response decoding. `maxRedirects` is fixed at zero. Firecrawl Scrape is registered and unavailable until the live `enableFetch` setting is on; the shipped base keeps that setting off, so Firecrawl serves search only until the user allows the route. Minimal does not mount model-facing Web tools.
 
 ## Permission posture
 
@@ -51,7 +53,7 @@ The shipped Web Loader composition proves the Profile matrix, active user MCP di
 
 **Mount user MCP and Hook integrations in the base composition.** This would simplify discovery for Standard-family Profiles, but would leak model-facing extensions into Minimal and collapse Profile-scoped ownership. The shipped design keeps the MCP settings provider in base and its consumers in the selected Profiles, while Hook bridges remain Profile rows.
 
-**Enable Firecrawl as the default fetch provider.** The remote provider can fetch arbitrary model-supplied URLs without the local public-address policy. The shipped base therefore keeps Firecrawl fetch opt-in and exposes the hardened direct HTTP provider for the default fetch path.
+**Enable Firecrawl as the default fetch provider.** The route sends every target URL to a third party, is billed per page, and answers without a key. The shipped base therefore keeps Scrape off by default and exposes the hardened direct HTTP provider for the default fetch path; [the fetch-routes note](2026-12-27-web-fetch-routes-and-provider-catalog.md) records why the opt-in is a live user switch rather than a registration gate.
 
 ## Consequences
 

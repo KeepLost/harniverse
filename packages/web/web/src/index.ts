@@ -35,6 +35,7 @@ export type {
   WebFetchResult,
   WebProvider,
   WebProviderCapability,
+  WebProviderDescriptions,
   WebProviderInfo,
   WebSearchProvider,
   WebSearchRequest,
@@ -179,9 +180,11 @@ export class WebRuntime extends TypertRemoteService {
     const searchProviders = this.searchProviders
     const fetchProviders = this.fetchProviders
     const emitChanged = (): void => { this.emitProvidersChanged() }
-    const metadata = {
-      ...provider.title === undefined ? {} : { title: provider.title },
-      ...provider.description === undefined ? {} : { description: provider.description },
+    const metadata = provider.title === undefined ? {} : { title: provider.title }
+    // A capability's own description wins; the aggregate's serves the rest.
+    const describe = (own: string | undefined): { description?: string } => {
+      const description = own ?? provider.description
+      return description === undefined ? {} : { description }
     }
     const dispose = this.ctx.effect(function* () {
       if (provider.search !== undefined) {
@@ -189,6 +192,7 @@ export class WebRuntime extends TypertRemoteService {
         searchProviders.set(provider.id, {
           id: provider.id,
           ...metadata,
+          ...describe(search.description),
           available: () => search.available(),
           search: (request, signal) => search.search(request, signal),
         })
@@ -198,6 +202,7 @@ export class WebRuntime extends TypertRemoteService {
         fetchProviders.set(provider.id, {
           id: provider.id,
           ...metadata,
+          ...describe(fetch.description),
           available: () => fetch.available(),
           fetch: (request, signal) => fetch.fetch(request, signal),
         })
@@ -216,7 +221,8 @@ export class WebRuntime extends TypertRemoteService {
 
   /**
    * List registered provider ids, capabilities, and picker metadata without
-   * secrets. The Remote export serves provider menus; they re-read on every
+   * secrets, with the capabilities each provider reports usable right now.
+   * The Remote export serves provider menus; they re-read on every
    * `web/providers-changed`.
    * @param capability - optionally limit entries to providers supporting this capability.
    * @returns detached catalog entries in registration order (search
@@ -235,11 +241,19 @@ export class WebRuntime extends TypertRemoteService {
       .filter(([, capabilities]) => capability === undefined || capabilities.includes(capability))
       .map(([id, capabilities]) => {
         const registered = this.searchProviders.get(id) ?? this.fetchProviders.get(id)
+        const byCapability: Record<WebProviderCapability, WebSearchProvider | WebFetchProvider | undefined> = {
+          search: this.searchProviders.get(id),
+          fetch: this.fetchProviders.get(id),
+        }
         return {
           id,
           ...registered?.title === undefined ? {} : { title: registered.title },
-          ...registered?.description === undefined ? {} : { description: registered.description },
+          descriptions: {
+            ...byCapability.search?.description === undefined ? {} : { search: byCapability.search.description },
+            ...byCapability.fetch?.description === undefined ? {} : { fetch: byCapability.fetch.description },
+          },
           capabilities: [...capabilities].sort(),
+          available: capabilities.filter(name => byCapability[name]?.available() === true).sort(),
         }
       })
   }

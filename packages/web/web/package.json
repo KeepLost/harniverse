@@ -34,6 +34,10 @@
       "types": "./lib/types/types.d.ts",
       "default": "./lib/types/types.js"
     },
+    "./target-policy": {
+      "types": "./lib/types/target-policy.d.ts",
+      "default": "./lib/types/target-policy.js"
+    },
     "./src/*": "./src/*",
     "./package.json": "./package.json"
   },

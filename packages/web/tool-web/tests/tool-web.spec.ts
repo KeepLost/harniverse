@@ -543,6 +543,20 @@ describe('tool-web registration', () => {
     await fiber.dispose()
   })
 
+  it('states provider handling as a provider property, not a tool promise', async () => {
+    const { fiber, ctx } = await mountTools()
+    const prompt = await ctx.systemPrompt.assemble()
+    const everything = [
+      ...prompt.sections.map(section => section.text),
+      ...prompt.contexts.map(context => context.text),
+      ...ctx.tools.schemas().filter(item => item.name.startsWith('web_')).map(item => item.description ?? ''),
+    ].join('\n')
+    expect(everything).toContain('Login, CAPTCHA, paywall, and anti-bot handling depend on the provider.')
+    expect(everything).not.toContain('bypass')
+    expect(everything).toContain('you may retry once with a different listed provider')
+    await fiber.dispose()
+  })
+
   it('does not advertise web_fetch in search-only prompt guidance', async () => {
     const { fiber, ctx } = await mountTools({ config: { search: true, fetch: false } })
     const prompt = await ctx.systemPrompt.assemble()
@@ -554,10 +568,18 @@ describe('tool-web registration', () => {
     await fiber.dispose()
   })
 
-  it('evaluates dynamic provider guidance when registering either tool', () => {
+  it('names the usable providers by id with their descriptions and leaves unusable ones out', () => {
     const contextText: string[] = []
     const ctx = {
-      web: { listProviders: (capability: 'search' | 'fetch') => [{ id: capability }] },
+      web: {
+        // Registration order is activation timing; the model's line must not inherit it.
+        listProviders: (capability: 'search' | 'fetch') => [
+          { id: `${capability}-plain`, capabilities: [capability], descriptions: {}, available: [capability] },
+          { id: `${capability}-described`, capabilities: [capability], descriptions: { [capability]: 'renders pages; costs credits' }, available: [capability] },
+          { id: `${capability}-zz`, capabilities: [capability], descriptions: {}, available: [capability] },
+          { id: `${capability}-off`, capabilities: [capability], descriptions: {}, available: [] },
+        ],
+      },
       systemPrompt: {
         context: ({ text }: { text: string | (() => string) }) => {
           contextText.push(typeof text === 'function' ? text() : text)
@@ -568,9 +590,10 @@ describe('tool-web registration', () => {
     } as unknown as Context
     ToolWeb.applyWebSearchTool(ctx, 100, 2, 30_000, true)
     ToolWeb.applyWebFetchTool(ctx, 30_000, 100)
+    const guidance = 'Pass one of these ids as the optional provider parameter; omitting it uses the configured default. A provider result or failure is returned as is, never retried through another provider; when a provider fails or returns a blocked page, you may retry once with a different listed provider.'
     expect(contextText).toEqual([
-      'Current web_search providers: search. Pass one of these ids as the optional provider parameter; omitting it uses the configured default. Provider failures are not retried through another provider.',
-      'Current web_fetch providers: fetch. Pass one of these ids as the optional provider parameter; omitting it uses the configured default. Provider failures are not retried through another provider.',
+      `Current web_search providers: search-described (renders pages; costs credits), search-plain, search-zz. ${guidance}`,
+      `Current web_fetch providers: fetch-described (renders pages; costs credits), fetch-plain, fetch-zz. ${guidance}`,
     ])
   })
 })

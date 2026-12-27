@@ -29,7 +29,7 @@ DeepSeek Search / Fetch API 在 harness [web 能力缝](../web/README.md)(`ctx.w
 
 ## 映射
 
-Search API 返回扁平的 `results[]` 且没有生成式回答,因此省略 `content`。每个结果映射为一个 `WebSearchSource`:`url` ← `url`,`title` ← 非空 `title`,`snippet` ← 非空 `snippet`,`publishedAt` ← 非空 `date`。每个结果的 `summary` 被丢弃:缝的来源词汇没有 per-source 摘要字段,凭空造一个等于让缝说谎。Fetch API 返回页面 Markdown:成功即视为以 HTTP 200 语义取回了请求页——该 API 既不报告目标状态码,也不报告重定向后的最终 URL,且目标无可取内容时直接失败,因此结果携带 `{ kind: 'text', content }` 与 `truncated: false`。
+Search API 返回扁平的 `results[]` 且没有生成式回答,因此省略 `content`。每个结果映射为一个 `WebSearchSource`:`url` ← `url`,`title` ← 非空 `title`,`snippet` ← 非空 `snippet`,`publishedAt` ← 非空 `date`。每个结果的 `summary` 被丢弃:缝的来源词汇没有 per-source 摘要字段,凭空造一个等于让缝说谎。Fetch API 返回页面 Markdown:成功即视为以 HTTP 200 语义取回了请求页——该 API 既不报告目标状态码,也不报告重定向后的最终 URL,且目标无可取内容时直接失败,因此结果携带 `{ kind: 'text', content }` 与 `truncated: false`。派发前,Fetch API provider 会经缝的[目标策略](../web/README.md)校验目标:仅限 http(s)、不允许内嵌凭据、不允许非公网地址字面量或 `localhost` 主机名(`WEB_INVALID_URL`、`WEB_BLOCKED_URL`),因此显而易见的非公网目标绝不会发往 DeepSeek。
 
 提供方与凭证解析失败以 `WEB_PROVIDER_ERROR` 报出,并附上实际分发的端点与设置恢复指引;凭证缺失以 `WEB_PROVIDER_CREDENTIAL_MISSING` 报出并点名插件;调用方取消以 `WEB_ABORTED` 报出。取消发生在凭证预检之前或之中时分发不出任何 HTTP 请求。HTTP 重定向在接触 `Location` 目标之前即被拒绝,以 `WEB_PROVIDER_ERROR` 报出。
 

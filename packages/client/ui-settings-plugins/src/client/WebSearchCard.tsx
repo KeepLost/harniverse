@@ -1,16 +1,17 @@
-/** Pure presentation for the Web selectors and selected provider forms. */
+/** Pure presentation for the Web search selector and the selected search provider's search fields. */
 
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import { SecretField, SelectField, ValueField } from './fields.tsx'
+import { SelectField } from './fields.tsx'
 import { PluginCard } from './PluginCard.tsx'
 import type {
   BraveWebSearchState, CloudflareWebSearchState, DeepSeekWebSearchState, ExaWebSearchState,
   FirecrawlWebSearchState, KagiWebSearchState, PerplexityWebSearchState,
-  TavilyWebSearchState, WebProviderOptionEntry, WebSearchCardState,
-  WebSearchCardFace,
+  TavilyWebSearchState, WebSearchCardFace, WebSearchCardState,
 } from './web-search-card-controller.ts'
-import type { CardFieldState } from './card-form.ts'
-import type { PluginsSettingsLocaleKey } from './locales.ts'
+import type { Edit, Reset, T } from './web-card-fields.tsx'
+import {
+  fieldFrame, ProviderBoolean, ProviderSecret, ProviderUnavailable, ProviderValue, withRegistryOptions,
+} from './web-card-fields.tsx'
 import type {} from './slot-contract.ts'
 
 /** Props the renderer binds for the Web search card. */
@@ -20,9 +21,10 @@ export type WebSearchCardProps =
   & InjectFace<WebSearchCardFace>
 
 /**
- * Render the selectors and only the selected providers' controls.
+ * Render the search selector and only the selected search provider's search
+ * controls; fetch controls belong to the Web fetch card over the same state.
  * @param props - locale copy, aggregate snapshot, and staged form actions.
- * @returns the single Web search card.
+ * @returns the Web search card.
  */
 export function WebSearchCard(props: WebSearchCardProps) {
   const { t } = props
@@ -56,145 +58,9 @@ export function WebSearchCard(props: WebSearchCardProps) {
         onEdit={(text) => { props.edit('selector.searchProvider', text) }}
         onReset={() => { props.resetField('selector.searchProvider') }}
       />
-      <SelectField
-        {...fieldFrame(t)}
-        id="plugin-config-web-fetch-provider"
-        label={t('webSearchFetchProvider')}
-        hint={t('webSearchFetchProviderHint')}
-        disabled={!state.selector.writable}
-        {...state.selector.fetchProvider}
-        options={withRegistryOptions([
-          { value: 'http', label: t('webSearchFetchProviderHttp') },
-          { value: 'deepseek-fetch-api', label: t('webSearchFetchProviderDeepSeek') },
-          { value: 'firecrawl', label: t('webSearchFetchProviderFirecrawl') },
-        ], state.selector.extraFetchOptions, state.selector.fetchProvider.text)}
-        onEdit={(text) => { props.edit('selector.fetchProvider', text) }}
-        onReset={() => { props.resetField('selector.fetchProvider') }}
-      />
       <SearchProviderFields t={t} state={state} edit={props.edit} reset={props.resetField} />
-      {state.selectedFetchProvider === 'firecrawl' && state.selectedProvider !== 'firecrawl'
-        ? <FirecrawlFields t={t} state={state.firecrawl} edit={props.edit} reset={props.resetField} />
-        : null}
     </PluginCard>
   )
-}
-
-type T = (key: PluginsSettingsLocaleKey) => string
-type Edit = (address: string, text: string) => void
-type Reset = (address: string) => void
-
-/**
- * Registry-enumerated options after the first-party set: each contributes its
- * title (or bare id), and a staged id neither list carries stays visible so
- * the stored selection is never silently renamed.
- * @param firstParty - the fixed, locale-labeled options.
- * @param entries - Host-registered providers beyond the first-party set.
- * @param staged - the selector's currently staged id.
- * @returns the complete select option list.
- */
-function withRegistryOptions(
-  firstParty: readonly { value: string; label: string }[],
-  entries: readonly WebProviderOptionEntry[],
-  staged: string,
-) {
-  const options = [
-    ...firstParty,
-    ...entries.map(entry => ({ value: entry.id, label: entry.title ?? entry.id })),
-  ]
-  if (staged !== '' && !options.some(option => option.value === staged)) {
-    options.push({ value: staged, label: staged })
-  }
-  return options
-}
-
-function fieldFrame(t: T) {
-  return {
-    overriddenLabel: t('overridden'),
-    resetLabel: t('reset'),
-    invalidLabel: t('invalidNumber'),
-  }
-}
-
-function ProviderValue(props: {
-  t: T
-  id: string
-  label: PluginsSettingsLocaleKey
-  hint: PluginsSettingsLocaleKey
-  state: CardFieldState
-  address: string
-  disabled: boolean
-  numeric?: boolean
-  edit: Edit
-  reset: Reset
-}) {
-  return (
-    <ValueField
-      {...fieldFrame(props.t)}
-      id={props.id}
-      label={props.t(props.label)}
-      hint={props.t(props.hint)}
-      disabled={props.disabled}
-      {...props.numeric === true ? { numeric: true } : {}}
-      {...props.state}
-      onEdit={(text) => { props.edit(props.address, text) }}
-      onReset={() => { props.reset(props.address) }}
-    />
-  )
-}
-
-function ProviderBoolean(props: {
-  t: T
-  id: string
-  label: PluginsSettingsLocaleKey
-  hint: PluginsSettingsLocaleKey
-  state: CardFieldState
-  address: string
-  disabled: boolean
-  edit: Edit
-  reset: Reset
-}) {
-  return (
-    <SelectField
-      {...fieldFrame(props.t)}
-      id={props.id}
-      label={props.t(props.label)}
-      hint={props.t(props.hint)}
-      disabled={props.disabled}
-      {...props.state}
-      options={[
-        { value: 'true', label: props.t('webSearchBooleanTrue') },
-        { value: 'false', label: props.t('webSearchBooleanFalse') },
-      ]}
-      onEdit={(text) => { props.edit(props.address, text) }}
-      onReset={() => { props.reset(props.address) }}
-    />
-  )
-}
-
-function ProviderSecret(props: {
-  t: T
-  id: string
-  label: PluginsSettingsLocaleKey
-  state: { apiKey: CardFieldState; apiKeyConfigured: boolean; apiKeyWritable: boolean }
-  address: string
-  edit: Edit
-}) {
-  return (
-    <SecretField
-      id={props.id}
-      label={props.t(props.label)}
-      hint={props.t('webSearchApiKeyHint')}
-      disabled={!props.state.apiKeyWritable}
-      text={props.state.apiKey.text}
-      configured={props.state.apiKeyConfigured}
-      stateLabel={props.t(props.state.apiKeyConfigured ? 'webSearchApiKeySet' : 'webSearchApiKeyUnset')}
-      onEdit={(text) => { props.edit(props.address, text) }}
-    />
-  )
-}
-
-function ProviderUnavailable({ t }: { t: T }) {
-  return <p role="status">{t('webSearchProviderUnavailable')}</p>
 }
 
 function SearchProviderFields(props: { t: T; state: WebSearchCardState; edit: Edit; reset: Reset }) {
@@ -392,21 +258,19 @@ function CloudflareFields(props: { t: T; state: CloudflareWebSearchState; edit: 
     </>
   )
 }
-
 function FirecrawlFields(props: { t: T; state: FirecrawlWebSearchState; edit: Edit; reset: Reset }) {
   if (!props.state.available) return <ProviderUnavailable t={props.t} />
   const common = { t: props.t, disabled: !props.state.writable, edit: props.edit, reset: props.reset }
   return (
     <>
       <ProviderSecret
-        t={props.t} id="plugin-config-web-firecrawl-key"
+        t={props.t} id="plugin-config-web-search-firecrawl-key"
         label="webSearchFirecrawlApiKey" state={props.state}
         address="firecrawl.apiKey" edit={props.edit}
       />
-      <ProviderValue {...common} id="plugin-config-web-firecrawl-base-url" label="webSearchBaseUrl" hint="webSearchBaseUrlHint" state={props.state.baseURL} address="firecrawl.baseURL" />
-      <ProviderBoolean {...common} id="plugin-config-web-firecrawl-search-content" label="webSearchFirecrawlIncludeSearchContent" hint="webSearchFirecrawlIncludeSearchContentHint" state={props.state.includeSearchContent} address="firecrawl.includeSearchContent" />
-      <ProviderValue {...common} numeric id="plugin-config-web-firecrawl-search-content-max-chars" label="webSearchFirecrawlSearchContentMaxChars" hint="webSearchFirecrawlSearchContentMaxCharsHint" state={props.state.searchContentMaxChars} address="firecrawl.searchContentMaxChars" />
-      <ProviderValue {...common} numeric id="plugin-config-web-firecrawl-max-chars" label="webSearchFirecrawlMaxChars" hint="webSearchFirecrawlMaxCharsHint" state={props.state.maxChars} address="firecrawl.maxChars" />
+      <ProviderValue {...common} id="plugin-config-web-search-firecrawl-base-url" label="webSearchBaseUrl" hint="webSearchBaseUrlHint" state={props.state.baseURL} address="firecrawl.baseURL" />
+      <ProviderBoolean {...common} id="plugin-config-web-search-firecrawl-search-content" label="webSearchFirecrawlIncludeSearchContent" hint="webSearchFirecrawlIncludeSearchContentHint" state={props.state.includeSearchContent} address="firecrawl.includeSearchContent" />
+      <ProviderValue {...common} numeric id="plugin-config-web-search-firecrawl-search-content-max-chars" label="webSearchFirecrawlSearchContentMaxChars" hint="webSearchFirecrawlSearchContentMaxCharsHint" state={props.state.searchContentMaxChars} address="firecrawl.searchContentMaxChars" />
     </>
   )
 }

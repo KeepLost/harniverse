@@ -76,16 +76,19 @@ describe('web e2e: plugin configuration section', () => {
     const dialog = await openPlugins()
 
     // Every card the shipped web composition exposes: the shell executor, the
-    // agent loop, and one aggregate Web search provider card.
+    // agent loop, and the Web search and Web fetch cards over one staged form.
     await dialog.getByText('终端', { exact: true }).waitFor({ timeout: 10_000 })
     expect(await dialog.getByText('Agent 循环', { exact: true }).count()).toBe(1)
     expect(await dialog.getByText('网页搜索', { exact: true }).count()).toBe(1)
+    expect(await dialog.getByText('网页抓取', { exact: true }).count()).toBe(1)
     // Collapsed: a card's fields appear only once it is expanded.
     expect(await dialog.getByLabel('命令超时（毫秒）').count()).toBe(0)
     await dialog.getByText('网页搜索', { exact: true }).click()
     await dialog.getByLabel('搜索提供方').waitFor({ timeout: 10_000 })
     expect(await dialog.getByLabel('搜索提供方').inputValue()).toBe('deepseek-search-api')
     expect(await dialog.getByLabel('DeepSeek API Key').count()).toBe(1)
+    // The fetch default lives on its own card; the search card no longer carries it.
+    expect(await dialog.getByLabel('抓取提供方').count()).toBe(0)
 
     const snapshot = await captureStableAria(page, '[role="dialog"]', scaffold.workspaceCwd)
     await compareOrRefreshGolden(SECTION_EXPECTED, snapshot, MODE)

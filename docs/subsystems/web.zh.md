@@ -143,18 +143,23 @@ type WebProviderCapability = 'search' | 'fetch'
 ```
 
 ```ts type-equiv
+/** The description one capability serves, keyed by capability name. */
+type WebProviderDescriptions = Readonly<Partial<Record<WebProviderCapability, string>>>
+```
+
+```ts type-equiv
 /** One provider's optional Web capabilities, registered as one lifecycle unit. */
 interface WebProvider {
   /** Stable provider id, unique within each capability it implements. */
   readonly id: string
   /** Display title for provider pickers; shared by every capability it implements. */
   readonly title?: string
-  /** One-line picker description; shared by every capability it implements. */
+  /** Description for every capability that declares none of its own. */
   readonly description?: string
   /** Search implementation, when this provider supports search. */
-  readonly search?: Omit<WebSearchProvider, 'id' | 'title' | 'description'>
+  readonly search?: Omit<WebSearchProvider, 'id' | 'title'>
   /** Fetch implementation, when this provider supports fetch. */
-  readonly fetch?: Omit<WebFetchProvider, 'id' | 'title' | 'description'>
+  readonly fetch?: Omit<WebFetchProvider, 'id' | 'title'>
 }
 ```
 
@@ -164,9 +169,17 @@ interface WebProviderInfo {
   readonly id: string
   /** Picker title carried by the registration; absent when the provider offered none. */
   readonly title?: string
-  /** Picker description carried by the registration; absent when the provider offered none. */
-  readonly description?: string
+  /** Each capability's description, present only when that capability's registration declared one. */
+  readonly descriptions: WebProviderDescriptions
   readonly capabilities: readonly WebProviderCapability[]
+  /**
+   * The capabilities this provider reports usable right now, a subset of
+   * `capabilities`. Read at listing time through each capability's
+   * `available()`, so an aggregate provider may serve one capability and not
+   * the other. Discovery surfaces advertise only these; it is the same cheap
+   * local check selection applies, not a health or reachability promise.
+   */
+  readonly available: readonly WebProviderCapability[]
 }
 ```
 
@@ -175,6 +188,8 @@ interface WebProviderInfo {
 提供方的 `available(): boolean` 是一个廉价的本地检查（凭证来源、配置是否可解析），**禁止发起网络调用**。它是执行时选择提供方的输入，而不是健康检查系统：`search()`／`fetch()` 会读取它来检查明确选择的提供方。选择失败时，调用方会收到结构化 `WebError`。
 
 选择从不依赖注册顺序、配置顺序或 HMR（热模块替换）顺序：一次操作的显式 `provider` id 优先于配置的 `searchProvider`／`fetchProvider` 默认值。两者都没有时抛出 `WEB_PROVIDER_DEFAULT_MISSING`；运行时不会自动选择或回退到其他提供方。
+
+`listProviders()` 按能力携带与 `available` 相同的判定，以及各能力注册时声明的 `description`：模型用来挑选提供方的那一行——后端做什么、花费什么、请求发往哪里。发现类界面只点名 `available` 的能力，因此部署尚未配置或未允许的提供方绝不会作为一个选项出现。fetch provider 在派发前都经 seam 校验目标（`parseHttpUrl`：仅限 http(s)、不允许内嵌凭据）；把目标交给远端服务的提供方还会应用 `assertPublicTarget`，不做 DNS 解析即拒绝非公网地址字面量或 `localhost` 主机名，其余由远端服务自身的网络策略负责。
 
 ## 错误
 
@@ -233,7 +248,8 @@ registerProvider(provider: WebProvider): () => void
 
 /**
  * List registered provider ids, capabilities, and picker metadata without
- * secrets. The Remote export serves provider menus; they re-read on every
+ * secrets, with the capabilities each provider reports usable right now.
+ * The Remote export serves provider menus; they re-read on every
  * `web/providers-changed`.
  * @param capability - optionally limit entries to providers supporting this capability.
  * @returns detached catalog entries in registration order (search
@@ -267,7 +283,7 @@ async search(request: WebSearchRequest, signal?: AbortSignal): Promise<ServedWeb
 async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<ServedWebFetchResult>
 ```
 
-Source: [`packages/web/web/src/index.ts:102`](../../packages/web/web/src/index.ts)
+Source: [`packages/web/web/src/index.ts:103`](../../packages/web/web/src/index.ts)
 
 <a id="web-events"></a>
 
@@ -291,5 +307,5 @@ The provider topology changed: a search or fetch provider registered or unregist
 'web/providers-changed'(): void
 ```
 
-Source: [`packages/web/web/src/types.ts:178`](../../packages/web/web/src/types.ts)
+Source: [`packages/web/web/src/types.ts:193`](../../packages/web/web/src/types.ts)
 <!-- END GENERATED cordis-surface -->

@@ -8,7 +8,7 @@
 
 | 包 | 职责 |
 |---|---|
-| `@deepseek-ai/dsh-web`（本包） | Service Definition：服务、提供方注册表、选择策略、请求／结果词汇、`WebError` 分类体系 |
+| `@deepseek-ai/dsh-web`（本包） | Service Definition：服务、提供方注册表、选择策略、请求／结果词汇、共享的抓取目标策略、`WebError` 分类体系 |
 | `@deepseek-ai/dsh-web-deepseek-api` | 搜索与抓取提供方：DeepSeek Search / Fetch API |
 | `@deepseek-ai/dsh-web-search-exa` | 搜索提供方：Exa |
 | `@deepseek-ai/dsh-web-search-perplexity` | 搜索提供方：Perplexity |
@@ -26,15 +26,19 @@
 
 | 成员 | 语义 |
 |---|---|
-| `registerSearchProvider(provider)`／`registerFetchProvider(provider)` | 注册后端；提供方上可选的 `title`／`description` 会进入提供方选择菜单。同一能力类型下 id 重复时抛出 `WebError` `WEB_DUPLICATE_PROVIDER`。返回 disposer。随调用 fiber 一并 dispose（资源释放）。 |
-| `registerProvider(provider)` | 将一个提供方的搜索和／或抓取能力作为一个生命周期单元注册；其可选的 `title`／`description` 适用于它实现的每个能力。 |
-| `listProviders(capability?)` | 返回不含机密的已注册提供方条目——`id`、可选的选择菜单 `title`／`description` 与能力——按注册顺序排列，可按能力筛选。同时作为 `harniverse.observe` Remote 供提供方菜单使用。 |
+| `registerSearchProvider(provider)`／`registerFetchProvider(provider)` | 注册后端；提供方上可选的 `title`／`description` 会进入提供方选择菜单和模型的 provider 列表。同一能力类型下 id 重复时抛出 `WebError` `WEB_DUPLICATE_PROVIDER`。返回 disposer。随调用 fiber 一并 dispose（资源释放）。 |
+| `registerProvider(provider)` | 将一个提供方的搜索和／或抓取能力作为一个生命周期单元注册；其可选的 `title` 适用于它实现的每个能力，各能力自身的 `description` 优先于聚合层的，聚合层的服务于其余能力。 |
+| `listProviders(capability?)` | 返回不含机密的已注册提供方条目——`id`、可选的选择菜单 `title`、各能力声明的 `descriptions`、`capabilities`，以及 `available`（提供方当前报告可用的能力）——按注册顺序排列，可按能力筛选。同时作为 `harniverse.observe` Remote 供提供方菜单和模型的 provider 列表使用。 |
 | `search(request, signal?)` | 解析搜索提供方并运行一次搜索。在结果上强制执行 `request.maxResults`（截断 `sources[]`，设置 `truncated`）。解析为一个新的 `ServedWebSearchResult`：提供方的结果加上服务它的 `provider` id；提供方自身的结果对象绝不会被修改。能力无法运行时抛出 `WebError`。 |
 | `fetch(request, signal?)` | 解析抓取提供方并获取一个 URL。解析为一个新的 `ServedWebFetchResult`：提供方的结果加上服务它的 `provider` id；提供方自身的结果对象绝不会被修改。非 2xx 响应是结果，不会抛出异常。无法安全获取或表示资源时抛出 `WebError`。 |
 
 每次注册与注销都会发出无载荷的 `web/providers-changed` cordis 事件（监听器失败被隔离，绝不会否决注册表变更）；选择菜单在收到该事件后重新读取 `listProviders()`。该事件会原样转发给 web 客户端。
 
-提供方注册的是**能力**而非工具。`dsh-tool-web` 是面向模型的名称、描述、提示词指引、JSON Schema 和呈现的唯一归属方。
+提供方注册的是**能力**而非工具。`dsh-tool-web` 是面向模型的名称、描述、提示词指引、JSON Schema 和呈现的唯一归属方。注册时的 `description` 是模型用来挑选 provider 的那一行：后端做什么、花费什么、请求发往哪里。
+
+## 目标策略
+
+每个 fetch provider 在派发前都经 seam 校验目标：`parseHttpUrl` 只接受不含内嵌凭据的 http(s)（`WEB_INVALID_URL`、`WEB_BLOCKED_URL`），`isPublicIp` 判定地址字面量。把目标交给远端服务（由其在自身网络策略下解析）的 provider 还会调用 `assertPublicTarget`：不做 DNS 解析即拒绝非公网地址字面量或 `localhost` 主机名，因此显而易见的非公网目标绝不会发往该服务。本地 HTTP provider 用同一组函数配合其 DNS 固定的传输层。各 provider 包通过 `@deepseek-ai/dsh-web/target-policy` 子路径取得这三个函数，该子路径不加载任何插件入口。
 
 ## 选择
 
@@ -47,7 +51,7 @@
 | 已配置 id 已注册但不可用 | `WEB_PROVIDER_CONFIGURED_UNAVAILABLE` |
 | 没有操作或配置的 id | `WEB_PROVIDER_DEFAULT_MISSING` |
 
-失败分支会抛出 `WebError`；调用方按其结构化 code 和消息中的提供方 id 路由。提供方自身的同步 `available()` 是便宜的局部检查，**禁止发起网络调用**，也无法证明异步凭据存储中存在密钥。选中的不可用或无密钥提供方会直接失败；运行时不会切换到其他提供方。`dsh-tool-web` 永远不会调用 `available()`；工具通过 `ctx.web.search()`／`fetch()` 执行，并按抛出的 code 路由，因此提供方选择只有一个归属方。
+失败分支会抛出 `WebError`；调用方按其结构化 code 和消息中的提供方 id 路由。提供方自身的同步 `available()` 是便宜的局部检查，**禁止发起网络调用**，也无法证明异步凭据存储中存在密钥。选中的不可用或无密钥提供方会直接失败；运行时不会切换到其他提供方。`dsh-tool-web` 永远不会调用 `available()`；它只点名目录报告为 `available` 的能力，并通过 `ctx.web.search()`／`fetch()` 执行、按抛出的 code 路由，因此提供方选择只有一个归属方。
 
 ## 词汇
 

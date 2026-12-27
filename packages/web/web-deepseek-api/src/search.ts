@@ -12,6 +12,9 @@ import {
 /** Stable id the Search API provider registers under in the search registry. */
 export const DEEPSEEK_SEARCH_API_PROVIDER_ID = 'deepseek-search-api'
 
+/** What the model needs to know to choose the Search API. */
+export const DEEPSEEK_SEARCH_API_DESCRIPTION = 'public-web results with title and snippet; the query goes to DeepSeek under its credential.'
+
 /** Default Search and Fetch API base, including its `/v1/tools` prefix; `/search` and `/fetch` are appended. */
 export const DEEPSEEK_WEB_API_BASE_URL = 'https://api.deepseek.com/v1/tools'
 

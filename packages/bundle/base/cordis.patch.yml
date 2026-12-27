@@ -531,6 +531,9 @@
     - id: web-search-cloudflare
       name: '@deepseek-ai/dsh-web-search-cloudflare'
 
+    # Scrape is registered but stays unusable until the user turns the live
+    # `enableFetch` setting on (Web fetch card): it costs one credit per page
+    # and answers without a key, so the model routes no fetch there uninvited.
     - id: web-firecrawl
       name: '@deepseek-ai/dsh-web-firecrawl'
       config:

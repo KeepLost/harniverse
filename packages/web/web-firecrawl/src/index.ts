@@ -13,7 +13,10 @@ import {
   FIRECRAWL_DEFAULT_BASE_URL,
   FIRECRAWL_DEFAULT_MAX_CHARS,
   FIRECRAWL_DEFAULT_SEARCH_CONTENT_MAX_CHARS,
+  FIRECRAWL_FETCH_DESCRIPTION,
   FIRECRAWL_PROVIDER_ID,
+  FIRECRAWL_PROVIDER_TITLE,
+  FIRECRAWL_SEARCH_DESCRIPTION,
 } from './provider.ts'
 import type { FirecrawlProviderOptions } from './provider.ts'
 
@@ -55,7 +58,13 @@ export interface Config {
   searchContentMaxChars?: number
   /** Maximum characters returned from a Scrape markdown body. */
   maxChars?: number
-  /** Allow the remote Scrape endpoint to act as a fetch provider. Defaults false. */
+  /**
+   * Allow Firecrawl's remote Scrape to serve as a fetch route: the fetch
+   * default's target and a provider the model may name. A live setting read at
+   * every selection. Defaults false because Scrape is billed per page and
+   * answers without a key, so the model routes no fetch there until the user
+   * allows it.
+   */
   enableFetch?: boolean
 }
 
@@ -93,7 +102,13 @@ function resolveOptions(ctx: Context, config: Config): FirecrawlProviderOptions 
   }
 }
 
-/** Register Firecrawl Search and Scrape as one lifecycle unit. */
+/**
+ * Register Firecrawl Search and Scrape as one lifecycle unit. Scrape is always
+ * registered; the live `enableFetch` setting decides at every selection whether
+ * it is usable.
+ * @param ctx - plugin context owning both registrations.
+ * @param config - resolved plugin config (schema defaults applied).
+ */
 export function apply(ctx: Context, config: Config): void {
   let current: () => Config = () => config
   installSettingsSection(ctx, WEB_FIRECRAWL_SETTINGS_NAMESPACE, Config, config, {
@@ -104,16 +119,18 @@ export function apply(ctx: Context, config: Config): void {
   const fetch = new FirecrawlFetchProvider(() => resolveOptions(ctx, current()))
   const provider: WebProvider = {
     id: FIRECRAWL_PROVIDER_ID,
+    title: FIRECRAWL_PROVIDER_TITLE,
     search: {
+      description: FIRECRAWL_SEARCH_DESCRIPTION,
       available: () => search.available(),
       search: (request, signal) => search.search(request, signal),
     },
-    ...current().enableFetch === true ? {
-      fetch: {
-        available: () => fetch.available(),
-        fetch: (request, signal) => fetch.fetch(request, signal),
-      },
-    } : {},
+    fetch: {
+      description: FIRECRAWL_FETCH_DESCRIPTION,
+      // The user's live switch gates the route for the default and the model alike.
+      available: () => current().enableFetch === true && fetch.available(),
+      fetch: (request, signal) => fetch.fetch(request, signal),
+    },
   }
   ctx.web.registerProvider(provider)
 }

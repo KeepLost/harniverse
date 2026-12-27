@@ -2353,6 +2353,11 @@
     },
     {
       "doc": "docs/subsystems/web.md",
+      "symbol": "WebProviderDescriptions",
+      "source": "packages/web/web/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/web.md",
       "symbol": "WebProviderInfo",
       "source": "packages/web/web/src/types.ts"
     },

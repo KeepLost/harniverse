@@ -723,6 +723,7 @@ describe('WebSearchCardController', () => {
     face.edit('firecrawl.includeSearchContent', 'true')
     face.edit('firecrawl.searchContentMaxChars', '2000')
     face.edit('firecrawl.maxChars', '4000')
+    face.edit('firecrawl.enableFetch', 'true')
 
     const state = face.hooks.webSearchCard.getSnapshot()
     expect(state).toMatchObject({ selectedFetchProvider: 'firecrawl', dirty: true })
@@ -741,7 +742,29 @@ describe('WebSearchCardController', () => {
       includeSearchContent: { text: 'true' },
       searchContentMaxChars: { text: '2000' },
       maxChars: { text: '4000' },
+      enableFetch: { text: 'true' },
     })
+  })
+
+  it('reports whether the selected fetch provider is usable in the Host registry', async () => {
+    const { face } = webSearchController(undefined, {
+      list: () => Promise.resolve([
+        { id: 'http', capabilities: ['fetch'], available: ['fetch'] },
+        { id: 'firecrawl', capabilities: ['fetch', 'search'], available: ['search'] },
+      ]),
+    })
+    // Before a listing arrives the first-party menus render without a verdict.
+    expect(face.hooks.webSearchCard.getSnapshot().fetchProviderAvailable).toBeUndefined()
+    await vi.waitFor(() => { expect(face.hooks.webSearchCard.getSnapshot().fetchProviderAvailable).toBe(true) })
+
+    face.edit('selector.fetchProvider', 'firecrawl')
+
+    expect(face.hooks.webSearchCard.getSnapshot().fetchProviderAvailable).toBe(false)
+    // A listing that carries the provider answers through its usable capabilities;
+    // one that omits it says it is not usable.
+    face.edit('selector.fetchProvider', 'deepseek-fetch-api')
+
+    expect(face.hooks.webSearchCard.getSnapshot().fetchProviderAvailable).toBe(false)
   })
 
   it('writes Firecrawl credentials once when search and fetch both select it', async () => {
@@ -760,6 +783,7 @@ describe('WebSearchCardController', () => {
     fixture.face.edit('firecrawl.apiKey', ' firecrawl-secret ')
     fixture.face.edit('firecrawl.includeSearchContent', 'true')
     fixture.face.edit('firecrawl.maxChars', '8000')
+    fixture.face.edit('firecrawl.enableFetch', 'true')
 
     await fixture.controller.save()
 
@@ -769,6 +793,7 @@ describe('WebSearchCardController', () => {
     expect(fixture.selector.set).toHaveBeenCalledWith('fetchProvider', 'firecrawl')
     expect(fixture.firecrawl.set).toHaveBeenCalledWith('includeSearchContent', true)
     expect(fixture.firecrawl.set).toHaveBeenCalledWith('maxChars', 8000)
+    expect(fixture.firecrawl.set).toHaveBeenCalledWith('enableFetch', true)
   })
 
   it('routes every provider field with unambiguous addresses', () => {
@@ -1155,7 +1180,7 @@ describe('WebSearchCardController', () => {
     const fixture = webSearchController(credentialsApi(), {
       list: () => fail
         ? Promise.reject(new Error('registry unreachable'))
-        : Promise.resolve([{ id: 'site-search', title: 'Site Search', capabilities: ['search'] }]),
+        : Promise.resolve([{ id: 'site-search', title: 'Site Search', capabilities: ['search'], available: ['search'] }]),
     })
     await vi.waitFor(() => {
       expect(fixture.face.hooks.webSearchCard.getSnapshot().selector.extraSearchOptions).toHaveLength(1)
@@ -1168,25 +1193,25 @@ describe('WebSearchCardController', () => {
 
   it('enumerates registered plugin providers after the first-party set and re-reads on the registry event', async () => {
     const listings: Array<readonly import('../src/client/web-search-card-controller.ts').WebProviderOptionEntry[]> = [
-      [{ id: 'site-search', title: 'Site Search', capabilities: ['search'] }],
+      [{ id: 'site-search', title: 'Site Search', capabilities: ['search'], available: ['search'] }],
     ]
     const fixture = webSearchController(credentialsApi(), { list: () => Promise.resolve(listings.at(-1)!) })
     await vi.waitFor(() => {
       expect(fixture.face.hooks.webSearchCard.getSnapshot().selector.extraSearchOptions).toEqual([
-        { id: 'site-search', title: 'Site Search', capabilities: ['search'] },
+        { id: 'site-search', title: 'Site Search', capabilities: ['search'], available: ['search'] },
       ])
     })
     expect(fixture.face.hooks.webSearchCard.getSnapshot().selector.extraFetchOptions).toEqual([])
 
     // The registry event path re-reads the directory and re-composes the menus.
     listings.push([
-      { id: 'site-search', title: 'Site Search', capabilities: ['search'] },
-      { id: 'archive-fetch', description: 'Reads the internal archive.', capabilities: ['fetch'] },
+      { id: 'site-search', title: 'Site Search', capabilities: ['search'], available: ['search'] },
+      { id: 'archive-fetch', description: 'Reads the internal archive.', capabilities: ['fetch'], available: ['fetch'] },
     ])
     fixture.controller.providersChanged()
     await vi.waitFor(() => {
       expect(fixture.face.hooks.webSearchCard.getSnapshot().selector.extraFetchOptions).toEqual([
-        { id: 'archive-fetch', description: 'Reads the internal archive.', capabilities: ['fetch'] },
+        { id: 'archive-fetch', description: 'Reads the internal archive.', capabilities: ['fetch'], available: ['fetch'] },
       ])
     })
   })
@@ -1194,8 +1219,8 @@ describe('WebSearchCardController', () => {
   it('stages a registered selection without a first-party detail pane and keeps an unregistered selection visible', async () => {
     const fixture = webSearchController(credentialsApi(), {
       list: () => Promise.resolve([
-        { id: 'site-search', title: 'Site Search', capabilities: ['search'] },
-        { id: 'archive-fetch', capabilities: ['fetch'] },
+        { id: 'site-search', title: 'Site Search', capabilities: ['search'], available: ['search'] },
+        { id: 'archive-fetch', capabilities: ['fetch'], available: ['fetch'] },
       ]),
     })
     await vi.waitFor(() => {
@@ -1209,7 +1234,7 @@ describe('WebSearchCardController', () => {
     })
     expect(fixture.face.hooks.webSearchCard.getSnapshot().deepseek).toBeDefined()
     expect(fixture.face.hooks.webSearchCard.getSnapshot().selector.extraFetchOptions).toEqual([
-      { id: 'archive-fetch', capabilities: ['fetch'] },
+      { id: 'archive-fetch', capabilities: ['fetch'], available: ['fetch'] },
     ])
 
     // A staged id the registry no longer lists stays staged and pane-less —

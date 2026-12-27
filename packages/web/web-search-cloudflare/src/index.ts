@@ -14,6 +14,7 @@ import {
   CLOUDFLARE_DEFAULT_SNIPPET_MAX_CHARS,
   CLOUDFLARE_ENGINES,
   CLOUDFLARE_PROVIDER_ID,
+  CLOUDFLARE_SEARCH_DESCRIPTION,
 } from './provider.ts'
 import type { CloudflareSearchEngine, CloudflareSearchProviderOptions } from './provider.ts'
 
@@ -105,6 +106,7 @@ export function apply(ctx: Context, config: Config): void {
   const provider = new CloudflareSearchProvider(() => resolveOptions(ctx, current()))
   ctx.web.registerProvider({
     id: CLOUDFLARE_PROVIDER_ID,
+    description: CLOUDFLARE_SEARCH_DESCRIPTION,
     search: {
       available: () => provider.available(),
       search: (request, signal) => provider.search(request, signal),

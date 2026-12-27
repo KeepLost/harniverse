@@ -17,6 +17,8 @@ export type PluginsSettingsLocaleKey =
   | 'webSearchProviderCloudflare' | 'webSearchProviderFirecrawl'
   | 'webSearchFetchProvider' | 'webSearchFetchProviderHint'
   | 'webSearchFetchProviderHttp' | 'webSearchFetchProviderDeepSeek' | 'webSearchFetchProviderFirecrawl'
+  | 'webFetchTitle' | 'webFetchDescription' | 'webFetchHttpNote'
+  | 'webFetchFirecrawlEnable' | 'webFetchFirecrawlEnableHint' | 'webFetchProviderUnavailable'
   | 'webSearchBooleanTrue' | 'webSearchBooleanFalse'
   | 'webSearchApiKeyHint' | 'webSearchApiKeySet' | 'webSearchApiKeyUnset'
   | 'webSearchBaseUrl' | 'webSearchBaseUrlHint'
@@ -105,6 +107,12 @@ export const en: Record<PluginsSettingsLocaleKey, string> = {
   webSearchFetchProviderHttp: 'HTTP',
   webSearchFetchProviderDeepSeek: 'DeepSeek Fetch API',
   webSearchFetchProviderFirecrawl: 'Firecrawl',
+  webFetchTitle: 'Web fetch',
+  webFetchDescription: 'Select and configure the provider that retrieves a Web page.',
+  webFetchHttpNote: 'HTTP fetches directly from this machine: public addresses only, no JavaScript rendering, no third party, and no cost.',
+  webFetchFirecrawlEnable: 'Allow Firecrawl scraping',
+  webFetchFirecrawlEnableHint: 'Firecrawl renders JavaScript and returns Markdown; each page costs one Firecrawl credit and the target URL goes to Firecrawl. Applies immediately once saved and also lets the model choose it.',
+  webFetchProviderUnavailable: 'This provider is not usable right now: it is not configured or not enabled.',
   webSearchBooleanTrue: 'Enabled',
   webSearchBooleanFalse: 'Disabled',
   webSearchApiKeyHint: 'Stored outside the settings file. Leave blank to keep the current key.',
@@ -162,7 +170,7 @@ export const en: Record<PluginsSettingsLocaleKey, string> = {
   webSearchCloudflareSnippetMaxCharsHint: 'Longest description kept from each result; longer text is cut to protect model context.',
   webSearchFirecrawlApiKey: 'Firecrawl API key',
   webSearchFirecrawlIncludeSearchContent: 'Include search content',
-  webSearchFirecrawlIncludeSearchContentHint: 'Include bounded markdown content with Firecrawl search results.',
+  webSearchFirecrawlIncludeSearchContentHint: 'Include bounded markdown content with Firecrawl search results; each result then also costs one Firecrawl credit.',
   webSearchFirecrawlSearchContentMaxChars: 'Search content limit (characters)',
   webSearchFirecrawlSearchContentMaxCharsHint: 'Maximum characters of content included with each search result.',
   webSearchFirecrawlMaxChars: 'Fetch content limit (characters)',
@@ -226,6 +234,12 @@ export const zh: Record<PluginsSettingsLocaleKey, string> = {
   webSearchFetchProviderHttp: 'HTTP',
   webSearchFetchProviderDeepSeek: 'DeepSeek Fetch API',
   webSearchFetchProviderFirecrawl: 'Firecrawl',
+  webFetchTitle: '网页抓取',
+  webFetchDescription: '选择并配置抓取网页时使用的提供方。',
+  webFetchHttpNote: 'HTTP 由本机直接抓取：仅公网地址、不渲染 JavaScript，不经第三方，也不产生费用。',
+  webFetchFirecrawlEnable: '允许 Firecrawl 抓取',
+  webFetchFirecrawlEnableHint: 'Firecrawl 会渲染 JavaScript 并返回 Markdown；每页消耗 1 个 Firecrawl 额度，目标 URL 会发送给 Firecrawl。保存后立即生效，模型也可以选用它。',
+  webFetchProviderUnavailable: '该提供方当前不可用：尚未配置或尚未启用。',
   webSearchBooleanTrue: '启用',
   webSearchBooleanFalse: '停用',
   webSearchApiKeyHint: '不写入设置文件。留空表示保持当前密钥。',
@@ -283,7 +297,7 @@ export const zh: Record<PluginsSettingsLocaleKey, string> = {
   webSearchCloudflareSnippetMaxCharsHint: '每条结果保留的描述最大长度，超出部分会被截断以保护模型上下文。',
   webSearchFirecrawlApiKey: 'Firecrawl API Key',
   webSearchFirecrawlIncludeSearchContent: '包含搜索内容',
-  webSearchFirecrawlIncludeSearchContentHint: '在 Firecrawl 搜索结果中包含有长度限制的 Markdown 内容。',
+  webSearchFirecrawlIncludeSearchContentHint: '在 Firecrawl 搜索结果中包含有长度限制的 Markdown 内容；每条结果会额外消耗 1 个额度。',
   webSearchFirecrawlSearchContentMaxChars: '搜索内容上限（字符）',
   webSearchFirecrawlSearchContentMaxCharsHint: '每条搜索结果最多包含多少字符的内容。',
   webSearchFirecrawlMaxChars: '抓取内容上限（字符）',

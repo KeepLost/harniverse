@@ -12,6 +12,9 @@ import { userAgent } from '@deepseek-ai/dsh-identity'
 
 /** Stable id registered in `ctx.web`. */
 export const CLOUDFLARE_PROVIDER_ID = 'cloudflare'
+
+/** What the model needs to know to choose the Cloudflare Web Search API. */
+export const CLOUDFLARE_SEARCH_DESCRIPTION = 'results from the configured upstream engine; the query goes through your Cloudflare AI Gateway and bills that account.'
 /** Public Cloudflare API base; `/accounts/{accountId}/ai/websearch/` is appended. */
 export const CLOUDFLARE_DEFAULT_BASE_URL = 'https://api.cloudflare.com/client/v4'
 /** Every Cloudflare account has an AI Gateway with this id. */
@@ -94,6 +97,7 @@ export function mapCloudflareResponse(response: unknown, snippetMaxChars: number
 /** Cloudflare-backed search provider. Credential-bearing redirects are rejected. */
 export class CloudflareSearchProvider implements WebSearchProvider {
   readonly id = CLOUDFLARE_PROVIDER_ID
+  readonly description = CLOUDFLARE_SEARCH_DESCRIPTION
 
   constructor(private readonly resolveOptions: () => CloudflareSearchProviderOptions) {}
 

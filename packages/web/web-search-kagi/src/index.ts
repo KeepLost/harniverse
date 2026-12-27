@@ -6,7 +6,7 @@ import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import { installSettingsSection, settingsNamespace } from '@deepseek-ai/dsh-settings'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-web'
-import { KagiSearchProvider, KAGI_DEFAULT_BASE_URL, KAGI_PROVIDER_ID } from './provider.ts'
+import { KagiSearchProvider, KAGI_DEFAULT_BASE_URL, KAGI_PROVIDER_ID, KAGI_SEARCH_DESCRIPTION } from './provider.ts'
 import type { KagiSearchProviderOptions } from './provider.ts'
 
 export {
@@ -72,6 +72,7 @@ export function apply(ctx: Context, config: Config): void {
   const provider = new KagiSearchProvider(() => resolveOptions(ctx, current()))
   ctx.web.registerProvider({
     id: KAGI_PROVIDER_ID,
+    description: KAGI_SEARCH_DESCRIPTION,
     search: {
       available: () => provider.available(),
       search: (request, signal) => provider.search(request, signal),

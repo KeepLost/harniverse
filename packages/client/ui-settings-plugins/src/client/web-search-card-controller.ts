@@ -107,6 +107,8 @@ export interface FirecrawlWebSearchSettings {
   includeSearchContent?: boolean
   searchContentMaxChars?: number
   maxChars?: number
+  /** Whether Firecrawl's remote Scrape may serve as a fetch route; read live at every selection. */
+  enableFetch?: boolean
 }
 
 interface CredentialState {
@@ -189,6 +191,7 @@ export interface FirecrawlWebSearchState extends ProviderCredentialState {
   includeSearchContent: CardFieldState
   searchContentMaxChars: CardFieldState
   maxChars: CardFieldState
+  enableFetch: CardFieldState
 }
 
 /** One Host-registered provider the selector menus list beyond the first-party set. */
@@ -197,6 +200,8 @@ export interface WebProviderOptionEntry {
   readonly title?: string
   readonly description?: string
   readonly capabilities: readonly ('search' | 'fetch')[]
+  /** The capabilities the Host reports usable right now, a subset of `capabilities`. */
+  readonly available: readonly ('search' | 'fetch')[]
 }
 
 /** Host provider registry the selector menus enumerate and re-read on change. */
@@ -205,10 +210,15 @@ export interface WebProviderDirectory {
   list(): Promise<readonly WebProviderOptionEntry[]>
 }
 
-/** Complete state rendered by the single Web search card. */
+/** Complete state rendered by the Web search and fetch cards. */
 export interface WebSearchCardState extends CardShell {
   selectedProvider: WebSearchProviderId | undefined
   selectedFetchProvider: WebFetchProviderId | undefined
+  /**
+   * Whether the Host registry reports the selected fetch provider usable;
+   * undefined until a listing arrives, so the first-party menus carry no verdict.
+   */
+  fetchProviderAvailable: boolean | undefined
   selector: WebSearchSelectorState
   deepseek: DeepSeekWebSearchState
   exa: ExaWebSearchState
@@ -332,6 +342,7 @@ export class WebSearchCardController {
       [
         textField('baseURL'), booleanField('includeSearchContent'),
         positiveIntegerField('searchContentMaxChars'), positiveIntegerField('maxChars'),
+        booleanField('enableFetch'),
       ],
       [{ field: API_KEY_FIELD, write: value => this.writeKey('firecrawl', value) }],
     )
@@ -442,9 +453,13 @@ export class WebSearchCardController {
               : selectedProvider === 'brave' ? brave
                 : selectedProvider === 'kagi' ? kagi
                   : selectedProvider === 'cloudflare' ? cloudflare : firecrawl
+    // The fetch card edits the selected fetch provider's vendor form; `http`
+    // owns no settings section.
+    const fetchForm = selectedFetchProvider === 'deepseek-fetch-api' ? deepseek
+      : selectedFetchProvider === 'firecrawl' ? firecrawl : undefined
     const selectedProviders = [
       ...selected !== undefined ? [selected] : [],
-      ...selectedFetchProvider === 'firecrawl' && selectedProvider !== 'firecrawl' ? [firecrawl] : [],
+      ...fetchForm !== undefined && fetchForm !== selected ? [fetchForm] : [],
     ]
     const forms = [selector, deepseek, exa, perplexity, tavily, brave, kagi, cloudflare, firecrawl]
     return {
@@ -458,6 +473,7 @@ export class WebSearchCardController {
       failed: forms.some(form => form.failed),
       selectedProvider,
       selectedFetchProvider,
+      fetchProviderAvailable: this.fetchProviderUsable(selectedFetchProvider),
       selector,
       deepseek,
       exa,
@@ -557,7 +573,19 @@ export class WebSearchCardController {
       includeSearchContent: this.firecrawlForm.field('includeSearchContent'),
       searchContentMaxChars: this.firecrawlForm.field('searchContentMaxChars'),
       maxChars: this.firecrawlForm.field('maxChars'),
+      enableFetch: this.firecrawlForm.field('enableFetch'),
     }
+  }
+
+  /**
+   * The Host registry's verdict on the selected fetch provider. A listing that
+   * carries the provider answers through its usable capabilities; a listing
+   * that omits it says it is not usable; no listing yet says nothing.
+   */
+  private fetchProviderUsable(selected: WebFetchProviderId | undefined): boolean | undefined {
+    if (this.directoryEntries.length === 0) return undefined
+    return this.directoryEntries
+      .find(entry => entry.id === selected)?.available.includes('fetch') ?? false
   }
 
   private providerShell<T>(provider: WebSearchProviderId, form: CardForm<T>): ProviderCredentialState {
