@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { startMockLlmServer } from '@deepseek-ai/dsh-llm-mock-server'
 import { execa } from 'execa'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { privateTestHome } from './private-home-fixture.ts'
 
 /** Published-entry acceptance for argument errors, profile lifecycle, and boot-free config dumps. */
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url))
@@ -350,6 +351,7 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
   it('routes help and usage errors without activating startup-dependent rows', async () => {
     const home = mkdtempSync(join(tmpdir(), 'dsh-app-help-'))
     try {
+      privateTestHome(home)
       const web = await runBuiltBin(['--profile', 'web', '--help'], {
         DSH_HOME: home,
       })
@@ -415,6 +417,7 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
     const env = { DSH_HOME: home, DEEPSEEK_API_KEY: apiKey, DEEPSEEK_BASE_URL: server.baseURL }
     const args = ['--profile', 'headless', '--json']
     try {
+      privateTestHome(home)
       configureDeepSeekProvider(home, server.baseURL)
       const first = await runBuiltBin(args, env, repoRoot, '第一轮\ninput\n')
       expect(first.code, first.stderr).toBe(0)
@@ -453,8 +456,9 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
       successText: 'published headless profile reached the mock',
     })
     const home = mkdtempSync(join(tmpdir(), 'dsh-built-headless-'))
-    configureDeepSeekProvider(home, server.baseURL)
     try {
+      privateTestHome(home)
+      configureDeepSeekProvider(home, server.baseURL)
       const result = await runBuiltBin(['--profile', 'headless', 'answer', 'from', 'the', 'published', 'entry'], {
         DSH_HOME: home,
         DEEPSEEK_API_KEY: apiKey,

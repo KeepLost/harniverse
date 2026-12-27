@@ -8,24 +8,49 @@ import { dirname, join } from 'node:path'
 const checkWindows = `
 $ErrorActionPreference = 'Stop'
 $sid = [System.Security.Principal.SecurityIdentifier]
-$user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+$user = $identity.Value
 $trusted = @($user, 'S-1-5-18', 'S-1-5-32-544')
-$paths = ConvertFrom-Json -InputObject $env:DSH_CHECK_PATHS
+$paths = (ConvertFrom-Json -InputObject $env:DSH_CHECK_PATHS).paths
+if ($env:DSH_INITIALIZE_PRIVATE -eq '1') {
+  $policy = New-Object System.Security.AccessControl.DirectorySecurity
+  $policy.SetOwner($identity)
+  $policy.SetAccessRuleProtection($true,$false)
+  $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($identity,'FullControl','ContainerInherit,ObjectInherit','None','Allow')
+  $policy.AddAccessRule($rule)
+  [IO.Directory]::CreateDirectory($paths[0],$policy) | Out-Null
+}
 foreach ($path in $paths) {
   $item = Get-Item -LiteralPath $path -Force
-  if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { exit 1 }
+  if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { exit 11 }
   $acl = Get-Acl -LiteralPath $path
-  if ($acl.GetOwner($sid).Value -ne $user) { exit 1 }
+  $owner = $acl.GetOwner($sid).Value
+  if ($owner -ne $user -and ($path -eq $paths[0] -or $owner -notin $trusted)) { exit 12 }
   $rights = 0
   foreach ($ace in $acl.GetAccessRules($true, $true, $sid)) {
     if ($ace.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) { continue }
-    if ($ace.AccessControlType -ne 'Allow' -or $ace.IdentityReference.Value -notin $trusted) { exit 1 }
-    if ($ace.IdentityReference.Value -eq $user) { $rights = $rights -bor $ace.FileSystemRights.value__ }
+    if ($ace.AccessControlType -ne 'Allow' -or $ace.IdentityReference.Value -notin $trusted) { exit 13 }
+    if ($ace.IdentityReference.Value -eq $user) { $rights = $rights -bor [int]$ace.FileSystemRights }
   }
   $full = [int][Security.AccessControl.FileSystemRights]::FullControl
-  if (($rights -band $full) -ne $full) { exit 1 }
+  if (($rights -band $full) -ne $full) { exit 14 }
 }
 `
+
+function windowsAccess(paths: string[], initialize: boolean): void {
+  const system = process.env.SystemRoot
+  if (!system) rejectHome()
+  try {
+    const script = Buffer.from(checkWindows, 'utf16le').toString('base64')
+    execFileSync(join(system, 'System32/WindowsPowerShell/v1.0/powershell.exe'), ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', script], {
+      env: { ...process.env, DSH_CHECK_PATHS: JSON.stringify({ paths }), DSH_INITIALIZE_PRIVATE: initialize ? '1' : '0' },
+      stdio: 'ignore', timeout: 10_000, windowsHide: true,
+    })
+  } catch (error) {
+    const status = error instanceof Error && 'status' in error ? String(error.status) : 'unavailable'
+    throw new Error(`dsh: DSH_HOME private ACL check failed (${status}); require current-user ownership and private FullControl`)
+  }
+}
 
 function rejectHome(): never {
   throw new Error('dsh: headless requires an existing private DSH_HOME owned and fully controlled by the current user')
@@ -48,7 +73,10 @@ function checkParents(directory: string, uid: number): void {
 export function assertPrivateHome(home: string, initialize: boolean): void {
   const uid = process.geteuid?.()
   if (uid !== undefined) checkParents(realpathSync(dirname(home)), uid)
-  if (initialize && !lstatSync(home, { throwIfNoEntry: false })) mkdirSync(home, { mode: 0o700 })
+  if (initialize && !lstatSync(home, { throwIfNoEntry: false })) {
+    if (process.platform === 'win32') windowsAccess([home], true)
+    else mkdirSync(home, { mode: 0o700 })
+  }
   const root = lstatSync(home, { throwIfNoEntry: false })
   if (!root?.isDirectory()) rejectHome()
   const paths = [home]
@@ -67,16 +95,7 @@ export function assertPrivateHome(home: string, initialize: boolean): void {
     check(join(home, name), false)
   }
   if (process.platform === 'win32') {
-    const system = process.env.SystemRoot
-    if (!system) rejectHome()
-    try {
-      execFileSync(join(system, 'System32/WindowsPowerShell/v1.0/powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', checkWindows], {
-        env: { ...process.env, DSH_CHECK_PATHS: JSON.stringify(paths) }, stdio: 'ignore', timeout: 10_000, windowsHide: true,
-      })
-    } catch {
-      // The ACL checker may have failed to start or refused the directory.
-      rejectHome()
-    }
+    windowsAccess(paths, false)
   } else {
     if (uid === undefined || process.getuid?.() !== uid) rejectHome()
     // On Darwin an extended ACL can grant access beyond the owner mode bits.

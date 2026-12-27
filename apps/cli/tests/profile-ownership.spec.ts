@@ -14,6 +14,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { acquireHomeOwnership, boot, loadOverlayPatches, loadProfile, PROFILE_TEMPLATES } from '@deepseek-ai/dsh-app-boot'
 import { INSTALL_ANCHOR, runProfile } from '../src/profile-boot.ts'
 import { assertPrivateHome } from '../src/private-home.ts'
+import { privateTestHome } from './private-home-fixture.ts'
 
 const disposeTransport = vi.fn(async () => {})
 vi.mock('@deepseek-ai/dsh-app-boot', async (importOriginal) => {
@@ -233,9 +234,19 @@ it.skipIf(process.platform === 'win32')('rejects a shared home before reading ev
   expect(await readdir(home)).toEqual(['.env'])
 }, 25_000)
 
+it.runIf(process.platform === 'win32')('admits a private Windows home and refuses an Everyone read grant', async () => {
+  root = await mkdtemp(join(tmpdir(), 'dsh-private-acl-'))
+  const home = join(root, 'home')
+  assertPrivateHome(home, true)
+  await execa('icacls', [home, '/grant', '*S-1-1-0:(R)'])
+  expect(() => { assertPrivateHome(home, false) }).toThrow('private ACL check failed (13)')
+}, 45_000)
+
 it.each(['web', 'headless', 'network'])('refuses a second %s before profile writes', async (profile) => {
   root = await mkdtemp(join(tmpdir(), 'dsh-profile-refused-'))
   const home = join(root, 'home')
+  await mkdir(home, { mode: 0o700 })
+  privateTestHome(home)
   const owner = await acquireHomeOwnership(home)
   try {
     const result = await invoke(home, ['--profile', profile, '--help'])
