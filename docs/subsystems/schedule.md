@@ -31,14 +31,15 @@ interface ScheduleRecord {
 }
 ```
 
-The rule grammar is a closed `at`/`after`/`every` union. `every` requires an interval of at least five minutes, and one-shot delays are bounded by thirty days; every accepted instant is ISO-normalized at the durable boundary.
+`every` uses a fixed interval of five minutes to thirty days. `after` accepts up to thirty days. `at` stores a UTC instant and can retain its editing zone. `weekly` uses local `HH:mm`, a named time zone, and unique ISO weekdays (Monday 1 to Sunday 7); selecting all seven runs daily. The committed `nextDue` survives restarts.
 
 ```ts type-equiv
 /** When one schedule fires. */
 type SchedulerRule =
   | { readonly kind: 'after'; readonly delayMs: number }
-  | { readonly kind: 'at'; readonly at: string }
+  | { readonly kind: 'at'; readonly at: string; readonly timeZone?: string }
   | { readonly kind: 'every'; readonly intervalMs: number; readonly anchor: string }
+  | { readonly kind: 'weekly'; readonly weekdays: readonly number[]; readonly time: string; readonly timeZone: string }
 ```
 
 Delivery destinations are the creator's session (`current`), one lazily created and forever-reused job session (`job`), or any named ordinary session (`session`). A `fresh` context mode resets the target surface before delivery; `continue` keeps it.
@@ -71,7 +72,7 @@ The delivered message is the one place schedule facts reach the model: a bounded
 
 ## Model-facing tools
 
-The preset-scoped [`@deepseek-ai/dsh-tool-scheduler`](../../packages/schedule/tool-scheduler/src/index.ts) package registers `schedule_create`, `schedule_list`, `schedule_update`, and `schedule_delete` on `ctx.tools`. Creation accepts exactly one timing parameter (`run_at` or `after_minutes`, optionally plus `every_minutes`) and a `current` or `job` target; updates are limited to prompt replacement and pause/resume. The service itself registers no tools.
+The preset-scoped [`@deepseek-ai/dsh-tool-scheduler`](../../packages/schedule/tool-scheduler/src/index.ts) package registers `schedule_create`, `schedule_list`, `schedule_update`, and `schedule_delete` on `ctx.tools`. Choose `run_at` or `after_minutes` with optional `every_minutes`, or `local_time` with optional `weekdays` and `time_zone`. Targets remain `current` or `job`; updates are limited to prompt replacement and pause/resume. The service itself registers no tools.
 
 ## Management surface
 
@@ -92,6 +93,12 @@ Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnp
 Durable scheduled prompts over the central scheduler store. One instance owns the timer, per-record dispatch chains, and cold-session recycling.
 
 ```ts cordis-catalog
+/**
+ * Read the Host operating system's current time zone for new schedules.
+ * @returns The zone identifier to pin when saving a local time.
+ */
+@Remote({ exportName: 'systemTimeZone', requiredCapability: 'harniverse.observe' }) systemTimeZone(): string
+
 /**
  * All records ordered by next due moment.
  * @returns every stored record, earliest due first.
@@ -239,5 +246,5 @@ Emitted after one schedule or run record was durably written: creation, an owner
 'scheduler/change'(): void
 ```
 
-Source: [`packages/schedule/scheduler/src/types.ts:137`](../../packages/schedule/scheduler/src/types.ts)
+Source: [`packages/schedule/scheduler/src/types.ts:138`](../../packages/schedule/scheduler/src/types.ts)
 <!-- END GENERATED cordis-surface -->

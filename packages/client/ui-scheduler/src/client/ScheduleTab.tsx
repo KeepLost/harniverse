@@ -7,11 +7,13 @@ import type {} from '@deepseek-ai/dsh-client-ui-dashboard/client'
 import type { ScheduleEditorVerbs } from './ScheduleEditorDrawer.tsx'
 import { ScheduleEditorDrawer } from './ScheduleEditorDrawer.tsx'
 import type { ScheduleTickSource } from './ScheduleListAction.tsx'
-import { NS } from './locales.ts'
+import { formatDue, NS } from './locales.ts'
 import css from './ScheduleTab.module.css'
 
 /** Remote verbs bound to the management tab. */
 export interface ScheduleTabActions extends ScheduleEditorVerbs {
+  /** Read the system zone from the Host when the editor opens. */
+  systemTimeZone: () => Promise<RemoteResult<string>>
   /** Read every stored schedule, earliest due first. */
   listAll: () => Promise<RemoteResult<readonly ScheduleRecord[]>>
   /** Read one schedule's newest-first run history. */
@@ -28,7 +30,7 @@ export type ScheduleTabProps =
   & PropsLocale<typeof NS>
 
 /** Drawer target: creation, or one record under edit. */
-type Editor = { kind: 'create' } | { kind: 'edit'; record: ScheduleRecord } | undefined
+type Editor = { systemZone: string; record?: ScheduleRecord } | undefined
 
 /** Session display label: title plus a short id tail for unambiguous jumps. */
 function sessionLabelOf(byId: SessionListState['byId']): (id: SessionId) => string {
@@ -51,12 +53,13 @@ function targetSummary(record: ScheduleRecord, sessionLabel: (id: SessionId) => 
 function ruleSummary(rule: SchedulerRule, t: TranslateNS<typeof NS>): string {
   if (rule.kind === 'after') return t('rule.after', { minutes: String(Math.max(1, Math.round(rule.delayMs / 60_000))) })
   if (rule.kind === 'every') return t('rule.every', { minutes: String(Math.max(1, Math.round(rule.intervalMs / 60_000))) })
-  return new Date(rule.at).toLocaleString()
-}
-
-/** Timestamp cell text; absent moments render an em dash. */
-function moment(value: number | undefined): string {
-  return value === undefined ? '—' : new Date(value).toLocaleString()
+  if (rule.kind === 'weekly') {
+    const days = t('days').split(' ')
+    const label = rule.weekdays.length === 7 ? t('kind.daily') : rule.weekdays.map(day => days[day - 1]).join(' ')
+    return `${label} ${rule.time} · ${rule.timeZone}`
+  }
+  return rule.timeZone === undefined ? new Date(rule.at).toLocaleString()
+    : `${new Date(rule.at).toLocaleString(undefined, { timeZone: rule.timeZone })} · ${rule.timeZone}`
 }
 
 /**
@@ -72,7 +75,7 @@ function moment(value: number | undefined): string {
  * @returns the management tab surface.
  */
 export function ScheduleTab({
-  useSessions, listAll, runsOf, create, update, remove, useScheduleTick, t,
+  useSessions, listAll, runsOf, create, update, remove, systemTimeZone, useScheduleTick, t,
 }: ScheduleTabProps) {
   const current = useSessions(state => state.current)
   const sessionIds = useSessions(state => state.ids)
@@ -84,6 +87,7 @@ export function ScheduleTab({
   const [error, setError] = useState(false)
   const [busy, setBusy] = useState(false)
   const [editor, setEditor] = useState<Editor>(undefined)
+  const [zoneError, setZoneError] = useState(false)
   const tick = useScheduleTick(value => value)
   const refreshGeneration = useRef(0)
 
@@ -133,16 +137,31 @@ export function ScheduleTab({
   // current one, else the first known session.
   const ownerSessionId: SessionId | undefined = current ?? sessionIds[0]
 
+  const openEditor = async (record?: ScheduleRecord): Promise<void> => {
+    setBusy(true)
+    setZoneError(false)
+    try {
+      const result = await systemTimeZone()
+      if (!result.ok) throw new Error(result.error.message)
+      setEditor({ systemZone: result.value, ...(record === undefined ? {} : { record }) })
+    } catch {
+      setZoneError(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <section className={css.view} aria-label={t('view.title')}>
       <header className={css.header}>
         <span className={css.summary}>{t('view.summary', { count: String(rows.length) })}</span>
         <span className={css.headerActions}>
           <button type="button" disabled={busy || loading} onClick={() => { void refresh() }}>{t('view.refresh')}</button>
-          <button type="button" disabled={busy} onClick={() => { setEditor({ kind: 'create' }) }}>{t('view.create')}</button>
+          <button type="button" disabled={busy} onClick={() => { void openEditor() }}>{t('view.create')}</button>
         </span>
       </header>
       <div className={css.body}>
+        {zoneError ? <p role="alert">{t('editor.zoneError')}</p> : null}
         {loading ? <p className={css.note}>{t('view.loading')}</p> : null}
         {!loading && error ? (
           <div className={css.note}>
@@ -177,7 +196,7 @@ export function ScheduleTab({
                     <td className={css.promptCell} data-label={t('table.prompt')} title={record.prompt}>{record.prompt}</td>
                     <td data-label={t('table.target')} title={targetSummary(record, sessionLabel, t)}>{targetSummary(record, sessionLabel, t)}</td>
                     <td data-label={t('table.rule')}>{ruleSummary(record.rule, t)}</td>
-                    <td data-label={t('table.next')}>{record.status === 'done' ? '—' : moment(record.nextDue)}</td>
+                    <td data-label={t('table.next')}>{formatDue(record, t, '—')}</td>
                     <td data-label={t('table.lastRun')}>
                       {lastRun === undefined ? t('run.none') : (
                         <span title={sessionLabel(lastRun.targetSessionId)}>
@@ -190,7 +209,7 @@ export function ScheduleTab({
                     <td data-label={t('table.status')}><span className={record.status === 'active' ? css.statusActive : record.status === 'paused' ? css.statusPaused : css.statusDone}>{t(`status.${record.status}`)}</span></td>
                     <td className={css.actionsCell}>
                       <span className={css.rowActions}>
-                        <button type="button" disabled={busy} onClick={() => { setEditor({ kind: 'edit', record }) }}>{t('table.edit')}</button>
+                        <button type="button" disabled={busy} onClick={() => { void openEditor(record) }}>{t('table.edit')}</button>
                         {record.status === 'done' ? null : (
                           <button
                             type="button"
@@ -211,12 +230,13 @@ export function ScheduleTab({
         ) : null}
         {editor === undefined ? null : (
           <ScheduleEditorDrawer
-            record={editor.kind === 'edit' ? editor.record : undefined}
+            record={editor.record}
+            systemZone={editor.systemZone}
             ownerSessionId={ownerSessionId}
             sessionIds={sessionIds}
             sessionLabel={sessionLabel}
             /* v8 ignore next -- refresh writes a history entry for every rendered row. */
-            runs={editor.kind === 'edit' ? (runsById[editor.record.id] ?? []) : []}
+            runs={editor.record === undefined ? [] : (runsById[editor.record.id] ?? [])}
             verbs={{ create, update, remove }}
             onClose={() => { setEditor(undefined) }}
             onSaved={refresh}

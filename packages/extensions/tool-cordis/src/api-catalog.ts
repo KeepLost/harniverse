@@ -3146,6 +3146,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Durable scheduled prompts over the central scheduler store. One instance owns the timer, per-record dispatch chains, and cold-session recycling.',
     methods: [
       {
+        signature: '@Remote({ exportName: \'systemTimeZone\', requiredCapability: \'harniverse.observe\' }) systemTimeZone(): string',
+        description: 'Read the Host operating system\'s current time zone for new schedules.',
+        parameters: [],
+        returns: 'The zone identifier to pin when saving a local time.',
+      },
+      {
         signature: 'list(): ScheduleRecord[]',
         description: 'All records ordered by next due moment.',
         parameters: [],
@@ -9063,7 +9069,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SchedulerRule',
-    declaration: 'export type SchedulerRule = {\n    readonly kind: \'after\';\n    readonly delayMs: number;\n} | {\n    readonly kind: \'at\';\n    readonly at: string;\n} | {\n    readonly kind: \'every\';\n    readonly intervalMs: number;\n    readonly anchor: string;\n};',
+    declaration: 'export type SchedulerRule = {\n    readonly kind: \'after\';\n    readonly delayMs: number;\n} | {\n    readonly kind: \'at\';\n    readonly at: string;\n    readonly timeZone?: string;\n} | {\n    readonly kind: \'every\';\n    readonly intervalMs: number;\n    readonly anchor: string;\n} | {\n    readonly kind: \'weekly\';\n    readonly weekdays: readonly number[];\n    readonly time: string;\n    readonly timeZone: string;\n};',
   },
   {
     name: 'ScheduleRun',

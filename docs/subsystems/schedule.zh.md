@@ -31,14 +31,15 @@ interface ScheduleRecord {
 }
 ```
 
-规则语法是封闭的 `at`/`after`/`every` 联合。`every` 要求间隔至少五分钟，单次延迟以三十天为上限；每个被接受的时刻在持久化边界处完成 ISO 规范化。
+`every` 按五分钟至三十天的固定间隔重复。`after` 最长延迟三十天。`at` 保存 UTC 时刻，可保留编辑时区。`weekly` 保存当地时间 `HH:mm`、命名时区和不重复的 ISO 星期编号（周一为 1，周日为 7）；全选即每日执行。重启保留已提交的 `nextDue`。
 
 ```ts type-equiv
 /** When one schedule fires. */
 type SchedulerRule =
   | { readonly kind: 'after'; readonly delayMs: number }
-  | { readonly kind: 'at'; readonly at: string }
+  | { readonly kind: 'at'; readonly at: string; readonly timeZone?: string }
   | { readonly kind: 'every'; readonly intervalMs: number; readonly anchor: string }
+  | { readonly kind: 'weekly'; readonly weekdays: readonly number[]; readonly time: string; readonly timeZone: string }
 ```
 
 投递目的地是创建者会话（`current`）、一个惰性创建并永远复用的作业会话（`job`），或任意指名的普通会话（`session`）。`fresh` 上下文模式在投递前重置目标表面；`continue` 保持不变。
@@ -71,7 +72,7 @@ interface ScheduleDispatchEventData {
 
 ## 面向模型的工具
 
-预设作用域的 [`@deepseek-ai/dsh-tool-scheduler`](../../packages/schedule/tool-scheduler/src/index.ts) 包在 `ctx.tools` 上注册 `schedule_create`、`schedule_list`、`schedule_update` 和 `schedule_delete`。创建恰好接受一个计时参数（`run_at` 或 `after_minutes`，可选叠加 `every_minutes`）以及 `current` 或 `job` 目标；更新仅限提示词替换与暂停/恢复。服务自身不注册任何工具。
+预设作用域的 [`@deepseek-ai/dsh-tool-scheduler`](../../packages/schedule/tool-scheduler/src/index.ts) 包在 `ctx.tools` 上注册 `schedule_create`、`schedule_list`、`schedule_update` 和 `schedule_delete`。创建时选择 `run_at` 或 `after_minutes`（可加 `every_minutes`），或使用 `local_time`（可加 `weekdays` 和 `time_zone`）。目标仍限 `current` 或 `job`；更新仅限提示词替换与暂停/恢复。服务自身不注册任何工具。
 
 ## 管理面
 
@@ -92,6 +93,12 @@ Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnp
 Durable scheduled prompts over the central scheduler store. One instance owns the timer, per-record dispatch chains, and cold-session recycling.
 
 ```ts cordis-catalog
+/**
+ * Read the Host operating system's current time zone for new schedules.
+ * @returns The zone identifier to pin when saving a local time.
+ */
+@Remote({ exportName: 'systemTimeZone', requiredCapability: 'harniverse.observe' }) systemTimeZone(): string
+
 /**
  * All records ordered by next due moment.
  * @returns every stored record, earliest due first.
@@ -239,5 +246,5 @@ Emitted after one schedule or run record was durably written: creation, an owner
 'scheduler/change'(): void
 ```
 
-Source: [`packages/schedule/scheduler/src/types.ts:137`](../../packages/schedule/scheduler/src/types.ts)
+Source: [`packages/schedule/scheduler/src/types.ts:138`](../../packages/schedule/scheduler/src/types.ts)
 <!-- END GENERATED cordis-surface -->

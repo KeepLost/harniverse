@@ -73,6 +73,7 @@ async function bench(): Promise<{
       runs: async () => ({ ok: true, value: [] }),
       delete: async () => ({ ok: true, value: false }),
       listAll: async () => ({ ok: true, value: [] }),
+      systemTimeZone: async () => ({ ok: true, value: 'UTC' }),
       updateAny: async () => ({ ok: true, value: undefined }),
       deleteAny: async () => ({ ok: true, value: false }),
       runsOf: async () => ({ ok: true, value: [] }),
@@ -171,6 +172,7 @@ describe('ui-scheduler browser half', () => {
     expect((registration!.options['label'] as () => string)()).toBe(zh['view.nav'])
     const inject = registration!.options['inject'] as () => {
       listAll: () => Promise<unknown>
+      systemTimeZone: () => Promise<unknown>
       runsOf: (id: string) => Promise<unknown>
       create: (sessionId: string, input: unknown) => Promise<unknown>
       update: (id: string, patch: unknown) => Promise<unknown>
@@ -188,6 +190,7 @@ describe('ui-scheduler browser half', () => {
     }
     const verbs = inject()
     await expect(verbs.listAll()).resolves.toEqual({ ok: true, value: [] })
+    await expect(verbs.systemTimeZone()).resolves.toEqual({ ok: true, value: 'UTC' })
     await expect(verbs.runsOf('sched-9')).resolves.toEqual({ ok: true, value: [] })
     await expect(verbs.create('session-z', { prompt: 'new' })).resolves.toEqual({ ok: true, value: undefined })
     await expect(verbs.update('sched-9', { status: 'paused' })).resolves.toEqual({ ok: true, value: undefined })

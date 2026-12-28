@@ -52,6 +52,7 @@ function mount(props: Partial<ScheduleEditorDrawerProps> & { record?: ScheduleRe
   const sessionIds = props.sessionIds ?? ['session-a', 'session-b'] as SessionId[]
   render(
     <ScheduleEditorDrawer
+      systemZone={props.systemZone ?? 'UTC'}
       record={props.record}
       ownerSessionId={'ownerSessionId' in props ? props.ownerSessionId : ('session-a' as SessionId)}
       sessionIds={sessionIds}
@@ -67,6 +68,66 @@ function mount(props: Partial<ScheduleEditorDrawerProps> & { record?: ScheduleRe
 }
 
 describe('ScheduleEditorDrawer', () => {
+  it('pins the host zone by default and offers the browser and named zones explicitly', async () => {
+    const { face } = mount({ systemZone: 'Asia/Shanghai' })
+    fireEvent.change(screen.getByLabelText(zh['editor.prompt']), { target: { value: 'calendar' } })
+    const kind = screen.getByLabelText(zh['editor.rule'])
+    fireEvent.change(kind, { target: { value: 'daily' } })
+    const zone = screen.getByLabelText(zh['editor.zone']) as HTMLSelectElement
+    expect(zone.value).toBe('system')
+    expect(zone.selectedOptions[0]?.text).toContain('Asia/Shanghai')
+    fireEvent.change(zone, { target: { value: 'browser' } })
+    expect(zone.selectedOptions[0]?.text).toContain(Intl.DateTimeFormat().resolvedOptions().timeZone)
+    fireEvent.change(zone, { target: { value: 'UTC' } })
+    fireEvent.change(zone, { target: { value: 'system' } })
+    fireEvent.change(kind, { target: { value: 'weekly' } })
+    for (const label of [zh['editor.weekend'], '周六', '周日']) fireEvent.click(screen.getByRole('button', { name: label }))
+    const save = screen.getByRole('button', { name: zh['editor.save'] })
+    expect(save.hasAttribute('disabled')).toBe(true)
+    for (const label of [zh['editor.workweek'], '周日', '周二']) fireEvent.click(screen.getByRole('button', { name: label }))
+    fireEvent.click(save)
+    await waitFor(() => {
+      expect(face.create).toHaveBeenCalledWith('session-a', expect.objectContaining({
+        rule: { kind: 'weekly', time: '09:00', weekdays: [1, 3, 4, 5, 7], timeZone: 'Asia/Shanghai' },
+      }))
+    })
+  })
+
+  it('edits a weekly rule to daily in a named zone', async () => {
+    const { face } = mount({ record: record({ rule: { kind: 'weekly', time: '17:15', weekdays: [2, 6], timeZone: 'America/New_York' } }) })
+    expect(screen.getByDisplayValue('America/New_York')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText(zh['editor.rule']), { target: { value: 'daily' } })
+    fireEvent.change(screen.getByLabelText(zh['editor.zone']), { target: { value: 'Asia/Shanghai' } })
+    fireEvent.click(screen.getByRole('button', { name: zh['editor.save'] }))
+    await waitFor(() => {
+      expect(face.update).toHaveBeenCalledWith('sched-1', {
+        rule: { kind: 'weekly', time: '17:15', weekdays: [1, 2, 3, 4, 5, 6, 7], timeZone: 'Asia/Shanghai' },
+      })
+    })
+  })
+  it('retains the saved zone and daily selection when reopening all seven days', () => {
+    mount({ record: record({ rule: { kind: 'weekly', time: '17:15', weekdays: [1, 2, 3, 4, 5, 6, 7], timeZone: 'UTC' } }) })
+    expect(screen.getByDisplayValue(zh['kind.daily'])).toBeTruthy()
+    const kind = screen.getByLabelText(zh['editor.rule'])
+    fireEvent.change(kind, { target: { value: 'every' } })
+    fireEvent.change(kind, { target: { value: 'daily' } })
+    expect(screen.getByDisplayValue('17:15')).toBeTruthy()
+  })
+  it('preserves the exact instant when only the instruction changes', async () => {
+    const { face } = mount({ systemZone: 'Asia/Shanghai', record: record({ rule: { kind: 'at', at: '2099-01-02T03:04:45.123Z' } }) })
+    expect(screen.getByDisplayValue('2099-01-02T11:04')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText(zh['editor.prompt']), { target: { value: 'only prompt' } })
+    fireEvent.click(screen.getByRole('button', { name: zh['editor.save'] }))
+    await waitFor(() => { expect(face.update).toHaveBeenCalledWith('sched-1', { prompt: 'only prompt' }) })
+  })
+  it('blocks fixed intervals outside five minutes to thirty days', () => {
+    mount({ record: record() })
+    const save = screen.getByRole('button', { name: zh['editor.save'] })
+    for (const value of ['1', '43201', '5.5']) {
+      fireEvent.change(screen.getByLabelText(zh['editor.every']), { target: { value } })
+      expect(save.hasAttribute('disabled')).toBe(true)
+    }
+  })
   it('creates with a named-session target selected from the session list', async () => {
     const { face, onClose } = mount()
     fireEvent.change(screen.getByLabelText(zh['editor.prompt']), { target: { value: '周报' } })

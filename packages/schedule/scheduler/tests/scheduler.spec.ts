@@ -209,6 +209,46 @@ afterEach(async () => {
 })
 
 describe('scheduler storage and ownership', () => {
+  it('segments a thirty-day delay without early wake loops or early delivery', async () => {
+    const { test, cleanup } = await harness()
+    vi.useFakeTimers()
+    try {
+      const script = liveScript(test, 'long-wait')
+      const start = Date.now()
+      const delayMs = 30 * 86_400_000
+      await test.service.create({ prompt: 'later', rule: { kind: 'after', delayMs }, target: { kind: 'current' },
+        contextMode: 'continue', createdBy: { kind: 'user', sessionId: script.session.id } })
+      await vi.advanceTimersToNextTimerAsync()
+      expect(Date.now() - start).toBe(2_147_483_647)
+      expect(script.followups).toHaveLength(0)
+      await vi.advanceTimersToNextTimerAsync()
+      expect(Date.now() - start).toBe(delayMs)
+      await waitForDelivery(() => { expect(script.followups).toHaveLength(1) })
+    } finally {
+      await cleanup()
+    }
+  })
+  it('delivers a weekly occurrence, reports its zone, and advances after a failed delivery', async () => {
+    const { test, cleanup } = await harness()
+    vi.useFakeTimers({ now: Date.parse('2027-01-04T00:59:59Z') })
+    try {
+      const script = liveScript(test, 'weekly-owner')
+      const record = await test.service.create({ prompt: 'digest', target: { kind: 'current' }, contextMode: 'continue',
+        rule: { kind: 'weekly', weekdays: [1, 3], time: '09:00', timeZone: 'Asia/Shanghai' },
+        createdBy: { kind: 'user', sessionId: script.session.id } })
+      await vi.advanceTimersByTimeAsync(1000)
+      await waitForDelivery(() => { expect(test.service.listRuns(record.id)[0]?.status).toBe('succeeded') })
+      expect((script.followups[0]?.content[0] as { text: string }).text).toContain('ISO weekdays 1,3 at 09:00 Asia/Shanghai')
+      expect(test.service.list()[0]?.nextDue).toBe(Date.parse('2027-01-06T01:00Z'))
+      script.runMaintenanceError = new Error('busy')
+      await vi.advanceTimersByTimeAsync(2 * 86_400_000)
+      await waitForDelivery(() => { expect(test.service.listRuns(record.id)[0]?.status).toBe('failed') })
+      expect(test.service.list()[0]?.nextDue).toBe(Date.parse('2027-01-11T01:00Z'))
+    } finally {
+      await cleanup()
+    }
+  })
+
   it('registers no runtime context on boot', async () => {
     // The delivery envelope owns schedule facts; lifecycle writes must not
     // perturb the runtime-context snapshot.

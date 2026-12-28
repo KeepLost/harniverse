@@ -153,18 +153,23 @@ describe('scheduler real Loader composition', () => {
       expect(after?.status).toBe('done')
     }, { timeout: 5_000 })
 
+    const recurring = await context.scheduler.create({
+      prompt: 'calendar', rule: { kind: 'weekly', weekdays: [1, 3], time: '09:00', timeZone: 'Asia/Shanghai' },
+      target: { kind: 'current' }, contextMode: 'continue', createdBy: record.createdBy,
+    })
     await context.fiber.dispose()
     contexts = contexts.filter(item => item !== context)
 
     const reborn: StubState = { session: undefined as never, followups: [], resets: 0 }
     const second = await boot(reborn)
     const persisted = second.scheduler.list()
-    expect(persisted).toHaveLength(1)
-    expect(persisted[0]).toMatchObject({
+    expect(persisted).toHaveLength(2)
+    expect(persisted[0]).toEqual(recurring)
+    expect(persisted[1]).toMatchObject({
       id: record.id,
       status: 'done',
       prompt: 'run the nightly checklist',
     })
-    expect(persisted[0]?.lastRunAt).toBeTypeOf('number')
+    expect(persisted[1]?.lastRunAt).toBeTypeOf('number')
   })
 })

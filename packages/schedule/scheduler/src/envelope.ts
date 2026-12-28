@@ -25,6 +25,8 @@ function describeRule(rule: SchedulerRule): string {
       return `once, at ${rule.at}`
     case 'every':
       return `every ${String(rule.intervalMs)}ms from ${rule.anchor}`
+    case 'weekly':
+      return `ISO weekdays ${rule.weekdays.join(',')} at ${rule.time} ${rule.timeZone}`
   }
 }
 

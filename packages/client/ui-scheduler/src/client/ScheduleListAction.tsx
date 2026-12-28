@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 're
 import type { ScheduleRecord } from '@deepseek-ai/dsh-scheduler/client'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { IconChevronDownOutline14, StateDot, type StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
-import { NS } from './locales.ts'
+import { formatDue, NS } from './locales.ts'
 import css from './ScheduleListAction.module.css'
 
 /** Status patch this face can apply through the scheduler Remote. */
@@ -46,12 +46,6 @@ function dotState(status: ScheduleRecord['status']): StateDotState {
     case 'paused': return 'warning'
     default: return 'done'
   }
-}
-
-/** Next-due caption; a finished schedule has none even when its stored due moment was kept. */
-function dueLabel(record: ScheduleRecord, t: TranslateNS<typeof NS>): string {
-  if (record.status === 'done' || record.nextDue === undefined) return t('due.none')
-  return new Date(record.nextDue).toLocaleString()
 }
 
 /**
@@ -160,6 +154,7 @@ export function ScheduleListAction({ onRefresh, onUpdate, onRemove, useScheduleT
               const paused = row.status === 'paused'
               const settled = row.status !== 'active' && row.status !== 'paused'
               const busy = busyId === row.id
+              const due = formatDue(row, t, t('due.none'))
               return (
                 <li
                   key={row.id}
@@ -168,7 +163,7 @@ export function ScheduleListAction({ onRefresh, onUpdate, onRemove, useScheduleT
                 >
                   <StateDot state={dotState(row.status)} className={css.rowDot} />
                   <span className={css.label} title={row.prompt}>{row.prompt}</span>
-                  <span className={css.due} title={dueLabel(row, t)}>{dueLabel(row, t)}</span>
+                  <span className={css.due} title={due}>{due}</span>
                   {settled
                     ? null
                     : (

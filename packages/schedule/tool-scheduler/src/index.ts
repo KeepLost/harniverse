@@ -22,10 +22,13 @@ export const inject = ['scheduler', 'tools']
 export function apply(ctx: Context): void {
   ctx.tools.register(defineTool({
     name: 'schedule_create',
-    description: 'Schedule one prompt to run later in this session or in a dedicated job session, optionally on a repeating interval and optionally with a fresh context each run. Exactly one timing parameter (run_at or after_minutes) is required; add every_minutes to repeat.',
+    description: 'Schedule a prompt in this session or a dedicated job session. Choose run_at or after_minutes (optionally repeat with every_minutes), or local_time for daily or selected weekdays.',
     parameters: {
       prompt: { type: 'string', required: true, description: 'Prompt to deliver at the scheduled time.' },
-      run_at: { type: 'string', description: 'RFC 3339 datetime (or naive local datetime) of the first run.' },
+      run_at: { type: 'string', description: 'First run as RFC 3339 with offset, or local datetime in the host system time zone.' },
+      local_time: { type: 'string', description: 'Daily local clock time HH:mm. Use weekdays to select specific days.' },
+      weekdays: { type: 'array', items: { type: 'integer' }, description: 'With local_time only: unique ISO weekdays, Monday 1 through Sunday 7. Omit for every day.' },
+      time_zone: { type: 'string', description: 'With local_time only: IANA time zone, e.g. Asia/Shanghai. Defaults to the host system zone at creation.' },
       after_minutes: { type: 'number', description: 'Delay before the first run, in minutes.' },
       every_minutes: { type: 'number', description: 'Repeat interval in minutes (minimum 5), anchored at the first run.' },
       target: { type: 'string', enum: ['current', 'job'], description: 'Deliver into this session (current, the default) or a dedicated job session (job).' },
@@ -39,33 +42,37 @@ export function apply(ctx: Context): void {
           scheduleId: { type: 'string', required: true },
           nextDue: { type: 'string', required: true },
           target: { type: 'string', required: true },
+          timeZone: { type: 'string' },
         },
       },
       render: (args, value) => [{
         type: 'text',
-        text: `Scheduled task ${value.scheduleId} created; the first run is at ${value.nextDue} in the ${value.target} session${args.every_minutes === undefined ? '' : `, repeating every ${String(args.every_minutes)} minutes`}.`,
+        text: `Scheduled task ${value.scheduleId} created; the first run is at ${value.nextDue} in the ${value.target} session${args.every_minutes === undefined ? '' : `, repeating every ${String(args.every_minutes)} minutes`}.${value.timeZone === undefined ? '' : ` Calendar time zone: ${value.timeZone}.`}`,
       }],
     },
     async execute(args, exec) {
       if (exec.agent === undefined) throw new Error('schedule_create requires a calling agent')
-      const now = Date.now()
-      const anchorMs = args.run_at !== undefined
-        ? Date.parse(args.run_at)
-        : args.after_minutes !== undefined
-          ? now + args.after_minutes * 60_000
-          : undefined
-      if (args.run_at !== undefined && args.after_minutes !== undefined) {
-        throw new ScheduleRuleError('pass exactly one of run_at or after_minutes')
+      let rule: SchedulerRule
+      if (args.local_time !== undefined) {
+        if (args.run_at !== undefined || args.after_minutes !== undefined || args.every_minutes !== undefined) {
+          throw new ScheduleRuleError('local_time cannot be combined with instant or interval parameters')
+        }
+        rule = { kind: 'weekly', time: args.local_time, weekdays: args.weekdays ?? [1, 2, 3, 4, 5, 6, 7], timeZone: args.time_zone ?? ctx.scheduler.systemTimeZone() }
+      } else {
+        if (args.weekdays !== undefined || args.time_zone !== undefined) throw new ScheduleRuleError('weekdays and time_zone require local_time')
+        if (args.run_at !== undefined && args.after_minutes !== undefined) {
+          throw new ScheduleRuleError('pass exactly one of run_at or after_minutes')
+        }
+        const now = Date.now()
+        const anchorMs = args.run_at !== undefined ? Date.parse(args.run_at)
+          : args.after_minutes !== undefined ? now + args.after_minutes * 60_000 : undefined
+        if (anchorMs === undefined || !Number.isFinite(anchorMs)) {
+          throw new ScheduleRuleError('one valid timing parameter (run_at, after_minutes or local_time) is required')
+        }
+        const anchor = new Date(anchorMs).toISOString()
+        rule = args.every_minutes !== undefined ? { kind: 'every', intervalMs: args.every_minutes * 60_000, anchor }
+          : args.run_at !== undefined ? { kind: 'at', at: anchor } : { kind: 'after', delayMs: anchorMs - now }
       }
-      if (anchorMs === undefined || !Number.isFinite(anchorMs)) {
-        throw new ScheduleRuleError('one valid timing parameter (run_at or after_minutes) is required')
-      }
-      const anchorIso = new Date(anchorMs).toISOString()
-      const rule: SchedulerRule = args.every_minutes === undefined
-        ? args.run_at !== undefined
-          ? { kind: 'at', at: anchorIso }
-          : { kind: 'after', delayMs: anchorMs - now }
-        : { kind: 'every', intervalMs: args.every_minutes * 60_000, anchor: anchorIso }
       const target = args.target === 'job' ? { kind: 'job' as const } : { kind: 'current' as const }
       const record = await ctx.scheduler.create({
         prompt: args.prompt,
@@ -79,6 +86,7 @@ export function apply(ctx: Context): void {
         // v8 ignore next 1 -- create always stores the first due moment
         nextDue: new Date(record.nextDue ?? record.createdAt).toISOString(),
         target: target.kind,
+        ...(rule.kind === 'weekly' ? { timeZone: rule.timeZone } : {}),
       }
     },
   }))

@@ -212,6 +212,7 @@
 }
 
 .drawerBody {
+  grid-template-columns: minmax(0, 1fr);
   flex: 1;
   display: grid;
   align-content: start;
@@ -220,6 +221,40 @@
   padding: 16px 20px;
   --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
   --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+}
+
+.weekdays {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+
+.weekdays div {
+  display: flex;
+  gap: 4px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+
+.weekdays button {
+  flex: 1;
+  min-height: 32px;
+  padding: 4px;
+  white-space: nowrap;
+  font: inherit;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.weekdays button[aria-pressed='true'] {
+  background: var(--dsw-alias-label-primary);
+  color: var(--dsw-alias-bg-base);
 }
 
 .field {

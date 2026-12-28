@@ -6,10 +6,12 @@
 import { z } from 'zod'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import type { ScheduleRecord, ScheduleRun } from './types.ts'
+import { timeZoneSchema, weeklySchema } from './time.ts'
 
 const scheduleRuleSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('after'), delayMs: z.number().int().positive() }),
-  z.object({ kind: z.literal('at'), at: z.string().min(1) }),
+  z.object({ kind: z.literal('at'), at: z.string().min(1), timeZone: timeZoneSchema.optional() }),
+  weeklySchema,
   z.object({
     kind: z.literal('every'),
     intervalMs: z.number().int().positive(),

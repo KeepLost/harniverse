@@ -163,7 +163,8 @@ describe('ScheduleListAction', () => {
   it('counts paused rows under the paused label', async () => {
     const face: Face = { rows: [record({ status: 'paused' })] }
     render(<ScheduleListAction {...props(face)} />)
-    await screen.findByRole('button', { name: zh['count.paused.one'].replace('{count}', '1') })
+    fireEvent.click(await screen.findByRole('button', { name: zh['count.paused.one'].replace('{count}', '1') }))
+    expect(screen.getByText(zh['due.paused'])).toBeTruthy()
   })
 
   it('pause and delete go through the verbs and refresh afterwards', async () => {

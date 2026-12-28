@@ -66,6 +66,7 @@ interface Refusal {
 function verbs(rows: readonly ScheduleRecord[], runs: readonly ScheduleRun[] = []) {
   const table = new Map(rows.map(row => [row.id, { ...row }]))
   return {
+    systemTimeZone: vi.fn(async () => ({ ok: true as const, value: 'UTC' })),
     listAll: vi.fn(async (): Promise<Listing | Refusal> => (
       { ok: true as const, value: [...table.values()] }
     )),
@@ -140,6 +141,25 @@ function mount(face: ReturnType<typeof verbs>, sessions = sessionsState(), tick 
 }
 
 describe('ScheduleTab', () => {
+  it('reports a failed zone read without substituting the browser zone', async () => {
+    const face = verbs([])
+    face.systemTimeZone.mockResolvedValueOnce({ ok: false, error: { message: 'not available' } } as never)
+    mount(face)
+    fireEvent.click(await screen.findByRole('button', { name: zh['view.create'] }))
+    expect((await screen.findByRole('alert')).textContent).toBe(zh['editor.zoneError'])
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('summarizes daily and selected weekdays with their zones and hides paused due dates', async () => {
+    const rule = { kind: 'weekly', time: '09:00', timeZone: 'Asia/Shanghai', weekdays: [1, 3] } as const
+    mount(verbs([record({ rule, status: 'paused' }), record({ id: 'daily', rule: { ...rule, weekdays: [1, 2, 3, 4, 5, 6, 7] } }),
+      record({ id: 'once', rule: { kind: 'at', at: '2027-01-02T00:00Z', timeZone: 'UTC' } })]))
+    expect(await screen.findByText('周一 周三 09:00 · Asia/Shanghai')).toBeTruthy()
+    expect(screen.getByText('每日 09:00 · Asia/Shanghai')).toBeTruthy()
+    expect(screen.getAllByText(/ · UTC$/)).toHaveLength(2)
+    expect(screen.getByText(`${new Date(2).toLocaleString(undefined, { timeZone: 'Asia/Shanghai' })} · Asia/Shanghai`)).toBeTruthy()
+    expect(screen.getByText(zh['due.paused'])).toBeTruthy()
+  })
   it('renders the global table with id, target, rule, and the latest run destination', async () => {
     const rows = [record(), record({
       id: 'sched-2',

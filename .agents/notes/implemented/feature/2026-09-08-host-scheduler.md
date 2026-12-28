@@ -36,7 +36,7 @@ The rule grammar is the official `at`/`after`/`every` (five-minute floor, first-
 
 - **Rewriting the official package in place** — rejected: B3 keeps inherited in-tree code untouched; the redesign is a downstream capability with its own ledger entry.
 - **Per-run fresh sessions** — rejected: session-list and search noise; a stable job session with reset boundaries keeps continuity and searchability.
-- **Cron expressions and DST calendar anchors** — deferred: the anchored-interval vocabulary covers the current owner request; calendar semantics deserve their own pass.
+- **Cron expressions and DST calendar anchors** — originally deferred for a separate decision. [Local calendar schedules](2026-12-28-scheduler-calendar.md) add weekday selection with DST handling; Cron remains deferred.
 - **Queueing dispatch state in memory** — rejected: durability requires the store to be the only authority; timers and chains are disposable projections.
 
 ## Consequences
