@@ -754,7 +754,8 @@ export class SchedulerService extends TypertRemoteService {
           if (turn === undefined) throw new Error('scheduled message did not enter a step')
           return { slot, turn }
         } catch (error) {
-          if (claim.entered || attempt >= 3 || !/already has active work|busy/i.test(String(error))) throw error
+          if (claim.entered || attempt >= 3) throw error
+          if (agent.status !== 'running' && !/already has active work|busy/i.test(String(error))) throw error
           await Promise.race([agent.whenIdle(), shutdown.promise])
           if (this.closed) throw error
         }

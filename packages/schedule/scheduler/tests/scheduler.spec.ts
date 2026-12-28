@@ -1392,6 +1392,23 @@ describe('scheduler cold-path and edge failures', () => {
     }
   })
 
+  it('does not retry a closed agent that cannot accept a maintenance claim', async () => {
+    const { test, cleanup } = await harness()
+    vi.useFakeTimers()
+    try {
+      const script = liveScript(test, 'closing')
+      script.runMaintenanceError = new Error('Agent is closing')
+      const record = await test.service.createOwned(script.session.id, {
+        prompt: 'check', target: { kind: 'current' }, contextMode: 'continue', rule: { kind: 'after', delayMs: 1 },
+      })
+      await vi.advanceTimersByTimeAsync(1)
+      await waitForDelivery(() => { expect(test.service.listRuns(record.id)[0]?.error).toBe('Agent is closing') })
+      expect(script.claims).toBe(1)
+    } finally {
+      await cleanup()
+    }
+  })
+
   it('skips advancing a record deleted while its dispatch was in flight', async () => {
     const { test, cleanup } = await harness()
     vi.useFakeTimers()
