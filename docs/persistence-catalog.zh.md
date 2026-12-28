@@ -856,7 +856,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 'schedule/dispatch': ScheduleDispatchEventData
 ```
 
-来源：[`packages/schedule/scheduler/src/index.ts:44`](../packages/schedule/scheduler/src/index.ts)
+来源：[`packages/schedule/scheduler/src/index.ts:46`](../packages/schedule/scheduler/src/index.ts)
 
 ### `session/*`
 
