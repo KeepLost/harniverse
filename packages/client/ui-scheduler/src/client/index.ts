@@ -88,6 +88,7 @@ export function apply(ctx: ClientContext): void {
     locale: NS,
     label: () => t('view.nav'),
     inject: (): ScheduleTabFace => ({
+      systemTimeZone: () => ctx.remote.scheduler.systemTimeZone(),
       listAll: () => ctx.remote.scheduler.listAll(),
       runsOf: id => ctx.remote.scheduler.runsOf(id),
       create: (sessionId, input) => ctx.remote.scheduler.create(sessionId, input),

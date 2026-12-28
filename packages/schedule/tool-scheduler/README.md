@@ -8,7 +8,7 @@ Preset-selected model-facing scheduler tools: `schedule_create`, `schedule_list`
 
 | Tool | Contract |
 |---|---|
-| `schedule_create` | Exactly one timing parameter (`run_at` or `after_minutes`), optional `every_minutes` (minimum 5), optional `target` (`current`/`job`) and `context` (`continue`/`fresh`). Creates through `ctx.scheduler.create` attributed to the calling agent. |
+| `schedule_create` | Use `run_at` or `after_minutes` with optional `every_minutes` (minimum 5), or `local_time` with optional `weekdays` and `time_zone`. Optional `target` (`current`/`job`) and `context` (`continue`/`fresh`). Creates through `ctx.scheduler.create` attributed to the calling agent. |
 | `schedule_list` | The schedules owned by the calling session, earliest first. |
 | `schedule_update` | Edits the prompt and/or pauses/resumes one schedule owned by the calling session; at least one field is required. A pause reports no next run; a resume reports the first future run. |
 | `schedule_delete` | Cancels one schedule owned by the calling session. |
@@ -27,7 +27,7 @@ Preset-selected model-facing scheduler tools: `schedule_create`, `schedule_list`
 
 #### What the model sees
 
-`schedule_create` takes `prompt` plus exactly one timing parameter (`run_at` or `after_minutes`), an optional `every_minutes` recurrence, and optional `target` (`current`/`job`) and `context` (`continue`/`fresh`). `schedule_list` shows the calling session's schedules earliest first; `schedule_update` replaces the prompt and/or pauses or resumes one by id; `schedule_delete` cancels one by id. Output text states the created id, first due moment, target session, and recurrence.
+`schedule_create` accepts a `prompt` with `local_time: "09:00"` for daily delivery. Add `weekdays: [1, 3, 5]` for Monday, Wednesday and Friday. `time_zone` defaults to the Host system zone at creation; the response reports the selected zone and first UTC instant. `schedule_list` shows the caller's schedules earliest first; `schedule_update` replaces the prompt and/or pauses or resumes one by id; `schedule_delete` cancels one by id.
 
 #### Token effect
 

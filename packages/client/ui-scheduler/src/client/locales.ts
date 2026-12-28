@@ -1,7 +1,27 @@
 /** `schedule` namespace dictionaries. */
+import type { ScheduleRecord } from '@deepseek-ai/dsh-scheduler/client'
+import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 
 /** Dictionary namespace owned by this plugin. */
 export const NS = 'schedule'
+
+/**
+ * Display the same pinned wall clock in the table and the session header.
+ * @param record - Stored schedule with its next due instant.
+ * @param t - Schedule dictionary translator.
+ * @param empty - The caller's label for a finished or unscheduled task.
+ * @returns The local due time or a lifecycle label.
+ */
+export function formatDue(record: ScheduleRecord, t: TranslateNS<typeof NS>, empty: string): string {
+  if (record.status === 'paused') return t('due.paused')
+  if (record.status === 'done' || record.nextDue === undefined) return empty
+  const { rule } = record
+  const date = new Date(record.nextDue)
+  if (rule.kind === 'weekly' || (rule.kind === 'at' && rule.timeZone !== undefined)) {
+    return `${date.toLocaleString(undefined, { timeZone: rule.timeZone })} · ${rule.timeZone}`
+  }
+  return date.toLocaleString()
+}
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
@@ -14,6 +34,20 @@ export const zh = {
   'list.aria': '定时任务',
   'row.aria': '定时任务 {prompt}',
   'due.none': '已结束',
+  'due.paused': '恢复时重算',
+  'kind.daily': '每日',
+  'kind.weekly': '每周',
+  'editor.days': '执行日（可多选）',
+  'editor.workweek': '周一至周五',
+  'editor.weekend': '周末',
+  'editor.zone': '时区',
+  'editor.system': '宿主系统时区 · {zone}',
+  'editor.browser': '浏览器时区 · {zone}',
+  'editor.zoneError': '无法读取宿主系统时区，请重试。',
+  'editor.clock': '当地时间',
+  'editor.intervalHint': '间隔 5–43200 分钟。新建或修改间隔后立即开始。',
+  'editor.zoneHint': '保存后固定使用所选时区。夏令时跳过不存在的时刻，重复时刻只执行较早的一次。',
+  'days': '周一 周二 周三 周四 周五 周六 周日',
   'action.pause': '暂停',
   'action.resume': '恢复',
   'action.delete': '删除',
@@ -87,6 +121,20 @@ export const en: Record<ScheduleKey, string> = {
   'list.aria': 'Scheduled tasks',
   'row.aria': 'Scheduled task {prompt}',
   'due.none': 'finished',
+  'due.paused': 'Recalculated on resume',
+  'kind.daily': 'Daily',
+  'kind.weekly': 'Weekly',
+  'editor.days': 'Days (select one or more)',
+  'editor.workweek': 'Mon–Fri',
+  'editor.weekend': 'Weekend',
+  'editor.zone': 'Time zone',
+  'editor.system': 'Host system · {zone}',
+  'editor.browser': 'Browser · {zone}',
+  'editor.zoneError': 'Could not read the host system time zone. Try again.',
+  'editor.clock': 'Local time',
+  'editor.intervalHint': '5–43200 minutes. Starts immediately when created or when the interval changes.',
+  'editor.zoneHint': 'The saved zone stays fixed. Missing local times are skipped. Repeated times run once, at the earlier instant.',
+  'days': 'Mon Tue Wed Thu Fri Sat Sun',
   'action.pause': 'Pause',
   'action.resume': 'Resume',
   'action.delete': 'Delete',

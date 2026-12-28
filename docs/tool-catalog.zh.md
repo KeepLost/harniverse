@@ -30,7 +30,7 @@
 | `@deepseek-ai/dsh-tool-fs-search` | `glob`、`grep` | `ctx.tools`、`ctx.subprocess`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | glob 和 grep 是无条件可用的发现工具，通过 ctx.subprocess spawn 随包提供的 ripgrep 二进制文件（`@vscode/ripgrep`），并作为普通前台调用运行，绝不作为后台任务；无需在宿主机安装 `rg`，也不经过 shell 层。本目录使用 `sampleOverCapGlobResults: true`；部署必须显式选择该行为。结果超过上限时，会通过可选的 ctx.spillStore 后端保存完整的格式化列表；在共置部署中，如果后端公开本地路径，返回的定位信息可供后续读取／搜索。 |
 | `@deepseek-ai/dsh-tool-terminal` | `terminal_close`、`terminal_list`、`terminal_open`、`terminal_read`、`terminal_send`、`terminal_signal` | `ctx.tools`、`ctx.terminals`、`ctx.systemPrompt`、`ctx.jobs at call time for run_in_background` | `tool/call`、`tool/result` | - | 这 6 个终端工具需要选择启用，用于补充一次性 bash／文件系统工具。`terminal_send(run_in_background: true)` 会注册到 `ctx.jobs`；schema 不包含 TUI、具名按键序列、BEL、调整尺寸、自动启动和跨 agent 共享。 |
 | `@deepseek-ai/dsh-tool-goal` | `create_goal`、`get_goal`、`update_goal` | `ctx.tools`、`ctx.agents`、`ctx.goals`、`ctx.systemPrompt`、`ctx.sessionProjections`、`a calling Agent in an authorized open turn` | `tool/call`、`goal/change for mutations`、`tool/result` | - | create、edit 和 resume 要求直接来自人类的根权限；complete、blocked 和 pause 也接受确切的当前 Goal Round。blocked 的默认下限是 3 个获准的 Round。 |
-| `@deepseek-ai/dsh-tool-scheduler` | `schedule_create`、`schedule_delete`、`schedule_list`、`schedule_update` | `ctx.tools`、`ctx.scheduler`（web-app bundle）、开放回合中的调用 Agent | `tool/call`、`schedule store create or delete`、`tool/result` | - | 与 dsh-tool-goal 一样按预设选配：宿主调度服务保持在宿主平面，本行决定 agent 可见性，minimal Profile 因此保持两工具契约。create 恰好接受 run_at/after_minutes 之一，可选 every_minutes 周期（最小 5 分钟）；list、update 与 delete 按调用会话的归属过滤；update 仅编辑 prompt 与暂停/恢复状态（规则与目标改绑只在管理界面中由人类完成）。 |
+| `@deepseek-ai/dsh-tool-scheduler` | `schedule_create`、`schedule_delete`、`schedule_list`、`schedule_update` | `ctx.tools`、`ctx.scheduler`（web-app bundle）、开放回合中的调用 Agent | `tool/call`、`schedule store create or delete`、`tool/result` | - | 与 dsh-tool-goal 一样按预设选配：宿主调度服务保持在宿主平面，本行决定 agent 可见性，minimal Profile 因此保持两工具契约。create 接受 run_at 或 after_minutes，可加 every_minutes（最小 5 分钟）；也可用 local_time，可选 weekdays 和 time_zone。list、update 与 delete 按调用会话的归属过滤；update 仅编辑 prompt 与暂停/恢复状态（人工可在管理页修改规则，目标在创建时固定）。 |
 | `@deepseek-ai/dsh-governor/tool` | `resource_quota` | `ctx.tools`、`ctx.governor (web-app bundle)`、`a calling Agent` | `tool/call`、`tool/result`、`the calling session's memory quota` | - | 与 dsh-tool-scheduler 一样按 preset 装配：governor 服务留在 host 平面，由这一行决定 agent 是否可见，没有 governor 的组合里该行保持 pending。`resource_quota` 只读取或协商调用会话自己的内存配额。 |
 | `@deepseek-ai/dsh-queue/tool` | `queue_history`、`queue_publish`、`queue_subscription`、`queue_topic` | `ctx.tools`、`ctx.queue (web-app bundle)` | `tool/call`、`tool/result`、`queue topics, messages, and the calling session's subscriptions` | - | 与 dsh-tool-scheduler 一样按 preset 装配：queue 服务留在 host 平面，由这一行决定 agent 是否可见。订阅只属于调用会话。 |
 | `@deepseek-ai/dsh-tool-lsp` | `lsp` | `ctx.tools`、`ctx.lsp`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，因此其模型可见 schema 在更换提供方时保持稳定。运行时要求已注册提供方，例如 `@deepseek-ai/dsh-lsp-stdio`；如果没有提供方，查询会返回结构化 `LSP_UNAVAILABLE` 错误，而不会改变 schema。 |
@@ -1117,7 +1117,7 @@ create、edit 和 resume 要求直接来自人类的根权限；complete、block
 
 ### `schedule_create`
 
-在本会话或专属作业会话中安排一个 prompt 稍后运行，可选固定周期重复，也可选每次运行前重置上下文。必须恰好提供一个时间参数（run_at 或 after_minutes）；需要重复时加上 every_minutes。
+在本会话或专属作业会话中安排一个 prompt。选择 run_at 或 after_minutes（可加 every_minutes 重复），或用 local_time 每日或在指定星期几执行。
 
 ```json
 {
@@ -1129,7 +1129,22 @@ create、edit 和 resume 要求直接来自人类的根权限；complete、block
     },
     "run_at": {
       "type": "string",
-      "description": "RFC 3339 datetime (or naive local datetime) of the first run."
+      "description": "First run as RFC 3339 with offset, or local datetime in the host system time zone."
+    },
+    "local_time": {
+      "type": "string",
+      "description": "Daily local clock time HH:mm. Use weekdays to select specific days."
+    },
+    "weekdays": {
+      "type": "array",
+      "description": "With local_time only: unique ISO weekdays, Monday 1 through Sunday 7. Omit for every day.",
+      "items": {
+        "type": "integer"
+      }
+    },
+    "time_zone": {
+      "type": "string",
+      "description": "With local_time only: IANA time zone, e.g. Asia/Shanghai. Defaults to the host system zone at creation."
     },
     "after_minutes": {
       "type": "number",
@@ -1231,7 +1246,7 @@ Source: [`packages/schedule/tool-scheduler/src/index.ts`](../packages/schedule/t
 
 Source: [`packages/schedule/tool-scheduler/src/index.ts`](../packages/schedule/tool-scheduler/src/index.ts)
 
-与 dsh-tool-goal 一样按预设选配：宿主调度服务保持在宿主平面，本行决定 agent 可见性，minimal Profile 因此保持两工具契约。create 恰好接受 run_at/after_minutes 之一，可选 every_minutes 周期（最小 5 分钟）；list、update 与 delete 按调用会话的归属过滤；update 仅编辑 prompt 与暂停/恢复状态（规则与目标改绑只在管理界面中由人类完成）。
+与 dsh-tool-goal 一样按预设选配：宿主调度服务保持在宿主平面，本行决定 agent 可见性，minimal Profile 因此保持两工具契约。create 接受 run_at 或 after_minutes，可加 every_minutes（最小 5 分钟）；也可用 local_time，可选 weekdays 和 time_zone。list、update 与 delete 按调用会话的归属过滤；update 仅编辑 prompt 与暂停/恢复状态（人工可在管理页修改规则，目标在创建时固定）。
 
 <a id="deepseek-aidsh-governortool"></a>
 

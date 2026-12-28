@@ -8,7 +8,7 @@
 
 | 工具 | 契约 |
 |---|---|
-| `schedule_create` | 恰好一个时间参数（`run_at` 或 `after_minutes`），可选 `every_minutes`（最小 5）、`target`（`current`/`job`）与 `context`（`continue`/`fresh`）。经 `ctx.scheduler.create` 创建并归属到调用方 agent。 |
+| `schedule_create` | 使用 `run_at` 或 `after_minutes`，可加 `every_minutes`（最小 5）；或使用 `local_time`，可加 `weekdays` 和 `time_zone`。可选 `target`（`current`/`job`）与 `context`（`continue`/`fresh`）。经 `ctx.scheduler.create` 创建并归属到调用方 agent。 |
 | `schedule_list` | 调用会话拥有的调度，按到期时间升序。 |
 | `schedule_update` | 就地改写 prompt 和/或暂停、恢复调用会话拥有的一个调度；至少需要一个字段。暂停时不再报告下次运行；恢复时报告第一个未来运行。 |
 | `schedule_delete` | 取消调用会话拥有的一个调度。 |
@@ -27,7 +27,7 @@
 
 #### 模型所见
 
-`schedule_create` 接受 `prompt` 与恰好一个时间参数（`run_at` 或 `after_minutes`）、可选的 `every_minutes` 周期、可选的 `target`（`current`/`job`）与 `context`（`continue`/`fresh`）。`schedule_list` 按到期升序列出调用会话的调度；`schedule_update` 按 id 就地改写 prompt 和/或暂停、恢复；`schedule_delete` 按 id 取消一个。输出文本陈述创建的 id、首次到期时刻、目标会话与周期。
+`schedule_create` 接受 `prompt`，配合 `local_time: "09:00"` 每日投递。加上 `weekdays: [1, 3, 5]` 即每周一、三、五执行。`time_zone` 默认为创建时宿主系统的时区；响应给出所选时区和首次 UTC 时刻。`schedule_list` 按到期升序列出调用会话的调度；`schedule_update` 按 id 就地改写 prompt 和/或暂停、恢复；`schedule_delete` 按 id 取消一个。
 
 #### Token 影响
 

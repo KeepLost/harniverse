@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-宿主级持久调度器（`ctx.scheduler`）。定时 prompt 存放在唯一的中央 storage-domain 存储里；at/after/every 规则驱动 wall-clock 定时器；投递经 idle 维护相位到达热会话、经 `agents.resume` 冷唤醒冷会话，可先重置表面，并惰性创建专属作业会话。每条投递消息在逐字 prompt 外携带模型面进展信封（调度 id、规则、计划与实际触发时刻、下次运行），同样的事实以结构化字段随消息 source 传递；模型面工具位于预设作用域的 `@deepseek-ai/dsh-tool-scheduler`。[定时投递 Agent Note](../../../.agents/notes/implemented/feature/2026-09-08-host-scheduler.md) 拥有设计决策。
+宿主级持久调度器（`ctx.scheduler`）。定时 prompt 存放在唯一的中央 storage-domain 存储里。固定与日历规则驱动分段等待的墙上时钟定时器。投递经 idle 维护相位到达热会话、经 `agents.resume` 冷唤醒冷会话，可先重置表面，并惰性创建专属作业会话。每条投递消息在逐字 prompt 外携带模型面进展信封（调度 id、规则、计划与实际触发时刻、下次运行），同样的事实以结构化字段随消息 source 传递；模型面工具位于预设作用域的 `@deepseek-ai/dsh-tool-scheduler`。[定时投递 Agent Note](../../../.agents/notes/implemented/feature/2026-09-08-host-scheduler.md) 拥有设计决策。
 
 ## Remote 面
 
@@ -22,7 +22,9 @@
 
 目标沿用官方词表并加一个下游扩展：`current`（创建者会话）、`job`（惰性创建的专属会话）、`session`（由人工经管理视图显式绑定的任意命名会话——热或冷唤醒；所有权仍归创建者）。
 
-规则沿用官方词表：`after`（一次性延迟）、`at`（一次性时刻，逾期补跑一次）、`every`（锚定周期，最短五分钟，错过跳至最近槽位）。失败的一次性任务十分钟后重试并记录 `lastError`；失败的 `every` 在下一槽位继续。派发在提示词入队的时刻认领槽位：记录在派发等待空闲阶段期间被暂停、删除或重排，则不再投递；等待跨过更多 `every` 边界时，只投递最近错过的槽位。恢复已暂停的记录会排到恢复时刻之后的第一次出现：暂停期间错过的出现不补跑，时刻已过的一次性任务直接置为完成、不再运行。`fresh` 投递先经 `ctx.contextReset` 重置目标表面。每次派发追加一条 log-only 的 `schedule/dispatch` 溯源事件与一条 plugin source 为 `schedule` 的 `user/message`，随后 flush。
+`after` 延迟一次，`at` 在指定时刻执行一次，`every` 从首次运行开始按五分钟至三十天的固定间隔重复。`weekly` 选择一个或多个 ISO 星期编号（周一为 1，周日为 7），在指定时区的 `HH:mm` 执行。全选七天即每日执行。`systemTimeZone`（`harniverse.observe`）提供宿主默认时区。规则固定使用所选时区。当地时刻不存在时，重复任务跳过该次，一次性任务拒绝保存；时刻重复时只取较早一次。
+
+一次性任务逾期补跑一次，重复任务只投递最近错过的一次。一次性任务投递失败十分钟后重试并记录 `lastError`；重复任务失败后在下一次继续。派发在入队时复核状态与到期时间。恢复时跳过暂停期间错过的执行，过期的一次性任务结束。`fresh` 经 `ctx.contextReset` 重置目标。派发追加仅日志的 `schedule/dispatch` 和插件来源的 `user/message`，随后 flush。
 
 向某会话投递的活跃记录通过 `workspace/session-activity` 的 `schedule` 家族上报（记录 id 加截断的 prompt 标签），归档该会话因此会点名该计划；调度器不注册停止监听——计划保留。送达会话已归档的到期槽位按成功推进，并记录一条状态为 `skipped`、无错误的运行，取消归档后在下一个到期时刻恢复投递。
 
@@ -51,7 +53,7 @@
 
 #### 模型看到什么
 
-`schedule_create` 接受 `prompt` 与一个时间参数（`run_at` 或 `after_minutes`）、可选的 `every_minutes` 周期、可选的 `target`（`current`/`job`）与 `context`（`continue`/`fresh`）。每次投递以一条 plugin source 为 `schedule` 的 `user/message` 到达，前有 log-only 的 `schedule/dispatch` 溯源事件。
+`schedule_create` 接受 `prompt` 与 `run_at` 或 `after_minutes`（可加 `every_minutes`），或 `local_time`（可加 `weekdays` 和 `time_zone`）。`target`（`current`/`job`）与 `context`（`continue`/`fresh`）可选。每次投递以一条 plugin source 为 `schedule` 的 `user/message` 到达，前有 log-only 的 `schedule/dispatch` 溯源事件。
 
 #### Token 影响
 
@@ -63,7 +65,7 @@
 
 ## 已知限制与暂缓事项
 
-- **无 cron 表达式与 DST 锚定的日历周期** —— `every` 是锚定首次运行的固定毫秒间隔；日历锚点暂缓。
+- **日历范围** —— 星期多选不含节假日日历、Cron 和 RRULE。
 - **作业会话以组合默认运行** —— 调度器尚未为惰性创建的作业会话挂载录制的 Agent Profile。
 - **错过的运行合并为一次投递** —— 逾期的 `every` 按最近错过槽位补跑一次后继续；不提供逐槽追赶。
 - **`session` 目标在派发时校验而非创建时** —— 写错或已被删除的目标会话以带 `lastError` 的失败运行呈现，而非创建时拒绝；管理视图的选择器只提供已知会话。

@@ -1,9 +1,8 @@
 /**
  * Host-level scheduler service (`ctx.scheduler`): durable scheduled prompts
- * with central storage, at/after/every rules, hot and cold delivery into
+ * with central storage, fixed and calendar rules, hot and cold delivery into
  * ordinary sessions, optional pre-delivery context reset, and lazily created
- * job sessions. The `schedule:pending` runtime context registers with the
- * service; the model-facing tools live in `@deepseek-ai/dsh-tool-scheduler`.
+ * job sessions. Model-facing tools live in `@deepseek-ai/dsh-tool-scheduler`.
  * Session-scoped Remote methods (list/create/update/remove) expose the same
  * store to the browser UI through the Typert Gateway, beside the
  * capability-gated global surface (listAll/runsOf/updateAny/deleteAny) the
@@ -12,6 +11,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { installModelSelection, type Agent, type ModelSelectionRef } from '@deepseek-ai/dsh-agent'
@@ -164,6 +164,15 @@ export class SchedulerService extends TypertRemoteService {
   /** Current epoch milliseconds; one seam for tests. */
   protected now(): number {
     return Date.now()
+  }
+
+  /**
+   * Read the Host operating system's current time zone for new schedules.
+   * @returns The zone identifier to pin when saving a local time.
+   */
+  @Remote({ exportName: 'systemTimeZone', requiredCapability: 'harniverse.observe' })
+  systemTimeZone(): string {
+    return new Intl.DateTimeFormat().resolvedOptions().timeZone
   }
 
   /**
@@ -458,7 +467,7 @@ export class SchedulerService extends TypertRemoteService {
       .filter((value): value is number => value !== undefined)
       .reduce<number | undefined>((a, b) => a === undefined || b < a ? b : a, undefined)
     if (due === undefined) return
-    const delay = Math.max(due - this.now(), 0)
+    const delay = Math.min(MAX_TIMER_DELAY_MS, Math.max(due - this.now(), 0))
     this.timer = setTimeout(() => {
       this.timer = undefined
       void this.fire()
@@ -604,11 +613,9 @@ export class SchedulerService extends TypertRemoteService {
     const current = this.records().find(stored => stored.id === record.id)
     /* v8 ignore next 1 -- a record deleted mid-dispatch settles through its remover's write */
     if (current === undefined) return
-    const nextDue = outcome.lastError === undefined
-      ? subsequentDue(current.rule, outcome.lastDue)
-      : current.rule.kind === 'every'
-        ? subsequentDue(current.rule, outcome.lastDue)
-        : this.now() + RETRY_DELAY_MS
+    const nextDue = outcome.lastError !== undefined && (current.rule.kind === 'after' || current.rule.kind === 'at')
+      ? this.now() + RETRY_DELAY_MS
+      : subsequentDue(current.rule, outcome.lastDue)
     const status: ScheduleRecord['status'] = nextDue === undefined && outcome.lastError === undefined
       ? 'done'
       : current.status

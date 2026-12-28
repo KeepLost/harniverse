@@ -4,6 +4,8 @@ English | [中文](README.zh.md)
 
 Scheduled-task management surfaces: the dashboard 定时任务 tab (`dashboard.center.tab`) covering every stored schedule — table with id, prompt, bound session, rule, due moments, status, and the latest delivery's destination session — plus a create/edit drawer (prompt, bound session including any named session, rule, start/interval, context mode, status, run history), and the per-session header list (`conversation.session.header.actions`) with pause/resume/delete verbs. The tab rides the host-authority Remote surface (`listAll`/`runsOf`/`create`/`updateAny`/`deleteAny`); the header entry stays session-owned. Both surfaces re-read on every `scheduler/change` the Host forwards and on a finished reconnect, so a schedule stored, edited, dispatched, or removed elsewhere shows up without a reload.
 
+For a single date, daily time or selected weekdays, the editor defaults to the Host operating system's time zone. Choose the browser zone explicitly or pick a named zone. The saved choice stays fixed. Weekly shortcuts select Monday through Friday or the weekend, without holiday adjustments. Paused rows show that the next run is recalculated on resume. Editing only the prompt keeps the stored instant intact.
+
 ## Composition
 
 | Aspect | Behavior |
@@ -29,4 +31,4 @@ None; the package never assembles or sends provider requests.
 ## Known Limitations and Deferred Work
 
 - The edit drawer cannot rebind the target session or context mode (the scheduler update contract has no such fields); creating a new schedule is the workaround.
-- The drawer expresses `every` rules in whole minutes; sub-minute intervals are reachable only through the model tools.
+- The drawer accepts whole minutes for `every` (5–43,200). Creating or changing an interval starts it immediately.

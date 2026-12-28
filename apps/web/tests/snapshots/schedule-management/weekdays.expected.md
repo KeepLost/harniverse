@@ -1,0 +1,11 @@
+- group "执行日（可多选）":
+  - text: 执行日（可多选）
+  - button "周一" [pressed]
+  - button "周二"
+  - button "周三"
+  - button "周四"
+  - button "周五"
+  - button "周六" [pressed]
+  - button "周日" [pressed]
+  - button "周一至周五"
+  - button "周末"

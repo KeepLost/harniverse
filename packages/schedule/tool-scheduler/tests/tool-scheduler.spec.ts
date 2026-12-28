@@ -92,6 +92,30 @@ afterEach(() => {
 })
 
 describe('tool-scheduler unit composition', () => {
+  it('creates daily and weekly tasks without mixing calendar and interval selectors', async () => {
+    const { test, cleanup } = await harness()
+    try {
+      const exec = { agent: agentOf(test.ctx.sessions.create(SessionId('calendar-owner'))) }
+      const create = test.definitions.schedule_create
+      const daily = { prompt: 'digest', local_time: '09:00' }
+      const result = await create.execute(daily, exec)
+      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+      expect(renderOf(create)(daily, result)[0]?.text).toContain(`Calendar time zone: ${zone}`)
+      expect(test.ctx.scheduler.list()[0]?.rule).toEqual({ kind: 'weekly', time: '09:00', timeZone: zone, weekdays: [1, 2, 3, 4, 5, 6, 7] })
+      const selected = { ...daily, weekdays: [5, 1], time_zone: 'Asia/Shanghai' }
+      await create.execute(selected, exec)
+      expect(test.ctx.scheduler.list().map(row => row.rule)).toContainEqual({ kind: 'weekly', time: '09:00', timeZone: 'Asia/Shanghai', weekdays: [1, 5] })
+      for (const patch of [{ run_at: '2030-01-01T00:00Z' }, { after_minutes: 1 }, { every_minutes: 10 }, { weekdays: [] }, { time_zone: 'Mars/Base' }]) {
+        await expect(create.execute({ ...daily, ...patch }, exec)).rejects.toThrow()
+      }
+      for (const patch of [{ weekdays: [1] }, { time_zone: 'UTC' }]) {
+        await expect(create.execute({ ...patch, prompt: 'bad', after_minutes: 1 }, exec)).rejects.toThrow('require local_time')
+      }
+      expect(test.ctx.scheduler.list()).toHaveLength(2)
+    } finally {
+      await cleanup()
+    }
+  })
   it('declares schedule_list concurrency-safe; the mutating tools stay exclusive', async () => {
     const { test, cleanup } = await harness()
     try {

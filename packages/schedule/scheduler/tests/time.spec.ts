@@ -22,6 +22,15 @@ describe('parseInstant', () => {
 })
 
 describe('validateRule', () => {
+  it('resolves one-shot wall times on the Host and keeps normalized UTC instants stable', () => {
+    const at = { kind: 'at', timeZone: 'America/New_York', at: '2026-11-01T01:30' } as const
+    const accepted = validateRule(at, CREATED)
+    expect(accepted.rule).toEqual({ ...at, at: '2026-11-01T05:30:00.000Z' })
+    expect(validateRule(accepted.rule, CREATED)).toEqual(accepted)
+    expect(() => validateRule({ ...at, at: '2026-03-08T02:30' }, CREATED)).toThrow('does not exist')
+    expect(() => validateRule({ ...at, timeZone: 'Unknown/Zone' }, CREATED)).toThrow('invalid time zone')
+    expect(() => validateRule({ ...at, at: 'invalid' }, CREATED)).toThrow('expected local time')
+  })
   it('accepts a bounded one-shot delay', () => {
     const { rule, due } = validateRule({ kind: 'after', delayMs: 60_000 }, CREATED)
     expect(rule).toEqual({ kind: 'after', delayMs: 60_000 })
@@ -84,11 +93,43 @@ describe('due progression', () => {
   })
 
   it('resumes at the first occurrence strictly after now', () => {
+    expect(resumedDue(every, CREATED, CREATED - 7 * 86_400_000)).toBe(CREATED)
     expect(resumedDue(every, CREATED, CREATED + 950_000)).toBe(CREATED + 1_200_000)
     expect(resumedDue(every, CREATED, CREATED + 900_000)).toBe(CREATED + 1_200_000)
     expect(resumedDue(every, CREATED, CREATED - 1)).toBe(CREATED)
     expect(resumedDue({ kind: 'after', delayMs: 1 }, CREATED + 950_000, CREATED + 900_000)).toBe(CREATED + 950_000)
     expect(resumedDue({ kind: 'at', at: anchor }, CREATED + 900_000, CREATED + 950_000)).toBeUndefined()
     expect(resumedDue({ kind: 'after', delayMs: 1 }, undefined, CREATED)).toBeUndefined()
+  })
+})
+
+describe('weekly wall clock', () => {
+  const weekly = { kind: 'weekly', weekdays: [5, 1], time: '09:00', timeZone: 'Asia/Shanghai' } as const
+  const monday = Date.parse('2027-01-04T01:00Z')
+  it('normalizes weekdays and skips the exact current boundary, including on resume', () => {
+    const { rule, due } = validateRule(weekly, monday)
+    expect(rule).toEqual({ ...weekly, weekdays: [1, 5] })
+    expect(due).toBe(Date.parse('2027-01-08T01:00Z'))
+    expect(initialDue(rule, monday - 1)).toBe(monday)
+    expect(latestMissedDue(rule, monday, monday)).toBe(monday)
+    expect(latestMissedDue(rule, monday, Date.parse('2027-01-10T10:00Z'))).toBe(due)
+    expect(resumedDue(rule, monday, due)).toBe(Date.parse('2027-01-11T01:00Z'))
+  })
+  it('skips spring gaps and uses the earlier occurrence once during a fall overlap', () => {
+    const sunday = { ...weekly, weekdays: [7], time: '02:30', timeZone: 'America/New_York' }
+    const beforeGap = Date.parse('2026-03-01T07:30Z')
+    expect(subsequentDue(sunday, beforeGap)).toBe(Date.parse('2026-03-15T06:30Z'))
+    expect(latestMissedDue(sunday, beforeGap, Date.parse('2026-03-08T09:00Z'))).toBe(beforeGap)
+    const overlap = { ...sunday, time: '01:30' }
+    const early = Date.parse('2026-11-01T05:30Z')
+    expect(subsequentDue(overlap, early - 1)).toBe(early)
+    expect(subsequentDue(overlap, early)).toBe(Date.parse('2026-11-08T06:30Z'))
+    expect(latestMissedDue(overlap, early - 86400000, early + 3600000)).toBe(early)
+  })
+  it('rejects malformed calendar values', () => {
+    for (const patch of [{ weekdays: [] }, { weekdays: [1, 1] }, { weekdays: [0] }, { weekdays: [8] },
+      { weekdays: [1.5] }, { time: '24:00' }, { timeZone: 'Unknown/Zone' }, { timeZone: '+08:00' }]) {
+      expect(() => validateRule({ ...weekly, ...patch }, monday)).toThrow(ScheduleRuleError)
+    }
   })
 })

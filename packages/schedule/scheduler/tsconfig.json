@@ -51,6 +51,9 @@
       "path": "../../storage/storage-domain"
     },
     {
+      "path": "../../util/timeout"
+    },
+    {
       "path": "../../typert/protocol"
     }
   ]

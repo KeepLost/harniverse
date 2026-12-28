@@ -9,8 +9,9 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 /** When one schedule fires. */
 export type SchedulerRule =
   | { readonly kind: 'after'; readonly delayMs: number }
-  | { readonly kind: 'at'; readonly at: string }
+  | { readonly kind: 'at'; readonly at: string; readonly timeZone?: string }
   | { readonly kind: 'every'; readonly intervalMs: number; readonly anchor: string }
+  | { readonly kind: 'weekly'; readonly weekdays: readonly number[]; readonly time: string; readonly timeZone: string }
 
 /** Which session a schedule delivers into: the creator's, a dedicated job
  * session, or any named session. */
