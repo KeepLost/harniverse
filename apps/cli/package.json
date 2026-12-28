@@ -124,7 +124,7 @@
     "@deepseek-ai/dsh-web-app": "workspace:^",
     "@deepseek-ai/dsh-workflow-worker-thread": "workspace:^",
     "@deepseek-ai/dsh-working-directory": "workspace:^",
-    "commander": "^15.0.0",
+    "commander": "^15.1.0",
     "js-yaml": "^4.3.1",
     "node-addon-require-builtin": "^0.1.4"
   },
