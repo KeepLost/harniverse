@@ -1117,7 +1117,7 @@ create、edit 和 resume 要求直接来自人类的根权限；complete、block
 
 ### `schedule_create`
 
-在本会话或专属作业会话中安排一个 prompt。选择 run_at 或 after_minutes（可加 every_minutes 重复），或用 local_time 每日或在指定星期几执行。
+为提示词选择一种时间规则：`run_at`、`after_minutes`、`local_time`、`cron` 或 `rrule`。复制任务时传入 `schedule_list` 返回的配置。返回新 ID 和首次执行时间。
 
 ```json
 {
@@ -1127,9 +1127,21 @@ create、edit 和 resume 要求直接来自人类的根权限；complete、block
       "type": "string",
       "description": "Prompt to deliver at the scheduled time."
     },
+    "name": {
+      "type": "string",
+      "description": "Task name (up to 120 characters)."
+    },
     "run_at": {
       "type": "string",
       "description": "First run as RFC 3339 with offset, or local datetime in the host system time zone."
+    },
+    "after_minutes": {
+      "type": "number",
+      "description": "Delay before the first run, in minutes."
+    },
+    "every_minutes": {
+      "type": "number",
+      "description": "Repeat every N minutes (minimum 5) from run_at or after_minutes."
     },
     "local_time": {
       "type": "string",
@@ -1142,25 +1154,62 @@ create、edit 和 resume 要求直接来自人类的根权限；complete、block
         "type": "integer"
       }
     },
+    "cron": {
+      "type": "string",
+      "description": "Five numeric Cron fields, e.g. 0 9 * * 1-5."
+    },
+    "rrule": {
+      "type": "string",
+      "description": "RRULE body, e.g. FREQ=DAILY. Requires start."
+    },
+    "start": {
+      "type": "string",
+      "description": "RRULE only: required whole-second ISO start instant with Z or offset."
+    },
     "time_zone": {
       "type": "string",
-      "description": "With local_time only: IANA time zone, e.g. Asia/Shanghai. Defaults to the host system zone at creation."
-    },
-    "after_minutes": {
-      "type": "number",
-      "description": "Delay before the first run, in minutes."
-    },
-    "every_minutes": {
-      "type": "number",
-      "description": "Repeat interval in minutes (minimum 5), anchored at the first run."
+      "description": "IANA zone for local_time, cron or rrule. Defaults to the host system zone."
     },
     "target": {
       "type": "string",
-      "description": "Deliver into this session (current, the default) or a dedicated job session (job).",
+      "description": "Deliver here (current, default) or start a new session on every run (job).",
       "enum": [
         "current",
         "job"
       ]
+    },
+    "cwd": {
+      "type": "string",
+      "description": "Absolute job working directory. Defaults to this session’s directory."
+    },
+    "preset": {
+      "type": "string",
+      "description": "Job preset. Defaults to this session’s preset."
+    },
+    "model": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "default"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "provider": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "provider",
+            "model"
+          ]
+        }
+      ],
+      "description": "Job model. Omit to inherit this session’s model, specify provider and model to pin one, or use \"default\" to follow the deployment default."
     },
     "context": {
       "type": "string",
@@ -1181,7 +1230,7 @@ Source: [`packages/schedule/tool-scheduler/src/index.ts`](../packages/schedule/t
 
 ### `schedule_delete`
 
-取消本会话拥有的一个已调度任务。
+按 ID 跨会话取消定时任务，返回是否已删除。
 
 ```json
 {
@@ -1202,12 +1251,17 @@ Source: [`packages/schedule/tool-scheduler/src/index.ts`](../packages/schedule/t
 
 ### `schedule_list`
 
-列出本会话拥有的已调度任务，按到期时间升序。
+按执行时间由早到晚跨会话列出任务 ID 和配置，可按名称过滤。
 
 ```json
 {
   "type": "object",
-  "properties": {}
+  "properties": {
+    "name": {
+      "type": "string",
+      "description": "Case-insensitive substring of the task name."
+    }
+  }
 }
 ```
 
@@ -1215,7 +1269,7 @@ Source: [`packages/schedule/tool-scheduler/src/index.ts`](../packages/schedule/t
 
 ### `schedule_update`
 
-更新本会话拥有的一个已调度任务：替换其 prompt 和/或暂停、恢复。至少提供一个字段；schedule id 来自 schedule_create 或 schedule_list。
+跨会话修改名称、提示词、状态或替换时间规则，保留 ID 和历史。目标与上下文模式固定。也可单独请求立即运行作业并获取投递状态。
 
 ```json
 {
@@ -1224,6 +1278,54 @@ Source: [`packages/schedule/tool-scheduler/src/index.ts`](../packages/schedule/t
     "schedule_id": {
       "type": "string",
       "description": "Schedule id from schedule_create or schedule_list."
+    },
+    "name": {
+      "type": "string",
+      "description": "Task name (up to 120 characters)."
+    },
+    "run_at": {
+      "type": "string",
+      "description": "First run as RFC 3339 with offset, or local datetime in the host system time zone."
+    },
+    "after_minutes": {
+      "type": "number",
+      "description": "Delay before the first run, in minutes."
+    },
+    "every_minutes": {
+      "type": "number",
+      "description": "Repeat every N minutes (minimum 5) from run_at or after_minutes."
+    },
+    "local_time": {
+      "type": "string",
+      "description": "Daily local clock time HH:mm. Use weekdays to select specific days."
+    },
+    "weekdays": {
+      "type": "array",
+      "description": "With local_time only: unique ISO weekdays, Monday 1 through Sunday 7. Omit for every day.",
+      "items": {
+        "type": "integer"
+      }
+    },
+    "cron": {
+      "type": "string",
+      "description": "Five numeric Cron fields, e.g. 0 9 * * 1-5."
+    },
+    "rrule": {
+      "type": "string",
+      "description": "RRULE body, e.g. FREQ=DAILY. Requires start."
+    },
+    "start": {
+      "type": "string",
+      "description": "RRULE only: required whole-second ISO start instant with Z or offset."
+    },
+    "time_zone": {
+      "type": "string",
+      "description": "IANA zone for local_time, cron or rrule. Defaults to the host system zone."
+    },
+    "run_now": {
+      "type": "boolean",
+      "description": "Run a job once in a new session. Pass only schedule_id and run_now: true. Never available for existing sessions, even with fresh context.",
+      "const": true
     },
     "prompt": {
       "type": "string",
@@ -1246,7 +1348,7 @@ Source: [`packages/schedule/tool-scheduler/src/index.ts`](../packages/schedule/t
 
 Source: [`packages/schedule/tool-scheduler/src/index.ts`](../packages/schedule/tool-scheduler/src/index.ts)
 
-与 dsh-tool-goal 一样按预设选配：宿主调度服务保持在宿主平面，本行决定 agent 可见性，minimal Profile 因此保持两工具契约。create 接受 run_at 或 after_minutes，可加 every_minutes（最小 5 分钟）；也可用 local_time，可选 weekdays 和 time_zone。list、update 与 delete 按调用会话的归属过滤；update 仅编辑 prompt 与暂停/恢复状态（人工可在管理页修改规则，目标在创建时固定）。
+预设决定工具可见性，宿主提供调度服务。最小预设保留两个工具。创建和更新可选一种常规规则、Cron 或 RRULE。工具可跨会话管理，只有作业允许立即运行。创建时确定目标和上下文模式。
 
 <a id="deepseek-aidsh-governortool"></a>
 

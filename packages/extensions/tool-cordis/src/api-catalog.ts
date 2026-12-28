@@ -3152,6 +3152,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'The zone identifier to pin when saving a local time.',
       },
       {
+        signature: '@Remote({ exportName: \'preview\', requiredCapability: \'harniverse.observe\' }) preview(rule: SchedulerRule): number[]',
+        description: 'Preview up to three future occurrences without arming a timer.',
+        parameters: [{ name: 'rule', description: 'candidate in the same format used by create and update.' }],
+        returns: 'epoch milliseconds in chronological order.',
+      },
+      {
         signature: 'list(): ScheduleRecord[]',
         description: 'All records ordered by next due moment.',
         parameters: [],
@@ -3159,7 +3165,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'listForSession(sessionId: SessionId): ScheduleRecord[]',
-        description: 'Records one session owns: created there, or the job session it hosts.',
+        description: 'Records created from one session. This is a view filter only.',
         parameters: [{ name: 'sessionId', description: 'owning session identity.' }],
         returns: 'the owned subset, earliest due first.',
       },
@@ -3177,14 +3183,20 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['ScheduleRuleError for an invalid rule or prompt.'],
       },
       {
+        signature: '@Remote({ exportName: \'createGlobal\', requiredCapability: \'harniverse.operate\' }) createGlobal(input: ScheduleCreateRemoteInput): Promise<ScheduleRecord>',
+        description: 'Create from the global management view with Host defaults.',
+        parameters: [{ name: 'input', description: 'job or explicitly named session.' }],
+        returns: 'the stored schedule.',
+      },
+      {
         signature: '@Remote({ exportName: \'update\', requiredCapability: \'harniverse.operate\' }) updateOwned(sessionId: SessionId, id: string, update: ScheduleUpdate): Promise<ScheduleRecord | undefined>',
-        description: 'Remote-facing edit under session ownership.',
+        description: 'Remote-facing edit attributed to the calling session.',
         parameters: [{ name: 'sessionId', description: 'owning session identity.' }, { name: 'id', description: 'schedule identity.' }, { name: 'update', description: 'prompt and/or status patch.' }],
-        returns: 'the updated record, or `undefined` when absent or not owned.',
+        returns: 'the updated record, or `undefined` when absent.',
       },
       {
         signature: '@Remote({ exportName: \'delete\', requiredCapability: \'harniverse.operate\' }) removeOwned(sessionId: SessionId, id: string): Promise<boolean>',
-        description: 'Remote-facing removal under session ownership.',
+        description: 'Remote-facing removal from a session.',
         parameters: [{ name: 'sessionId', description: 'owning session identity.' }, { name: 'id', description: 'schedule identity.' }],
         returns: 'whether a record was removed.',
       },
@@ -3196,7 +3208,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote({ exportName: \'updateAny\', requiredCapability: \'harniverse.operate\' }) updateAny(id: string, update: ScheduleUpdate): Promise<ScheduleRecord | undefined>',
-        description: 'Remote-facing global edit for the management view; the `harniverse.operate` capability authenticates the human where the session-scoped `update` checks session ownership instead. Prompt edits through this surface attribute their revision to the record origin.',
+        description: 'Remote-facing global edit for the management view; the `harniverse.operate` capability authorizes mutations. Prompt edits through this surface attribute their revision to the record origin.',
         parameters: [{ name: 'id', description: 'schedule identity.' }, { name: 'update', description: 'prompt, status, and/or rule patch.' }],
         returns: 'the updated record, or `undefined` when absent.',
       },
@@ -3208,7 +3220,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote({ exportName: \'runsOf\', requiredCapability: \'harniverse.observe\' }) listRunsOf(scheduleId: string): ScheduleRun[]',
-        description: 'Read one schedule\'s full execution history through the scheduler Remote.',
+        description: 'Read one schedule\'s recent execution history through the scheduler Remote.',
         parameters: [{ name: 'scheduleId', description: 'schedule whose attempts are requested.' }],
         returns: 'its durable delivery attempts, newest first.',
       },
@@ -3219,8 +3231,14 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the requester\'s durable delivery attempts, newest first.',
       },
       {
+        signature: '@Remote({ exportName: \'runPage\', requiredCapability: \'harniverse.observe\' }) runPage(input: { scheduleId: string; before?: string }): ScheduleRunPage',
+        description: 'Read a page of durable attempts, newest first.',
+        parameters: [{ name: 'input', description: 'schedule id and optional exclusive position from the previous page.' }],
+        returns: 'a bounded page with the next cursor if older runs exist.',
+      },
+      {
         signature: 'listRuns(scheduleId: string, ownerSessionId?: SessionId): ScheduleRun[]',
-        description: 'Read durable delivery attempts, newest first, under session ownership.',
+        description: 'Read the newest page of delivery attempts.',
         parameters: [{ name: 'scheduleId', description: 'schedule whose attempts are requested.' }, { name: 'ownerSessionId', description: 'optional owner restriction for host-side reads.' }],
         returns: 'matching durable delivery attempts, newest first.',
       },
@@ -3234,14 +3252,20 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: 'async update(id: string, update: ScheduleUpdate, by?: SessionId): Promise<ScheduleRecord | undefined>',
         description: 'Update editable fields of one record. A rule patch recomputes the next due moment from now and re-arms the timer; resuming moves the next due moment to the first occurrence after now and finishes a record with none left; a finished record rejects rescheduling.',
-        parameters: [{ name: 'id', description: 'schedule identity.' }, { name: 'update', description: 'prompt, status, and/or rule patch.' }, { name: 'by', description: 'calling session allowed to edit; omitted for host authority.' }],
-        returns: 'the updated record, or `undefined` when absent or not owned.',
+        parameters: [{ name: 'id', description: 'schedule identity.' }, { name: 'update', description: 'prompt, status, and/or rule patch.' }, { name: 'by', description: 'calling session used for edit attribution.' }],
+        returns: 'the updated record, or `undefined` when absent.',
       },
       {
-        signature: 'async remove(id: string, by?: SessionId): Promise<boolean>',
+        signature: 'async remove(id: string, _by?: SessionId): Promise<boolean>',
         description: 'Remove one record.',
-        parameters: [{ name: 'id', description: 'schedule identity.' }, { name: 'by', description: 'calling session allowed to delete; omitted for host authority.' }],
+        parameters: [{ name: 'id', description: 'schedule identity.' }, { name: '_by', description: 'optional invoking session.' }],
         returns: 'whether a record was removed.',
+      },
+      {
+        signature: '@Remote({ exportName: \'runNow\', requiredCapability: \'harniverse.operate\' }) runNow(id: string): Promise<ScheduleRun>',
+        description: 'Deliver a manual run into its own fresh job session without advancing the plan.',
+        parameters: [{ name: 'id', description: 'existing job schedule.' }],
+        returns: 'the committed delivery result.',
       },
     ],
   },
@@ -5539,8 +5563,8 @@ export const EVENT_API: readonly EventApiEntry[] = [
     name: 'scheduler/change',
     mode: 'emit',
     signature: '\'scheduler/change\'(): void',
-    summary: 'Emitted after one schedule or run record was durably written: creation, an owner edit, a removal, a dispatch advancing its record, the job session binding, and a recorded run.',
-    description: 'Emitted after one schedule or run record was durably written: creation, an owner edit, a removal, a dispatch advancing its record, the job session binding, and a recorded run. Carries no payload; a reader re-reads the store for the committed state.',
+    summary: 'Emitted after one schedule or run record was durably written: creation, an edit, a removal, a dispatch advancing its record, and a recorded run.',
+    description: 'Emitted after one schedule or run record was durably written: creation, an edit, a removal, a dispatch advancing its record, and a recorded run. Carries no payload; a reader re-reads the store for the committed state.',
     parameters: [],
   },
   {
@@ -6877,7 +6901,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'DomainTableSpec',
-    declaration: 'export interface DomainTableSpec<K extends string = string, V = unknown> {\n    readonly valueSchema: ZodType<V>;\n    readonly __key?: K;\n}',
+    declaration: 'export interface DomainTableSpec<K extends string = string, V = unknown> {\n    readonly valueSchema: ZodType<V>;\n    readonly index?: {\n        readonly groupBy: string;\n        readonly orderBy: string;\n    };\n    readonly __key?: K;\n}',
   },
   {
     name: 'DownloadsApi',
@@ -7505,7 +7529,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'KvTable',
-    declaration: 'export interface KvTable<K extends string, V> {\n    get(key: K): V | undefined;\n    entries(): IterableIterator<[\n        K,\n        V\n    ]>;\n    keys(): IterableIterator<K>;\n    readonly size: number;\n    put(key: K, value: V): Promise<void>;\n    delete(key: K): Promise<boolean>;\n    update(key: K, fn: (current: V) => V): Promise<V>;\n}',
+    declaration: 'export interface KvTable<K extends string, V> {\n    get(key: K): V | undefined;\n    entries(): IterableIterator<[\n        K,\n        V\n    ]>;\n    latest(group: string, limit: number, before?: K): readonly V[];\n    keys(): IterableIterator<K>;\n    readonly size: number;\n    put(key: K, value: V): Promise<void>;\n    delete(key: K): Promise<boolean>;\n    update(key: K, fn: (current: V) => V): Promise<V>;\n}',
   },
   {
     name: 'KvUnit',
@@ -9041,11 +9065,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ScheduleCreateInput',
-    declaration: 'export interface ScheduleCreateInput {\n    readonly prompt: string;\n    readonly rule: SchedulerRule;\n    readonly target: ScheduleTarget;\n    readonly contextMode: \'fresh\' | \'continue\';\n    readonly createdBy: {\n        readonly kind: \'user\' | \'model\';\n        readonly sessionId: SessionId;\n    };\n}',
+    declaration: 'export interface ScheduleCreateInput {\n    readonly name?: string;\n    readonly prompt: string;\n    readonly rule: SchedulerRule;\n    readonly target: ScheduleTarget;\n    readonly contextMode: \'fresh\' | \'continue\';\n    readonly createdBy: {\n        readonly kind: \'user\' | \'model\';\n        readonly sessionId: SessionId;\n    };\n}',
   },
   {
     name: 'ScheduleCreateRemoteInput',
-    declaration: 'export interface ScheduleCreateRemoteInput {\n    readonly prompt: string;\n    readonly rule: SchedulerRule;\n    readonly target: ScheduleTarget;\n    readonly contextMode: \'fresh\' | \'continue\';\n}',
+    declaration: 'export interface ScheduleCreateRemoteInput {\n    readonly name?: string;\n    readonly prompt: string;\n    readonly rule: SchedulerRule;\n    readonly target: ScheduleTarget;\n    readonly contextMode: \'fresh\' | \'continue\';\n}',
   },
   {
     name: 'ScheduleCreator',
@@ -9065,15 +9089,19 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ScheduleRecord',
-    declaration: 'export interface ScheduleRecord {\n    readonly id: string;\n    readonly prompt: string;\n    readonly rule: SchedulerRule;\n    readonly target: ScheduleTarget;\n    readonly contextMode: ScheduleContextMode;\n    readonly createdBy: ScheduleCreator;\n    readonly status: ScheduleStatus;\n    readonly jobSessionId?: SessionId;\n    readonly createdAt: number;\n    readonly promptRevision?: number;\n    readonly lastPromptEdit?: SchedulePromptEdit;\n    readonly nextDue?: number;\n    readonly lastRunAt?: number;\n    readonly lastDue?: number;\n    readonly lastError?: string;\n}',
+    declaration: 'export interface ScheduleRecord {\n    readonly name?: string;\n    readonly id: string;\n    readonly prompt: string;\n    readonly rule: SchedulerRule;\n    readonly target: ScheduleTarget;\n    readonly contextMode: ScheduleContextMode;\n    readonly createdBy: ScheduleCreator;\n    readonly status: ScheduleStatus;\n    readonly jobSessionId?: SessionId;\n    readonly createdAt: number;\n    readonly promptRevision?: number;\n    readonly lastPromptEdit?: SchedulePromptEdit;\n    readonly nextDue?: number;\n    readonly lastRunAt?: number;\n    readonly lastDue?: number;\n    readonly lastError?: string;\n}',
   },
   {
     name: 'SchedulerRule',
-    declaration: 'export type SchedulerRule = {\n    readonly kind: \'after\';\n    readonly delayMs: number;\n} | {\n    readonly kind: \'at\';\n    readonly at: string;\n    readonly timeZone?: string;\n} | {\n    readonly kind: \'every\';\n    readonly intervalMs: number;\n    readonly anchor: string;\n} | {\n    readonly kind: \'weekly\';\n    readonly weekdays: readonly number[];\n    readonly time: string;\n    readonly timeZone: string;\n};',
+    declaration: 'export type SchedulerRule = {\n    readonly kind: \'cron\';\n    readonly expression: string;\n    readonly timeZone: string;\n} | {\n    readonly kind: \'rrule\';\n    readonly expression: string;\n    readonly timeZone: string;\n    readonly start: string;\n} | {\n    readonly kind: \'after\';\n    readonly delayMs: number;\n} | {\n    readonly kind: \'at\';\n    readonly at: string;\n    readonly timeZone?: string;\n} | {\n    readonly kind: \'every\';\n    readonly intervalMs: number;\n    readonly anchor: string;\n} | {\n    readonly kind: \'weekly\';\n    readonly weekdays: readonly number[];\n    readonly time: string;\n    readonly timeZone: string;\n};',
   },
   {
     name: 'ScheduleRun',
-    declaration: 'export interface ScheduleRun {\n    readonly id: string;\n    readonly scheduleId: string;\n    readonly ownerSessionId: SessionId;\n    readonly targetSessionId: SessionId;\n    readonly dueAt: number;\n    readonly attemptedAt: number;\n    readonly promptRevision?: number;\n    readonly status: \'succeeded\' | \'skipped\' | \'failed\';\n    readonly error?: string;\n}',
+    declaration: 'export interface ScheduleRun {\n    readonly trigger?: \'manual\' | \'scheduled\';\n    readonly turn?: number;\n    readonly id: string;\n    readonly scheduleId: string;\n    readonly ownerSessionId: SessionId;\n    readonly targetSessionId: SessionId;\n    readonly dueAt: number;\n    readonly attemptedAt: number;\n    readonly promptRevision?: number;\n    readonly status: \'succeeded\' | \'skipped\' | \'failed\';\n    readonly error?: string;\n}',
+  },
+  {
+    name: 'ScheduleRunPage',
+    declaration: 'export interface ScheduleRunPage {\n    readonly runs: readonly ScheduleRun[];\n    readonly hasMore: boolean;\n    readonly cursor?: string;\n}',
   },
   {
     name: 'ScheduleStatus',
@@ -9081,11 +9109,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ScheduleTarget',
-    declaration: 'export type ScheduleTarget = {\n    readonly kind: \'current\';\n} | {\n    readonly kind: \'job\';\n} | {\n    readonly kind: \'session\';\n    readonly sessionId: SessionId;\n};',
+    declaration: 'export type ScheduleTarget = {\n    readonly kind: \'current\';\n} | {\n    readonly kind: \'job\';\n    readonly cwd?: string;\n    readonly preset?: string;\n    readonly model?: \'default\' | {\n        readonly provider: string;\n        readonly model: string;\n    };\n} | {\n    readonly kind: \'session\';\n    readonly sessionId: SessionId;\n};',
   },
   {
     name: 'ScheduleUpdate',
-    declaration: 'export interface ScheduleUpdate {\n    readonly prompt?: string;\n    readonly status?: ScheduleStatus;\n    readonly rule?: SchedulerRule;\n}',
+    declaration: 'export interface ScheduleUpdate {\n    readonly name?: string;\n    readonly prompt?: string;\n    readonly status?: ScheduleStatus;\n    readonly rule?: SchedulerRule;\n}',
   },
   {
     name: 'Scoped',

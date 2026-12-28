@@ -17,12 +17,18 @@ import * as SchedulerInvariant from '@deepseek-ai/dsh-scheduler/invariant'
 import * as ToolScheduler from '@deepseek-ai/dsh-tool-scheduler'
 import * as ToolSchedulerInvariant from '@deepseek-ai/dsh-tool-scheduler/invariant'
 
+interface RegisteredTool {
+  name: string
+  execute: (args: unknown, exec: unknown) => Promise<unknown>
+  output: { render: (args: unknown, value: unknown) => { text: string }[] }
+}
+
 /** Live state shared by the stub services the Loader composition mounts. */
 interface StubState {
+  tools: Map<string, RegisteredTool>
   session: Session
   agent?: Agent
   followups: UserMessage[]
-  toolNames: string[]
 }
 
 function stubPlugin(state: StubState) {
@@ -54,9 +60,9 @@ function stubPlugin(state: StubState) {
         closeIfIdle: async () => 'busy' as const,
       })
       ctx.provide('tools', {
-        register: (definition: { name: string }) => {
-          state.toolNames.push(definition.name)
-          return () => undefined
+        register: (definition: RegisteredTool) => {
+          state.tools.set(definition.name, definition)
+          return () => state.tools.delete(definition.name)
         },
       })
       ctx.provide('systemPrompt', {
@@ -127,22 +133,20 @@ async function boot(state: StubState): Promise<Context> {
 describe('tool-scheduler real Loader composition', () => {
   it('registers the preset-scoped tools and creates through them end to end', async () => {
     root = await mkdtemp(join(tmpdir(), 'dsh-tool-scheduler-loader-'))
-    const state: StubState = { session: undefined as never, followups: [], toolNames: [] }
+    const state: StubState = { session: undefined as never, followups: [], tools: new Map() }
     const context = await boot(state)
     const session = context.sessions.create(SessionId('tool-scheduler-loader'))
     state.session = session
 
-    expect(state.toolNames).toEqual(['schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete'])
+    expect([...state.tools.keys()]).toEqual(['schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete'])
     expect(context.scheduler).toBeDefined()
 
-    const record = await context.scheduler.create({
-      prompt: 'run the nightly checklist',
-      rule: { kind: 'after', delayMs: 1 },
-      target: { kind: 'current' },
-      contextMode: 'continue',
-      createdBy: { kind: 'user', sessionId: session.id },
-    })
-    expect(record.status).toBe('active')
+    const create = state.tools.get('schedule_create')!
+    const args = { name: 'Checklist', prompt: 'run the nightly checklist', after_minutes: 1 / 60000 }
+    const result = await create.execute(args, { agent: context.agents.get(session.id) }) as { scheduleId: string; nextDue: string }
+    expect(create.output.render(args, result)[0]?.text.replace(result.scheduleId, '<id>').replace(result.nextDue, '<due>'))
+      .toMatchInlineSnapshot('"Scheduled task <id> created; the first run is at <due> in the current session."')
+    expect(context.scheduler.list()[0]).toMatchObject({ name: 'Checklist', createdBy: { kind: 'model', sessionId: session.id } })
 
     await vi.waitFor(() => {
       expect(state.followups).toHaveLength(1)

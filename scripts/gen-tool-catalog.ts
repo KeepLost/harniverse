@@ -503,9 +503,8 @@ const TOOL_PACKAGES: ToolPackage[] = [
     },
     note:
       'Preset-scoped like dsh-tool-goal: the host scheduler service stays on the host plane and this row decides agent visibility, so the minimal profile keeps its two-tool contract. '
-      + 'create takes run_at or after_minutes with optional every_minutes (minimum 5 minutes), or local_time with optional weekdays and time_zone; '
-      + 'list, update, and delete filter by the calling session\'s ownership; update edits prompt and pause/resume status only '
-      + '(people can edit rules in the management view; targets are fixed at creation).',
+      + 'Create and update accept one standard rule, Cron or RRULE. Tools manage schedules across sessions. '
+      + 'Only jobs allow immediate runs. Targets and context modes are fixed at creation.',
   },
   {
     pkg: '@deepseek-ai/dsh-governor/tool',

@@ -70,7 +70,14 @@ function verbs(rows: readonly ScheduleRecord[], runs: readonly ScheduleRun[] = [
     listAll: vi.fn(async (): Promise<Listing | Refusal> => (
       { ok: true as const, value: [...table.values()] }
     )),
-    runsOf: vi.fn(async (id: string) => ({ ok: true as const, value: runs.filter(item => item.scheduleId === id) })),
+    runPage: vi.fn(async (id: string, _before?: string): ReturnType<ScheduleTabActions['runPage']> => ({ ok: true, value: { runs: runs.filter(item => item.scheduleId === id), hasMore: false } })),
+    runNow: vi.fn(async (_id: string): ReturnType<ScheduleTabActions['runNow']> => ({ ok: true, value: run({ trigger: 'manual' }) })),
+    preview: vi.fn(async () => ({ ok: true, value: [1] })),
+    createGlobal: vi.fn(async (input: ScheduleCreateRemoteInput) => {
+      const created = record({ ...input, id: 'copy' })
+      table.set(created.id, created)
+      return { ok: true as const, value: created }
+    }),
     create: vi.fn(async (owner: SessionId, input: Parameters<ScheduleTabActions['create']>[1]) => {
       const created = record({ ...input, id: 'sched-new', createdBy: { kind: 'user', sessionId: owner } })
       table.set(created.id, created)
@@ -141,6 +148,43 @@ function mount(face: ReturnType<typeof verbs>, sessions = sessionsState(), tick 
 }
 
 describe('ScheduleTab', () => {
+  it('summarizes a pinned cron job, copies model settings and reports manual failures', async () => {
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+    const face = verbs([record({
+      rule: { kind: 'cron', expression: '0 9 * * *', timeZone },
+      target: { kind: 'job', model: { provider: 'p', model: 'm' } },
+    }), record({ id: 'other', target: { kind: 'session', sessionId: sid('unknown') } })])
+    mount(face)
+    expect(await screen.findByText(`Cron · 0 9 * * * · ${timeZone}`)).toBeTruthy()
+    expect(screen.getByText(/#unknown/)).toBeTruthy()
+    expect(screen.getByText(/p\/m/)).toBeTruthy()
+    face.runNow.mockResolvedValueOnce({ ok: false, error: { code: 'denied', message: 'denied', details: {} } } as never)
+    fireEvent.click(screen.getByText(zh['action.run']))
+    expect(await screen.findByText(/denied/)).toBeTruthy()
+    for (const value of [run({ status: 'failed', error: 'refused' }), run({ status: 'skipped' })]) {
+      face.runNow.mockResolvedValueOnce({ ok: true, value })
+      fireEvent.click(screen.getByText(zh['action.run']))
+      expect(await screen.findByText(new RegExp(value.error ?? value.status))).toBeTruthy()
+    }
+    fireEvent.click(screen.getAllByText(zh['action.copy'])[0]!)
+    expect(await screen.findByDisplayValue('m')).toBeTruthy()
+  })
+  it('filters named jobs, copies into a global draft and runs only jobs manually', async () => {
+    const face = verbs([record({ name: 'Digest', target: { kind: 'job' } }), record({ id: 'other', prompt: 'weekly', contextMode: 'fresh', status: 'paused' })])
+    mount(face)
+    expect(await screen.findByText('Digest')).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: '立即运行' })).toHaveLength(1)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'DIG' } })
+    fireEvent.change(screen.getByLabelText('筛选状态'), { target: { value: 'paused' } })
+    expect(screen.getByText(zh['view.none'])).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('筛选状态'), { target: { value: 'active' } })
+    fireEvent.click(screen.getByText('立即运行'))
+    await waitFor(() => { expect(face.runNow).toHaveBeenCalledWith('sched-1') })
+    fireEvent.click(screen.getByText('复制'))
+    expect(await screen.findByDisplayValue('Digest')).toBeTruthy()
+    fireEvent.click(screen.getByText(zh['editor.save']))
+    await waitFor(() => { expect(face.createGlobal).toHaveBeenCalledWith(expect.objectContaining({ name: 'Digest', target: { kind: 'job', model: 'default' } })) })
+  })
   it('reports a failed zone read without substituting the browser zone', async () => {
     const face = verbs([])
     face.systemTimeZone.mockResolvedValueOnce({ ok: false, error: { message: 'not available' } } as never)
@@ -156,24 +200,25 @@ describe('ScheduleTab', () => {
       record({ id: 'once', rule: { kind: 'at', at: '2027-01-02T00:00Z', timeZone: 'UTC' } })]))
     expect(await screen.findByText('周一 周三 09:00 · Asia/Shanghai')).toBeTruthy()
     expect(screen.getByText('每日 09:00 · Asia/Shanghai')).toBeTruthy()
-    expect(screen.getAllByText(/ · UTC$/)).toHaveLength(2)
-    expect(screen.getByText(`${new Date(2).toLocaleString(undefined, { timeZone: 'Asia/Shanghai' })} · Asia/Shanghai`)).toBeTruthy()
+    expect(screen.getAllByText(/ · UTC( \/|$)/)).toHaveLength(2)
+    expect(screen.getByText(`${new Date(2).toLocaleString(undefined, { timeZone: 'Asia/Shanghai' })} · Asia/Shanghai`, { exact: false })).toBeTruthy()
     expect(screen.getByText(zh['due.paused'])).toBeTruthy()
   })
-  it('renders the global table with id, target, rule, and the latest run destination', async () => {
+  it('renders the global table with id, target, rule, without fetching run destinations', async () => {
     const rows = [record(), record({
       id: 'sched-2',
       prompt: 'bind check',
       target: { kind: 'session', sessionId: sid('session-b') },
       status: 'paused',
     })]
-    mount(verbs(rows, [
+    const face = verbs(rows, [
       run({ id: 'run-2', scheduleId: 'sched-1', status: 'skipped', attemptedAt: 3 }),
       run({ scheduleId: 'sched-1' }),
       run({ id: 'run-0', scheduleId: 'sched-2', status: 'failed', error: 'boom' }),
-    ]))
+    ])
+    mount(face)
     await waitFor(() => { expect(screen.getByText('nightly digest')).toBeTruthy() })
-    expect(screen.getAllByText(/已跳过（目标会话已归档）/).length).toBeGreaterThan(0)
+    expect(face.runPage).not.toHaveBeenCalled()
     expect(screen.getByText('sched-1'.slice(0, 8))).toBeTruthy()
     // current-target row shows the creator's session; the named row the bound one.
     expect(screen.getByTitle(`本会话 · 主会话 (#${'session-a'.slice(0, 8)})`)).toBeTruthy()
@@ -204,18 +249,17 @@ describe('ScheduleTab', () => {
     })]
     mount(verbs(rows))
     await waitFor(() => { expect(screen.getByTitle('sched-job')).toBeTruthy() })
-    expect(screen.getByTitle('任务会话 · #unknown-')).toBeTruthy()
+    expect(screen.getAllByTitle(zh['target.job'])).toHaveLength(3)
     expect(screen.getAllByText('—').length).toBeGreaterThan(0)
-    expect(screen.getByText(zh['status.done'])).toBeTruthy()
+    expect(screen.getAllByText(zh['status.done'])).toHaveLength(2)
     const completedRow = screen.getByTitle('sched-job').closest('tr')
     expect(completedRow).not.toBeNull()
     expect(within(completedRow as HTMLElement).queryByRole('button', { name: zh['action.pause'] })).toBeNull()
     expect(screen.getByText(zh['rule.after'].replace('{minutes}', '1'))).toBeTruthy()
   })
 
-  it('shows no latest run when the history Remote fails and resumes paused rows', async () => {
+  it('does not fetch history and resumes paused rows', async () => {
     const face = verbs([record({ status: 'paused' })])
-    face.runsOf.mockResolvedValue({ ok: false, error: { code: 'denied', message: 'no history', details: {} } } as never)
     mount(face)
     await waitFor(() => { expect(screen.getByText('nightly digest')).toBeTruthy() })
     expect(screen.getByText(zh['run.none'])).toBeTruthy()
@@ -290,7 +334,9 @@ describe('ScheduleTab', () => {
     // Edit mode shows the read-only target summary and the run history with
     // each destination session.
     expect(within(dialog).getByText(`指定会话 · 任务会话 (#${'session-b'.slice(0, 8)})`)).toBeTruthy()
-    expect(within(dialog).getAllByText(`任务会话 (#${'session-b'.slice(0, 8)})`).length).toBeGreaterThan(0)
+    expect(face.runPage).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByText(zh['editor.history']))
+    expect((await within(dialog).findAllByText(`任务会话 (#${'session-b'.slice(0, 8)})`)).length).toBeGreaterThan(0)
     expect(within(dialog).getByText('模型超时')).toBeTruthy()
     fireEvent.change(within(dialog).getByLabelText(zh['editor.prompt']), { target: { value: '新指令' } })
     fireEvent.change(within(dialog).getByLabelText(zh['editor.rule']), { target: { value: 'after' } })
@@ -305,17 +351,20 @@ describe('ScheduleTab', () => {
     await waitFor(() => { expect(screen.getByText('新指令')).toBeTruthy() })
   })
 
-  it('opens an editor with empty history when run history is unavailable', async () => {
+  it('distinguishes failed history reads from an empty page and allows retry', async () => {
     const face = verbs([record({ prompt: 'without history' })])
-    face.runsOf.mockResolvedValue({ ok: false, error: { code: 'denied', message: 'history unavailable', details: {} } } as never)
+    face.runPage.mockResolvedValueOnce({ ok: false, error: { code: 'denied', message: 'history unavailable', details: {} } } as never)
     mount(face)
     await waitFor(() => { expect(screen.getByText('without history')).toBeTruthy() })
     fireEvent.click(screen.getByRole('button', { name: zh['table.edit'] }))
     const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).getByText(zh['run.none'])).toBeTruthy()
+    fireEvent.click(within(dialog).getByText(zh['editor.history']))
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('history unavailable')
+    fireEvent.click(within(dialog).getByText(zh['editor.history']))
+    expect(await within(dialog).findByText(zh['run.none'])).toBeTruthy()
   })
 
-  it('uses the first session as create owner when no session is current', async () => {
+  it('defaults to a global job when no session is current', async () => {
     const face = verbs([])
     const sessions = { ...sessionsState(), current: undefined } as SessionListState
     mount(face, sessions)
@@ -324,7 +373,7 @@ describe('ScheduleTab', () => {
     const dialog = await screen.findByRole('dialog')
     fireEvent.change(within(dialog).getByLabelText(zh['editor.prompt']), { target: { value: 'fallback owner' } })
     fireEvent.click(within(dialog).getByRole('button', { name: zh['editor.save'] }))
-    await waitFor(() => { expect(face.create).toHaveBeenCalledWith('session-a', expect.anything()) })
+    await waitFor(() => { expect(face.createGlobal).toHaveBeenCalledWith(expect.objectContaining({ target: { kind: 'job', model: 'default' } })) })
   })
 
   it('adds a row the Host stored elsewhere while the tab stays open, keeping the table in place', async () => {
@@ -349,17 +398,16 @@ describe('ScheduleTab', () => {
     const face = verbs([record()])
     mount(face, sessionsState(), tick)
     await waitFor(() => { expect(screen.getByText(zh['run.none'])).toBeTruthy() })
-    face.listAll.mockResolvedValue({ ok: true as const, value: [record({ status: 'done', nextDue: undefined })] })
-    face.runsOf.mockResolvedValue({ ok: true as const, value: [run()] })
+    face.listAll.mockResolvedValue({ ok: true as const, value: [record({ status: 'done', nextDue: undefined, lastRunAt: 2 })] })
     tick.bump()
-    await waitFor(() => { expect(screen.getByText(zh['status.done'])).toBeTruthy() })
-    expect(screen.getByText(new RegExp(`^${escapeRegExp(new Date(2).toLocaleString())} 成功`))).toBeTruthy()
+    await waitFor(() => { expect(screen.getAllByText(zh['status.done'])).toHaveLength(2) })
+    expect(screen.getByText(new RegExp(`^${escapeRegExp(new Date(2).toLocaleString())}`))).toBeTruthy()
     expect(screen.queryByRole('button', { name: zh['action.pause'] })).toBeNull()
   })
 
   it('shows no next run for a schedule marked done by hand, which keeps its stored due moment', async () => {
     mount(verbs([record({ id: 'sched-done', status: 'done', nextDue: 5 })]))
-    await waitFor(() => { expect(screen.getByText(zh['status.done'])).toBeTruthy() })
+    await waitFor(() => { expect(screen.getAllByText(zh['status.done'])).toHaveLength(2) })
     const row = screen.getByTitle('sched-done').closest('tr')
     expect(row).not.toBeNull()
     expect(within(row as HTMLElement).getByText('—')).toBeTruthy()
@@ -386,7 +434,8 @@ describe('ScheduleTab', () => {
     await waitFor(() => { expect(screen.getByText('nightly digest')).toBeTruthy() })
     // The older read answers last with the table it saw; it must not replace the newer rows.
     releaseStale?.({ ok: true as const, value: [record({ id: 'sched-stale', prompt: 'stale row' })] })
-    await waitFor(() => { expect(face.runsOf).toHaveBeenCalledWith('sched-stale') })
+    await Promise.resolve()
+    expect(face.runPage).not.toHaveBeenCalled()
     expect(screen.queryByText('stale row')).toBeNull()
     expect(screen.getByText('nightly digest')).toBeTruthy()
   })

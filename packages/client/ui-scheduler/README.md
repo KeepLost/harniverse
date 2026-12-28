@@ -2,9 +2,13 @@
 
 English | [中文](README.zh.md)
 
-Scheduled-task management surfaces: the dashboard 定时任务 tab (`dashboard.center.tab`) covering every stored schedule — table with id, prompt, bound session, rule, due moments, status, and the latest delivery's destination session — plus a create/edit drawer (prompt, bound session including any named session, rule, start/interval, context mode, status, run history), and the per-session header list (`conversation.session.header.actions`) with pause/resume/delete verbs. The tab rides the host-authority Remote surface (`listAll`/`runsOf`/`create`/`updateAny`/`deleteAny`); the header entry stays session-owned. Both surfaces re-read on every `scheduler/change` the Host forwards and on a finished reconnect, so a schedule stored, edited, dispatched, or removed elsewhere shows up without a reload.
+The dashboard lists all schedules. Search by name, prompt or ID and filter by status. Copy opens an unsaved draft with the source settings. Saving creates an independent schedule. Names are optional and limited to 120 characters. The session header shows a schedule's name or prompt with pause, resume and delete actions. Both lists refresh on scheduler changes and reconnect.
 
-For a single date, daily time or selected weekdays, the editor defaults to the Host operating system's time zone. Choose the browser zone explicitly or pick a named zone. The saved choice stays fixed. Weekly shortcuts select Monday through Friday or the weekend, without holiday adjustments. Paused rows show that the next run is recalculated on resume. Editing only the prompt keeps the stored instant intact.
+Choose one rule: a delay, a date and time, a fixed interval, selected weekdays (including daily), Cron or RRULE. The interval ranges from 5 minutes to 30 days. Start immediately, after a positive delay of up to 30 days, or at a specified time. Fractional minutes are accepted. RRULE requires a start time. The zone picker starts with the Host system zone. Preview asks the Host for up to three upcoming times and adds the browser clock when the zones differ. A relative delay starts anew at save. Editing only the name or prompt preserves the stored rule.
+
+Each job delivery starts a new session. Only jobs offer **Run now**. Blank directory and preset use Host defaults; the model follows the deployment default or a fixed provider and model. Choosing the current session's model also takes directory and preset defaults from that session. Named and current targets continue in existing sessions, including when their context is reset.
+
+The table reads delivery metadata from the schedule. In the edit drawer, open delivery history to request the newest page and load older pages by cursor. Each entry shows the trigger, destination and available turn number. Delivery does not imply the turn finished; open the destination session for results.
 
 ## Composition
 
@@ -16,7 +20,7 @@ For a single date, daily time or selected weekdays, the editor defaults to the H
 | Phone form | At the frame's `phone` form factor ([web styling](../../../docs/web-styling.md)) each table row draws as a card of label/value pairs, its header labels supplied per cell through `data-label`. |
 | Data | One Remote read per mount, after each mutation, on every forwarded `scheduler/change`, and on a finished reconnect; a change-driven read keeps the rendered rows in place and only the newest answer lands; no business store, the storage-domain table stays authoritative. |
 | Header label | Running schedules lead the trigger label, then paused ones; a finished-only list reads as finished. |
-| Mutations | The header rides session-owned `update`/`delete`; the view rides global `updateAny`/`deleteAny` (capability-authenticated) and attributes creation to the current session through `create`. |
+| Mutations | The header calls session-scoped `update` and `delete`. The dashboard uses `updateAny`, `deleteAny` and `runNow`. Creation uses `createGlobal` for jobs and named sessions, or `create` for a current target or explicit session inheritance. |
 | Provenance | Central records expose a monotonic `promptRevision` and server-derived `lastPromptEdit` actor/time metadata; view edits through `updateAny` attribute their revision to the record origin. |
 
 ## Model Experience
@@ -30,5 +34,4 @@ None; the package never assembles or sends provider requests.
 
 ## Known Limitations and Deferred Work
 
-- The edit drawer cannot rebind the target session or context mode (the scheduler update contract has no such fields); creating a new schedule is the workaround.
-- The drawer accepts whole minutes for `every` (5–43,200). Creating or changing an interval starts it immediately.
+- Use Copy to change a target or context mode. Both are fixed after creation.

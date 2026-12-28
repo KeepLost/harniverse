@@ -43,7 +43,7 @@ const EVERY_SECONDARY_PROMPT = 'Check secondary metrics'
 const EVERY_REPLY_PRIMARY = 'Reminder: Check primary metrics.'
 const EVERY_REPLY_SECONDARY = 'Reminder: Check secondary metrics.'
 const EVERY_INTERVAL_MS = 5 * 60_000
-const EVERY_PRIMARY_AGE_MS = 90 * 60_000
+const EVERY_PRIMARY_DELAY_MS = 2_000
 const EVERY_SECONDARY_DELAY_MS = 6_000
 
 /** Emit one complete assistant text response. */
@@ -322,7 +322,7 @@ describe.skipIf(MODE === 'record')('web e2e: scheduler-driven conversational rem
         rule: {
           kind: 'every',
           intervalMs: EVERY_INTERVAL_MS,
-          anchor: new Date(seededAt - EVERY_PRIMARY_AGE_MS).toISOString(),
+          anchor: new Date(seededAt + EVERY_PRIMARY_DELAY_MS).toISOString(),
         },
         target: { kind: 'current' },
         contextMode: 'continue',
@@ -434,7 +434,7 @@ describe.skipIf(MODE === 'record')('web e2e: scheduler-driven conversational rem
     )
   }, 60_000)
 
-  it('delivers each overdue every-rule as its own ordinary follow-up', async () => {
+  it('delivers each fixed-rate reminder at its own first slot', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-schedule-every'))
     const dispatches = everyHandle.agent.session.events.filter(event => (
       event.type === 'schedule/dispatch'
@@ -455,7 +455,10 @@ describe.skipIf(MODE === 'record')('web e2e: scheduler-driven conversational rem
     )))
     seen.delete(undefined)
     expect(seen.size).toBeGreaterThanOrEqual(1)
-    const records = scaffold.ctx.scheduler.listForSession(everyHandle.agent.session.id)
+    const records = scaffold.ctx.scheduler.list().filter(record => (
+      record.id === everyPrimaryId || record.id === everySecondaryId
+    ))
+    expect(records).toHaveLength(2)
     for (const record of records) {
       expect(record.status).toBe('active')
       expect(record.nextDue).toBeDefined()
@@ -536,6 +539,75 @@ describe.skipIf(MODE === 'record')('web e2e: scheduler-driven conversational rem
     )
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])
+  }, 60_000)
+
+  it('previews three zoned calendar slots without storing a schedule', () => {
+    const { scheduler } = scaffold.ctx
+    const before = scheduler.list()
+    expect(scheduler.preview({
+      kind: 'rrule', expression: 'FREQ=DAILY', timeZone: 'Asia/Tokyo', start: '2099-01-04T00:30:00.000Z',
+    })).toEqual([4, 5, 6].map(day => Date.UTC(2099, 0, day, 0, 30)))
+    expect(scheduler.list()).toEqual(before)
+  })
+
+  it('allows another session to replace a reminder rule without changing its creator', async () => {
+    const { ctx } = scaffold
+    const reminder = await ctx.scheduler.create({
+      name: 'Release check', prompt: 'Read the release notes',
+      target: { kind: 'current' }, contextMode: 'fresh',
+      rule: { kind: 'after', delayMs: 3_600_000 },
+      createdBy: { kind: 'model', sessionId: afterHandle.agent.session.id },
+    })
+    const next = '2099-01-04T00:30:00.000Z'
+    const edit = await ctx.tools.execute({
+      signal: AbortSignal.timeout(10_000), callId: CallId('schedule-cross-session-edit'),
+      name: 'schedule_update', arguments: { schedule_id: reminder.id, run_at: next }, agent: everyHandle.agent,
+    })
+    expect(edit.value, JSON.stringify(edit.content)).toMatchObject({ updated: true, scheduleId: reminder.id, nextDue: next })
+    expect(ctx.scheduler.list().find(record => record.id === reminder.id)).toMatchObject({
+      name: 'Release check', nextDue: Date.parse(next), createdBy: reminder.createdBy,
+    })
+    await expect(ctx.scheduler.runNow(reminder.id)).rejects.toThrow(/job/)
+    expect(ctx.scheduler.runPage({ scheduleId: reminder.id }).runs).toHaveLength(0)
+  })
+
+  it('tracks the actual turn in a fresh session for each manual job delivery', async () => {
+    const { ctx } = scaffold
+    const job = await ctx.scheduler.create({
+      prompt: 'Read the release notes', target: { kind: 'job' }, contextMode: 'continue',
+      rule: { kind: 'after', delayMs: 3_600_000 },
+      createdBy: { kind: 'model', sessionId: afterHandle.agent.session.id },
+    })
+    const claims: { targetSessionId: SessionId; turn: number }[] = []
+    const off = ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
+      if (message.source.kind === 'plugin' && message.source.plugin === 'schedule') {
+        claims.push({ targetSessionId: agent.session.id, turn })
+      }
+    })
+    try {
+      const start = afterAdapter.requests.length
+      for (let index = 0; index < 2; index++) {
+        const run = await ctx.scheduler.runNow(job.id)
+        expect(run).toMatchObject({ scheduleId: job.id, status: 'succeeded', trigger: 'manual' })
+        await expect.poll(() => claims.length, { timeout: 10_000 }).toBe(index + 1)
+        const claim = claims[index]!
+        expect(run.targetSessionId).toBe(claim.targetSessionId)
+        expect(claim.targetSessionId).not.toBe(afterHandle.agent.session.id)
+        await expect.poll(() => ctx.scheduler.runPage({ scheduleId: job.id }).runs.find(entry => entry.id === run.id), {
+          timeout: 10_000,
+        }).toMatchObject({ ...claim, trigger: 'manual' })
+        await expect.poll(() => afterAdapter.requests.length, { timeout: 10_000 }).toBe(start + index + 1)
+        const request = afterAdapter.requests[start + index]!
+        expectDeliveryFraming(request, job.prompt)
+        expect(requestText(request)).toContain(`Scheduled task ${job.id} fired manually`)
+        expect(requestText(request)).not.toContain(AFTER_PROMPT)
+      }
+      expect(new Set(claims.map(claim => claim.targetSessionId)).size).toBe(2)
+      expect(ctx.scheduler.runPage({ scheduleId: job.id }).runs).toHaveLength(2)
+      expect(ctx.scheduler.list().find(record => record.id === job.id)).toMatchObject({ status: 'active', nextDue: job.nextDue })
+    } finally {
+      off()
+    }
   }, 60_000)
 
   it('keeps the fixture inventory closed', async () => {

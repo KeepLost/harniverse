@@ -76,7 +76,10 @@ async function bench(): Promise<{
       systemTimeZone: async () => ({ ok: true, value: 'UTC' }),
       updateAny: async () => ({ ok: true, value: undefined }),
       deleteAny: async () => ({ ok: true, value: false }),
-      runsOf: async () => ({ ok: true, value: [] }),
+      runPage: async () => ({ ok: true, value: { runs: [], hasMore: false } }),
+      runNow: async () => ({ ok: true, value: { trigger: 'manual' } }),
+      preview: async () => ({ ok: true, value: [1] }),
+      createGlobal: async () => ({ ok: true, value: undefined }),
     },
   } as never)
   ctx.provide('remote.scheduler', {
@@ -173,14 +176,17 @@ describe('ui-scheduler browser half', () => {
     const inject = registration!.options['inject'] as () => {
       listAll: () => Promise<unknown>
       systemTimeZone: () => Promise<unknown>
-      runsOf: (id: string) => Promise<unknown>
+      preview: (rule: unknown) => Promise<unknown>
+      createGlobal: (input: unknown) => Promise<unknown>
+      runPage: (id: string, before?: string) => Promise<unknown>
+      runNow: (id: string) => Promise<unknown>
       create: (sessionId: string, input: unknown) => Promise<unknown>
       update: (id: string, patch: unknown) => Promise<unknown>
       remove: (id: string) => Promise<unknown>
     }
     const calls: unknown[][] = []
     const scheduler = (ctx.get('remote') as unknown as { scheduler: Record<string, ((...args: unknown[]) => Promise<unknown>) | undefined> }).scheduler
-    for (const name of ['listAll', 'runsOf', 'create', 'updateAny', 'deleteAny']) {
+    for (const name of ['listAll', 'runNow', 'preview', 'runPage', 'createGlobal', 'create', 'updateAny', 'deleteAny']) {
       const verb = scheduler[name]
       scheduler[name] = async (...args: unknown[]) => {
         calls.push([name, ...args])
@@ -191,13 +197,21 @@ describe('ui-scheduler browser half', () => {
     const verbs = inject()
     await expect(verbs.listAll()).resolves.toEqual({ ok: true, value: [] })
     await expect(verbs.systemTimeZone()).resolves.toEqual({ ok: true, value: 'UTC' })
-    await expect(verbs.runsOf('sched-9')).resolves.toEqual({ ok: true, value: [] })
+    await expect(verbs.runPage('sched-9')).resolves.toEqual({ ok: true, value: { runs: [], hasMore: false } })
+    await expect(verbs.runPage('sched-9', 'cursor')).resolves.toEqual({ ok: true, value: { runs: [], hasMore: false } })
+    await expect(verbs.runNow('sched-9')).resolves.toEqual({ ok: true, value: { trigger: 'manual' } })
+    await expect(verbs.preview({ kind: 'after' })).resolves.toEqual({ ok: true, value: [1] })
+    await expect(verbs.createGlobal({ prompt: 'copy' })).resolves.toEqual({ ok: true, value: undefined })
     await expect(verbs.create('session-z', { prompt: 'new' })).resolves.toEqual({ ok: true, value: undefined })
     await expect(verbs.update('sched-9', { status: 'paused' })).resolves.toEqual({ ok: true, value: undefined })
     await expect(verbs.remove('sched-9')).resolves.toEqual({ ok: true, value: false })
     expect(calls).toEqual([
       ['listAll'],
-      ['runsOf', 'sched-9'],
+      ['runPage', { scheduleId: 'sched-9' }],
+      ['runPage', { scheduleId: 'sched-9', before: 'cursor' }],
+      ['runNow', 'sched-9'],
+      ['preview', { kind: 'after' }],
+      ['createGlobal', { prompt: 'copy' }],
       ['create', 'session-z', { prompt: 'new' }],
       ['updateAny', 'sched-9', { status: 'paused' }],
       ['deleteAny', 'sched-9'],

@@ -36,7 +36,11 @@ function stubPlugin(state: StubState) {
             options: {},
             status: 'idle',
             whenIdle: () => Promise.resolve(),
-            followup: (message: UserMessage) => { state.followups.push(message) },
+            followup: (message: UserMessage) => {
+              state.followups.push(message)
+              state.session.append('step/start', { turn: 1, step: 1 })
+              state.session.append('user/message', message, { surfaceOp: 'append' })
+            },
             runMaintenance: <T>(task: (agentSignal: AbortSignal) => Promise<T>): Promise<T> => task(signal),
           } as unknown as Agent
         }
@@ -157,19 +161,27 @@ describe('scheduler real Loader composition', () => {
       prompt: 'calendar', rule: { kind: 'weekly', weekdays: [1, 3], time: '09:00', timeZone: 'Asia/Shanghai' },
       target: { kind: 'current' }, contextMode: 'continue', createdBy: record.createdBy,
     })
+    const missed = await context.scheduler.create({ ...recurring, rule: { kind: 'after', delayMs: 60_000 } })
+    const interval = await context.scheduler.create({ ...recurring,
+      rule: { kind: 'every', intervalMs: 300_000, anchor: new Date(missed.nextDue!).toISOString() } })
     await context.fiber.dispose()
     contexts = contexts.filter(item => item !== context)
 
     const reborn: StubState = { session: undefined as never, followups: [], resets: 0 }
-    const second = await boot(reborn)
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(missed.nextDue! + 600_000)
+    const second = await boot(reborn).finally(() => { clock.mockRestore() })
     const persisted = second.scheduler.list()
-    expect(persisted).toHaveLength(2)
-    expect(persisted[0]).toEqual(recurring)
-    expect(persisted[1]).toMatchObject({
+    expect(persisted).toHaveLength(4)
+    expect(persisted.find(r => r.id === missed.id)?.status).toBe('done')
+    expect(persisted.find(r => r.id === interval.id)?.nextDue).toBe(missed.nextDue! + 900_000)
+    expect(second.scheduler.listRuns(missed.id)).toEqual([])
+    expect(persisted.find(r => r.id === recurring.id)?.rule).toEqual(recurring.rule)
+    const finished = persisted.find(r => r.id === record.id)
+    expect(finished).toMatchObject({
       id: record.id,
       status: 'done',
       prompt: 'run the nightly checklist',
     })
-    expect(persisted[1]?.lastRunAt).toBeTypeOf('number')
+    expect(finished?.lastRunAt).toBeTypeOf('number')
   })
 })

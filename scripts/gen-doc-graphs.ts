@@ -452,7 +452,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     title: 'Host-level durable scheduler',
     mode: 'core',
     consumers: [],
-    note: 'Central storage-domain records with at/after/every rules; delivery reaches live roots through the idle maintenance phase and cold sessions through the resume sequence, with optional pre-delivery resets and lazily created job sessions.',
+    note: 'Central schedules use fixed, weekly, Cron or RRULE timing. Existing sessions can resume and reset context. Each job starts a new session. Delivery receipts identify the admitted turn.',
   },
   {
     key: 'sessionQuery',

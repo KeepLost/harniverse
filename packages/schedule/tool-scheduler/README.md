@@ -8,10 +8,14 @@ Preset-selected model-facing scheduler tools: `schedule_create`, `schedule_list`
 
 | Tool | Contract |
 |---|---|
-| `schedule_create` | Use `run_at` or `after_minutes` with optional `every_minutes` (minimum 5), or `local_time` with optional `weekdays` and `time_zone`. Optional `target` (`current`/`job`) and `context` (`continue`/`fresh`). Creates through `ctx.scheduler.create` attributed to the calling agent. |
-| `schedule_list` | The schedules owned by the calling session, earliest first. |
-| `schedule_update` | Edits the prompt and/or pauses/resumes one schedule owned by the calling session; at least one field is required. A pause reports no next run; a resume reports the first future run. |
-| `schedule_delete` | Cancels one schedule owned by the calling session. |
+| `schedule_create` | Supply a `prompt`, one timing rule and optionally a `name` (up to 120 characters). To copy a task, reuse its prompt and supported settings in a new call. The copy has its own id and history. |
+| `schedule_list` | Lists tasks across sessions, earliest first. Optional `name` matches a substring, ignoring case. |
+| `schedule_update` | Supply `schedule_id` and edit the name, prompt, status (`paused`/`active`) or timing in place, preserving id and history. Target, job settings and context are fixed. For immediate job delivery, pass only `schedule_id` and `run_now: true`. |
+| `schedule_delete` | Cancels a task by `schedule_id` across sessions. |
+
+Creation and rescheduling require exactly one selector. `run_at` sets the first instant; `after_minutes` delays it. Add `every_minutes` (minimum 5) to repeat from that first run. `local_time` sets a daily clock time, optionally restricted by ISO `weekdays`. Alternatively use five numeric `cron` fields or an `rrule` body such as `FREQ=DAILY` with a whole-second ISO `start` including Z or an offset. `time_zone` applies to `local_time`, `cron` and `rrule`, defaulting to the host zone.
+
+`target: "current"` (default) delivers into the creating session. `context` defaults to `continue`; `fresh` resets context before delivery. Neither mode permits immediate runs into an existing session. `target: "job"` starts a new ordinary session every time, without chat history, temporary grants or prior approvals. The creator's effective directory, preset and model supply defaults. Override them with an absolute `cwd`, `preset` and `model` (`{"provider":"…","model":"…"}` to pin one or `"default"` to follow the deployment default). Admission and permission checks still apply.
 
 ## Composition
 
@@ -19,7 +23,7 @@ Preset-selected model-facing scheduler tools: `schedule_create`, `schedule_list`
 |---|---|
 | Injection | Requires `scheduler`; stays pending on compositions without the service. |
 | Scope | Registers on the mounting preset scope, so the `minimal` profile keeps its two-tool contract. |
-| Ownership | Create attributes `{kind: 'model', sessionId}`; list, update, and delete filter by the calling session. |
+| Access | Each call requires an agent. Built-in tool and session permissions govern cross-session management. Creation records `{kind: 'model', sessionId}`. |
 
 ## Model Experience
 
@@ -27,11 +31,11 @@ Preset-selected model-facing scheduler tools: `schedule_create`, `schedule_list`
 
 #### What the model sees
 
-`schedule_create` accepts a `prompt` with `local_time: "09:00"` for daily delivery. Add `weekdays: [1, 3, 5]` for Monday, Wednesday and Friday. `time_zone` defaults to the Host system zone at creation; the response reports the selected zone and first UTC instant. `schedule_list` shows the caller's schedules earliest first; `schedule_update` replaces the prompt and/or pauses or resumes one by id; `schedule_delete` cancels one by id.
+Creation reports the first UTC instant and any calendar zone. Lists show ids, names, prompts, settings, destinations and next runs. A copied `current` target refers to the caller. Paused tasks have no next run; resuming reports the first future run if one remains. Manual runs report delivery status and run id. The destination session owns subsequent results.
 
 #### Token effect
 
-Tool schemas add a small fixed cost per request that lists tools; each call's result adds one short block. Delivered prompts cost their own tokens as ordinary user messages.
+Tool schemas add a fixed cost per request that lists tools. List results grow with matching tasks and prompt lengths. Delivered prompts cost their own tokens as ordinary user messages.
 
 #### KV Cache effect
 
@@ -40,5 +44,4 @@ Tool schemas and rendered results are static text; repeated calls add no KV-cach
 
 ## Known Limitations and Deferred Work
 
-- **No rule editing through the model surface** — `schedule_update` covers prompt and status only; rescheduling means delete plus recreate, keeping the model inside its own session's authority.
 - **No arbitrary `session` target through `schedule_create`** — binding a schedule to any named session is a human-side decision made through the management view's Remote surface.

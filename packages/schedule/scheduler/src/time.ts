@@ -5,6 +5,7 @@
  * @module @deepseek-ai/dsh-scheduler/time
  */
 
+import { Cron, RRule, parseOffsetInstant } from '@deepseek-ai/dsh-util-time'
 import { Temporal } from '@js-temporal/polyfill'
 import { z } from 'zod'
 import type { SchedulerRule } from './types.ts'
@@ -17,7 +18,7 @@ export const timeZoneSchema = z.string().max(128).regex(/^(?:UTC|[A-Za-z][\w.+-]
   } catch {
     return false
   }
-})
+}, { abort: true })
 
 /** Monday is 1. All seven days represent a daily rule. */
 export const weeklySchema = z.object({
@@ -26,6 +27,43 @@ export const weeklySchema = z.object({
   time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
   timeZone: timeZoneSchema,
 })
+
+type ExpressionRule = Extract<SchedulerRule, { kind: 'cron' | 'rrule' }>
+
+/** DTSTART has second precision and resolves overlaps to the earlier instant.
+ * Reject starts that would change when converted to that wall-clock format. */
+function recurrence(rule: ExpressionRule): Cron | RRule | undefined {
+  if (rule.kind === 'cron') {
+    const result = Cron.parse(rule.expression, rule.timeZone)
+    return result.kind === 'accepted' ? result.rule : undefined
+  }
+  const start = parseOffsetInstant(rule.start)
+  if (start.kind === 'rejected' || start.epoch % 1000 !== 0) return undefined
+  const local = Temporal.Instant.fromEpochMilliseconds(start.epoch).toZonedDateTimeISO(rule.timeZone).toPlainDateTime()
+  if (local.toZonedDateTime(rule.timeZone).epochMilliseconds !== start.epoch) return undefined
+  const basic = local.toString({ smallestUnit: 'second' }).replaceAll(/[-:]/g, '')
+  const result = RRule.parse(`DTSTART;TZID=${rule.timeZone}:${basic}\nRRULE:${rule.expression}`, {
+    rejectIneffectiveSetPositions: true,
+  })
+  return result.kind === 'accepted' ? result.rule : undefined
+}
+
+const expression = z.string().max(1024, { abort: true }).regex(/^[^\r\n]+$/, { abort: true }).trim()
+
+/** Five numeric Vixie fields in an explicit zone. */
+export const cronSchema = z.strictObject({
+  kind: z.literal('cron'), expression, timeZone: timeZoneSchema,
+}).refine(rule => recurrence(rule) !== undefined)
+
+/** One bounded RFC 5545 rule body, with DTSTART supplied by start and timeZone. */
+export const rruleSchema = z.strictObject({
+  kind: z.literal('rrule'), expression, timeZone: timeZoneSchema, start: z.string().max(32),
+}).refine(rule => recurrence(rule) !== undefined)
+
+function expressionDue(rule: ExpressionRule, after: number): number | undefined {
+  const next = recurrence(rule)?.next(after)
+  return next === undefined ? undefined : Date.parse(next)
+}
 
 /** Search from the decision date, independent of downtime. Temporal chooses the
  * earlier overlap; round-trip the wall time to exclude missing occurrences. */
@@ -65,7 +103,7 @@ export function parseInstant(value: string): number | undefined {
  * Compute the first due moment for one rule.
  * @param rule - validated rule.
  * @param createdAt - record creation epoch ms.
- * @returns the first due epoch ms, or `undefined` for an invalid instant.
+ * @returns the first due epoch ms, or `undefined` for an invalid instant or exhausted expression.
  */
 export function initialDue(rule: SchedulerRule, createdAt: number): number | undefined {
   switch (rule.kind) {
@@ -73,6 +111,8 @@ export function initialDue(rule: SchedulerRule, createdAt: number): number | und
     case 'at': return parseInstant(rule.at)
     case 'every': return parseInstant(rule.anchor)
     case 'weekly': return weeklyDue(rule, createdAt, 1)
+    case 'cron':
+    case 'rrule': return expressionDue(rule, createdAt)
   }
 }
 
@@ -85,6 +125,7 @@ export function initialDue(rule: SchedulerRule, createdAt: number): number | und
  * @returns the next due epoch ms, or `undefined` when the rule is exhausted.
  */
 export function subsequentDue(rule: SchedulerRule, lastDue: number): number | undefined {
+  if (rule.kind === 'cron' || rule.kind === 'rrule') return expressionDue(rule, lastDue)
   if (rule.kind === 'weekly') return weeklyDue(rule, lastDue, 1)
   if (rule.kind !== 'every') return undefined
   const anchor = Date.parse(rule.anchor)
@@ -102,7 +143,7 @@ export function subsequentDue(rule: SchedulerRule, lastDue: number): number | un
  * @returns the resumed due epoch ms, or `undefined` when no occurrence remains.
  */
 export function resumedDue(rule: SchedulerRule, pending: number | undefined, now: number): number | undefined {
-  if (rule.kind === 'every' || rule.kind === 'weekly') return subsequentDue(rule, now)
+  if (rule.kind !== 'at' && rule.kind !== 'after') return subsequentDue(rule, now)
   return pending !== undefined && pending > now ? pending : undefined
 }
 
@@ -115,6 +156,11 @@ export function resumedDue(rule: SchedulerRule, pending: number | undefined, now
  * @returns the effective due slot to record for this dispatch.
  */
 export function latestMissedDue(rule: SchedulerRule, due: number, now: number): number {
+  if (rule.kind === 'cron' || rule.kind === 'rrule') {
+    const parsed = recurrence(rule)
+    if (parsed === undefined || now <= due) return due
+    return Date.parse(parsed.resolve(new Date(due).toISOString(), now).occurrenceAt)
+  }
   if (rule.kind === 'weekly') return Math.max(due, weeklyDue(rule, now, -1))
   if (rule.kind !== 'every') return due
   const anchor = Date.parse(rule.anchor)
@@ -141,6 +187,16 @@ export function validateRule(
   createdAt: number,
 ): { rule: SchedulerRule; due: number } {
   switch (candidate.kind) {
+    case 'cron':
+    case 'rrule': {
+      const schema = candidate.kind === 'cron' ? cronSchema : rruleSchema
+      const result = schema.safeParse(candidate)
+      if (!result.success) throw new ScheduleRuleError(`invalid ${candidate.kind} rule`)
+      const rule = result.data
+      const due = expressionDue(rule, createdAt)
+      if (due === undefined) throw new ScheduleRuleError(`${rule.kind} must have a future occurrence`)
+      return { rule, due }
+    }
     case 'after':
       if (!Number.isSafeInteger(candidate.delayMs) || candidate.delayMs <= 0 || candidate.delayMs > MAX_DELAY_MS) {
         throw new ScheduleRuleError('delay must be a positive duration of at most 30 days')

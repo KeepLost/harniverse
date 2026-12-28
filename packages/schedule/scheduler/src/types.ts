@@ -8,6 +8,8 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 
 /** When one schedule fires. */
 export type SchedulerRule =
+  | { readonly kind: 'cron'; readonly expression: string; readonly timeZone: string }
+  | { readonly kind: 'rrule'; readonly expression: string; readonly timeZone: string; readonly start: string }
   | { readonly kind: 'after'; readonly delayMs: number }
   | { readonly kind: 'at'; readonly at: string; readonly timeZone?: string }
   | { readonly kind: 'every'; readonly intervalMs: number; readonly anchor: string }
@@ -20,7 +22,12 @@ export type ScheduleTargetKind = 'current' | 'job' | 'session'
 /** Delivery destination of one schedule. */
 export type ScheduleTarget =
   | { readonly kind: 'current' }
-  | { readonly kind: 'job' }
+  | {
+    readonly kind: 'job'
+    readonly cwd?: string
+    readonly preset?: string
+    readonly model?: 'default' | { readonly provider: string; readonly model: string }
+  }
   | { readonly kind: 'session'; readonly sessionId: SessionId }
 
 /** Whether the target surface is reset before the prompt is delivered. */
@@ -45,6 +52,8 @@ export interface SchedulePromptEdit {
 
 /** Durable result of one scheduled delivery attempt. */
 export interface ScheduleRun {
+  readonly trigger?: 'manual' | 'scheduled'
+  readonly turn?: number
   readonly id: string
   readonly scheduleId: string
   readonly ownerSessionId: SessionId
@@ -54,6 +63,13 @@ export interface ScheduleRun {
   readonly promptRevision?: number
   readonly status: 'succeeded' | 'skipped' | 'failed'
   readonly error?: string
+}
+
+/** Newest first; pass cursor as the exclusive boundary for the next page. */
+export interface ScheduleRunPage {
+  readonly runs: readonly ScheduleRun[]
+  readonly hasMore: boolean
+  readonly cursor?: string
 }
 
 /**
@@ -72,6 +88,7 @@ export interface ScheduleDispatchEventData {
 
 /** One durable scheduled prompt. */
 export interface ScheduleRecord {
+  readonly name?: string
   readonly id: string
   readonly prompt: string
   readonly rule: SchedulerRule
@@ -79,6 +96,7 @@ export interface ScheduleRecord {
   readonly contextMode: ScheduleContextMode
   readonly createdBy: ScheduleCreator
   readonly status: ScheduleStatus
+  /** Historical binding only. A new job never resumes it. */
   readonly jobSessionId?: SessionId
   readonly createdAt: number
   /** Monotonic prompt revision, including the creation revision. */
@@ -93,6 +111,7 @@ export interface ScheduleRecord {
 
 /** Editable fields accepted by {@link SchedulerService.update}. */
 export interface ScheduleUpdate {
+  readonly name?: string
   readonly prompt?: string
   readonly status?: ScheduleStatus
   /** Replacement rule; recomputes the next due moment from now. */
@@ -110,6 +129,7 @@ export interface ScheduleDispatchOutcome {
 
 /** Input of one schedule creation. */
 export interface ScheduleCreateInput {
+  readonly name?: string
   readonly prompt: string
   readonly rule: SchedulerRule
   readonly target: ScheduleTarget
@@ -120,6 +140,7 @@ export interface ScheduleCreateInput {
 /** Remote-facing creation input: {@link ScheduleCreateInput} without the
  * server-derived `createdBy` provenance. */
 export interface ScheduleCreateRemoteInput {
+  readonly name?: string
   readonly prompt: string
   readonly rule: SchedulerRule
   readonly target: ScheduleTarget
@@ -130,8 +151,8 @@ declare module '@deepseek-ai/cordis' {
   interface Events {
     /**
      * Emitted after one schedule or run record was durably written: creation,
-     * an owner edit, a removal, a dispatch advancing its record, the job
-     * session binding, and a recorded run. Carries no payload; a reader
+     * an edit, a removal, a dispatch advancing its record, and a recorded
+     * run. Carries no payload; a reader
      * re-reads the store for the committed state.
      * @mode emit
      */

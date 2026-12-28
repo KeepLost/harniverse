@@ -853,7 +853,7 @@ Source: [`packages/sandbox/sandbox-policy/src/session-mode.ts:33`](../packages/s
 'schedule/dispatch': ScheduleDispatchEventData
 ```
 
-Source: [`packages/schedule/scheduler/src/index.ts:44`](../packages/schedule/scheduler/src/index.ts)
+Source: [`packages/schedule/scheduler/src/index.ts:46`](../packages/schedule/scheduler/src/index.ts)
 
 ### `session/*`
 

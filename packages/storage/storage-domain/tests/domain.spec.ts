@@ -40,6 +40,59 @@ async function harness(options?: { pool?: MemoryMediaPool; config?: Partial<Conf
   return { ctx, backend, facility, changes }
 }
 
+describe('indexed reads', () => {
+  const indexed = defineDomain({
+    name: 'indexed', version: 1,
+    tables: { items: domainTable<string, Item>(itemSchema, { groupBy: 'label', orderBy: 'count' }) },
+  })
+
+  it('seeks a deep page without reading the whole group', async () => {
+    const { facility } = await harness()
+    const items = (await facility.open(indexed)).table('items')
+    let reads = 0
+    for (let i = 0; i < 128; i++) {
+      await items.put(String(i), { label: 'x', get count() { reads++; return i } })
+    }
+    reads = 0
+    expect(items.latest('x', 2, '9').map(item => item.count)).toEqual([8, 7])
+    expect(reads).toBeLessThan(24)
+  })
+
+  it('seeks by group, numeric order and exclusive key across writes and reopen', async () => {
+    const pool = new MemoryMediaPool()
+    const { facility } = await harness({ pool })
+    const domain = await facility.open(indexed)
+    const items = domain.table('items')
+    const a = { label: 'x', count: 3 }
+    const b = { label: 'x', count: 1 }
+    const c = { label: 'x', count: 2 }
+    await items.put('a', a)
+    await items.put('b', b)
+    await items.put('c', c)
+    expect(items.latest('x', 2)).toEqual([a, c])
+    expect(items.latest('x', 2, 'c')).toEqual([b])
+    expect(items.latest('x', 2, 'b')).toEqual([])
+    expect(items.latest('missing', 2)).toEqual([])
+    expect(() => items.latest('x', -1)).toThrow(/limit/)
+    expect(() => items.latest('x', 1, 'unknown')).toThrow(/cursor/)
+    pool.failNextWrites = 1
+    await expect(items.delete('a')).rejects.toThrow(/injected/)
+    expect(items.latest('x', 1)).toEqual([a])
+    await items.update('a', value => ({ ...value, label: 'y' }))
+    expect(() => items.latest('x', 1, 'a')).toThrow(/cursor/)
+    await items.put('b', a)
+    expect(items.latest('x', 5)).toEqual([a, c])
+    await items.delete('a')
+    expect(items.latest('y', 1)).toEqual([])
+    await domain.close()
+    expect(() => items.latest('x', 2)).toThrow(/closed/)
+    const reopened = (await facility.open(indexed)).table('items')
+    expect(reopened.latest('x', 2)).toEqual([a, c])
+    const itemsWithoutIndex = (await facility.open(spec)).table('items')
+    expect(() => itemsWithoutIndex.latest('x', 1)).toThrow(/index/)
+  })
+})
+
 describe('defineDomain', () => {
   it('rejects invalid names and versions loudly', () => {
     expect(() => defineDomain({ name: 'Bad-Name', version: 1, tables: {} })).toThrow(/must match/)
