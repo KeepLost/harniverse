@@ -170,7 +170,7 @@ Headless profile 使用同一个 Harniverse home、提供方设置与凭据存�
 pnpm dsh --profile headless "Summarize the current project"
 ```
 
-调用命令时所在的目录是 headless 执行的默认工作区。命令会打印 assistant 的最终回复并退出。
+从工作区目录运行，使用归自己所有的私有 home。显式指定的 `DSH_HOME` 必须已存在。使用同一 home 前先停止 Web。默认打印最终回答；`--progress` 另向 stderr 输出进度。将任务通过管道传给 `pnpm dsh --profile headless --json -` 可获取逐行 JSON 事件，随后在同一目录使用 `--session-id <id>` 续跑。限制见 [headless 参考](packages/bundle/headless/README.md)。
 
 ## Harniverse home（`DSH_HOME`）
 

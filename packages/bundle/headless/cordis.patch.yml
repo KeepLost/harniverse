@@ -1,8 +1,7 @@
 # The dsh-headless bundle patch: one-shot task mode directly over dsh-base.
 # It mounts no Host, HTTP server, Web runtime, or browser plugin. An ordinary
-# provider plugin injects `cmdlineArgs`, parses the task positional
-# (`dsh --profile headless "<task>"`) and this app's --help, then the direct
-# driver creates an Agent through the core registry and prints its durable result.
+# provider plugin parses the task source, session and output flags. The direct
+# driver creates or resumes an Agent through the core registry.
 
 - id: system-prompt
   config:
@@ -12,6 +11,10 @@
 # The shared module-reload HMR row stays off; the launcher's watch-only
 # fallback still keeps the user patch layers live until the run exits.
 - id: hmr
+  disabled: true
+
+# This invocation can drive only its selected root and its own children.
+- id: tool-session-delivery
   disabled: true
 
 - id: tools
@@ -29,9 +32,12 @@
     - id: headless-startup
       name: '@deepseek-ai/dsh-headless/startup'
 
-    # Reads its task from the ordinary headlessStartup provider.
+    # Require the shared execution policy providers before the one-shot consumer starts.
     - id: headless-runner
       name: '@deepseek-ai/dsh-headless'
-      inject: [headlessStartup]
+      inject: [headlessStartup, sandboxPolicy, approval, modelPolicy, sessionPersistence, permissionPresets]
       config:
         task: !!js ctx.headlessStartup.task
+        sessionId: !!js ctx.headlessStartup.sessionId
+        json: !!js ctx.headlessStartup.json
+        progress: !!js ctx.headlessStartup.progress

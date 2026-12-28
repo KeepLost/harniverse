@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { startMockLlmServer } from '@deepseek-ai/dsh-llm-mock-server'
 import { execa } from 'execa'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { privateTestHome } from './private-home-fixture.ts'
 
 /** Published-entry acceptance for argument errors, profile lifecycle, and boot-free config dumps. */
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url))
@@ -18,13 +19,14 @@ async function runBuiltBin(
   args: readonly string[] = [],
   env: Readonly<Record<string, string | undefined>> = {},
   cwd?: string,
+  input = '',
 ): Promise<{ stdout: string; code: number; stderr: string }> {
   const childEnv = Object.fromEntries(
     Object.entries({ ...process.env, ...env })
       .filter((entry): entry is [string, string] => entry[1] !== undefined),
   )
   const result = await execa(process.execPath, [dshBin, ...args], {
-    input: '',
+    input,
     timeout: 25_000,
     killSignal: 'SIGKILL',
     reject: false,
@@ -349,6 +351,7 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
   it('routes help and usage errors without activating startup-dependent rows', async () => {
     const home = mkdtempSync(join(tmpdir(), 'dsh-app-help-'))
     try {
+      privateTestHome(home)
       const web = await runBuiltBin(['--profile', 'web', '--help'], {
         DSH_HOME: home,
       })
@@ -407,6 +410,44 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
     }
   }, 60_000)
 
+  it('continues a piped headless task across processes without replaying its output', async () => {
+    const apiKey = 'built-headless-resume'
+    const server = await startMockLlmServer({ sequence: ['success'], repeatLast: true, apiKey, successText: 'mock answer' })
+    const home = mkdtempSync(join(tmpdir(), 'dsh-built-resume-'))
+    const env = { DSH_HOME: home, DEEPSEEK_API_KEY: apiKey, DEEPSEEK_BASE_URL: server.baseURL }
+    const args = ['--profile', 'headless', '--json']
+    try {
+      privateTestHome(home)
+      configureDeepSeekProvider(home, server.baseURL)
+      const first = await runBuiltBin(args, env, repoRoot, '第一轮\ninput\n')
+      expect(first.code, first.stderr).toBe(0)
+      const rows = first.stdout.split('\n').map(line => JSON.parse(line) as { sessionId: string })
+      expect(rows[0]).toMatchObject({ type: 'session', resumed: false, mode: 'workspace-write' })
+      const id = String(rows[0]?.sessionId)
+      expect(rows.at(-1)).toMatchObject({ type: 'final', sessionId: id, reason: { kind: 'completed' } })
+      const previous = server.requests.length
+      const next = await runBuiltBin([...args, '--session-id', id, 'second task'], env, repoRoot)
+      expect(next.code, next.stderr).toBe(0)
+      const continuation = next.stdout.split('\n').map(line => JSON.parse(line) as { type: string })
+      expect(continuation[0]).toMatchObject({ type: 'session', sessionId: id, resumed: true })
+      expect(continuation.filter(row => row.type === 'text')).toHaveLength(1)
+      expect(server.requests.slice(previous).some((request) => {
+        const body = JSON.stringify(request.body)
+        return body.includes('第一轮') && body.includes('second task')
+      })).toBe(true)
+      const count = server.requests.length
+      for (const target of [id, 'session-missing']) {
+        const denied = await runBuiltBin([...args, '--session-id', target, 'wrong directory'], env, tmpdir())
+        expect(denied.code, denied.stderr).toBe(1)
+        expect(JSON.parse(denied.stdout)).toMatchObject({ type: 'error' })
+      }
+      expect(server.requests).toHaveLength(count)
+    } finally {
+      await server.close()
+      rmSync(home, { recursive: true, force: true })
+    }
+  }, 110_000)
+
   it('runs the headless profile through its app-owned task positional', async () => {
     const apiKey = 'built-dsh-headless-key'
     const server = await startMockLlmServer({
@@ -415,8 +456,9 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
       successText: 'published headless profile reached the mock',
     })
     const home = mkdtempSync(join(tmpdir(), 'dsh-built-headless-'))
-    configureDeepSeekProvider(home, server.baseURL)
     try {
+      privateTestHome(home)
+      configureDeepSeekProvider(home, server.baseURL)
       const result = await runBuiltBin(['--profile', 'headless', 'answer', 'from', 'the', 'published', 'entry'], {
         DSH_HOME: home,
         DEEPSEEK_API_KEY: apiKey,

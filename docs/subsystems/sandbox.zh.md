@@ -202,6 +202,12 @@ The sandbox-policy service (`ctx.sandboxPolicy`). Owns the deployment default mo
 
 ```ts cordis-catalog
 /**
+ * Cap this instance's future resolutions at workspace-write, preserving read-only sessions.
+ * @returns the caller-owned disposer; concurrent limits remain in force.
+ */
+limitWrites(): () => void
+
+/**
  * Resolve the complete policy for one capability call. An approved explicit
  * mode outranks the session's last `sandbox/mode` event, which outranks the
  * deployment default. A session cwd is its workspace-write boundary; the

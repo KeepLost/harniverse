@@ -2,22 +2,33 @@
 
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import AgentRegistry, { Inbox } from '@deepseek-ai/dsh-agent'
+import type { ToolExecution } from '@deepseek-ai/dsh-tools'
+import AgentRegistry, { emitAgentEvent, Inbox } from '@deepseek-ai/dsh-agent'
 import type { Agent, AgentHandle, CreateAgentOptions } from '@deepseek-ai/dsh-agent'
 import AgentDefaultModelConfig from '@deepseek-ai/dsh-agent-default-model'
-import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import ModelPolicy from '@deepseek-ai/dsh-model-policy'
+import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
+import Approval from '@deepseek-ai/dsh-user-approval'
+import { CallId, createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionTurnBoundary, UserMessage } from '@deepseek-ai/dsh-session'
 import { apply, Config, internals } from '../src/index.ts'
+import { reportEvent, shellExitCode } from '../src/output.ts'
 
 const originalInternals = { ...internals }
 afterEach(() => { Object.assign(internals, originalInternals) })
 
 interface Script {
-  before?(session: Session): void
+  before?(session: Session, agent: Agent): void
   afterPrompt(session: Session, message: UserMessage): Promise<void> | void
   /** Supplies the session the runner's Agent runs on, in place of a freshly created one. */
   resume?(ctx: Context, sessionId: SessionId): Session
+}
+
+async function policies(ctx: Context): Promise<void> {
+  await ctx.plugin(ModelPolicy)
+  await ctx.plugin(SandboxPolicy, { mode: 'danger-full-access' })
+  await ctx.plugin(Approval)
 }
 
 function appendTurn(
@@ -52,11 +63,12 @@ function appendTurn(
 /** Mount the real registries around a small scripted Agent factory. */
 async function bench(script: Script): Promise<{
   ctx: Context
-  run(): Promise<{ code: number; out: string; err: string; order: string[] }>
+  run(options?: Partial<Config>): Promise<{ code: number; out: string; err: string; order: string[] }>
 }> {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
   await ctx.plugin(AgentRegistry)
+  await policies(ctx)
   await ctx.plugin(AgentDefaultModelConfig, { provider: 'test-provider', model: 'test-model' })
   ctx.agents.setFactory({
     async createAgent(ownerCtx: Context, options: CreateAgentOptions): Promise<AgentHandle> {
@@ -85,15 +97,17 @@ async function bench(script: Script): Promise<{
         whenIdle: () => idle,
       } satisfies Partial<Agent>)
       await options.setup?.(agentCtx)
-      script.before?.(session)
+      script.before?.(session, agent)
       ctx.agents.register(agent)
       return { agent, dispose: () => Promise.resolve() }
     },
-    resume: () => Promise.reject(new Error('not used')),
+    async resume(owner, options) {
+      return this.createAgent(owner, { ...options, sessionId: options.resumeSessionId, meta: { cwd: process.cwd() } })
+    },
   })
   return {
     ctx,
-    run: async () => {
+    run: async (options) => {
       let out = ''
       let err = ''
       const order: string[] = []
@@ -103,13 +117,179 @@ async function bench(script: Script): Promise<{
       const exited = new Promise<number>((resolve) => {
         ctx.provide('appExit', (code: number) => { order.push('exit'); resolve(code) })
       })
-      apply(ctx, { task: 'do the thing' })
+      apply(ctx, { task: 'do the thing', ...options })
       return { code: await exited, out, err, order }
     },
   }
 }
 
 describe('headless runner', () => {
+  it('selects only foreground command exit codes from execution-local data', () => {
+    expect(shellExitCode('bash', { kind: 'foreground', exitCode: 1, stdout: 'private' })).toBe(1)
+    expect(shellExitCode('pwsh', { kind: 'foreground', exitCode: 0 })).toBe(0)
+    expect(shellExitCode('read', { kind: 'foreground', exitCode: 0 })).toBeUndefined()
+    expect(shellExitCode('bash', { kind: 'background' })).toBeUndefined()
+    expect(shellExitCode('bash', undefined)).toBeUndefined()
+    expect(shellExitCode('pwsh', { kind: 'foreground', exitCode: null })).toBeNull()
+    expect(shellExitCode('bash', { kind: 'foreground', exitCode: '0' })).toBeUndefined()
+  })
+
+  it('exposes a successful tool status without the body or metadata', () => {
+    const callId = CallId('success')
+    const session = Session.create(SessionId('foreground'))
+    const event = session.append('tool/result', { turn: 1, step: 1, meta: { value: 'sensitive' },
+      message: createToolResultMessage({ callId, isError: false, content: [{ type: 'text', text: 'secret' }] }) }, { surfaceOp: 'append' })
+    const rows: unknown[] = []
+    reportEvent(event, (row) => { rows.push(row) }, new Map([[callId, 1]]))
+    expect(rows).toEqual([{ type: 'tool_result', id: callId, status: 'completed', exitCode: 1 }])
+  })
+
+  it('refuses a broken resume factory that did not bind the requested agent', async () => {
+    const test = await bench({ afterPrompt: () => {} })
+    test.ctx.agents.resume = async (options) => {
+      await options.setup?.(test.ctx)
+      throw new Error('unexpected publication')
+    }
+    expect((await test.run({ sessionId: 'session-broken' })).err).toContain('requires an agent scope')
+    await test.ctx.fiber.dispose()
+  })
+
+  it('settles an owned worker and reports only root labels, counts and outcomes', async () => {
+    const test = await bench({ afterPrompt(session, message) {
+      const parent = test.ctx.agents.get(session.id)!
+      const other = test.ctx.sessions.create(SessionId('other'))
+      const child: Agent = { ...parent, id: other.id, session: other, status: 'running', whenIdle: async () => {
+        Object.assign(child, { status: 'idle' })
+        appendTurn(session, 2, message, 'settled', true)
+      } }
+      test.ctx.agents.enter(child, parent)
+      emitAgentEvent(test.ctx, child, 'agent/error', { turn: 1, step: 1, error: 'not the root' })
+      appendTurn(other, 1, message, 'private', true)
+      session.append('turn/start', { turn: 1 })
+      session.append('step/start', { turn: 1, step: 1 })
+      session.append('user/message', message, { surfaceOp: 'append' })
+      const callId = CallId('test-call')
+      session.append('assistant/message', {
+        turn: 1, step: 1, usage: { inputTokens: 4, outputTokens: 2 },
+        message: createAssistantMessage({
+          source: { provider: 'test', model: 'test' },
+          content: [{ type: 'tool-call', id: callId, name: 'read', arguments: 'private' }],
+        }),
+      }, { surfaceOp: 'append' })
+      session.append('tool/call', { turn: 1, step: 1, callId, name: 'read', arguments: 'private' })
+      const value = { kind: 'foreground', exitCode: 7, stdout: 'private' }
+      for (const exec of [{ agent: child }, { agent: parent, parent: Symbol() }, { agent: parent, name: 'read' }, { agent: parent }]) {
+        test.ctx.emit('tools/result', { name: 'bash', callId, ...exec } as ToolExecution, { isError: false, value, content: [] })
+      }
+      session.append('tool/result', { turn: 1, step: 1, error: { name: 'private', code: 'DENIED' },
+        message: createToolResultMessage({ callId, isError: true, content: [{ type: 'text', text: 'private' }] }) }, { surfaceOp: 'append' })
+      session.append('step/end', { turn: 1, step: 1 })
+      session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    } })
+    const result = await test.run({ json: true })
+    expect(result.code, result.err).toBe(0)
+    expect(result.out).not.toContain('private')
+    expect(result.out).toContain('"inputTokens":4')
+    expect(result.out).toContain('"name":"read"')
+    expect(result.out).toContain('"code":"DENIED"')
+    expect(JSON.parse(result.out.trim().split('\n').at(-1)!)).toMatchObject({ type: 'final', text: 'settled' })
+    await test.ctx.fiber.dispose()
+  })
+
+  it('fails when the driver reports an error after its last committed terminal', async () => {
+    const test = await bench({ afterPrompt(session, message) {
+      appendTurn(session, 1, message, 'first', true)
+      emitAgentEvent(test.ctx, test.ctx.agents.get(session.id)!, 'agent/error', { turn: 2, step: 1, error: 'failed' })
+    } })
+    const result = await test.run({ json: true })
+    expect(result.code).toBe(1)
+    expect(result.out).not.toContain('"final"')
+    expect(result.err).toContain('without a terminal event')
+    await test.ctx.fiber.dispose()
+  })
+
+  it('continues only an idle compatible root and limits all calls without changing its saved policy', async () => {
+    const test = await bench({ afterPrompt(session, message) {
+      expect(test.ctx.sandboxPolicy.resolve({ session }).mode).toBe('workspace-write')
+      expect(test.ctx.approval.effectivePolicy(session)).toBe('never')
+      appendTurn(session, 1, message, 'next', true)
+    } })
+    const result = await test.run({ sessionId: 'session-known', json: true })
+    expect(result.code, result.err).toBe(0)
+    expect(result.out).toContain('"resumed":true')
+    expect(result.out).toContain('"sessionId":"session-known"')
+    await test.ctx.fiber.dispose()
+  })
+
+  it('reports incompatible roots without a task, raw diagnostic or final event', async () => {
+    const test = await bench({
+      resume: (ctx, id) => ctx.sessions.create(id, { meta: { origin: 'peer' } }),
+      afterPrompt: () => { throw new Error('unexpected prompt') },
+    })
+    const result = await test.run({ sessionId: 'session-peer', json: true })
+    expect(result.code).toBe(1)
+    expect(JSON.parse(result.out)).toMatchObject({ type: 'error', code: 'INVALID_TASK' })
+    expect(result.err).toContain('compatible ordinary agent')
+    await test.ctx.fiber.dispose()
+  })
+
+  it('does not wake pending messages supplied at activation', async () => {
+    const test = await bench({
+      before(_session, agent) {
+        agent.inbox.append('next-turn', createUserMessage({ content: [{ type: 'text', text: 'parked' }], source: { kind: 'user' } }))
+      },
+      afterPrompt: () => { throw new Error('unexpected prompt') },
+    })
+    expect((await test.run({ sessionId: 'session-pending' })).err).toContain('empty inbox')
+    await test.ctx.fiber.dispose()
+  })
+
+  it('refuses an already attached identity', async () => {
+    const test = await bench({ afterPrompt: () => {} })
+    test.ctx.sessions.create(SessionId('session-known'))
+    expect((await test.run({ sessionId: 'session-known' })).err).toContain('already active')
+    await test.ctx.fiber.dispose()
+  })
+
+  it('checks the effective directory as well as the immutable original cwd', async () => {
+    const test = await bench({ afterPrompt: () => { throw new Error('unexpected prompt') } })
+    test.ctx.provide('workingDirectory', { get: () => '/elsewhere' } as never)
+    expect((await test.run({ sessionId: 'session-changed' })).err).toContain('original directory')
+    await test.ctx.fiber.dispose()
+  })
+
+  it('rejects a model outside the permitted selection before prompting', async () => {
+    const test = await bench({ afterPrompt: () => { throw new Error('unexpected prompt') } })
+    test.ctx.modelPolicy.allowsConcrete = () => false
+    expect((await test.run()).err).toContain('model is not permitted')
+    await test.ctx.fiber.dispose()
+  })
+
+  it('streams only this interval, and a later open turn invalidates earlier success', async () => {
+    const test = await bench({
+      afterPrompt(session, message) {
+        appendTurn(session, 1, message, 'first answer', true)
+        session.append('turn/start', { turn: 2 })
+      },
+    })
+    const result = await test.run({ json: true })
+    expect(result.code).toBe(1)
+    const events = result.out.trim().split('\n').map(line => JSON.parse(line) as unknown)
+    expect(events[0]).toMatchObject({ type: 'session', resumed: false })
+    expect(events.at(-1)).toMatchObject({ type: 'final', reason: null })
+    expect(events).toContainEqual(expect.objectContaining({ type: 'text', text: 'first answer' }))
+    await test.ctx.fiber.dispose()
+  })
+
+  it('keeps progress off stdout', async () => {
+    const test = await bench({ afterPrompt(session, message) { appendTurn(session, 1, message, 'answer', true) } })
+    const result = await test.run({ progress: true })
+    expect(result.out).toBe('answer\n')
+    expect(result.err).toContain('step_start')
+    expect(result.err).not.toContain('answer')
+    await test.ctx.fiber.dispose()
+  })
+
   it('aggregates the final text across the complete idle-to-idle interval and flushes before exit', async () => {
     const test = await bench({
       before(session) {
@@ -232,6 +412,7 @@ describe('headless runner', () => {
 
   it('reports a direct Agent creation failure', async () => {
     const ctx = new Context()
+    await policies(ctx)
     let err = ''
     internals.stdout = { write: () => true }
     internals.stderr = { write: (chunk: string) => { err += chunk; return true } }
@@ -249,6 +430,7 @@ describe('headless runner', () => {
 
   it('stringifies a non-Error Agent creation failure', async () => {
     const ctx = new Context()
+    await policies(ctx)
     let err = ''
     internals.stdout = { write: () => true }
     internals.stderr = { write: (chunk: string) => { err += chunk; return true } }
@@ -263,7 +445,7 @@ describe('headless runner', () => {
       },
     }
     ctx.provide('agents', { create: () => rejected } as never)
-    apply(ctx, { task: 't' })
+    apply(ctx, { task: 't', json: true })
     expect(await exited).toBe(1)
     expect(err).toBe('dsh: factory exploded\n')
     await ctx.fiber.dispose()

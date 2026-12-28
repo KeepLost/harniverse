@@ -19,7 +19,7 @@ Status: implemented
 ## 考虑过的替代方案
 
 - **保留 `dsh-cli-demo` 作为 `dsh --profile headless` 的别名或包装层。** 不予采纳：第二个 bin 和包会让同一功能继续存在两个可发现的归属方，却没有增加任何能力。
-- **把 JSON 和 stream-JSON 标志移到 `dsh --profile headless`。** 不予采纳：当前没有产品消费方需要这些标志；沿用旧 demo 协议，只会为了保留测试机制而扩大规范 CLI（命令行界面）约定。
+- **把 JSON 和 stream-JSON 标志移到 `dsh --profile headless`。** 不予采纳：仅为测试沿用旧 demo 协议会扩大规范 CLI（命令行界面）约定。[私有 Headless 任务](../feature/2026-12-28-headless-local-tasks.md)为监督脚本定义了独立的事件投影。
 - **随包一并删除规范事件快照。** 不予采纳：这些快照固定了模型可见的组装行为，而只检查最终文本的产品验收无法观察这些行为。
 - **保留应用插件，只删除它的 bin。** 不予采纳：隐藏的组装仍会重复显式的 headless profile，并掩盖测试叶节点挂载了哪些服务。
 

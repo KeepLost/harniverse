@@ -190,7 +190,13 @@ async request(req: ApprovalRequest): Promise<ApprovalOutcome>
 async choose(req: ApprovalRequest, choices: readonly ApprovalChoice[]): Promise<ApprovalDecision>
 
 /**
- * The session's effective policy: its own `approval/policy` fold, else the
+ * Refuse new approval requests across this instance without changing saved policies.
+ * @returns the caller-owned disposer for this suspension only.
+ */
+suspendApprovals(): () => void
+
+/**
+ * The session's effective policy: never while suspended, otherwise its own `approval/policy` fold, else the
  * configured default (the schema already defaulted an omitted policy to
  * `'ask'`; the `??` only narrows the optional-input TYPE).
  * @param session - the exact accepted session whose policy applies.

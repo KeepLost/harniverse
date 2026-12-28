@@ -12,7 +12,7 @@
 // The app-boot import is first, before anything can touch the filesystem:
 // its root entry raises the libuv threadpool floor so one stalled mount
 // cannot starve every client's I/O.
-import { loadLayeredEnv } from '@deepseek-ai/dsh-app-boot'
+import '@deepseek-ai/dsh-app-boot'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { parseDshArgs } from './args.ts'
@@ -37,7 +37,6 @@ switch (invocation.mode) {
   case 'profile': {
     const { runProfile } = await import('./profile-boot.ts')
     await runProfile({
-      environment: loadLayeredEnv('dsh'),
       profile: invocation.profile,
       patchFiles: invocation.patches,
       args: invocation.args,

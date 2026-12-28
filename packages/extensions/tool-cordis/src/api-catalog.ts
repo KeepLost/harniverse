@@ -462,8 +462,14 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['when no turn is open or either audit event fails before the session append commit point.'],
       },
       {
+        signature: 'suspendApprovals(): () => void',
+        description: 'Refuse new approval requests across this instance without changing saved policies.',
+        parameters: [],
+        returns: 'the caller-owned disposer for this suspension only.',
+      },
+      {
         signature: 'effectivePolicy(session: Session): ApprovalPolicy',
-        description: 'The session\'s effective policy: its own `approval/policy` fold, else the configured default (the schema already defaulted an omitted policy to `\'ask\'`; the `??` only narrows the optional-input TYPE).',
+        description: 'The session\'s effective policy: never while suspended, otherwise its own `approval/policy` fold, else the configured default (the schema already defaulted an omitted policy to `\'ask\'`; the `??` only narrows the optional-input TYPE).',
         parameters: [{ name: 'session', description: 'the exact accepted session whose policy applies.' }],
         returns: 'the policy every ask for this session resolves under right now.',
       },
@@ -3106,6 +3112,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'readonly additionalWritableRoots: readonly string[] | undefined',
         description: 'The frozen extra writable directories shared by every resolved policy, or `undefined` for none.',
         parameters: [],
+      },
+      {
+        signature: 'limitWrites(): () => void',
+        description: 'Cap this instance\'s future resolutions at workspace-write, preserving read-only sessions.',
+        parameters: [],
+        returns: 'the caller-owned disposer; concurrent limits remain in force.',
       },
       {
         signature: 'resolve(request: SandboxPolicyRequest = {}): SandboxExecutionPolicy',
@@ -6003,7 +6015,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ApprovalService',
-    declaration: 'export class ApprovalService extends Service {\n    static Config: z<Config>;\n    constructor(ctx: Context, public config: Config);\n    setPolicy(agent: Agent, policy: ApprovalPolicy): void;\n    async request(req: ApprovalRequest): Promise<ApprovalOutcome>;\n    async choose(req: ApprovalRequest, choices: readonly ApprovalChoice[]): Promise<ApprovalDecision>;\n    effectivePolicy(session: Session): ApprovalPolicy;\n    overrideOf(session: Session): ApprovalPolicy | undefined;\n}',
+    declaration: 'export class ApprovalService extends Service {\n    static Config: z<Config>;\n    constructor(ctx: Context, public config: Config);\n    setPolicy(agent: Agent, policy: ApprovalPolicy): void;\n    async request(req: ApprovalRequest): Promise<ApprovalOutcome>;\n    async choose(req: ApprovalRequest, choices: readonly ApprovalChoice[]): Promise<ApprovalDecision>;\n    suspendApprovals(): () => void;\n    effectivePolicy(session: Session): ApprovalPolicy;\n    overrideOf(session: Session): ApprovalPolicy | undefined;\n}',
   },
   {
     name: 'ArchiveSessionOptions',

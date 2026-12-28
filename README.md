@@ -170,7 +170,7 @@ The headless profile uses the same Harniverse home, provider settings, and crede
 pnpm dsh --profile headless "Summarize the current project"
 ```
 
-The invoking directory is the default workspace for headless execution. The command prints the final assistant response and exits.
+Run from the workspace directory with a private home you own. An explicit `DSH_HOME` must already exist. Stop Web before using the same home. The default prints the final answer; `--progress` adds stderr updates. Pipe a task to `pnpm dsh --profile headless --json -` for newline-delimited events, then use `--session-id <id>` in the same directory to continue. See the [headless reference](packages/bundle/headless/README.md) for restrictions.
 
 ## The Harniverse home (`DSH_HOME`)
 
