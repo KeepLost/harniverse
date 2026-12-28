@@ -12,6 +12,8 @@
 
 ## 决策
 
+[独立定时作业和投递回执](2026-12-28-scheduler-delivery.md)取代下述固定作业会话、属主管理、停机补发和失败重试决策，并引入 Cron 和 RRULE。
+
 ### 唯一中央持久存储，普通会话为目标
 
 `@deepseek-ai/dsh-scheduler`（`ctx.scheduler`）把记录保存在组合存储后端上的 `storage-domain` 表（`scheduler/schedules`）。`current` 目标投递进创建会话；`job` 目标在首次触发时惰性创建一个普通会话并永久复用 —— 每个作业一个持久归宿，没有按次翻 churn。投递经 idle 维护相位 `followup`，前有 log-only 的 `schedule/dispatch` 溯源事件与 plugin source 的 `user/message`；不变量伴件断言派发目标指名自己的会话。

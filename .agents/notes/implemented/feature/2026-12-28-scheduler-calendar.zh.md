@@ -10,6 +10,8 @@ Status: implemented
 
 ## 决策
 
+[独立定时作业和投递回执](2026-12-28-scheduler-delivery.md)取代下述固定作业会话、属主管理、停机补发和失败重试决策，并引入 Cron 和 RRULE。
+
 沿用[宿主调度器](2026-09-08-host-scheduler.md)、所有权规则和固定任务会话。一条每周规则保存非空 ISO 星期集合、当地时间 `HH:mm` 和命名时区。全选七天即每日执行。编辑器通过 `harniverse.observe` 读取宿主系统时区；浏览器时区须主动选择。模型工具也默认使用宿主时区。保存时固定时区标识。只改提示词时保留已存时刻的秒和毫秒精度。
 
 [日历计算](../../../../packages/schedule/scheduler/src/time.ts)使用 Temporal，参考 DeepSeek Harness `a27af8b2` 的当地时间处理：跳过缺失时刻，重复时刻取较早一次，从决策日附近寻找匹配，已提交的到期时间作为下界。一次性任务指定不存在的当地时间会被拒绝。重复任务合并错过的投递，遵循[恢复策略](2026-11-26-scheduler-resume-first-future-occurrence.md)，投递失败后按原计划继续。固定周期恢复后不得早于首次起点。宿主按共享的 Node 定时器上限分段等待。

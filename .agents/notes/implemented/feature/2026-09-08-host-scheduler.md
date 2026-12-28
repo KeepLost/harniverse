@@ -12,6 +12,8 @@ Keeping state in session logs would tie scheduling to session liveness and compl
 
 ## Decision
 
+[Independent jobs and delivery receipts](2026-12-28-scheduler-delivery.md) supersedes the original permanent job, ownership, downtime and retry decisions below and adds Cron and RRULE.
+
 ### One central durable store, ordinary sessions as targets
 
 `@deepseek-ai/dsh-scheduler` (`ctx.scheduler`) keeps records in a `storage-domain` table (`scheduler/schedules`) over the composition's storage backend. `current` targets deliver into the creating session; `job` targets lazily create one ordinary session per schedule on first fire and reuse it forever — one durable home per job, no per-run churn. Delivery is `followup` through the idle maintenance phase, with one log-only `schedule/dispatch` provenance event ahead of the plugin-source `user/message`; the invariant companion asserts the dispatch target names its own session.

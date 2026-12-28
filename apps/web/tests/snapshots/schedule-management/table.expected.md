@@ -1,28 +1,38 @@
 - region "定时任务":
   - text: 共 1 个任务
+  - searchbox "搜索名称、指令或 ID"
+  - combobox "筛选状态":
+    - option "全部状态" [selected]
+    - option "运行中"
+    - option "已暂停"
+    - option "已完成"
   - button "刷新"
   - button "新建任务"
   - table:
     - rowgroup:
-      - row "ID 指令 绑定会话 规则 下次执行 最近执行 状态 操作":
+      - row "ID 指令 绑定会话 规则 下次执行 最近投递 状态 操作":
         - columnheader "ID"
         - columnheader "指令"
         - columnheader "绑定会话"
         - columnheader "规则"
         - columnheader "下次执行"
-        - columnheader "最近执行"
+        - columnheader "最近投递"
         - columnheader "状态"
         - columnheader "操作"
     - rowgroup:
-      - row "{{scheduleId}} 整理收件箱并汇总未读 本会话 · schedule-management (#schedule) 30 分钟后 {{date}} {{clock}} 暂无执行 运行中 编辑 暂停 删除":
+      - row "{{scheduleId}} 未读摘要 整理收件箱并汇总未读 每次新建会话 · {{cwd}} · standard · default 30 分钟后 {{date}} {{clock}} 暂无执行 运行中 编辑 复制 立即运行 暂停 删除":
         - cell "{{scheduleId}}"
-        - cell "整理收件箱并汇总未读"
-        - cell "本会话 · schedule-management (#schedule)"
+        - cell "未读摘要 整理收件箱并汇总未读":
+          - strong: 未读摘要
+          - text: 整理收件箱并汇总未读
+        - cell "每次新建会话 · {{cwd}} · standard · default"
         - cell "30 分钟后"
         - cell "{{date}} {{clock}}"
         - cell "暂无执行"
         - cell "运行中"
-        - cell "编辑 暂停 删除":
+        - cell "编辑 复制 立即运行 暂停 删除":
           - button "编辑"
+          - button "复制"
+          - button "立即运行"
           - button "暂停"
           - button "删除"

@@ -25,6 +25,7 @@ interface AgentScript {
   followups: UserMessage[]
   maintenance?: { busyOnce?: boolean }
   runMaintenanceError?: Error
+  rejectInput?: boolean
   running?: boolean
   /** Idle gate: `whenIdle` resolves only after this promise does. */
   idle?: Promise<void>
@@ -35,7 +36,7 @@ interface AgentScript {
 }
 
 /** Minimal live-agent stub over a real session. */
-function fakeAgent(script: AgentScript): Agent {
+function fakeAgent(script: AgentScript, detachedHost?: Context): Agent {
   const signal = new AbortController().signal
   let busy = script.maintenance?.busyOnce === true
   const agent = {
@@ -49,6 +50,13 @@ function fakeAgent(script: AgentScript): Agent {
     },
     followup: (message: UserMessage) => {
       script.followups.push(message)
+      if (script.rejectInput) return
+      const step = script.session.append('step/start', { turn: script.followups.length, step: 1 })
+      const input = script.session.append('user/message', message, { surfaceOp: 'append' })
+      if (detachedHost !== undefined) {
+        detachedHost.emit('session/event', script.session, step)
+        detachedHost.emit('session/event', script.session, input)
+      }
     },
     runMaintenance: <T>(task: (agentSignal: AbortSignal) => Promise<T>): Promise<T> => {
       script.claims = (script.claims ?? 0) + 1
@@ -156,9 +164,9 @@ async function harness(prepare?: (ctx: Context) => void): Promise<{ test: Harnes
       persistenceCalls.listed = true
       return [...scripts.keys()].map(id => ({ id }))
     },
-    inspect: async (id: string) => {
+    readRequestHeader: async (id: string) => {
       persistenceCalls.inspected.push(id)
-      return { meta: {}, events: [] }
+      return undefined
     },
   } as never)
 
@@ -209,6 +217,50 @@ afterEach(async () => {
 })
 
 describe('scheduler storage and ownership', () => {
+  it('previews without writes, validates names and restricts manual runs to job targets', async () => {
+    const { test: { service }, cleanup } = await harness()
+    try {
+      const rule = { kind: 'every', intervalMs: 300_000, anchor: new Date(Date.now() + 60_000).toISOString() } as const
+      expect(service.systemTimeZone()).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone)
+      expect(service.preview(rule)).toEqual([0, 1, 2].map(i => Date.parse(rule.anchor) + i * rule.intervalMs))
+      expect(service.preview({ kind: 'after', delayMs: 100 })).toHaveLength(1)
+      expect(service.list()).toEqual([])
+      const input = { name: ' report ', rule, prompt: 'hi', contextMode: 'fresh', target: { kind: 'current' } } as const
+      expect(() => service.createGlobal(input)).toThrow(/creating session/)
+      const current = await service.createOwned(SessionId('original'), input)
+      const named = await service.createGlobal({ ...input, target: { kind: 'session', sessionId: SessionId('existing') } })
+      expect(named.name).toBe('report')
+      await expect(service.updateAny(named.id, { name: 'x'.repeat(121) })).rejects.toThrow(/120/)
+      expect(await service.updateAny(named.id, { name: 'another' })).toMatchObject({ name: 'another' })
+      for (const row of [current, named]) {
+        await Promise.all([service.runNow(row.id), service.runNow(row.id)].map(async (run) => {
+          await expect(run).rejects.toThrow(/job/)
+        }))
+      }
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('records refusal before the first step without resending an accepted followup', async () => {
+    const { test, cleanup } = await harness()
+    vi.useFakeTimers()
+    try {
+      const script = liveScript(test, 'declined')
+      script.rejectInput = true
+      const record = await test.service.createOwned(script.session.id, {
+        prompt: 'decline', target: { kind: 'current' }, contextMode: 'continue', rule: { kind: 'after', delayMs: 100 },
+      })
+      await vi.advanceTimersByTimeAsync(100)
+      await waitForDelivery(() => { expect(test.service.listRuns(record.id)).toMatchObject([
+        { status: 'failed', trigger: 'scheduled', error: 'scheduled message did not enter a step' },
+      ]) })
+      expect(script.followups).toHaveLength(1)
+    } finally {
+      await cleanup()
+    }
+  })
+
   it('segments a thirty-day delay without early wake loops or early delivery', async () => {
     const { test, cleanup } = await harness()
     vi.useFakeTimers()
@@ -315,7 +367,7 @@ describe('scheduler storage and ownership', () => {
     }
   })
 
-  it('edits and deletes under session ownership', async () => {
+  it('allows cross-session edits and removal', async () => {
     const { test, cleanup } = await harness()
     try {
       const script = liveScript(test, 'edit-owner')
@@ -344,10 +396,9 @@ describe('scheduler storage and ownership', () => {
           editedBy: { kind: 'user', sessionId: script.session.id },
         },
       })
-      expect(await test.service.update(record.id, { prompt: 'nope' }, SessionId('stranger')))
-        .toBeUndefined()
-      expect(await test.service.remove(record.id, SessionId('stranger'))).toBe(false)
-      expect(await test.service.remove(record.id, script.session.id)).toBe(true)
+      expect(await test.service.update(record.id, { prompt: 'third' }, SessionId('stranger')))
+        .toMatchObject({ prompt: 'third', promptRevision: 3 })
+      expect(await test.service.remove(record.id, SessionId('stranger'))).toBe(true)
       expect(test.service.list()).toEqual([])
       expect(await test.service.remove(record.id)).toBe(false)
     } finally {
@@ -357,6 +408,25 @@ describe('scheduler storage and ownership', () => {
 })
 
 describe('scheduler dispatch', () => {
+  it('rechecks the deadline when the clock moves backwards after the timer callback', async () => {
+    const { test, cleanup } = await harness()
+    vi.useFakeTimers({ now: 0 })
+    try {
+      const script = liveScript(test, 'rewind')
+      await test.service.createOwned(script.session.id, {
+        prompt: 'wait', rule: { kind: 'after', delayMs: 1000 }, target: { kind: 'current' }, contextMode: 'continue',
+      })
+      vi.advanceTimersByTime(1000)
+      vi.setSystemTime(0)
+      await settled()
+      expect(script.claims).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(script.followups).toHaveLength(1)
+    } finally {
+      await cleanup()
+    }
+  })
+
   it('envelopes a recurring delivery with its next run', async () => {
     const { test, cleanup } = await harness()
     vi.useFakeTimers()
@@ -408,12 +478,14 @@ describe('scheduler dispatch', () => {
       })
       // Two fire passes start before either dispatch advances the record: the
       // queued snapshot of the second pass must not re-deliver the served slot.
-      const fire = () => (test.service as unknown as { fire: () => Promise<void> }).fire()
-      await Promise.all([fire(), fire()])
+      const fire = (): void => { (test.service as unknown as { fire: () => void }).fire() }
+      fire()
+      fire()
       await waitForDelivery(() => {
         expect(script.followups).toHaveLength(1)
       })
-      await Promise.all([fire(), fire()])
+      fire()
+      fire()
       await vi.advanceTimersByTimeAsync(0)
       expect(script.followups).toHaveLength(1)
       const dispatches = script.session.events.filter(event => event.type === 'schedule/dispatch')
@@ -511,7 +583,7 @@ describe('scheduler dispatch', () => {
     }
   })
 
-  it('records a lastError and retries a failed one-shot after the retry delay', async () => {
+  it('finishes a one-shot immediately if its required reset service is missing', async () => {
     const { test, cleanup } = await harness()
     vi.useFakeTimers()
     try {
@@ -527,15 +599,15 @@ describe('scheduler dispatch', () => {
       await waitForDelivery(async () => {
         const after = (test.service.list()).find(row => row.id === record.id)
         expect(after?.lastError).toContain('context reset')
-        expect(after?.status).toBe('active')
-        expect(after?.nextDue).toBe(after!.lastRunAt! + 600_000)
+        expect(after?.status).toBe('done')
+        expect(after?.nextDue).toBeUndefined()
       })
     } finally {
       await cleanup()
     }
   })
 
-  it('creates the job session lazily on first fire and reuses it after', async () => {
+  it('creates independent sessions for every scheduled and manual job without shifting the plan', async () => {
     const { test, cleanup } = await harness()
     vi.useFakeTimers()
     try {
@@ -567,21 +639,25 @@ describe('scheduler dispatch', () => {
       await waitForDelivery(() => {
         expect(jobScripts[0]!.followups).toHaveLength(1)
       })
-      expect(test.resetCalls).toHaveLength(1)
+      expect(test.resetCalls).toHaveLength(0)
       await waitForDelivery(async () => {
         const stored = (test.service.list()).find(row => row.id === record.id)
-        expect(stored?.jobSessionId).toBe(jobScripts[0]!.session.id)
+        expect(stored?.jobSessionId).toBeUndefined()
         expect(stored?.nextDue).toBe(stored!.lastDue! + 300_000)
       })
       await vi.advanceTimersByTimeAsync(300_000)
       await waitForDelivery(() => {
-        expect(jobScripts[0]!.followups).toHaveLength(2)
+        expect(jobScripts[1]?.followups).toHaveLength(1)
       })
-      expect(test.agentsState.created).toHaveLength(1)
+      expect(test.agentsState.created).toHaveLength(2)
       await waitForDelivery(() => {
         expect(test.service.listRuns(record.id, owner.session.id)).toHaveLength(2)
       })
-      expect(test.service.listRuns(record.id, SessionId('stranger'))).toEqual([])
+      const plan = test.service.list()[0]
+      const manual = await test.service.runNow(record.id)
+      expect(manual).toMatchObject({ trigger: 'manual', turn: 1, status: 'succeeded', targetSessionId: jobScripts[2]?.session.id })
+      expect(test.service.list()[0]).toEqual(plan)
+      expect(new Set(test.service.runPage({ scheduleId: record.id }).runs.map(run => run.targetSessionId)).size).toBe(3)
       expect(test.service.listRuns('missing')).toEqual([])
     } finally {
       await cleanup()
@@ -594,7 +670,7 @@ describe('scheduler dispatch', () => {
     try {
       const coldSession = Session.create(SessionId('cold-target'))
       const coldScript: AgentScript = { session: coldSession, followups: [] }
-      const coldAgent = fakeAgent(coldScript)
+      const coldAgent = fakeAgent(coldScript, test.ctx)
       test.agentsState.resumed.length = 0
       test.agentsState.live.clear()
       test.agentsState.createAgent = (sessionId: SessionId) => {
@@ -794,6 +870,117 @@ describe('scheduler dispatch', () => {
 })
 
 describe('scheduler dispatch while its record changes', () => {
+  it('fires other deadlines while an earlier destination is still busy', async () => {
+    const { test, cleanup } = await harness()
+    vi.useFakeTimers()
+    const { script, release } = waitingAgent(test, 'slow')
+    try {
+      const other = liveScript(test, 'fast')
+      const common = { prompt: 'check', target: { kind: 'current' }, contextMode: 'continue' } as const
+      await test.service.createOwned(script.session.id, { ...common, rule: { kind: 'after', delayMs: 30_000 } })
+      await test.service.createOwned(other.session.id, { ...common, rule: { kind: 'after', delayMs: 60_000 } })
+      await refusedClaim(script)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(other.followups).toHaveLength(1)
+      expect(script.followups).toHaveLength(0)
+    } finally {
+      release()
+      await cleanup()
+    }
+  })
+
+  it('keeps a replacement plan or deletion made as the accepted message is flushed', async () => {
+    const { test, cleanup } = await harness()
+    vi.useFakeTimers()
+    try {
+      const script = liveScript(test, 'concurrent')
+      const unrelated = liveScript(test, 'elsewhere')
+      const rule = { kind: 'after', delayMs: 300_000 } as const
+      for (const edit of ['replace', 'delete']) {
+        const row = await test.service.createOwned(script.session.id, {
+          prompt: edit, target: { kind: 'current' }, contextMode: 'continue', rule: { kind: 'after', delayMs: 100 },
+        })
+        vi.spyOn(test.ctx.sessions, 'flush').mockImplementationOnce(async () => {
+          if (edit === 'replace') await test.service.updateAny(row.id, { rule })
+          else await test.service.removeAny(row.id)
+          return true
+        })
+        await vi.advanceTimersByTimeAsync(100)
+        await waitForDelivery(() => { expect(test.service.listRuns(row.id)[0]?.status).toBe('succeeded') })
+      }
+      expect(test.service.list()).toMatchObject([{ prompt: 'replace', status: 'active', rule }])
+      expect(unrelated.followups).toEqual([])
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('uses Host defaults and describes both expression formats in a manual delivery', async () => {
+    const { test, cleanup } = await harness()
+    vi.useFakeTimers({ now: Date.parse('2027-01-01T00:00:00Z') })
+    try {
+      test.ctx.provide('agentDefaultModel', { currentSelection: () => ({ provider: 'test', model: 'test' }) } as never)
+      const other = liveScript(test, 'unrelated')
+      test.agentsState.createAgent = (id) => {
+        const script = liveScript(test, id)
+        const agent = test.agentsState.live.get(id)!
+        const send = agent.followup.bind(agent)
+        vi.spyOn(agent, 'followup').mockImplementation((message) => {
+          other.session.append('step/start', { turn: 12, step: 1 })
+          send(message)
+        })
+        return test.agentsState.live.get(script.session.id)!
+      }
+      for (const rule of [
+        { kind: 'cron', expression: '0 9 * * *', timeZone: 'UTC' },
+        { kind: 'rrule', expression: 'FREQ=DAILY', start: '2027-01-02T09:00:00Z', timeZone: 'UTC' },
+      ] as const) {
+        const job = await test.service.createGlobal({ prompt: 'digest', rule, target: { kind: 'job' }, contextMode: 'fresh' })
+        const run = await test.service.runNow(job.id)
+        expect(run.turn).toBe(1)
+        const block = test.scripts.get(run.targetSessionId)?.followups[0]?.content[0]
+        expect(block?.type === 'text' && block.text).toContain(rule.expression)
+      }
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('cancels manual delivery when the job is deleted during creation', async () => {
+    const { test, cleanup } = await harness()
+    try {
+      test.ctx.provide('agentDefaultModel', { currentSelection: () => ({ provider: 'test', model: 'test' }) } as never)
+      const job = await test.service.createGlobal({ prompt: 'gone', target: { kind: 'job' },
+        contextMode: 'continue', rule: { kind: 'after', delayMs: 30_000 } })
+      const { script, release } = waitingAgent(test, 'removed')
+      test.agentsState.createAgent = () => test.agentsState.live.get(script.session.id)!
+      const pending = test.service.runNow(job.id)
+      await waitForDelivery(() => { expect(script.claims).toBe(1) })
+      await test.service.removeAny(job.id)
+      release()
+      await expect(pending).rejects.toThrow(/removed/)
+      expect(script.followups).toEqual([])
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('disposes a pending busy claim even if the existing session stays busy', async () => {
+    const { test, cleanup } = await harness()
+    vi.useFakeTimers()
+    const { script, release } = waitingAgent(test, 'shutdown')
+    try {
+      await test.service.createOwned(script.session.id, {
+        prompt: 'waiting', rule: { kind: 'after', delayMs: 30_000 }, target: { kind: 'current' }, contextMode: 'continue',
+      })
+      await refusedClaim(script)
+      await cleanup()
+      expect(script.followups).toEqual([])
+    } finally {
+      release()
+    }
+  })
+
   /** Seed a busy agent whose idle boundary opens only through the returned release. */
   function waitingAgent(test: Harness, name: string): { script: AgentScript; release: () => void } {
     const session = test.ctx.sessions.create(SessionId(name))
@@ -938,7 +1125,7 @@ describe('scheduler dispatch while its record changes', () => {
 })
 
 describe('scheduler session-scoped Remote surface', () => {
-  it('lists, creates, updates, and removes under session ownership', async () => {
+  it('filters by creator and allows mutations from other sessions', async () => {
     const { test, cleanup } = await harness()
     try {
       const owner = liveScript(test, 'remote-owner')
@@ -957,10 +1144,8 @@ describe('scheduler session-scoped Remote surface', () => {
 
       const paused = await test.service.updateOwned(owner.session.id, created.id, { status: 'paused' })
       expect(paused?.status).toBe('paused')
-      // Foreign sessions cannot edit or remove what they do not own.
-      expect(await test.service.updateOwned(foreign.session.id, created.id, { status: 'active' })).toBeUndefined()
-      expect(await test.service.removeOwned(foreign.session.id, created.id)).toBe(false)
-      expect(await test.service.removeOwned(owner.session.id, created.id)).toBe(true)
+      expect(await test.service.updateOwned(foreign.session.id, created.id, { status: 'active' })).toMatchObject({ status: 'active' })
+      expect(await test.service.removeOwned(foreign.session.id, created.id)).toBe(true)
       expect(test.service.listOwned(owner.session.id)).toEqual([])
     } finally {
       await cleanup()
@@ -1078,7 +1263,7 @@ describe('scheduler cold-path and edge failures', () => {
     try {
       const coldSession = Session.create(SessionId('dedup-cold'))
       const coldScript: AgentScript = { session: coldSession, followups: [] }
-      const coldAgent = fakeAgent(coldScript)
+      const coldAgent = fakeAgent(coldScript, test.ctx)
       test.agentsState.createAgent = (sessionId: SessionId) => {
         test.agentsState.live.set(sessionId, coldAgent)
         return coldAgent
@@ -1201,6 +1386,7 @@ describe('scheduler cold-path and edge failures', () => {
         expect(after?.nextDue).toBe(record.nextDue! + 300_000)
       })
       expect(script.followups).toHaveLength(0)
+      expect(script.claims).toBe(3)
     } finally {
       await cleanup()
     }
@@ -1287,7 +1473,7 @@ describe('scheduler archive admission', () => {
       const creator = liveScript(test, 'skip-creator')
       const coldSession = Session.create(SessionId('skip-cold-target'))
       const coldScript: AgentScript = { session: coldSession, followups: [] }
-      const coldAgent = fakeAgent(coldScript)
+      const coldAgent = fakeAgent(coldScript, test.ctx)
       test.agentsState.createAgent = (sessionId: SessionId) => {
         test.agentsState.live.set(sessionId, coldAgent)
         return coldAgent
@@ -1368,7 +1554,7 @@ describe('scheduler archive admission', () => {
         contextMode: 'continue',
         createdBy: { kind: 'model', sessionId: currentOwner.session.id },
       })
-      const jobRecord = await test.service.create({
+      await test.service.create({
         prompt: 'job prompt',
         rule,
         target: { kind: 'job' },
@@ -1392,11 +1578,7 @@ describe('scheduler archive admission', () => {
         kind: 'schedule',
         items: [{ id: currentRecord.id, label: 'current prompt' }],
       }])
-      // A job target without its job session yet falls back to the creator's session.
-      expect(await ask(jobOwner.session.id)).toEqual([{
-        kind: 'schedule',
-        items: [{ id: jobRecord.id, label: 'job prompt' }],
-      }])
+      expect(await ask(jobOwner.session.id)).toEqual([])
 
       // Paused plans deliver nothing and are not activity.
       await test.service.update(longRecord.id, { status: 'paused' }, creator.session.id)
@@ -1458,7 +1640,6 @@ describe('scheduler/change announcements', () => {
       // Nothing was written, so nothing was announced.
       await test.service.update('missing', { status: 'active' })
       await test.service.remove('missing')
-      await test.service.update(record.id, { status: 'active' }, SessionId('stranger'))
       expect(observed).toHaveLength(2)
 
       await test.service.remove(record.id)
@@ -1469,7 +1650,7 @@ describe('scheduler/change announcements', () => {
     }
   })
 
-  it('announces the dispatch advance, the recorded run, and the job-session binding', async () => {
+  it('announces the dispatch advance, the recorded run, and no job-session binding', async () => {
     const late: LateService = { service: undefined }
     let ids: string[] = []
     const observed: Observed[] = []
@@ -1516,12 +1697,12 @@ describe('scheduler/change announcements', () => {
       await waitForDelivery(() => {
         const last = observed.at(-1)
         expect(last?.records.find(row => row.id === oneShot.id)?.status).toBe('done')
-        expect(last?.records.find(row => row.id === job.id)?.jobSessionId).toBe(jobScripts[0]?.session.id)
+        expect(last?.records.find(row => row.id === job.id)?.jobSessionId).toBeUndefined()
         expect(last?.runs.filter(run => run.scheduleId === oneShot.id)).toHaveLength(1)
         expect(last?.runs.filter(run => run.scheduleId === job.id)).toHaveLength(1)
       })
-      // One-shot: the advance and the recorded run. Job: the binding, the advance, and the run.
-      expect(observed.length).toBeGreaterThanOrEqual(before + 5)
+      // One-shot: the advance and the recorded run. Job: the advance and the run.
+      expect(observed.length).toBeGreaterThanOrEqual(before + 4)
       const during = observed.slice(before)
       // The one-shot's advance is announced before its run exists.
       expect(during.some(snapshot => snapshot.records.find(row => row.id === oneShot.id)?.status === 'done'

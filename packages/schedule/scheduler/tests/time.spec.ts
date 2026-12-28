@@ -3,16 +3,87 @@ import {
   MAX_DELAY_MS,
   MIN_EVERY_INTERVAL_MS,
   ScheduleRuleError,
+  cronSchema,
   initialDue,
   latestMissedDue,
   parseInstant,
   resumedDue,
+  rruleSchema,
   subsequentDue,
   validateRule,
 } from '@deepseek-ai/dsh-scheduler/src/time.ts'
 import type { SchedulerRule } from '@deepseek-ai/dsh-scheduler/src/types.ts'
 
 const CREATED = 1_700_000_000_000
+
+describe('expression schedules', () => {
+  const cron = { kind: 'cron', expression: '*/15 9-17 * * 1-5', timeZone: 'Asia/Shanghai' } as const
+  const monday = Date.parse('2027-01-04T01:00Z')
+  const daily = { kind: 'rrule', expression: 'FREQ=DAILY;COUNT=2', timeZone: 'America/New_York', start: '2026-03-07T07:30:00Z' } as const
+
+  it('selects strictly future local minutes and seeks across downtime in both directions', () => {
+    const quarter = 15 * 60_000
+    expect(validateRule(cron, monday).due).toBe(monday + quarter)
+    expect(initialDue(cron, monday - 1)).toBe(monday)
+    expect(resumedDue(cron, CREATED, monday)).toBe(monday + quarter)
+    expect(latestMissedDue(cron, CREATED, monday + 1)).toBe(monday)
+  })
+
+  it('counts actual local occurrences across a spring gap and stops at exhaustion', () => {
+    const first = Date.parse(daily.start)
+    const last = Date.parse('2026-03-09T06:30Z')
+    expect(validateRule(daily, first - 1).due).toBe(first)
+    expect(initialDue(daily, first)).toBe(last)
+    expect(subsequentDue(daily, last)).toBeUndefined()
+    expect(resumedDue(daily, first, last)).toBeUndefined()
+    expect(latestMissedDue(daily, first, monday)).toBe(last)
+    expect(() => validateRule(daily, last)).toThrow(ScheduleRuleError)
+  })
+
+  it('selects the earlier overlap once and never moves behind a committed slot', () => {
+    const early = Date.parse('2026-11-01T05:30Z')
+    const next = Date.parse('2026-11-02T06:30Z')
+    for (const rule of [
+      { ...cron, expression: '30 1 * * *', timeZone: daily.timeZone },
+      { ...daily, start: '2026-11-01T01:30:00-04:00' },
+    ]) {
+      expect(initialDue(rule, early - 1)).toBe(early)
+      expect(subsequentDue(rule, early)).toBe(next)
+      expect(latestMissedDue(rule, early, early)).toBe(early)
+      expect(latestMissedDue(rule, early, early + 3_600_000)).toBe(early)
+    }
+  })
+
+  it('skips nonexistent cron times and rejects impossible dates', () => {
+    const rule = { ...cron, timeZone: daily.timeZone, expression: '30 2 * * *' }
+    expect(subsequentDue(rule, Date.parse(daily.start))).toBe(Date.parse('2026-03-09T06:30Z'))
+    expect(() => validateRule({ ...cron, expression: '0 0 31 2 *' }, Date.parse('9999-01-01T00:00Z'))).toThrow('future occurrence')
+  })
+
+  it('seeks from an old start, including an exact UNTIL boundary', () => {
+    const rule = { ...daily, start: '1970-01-01T00:00:00.000Z', timeZone: 'UTC', expression: 'FREQ=MINUTELY;UNTIL=20270104T010000Z' }
+    expect(validateRule(rule, monday - 1).due).toBe(monday)
+    expect(resumedDue(rule, CREATED, monday)).toBeUndefined()
+    expect(latestMissedDue(rule, CREATED, monday + 1)).toBe(monday)
+  })
+
+  it('applies the same bounded grammar to persisted and newly submitted rules', () => {
+    for (const patch of [{ expression: '60 * * * *' }, { expression: '* * * * * *' }, { expression: '@daily' },
+      { expression: `${'0,'.repeat(600)}0 9 * * *` }, { start: daily.start }, { timeZone: 'Unknown/Zone' }]) {
+      const rule = { ...cron, ...patch }
+      expect(cronSchema.safeParse(rule).success).toBe(false)
+      expect(() => validateRule(rule, monday)).toThrow(ScheduleRuleError)
+    }
+    for (const patch of [{ start: '2026-02-30T10:00:00Z' }, { start: '2026-02-01T10:00:00' },
+      { start: '2026-11-01T06:30:00Z' }, { start: '2026-11-01T05:30:00.001Z' }, { timeZone: 'Unknown/Zone' },
+      { expression: 'FREQ=SECONDLY' }, { expression: 'FREQ=DAILY;COUNT=1001' }, { expression: 'FREQ=DAILY;FREQ=WEEKLY' },
+      { expression: 'FREQ=DAILY\nRRULE:FREQ=WEEKLY' }, { expression: 'FREQ=DAILY;COUNT=1;UNTIL=20270104T010000Z' }]) {
+      const rule = { ...daily, ...patch }
+      expect(rruleSchema.safeParse(rule).success).toBe(false)
+      expect(() => validateRule(rule, CREATED)).toThrow(ScheduleRuleError)
+    }
+  })
+})
 
 describe('parseInstant', () => {
   it('parses RFC 3339 instants and rejects garbage', () => {

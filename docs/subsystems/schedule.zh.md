@@ -11,6 +11,7 @@
 ```ts type-equiv
 /** One durable scheduled prompt. */
 interface ScheduleRecord {
+  readonly name?: string
   readonly id: string
   readonly prompt: string
   readonly rule: SchedulerRule
@@ -18,6 +19,7 @@ interface ScheduleRecord {
   readonly contextMode: ScheduleContextMode
   readonly createdBy: ScheduleCreator
   readonly status: ScheduleStatus
+  /** Historical binding only. A new job never resumes it. */
   readonly jobSessionId?: SessionId
   readonly createdAt: number
   /** Monotonic prompt revision, including the creation revision. */
@@ -31,18 +33,20 @@ interface ScheduleRecord {
 }
 ```
 
-`every` 按五分钟至三十天的固定间隔重复。`after` 最长延迟三十天。`at` 保存 UTC 时刻，可保留编辑时区。`weekly` 保存当地时间 `HH:mm`、命名时区和不重复的 ISO 星期编号（周一为 1，周日为 7）；全选即每日执行。重启保留已提交的 `nextDue`。
+`every` 按五分钟至三十天的固定间隔重复。`after` 最长延迟三十天。`at` 保存 UTC 时刻，可保留编辑时区。`weekly` 保存当地时间 `HH:mm`、命名时区和不重复的 ISO 星期编号（周一为 1，周日为 7）；全选即每日执行。每项任务选择一条常规规则、五字段数字 Cron 或 RRULE。表达式最长 1024 字符。RRULE 使用单行规则体、独立命名时区和带偏移的整秒起点，如 `FREQ=DAILY;COUNT=3`。宿主用相同算法预览未来最多三次。
 
 ```ts type-equiv
 /** When one schedule fires. */
 type SchedulerRule =
+  | { readonly kind: 'cron'; readonly expression: string; readonly timeZone: string }
+  | { readonly kind: 'rrule'; readonly expression: string; readonly timeZone: string; readonly start: string }
   | { readonly kind: 'after'; readonly delayMs: number }
   | { readonly kind: 'at'; readonly at: string; readonly timeZone?: string }
   | { readonly kind: 'every'; readonly intervalMs: number; readonly anchor: string }
   | { readonly kind: 'weekly'; readonly weekdays: readonly number[]; readonly time: string; readonly timeZone: string }
 ```
 
-投递目的地是创建者会话（`current`）、一个惰性创建并永远复用的作业会话（`job`），或任意指名的普通会话（`session`）。`fresh` 上下文模式在投递前重置目标表面；`continue` 保持不变。
+`current` 投递到创建会话，`session` 指向已有会话；两者可选择延续或在投递前用 `fresh` 重置上下文。`job` 每次新建普通会话，旧 `jobSessionId` 仅保留历史意义。创建任务时固定工作目录和 Agent 预设，模型可固定或随部署默认值变化。会话内创建沿用当前有效配置，全局创建使用宿主默认值。只有 `job` 允许立即运行，手动投递不移动下一次计划。
 
 ## 会话日志溯源
 
@@ -64,19 +68,19 @@ interface ScheduleDispatchEventData {
 }
 ```
 
-每次投递尝试还会向 `runs` 表写入一条 `ScheduleRun` 记录及其结果，管理视图因此能够展示真实的执行历史。
+宿主启动时跳过停机期间错过的时点。在线时定时器延迟只投递最近一个到期时点。目标忙时等待空闲后重试，最多额外两次。消息入队后不重发；对应 `user/message` 进入步骤才记录成功和实际轮次。后续结果和通知归目标会话。
 
 ## 投递信封
 
-被投递的消息是调度事实到达模型的唯一位置：围绕逐字提示词的有界进度信封，以插件来源 `user/message` 承载，相同事实以结构化形式挂在消息来源上（调度 id、规则、计划与触发时刻、下次运行）。逾期的 `every` 槽位在投递前推进到最后一个错过边界，因此一次派发只服务一个槽位，崩溃最多重放一个槽位。热目标通过空闲维护阶段接收提示词；冷的普通会话经 session-delivery-local 恢复序列投递并在再次空闲后回收。
+消息信封携带规则、计划与实际时间、下次运行和提示词。冷会话恢复后在空闲时回收。
 
 ## 面向模型的工具
 
-预设作用域的 [`@deepseek-ai/dsh-tool-scheduler`](../../packages/schedule/tool-scheduler/src/index.ts) 包在 `ctx.tools` 上注册 `schedule_create`、`schedule_list`、`schedule_update` 和 `schedule_delete`。创建时选择 `run_at` 或 `after_minutes`（可加 `every_minutes`），或使用 `local_time`（可加 `weekdays` 和 `time_zone`）。目标仍限 `current` 或 `job`；更新仅限提示词替换与暂停/恢复。服务自身不注册任何工具。
+预设中的 [`@deepseek-ai/dsh-tool-scheduler`](../../packages/schedule/tool-scheduler/README.md) 注册 `schedule_create`、`schedule_list`、`schedule_update` 和 `schedule_delete`。模型可命名、筛选、跨会话改期和手动运行新会话任务。改变目标或上下文模式需要重建任务。
 
 ## 管理面
 
-会话作用域的 Remote 方法（`list`、`runs`、`create`、`update`、`delete`）在会话所有权之下把存储暴露给浏览器 UI；能力门控的宿主权威面（`listAll`、`runsOf`、`updateAny`、`deleteAny`）为全局定时任务中心视图提供数据。每一次持久的调度器写入都会发出无载荷的 `scheduler/change` 事件；api-proxy 将其转发给浏览器，两个界面随之重新读取存储，因此由模型工具、其他页面或一次投递做出的变更无需刷新即可出现。重连完成后同样重新读取，因为断连间隙里的事件不会被重放。
+Remote 读取需要 `harniverse.observe`（`list`、`listAll`、`preview`、`systemTimeZone`、`runPage`、`runs`、`runsOf`），变更需要 `harniverse.operate`（`create`、`createGlobal`、`update`、`updateAny`、`delete`、`deleteAny`、`runNow`）。创建会话标识用于筛选与溯源。模型能否跨会话管理取决于工具与会话门禁。 变更通过 `scheduler/change` 通知浏览器。
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -100,13 +104,20 @@ Durable scheduled prompts over the central scheduler store. One instance owns th
 @Remote({ exportName: 'systemTimeZone', requiredCapability: 'harniverse.observe' }) systemTimeZone(): string
 
 /**
+ * Preview up to three future occurrences without arming a timer.
+ * @param rule - candidate in the same format used by create and update.
+ * @returns epoch milliseconds in chronological order.
+ */
+@Remote({ exportName: 'preview', requiredCapability: 'harniverse.observe' }) preview(rule: SchedulerRule): number[]
+
+/**
  * All records ordered by next due moment.
  * @returns every stored record, earliest due first.
  */
 list(): ScheduleRecord[]
 
 /**
- * Records one session owns: created there, or the job session it hosts.
+ * Records created from one session. This is a view filter only.
  * @param sessionId - owning session identity.
  * @returns the owned subset, earliest due first.
  */
@@ -129,16 +140,23 @@ listForSession(sessionId: SessionId): ScheduleRecord[]
 @Remote({ exportName: 'create', requiredCapability: 'harniverse.operate' }) createOwned(sessionId: SessionId, input: ScheduleCreateRemoteInput): Promise<ScheduleRecord>
 
 /**
- * Remote-facing edit under session ownership.
+ * Create from the global management view with Host defaults.
+ * @param input - job or explicitly named session.
+ * @returns the stored schedule.
+ */
+@Remote({ exportName: 'createGlobal', requiredCapability: 'harniverse.operate' }) createGlobal(input: ScheduleCreateRemoteInput): Promise<ScheduleRecord>
+
+/**
+ * Remote-facing edit attributed to the calling session.
  * @param sessionId - owning session identity.
  * @param id - schedule identity.
  * @param update - prompt and/or status patch.
- * @returns the updated record, or `undefined` when absent or not owned.
+ * @returns the updated record, or `undefined` when absent.
  */
 @Remote({ exportName: 'update', requiredCapability: 'harniverse.operate' }) updateOwned(sessionId: SessionId, id: string, update: ScheduleUpdate): Promise<ScheduleRecord | undefined>
 
 /**
- * Remote-facing removal under session ownership.
+ * Remote-facing removal from a session.
  * @param sessionId - owning session identity.
  * @param id - schedule identity.
  * @returns whether a record was removed.
@@ -153,8 +171,7 @@ listForSession(sessionId: SessionId): ScheduleRecord[]
 
 /**
  * Remote-facing global edit for the management view; the
- * `harniverse.operate` capability authenticates the human where the
- * session-scoped `update` checks session ownership instead. Prompt edits
+ * `harniverse.operate` capability authorizes mutations. Prompt edits
  * through this surface attribute their revision to the record origin.
  * @param id - schedule identity.
  * @param update - prompt, status, and/or rule patch.
@@ -170,7 +187,7 @@ listForSession(sessionId: SessionId): ScheduleRecord[]
 @Remote({ exportName: 'deleteAny', requiredCapability: 'harniverse.operate' }) removeAny(id: string): Promise<boolean>
 
 /**
- * Read one schedule's full execution history through the scheduler Remote.
+ * Read one schedule's recent execution history through the scheduler Remote.
  * @param scheduleId - schedule whose attempts are requested.
  * @returns its durable delivery attempts, newest first.
  */
@@ -185,7 +202,14 @@ listForSession(sessionId: SessionId): ScheduleRecord[]
 @Remote({ exportName: 'runs', requiredCapability: 'harniverse.observe' }) listRunsOwned(sessionId: SessionId, scheduleId: string): ScheduleRun[]
 
 /**
- * Read durable delivery attempts, newest first, under session ownership.
+ * Read a page of durable attempts, newest first.
+ * @param input - schedule id and optional exclusive position from the previous page.
+ * @returns a bounded page with the next cursor if older runs exist.
+ */
+@Remote({ exportName: 'runPage', requiredCapability: 'harniverse.observe' }) runPage(input: { scheduleId: string; before?: string }): ScheduleRunPage
+
+/**
+ * Read the newest page of delivery attempts.
  * @param scheduleId - schedule whose attempts are requested.
  * @param ownerSessionId - optional owner restriction for host-side reads.
  * @returns matching durable delivery attempts, newest first.
@@ -207,23 +231,30 @@ async create(input: ScheduleCreateInput): Promise<ScheduleRecord>
  * left; a finished record rejects rescheduling.
  * @param id - schedule identity.
  * @param update - prompt, status, and/or rule patch.
- * @param by - calling session allowed to edit; omitted for host authority.
- * @returns the updated record, or `undefined` when absent or not owned.
+ * @param by - calling session used for edit attribution.
+ * @returns the updated record, or `undefined` when absent.
  */
 async update(id: string, update: ScheduleUpdate, by?: SessionId): Promise<ScheduleRecord | undefined>
 
 /**
  * Remove one record.
  * @param id - schedule identity.
- * @param by - calling session allowed to delete; omitted for host authority.
+ * @param _by - optional invoking session.
  * @returns whether a record was removed.
  */
-async remove(id: string, by?: SessionId): Promise<boolean>
+async remove(id: string, _by?: SessionId): Promise<boolean>
+
+/**
+ * Deliver a manual run into its own fresh job session without advancing the plan.
+ * @param id - existing job schedule.
+ * @returns the committed delivery result.
+ */
+@Remote({ exportName: 'runNow', requiredCapability: 'harniverse.operate' }) runNow(id: string): Promise<ScheduleRun>
 ```
 
 Types: [SessionId](core.md)
 
-Source: [`packages/schedule/scheduler/src/index.ts:117`](../../packages/schedule/scheduler/src/index.ts)
+Source: [`packages/schedule/scheduler/src/index.ts:113`](../../packages/schedule/scheduler/src/index.ts)
 
 <a id="scheduler-events"></a>
 
@@ -233,18 +264,18 @@ Source: [`packages/schedule/scheduler/src/index.ts:117`](../../packages/schedule
 
 #### `scheduler/change` — emit
 
-Emitted after one schedule or run record was durably written: creation, an owner edit, a removal, a dispatch advancing its record, the job session binding, and a recorded run. Carries no payload; a reader re-reads the store for the committed state.
+Emitted after one schedule or run record was durably written: creation, an edit, a removal, a dispatch advancing its record, and a recorded run. Carries no payload; a reader re-reads the store for the committed state.
 
 ```ts cordis-catalog
 /**
  * Emitted after one schedule or run record was durably written: creation,
- * an owner edit, a removal, a dispatch advancing its record, the job
- * session binding, and a recorded run. Carries no payload; a reader
+ * an edit, a removal, a dispatch advancing its record, and a recorded
+ * run. Carries no payload; a reader
  * re-reads the store for the committed state.
  * @mode emit
  */
 'scheduler/change'(): void
 ```
 
-Source: [`packages/schedule/scheduler/src/types.ts:138`](../../packages/schedule/scheduler/src/types.ts)
+Source: [`packages/schedule/scheduler/src/types.ts:159`](../../packages/schedule/scheduler/src/types.ts)
 <!-- END GENERATED cordis-surface -->

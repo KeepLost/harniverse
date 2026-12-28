@@ -1007,6 +1007,8 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   GovernorConfig: 'governor config is owned by packages/monitor/governor/README.md',
   SchedulePromptEdit: 'scheduler prompt provenance is owned by packages/schedule/scheduler/README.md',
   ScheduleRun: 'scheduler run history is owned by packages/schedule/scheduler/README.md',
+  ScheduleRunPage: 'exclusive run cursors are owned by packages/schedule/scheduler/README.md',
+  SchedulerRule: 'the timing grammar is owned by packages/schedule/scheduler/README.md',
   ScheduleCreateRemoteInput: 'remote creation input is owned by packages/schedule/scheduler/README.md',
   ScheduleCreateInput: 'scheduler create input is owned by packages/schedule/scheduler/README.md',
   ScheduleUpdate: 'scheduler update patch is owned by packages/schedule/scheduler/README.md',

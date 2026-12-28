@@ -33,8 +33,7 @@ describe('web e2e: scheduled-task management view', () => {
   beforeAll(async () => {
     harnessHome = await mkdtemp(join(tmpdir(), 'dsh-web-schedule-home-'))
     scaffold = await launchWebScaffold({ harnessHome })
-    // Creation attributes to the owning session, so boot with one blank
-    // Session the frame auto-selects.
+    // Keep a conversation available behind the dashboard.
     const cwd = join(scaffold.workspaceCwd, 'schedule-management')
     await mkdir(cwd, { recursive: true })
     await seedBlankSession(scaffold, SESSION_ID, cwd)
@@ -86,12 +85,12 @@ describe('web e2e: scheduled-task management view', () => {
     const view = dashboard
     await view.getByText('还没有任何定时任务。').waitFor({ timeout: 10_000 })
 
-    // Create: prompt + a 30-minute one-shot delay bound to this session —
-    // unlike an every-rule (anchored now, so it fires immediately), nothing
-    // dispatches during the scenario and the table stays deterministic.
+    // The delayed job exposes the manual action without dispatching during replay.
     await view.getByRole('button', { name: '新建任务' }).click()
     const drawer = page.getByRole('dialog', { name: '新建定时任务' })
     await drawer.waitFor({ timeout: 10_000 })
+    await drawer.getByLabel('名称（可选）').fill('未读摘要')
+    await drawer.getByLabel('绑定会话').selectOption('job')
     await drawer.getByLabel('指令').fill('整理收件箱并汇总未读')
     await drawer.getByLabel('执行规则').selectOption('after')
     await drawer.getByLabel('延迟（分钟）').fill('30')
@@ -101,7 +100,10 @@ describe('web e2e: scheduled-task management view', () => {
     const row = view.locator('[data-schedule-row]').first()
     await row.waitFor({ timeout: 10_000 })
     expect(await row.getByText('整理收件箱并汇总未读').isVisible()).toBe(true)
-    expect(await row.getByText('本会话').isVisible()).toBe(true)
+    expect(await row.getByText('每次新建会话').isVisible()).toBe(true)
+    expect(scaffold.ctx.scheduler.list()[0]?.target).toEqual({
+      kind: 'job', cwd: scaffold.workspaceCwd, preset: 'standard', model: 'default',
+    })
     expect(await row.getByText('30 分钟后').isVisible()).toBe(true)
     expect(await row.getByText('运行中').isVisible()).toBe(true)
 
@@ -112,6 +114,25 @@ describe('web e2e: scheduled-task management view', () => {
       .split(scheduleId).join('{{scheduleId}}')
       .replace(/\d{4}\/\d{1,2}\/\d{1,2}/g, '{{date}}')
     await compareOrRefreshGolden(TABLE_EXPECTED, snapshot, MODE)
+
+    const search = view.getByRole('searchbox', { name: '搜索名称、指令或 ID' })
+    await search.fill('其他任务')
+    await view.getByText('没有匹配的任务。').waitFor({ timeout: 10_000 })
+    await search.fill('摘要')
+    await row.getByText('未读摘要').waitFor({ timeout: 10_000 })
+    await search.clear()
+
+    await row.getByRole('button', { name: '复制' }).click()
+    expect(await drawer.getByLabel('指令').inputValue()).toBe('整理收件箱并汇总未读')
+    await drawer.getByLabel('名称（可选）').fill('摘要副本')
+    await drawer.getByRole('button', { name: '保存' }).click()
+    const copy = view.locator('[data-schedule-row]').filter({ hasText: '摘要副本' })
+    await copy.waitFor({ timeout: 10_000 })
+    expect(scaffold.ctx.scheduler.list()).toHaveLength(2)
+    await copy.getByRole('button', { name: '删除' }).click()
+    await copy.waitFor({ state: 'hidden', timeout: 10_000 })
+    await row.getByText('未读摘要').waitFor({ timeout: 10_000 })
+    expect(scaffold.ctx.scheduler.list().map(record => record.name)).toEqual(['未读摘要'])
 
     // Pause and resume flip the status vocabulary in place.
     await row.getByRole('button', { name: '暂停' }).click()
@@ -124,6 +145,7 @@ describe('web e2e: scheduled-task management view', () => {
     await row.getByRole('button', { name: '编辑' }).click()
     const editDrawer = page.getByRole('dialog', { name: '编辑定时任务' })
     await editDrawer.waitFor({ timeout: 10_000 })
+    await editDrawer.getByRole('button', { name: '投递历史' }).click()
     await editDrawer.getByText('暂无执行').waitFor({ timeout: 10_000 })
     await editDrawer.getByLabel('指令').fill('整理收件箱并汇总未读（修订）')
     await editDrawer.getByRole('button', { name: '保存' }).click()
@@ -150,6 +172,15 @@ describe('web e2e: scheduled-task management view', () => {
     const zone = drawer.getByRole('combobox', { name: '时区', exact: true })
     expect(await zone.inputValue()).toBe('system')
     expect(await zone.locator('option:checked').textContent()).toContain(host)
+    await drawer.getByLabel('当地时间').fill('09:30')
+    await drawer.getByRole('button', { name: '预览未来三次' }).click()
+    const preview = drawer.locator('ol > li')
+    await expect.poll(() => preview.count(), { timeout: 10_000 }).toBe(3)
+    for (const slot of await preview.allTextContents()) {
+      expect(slot).toContain(`09:30:00 · ${host}`)
+      expect(slot).toContain(`浏览器时区 · ${browserZone}`)
+    }
+    expect(scaffold.ctx.scheduler.list()).toHaveLength(0)
     await drawer.getByLabel('执行规则').selectOption('weekly')
     await drawer.getByRole('button', { name: '周末', exact: true }).click()
     await drawer.getByRole('button', { name: '周一', exact: true }).click()

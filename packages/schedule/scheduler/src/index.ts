@@ -17,12 +17,14 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { installModelSelection, type Agent, type ModelSelectionRef } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import { resolveSessionProfile } from '@deepseek-ai/dsh-agent-presets'
-import { foldRequestHeader, SessionId, type Session } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-context-reset'
 import type { KvTable } from '@deepseek-ai/dsh-storage-domain'
 import type { SessionActivity } from '@deepseek-ai/dsh-workspace'
 import { schedulerDomainSpec } from './spec.ts'
+import { captureJob, createJob } from './job.ts'
+import { runPage } from './history.ts'
 
 declare module '@deepseek-ai/dsh-workspace' {
   interface SessionActivityKindMap {
@@ -58,6 +60,8 @@ import type {
   ScheduleDispatchEventData,
   ScheduleRecord,
   ScheduleRun,
+  ScheduleRunPage,
+  SchedulerRule,
   ScheduleUpdate,
 } from './types.ts'
 
@@ -80,20 +84,13 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-/** Retry delay for a failed one-shot dispatch. */
-const RETRY_DELAY_MS = 10 * 60_000
+/** Global human provenance has no associated chat or delivery destination. */
+const globalCreator = SessionId('scheduler:global')
 
-/** Await one running agent's idle boundary. */
-async function waitForAgentIdle(agent: Agent): Promise<void> {
-  if (agent.status !== 'running') return
-  await agent.whenIdle()
-}
-
-/** The resolved delivery destination for one dispatch. */
-interface DeliveryTarget {
-  readonly agent: Agent
-  readonly sessionId: SessionId
-  readonly resumedHere: boolean
+function scheduleName(value: string): string {
+  const name = value.trim()
+  if (name.length > 120) throw new ScheduleRuleError('name must be at most 120 characters')
+  return name
 }
 
 /** One due slot delivered into its target session. */
@@ -103,10 +100,9 @@ interface DispatchedSlot {
   readonly at: number
 }
 
-/** The session one record currently delivers into: its named target, its job session, or its creator fallback. */
+/** Only existing-session targets participate in archive admission. */
 function deliverySessionId(record: ScheduleRecord): SessionId {
   if (record.target.kind === 'session') return record.target.sessionId
-  if (record.target.kind === 'job') return record.jobSessionId ?? record.createdBy.sessionId
   return record.createdBy.sessionId
 }
 
@@ -118,10 +114,12 @@ export class SchedulerService extends TypertRemoteService {
   static inject = ['agents', 'sessions', 'storageDomain']
 
   private readonly ownerCtx: Context
+  private readonly hostDirectory = process.cwd()
   private table: KvTable<string, ScheduleRecord> | undefined
   private runs: KvTable<string, ScheduleRun> | undefined
   private timer: ReturnType<typeof setTimeout> | undefined
   private closed = false
+  private readonly waiting = new Set<() => void>()
   private readonly chains = new Map<string, Promise<unknown>>()
   private readonly resumes = new Map<SessionId, Promise<Agent>>()
 
@@ -134,7 +132,7 @@ export class SchedulerService extends TypertRemoteService {
     // archived.
     ctx.on('workspace/session-activity', async ({ sessionId }, next) => {
       const rest = await next()
-      const active = this.records().filter(record => record.status === 'active'
+      const active = this.records().filter(record => record.status === 'active' && record.target.kind !== 'job'
         && deliverySessionId(record) === sessionId)
       if (active.length === 0) return rest
       const own: SessionActivity = {
@@ -154,10 +152,18 @@ export class SchedulerService extends TypertRemoteService {
     this.runs = domain.table('runs')
     this.ownerCtx.effect(() => async () => {
       this.closed = true
+      for (const stop of this.waiting) stop()
       this.disarm()
       await Promise.allSettled([...this.chains.values()])
       await domain.close()
     }, 'scheduler lifecycle')
+    const now = this.now()
+    for (const record of this.records()) {
+      if (record.status !== 'active' || record.nextDue === undefined || record.nextDue >= now) continue
+      const { nextDue: missed, ...rest } = record
+      const nextDue = resumedDue(record.rule, missed, now)
+      await this.table.put(record.id, nextDue === undefined ? { ...rest, status: 'done' } : { ...rest, nextDue })
+    }
     this.rearm()
   }
 
@@ -176,6 +182,24 @@ export class SchedulerService extends TypertRemoteService {
   }
 
   /**
+   * Preview up to three future occurrences without arming a timer.
+   * @param rule - candidate in the same format used by create and update.
+   * @returns epoch milliseconds in chronological order.
+   */
+  @Remote({ exportName: 'preview', requiredCapability: 'harniverse.observe' })
+  preview(rule: SchedulerRule): number[] {
+    const now = this.now()
+    const validated = validateRule(rule, now)
+    const result: number[] = []
+    let due = resumedDue(validated.rule, validated.due, now)
+    while (due !== undefined && result.length < 3) {
+      result.push(due)
+      due = subsequentDue(validated.rule, due)
+    }
+    return result
+  }
+
+  /**
    * All records ordered by next due moment.
    * @returns every stored record, earliest due first.
    */
@@ -185,13 +209,12 @@ export class SchedulerService extends TypertRemoteService {
   }
 
   /**
-   * Records one session owns: created there, or the job session it hosts.
+   * Records created from one session. This is a view filter only.
    * @param sessionId - owning session identity.
    * @returns the owned subset, earliest due first.
    */
   listForSession(sessionId: SessionId): ScheduleRecord[] {
-    return this.list().filter(record => record.createdBy.sessionId === sessionId
-      || record.jobSessionId === sessionId)
+    return this.list().filter(record => record.createdBy.sessionId === sessionId)
   }
 
   /**
@@ -220,11 +243,22 @@ export class SchedulerService extends TypertRemoteService {
   }
 
   /**
-   * Remote-facing edit under session ownership.
+   * Create from the global management view with Host defaults.
+   * @param input - job or explicitly named session.
+   * @returns the stored schedule.
+   */
+  @Remote({ exportName: 'createGlobal', requiredCapability: 'harniverse.operate' })
+  createGlobal(input: ScheduleCreateRemoteInput): Promise<ScheduleRecord> {
+    if (input.target.kind === 'current') throw new ScheduleRuleError('current requires a creating session')
+    return this.createOwned(globalCreator, input)
+  }
+
+  /**
+   * Remote-facing edit attributed to the calling session.
    * @param sessionId - owning session identity.
    * @param id - schedule identity.
    * @param update - prompt and/or status patch.
-   * @returns the updated record, or `undefined` when absent or not owned.
+   * @returns the updated record, or `undefined` when absent.
    */
   @Remote({ exportName: 'update', requiredCapability: 'harniverse.operate' })
   updateOwned(sessionId: SessionId, id: string, update: ScheduleUpdate): Promise<ScheduleRecord | undefined> {
@@ -232,7 +266,7 @@ export class SchedulerService extends TypertRemoteService {
   }
 
   /**
-   * Remote-facing removal under session ownership.
+   * Remote-facing removal from a session.
    * @param sessionId - owning session identity.
    * @param id - schedule identity.
    * @returns whether a record was removed.
@@ -253,8 +287,7 @@ export class SchedulerService extends TypertRemoteService {
 
   /**
    * Remote-facing global edit for the management view; the
-   * `harniverse.operate` capability authenticates the human where the
-   * session-scoped `update` checks session ownership instead. Prompt edits
+   * `harniverse.operate` capability authorizes mutations. Prompt edits
    * through this surface attribute their revision to the record origin.
    * @param id - schedule identity.
    * @param update - prompt, status, and/or rule patch.
@@ -276,7 +309,7 @@ export class SchedulerService extends TypertRemoteService {
   }
 
   /**
-   * Read one schedule's full execution history through the scheduler Remote.
+   * Read one schedule's recent execution history through the scheduler Remote.
    * @param scheduleId - schedule whose attempts are requested.
    * @returns its durable delivery attempts, newest first.
    */
@@ -297,17 +330,23 @@ export class SchedulerService extends TypertRemoteService {
   }
 
   /**
-   * Read durable delivery attempts, newest first, under session ownership.
+   * Read a page of durable attempts, newest first.
+   * @param input - schedule id and optional exclusive position from the previous page.
+   * @returns a bounded page with the next cursor if older runs exist.
+   */
+  @Remote({ exportName: 'runPage', requiredCapability: 'harniverse.observe' })
+  runPage(input: { scheduleId: string; before?: string }): ScheduleRunPage {
+    return runPage(this.requireRuns(), input.scheduleId, input.before)
+  }
+
+  /**
+   * Read the newest page of delivery attempts.
    * @param scheduleId - schedule whose attempts are requested.
    * @param ownerSessionId - optional owner restriction for host-side reads.
    * @returns matching durable delivery attempts, newest first.
    */
   listRuns(scheduleId: string, ownerSessionId?: SessionId): ScheduleRun[] {
-    const runs = [...this.requireRuns().entries()]
-      .map(([, run]) => run)
-      .filter(run => run.scheduleId === scheduleId
-        && (ownerSessionId === undefined || run.ownerSessionId === ownerSessionId))
-    return runs.sort((a, b) => b.attemptedAt - a.attemptedAt)
+    return this.runPage({ scheduleId }).runs.filter(run => ownerSessionId === undefined || run.ownerSessionId === ownerSessionId)
   }
 
   /**
@@ -324,11 +363,16 @@ export class SchedulerService extends TypertRemoteService {
     }
     const createdAt = this.now()
     const { rule, due } = validateRule(input.rule, createdAt)
+    const target = input.target.kind === 'job'
+      ? await captureJob(this.ctx, input.target, input.createdBy.sessionId === globalCreator ? undefined : input.createdBy.sessionId,
+        this.hostDirectory)
+      : input.target
     const record: ScheduleRecord = {
       id: randomUUID(),
+      ...input.name === undefined ? {} : { name: scheduleName(input.name) },
       prompt,
       rule,
-      target: input.target,
+      target,
       contextMode: input.contextMode,
       createdBy: input.createdBy,
       status: 'active',
@@ -354,11 +398,11 @@ export class SchedulerService extends TypertRemoteService {
    * left; a finished record rejects rescheduling.
    * @param id - schedule identity.
    * @param update - prompt, status, and/or rule patch.
-   * @param by - calling session allowed to edit; omitted for host authority.
-   * @returns the updated record, or `undefined` when absent or not owned.
+   * @param by - calling session used for edit attribution.
+   * @returns the updated record, or `undefined` when absent.
    */
   async update(id: string, update: ScheduleUpdate, by?: SessionId): Promise<ScheduleRecord | undefined> {
-    return this.mutate(id, by, (record) => {
+    return this.mutate(id, (record) => {
       const prompt = update.prompt === undefined ? record.prompt : update.prompt.trim()
       if (prompt.length === 0) throw new ScheduleRuleError('prompt must not be empty')
       if (prompt.length > MAX_PROMPT_LENGTH) {
@@ -378,6 +422,7 @@ export class SchedulerService extends TypertRemoteService {
       const { nextDue: _priorDue, ...rest } = record
       return {
         ...rest,
+        ...update.name === undefined ? {} : { name: scheduleName(update.name) },
         prompt,
         rule: rescheduled?.rule ?? record.rule,
         status: resuming && nextDue === undefined ? 'done' : (update.status ?? record.status),
@@ -400,14 +445,12 @@ export class SchedulerService extends TypertRemoteService {
   /**
    * Remove one record.
    * @param id - schedule identity.
-   * @param by - calling session allowed to delete; omitted for host authority.
+   * @param _by - optional invoking session.
    * @returns whether a record was removed.
    */
-  async remove(id: string, by?: SessionId): Promise<boolean> {
-    const current = this.records().find(record => record.id === id)
-    if (current === undefined) return false
-    if (by !== undefined && !this.owns(current, by)) return false
-    await this.commit(this.requireTable().delete(id))
+  async remove(id: string, _by?: SessionId): Promise<boolean> {
+    if (!await this.requireTable().delete(id)) return false
+    this.announce()
     this.rearmAfterMutation()
     return true
   }
@@ -429,22 +472,14 @@ export class SchedulerService extends TypertRemoteService {
     return this.runs
   }
 
-  private owns(record: ScheduleRecord, sessionId: SessionId): boolean {
-    return record.createdBy.sessionId === sessionId || record.jobSessionId === sessionId
-  }
-
   /** Apply one guarded mutation under table semantics. */
   private async mutate(
     id: string,
-    by: SessionId | undefined,
     apply: (record: ScheduleRecord) => ScheduleRecord,
   ): Promise<ScheduleRecord | undefined> {
     const table = this.requireTable()
-    const current = this.records().find(record => record.id === id)
-    if (current === undefined) return undefined
-    if (by !== undefined && !this.owns(current, by)) return undefined
-    const updated = apply(current)
-    await this.commit(table.put(id, updated))
+    if (table.get(id) === undefined) return undefined
+    const updated = await this.commit(table.update(id, apply))
     this.rearmAfterMutation()
     return updated
   }
@@ -462,7 +497,7 @@ export class SchedulerService extends TypertRemoteService {
     if (this.closed) return
     this.disarm()
     const due = this.records()
-      .filter(record => record.status === 'active' && record.nextDue !== undefined)
+      .filter(record => record.status === 'active' && record.nextDue !== undefined && !this.chains.has(record.id))
       .map(record => record.nextDue)
       .filter((value): value is number => value !== undefined)
       .reduce<number | undefined>((a, b) => a === undefined || b < a ? b : a, undefined)
@@ -470,7 +505,7 @@ export class SchedulerService extends TypertRemoteService {
     const delay = Math.min(MAX_TIMER_DELAY_MS, Math.max(due - this.now(), 0))
     this.timer = setTimeout(() => {
       this.timer = undefined
-      void this.fire()
+      this.fire()
     }, delay)
     this.timer.unref()
   }
@@ -500,18 +535,15 @@ export class SchedulerService extends TypertRemoteService {
   }
 
   /** Dispatch every due record once, then re-arm. */
-  private async fire(): Promise<void> {
+  private fire(): void {
     /* v8 ignore next 1 -- teardown disarms the timer first; the guard only catches a callback already queued at dispose */
     if (this.closed) return
     const now = this.now()
     const due = this.records().filter(record => record.status === 'active'
-      && record.nextDue !== undefined && record.nextDue <= now)
+      && record.nextDue !== undefined && record.nextDue <= now && !this.chains.has(record.id))
     for (const record of due) {
       void this.enqueue(record.id, () => this.dispatch(record))
     }
-    await Promise.allSettled(due
-      .map(record => this.chains.get(record.id))
-      .filter((chain): chain is Promise<unknown> => chain !== undefined))
     this.rearm()
   }
 
@@ -519,166 +551,99 @@ export class SchedulerService extends TypertRemoteService {
   private enqueue<T>(id: string, work: () => Promise<T>): Promise<T> {
     const prior = this.chains.get(id) ?? Promise.resolve()
     const operation = prior.then(work)
-    /* v8 ignore next 4 -- overlap between a retired tail and its successor is a benign race; the tracked tail never rejects */
     const retire = (): void => {
-      if (this.chains.get(id) === retireChain) this.chains.delete(id)
+      if (this.chains.get(id) === retireChain) {
+        this.chains.delete(id)
+        this.rearm()
+      }
     }
-    /* v8 ignore next 1 -- the tracked tail's rejection arm mirrors its fulfillment arm */
-    const retireChain = operation.then(() => undefined, () => undefined).then(retire, retire)
+    const retireChain = operation.then(retire, retire)
     this.chains.set(id, retireChain)
     return operation
   }
 
-  /** Deliver one due schedule and advance its durable state. */
-  private async dispatch(record: ScheduleRecord): Promise<void> {
-    const now = this.now()
-    // Re-read the durable record: a queued dispatch may carry a snapshot from
-    // before an in-flight dispatch of the same slot advanced it, and that
-    // already-served slot must not be delivered a second time.
-    const fresh = this.records().find(candidate => candidate.id === record.id)
-    if (fresh === undefined || fresh.status !== 'active'
-      || fresh.nextDue === undefined || fresh.nextDue > now) return
-    const planned = fresh.nextDue
-    const due = latestMissedDue(fresh.rule, planned, now)
-    if (this.targetArchived(fresh)) {
-      // An archived target never receives delivery: the slot is skipped and
-      // advances like a success, the plan stays active, and an unarchive
-      // resumes delivery at the next due moment.
-      await this.advance(fresh, { lastDue: due, lastRunAt: now, lastError: undefined })
-      await this.recordRun(fresh, due, now, deliverySessionId(fresh), undefined, true)
-      return
-    }
-    let target: DeliveryTarget | undefined
-    let delivered: DispatchedSlot | undefined
-    let failure: string | undefined
-    try {
-      target = await this.resolveTarget(record)
-      if (record.contextMode === 'fresh') await this.resetTarget(target.agent)
-      delivered = await this.deliver(target, fresh.id, planned)
-      // The owner paused, deleted, or rescheduled the record while this
-      // dispatch waited: that decision stands and no slot was served.
-      if (delivered === undefined) return
-      await this.advance(delivered.record, {
-        lastDue: delivered.due,
-        lastRunAt: delivered.at,
-        lastError: undefined,
-      })
-
-    } catch (error: unknown) {
-      failure = error instanceof Error ? error.message : String(error)
-      await this.advance(record, {
-        lastDue: due,
-        lastRunAt: now,
-        lastError: failure,
-      })
-    } finally {
-      if (delivered !== undefined || failure !== undefined) {
-        const fallbackTarget = record.target.kind === 'session'
-          ? record.target.sessionId
-          : record.jobSessionId ?? record.createdBy.sessionId
-        const served = delivered ?? { record, due, at: now }
-        await this.recordRun(served.record, served.due, served.at, target?.sessionId ?? fallbackTarget, failure)
-      }
-      if (target !== undefined && target.resumedHere) this.recycle(target.sessionId)
-    }
+  /**
+   * Deliver a manual run into its own fresh job session without advancing the plan.
+   * @param id - existing job schedule.
+   * @returns the committed delivery result.
+   */
+  @Remote({ exportName: 'runNow', requiredCapability: 'harniverse.operate' })
+  runNow(id: string): Promise<ScheduleRun> {
+    return this.enqueue(id, async () => {
+      const record = this.requireTable().get(id)
+      if (record?.target.kind !== 'job') throw new ScheduleRuleError('run now requires a job schedule')
+      const run = await this.dispatch(record, true)
+      if (run === undefined) throw new ScheduleRuleError('schedule removed before delivery')
+      return run
+    })
   }
 
-  private async recordRun(
-    record: ScheduleRecord,
-    dueAt: number,
-    attemptedAt: number,
-    targetSessionId: SessionId,
-    error: string | undefined,
-    skipped = false,
-  ): Promise<void> {
-    const id = randomUUID()
-    await this.commit(this.requireRuns().put(id, {
-      id,
+  /** Re-read after queueing: earlier work may have consumed or replaced this slot. */
+  private async dispatch(snapshot: ScheduleRecord, manual = false): Promise<ScheduleRun | undefined> {
+    const now = this.now()
+    const record = this.requireTable().get(snapshot.id)
+    if (record === undefined || (!manual && (record.status !== 'active'
+      || record.nextDue === undefined || record.nextDue > now))) return undefined
+    const job = record.target.kind === 'job'
+    const sessionId = job ? SessionId(randomUUID()) : deliverySessionId(record)
+    const skipped = !job && this.ctx.get('workspaceRegistry')?.archivedSessionIds.includes(sessionId) === true
+    const planned = manual ? now : record.nextDue as number
+    let slot: DispatchedSlot = { record, at: now, due: manual ? now : latestMissedDue(record.rule, planned, now) }
+    let turn: number | undefined
+    let failure: string | undefined
+    if (!skipped) {
+      const recycle = this.ctx.agents.get(sessionId) === undefined
+      try {
+        const agent = record.target.kind === 'job'
+          ? await createJob(this.ctx, record.target, sessionId, this.hostDirectory)
+          : await this.resolveAgent(sessionId)
+        if (!job && record.contextMode === 'fresh') await this.resetTarget(agent)
+        const delivered = await this.deliver(agent, record.id, planned, manual)
+        if (delivered === undefined) return undefined
+        slot = delivered.slot
+        turn = delivered.turn
+        await this.ctx.sessions.flush(agent.session)
+      } catch (error) {
+        failure = error instanceof Error ? error.message : String(error)
+      } finally {
+        if (recycle) this.recycle(sessionId)
+      }
+    }
+    if (!manual) await this.advance(slot, failure)
+    const run: ScheduleRun = {
+      id: randomUUID(),
       scheduleId: record.id,
       ownerSessionId: record.createdBy.sessionId,
-      targetSessionId,
-      dueAt,
-      attemptedAt,
-      ...(record.promptRevision === undefined ? {} : { promptRevision: record.promptRevision }),
-      status: skipped ? 'skipped' : error === undefined ? 'succeeded' : 'failed',
-      ...(error === undefined ? {} : { error }),
-    }))
+      targetSessionId: sessionId,
+      trigger: manual ? 'manual' : 'scheduled',
+      ...turn === undefined ? {} : { turn },
+      dueAt: slot.due,
+      attemptedAt: slot.at,
+      ...slot.record.promptRevision === undefined ? {} : { promptRevision: slot.record.promptRevision },
+      status: skipped ? 'skipped' : failure === undefined ? 'succeeded' : 'failed',
+      ...failure === undefined ? {} : { error: failure },
+    }
+    await this.commit(this.requireRuns().put(run.id, run))
+    return run
   }
 
-  /** Advance durable dispatch state after one attempt. */
-  private async advance(
-    record: ScheduleRecord,
-    outcome: { lastDue: number; lastRunAt: number; lastError: string | undefined },
-  ): Promise<void> {
-    const current = this.records().find(stored => stored.id === record.id)
-    /* v8 ignore next 1 -- a record deleted mid-dispatch settles through its remover's write */
-    if (current === undefined) return
-    const nextDue = outcome.lastError !== undefined && (current.rule.kind === 'after' || current.rule.kind === 'at')
-      ? this.now() + RETRY_DELAY_MS
-      : subsequentDue(current.rule, outcome.lastDue)
-    const status: ScheduleRecord['status'] = nextDue === undefined && outcome.lastError === undefined
-      ? 'done'
-      : current.status
-    const { nextDue: _priorDue, lastError: _priorError, ...rest } = current
-    void _priorDue
-    void _priorError
-    await this.commit(this.requireTable().put(record.id, {
-      ...rest,
-      status,
-      lastDue: outcome.lastDue,
-      lastRunAt: outcome.lastRunAt,
-      ...(nextDue === undefined ? {} : { nextDue }),
-      ...outcome.lastError === undefined ? {} : { lastError: outcome.lastError },
-    }))
-  }
-
-  /** Whether the record's delivery target session is currently archived. */
-  private targetArchived(record: ScheduleRecord): boolean {
-    const registry = this.ctx.get('workspaceRegistry')
-    if (registry === undefined) return false
-    return registry.archivedSessionIds.includes(deliverySessionId(record))
-  }
-
-  /** Resolve (and for job targets create) the delivery destination. */
-  private async resolveTarget(record: ScheduleRecord): Promise<DeliveryTarget> {
-    if (record.target.kind === 'job') {
-      if (record.jobSessionId === undefined) {
-        const agent = await this.createJobSession()
-        const stored = this.records().find(current => current.id === record.id)
-        /* v8 ignore next 2 -- a record deleted mid-creation settles through its remover's write */
-        if (stored !== undefined) {
-          await this.commit(this.requireTable().put(record.id, { ...stored, jobSessionId: agent.id }))
-        }
-        return { agent, sessionId: agent.id, resumedHere: false }
+  /** Advance only the original slot, preserving concurrent edits and pauses. */
+  private async advance({ record, due, at }: DispatchedSlot, failure?: string): Promise<void> {
+    const table = this.requireTable()
+    if (table.get(record.id) === undefined) return
+    await this.commit(table.update(record.id, (current) => {
+      if (current.nextDue !== record.nextDue) return current
+      const nextDue = subsequentDue(current.rule, due)
+      const { nextDue: _priorDue, lastError: _priorError, jobSessionId: _binding, ...rest } = current
+      return {
+        ...rest,
+        status: nextDue === undefined ? 'done' : current.status,
+        lastDue: due,
+        lastRunAt: at,
+        ...nextDue === undefined ? {} : { nextDue },
+        ...failure === undefined ? {} : { lastError: failure },
       }
-      const wasLive = this.ctx.agents.get(record.jobSessionId) !== undefined
-      const agent = await this.resolveAgent(record.jobSessionId)
-      return { agent, sessionId: record.jobSessionId, resumedHere: !wasLive }
-    }
-    if (record.target.kind === 'session') {
-      const sessionId = record.target.sessionId
-      const wasLive = this.ctx.agents.get(sessionId) !== undefined
-      const agent = await this.resolveAgent(sessionId)
-      return { agent, sessionId, resumedHere: !wasLive }
-    }
-    const sessionId = record.createdBy.sessionId
-    const wasLive = this.ctx.agents.get(sessionId) !== undefined
-    const agent = await this.resolveAgent(sessionId)
-    return { agent, sessionId, resumedHere: !wasLive }
-  }
-
-  /** Create the durable job session for one schedule on first fire. */
-  private async createJobSession(): Promise<Agent> {
-    const defaultModel = this.ctx.get('agentDefaultModel')
-    const agentOptions = defaultModel?.currentSelection()
-    if (agentOptions === undefined) {
-      throw new Error('job sessions require a deployment default model')
-    }
-    const handle = await this.ctx.agents.create({
-      sessionId: SessionId(randomUUID()),
-      agentOptions,
-    })
-    return handle.agent
+    }))
   }
 
   /** Resolve one ordinary session to a live agent, cold-resuming it when needed. */
@@ -696,15 +661,14 @@ export class SchedulerService extends TypertRemoteService {
         if (persistence === undefined) throw new Error('session persistence is not configured')
         const listed = (await persistence.list()).find(header => header.id === sessionId)
         if (listed === undefined) throw new Error(`target session "${sessionId}" was not found`)
-        const inspected = await persistence.inspect(sessionId)
         const presets = this.ctx.get('agentPresets')
-        const presetId = resolveSessionProfile({ header: inspected.meta, events: inspected.events })
+        const presetId = resolveSessionProfile({ header: listed })
         /* v8 ignore next 3 -- a recorded profile without the presets service is a composition error covered by session-delivery parity */
         if (presetId !== undefined && presets === undefined) {
           throw new Error('target session preset is unavailable')
         }
         const defaultModel = this.ctx.get('agentDefaultModel')
-        const recordedSelection = foldRequestHeader(inspected.events)?.config
+        const recordedSelection = (await persistence.readRequestHeader(sessionId))?.config
         const resumeSelection = recordedSelection ?? defaultModel?.currentSelection()
         if (resumeSelection === undefined) {
           throw new Error('target session has no recorded model and no deployment default is configured')
@@ -752,52 +716,53 @@ export class SchedulerService extends TypertRemoteService {
     await reset.resetNow(agent, AbortSignal.timeout(30_000))
   }
 
-  /**
-   * Deliver the prompt through the idle maintenance phase. The slot is claimed
-   * where the prompt is enqueued: a record its owner paused, deleted, or
-   * rescheduled while this dispatch waited for the idle phase delivers nothing,
-   * and a wait that crossed further `every` boundaries delivers the latest
-   * missed slot only.
-   * @param target - resolved delivery destination.
-   * @param scheduleId - identity of the due record.
-   * @param planned - due slot this dispatch was queued for.
-   * @returns the delivered slot, or `undefined` when the record no longer plans it.
-   */
-  private async deliver(
-    target: DeliveryTarget,
-    scheduleId: string,
-    planned: number,
-  ): Promise<DispatchedSlot | undefined> {
-    const session: Session = target.agent.session
+  /** Retry only transient failures before entering the maintenance callback. */
+  private async deliver(agent: Agent, id: string, planned: number, manual: boolean): Promise<{
+    slot: DispatchedSlot
+    turn: number
+  } | undefined> {
+    const { session } = agent
+    const started = Promise.withResolvers<number>()
+    const shutdown = Promise.withResolvers<void>()
+    this.waiting.add(shutdown.resolve)
+    let dispose: (() => void) | undefined
+    const claim = { entered: false }
     const send = (): DispatchedSlot | undefined => {
-      const current = this.records().find(candidate => candidate.id === scheduleId)
-      if (current === undefined || current.status !== 'active' || current.nextDue !== planned) return undefined
+      claim.entered = true
+      const current = this.requireTable().get(id)
+      if (current === undefined || (!manual && (current.status !== 'active' || current.nextDue !== planned))) return undefined
       const at = this.now()
-      const due = latestMissedDue(current.rule, planned, at)
-      // The envelope carries the schedule's progress so the delivered prompt is
-      // self-contained; lifecycle writes never touch the runtime context.
-      const message = scheduledDeliveryMessage(current, due, at, subsequentDue(current.rule, due))
-      session.append('schedule/dispatch', {
-        scheduleId,
-        dueAt: due,
-        targetSessionId: session.id,
-        turn: null,
+      const due = manual ? planned : latestMissedDue(current.rule, planned, at)
+      const next = manual ? current.nextDue : subsequentDue(current.rule, due)
+      const message = scheduledDeliveryMessage(current, due, at, next, manual)
+      session.append('schedule/dispatch', { scheduleId: id, dueAt: due, targetSessionId: session.id, turn: null })
+      let turn: number | undefined
+      dispose = this.ownerCtx.on('session/event', (source, event) => {
+        if (source !== session) return
+        if (event.type === 'step/start') turn = event.data.turn
+        if (event.type === 'user/message' && event.data.id === message.id && turn !== undefined) started.resolve(turn)
       })
-      target.agent.followup(message)
+      agent.followup(message)
       return { record: current, due, at }
     }
-    const claim = (): Promise<DispatchedSlot | undefined> => target.agent.runMaintenance(() => Promise.resolve(send()))
-    let delivered: DispatchedSlot | undefined
     try {
-      delivered = await claim()
-    } catch {
-      // The idle phase was claimed by a running activity: wait it out, then claim again.
-      await waitForAgentIdle(target.agent)
-      delivered = await claim()
+      for (let attempt = 1; ; attempt++) {
+        try {
+          const slot = await agent.runMaintenance(() => Promise.resolve(send()))
+          if (slot === undefined) return undefined
+          const turn = await Promise.race([started.promise, agent.whenIdle(), shutdown.promise])
+          if (turn === undefined) throw new Error('scheduled message did not enter a step')
+          return { slot, turn }
+        } catch (error) {
+          if (claim.entered || attempt >= 3 || !/already has active work|busy/i.test(String(error))) throw error
+          await Promise.race([agent.whenIdle(), shutdown.promise])
+          if (this.closed) throw error
+        }
+      }
+    } finally {
+      this.waiting.delete(shutdown.resolve)
+      dispose?.()
     }
-    if (delivered === undefined) return undefined
-    await this.ctx.sessions.flush(session)
-    return delivered
   }
 
   /** Close one cold-resumed session once it settles back to idle. */

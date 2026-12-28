@@ -1,19 +1,22 @@
 import { useState, type FormEvent, type KeyboardEvent } from 'react'
 import type {
-  ScheduleContextMode, ScheduleCreateRemoteInput, ScheduleRecord, ScheduleRun, ScheduleStatus,
+  ScheduleContextMode, ScheduleCreateRemoteInput, ScheduleRecord, ScheduleRunPage, ScheduleStatus,
   ScheduleTargetKind, ScheduleUpdate, SchedulerRule,
 } from '@deepseek-ai/dsh-scheduler/client'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
-import { NS } from './locales.ts'
+import { formatInstant, NS } from './locales.ts'
 import css from './ScheduleTab.module.css'
 
-/** Mutations the drawer can reach; the management view owns the verbs. */
+/** Remote operations bound by the management view. */
 export interface ScheduleEditorVerbs {
   /** Create one schedule attributed to the owner session's human. */
   create: (sessionId: SessionId, input: ScheduleCreateRemoteInput) => Promise<RemoteResult<ScheduleRecord>>
-  /** Patch prompt, status, and/or rule through the global management surface. */
+  createGlobal: (input: ScheduleCreateRemoteInput) => Promise<RemoteResult<ScheduleRecord>>
+  preview: (rule: SchedulerRule) => Promise<RemoteResult<readonly number[]>>
+  runPage: (id: string, before?: string) => Promise<RemoteResult<ScheduleRunPage>>
+  /** Patch name, prompt, status, and/or rule through the global management surface. */
   update: (id: string, patch: ScheduleUpdate) => Promise<RemoteResult<ScheduleRecord | undefined>>
   /** Remove one schedule. */
   remove: (id: string) => Promise<RemoteResult<boolean>>
@@ -21,6 +24,16 @@ export interface ScheduleEditorVerbs {
 
 /** Editable form draft; one shape serves create and edit. */
 interface Draft {
+  readonly name: string
+  readonly cwd: string
+  readonly preset: string
+  readonly modelMode: 'inherit' | 'default' | 'fixed'
+  readonly provider: string
+  readonly model: string
+  readonly first: 'now' | 'delay' | 'at'
+  readonly startInstant: string | undefined
+  readonly start: string
+  readonly delay: string
   readonly prompt: string
   readonly status: ScheduleStatus
   readonly kind: SchedulerRule['kind'] | 'daily'
@@ -44,8 +57,8 @@ export interface ScheduleEditorDrawerProps {
   sessionIds: readonly SessionId[]
   /** Session display label (title plus short id) for pickers and history. */
   sessionLabel: (id: SessionId) => string
-  /** Newest-first run history of the edited record. */
-  runs: readonly ScheduleRun[]
+  /** Template for an unsaved copy. */
+  copy?: ScheduleRecord | undefined
   /** Remote verbs bound by the management view. */
   verbs: ScheduleEditorVerbs
   /** Close the drawer without saving. */
@@ -69,73 +82,127 @@ function localInput(at: string, timeZone: string): string {
 function draftOf(
   record: ScheduleRecord | undefined, sessionIds: readonly SessionId[], current: SessionId | undefined, systemZone: string,
 ): Draft {
-  if (record === undefined) {
-    return {
-      prompt: '',
-      status: 'active',
-      kind: 'after',
-      value: '5',
-      weekdays: workweek,
-      zone: systemZone,
-      targetKind: 'current',
-      targetSessionId: current ?? sessionIds[0] ?? '',
-      contextMode: 'continue',
-    }
-  }
-  const rule = record.rule
-  const zone = rule.kind === 'at' || rule.kind === 'weekly' ? rule.timeZone ?? systemZone : systemZone
+  const rule = record?.rule
+  const zone = (rule && 'timeZone' in rule ? rule.timeZone : undefined) ?? systemZone
+  const job = record?.target.kind === 'job' ? record.target : undefined
+  const model = job?.model
+  const start = rule?.kind === 'every' ? rule.anchor : rule?.kind === 'rrule' ? rule.start : undefined
   return {
-    prompt: record.prompt,
-    status: record.status,
-    kind: rule.kind === 'weekly' && rule.weekdays.length === 7 ? 'daily' : rule.kind,
-    value: rule.kind === 'at' ? localInput(rule.at, zone)
-      : rule.kind === 'weekly' ? rule.time
-        : String(Math.max(1, Math.round((rule.kind === 'every' ? rule.intervalMs : rule.delayMs) / 60_000))),
-    weekdays: rule.kind === 'weekly' ? rule.weekdays : workweek,
+    name: record?.name ?? '',
+    cwd: job?.cwd ?? '', preset: job?.preset ?? '',
+    modelMode: typeof model === 'object' ? 'fixed' : model ?? 'default',
+    provider: typeof model === 'object' ? model.provider : '',
+    model: typeof model === 'object' ? model.model : '',
+    prompt: record?.prompt ?? '', status: record?.status ?? 'active',
+    kind: rule?.kind === 'weekly' && rule.weekdays.length === 7 ? 'daily' : rule?.kind ?? 'after',
+    value: !rule ? '5' : rule.kind === 'at' ? localInput(rule.at, zone)
+      : rule.kind === 'weekly' ? rule.time : 'expression' in rule ? rule.expression
+        : String((rule.kind === 'every' ? rule.intervalMs : rule.delayMs) / 60_000),
+    startInstant: start,
+    first: start ? 'at' : 'now', start: start ? localInput(start, zone) : '', delay: '5',
+    weekdays: rule?.kind === 'weekly' ? rule.weekdays : workweek,
     zone,
-    targetKind: record.target.kind,
-    targetSessionId: record.target.kind === 'session' ? record.target.sessionId : '',
-    contextMode: record.contextMode,
+    targetKind: record?.target.kind ?? (current ? 'current' : 'job'),
+    targetSessionId: record?.target.kind === 'session' ? record.target.sessionId : current ?? sessionIds[0] ?? '',
+    contextMode: record?.contextMode ?? 'continue',
   }
 }
 
-/** Build the durable rule from the draft; `every` re-anchors at save time. */
-function toRule(draft: Draft): SchedulerRule {
-  if (draft.kind === 'after') return { kind: 'after', delayMs: Number(draft.value) * 60_000 }
-  if (draft.kind === 'every') return { kind: 'every', intervalMs: Number(draft.value) * 60_000, anchor: new Date().toISOString() }
-  if (draft.kind === 'at') return { kind: 'at', at: draft.value, timeZone: draft.zone }
-  return { kind: 'weekly', weekdays: draft.kind === 'daily' ? allDays : draft.weekdays, time: draft.value, timeZone: draft.zone }
+// Sample offsets on both sides of a transition. A fold selects its earlier
+// instant; a gap has no candidate that round-trips to the requested clock.
+function instant(local: string, zone: string, t: ScheduleEditorDrawerProps['t']): string {
+  const wall = Date.parse(local + 'Z')
+  for (const shift of [-86400000, 86400000]) {
+    const sample = wall + shift
+    const offset = Date.parse(localInput(new Date(sample).toISOString(), zone) + 'Z') - sample
+    const iso = new Date(wall - offset).toISOString()
+    if (localInput(iso, zone) === local) return iso
+  }
+  throw new Error(t('editor.invalid'))
+}
+
+function toRule(draft: Draft, initial: Draft, t: ScheduleEditorDrawerProps['t']): SchedulerRule {
+  const { kind, zone: timeZone, value } = draft
+  if (kind === 'after') return { kind, delayMs: Math.round(Number(value) * 60_000) }
+  if (kind === 'at') return { kind, at: value, timeZone }
+  if (kind === 'cron') return { kind, expression: value.trim(), timeZone }
+  const start = (): string => {
+    if (draft.start === initial.start && timeZone === initial.zone && initial.startInstant) return initial.startInstant
+    return instant(draft.start, timeZone, t)
+  }
+  if (kind === 'rrule') return { kind, expression: value.trim(), timeZone, start: start() }
+  if (kind === 'every') {
+    const anchor = draft.first === 'at' ? start()
+      : new Date(Date.now() + (draft.first === 'delay' ? Number(draft.delay) * 60_000 : 0)).toISOString()
+    return { kind, intervalMs: Math.round(Number(value) * 60_000), anchor }
+  }
+  return { kind: 'weekly', weekdays: kind === 'daily' ? allDays : draft.weekdays, time: value, timeZone }
+}
+
+function duration(value: string): boolean {
+  return Math.round(Number(value) * 60_000) > 0 && Number(value) <= 43_200
 }
 
 function validTime(draft: Draft): boolean {
-  if (draft.kind === 'at') return draft.value !== ''
-  if (draft.kind === 'weekly' || draft.kind === 'daily') return draft.value !== '' && (draft.kind === 'daily' || draft.weekdays.length > 0)
-  const minutes = Number(draft.value)
-  return Number.isInteger(minutes) && minutes >= (draft.kind === 'every' ? 5 : 1) && minutes <= 43_200
+  if (draft.kind === 'every') return duration(draft.value) && Number(draft.value) >= 5
+    && (draft.first !== 'at' || draft.start !== '') && (draft.first !== 'delay' || duration(draft.delay))
+  if (draft.kind === 'after') return duration(draft.value)
+  return draft.value.trim() !== '' && (draft.kind !== 'weekly' || draft.weekdays.length > 0)
+    && (draft.kind !== 'rrule' || draft.start !== '')
 }
 
 /** One drawer over the management table: create or edit one schedule. */
 export function ScheduleEditorDrawer({
-  record, ownerSessionId, sessionIds, sessionLabel, runs, verbs, onClose, onSaved, t, systemZone,
+  record, ownerSessionId, sessionIds, sessionLabel, copy, verbs, onClose, onSaved, t, systemZone,
 }: ScheduleEditorDrawerProps) {
-  const [initial] = useState(() => draftOf(record, sessionIds, ownerSessionId, systemZone))
+  const [initial] = useState(() => {
+    const draft = draftOf(record ?? copy, sessionIds, ownerSessionId, systemZone)
+    if (copy?.target.kind === 'current' && copy.createdBy.sessionId !== ownerSessionId) {
+      return { ...draft, targetKind: 'session' as const, targetSessionId: copy.createdBy.sessionId }
+    }
+    return draft
+  })
   const [draft, setDraft] = useState<Draft>(initial)
   const [browserZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone)
   const [zoneChoice, setZoneChoice] = useState(initial.zone === systemZone ? 'system' : initial.zone)
   const calendar = draft.kind === 'daily' || draft.kind === 'weekly'
-  const zoned = calendar || draft.kind === 'at'
+  const expression = draft.kind === 'cron' || draft.kind === 'rrule'
+  const hasStart = draft.kind === 'rrule' || (draft.kind === 'every' && draft.first === 'at')
+  const zoned = calendar || draft.kind === 'at' || expression || hasStart
   const changed = draft.kind !== initial.kind || draft.value !== initial.value || (zoned && draft.zone !== initial.zone)
+    || (hasStart && draft.start !== initial.start)
+    || (draft.kind === 'every' && draft.first !== initial.first)
     || (draft.kind === 'weekly' && draft.weekdays.join() !== initial.weekdays.join())
+  const source = record ?? copy
+  const rule = (): SchedulerRule => !changed && source ? source.rule : toRule(draft, initial, t)
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<string | undefined>(undefined)
   const editing = record !== undefined
   // A finished one-shot cannot be rescheduled; the host rejects rule edits.
   const ruleLocked = record !== undefined && record.status === 'done'
+  const [history, setHistory] = useState<ScheduleRunPage>()
+  const [historyError, setHistoryError] = useState('')
+  const [loading, setLoading] = useState(false)
+  const load = async (id: string): Promise<void> => {
+    setLoading(true)
+    setHistoryError('')
+    try {
+      const result = await verbs.runPage(id, history?.cursor)
+      if (!result.ok) throw new Error(result.error.message)
+      setHistory({ ...result.value, runs: [...(history?.runs ?? []), ...result.value.runs] })
+    } catch (error) {
+      setHistoryError(String(error))
+    } finally {
+      setLoading(false)
+    }
+  }
   const valid = draft.prompt.trim() !== ''
-    && (record !== undefined || ownerSessionId !== undefined)
+    && draft.name.length <= 120
+    && (editing || draft.targetKind !== 'current' || ownerSessionId !== undefined)
+    && (draft.targetKind !== 'job' || draft.modelMode !== 'fixed' || (draft.provider.trim() !== '' && draft.model.trim() !== ''))
     && validTime(draft)
     && draft.prompt.trim().length <= 8_000
-    && (draft.targetKind !== 'session' || draft.targetSessionId !== '')
+    && (editing || draft.targetKind !== 'session' || sessionIds.includes(draft.targetSessionId as SessionId))
 
   const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault()
@@ -144,23 +211,29 @@ export function ScheduleEditorDrawer({
     setFailure(undefined)
     try {
       if (record === undefined) {
-        /* v8 ignore next -- `valid` requires an owner for creation. */
-        if (ownerSessionId === undefined) return
-        const target = draft.targetKind === 'session'
-          ? { kind: 'session' as const, sessionId: draft.targetSessionId as SessionId }
-          : { kind: draft.targetKind }
-        const result = await verbs.create(ownerSessionId, {
-          prompt: draft.prompt,
-          rule: toRule(draft),
-          target,
-          contextMode: draft.contextMode,
-        })
+        const target: ScheduleCreateRemoteInput['target'] = draft.targetKind === 'session'
+          ? { kind: 'session', sessionId: draft.targetSessionId as SessionId }
+          : draft.targetKind === 'current' ? { kind: 'current' } : {
+            kind: 'job',
+            ...(draft.cwd.trim() && { cwd: draft.cwd.trim() }),
+            ...(draft.preset.trim() && { preset: draft.preset.trim() }),
+            ...(draft.modelMode !== 'inherit' && { model: draft.modelMode === 'default' ? 'default' : {
+              provider: draft.provider.trim(), model: draft.model.trim(),
+            } }),
+          }
+        const input: ScheduleCreateRemoteInput = {
+          ...(draft.name.trim() && { name: draft.name.trim() }),
+          prompt: draft.prompt, rule: rule(), target, contextMode: target.kind === 'job' ? 'fresh' : draft.contextMode,
+        }
+        const result = (target.kind === 'current' || target.kind === 'job' && draft.modelMode === 'inherit') && ownerSessionId !== undefined
+          ? await verbs.create(ownerSessionId, input) : await verbs.createGlobal(input)
         if (!result.ok) throw new Error(result.error.message)
       } else {
         const patch: ScheduleUpdate = {
+          ...(draft.name !== initial.name ? { name: draft.name.trim() } : {}),
           ...(draft.prompt !== record.prompt ? { prompt: draft.prompt } : {}),
           ...(draft.status !== record.status ? { status: draft.status } : {}),
-          ...(!ruleLocked && changed ? { rule: toRule(draft) } : {}),
+          ...(!ruleLocked && changed ? { rule: rule() } : {}),
         }
         if (Object.keys(patch).length > 0) {
           const result = await verbs.update(record.id, patch)
@@ -208,6 +281,11 @@ export function ScheduleEditorDrawer({
       </header>
       <form className={css.drawerBody} onSubmit={(event) => { void submit(event) }}>
         <label className={css.field}>
+          {t('editor.name')}
+          <input maxLength={120} value={draft.name} disabled={busy}
+            onChange={(event) => { setDraft({ ...draft, name: event.target.value }) }} />
+        </label>
+        <label className={css.field}>
           {t('editor.prompt')}
           <textarea
             required
@@ -226,13 +304,37 @@ export function ScheduleEditorDrawer({
                 disabled={busy}
                 onChange={(event) => { setDraft({ ...draft, targetKind: event.target.value as ScheduleTargetKind }) }}
               >
-                <option value="current">{t('target.current')}</option>
+                <option disabled={ownerSessionId === undefined} value="current">{t('target.current')}</option>
                 <option value="job">{t('target.job')}</option>
                 <option value="session">{t('target.session')}</option>
               </select>
             )
             : <span className={css.lockedValue}>{targetSummary(record, sessionLabel, t)}</span>}
         </label>
+        {!editing && draft.targetKind === 'job' ? (
+          <>
+            <small>{t(draft.modelMode === 'inherit' ? 'editor.sessionHint' : 'editor.jobHint')}</small>
+            {(['cwd', 'preset'] as const).map(key => <label key={key} className={css.field}>
+              {t(`editor.${key}`)}
+              <input disabled={busy} value={draft[key]}
+                onChange={(event) => { setDraft({ ...draft, [key]: event.target.value }) }} />
+            </label>)}
+            <label className={css.field}>
+              {t('editor.modelMode')}
+              <select disabled={busy} value={draft.modelMode}
+                onChange={(event) => { setDraft({ ...draft, modelMode: event.target.value as Draft['modelMode'] }) }}>
+                <option value="default">{t('editor.default')}</option>
+                {ownerSessionId && <option value="inherit">{t('editor.inherit')}</option>}
+                <option value="fixed">{t('editor.fixed')}</option>
+              </select>
+            </label>
+            {draft.modelMode === 'fixed' && (['provider', 'model'] as const).map(key => <label key={key} className={css.field}>
+              {t(`editor.${key}`)}
+              <input required disabled={busy} value={draft[key]}
+                onChange={(event) => { setDraft({ ...draft, [key]: event.target.value }) }} />
+            </label>)}
+          </>
+        ) : null}
         {!editing && draft.targetKind === 'session' ? (
           <label className={css.field}>
             {t('editor.targetSession')}
@@ -242,7 +344,8 @@ export function ScheduleEditorDrawer({
               disabled={busy || sessionIds.length === 0}
               onChange={(event) => { setDraft({ ...draft, targetSessionId: event.target.value }) }}
             >
-              {sessionIds.length === 0 ? <option value="">{t('editor.noSession')}</option> : null}
+              {!sessionIds.includes(draft.targetSessionId as SessionId)
+                ? <option value={draft.targetSessionId}>{t('editor.noSession')}</option> : null}
               {sessionIds.map(id => <option key={id} value={id}>{sessionLabel(id)}</option>)}
             </select>
           </label>
@@ -257,7 +360,7 @@ export function ScheduleEditorDrawer({
                 disabled={busy}
                 onChange={(event) => {
                   const kind = event.target.value as Draft['kind']
-                  const value = kind === initial.kind ? initial.value : kind === 'at' ? ''
+                  const value = kind === initial.kind ? initial.value : kind === 'at' || kind === 'cron' || kind === 'rrule' ? ''
                     : kind === 'daily' || kind === 'weekly' ? calendar ? draft.value : '09:00' : '5'
                   setDraft({ ...draft, kind, value })
                 }}
@@ -267,6 +370,8 @@ export function ScheduleEditorDrawer({
                 <option value="every">{t('kind.every')}</option>
                 <option value="daily">{t('kind.daily')}</option>
                 <option value="weekly">{t('kind.weekly')}</option>
+                <option value="cron">{t('kind.cron')}</option>
+                <option value="rrule">{t('kind.rrule')}</option>
               </select>
             )}
         </label>
@@ -291,20 +396,40 @@ export function ScheduleEditorDrawer({
         ) : null}
         {!ruleLocked ? (
           <label className={css.field}>
-            {calendar ? t('editor.clock') : draft.kind === 'after' ? t('editor.after') : draft.kind === 'every' ? t('editor.every') : t('editor.at')}
+            {expression ? t(draft.kind === 'cron' ? 'kind.cron' : 'kind.rrule') : calendar ? t('editor.clock') : draft.kind === 'after' ? t('editor.after') : draft.kind === 'every' ? t('editor.every') : t('editor.at')}
             <input
               required
-              type={calendar ? 'time' : draft.kind === 'at' ? 'datetime-local' : 'number'}
-              min={zoned ? undefined : draft.kind === 'every' ? '5' : '1'}
-              max={zoned ? undefined : '43200'}
-              step={zoned ? '60' : '1'}
+              type={expression ? 'text' : calendar ? 'time' : draft.kind === 'at' ? 'datetime-local' : 'number'}
+              min={draft.kind === 'every' ? '5' : draft.kind === 'after' ? '0' : undefined}
+              max={draft.kind === 'every' || draft.kind === 'after' ? '43200' : undefined}
+              step={calendar || draft.kind === 'at' ? '60' : 'any'}
               value={draft.value}
               disabled={busy}
               onChange={(event) => { setDraft({ ...draft, value: event.target.value }) }}
             />
           </label>
         ) : null}
-        {!ruleLocked && draft.kind === 'every' ? <small>{t('editor.intervalHint')}</small> : null}
+        {!ruleLocked && draft.kind === 'every' ? (
+          <>
+            <small>{t('editor.intervalHint')}</small>
+            <label className={css.field}>{t('editor.first')}
+              <select disabled={busy} value={draft.first}
+                onChange={(event) => { setDraft({ ...draft, first: event.target.value as Draft['first'] }) }}>
+                <option value="now">{t('editor.now')}</option>
+                <option value="delay">{t('editor.delay')}</option>
+                <option value="at">{t('editor.start')}</option>
+              </select>
+            </label>
+            {draft.first === 'delay' && <label className={css.field}>{t('editor.firstDelay')}
+              <input disabled={busy} required type="number" step="any" value={draft.delay}
+                onChange={(event) => { setDraft({ ...draft, delay: event.target.value }) }} />
+            </label>}
+          </>
+        ) : null}
+        {!ruleLocked && hasStart && <label className={css.field}>{t('editor.start')}
+          <input required disabled={busy} type="datetime-local" value={draft.start}
+            onChange={(event) => { setDraft({ ...draft, start: event.target.value }) }} />
+        </label>}
         {!ruleLocked && zoned ? (
           <label className={css.field}>
             {t('editor.zone')}
@@ -319,8 +444,11 @@ export function ScheduleEditorDrawer({
             </select>
           </label>
         ) : null}
+        {!ruleLocked && <Preview
+          key={JSON.stringify([draft.kind, draft.value, draft.first, draft.start, draft.delay, draft.weekdays, draft.zone])}
+          valid={validTime(draft)} rule={rule} preview={verbs.preview} zone={zoned ? draft.zone : systemZone} t={t} />}
         {!ruleLocked && calendar ? <small>{t('editor.zoneHint')}</small> : null}
-        <label className={css.field}>
+        {draft.targetKind !== 'job' && <label className={css.field}>
           {t('editor.context')}
           {record === undefined
             ? (
@@ -334,7 +462,7 @@ export function ScheduleEditorDrawer({
               </select>
             )
             : <span className={css.lockedValue}>{t(record.contextMode === 'fresh' ? 'editor.context.fresh' : 'editor.context.continue')}</span>}
-        </label>
+        </label>}
         {editing ? (
           <label className={css.field}>
             {t('editor.status')}
@@ -351,14 +479,19 @@ export function ScheduleEditorDrawer({
         ) : null}
         {editing ? (
           <div className={css.history}>
-            <span className={css.historyTitle}>{t('editor.history')}</span>
-            {runs.length === 0 ? <span className={css.historyEmpty}>{t('run.none')}</span> : (
+            {!history || history.hasMore ? <button type="button" disabled={loading} onClick={() => { void load(record.id) }}>
+              {t(history ? 'editor.older' : 'editor.history')}
+            </button> : null}
+            {historyError && <span role="alert">{historyError}</span>}
+            {!history ? null : history.runs.length === 0 ? <span className={css.historyEmpty}>{t('run.none')}</span> : (
               <ul className={css.historyList}>
-                {runs.map(run => (
+                {history.runs.map(run => (
                   <li key={run.id} className={css.historyRow}>
                     <span className={run.status === 'failed' ? css.runFail : css.runOk}>
                       {t(run.status === 'succeeded' ? 'run.succeeded' : run.status === 'skipped' ? 'run.skipped' : 'run.failed', { time: new Date(run.attemptedAt).toLocaleString() })}
                     </span>
+                    <span>{t(run.trigger === 'manual' ? 'run.manual' : 'run.scheduled')}</span>
+                    {run.turn !== undefined && <span>{t('run.turn', { turn: String(run.turn) })}</span>}
                     <span className={css.historyTarget} title={run.targetSessionId}>{sessionLabel(run.targetSessionId)}</span>
                     {run.error === undefined ? null : <span className={css.runFail}>{run.error}</span>}
                   </li>
@@ -373,17 +506,56 @@ export function ScheduleEditorDrawer({
           <button type="button" disabled={busy} onClick={onClose}>{t('editor.cancel')}</button>
           {editing ? <button type="button" className={css.danger} disabled={busy} onClick={() => { void remove() }}>{t('action.delete')}</button> : null}
         </div>
-        {!editing && ownerSessionId === undefined ? <p className={css.formError}>{t('editor.noSession')}</p> : null}
       </form>
     </div>
   )
 }
 
-/** Read-only target summary for the edit drawer. */
-function targetSummary(record: ScheduleRecord, sessionLabel: (id: SessionId) => string, t: TranslateNS<typeof NS>): string {
-  if (record.target.kind === 'session') return `${t('target.session')} · ${sessionLabel(record.target.sessionId)}`
-  if (record.target.kind === 'job') return record.jobSessionId === undefined
-    ? t('target.job')
-    : `${t('target.job')} · ${sessionLabel(record.jobSessionId)}`
-  return `${t('target.current')} · ${sessionLabel(record.createdBy.sessionId)}`
+function Preview({ valid, rule, preview, zone, t }: {
+  valid: boolean
+  rule: () => SchedulerRule
+  preview: ScheduleEditorVerbs['preview']
+  zone: string
+  t: ScheduleEditorDrawerProps['t']
+}) {
+  const [times, setTimes] = useState<readonly number[]>()
+  const [error, setError] = useState('')
+  const [pending, setPending] = useState(false)
+  const read = async (): Promise<void> => {
+    setPending(true)
+    setError('')
+    setTimes(undefined)
+    try {
+      const result = await preview(rule())
+      if (!result.ok) throw new Error(result.error.message)
+      setTimes(result.value)
+    } catch (err) {
+      setError(String(err))
+    } finally {
+      setPending(false)
+    }
+  }
+  return <div className={css.history}>
+    <button disabled={!valid || pending} type="button" onClick={() => { void read() }}>{t('editor.preview')}</button>
+    {error && <span role="alert">{error}</span>}
+    {times && (times.length === 0 ? <small>{t('editor.noRuns')}</small> : <ol>
+      {times.slice(0, 3).map(time => <li key={time}>{formatInstant(new Date(time), zone, t)}</li>)}
+    </ol>)}
+  </div>
+}
+
+/** Summarize a target without treating an old job session as a binding.
+ * @param record - Stored schedule.
+ * @param sessionLabel - Session title formatter.
+ * @param t - Schedule translator.
+ * @returns Destination label for the table and drawer.
+ */
+export function targetSummary(record: ScheduleRecord, sessionLabel: (id: SessionId) => string, t: TranslateNS<typeof NS>): string {
+  const { target } = record
+  if (target.kind === 'session') return t('target.session') + ' · ' + sessionLabel(target.sessionId)
+  if (target.kind === 'job') {
+    const model = target.model
+    return [t('target.job'), target.cwd, target.preset, typeof model === 'object' ? model.provider + '/' + model.model : model].filter(Boolean).join(' · ')
+  }
+  return t('target.current') + ' · ' + sessionLabel(record.createdBy.sessionId)
 }

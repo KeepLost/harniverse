@@ -27,6 +27,8 @@ export interface DomainGlobalSpec<G> {
 export interface DomainTableSpec<K extends string = string, V = unknown> {
   /** Validates every stored record at the durable boundary. */
   readonly valueSchema: ZodType<V>
+  /** In-memory index over a string group and a numeric sort field. */
+  readonly index?: { readonly groupBy: string; readonly orderBy: string }
   /** Phantom carrier for the key type; never present at runtime. */
   readonly __key?: K
 }
@@ -57,13 +59,19 @@ export type TableValueOf<S extends DomainSpec, N extends keyof S['tables']> =
 export type GlobalValueOf<S extends DomainSpec> =
   S['global'] extends DomainGlobalSpec<infer G> ? G : never
 
+type FieldOf<V, T> = { [P in keyof V]-?: V[P] extends T ? P : never }[keyof V] & string
+
 /**
  * Declare one table.
  * @param schema - zod schema validating every stored record of this table.
+ * @param index - Optional fields for grouped, newest-first reads through `latest`.
  * @returns the table declaration, key-typed by `K`.
  */
-export function domainTable<K extends string, V>(schema: ZodType<V>): DomainTableSpec<K, V> {
-  return { valueSchema: schema }
+export function domainTable<K extends string, V>(
+  schema: ZodType<V>,
+  index?: { groupBy: FieldOf<V, string>; orderBy: FieldOf<V, number> },
+): DomainTableSpec<K, V> {
+  return index === undefined ? { valueSchema: schema } : { valueSchema: schema, index }
 }
 
 /**

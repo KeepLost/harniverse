@@ -90,7 +90,10 @@ export function apply(ctx: ClientContext): void {
     inject: (): ScheduleTabFace => ({
       systemTimeZone: () => ctx.remote.scheduler.systemTimeZone(),
       listAll: () => ctx.remote.scheduler.listAll(),
-      runsOf: id => ctx.remote.scheduler.runsOf(id),
+      runPage: (scheduleId, before) => ctx.remote.scheduler.runPage({ scheduleId, ...before === undefined ? {} : { before } }),
+      runNow: id => ctx.remote.scheduler.runNow(id),
+      preview: rule => ctx.remote.scheduler.preview(rule),
+      createGlobal: input => ctx.remote.scheduler.createGlobal(input),
       create: (sessionId, input) => ctx.remote.scheduler.create(sessionId, input),
       update: (id, patch) => ctx.remote.scheduler.updateAny(id, patch),
       remove: id => ctx.remote.scheduler.deleteAny(id),

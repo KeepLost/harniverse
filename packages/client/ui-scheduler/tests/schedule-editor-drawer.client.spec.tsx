@@ -39,6 +39,9 @@ type RemoteErr = { ok: false; error: { code: string; message: string; details: o
 
 function verbs() {
   return {
+    preview: vi.fn(async (): Promise<RemoteOk<number[]> | RemoteErr> => ({ ok: true, value: [1, 2, 3] })),
+    runPage: vi.fn(async (): ReturnType<ScheduleEditorDrawerProps['verbs']['runPage']> => ({ ok: true, value: { runs: [], hasMore: false } })),
+    createGlobal: vi.fn(async (_input: ScheduleCreateRemoteInput) => ({ ok: true as const, value: record() })),
     create: vi.fn(async (): Promise<RemoteOk<ScheduleRecord> | RemoteErr> => ({ ok: true, value: record() })),
     update: vi.fn(async (): Promise<RemoteOk<ScheduleRecord | undefined> | RemoteErr> => ({ ok: true, value: record() })),
     remove: vi.fn(async (): Promise<RemoteOk<boolean> | RemoteErr> => ({ ok: true, value: true })),
@@ -57,7 +60,7 @@ function mount(props: Partial<ScheduleEditorDrawerProps> & { record?: ScheduleRe
       ownerSessionId={'ownerSessionId' in props ? props.ownerSessionId : ('session-a' as SessionId)}
       sessionIds={sessionIds}
       sessionLabel={sessionLabel}
-      runs={props.runs ?? []}
+      copy={props.copy}
       verbs={face}
       onClose={onClose}
       onSaved={onSaved}
@@ -68,6 +71,108 @@ function mount(props: Partial<ScheduleEditorDrawerProps> & { record?: ScheduleRe
 }
 
 describe('ScheduleEditorDrawer', () => {
+  it('copies a different creator’s current target as a named session without rounding its instant', async () => {
+    const rule = { kind: 'at', at: '2099-01-02T03:04:55.000Z', timeZone: 'UTC' } as const
+    const { face } = mount({ copy: record({ rule }), ownerSessionId: 'session-b' as SessionId })
+    expect(screen.getByDisplayValue('session:session-a')).toBeTruthy()
+    fireEvent.click(screen.getByText(zh['editor.save']))
+    expect(face.createGlobal).toHaveBeenCalledWith(expect.objectContaining({ rule, target: { kind: 'session', sessionId: 'session-a' } }))
+  })
+  const change = (label: keyof typeof zh, value: string): void => {
+    fireEvent.change(screen.getByLabelText(zh[label]), { target: { value } })
+  }
+
+  it('edits the name and cron expression without sending other rule fields', async () => {
+    const { face } = mount({ record: record({ name: 'old', rule: { kind: 'cron', expression: '0 9 * * *', timeZone: 'UTC' } }) })
+    expect(screen.getByDisplayValue('old').getAttribute('maxlength')).toBe('120')
+    change('editor.name', 'x'.repeat(121))
+    expect(screen.getByText(zh['editor.save']).hasAttribute('disabled')).toBe(true)
+    change('editor.name', 'x'.repeat(120))
+    change('kind.cron', '0 7 * * *')
+    fireEvent.click(screen.getByText(zh['editor.save']))
+    expect(face.update).toHaveBeenCalledWith('sched-1', {
+      name: 'x'.repeat(120), rule: { kind: 'cron', expression: '0 7 * * *', timeZone: 'UTC' },
+    })
+  })
+
+  it('uses the stored RRULE instant for preview and handles invalid and exhausted rules', async () => {
+    const rule = { kind: 'rrule', expression: 'FREQ=DAILY', timeZone: 'UTC', start: '2099-01-02T03:04:45.000Z' } as const
+    const { face } = mount({ record: record({ rule }) })
+    face.preview.mockResolvedValueOnce({ ok: false, error: { code: 'bad', message: 'invalid rule', details: {} } })
+    fireEvent.click(screen.getByText(zh['editor.preview']))
+    expect((await screen.findByRole('alert')).textContent).toContain('invalid rule')
+    expect(face.preview).toHaveBeenCalledWith(rule)
+    face.preview.mockResolvedValueOnce({ ok: true, value: [] })
+    fireEvent.click(screen.getByText(zh['editor.preview']))
+    expect(await screen.findByText(zh['editor.noRuns'])).toBeTruthy()
+    change('kind.rrule', 'FREQ=WEEKLY')
+    expect(screen.queryByText(zh['editor.noRuns'])).toBeNull()
+    fireEvent.click(screen.getByText(zh['editor.save']))
+    expect(face.update).toHaveBeenCalledWith('sched-1', { rule: { ...rule, expression: 'FREQ=WEEKLY' } })
+  })
+
+  it('rejects a spring gap and resolves a fall overlap to the earlier instant', async () => {
+    const { face } = mount({ systemZone: 'America/New_York' })
+    change('editor.rule', 'every')
+    change('editor.first', 'at')
+    change('editor.start', '2030-03-10T02:30')
+    fireEvent.click(screen.getByText(zh['editor.preview']))
+    expect((await screen.findByRole('alert')).textContent).toContain(zh['editor.invalid'])
+    expect(face.preview).not.toHaveBeenCalled()
+    change('editor.start', '2030-11-03T01:30')
+    fireEvent.click(screen.getByText(zh['editor.preview']))
+    expect(await screen.findAllByRole('listitem')).toHaveLength(3)
+    expect(face.preview).toHaveBeenCalledWith({ kind: 'every', intervalMs: 300000, anchor: '2030-11-03T05:30:00.000Z' })
+  })
+
+  it('allows a fractional initial delay independent of the interval', async () => {
+    const { face } = mount({ record: record() })
+    vi.spyOn(Date, 'now').mockReturnValue(1000)
+    change('editor.first', 'delay')
+    change('editor.firstDelay', '0')
+    expect(screen.getByText(zh['editor.save']).hasAttribute('disabled')).toBe(true)
+    change('editor.firstDelay', '0.25')
+    fireEvent.click(screen.getByText(zh['editor.save']))
+    expect(face.update).toHaveBeenCalledWith('sched-1', { rule: { kind: 'every', intervalMs: 1800000, anchor: new Date(16000).toISOString() } })
+  })
+
+  it('sets job parameters and requires both parts of an explicit model', async () => {
+    const { face } = mount()
+    change('editor.prompt', 'job')
+    change('editor.target', 'job')
+    change('editor.cwd', '/work')
+    change('editor.preset', 'review')
+    change('editor.modelMode', 'fixed')
+    change('editor.provider', 'provider')
+    expect(screen.getByText(zh['editor.save']).hasAttribute('disabled')).toBe(true)
+    change('editor.model', 'model')
+    fireEvent.click(screen.getByText(zh['editor.save']))
+    expect(face.createGlobal).toHaveBeenCalledWith(expect.objectContaining({
+      target: { kind: 'job', cwd: '/work', preset: 'review', model: { provider: 'provider', model: 'model' } },
+    }))
+  })
+
+  it('can explicitly inherit the creating session defaults', async () => {
+    const { face } = mount()
+    change('editor.prompt', 'job')
+    change('editor.target', 'job')
+    change('editor.modelMode', 'inherit')
+    fireEvent.click(screen.getByText(zh['editor.save']))
+    expect(face.create).toHaveBeenCalledWith('session-a', expect.objectContaining({ target: { kind: 'job' } }))
+  })
+  it('previews a zoned RRULE through the Host and saves its UTC start', async () => {
+    const { face } = mount({ systemZone: 'Asia/Shanghai' })
+    fireEvent.change(screen.getByLabelText(zh['editor.rule']), { target: { value: 'rrule' } })
+    fireEvent.change(screen.getByLabelText('RRULE'), { target: { value: 'FREQ=DAILY' } })
+    fireEvent.change(screen.getByLabelText('首次时间'), { target: { value: '2099-01-02T09:00' } })
+    fireEvent.click(screen.getByText('预览未来三次'))
+    expect(await screen.findByRole('list')).toBeTruthy()
+    const rule = { kind: 'rrule', expression: 'FREQ=DAILY', timeZone: 'Asia/Shanghai', start: '2099-01-02T01:00:00.000Z' }
+    expect(face.preview).toHaveBeenCalledWith(rule)
+    fireEvent.change(screen.getByLabelText(zh['editor.prompt']), { target: { value: 'daily' } })
+    fireEvent.click(screen.getByText(zh['editor.save']))
+    await waitFor(() => { expect(face.create).toHaveBeenCalledWith('session-a', expect.objectContaining({ rule })) })
+  })
   it('pins the host zone by default and offers the browser and named zones explicitly', async () => {
     const { face } = mount({ systemZone: 'Asia/Shanghai' })
     fireEvent.change(screen.getByLabelText(zh['editor.prompt']), { target: { value: 'calendar' } })
@@ -123,7 +228,7 @@ describe('ScheduleEditorDrawer', () => {
   it('blocks fixed intervals outside five minutes to thirty days', () => {
     mount({ record: record() })
     const save = screen.getByRole('button', { name: zh['editor.save'] })
-    for (const value of ['1', '43201', '5.5']) {
+    for (const value of ['1', '43201', '4.99']) {
       fireEvent.change(screen.getByLabelText(zh['editor.every']), { target: { value } })
       expect(save.hasAttribute('disabled')).toBe(true)
     }
@@ -133,13 +238,14 @@ describe('ScheduleEditorDrawer', () => {
     fireEvent.change(screen.getByLabelText(zh['editor.prompt']), { target: { value: '周报' } })
     fireEvent.change(screen.getByLabelText(zh['editor.target']), { target: { value: 'session' } })
     fireEvent.change(screen.getByLabelText(zh['editor.targetSession']), { target: { value: 'session-b' } })
+    change('editor.context', 'fresh')
     fireEvent.click(screen.getByRole('button', { name: zh['editor.save'] }))
     await waitFor(() => {
-      expect(face.create).toHaveBeenCalledWith('session-a', {
+      expect(face.createGlobal).toHaveBeenCalledWith({
         prompt: '周报',
         rule: { kind: 'after', delayMs: 5 * 60_000 },
         target: { kind: 'session', sessionId: 'session-b' },
-        contextMode: 'continue',
+        contextMode: 'fresh',
       })
     })
     expect(onClose).toHaveBeenCalledTimes(1)
@@ -151,22 +257,29 @@ describe('ScheduleEditorDrawer', () => {
     fireEvent.change(screen.getByLabelText(zh['editor.target']), { target: { value: 'job' } })
     fireEvent.change(screen.getByLabelText(zh['editor.rule']), { target: { value: 'at' } })
     fireEvent.change(screen.getByLabelText(zh['editor.at']), { target: { value: '2099-01-02T03:04' } })
-    fireEvent.change(screen.getByLabelText(zh['editor.context']), { target: { value: 'fresh' } })
+    expect(screen.queryByLabelText(zh['editor.context'])).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: zh['editor.save'] }))
-    await waitFor(() => { expect(face.create).toHaveBeenCalledTimes(1) })
-    const input = (face.create.mock.calls[0] as unknown as [SessionId, ScheduleCreateRemoteInput])[1]
-    expect(input?.target).toEqual({ kind: 'job' })
+    await waitFor(() => { expect(face.createGlobal).toHaveBeenCalledTimes(1) })
+    const input = face.createGlobal.mock.calls[0]?.[0]
+    expect(input?.target).toEqual({ kind: 'job', model: 'default' })
     expect(input?.contextMode).toBe('fresh')
     expect(input?.rule.kind).toBe('at')
   })
 
-  it('renders a skipped run with its archived-target label', () => {
+  it('renders a skipped run with its archived-target label', async () => {
     const run = {
       id: 'run-1', scheduleId: 'sched-1', ownerSessionId: 'session-a' as SessionId, targetSessionId: 'session-b' as SessionId,
       dueAt: 1, attemptedAt: 2, status: 'skipped' as const,
     }
-    mount({ record: record(), runs: [run] })
-    expect(screen.getAllByText(/已跳过（目标会话已归档）/).length).toBeGreaterThan(0)
+    const { face } = mount({ record: record() })
+    face.runPage.mockResolvedValueOnce({ ok: true, value: { runs: [run], hasMore: true, cursor: 'older' } })
+    face.runPage.mockResolvedValueOnce({ ok: true, value: { runs: [{ ...run, id: 'old', turn: 4, trigger: 'manual' }], hasMore: false } })
+    fireEvent.click(screen.getByText(zh['editor.history']))
+    fireEvent.click(await screen.findByText(zh['editor.older']))
+    expect(await screen.findByText('第 4 轮')).toBeTruthy()
+    expect(screen.getAllByText(/已跳过（目标会话已归档）/)).toHaveLength(2)
+    expect(face.runPage).toHaveBeenLastCalledWith('sched-1', 'older')
+    expect(screen.queryByText(zh['editor.older'])).toBeNull()
   })
 
   it('falls back to an empty target session when creation has no owner or sessions', () => {
@@ -244,7 +357,12 @@ describe('ScheduleEditorDrawer', () => {
     expect(screen.queryByLabelText(zh['editor.every'])).toBeNull()
   })
 
-  it('renders at and fresh fields in edit mode and saves a status-only change', async () => {
+  it('shows the fixed fresh context of an existing session', () => {
+    mount({ record: record({ contextMode: 'fresh' }) })
+    expect(screen.getByText(zh['editor.context.fresh'])).toBeTruthy()
+  })
+
+  it('ignores the legacy job binding and saves a status-only change', async () => {
     const edited = record({
       rule: { kind: 'at', at: '2099-01-02T03:04:00.000Z' },
       contextMode: 'fresh',
@@ -252,9 +370,9 @@ describe('ScheduleEditorDrawer', () => {
       jobSessionId: 'session-b' as SessionId,
     })
     const { face } = mount({ record: edited })
-    expect(screen.getByText(zh['target.job'] + ' · session:session-b')).toBeTruthy()
+    expect(screen.getByText(zh['target.job'])).toBeTruthy()
     expect(screen.getByDisplayValue('2099-01-02T03:04')).toBeTruthy()
-    expect(screen.getByText(zh['editor.context.fresh'])).toBeTruthy()
+    expect(screen.queryByText(zh['editor.context.fresh'])).toBeNull()
     fireEvent.change(screen.getByLabelText(zh['editor.status']), { target: { value: 'paused' } })
     fireEvent.click(screen.getByRole('button', { name: zh['editor.save'] }))
     await waitFor(() => {
@@ -293,11 +411,11 @@ describe('ScheduleEditorDrawer', () => {
     expect(face.remove).not.toHaveBeenCalled()
   })
 
-  it('shows the no-session note and keeps save disabled without an owner', () => {
+  it('offers a global job without an owner', () => {
     mount({ ownerSessionId: undefined })
-    expect(screen.getByText(zh['editor.noSession'])).toBeTruthy()
+    expect(screen.getByDisplayValue(zh['target.job'])).toBeTruthy()
     fireEvent.change(screen.getByLabelText(zh['editor.prompt']), { target: { value: 'x' } })
-    expect(screen.getByRole('button', { name: zh['editor.save'] }).getAttribute('disabled')).not.toBeNull()
+    expect(screen.getByRole('button', { name: zh['editor.save'] }).getAttribute('disabled')).toBeNull()
   })
 
   it('shows an empty named-session choice when no sessions are available', () => {

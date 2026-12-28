@@ -19,6 +19,10 @@ import type { ScheduleRecord, SchedulerRule } from './types.ts'
 /** One-line rule summary for the envelope. */
 function describeRule(rule: SchedulerRule): string {
   switch (rule.kind) {
+    case 'cron':
+      return `Cron ${rule.expression} (${rule.timeZone})`
+    case 'rrule':
+      return `RRULE ${rule.expression} from ${rule.start} (${rule.timeZone})`
     case 'after':
       return `once, ${String(rule.delayMs)}ms after creation`
     case 'at':
@@ -37,6 +41,7 @@ function describeRule(rule: SchedulerRule): string {
  * @param due - the due moment this delivery serves.
  * @param firedAt - the moment the scheduler dispatched this delivery.
  * @param nextDue - the record's next due moment after this one, when recurring.
+ * @param manual - whether the scheduled occurrence remains pending.
  * @returns the plugin-sourced user message carrying envelope and prompt.
  */
 export function scheduledDeliveryMessage(
@@ -44,12 +49,13 @@ export function scheduledDeliveryMessage(
   due: number,
   firedAt: number,
   nextDue: number | undefined,
+  manual = false,
 ): UserMessage {
   const progress = nextDue === undefined
     ? 'no further runs are scheduled'
     : `the next run is due ${new Date(nextDue).toISOString()}`
   const text = [
-    `Scheduled task ${record.id} fired (rule: ${describeRule(record.rule)}).`,
+    `Scheduled task ${record.id} fired${manual ? ' manually' : ''} (rule: ${describeRule(record.rule)}).`,
     `Planned for ${new Date(due).toISOString()}; fired at ${new Date(firedAt).toISOString()}; ${progress}.`,
     'Use schedule_list to review or schedule_delete to cancel.',
     '',

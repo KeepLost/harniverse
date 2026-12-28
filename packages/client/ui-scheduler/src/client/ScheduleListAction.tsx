@@ -159,10 +159,10 @@ export function ScheduleListAction({ onRefresh, onUpdate, onRemove, useScheduleT
                 <li
                   key={row.id}
                   className={settled ? `${css.row} ${css.rowSettled}` : css.row}
-                  aria-label={t('row.aria', { prompt: row.prompt })}
+                  aria-label={t('row.aria', { prompt: row.name || row.prompt })}
                 >
                   <StateDot state={dotState(row.status)} className={css.rowDot} />
-                  <span className={css.label} title={row.prompt}>{row.prompt}</span>
+                  <span className={css.label} title={row.prompt}>{row.name || row.prompt}</span>
                   <span className={css.due} title={due}>{due}</span>
                   {settled
                     ? null

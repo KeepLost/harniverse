@@ -12,7 +12,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { KvUnit } from '@deepseek-ai/dsh-storage'
 import { DomainError } from './error.ts'
-import type { DomainSpec, DomainGlobalSpec, TableKeyOf, TableValueOf } from './spec.ts'
+import type { DomainSpec, DomainGlobalSpec, DomainTableSpec, TableKeyOf, TableValueOf } from './spec.ts'
 import type { DomainChanged } from './events.ts'
 
 /** Handle on a domain's global singleton. */
@@ -53,6 +53,15 @@ export interface KvTable<K extends string, V> {
    * @returns the pair iterator.
    */
   entries(): IterableIterator<[K, V]>
+
+  /**
+   * Read one indexed group in descending numeric order, then descending key order.
+   * @param group - Exact value of the declared group field.
+   * @param limit - Positive safe integer bounding the number of returned records.
+   * @param before - Exclusive record key, which must exist in this group.
+   * @returns A bounded snapshot. Throws for an unindexed table, invalid limit or invalid cursor.
+   */
+  latest(group: string, limit: number, before?: K): readonly V[]
 
   /**
    * Snapshot iterator over keys.
@@ -182,7 +191,8 @@ export class DomainImpl {
       emitChanged: (change) => { this.emitChanged(change) },
     }
     for (const [table, tableRecords] of records) {
-      this.tables.set(table, new KvTableImpl(host, table, tableRecords))
+      const declaration = spec.tables[table] as DomainTableSpec
+      this.tables.set(table, new KvTableImpl(host, table, tableRecords, declaration.index))
     }
     if (spec.global !== undefined) {
       this.globalValue = globalValue
@@ -280,13 +290,93 @@ export class DomainImpl {
   }
 }
 
+/** Ascending within each group so increasing timestamps append at the tail. */
+class GroupIndex {
+  private readonly groups = new Map<string, string[]>()
+
+  constructor(
+    private readonly fields: NonNullable<DomainTableSpec['index']>,
+    private readonly records: Map<string, unknown>,
+  ) {
+    for (const key of records.keys()) this.groupKeys(key).push(key)
+    for (const keys of this.groups.values()) keys.sort((a, b) => this.compare(a, b))
+  }
+
+  private group(key: string): string {
+    return (this.records.get(key) as Record<string, unknown>)[this.fields.groupBy] as string
+  }
+
+  private groupKeys(key: string): string[] {
+    const group = this.group(key)
+    let keys = this.groups.get(group)
+    if (keys === undefined) {
+      keys = []
+      this.groups.set(group, keys)
+    }
+    return keys
+  }
+
+  private compare(a: string, b: string): number {
+    const field = this.fields.orderBy
+    const left = (this.records.get(a) as Record<string, unknown>)[field] as number
+    const right = (this.records.get(b) as Record<string, unknown>)[field] as number
+    if (left !== right) return left - right
+    if (a === b) return 0
+    return a < b ? -1 : 1
+  }
+
+  private position(keys: string[], key: string): number {
+    let low = 0
+    let high = keys.length
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2)
+      if (this.compare(keys[mid] as string, key) < 0) low = mid + 1
+      else high = mid
+    }
+    return low
+  }
+
+  add(key: string): void {
+    const keys = this.groupKeys(key)
+    keys.splice(this.position(keys, key), 0, key)
+  }
+
+  remove(key: string): void {
+    const group = this.group(key)
+    const keys = this.groups.get(group) as string[]
+    keys.splice(this.position(keys, key), 1)
+    if (keys.length === 0) this.groups.delete(group)
+  }
+
+  latest(group: string, limit: number, before?: string): unknown[] {
+    if (!Number.isSafeInteger(limit) || limit <= 0) throw new RangeError('invalid page limit')
+    if (before !== undefined && (!this.records.has(before) || this.group(before) !== group)) {
+      throw new RangeError('invalid page cursor')
+    }
+    const keys = this.groups.get(group) ?? []
+    const end = before === undefined ? keys.length : this.position(keys, before)
+    return keys.slice(Math.max(0, end - limit), end).reverse().map(key => this.records.get(key))
+  }
+}
+
 /** Table handle bound to one in-memory record map and its domain's write chain. */
 class KvTableImpl<K extends string, V> implements KvTable<K, V> {
+  private readonly index?: GroupIndex
+
   constructor(
     private readonly host: TableHost,
     private readonly tableName: string,
     private readonly records: Map<string, unknown>,
-  ) {}
+    index: DomainTableSpec['index'],
+  ) {
+    if (index !== undefined) this.index = new GroupIndex(index, records)
+  }
+
+  latest(group: string, limit: number, before?: K): readonly V[] {
+    this.host.assertReadable()
+    if (this.index === undefined) throw new Error(`table '${this.tableName}' has no index`)
+    return this.index.latest(group, limit, before) as V[]
+  }
 
   get(key: K): V | undefined {
     this.host.assertReadable()
@@ -311,8 +401,7 @@ class KvTableImpl<K extends string, V> implements KvTable<K, V> {
   put(key: K, value: V): Promise<void> {
     return this.host.enqueue(async () => {
       await this.host.unit.putRecord(this.tableName, key, value)
-      this.records.set(key, value)
-      this.emitPut(key, value)
+      this.store(key, value)
     })
   }
 
@@ -322,6 +411,7 @@ class KvTableImpl<K extends string, V> implements KvTable<K, V> {
       // earlier queued put of the same key makes this delete observe it.
       if (!this.records.has(key)) return false
       await this.host.unit.deleteRecord(this.tableName, key)
+      this.index?.remove(key)
       this.records.delete(key)
       this.host.emitChanged({
         domain: this.host.domainName,
@@ -343,13 +433,15 @@ class KvTableImpl<K extends string, V> implements KvTable<K, V> {
       }
       const next = fn(this.records.get(key) as V)
       await this.host.unit.putRecord(this.tableName, key, next)
-      this.records.set(key, next)
-      this.emitPut(key, next)
+      this.store(key, next)
       return next
     })
   }
 
-  private emitPut(key: K, value: V): void {
+  private store(key: K, value: V): void {
+    if (this.records.has(key)) this.index?.remove(key)
+    this.records.set(key, value)
+    this.index?.add(key)
     this.host.emitChanged({
       domain: this.host.domainName,
       table: this.tableName,

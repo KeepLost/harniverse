@@ -55,6 +55,18 @@
     },
     {
       "path": "../../typert/protocol"
+    },
+    {
+      "path": "../../core/model-policy"
+    },
+    {
+      "path": "../../interaction/permission-presets"
+    },
+    {
+      "path": "../../interaction/supervision"
+    },
+    {
+      "path": "../../session/working-directory"
     }
   ]
 }

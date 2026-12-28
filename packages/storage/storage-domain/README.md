@@ -6,6 +6,12 @@ Domain data form for the DeepSeek Harness storage hub: exposes the injectable `c
 
 Design rationale, open semantics, and the storage/domain layer split live in the [Agent Note](../../../.agents/notes/proposed/architecture/2026-07-24-domain-kv-storage-and-workspace.zh.md).
 
+## Indexed reads
+
+`domainTable(schema, { groupBy, orderBy })` groups records by a string field and orders each group by a numeric field. `table.latest(group, limit, before?)` returns at most `limit` records in descending order, breaking ties by descending record key. The optional exclusive cursor is a key in that group. Missing and unrelated keys throw.
+
+The domain builds the index from validated records at open and updates it after each durable write, before emitting changes. A page uses binary search and copies only the requested window. Opening still loads the entire domain, and inserting or deleting inside a group can shift all later keys.
+
 ## Configuration
 
 | key | meaning |
@@ -32,4 +38,4 @@ Independent: domain reads and writes never touch request prefixes, so nothing he
 ## Known Limitations and Deferred Work
 
 - **Single-process change visibility** — `domain/changed` is an in-process event; a second host process or a reconnecting GUI observes no changes until the cross-process revision pattern deferred in the Agent Note lands.
-- **No cross-table transactions, secondary indexes, or multi-segment keys** — each write touches one record; triggers and rework points for these extensions are tabled in the Agent Note's deferred-work list.
+- **No cross-table transactions or multi-segment keys** — each write touches one record.

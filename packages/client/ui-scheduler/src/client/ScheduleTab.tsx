@@ -5,9 +5,9 @@ import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { InjectFace, PropsLocale, PropsRuntime, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-dashboard/client'
 import type { ScheduleEditorVerbs } from './ScheduleEditorDrawer.tsx'
-import { ScheduleEditorDrawer } from './ScheduleEditorDrawer.tsx'
+import { ScheduleEditorDrawer, targetSummary } from './ScheduleEditorDrawer.tsx'
 import type { ScheduleTickSource } from './ScheduleListAction.tsx'
-import { formatDue, NS } from './locales.ts'
+import { formatDue, formatInstant, NS } from './locales.ts'
 import css from './ScheduleTab.module.css'
 
 /** Remote verbs bound to the management tab. */
@@ -16,8 +16,8 @@ export interface ScheduleTabActions extends ScheduleEditorVerbs {
   systemTimeZone: () => Promise<RemoteResult<string>>
   /** Read every stored schedule, earliest due first. */
   listAll: () => Promise<RemoteResult<readonly ScheduleRecord[]>>
-  /** Read one schedule's newest-first run history. */
-  runsOf: (id: string) => Promise<RemoteResult<readonly ScheduleRun[]>>
+  /** Deliver a job into a new session. */
+  runNow: (id: string) => Promise<RemoteResult<ScheduleRun>>
 }
 
 /** The tab's inject face: the global Remote verbs plus the shared change tick. */
@@ -30,7 +30,7 @@ export type ScheduleTabProps =
   & PropsLocale<typeof NS>
 
 /** Drawer target: creation, or one record under edit. */
-type Editor = { systemZone: string; record?: ScheduleRecord } | undefined
+type Editor = { systemZone: string; record?: ScheduleRecord; copy?: ScheduleRecord } | undefined
 
 /** Session display label: title plus a short id tail for unambiguous jumps. */
 function sessionLabelOf(byId: SessionListState['byId']): (id: SessionId) => string {
@@ -40,26 +40,17 @@ function sessionLabelOf(byId: SessionListState['byId']): (id: SessionId) => stri
   }
 }
 
-/** Bound-destination summary of one record for the table cell. */
-function targetSummary(record: ScheduleRecord, sessionLabel: (id: SessionId) => string, t: TranslateNS<typeof NS>): string {
-  if (record.target.kind === 'session') return `${t('target.session')} · ${sessionLabel(record.target.sessionId)}`
-  if (record.target.kind === 'job') return record.jobSessionId === undefined
-    ? t('target.job')
-    : `${t('target.job')} · ${sessionLabel(record.jobSessionId)}`
-  return `${t('target.current')} · ${sessionLabel(record.createdBy.sessionId)}`
-}
-
 /** Human summary of one rule. */
 function ruleSummary(rule: SchedulerRule, t: TranslateNS<typeof NS>): string {
-  if (rule.kind === 'after') return t('rule.after', { minutes: String(Math.max(1, Math.round(rule.delayMs / 60_000))) })
-  if (rule.kind === 'every') return t('rule.every', { minutes: String(Math.max(1, Math.round(rule.intervalMs / 60_000))) })
+  if (rule.kind === 'after') return t('rule.after', { minutes: String(rule.delayMs / 60_000) })
+  if (rule.kind === 'every') return t('rule.every', { minutes: String(rule.intervalMs / 60_000) })
   if (rule.kind === 'weekly') {
     const days = t('days').split(' ')
     const label = rule.weekdays.length === 7 ? t('kind.daily') : rule.weekdays.map(day => days[day - 1]).join(' ')
     return `${label} ${rule.time} · ${rule.timeZone}`
   }
-  return rule.timeZone === undefined ? new Date(rule.at).toLocaleString()
-    : `${new Date(rule.at).toLocaleString(undefined, { timeZone: rule.timeZone })} · ${rule.timeZone}`
+  if (rule.kind === 'at') return formatInstant(new Date(rule.at), rule.timeZone, t)
+  return t(`kind.${rule.kind}`) + ' · ' + rule.expression + ' · ' + rule.timeZone
 }
 
 /**
@@ -75,14 +66,18 @@ function ruleSummary(rule: SchedulerRule, t: TranslateNS<typeof NS>): string {
  * @returns the management tab surface.
  */
 export function ScheduleTab({
-  useSessions, listAll, runsOf, create, update, remove, systemTimeZone, useScheduleTick, t,
+  useSessions, listAll, runPage, runNow, preview, createGlobal, create, update, remove, systemTimeZone, useScheduleTick, t,
 }: ScheduleTabProps) {
   const current = useSessions(state => state.current)
   const sessionIds = useSessions(state => state.ids)
   const byId = useSessions(state => state.byId)
   const sessionLabel = sessionLabelOf(byId)
   const [rows, setRows] = useState<readonly ScheduleRecord[]>([])
-  const [runsById, setRunsById] = useState<Record<string, readonly ScheduleRun[]>>({})
+  const [search, setSearch] = useState('')
+  const [status, setStatus] = useState('')
+  const [notice, setNotice] = useState('')
+  const visible = rows.filter(row => (!status || row.status === status)
+    && [row.id, row.name, row.prompt].some(text => text?.toLowerCase().includes(search.trim().toLowerCase())))
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -92,7 +87,7 @@ export function ScheduleTab({
   const refreshGeneration = useRef(0)
 
   /**
-   * Read the table and each row's newest runs.
+   * Read the table without fetching delivery history.
    * @param background - whether a change tick prompted the read; a background read leaves the rendered table in place.
    */
   const refresh = useCallback(async (background = false): Promise<void> => {
@@ -103,47 +98,42 @@ export function ScheduleTab({
       const result = await listAll()
       if (!result.ok) throw new Error(result.error.message)
       const records = [...result.value].sort((a, b) => (a.nextDue ?? Infinity) - (b.nextDue ?? Infinity))
-      const histories = await Promise.all(records.map(async (record) => {
-        const runs = await runsOf(record.id)
-        return [record.id, runs.ok ? runs.value.slice(0, 5) : []] as const
-      }))
       // A later read superseded this one while it was in flight; only the newest lands.
       if (generation !== refreshGeneration.current) return
       setRows(records)
-      setRunsById(Object.fromEntries(histories))
     } catch {
       if (generation === refreshGeneration.current) setError(true)
     } finally {
       if (generation === refreshGeneration.current) setLoading(false)
     }
-  }, [listAll, runsOf])
+  }, [listAll])
 
   useEffect(() => {
     void refresh(true)
     return () => { refreshGeneration.current++ }
   }, [refresh, tick])
 
-  const mutate = async (run: () => Promise<unknown>): Promise<void> => {
+  const mutate = async (run: () => Promise<RemoteResult<unknown>>): Promise<void> => {
     setBusy(true)
     try {
-      await run()
+      setNotice('')
+      const result = await run()
+      if (!result.ok) throw new Error(result.error.message)
       await refresh()
+    } catch (err) {
+      setNotice(t('action.failed', { error: String(err) }))
     } finally {
       setBusy(false)
     }
   }
 
-  // A created schedule needs an owning session for provenance; prefer the
-  // current one, else the first known session.
-  const ownerSessionId: SessionId | undefined = current ?? sessionIds[0]
-
-  const openEditor = async (record?: ScheduleRecord): Promise<void> => {
+  const openEditor = async (record?: ScheduleRecord, copy = false): Promise<void> => {
     setBusy(true)
     setZoneError(false)
     try {
       const result = await systemTimeZone()
       if (!result.ok) throw new Error(result.error.message)
-      setEditor({ systemZone: result.value, ...(record === undefined ? {} : { record }) })
+      setEditor({ systemZone: result.value, ...(record === undefined ? {} : copy ? { copy: record } : { record }) })
     } catch {
       setZoneError(true)
     } finally {
@@ -155,12 +145,22 @@ export function ScheduleTab({
     <section className={css.view} aria-label={t('view.title')}>
       <header className={css.header}>
         <span className={css.summary}>{t('view.summary', { count: String(rows.length) })}</span>
+        <input className={css.filter} type="search" aria-label={t('view.search')} placeholder={t('view.search')} value={search}
+          onChange={(event) => { setSearch(event.target.value) }} />
+        <select className={css.filter} aria-label={t('view.filter')} value={status}
+          onChange={(event) => { setStatus(event.target.value) }}>
+          <option value="">{t('view.all')}</option>
+          <option value="active">{t('status.active')}</option>
+          <option value="paused">{t('status.paused')}</option>
+          <option value="done">{t('status.done')}</option>
+        </select>
         <span className={css.headerActions}>
           <button type="button" disabled={busy || loading} onClick={() => { void refresh() }}>{t('view.refresh')}</button>
           <button type="button" disabled={busy} onClick={() => { void openEditor() }}>{t('view.create')}</button>
         </span>
       </header>
       <div className={css.body}>
+        {notice && <p role="status">{notice}</p>}
         {zoneError ? <p role="alert">{t('editor.zoneError')}</p> : null}
         {loading ? <p className={css.note}>{t('view.loading')}</p> : null}
         {!loading && error ? (
@@ -170,7 +170,8 @@ export function ScheduleTab({
           </div>
         ) : null}
         {!loading && !error && rows.length === 0 ? <p className={css.note}>{t('view.empty')}</p> : null}
-        {!loading && !error && rows.length > 0 ? (
+        {!loading && !error && rows.length > 0 && visible.length === 0 ? <p className={css.note}>{t('view.none')}</p> : null}
+        {!loading && !error && visible.length > 0 ? (
           <table className={css.table}>
             <thead>
               <tr>
@@ -185,31 +186,37 @@ export function ScheduleTab({
               </tr>
             </thead>
             <tbody>
-              {rows.map((record) => {
-                const lastRun = runsById[record.id]?.[0]
+              {visible.map((record) => {
                 return (
                   <tr key={record.id} data-schedule-row={record.id}>
                     {/* data-label is the column header the card form prints
                         beside each value once the table stops being a grid
                         (phone rule in the sheet). */}
                     <td className={css.idCell} data-label={t('table.id')} title={record.id}>{record.id.slice(0, 8)}</td>
-                    <td className={css.promptCell} data-label={t('table.prompt')} title={record.prompt}>{record.prompt}</td>
+                    <td className={css.promptCell} data-label={t('table.prompt')} title={record.prompt}><strong>{record.name}</strong> {record.prompt}</td>
                     <td data-label={t('table.target')} title={targetSummary(record, sessionLabel, t)}>{targetSummary(record, sessionLabel, t)}</td>
                     <td data-label={t('table.rule')}>{ruleSummary(record.rule, t)}</td>
                     <td data-label={t('table.next')}>{formatDue(record, t, '—')}</td>
                     <td data-label={t('table.lastRun')}>
-                      {lastRun === undefined ? t('run.none') : (
-                        <span title={sessionLabel(lastRun.targetSessionId)}>
-                          {t(lastRun.status === 'succeeded' ? 'run.succeeded' : lastRun.status === 'skipped' ? 'run.skipped' : 'run.failed', { time: new Date(lastRun.attemptedAt).toLocaleString() })}
-                          {' · '}
-                          {sessionLabel(lastRun.targetSessionId)}
-                        </span>
-                      )}
+                      {record.lastRunAt === undefined ? t('run.none') : new Date(record.lastRunAt).toLocaleString()}
+                      {record.lastError}
                     </td>
                     <td data-label={t('table.status')}><span className={record.status === 'active' ? css.statusActive : record.status === 'paused' ? css.statusPaused : css.statusDone}>{t(`status.${record.status}`)}</span></td>
                     <td className={css.actionsCell}>
                       <span className={css.rowActions}>
                         <button type="button" disabled={busy} onClick={() => { void openEditor(record) }}>{t('table.edit')}</button>
+                        <button type="button" disabled={busy} onClick={() => { void openEditor(record, true) }}>{t('action.copy')}</button>
+                        {record.target.kind === 'job' ? (
+                          <button type="button" disabled={busy} onClick={() => { void mutate(async () => {
+                            const result = await runNow(record.id)
+                            if (result.ok) {
+                              const run = result.value
+                              setNotice(run.status === 'succeeded' ? t('action.sent', { session: sessionLabel(run.targetSessionId) })
+                                : t('action.failed', { error: run.error ?? run.status }))
+                            }
+                            return result
+                          }) }}>{t('action.run')}</button>
+                        ) : null}
                         {record.status === 'done' ? null : (
                           <button
                             type="button"
@@ -230,14 +237,14 @@ export function ScheduleTab({
         ) : null}
         {editor === undefined ? null : (
           <ScheduleEditorDrawer
+            key={editor.record?.id ?? JSON.stringify(editor.copy?.id)}
+            copy={editor.copy}
             record={editor.record}
             systemZone={editor.systemZone}
-            ownerSessionId={ownerSessionId}
+            ownerSessionId={current}
             sessionIds={sessionIds}
             sessionLabel={sessionLabel}
-            /* v8 ignore next -- refresh writes a history entry for every rendered row. */
-            runs={editor.record === undefined ? [] : (runsById[editor.record.id] ?? [])}
-            verbs={{ create, update, remove }}
+            verbs={{ create, createGlobal, preview, runPage, update, remove }}
             onClose={() => { setEditor(undefined) }}
             onSaved={refresh}
             t={t}

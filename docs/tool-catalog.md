@@ -28,7 +28,7 @@ This table connects model-visible tool names to the plugin package and service s
 | `@deepseek-ai/dsh-tool-fs-search` | `glob`, `grep` | `ctx.tools`, `ctx.subprocess`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | glob and grep are unconditional discovery tools that spawn the packaged ripgrep binary (`@vscode/ripgrep`) through ctx.subprocess as ordinary foreground calls (never background jobs) — no host `rg` install and no shell layer. The catalog uses `sampleOverCapGlobResults: true`; deployments must choose that behavior explicitly. Capped results save the complete formatted list through the optional ctx.spillStore backend; returned locators are follow-up-readable/searchable when the backend exposes local paths in co-located deployments. |
 | `@deepseek-ai/dsh-tool-terminal` | `terminal_close`, `terminal_list`, `terminal_open`, `terminal_read`, `terminal_send`, `terminal_signal` | `ctx.tools`, `ctx.terminals`, `ctx.systemPrompt`, `ctx.jobs at call time for run_in_background` | `tool/call`, `tool/result` | - | The six terminal tools are opt-in and complement one-shot shell/filesystem tools. `terminal_send(run_in_background: true)` registers with `ctx.jobs`; TUI, named key sequences, BEL, resize, auto-start, and cross-agent sharing are absent from the schema. |
 | `@deepseek-ai/dsh-tool-goal` | `create_goal`, `get_goal`, `update_goal` | `ctx.tools`, `ctx.agents`, `ctx.goals`, `ctx.systemPrompt`, `ctx.sessionProjections`, `a calling Agent in an authorized open turn` | `tool/call`, `goal/change for mutations`, `tool/result` | - | create, edit, and resume require direct-human root authority; complete, blocked, and pause also accept the exact current goal round. The default blocked lower bound is three admitted rounds. |
-| `@deepseek-ai/dsh-tool-scheduler` | `schedule_create`, `schedule_delete`, `schedule_list`, `schedule_update` | `ctx.tools`, `ctx.scheduler (web-app bundle)`, `a calling Agent in an open turn` | `tool/call`, `schedule store create or delete`, `tool/result` | - | Preset-scoped like dsh-tool-goal: the host scheduler service stays on the host plane and this row decides agent visibility, so the minimal profile keeps its two-tool contract. create takes run_at or after_minutes with optional every_minutes (minimum 5 minutes), or local_time with optional weekdays and time_zone; list, update, and delete filter by the calling session's ownership; update edits prompt and pause/resume status only (people can edit rules in the management view; targets are fixed at creation). |
+| `@deepseek-ai/dsh-tool-scheduler` | `schedule_create`, `schedule_delete`, `schedule_list`, `schedule_update` | `ctx.tools`, `ctx.scheduler (web-app bundle)`, `a calling Agent in an open turn` | `tool/call`, `schedule store create or delete`, `tool/result` | - | Preset-scoped like dsh-tool-goal: the host scheduler service stays on the host plane and this row decides agent visibility, so the minimal profile keeps its two-tool contract. Create and update accept one standard rule, Cron or RRULE. Tools manage schedules across sessions. Only jobs allow immediate runs. Targets and context modes are fixed at creation. |
 | `@deepseek-ai/dsh-governor/tool` | `resource_quota` | `ctx.tools`, `ctx.governor (web-app bundle)`, `a calling Agent` | `tool/call`, `tool/result`, `the calling session's memory quota` | - | Preset-scoped like dsh-tool-scheduler: the governor service stays on the host plane and this row decides agent visibility, so a composition without the governor leaves the row pending. `resource_quota` reads or negotiates the memory quota of the calling session only. |
 | `@deepseek-ai/dsh-queue/tool` | `queue_history`, `queue_publish`, `queue_subscription`, `queue_topic` | `ctx.tools`, `ctx.queue (web-app bundle)` | `tool/call`, `tool/result`, `queue topics, messages, and the calling session's subscriptions` | - | Preset-scoped like dsh-tool-scheduler: the queue service stays on the host plane and this row decides agent visibility. A subscription belongs to the calling session only. |
 | `@deepseek-ai/dsh-tool-lsp` | `lsp` | `ctx.tools`, `ctx.lsp`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | The lsp tool keeps provider selection and language-server subprocesses behind ctx.lsp, so its model-visible schema stays stable across providers. Requires a registered provider (e.g. `@deepseek-ai/dsh-lsp-stdio`) at runtime; without one, a query returns the structured `LSP_UNAVAILABLE` error rather than changing the schema. |
@@ -1113,7 +1113,7 @@ create, edit, and resume require direct-human root authority; complete, blocked,
 
 ### `schedule_create`
 
-Schedule a prompt in this session or a dedicated job session. Choose run_at or after_minutes (optionally repeat with every_minutes), or local_time for daily or selected weekdays.
+Schedule a prompt. Choose exactly one of run_at, after_minutes, local_time, cron or rrule. To copy a task, supply its settings from schedule_list. Returns a new id and first run.
 
 ```json
 {
@@ -1123,9 +1123,21 @@ Schedule a prompt in this session or a dedicated job session. Choose run_at or a
       "type": "string",
       "description": "Prompt to deliver at the scheduled time."
     },
+    "name": {
+      "type": "string",
+      "description": "Task name (up to 120 characters)."
+    },
     "run_at": {
       "type": "string",
       "description": "First run as RFC 3339 with offset, or local datetime in the host system time zone."
+    },
+    "after_minutes": {
+      "type": "number",
+      "description": "Delay before the first run, in minutes."
+    },
+    "every_minutes": {
+      "type": "number",
+      "description": "Repeat every N minutes (minimum 5) from run_at or after_minutes."
     },
     "local_time": {
       "type": "string",
@@ -1138,25 +1150,62 @@ Schedule a prompt in this session or a dedicated job session. Choose run_at or a
         "type": "integer"
       }
     },
+    "cron": {
+      "type": "string",
+      "description": "Five numeric Cron fields, e.g. 0 9 * * 1-5."
+    },
+    "rrule": {
+      "type": "string",
+      "description": "RRULE body, e.g. FREQ=DAILY. Requires start."
+    },
+    "start": {
+      "type": "string",
+      "description": "RRULE only: required whole-second ISO start instant with Z or offset."
+    },
     "time_zone": {
       "type": "string",
-      "description": "With local_time only: IANA time zone, e.g. Asia/Shanghai. Defaults to the host system zone at creation."
-    },
-    "after_minutes": {
-      "type": "number",
-      "description": "Delay before the first run, in minutes."
-    },
-    "every_minutes": {
-      "type": "number",
-      "description": "Repeat interval in minutes (minimum 5), anchored at the first run."
+      "description": "IANA zone for local_time, cron or rrule. Defaults to the host system zone."
     },
     "target": {
       "type": "string",
-      "description": "Deliver into this session (current, the default) or a dedicated job session (job).",
+      "description": "Deliver here (current, default) or start a new session on every run (job).",
       "enum": [
         "current",
         "job"
       ]
+    },
+    "cwd": {
+      "type": "string",
+      "description": "Absolute job working directory. Defaults to this session’s directory."
+    },
+    "preset": {
+      "type": "string",
+      "description": "Job preset. Defaults to this session’s preset."
+    },
+    "model": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "default"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "provider": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "provider",
+            "model"
+          ]
+        }
+      ],
+      "description": "Job model. Omit to inherit this session’s model, specify provider and model to pin one, or use \"default\" to follow the deployment default."
     },
     "context": {
       "type": "string",
@@ -1177,7 +1226,7 @@ Source: [`packages/schedule/tool-scheduler/src/index.ts`](../packages/schedule/t
 
 ### `schedule_delete`
 
-Cancel one scheduled task owned by this session.
+Cancel a scheduled task by id across sessions. Returns whether it was removed.
 
 ```json
 {
@@ -1198,12 +1247,17 @@ Source: [`packages/schedule/tool-scheduler/src/index.ts`](../packages/schedule/t
 
 ### `schedule_list`
 
-List scheduled tasks owned by this session, earliest first.
+List tasks across sessions, earliest first, with ids and settings. Optionally filter by name.
 
 ```json
 {
   "type": "object",
-  "properties": {}
+  "properties": {
+    "name": {
+      "type": "string",
+      "description": "Case-insensitive substring of the task name."
+    }
+  }
 }
 ```
 
@@ -1211,7 +1265,7 @@ Source: [`packages/schedule/tool-scheduler/src/index.ts`](../packages/schedule/t
 
 ### `schedule_update`
 
-Update one scheduled task owned by this session: replace its prompt and/or pause or resume it. At least one field is required; the schedule id comes from schedule_create or schedule_list.
+Edit a task across sessions, retaining its id and history. Change name, prompt, status or replace timing with one of run_at, after_minutes, local_time, cron or rrule. Target and context are fixed. Alternatively run a job immediately and get its delivery status.
 
 ```json
 {
@@ -1220,6 +1274,54 @@ Update one scheduled task owned by this session: replace its prompt and/or pause
     "schedule_id": {
       "type": "string",
       "description": "Schedule id from schedule_create or schedule_list."
+    },
+    "name": {
+      "type": "string",
+      "description": "Task name (up to 120 characters)."
+    },
+    "run_at": {
+      "type": "string",
+      "description": "First run as RFC 3339 with offset, or local datetime in the host system time zone."
+    },
+    "after_minutes": {
+      "type": "number",
+      "description": "Delay before the first run, in minutes."
+    },
+    "every_minutes": {
+      "type": "number",
+      "description": "Repeat every N minutes (minimum 5) from run_at or after_minutes."
+    },
+    "local_time": {
+      "type": "string",
+      "description": "Daily local clock time HH:mm. Use weekdays to select specific days."
+    },
+    "weekdays": {
+      "type": "array",
+      "description": "With local_time only: unique ISO weekdays, Monday 1 through Sunday 7. Omit for every day.",
+      "items": {
+        "type": "integer"
+      }
+    },
+    "cron": {
+      "type": "string",
+      "description": "Five numeric Cron fields, e.g. 0 9 * * 1-5."
+    },
+    "rrule": {
+      "type": "string",
+      "description": "RRULE body, e.g. FREQ=DAILY. Requires start."
+    },
+    "start": {
+      "type": "string",
+      "description": "RRULE only: required whole-second ISO start instant with Z or offset."
+    },
+    "time_zone": {
+      "type": "string",
+      "description": "IANA zone for local_time, cron or rrule. Defaults to the host system zone."
+    },
+    "run_now": {
+      "type": "boolean",
+      "description": "Run a job once in a new session. Pass only schedule_id and run_now: true. Never available for existing sessions, even with fresh context.",
+      "const": true
     },
     "prompt": {
       "type": "string",
@@ -1242,7 +1344,7 @@ Update one scheduled task owned by this session: replace its prompt and/or pause
 
 Source: [`packages/schedule/tool-scheduler/src/index.ts`](../packages/schedule/tool-scheduler/src/index.ts)
 
-Preset-scoped like dsh-tool-goal: the host scheduler service stays on the host plane and this row decides agent visibility, so the minimal profile keeps its two-tool contract. create takes run_at or after_minutes with optional every_minutes (minimum 5 minutes), or local_time with optional weekdays and time_zone; list, update, and delete filter by the calling session's ownership; update edits prompt and pause/resume status only (people can edit rules in the management view; targets are fixed at creation).
+Preset-scoped like dsh-tool-goal: the host scheduler service stays on the host plane and this row decides agent visibility, so the minimal profile keeps its two-tool contract. Create and update accept one standard rule, Cron or RRULE. Tools manage schedules across sessions. Only jobs allow immediate runs. Targets and context modes are fixed at creation.
 
 <a id="deepseek-aidsh-governortool"></a>
 
