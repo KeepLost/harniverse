@@ -51,6 +51,6 @@
     "@deepseek-ai/dsh-invariants": "workspace:^",
     "@deepseek-ai/dsh-sdk-client": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^",
-    "@types/ws": "^8.18.1"
+    "@types/ws": "^8.18.2"
   }
 }
