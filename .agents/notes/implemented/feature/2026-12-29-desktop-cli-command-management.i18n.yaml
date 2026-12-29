@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-29-desktop-cli-command-management.md
-2026-12-29-desktop-cli-command-management.md: 551ad4492065310a337976dce4761a5724e5057d
-2026-12-29-desktop-cli-command-management.zh.md: e4a3b7d425f3fa8fc2ba70fbb0de4846612546c1
+2026-12-29-desktop-cli-command-management.md: 66ca2222d5e4269edce095c1b97ab88c9950b1b6
+2026-12-29-desktop-cli-command-management.zh.md: b2f6f83bf90695b260f0ef990d29c034478c16f0

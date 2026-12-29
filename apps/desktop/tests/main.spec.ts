@@ -430,9 +430,13 @@ describe('desktop terminal command menu', () => {
     const labels = (menu: { label?: string }[]): (string | undefined)[] => menu.map(item => item.label)
     const tray = electron.trays[0].menu as { label?: string; click?(): void }[]
     expect(labels(tray).indexOf('Manage dsh command…')).toBe(labels(tray).indexOf('Install update…') + 1)
+    // Windows has no visible application menu: the tray alone carries the shell items there.
     const template = electron.Menu.setApplicationMenu.mock.calls.at(-1)![0] as Electron.MenuItemConstructorOptions[]
-    const application = (process.platform === 'win32' ? template : template[0].submenu as Electron.MenuItemConstructorOptions[])
-    expect(labels(application).indexOf('Manage dsh command…')).toBe(labels(application).indexOf('Install update…') + 1)
+    if (process.platform === 'win32') expect(template.every(item => item.visible === false)).toBe(true)
+    else {
+      const application = template[0].submenu as Electron.MenuItemConstructorOptions[]
+      expect(labels(application).indexOf('Manage dsh command…')).toBe(labels(application).indexOf('Install update…') + 1)
+    }
     tray.find(item => item.label === 'Manage dsh command…')!.click!()
     expect(commands.show).toHaveBeenCalledOnce()
     expect(electron.handlers.has('harniverse:desktop:command')).toBe(false)

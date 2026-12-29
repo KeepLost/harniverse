@@ -11,8 +11,8 @@ import { commandStatus } from '../src/command-management.ts'
 const barrier = vi.hoisted(() => ({
   receiptRead: false, receiptStat: false,
   rename: undefined as ((to: string) => Promise<void>) | undefined,
+  refuseRename: undefined as ((from: string, to: string) => Error | undefined) | undefined,
   link: undefined as ((destination: string) => Error | undefined) | undefined,
-  afterLink: undefined as ((destination: string) => Promise<void>) | undefined,
   unlink: undefined as ((path: string) => Error | undefined) | undefined,
   write: undefined as ((path: string) => Error | undefined) | undefined,
 }))
@@ -38,13 +38,13 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       return actual.writeFile(...args)
     },
     rename: async (...args: Parameters<typeof actual.rename>) => {
+      fail(barrier.refuseRename?.(pathText(args[0]), pathText(args[1])))
       await actual.rename(...args)
-      await barrier.rename?.(String(args[1]))
+      await barrier.rename?.(pathText(args[1]))
     },
     link: async (...args: Parameters<typeof actual.link>) => {
-      fail(barrier.link?.(String(args[1])))
-      await actual.link(...args)
-      await barrier.afterLink?.(String(args[1]))
+      fail(barrier.link?.(pathText(args[1])))
+      return actual.link(...args)
     },
     unlink: async (...args: Parameters<typeof actual.unlink>) => {
       fail(barrier.unlink?.(args[0].toString()))
@@ -92,7 +92,7 @@ async function fixture() {
 afterEach(async () => {
   barrier.receiptRead = false
   barrier.receiptStat = false
-  barrier.rename = barrier.link = barrier.afterLink = barrier.unlink = barrier.write = undefined
+  barrier.rename = barrier.refuseRename = barrier.link = barrier.unlink = barrier.write = undefined
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
 })
 
@@ -208,9 +208,9 @@ it.skipIf(!posix)('restores the previous command when the ownership record canno
   await expect(installFileCommand(racing, before.fingerprint)).rejects.toThrow()
   expect(await readFile(f.destination, 'utf8')).toBe('#!/bin/sh\necho previous\n')
   expect((await readdir(f.bin)).sort()).toEqual([RECEIPT, 'dsh'])
-  // When the previous command cannot be put back either, the failure names where it is preserved.
+  // When the previous command cannot be moved back either, the failure names where it is preserved.
   await rm(f.receipt, { recursive: true })
-  barrier.link = path => path === f.destination ? denied('EPERM') : undefined
+  barrier.refuseRename = (from, to) => to === f.destination ? denied('EPERM') : undefined
   await expect(installFileCommand(racing, before.fingerprint)).rejects.toThrow(AggregateError)
   expect(await readFile(join(f.bin, await f.backupName()), 'utf8')).toBe('#!/bin/sh\necho previous\n')
   await expect(readFile(f.destination, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
@@ -239,8 +239,8 @@ it.skipIf(!posix)('declines a command that changed after confirmation and leaves
   await expect(installFileCommand(racing, before.fingerprint)).rejects.toMatchObject({ code: 'ESTALE' })
   expect(await readFile(f.destination, 'utf8')).toBe('#!/bin/sh\necho after\n')
   expect((await readdir(f.bin)).sort()).toEqual(['dsh'])
-  // When the changed command cannot be put back either, the failure names where it is preserved.
-  barrier.link = () => denied('EPERM')
+  // When the changed command cannot be moved back either, the failure names where it is preserved.
+  barrier.refuseRename = (from, to) => to === f.destination ? denied('EPERM') : undefined
   const failure: unknown = await installFileCommand(racing, (await f.inspect(target)).fingerprint).catch((error: unknown) => error)
   expect(failure).toBeInstanceOf(AggregateError)
   expect((failure as AggregateError).errors[0]).toMatchObject({ code: 'EPERM' })
@@ -322,11 +322,11 @@ async function installedOverForeign(): Promise<Awaited<ReturnType<typeof fixture
   return { ...f, installed, backup: join(f.bin, await f.backupName()) }
 }
 
-it.skipIf(!posix)('puts the withdrawn launcher back when the backup cannot be linked', async () => {
+it.skipIf(!posix)('puts the withdrawn launcher back when the backup cannot be moved into place', async () => {
   const f = await installedOverForeign()
   const launcher = f.installation(f.installed.target!).script
   let refusals = 1
-  barrier.link = path => path === f.destination && refusals-- > 0 ? denied('EPERM') : undefined
+  barrier.refuseRename = (from, to) => to === f.destination && refusals-- > 0 ? denied('EPERM') : undefined
   await expect(removeFileCommand(f.installation(f.installed.target!), f.installed.fingerprint)).rejects.toMatchObject({ code: 'EPERM' })
   expect(await readFile(f.destination, 'utf8')).toBe(launcher)
   expect(await readFile(f.backup, 'utf8')).toBe('#!/bin/sh\necho original\n')
@@ -335,15 +335,37 @@ it.skipIf(!posix)('puts the withdrawn launcher back when the backup cannot be li
 
 it.skipIf(!posix)('names the preserved launcher when neither the restore nor putting the claim back works', async () => {
   const f = await installedOverForeign()
-  barrier.link = () => denied('EPERM')
+  barrier.refuseRename = (from, to) => to === f.destination || to === f.backup ? denied('EPERM') : undefined
   const failure: unknown = await removeFileCommand(
     f.installation(f.installed.target ?? ''), f.installed.fingerprint).catch((error: unknown) => error)
   expect(failure).toBeInstanceOf(AggregateError)
   expect((failure as AggregateError).errors[0]).toBeInstanceOf(AggregateError)
   expect((failure as AggregateError).message).toContain('preserved at ' + f.bin)
-  // Both the claimed backup and the withdrawn launcher stay under backup names.
+  // Both the claimed backup and the withdrawn launcher stay under backup names, none at the recorded place.
   const preserved = await Promise.all((await readdir(f.bin)).filter(name => name.startsWith('.harniverse-command-backup-')).map(name => readFile(join(f.bin, name), 'utf8')))
   expect(preserved.sort()).toEqual(['#!/bin/sh\necho original\n', f.installation(f.installed.target!).script].sort())
+  await expect(stat(f.backup)).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it.skipIf(!posix)('names the raced destination when a changed backup cannot even be moved back', async () => {
+  const f = await installedOverForeign()
+  const target = f.installed.target!
+  let raced = false
+  barrier.rename = async (to) => {
+    if (to === f.destination && !raced) {
+      raced = true
+      await writeFile(to, '#!/bin/sh\necho raced\n')
+    }
+  }
+  // Only the move back out of the raced destination is refused.
+  barrier.refuseRename = from => from === f.destination && raced ? denied('EPERM') : undefined
+  const failure: unknown = await removeFileCommand(f.installation(target), f.installed.fingerprint).catch((error: unknown) => error)
+  expect(failure).toBeInstanceOf(AggregateError)
+  expect((failure as AggregateError).errors[0]).toBeInstanceOf(AggregateError)
+  expect(((failure as AggregateError).errors[0] as AggregateError).message).toContain('preserved at ' + f.destination)
+  // The raced bytes stay at the destination under the backup's identity and the withdrawn launcher is discarded.
+  expect(await readFile(f.destination, 'utf8')).toBe('#!/bin/sh\necho raced\n')
+  expect((await readdir(f.bin)).sort()).toEqual([RECEIPT, 'dsh'])
 })
 
 it.skipIf(!posix)('discards the withdrawn launcher when the restored backup is in place but the record cannot be dropped', async () => {
@@ -405,12 +427,17 @@ it.skipIf(!posix)('preserves the older backup when an external replacement is re
 it.skipIf(!posix)('refuses a backup that changes while it is restored', async () => {
   const f = await installedOverForeign()
   const target = f.installed.target!
-  barrier.afterLink = async (path) => {
-    if (path === f.destination) await writeFile(path, '#!/bin/sh\necho raced\n')
+  let raced = false
+  barrier.rename = async (to) => {
+    // The backup lands on the destination and changes right after that, once.
+    if (to === f.destination && !raced) {
+      raced = true
+      await writeFile(to, '#!/bin/sh\necho raced\n')
+    }
   }
   await expect(removeFileCommand(f.installation(target), f.installed.fingerprint)).rejects.toMatchObject({ code: 'EOWNERSHIP' })
-  expect(await readFile(f.destination, 'utf8')).toBe('#!/bin/sh\necho raced\n')
-  // The claim returns to its recorded place (it shares the raced bytes) and the withdrawn launcher is discarded.
+  // The raced bytes move back to the recorded backup place and the withdrawn launcher returns.
+  expect(await readFile(f.destination, 'utf8')).toBe(f.installation(target).script)
   expect(await readFile(f.backup, 'utf8')).toBe('#!/bin/sh\necho raced\n')
   expect((await readdir(f.bin)).sort()).toEqual([RECEIPT, basename(f.backup), 'dsh'].sort())
 })

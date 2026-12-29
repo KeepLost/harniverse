@@ -151,12 +151,18 @@ export async function inspectFileCommand(options: FileCommandInstallation): Prom
   return state
 }
 
-/** Link a backup over the destination, verify it, then drop the backup. */
+/**
+ * Move a backup into place atomically, which keeps a symbolic-link command identical on every
+ * platform (macOS `link(2)` follows symbolic links), and verify it there; a destination that
+ * changed on arrival moves back to the backup name.
+ */
 async function restoreEntry(source: string, destination: string): Promise<void> {
   const entry = await readEntry(source)
-  await link(source, destination)
-  if ((await readEntry(destination)).fingerprint !== entry.fingerprint) throw new CommandInstallationError('EOWNERSHIP', 'The command backup changed during restoration.')
-  await unlink(source)
+  await rename(source, destination)
+  if ((await readEntry(destination)).fingerprint !== entry.fingerprint) {
+    try { await rename(destination, source) } catch (error) { throw new AggregateError([error], 'The command backup is preserved at ' + destination) }
+    throw new CommandInstallationError('EOWNERSHIP', 'The command backup changed during restoration.')
+  }
 }
 
 /**
@@ -173,13 +179,14 @@ async function withdraw(path: string, expected: { readonly fingerprint: string }
   return backup
 }
 
-/** Claim a verified backup, restore it, and put the claim back when restoration fails. */
+/** Claim a verified backup, move it into place, and return the claim to its recorded place when that fails. */
 async function restoreClaimedBackup(source: string, destination: string, expected: string): Promise<void> {
   const entry = await readEntry(source)
   if (entry.fingerprint !== expected) throw new CommandInstallationError('EOWNERSHIP', 'The command backup changed.')
   const claimed = await withdraw(source, entry)
   try { await restoreEntry(claimed, destination) } catch (error) {
-    try { await restoreEntry(claimed, source) } catch (restoreError) {
+    // A refused move leaves the claim in place; a refused verification already moved it back there.
+    try { await rename(claimed, source) } catch (restoreError) {
       throw new AggregateError([error, restoreError], 'The command backup is preserved at ' + claimed)
     }
     throw error

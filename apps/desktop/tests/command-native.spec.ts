@@ -33,11 +33,17 @@ vi.mock('node:os', async (importOriginal) => {
 })
 const barrier = vi.hoisted(() => ({
   mkdir: undefined as ((path: string) => unknown) | undefined, rmdir: undefined as ((path: string) => unknown) | undefined,
+  lstat: undefined as ((path: string) => unknown) | undefined,
 }))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
   return {
     ...actual,
+    lstat: async (...args: Parameters<typeof actual.lstat>) => {
+      const error = barrier.lstat?.(pathText(args[0]))
+      if (error !== undefined) throw error
+      return actual.lstat(...args)
+    },
     mkdir: async (...args: Parameters<typeof actual.mkdir>) => {
       const error = barrier.mkdir?.(pathText(args[0]))
       if (error !== undefined) throw error
@@ -53,12 +59,23 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 
 const roots: string[] = []
 const FINGERPRINT = 'a'.repeat(64)
-/** Whether this host runs the tests as the Linux superuser, which the worker refuses. */
-const root = typeof process.getuid === 'function' && process.getuid() === 0
+/** Whether this POSIX host runs the tests as the superuser, which the worker refuses; Windows has no uid. */
+const superuser = typeof process.getuid === 'function' && process.getuid() === 0
+const windows = process.platform === 'win32'
+/** How a valid worker command line ends here: Windows is unsupported, the POSIX superuser is refused, a regular user proceeds. */
+const refusal = (regular: string): string => windows ? 'EUNSUPPORTED' : superuser ? 'EPERM' : regular
 const denied = (code: string): Error => Object.assign(new Error(code), { code })
 const json = (text: string): Record<string, unknown> => JSON.parse(text) as Record<string, unknown>
 const pathText = (value: Parameters<typeof import('node:fs').lstat>[0]): string =>
   typeof value === 'string' ? value : Buffer.isBuffer(value) ? value.toString('utf8') : value.href
+
+/** POSIX-shaped installation facts; the plan derives from paths alone, so no files are created. */
+const posixFacts = (overrides: Partial<CommandFacts> = {}): CommandFacts => ({
+  platform: 'linux', packaged: true, appPath: '/opt/Harniverse/resources/app', execPath: '/opt/Harniverse/harniverse',
+  userData: '/home/user/.config/harniverse', home: '/home/user', environment: {}, workerEntry: '/opt/Harniverse/resources/app/lib/command-manager-entry.js',
+  ...overrides,
+})
+const POSIX_ENTRY = '/opt/Harniverse/resources/app/node_modules/@deepseek-ai/dsh/lib/bin.js'
 
 function capture(action: () => unknown): unknown {
   try { action() } catch (error) { return error }
@@ -89,35 +106,35 @@ const facts = async (overrides: Partial<CommandFacts> = {}): Promise<CommandFact
   }
 }
 
-const entry = (f: CommandFacts) => join(f.appPath, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
-
 it('derives no plan for an unpackaged launch and refuses unsupported platforms', async () => {
   const f = await facts()
   expect(commandPlan({ ...f, packaged: false })).toBeUndefined()
   expect(capture(() => commandPlan({ ...f, platform: 'aix' }))).toMatchObject({ code: 'EUNSUPPORTED' })
 })
 
-it('plans an unpacked Linux installation around the Electron executable in Node mode', async () => {
-  const f = await facts()
+it('plans an unpacked Linux installation around the Electron executable in Node mode', () => {
+  const f = posixFacts()
   expect(commandPlan(f)).toEqual({
-    platform: 'linux', destination: join(f.home, '.local', 'bin', 'dsh'), target: f.execPath, script: nodeCommandScript(f.execPath, entry(f)), workerEntry: f.workerEntry,
+    platform: 'linux', destination: '/home/user/.local/bin/dsh', target: f.execPath, script: nodeCommandScript(f.execPath, POSIX_ENTRY), workerEntry: f.workerEntry,
   })
 })
 
-it('plans an AppImage installation that re-mounts the image the environment names', async () => {
-  const f = await facts({ environment: { APPIMAGE: '/home/o\'brien/Downloads/$& beta.AppImage' } })
+it('plans an AppImage installation that re-mounts the image the environment names', () => {
+  const image = "/home/o'brien/Downloads/$& beta.AppImage"
+  const f = posixFacts({ environment: { APPIMAGE: image } })
   expect(commandPlan(f)).toEqual({
-    platform: 'linux', destination: join(f.home, '.local', 'bin', 'dsh'), target: '/home/o\'brien/Downloads/$& beta.AppImage',
-    script: linuxAppImageCommandScript('/home/o\'brien/Downloads/$& beta.AppImage', 'Harniverse', 'resources/app/node_modules/@deepseek-ai/dsh/lib/bin.js'), workerEntry: f.workerEntry,
+    platform: 'linux', destination: '/home/user/.local/bin/dsh', target: image,
+    script: linuxAppImageCommandScript(image, 'harniverse', 'resources/app/node_modules/@deepseek-ai/dsh/lib/bin.js'), workerEntry: f.workerEntry,
   })
   // A relative value cannot name an installation and is ignored.
   expect(commandPlan({ ...f, environment: { APPIMAGE: 'relative.AppImage' } })?.target).toBe(f.execPath)
 })
 
-it('plans the macOS application-bundle installation at /usr/local/bin', async () => {
-  const f = await facts({ platform: 'darwin' })
+it('plans the macOS application-bundle installation at /usr/local/bin', () => {
+  const f = posixFacts({ platform: 'darwin', execPath: '/Applications/Harniverse.app/Contents/MacOS/Harniverse', appPath: '/Applications/Harniverse.app/Contents/Resources/app' })
   expect(commandPlan(f)).toEqual({
-    platform: 'darwin', destination: '/usr/local/bin/dsh', target: f.execPath, script: nodeCommandScript(f.execPath, entry(f)), workerEntry: f.workerEntry,
+    platform: 'darwin', destination: '/usr/local/bin/dsh', target: f.execPath,
+    script: nodeCommandScript(f.execPath, '/Applications/Harniverse.app/Contents/Resources/app/node_modules/@deepseek-ai/dsh/lib/bin.js'), workerEntry: f.workerEntry,
   })
 })
 
@@ -388,10 +405,10 @@ it('reports broken and foreign Windows registrations from the PATH state and the
   await rm(plan.target)
   Object.assign(state, { target: plan.target })
   expect(await adapter.inspect()).toMatchObject({ available: false })
-  await writeFile(plan.target, '')
-  const foreign = nativeCommandAdapter({ plan: () => ({ ...plan, destination: join(plan.target, 'child') }), version: undefined, appImage: undefined, run: f.run })
+  // A destination whose metadata cannot be read surfaces that failure instead of counting as absent.
   Object.assign(state, { managed: false, target: null })
-  await expect(foreign.inspect()).rejects.toMatchObject({ code: 'ENOTDIR' })
+  barrier.lstat = path => path === plan.destination ? denied('EACCES') : undefined
+  await expect(adapter.inspect()).rejects.toMatchObject({ code: 'EACCES' })
 })
 
 it('maps Windows script refusals and transport failures to codes', async () => {
@@ -418,11 +435,8 @@ it('tolerates a launcher directory that is gone or still used, and reports other
   await expect(adapter.remove(FINGERPRINT)).rejects.toMatchObject({ code: 'EPERM' })
 })
 
-it('passes the dialog facts through and refuses to plan an unpackaged launch', async () => {
-  const plan = await posixPlan('linux')
-  await chmod(plan.target, 0o755)
-  external.shell = null
-  const adapter = nativeCommandAdapter({ plan: () => plan, version: '1.2.3', appImage: '/home/user/Downloads/Harniverse.AppImage' })
+it('passes the dialog facts through', () => {
+  const adapter = nativeCommandAdapter({ plan: () => undefined, version: '1.2.3', appImage: '/home/user/Downloads/Harniverse.AppImage' })
   expect(adapter.version).toBe('1.2.3')
   expect(adapter.appImage).toBe('/home/user/Downloads/Harniverse.AppImage')
 })
@@ -490,6 +504,11 @@ it('builds the production manager from Electron and the process environment', as
   await unpackaged.show()
   expect(show).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: en.cliCommandInstallApp }))
   expect(desktopCommandFacts('/x/command-manager.js')).toMatchObject({ platform: process.platform, packaged: false, appPath: '/app', userData: '/data', workerEntry: '/x/command-manager.js' })
+})
+
+// macOS would inspect the fixed /usr/local/bin location of the real machine, and Windows would run a real registry script.
+it.skipIf(process.platform !== 'linux')('shows the bundled dsh version of a packaged Linux installation', async () => {
+  const show = vi.fn(async (_options: Electron.MessageBoxOptions) => ({ response: 0 }))
   const root = await temporary()
   electron.app.isPackaged = true
   electron.app.getAppPath = () => root
@@ -497,8 +516,6 @@ it('builds the production manager from Electron and the process environment', as
   await writeFile(join(root, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'), '{"version":"9.9.9"}\n')
   vi.stubEnv('APPIMAGE', '/home/user/Downloads/Harniverse.AppImage')
   vi.stubEnv('HOME', root)
-  vi.stubEnv('LOCALAPPDATA', join(root, 'local'))
-  vi.stubEnv('SystemRoot', join(root, 'system'))
   try {
     const packaged = createDesktopCommandManager({
       messages: () => en, show: show.mockResolvedValueOnce({ response: 1 }), isInstalling: () => false, isQuitting: () => false,
@@ -506,9 +523,37 @@ it('builds the production manager from Electron and the process environment', as
     await packaged.show()
     const detail = show.mock.calls.at(-1)![0].detail
     expect(detail).toContain(en.cliCommandVersion.replace('{version}', '9.9.9'))
-    expect(detail.includes('AppImage：') || detail.includes('AppImage: ')).toBe(process.platform === 'linux')
+    expect(detail).toContain('AppImage: ')
     expect(show.mock.calls.at(-1)![0].buttons).toEqual([en.cliCommandInstall, en.cancel])
   } finally { vi.unstubAllEnvs(); electron.app.isPackaged = false; electron.app.getAppPath = () => '/app' }
+})
+
+// Windows reaches its registration only through the PowerShell script named by the environment; an unusable
+// script location is reported as a failed registration instead of touching the real registry.
+it.skipIf(process.platform !== 'win32')('reports a Windows registration whose PowerShell cannot run', async () => {
+  const show = vi.fn(async (_options: Electron.MessageBoxOptions) => ({ response: 0 }))
+  const root = await temporary()
+  electron.app.isPackaged = true
+  electron.app.getAppPath = () => root
+  electron.app.getPath = () => root
+  await mkdir(join(root, 'node_modules', '@deepseek-ai', 'dsh'), { recursive: true })
+  await writeFile(join(root, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'), '{"version":"9.9.9"}\n')
+  vi.stubEnv('LOCALAPPDATA', join(root, 'local'))
+  vi.stubEnv('SystemRoot', join(root, 'system'))
+  try {
+    await createDesktopCommandManager({
+      messages: () => en, show: show.mockResolvedValueOnce({ response: 0 }), isInstalling: () => false, isQuitting: () => false,
+    }).show()
+    expect(show).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      type: 'error', message: en.cliCommandFailed, detail: 'The Windows command registration did not complete.',
+    }))
+    expect(await readFile(join(root, 'command-path.ps1'), 'utf8')).toBe(windowsCommandPathScript)
+  } finally {
+    vi.unstubAllEnvs()
+    electron.app.isPackaged = false
+    electron.app.getAppPath = () => '/app'
+    electron.app.getPath = () => '/data'
+  }
 })
 
 it('runs the worker entry under plain Node and reports every refusal as JSON with a successful exit', async () => {
@@ -518,33 +563,54 @@ it('runs the worker entry under plain Node and reports every refusal as JSON wit
       resolve({ stdout, code: error === null ? 0 : typeof error.code === 'number' ? error.code : 1 })
     })
   })
-  const plan = JSON.stringify({ destination: join(root, 'bin', 'dsh'), target: join(root, 'Harniverse'), script: '#!/bin/sh\n' })
-  const install = await run(['install', FINGERPRINT, plan])
+  // The running installation the launcher points at: an executable file.
+  await writeFile(join(root, 'Harniverse'), '#!/bin/sh\n', { mode: 0o755 })
+  const installation = { destination: join(root, 'bin', 'dsh'), target: join(root, 'Harniverse'), script: '#!/bin/sh\n', targetAvailable: async () => true }
+  const plan = JSON.stringify({ destination: installation.destination, target: installation.target, script: installation.script })
+  // The fingerprint the main process confirmed for this installation.
+  const confirmed = (await inspectFileCommand(installation)).fingerprint
+  const install = await run(['install', confirmed, plan])
   expect(install.code).toBe(0)
-  expect(json(install.stdout)).toMatchObject(root ? { ok: false, code: 'EPERM' } : { ok: true, result: { managed: true, destination: join(root, 'bin', 'dsh') } })
+  // Windows never registers through the worker, the POSIX superuser is refused, a regular user installs.
+  const installed: Record<string, unknown> = { ok: true, result: {
+    fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/u) as unknown, destination: installation.destination, occupied: false,
+    managed: true, available: true, current: true, target: installation.target, restored: false,
+  } }
+  expect(json(install.stdout)).toEqual(windows || superuser ? { ok: false, code: refusal('installed'), message: expect.any(String) as unknown } : installed)
   const missing = await run(['install', 'f'.repeat(64), plan])
   expect(missing.code).toBe(0)
-  expect(json(missing.stdout)).toMatchObject({ ok: false, code: root ? 'EPERM' : 'ESTALE' })
+  expect(json(missing.stdout)).toMatchObject({ ok: false, code: refusal('ESTALE') })
+  // A malformed command line is refused before the platform, the superuser check or the plan is considered.
   for (const args of [[], ['inspect'], ['install', 'zz', plan]] as const) {
     expect(json((await run([...args])).stdout)).toMatchObject({ ok: false, code: 'EINVAL' })
   }
-  // A valid command line reaches the plan and the superuser refusal in that order.
+  // A valid command line reaches the platform, the superuser check and the plan in that order.
   for (const args of [['install', FINGERPRINT, '{}'], ['install', FINGERPRINT, 'not json']] as const) {
-    expect(json((await run([...args])).stdout)).toMatchObject({ ok: false, code: root ? 'EPERM' : 'EINVAL' })
+    expect(json((await run([...args])).stdout)).toMatchObject({ ok: false, code: refusal('EINVAL') })
   }
 })
 
-it('refuses the worker on unsupported platforms and for the Linux superuser', async () => {
+it('refuses the worker on unsupported platforms and for malformed plans', async () => {
   const lines: string[] = []
   const out = (text: string) => { lines.push(text) }
   await runCommandWorker(['install', FINGERPRINT, '{}'], 'win32', out)
   expect(JSON.parse(lines.at(-1)!)).toMatchObject({ ok: false, code: 'EUNSUPPORTED' })
+  // The platform argument alone does not refuse: this host's uid decides, then the plan.
+  await runCommandWorker(['remove', FINGERPRINT, '{}'], 'linux', out)
+  expect(JSON.parse(lines.at(-1)!)).toMatchObject({ ok: false, code: superuser ? 'EPERM' : 'EINVAL' })
+  expect(lines).toHaveLength(2)
+})
+
+// Windows has no process.getuid; the superuser refusal is a POSIX property of the worker.
+it.skipIf(windows)('refuses the Linux superuser before touching the plan', async () => {
+  const lines: string[] = []
+  const out = (text: string) => { lines.push(text) }
   const getuid = vi.spyOn(process, 'getuid').mockReturnValue(0)
   try {
     await runCommandWorker(['install', FINGERPRINT, '{}'], 'linux', out)
     expect(JSON.parse(lines.at(-1)!)).toMatchObject({ ok: false, code: 'EPERM' })
+    await runCommandWorker(['install', FINGERPRINT, '{}'], 'darwin', out)
+    expect(JSON.parse(lines.at(-1)!)).toMatchObject({ ok: false, code: 'EINVAL' })
   } finally { getuid.mockRestore() }
-  await runCommandWorker(['remove', FINGERPRINT, '{}'], 'linux', out)
-  expect(JSON.parse(lines.at(-1)!)).toMatchObject({ ok: false, code: root ? 'EPERM' : 'EINVAL' })
-  expect(lines).toHaveLength(3)
+  expect(lines).toHaveLength(2)
 })

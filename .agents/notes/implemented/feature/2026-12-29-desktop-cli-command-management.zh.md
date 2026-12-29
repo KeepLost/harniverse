@@ -16,7 +16,7 @@ Status: implemented
 - macOS：`/usr/local/bin/dsh` 是 `sh` 脚本。目录不可写时，同一操作通过 `osascript` 和 Node 模式工作进程 `lib/command-manager-entry.js` 在管理员授权下重新执行，其目标在升权前已固定并校验。
 - Windows：`%LOCALAPPDATA%\Harniverse\bin\dsh.cmd` 由 PowerShell 脚本注册，该脚本把此目录加到用户级 `PATH` 的最前面，保留其他所有条目，在 `HKCU\Software\KeepLost\Harniverse\Command` 下记录归属，并广播环境变更。
 
-[文件事务](../../../../apps/desktop/src/command-installation.ts)在启动器旁记录归属，备份被替换的外部命令，移除时逐字节恢复它，并把每个决定绑定到检查时的指纹：启动器或 `PATH` 发生变化会被报告，而不会被覆盖。对话框显示状态（未安装、已安装、已损坏、另一个安装）、命令路径、自带的 dsh 版本和终端当前解析到的命令，并在替换终端依赖的命令前要求确认。终端查询在用户的登录 shell 中运行，并从环境中移除桌面应用持有的凭据。不修改任何 shell 启动文件，也不会自动注册命令。已交付的行为记录在[桌面版 README](../../../../apps/desktop/README.md#terminal-command-reference)中。
+[文件事务](../../../../apps/desktop/src/command-installation.ts)在启动器旁记录归属，备份被替换的外部命令，移除时通过把备份移回原位来逐字节恢复它（因此在 `link(2)` 会跟随符号链接的 macOS 上，符号链接命令也能保持原样），并把每个决定绑定到检查时的指纹：启动器或 `PATH` 发生变化会被报告，而不会被覆盖。对话框显示状态（未安装、已安装、已损坏、另一个安装）、命令路径、自带的 dsh 版本和终端当前解析到的命令，并在替换终端依赖的命令前要求确认。终端查询在用户的登录 shell 中运行，并从环境中移除桌面应用持有的凭据。不修改任何 shell 启动文件，也不会自动注册命令。已交付的行为记录在[桌面版 README](../../../../apps/desktop/README.md#terminal-command-reference)中。
 
 ## 考虑过的替代方案
 
@@ -33,4 +33,4 @@ Status: implemented
 
 ## 验证
 
-单元测试覆盖状态与决定逻辑、生成的脚本和对话框（以中英文变体固定在 `apps/desktop/tests/expected/` 下）、注入故障下的文件事务、对话框流程、替换了子进程边界的原生适配器、通过真实 Node 进程启动的工作进程，以及菜单接线；AppImage 启动器会针对假镜像实际执行。真实的管理员授权、Windows 注册表脚本和真实的 AppImage 挂载仍是 Linux CI 通道无法运行的平台练习。
+单元测试覆盖状态与决定逻辑、生成的脚本和对话框（以中英文变体固定在 `apps/desktop/tests/expected/` 下）、注入故障下的文件事务、对话框流程、替换了子进程边界的原生适配器、通过真实 Node 进程启动的工作进程，以及菜单接线；AppImage 启动器会针对假镜像实际执行。这些套件在 Linux、Windows 和 macOS 运行器上运行：仅 POSIX 具备的行为（登录 shell 查询、文件模式、升权、超级用户拒绝）在 Windows 上跳过并注明原因，仅 Windows 具备的行为（托盘独占的菜单、失败的注册脚本）只在那里断言，工作进程启动测试按所在主机期待超级用户拒绝、安装成功或不支持平台的拒绝。真实的管理员授权、Windows 注册表脚本和真实的 AppImage 挂载仍是 CI 无法运行的平台练习。
