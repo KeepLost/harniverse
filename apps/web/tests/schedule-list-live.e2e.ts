@@ -54,6 +54,8 @@ describe.skipIf(MODE === 'record')('web e2e: schedule surfaces follow Host chang
   let tripwire: ReturnType<typeof watchConsole>
   let agent: Agent
   let created: ScheduleRecord
+  let elsewhere: ScheduleRecord
+  let job: ScheduleRecord
   let incoming: ScheduleRecord
 
   beforeAll(async () => {
@@ -98,8 +100,9 @@ describe.skipIf(MODE === 'record')('web e2e: schedule surfaces follow Host chang
     await entry.click()
     const popover = page.getByRole('dialog', { name: ENTRY_NAME, exact: true })
     await popover.waitFor({ timeout: 10_000 })
-    // The surface is grouped: the schedule follows the built-in jobs group.
-    expect(await popover.getByRole('heading', { name: GROUP_NAME, exact: true }).count()).toBe(1)
+    // The surface is grouped: the schedule follows the built-in jobs group once
+    // the group's first read of the scheduler Remote lands.
+    await popover.getByRole('heading', { name: GROUP_NAME, exact: true }).waitFor({ timeout: 15_000 })
     expect(await popover.getByRole('heading').evaluateAll(nodes => Promise.resolve(nodes.map(node => node.textContent))))
       .toEqual(['Jobs', GROUP_NAME])
     await list.waitFor({ timeout: 10_000 })
@@ -108,11 +111,11 @@ describe.skipIf(MODE === 'record')('web e2e: schedule surfaces follow Host chang
     // The group lists by delivery target, not by creator. Point assertions:
     // each plan below is stored after the group is already showing one row.
     const rule = { kind: 'after', delayMs: DELAY_MS } as const
-    await scaffold.ctx.scheduler.create({
+    elsewhere = await scaffold.ctx.scheduler.create({
       prompt: ELSEWHERE_PROMPT, rule, target: { kind: 'session', sessionId: SessionId('schedule-live-elsewhere') },
       contextMode: 'continue', createdBy: { kind: 'model', sessionId: agent.id },
     })
-    await scaffold.ctx.scheduler.create({
+    job = await scaffold.ctx.scheduler.create({
       prompt: JOB_PROMPT, rule, target: { kind: 'job' },
       contextMode: 'fresh', createdBy: { kind: 'model', sessionId: agent.id },
     })
@@ -161,6 +164,9 @@ describe.skipIf(MODE === 'record')('web e2e: schedule surfaces follow Host chang
     await expect.poll(() => list.getByRole('listitem').count()).toBe(1)
     await scaffold.ctx.scheduler.remove(incoming.id)
     await group.waitFor({ state: 'detached', timeout: 15_000 })
+    // The plans that list under no session here still fill the global table.
+    await scaffold.ctx.scheduler.remove(elsewhere.id)
+    await scaffold.ctx.scheduler.remove(job.id)
     await page.getByRole('list', { name: LIST_NAME, exact: true }).waitFor({ state: 'hidden', timeout: 10_000 })
     expect(await popover.getByRole('heading').evaluateAll(nodes => Promise.resolve(nodes.map(node => node.textContent))))
       .toEqual(['Jobs'])

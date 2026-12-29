@@ -197,7 +197,11 @@ describe.skipIf(MODE === 'record')('web e2e: composer interrupt for a running co
     // Simulate a parent that went offline: the catalog delivers
     // parentAvailable: false while the child Activation stays live (the
     // interrupt RPC itself needs no live parent — covered host-side by
-    // subagent-interrupt.e2e.ts).
+    // subagent-interrupt.e2e.ts). The group still shows the catalog read
+    // before the route existed, so close the surface first: reopening it
+    // reads the catalog again, this time through the route.
+    await page.keyboard.press('Escape')
+    await page.getByRole('dialog', { name: 'Background jobs', exact: true }).waitFor({ state: 'detached', timeout: 10_000 })
     const pattern = '**/api/subagent.list'
     await page.route(pattern, async (route) => {
       const response = await route.fetch()

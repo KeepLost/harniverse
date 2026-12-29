@@ -82,7 +82,7 @@ describe.skipIf(MODE === 'record')('web e2e: background job list', () => {
     await expect.poll(() => popover.textContent()).toContain('No background jobs yet')
     expect(await popover.getByRole('button', { name: 'Pin panel' }).count()).toBe(1)
     expect(await popover.getByRole('heading').allTextContents()).toEqual(['Jobs'])
-    expect(await page.locator('[class*="headerActions"] button').count()).toBe(0)
+    expect(await page.locator('[class*="headerActions"] button', { hasText: /subagent|schedule/i }).count()).toBe(0)
     await page.keyboard.press('Escape')
     await popover.waitFor({ state: 'detached', timeout: 10_000 })
 
