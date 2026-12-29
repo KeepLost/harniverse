@@ -10,6 +10,7 @@ import { createUserMessage, BlockAssembler, deepFreeze } from '@deepseek-ai/dsh-
 import type { FinishReason, GenerateOptions, Message } from '@deepseek-ai/dsh-llm'
 // Type-only: resolves ctx.get('modelPolicy') for the optional policy the route may follow.
 import type {} from '@deepseek-ai/dsh-model-policy'
+import { installSettingsSection, settingsNamespace } from '@deepseek-ai/dsh-settings'
 import { deadline, MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import {
   normalizeSessionTitle,
@@ -49,6 +50,14 @@ declare module '@deepseek-ai/dsh-session/types' {
 /** Capability-owned timeout reason code for auxiliary title requests. */
 export const SESSION_TITLE_TIMEOUT_CODE = 'SESSION_TITLE_TIMEOUT'
 
+/**
+ * Settings namespace of the model-backed title capability. The mounted provider
+ * registers its composition entry as the base layer, so the user layer edits the
+ * same keys live; one host composes at most one title provider, so the two
+ * provider plugins share the namespace without ever registering it twice.
+ */
+export const SESSION_TITLE_LLM_SETTINGS_NAMESPACE = settingsNamespace('session-title-llm')
+
 /** Required deployment policy for one model-backed title plugin. */
 export interface SessionTitleLlmConfig {
   /** Target word count for non-CJK titles. */
@@ -61,9 +70,13 @@ export interface SessionTitleLlmConfig {
   readonly maxOutputTokens: number
   /** End-to-end auxiliary request deadline in milliseconds. */
   readonly timeoutMs: number
-  /** Optional explicit provider route; must be paired with `model`. */
+  /**
+   * Fixed provider route for every title request; must be paired with `model`.
+   * Subject to the session's model-profile authorization; otherwise the request
+   * is refused and no other model is tried.
+   */
   readonly provider?: string
-  /** Optional explicit model id; must be paired with `provider`. */
+  /** Fixed model id for every title request; must be paired with `provider`. */
   readonly model?: string
 }
 
@@ -146,6 +159,10 @@ export type SessionTitleLlmMessageSelector = (
 
 /**
  * Register one model-backed provider through the shared configuration and call policy.
+ *
+ * While a settings service exists, the composition entry is the base layer of
+ * {@link SESSION_TITLE_LLM_SETTINGS_NAMESPACE} and every request reads the live
+ * resolved section, so a stored fixed model applies to later title requests only.
  * @param ctx - context exposing the title and LLM services.
  * @param config - untrusted required deployment policy.
  * @param id - stable plugin id recorded with generated titles.
@@ -159,25 +176,57 @@ export function registerSessionTitleLlmProvider(
   automatic: SessionTitleAutomaticMode,
   selectMessages: SessionTitleLlmMessageSelector,
 ): void {
-  const resolved = resolveSessionTitleLlmConfig(config)
+  const entry = resolveSessionTitleLlmConfig(config)
+  let current: () => ResolvedSessionTitleLlmConfig = () => entry
+  installSettingsSection(ctx, SESSION_TITLE_LLM_SETTINGS_NAMESPACE, SessionTitleLlmConfigSchema, entry, {
+    validate: resolveSessionTitleLlmConfig,
+    setSource: (source) => { current = source },
+    // Every request reads the section through `current`; nothing derived needs rebuilding.
+    onChange: () => {},
+  })
   const titleProvider = SessionTitleProviderId(id)
   ctx.sessionTitle.register({
     id: titleProvider,
     automatic,
     async generate(request) {
-      return generateSessionTitleWithLlm(ctx, resolved, request, selectMessages(request.messages), titleProvider)
+      return generateSessionTitleWithLlm(ctx, current(), request, selectMessages(request.messages), titleProvider)
     },
   })
 }
 
-/** Resolve the explicit pair or the exact route captured from `request/header`. */
+/**
+ * Resolve the auxiliary route of one title request.
+ *
+ * A paired `provider`/`model` is the fixed model and wins over the session's
+ * target; the session's model profile must admit that concrete selection, or the
+ * request is refused without a dispatch and without another model. Without the
+ * pair the route follows the session: the model policy's first concrete target
+ * for the session's logical target, else the exact route captured from
+ * `request/header`.
+ */
 function resolveRoute(
+  ctx: Context,
   config: ResolvedSessionTitleLlmConfig,
   request: SessionTitleProviderRequest,
 ): SessionTitleModelProvenance {
+  const policy = ctx.get('modelPolicy')
   if (config.provider !== undefined && config.model !== undefined) {
-    return { provider: config.provider, model: config.model }
+    const fixed = { provider: config.provider, model: config.model }
+    if (policy !== undefined) {
+      const profile = policy.profileOf(request.session)
+      if (!policy.allowsConcrete(profile, fixed)) {
+        throw new Error(
+          `session-title-llm: fixed title model "${fixed.provider}/${fixed.model}" is not allowed by profile "${profile.id}"`,
+        )
+      }
+    }
+    return fixed
   }
+  const logicalTarget = policy?.targetOf(request.session)
+  const policyRoute = policy === undefined || logicalTarget === undefined
+    ? undefined
+    : policy.concreteTarget(request.session, logicalTarget)
+  if (policyRoute !== undefined) return { provider: policyRoute.provider, model: policyRoute.model }
   if (request.route === undefined) {
     throw new Error('session-title-llm: no logged request route is available; configure provider and model together')
   }
@@ -245,14 +294,7 @@ export async function generateSessionTitleWithLlm(
   if (inputBytes > config.maxInputBytes) {
     throw new Error(`session-title-llm: input is ${inputBytes} bytes, exceeding maxInputBytes ${config.maxInputBytes}`)
   }
-  const policy = ctx.get('modelPolicy')
-  const logicalTarget = policy?.targetOf(request.session)
-  const policyRoute = policy === undefined || logicalTarget === undefined
-    ? undefined
-    : policy.concreteTarget(request.session, logicalTarget)
-  const route = policyRoute === undefined
-    ? resolveRoute(config, request)
-    : { provider: policyRoute.provider, model: policyRoute.model }
+  const route = resolveRoute(ctx, config, request)
   const messages: Message[] = [createUserMessage({
     content: [{ type: 'text', text: framedInput }],
     source: { kind: 'plugin', plugin: 'dsh-session-title-llm' },

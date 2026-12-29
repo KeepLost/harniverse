@@ -46,6 +46,29 @@ export interface CardSecretSpec {
   write: (text: string) => Promise<boolean>
 }
 
+/** The one write a unit control performs when the card is saved. */
+export type CardUnitWrite =
+  | { kind: 'set'; text: string }
+  | { kind: 'clear' }
+
+/**
+ * A control whose value spans several section fields and whose set or clear is
+ * one write, so the Host never resolves a half-written value — a provider/model
+ * pair, for instance. Its draft text is the whole value; the empty text clears.
+ * Nothing about it can be invalid: the control offers whole values only.
+ */
+export interface CardUnitSpec {
+  /** Field name addressing this control inside the card's form. */
+  field: string
+  /**
+   * Render one settings layer — the resolved section, the composition base, or
+   * the raw user layer — as draft text; the empty string when the layer carries none.
+   */
+  format: (layer: Record<string, unknown> | undefined) => string
+  /** Perform the staged write; resolves to whether the Host holds it afterwards. */
+  write: (write: CardUnitWrite) => Promise<boolean>
+}
+
 /** One field as a card's control renders it. */
 export interface CardFieldState {
   /** Draft text the control renders. */
@@ -230,6 +253,7 @@ export function dynamicSelectField(field: string, values: () => readonly string[
 export class CardForm<T> {
   private readonly specs: Map<string, CardFieldSpec>
   private readonly secretSpecs: Map<string, CardSecretSpec>
+  private readonly unitSpecs: Map<string, CardUnitSpec>
   private readonly staged = new Map<string, StagedEdit>()
   private readonly listeners = new Set<() => void>()
   private saving = false
@@ -239,14 +263,17 @@ export class CardForm<T> {
    * @param scope - the bound settings scope for this card's namespace.
    * @param specs - the section fields this card edits.
    * @param secrets - the card's write-only controls, written outside the section.
+   * @param units - the card's controls whose value spans several fields and is written as one operation.
    */
   constructor(
     private readonly scope: SettingsScope<T>,
     specs: CardFieldSpec[],
     secrets: CardSecretSpec[] = [],
+    units: CardUnitSpec[] = [],
   ) {
     this.specs = new Map(specs.map(spec => [spec.field, spec]))
     this.secretSpecs = new Map(secrets.map(spec => [spec.field, spec]))
+    this.unitSpecs = new Map(units.map(spec => [spec.field, spec]))
     scope.subscribe(() => { this.publish() })
   }
 
@@ -298,6 +325,13 @@ export class CardForm<T> {
     if (this.secretSpecs.has(field)) {
       return { text: staged?.text ?? '', overridden: false, invalid: false }
     }
+    const unit = this.unitSpecs.get(field)
+    if (unit !== undefined) {
+      if (staged === undefined) {
+        return { text: unit.format(this.section()), overridden: unit.format(this.userLayer()) !== '', invalid: false }
+      }
+      return { text: staged.text, overridden: !staged.clear && staged.text !== '', invalid: false }
+    }
     const spec = this.spec(field)
     if (staged === undefined) {
       return { text: spec.format(this.sectionValue(field)), overridden: this.stored(field), invalid: false }
@@ -318,7 +352,10 @@ export class CardForm<T> {
     return {
       edit: (field, text) => { this.stage(field, { text, clear: false }) },
       resetField: (field) => {
-        this.stage(field, { text: this.spec(field).format(this.baseValue(field)), clear: true })
+        const unit = this.unitSpecs.get(field)
+        this.stage(field, unit === undefined
+          ? { text: this.spec(field).format(this.baseValue(field)), clear: true }
+          : { text: unit.format(this.baseLayer()), clear: true })
       },
       save: () => { void this.save() },
       discard: () => {
@@ -371,6 +408,15 @@ export class CardForm<T> {
         if (value !== '') plan.push({ field, run: () => secret.write(value) })
         continue
       }
+      const unit = this.unitSpecs.get(field)
+      if (unit !== undefined) {
+        if (staged.clear || staged.text === '') {
+          if (unit.format(this.userLayer()) !== '') plan.push({ field, run: () => unit.write({ kind: 'clear' }) })
+        } else if (staged.text !== unit.format(this.section())) {
+          plan.push({ field, run: () => unit.write({ kind: 'set', text: staged.text }) })
+        }
+        continue
+      }
       const spec = this.spec(field)
       if (staged.clear) {
         if (this.stored(field)) plan.push({ field, run: () => this.clear(field) })
@@ -414,11 +460,19 @@ export class CardForm<T> {
   }
 
   private sectionValue(field: string): unknown {
-    return (this.snapshotOf().value as Record<string, unknown> | undefined)?.[field]
+    return this.section()?.[field]
+  }
+
+  private section(): Record<string, unknown> | undefined {
+    return this.snapshotOf().value as Record<string, unknown> | undefined
   }
 
   private baseValue(field: string): unknown {
-    return (this.snapshotOf().base as Record<string, unknown> | undefined)?.[field]
+    return this.baseLayer()?.[field]
+  }
+
+  private baseLayer(): Record<string, unknown> | undefined {
+    return this.snapshotOf().base as Record<string, unknown> | undefined
   }
 
   private userLayer(): Record<string, unknown> | undefined {

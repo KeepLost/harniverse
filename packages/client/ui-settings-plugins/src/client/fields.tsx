@@ -97,12 +97,26 @@ export interface SelectFieldOption {
   label: string
 }
 
+/** Options of one provider group, rendered under one `<optgroup>` named by `label`. */
+export interface SelectFieldGroup {
+  /** Stable group key. */
+  id: string
+  /** Visible group heading. */
+  label: string
+  /** Options inside the group. */
+  options: readonly SelectFieldOption[]
+}
+
 /**
  * A staged enumeration field. Selection only reports draft text; the card owns writes.
  * @param props - the field's copy, options, staged value, and edit actions.
  * @returns the labelled select control.
  */
-export function SelectField(props: FieldProps & { options: readonly SelectFieldOption[] }) {
+export function SelectField(props: FieldProps & {
+  options: readonly SelectFieldOption[]
+  /** Grouped options rendered after the ungrouped ones, one `<optgroup>` per group. */
+  groups?: readonly SelectFieldGroup[]
+}) {
   return (
     <div className={css.field}>
       <div className={css.head}>
@@ -133,6 +147,13 @@ export function SelectField(props: FieldProps & { options: readonly SelectFieldO
       >
         {props.options.map(option => (
           <option key={option.value} value={option.value}>{option.label}</option>
+        ))}
+        {(props.groups ?? []).map(group => (
+          <optgroup key={group.id} label={group.label}>
+            {group.options.map(option => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
+          </optgroup>
         ))}
       </Select>
       <p className={props.invalid ? css.invalid : css.hint}>

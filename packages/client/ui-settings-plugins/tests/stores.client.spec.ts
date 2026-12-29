@@ -5,10 +5,19 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { stubSettingsScope, type StubSettingsScope } from '@deepseek-ai/dsh-client-test-runtime'
+import type { SettingsDescribeFace } from '@deepseek-ai/dsh-client-ui-settings/client'
+import type { ModelProviderGroup, RpcResponse, SettingsNamespaceView, SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
 import { CardForm, booleanField, dynamicSelectField, numberField, positiveIntegerField, selectField, textField } from '../src/client/card-form.ts'
 import { AgentLoopCardController, type AgentLoopSettings } from '../src/client/agent-loop-card-controller.ts'
 import { BashCardController, type BashSettings } from '../src/client/bash-card-controller.ts'
 import { CompactionCardController, type CompactionSettings } from '../src/client/compaction-card-controller.ts'
+import {
+  decodeSelection,
+  encodeSelection,
+  SessionTitleCardController,
+  type ModelPolicySection,
+  type SessionTitleSettings,
+} from '../src/client/session-title-card-controller.ts'
 import {
   WebSearchCardController,
   type DeepSeekWebSearchSettings,
@@ -444,6 +453,88 @@ describe('CardForm', () => {
     host.publish({ status: 'unavailable' })
 
     expect(subject.shell()).toMatchObject({ available: false, writable: false })
+  })
+
+  describe('unit control', () => {
+    const format = (layer: Record<string, unknown> | undefined): string =>
+      typeof layer?.provider === 'string' && typeof layer?.model === 'string' ? JSON.stringify([layer.provider, layer.model]) : ''
+    const PM = '["p","m"]'
+
+    function unitForm() {
+      const host = stubSettingsScope<{ provider?: string; model?: string }>()
+      const write = vi.fn((_write: { kind: 'set'; text: string } | { kind: 'clear' }) => Promise.resolve(true))
+      const subject = new CardForm(host.scope, [], [], [{ field: 'model', format, write }])
+      host.publish({ status: 'ready', writable: true, value: {}, base: {}, user: {} })
+      return { host, subject, write }
+    }
+
+    it('seeds from the resolved section and marks the user layer, not the composition layer, as the override', () => {
+      const { host, subject } = unitForm()
+      expect(subject.field('model')).toEqual({ text: '', overridden: false, invalid: false })
+
+      host.publish({ value: { provider: 'p', model: 'm' }, base: { provider: 'p', model: 'm' } })
+      expect(subject.field('model')).toEqual({ text: PM, overridden: false, invalid: false })
+
+      host.publish({ base: {}, user: { provider: 'p', model: 'm' } })
+      expect(subject.field('model')).toEqual({ text: PM, overridden: true, invalid: false })
+    })
+
+    it('writes a staged selection, and a cleared one, as one operation', async () => {
+      const { host, subject, write } = unitForm()
+      host.publish({ user: { provider: 'p', model: 'm' } })
+
+      subject.actions().edit('model', '["q","n"]')
+      expect(subject.field('model')).toEqual({ text: '["q","n"]', overridden: true, invalid: false })
+      expect(subject.shell()).toMatchObject({ dirty: true, invalid: false })
+      await subject.save()
+      expect(write.mock.calls).toEqual([[{ kind: 'set', text: '["q","n"]' }]])
+
+      subject.actions().edit('model', '')
+      expect(subject.field('model')).toEqual({ text: '', overridden: false, invalid: false })
+      await subject.save()
+      expect(write.mock.calls).toEqual([[{ kind: 'set', text: '["q","n"]' }], [{ kind: 'clear' }]])
+      expect(host.set).not.toHaveBeenCalled()
+      expect(host.unset).not.toHaveBeenCalled()
+    })
+
+    it('treats a reset as the composed value and writes nothing when the user layer carries none', async () => {
+      const { host, subject, write } = unitForm()
+      host.publish({ value: { provider: 'p', model: 'm' }, base: { provider: 'p', model: 'm' }, user: {} })
+
+      subject.actions().resetField('model')
+      expect(subject.field('model')).toEqual({ text: PM, overridden: false, invalid: false })
+      expect(subject.shell().dirty).toBe(false)
+      await subject.save()
+      expect(write).not.toHaveBeenCalled()
+
+      host.publish({ user: { provider: 'p', model: 'm' } })
+      subject.actions().resetField('model')
+      expect(subject.field('model')).toEqual({ text: PM, overridden: false, invalid: false })
+      await subject.save()
+      expect(write.mock.calls).toEqual([[{ kind: 'clear' }]])
+    })
+
+    it('drops a draft that settles back on the value already shown', async () => {
+      const { host, subject, write } = unitForm()
+      host.publish({ value: { provider: 'p', model: 'm' }, user: { provider: 'p', model: 'm' } })
+
+      subject.actions().edit('model', '["q","n"]')
+      subject.actions().edit('model', PM)
+      expect(subject.shell().dirty).toBe(false)
+      await subject.save()
+      expect(write).not.toHaveBeenCalled()
+    })
+
+    it('keeps the draft and reports the failure when the Host did not hold the write', async () => {
+      const { subject, write } = unitForm()
+      write.mockResolvedValueOnce(false)
+
+      subject.actions().edit('model', '["q","n"]')
+      await subject.save()
+
+      expect(subject.shell()).toMatchObject({ dirty: true, failed: true, saving: false })
+      expect(subject.field('model').text).toBe('["q","n"]')
+    })
   })
 })
 
@@ -1250,5 +1341,277 @@ describe('WebSearchCardController', () => {
     expect(fixture.face.hooks.webSearchCard.getSnapshot()).toMatchObject({ selectedFetchProvider: 'http' })
     fixture.face.edit('selector.fetchProvider', 'gone-fetch')
     expect(fixture.face.hooks.webSearchCard.getSnapshot()).toMatchObject({ selectedFetchProvider: undefined })
+  })
+})
+
+const CATALOG: readonly ModelProviderGroup[] = [
+  { id: 'deepseek-official', name: 'DeepSeek', models: [{ id: 'deepseek-v4-flash', name: 'V4 Flash' }, { id: 'deepseek-v4-pro', name: 'V4 Pro' }] },
+  { id: 'other', name: 'Other AI', models: [{ id: 'other-one', name: 'One' }] },
+]
+const FIXED = JSON.stringify(['other', 'other-one'])
+
+type DescribeStub = SettingsDescribeFace & {
+  acceptResponse: ReturnType<typeof vi.fn<(response: unknown, fence: number) => boolean>>
+  acceptView: ReturnType<typeof vi.fn>
+}
+
+function describeFace(): DescribeStub {
+  const acceptView = vi.fn(() => true)
+  return {
+    getSnapshot: vi.fn(),
+    subscribe: () => () => {},
+    ensure: () => Promise.resolve(),
+    writeFence: () => 1,
+    isCurrent: () => true,
+    acceptResponse: vi.fn(() => true),
+    acceptView,
+  }
+}
+
+type ModelsAnswer = RpcResponse<{ groups: readonly ModelProviderGroup[]; failures: readonly unknown[] }>
+
+const UNRESTRICTED: ModelPolicySection = { defaultProfile: 'unrestricted', profiles: {}, routes: {} }
+
+function titleController(
+  policy: ModelPolicySection = UNRESTRICTED,
+  answer: () => Promise<ModelsAnswer> = () => Promise.resolve({
+    rpcId: 'm' as never,
+    result: { ok: true as const, value: { groups: CATALOG, failures: [] } },
+  }),
+) {
+  const host = stubSettingsScope<SessionTitleSettings>()
+  const policyHost = stubSettingsScope<ModelPolicySection>()
+  type MutateRequest = { ns: string; ops: readonly SettingsPathOpView[]; expectedRevision?: number }
+  const mutate = vi.fn((_request: MutateRequest): Promise<RpcResponse<SettingsNamespaceView>> => Promise.resolve({
+    rpcId: 's' as never,
+    result: { ok: false as const, error: { code: 'settings-rejected', message: 'refused', details: { ns: 'session-title-llm' } } },
+  }))
+  const models = vi.fn(answer)
+  const face = describeFace()
+  const controller = new SessionTitleCardController({
+    scope: host.scope,
+    policy: policyHost.scope,
+    api: { settings: { mutate }, llm: { models } } as never,
+    describe: face,
+  })
+  host.publish({ status: 'ready', writable: true, value: {}, base: {}, user: {}, revision: 7 })
+  policyHost.publish({ status: 'ready', writable: true, value: policy, base: {}, user: {} })
+  return { host, policyHost, mutate, models, face, controller, injected: controller.inject() }
+}
+
+describe('SessionTitleCardController', () => {
+  it('follows the session model by default and lists the catalog grouped by provider', async () => {
+    const fixture = titleController()
+
+    await vi.waitFor(() => { expect(fixture.models).toHaveBeenCalledOnce() })
+    const state = fixture.injected.hooks.sessionTitleCard.getSnapshot()
+    expect(state.model).toEqual({ text: '', overridden: false, invalid: false })
+    expect(state.groups).toEqual([
+      { id: 'deepseek-official', label: 'DeepSeek', options: [
+        { value: JSON.stringify(['deepseek-official', 'deepseek-v4-flash']), label: 'V4 Flash' },
+        { value: JSON.stringify(['deepseek-official', 'deepseek-v4-pro']), label: 'V4 Pro' },
+      ] },
+      { id: 'other', label: 'Other AI', options: [{ value: FIXED, label: 'One' }] },
+    ])
+    expect(state).toMatchObject({ available: true, writable: true, dirty: false, catalogFailed: false, crossProvider: undefined })
+  })
+
+  it('shows a stored fixed model and marks it overridden only when the user layer carries it', () => {
+    const fixture = titleController()
+    expect(fixture.injected.hooks.sessionTitleCard.getSnapshot().model.text).toBe('')
+
+    fixture.host.publish({ value: { provider: 'other', model: 'other-one' }, base: { provider: 'other', model: 'other-one' } })
+    expect(fixture.injected.hooks.sessionTitleCard.getSnapshot().model).toEqual({ text: FIXED, overridden: false, invalid: false })
+
+    fixture.host.publish({ base: {}, user: { provider: 'other', model: 'other-one' } })
+    expect(fixture.injected.hooks.sessionTitleCard.getSnapshot().model).toEqual({ text: FIXED, overridden: true, invalid: false })
+  })
+
+  it('writes a staged fixed model as one two-field mutation and folds the accepted view into the shared description', async () => {
+    const fixture = titleController()
+    const view: SettingsNamespaceView = {
+      ns: 'session-title-llm', schema: {}, value: { provider: 'other', model: 'other-one' },
+      base: {}, user: { provider: 'other', model: 'other-one' }, applies: 'live', secrets: [], revision: 8,
+    }
+    fixture.mutate.mockResolvedValueOnce({ rpcId: 's', result: { ok: true, value: view } } as never)
+
+    fixture.injected.edit('model', FIXED)
+    expect(fixture.injected.hooks.sessionTitleCard.getSnapshot()).toMatchObject({ dirty: true, crossProvider: undefined })
+    await fixture.controller.save()
+
+    expect(fixture.mutate).toHaveBeenCalledWith({
+      ns: 'session-title-llm',
+      ops: [{ op: 'set', path: ['provider'], value: 'other' }, { op: 'set', path: ['model'], value: 'other-one' }],
+      expectedRevision: 7,
+    })
+    expect(fixture.face.acceptView).toHaveBeenCalledWith(view, 1, undefined)
+    expect(fixture.injected.hooks.sessionTitleCard.getSnapshot()).toMatchObject({ dirty: false, failed: false })
+  })
+
+  it('clears both fields with one mutation when the user resets or follows the session model again', async () => {
+    const fixture = titleController()
+    fixture.host.publish({ user: { provider: 'deepseek-official', model: 'deepseek-v4-pro' } })
+    const cleared: SettingsNamespaceView = {
+      ns: 'session-title-llm', schema: {}, value: {}, base: {}, applies: 'live', secrets: [], revision: 8,
+    }
+    fixture.mutate.mockResolvedValueOnce({ rpcId: 's', result: { ok: true, value: cleared } } as never)
+    fixture.injected.resetField('model')
+    expect(fixture.injected.hooks.sessionTitleCard.getSnapshot().model).toEqual({ text: '', overridden: false, invalid: false })
+
+    await fixture.controller.save()
+
+    expect(fixture.mutate).toHaveBeenCalledWith({
+      ns: 'session-title-llm',
+      ops: [{ op: 'unset', path: ['provider'] }, { op: 'unset', path: ['model'] }],
+      expectedRevision: 7,
+    })
+    expect(fixture.injected.hooks.sessionTitleCard.getSnapshot()).toMatchObject({ dirty: false, failed: false })
+
+    // The Host now holds no pair; choosing a fixed model and then following the session again writes nothing.
+    fixture.host.publish({ value: {}, user: {} })
+    fixture.injected.edit('model', JSON.stringify(['deepseek-official', 'deepseek-v4-pro']))
+    fixture.injected.edit('model', '')
+    fixture.mutate.mockClear()
+    expect(fixture.injected.hooks.sessionTitleCard.getSnapshot().dirty).toBe(false)
+    await fixture.controller.save()
+    expect(fixture.mutate).not.toHaveBeenCalled()
+  })
+
+  it('keeps the draft and reports the failure when the Host refuses the write', async () => {
+    const fixture = titleController()
+    fixture.injected.edit('model', FIXED)
+
+    await fixture.controller.save()
+
+    expect(fixture.face.acceptView).not.toHaveBeenCalled()
+    expect(fixture.injected.hooks.sessionTitleCard.getSnapshot()).toMatchObject({ dirty: true, failed: true, saving: false })
+    expect(fixture.injected.hooks.sessionTitleCard.getSnapshot().model.text).toBe(FIXED)
+  })
+
+  it('treats a transport failure of the write the same as a refusal', async () => {
+    const fixture = titleController()
+    fixture.mutate.mockRejectedValueOnce(new Error('offline'))
+    fixture.injected.edit('model', FIXED)
+
+    await fixture.controller.save()
+
+    expect(fixture.face.acceptView).not.toHaveBeenCalled()
+    expect(fixture.injected.hooks.sessionTitleCard.getSnapshot().failed).toBe(true)
+  })
+
+  it('reports a write whose principal changed in flight as not landed, without folding the stale view', async () => {
+    const fixture = titleController()
+    fixture.face.acceptResponse.mockReturnValueOnce(false)
+    fixture.injected.edit('model', FIXED)
+
+    await fixture.controller.save()
+
+    expect(fixture.face.acceptView).not.toHaveBeenCalled()
+    expect(fixture.injected.hooks.sessionTitleCard.getSnapshot()).toMatchObject({ dirty: true, failed: true })
+  })
+
+  it('names the provider a fixed model from another provider would send the first user message to', async () => {
+    const fixture = titleController({
+      defaultProfile: 'focused',
+      profiles: { focused: { defaultTarget: { kind: 'route', route: 'main' } } },
+      routes: { main: { targets: [{ provider: 'deepseek-official', model: 'deepseek-v4-flash' }] } },
+    })
+    await vi.waitFor(() => { expect(fixture.injected.hooks.sessionTitleCard.getSnapshot().groups).toHaveLength(2) })
+    expect(fixture.injected.hooks.sessionTitleCard.getSnapshot().crossProvider).toBeUndefined()
+
+    // The same provider as the session model: no notice.
+    fixture.injected.edit('model', JSON.stringify(['deepseek-official', 'deepseek-v4-pro']))
+    expect(fixture.injected.hooks.sessionTitleCard.getSnapshot().crossProvider).toBeUndefined()
+
+    fixture.injected.edit('model', FIXED)
+    expect(fixture.injected.hooks.sessionTitleCard.getSnapshot().crossProvider).toBe('Other AI')
+  })
+
+  it('reads the session provider from a concrete default target and stays silent when the policy names none', async () => {
+    const concrete = titleController({
+      defaultProfile: 'focused',
+      profiles: { focused: { defaultTarget: { kind: 'model', selection: { provider: 'other', model: 'other-one' } } } },
+      routes: {},
+    })
+    await vi.waitFor(() => { expect(concrete.injected.hooks.sessionTitleCard.getSnapshot().groups).toHaveLength(2) })
+    concrete.injected.edit('model', JSON.stringify(['deepseek-official', 'deepseek-v4-pro']))
+    expect(concrete.injected.hooks.sessionTitleCard.getSnapshot().crossProvider).toBe('DeepSeek')
+
+    const unrestricted = titleController(UNRESTRICTED)
+    unrestricted.injected.edit('model', FIXED)
+    expect(unrestricted.injected.hooks.sessionTitleCard.getSnapshot().crossProvider).toBeUndefined()
+    // A route the document does not define names no provider either.
+    const dangling = titleController({
+      defaultProfile: 'focused',
+      profiles: { focused: { defaultTarget: { kind: 'route', route: 'gone' } } },
+      routes: {},
+    })
+    dangling.injected.edit('model', FIXED)
+    expect(dangling.injected.hooks.sessionTitleCard.getSnapshot().crossProvider).toBeUndefined()
+  })
+
+  it('names an unlisted provider by its id', () => {
+    const fixture = titleController({
+      defaultProfile: 'focused',
+      profiles: { focused: { defaultTarget: { kind: 'model', selection: { provider: 'deepseek-official', model: 'deepseek-v4-flash' } } } },
+      routes: {},
+    })
+    fixture.host.publish({ value: { provider: 'gone-provider', model: 'gone-model' } })
+
+    expect(fixture.injected.hooks.sessionTitleCard.getSnapshot().crossProvider).toBe('gone-provider')
+  })
+
+  it('keeps the last good listing when a re-read is refused or fails', async () => {
+    const fixture = titleController()
+    await vi.waitFor(() => { expect(fixture.models).toHaveBeenCalledOnce() })
+    const before = fixture.injected.hooks.sessionTitleCard.getSnapshot().groups
+
+    fixture.models.mockResolvedValueOnce({ rpcId: 'm', result: { ok: false, error: { code: 'denied', message: 'denied' } } } as never)
+    fixture.controller.catalogChanged()
+    await vi.waitFor(() => { expect(fixture.models).toHaveBeenCalledTimes(2) })
+    expect(fixture.injected.hooks.sessionTitleCard.getSnapshot()).toMatchObject({ catalogFailed: false, groups: before })
+
+    fixture.models.mockRejectedValueOnce(new Error('offline'))
+    fixture.controller.catalogChanged()
+    await vi.waitFor(() => { expect(fixture.models).toHaveBeenCalledTimes(3) })
+    expect(fixture.injected.hooks.sessionTitleCard.getSnapshot()).toMatchObject({ catalogFailed: false, groups: before })
+  })
+
+  it('sends no revision fence before the Host has described the namespace, and refuses a draft that names no model', async () => {
+    const fixture = titleController()
+    fixture.host.publish({ revision: undefined })
+    fixture.injected.edit('model', FIXED)
+    await fixture.controller.save()
+    expect(fixture.mutate.mock.calls[0]?.[0]).not.toHaveProperty('expectedRevision')
+
+    fixture.injected.edit('model', 'not-a-model')
+    await fixture.controller.save()
+    expect(fixture.mutate).toHaveBeenCalledOnce()
+    expect(fixture.injected.hooks.sessionTitleCard.getSnapshot()).toMatchObject({ dirty: true, failed: true })
+  })
+
+  it('treats a half pair in a settings layer as no selection', () => {
+    const fixture = titleController()
+    fixture.host.publish({ value: { provider: 'other' }, user: { model: 'other-one' } })
+
+    expect(fixture.injected.hooks.sessionTitleCard.getSnapshot().model).toEqual({ text: '', overridden: false, invalid: false })
+  })
+
+  it('decodes only a JSON pair of two strings', () => {
+    expect(decodeSelection('')).toBeUndefined()
+    expect(decodeSelection('not json')).toBeUndefined()
+    expect(decodeSelection('{"provider":"p"}')).toBeUndefined()
+    expect(decodeSelection('["p",1]')).toBeUndefined()
+    expect(decodeSelection(encodeSelection('p', 'm'))).toEqual({ provider: 'p', model: 'm' })
+  })
+
+  it('offers no fixed model and says so when the very first catalog read is refused', async () => {
+    const fixture = titleController(UNRESTRICTED, () => Promise.resolve({
+      rpcId: 'm',
+      result: { ok: false, error: { code: 'cancelled', message: 'denied', details: {} } },
+    } as unknown as ModelsAnswer))
+
+    await vi.waitFor(() => { expect(fixture.models).toHaveBeenCalledOnce() })
+    expect(fixture.injected.hooks.sessionTitleCard.getSnapshot()).toMatchObject({ catalogFailed: true, groups: [] })
   })
 })

@@ -13,6 +13,7 @@
     { "path": "../../llm/llm" },
     { "path": "../../core/model-policy" },
     { "path": "../../util/timeout" },
-    { "path": "../session-title" }
+    { "path": "../session-title" },
+    { "path": "../../settings/settings" }
   ]
 }

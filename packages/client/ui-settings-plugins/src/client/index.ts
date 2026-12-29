@@ -34,6 +34,8 @@ import type { ConfigurablePluginsTabInjected } from './ConfigurablePluginsTab.ts
 import { PluginsNavIcon } from './NavIcon.tsx'
 import { PluginsSettingsSection } from './PluginsSettingsSection.tsx'
 import type { PluginsSettingsSectionInjected, PluginsSettingsTabEntry } from './PluginsSettingsSection.tsx'
+import { SessionTitleCard } from './SessionTitleCard.tsx'
+import { MODEL_POLICY_NS, SESSION_TITLE_NS, SessionTitleCardController } from './session-title-card-controller.ts'
 import { WebFetchCard } from './WebFetchCard.tsx'
 import { WebSearchCard } from './WebSearchCard.tsx'
 import { AGENT_LOOP_NS, AgentLoopCardController } from './agent-loop-card-controller.ts'
@@ -57,6 +59,7 @@ export type {
 export type { AgentLoopCardFace, AgentLoopCardState } from './agent-loop-card-controller.ts'
 export type { BashCardFace, BashCardState } from './bash-card-controller.ts'
 export type { CompactionCardFace, CompactionCardState } from './compaction-card-controller.ts'
+export type { SessionTitleCardFace, SessionTitleCardState } from './session-title-card-controller.ts'
 export type { WebSearchCardFace, WebSearchCardState } from './web-search-card-controller.ts'
 
 /** Dictionary namespace owned by this plugin. */
@@ -77,6 +80,12 @@ export function apply(ctx: ClientContext): void {
   const bash = new BashCardController(ctx.settingsScope.bind({ namespace: SHELL_NS }))
   const agentLoop = new AgentLoopCardController(ctx.settingsScope.bind({ namespace: AGENT_LOOP_NS }))
   const compaction = new CompactionCardController(ctx.settingsScope.bind({ namespace: COMPACTION_NS }))
+  const sessionTitle = new SessionTitleCardController({
+    scope: ctx.settingsScope.bind({ namespace: SESSION_TITLE_NS }),
+    policy: ctx.settingsScope.bind({ namespace: MODEL_POLICY_NS }),
+    api,
+    describe: ctx.settingsScope.describe(),
+  })
   const webSearch = new WebSearchCardController({
     selector: ctx.settingsScope.bind({ namespace: WEB_NS }),
     deepseek: ctx.settingsScope.bind({ namespace: WEB_SEARCH_DEEPSEEK_NS }),
@@ -108,6 +117,18 @@ export function apply(ctx: ClientContext): void {
     () => ctx.remote.$on('credentials/updated', (ref) => { webSearch.refreshCredential(ref) }),
     'ui-settings-plugins: credential invalidations',
   )
+
+  // The model catalog moves with adapter topology and with edits to a
+  // configurable provider's model list; both reach the browser as forwarded events.
+  ctx.effect(() => {
+    const disposers = [
+      ctx.remote.$on('llm/adapters-updated', () => { sessionTitle.catalogChanged() }),
+      ctx.remote.$on('settings/document-updated', () => { sessionTitle.catalogChanged() }),
+    ]
+    return () => {
+      for (const dispose of disposers) dispose()
+    }
+  }, 'ui-settings-plugins: model catalog changes')
 
   let tabsVersion = -1
   let tabsRevision = -1
@@ -211,5 +232,12 @@ export function apply(ctx: ClientContext): void {
       locale: NS,
       inject: () => webSearch.inject(),
     }, WebFetchCard)
+    yield ctx.slots.register({
+      name: 'settings.plugin.item',
+      id: 'session-title',
+      order: 50,
+      locale: NS,
+      inject: () => sessionTitle.inject(),
+    }, SessionTitleCard)
   })
 }

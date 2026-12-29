@@ -36,9 +36,12 @@ async function bench() {
   const listProviders = vi.fn((): Promise<ListAnswer> => Promise.resolve({ ok: true as const, value: [] as readonly unknown[] }))
   ;(remote as unknown as { web: { listProviders: typeof listProviders } }).web = { listProviders }
   const describeSettings = vi.fn(() => Promise.resolve({ rpcId: 's', result: { ok: false, error: {} } }))
+  const models = vi.fn((): Promise<{ rpcId: 'm'; result: { ok: true; value: { groups: readonly unknown[]; failures: readonly unknown[] } } }> =>
+    Promise.resolve({ rpcId: 'm', result: { ok: true, value: { groups: [], failures: [] } } }))
   const api = {
     settings: { describe: describeSettings },
     credentials: { describe: describeCredentials },
+    llm: { models },
   }
   const connection = {
     isLoopback: true,
@@ -47,7 +50,7 @@ async function bench() {
   ctx.provide('connection', connection)
   const mirror = new SettingsDescribeMirror(api as never, TEST_AUTHENTICATION)
   await ctx.plugin({ apply(plugin: Context) { new SettingsScopeBinder(plugin, mirror) } }).await()
-  return { ctx, slots: ctx.get('slots') as SlotRegistry, describeCredentials, describeSettings, listProviders }
+  return { ctx, slots: ctx.get('slots') as SlotRegistry, describeCredentials, describeSettings, listProviders, models }
 }
 
 function declareRoot(slots: SlotRegistry): () => void {
@@ -99,7 +102,7 @@ describe('ui-settings-plugins apply', () => {
     await ctx.plugin({ inject: [...inject], apply }).await()
 
     expect(slots.entries('settings.plugin.item').map(entry => entry.options.id))
-      .toEqual(['bash', 'agent-loop', 'compaction', 'web-search', 'web-fetch'])
+      .toEqual(['bash', 'agent-loop', 'compaction', 'web-search', 'web-fetch', 'session-title'])
   })
 
   it('binds all scopes through one shared settings description while the search and fetch cards share one staged form', async () => {
@@ -140,7 +143,7 @@ describe('ui-settings-plugins apply', () => {
     unsubscribe()
 
     const tab = slots.entries('settings.plugins.tab')[0]!
-    expect((tab.inject as unknown as () => ConfigurablePluginsTabInjected)()).toEqual({ cardCount: 5 })
+    expect((tab.inject as unknown as () => ConfigurablePluginsTabInjected)()).toEqual({ cardCount: 6 })
     for (const entry of slots.entries('settings.plugin.item')) {
       const face = (entry as { inject?: () => unknown }).inject?.() as { hooks: Record<string, unknown> }
       // Each card injects exactly one snapshot store plus its own actions.
@@ -206,7 +209,7 @@ describe('ui-settings-plugins apply', () => {
     declareRoot(slots)
     const fiber = ctx.plugin({ inject: [...inject], apply })
     await fiber.await()
-    expect(slots.entries('settings.plugin.item')).toHaveLength(5)
+    expect(slots.entries('settings.plugin.item')).toHaveLength(6)
 
     await fiber.dispose()
 
@@ -225,5 +228,16 @@ describe('ui-settings-plugins apply', () => {
     const remote = fixture.ctx.get('remote') as { $dispatch(event: string, args: readonly unknown[]): void }
     remote.$dispatch('web/providers-changed', [])
     await vi.waitFor(() => { expect(fixture.listProviders).toHaveBeenCalledTimes(2) })
+  })
+  it('reads the model catalog at mount and re-reads it on topology and settings changes', async () => {
+    const fixture = await bench()
+    declareRoot(fixture.slots)
+    await fixture.ctx.plugin({ inject: [...inject], apply }).await()
+    expect(fixture.models).toHaveBeenCalledTimes(1)
+
+    const remote = fixture.ctx.get('remote') as { $dispatch(event: string, args: readonly unknown[]): void }
+    remote.$dispatch('llm/adapters-updated', [])
+    remote.$dispatch('settings/document-updated', [])
+    await vi.waitFor(() => { expect(fixture.models).toHaveBeenCalledTimes(3) })
   })
 })

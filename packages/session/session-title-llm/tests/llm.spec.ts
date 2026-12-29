@@ -248,6 +248,99 @@ describe('generateSessionTitleWithLlm', () => {
     })
   })
 
+  it('targets the paired fixed model ahead of the session policy target, without resolving that target', async () => {
+    const { ctx, adapter } = await withScript(SCRIPT)
+    ctx.llm.registerAdapter(['fixed-route'], adapter)
+    const providerRequest = request(ctx)
+    providerRequest.session.append('model/target', {
+      kind: 'model',
+      selection: { provider: 'logical-provider', model: 'logical-model' },
+    })
+    const profile = { id: 'unrestricted', unrestricted: true }
+    const policy = {
+      targetOf: vi.fn(() => undefined),
+      concreteTarget: vi.fn(() => undefined),
+      profileOf: vi.fn(() => profile),
+      allowsConcrete: vi.fn(() => true),
+    }
+    ctx.provide('modelPolicy', policy as never)
+    const config = resolveSessionTitleLlmConfig({ ...CONFIG, provider: 'fixed-route', model: 'fixed-model' })
+
+    const result = await generateSessionTitleWithLlm(
+      ctx,
+      config,
+      providerRequest,
+      providerRequest.messages,
+      TITLE_PROVIDER,
+    )
+
+    // The fixed model is checked against the session profile and never resolves the session target.
+    expect(policy.allowsConcrete).toHaveBeenCalledWith(profile, { provider: 'fixed-route', model: 'fixed-model' })
+    expect(policy.targetOf).not.toHaveBeenCalled()
+    expect(policy.concreteTarget).not.toHaveBeenCalled()
+    expect(adapter.requests).toHaveLength(1)
+    expect(adapter.requests[0]).toMatchObject({ provider: 'fixed-route', model: 'fixed-model' })
+    expect(result.model).toEqual({ provider: 'fixed-route', model: 'fixed-model' })
+    expect(providerRequest.session.events.findLast(event => event.type === 'session/title-llm-request')?.data.route)
+      .toEqual({ provider: 'fixed-route', model: 'fixed-model' })
+  })
+
+  it('refuses a fixed model outside the session profile before dispatch and tries no other model', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(ModelPolicy)
+    const adapter = new RecordingAdapter(SCRIPT)
+    ctx.llm.registerAdapter(['fixed-route', 'session-route'], adapter)
+    const providerRequest = request(ctx)
+    providerRequest.session.append('model/profile', {
+      ...ctx.modelPolicy.snapshotFor('unrestricted'),
+      id: 'focused',
+      unrestricted: false,
+      models: [{ provider: 'session-route', model: 'session-model' }],
+    })
+    providerRequest.session.append('model/target', {
+      kind: 'model',
+      selection: { provider: 'session-route', model: 'session-model' },
+    })
+    const config = resolveSessionTitleLlmConfig({ ...CONFIG, provider: 'fixed-route', model: 'fixed-model' })
+
+    await expect(generateSessionTitleWithLlm(
+      ctx,
+      config,
+      providerRequest,
+      providerRequest.messages,
+      TITLE_PROVIDER,
+    )).rejects.toThrow(/fixed title model "fixed-route\/fixed-model".*not allowed/)
+    expect(adapter.requests).toEqual([])
+    expect(providerRequest.session.events.some(event => event.type === 'session/title-llm-request')).toBe(false)
+  })
+
+  it('dispatches a fixed model the session profile allows', async () => {
+    const { ctx, adapter } = await withScript(SCRIPT)
+    await ctx.plugin(ModelPolicy)
+    ctx.llm.registerAdapter(['fixed-route'], adapter)
+    const providerRequest = request(ctx)
+    const unrestricted = ctx.modelPolicy.snapshotFor('unrestricted')
+    providerRequest.session.append('model/profile', {
+      ...unrestricted,
+      unrestricted: false,
+      models: [{ provider: 'fixed-route', model: 'fixed-model' }],
+    })
+    const config = resolveSessionTitleLlmConfig({ ...CONFIG, provider: 'fixed-route', model: 'fixed-model' })
+
+    const result = await generateSessionTitleWithLlm(
+      ctx,
+      config,
+      providerRequest,
+      providerRequest.messages,
+      TITLE_PROVIDER,
+    )
+
+    expect(adapter.requests[0]).toMatchObject({ provider: 'fixed-route', model: 'fixed-model' })
+    expect(result.model).toEqual({ provider: 'fixed-route', model: 'fixed-model' })
+  })
+
   it('routes the title request through the model policy concrete target for a logical session target', async () => {
     const { ctx, adapter } = await withScript(SCRIPT)
     ctx.llm.registerAdapter(['policy-route'], adapter)

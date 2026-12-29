@@ -16,6 +16,8 @@ import { BashCard } from '../src/client/BashCard.tsx'
 import type { BashCardProps } from '../src/client/BashCard.tsx'
 import { CompactionCard } from '../src/client/CompactionCard.tsx'
 import type { CompactionCardProps } from '../src/client/CompactionCard.tsx'
+import { SessionTitleCard } from '../src/client/SessionTitleCard.tsx'
+import type { SessionTitleCardProps } from '../src/client/SessionTitleCard.tsx'
 import { ConfigurablePluginsTab } from '../src/client/ConfigurablePluginsTab.tsx'
 import type { ConfigurablePluginsTabProps } from '../src/client/ConfigurablePluginsTab.tsx'
 import { PluginsSettingsSection } from '../src/client/PluginsSettingsSection.tsx'
@@ -27,6 +29,7 @@ import type { AgentLoopCardState } from '../src/client/agent-loop-card-controlle
 import type { BashCardState } from '../src/client/bash-card-controller.ts'
 import type { CardFieldState, CardShell } from '../src/client/card-form.ts'
 import type { CompactionCardState } from '../src/client/compaction-card-controller.ts'
+import type { SessionTitleCardState } from '../src/client/session-title-card-controller.ts'
 import type { WebSearchCardState } from '../src/client/web-search-card-controller.ts'
 import { en } from '../src/client/locales.ts'
 
@@ -381,6 +384,90 @@ describe('CompactionCard', () => {
       useCompactionCard: bindSnapshotSelector(store),
     } as unknown as CompactionCardProps
     const { container } = render(<CompactionCard {...props} />)
+    expect(container.textContent).toBe('')
+  })
+})
+
+const FIXED = JSON.stringify(['deepseek-official', 'deepseek-v4-pro'])
+const OTHER = JSON.stringify(['other', 'other-one'])
+const titleGroups = [
+  { id: 'deepseek-official', label: 'DeepSeek', options: [{ value: FIXED, label: 'V4 Pro' }] },
+  { id: 'other', label: 'Other AI', options: [{ value: OTHER, label: 'One' }] },
+]
+
+function renderSessionTitle(state: Partial<SessionTitleCardState> = {}) {
+  const store = createSnapshotStore<SessionTitleCardState>({
+    ...settled,
+    model: field(''),
+    groups: titleGroups,
+    crossProvider: undefined,
+    catalogFailed: false,
+    ...state,
+  })
+  const actions = cardActions()
+  const props = { ...actions, t, useSessionTitleCard: bindSnapshotSelector(store) } as unknown as SessionTitleCardProps
+  const view = render(<SessionTitleCard {...props} />)
+  fireEvent.click(screen.getByText(en.sessionTitleTitle))
+  return { ...view, actions }
+}
+
+describe('SessionTitleCard', () => {
+  it('offers following the session model first and groups the catalog by provider', () => {
+    const { container } = renderSessionTitle()
+
+    const select = screen.getByLabelText(en.sessionTitleModel)
+    const groups = select.querySelectorAll('optgroup')
+    expect(Array.from(groups, group => group.label)).toEqual(['DeepSeek', 'Other AI'])
+    expect(Array.from(select.querySelectorAll('option'), option => option.textContent)).toEqual([
+      en.sessionTitleFollow, 'V4 Pro', 'One',
+    ])
+    expect(select).toHaveProperty('value', '')
+    expect(container.textContent).toContain(en.sessionTitleModelHint)
+    expect(screen.queryByText(en.sessionTitleCrossProvider)).toBeNull()
+  })
+
+  it('keeps a stored model the catalog no longer lists visible', () => {
+    const gone = JSON.stringify(['gone', 'gone-model'])
+    renderSessionTitle({ model: field(gone, { overridden: true }) })
+
+    const select = screen.getByLabelText(en.sessionTitleModel)
+    expect(select).toHaveProperty('value', gone)
+    const unlisted = select.querySelector(`option[value=${JSON.stringify(gone)}]`)
+    expect(unlisted?.textContent).toBe(en.sessionTitleUnlisted)
+  })
+
+  it('names the other provider the first user message will be sent to', () => {
+    renderSessionTitle({ model: field(OTHER, { overridden: true }), crossProvider: 'Other AI' })
+
+    expect(screen.getByRole('status').textContent).toBe(en.sessionTitleCrossProvider)
+  })
+
+  it('routes selection, reset, and save through the staged form actions', () => {
+    const { actions } = renderSessionTitle({ model: field(FIXED, { overridden: true }), dirty: true })
+
+    fireEvent.change(screen.getByLabelText(en.sessionTitleModel), { target: { value: OTHER } })
+    fireEvent.click(screen.getByRole('button', { name: en.reset }))
+    fireEvent.click(screen.getByRole('button', { name: en.save }))
+
+    expect(actions.edit).toHaveBeenCalledWith('model', OTHER)
+    expect(actions.resetField).toHaveBeenCalledWith('model')
+    expect(actions.save).toHaveBeenCalledOnce()
+  })
+
+  it('says when no model list could be read and offers only the current setting', () => {
+    renderSessionTitle({ catalogFailed: true, groups: [] })
+
+    expect(screen.getByText(en.sessionTitleCatalogFailed)).toBeTruthy()
+    expect(screen.getAllByRole('option')).toHaveLength(1)
+  })
+
+  it('renders nothing while the namespace is unavailable', () => {
+    const { container } = render(<SessionTitleCard {...{
+      ...cardActions(), t,
+      useSessionTitleCard: bindSnapshotSelector(createSnapshotStore<SessionTitleCardState>({
+        ...settled, available: false, model: field(''), groups: [], crossProvider: undefined, catalogFailed: false,
+      })),
+    } as unknown as SessionTitleCardProps} />)
     expect(container.textContent).toBe('')
   })
 })
