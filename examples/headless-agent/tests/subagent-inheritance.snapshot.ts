@@ -85,7 +85,9 @@ describe('parent-only override inheritance snapshot', () => {
         const logs = await Promise.all(files.map(async file => readFile(join(sessionsDir, file), 'utf8')))
         const headerOf = (content: string): Record<string, unknown> =>
           JSON.parse(content.split('\n')[0] ?? '{}') as Record<string, unknown>
-        const parent = logs.find(content => content.includes('"subagent-inheritance-parent"'))
+        // The child log carries the parent's id as `parentSession`, so the
+        // parent is the log that names the marker without a parent of its own.
+        const parent = logs.find(content => content.includes('"subagent-inheritance-parent"') && typeof headerOf(content).parentSession !== 'string')
         const child = logs.find(content => typeof headerOf(content).parentSession === 'string')
         if (parent === undefined || child === undefined) throw new Error('missing persisted parent or child log')
 

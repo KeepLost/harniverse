@@ -222,6 +222,12 @@ export interface LaunchOptions {
    */
   replayFixture?: string
   /**
+   * Keep the model-backed session title plugin mounted. Only for scenarios
+   * that send no message: its fire-and-forget title call would otherwise race
+   * the loop for the session's replay cursor.
+   */
+  sessionTitleLlm?: boolean
+  /**
    * Recorded child logs assigned in child creation order. Each child owns its
    * own positional replay cursor across initial and continuation turns.
    */
@@ -442,7 +448,7 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
     // user home (pinned to the same workspace above), keeping the composition
     // untouched.
     { id: 'agent-instructions', disabled: true },
-    { id: 'session-title-llm', disabled: true },
+    ...options.sessionTitleLlm === true ? [] : [{ id: 'session-title-llm', disabled: true }],
     // Use an ephemeral port unless a scenario pins one, while preserving the
     // shipped compression policy; a patch replaces the row's complete config.
     {
