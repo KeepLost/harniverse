@@ -739,6 +739,7 @@
     "expired-code",
     "usage-unavailable",
     "usage-request-rejected",
+    "session-search-rejected",
     "job-output-unavailable",
     "artifact-unavailable"
   ]

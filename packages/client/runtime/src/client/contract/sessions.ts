@@ -88,13 +88,16 @@ export interface ISessions {
    * @param query - non-blank search text.
    * @param signal - cancellation for a superseded search.
    * @param scope - event selection; defaults to current messages.
-   * @returns bounded results, or a business/transport error.
+   * @param cursor - continuation returned as `nextCursor` by the previous page.
+   * @returns bounded results plus the next-page cursor when more remain, or a
+   *   business/transport error.
    */
   search(
     query: string,
     signal: AbortSignal,
     scope?: SessionSearchScope,
-  ): Promise<RpcResult<{ items: SessionSearchResultItem[]; hasMore: boolean }>>
+    cursor?: string,
+  ): Promise<RpcResult<{ items: SessionSearchResultItem[]; hasMore: boolean; nextCursor?: string }>>
   /**
    * Fork a session from a completed-turn prefix of the source; on resolution
    * the child is in the list store and `open()` can target it.

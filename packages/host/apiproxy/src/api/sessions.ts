@@ -363,13 +363,20 @@ export interface SessionsApi {
   /**
    * Searches current messages (default), logged calls, current results or their union.
    * `archive: 'active'` excludes archived and blank rows from the list-visible set.
-   * Results contain at most 20 sessions and carry
-   * no continuation cursor; `hasMore` asks the client to refine the query.
+   * Each response carries at most 20 sessions. A page with `hasMore` also carries
+   * `nextCursor`; sending it back with an otherwise identical request returns the
+   * next batch of the same ranked stream. The cursor is opaque Host state bound
+   * to the request and the index generation that minted it.
    */
   search(
-    request: RpcRequest<{ query: string; scope?: keyof typeof SESSION_SEARCH_TYPES; archive?: 'active' }>,
+    request: RpcRequest<{
+      query: string
+      scope?: keyof typeof SESSION_SEARCH_TYPES
+      archive?: 'active'
+      cursor?: string
+    }>,
     signal: AbortSignal,
-  ): Promise<RpcResponse<{ items: SessionSearchItem[]; hasMore: boolean }>>
+  ): Promise<RpcResponse<{ items: SessionSearchItem[]; hasMore: boolean; nextCursor?: string }>>
 
   /**
    * Creates a real session and its idle agent. At most one of `workspaceId` /

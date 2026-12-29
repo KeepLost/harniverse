@@ -32,6 +32,7 @@ import type {
 import { createWorkspaceViewStore, createWorkspaceWorkbenchStore } from './stores.ts'
 import { accountingWorkspace } from './workbench-account.ts'
 import { documentPath } from './document-path.ts'
+import { SearchRefused } from './tree.ts'
 import { isAbsolutePath } from './workbench-tab.ts'
 import { WorkspaceBrowser } from './WorkspaceBrowser.tsx'
 import { WorkspacePicker } from './WorkspacePicker.tsx'
@@ -241,12 +242,14 @@ function* machineSurfaces(
     if (connection.target.getSnapshot() !== target) throw new Error('workspace view belongs to a retired machine')
   }
 
-  const searchSessions: WorkspaceBrowserInjected['searchSessions'] = async (query, signal, scope) => {
+  const searchSessions: WorkspaceBrowserInjected['searchSessions'] = async (query, signal, scope, cursor) => {
     current()
-    const result = await ctx.sessions.search(query, signal, scope)
+    const result = await ctx.sessions.search(query, signal, scope, cursor)
     current()
-    if (!result.ok) throw new Error(result.error.message)
-    return result.value
+    if (result.ok) return result.value
+    // A refused continuation cannot be retried: the browser restarts the search.
+    if (result.error.code === 'session-search-rejected') throw new SearchRefused(result.error.message)
+    throw new Error(result.error.message)
   }
 
   // Stable per-surface occupancy sources (the renderer's hook cache keys by

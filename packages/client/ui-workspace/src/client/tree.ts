@@ -77,11 +77,19 @@ export interface SearchResultNode {
   match?: SessionSearchResultItem
 }
 
-/** Bounded merged search projection plus the refine-query hint bit. */
+/** Bounded merged search projection plus the bit that more results exist beyond the bound. */
 export interface SearchResultSet {
   items: readonly SearchResultNode[]
   hasMore: boolean
 }
+
+/**
+ * A `session.search` call the Host refused by error code (`session-search-rejected`):
+ * the continuation the browser sent no longer matches the index, so the next
+ * request restarts from the first batch. Index and transport failures reject
+ * with their own errors and the same batch can be requested again.
+ */
+export class SearchRefused extends Error {}
 
 /** Viewing state consumed by the derivation. */
 export interface TreeView {
@@ -347,17 +355,17 @@ export interface RelativeTime {
 }
 
 /**
- * Combine local title, Workspace and ID matches with ranked Host hits.
- * Up to five local rows lead, followed by content and any remaining local
- * matches. Tool scopes retain only Host hits.
+ * Combine local title, Workspace and ID matches with the ranked Host hits
+ * loaded so far. Up to five local rows lead, followed by content and any
+ * remaining local matches. Tool scopes retain only Host hits.
  * @param list - session metadata authority.
  * @param workspaces - Workspace membership and display labels.
  * @param query - caller text; surrounding whitespace is ignored.
  * @param archivedSessionIds - registry-global archive set (members never match).
- * @param content - ranked Host content-search page and selected scope.
- * @param limit - protocol-owned maximum merged row count.
+ * @param content - ranked Host content-search batches loaded so far and the selected scope.
+ * @param limit - merged row bound; local matches and Host hits past it are dropped.
  * @param unread - unread rows of the reading ledger; absent while no session-reading plugin is composed.
- * @returns bounded deduplicated flat rows and a refine-query hint bit.
+ * @returns bounded deduplicated flat rows and a bit that more results exist beyond the bound.
  */
 export function deriveSearchResults(
   list: SessionListState,

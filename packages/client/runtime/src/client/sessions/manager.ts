@@ -517,15 +517,18 @@ export class SessionManager {
    * @param query - non-blank search text.
    * @param signal - cancellation for superseded UI queries.
    * @param scope - event selection; defaults to current messages.
+   * @param cursor - continuation returned as `nextCursor` by the previous page.
    * @returns the Host result or a folded transport error.
    */
   async search(
     query: string,
     signal: AbortSignal,
     scope: SessionSearchScope = 'messages',
-  ): Promise<RpcResult<{ items: SessionSearchResultItem[]; hasMore: boolean }>> {
+    cursor?: string,
+  ): Promise<RpcResult<{ items: SessionSearchResultItem[]; hasMore: boolean; nextCursor?: string }>> {
     try {
-      return (await this.api.sessions.search({ query, scope, archive: 'active' }, signal)).result
+      const payload = cursor === undefined ? { query, scope, archive: 'active' as const } : { query, scope, archive: 'active' as const, cursor }
+      return (await this.api.sessions.search(payload, signal)).result
     } catch (error: unknown) {
       return transportError(error)
     }

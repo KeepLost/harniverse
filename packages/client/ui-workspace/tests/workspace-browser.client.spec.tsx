@@ -11,7 +11,7 @@ import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts
 import type { SessionReadingState } from '@deepseek-ai/dsh-client-session-reading/client'
 import type { WorkspaceBrowserProps } from '../src/client/contract/slots.ts'
 import { createWorkspaceViewStore, FLAT_SESSION_ORDER_KEY } from '../src/client/stores.ts'
-import { UNGROUPED_KEY } from '../src/client/tree.ts'
+import { UNGROUPED_KEY, SearchRefused } from '../src/client/tree.ts'
 import { WorkspaceBrowser } from '../src/client/WorkspaceBrowser.tsx'
 import { zh } from '../src/client/locales.ts'
 
@@ -923,13 +923,14 @@ describe('WorkspaceBrowser', () => {
     }
   })
 
-  it('adds Host content hits with context, shows the result bound, and opens without clearing the query', async () => {
+  it('adds Host content hits with context, offers the next batch, and opens without clearing the query', async () => {
     vi.useFakeTimers()
     try {
       const open = vi.fn()
       const searchSessions = vi.fn(async () => ({
         items: [{ ...message, sessionId: sid('body-hit'), snippet: '…the waterfall token appears here…' }],
         hasMore: true,
+        nextCursor: 'next-batch',
       }))
       mount({
         useSessions: hook(sessionState([
@@ -954,7 +955,7 @@ describe('WorkspaceBrowser', () => {
       expect(screen.getByRole('treeitem').textContent).toContain('…the waterfall token appears here…')
       expect(screen.getByText('waterfall').tagName).toBe('MARK')
       expect(screen.getByText('token').tagName).toBe('MARK')
-      expect(screen.getByText('仅显示前 20 条结果，请缩小搜索范围。')).toBeTruthy()
+      expect(screen.getByRole('button', { name: '加载更多' })).toBeTruthy()
       fireEvent.click(screen.getByRole('treeitem'))
       expect(open).toHaveBeenCalledWith(sid('body-hit'))
       expect(input.value).toBe('waterfall token')
@@ -1670,5 +1671,161 @@ describe('WorkspaceBrowser reading seam', () => {
     } finally {
       error.mockRestore()
     }
+  })
+})
+
+describe('sidebar search batches', () => {
+  const BATCH = 20
+  const rows = (): HTMLElement[] => screen.getAllByRole('treeitem')
+  const page = (from: number, count: number, cursor?: string) => ({
+    items: Array.from({ length: count }, (_, index) => ({ ...message, sessionId: sid(`hit-${from + index}`), snippet: `excerpt ${from + index}` })),
+    hasMore: cursor !== undefined,
+    ...cursor === undefined ? {} : { nextCursor: cursor },
+  })
+  function hits(total: number) {
+    const searchSessions = vi.fn(async (_query: string, _signal: AbortSignal, _scope: string, cursor?: string) => {
+      const from = cursor === undefined ? 0 : Number.parseInt(cursor.slice(1), 10)
+      const remaining = total - from
+      return remaining <= BATCH
+        ? page(from, remaining)
+        : page(from, BATCH, `c${from + BATCH}`)
+    })
+    return { searchSessions, cursors: (): Array<string | undefined> => searchSessions.mock.calls.map(call => call[3]) }
+  }
+  function mountHits(total: number, limit = BATCH) {
+    const world = hits(total)
+    const summaries = Array.from({ length: total }, (_, index) => summary(`hit-${index}`, index))
+    mount({
+      useSessions: hook(sessionState(summaries)),
+      searchSessions: world.searchSessions,
+      searchResultLimit: limit,
+    })
+    fireEvent.change(screen.getByPlaceholderText('搜索会话…'), { target: { value: 'needle' } })
+    return world
+  }
+  const settle = async (): Promise<void> => { await act(async () => { await vi.advanceTimersByTimeAsync(250) }) }
+  const click = async (name: string): Promise<void> => { await act(async () => { fireEvent.click(screen.getByRole('button', { name })) }) }
+
+  afterEach(() => { vi.useRealTimers() })
+
+  it('loads the next batch only on request and appends it without re-searching', async () => {
+    vi.useFakeTimers()
+    const world = mountHits(45)
+    await settle()
+
+    expect(rows()).toHaveLength(20)
+    expect(screen.queryByText('仅显示前 20 条结果，请缩小搜索范围。')).toBeNull()
+    expect(screen.getByRole('button', { name: '加载更多' })).toBeTruthy()
+    expect(world.cursors()).toEqual([undefined])
+
+    await click('加载更多')
+    expect(rows()).toHaveLength(40)
+    expect(screen.getByRole('button', { name: '加载更多' })).toBeTruthy()
+    await click('加载更多')
+    expect(rows()).toHaveLength(45)
+    expect(screen.queryByRole('button', { name: '加载更多' })).toBeNull()
+    expect(world.cursors()).toEqual([undefined, 'c20', 'c40'])
+    // Each batch keeps the query in the box and appends behind the earlier rows.
+    expect(screen.getByPlaceholderText('搜索会话…')).toHaveProperty('value', 'needle')
+    expect(rows()[39]!.textContent).toContain('hit-39')
+    expect(rows()[0]!.textContent).toContain('hit-0')
+  })
+
+  it('does not offer another batch before the first one arrives or once the stream ends', async () => {
+    vi.useFakeTimers()
+    mountHits(7)
+    expect(screen.queryByRole('button', { name: '加载更多' })).toBeNull()
+    await settle()
+    expect(rows()).toHaveLength(7)
+    expect(screen.queryByRole('button', { name: '加载更多' })).toBeNull()
+  })
+
+  it('stops at five batches and says that the list is capped', async () => {
+    vi.useFakeTimers()
+    const world = mountHits(130)
+    await settle()
+    for (let batch = 1; batch < 5; batch++) await click('加载更多')
+
+    expect(rows()).toHaveLength(100)
+    expect(screen.queryByRole('button', { name: '加载更多' })).toBeNull()
+    expect(screen.getByText('已显示前 100 条结果。')).toBeTruthy()
+    expect(world.cursors()).toHaveLength(5)
+  })
+
+  it('keeps loaded rows while a batch loads, and after it fails lets the user retry the same batch', async () => {
+    vi.useFakeTimers()
+    const world = hits(40)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const failing = world.searchSessions.getMockImplementation()!
+    mount({
+      useSessions: hook(sessionState(Array.from({ length: 40 }, (_, index) => summary(`hit-${index}`, index)))),
+      searchSessions: world.searchSessions,
+    })
+    fireEvent.change(screen.getByPlaceholderText('搜索会话…'), { target: { value: 'needle' } })
+    await settle()
+    world.searchSessions.mockImplementationOnce(async () => {
+      await gate
+      throw new Error('transport closed')
+    })
+
+    await click('加载更多')
+    expect((screen.getByRole('button', { name: '加载更多' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByText('正在加载更多…')).toBeTruthy()
+    expect(rows()).toHaveLength(20)
+    await act(async () => { release() })
+    expect(rows()).toHaveLength(20)
+    expect(screen.getByText('加载更多失败，请重试。')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '加载更多' })).toHaveProperty('disabled', false)
+
+    world.searchSessions.mockImplementationOnce(failing)
+    await click('加载更多')
+    expect(rows()).toHaveLength(40)
+    expect(screen.queryByText('加载更多失败，请重试。')).toBeNull()
+    expect(world.cursors()).toEqual([undefined, 'c20', 'c20'])
+  })
+
+  it('offers to search again when the Host refuses the continuation, keeping the loaded rows until then', async () => {
+    vi.useFakeTimers()
+    const world = hits(60)
+    mount({
+      useSessions: hook(sessionState(Array.from({ length: 60 }, (_, index) => summary(`hit-${index}`, index)))),
+      searchSessions: world.searchSessions,
+    })
+    fireEvent.change(screen.getByPlaceholderText('搜索会话…'), { target: { value: 'needle' } })
+    await settle()
+    world.searchSessions
+      .mockImplementationOnce(async () => { throw new SearchRefused('session-search cursor is stale') })
+      .mockImplementationOnce(async () => page(0, 1))
+    await click('加载更多')
+
+    expect(rows()).toHaveLength(20)
+    expect(screen.getByText('会话内容已更新，请重新搜索。')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '加载更多' })).toBeNull()
+    await click('重新搜索')
+    // The restart is a fresh first-batch request: the loaded rows wait for it.
+    expect(screen.getByText('正在搜索会话历史…')).toBeTruthy()
+    await settle()
+
+    expect(rows()).toHaveLength(1)
+    expect(screen.queryByText('会话内容已更新，请重新搜索。')).toBeNull()
+    expect(world.cursors()).toEqual([undefined, 'c20', undefined])
+  })
+
+  it('resets to the first batch when the scope changes', async () => {
+    vi.useFakeTimers()
+    const world = mountHits(45)
+    fireEvent.click(screen.getByRole('button', { name: '搜索会话' }))
+    await settle()
+    await click('加载更多')
+    expect(rows()).toHaveLength(40)
+
+    await act(async () => { fireEvent.change(screen.getByRole('combobox', { name: '搜索范围' }), { target: { value: 'all' } }) })
+    await settle()
+
+    expect(rows()).toHaveLength(20)
+    expect(world.searchSessions.mock.calls.map(call => [call[2], call[3]])).toEqual([
+      ['messages', undefined], ['messages', 'c20'], ['all', undefined],
+    ])
   })
 })

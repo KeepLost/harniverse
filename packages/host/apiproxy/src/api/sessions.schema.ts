@@ -19,6 +19,7 @@ import type { ToolEventView } from './events.ts'
 import type { AttachmentIdType, ImageAttachmentLimits, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { WorkspaceId } from './workspace.ts'
 import {
+  SESSION_SEARCH_CURSOR_MAX_CODE_UNITS,
   SESSION_SEARCH_RESULT_LIMIT,
   SESSION_SEARCH_TYPES,
   SESSION_SEARCH_SNIPPET_MAX_CODE_POINTS,
@@ -83,6 +84,7 @@ export const sessionSearchRequestSchema = z.object({
   archive: z.literal('active').optional(),
   query: z.string().trim().min(1).max(SESSION_SEARCH_QUERY_MAX_CHARS)
     .refine(query => !query.includes('\0'), { message: 'search query must not contain NUL' }),
+  cursor: z.string().min(1).max(SESSION_SEARCH_CURSOR_MAX_CODE_UNITS).optional(),
 }) satisfies z.ZodType<Wire<RequestPayload<'session.search'>>>
 
 /** One session.search result. */
@@ -101,11 +103,19 @@ export const sessionSearchItemSchema = z.object({
   ),
 }) satisfies z.ZodType<Wire<SessionSearchItem>>
 
-/** session.search response value. */
+/**
+ * session.search response value. A continuation rides exactly the pages that
+ * report more results: the next batch is requested with it, and a final page
+ * carries none.
+ */
 export const sessionSearchValueSchema = z.object({
   items: z.array(sessionSearchItemSchema).max(SESSION_SEARCH_RESULT_LIMIT),
   hasMore: z.boolean(),
-}) satisfies z.ZodType<Wire<ResponseValue<'session.search'>>>
+  nextCursor: z.string().min(1).max(SESSION_SEARCH_CURSOR_MAX_CODE_UNITS).optional(),
+}).refine(
+  value => value.hasMore === (value.nextCursor !== undefined),
+  { message: 'session search nextCursor is present exactly when hasMore is true' },
+) satisfies z.ZodType<Wire<ResponseValue<'session.search'>>>
 
 /** session.create request payload (at most one of workspaceId / cwd). */
 export const sessionCreateRequestSchema = z.object({

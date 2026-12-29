@@ -112,6 +112,15 @@ describe('search', () => {
     expect(b.api.callsOf('session.search')).toEqual([{ query: 'needle', scope: 'results', archive: 'active' }])
     expect(b.svc.list.getSnapshot()).toBe(before)
   })
+
+  it('continues from the cursor the previous page returned', async () => {
+    const b = bench()
+    b.api.onSearch = () => Promise.resolve(ok({ items: [], hasMore: false }))
+    const signal = new AbortController().signal
+
+    await b.svc.search('needle', signal, 'results', 'cursor-1')
+    expect(b.api.callsOf('session.search')).toEqual([{ query: 'needle', scope: 'results', archive: 'active', cursor: 'cursor-1' }])
+  })
 })
 
 describe('scope tree', () => {

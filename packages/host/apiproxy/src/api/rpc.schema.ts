@@ -194,6 +194,7 @@ export const rpcErrorSchema: z.ZodType<RpcError> = z.discriminatedUnion('code', 
   z.object({ code: z.literal('expired-code'), message: z.string(), details: z.object({}) }),
   z.object({ code: z.literal('usage-unavailable'), message: z.string(), details: z.object({}) }),
   z.object({ code: z.literal('usage-request-rejected'), message: z.string(), details: z.object({ reason: z.string() }) }),
+  z.object({ code: z.literal('session-search-rejected'), message: z.string(), details: z.object({ reason: z.string() }) }),
 ]) as unknown as z.ZodType<RpcError>
 
 /**

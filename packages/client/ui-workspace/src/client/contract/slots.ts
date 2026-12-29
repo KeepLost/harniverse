@@ -192,15 +192,19 @@ export type WorkspaceBrowserInjected = DirectoryPickingInjected & {
   /** Open a real Session. */
   open: (sessionId: SessionId) => void
   /**
-   * Search the selected events in active sessions. The Host fixes the result
-   * bound; `hasMore` means the query needs narrowing.
+   * Search the selected events in active sessions. The Host returns one batch
+   * of at most `searchResultLimit` sessions; a batch with `hasMore` carries
+   * `nextCursor`, which the same query and scope pass back to append the next
+   * batch of the ranked stream. A continuation the Host no longer accepts
+   * rejects with `SearchRefused`; other failures reject with their own errors.
    */
   searchSessions: (
     query: string,
     signal: AbortSignal,
     scope: SessionSearchScope,
-  ) => Promise<{ items: readonly SessionSearchResultItem[]; hasMore: boolean }>
-  /** Maximum number of merged rows rendered for one search. */
+    cursor?: string,
+  ) => Promise<{ items: readonly SessionSearchResultItem[]; hasMore: boolean; nextCursor?: string }>
+  /** Host result bound of one batch; the merged list holds at most five batches. */
   searchResultLimit: number
   /** Rename a Session (explicit user title; resolves on host acceptance). */
   renameSession: (sessionId: SessionId, title: string) => Promise<void>
