@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-07-25-subagent-policy-inheritance.md
-2026-07-25-subagent-policy-inheritance.md: 34751a4e29e48c84d37425857b8b1b56c8d866eb
-2026-07-25-subagent-policy-inheritance.zh.md: 5fa8edf04ed63da9b2e1b9a062ca2f649c8c96fb
+2026-07-25-subagent-policy-inheritance.md: 40c7c01d958930f40914224bb56e86d66eedbf36
+2026-07-25-subagent-policy-inheritance.zh.md: d6b45509b9039dc8ca31af3084329b29124b45e4

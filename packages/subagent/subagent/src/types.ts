@@ -13,6 +13,7 @@ import type { Agent, AgentOptions } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { ContentBlock, MessageId } from '@deepseek-ai/dsh-llm'
+import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import type { ObjectJsonSchema, ToolRestriction } from '@deepseek-ai/dsh-tools'
 import type { SubagentDescriptorData } from './descriptor.ts'
@@ -31,13 +32,34 @@ export interface ChildProfileSpec {
   readonly skills?: readonly string[]
   readonly mcpServerIds?: readonly string[]
   readonly childProfileIds?: readonly string[]
+  /** Working directory for the child: absolute, or relative to the delegating parent's effective directory. Omit to inherit it. */
   readonly workspaceCwd?: string
+  /** Sandbox mode fixed for the child at creation. Omit to inherit the delegating parent's effective mode. */
+  readonly sandboxMode?: SandboxMode
   readonly maxDepth?: number
   readonly maxTokens?: number
   readonly modelRoutePriority?: number
   readonly schedulerPriority?: number
   /** Human-supervision mode fixed for the child at creation. */
   readonly supervisionMode?: SupervisionMode
+}
+
+/**
+ * The delegation parameters one `subagent` call passes directly instead of
+ * through a Child Profile. Every field is optional; the delegation takes each
+ * field from this call when present, else from the named Profile, else from
+ * the default — the delegating parent's effective value for the directory and
+ * the sandbox mode, its own composition for Tools, Skills, and MCP servers.
+ */
+export interface ChildDelegationParams {
+  readonly workspaceCwd?: string
+  readonly sandboxMode?: SandboxMode
+  readonly tools?: readonly string[]
+  readonly skills?: readonly string[]
+  readonly mcpServerIds?: readonly string[]
+  readonly supervisionMode?: SupervisionMode
+  readonly maxDepth?: number
+  readonly maxTokens?: number
 }
 
 /** Capabilities the host has granted to the parent that defines a profile. */
@@ -79,7 +101,14 @@ export interface ResolvedChildProfile {
   readonly skills: readonly string[]
   readonly mcpServerIds: readonly string[]
   readonly childProfileIds: readonly string[]
+  /** Absolute child working directory, admitted against the delegating parent's policy. */
   readonly workspaceCwd: string
+  /**
+   * The sandbox mode the Profile requested for the child. Absent when it
+   * inherits the delegating parent's effective mode, which is decided at each
+   * delegation and fixed on the child's own log.
+   */
+  readonly sandboxMode?: SandboxMode
   readonly maxDepth?: number
   readonly maxTokens?: number
   readonly modelRoutePriority?: number

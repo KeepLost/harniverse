@@ -12,8 +12,11 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { Agent, AgentOptions } from '@deepseek-ai/dsh-agent'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-session'
+import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
+import { effectiveCwd } from '@deepseek-ai/dsh-working-directory'
 import { assertSubagentMaxDepth } from '@deepseek-ai/dsh-subagent'
 import type {
+  ChildDelegationParams,
   ChildProfileSpec,
   ChildProfileGrant,
   ResolvedChildProfile,
@@ -324,7 +327,8 @@ function profileParameters() {
     skills: { type: 'array' as const, items: { type: 'string' as const }, description: 'Granted child Skill ids. Omit to inherit every granted Skill; use [] for none.' },
     mcp_server_ids: { type: 'array' as const, items: { type: 'string' as const }, description: 'Granted MCP server ids. Omit to inherit every granted server; use [] for none.' },
     subagent_profile_ids: { type: 'array' as const, items: { type: 'string' as const }, description: 'Granted subagent profile ids this child may use for its own delegation. Omit to inherit all granted ids; use [] for none.' },
-    workspace_cwd: { type: 'string' as const, description: 'Relative directory inside the parent workspace. Omit to inherit the parent cwd.' },
+    workspace_cwd: { type: 'string' as const, description: DELEGATION_WORKSPACE_CWD },
+    sandbox_mode: { type: 'string' as const, enum: ['read-only', 'workspace-write', 'danger-full-access'] as const, description: DELEGATION_SANDBOX_MODE },
     max_depth: { type: 'number' as const, description: 'Non-negative child delegation-depth ceiling; cannot exceed the parent grant.' },
     max_tokens: { type: 'number' as const, description: 'Non-negative child token ceiling; cannot exceed the parent grant.' },
     model_route_priority: { type: 'number' as const, description: 'Model route priority.' },
@@ -342,12 +346,17 @@ type ProfileToolArgs = {
   mcp_server_ids?: string[]
   subagent_profile_ids?: string[]
   workspace_cwd?: string
+  sandbox_mode?: SandboxMode
   max_depth?: number
   max_tokens?: number
   model_route_priority?: number
   scheduler_priority?: number
   supervision_mode?: 'supervised' | 'unsupervised'
 }
+
+const DELEGATION_WORKSPACE_CWD = 'Working directory for the child: an absolute path, or one relative to your working directory. Omit to inherit yours. A read-only child may work anywhere; a workspace-write child must stay inside your workspace.'
+
+const DELEGATION_SANDBOX_MODE = 'Sandbox mode fixed for the child. Omit to inherit yours. A read-only parent may only delegate read-only children; a workspace-write parent may delegate workspace-write children inside its workspace; only a danger-full-access parent may delegate danger-full-access children.'
 
 function profileSpecFromArgs(
   args: ProfileToolArgs,
@@ -362,6 +371,7 @@ function profileSpecFromArgs(
     ...args.mcp_server_ids !== undefined ? { mcpServerIds: args.mcp_server_ids } : {},
     ...args.subagent_profile_ids !== undefined ? { childProfileIds: args.subagent_profile_ids } : {},
     ...args.workspace_cwd !== undefined ? { workspaceCwd: args.workspace_cwd } : {},
+    ...args.sandbox_mode !== undefined ? { sandboxMode: args.sandbox_mode } : {},
     ...args.max_depth !== undefined ? { maxDepth: args.max_depth } : {},
     ...args.max_tokens !== undefined ? { maxTokens: args.max_tokens } : {},
     ...args.model_route_priority !== undefined ? { modelRoutePriority: args.model_route_priority } : {},
@@ -371,9 +381,54 @@ function profileSpecFromArgs(
 }
 
 /**
+ * The delegation parameters the `subagent` tool accepts beside its Profile
+ * id: every Profile field that suits one delegation, under the Profile's own
+ * argument names and descriptions.
+ */
+function delegationParameters() {
+  return {
+    workspace_cwd: { type: 'string' as const, description: DELEGATION_WORKSPACE_CWD },
+    sandbox_mode: {
+      type: 'string' as const,
+      enum: ['read-only', 'workspace-write', 'danger-full-access'] as const,
+      description: DELEGATION_SANDBOX_MODE,
+    },
+    tools: { type: 'array' as const, items: { type: 'string' as const }, description: 'Tool ids the child may use, within yours. Omit to inherit every one you have; [] for none.' },
+    skills: { type: 'array' as const, items: { type: 'string' as const }, description: 'Skill ids the child may use, within yours. Omit to inherit every one you have; [] for none.' },
+    mcp_server_ids: { type: 'array' as const, items: { type: 'string' as const }, description: 'MCP server ids the child may use, within yours. Omit to inherit every one you have; [] for none.' },
+    supervision_mode: { type: 'string' as const, enum: ['supervised', 'unsupervised'] as const, description: 'Human-supervision mode fixed for the child. Omit to inherit yours.' },
+    max_depth: { type: 'number' as const, description: 'Non-negative delegation-depth ceiling for the child; cannot exceed the configured ceiling.' },
+    max_tokens: { type: 'number' as const, description: 'Non-negative token ceiling for the child; omit to inherit yours.' },
+  }
+}
+
+/** The `subagent` arguments that name a Profile or pass delegation parameters directly. */
+type DelegationArgs = Partial<ProfileToolArgs> & { subagent_profile_id?: string }
+
+/**
+ * The delegation parameters this call passed directly, or undefined when it
+ * passed none — the case that keeps the Profile-free request shape.
+ */
+function delegationParamsOf(args: DelegationArgs): ChildDelegationParams | undefined {
+  const params: ChildDelegationParams = {
+    ...args.workspace_cwd !== undefined ? { workspaceCwd: args.workspace_cwd } : {},
+    ...args.sandbox_mode !== undefined ? { sandboxMode: args.sandbox_mode } : {},
+    ...args.tools !== undefined ? { tools: args.tools } : {},
+    ...args.skills !== undefined ? { skills: args.skills } : {},
+    ...args.mcp_server_ids !== undefined ? { mcpServerIds: args.mcp_server_ids } : {},
+    ...args.supervision_mode !== undefined ? { supervisionMode: args.supervision_mode } : {},
+    ...args.max_depth !== undefined ? { maxDepth: args.max_depth } : {},
+    ...args.max_tokens !== undefined ? { maxTokens: args.max_tokens } : {},
+  }
+  return Object.keys(params).length === 0 ? undefined : params
+}
+
+/**
  * Bind the current parent to its default Profile grant: the composition a
  * child of this parent runs on, which is the configured child preset's or else
- * the parent's own.
+ * the parent's own. The grant mirrors what the parent itself holds — its
+ * Tools, Skills, and MCP servers, its effective directory — so an omitted
+ * Profile field inherits the parent's value rather than nothing.
  */
 async function ensureParentProfileGrant(
   ctx: Context,
@@ -390,13 +445,14 @@ async function ensureParentProfileGrant(
   }
   const modelRouteId = `parent:${provider}:${model}`
   ctx.subagents.ensureChildModelRoute(modelRouteId, { provider, model })
-  const cwd = parent.session.header.cwd ?? process.cwd()
+  const cwd = effectiveCwd(parent) ?? process.cwd()
+  const tools = await grantedTools(ctx, parent, config.childPreset)
   const grant: ChildProfileGrant = {
     harnessIds: [harnessId],
     modelRouteIds: [modelRouteId],
-    tools: await grantedTools(ctx, parent, config.childPreset),
-    skills: [],
-    mcpServerIds: [],
+    tools,
+    skills: await grantedSkills(ctx, parent, cwd),
+    mcpServerIds: grantedMcpServers(tools),
     childProfileIds: [],
     workspaceRoot: cwd,
     parentWorkspaceCwd: cwd,
@@ -404,6 +460,40 @@ async function ensureParentProfileGrant(
   }
   ctx.subagents.registerChildProfileGrant(parent, grant)
   return ctx.subagents.getChildProfileGrant(parent) as ChildProfileGrant
+}
+
+/**
+ * Skill names the parent itself may use, read through the composed Skill
+ * registry; none where no registry is composed.
+ * @param ctx - context carrying the optional Skill registry.
+ * @param parent - the exact live parent.
+ * @param cwd - the parent's effective directory, which selects project skills.
+ * @returns the granted skill names.
+ */
+async function grantedSkills(ctx: Context, parent: Agent, cwd: string): Promise<string[]> {
+  // oxlint-disable-next-line typescript/no-confusing-void-expression -- optional lookup avoids a dependency for augmentation.
+  const skills = ctx.get('skills' as never) as {
+    snapshot(options: { scope: Agent; cwd: string }): Promise<{ skills: readonly { name: string }[] }>
+  } | undefined
+  if (skills === undefined) return []
+  return (await skills.snapshot({ scope: parent, cwd })).skills.map(skill => skill.name)
+}
+
+/**
+ * MCP server ids among a tool list: `mcp__<server>__<tool>` names the server
+ * up to the next separator, or to the end of a name that carries none.
+ * @param tools - the parent's tool names.
+ * @returns the distinct server ids, in first-seen order.
+ */
+function grantedMcpServers(tools: readonly string[]): string[] {
+  const servers = new Set<string>()
+  for (const name of tools) {
+    if (!name.startsWith('mcp__')) continue
+    const rest = name.slice('mcp__'.length)
+    const end = rest.indexOf('__')
+    servers.add(end === -1 ? rest : rest.slice(0, end))
+  }
+  return [...servers]
 }
 
 /**
@@ -519,6 +609,9 @@ export function apply(ctx: Context, config: Config): void {
             description: 'Optional id from subagent_profile_list in this parent Agent\'s private subagent profile namespace. This is not an ordinary Agent Profile id.',
           },
         } : {},
+        // Direct delegation parameters ride only a provider that can enforce a
+        // Child Profile; every field is one Profile field under its own name.
+        ...provider.supportsChildProfile === true ? delegationParameters() : {},
       },
       output: {
         schema: {
@@ -565,11 +658,21 @@ export function apply(ctx: Context, config: Config): void {
           throw new Error('subagent tool requires a calling agent (exec.agent was undefined)')
         }
 
-        const childProfile = args.subagent_profile_id === undefined
+        const delegation = args as DelegationArgs
+        const namedProfile = delegation.subagent_profile_id === undefined
           ? undefined
-          : ctx.subagents.getChildProfile(parent, args.subagent_profile_id)
-        if (args.subagent_profile_id !== undefined && childProfile === undefined) {
-          throw new Error(`no parent-private subagent profile named "${args.subagent_profile_id}"`)
+          : ctx.subagents.getChildProfile(parent, delegation.subagent_profile_id)
+        if (delegation.subagent_profile_id !== undefined && namedProfile === undefined) {
+          throw new Error(`no parent-private subagent profile named "${delegation.subagent_profile_id}"`)
+        }
+        // A named Profile or one direct parameter resolves this delegation's
+        // Profile: each field from the call, else the Profile, else the parent's
+        // own value, admitted against the parent's standing policy.
+        const params = delegationParamsOf(delegation)
+        let childProfile = namedProfile
+        if (namedProfile !== undefined || params !== undefined) {
+          await ensureParentProfileGrant(ctx, parent, config)
+          childProfile = ctx.subagents.resolveChildDelegation(parent, namedProfile, params ?? {})
         }
         const maxDepth = childProfile?.maxDepth
           ?? (typeof config.maxDepth === 'number' ? config.maxDepth : undefined)

@@ -735,6 +735,7 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   ContinuableStartSpec: 'subagent.md',
   CoordinatorMessageSource: 'subagent.md',
   ChildModelRoute: 'subagent.md',
+  ChildDelegationParams: 'subagent.md',
   ChildProfileGrant: 'subagent.md',
   ChildProfileSetup: 'subagent.md',
   ChildProfileSpec: 'subagent.md',

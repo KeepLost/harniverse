@@ -100,7 +100,10 @@ describe('dsh-tool-subagent', () => {
     const schema = ctx.tools.schemas().find(s => s.name === 'subagent')
     expect(schema).toBeDefined()
     const props = (schema!.parameters as { properties?: Record<string, unknown> }).properties ?? {}
-    expect(Object.keys(props).sort()).toEqual(['description', 'mode', 'prompt'])
+    expect(Object.keys(props).sort()).toEqual([
+      'description', 'max_depth', 'max_tokens', 'mcp_server_ids', 'mode', 'prompt',
+      'sandbox_mode', 'skills', 'supervision_mode', 'tools', 'workspace_cwd',
+    ])
     expect(schema!.description).toContain('starts a durable continuable child Session')
   })
 
@@ -108,7 +111,10 @@ describe('dsh-tool-subagent', () => {
     const ctx = await setup({ provider: 'mock', enableRunInBackground: false })
     const schema = ctx.tools.schemas().find(s => s.name === 'subagent')
     const props = (schema!.parameters as { properties?: Record<string, unknown> }).properties ?? {}
-    expect(Object.keys(props).sort()).toEqual(['description', 'mode', 'prompt'])
+    expect(Object.keys(props).sort()).toEqual([
+      'description', 'max_depth', 'max_tokens', 'mcp_server_ids', 'mode', 'prompt',
+      'sandbox_mode', 'skills', 'supervision_mode', 'tools', 'workspace_cwd',
+    ])
     expect(schema!.description).toContain('job_output')
   })
 
@@ -698,6 +704,8 @@ describe('dsh-tool-subagent', () => {
       onStart: (request) => { profileSeen = request.childProfile; routeSeen = request.agentOptions },
     })
     const parent = fakeAgent('profile-parent')
+    // The delegation resolves its Profile into this directory, which must exist.
+    const root = mkdtempSync(path.join(tmpdir(), 'dsh-tool-subagent-profile-'))
     ctx.subagents.registerChildModelRoute('safe', { provider: 'mock', model: 'safe-model' })
     ctx.subagents.registerChildProfileGrant(parent, {
       harnessIds: ['mock'],
@@ -706,13 +714,16 @@ describe('dsh-tool-subagent', () => {
       skills: [],
       mcpServerIds: [],
       childProfileIds: [],
-      workspaceRoot: '/repo',
-      parentWorkspaceCwd: '/repo',
+      workspaceRoot: root,
+      parentWorkspaceCwd: root,
       maxDepth: 3,
     })
     const delegationSchema = ctx.tools.schemas().find(schema => schema.name === 'subagent')
     const delegationProperties = (delegationSchema?.parameters as { properties?: Record<string, unknown> }).properties ?? {}
-    expect(Object.keys(delegationProperties).sort()).toEqual(['description', 'mode', 'prompt', 'subagent_profile_id'])
+    expect(Object.keys(delegationProperties).sort()).toEqual([
+      'description', 'max_depth', 'max_tokens', 'mcp_server_ids', 'mode', 'prompt',
+      'sandbox_mode', 'skills', 'subagent_profile_id', 'supervision_mode', 'tools', 'workspace_cwd',
+    ])
     expect(delegationProperties).not.toHaveProperty('profile_id')
     const defineSchema = ctx.tools.schemas().find(schema => schema.name === 'subagent_profile_define')
     expect(defineSchema?.parameters).toHaveProperty('properties.subagent_profile_id')
@@ -738,6 +749,7 @@ describe('dsh-tool-subagent', () => {
     expect(delegated.isError).toBe(false)
     expect(profileSeen).toMatchObject({ profileId: 'reviewer', revision: 1, harnessId: 'mock', modelRouteId: 'safe' })
     expect(routeSeen).toEqual({ provider: 'mock', model: 'safe-model' })
+    rmSync(root, { recursive: true, force: true })
     const listed = await ctx.tools.execute({
       signal: testToolSignal,
       callId: CallId('profile-list'),
@@ -754,8 +766,8 @@ describe('dsh-tool-subagent', () => {
         skills: [],
         mcpServerIds: [],
         childProfileIds: [],
-        workspaceRoot: '/repo',
-        parentWorkspaceCwd: '/repo',
+        workspaceRoot: root,
+        parentWorkspaceCwd: root,
         maxDepth: 3,
       },
       profiles: [expect.objectContaining({ profileId: 'reviewer', revision: 1 })],
@@ -791,10 +803,12 @@ describe('dsh-tool-subagent', () => {
     const ctx = await setup({ provider: 'mock', enableChildProfileDefine: true, enableChildProfileList: true }, {
       onStart: (request) => { expect(request.agentOptions).toEqual({ provider: 'mock', model: 'parent-model' }) },
     })
+    // The delegation resolves its Profile into this directory, which must exist.
+    const root = mkdtempSync(path.join(tmpdir(), 'dsh-tool-subagent-default-grant-'))
     const parent = {
       id: SessionId('profile-default-parent'),
       options: { provider: 'mock', model: 'parent-model' },
-      session: { header: { version: 0, id: SessionId('profile-default-parent'), createdAt: 1, cwd: '/repo' } },
+      session: { header: { version: 0, id: SessionId('profile-default-parent'), createdAt: 1, cwd: root } },
     } as unknown as Agent
     const defined = await ctx.tools.execute({
       signal: testToolSignal,
@@ -807,7 +821,8 @@ describe('dsh-tool-subagent', () => {
     const delegated = await callSubagent(ctx, {
       description: 'default profile task', prompt: 'use the default route', subagent_profile_id: 'default-reviewer',
     }, { agent: parent })
-    expect(delegated.isError).toBe(false)
+    expect(delegated.isError, text(delegated)).toBe(false)
+    rmSync(root, { recursive: true, force: true })
   })
 
   it.each([

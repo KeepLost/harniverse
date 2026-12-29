@@ -2138,6 +2138,56 @@ hook 工具等待 Claude-Code 桥发布的 `ctx.hookExecutor`，因此一个组�
     "subagent_profile_id": {
       "type": "string",
       "description": "Optional id from subagent_profile_list in this parent Agent's private subagent profile namespace. This is not an ordinary Agent Profile id."
+    },
+    "workspace_cwd": {
+      "type": "string",
+      "description": "Working directory for the child: an absolute path, or one relative to your working directory. Omit to inherit yours. A read-only child may work anywhere; a workspace-write child must stay inside your workspace."
+    },
+    "sandbox_mode": {
+      "type": "string",
+      "description": "Sandbox mode fixed for the child. Omit to inherit yours. A read-only parent may only delegate read-only children; a workspace-write parent may delegate workspace-write children inside its workspace; only a danger-full-access parent may delegate danger-full-access children.",
+      "enum": [
+        "read-only",
+        "workspace-write",
+        "danger-full-access"
+      ]
+    },
+    "tools": {
+      "type": "array",
+      "description": "Tool ids the child may use, within yours. Omit to inherit every one you have; [] for none.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "skills": {
+      "type": "array",
+      "description": "Skill ids the child may use, within yours. Omit to inherit every one you have; [] for none.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "mcp_server_ids": {
+      "type": "array",
+      "description": "MCP server ids the child may use, within yours. Omit to inherit every one you have; [] for none.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "supervision_mode": {
+      "type": "string",
+      "description": "Human-supervision mode fixed for the child. Omit to inherit yours.",
+      "enum": [
+        "supervised",
+        "unsupervised"
+      ]
+    },
+    "max_depth": {
+      "type": "number",
+      "description": "Non-negative delegation-depth ceiling for the child; cannot exceed the configured ceiling."
+    },
+    "max_tokens": {
+      "type": "number",
+      "description": "Non-negative token ceiling for the child; omit to inherit yours."
     }
   },
   "required": [
@@ -2199,7 +2249,16 @@ hook 工具等待 Claude-Code 桥发布的 `ctx.hookExecutor`，因此一个组�
     },
     "workspace_cwd": {
       "type": "string",
-      "description": "Relative directory inside the parent workspace. Omit to inherit the parent cwd."
+      "description": "Working directory for the child: an absolute path, or one relative to your working directory. Omit to inherit yours. A read-only child may work anywhere; a workspace-write child must stay inside your workspace."
+    },
+    "sandbox_mode": {
+      "type": "string",
+      "description": "Sandbox mode fixed for the child. Omit to inherit yours. A read-only parent may only delegate read-only children; a workspace-write parent may delegate workspace-write children inside its workspace; only a danger-full-access parent may delegate danger-full-access children.",
+      "enum": [
+        "read-only",
+        "workspace-write",
+        "danger-full-access"
+      ]
     },
     "max_depth": {
       "type": "number",

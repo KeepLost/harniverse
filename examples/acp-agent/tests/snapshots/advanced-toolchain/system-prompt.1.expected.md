@@ -341,6 +341,22 @@ interface ToolArgsMap {
     prompt: string;
     /** Whether to wait for the child result (`sync`) or return after accepting its initial turn (`async`). Async returns a durable child Session, not a generic job id; use the subagent tools rather than job tools. Omit to use this tool instance's advertised default. */
     mode?: "sync" | "async";
+    /** Working directory for the child: an absolute path, or one relative to your working directory. Omit to inherit yours. A read-only child may work anywhere; a workspace-write child must stay inside your workspace. */
+    workspace_cwd?: string;
+    /** Sandbox mode fixed for the child. Omit to inherit yours. A read-only parent may only delegate read-only children; a workspace-write parent may delegate workspace-write children inside its workspace; only a danger-full-access parent may delegate danger-full-access children. */
+    sandbox_mode?: "read-only" | "workspace-write" | "danger-full-access";
+    /** Tool ids the child may use, within yours. Omit to inherit every one you have; [] for none. */
+    tools?: string[];
+    /** Skill ids the child may use, within yours. Omit to inherit every one you have; [] for none. */
+    skills?: string[];
+    /** MCP server ids the child may use, within yours. Omit to inherit every one you have; [] for none. */
+    mcp_server_ids?: string[];
+    /** Human-supervision mode fixed for the child. Omit to inherit yours. */
+    supervision_mode?: "supervised" | "unsupervised";
+    /** Non-negative delegation-depth ceiling for the child; cannot exceed the configured ceiling. */
+    max_depth?: number;
+    /** Non-negative token ceiling for the child; omit to inherit yours. */
+    max_tokens?: number;
   } & Record<string, JsonValue>;
   /** Delegate a task to a subagent that inherits this conversation: a child agent seeded with all completed turns so far (it does not see the current in-flight turn). Use this when the subtask builds on this conversation's context — a follow-up analysis, a review, a continuation — without consuming this conversation's context for the work itself. You receive its result, not its intermediate steps. This tool starts a durable continuable child Session and waits for its initial result. This subagent lifecycle is not a generic background job: never pass its Session id to `job_output`, `job_list`, or `job_kill`. Use `subagent_message` and `subagent_interrupt` with that Session id, and `session_inspect` to read it. */
   subagent_fork: {
@@ -350,6 +366,22 @@ interface ToolArgsMap {
     prompt: string;
     /** This tool instance only waits for the child result (`sync`); asynchronous delegation is disabled for it. */
     mode?: "sync";
+    /** Working directory for the child: an absolute path, or one relative to your working directory. Omit to inherit yours. A read-only child may work anywhere; a workspace-write child must stay inside your workspace. */
+    workspace_cwd?: string;
+    /** Sandbox mode fixed for the child. Omit to inherit yours. A read-only parent may only delegate read-only children; a workspace-write parent may delegate workspace-write children inside its workspace; only a danger-full-access parent may delegate danger-full-access children. */
+    sandbox_mode?: "read-only" | "workspace-write" | "danger-full-access";
+    /** Tool ids the child may use, within yours. Omit to inherit every one you have; [] for none. */
+    tools?: string[];
+    /** Skill ids the child may use, within yours. Omit to inherit every one you have; [] for none. */
+    skills?: string[];
+    /** MCP server ids the child may use, within yours. Omit to inherit every one you have; [] for none. */
+    mcp_server_ids?: string[];
+    /** Human-supervision mode fixed for the child. Omit to inherit yours. */
+    supervision_mode?: "supervised" | "unsupervised";
+    /** Non-negative delegation-depth ceiling for the child; cannot exceed the configured ceiling. */
+    max_depth?: number;
+    /** Non-negative token ceiling for the child; omit to inherit yours. */
+    max_tokens?: number;
   } & Record<string, JsonValue>;
   /** Request cancellation of a background subagent's current turn by its session id. The target may be your direct child or a deeper agent created under you. Only the current turn stops: messages already queued for it stay parked until a later subagent_message, agents it started keep running, and the subagent itself stays available for follow-ups. This call returns as soon as the stop request is accepted, so the target may keep running briefly; interrupting a subagent that already finished is an accepted no-op. */
   subagent_interrupt: {

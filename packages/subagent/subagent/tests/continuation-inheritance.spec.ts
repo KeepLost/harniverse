@@ -130,7 +130,7 @@ describe('continuable policy inheritance', () => {
     expect(effectiveSandboxMode(loaded.events)).toBe('read-only')
   })
 
-  it('leaves an unswitched sandbox on the deployment default while still pinning approval', { timeout: 20_000 }, async () => {
+  it('snapshots the parent\'s effective sandbox mode — the deployment default while unswitched — and still pins approval', { timeout: 20_000 }, async () => {
     const { ctx, parent } = await setup([textResponse('child done')])
 
     const started = await ctx.subagents.startContinuable(startSpec(parent))
@@ -138,12 +138,13 @@ describe('continuable policy inheritance', () => {
 
     const loaded = await ctx.sessionPersistence.load(started.childId)
     expect(policyEvents(loaded.events)).toMatchObject([
+      { type: 'sandbox/mode', data: { mode: 'workspace-write', source: 'delegation' } },
       { type: 'approval/policy', data: { policy: 'never', source: 'delegation' } },
     ])
-    expect(effectiveSandboxMode(loaded.events)).toBeUndefined()
+    expect(effectiveSandboxMode(loaded.events)).toBe('workspace-write')
   })
 
-  it('pins approval after the fork prefix of an unswitched fork child', { timeout: 20_000 }, async () => {
+  it('pins the delegation policy after the fork prefix of an unswitched fork child', { timeout: 20_000 }, async () => {
     const { ctx, parent } = await setup([textResponse('parent turn'), textResponse('forked child')])
     parent.followup(createUserMessage({
       content: [{ type: 'text', text: 'parent work' }],
@@ -157,9 +158,10 @@ describe('continuable policy inheritance', () => {
     const loaded = await ctx.sessionPersistence.load(started.childId)
     expect(loaded.meta.seedLength).toBeGreaterThan(0)
     expect(policyEvents(loaded.events)).toMatchObject([
+      { type: 'sandbox/mode', data: { mode: 'workspace-write', source: 'delegation' } },
       { type: 'approval/policy', data: { policy: 'never', source: 'delegation' } },
     ])
-    expect(effectiveSandboxMode(loaded.events)).toBeUndefined()
+    expect(effectiveSandboxMode(loaded.events)).toBe('workspace-write')
   })
 
   it('lets a later child-side switch win over the delegation snapshot', { timeout: 20_000 }, async () => {

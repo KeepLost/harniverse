@@ -115,7 +115,7 @@ export async function startInProcessRun(
 
   // Capture before the first await: a later parent switch belongs to the
   // parent's future.
-  const inherited = captureDelegatedPolicyOverrides(parent, request.childProfile?.supervisionMode)
+  const inherited = captureDelegatedPolicyOverrides(parent, request.childProfile?.supervisionMode, request.childProfile?.sandboxMode)
 
   let structured: StructuredAttachment | undefined
   const setup = (childCtx: Context): void => {
