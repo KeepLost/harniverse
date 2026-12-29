@@ -55,10 +55,8 @@ function diagnosticReason(
   }
 }
 
-function treeItems(root: HTMLDivElement | null): HTMLElement[] {
-  return root === null
-    ? []
-    : Array.from(root.querySelectorAll<HTMLElement>('[role="treeitem"]:not([aria-disabled="true"])'))
+function treeItems(root: HTMLDivElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>('[role="treeitem"]:not([aria-disabled="true"])'))
 }
 
 /** Compact token count shared in shape with the conversation stats strip. */
@@ -423,7 +421,6 @@ export function SubagentCatalogGroup({
   const [held, setHeld] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   const [expanded, setExpanded] = useState<ReadonlySet<SessionId>>(() => new Set())
-  const treeRef = useRef<HTMLDivElement>(null)
   const observedCatalogs = useRef(new Set<SessionId>())
   const setCatalogOpenRef = useRef(setCatalogOpen)
   setCatalogOpenRef.current = setCatalogOpen
@@ -538,27 +535,26 @@ export function SubagentCatalogGroup({
 
   if (!held) return null
 
-  const focusAt = (index: number): void => {
-    const items = treeItems(treeRef.current)
+  const focusAt = (items: readonly HTMLElement[], index: number): void => {
     if (items.length === 0) return
     items[(index + items.length) % items.length]?.focus()
   }
 
   const navigate = (event: KeyboardEvent<HTMLDivElement>): void => {
-    const items = treeItems(treeRef.current)
+    const items = treeItems(event.currentTarget)
     const index = items.indexOf(document.activeElement as HTMLElement)
     if (event.key === 'Home') {
       event.preventDefault()
-      focusAt(0)
+      focusAt(items, 0)
     } else if (event.key === 'End') {
       event.preventDefault()
-      focusAt(items.length - 1)
+      focusAt(items, items.length - 1)
     } else if (event.key === 'ArrowDown') {
       event.preventDefault()
-      focusAt(index + 1)
+      focusAt(items, index + 1)
     } else if (event.key === 'ArrowUp') {
       event.preventDefault()
-      focusAt(index < 0 ? items.length - 1 : index - 1)
+      focusAt(items, index < 0 ? items.length - 1 : index - 1)
     }
   }
 
@@ -566,7 +562,7 @@ export function SubagentCatalogGroup({
     <section className={groupClass} data-group="subagents">
       <h3 className={headingClass}>{t('group.subagents')}</h3>
       {presentedCatalog !== undefined && (
-        <div ref={treeRef} className={css.tree} role="tree" aria-label={t('tree.aria')} onKeyDown={navigate}>
+        <div className={css.tree} role="tree" aria-label={t('tree.aria')} onKeyDown={navigate}>
           <CatalogRows
             parentSessionId={sessionId}
             catalog={presentedCatalog}

@@ -112,14 +112,16 @@ it('derives no plan for an unpackaged launch and refuses unsupported platforms',
   expect(capture(() => commandPlan({ ...f, platform: 'aix' }))).toMatchObject({ code: 'EUNSUPPORTED' })
 })
 
-it('plans an unpacked Linux installation around the Electron executable in Node mode', () => {
+// POSIX launcher paths are not absolute on win32, where commandPlan refuses them up front.
+it.skipIf(windows)('plans an unpacked Linux installation around the Electron executable in Node mode', () => {
   const f = posixFacts()
   expect(commandPlan(f)).toEqual({
     platform: 'linux', destination: '/home/user/.local/bin/dsh', target: f.execPath, script: nodeCommandScript(f.execPath, POSIX_ENTRY), workerEntry: f.workerEntry,
   })
 })
 
-it('plans an AppImage installation that re-mounts the image the environment names', () => {
+// POSIX launcher paths are not absolute on win32, where commandPlan refuses them up front.
+it.skipIf(windows)('plans an AppImage installation that re-mounts the image the environment names', () => {
   const image = "/home/o'brien/Downloads/$& beta.AppImage"
   const f = posixFacts({ environment: { APPIMAGE: image } })
   expect(commandPlan(f)).toEqual({
@@ -130,7 +132,8 @@ it('plans an AppImage installation that re-mounts the image the environment name
   expect(commandPlan({ ...f, environment: { APPIMAGE: 'relative.AppImage' } })?.target).toBe(f.execPath)
 })
 
-it('plans the macOS application-bundle installation at /usr/local/bin', () => {
+// POSIX launcher paths are not absolute on win32, where commandPlan refuses them up front.
+it.skipIf(windows)('plans the macOS application-bundle installation at /usr/local/bin', () => {
   const f = posixFacts({ platform: 'darwin', execPath: '/Applications/Harniverse.app/Contents/MacOS/Harniverse', appPath: '/Applications/Harniverse.app/Contents/Resources/app' })
   expect(commandPlan(f)).toEqual({
     platform: 'darwin', destination: '/usr/local/bin/dsh', target: f.execPath,
