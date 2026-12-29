@@ -64,6 +64,10 @@ preset 自行发布描述，长度不限，而网格让每一行卡片等高—�
 
 未组装任何 preset 的部署返回空名单，本行、chip、标签与分区都不渲染任何内容——此时每个会话共用宿主组装，也就无从选择或管理。未配置可写根目录的部署返回 `authorable: false`，分区随之退化为只读浏览：随附组装仍可在查看器中打开，但每个复制操作都被禁用并以原因作提示，而不是给出一个创建必然失败的对话框。
 
+## 键盘快捷键
+
+经可选的 `shortcuts` 边（[dsh-client-shortcuts](../shortcuts/README.md)），hero 芯片把 `agentPreset.open`（Alt+Shift+G；macOS 为 Cmd+Option+G）绑定到自身。芯片带有 `data-shortcut-target="agentPreset.open"`；命令在它挂载且空闲时按下它，忙碌或缺席时放行按键。[应用快捷键 Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-application-shortcuts.md)记录了键位。
+
 ## 模型体验
 
 Indirectly, through the preset a later session is composed from; [`dsh-agent-presets`](../../preset/agent-presets/README.md) owns what that composition puts in front of the model.

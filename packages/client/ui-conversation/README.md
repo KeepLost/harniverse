@@ -71,6 +71,10 @@ A finished turn materializes one ordered `turn-tail` Conversation Node. Its engi
 
 The unified `@` source inserts file paths as ordinary text, keeps quoted directory continuation in the same input machine, and stores canonical session mentions in the existing atomic reference occurrence model without reading or attaching files.
 
+## Keyboard shortcuts
+
+Over the optional `shortcuts` edge ([dsh-client-shortcuts](../shortcuts/README.md)) the plugin registers seven commands that act on the current Session's conversation the way a pointer would: `conversation.focusInput` focuses the composer textarea, `conversation.pendingToggle` presses the shown pending card's button (`data-pending-toggle`), `conversation.view.chat` / `.trajectory` / `.stats` press the header tab (`data-conversation-view`), `conversation.scrollToLatest` moves the scrollport to its floor, and `conversation.copyReply` presses the last turn tail's copy button (`data-message-copy`); each passes while its control is absent. The same registration lists the composer's fixed keys read-only — Enter, Shift+Enter, Ctrl/Cmd+Enter, Esc Esc, `/`, `@` — so the cheat sheet shows them next to the application commands. The double-Escape stop shortcut is unchanged. The [application shortcuts Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-application-shortcuts.md) records the keys.
+
 ## Model Experience
 
 None, as the conversation UI renders session history and streams in the browser; nothing here reaches a model request.

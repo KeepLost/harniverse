@@ -10,6 +10,10 @@ AppFrame always mounts the conversation and physical right columns; the current 
 
 The `/client` exports are the plugin body (`apply`/`inject`), `LayoutController`, `ILayout`, and the owner-share interfaces. AppFrame, the panel store, and the concession solver remain package-internal.
 
+## Keyboard shortcuts
+
+Over the optional `shortcuts` edge ([dsh-client-shortcuts](../shortcuts/README.md)) the layout registers `sidebar.left.toggle` (Alt+Shift+B; Cmd+Option+B on macOS) on `toggleSidebar()` and `workbench.toggle` (Alt+Shift+W; Cmd+Option+W) on `toggleWorkbench()`, the one face verb added for it: an open workbench closes, anything else opens on the workbench mode. Both serve every focus region. The [application shortcuts Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-application-shortcuts.md) records the keys and their collision decisions.
+
 ## Model Experience
 
 None, as the layout shell manages browser viewing state; nothing here reaches a model request.

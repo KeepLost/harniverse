@@ -28,6 +28,10 @@ Session 行渲染运行时的实时 `pendingInteraction` 分类：审批显示**
 
 浏览器在列表上方声明 `sidebar.workspaces.machine`，供机器导航组件注册。连接目标变化时，本包通过 Cordis effect 释放并重新注册各入口，清除搜索、对话框、预览和文件缓存。浏览器持久化的展开与排序状态使用各机器独立的键。机器 generation 结束后，旧回调会拒绝执行，包括可能误选另一台机器上同名会话的迟到 fork 结果。
 
+## 键盘快捷键
+
+经可选的 `shortcuts` 边（[dsh-client-shortcuts](../shortcuts/README.md)），浏览器注册九个命令：`session.new`、`session.search`、`workspace.files`（`ctx.layout.openWorkbenchSection('files')`）、`workspace.add`、`session.rename`、`session.fork`（`ctx.sessions.fork`，然后打开子会话）、`session.archive`，以及 `session.previous` / `session.next`（Alt+↑ / Alt+↓；macOS 为 Option+↑ / ↓，仅 page 区域）。当前会话为空白会话时，重命名、分叉与归档放行，与行菜单在此处不提供任何操作一致。这些操作所需的对话框与列表位于已挂载的浏览器中，因此聚焦搜索、添加工作区、重命名、归档与相邻会话以 `browserRequest` 手势传递，由浏览器在到达时接管：它聚焦搜索框、打开选择器或重命名对话框、运行该行自己的归档路径及其 SESSION_ACTIVE 确认，或在其最后渲染的行之间移动。[应用快捷键 Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-application-shortcuts.md)记录了键位。
+
 ## 模型体验
 
 无。选择器属于浏览器界面；这里没有任何内容进入模型请求。

@@ -12,6 +12,10 @@
 
 宿主端在用户设置 seam 中注册 `ui-onboarding`。`ui-settings-models` 提供的欢迎步骤通过既有公开 settings 边界读写其中的 `welcomeNoticeVersion`；外壳本身仍不持有产品策略。
 
+## 键盘快捷键
+
+经可选的 `shortcuts` 边（[dsh-client-shortcuts](../shortcuts/README.md)），外壳把 `settings.open`（Alt+Shift+,；macOS 为 Cmd+Option+,）绑定到设置触发按钮。触发按钮带有 `data-shortcut-target="settings.open"`，命令像指针一样按下它，因此面板在两种形态下都经自己的状态打开；触发按钮未挂载时按键放行。[应用快捷键 Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-application-shortcuts.md)记录了键位。
+
 ## 模型体验
 
 无。该插件渲染浏览器设置 UI；这里没有任何内容进入模型请求。

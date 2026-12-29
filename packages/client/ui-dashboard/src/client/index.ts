@@ -18,6 +18,7 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import { DashboardView, type DashboardTabsSource } from './DashboardView.tsx'
 import { DashboardSidebarAction } from './DashboardSidebarAction.tsx'
 import { createDashboardViewStore } from './stores.ts'
+import { registerDashboardShortcuts } from './shortcuts.ts'
 import { en, NS, zh, type DashboardKey } from './locales.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
@@ -95,6 +96,8 @@ export function apply(ctx: ClientContext): void {
     inject: () => ({
       closeView: () => { ctx.layout.clearCenterView() },
       tabs,
+      releaseRequest: () => { ctx.layout.setCenterView('dashboard') },
     }),
   }, DashboardView))
+  registerDashboardShortcuts(ctx)
 }

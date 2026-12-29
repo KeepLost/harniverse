@@ -98,7 +98,7 @@ function mount(options: { session?: SessionId; panel?: Partial<TerminalPanelStat
   const appearanceStore = staticStore({ revision: 1 })
   const verbs = {
     closeView: vi.fn(), bindSession: vi.fn(), activate: vi.fn(), create: vi.fn(), switchSessionShell: vi.fn(), close: vi.fn(),
-    rename: vi.fn(), write: vi.fn(), resize: vi.fn(), takeInput: vi.fn(),
+    rename: vi.fn(), write: vi.fn(), resize: vi.fn(), takeInput: vi.fn(), markShown: vi.fn(),
   }
   const surfaces: TerminalSurface[] = []
   const bindSurface = vi.fn((surface: TerminalSurface | undefined) => {
@@ -204,8 +204,10 @@ describe('TerminalPanelView', () => {
     expect(harness.bindSession).toHaveBeenCalledWith('s2' as SessionId)
     act(() => { harness.sessions.set({ current: undefined }) })
     expect(harness.bindSession).toHaveBeenCalledWith(undefined)
+    expect(harness.markShown).toHaveBeenCalledExactlyOnceWith(true)
     cleanup()
     expect(harness.bindSurface).toHaveBeenLastCalledWith(undefined)
+    expect(harness.markShown).toHaveBeenLastCalledWith(false)
   })
 
   it('renders nothing while another section shows', () => {

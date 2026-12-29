@@ -152,7 +152,7 @@ function ApprovalFlow({ pending, command, t }: {
               <button
                 type="button" className={css.collapse} aria-label={t('approval.collapse')}
                 title={t('approval.collapse')}
-                aria-expanded={!collapsed} aria-controls={controlsId} onClick={toggle}
+                aria-expanded={!collapsed} aria-controls={controlsId} data-pending-toggle="" onClick={toggle}
               >
                 <IconChevronDownOutline14 />
               </button>

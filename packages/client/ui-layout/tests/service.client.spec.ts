@@ -21,6 +21,7 @@ function fakePanels(): PanelActions {
     closeDetails: vi.fn(),
     openWorkbench: vi.fn(),
     closeWorkbench: vi.fn(),
+    toggleWorkbench: vi.fn(),
     toggleJobsPinned: vi.fn(),
     setJobsWidth: vi.fn(),
     resetJobsWidth: vi.fn(),
@@ -40,12 +41,14 @@ describe('LayoutController', () => {
     service.closeDetails()
     service.openWorkbench()
     service.closeWorkbench()
+    service.toggleWorkbench()
 
     expect(panels.toggleSidebar).toHaveBeenCalledTimes(1)
     expect(panels.openDetails).toHaveBeenCalledTimes(1)
     expect(panels.closeDetails).toHaveBeenCalledTimes(1)
     expect(panels.openWorkbench).toHaveBeenCalledTimes(1)
     expect(panels.closeWorkbench).toHaveBeenCalledTimes(1)
+    expect(panels.toggleWorkbench).toHaveBeenCalledTimes(1)
     expect(panels.setSidebar).not.toHaveBeenCalled()
     expect(panels.setRightWidth).not.toHaveBeenCalled()
   })

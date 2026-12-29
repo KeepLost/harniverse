@@ -52,6 +52,10 @@ When a listed task that the page has seen live settles while its output is not e
 
 This list presents shell and terminal background tasks; asynchronous subagent Sessions keep their own identity in the [subagent catalog](../ui-subagent/README.md), which contributes the 子代理 group of the same surface, and durable prompts contribute the 定时任务 group through [`ui-scheduler`](../ui-scheduler/README.md) — both use Session controls rather than this registry, and the session header carries no separate entry for either. Styling uses tokens only; copy goes through the package's own `job` locale namespace. Registrations are Cordis effects: disposing the plugin retracts the Definition, the dictionaries, the factory with its slot, and every entry. The [Web background-job display Agent Note](../../../.agents/notes/implemented/feature/2026-08-08-web-background-job-display.md) records why task state reaches the browser as a mirrored frame, and the [background-tasks panel Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-background-tasks-panel.md) records why per-session activity consolidates into this surface.
 
+## Keyboard shortcuts
+
+Over the optional `shortcuts` edge ([dsh-client-shortcuts](../shortcuts/README.md)) the plugin registers `jobs.toggle` (Alt+Shift+J; Cmd+Option+J on macOS) on `ctx.layout.toggleJobsPinned()`, the pin control's own verb, in every focus region. The [application shortcuts Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-application-shortcuts.md) records the keys.
+
 ## Model Experience
 
 None, as this package renders host-computed registry state and a durable notice for humans and touches no prompt, schema, stream, or tool result. The model's own view of the same jobs stays with [`dsh-tool-jobs`](../../jobs/tool-jobs/README.md); the human `jobs.kill` deliberately does not claim the terminal report, so the model still receives its completion notice.

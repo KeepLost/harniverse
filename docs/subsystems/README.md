@@ -66,6 +66,7 @@ One page per subsystem of the DeepSeek Harness: what it is, the data structures 
 | [storage.md](storage.md) | the storage subsystem: the backend contract (`StorageBackend`), `StorageForms`, `DomainSpec`/`Domain`, `domain/changed` |
 | [workspace.md](workspace.md) | the workspace registry: `Workspace`/`WorkspaceId`, registration and resolution, the session `cwd` relationship |
 | [client-modules.md](client-modules.md) | the web plugin table: `dsh.client` declarations, `WebBootGraph` wire composition, the bundle route and index tap |
+| [shortcuts.md](shortcuts.md) | the web client's application shortcut registry: `ShortcutBinding`, `ShortcutCommand`, the dispatch rules, the `Shortcuts` catalog, and the command roster |
 | [session-projection.md](session-projection.md) | the projection seam: `SessionProjectionMap`, the pure `ProjectionDefinition` unit, `ProjectionSnapshot`'s consistent cut, the change feed |
 | [notification.md](notification.md) | the outbound notification seam: stable envelopes and event projections, backend ownership, HTTP outbox delivery, and authority/privacy limits |
 | [model-policy.md](model-policy.md) | Session-scoped Model Profiles, ordered Model Routes, durable authorization snapshots, target selection, and cross-model fallback |

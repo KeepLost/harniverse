@@ -739,6 +739,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type QueueAction = Parameters<SessionFace[\'updateQueue\']>[1];',
   },
   {
+    name: 'QueuedMessage',
+    declaration: 'export interface QueuedMessage {\n    readonly id: MessageId;\n    readonly messageId: MessageId;\n    readonly placement: \'queued\' | \'steering\' | \'context\';\n    readonly content: readonly ContentBlock[];\n    readonly preview: string;\n    readonly text: string | null;\n}',
+  },
+  {
     name: 'RegisterFactory',
     declaration: 'export interface RegisterFactory {\n    <F extends keyof SlotFactoryMap & string>(options: RegisterFactoryOptions<F>, component: SlotComponent<FactoryComponentPropsOf<F>>): () => void;\n}',
   },

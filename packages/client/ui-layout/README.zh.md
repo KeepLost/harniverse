@@ -10,6 +10,10 @@ AppFrame 始终挂载会话栏和物理右侧栏；当前 Session（包括 blank
 
 `/client` 导出表层包含插件主体（`apply`／`inject`）、`LayoutController`、`ILayout` 和 owner-share 接口。AppFrame、面板 store 与让步求解器仍属于包内部。
 
+## 键盘快捷键
+
+经可选的 `shortcuts` 边（[dsh-client-shortcuts](../shortcuts/README.md)），布局把 `sidebar.left.toggle`（Alt+Shift+B；macOS 为 Cmd+Option+B）绑定到 `toggleSidebar()`，把 `workbench.toggle`（Alt+Shift+W；Cmd+Option+W）绑定到 `toggleWorkbench()`——这是为此新增的唯一接口动词：已打开的工作台关闭，其余情况在工作台模式下打开。两者都服务所有聚焦区域。[应用快捷键 Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-application-shortcuts.md)记录了键位及其冲突决策。
+
 ## 模型体验
 
 无。布局外壳管理浏览器查看状态；这里没有任何内容进入模型请求。

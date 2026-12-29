@@ -18,6 +18,10 @@ Web 提问功能插件：其浏览器侧把 `question` 条目注册到会话拥�
 
 编辑器外框文案（翻页器、按钮、占位符、校验提示）是双语的：插件在 `dsh-client-locale` 的 `question` 命名空间下注册 zh/en 词典，并通过 inject face 把绑定的翻译函数和 locale 快照源交给该条目，因此切换语言会重新渲染已挂载的编辑器。问题与选项文本来自模型并原样渲染；载体失败消息也不经翻译直接显示。
 
+## 键盘快捷键
+
+计划审阅卡片与提问卡片给各自的收起按钮标记 `data-pending-toggle=""`，因此应用命令 `conversation.pendingToggle`（Alt+Shift+E；macOS 为 Cmd+Option+E）按下当前显示卡片自己的按钮，切换状态仍留在卡片里。见[应用快捷键 Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-application-shortcuts.md)。
+
 ## 模型体验
 
 通过 `dsh-tool-ask-user` 间接影响；该包拥有模型可见的工具 schema 和结构化结果。

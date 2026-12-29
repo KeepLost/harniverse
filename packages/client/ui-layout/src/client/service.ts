@@ -29,6 +29,8 @@ export interface ILayout {
   closeDetails(): void
   /** Open the workspace workbench in the shared right region. */
   openWorkbench(): void
+  /** Close an open workbench; otherwise open it on the workbench mode, leaving details. */
+  toggleWorkbench(): void
   /** Close the workspace workbench while retaining its width. */
   closeWorkbench(): void
   /**
@@ -95,6 +97,11 @@ export class LayoutController implements ILayout {
   /** Close the workspace workbench while retaining its width. */
   closeWorkbench(): void {
     this.#require().closeWorkbench()
+  }
+
+  /** Close an open workbench; otherwise open it on the workbench mode, leaving details. */
+  toggleWorkbench(): void {
+    this.#require().toggleWorkbench()
   }
 
   /**

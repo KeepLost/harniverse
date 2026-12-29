@@ -14,6 +14,10 @@ Host 报告的 `ModelSelection` 是唯一的选择事实，其中包含提供方
 
 `/client` 导出面为插件本体（`apply`/`inject`）、`ModelDirectoryResolver`、`ModelDirectory` 及其状态形状、slot 注入面类型。
 
+## 键盘快捷键
+
+经可选的 `shortcuts` 边（[dsh-client-shortcuts](../shortcuts/README.md)），席位把 `model.open`（Alt+Shift+M；macOS 为 Cmd+Option+Shift+M，因为 Cmd+Option+M 会最小化所有窗口）绑定到触发按钮。触发按钮带有 `data-shortcut-target="model.open"`；命令在它挂载且可用时按下它，席位锁定或缺席时放行按键。[应用快捷键 Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-application-shortcuts.md)记录了键位。
+
 ## 模型体验
 
 间接影响。两个入口都通过仅供普通会话使用的 `session.selectModel` RPC 提交完整的 `ModelSelection`；Host 会在下一次提示词组装边界对其进行快照，因此后续请求采用所选提供方、模型与推理强度，而运行中的步骤保留已组装选择。只有当现有请求头记录一次实际采用该选择的请求后，选择才会持久化；菜单交互不会添加提示词内容。

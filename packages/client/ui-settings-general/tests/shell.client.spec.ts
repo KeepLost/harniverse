@@ -1,7 +1,9 @@
+// @vitest-environment jsdom
 /** Settings shell registration: slot declaration injection, the ledger projections, and HMR recovery. */
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-runtime/client'
+import type { ShortcutCommand } from '@deepseek-ai/dsh-client-shortcuts/client'
 import { apply, inject } from '../src/client/index.ts'
 import type { SettingsRootInjected } from '../src/client/shell-contract.ts'
 import { SettingsRoot } from '../src/client/SettingsRoot.tsx'
@@ -23,7 +25,11 @@ async function bench() {
   } as never)
   ctx.provide('remote', { $on: () => () => {} } as never)
   ctx.provide('settingsScope', { describe: () => ({}) } as never)
-  return { ctx, slots: ctx.get('slots') as SlotRegistry }
+  const registered = new Map<string, ShortcutCommand>()
+  ctx.provide('shortcuts', {
+    register: (command: ShortcutCommand) => { registered.set(command.id, command); return () => { registered.delete(command.id) } },
+  })
+  return { ctx, slots: ctx.get('slots') as SlotRegistry, registered }
 }
 
 function declare(slots: SlotRegistry): () => void {
@@ -50,6 +56,36 @@ const CHILD_SPECS = {
 } as const
 
 describe('ui-settings apply', () => {
+  it('binds the open command to the mounted settings trigger over the optional shortcuts edge', async () => {
+    const { ctx, slots, registered } = await bench()
+    declare(slots)
+    const fiber = await ctx.plugin({ inject: [...inject], apply })
+    await vi.waitFor(() => { expect(registered.size).toBe(1) })
+    const open = registered.get('settings.open')!
+    expect(open.defaults).toEqual({ windows: { code: 'Comma', modifiers: ['alt', 'shift'] }, linux: { code: 'Comma', modifiers: ['alt', 'shift'] }, macos: { code: 'Comma', modifiers: ['meta', 'alt'] } })
+    expect(open.label.zh()).toBe('打开设置')
+    expect(open.label.en()).toBe('Open settings')
+    expect(open.group).toBe('help')
+    const context = { region: 'page' as const, target: null, modal: false }
+    // Without a mounted trigger the key passes to the focused control.
+    expect(open.resolve(context)).toEqual({ status: 'pass' })
+    const trigger = document.createElement('button')
+    trigger.setAttribute('data-shortcut-target', 'settings.open')
+    const pressed = vi.fn()
+    trigger.addEventListener('click', pressed)
+    document.body.append(trigger)
+    try {
+      const resolution = open.resolve(context)
+      expect(resolution.status).toBe('handled')
+      if (resolution.status === 'handled') resolution.run()
+      expect(pressed).toHaveBeenCalledOnce()
+    } finally {
+      trigger.remove()
+      await fiber.dispose()
+    }
+    expect(registered.size).toBe(0)
+  })
+
   it('declares only the slot registry (a pure composition face, no locale)', () => {
     expect(inject).toEqual(['slots', 'locale', 'connection', 'settingsScope'])
   })

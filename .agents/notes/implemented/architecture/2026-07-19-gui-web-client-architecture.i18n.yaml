@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-07-19-gui-web-client-architecture.md
-2026-07-19-gui-web-client-architecture.md: 0490a47fa3a6ebc8e266d7e7dcccb9b60606ca24
-2026-07-19-gui-web-client-architecture.zh.md: 6669132c10e35e1e2545a92537dc59c8b5fcd99c
+2026-07-19-gui-web-client-architecture.md: 628d5243354f968db518e33532ab38474a4589a6
+2026-07-19-gui-web-client-architecture.zh.md: 3b1031aaedb8ed888f1bd920c56aa4dfc60e6f82

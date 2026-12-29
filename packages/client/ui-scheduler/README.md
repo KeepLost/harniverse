@@ -23,6 +23,10 @@ The table reads delivery metadata from the schedule. In the edit drawer, open de
 | Mutations | The group calls session-scoped `update` and `delete`, under the scheduler's existing management rules — listing by delivery target widens no authority. The dashboard uses `updateAny`, `deleteAny` and `runNow`. Creation uses `createGlobal` for jobs and named sessions, or `create` for a current target or explicit session inheritance. |
 | Provenance | Central records expose a monotonic `promptRevision` and server-derived `lastPromptEdit` actor/time metadata; view edits through `updateAny` attribute their revision to the record origin. |
 
+## Keyboard shortcuts
+
+Over the optional `shortcuts` edge ([dsh-client-shortcuts](../shortcuts/README.md)) the plugin registers `schedule.open` (Alt+Shift+S; Cmd+Option+S on macOS) on `ctx.layout.setCenterView('dashboard', 'schedules')`: the dashboard opens on this package's tab through its center-view request, which is why the plugin depends on `ui-layout`. The [application shortcuts Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-application-shortcuts.md) records the keys.
+
 ## Model Experience
 
 None, as this package renders scheduler Remote state for a human and touches no prompt, message, schema, stream, or tool result. The model's own view of the same schedules stays with [`dsh-tool-scheduler`](../../schedule/tool-scheduler/README.md).

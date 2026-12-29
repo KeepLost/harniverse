@@ -17,6 +17,10 @@ Web 应用的浏览器面板：URL 栏、历史控件与标签条，其页面运
 | 输入控制 | 同一时刻一个附着控制一个页面。第二个客户端会接过控制权，本面板随即显示只读提示与“取得控制”操作；被降级附着的导航与输入在宿主侧被拒绝。 |
 | 界面 | 命令式图像落点：帧在 React 状态之外被赋给一个 `<img>`，面板发布自身尺寸，使宿主把页面视口调整为一致。 |
 
+## 键盘快捷键
+
+经可选的 `shortcuts` 边（[dsh-client-shortcuts](../shortcuts/README.md)），面板把 `browser.newTab`（Alt+Shift+T；macOS 为 Cmd+Option+T）绑定到所有聚焦区域：它把控制器绑定到当前会话、打开浏览器区域并调用 `create()`，因此新页面落在所选会话的面板里。[应用快捷键 Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-application-shortcuts.md)记录了键位。
+
 ## 模型体验
 
 ### 浏览器面板

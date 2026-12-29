@@ -27,7 +27,7 @@ import type { ChatDocumentOpener } from '@deepseek-ai/dsh-client-ui-conversation
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {
   WorkspaceBrowserInjected, WorkspacePickerInjected, WorkspaceWorkbenchButtonInjected, WorkspaceWorkbenchInjected, WorkbenchDocumentRequest,
-  WorkbenchRenameRequest, WorkbenchTabActionRequest,
+  WorkbenchRenameRequest, WorkbenchTabActionRequest, WorkspaceBrowserRequest,
 } from './contract/slots.ts'
 import { createWorkspaceViewStore, createWorkspaceWorkbenchStore } from './stores.ts'
 import { accountingWorkspace } from './workbench-account.ts'
@@ -39,11 +39,12 @@ import { WorkspacePicker } from './WorkspacePicker.tsx'
 import { en, zh, type WorkspaceKey } from './locales.ts'
 import { WorkspaceWorkbench } from './WorkspaceWorkbench.tsx'
 import { WorkspaceWorkbenchButton } from './WorkspaceWorkbenchButton.tsx'
+import { registerWorkspaceShortcuts } from './shortcuts.ts'
 
 export type {
   DirectoryFlowOwnerProps, DirectoryFlowSlotName, DirectoryPickingHooks, DirectoryPickingInjected,
   PreviewDocumentOwnerProps, PreviewDocumentSlotName, WorkbenchDocumentRequest, WorkbenchRenameRequest, WorkbenchTabActionRequest,
-  WorkspaceBrowserInjected, WorkspaceBrowserProps, WorkspacePickerInjected, WorkspacePickerProps,
+  WorkspaceBrowserInjected, WorkspaceBrowserProps, WorkspaceBrowserRequest, WorkspacePickerInjected, WorkspacePickerProps,
 } from './contract/slots.ts'
 export type { WorkspaceKey } from './locales.ts'
 
@@ -72,6 +73,8 @@ type RenameRequestSource = ReturnType<typeof createSnapshotStore<WorkbenchRename
 type DocumentRequestSource = ReturnType<typeof createSnapshotStore<WorkbenchDocumentRequest | null>>
 /** A writable snapshot source: the tab action's channel to the workbench. */
 type TabActionRequestSource = ReturnType<typeof createSnapshotStore<WorkbenchTabActionRequest | null>>
+/** A writable snapshot source: an application shortcut's gesture to the sidebar browser. */
+type BrowserRequestSource = ReturnType<typeof createSnapshotStore<WorkspaceBrowserRequest | null>>
 
 /** What the entry menus and the tab menu's file actions carry: the Session plus a workspace-relative path. */
 type EntryTargetValue = Pick<ContextMenuTargetMap['file'], 'sessionId' | 'path'>
@@ -213,8 +216,12 @@ export function apply(ctx: ClientContext): void {
   const documentRequest = createSnapshotStore<WorkbenchDocumentRequest | null>(null)
   const documents = documentOpener(ctx, documentRequest)
   ctx.provide('chatDocumentOpener', documents.opener)
+  // Application shortcuts name a sidebar gesture here; the mounted browser
+  // owns the dialogs and lists it opens and takes the request.
+  const browserRequest = createSnapshotStore<WorkspaceBrowserRequest | null>(null)
+  registerWorkspaceShortcuts(ctx, browserRequest)
 
-  const mount = () => ctx.effect(() => machineSurfaces(ctx, connection, renameRequest, tabActionRequest, documents), 'ui-workspace: machine surfaces')
+  const mount = () => ctx.effect(() => machineSurfaces(ctx, connection, renameRequest, tabActionRequest, documents, browserRequest), 'ui-workspace: machine surfaces')
   let dispose = mount()
   ctx.effect(() => {
     const unsubscribe = connection.target.subscribe(() => {
@@ -232,6 +239,7 @@ function* machineSurfaces(
   renameRequest: RenameRequestSource,
   tabActionRequest: TabActionRequestSource,
   documents: ReturnType<typeof documentOpener>,
+  browserRequest: BrowserRequestSource,
 ): Generator<() => void, void, void> {
   const target = connection.target.getSnapshot()
   const machineKey = target.kind === 'host' ? 'host' : `remote:${target.id}`
@@ -303,7 +311,8 @@ function* machineSurfaces(
       await ctx.workspaces.insertSessionBefore(workspaceId, sessionId, beforeSessionId)
     },
     createWorkspace: (input) => { current(); return ctx.workspaces.create(input) },
-    hooks: { directoryFlow: browserFlowSource, textMask: ctx.conversation.sentUserText.mask },
+    clearBrowserRequest: () => { browserRequest.set(null) },
+    hooks: { directoryFlow: browserFlowSource, textMask: ctx.conversation.sentUserText.mask, browserRequest },
   })
   const pickerInjected = (): WorkspacePickerInjected => ({
     createWorkspace: (input) => { current(); return ctx.workspaces.create(input) },

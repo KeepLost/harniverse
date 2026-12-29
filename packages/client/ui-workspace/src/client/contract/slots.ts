@@ -182,7 +182,13 @@ export type DirectoryPickingHooks = {
  * browsing region drives.
  */
 export type WorkspaceBrowserInjected = DirectoryPickingInjected & {
-  hooks: { textMask: HostObservable<SentTextMask> }
+  hooks: {
+    textMask: HostObservable<SentTextMask>
+    /** The pending shortcut gesture; null while none waits for the browser. */
+    browserRequest: HostObservable<WorkspaceBrowserRequest | null>
+  }
+  /** Take the pending gesture so a later identical request publishes again. */
+  clearBrowserRequest: () => void
   /**
    * Start a New Session in a Workspace: reuse-or-create its blank session and
    * open it; without an explicit workspace, inherit the current Session
@@ -284,7 +290,7 @@ export type WorkspaceBrowserProps =
   & PropsRenderSlots<'sidebar.workspaces.directoryFlow' | 'sidebar.workspaces.machine'>
   & PropsStore<ReturnType<typeof createWorkspaceViewStore>>
   & Omit<WorkspaceBrowserInjected, 'hooks'>
-  & { useTextMask: SnapshotSelectorHook<SentTextMask> }
+  & { useTextMask: SnapshotSelectorHook<SentTextMask>; useBrowserRequest: SnapshotSelectorHook<WorkspaceBrowserRequest | null> }
   & DirectoryPickingHooks
   & PropsLocale<'workspace'>
 
@@ -309,6 +315,17 @@ export type WorkspacePickerProps =
   & Omit<WorkspacePickerInjected, 'hooks'>
   & DirectoryPickingHooks
   & PropsLocale<'workspace'>
+
+/**
+ * One gesture an application shortcut asked the browser to perform: the
+ * component owns the dialogs and lists these open, so the request only names it.
+ */
+export type WorkspaceBrowserRequest =
+  | { readonly kind: 'focusSearch' }
+  | { readonly kind: 'addWorkspace' }
+  | { readonly kind: 'renameSession'; readonly sessionId: SessionId }
+  | { readonly kind: 'archiveSession'; readonly sessionId: SessionId }
+  | { readonly kind: 'adjacentSession'; readonly direction: -1 | 1 }
 
 /** One rename the entry menu asked the tree to start. */
 export interface WorkbenchRenameRequest {

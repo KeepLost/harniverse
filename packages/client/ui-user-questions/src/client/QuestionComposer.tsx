@@ -250,7 +250,7 @@ function QuestionFlow({ pending, t }: { pending: PendingQuestion } & Pick<Questi
                 <button
                   type="button" className={css.iconButton} aria-label={t('card.collapse')}
                   title={t('card.collapse')}
-                  aria-expanded={!collapsed} aria-controls={controlsId} onClick={toggle}
+                  aria-expanded={!collapsed} aria-controls={controlsId} data-pending-toggle="" onClick={toggle}
                 >
                   <IconChevronDownOutline14 />
                 </button>

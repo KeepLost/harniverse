@@ -18,6 +18,10 @@ Answered batches stay visible in the transcript: the plugin registers the `quest
 
 Composer chrome copy (pager, buttons, placeholders, validation feedback) is bilingual: the plugin registers zh/en dictionaries under the `question` namespace of `dsh-client-locale` and hands the entry its bound translator plus the locale snapshot source through the inject face, so a locale switch re-renders a mounted composer. Question and option text arrives from the model and renders verbatim; carrier failure messages also display untranslated.
 
+## Keyboard shortcuts
+
+The plan-review and question cards mark their collapse buttons with `data-pending-toggle=""`, so the application command `conversation.pendingToggle` (Alt+Shift+E; Cmd+Option+E on macOS) presses the shown card's own button and leaves the toggle state with the card. See the [application shortcuts Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-application-shortcuts.md).
+
 ## Model Experience
 
 Indirectly, through `dsh-tool-ask-user`; that package owns the model-visible tool schema and structured result.

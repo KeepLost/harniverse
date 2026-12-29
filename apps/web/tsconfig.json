@@ -42,6 +42,7 @@
     "tests/steering.e2e.ts",
     "tests/navigation-panes.e2e.ts",
     "tests/sidebar-search-load-more.e2e.ts",
+    "tests/shortcuts.e2e.ts",
     "tests/session-title-model.e2e.ts",
     "tests/chat-scroll-fixture.ts",
     "tests/trajectory-virtualization.e2e.ts",

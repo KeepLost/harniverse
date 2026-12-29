@@ -22,6 +22,7 @@ import { createWorkspaceEditorStore } from './stores.ts'
 import type { WorkspaceEditorState } from './stores.ts'
 import { editorDictionaries } from './locales.ts'
 import type { WorkspaceEditorKey } from './locales.ts'
+import { registerEditorShortcuts } from './shortcuts.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
@@ -95,6 +96,7 @@ export const inject = ['slots', 'workspaces', 'locale', 'remote', 'remote.worksp
  */
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, editorDictionaries), 'ui-workspace-editor: dictionaries')
+  registerEditorShortcuts(ctx)
   const connection = ctx.get('connection') as ConnectionHandle
   const store = createWorkspaceEditorStore()
   // The mounted namespace service, resolved by name so a stub composition

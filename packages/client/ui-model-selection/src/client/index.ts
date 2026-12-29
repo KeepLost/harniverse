@@ -33,6 +33,7 @@ import type { ModelProfileSeatInjected } from './ModelProfileSeat.tsx'
 import { ModelProfileSeatController } from './hero-store.ts'
 import type { SeatSessionSummary } from './hero-store.ts'
 import { en, zh, type ModelKey } from './locales.ts'
+import { registerModelShortcuts } from './shortcuts.ts'
 
 export { ModelDirectory } from './directory.ts'
 export type { ModelDirectoryState } from './directory.ts'
@@ -117,6 +118,7 @@ export const inject = ['commandUi', 'connection', 'locale', 'sessions', 'slots',
  */
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-model-selection: dictionaries')
+  registerModelShortcuts(ctx)
 
   // Non-slot faces (the command description, the popup option builder) read
   // through the bound translate; the seat component reads the standard seat.

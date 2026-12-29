@@ -119,6 +119,18 @@ describe('createLayoutStore', () => {
     expect(store.getSnapshot().narrowExpanded).toBe(false)
   })
 
+  it('toggles the workbench: an open workbench closes, anything else opens it on the workbench mode', () => {
+    const { store, actions } = createLayoutStore().create()
+    actions.toggleWorkbench()
+    expect(store.getSnapshot().rightByAccount['']).toMatchObject({ mode: 'workbench', open: true })
+    actions.openDetails()
+    expect(store.getSnapshot().rightByAccount['']).toMatchObject({ mode: 'details', open: true })
+    actions.toggleWorkbench()
+    expect(store.getSnapshot().rightByAccount['']).toMatchObject({ mode: 'workbench', open: true })
+    actions.toggleWorkbench()
+    expect(store.getSnapshot().rightByAccount['']).toMatchObject({ mode: 'workbench', open: false })
+  })
+
   it('switches right modes while preserving their independent widths across close and reset', () => {
     const { store, actions } = createLayoutStore().create()
     actions.openDetails()

@@ -309,6 +309,7 @@ export function ModelSelect(
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? `${id}-menu` : undefined}
+        data-shortcut-target="model.open"
         title={triggerLabel}
         disabled={locked}
         onClick={() => {

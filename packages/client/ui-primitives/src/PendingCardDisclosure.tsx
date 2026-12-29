@@ -64,6 +64,7 @@ export function PendingCardDisclosure({ summary, expandLabel, children }: Pendin
             className={css.expand}
             aria-expanded={false}
             aria-controls={controlsId}
+            data-pending-toggle=""
             onClick={toggle}
           >
             {expandLabel}

@@ -434,6 +434,12 @@
     - id: locale
       name: '@deepseek-ai/dsh-client-locale'
 
+    # Application shortcut registry: per-platform default bindings, conflict
+    # detection at registration, and the one window keyboard dispatcher that
+    # yields to focused editors, terminals, and input methods.
+    - id: shortcuts
+      name: '@deepseek-ai/dsh-client-shortcuts'
+
     - id: ui-layout
       name: '@deepseek-ai/dsh-client-ui-layout'
 
@@ -447,6 +453,11 @@
 
     - id: ui-settings-general
       name: '@deepseek-ai/dsh-client-ui-settings-general'
+
+    # Read-only shortcut cheat sheet (Ctrl+/ on Windows and Linux, Cmd+/ on
+    # macOS): searchable by action name or key over the shortcuts registry.
+    - id: ui-shortcuts
+      name: '@deepseek-ai/dsh-client-ui-shortcuts'
 
     - id: ui-settings-models
       name: '@deepseek-ai/dsh-client-ui-settings-models'

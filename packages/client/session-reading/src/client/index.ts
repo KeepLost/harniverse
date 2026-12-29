@@ -14,7 +14,11 @@ import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
 // Type-only: the forwarded `sessionReading/changed` key this plugin subscribes to.
 import type {} from '../types.ts'
+// Type-only: pulls the locale plugin's Context merge (ctx.locale).
+import type {} from '@deepseek-ai/dsh-client-locale/client'
 import { SessionReadingController } from './controller.ts'
+import { registerReadingShortcuts } from './shortcuts.ts'
+import { en, NS, zh, type SessionReadingKey } from './locales.ts'
 import type { ReadingPage, SessionReadingState } from './controller.ts'
 
 export type {
@@ -26,6 +30,14 @@ export type {
   SessionReadingUnreadRows,
 } from './controller.ts'
 export type { SessionReadingAction, SessionReadingRecord } from '../types.ts'
+export type { SessionReadingKey } from './locales.ts'
+
+declare module '@deepseek-ai/dsh-client-ui-slots' {
+  interface LocaleNamespaceMap {
+    /** Reading-mark command copy. */
+    sessionReading: SessionReadingKey
+  }
+}
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface GlobalStandardProps {
@@ -38,8 +50,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   }
 }
 
-/** Services required by the browser half: the slot registry, the sessions feed, and the Remote namespace. */
-export const inject = ['slots', 'sessions', 'remote', 'remote.sessionReading']
+/** Services required by the browser half: the slot registry, the sessions feed, the Remote namespace, and the locale registry. */
+export const inject = ['slots', 'sessions', 'remote', 'remote.sessionReading', 'locale']
 
 /**
  * Publish the reading ledger as a root hook and keep it current.
@@ -47,6 +59,8 @@ export const inject = ['slots', 'sessions', 'remote', 'remote.sessionReading']
  */
 export function apply(ctx: ClientContext): void {
   const controller = new SessionReadingController(ctx.remote.sessionReading, ctx.sessions, pageAttention())
+  ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'session-reading: dictionaries')
+  registerReadingShortcuts(ctx, controller)
   ctx.effect(() => controller.start(), 'session-reading: controller')
   ctx.effect(
     () => ctx.remote.$on('sessionReading/changed', () => { void controller.invalidate() }),

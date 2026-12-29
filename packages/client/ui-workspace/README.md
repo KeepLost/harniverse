@@ -28,6 +28,10 @@ The shared sidebar projection hides rows whose durable Session summary has `orig
 
 The browser declares `sidebar.workspaces.machine` above its list for a machine-navigation contribution. A connection target change disposes and re-registers this package's entries through Cordis effects, clearing search, dialogs, previews, and file caches. Persisted browser expansion and ordering use machine-specific keys. Retained callbacks reject after their machine generation ends, including a fork completion that would otherwise select an identically named session on another machine.
 
+## Keyboard shortcuts
+
+Over the optional `shortcuts` edge ([dsh-client-shortcuts](../shortcuts/README.md)) the browser registers nine commands: `session.new`, `session.search`, `workspace.files` (`ctx.layout.openWorkbenchSection('files')`), `workspace.add`, `session.rename`, `session.fork` (`ctx.sessions.fork`, then open the child), `session.archive`, and `session.previous` / `session.next` (Alt+↑ / Alt+↓; Option+↑ / ↓ on macOS, page region only). Rename, fork, and archive pass while the current Session is blank, exactly as the row menu offers nothing there. The dialogs and lists these need live in the mounted browser, so focus-search, add-workspace, rename, archive, and adjacent-session travel as a `browserRequest` gesture the browser takes on arrival: it focuses the search box, opens the picker or the rename dialog, runs the row's own archive path with its SESSION_ACTIVE confirmation, or steps through the rows it rendered last. The [application shortcuts Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-application-shortcuts.md) records the keys.
+
 ## Model Experience
 
 None, as the picker is browser chrome; nothing here reaches a model request.

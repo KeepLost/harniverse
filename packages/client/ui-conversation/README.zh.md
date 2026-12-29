@@ -71,6 +71,10 @@ assistant 正文中的链接在哪里打开，由基于 Host 的 `ui-conversatio
 
 统一的 `@` source 将文件路径作为普通文本插入，带引号目录在同一个输入机中继续补全，并在现有原子引用 occurrence 模型中保存规范会话 mention；它不会读取或附加文件。
 
+## 键盘快捷键
+
+经可选的 `shortcuts` 边（[dsh-client-shortcuts](../shortcuts/README.md)），插件注册七个像指针一样作用于当前会话对话的命令：`conversation.focusInput` 聚焦输入框 textarea，`conversation.pendingToggle` 按下当前显示的待处理卡片的按钮（`data-pending-toggle`），`conversation.view.chat` / `.trajectory` / `.stats` 按下头部标签（`data-conversation-view`），`conversation.scrollToLatest` 把滚动端口移到底部，`conversation.copyReply` 按下最后一个轮次尾部的复制按钮（`data-message-copy`）；各自在控件缺席时放行。同一注册把输入框的固定按键只读列出——Enter、Shift+Enter、Ctrl/Cmd+Enter、Esc Esc、`/`、`@`——速查表因此把它们与应用命令并列显示。双击 Esc 停止快捷键保持不变。[应用快捷键 Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-application-shortcuts.md)记录了键位。
+
 ## 模型体验
 
 无。会话 UI 在浏览器中渲染会话历史与流；这里没有任何内容进入模型请求。

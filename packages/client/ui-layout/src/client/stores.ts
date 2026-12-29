@@ -140,6 +140,7 @@ type LayoutActions = {
   closeDetails: (draft: LayoutState) => void
   openWorkbench: (draft: LayoutState) => void
   closeWorkbench: (draft: LayoutState) => void
+  toggleWorkbench: (draft: LayoutState) => void
   toggleJobsPinned: (draft: LayoutState) => void
   setJobsWidth: (draft: LayoutState, px: number) => void
   resetJobsWidth: (draft: LayoutState) => void
@@ -247,6 +248,14 @@ export function createLayoutStore(): EngineStoreHandle<LayoutState, LayoutAction
       closeDetails: (d) => { ensureRight(d).open = false },
       openWorkbench: (d) => { const right = ensureRight(d); right.mode = 'workbench'; right.open = true },
       closeWorkbench: (d) => { ensureRight(d).open = false },
+      // Toggling from details or a closed region lands on the workbench; only
+      // an open workbench closes.
+      toggleWorkbench: (d) => {
+        const right = ensureRight(d)
+        if (right.mode === 'workbench' && right.open) { right.open = false; return }
+        right.mode = 'workbench'
+        right.open = true
+      },
       toggleJobsPinned: (d) => {
         const right = ensureRight(d)
         right.jobs.pinned = !right.jobs.pinned

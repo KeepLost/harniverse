@@ -9,7 +9,8 @@ import type {
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import type { SessionReadingState } from '@deepseek-ai/dsh-client-session-reading/client'
-import type { WorkspaceBrowserProps } from '../src/client/contract/slots.ts'
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
+import type { WorkspaceBrowserProps, WorkspaceBrowserRequest } from '../src/client/contract/slots.ts'
 import { createWorkspaceViewStore, FLAT_SESSION_ORDER_KEY } from '../src/client/stores.ts'
 import { UNGROUPED_KEY, SearchRefused } from '../src/client/tree.ts'
 import { WorkspaceBrowser } from '../src/client/WorkspaceBrowser.tsx'
@@ -67,8 +68,11 @@ function dragData(): Pick<DataTransfer, 'effectAllowed' | 'dropEffect' | 'setDat
 
 function mount(overrides: Partial<WorkspaceBrowserProps> = {}) {
   const store = createWorkspaceViewStore().create()
+  const request = createSnapshotStore<WorkspaceBrowserRequest | null>(null)
   const props: WorkspaceBrowserProps = {
     wide: true,
+    useBrowserRequest: bindSnapshotSelector(request),
+    clearBrowserRequest: () => { request.set(null) },
     expandSidebar: vi.fn(),
     useSessions: hook(sessionState([])),
     useWorkspaces: hook(workspaceState([])),
@@ -101,7 +105,7 @@ function mount(overrides: Partial<WorkspaceBrowserProps> = {}) {
     ...overrides,
   }
   const view = render(<WorkspaceBrowser {...props} />)
-  return { view, props, store }
+  return { view, props, store, request }
 }
 
 /** Re-render with (possibly) changed props — WorkspaceBrowser has no side channel. */
@@ -111,6 +115,28 @@ function rerender(b: ReturnType<typeof mount>, overrides: Partial<WorkspaceBrows
 }
 
 describe('WorkspaceBrowser', () => {
+  it('performs the gesture an application shortcut requests and takes the request', async () => {
+    const sessions = [summary('a', 3), summary('b', 2), summary('c', 1)]
+    const b = mount({ useSessions: hook(sessionState(sessions, { current: sid('b') })) })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    act(() => { b.request.set({ kind: 'adjacentSession', direction: 1 }) })
+    expect(b.request.getSnapshot()).toBeNull()
+    expect(b.props.open).toHaveBeenCalledExactlyOnceWith(sid('c'))
+    act(() => { b.request.set({ kind: 'adjacentSession', direction: -1 }) })
+    expect(b.props.open).toHaveBeenLastCalledWith(sid('a'))
+    act(() => { b.request.set({ kind: 'renameSession', sessionId: sid('c') }) })
+    expect(screen.getByRole('dialog', { name: '重命名会话' })).not.toBeNull()
+    act(() => { b.props.clearBrowserRequest(); b.request.set({ kind: 'archiveSession', sessionId: sid('c') }) })
+    expect(b.props.archiveSession).toHaveBeenCalledExactlyOnceWith(sid('c'))
+    await waitFor(() => { expect(screen.queryByRole('alert')).toBeNull() })
+    act(() => { b.request.set({ kind: 'focusSearch' }) })
+    expect(b.props.expandSidebar).toHaveBeenCalledOnce()
+    const search = screen.getByPlaceholderText('搜索会话…')
+    await waitFor(() => { expect(document.activeElement).toBe(search) })
+    act(() => { b.request.set({ kind: 'addWorkspace' }) })
+    expect(await screen.findByTestId('directory-flow')).not.toBeNull()
+  })
+
   it('opens the archive list, previews messages, and deletes selected sessions', async () => {
     const openArchive = vi.fn(async () => ({
       ok: true as const,
@@ -1770,7 +1796,7 @@ describe('sidebar search batches', () => {
     })
 
     await click('加载更多')
-    expect((screen.getByRole('button', { name: '加载更多' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByRole('button', { name: '加载更多' })).toHaveProperty('disabled', true)
     expect(screen.getByText('正在加载更多…')).toBeTruthy()
     expect(rows()).toHaveLength(20)
     await act(async () => { release() })

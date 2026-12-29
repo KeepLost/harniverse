@@ -7,6 +7,7 @@
  * withdraws everything with its fiber (HMR safety).
  */
 import { Context, Service, type Fiber } from '@deepseek-ai/cordis'
+import type { ShortcutCommand } from '@deepseek-ai/dsh-client-shortcuts/client'
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { SlotRegistry, type ConversationSnapshot, type SessionId } from '@deepseek-ai/dsh-client-runtime/client'
 import type { SlotRendererHost } from '@deepseek-ai/dsh-client-ui-slots'
@@ -53,6 +54,8 @@ interface Bench {
   list: Mock<SessionReadingRemote['list']>
   mark: Mock<SessionReadingRemote['mark']>
   select: (sessionId: SessionId | undefined) => void
+  /** Commands registered over the optional shortcuts edge. */
+  registered: Map<string, ShortcutCommand>
 }
 
 /** Mount the plugin over fake faces seeded with `records` and expose the published root hook. */
@@ -97,6 +100,11 @@ async function bench(records: readonly SessionReadingRecord[] = []): Promise<Ben
   new RemoteService(ctx)
   ctx.provide('remote.sessionReading', namespace)
   ctx.provide('sessions', { list, binding: () => ({ session: transcript }) })
+  ctx.provide('locale', { register: () => () => {} } as never)
+  const registered = new Map<string, ShortcutCommand>()
+  ctx.provide('shortcuts', {
+    register: (command: ShortcutCommand) => { registered.set(command.id, command); return () => { registered.delete(command.id) } },
+  })
   const fiber = ctx.plugin({ inject: [...inject], apply })
   await fiber.await()
   return {
@@ -108,6 +116,7 @@ async function bench(records: readonly SessionReadingRecord[] = []): Promise<Ben
     mark: namespace.mark,
     select: (sessionId) => { list.set({ current: sessionId }) },
     hook: () => host?.root.getSnapshot().hooks.sessionReading?.getSnapshot() as SessionReadingState | undefined,
+    registered,
   }
 }
 
@@ -131,8 +140,35 @@ function page(options: { visible: boolean; focused: boolean }): void {
 }
 
 describe('session-reading browser half', () => {
+  it('binds the read-or-unread toggle over the optional shortcuts edge and flips the current Session\'s mark', async () => {
+    const b = await bench([record('s1')])
+    await vi.waitFor(() => { expect(b.registered.size).toBe(1) })
+    const toggle = b.registered.get('session.toggleRead')!
+    expect(toggle.defaults).toEqual({ windows: { code: 'KeyU', modifiers: ['alt', 'shift'] }, linux: { code: 'KeyU', modifiers: ['alt', 'shift'] }, macos: { code: 'KeyU', modifiers: ['meta', 'alt'] } })
+    expect(toggle.label.zh()).toBe('切换已读或未读')
+    expect(toggle.label.en()).toBe('Toggle read or unread')
+    expect(toggle.regions).toEqual(['page', 'editable'])
+    const fire = () => {
+      const resolution = toggle.resolve({ region: 'page', target: null, modal: false })
+      if (resolution.status !== 'handled') throw new Error('expected a handled resolution')
+      resolution.run()
+    }
+    expect(toggle.resolve({ region: 'page', target: null, modal: false })).toEqual({ status: 'pass' })
+    b.select(sid('s1'))
+    // The ledger credits s1 an unacknowledged completed turn: the first press marks it read.
+    await settle()
+    fire()
+    await settle()
+    expect(b.mark).toHaveBeenLastCalledWith(sid('s1'), 'read')
+    fire()
+    await settle()
+    expect(b.mark).toHaveBeenLastCalledWith(sid('s1'), 'unread')
+    await b.fiber.dispose()
+    expect(b.registered.size).toBe(0)
+  })
+
   it('declares only the services it uses', () => {
-    expect(inject).toEqual(['slots', 'sessions', 'remote', 'remote.sessionReading'])
+    expect(inject).toEqual(['slots', 'sessions', 'remote', 'remote.sessionReading', 'locale'])
   })
 
   it('publishes the Host ledger as the useSessionReading root hook', async () => {

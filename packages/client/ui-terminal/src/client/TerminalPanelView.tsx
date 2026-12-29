@@ -61,6 +61,8 @@ export interface TerminalPanelInjected {
   takeInput: () => void
   /** Register (or release) the xterm.js frame sink. */
   bindSurface: (surface: TerminalSurface | undefined) => void
+  /** Report whether the terminal section is mounted (the toggle command reads it). */
+  markShown: (shown: boolean) => void
 }
 
 /** Full props composed by the workbench section-panel slot. */
@@ -167,7 +169,7 @@ export function TerminalPanelView(props: TerminalPanelViewProps) {
  */
 function TerminalPanelBody({
   useSessions, useTerminals, useAppearance, closeView, bindSession, activate, create, switchSessionShell, close, rename,
-  write, resize, takeInput, bindSurface, t,
+  write, resize, takeInput, bindSurface, markShown, t,
 }: TerminalPanelViewProps) {
   const session = useSessions(state => state.current)
   const panel = useTerminals(state => state)
@@ -186,6 +188,12 @@ function TerminalPanelBody({
   const [renaming, setRenaming] = useState(false)
 
   useEffect(() => { bindSession(session) }, [bindSession, session])
+  // Mounted only while the terminal section shows: the fact lets the toggle
+  // command close an open section and otherwise open it.
+  useEffect(() => {
+    markShown(true)
+    return () => { markShown(false) }
+  }, [markShown])
 
   // A session-family switch re-aims the new-terminal picker at a discovered
   // shell of that family; manual picks stand until the family changes again.

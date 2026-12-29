@@ -20,6 +20,7 @@ import { TerminalPanelView } from './TerminalPanelView.tsx'
 import { TerminalSectionTab } from './TerminalSectionTab.tsx'
 import { TerminalPanelController, type TerminalAppearance } from './controller.ts'
 import { en, NS, zh, type TerminalKey } from './locales.ts'
+import { registerTerminalShortcuts } from './shortcuts.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
@@ -36,9 +37,10 @@ export type { TerminalSectionTabProps } from './TerminalSectionTab.tsx'
 
 /**
  * Required services for locale registration, the slots, the connection, the
- * layout exit, and the theme revision the xterm.js presentation re-reads on.
+ * layout exit, the theme revision the xterm.js presentation re-reads on, and
+ * the current Session the terminal commands bind.
  */
-export const inject = ['slots', 'locale', 'layout', 'connection', 'theme']
+export const inject = ['slots', 'locale', 'layout', 'connection', 'theme', 'sessions']
 
 /**
  * Client plugin body: register the dictionaries, the workbench section tab,
@@ -84,6 +86,8 @@ export function apply(ctx: ClientContext): void {
       resize: controller.resize.bind(controller),
       takeInput: controller.takeInput.bind(controller),
       bindSurface: controller.bindSurface.bind(controller),
+      markShown: controller.markShown.bind(controller),
     }),
   }, TerminalPanelView))
+  registerTerminalShortcuts(ctx, controller)
 }

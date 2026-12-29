@@ -7,6 +7,7 @@
  */
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
+import type { ShortcutCommand } from '@deepseek-ai/dsh-client-shortcuts/client'
 import InvariantRegistry from '@deepseek-ai/dsh-invariants'
 import { ConversationEventRegistry, SlotRegistry } from '@deepseek-ai/dsh-client-runtime/client'
 import { stubSettingsScope } from '@deepseek-ai/dsh-client-test-runtime'
@@ -55,12 +56,16 @@ function groupFaceOf(ctx: Context, slot: SlotKey): JobsGroupInjected {
  * @param declare - whether the frame declares the target slots before the plugin activates.
  * @returns the context, the plugin fiber, and the layout fake.
  */
-async function bench(declare = true): Promise<{ ctx: Context; fiber: ReturnType<Context['plugin']>; toggleJobsPinned: ReturnType<typeof vi.fn> }> {
+async function bench(declare = true): Promise<{ ctx: Context; fiber: ReturnType<Context['plugin']>; toggleJobsPinned: ReturnType<typeof vi.fn>; registered: Map<string, ShortcutCommand> }> {
   const ctx = new Context()
   await ctx.plugin(SlotRegistry).await()
   new ConversationEventRegistry(ctx)
   const toggleJobsPinned = vi.fn()
   ctx.provide('layout', { toggleJobsPinned })
+  const registered = new Map<string, ShortcutCommand>()
+  ctx.provide('shortcuts', {
+    register: (command: ShortcutCommand) => { registered.set(command.id, command); return () => { registered.delete(command.id) } },
+  })
   ctx.provide('sessions', {})
   // The locale plugin binds a settings scope, which reads the connection handle
   // and the forwarded-event port.
@@ -73,10 +78,29 @@ async function bench(declare = true): Promise<{ ctx: Context; fiber: ReturnType<
   }
   const fiber = ctx.plugin({ inject: [...inject], apply })
   await fiber.await()
-  return { ctx, fiber, toggleJobsPinned }
+  return { ctx, fiber, toggleJobsPinned, registered }
 }
 
 describe('ui-jobs browser half', () => {
+  it('binds the panel toggle to the layout pin verb over the optional shortcuts edge', async () => {
+    const { fiber, toggleJobsPinned, registered } = await bench()
+    try {
+      await vi.waitFor(() => { expect(registered.size).toBe(1) })
+      const toggle = registered.get('jobs.toggle')!
+      expect(toggle.defaults).toEqual({ windows: { code: 'KeyJ', modifiers: ['alt', 'shift'] }, linux: { code: 'KeyJ', modifiers: ['alt', 'shift'] }, macos: { code: 'KeyJ', modifiers: ['meta', 'alt'] } })
+      expect(toggle.label.zh()).toBe('开关后台任务面板')
+      expect(toggle.label.en()).toBe('Toggle background tasks panel')
+      expect(toggle.group).toBe('conversation')
+      const resolution = toggle.resolve({ region: 'terminal', target: null, modal: false })
+      expect(resolution.status).toBe('handled')
+      if (resolution.status === 'handled') resolution.run()
+      expect(toggleJobsPinned).toHaveBeenCalledOnce()
+    } finally {
+      await fiber.dispose()
+    }
+    expect(registered.size).toBe(0)
+  })
+
   it('declares the services it binds', () => {
     expect(inject).toEqual(['sessions', 'slots', 'locale', 'connection', 'layout', 'conversationEvents'])
   })

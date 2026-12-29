@@ -897,6 +897,8 @@ function WorkspaceBrowserBody({
   searchResultLimit,
   useTextMask,
   useDirectoryFlow,
+  useBrowserRequest,
+  clearBrowserRequest,
   renderSlot,
   t,
 }: WorkspaceBrowserProps) {
@@ -917,7 +919,11 @@ function WorkspaceBrowserBody({
     }, [reading])
   const current = sessionList.current
   const reportRows = reading?.report
+  // The rows a list rendered last, in display order: the adjacent-session
+  // gesture steps through exactly the order the operator sees.
+  const renderedRows = useRef<readonly SessionId[]>([])
   const onRowsRendered = useCallback((ids: readonly SessionId[]) => {
+    renderedRows.current = ids
     if (current !== undefined) reportRows?.(current, ids.includes(current))
   }, [current, reportRows])
   const archivedItems = useMemo(() => archivedSessionIds.flatMap((id) => {
@@ -1152,6 +1158,41 @@ function WorkspaceBrowserBody({
       setSessionArchiveError(reason instanceof Error ? reason.message : String(reason))
     })
   }
+  // An application shortcut names a gesture; the browser opens the same
+  // dialog or list its own controls open and takes the request at once.
+  const requested = useBrowserRequest(request => request)
+  useEffect(() => {
+    if (requested === null) return
+    clearBrowserRequest()
+    if (requested.kind === 'focusSearch') {
+      expandSidebar()
+      setSearchExpanded(true)
+      setSearchOnExpand(true)
+      return
+    }
+    if (requested.kind === 'addWorkspace') {
+      if (!directoryFlowAvailable) return
+      expandSidebar()
+      setWsPickerOpen(true)
+      return
+    }
+    if (requested.kind === 'renameSession') {
+      const summary = sessionList.byId[requested.sessionId]
+      if (summary !== undefined) onSessionRename(summary.id, summary.displayTitle)
+      return
+    }
+    if (requested.kind === 'archiveSession') {
+      onSessionArchive(requested.sessionId)
+      return
+    }
+    const rows = renderedRows.current
+    const index = current === undefined ? -1 : rows.indexOf(current)
+    const adjacent = index < 0 ? undefined : rows[index + requested.direction]
+    if (adjacent !== undefined) open(adjacent)
+  }, [
+    clearBrowserRequest, current, directoryFlowAvailable, expandSidebar, onSessionArchive, onSessionRename, open, requested,
+    sessionList.byId,
+  ])
   // Archive-all is the Workspace menu's counterpart of the row archive:
   // every member goes in one Host write, so a refusal reports how many
   // members still run and leaves every row in place. Like the batch picker,

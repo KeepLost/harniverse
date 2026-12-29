@@ -9,6 +9,7 @@ export const zh = {
   'view.nav': '仪表盘',
   'view.title': '仪表盘',
   'view.close': '返回会话',
+  'shortcut.open': '打开仪表盘',
 } as const
 
 /** Dashboard dictionary key set. */
@@ -20,4 +21,5 @@ export const en: Record<DashboardKey, string> = {
   'view.nav': 'Dashboard',
   'view.title': 'Dashboard',
   'view.close': 'Back to conversation',
+  'shortcut.open': 'Open dashboard',
 }

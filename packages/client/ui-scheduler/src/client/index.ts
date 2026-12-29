@@ -17,11 +17,14 @@ import type {} from '@deepseek-ai/dsh-scheduler/remote'
 import type {} from '@deepseek-ai/dsh-client-ui-jobs/client'
 // Type-only: pulls the ui-dashboard SlotMap merge (the dashboard tab list).
 import type {} from '@deepseek-ai/dsh-client-ui-dashboard/client'
+// Type-only: pulls the ctx.layout Context merge (center-view occupancy).
+import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 // Type-only: pulls the locale plugin's Context merge (ctx.locale).
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import { ScheduleTab, type ScheduleTabFace } from './ScheduleTab.tsx'
 import { ScheduleListGroup, type ScheduleListFace } from './ScheduleListGroup.tsx'
 import { en, NS, zh, type ScheduleKey } from './locales.ts'
+import { registerScheduleShortcuts } from './shortcuts.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
@@ -43,6 +46,7 @@ export const inject = ['sessions', 'slots', 'locale', 'remote', 'remote.schedule
 
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-scheduler: dictionaries')
+  registerScheduleShortcuts(ctx)
   // Forwarded scheduler change events bump this tick, and both surfaces
   // re-read on every bump; the Remote stays the single source of truth.
   const listeners = new Set<() => void>()

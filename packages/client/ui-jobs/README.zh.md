@@ -52,6 +52,10 @@ Web 后台任务特性的归属方：为当前会话可见的 `ctx.jobs` 记录�
 
 此列表呈现 shell 与终端后台任务；异步 subagent Session 在 [subagent 目录](../ui-subagent/README.md)中保留自己的身份，该目录贡献同一表面的 子代理 组；持久 prompt 经 [`ui-scheduler`](../ui-scheduler/README.md) 贡献 定时任务 组——两者都使用 Session 控件而非本注册表，会话页头也不再为它们各自保留入口。样式只用 token；文案走本包自己的 `job` locale 命名空间。注册皆为 Cordis effect：dispose（资源释放）插件会撤回 Definition、词典、工厂及其 slot 与每个条目。[Web 后台任务展示 Agent Note](../../../.agents/notes/implemented/feature/2026-08-08-web-background-job-display.md) 记录了任务状态为何以镜像帧到达浏览器，[后台任务面板 Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-background-tasks-panel.md) 记录了每会话活动为何汇入此表面。
 
+## 键盘快捷键
+
+经可选的 `shortcuts` 边（[dsh-client-shortcuts](../shortcuts/README.md)），插件把 `jobs.toggle`（Alt+Shift+J；macOS 为 Cmd+Option+J）绑定到 `ctx.layout.toggleJobsPinned()`——固定控件自己的动词——在所有聚焦区域生效。[应用快捷键 Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-application-shortcuts.md)记录了键位。
+
 ## 模型体验
 
 无，因为本包为人类渲染宿主计算出的注册表状态与一条持久通知，不触及 prompt、schema、流或工具结果。模型对同一批任务的视角仍属于 [`dsh-tool-jobs`](../../jobs/tool-jobs/README.md)；人类 `jobs.kill` 特意不认领终态报告，模型仍会收到它的完成通知。

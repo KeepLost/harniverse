@@ -18,6 +18,9 @@
       "path": "../runtime"
     },
     {
+      "path": "../shortcuts"
+    },
+    {
       "path": "../../test-support/client-runtime"
     },
     {

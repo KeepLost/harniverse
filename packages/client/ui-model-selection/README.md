@@ -16,6 +16,10 @@ The new-session model-profile chip sits beside the agent-preset chip on the hero
 
 The `/client` exports are the plugin body (`apply`/`inject`), `ModelDirectoryResolver`, `ModelDirectory` with its state fields, and the seat's injected face type.
 
+## Keyboard shortcuts
+
+Over the optional `shortcuts` edge ([dsh-client-shortcuts](../shortcuts/README.md)) the seat registers `model.open` (Alt+Shift+M; Cmd+Option+Shift+M on macOS, because Cmd+Option+M minimizes every window). The trigger carries `data-shortcut-target="model.open"`; the command presses it while it is mounted and enabled and passes the key while the seat is locked or absent. The [application shortcuts Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-application-shortcuts.md) records the keys.
+
 ## Model Experience
 
 Indirectly, through the `session.selectModel` RPC available to ordinary sessions, both entries submit the complete `ModelSelection` that the Host snapshots at the next prompt-assembly boundary, so the following request uses the selected provider, model, and effort while a running step keeps its assembled selection; the selection becomes durable only when the existing request header records a request that consumes it, and menu interaction adds no prompt content.

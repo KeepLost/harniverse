@@ -37,6 +37,7 @@ export function formatInstant(date: Date, zone: string | undefined, t: Translate
 export const zh = {
   'group.schedules': '定时任务',
   'list.aria': '定时任务',
+  'shortcut.open': '打开定时任务管理页',
   'row.aria': '定时任务 {prompt}',
   'due.none': '已结束',
   'due.paused': '恢复时重算',
@@ -152,6 +153,7 @@ export type ScheduleKey = keyof typeof zh
 export const en: Record<ScheduleKey, string> = {
   'group.schedules': 'Scheduled tasks',
   'list.aria': 'Scheduled tasks',
+  'shortcut.open': 'Open scheduled tasks page',
   'row.aria': 'Scheduled task {prompt}',
   'due.none': 'finished',
   'due.paused': 'Recalculated on resume',

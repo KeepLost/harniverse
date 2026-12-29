@@ -32,6 +32,7 @@ import type {
 import { jobNoticeDefinition } from './job-notice.ts'
 import type { JobId } from './jobs-model.ts'
 import { en, NS, zh, type JobKey } from './locales.ts'
+import { registerJobsShortcuts } from './shortcuts.ts'
 import css from './Jobs.module.css'
 
 export type { JobsGroupChrome, JobsGroupOwnerProps } from './contract.ts'
@@ -97,6 +98,7 @@ const GROUP_CHROME: JobsGroupChrome = { groupClass: css.group as string, heading
  */
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-jobs: dictionaries')
+  registerJobsShortcuts(ctx)
   const connection = ctx.get('connection') as ConnectionHandle
   // The panel publishes the column's open fact; the header entry reads it.
   const jobsPinned = createSnapshotStore(false)

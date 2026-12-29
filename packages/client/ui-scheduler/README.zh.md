@@ -23,6 +23,10 @@
 | 变更 | 该分组调用带会话 ID 的 `update` 和 `delete`，遵循调度器既有的管理规则——按投递目标列出不扩大任何权限。仪表盘调用 `updateAny`、`deleteAny` 和 `runNow`。新建会话和指定会话目标通过 `createGlobal` 创建；目标为本会话或显式沿用会话默认值时调用 `create`。 |
 | 溯源 | 中央记录提供单调递增的 `promptRevision`，以及服务端生成的 `lastPromptEdit` 操作者/时间元数据；视图经 `updateAny` 的修订归属到记录 origin。 |
 
+## 键盘快捷键
+
+经可选的 `shortcuts` 边（[dsh-client-shortcuts](../shortcuts/README.md)），插件把 `schedule.open`（Alt+Shift+S；macOS 为 Cmd+Option+S）绑定到 `ctx.layout.setCenterView('dashboard', 'schedules')`：仪表盘经其中央视图请求在本包的标签页上打开，这也是本包依赖 `ui-layout` 的原因。[应用快捷键 Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-application-shortcuts.md)记录了键位。
+
 ## Model Experience
 
 None，因为本包为人类渲染 scheduler Remote 状态，不接触任何 prompt、消息、schema、流或工具结果。模型对同一批调度的视角在 [`dsh-tool-scheduler`](../../schedule/tool-scheduler/README.md)。

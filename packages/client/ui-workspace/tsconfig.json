@@ -25,6 +25,9 @@
       "path": "../runtime"
     },
     {
+      "path": "../shortcuts"
+    },
+    {
       "path": "../session-reading/tsconfig.client.json"
     },
     {

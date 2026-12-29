@@ -12,6 +12,10 @@ A loopback browser derives the provider's `hasDocument` capability from the shar
 
 The Host half registers `ui-onboarding` in the user-settings seam. The welcome step contributed by `ui-settings-models` reads and writes its `welcomeNoticeVersion` through the existing public settings boundary; the shell itself remains policy-free.
 
+## Keyboard shortcuts
+
+Over the optional `shortcuts` edge ([dsh-client-shortcuts](../shortcuts/README.md)) the shell registers `settings.open` (Alt+Shift+,; Cmd+Option+, on macOS). The trigger button carries `data-shortcut-target="settings.open"`, and the command presses it the way a pointer would, so the panel opens through its own state in either form; without a mounted trigger the key passes. The [application shortcuts Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-application-shortcuts.md) records the keys.
+
 ## Model Experience
 
 None, as the plugin renders browser settings UI; nothing here reaches a model request.

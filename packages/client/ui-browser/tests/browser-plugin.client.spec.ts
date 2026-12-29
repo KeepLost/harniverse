@@ -7,7 +7,7 @@
  * ownership reservation.
  */
 import { Context } from '@deepseek-ai/cordis'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import InvariantRegistry from '@deepseek-ai/dsh-invariants'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-runtime/client'
 import { stubSettingsScope } from '@deepseek-ai/dsh-client-test-runtime'
@@ -36,6 +36,7 @@ async function bench(): Promise<{
   captured: CapturedRegistration[]
   layoutCalls: string[]
   rpcCalls: Array<{ channel: string; endpoint: string }>
+  registered: Map<string, import('@deepseek-ai/dsh-client-shortcuts/client').ShortcutCommand>
 }> {
   const ctx = new Context()
   await ctx.plugin(SlotRegistry).await()
@@ -46,7 +47,11 @@ async function bench(): Promise<{
       'workbench.section.panel': { kind: 'list', scope: 'global' },
     },
   } as never, () => null)
-  ctx.provide('sessions', {})
+  ctx.provide('sessions', { list: { getSnapshot: () => ({ current: 'session-b' }) } })
+  const registered = new Map<string, import('@deepseek-ai/dsh-client-shortcuts/client').ShortcutCommand>()
+  ctx.provide('shortcuts', {
+    register: (command: import('@deepseek-ai/dsh-client-shortcuts/client').ShortcutCommand) => { registered.set(command.id, command); return () => { registered.delete(command.id) } },
+  })
   // The locale plugin binds a settings scope, which reads the connection
   // handle; the browser panel's controller rides the same handle's RPC face
   // and its `browser` event stream.
@@ -64,7 +69,9 @@ async function bench(): Promise<{
     rpc: {
       call: async (channel: string, endpoint: string) => {
         rpcCalls.push({ channel, endpoint })
-        return { ok: true, value: endpoint === 'browser/list' ? [] : undefined }
+        return { ok: true, value: endpoint === 'browser/list' ? [] : endpoint === 'browser/create' ? {
+          id: 'p-new', url: '', title: '', width: 800, height: 600, loading: false, state: 'ready', canGoBack: false, canGoForward: false,
+        } : undefined }
       },
     },
   } as never)
@@ -74,6 +81,7 @@ async function bench(): Promise<{
   ctx.provide('layout', {
     openWorkbench: () => { layoutCalls.push('open') },
     closeWorkbench: () => { layoutCalls.push('close') },
+    openWorkbenchSection: (section: string) => { layoutCalls.push(`section:${section}`) },
   } as never)
   await ctx.plugin({ inject: localeInject, apply: applyLocale }).await()
   const captured: CapturedRegistration[] = []
@@ -92,12 +100,31 @@ async function bench(): Promise<{
     },
   })
   await fiber.await()
-  return { ctx, fiber, captured, layoutCalls, rpcCalls }
+  return { ctx, fiber, captured, layoutCalls, rpcCalls, registered }
 }
 
 describe('ui-browser browser half', () => {
   it('declares the services it binds', () => {
-    expect(inject).toEqual(['slots', 'locale', 'layout', 'connection'])
+    expect(inject).toEqual(['slots', 'locale', 'layout', 'connection', 'sessions'])
+  })
+
+  it('binds the new-tab command to the browser section over the current Session', async () => {
+    const { fiber, captured, layoutCalls, rpcCalls, registered } = await bench()
+    await vi.waitFor(() => { expect(registered.size).toBe(1) })
+    const newTab = registered.get('browser.newTab')!
+    expect(newTab.defaults).toEqual({ windows: { code: 'KeyT', modifiers: ['alt', 'shift'] }, linux: { code: 'KeyT', modifiers: ['alt', 'shift'] }, macos: { code: 'KeyT', modifiers: ['meta', 'alt'] } })
+    expect(newTab.label.zh()).toBe('新建页面')
+    expect(newTab.label.en()).toBe('New page')
+    const resolution = newTab.resolve({ region: 'page', target: null, modal: false })
+    expect(resolution.status).toBe('handled')
+    if (resolution.status === 'handled') resolution.run()
+    expect(layoutCalls).toEqual(['section:browser'])
+    const view = captured.find(({ options }) => options['name'] === 'workbench.section.panel')!
+    const face = view.options['inject'] as () => { hooks: { panel: { getSnapshot: () => { session: unknown } } } }
+    expect(face().hooks.panel.getSnapshot().session).toBe('session-b')
+    expect(rpcCalls.filter(call => call.endpoint === 'browser/create')).toHaveLength(1)
+    await fiber.dispose()
+    expect(registered.size).toBe(0)
   })
 
   it('registers both slots after their targets, and fiber teardown removes them (HMR safety)', async () => {

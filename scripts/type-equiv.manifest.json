@@ -2975,6 +2975,41 @@
       "doc": "docs/subsystems/network.md",
       "symbol": "NetworkHostBinding",
       "source": "packages/network/network-authority/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/shortcuts.md",
+      "symbol": "ShortcutBinding",
+      "source": "packages/client/shortcuts/src/client/binding.ts"
+    },
+    {
+      "doc": "docs/subsystems/shortcuts.md",
+      "symbol": "ShortcutKeyModifier",
+      "source": "packages/client/shortcuts/src/client/binding.ts"
+    },
+    {
+      "doc": "docs/subsystems/shortcuts.md",
+      "symbol": "NormalizedBinding",
+      "source": "packages/client/shortcuts/src/client/binding.ts"
+    },
+    {
+      "doc": "docs/subsystems/shortcuts.md",
+      "symbol": "ShortcutCommand",
+      "source": "packages/client/shortcuts/src/client/contract.ts"
+    },
+    {
+      "doc": "docs/subsystems/shortcuts.md",
+      "symbol": "ShortcutFixedCommand",
+      "source": "packages/client/shortcuts/src/client/contract.ts"
+    },
+    {
+      "doc": "docs/subsystems/shortcuts.md",
+      "symbol": "ShortcutCatalogEntry",
+      "source": "packages/client/shortcuts/src/client/contract.ts"
+    },
+    {
+      "doc": "docs/subsystems/shortcuts.md",
+      "symbol": "Shortcuts",
+      "source": "packages/client/shortcuts/src/client/contract.ts"
     }
   ]
 }

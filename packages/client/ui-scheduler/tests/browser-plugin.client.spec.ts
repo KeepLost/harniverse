@@ -6,6 +6,7 @@
  * the invariant companion's ownership reservation.
  */
 import { Context } from '@deepseek-ai/cordis'
+import type { ShortcutCommand } from '@deepseek-ai/dsh-client-shortcuts/client'
 import { describe, expect, it, vi } from 'vitest'
 import InvariantRegistry from '@deepseek-ai/dsh-invariants'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-runtime/client'
@@ -40,6 +41,10 @@ async function bench(): Promise<{
   healthListeners: Set<() => void>
   /** Move the connection health the observers read next. */
   setHealth: (state: string) => void
+  /** Center-view writes the plugin asked the layout for. */
+  layoutCalls: string[]
+  /** Commands registered over the optional shortcuts edge. */
+  registered: Map<string, ShortcutCommand>
 }> {
   const ctx = new Context()
   await ctx.plugin(SlotRegistry).await()
@@ -89,6 +94,14 @@ async function bench(): Promise<{
     remove: async () => ({ ok: true, value: false }),
   } as never)
   ctx.provide('settingsScope', { bind: () => stubSettingsScope().scope } as never)
+  const layoutCalls: string[] = []
+  ctx.provide('layout', {
+    setCenterView: (id: string | undefined, request?: string) => { layoutCalls.push(`${id}${request === undefined ? '' : `:${request}`}`) },
+  } as never)
+  const registered = new Map<string, ShortcutCommand>()
+  ctx.provide('shortcuts', {
+    register: (command: ShortcutCommand) => { registered.set(command.id, command); return () => { registered.delete(command.id) } },
+  })
   await ctx.plugin({ inject: localeInject, apply: applyLocale }).await()
   const captured: CapturedRegistration[] = []
   const fiber = ctx.plugin({
@@ -106,10 +119,33 @@ async function bench(): Promise<{
     },
   })
   await fiber.await()
-  return { ctx, fiber, captured, subscriptions, forwarded, healthListeners, setHealth: (state: string) => { healthState = state } }
+  return {
+    ctx, fiber, captured, subscriptions, forwarded, healthListeners, layoutCalls, registered,
+    setHealth: (state: string) => { healthState = state },
+  }
 }
 
 describe('ui-scheduler browser half', () => {
+  it('binds the management-page command to the dashboard tab request over the optional shortcuts edge', async () => {
+    const { fiber, layoutCalls, registered } = await bench()
+    await vi.waitFor(() => { expect(registered.size).toBe(1) })
+    const open = registered.get('schedule.open')!
+    expect(open.defaults).toEqual({
+      windows: { code: 'KeyS', modifiers: ['alt', 'shift'] },
+      linux: { code: 'KeyS', modifiers: ['alt', 'shift'] },
+      macos: { code: 'KeyS', modifiers: ['meta', 'alt'] },
+    })
+    expect(open.label.zh()).toBe('打开定时任务管理页')
+    expect(open.label.en()).toBe('Open scheduled tasks page')
+    expect(open.group).toBe('select')
+    const resolution = open.resolve({ region: 'page', target: null, modal: false })
+    expect(resolution.status).toBe('handled')
+    if (resolution.status === 'handled') resolution.run()
+    expect(layoutCalls).toEqual(['dashboard:schedules'])
+    await fiber.dispose()
+    expect(registered.size).toBe(0)
+  })
+
   it('declares the services it binds', () => {
     expect(inject).toEqual(['sessions', 'slots', 'locale', 'remote', 'remote.scheduler', 'connection'])
   })

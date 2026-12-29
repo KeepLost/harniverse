@@ -22,6 +22,10 @@ The dirty fact (`onDirtyChange`) is not retracted when the occupant unmounts whi
 
 The CodeMirror pins are exact (`state 6.7.6`, `view 6.43.15`, `commands 6.11.1`, `language 6.12.4`, `search 6.7.2`, plus the minimal language set `lang-javascript 6.2.5`, `lang-json 6.0.2`, `lang-python 6.2.1`, `lang-html 6.4.12`, `lang-css 6.3.1`, `lang-markdown 6.5.2`) and inline into this package's own client bundle — the browser fetches them only when this row is composed, so the workbench's critical path stays free of editor bytes.
 
+## Keyboard shortcuts
+
+The editor keeps Mod-s as its own key: a focused CodeMirror consumes it before any application command. Over the optional `shortcuts` edge ([dsh-client-shortcuts](../shortcuts/README.md)) the occupant lists it read-only as the fixed row `editor.save` (`Ctrl+S`, or `⌘S` on macOS) so the [cheat sheet](../ui-shortcuts/README.md) shows it; the row reserves no binding. The [application shortcuts Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-application-shortcuts.md) records the decision.
+
 ## Model Experience
 
 None, as this package is a browser-side editor surface; the model-visible save notice belongs to [`@deepseek-ai/dsh-workspace-file-write`](../../host/workspace-file-write/README.md).
