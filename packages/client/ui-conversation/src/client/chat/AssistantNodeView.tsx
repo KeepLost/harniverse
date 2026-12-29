@@ -7,7 +7,7 @@ import { AssistantMarkdown } from './AssistantMarkdown.tsx'
 
 /** Streaming, settled, and interrupted Assistant states share one keyed renderer instance. */
 export const AssistantNodeView = memo(function AssistantNodeView({
-  node, sessionId, useTurnData, openFile, loadImage, fileMentions, externalLinks, renderImages, renderBody,
+  node, sessionId, useTurnData, openFile, revealCall, loadImage, fileMentions, externalLinks, renderImages, renderBody,
   renderMeta, renderFence, t,
 }: ChatNodeViewProps<'assistant-step'> & {
   /** Seat-bound gallery renderer; supplied by the assistant-step seat bridge. */
@@ -27,8 +27,8 @@ export const AssistantNodeView = memo(function AssistantNodeView({
   const owner = useMemo<TurnTailOwnerProps | undefined>(() => {
     if (turn?.status !== 'closed' || data.finalNode === undefined) return undefined
     if (tail?.closing?.finalNode.seq !== data.finalNode.seq) return undefined
-    return { turn, seq: data.finalNode.seq, sessionId, openFile }
-  }, [data.finalNode, openFile, sessionId, tail, turn])
+    return { turn, seq: data.finalNode.seq, sessionId, openFile, revealCall }
+  }, [data.finalNode, openFile, revealCall, sessionId, tail, turn])
   const mentions = useMemo(
     () => owner === undefined ? undefined : fileMentions(owner),
     [fileMentions, owner],

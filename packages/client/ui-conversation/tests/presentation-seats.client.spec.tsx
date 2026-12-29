@@ -34,6 +34,7 @@ function ref(name: string): ImageAttachmentRef {
 const seatStubs = {
   openFile: () => {},
   inspectCall: () => {},
+  revealCall: () => false,
   forkAt: () => {},
   loadModelImage: () => Promise.resolve('blob:m'),
   fileMentions: () => undefined,

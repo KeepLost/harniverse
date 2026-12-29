@@ -56,6 +56,32 @@
   min-width: 0;
 }
 
+/* Reveal flash: while a Node is the target of a reveal request its seat is
+   the containing block of a wash that fades out once. The overlay leaves at
+   the animation end (ChatNodeSeat), so a repeated request replays it. */
+.flowItemFlashing {
+  position: relative;
+}
+
+.reveal {
+  position: absolute;
+  inset: 0;
+  border-radius: 6px;
+  pointer-events: none;
+  background-color: var(--dsw-static-deepseek-200);
+  animation: dsh-chat-reveal 1.2s ease-out forwards;
+}
+
+@keyframes dsh-chat-reveal {
+  from {
+    opacity: 0.8;
+  }
+
+  to {
+    opacity: 0;
+  }
+}
+
 /* Chat flow-gap rhythm (official 2026-10-23 chat-gap, adapted onto the flat
    16px column): adjacent process rows tighten to 4px and a process run hands
    off to the assistant reply at 12px, so dense status/tool sequences read as

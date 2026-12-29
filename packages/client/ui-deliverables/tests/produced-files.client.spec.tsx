@@ -25,9 +25,10 @@ import {
   fitProducedFiles, ProducedFiles, type ProducedFilesInjected, type ProducedFilesProps,
 } from '../src/client/ProducedFiles.tsx'
 import {
-  basename, deliverablesDefinition, deliverablesFileMentions, producedForClosing,
-  presentedForClosing, selectDeliverables, type DeliverablesTurnData,
+  basename, deliverablesDefinition, deliverablesFileMentions, editsForClosing, producedForClosing,
+  presentedForClosing, selectDeliverables, type DeliverablesTurnData, type FileEdits,
 } from '../src/client/turn-deliverables.ts'
+import { EDIT_BATCH, FILE_BATCH, TurnEdits } from '../src/client/TurnEdits.tsx'
 import type { PresentedPath } from '../src/client/presented.ts'
 import { apply, inject } from '../src/client/index.ts'
 import { apply as applyInvariant } from '../src/invariant.ts'
@@ -63,14 +64,14 @@ class TestTurnDataStore implements ConversationLocationDataStore<ConversationTur
   }
 }
 
-const turnLocation = (turn: number, deliverables?: DeliverablesTurnData): TurnLocation => {
+const turnLocation = (turn: number, deliverables?: DeliverablesTurnData, status: TurnLocation['status'] = 'closed'): TurnLocation => {
   const data = new TestTurnDataStore()
   if (deliverables !== undefined) data.set('deliverables', deliverables)
-  return { turn, start: undefined, end: undefined, status: 'closed', steps: [], data }
+  return { turn, start: undefined, end: undefined, status, steps: [], data }
 }
 
 const produced = (...values: ReadonlyArray<readonly [seq: number, path: string]>): DeliverablesTurnData => ({
-  produced: values.map(([seq, path]) => ({ seq, path })),
+  produced: values.map(([seq, path]) => ({ seq, path, callId: `call-${seq}` })),
 })
 
 const presented = (
@@ -89,8 +90,9 @@ function tailOwner(
   seq: number,
   openFile: (path: string) => void = () => {},
   turn = 1,
+  status: TurnLocation['status'] = 'closed',
 ): TurnTailOwnerProps {
-  return { seq, sessionId: SID, openFile, turn: turnLocation(turn, data) }
+  return { seq, sessionId: SID, openFile, revealCall: () => true, turn: turnLocation(turn, data, status) }
 }
 
 interface TimelineSnapshot {
@@ -198,9 +200,27 @@ describe('produced-file Turn data', () => {
     expect(selectDeliverables(tailOwner(data, 6))).toEqual({
       produced: ['out/index.html', 'out/app.css'],
       presented: [],
+      edits: [
+        {
+          path: 'out/index.html',
+          edits: [
+            { seq: 3, path: 'out/index.html', callId: 'call-3' },
+            { seq: 4, path: 'out/index.html', callId: 'call-4' },
+          ],
+        },
+        { path: 'out/app.css', edits: [{ seq: 4, path: 'out/app.css', callId: 'call-4' }] },
+      ],
+      partial: false,
     })
     expect(producedForClosing(undefined)).toEqual([])
+    expect(editsForClosing(undefined)).toEqual([])
     expect(selectDeliverables(tailOwner(undefined, 9, () => {}, 2))).toBeNull()
+  })
+
+  it('claims a turn whose start is outside the loaded window with no vocabulary and the partial mark', () => {
+    expect(selectDeliverables(tailOwner(produced([3, 'out/index.html']), 9, () => {}, 1, 'unknown'))).toEqual({
+      produced: [], presented: [], edits: [], partial: true,
+    })
   })
 
   it('folds successful diff and generic-edit calls while ignoring reads, failures, and missing locations', () => {
@@ -358,14 +378,18 @@ describe('presented-file Turn data', () => {
         { seq: 3, index: 0, path: 'b.txt' },
         { seq: 6, index: 0, path: 'c.txt' },
       ],
+      edits: [],
+      partial: false,
     })
   })
 })
 
 describe('ProducedFiles row', () => {
   const t = makeTranslate(zh)
-  /** A document view that takes nothing: every file falls to the Host opener. */
-  const declining: Pick<ProducedFilesProps, 'sessionId' | 'openDocument'> = { sessionId: SID, openDocument: () => false }
+  /** A document view that takes nothing and a chat view that locates every call: files fall to the Host opener. */
+  const declining: Pick<ProducedFilesProps, 'sessionId' | 'openDocument' | 'revealCall'> = {
+    sessionId: SID, openDocument: () => false, revealCall: () => true,
+  }
   const capability = (
     canOpenPath: boolean | undefined,
     isLoopback = true,
@@ -395,7 +419,7 @@ describe('ProducedFiles row', () => {
   it('measures once where the runtime has no ResizeObserver', () => {
     vi.stubGlobal('ResizeObserver', undefined)
     const view = render(
-      <ProducedFiles matched={{ produced: ['only.ts'], presented: [] }} openFile={vi.fn()} {...declining} {...capability(true)} t={t} />,
+      <ProducedFiles matched={{ produced: ['only.ts'], presented: [], edits: [], partial: false }} openFile={vi.fn()} {...declining} {...capability(true)} t={t} />,
     )
     expect(view.getByRole('button', { name: '打开 only.ts' })).toBeDefined()
     view.unmount()
@@ -432,7 +456,10 @@ describe('ProducedFiles row', () => {
       })
 
     const view = render(
-      <ProducedFiles matched={{ produced: paths, presented: [] }} openFile={openFile} {...declining} {...capability(true)} t={t} />,
+      <ProducedFiles
+        matched={{ produced: paths, presented: [], edits: [], partial: false }}
+        openFile={openFile} {...declining} {...capability(true)} t={t}
+      />,
     )
     expect(view.getByText('产物')).toBeTruthy()
     const row = view.container.querySelector('[data-produced-files-row]')
@@ -467,7 +494,7 @@ describe('ProducedFiles row', () => {
     observeNode.mockClear()
     view.rerender(
       <ProducedFiles
-        matched={{ produced: paths.slice(0, 1), presented: [] }}
+        matched={{ produced: paths.slice(0, 1), presented: [], edits: [], partial: false }}
         openFile={openFile} {...declining}
         {...capability(true)}
         t={t}
@@ -485,7 +512,7 @@ describe('ProducedFiles row', () => {
     const openFile = vi.fn<(path: string) => void>()
     const view = render(
       <ProducedFiles
-        matched={{ produced: ['a.md'], presented: [] }}
+        matched={{ produced: ['a.md'], presented: [], edits: [], partial: false }}
         openFile={openFile} {...declining}
         {...capability(true)}
         t={t}
@@ -496,7 +523,7 @@ describe('ProducedFiles row', () => {
     for (const unavailable of [capability(false), capability(true, false), capability(undefined)]) {
       view.rerender(
         <ProducedFiles
-          matched={{ produced: overflowing, presented: [] }}
+          matched={{ produced: overflowing, presented: [], edits: [], partial: false }}
           openFile={openFile} {...declining}
           {...unavailable}
           t={t}
@@ -512,10 +539,11 @@ describe('ProducedFiles row', () => {
     const declared: readonly PresentedPath[] = [{ seq: 2, index: 0, path: 'out/report.pdf' }]
     const view = render(
       <ProducedFiles
-        matched={{ produced: ['deep/a.html'], presented: declared }}
+        matched={{ produced: ['deep/a.html'], presented: declared, edits: [], partial: false }}
         openFile={openFile}
         sessionId={SID}
         openDocument={openDocument}
+        revealCall={() => true}
         {...capability(false)}
         t={t}
       />,
@@ -544,7 +572,7 @@ describe('ProducedFiles row', () => {
   it('uses singular English copy when exactly one file is hidden', () => {
     const view = render(
       <ProducedFiles
-        matched={{ produced: ['a.md', 'b.md', 'c.md', 'd.md', 'e.md', 'f.md', 'g.md'], presented: [] }}
+        matched={{ produced: ['a.md', 'b.md', 'c.md', 'd.md', 'e.md', 'f.md', 'g.md'], presented: [], edits: [], partial: false }}
         openFile={() => {}} {...declining}
         {...capability(false)}
         t={makeTranslate(en)}
@@ -563,7 +591,7 @@ describe('ProducedFiles row', () => {
     ]
     const view = render(
       <ProducedFiles
-        matched={{ produced: [], presented: declared }}
+        matched={{ produced: [], presented: declared, edits: [], partial: false }}
         openFile={openFile} {...declining}
         {...capability(false)}
         t={t}
@@ -582,6 +610,98 @@ describe('ProducedFiles row', () => {
     expect(view.getByRole('button', { name: '打开 out/data.csv' }).getAttribute('title')).toBe('out/data.csv')
     fireEvent.click(chip)
     expect(openFile).toHaveBeenCalledWith('out/report.pdf')
+  })
+})
+
+describe('edits behind the produced files', () => {
+  const t = makeTranslate(zh)
+  const capability: Pick<ProducedFilesProps, 'isLoopback' | 'useHostDescription'> = {
+    isLoopback: false,
+    useHostDescription: selector => selector({ bootId: 'test-boot' as never, version: 'test', cwd: '/workspace', attachedSessions: 1, canOpenPath: false }),
+  }
+  const file = (path: string, count: number): FileEdits => ({
+    path,
+    edits: Array.from({ length: count }, (_, index) => ({ seq: index + 2, path, callId: `${path}#${index + 1}` })),
+  })
+
+  it('renders only the partial note for a turn whose records are only partly loaded', () => {
+    const view = render(
+      <ProducedFiles
+        matched={{ produced: [], presented: [], edits: [], partial: true }}
+        openFile={vi.fn()} revealCall={() => true} sessionId={SID} openDocument={() => false}
+        {...capability} t={t}
+      />,
+    )
+    expect(view.container.querySelector('[data-turn-edits-partial]')?.textContent)
+      .toBe('本轮较早的记录未加载，文件修改统计不完整')
+    expect(view.container.querySelector('[data-turn-edits]')).toBeNull()
+  })
+
+  it('keeps the edits collapsed until opened, then lists each file with its numbered edits', () => {
+    const revealCall = vi.fn<(callId: string) => boolean>(() => true)
+    const openFile = vi.fn<(path: string) => void>()
+    const view = render(
+      <ProducedFiles
+        matched={{ produced: ['src/a.ts', 'src/b.ts'], presented: [], edits: [file('src/a.ts', 3), file('src/b.ts', 1)], partial: false }}
+        openFile={openFile} revealCall={revealCall} sessionId={SID} openDocument={() => false}
+        {...capability} t={t}
+      />,
+    )
+    const toggle = view.getByRole('button', { name: '编辑 4 次 · 2 个文件' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(view.container.querySelector('[data-turn-edits-file]')).toBeNull()
+
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    const rows = [...view.container.querySelectorAll<HTMLElement>('[data-turn-edits-file]')]
+    expect(rows.map(row => row.getAttribute('data-turn-edits-file'))).toEqual(['src/a.ts', 'src/b.ts'])
+    expect(within(rows[0]!).getByText('3 次')).toBeTruthy()
+    expect(within(rows[0]!).getAllByRole('button', { name: /定位到 src\/a\.ts 的第 \d 次编辑/ })).toHaveLength(3)
+
+    fireEvent.click(view.getByRole('button', { name: '定位到 src/a.ts 的第 2 次编辑' }))
+    expect(revealCall).toHaveBeenCalledExactlyOnceWith('src/a.ts#2')
+    expect(view.queryByRole('status')).toBeNull()
+    fireEvent.click(within(rows[1]!).getByRole('button', { name: '打开 src/b.ts' }))
+    expect(openFile).toHaveBeenCalledExactlyOnceWith('src/b.ts')
+  })
+
+  it('reveals files and edits one batch at a time', () => {
+    const edits = [...Array.from({ length: FILE_BATCH + 2 }, (_, index) => file(`f${index}.ts`, 1)), file('many.ts', EDIT_BATCH + 3)]
+    const view = render(
+      <ProducedFiles
+        matched={{ produced: [], presented: [], edits, partial: false }}
+        openFile={vi.fn()} revealCall={() => true} sessionId={SID} openDocument={() => false}
+        {...capability} t={t}
+      />,
+    )
+    fireEvent.click(view.getByRole('button', { name: `编辑 ${FILE_BATCH + EDIT_BATCH + 5} 次 · ${FILE_BATCH + 3} 个文件` }))
+    const rows = () => [...view.container.querySelectorAll('[data-turn-edits-file]')]
+    expect(rows()).toHaveLength(FILE_BATCH)
+    expect(view.getByRole('button', { name: '更多文件（3）' })).toBeTruthy()
+
+    fireEvent.click(view.getByRole('button', { name: '更多文件（3）' }))
+    expect(rows()).toHaveLength(FILE_BATCH + 3)
+    expect(view.queryByRole('button', { name: /^更多文件/ })).toBeNull()
+
+    const many = rows().at(-1) as HTMLElement
+    expect(within(many).getAllByRole('button', { name: /定位到 many\.ts/ })).toHaveLength(EDIT_BATCH)
+    fireEvent.click(within(many).getByRole('button', { name: '更多编辑（3）' }))
+    expect(within(many).getAllByRole('button', { name: /定位到 many\.ts/ })).toHaveLength(EDIT_BATCH + 3)
+    expect(within(many).queryByRole('button', { name: /^更多编辑/ })).toBeNull()
+  })
+
+  it('reports an edit the chat view cannot locate and clears the note on the next success', () => {
+    const revealCall = vi.fn<(callId: string) => boolean>().mockReturnValueOnce(false).mockReturnValueOnce(true)
+    const view = render(
+      <TurnEdits edits={[file('a.ts', 2)]} open={vi.fn()} revealCall={revealCall} t={makeTranslate(en)} />,
+    )
+    fireEvent.click(view.getByRole('button', { name: 'Edits: 2 · Files: 1' }))
+    fireEvent.click(view.getByRole('button', { name: 'Locate edit 1 of a.ts' }))
+    expect(view.getByRole('status').textContent).toBe('That edit is not in the current view')
+    fireEvent.click(view.getByRole('button', { name: 'Locate edit 2 of a.ts' }))
+    expect(view.queryByRole('status')).toBeNull()
+    expect(revealCall).toHaveBeenNthCalledWith(1, 'a.ts#1')
+    expect(revealCall).toHaveBeenNthCalledWith(2, 'a.ts#2')
   })
 })
 
@@ -682,6 +802,8 @@ describe('plugin registration', () => {
     expect(opened).toEqual(['site/report.html', 'final/report.md'])
     // A turn that produced nothing yields no vocabulary at all.
     expect(service?.forClosing(tailOwner(undefined, 2))).toBeUndefined()
+    // A partly loaded turn owns no complete mention vocabulary.
+    expect(service?.forClosing(tailOwner(produced([1, 'a.ts']), 2, () => {}, 1, 'unknown'))).toBeUndefined()
 
     await fiber.dispose()
     expect(ctx.slots.entries('conversation.chat.turnTail')).toHaveLength(0)

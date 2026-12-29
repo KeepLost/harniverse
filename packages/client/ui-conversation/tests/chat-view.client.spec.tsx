@@ -176,6 +176,7 @@ function makeHarness(init?: Partial<ConversationSnapshot>) {
     selectedCallId: string | undefined
     openFile: ChatNodeOwnerProps['openFile']
     inspectCall: ChatNodeOwnerProps['inspectCall']
+    revealCall: ChatNodeOwnerProps['revealCall']
   }> = []
   const renderCommandSlot = ((_key: string, _owner: object, opts?: { fallback?: React.ReactNode }) =>
     opts?.fallback ?? null) as unknown as React.ComponentProps<typeof CommandNodeView>['renderSlot']
@@ -250,6 +251,7 @@ function makeHarness(init?: Partial<ConversationSnapshot>) {
           selectedCallId: nodeOwner.selectedCallId,
           openFile: nodeOwner.openFile,
           inspectCall: nodeOwner.inspectCall,
+          revealCall: nodeOwner.revealCall,
         }
         toolOwners.push(tool)
         return (
@@ -412,6 +414,68 @@ describe('ChatView', () => {
     const view = render(<h.ChatView {...h.props} />)
     expect(view.getByTestId('tool-seat-w1')).toBeTruthy()
     expect(h.toolOwners[0]).toMatchObject({ callId: 'w1', toolName: '' })
+  })
+
+  it('reveals a requested Tool call: scrolls its row into view, releases bottom-follow, and flashes its seat', () => {
+    const h = makeHarness({
+      nodes: [user(1, 'build it'), toolResult(2, 'w1'), toolResult(3, 'w2'), assistant(4, 'done', 1)],
+      turnEnds: new Map([[1, 4]]),
+    })
+    const view = render(<h.ChatView {...h.props} />)
+    const scroller = view.container.querySelector('[class*="scroll"]') as HTMLDivElement
+    const metrics = installScrollMetrics(scroller, 1000, 200)
+    // Pinned to the floor (800) when the request arrives.
+    metrics.setLayout(1000, 800)
+    vi.spyOn(scroller, 'getBoundingClientRect').mockImplementation(
+      () => ({ top: 0, bottom: 200 } as DOMRect),
+    )
+    const row = view.getByTestId('tool-seat-w1')
+    // The row sits 400px above the viewport top.
+    vi.spyOn(row, 'getBoundingClientRect').mockImplementation(
+      () => ({ top: -400, bottom: -360 } as DOMRect),
+    )
+    Object.defineProperty(row, 'offsetHeight', { value: 40 })
+    const reveal = h.turnTailOwners[0]!.revealCall
+
+    expect(reveal('missing')).toBe(false)
+    expect(scroller.scrollTop).toBe(800)
+    act(() => { expect(reveal('w1')).toBe(true) })
+    // Aligned to the top margin: 800 - 400 - 16.
+    expect(scroller.scrollTop).toBe(384)
+    expect(h.chatScroll.read()).toMatchObject({ scrollTop: 384 })
+    expect(view.container.querySelector('[class*="toBottomSlot"]')).toBeTruthy()
+    const seat = view.getByTestId('tool-seat-w1').parentElement as HTMLElement
+    const flash = (): Element | null => seat.querySelector(':scope > [aria-hidden="true"]')
+    expect(flash()).toBeTruthy()
+
+    // The overlay leaves when its animation ends; a later request replays it.
+    fireEvent.animationEnd(flash() as Element)
+    expect(flash()).toBeNull()
+    act(() => { reveal('w1') })
+    expect(flash()).toBeTruthy()
+  })
+
+  it('keeps the scroll position and bottom-follow when the requested row is already visible', () => {
+    const h = makeHarness({
+      nodes: [user(1, 'build it'), toolResult(2, 'w1'), assistant(3, 'done', 1)],
+      turnEnds: new Map([[1, 3]]),
+    })
+    const view = render(<h.ChatView {...h.props} />)
+    const scroller = view.container.querySelector('[class*="scroll"]') as HTMLDivElement
+    const metrics = installScrollMetrics(scroller, 1000, 200)
+    metrics.setLayout(1000, 800)
+    vi.spyOn(scroller, 'getBoundingClientRect').mockImplementation(
+      () => ({ top: 0, bottom: 200 } as DOMRect),
+    )
+    const row = view.getByTestId('tool-seat-w1')
+    vi.spyOn(row, 'getBoundingClientRect').mockImplementation(
+      () => ({ top: 100, bottom: 140 } as DOMRect),
+    )
+    Object.defineProperty(row, 'offsetHeight', { value: 40 })
+    act(() => { expect(h.turnTailOwners[0]!.revealCall('w1')).toBe(true) })
+    expect(scroller.scrollTop).toBe(800)
+    expect(h.chatScroll.read()).toBeNull()
+    expect(view.container.querySelector('[class*="toBottomSlot"]')).toBeNull()
   })
 
   it('prepend keeps the reader\'s latest pending-request scroll position anchored', () => {

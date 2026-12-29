@@ -297,6 +297,7 @@ function panelProps(data: WorkflowRunChatData, sessions = listState(), openSessi
     cwd: undefined,
     openFile: () => {},
     inspectCall: () => {},
+    revealCall: () => false,
     forkAt: () => {},
     loadImage: () => Promise.reject(new Error('unused')),
     loadModelImage: () => Promise.reject(new Error('unused')),

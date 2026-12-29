@@ -72,9 +72,10 @@ export function apply(ctx: ClientContext): void {
   const mentions: ChatFileMentions = {
     forClosing(owner) {
       // Same claim test the turn-tail chain entry runs: no deliverables, no
-      // vocabulary — the two surfaces agree by construction.
+      // vocabulary — the two surfaces agree by construction. A partly loaded
+      // turn owns no complete vocabulary either.
       const match = selectDeliverables(owner)
-      if (match === null) return undefined
+      if (match === null || match.partial) return undefined
       const paths = [...new Set([
         ...match.produced,
         ...match.presented.map(file => file.path),

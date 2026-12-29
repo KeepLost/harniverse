@@ -37,7 +37,10 @@ const PRODUCED = [
   'manifest.yaml',
 ] as const
 
-/** Build one settled turn whose successful write calls carry ten locations. */
+/** The one file the turn keeps editing; its calls follow the ten first writes. */
+const REEDITED = 'app.ts'
+
+/** Build one settled turn whose successful write calls carry ten locations; `app.ts` is rewritten twice more. */
 function producedFixture(): string {
   const session = Session.create(SessionId('produced-files-source'))
   const eventTimeOrigin = new Date().setHours(12, 0, 0, 0)
@@ -55,6 +58,13 @@ function producedFixture(): string {
     callId: CallId(`produced-files-${String(index)}`),
     args: JSON.stringify({ file_path: path, content: `content of ${path}\n` }),
   }))
+  for (const draft of ['second', 'third']) {
+    calls.push({
+      path: REEDITED,
+      callId: CallId(`produced-files-4-${draft}`),
+      args: JSON.stringify({ file_path: REEDITED, content: `${draft} draft of ${REEDITED}\n` }),
+    })
+  }
   session.append('assistant/message', {
     turn: 1,
     step: 1,
@@ -210,6 +220,52 @@ describe('web e2e: a finished turn ends with the files it produced', () => {
     } finally {
       chipOpen.mockRestore()
     }
+
+    expect(tripwire.pageErrors).toEqual([])
+    expect(tripwire.warnings).toEqual([])
+  }, 90_000)
+
+  it.skipIf(MODE === 'record')('groups the turn\'s edits by file in batches and reveals the chosen edit in the chat', async () => {
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-turn-edits'))
+    // A short viewport keeps the twelve tool rows well above the floor the
+    // session opens at, so a reveal has to scroll.
+    await page.setViewportSize({ width: 1280, height: 520 })
+    const summary = page.getByRole('button', { name: 'Edits: 12 · Files: 10' })
+    await summary.waitFor({ timeout: 15_000 })
+    const files = page.locator('[data-turn-edits-file]')
+    expect(await files.count()).toBe(0)
+
+    await summary.click()
+    expect(await summary.getAttribute('aria-expanded')).toBe('true')
+    await expect.poll(() => files.count()).toBe(6)
+    await page.getByRole('button', { name: 'More files (4)' }).click()
+    await expect.poll(() => files.count()).toBe(10)
+    expect(await files.evaluateAll(rows => rows.map(row => row.getAttribute('data-turn-edits-file'))))
+      .toEqual([...PRODUCED])
+    const app = page.locator(`[data-turn-edits-file="${REEDITED}"]`)
+    await expect.poll(() => app.getByRole('button', { name: /^Locate edit \d of app\.ts$/ }).count()).toBe(3)
+    // The per-file limit hides nothing here; a file with more edits than one
+    // batch would offer the remainder the same way the file list does.
+    expect(await app.getByText('× 3', { exact: true }).count()).toBe(1)
+
+    const port = page.locator('[data-conversation-scroll]')
+    const row = page.locator('[data-chat-call-id="produced-files-4-second"]')
+    await row.waitFor({ timeout: 15_000 })
+    const floor = await port.evaluate(element => element.scrollTop)
+    await app.getByRole('button', { name: 'Locate edit 2 of app.ts' }).click()
+    await expect.poll(() => port.evaluate(element => element.scrollTop), { timeout: 5_000 }).toBeLessThan(floor)
+    const [portBox, rowBox] = await Promise.all([port.boundingBox(), row.boundingBox()])
+    expect(rowBox).not.toBeNull()
+    expect(portBox).not.toBeNull()
+    expect(rowBox!.y).toBeGreaterThanOrEqual(portBox!.y)
+    expect(rowBox!.y + rowBox!.height).toBeLessThanOrEqual(portBox!.y + portBox!.height)
+    // The revealed row's seat carries the one-shot flash, and the reader — no
+    // longer at the floor — gets the way back.
+    const seat = row.locator('xpath=ancestor::*[@data-chat-flow-key][1]')
+    await expect.poll(() => seat.locator(':scope > [aria-hidden="true"]').count()).toBe(1)
+    expect(await page.getByRole('button', { name: 'Back to bottom' }).count()).toBe(1)
+    // The row's own disclosure is the reader's to open: the reveal left it closed.
+    expect(await row.locator('[data-disclosure-row]').first().getAttribute('aria-expanded')).not.toBe('true')
 
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])

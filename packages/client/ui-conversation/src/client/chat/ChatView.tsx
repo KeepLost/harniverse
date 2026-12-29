@@ -12,9 +12,10 @@
 // ChatNodeSeat subscribes to one Node key, so Assistant deltas and Tool
 // lifecycle updates replace only their own row without remounting it.
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ConversationTimelineSnapshot } from '@deepseek-ai/dsh-client-runtime/client'
 import { IconChevronDownOutline14 } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { CallId } from '../contract/views.ts'
 import type { ChatViewSlotProps } from '../contract/slots.ts'
 import { PendingSteeringBubble } from './MessageItem.tsx'
 import { ChatNodeSeat } from './ChatNodeSeat.tsx'
@@ -23,6 +24,15 @@ import { formatRunDuration } from './message-chrome.ts'
 import css from './ChatView.module.css'
 
 const FOLLOW_THRESHOLD = 24
+/** Gap left above a revealed row so it reads detached from the scrollport edge. */
+const REVEAL_MARGIN = 16
+
+/** The latest reveal request: the seat it addresses and a nonce per request. */
+interface ChatReveal {
+  /** The addressed row's seat key; undefined when the row sits outside every seat. */
+  readonly key: string | undefined
+  readonly nonce: number
+}
 
 /** Active column host when present; otherwise the view-local scroller. */
 function scrollerOf(from: HTMLElement): HTMLElement {
@@ -166,6 +176,9 @@ export function ChatView({
   const loadingOlder = useSession(s => s.loadingOlder)
   const selectedCallId = useStore(s => s.selection?.callId)
   const compactionBoundarySeen = useStore(s => s.compactionBoundarySeen ?? false)
+  // A reveal flash is view-local and one-shot: only this component knows the
+  // list and its scrollport, and nothing needs it after the view unmounts.
+  const [reveal, setReveal] = useState<ChatReveal | null>(null)
 
   const pendingSteering = useMemo(
     () => inbox.filter(item => item.placement === 'steering'),
@@ -210,6 +223,37 @@ export function ChatView({
     setAtBottom(true)
     chatScroll.save(null)
   }
+
+  // A programmatic delivery owns follow like a reader scroll: it records
+  // itself in the ledger, then publishes the resulting ownership and position
+  // so the scroll listener and the ResizeObserver neither snap back to the
+  // floor nor fight the reader on the next frame.
+  const revealCall = useCallback((callId: CallId): boolean => {
+    const local = listRef.current
+    /* v8 ignore next -- ref-null guard: the tail requesting a reveal renders inside the list tree. */
+    if (local === null) return false
+    const row = anchorElement(local, `call:${callId}`)
+    if (row === null) return false
+    const el = scrollerOf(local)
+    const viewportTop = el.getBoundingClientRect().top
+    const composer = el.querySelector<HTMLElement>('[data-composer-seat]')
+    const visibleBottom = (composer?.getBoundingClientRect().top ?? el.getBoundingClientRect().bottom) - viewportTop
+    const top = flowTop(row, el)
+    if (top < REVEAL_MARGIN || top + row.offsetHeight > visibleBottom) {
+      el.scrollTop += top - REVEAL_MARGIN
+    }
+    observedTopRef.current = el.scrollTop
+    const isAtBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_THRESHOLD + 1
+    atBottomRef.current = isAtBottom
+    setAtBottom(isAtBottom)
+    const position = isAtBottom ? null : scrollPosition(local, el)
+    chatScroll.save(position)
+    setReveal(previous => ({
+      key: row.closest<HTMLElement>('[data-chat-flow-key]')?.dataset.chatFlowKey,
+      nonce: (previous?.nonce ?? 0) + 1,
+    }))
+    return true
+  }, [chatScroll])
 
   useLayoutEffect(() => {
     const local = listRef.current
@@ -422,11 +466,13 @@ export function ChatView({
               cwd={cwd}
               openFile={openFile}
               inspectCall={inspectCall}
+              revealCall={revealCall}
               forkAt={forkAt}
               loadImage={loadImage}
               loadModelImage={loadModelImage}
               fileMentions={fileMentions}
               externalLinks={externalLinks}
+              reveal={reveal !== null && reveal.key === nodeKey ? reveal.nonce : undefined}
               renderSlot={renderSlot}
               t={t}
             />
