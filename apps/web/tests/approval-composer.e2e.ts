@@ -123,8 +123,10 @@ describe('web e2e: approval takeover keeps its actions reachable', () => {
         const geometry = await panel.evaluate((root) => {
           const region = root.querySelector<HTMLElement>('[data-approval-scroll]')
           const card = region?.parentElement ?? null
-          // Role/text, not the CSS-module class names: the built client hashes those.
-          const buttons = [...root.querySelectorAll<HTMLElement>('button')]
+          // Role/text, not the CSS-module class names: the built client hashes
+          // those. Action buttons only: the strip's collapse control is a
+          // disclosure (aria-expanded), not a decision.
+          const buttons = [...root.querySelectorAll<HTMLElement>('button:not([aria-expanded])')]
           const rows = buttons.map(button => button.getBoundingClientRect())
           return {
             buttons: buttons.length,
@@ -151,6 +153,26 @@ describe('web e2e: approval takeover keeps its actions reachable', () => {
       }
       await page.setViewportSize(original)
     }
+
+    // Collapsed in place: the panel hides behind a one-line notice and the
+    // seat gives its height back to the transcript, while no decision reaches
+    // the host — the wait is still pending, so the gesture is race-free in
+    // both modes. Expanded again, the same request still answers.
+    const seat = page.locator('[data-composer-seat]')
+    const expandedHeight = (await seat.boundingBox())?.height ?? 0
+    const decidedBefore = sessionEvents.filter(e => e.type === 'approval/decided').length
+    await panel.getByRole('button', { name: 'Collapse approval' }).click()
+    const notice = page.locator('[data-pending-notice]')
+    await notice.waitFor({ timeout: 10_000 })
+    await notice.getByText('Approval collapsed, still waiting for your decision').waitFor({ timeout: 10_000 })
+    await expect.poll(() => panel.isVisible(), { timeout: 10_000 }).toBe(false)
+    expect((await notice.boundingBox())?.height ?? Number.NaN).toBeLessThan(60)
+    expect(((await seat.boundingBox())?.height ?? 0)).toBeLessThan(expandedHeight / 2)
+    expect(sessionEvents.filter(e => e.type === 'approval/decided').length).toBe(decidedBefore)
+    await notice.getByRole('button', { name: 'Expand' }).click()
+    await notice.waitFor({ state: 'detached', timeout: 10_000 })
+    await panel.waitFor({ timeout: 10_000 })
+    expect(sessionEvents.filter(e => e.type === 'approval/decided').length).toBe(decidedBefore)
 
     await panel.getByRole('button', { name: 'Allow once' }).click()
 

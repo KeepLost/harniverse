@@ -1,0 +1,58 @@
+/* Pending-card disclosure shell: the composer seat's flex item holding the card
+   and, while collapsed, the one-line notice that replaces it. Geometry rides the
+   seat's own tokens only; the card inside keeps whatever frame its package gave it. */
+
+.root {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+}
+
+/* The notice takes the cards' vertical rhythm (6px above, 10px below) and
+   centers on the content axis like the cards themselves. */
+.notice {
+  display: inline-flex;
+  align-self: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  max-width: calc(100% - 32px);
+  min-height: 36px;
+  margin: 6px 16px 10px;
+  padding: 4px 4px 4px 14px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 18px;
+  /* Reads the composer surface like the cards it replaces, so a skin makes
+     them translucent together. */
+  background: var(--dsw-surface-composer);
+  box-shadow: var(--dsw-shadow-lv2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.summary {
+  align-self: center;
+}
+
+/* The expand entry: the compact ghost capsule (Button sm geometry), rendered
+   here because the focus hand-off needs the element's own ref. */
+.expand {
+  height: 28px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.expand:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.expand:active {
+  background: var(--dsw-alias-interactive-bg-active);
+}

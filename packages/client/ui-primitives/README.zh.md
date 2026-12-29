@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-纯 React 原子组件（零 cordis）：StateDot、DisclosureRow、ic_ds_* 图标、可点击链接前导的 LinkIcon 类别字形、Button/Pill/Menu/Modal/Input/Select、Toast 短时横幅、OnboardingSurface 首次使用接管层（portal 到 body 的遮罩加不透明展示层，在且仅在自身生命周期内保持 `#root` 为 `inert`）、markdown 家族（MessageText/MarkdownText/JsonBlock）、只读 JsonTree 检查器、`useAnchoredMaxHeight` 钩子（把底部锚定的浮层高度收敛到锚点上方的视口空间，并在 resize、scroll 与调用方提供的依赖变化时重新测量）、TerminalBlock、DiffBlock、ReadBlock、SearchBlock、WebBlock、逐页加载的 PagedTextViewer 阅读对话框、带 `observeStickyMenuGroups` 视口观察器的 MenuGroup 粘性分组标题，以及 `rankByName` 模糊菜单排序器（大小写不敏感的有序子序列；前缀、对齐得分、再按来源顺序）。
+纯 React 原子组件（零 cordis）：StateDot、DisclosureRow、ic_ds_* 图标、可点击链接前导的 LinkIcon 类别字形、Button/Pill/Menu/Modal/Input/Select、Toast 短时横幅、OnboardingSurface 首次使用接管层（portal 到 body 的遮罩加不透明展示层，在且仅在自身生命周期内保持 `#root` 为 `inert`）、markdown 家族（MessageText/MarkdownText/JsonBlock）、只读 JsonTree 检查器、`useAnchoredMaxHeight` 钩子（把底部锚定的浮层高度收敛到锚点上方的视口空间，并在 resize、scroll 与调用方提供的依赖变化时重新测量）、TerminalBlock、DiffBlock、ReadBlock、SearchBlock、WebBlock、逐页加载的 PagedTextViewer 阅读对话框、带 `observeStickyMenuGroups` 视口观察器的 MenuGroup 粘性分组标题，以及 `rankByName` 模糊菜单排序器（大小写不敏感的有序子序列；前缀、对齐得分、再按来源顺序），以及供编辑器席位待处理交互卡片使用的 `PendingCardDisclosure` 收起外壳。
 
 `BrandWordmark` 以文本渲染供消费者使用的装饰性 `Harniverse` 名称；它不是图标，也不是导出的官方标识。侧边栏使用仓库持有的 ICO 品牌资源。
 
@@ -15,6 +15,10 @@
 ## Toast
 
 `Toast` 是顶部的短时横幅：滑入后满不透明度停留三秒，再用一秒淡出，随后调用 `onDone` 由持有方卸载。它渲染 `role="alert"`，带可选的前置图标插槽，文案是必填 prop（零 cordis，由持有方本地化）。它经 body portal 渲染且 `pointer-events: none`，距视口顶部 120px，水平中心跟随可选的 `anchor` 元素（窗口尺寸变化时重测）——composer 传入自己的卡片，横幅因此在聊天列而非整个窗口上居中——不传则回退到视口居中。重复展示同一条消息需要重新挂载，持有方用每次展示递增的序号作为 key，让相同文案重新走完停留与淡出，而不是静默复用已淡出的横幅。`prefers-reduced-motion: reduce` 下去掉滑入，只保留延迟淡出。它的层级高于 ui-attachment 的图片灯箱，预览打开时报出的失败仍然可读。
+
+## 待处理卡片披露
+
+`PendingCardDisclosure` 是编辑器席位上待处理交互卡片（[ui-user-questions](../ui-user-questions/README.md) 的问题卡与计划审阅卡、[ui-conversation](../ui-conversation/README.md) 的审批面板）共用的唯一收起/展开外壳。卡片传入提示的 `summary`、`expandLabel`，以及一个接收 `{ collapsed, controlsId, toggle }` 并返回卡片的渲染函数，卡片自己的收起控件绑定到这些值。收起时卡片保持挂载并置于 `hidden` 之后——草稿、选择以及任何按请求保存的题号都包含在内——并替换为一行携带展开入口的提示，于是席位收缩，释放的高度交还给会话流；不发送任何内容。外壳以组件本地的 React 状态持有该状态：随请求结束（每张卡片按请求为自己的流程设置 key），从不持久化，也从不抵达主机。焦点跟随切换——收起时落到展开入口，展开时回到收起卡片的那个控件——两个控件都携带 `aria-expanded`，并以 `aria-controls` 指向卡片区域。
 
 ## Markdown 渲染
 
@@ -56,5 +60,5 @@
 - **字形级图标是重新绘制的近似版本**：ui-conversation 持有的闪光图标来自字体字形，而本地设计数据无法导出其矢量几何；在获得精确导出路径前，使用手工重建版本代替。图钉（`IconPinOutline16`，工作区行菜单的置顶项——箭头向上、尖端顶住上方横线的"置顶"字形）同样以描边系列的风格手工绘制，图形放大到占满 16px 盒，视觉上与填充式的 Figma 导出菜单兄弟图标同幅，因为本地设计数据没有可导出的图钉字形。命令提示字形（`IconCommandPrompt16`，`>` 尖角加下划线光标）同样以该描边风格手工绘制。
 - **Pill 与 Input 没有设计来源**：两个原子组件均自行定义；与其相似的侧边栏搜索字段和视图标签条由消费方组合，不是这些原子组件。
 - **StateDot 没有 `Active` 变体**：支持的状态为 done、warning、ongoing 和 error。
-- **面向用户的文案经 label props 本地化，默认值为原中文字面量**：这些原子组件是 zero-cordis 的，拿不到 `ctx.locale`，因此 `HoverCard`（`copyLabel`/`copiedLabel`）、`TerminalBlock`（`labels`；其复制命令、换行与搜索控件仅在传入对应 label 时渲染）、`PagedTextViewer`（`labels`）、`JsonTree`（`labels`）、`CodeBlock`（`copyLabel`/`copiedLabel`）、`MarkdownText`（`codeLabels`）、`JsonBlock`（`truncatedLabel`）、`ConnectionBanner`（`label`）和 `Modal`（`closeLabel`）都把文案作为可选 props 接收。已本地化的插件用自己的 `t` 席位传入字典驱动的 label；什么都不传的消费方得到的就是这些默认值。`WebBlock` 尚未跟进这一模式：它的来源列表截断提示与 fetch 截断提示、以及空搜索提示仍是内联中文，待同样的 label-prop 处理。
+- **面向用户的文案经 label props 本地化，默认值为原中文字面量**：这些原子组件是 zero-cordis 的，拿不到 `ctx.locale`，因此 `HoverCard`（`copyLabel`/`copiedLabel`）、`TerminalBlock`（`labels`；其复制命令、换行与搜索控件仅在传入对应 label 时渲染）、`PagedTextViewer`（`labels`）、`JsonTree`（`labels`）、`CodeBlock`（`copyLabel`/`copiedLabel`）、`MarkdownText`（`codeLabels`）、`JsonBlock`（`truncatedLabel`）、`ConnectionBanner`（`label`）、`Modal`（`closeLabel`）以及 `PendingCardDisclosure`（`summary`/`expandLabel`，必填）都把文案作为 props 接收。已本地化的插件用自己的 `t` 席位传入字典驱动的 label；什么都不传的消费方得到的就是这些默认值。`WebBlock` 尚未跟进这一模式：它的来源列表截断提示与 fetch 截断提示、以及空搜索提示仍是内联中文，待同样的 label-prop 处理。
 - **`TerminalBlock` 不是终端模拟器**：它渲染已结束或仍在运行的命令输出，而不是交互式会话：SGR 颜色与属性会被遵循，进度行所用的行内光标移动同样被遵循——回车、退格、行内擦除、制表位与字符宽度。绝对光标定位、清屏与备用屏幕序列会被剥离。基础 16 色中的洋红与青色没有对应 token，保持字面 rgb。

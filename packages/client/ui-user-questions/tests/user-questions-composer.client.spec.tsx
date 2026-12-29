@@ -462,3 +462,44 @@ describe('parseRecommendedLabel', () => {
     expect(parseRecommendedLabel('Plain')).toEqual({ label: 'Plain', recommended: false })
   })
 })
+
+describe('QuestionComposer collapse', () => {
+  it('collapses to a one-line notice without answering, and restores the drafts and the question index on expand', () => {
+    const { carrier, respond } = wait()
+    render(<QuestionComposer matched={carrier} interactions={[carrier]} {...kit} />)
+    // Question 1 answered (single-select advances), question 2 drafted in the custom field.
+    fireEvent.click(screen.getByRole('radio', { name: /工程落地型/ }))
+    expect(screen.getByText('2 / 3')).toBeTruthy()
+    fireEvent.change(screen.getByPlaceholderText('输入你的答案'), { target: { value: '要能独立排查线上问题' } })
+
+    const collapse = screen.getByRole('button', { name: '收起提问' })
+    expect(collapse.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(collapse)
+    // The card is hidden, not answered: nothing left on the carrier, and the
+    // request keeps waiting behind the notice.
+    expect(respond).not.toHaveBeenCalled()
+    const card = screen.getByText('2 / 3').closest('[hidden]')
+    expect(card).not.toBeNull()
+    expect(screen.getByText('提问已收起，仍在等待你的回答')).toBeTruthy()
+    const expand = screen.getByRole('button', { name: '展开' })
+    expect(expand.getAttribute('aria-expanded')).toBe('false')
+    expect(expand.getAttribute('aria-controls')).toBe(card!.id)
+
+    fireEvent.click(expand)
+    expect(screen.queryByText('提问已收起，仍在等待你的回答')).toBeNull()
+    expect(screen.getByText('2 / 3').closest('[hidden]')).toBeNull()
+    const custom = screen.getByPlaceholderText('输入你的答案')
+    expect((custom as HTMLInputElement).value).toBe('要能独立排查线上问题')
+    fireEvent.click(screen.getByRole('button', { name: '上一题' }))
+    expect(screen.getByRole('radio', { name: /工程落地型/ }).getAttribute('aria-checked')).toBe('true')
+    expect(respond).not.toHaveBeenCalled()
+  })
+
+  it('names the collapse control and the notice in English', () => {
+    const { carrier } = wait()
+    render(<QuestionComposer matched={carrier} interactions={[carrier]} {...kit} t={seatOver(en, commonEn)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse question' }))
+    expect(screen.getByText('Question collapsed, still waiting for your answer')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Expand' })).toBeTruthy()
+  })
+})

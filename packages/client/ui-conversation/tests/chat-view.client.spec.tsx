@@ -24,7 +24,8 @@ import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import { createChatStore } from '../src/client/stores.ts'
 import { ChatView } from '../src/client/chat/ChatView.tsx'
-import { zh } from '../src/client/locales.ts'
+import { en, zh } from '../src/client/locales.ts'
+import { en as commonEn } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
 import { AssistantNodeView } from '../src/client/chat/AssistantNodeView.tsx'
 import { CommandNodeView, ManualCompactionNodeView } from '../src/client/chat/CommandNodeView.tsx'
 import {
@@ -1248,6 +1249,61 @@ describe('ChatView', () => {
     expect(observe).toHaveBeenCalledTimes(1)
   })
 
+  it('a composer-seat resize while the reader is away keeps the reader position and ownership', () => {
+    let notify: (() => void) | undefined
+    const observe = vi.fn()
+    class ResizeObserverStub {
+      constructor(callback: ResizeObserverCallback) {
+        notify = () => { callback([], this as unknown as ResizeObserver) }
+      }
+
+      observe = observe
+      disconnect = vi.fn()
+    }
+    vi.stubGlobal('ResizeObserver', ResizeObserverStub)
+    const host = document.createElement('div')
+    host.setAttribute('data-conversation-scroll', '')
+    // The view renders into its own child: React clears a root container's
+    // existing children, and the sticky seat must stay the view's sibling.
+    const viewHost = document.createElement('div')
+    const seat = document.createElement('div')
+    seat.setAttribute('data-composer-seat', '')
+    host.append(viewHost, seat)
+    document.body.appendChild(host)
+    try {
+      const metrics = installScrollMetrics(host, 1_000, 300)
+      const h = makeHarness({ nodes: [user(1, 'q'), assistant(2, 'a')] })
+      const view = render(<h.ChatView {...h.props} />, { container: viewHost })
+      // The view opens pinned and watches the column and the composer seat.
+      expect(observe).toHaveBeenCalledTimes(2)
+      expect(observe.mock.calls[0]?.[0]).toBe(view.container.querySelector('[data-chat-flow]'))
+      expect(observe.mock.calls[1]?.[0]).toBe(seat)
+      // The view opens pinned and watches the column and the composer seat.
+      expect(host.scrollTop).toBe(700)
+      // Pinned: a seat resize (a pending card collapsing or expanding) keeps the floor.
+      metrics.setHeight(900)
+      act(() => { notify?.() })
+      expect(host.scrollTop).toBe(600)
+      // The reader scrolls up into history; the seat then shrinks past the
+      // reader's distance to the floor — the browser clamps the scroll to the
+      // new floor — and grows back. Neither write is the reader's: the view
+      // keeps the reading position and never re-owns the floor.
+      readerScroll(host, 100)
+      expect(view.getByLabelText('回到底部')).toBeTruthy()
+      metrics.setLayout(800, 500)
+      act(() => { notify?.() })
+      expect(host.scrollTop).toBe(500)
+      expect(view.getByLabelText('回到底部')).toBeTruthy()
+      metrics.setLayout(1_100, 500)
+      act(() => { notify?.() })
+      expect(host.scrollTop).toBe(500)
+      expect(view.getByLabelText('回到底部')).toBeTruthy()
+      expect(h.chatScroll.read()).not.toBeNull()
+    } finally {
+      host.remove()
+    }
+  })
+
   it('entering the at-bottom threshold does not snap the remaining scroll distance', () => {
     const h = makeHarness({ nodes: [user(1, 'q'), assistant(2, 'a')] })
     const view = render(<h.ChatView {...h.props} />)
@@ -1628,6 +1684,68 @@ describe('ApprovalPanel keyboard', () => {
     }
   }
 
+  it('collapses to a one-line notice without answering, and the restored panel still answers', async () => {
+    const { respond, settle } = deferredRespond()
+    const b = approvalBench(respond)
+    const collapse = b.view.getByRole('button', { name: '收起审批' })
+    expect(collapse.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(collapse)
+    // Hidden, not answered: the carrier heard nothing and the wait keeps pending.
+    expect(respond).not.toHaveBeenCalled()
+    const region = b.root.parentElement as HTMLElement
+    expect(region.hidden).toBe(true)
+    expect(b.view.getByText('审批已收起，仍在等待你的决定')).toBeTruthy()
+    expect(b.view.queryByRole('button', { name: '允许一次' })).toBeNull()
+    const expand = b.view.getByRole('button', { name: '展开' })
+    expect(expand.getAttribute('aria-controls')).toBe(region.id)
+
+    fireEvent.click(expand)
+    expect(region.hidden).toBe(false)
+    expect(b.view.queryByText('审批已收起，仍在等待你的决定')).toBeNull()
+    fireEvent.click(b.allow)
+    await waitFor(() => { expect(b.allow.hasAttribute('disabled')).toBe(true) })
+    expect(respond).toHaveBeenCalledTimes(1)
+    settle({ accepted: true })
+  })
+
+  it('the harness own buttons answer: reject refuses and allow grants once', async () => {
+    const { respond, settle } = deferredRespond()
+    const b = approvalBench(respond)
+    fireEvent.click(b.reject)
+    await waitFor(() => {
+      expect(respond).toHaveBeenCalledWith({
+        type: 'client-response', rpcId: RpcId('r-ap'),
+        result: { ok: true, value: { sessionId: SID, approvalId: 'ap1', outcome: 'rejected' } },
+      })
+    })
+    settle({ accepted: true })
+    b.view.unmount()
+    const grant = approvalBench(respond)
+    fireEvent.click(grant.allow)
+    await waitFor(() => { expect(respond).toHaveBeenCalledTimes(2) })
+    expect(respond).toHaveBeenLastCalledWith({
+      type: 'client-response', rpcId: RpcId('r-ap'),
+      result: { ok: true, value: { sessionId: SID, approvalId: 'ap1', outcome: 'allowed-once' } },
+    })
+  })
+
+  it('names the collapse control and the notice in English', () => {
+    const wait = new PendingWait(
+      'approval', RpcId('r-ap-en'), SID,
+      { approvalId: 'ap1', toolName: 'bash', reason: 'run a command' } as PendingWait<'approval'>['payload'],
+      vi.fn(),
+    )
+    const props = {
+      ...makeHarness().props, matched: wait, t: makeTranslate(en, commonEn),
+    } as unknown as React.ComponentProps<typeof ApprovalPanel>
+    const view = render(<ApprovalPanel {...props} />)
+    fireEvent.click(view.getByRole('button', { name: 'Collapse approval' }))
+    expect(view.getByText('Approval collapsed, still waiting for your decision')).toBeTruthy()
+    expect(view.getByRole('button', { name: 'Expand' })).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: 'Expand' }))
+    expect(view.getByRole('button', { name: 'Collapse approval' }).getAttribute('aria-expanded')).toBe('true')
+  })
+
   it('Enter allows once and Escape rejects while focus stays inside the panel', async () => {
     const { respond, settle } = deferredRespond()
     const b = approvalBench(respond)
@@ -1796,7 +1914,8 @@ describe('ApprovalPanel with the requester’s own choices', () => {
     const props = { ...makeHarness().props, matched: wait } as unknown as React.ComponentProps<typeof ApprovalPanel>
     const view = render(<ApprovalPanel {...props} />)
     const body = view.container.querySelector('[data-approval-scroll]') as HTMLElement
-    const labels = () => [...view.container.querySelectorAll('button')].map(button => button.textContent)
+    // Action buttons only: the strip's collapse control is a disclosure, not a decision.
+    const labels = () => [...view.container.querySelectorAll('button:not([aria-expanded])')].map(button => button.textContent)
     const scope = within(view.container)
     const click = (name: string) => { fireEvent.click(scope.getByRole('button', { name })) }
     const enter = () => {

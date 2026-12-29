@@ -1,5 +1,7 @@
 - region "Which color do you prefer?":
   - text: Pick one
+  - button "Collapse question" [expanded]:
+    - img
   - button "Dismiss all questions":
     - img
   - heading "Which color do you prefer?" [level=2]
