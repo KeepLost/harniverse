@@ -11,7 +11,7 @@ English | [中文](2026-11-23-remove-working-directory-tool.zh.md)
 ## Decision
 
 - Delete `packages/session/tool-working-directory` and every composition row: base bundle, web-app disable row, all four CLI agent presets, the agent-presets package mapping, the tool catalog, and the module graphs. The model keeps no `working_directory` tool.
-- The `working-directory` **service stays unchanged**: `header.cwd` remains the immutable identity and sandbox root; `working-directory/change` events, the folded projection, the `working-directory:current` context, and the per-change notice keep working for their real owners (sandbox escalations and future programmatic entries; `set()` has no production caller since [`create_worktree` was removed](../simplification/2026-12-12-remove-create-worktree.md)).
+- The `working-directory` **service stays unchanged**: `header.cwd` remains the immutable identity; the sandbox root derives from the effective directory since the [write-root decision](2026-12-29-write-root-follows-effective-directory.md); `working-directory/change` events, the folded projection, the `working-directory:current` context, and the per-change notice keep working for their real owners (sandbox escalations and future programmatic entries; `set()` has no production caller since [`create_worktree` was removed](../simplification/2026-12-12-remove-create-worktree.md)).
 - `create_worktree`, the only model-visible text that referenced the tool, told the model to change the directory back with its shell; that advice never held, and the tool is since [removed](../simplification/2026-12-12-remove-create-worktree.md).
 
 ## Alternatives considered

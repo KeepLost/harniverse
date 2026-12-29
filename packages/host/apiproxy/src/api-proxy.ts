@@ -1237,7 +1237,7 @@ export interface ApiProxyDefaults {
    * and undoing it because storage failed would be the worse outcome.
    */
   saveDefaultModelSelection?: (selection: ModelSelection) => Promise<void>
-  /** Default project directory for new sessions whose create request carries no cwd. */
+  /** Default project directory for new sessions whose create request names neither a workspace nor a cwd. */
   cwd: string
   /** Native open-with-default-application; injectable for carrier tests. */
   openPath?: (path: string, signal: AbortSignal) => Promise<void>

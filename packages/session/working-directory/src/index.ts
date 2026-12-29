@@ -117,6 +117,18 @@ export class WorkingDirectoryService extends Service {
   }
 
   /**
+   * The directory the session's own log names, without the deployment
+   * default: its last committed change, else its header cwd. Consumers that
+   * own a fallback of their own — the sandbox policy root — derive from this
+   * so their boundary follows a logged change and nothing else.
+   * @param session - session whose directory is requested.
+   * @returns the logged directory, or `undefined` when the session names none.
+   */
+  directoryOf(session: Session): string | undefined {
+    return this.recorded(session) ?? session.header.cwd
+  }
+
+  /**
    * Validate the current directory and restore the original project when it
    * disappeared. A session that never recorded a change commits its implicit
    * starting directory so replay and resume carry it.
@@ -143,8 +155,10 @@ export class WorkingDirectoryService extends Service {
   }
 
   /**
-   * Change one session's directory without changing existing processes or
-   * write permissions.
+   * Change one session's directory. The sandbox policy derives a session's
+   * `workspace-write` root from the committed directory at each resolution, so
+   * the writable boundary moves with it; operations and processes that already
+   * resolved their policy keep it.
    * @param agent - live agent owning the session.
    * @param path - absolute path or a path relative to the current directory.
    * @param signal - cancellation before the durable change.

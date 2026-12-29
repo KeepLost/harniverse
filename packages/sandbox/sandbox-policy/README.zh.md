@@ -4,7 +4,7 @@
 
 `ctx.sandboxPolicy.limitWrites()` 将整个实例后续的策略解析结果限制在 `workspace-write` 以内，包括显式覆盖。现有模式或请求模式为 `read-only` 时仍保持只读。释放注册或卸载调用方只移除该次限制，不改变会话事件和已经运行的进程。
 
-沙箱策略解析的唯一归属位置：部署默认 [`SandboxMode`](../sandbox/README.md) 与回退根目录，加上每个会话的持久模式覆盖和不可变工作区根目录。每项负责强制执行的能力在每次调用时都会收到一项解析完成的模式与根目录策略；模型在每次请求前会收到当前策略，而不会另收一份能力清单。
+沙箱策略解析的唯一归属位置：部署默认 [`SandboxMode`](../sandbox/README.md) 与回退根目录，加上每个会话的持久模式覆盖与作为其工作区根的有效工作目录。每项负责强制执行的能力在每次调用时都会收到一项解析完成的模式与根目录策略；模型在每次请求前会收到当前策略，而不会另收一份能力清单。
 
 ## 为何需要共享归属位置
 
@@ -13,7 +13,7 @@
 ## 配置
 
 - `mode`：部署默认 `SandboxMode`（`read-only`／`workspace-write`／`danger-full-access`），加载时验证。默认为 `read-only`（故障安全）。
-- `workspaceRoot`：无 agent（智能体）的调用或没有 cwd 的会话在 `workspace-write` 下可写入的回退目录。默认为 `process.cwd()`；无论显式配置还是采用默认值，都会解析为其绝对文件系统标识。普通 agent 调用改用其会话头中不可变的 `cwd`。在远端执行世界里（挂载的 subprocess 提供方声明 `locality: 'remote'`）不存在主机根目录，因此缺少会话 cwd 的调用会直接失败，而不是回退到配置的根目录。
+- `workspaceRoot`：无 agent（智能体）的调用或没有 cwd 的会话在 `workspace-write` 下可写入的回退目录。默认为 `process.cwd()`；无论显式配置还是采用默认值，都会解析为其绝对文件系统标识。普通 agent 调用改用其会话的有效工作目录——会话最近记录的 `working-directory/change`，否则为 header `cwd`——因此可写边界随已提交的目录变更移动。在远端执行世界里（挂载的 subprocess 提供方声明 `locality: 'remote'`）不存在主机根目录，因此缺少会话 cwd 的调用会直接失败，而不是回退到配置的根目录。
 
 ## 接口
 
@@ -28,7 +28,7 @@
 
 ## 逐会话存储
 
-运行时切换是在对应会话日志中追加的一条 `sandbox/mode` 事件。`effective = explicit grant ?? fold(events) ?? deployment default`，因此覆盖会通过回放跨重启保留，两个会话也绝不会看到彼此状态。工作区标识无需另一条事件：创建时记录的不可变 `SessionHeader.cwd` 是该会话每次调用使用的根。该事件仍只进入日志；在下一次请求前，归属方会将当前事实贡献给运行时上下文快照。
+运行时切换是在对应会话日志中追加的一条 `sandbox/mode` 事件。`effective = explicit grant ?? fold(events) ?? deployment default`，因此覆盖会通过回放跨重启保留，两个会话也绝不会看到彼此状态。工作区标识无需自己的事件：根是会话的有效工作目录，每次解析时从已组合的 [`working-directory`](../../session/working-directory/README.md) service 读取，未组合时取 header `cwd`（[决策](../../../.agents/notes/implemented/architecture/2026-12-29-write-root-follows-effective-directory.md)）。该事件仍只进入日志；在下一次请求前，归属方会将当前事实贡献给运行时上下文快照。
 
 ## 注册会话的可写目录
 
@@ -72,6 +72,6 @@ Current DSH file policy: danger-full-access. The DSH file sandbox does not restr
 
 ## 已知限制与暂缓事项
 
-- **每个会话只有一个主要工作区根目录**：策略解析 `SessionHeader.cwd`；额外可写目录经 `additionalWritableRoots` 携带，绝无第二个工作区根。
+- **每个会话只有一个主要工作区根目录**：策略解析会话的有效工作目录；额外可写目录经 `additionalWritableRoots` 携带，绝无第二个工作区根。
 - **仅限文件操作模式**：`SandboxMode` 管控文件操作；网络和进程策略不在其词汇中，因此这里没有限制它们的旋钮。
 - **有意概述临时区域**：强制执行后端会授予不同的平台临时区域，这些区域在策略解析后才会选定，因此无法在当前上下文中如实枚举。

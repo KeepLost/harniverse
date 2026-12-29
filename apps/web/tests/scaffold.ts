@@ -326,11 +326,15 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
   // enters replay requests and goldens while CI sees none. `DSH_HOME` follows
   // the resolved harness home so a scaffold sharing another's home — the
   // cross-port persistence scenario — pins the same roots the settings and
-  // credentials rows were configured with.
+  // credentials rows were configured with. The user home follows the workspace
+  // too: the gateway's unspecified-cwd session lands in the OS user home, and
+  // no scenario may touch the developer's real one.
   const skillRootEnvironment = {
     DSH_HOME: harnessHome,
     DSH_AGENTS_HOME: join(workspaceCwd, '.agents-home'),
     DSH_BUNDLED_SKILL_DIR: join(workspaceCwd, '.bundled-skills'),
+    HOME: workspaceCwd,
+    USERPROFILE: workspaceCwd,
   }
   const originalSkillRootEnvironment = Object.fromEntries(
     Object.keys(skillRootEnvironment).map(key => [key, process.env[key]]),
@@ -433,9 +437,10 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
         watch: false,
       },
     },
-    // fs/bash cwd default to process.cwd(); the gateway injects the same
-    // value into session.cwd — chdir below anchors all three to the temp
-    // workspace, keeping the composition untouched.
+    // fs/bash cwd default to process.cwd(); the chdir below anchors them to the
+    // temp workspace, and the gateway anchors an unspecified-cwd session to the
+    // user home (pinned to the same workspace above), keeping the composition
+    // untouched.
     { id: 'agent-instructions', disabled: true },
     { id: 'session-title-llm', disabled: true },
     // Use an ephemeral port unless a scenario pins one, while preserving the
@@ -480,8 +485,8 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
       : [{ id: 'llm-deepseek', disabled: true }],
   ]
 
-  // Sessions inherit the gateway's process.cwd() default; run the boot from
-  // the temp workspace so tool cwd, session cwd, and fixtures agree.
+  // Run the boot from the temp workspace so tool cwd and fixtures agree; the
+  // blank session lands in the pinned user home, which is the same directory.
   const originalCwd = process.cwd()
   const ctx = new Context()
   let port = 0
