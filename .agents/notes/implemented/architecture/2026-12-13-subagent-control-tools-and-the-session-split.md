@@ -32,7 +32,7 @@ This decision supersedes the part of [Cross-session query and delivery](../featu
 - *Fold interrupt and listing into the session set and retire the control package.* Interrupt runs on ancestor authority, a different permission model from session delivery. Rejected.
 - *`wait_agent` (wait for inbox input).* Here a settling child wakes its parent with a notice, and a PTC program can fan out and wait with sync mode plus concurrency; it is not subagent-specific either. Rejected.
 - *The steer-unified primitive.* What was rejected on 2026-09-06 was merging "parent to child, child to parent, user interjection" into one primitive and deleting the report tool. This decision only delivers a parent's message at the child's next step; the report obligation stands, so that rejection is not reopened.
-- *Tree-wide messaging by name and per-call model choice.* Stay rejected; Harniverse grants models and capabilities through subagent profiles.
+- *Tree-wide messaging by name and per-call model choice.* Stay rejected; Harniverse grants models through subagent profiles; capabilities may also ride one delegation since the [delegation-parameters decision](../feature/2026-12-29-subagent-delegation-parameters.md).
 - *Drop `childPreset` from orchestrator in favor of a default profile.* A profile lives only in the live parent's memory and is lost when the parent goes cold; the deployment-level child preset is the durable route. Rejected.
 
 ## Consequences

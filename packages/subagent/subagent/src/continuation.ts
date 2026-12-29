@@ -49,7 +49,7 @@ import {
 } from './child-agent.ts'
 import type { ChildComposition, DelegatedPolicyOverrides } from './child-agent.ts'
 import { assertSubagentMaxDepth } from './depth.ts'
-import { assertResolvedChildProfile, childProfileToolFilter } from './profile.ts'
+import { assertDelegationAdmitted, assertResolvedChildProfile, childProfileToolFilter } from './profile.ts'
 import { seedDescriptorTurn } from './descriptor-seed.ts'
 import type { ContinuableCreateRequest, ContinuableCreateSpec, SubagentResult, SubagentStartRequest } from './types.ts'
 import type { ActivationObserver, ActivationTerminal } from './lifecycle.ts'
@@ -443,6 +443,7 @@ export class SubagentContinuationManager {
           'PROFILE_HARNESS_MISMATCH',
         )
       }
+      assertDelegationAdmitted(parent, request.childProfile)
     }
     const childToolFilter = request.childProfile === undefined
       ? request.toolFilter
@@ -470,7 +471,9 @@ export class SubagentContinuationManager {
     })
     // Capture before the first await: a later parent switch belongs to the
     // parent's future, not to this child.
-    const delegatedPolicies = captureDelegatedPolicyOverrides(parent, request.childProfile?.supervisionMode)
+    const delegatedPolicies = captureDelegatedPolicyOverrides(
+      parent, request.childProfile?.supervisionMode, request.childProfile?.sandboxMode,
+    )
 
     const prepared = await this.host.prepareContinuable(spec.provider, {
       sessionId: childId,

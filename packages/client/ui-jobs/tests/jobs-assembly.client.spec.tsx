@@ -87,6 +87,7 @@ async function bench(initial: readonly JobView[] = [job()]): Promise<Bench> {
           cwd: undefined,
           openFile: () => {},
           inspectCall: () => {},
+          revealCall: () => false,
           forkAt: () => {},
           loadImage: () => Promise.reject(new Error('unused')),
           loadModelImage: () => Promise.reject(new Error('unused')),

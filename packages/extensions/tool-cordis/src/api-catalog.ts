@@ -3121,7 +3121,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'resolve(request: SandboxPolicyRequest = {}): SandboxExecutionPolicy',
-        description: 'Resolve the complete policy for one capability call. An approved explicit mode outranks the session\'s last `sandbox/mode` event, which outranks the deployment default. A session cwd is its workspace-write boundary; the configured root is the fallback for agentless calls and sessions without a cwd, except in a remote execution world, where no host root exists and a call without a session cwd fails instead. Configured extra roots and this Session\'s active registrations are snapshotted together; existing operations and processes keep their policy.',
+        description: 'Resolve the complete policy for one capability call. An approved explicit mode outranks the session\'s last `sandbox/mode` event, which outranks the deployment default. The session\'s effective working directory — its last logged `working-directory/change`, else its header cwd — is its workspace-write boundary, so a directory change moves the root with it while already-running operations and processes keep the policy they resolved. The configured root is the fallback for agentless calls and sessions without a cwd, except in a remote execution world, where no host root exists and a call without a session cwd fails instead. Configured extra roots and this Session\'s active registrations are snapshotted together.',
         parameters: [{ name: 'request', description: 'optional session and approved mode override.' }],
         returns: 'the fully resolved per-call mode and absolute workspace root.',
       },
@@ -4248,6 +4248,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the detached immutable resolved revision.',
       },
       {
+        signature: 'resolveChildDelegation( parent: Agent, profile: ResolvedChildProfile | undefined, params: ChildDelegationParams, ): ResolvedChildProfile',
+        description: 'Resolve one delegation\'s Child Profile from the delegating parent\'s live state: this call\'s parameters over the named Profile, or a per-call Profile when none was named, admitted against the parent\'s standing sandbox policy and bound to an existing directory. The result is what the request carries; the parent\'s later switches never touch it.',
+        parameters: [{ name: 'parent', description: 'exact live Agent delegating.' }, { name: 'profile', description: 'the named Profile, or undefined when the call passed parameters alone.' }, { name: 'params', description: 'the parameters the call passed directly.' }],
+        returns: 'the resolved immutable profile for this delegation.',
+        throws: ['{SubagentError} `PROFILE_GRANT_UNAVAILABLE` when the parent has no bound grant.'],
+      },
+      {
         signature: 'listChildProfiles(parent: Agent): ResolvedChildProfile[]',
         description: 'List only the exact parent\'s private resolved profile snapshots.',
         parameters: [{ name: 'parent', description: 'exact live Agent that owns the private namespace.' }],
@@ -4959,6 +4966,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'its effective absolute directory.',
       },
       {
+        signature: 'directoryOf(session: Session): string | undefined',
+        description: 'The directory the session\'s own log names, without the deployment default: its last committed change, else its header cwd. Consumers that own a fallback of their own — the sandbox policy root — derive from this so their boundary follows a logged change and nothing else.',
+        parameters: [{ name: 'session', description: 'session whose directory is requested.' }],
+        returns: 'the logged directory, or `undefined` when the session names none.',
+      },
+      {
         signature: 'ensure(agent: Agent, signal?: AbortSignal): Promise<string>',
         description: 'Validate the current directory and restore the original project when it disappeared. A session that never recorded a change commits its implicit starting directory so replay and resume carry it.',
         parameters: [{ name: 'agent', description: 'live agent owning the session.' }, { name: 'signal', description: 'cancellation for filesystem inspection.' }],
@@ -4967,7 +4980,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'set(agent: Agent, path: string, signal?: AbortSignal): Promise<string>',
-        description: 'Change one session\'s directory without changing existing processes or write permissions.',
+        description: 'Change one session\'s directory. The sandbox policy derives a session\'s `workspace-write` root from the committed directory at each resolution, so the writable boundary moves with it; operations and processes that already resolved their policy keep it.',
         parameters: [{ name: 'agent', description: 'live agent owning the session.' }, { name: 'path', description: 'absolute path or a path relative to the current directory.' }, { name: 'signal', description: 'cancellation before the durable change.' }],
         returns: 'the canonical absolute directory, committed before fulfillment.',
         throws: ['when the requested path is not an existing directory.'],
@@ -6516,6 +6529,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface CheckChatBotResult {\n    ok: boolean;\n    message?: string;\n    checkedAt: number;\n}',
   },
   {
+    name: 'ChildDelegationParams',
+    declaration: 'export interface ChildDelegationParams {\n    readonly workspaceCwd?: string;\n    readonly sandboxMode?: SandboxMode;\n    readonly tools?: readonly string[];\n    readonly skills?: readonly string[];\n    readonly mcpServerIds?: readonly string[];\n    readonly supervisionMode?: SupervisionMode;\n    readonly maxDepth?: number;\n    readonly maxTokens?: number;\n}',
+  },
+  {
     name: 'ChildModelRoute',
     declaration: 'export interface ChildModelRoute {\n    readonly provider: string;\n    readonly model: string;\n    readonly fallbacks?: readonly ChildModelRouteTarget[];\n}',
   },
@@ -6533,7 +6550,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ChildProfileSpec',
-    declaration: 'export interface ChildProfileSpec {\n    readonly profileId: string;\n    readonly harnessId: string;\n    readonly modelRouteId: string;\n    readonly tools?: readonly string[];\n    readonly skills?: readonly string[];\n    readonly mcpServerIds?: readonly string[];\n    readonly childProfileIds?: readonly string[];\n    readonly workspaceCwd?: string;\n    readonly maxDepth?: number;\n    readonly maxTokens?: number;\n    readonly modelRoutePriority?: number;\n    readonly schedulerPriority?: number;\n    readonly supervisionMode?: SupervisionMode;\n}',
+    declaration: 'export interface ChildProfileSpec {\n    readonly profileId: string;\n    readonly harnessId: string;\n    readonly modelRouteId: string;\n    readonly tools?: readonly string[];\n    readonly skills?: readonly string[];\n    readonly mcpServerIds?: readonly string[];\n    readonly childProfileIds?: readonly string[];\n    readonly workspaceCwd?: string;\n    readonly sandboxMode?: SandboxMode;\n    readonly maxDepth?: number;\n    readonly maxTokens?: number;\n    readonly modelRoutePriority?: number;\n    readonly schedulerPriority?: number;\n    readonly supervisionMode?: SupervisionMode;\n}',
   },
   {
     name: 'ClientResponse',
@@ -8913,7 +8930,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ResolvedChildProfile',
-    declaration: 'export interface ResolvedChildProfile {\n    readonly profileId: string;\n    readonly revision: number;\n    readonly digest: string;\n    readonly harnessId: string;\n    readonly modelRouteId: string;\n    readonly tools: readonly string[];\n    readonly skills: readonly string[];\n    readonly mcpServerIds: readonly string[];\n    readonly childProfileIds: readonly string[];\n    readonly workspaceCwd: string;\n    readonly maxDepth?: number;\n    readonly maxTokens?: number;\n    readonly modelRoutePriority?: number;\n    readonly schedulerPriority?: number;\n    readonly supervisionMode?: SupervisionMode;\n}',
+    declaration: 'export interface ResolvedChildProfile {\n    readonly profileId: string;\n    readonly revision: number;\n    readonly digest: string;\n    readonly harnessId: string;\n    readonly modelRouteId: string;\n    readonly tools: readonly string[];\n    readonly skills: readonly string[];\n    readonly mcpServerIds: readonly string[];\n    readonly childProfileIds: readonly string[];\n    readonly workspaceCwd: string;\n    readonly sandboxMode?: SandboxMode;\n    readonly maxDepth?: number;\n    readonly maxTokens?: number;\n    readonly modelRoutePriority?: number;\n    readonly schedulerPriority?: number;\n    readonly supervisionMode?: SupervisionMode;\n}',
   },
   {
     name: 'ResolvedCredential',
@@ -9941,7 +9958,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SubagentRuntime',
-    declaration: 'export class SubagentRuntime extends Service {\n    constructor(ctx: Context);\n    async startContinuable(spec: ContinuableStartSpec): Promise<ContinuableStart>;\n    async followup(parent: Agent, childId: SessionId, content: ContentBlock[], options: SubagentFollowupOptions): Promise<MessageId>;\n    interrupt(targetSessionId: SessionId, authority: SubagentInterruptAuthority): void;\n    async reportFrom(child: Agent, content: ContentBlock[], options: SubagentReportOptions): Promise<MessageId>;\n    registerContinuableSetup(contribution: ContinuableSetupContribution): () => void;\n    async drainContinuableDescendants(parents: readonly Agent[]): Promise<void>;\n    listChildren(parentSessionId: SessionId, signal?: AbortSignal): Promise<SubagentListEntry[]>;\n    listDescendants(rootSessionId: SessionId, signal?: AbortSignal): Promise<SubagentDescendantListEntry[]>;\n    registerProvider(provider: SubagentProvider): () => void;\n    getProvider(name: string): SubagentProvider | undefined;\n    list(): string[];\n    registerChildProfileGrant(parent: Agent, grant: ChildProfileGrant): () => void;\n    defineChildProfile(parent: Agent, spec: ChildProfileSpec): ResolvedChildProfile;\n    listChildProfiles(parent: Agent): ResolvedChildProfile[];\n    hasChildProfileGrant(parent: Agent): boolean;\n    getChildProfileGrant(parent: Agent): ChildProfileGrant | undefined;\n    getChildProfile(parent: Agent, profileId: string): ResolvedChildProfile | undefined;\n    registerChildModelRoute(routeId: string /* …truncated — full shape in source */',
+    declaration: 'export class SubagentRuntime extends Service {\n    constructor(ctx: Context);\n    async startContinuable(spec: ContinuableStartSpec): Promise<ContinuableStart>;\n    async followup(parent: Agent, childId: SessionId, content: ContentBlock[], options: SubagentFollowupOptions): Promise<MessageId>;\n    interrupt(targetSessionId: SessionId, authority: SubagentInterruptAuthority): void;\n    async reportFrom(child: Agent, content: ContentBlock[], options: SubagentReportOptions): Promise<MessageId>;\n    registerContinuableSetup(contribution: ContinuableSetupContribution): () => void;\n    async drainContinuableDescendants(parents: readonly Agent[]): Promise<void>;\n    listChildren(parentSessionId: SessionId, signal?: AbortSignal): Promise<SubagentListEntry[]>;\n    listDescendants(rootSessionId: SessionId, signal?: AbortSignal): Promise<SubagentDescendantListEntry[]>;\n    registerProvider(provider: SubagentProvider): () => void;\n    getProvider(name: string): SubagentProvider | undefined;\n    list(): string[];\n    registerChildProfileGrant(parent: Agent, grant: ChildProfileGrant): () => void;\n    defineChildProfile(parent: Agent, spec: ChildProfileSpec): ResolvedChildProfile;\n    resolveChildDelegation(parent: Agent, profile: ResolvedChildProfile | undefined, params: ChildDelegationParams): ResolvedChildProfile;\n    listChildProfiles(parent: Agent): ResolvedChildProfile[];\n    hasChildProfileGrant(parent: Agent): boolean;\n    getChildProfileGrant(parent: Agent): ChildProfileGrant | unde /* …truncated — full shape in source */',
   },
   {
     name: 'SubagentStartRequest',

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { createHash } from 'node:crypto'
-import { resolve } from 'node:path'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import {
   assertResolvedChildProfile,
   foldSubagentDescriptor,
@@ -14,6 +16,9 @@ import {
   type ResolvedChildProfile,
 } from '@deepseek-ai/dsh-subagent'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
+import { childDelegationSpec, resolveChildDelegation } from '../src/profile.ts'
 
 const grant: ChildProfileGrant = {
   harnessIds: ['native', 'sdk'],
@@ -68,11 +73,59 @@ describe('Child Profile resolution', () => {
     ] as unknown as SessionEvent[])?.childProfile).toEqual(profile)
   })
 
-  it('enforces limits and workspace descendant boundaries', () => {
+  it('enforces limits, and bounds the directory to the grant root when no policy speaks', () => {
     expect(() => resolveChildProfile(spec({ maxDepth: 5 }), grant, 1)).toThrow('maxDepth exceeds')
-    expect(() => resolveChildProfile(spec({ workspaceCwd: '../outside' }), grant, 1)).toThrow('remain inside')
-    expect(() => resolveChildProfile(spec({ workspaceCwd: '/tmp' }), grant, 1)).toThrow('must be relative')
-    expect(() => resolveChildProfile(spec({ workspaceCwd: 'service/../../outside' }), grant, 1)).toThrow('remain inside')
+    expect(resolveChildProfile(spec({ workspaceCwd: '../outside' }), grant, 1).workspaceCwd).toBe(resolve('/repo/outside'))
+    expect(() => resolveChildProfile(spec({ workspaceCwd: '/tmp' }), grant, 1)).toThrow('must remain inside the parent workspace')
+    expect(() => resolveChildProfile(spec({ workspaceCwd: '../..' }), grant, 1)).toThrow('must remain inside the parent workspace')
+    expect(() => resolveChildProfile(spec({ sandboxMode: 'yolo' as never }), grant, 1)).toThrow('sandboxMode must be a sandbox mode')
+  })
+
+  it('admits the child mode and directory against the delegating parent\'s standing policy', () => {
+    const admission = (mode: 'read-only' | 'workspace-write' | 'danger-full-access'): SandboxExecutionPolicy => ({
+      mode, workspaceRoot: '/repo', sessionId: SessionId('parent'),
+    })
+    // A read-only parent: read-only children anywhere, nothing that writes.
+    expect(resolveChildProfile(spec({ workspaceCwd: '/tmp/elsewhere' }), grant, 1, admission('read-only')).sandboxMode)
+      .toBeUndefined()
+    expect(resolveChildProfile(
+      spec({ workspaceCwd: '/tmp/elsewhere', sandboxMode: 'read-only' }), grant, 1, admission('read-only'),
+    ).workspaceCwd).toBe(resolve('/tmp/elsewhere'))
+    expect(() => resolveChildProfile(spec({ sandboxMode: 'workspace-write' }), grant, 1, admission('read-only')))
+      .toThrow('a read-only parent may only delegate read-only children')
+    expect(() => resolveChildProfile(spec({ sandboxMode: 'danger-full-access' }), grant, 1, admission('read-only')))
+      .toThrow('only a danger-full-access parent may delegate a danger-full-access child')
+
+    // A workspace-write parent: workspace-write children inside its workspace, read-only anywhere.
+    const writer = resolveChildProfile(spec({ sandboxMode: 'workspace-write', workspaceCwd: '../sibling' }), grant, 1, admission('workspace-write'))
+    expect(writer.sandboxMode).toBe('workspace-write')
+    expect(writer.workspaceCwd).toBe(resolve('/repo/sibling'))
+    expect(resolveChildProfile(
+      spec({ workspaceCwd: '/tmp/elsewhere', sandboxMode: 'read-only' }), grant, 1, admission('workspace-write'),
+    ).workspaceCwd).toBe(resolve('/tmp/elsewhere'))
+    expect(() => resolveChildProfile(spec({ workspaceCwd: '/tmp' }), grant, 1, admission('workspace-write')))
+      .toThrow('a workspace-write child must work inside the parent workspace')
+    expect(() => resolveChildProfile(spec({ sandboxMode: 'danger-full-access' }), grant, 1, admission('workspace-write')))
+      .toThrow('only a danger-full-access parent may delegate a danger-full-access child')
+
+    // A danger-full-access parent: every mode, every directory.
+    expect(resolveChildProfile(
+      spec({ sandboxMode: 'danger-full-access', workspaceCwd: resolve('/tmp/anywhere') }), grant, 1, admission('danger-full-access'),
+    )).toMatchObject({ sandboxMode: 'danger-full-access', workspaceCwd: resolve('/tmp/anywhere') })
+    // Without a composed policy nothing is admitted, and an omitted mode stays absent.
+    expect(resolveChildProfile(spec({ sandboxMode: 'danger-full-access', workspaceCwd: resolve('/tmp/anywhere') }), grant, 1))
+      .toMatchObject({ sandboxMode: 'danger-full-access', workspaceCwd: resolve('/tmp/anywhere') })
+    expect('sandboxMode' in resolveChildProfile(spec(), grant, 1)).toBe(false)
+  })
+
+  it('keeps an explicit child sandbox mode in the immutable snapshot', () => {
+    const profile = resolveChildProfile(spec({ sandboxMode: 'read-only' }), grant, 1)
+    expect(profile.sandboxMode).toBe('read-only')
+    expect(foldSubagentDescriptor([
+      { type: 'subagent/descriptor', data: snapshotSubagentDescriptor({ mode: 'one-shot', provider: 'native', childProfile: profile }) },
+    ] as unknown as SessionEvent[])?.childProfile).toEqual(profile)
+    expect(() => parseResolvedChildProfile({ ...profile, sandboxMode: 'write' })).toThrow('sandboxMode must be a sandbox mode')
+    expect(() => parseResolvedChildProfile({ ...profile, sandboxMode: 7 })).toThrow('sandboxMode must be a string')
   })
 
   it('does not confuse a shared path prefix with a descendant', () => {
@@ -436,5 +489,56 @@ describe('persisted profile without bounds', () => {
     expect('maxDepth' in parsed).toBe(false)
     expect('maxTokens' in parsed).toBe(false)
     expect(parsed).toEqual(resolved)
+  })
+})
+
+describe('delegation parameters over a Child Profile', () => {
+  const admission: SandboxExecutionPolicy = { mode: 'workspace-write', workspaceRoot: '/repo', sessionId: SessionId('parent') }
+
+  it('takes each field from the call, else the Profile, else the parent grant', () => {
+    const named = resolveChildProfile(
+      spec({ tools: ['read'], supervisionMode: 'unsupervised', modelRoutePriority: 1, schedulerPriority: 2 }), grant, 3,
+    )
+    const merged = childDelegationSpec(named, grant, { tools: ['write'], workspaceCwd: 'service' })
+    expect(merged).toMatchObject({ modelRoutePriority: 1, schedulerPriority: 2 })
+    expect(merged).toMatchObject({
+      profileId: 'reviewer', harnessId: 'native', modelRouteId: 'safe',
+      tools: ['write'], workspaceCwd: 'service', supervisionMode: 'unsupervised',
+    })
+    expect(merged.skills).toEqual(['review'])
+    expect(merged.sandboxMode).toBeUndefined()
+    const resolved = resolveChildProfile(merged, grant, 3, admission)
+    expect(resolved).toMatchObject({
+      revision: 3, tools: ['write'], skills: ['review'], workspaceCwd: resolve('/repo/packages/service'),
+      supervisionMode: 'unsupervised', maxDepth: 4,
+    })
+  })
+
+  it('builds a per-call Profile from the parent grant when no Profile was named', () => {
+    const adhoc = childDelegationSpec(undefined, grant, { sandboxMode: 'read-only', workspaceCwd: '/tmp/elsewhere' })
+    expect(adhoc).toMatchObject({ profileId: 'adhoc', harnessId: 'native', modelRouteId: 'fast' })
+    expect(resolveChildProfile(adhoc, grant, 1, admission)).toMatchObject({
+      profileId: 'adhoc', tools: ['read', 'write'], skills: ['review'], mcpServerIds: ['docs'],
+      sandboxMode: 'read-only', workspaceCwd: resolve('/tmp/elsewhere'), maxDepth: 4, maxTokens: 10_000,
+    })
+    expect(() => childDelegationSpec(undefined, { ...grant, modelRouteIds: [] }, {})).toThrow('requires the parent grant to name a harness and a model route')
+  })
+
+  it('resolves a delegation only into an existing, enterable directory', () => {
+    const root = mkdtempSync(join(tmpdir(), 'child-delegation-'))
+    try {
+      const live: ChildProfileGrant = { ...grant, workspaceRoot: root, parentWorkspaceCwd: root }
+      const liveAdmission: SandboxExecutionPolicy = { ...admission, workspaceRoot: root }
+      mkdirSync(join(root, 'sub'))
+      const inside = resolveChildDelegation(live, undefined, { workspaceCwd: 'sub' }, liveAdmission)
+      // Lexical resolution: the grant directory is taken as spelled, not realpath'd.
+      expect(inside.workspaceCwd).toBe(join(root, 'sub'))
+      expect(() => resolveChildDelegation(live, undefined, { workspaceCwd: 'missing' }, liveAdmission))
+        .toThrow('is not an accessible directory')
+      expect(() => resolveChildDelegation(live, undefined, { workspaceCwd: '/tmp', sandboxMode: 'workspace-write' }, liveAdmission))
+        .toThrow('must work inside the parent workspace')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })

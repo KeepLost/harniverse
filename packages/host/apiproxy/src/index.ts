@@ -12,6 +12,7 @@
  * service; sessions that have already logged a selection remain unchanged.
  */
 
+import { homedir } from 'node:os'
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
@@ -90,8 +91,8 @@ export interface Config {
 
 /**
  * The API gateway service: implements the ApiProxy contract over the composed
- * host context and provides it as `ctx.apiProxy`. The Host cwd is the default
- * project directory.
+ * host context and provides it as `ctx.apiProxy`. The OS user home directory
+ * is the default project directory, whatever user the Host runs as.
  */
 export class ApiProxyService extends Service implements ApiProxy {
   static inject = [
@@ -138,7 +139,7 @@ export class ApiProxyService extends Service implements ApiProxy {
     const api = createApiProxy(ctx, {
       defaultModelSelection: () => ctx.agentDefaultModel.currentSelection(),
       saveDefaultModelSelection: selection => ctx.agentDefaultModel.saveSelection(selection),
-      cwd: process.cwd(),
+      cwd: homedir(),
       ...config.nativeOpen === undefined ? {} : { canOpenPath: () => config.nativeOpen as boolean },
       ...(config.sessionExportCompressionLevel === undefined
         ? {}

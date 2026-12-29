@@ -44,6 +44,7 @@ function props(
     selectedCallId,
     openFile: vi.fn(),
     inspectCall: vi.fn(),
+    revealCall: vi.fn(),
     forkAt: vi.fn(),
     fileMentions: vi.fn(),
     t,

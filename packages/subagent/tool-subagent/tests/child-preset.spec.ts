@@ -108,8 +108,11 @@ describe('dsh-tool-subagent childPreset', () => {
     await ctx.plugin(tool, { provider: 'spawn', childPreset: 'standard' })
 
     const schema = ctx.tools.schemas().find(candidate => candidate.name === 'subagent')
-    expect(Object.keys((schema?.parameters as { properties: Record<string, unknown> }).properties)).toEqual([
-      'description', 'prompt', 'mode',
+    // The profile-capable spawn provider advertises the direct delegation
+    // parameters; the preset itself adds none.
+    expect(Object.keys((schema?.parameters as { properties: Record<string, unknown> }).properties).sort()).toEqual([
+      'description', 'max_depth', 'max_tokens', 'mcp_server_ids', 'mode', 'prompt',
+      'sandbox_mode', 'skills', 'supervision_mode', 'tools', 'workspace_cwd',
     ])
   })
 

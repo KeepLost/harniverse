@@ -437,6 +437,13 @@ export interface TurnTailOwnerProps {
    * view resolves relative paths against the session cwd).
    */
   openFile: (path: string) => void
+  /**
+   * Scroll the chat view to one Tool call's row and flash it, leaving the
+   * row's own disclosure as the reader left it. Returns false when that row
+   * is not mounted in the current view; the request never loads older
+   * history or switches views.
+   */
+  revealCall: (callId: CallId) => boolean
 }
 
 /**
@@ -469,6 +476,8 @@ export interface ChatNodeOwnerProps {
   cwd?: string | undefined
   openFile: (path: string) => void
   inspectCall: (callId: CallId) => void
+  /** Scroll this view to a mounted Tool call row and flash it; false when it is not mounted. */
+  revealCall: (callId: CallId) => boolean
   forkAt: (seq: number) => void
   /** Resolve a session-authorized historical image for inline display. */
   loadImage: (attachment: ImageAttachmentRef) => Promise<string>

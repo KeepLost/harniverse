@@ -48,6 +48,9 @@
       "path": "../../session/session-projection"
     },
     {
+      "path": "../../session/working-directory"
+    },
+    {
       "path": "../../session/session-projection-cache"
     },
     {

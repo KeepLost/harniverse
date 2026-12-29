@@ -12,22 +12,40 @@ import type { MarkdownFileMentions } from '@deepseek-ai/dsh-client-ui-primitives
 import type { TurnTailOwnerProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { isPresentedData, type PresentedPath } from './presented.ts'
 
-interface ProducedPath {
+/** One successful mutation a Turn settled, addressed by the Tool call that made it. */
+export interface ProducedEdit {
+  /** Settlement seq; the closing Assistant cutoff compares against it. */
   readonly seq: number
   readonly path: string
+  /** The mutation Tool call; the address a chat reveal request carries. */
+  readonly callId: string
 }
 
 /** Immutable produced-file facts published against one Turn. */
 export interface DeliverablesTurnData {
-  readonly produced: readonly ProducedPath[]
+  readonly produced: readonly ProducedEdit[]
   /** Declared final deliverables, when the Turn carried `deliverables/presented`. */
   readonly presented?: readonly PresentedPath[]
+}
+
+/** One file's successful mutations in settlement order. */
+export interface FileEdits {
+  readonly path: string
+  readonly edits: readonly ProducedEdit[]
 }
 
 /** The turn-tail component's claim: both deliverable vocabularies, matched. */
 export interface DeliverablesMatch {
   readonly produced: readonly string[]
   readonly presented: readonly PresentedPath[]
+  /** Successful mutations by path in first-seen order; each file's edits stay in settlement order. */
+  readonly edits: readonly FileEdits[]
+  /**
+   * The Turn's start lies outside the loaded window, so the fold holds nothing
+   * for it: every count would be incomplete, and the tail says so instead of
+   * listing files.
+   */
+  readonly partial: boolean
 }
 
 declare module '@deepseek-ai/dsh-client-runtime/client' {
@@ -61,21 +79,8 @@ function producedPaths(view: ToolResultNode['callView']): readonly string[] {
 }
 
 /**
- * Files produced by one Turn data value.
- *
- * The source is the mutation tools' own follow-along `locations`, not the
- * closing prose: a produced file must be listed whether or not the model
- * remembered to name it. A mutation is recognized by render intent, not by
- * tool name — a diff card, or a generic card whose `kind` is `edit` (the shape
- * `str_replace_editor`'s insert presents) — so a new mutation tool joins by
- * declaring what it does. Reads contribute nothing (looking at a file does not
- * produce it), and neither do deletes (there is nothing left to open) or
- * failed calls. Paths keep first-seen order and appear once, so a file written
- * and then edited in the same turn is one entry.
- *
- * The Conversation Location index owns turn membership before this function
- * runs, so paths cannot spill across turns and this derivation does not infer
- * boundaries from neighboring presentation Nodes.
+ * Files produced by one Turn data value, in first-seen order: the paths of
+ * `editsForClosing`, one per file.
  * @param data - engine-published Deliverables data for one Turn.
  * @param seq - closing Assistant seq; later Tool settlements are excluded.
  * @returns Produced paths in first-seen order; empty when the turn wrote nothing.
@@ -84,29 +89,61 @@ export function producedForClosing(
   data: Readonly<DeliverablesTurnData> | undefined,
   seq = Number.POSITIVE_INFINITY,
 ): readonly string[] {
+  return editsForClosing(data, seq).map(file => file.path)
+}
+
+/**
+ * Successful mutations of one Turn data value, grouped by path.
+ *
+ * The source is the mutation tools' own follow-along `locations`, not the
+ * closing prose: a produced file must be listed whether or not the model
+ * remembered to name it. A mutation is recognized by render intent, not by
+ * tool name — a diff card, or a generic card whose `kind` is `edit` (the shape
+ * `str_replace_editor`'s insert presents) — so a new mutation tool joins by
+ * declaring what it does. Reads contribute nothing (looking at a file does not
+ * produce it), and neither do deletes (there is nothing left to open) or
+ * failed calls. Files keep first-seen order; a file written and then edited
+ * in the same turn is one group whose edits keep their settlement order, each
+ * carrying the Tool call that made it.
+ *
+ * The Conversation Location index owns turn membership before this function
+ * runs, so paths cannot spill across turns and this derivation does not infer
+ * boundaries from neighboring presentation Nodes.
+ * @param data - engine-published Deliverables data for one Turn.
+ * @param seq - closing Assistant seq; later Tool settlements are excluded.
+ * @returns One group per produced path; empty when the turn wrote nothing.
+ */
+export function editsForClosing(
+  data: Readonly<DeliverablesTurnData> | undefined,
+  seq = Number.POSITIVE_INFINITY,
+): readonly FileEdits[] {
   if (data === undefined) return []
-  const paths: string[] = []
-  const seen = new Set<string>()
-  for (const produced of data.produced) {
-    if (produced.seq > seq || seen.has(produced.path)) continue
-    seen.add(produced.path)
-    paths.push(produced.path)
+  const groups = new Map<string, ProducedEdit[]>()
+  for (const edit of data.produced) {
+    if (edit.seq > seq) continue
+    const group = groups.get(edit.path)
+    if (group === undefined) groups.set(edit.path, [edit])
+    else group.push(edit)
   }
-  return paths
+  return [...groups].map(([path, edits]) => ({ path, edits }))
 }
 
 /**
  * Claim the turn-tail chain when its closing turn carried deliverables of
- * either vocabulary: files the mutation tools wrote, or files the model
- * declared through `present`.
+ * either vocabulary — files the mutation tools wrote, or files the model
+ * declared through `present` — or when the turn's records are only partly
+ * loaded, which the tail reports in place of a count.
  * @param owner - Turn-tail owner currency for the closing assistant.
- * @returns Both matched vocabularies, or null to decline before mount.
+ * @returns The matched vocabularies, or null to decline before mount.
  */
 export function selectDeliverables(owner: TurnTailOwnerProps): DeliverablesMatch | null {
+  if (owner.turn.status === 'unknown') return { produced: [], presented: [], edits: [], partial: true }
   const data = owner.turn.data.get('deliverables')
   const produced = producedForClosing(data, owner.seq)
   const presented = presentedForClosing(data, owner.seq)
-  return produced.length === 0 && presented.length === 0 ? null : { produced, presented }
+  return produced.length === 0 && presented.length === 0
+    ? null
+    : { produced, presented, edits: editsForClosing(data, owner.seq), partial: false }
 }
 
 /**
@@ -172,7 +209,7 @@ export const deliverablesDefinition: ConversationNodeDefinition<DeliverablesStat
     if (result.isError === true) return context.state
     const callId = String(match.event.data.message.source.callId)
     const additions = producedPaths(context.state.calls.get(callId) ?? null)
-      .map(path => ({ seq: match.event.seq, path }))
+      .map(path => ({ seq: match.event.seq, path, callId }))
     return additions.length === 0
       ? context.state
       : { ...context.state, produced: [...context.state.produced, ...additions] }

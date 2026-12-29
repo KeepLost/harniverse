@@ -256,6 +256,7 @@ function renderView(data: QuestionReplyData) {
     },
     openFile: vi.fn(),
     inspectCall: vi.fn(),
+    revealCall: vi.fn(),
     forkAt: vi.fn(),
     loadImage: vi.fn(() => Promise.reject(new Error('not used'))),
     fileMentions: vi.fn(),

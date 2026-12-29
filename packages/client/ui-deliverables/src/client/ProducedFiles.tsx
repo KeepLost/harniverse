@@ -12,8 +12,8 @@ import type { HostDescriptionSource } from '@deepseek-ai/dsh-client-connection/c
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SessionId } from '@deepseek-ai/dsh-client-runtime/client'
 import type { TurnTailOwnerProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { PresentedPath } from './presented.ts'
-import { basename } from './turn-deliverables.ts'
+import { basename, type DeliverablesMatch } from './turn-deliverables.ts'
+import { TurnEdits } from './TurnEdits.tsx'
 import type { NS } from './locales.ts'
 import css from './ProducedFiles.module.css'
 
@@ -69,11 +69,8 @@ export interface ProducedFilesInjected {
 }
 
 /** Matched deliverables plus the openers, the closing Session, locale, and injected Host capability. */
-export type ProducedFilesProps = Pick<TurnTailOwnerProps, 'openFile'> & Pick<PropsRuntime<'conversation.chat.turnTail'>, 'sessionId'> & {
-  matched: {
-    readonly produced: readonly string[]
-    readonly presented: readonly PresentedPath[]
-  }
+export type ProducedFilesProps = Pick<TurnTailOwnerProps, 'openFile' | 'revealCall'> & Pick<PropsRuntime<'conversation.chat.turnTail'>, 'sessionId'> & {
+  matched: DeliverablesMatch
 } & PropsLocale<typeof NS> & InjectFace<ProducedFilesInjected>
 
 function moreLabel(t: ProducedFilesProps['t'], count: number): string {
@@ -81,13 +78,15 @@ function moreLabel(t: ProducedFilesProps['t'], count: number): string {
 }
 
 /**
- * Render one turn's deliverables as openable chips: the measured produced
- * lane, then the declared final deliverables when the turn carried them.
- * @param props - selector-matched deliverables, the chat view's file opener, and the locale seat.
+ * Render one turn's deliverables: the measured produced lane, the declared
+ * final deliverables when the turn carried them, the edits behind the produced
+ * files, or — for a turn whose records are only partly loaded — the note that
+ * says no count is complete.
+ * @param props - selector-matched deliverables, the chat view's file opener and reveal request, and the locale seat.
  * @returns The deliverables rows.
  */
 export function ProducedFiles({
-  matched: { produced: paths, presented }, sessionId, openFile, openDocument, isLoopback, useHostDescription, t,
+  matched: { produced: paths, presented, edits, partial }, sessionId, openFile, revealCall, openDocument, isLoopback, useHostDescription, t,
 }: ProducedFilesProps) {
   const hostCanOpenPath = useHostDescription(description => description?.canOpenPath === true)
   const canOpenPath = isLoopback && hostCanOpenPath
@@ -135,6 +134,7 @@ export function ProducedFiles({
   const hidden = paths.length - shown.length
   return (
     <div className={css.root}>
+      {partial && <span className={css.partial} data-turn-edits-partial>{t('edits.partial')}</span>}
       {paths.length > 0 && <span className={css.label}>{t('produced.label')}</span>}
       {paths.length > 0 && (
         <div ref={rowRef} className={css.row} data-produced-files-row>
@@ -183,6 +183,7 @@ export function ProducedFiles({
           {t('produced.showInFolder')}
         </button>
       )}
+      {edits.length > 0 && <TurnEdits edits={edits} open={open} revealCall={revealCall} t={t} />}
       {paths.length > 0 && (
         <div className={css.measure} aria-hidden="true">
           {paths.slice(0, limit).map((path, index) => (

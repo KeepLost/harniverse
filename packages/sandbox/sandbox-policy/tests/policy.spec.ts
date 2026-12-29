@@ -12,10 +12,13 @@ import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionTurnBoundary } from '@deepseek-ai/dsh-session'
+import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import type { SubprocessHandle, SubprocessSpawnSpec, SubprocessTerminalHandle, SubprocessTerminalSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import SandboxPolicyService, { SANDBOX_MODES, effectiveSandboxMode, setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 import SystemPrompt, { renderContextSnapshot, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
+import WorkingDirectoryService from '@deepseek-ai/dsh-working-directory'
 
 /** A remote-world provider: only its locality fact is ever observed here. */
 class RemoteWorldRuntime extends SubprocessRuntime {
@@ -207,6 +210,31 @@ describe('SandboxPolicyService', () => {
   it('uses the configured root when a session has no cwd', async () => {
     const ctx = await mounted({ mode: 'workspace-write', workspaceRoot: '/fallback' })
     expect(ctx.sandboxPolicy.resolve({ session: session('sess-no-cwd') }).workspaceRoot).toBe(resolve('/fallback'))
+  })
+
+  it('moves the workspace-write root with the session\'s logged effective directory', async () => {
+    const ctx = await mounted({ mode: 'workspace-write', workspaceRoot: '/fallback' })
+    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(LocalFileSystem)
+    await ctx.plugin(WorkingDirectoryService)
+    const home = mkdtempSync(join(tmpdir(), 'policy-effective-'))
+    const moved = mkdtempSync(join(tmpdir(), 'policy-effective-'))
+    try {
+      const active = session('sess-mobile', home)
+      const rootOf = (): string => ctx.sandboxPolicy.resolve({ session: active }).workspaceRoot
+      expect(rootOf()).toBe(resolve(realpathSync.native(home)))
+      // A logged change moves the root; the header keeps the original project.
+      ctx.emit('session/event', active, active.append('working-directory/change', { cwd: moved }))
+      expect(rootOf()).toBe(resolve(realpathSync.native(moved)))
+      expect(active.header.cwd).toBe(home)
+      // A cwd-less session still falls to the configured root, never to the
+      // working-directory service's own deployment default.
+      expect(ctx.sandboxPolicy.resolve({ session: session('sess-no-cwd') }).workspaceRoot).toBe(resolve('/fallback'))
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+      rmSync(moved, { recursive: true, force: true })
+      await ctx.fiber.dispose()
+    }
   })
 
   it('refuses the host root fallback in a remote execution world', async () => {

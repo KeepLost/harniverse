@@ -27,6 +27,10 @@ import { canonicalPath, type SandboxExecutionPolicy, type SandboxMode } from '@d
 import type { Session } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-system-prompt'
+// Type-only: make `ctx.get('workingDirectory')` resolve to the effective-directory
+// service when composed — the workspace-write root follows that directory
+// opportunistically (the documented `ctx.get` pattern), never as a hard dep.
+import type {} from '@deepseek-ai/dsh-working-directory'
 
 export { SANDBOX_MODES, effectiveSandboxMode, setSandboxMode } from './session-mode.ts'
 
@@ -175,12 +179,15 @@ export class SandboxPolicyService extends Service {
   /**
    * Resolve the complete policy for one capability call. An approved explicit
    * mode outranks the session's last `sandbox/mode` event, which outranks the
-   * deployment default. A session cwd is its workspace-write boundary; the
-   * configured root is the fallback for agentless calls and sessions without a
-   * cwd, except in a remote execution world, where no host root exists and a
-   * call without a session cwd fails instead. Configured extra roots and this
-   * Session's active registrations are snapshotted together; existing
-   * operations and processes keep their policy.
+   * deployment default. The session's effective working directory — its last
+   * logged `working-directory/change`, else its header cwd — is its
+   * workspace-write boundary, so a directory change moves the root with it
+   * while already-running operations and processes keep the policy they
+   * resolved. The configured root is the fallback for agentless calls and
+   * sessions without a cwd, except in a remote execution world, where no host
+   * root exists and a call without a session cwd fails instead. Configured
+   * extra roots and this Session's active registrations are snapshotted
+   * together.
    * @param request - optional session and approved mode override.
    * @returns the fully resolved per-call mode and absolute workspace root.
    */
@@ -197,10 +204,13 @@ export class SandboxPolicyService extends Service {
       : resolveAdditionalWritableRoots([...(this.additionalWritableRoots ?? []), ...registrations.values()])
     const standing = (session === undefined ? undefined : this.overrideOf(session)) ?? this.defaultMode
     const mode = request.mode ?? standing
+    const directory = session === undefined
+      ? undefined
+      : this.ctx.get('workingDirectory')?.directoryOf(session) ?? session.header.cwd
     return {
       mode: this.writeLimits.size === 0 ? mode
         : standing === 'read-only' || mode === 'read-only' ? 'read-only' : 'workspace-write',
-      workspaceRoot: resolveWorkspaceRoot(session?.header.cwd ?? this.workspaceRoot),
+      workspaceRoot: resolveWorkspaceRoot(directory ?? this.workspaceRoot),
       ...additionalWritableRoots === undefined ? {} : { additionalWritableRoots },
       ...session === undefined ? {} : { sessionId: session.id },
     }

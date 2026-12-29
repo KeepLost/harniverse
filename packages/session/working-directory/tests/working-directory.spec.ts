@@ -82,6 +82,21 @@ describe('working directory service', () => {
     }
   })
 
+  it('names only the logged directory: the last change, else the header cwd, never the deployment default', async () => {
+    const home = await tempDir()
+    const ctx = await boot({ defaultDirectory: home })
+    try {
+      const withHeader = stubAgent('/project')
+      expect(ctx.workingDirectory.directoryOf(withHeader.session)).toBe('/project')
+      expect(ctx.workingDirectory.directoryOf(stubAgent().session)).toBeUndefined()
+      const change = withHeader.session.append('working-directory/change', { cwd: home })
+      ctx.emit('session/event', withHeader.session, change)
+      expect(ctx.workingDirectory.directoryOf(withHeader.session)).toBe(home)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('records the implicit starting directory when ensure validates an unchanged session', async () => {
     const root = await tempDir()
     const ctx = await boot()

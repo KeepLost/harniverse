@@ -185,12 +185,14 @@ const OUT = 'docs/tool-catalog.md'
  * Register the descriptor needed to mount schema-producing consumers. Declares
  * the full capability set of the shipped in-process providers so consumers
  * mount under their shipped defaults (tool-subagent's default numeric maxDepth
- * requires `depthLimit`).
+ * requires `depthLimit`, and its direct delegation parameters require
+ * `supportsChildProfile`).
  */
 function registerCatalogSubagentProvider(ctx: Context, name: string): void {
   const provider: SubagentProvider = {
     name,
     capabilities: { outputSchema: true, depthLimit: true, toolFilter: true, persona: true },
+    supportsChildProfile: true,
     inheritsParentContext: false,
     // oxlint-disable-next-line typescript/no-deprecated -- schema harvest implements the retained provider interface.
     start: () => Promise.reject(new Error('tool-catalog provider cannot start a child')),

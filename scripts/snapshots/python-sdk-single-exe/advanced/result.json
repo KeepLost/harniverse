@@ -253,7 +253,7 @@
         "url": "{{modelUrl}}/chat/completions",
         "method": "POST",
         "request": {
-          "bytes": 48415,
+          "bytes": 51340,
           "fingerprint": "{{fingerprint}}",
           "parameters": {
             "model": "smoke-model",
@@ -484,7 +484,7 @@
         "url": "{{modelUrl}}/chat/completions",
         "method": "POST",
         "request": {
-          "bytes": 49412,
+          "bytes": 52337,
           "fingerprint": "{{fingerprint}}",
           "parameters": {
             "model": "smoke-model",
@@ -753,7 +753,7 @@
         "url": "{{modelUrl}}/chat/completions",
         "method": "POST",
         "request": {
-          "bytes": 50100,
+          "bytes": 53025,
           "fingerprint": "{{fingerprint}}",
           "parameters": {
             "model": "smoke-model",
@@ -1015,7 +1015,7 @@
         "url": "{{modelUrl}}/chat/completions",
         "method": "POST",
         "request": {
-          "bytes": 50419,
+          "bytes": 53344,
           "fingerprint": "{{fingerprint}}",
           "parameters": {
             "model": "smoke-model",
@@ -1324,7 +1324,7 @@
         "url": "{{modelUrl}}/chat/completions",
         "method": "POST",
         "request": {
-          "bytes": 51372,
+          "bytes": 54297,
           "fingerprint": "{{fingerprint}}",
           "parameters": {
             "model": "smoke-model",
@@ -1591,7 +1591,7 @@
         "url": "{{modelUrl}}/chat/completions",
         "method": "POST",
         "request": {
-          "bytes": 51965,
+          "bytes": 54890,
           "fingerprint": "{{fingerprint}}",
           "parameters": {
             "model": "smoke-model",
@@ -1850,7 +1850,7 @@
         "url": "{{modelUrl}}/chat/completions",
         "method": "POST",
         "request": {
-          "bytes": 51867,
+          "bytes": 54792,
           "fingerprint": "{{fingerprint}}",
           "parameters": {
             "model": "smoke-model",
@@ -2286,7 +2286,7 @@
             "url": "{{modelUrl}}/chat/completions",
             "method": "POST",
             "request": {
-              "bytes": 48415,
+              "bytes": 51340,
               "fingerprint": "{{fingerprint}}",
               "parameters": {
                 "model": "smoke-model",
@@ -2583,7 +2583,7 @@
             "url": "{{modelUrl}}/chat/completions",
             "method": "POST",
             "request": {
-              "bytes": 49412,
+              "bytes": 52337,
               "fingerprint": "{{fingerprint}}",
               "parameters": {
                 "model": "smoke-model",
@@ -2924,7 +2924,7 @@
             "url": "{{modelUrl}}/chat/completions",
             "method": "POST",
             "request": {
-              "bytes": 50100,
+              "bytes": 53025,
               "fingerprint": "{{fingerprint}}",
               "parameters": {
                 "model": "smoke-model",
@@ -3264,7 +3264,7 @@
             "url": "{{modelUrl}}/chat/completions",
             "method": "POST",
             "request": {
-              "bytes": 50419,
+              "bytes": 53344,
               "fingerprint": "{{fingerprint}}",
               "parameters": {
                 "model": "smoke-model",
@@ -3373,7 +3373,7 @@
         "sessionId": "{{child-1}}",
         "event": {
           "type": "agent/inbox/spliced",
-          "seq": 2,
+          "seq": 3,
           "time": 0,
           "data": {
             "target": "next-turn",
@@ -3410,7 +3410,7 @@
         "sessionId": "{{child-1}}",
         "event": {
           "type": "turn/start",
-          "seq": 3,
+          "seq": 4,
           "time": 0,
           "data": {
             "turn": 1
@@ -3424,7 +3424,7 @@
         "sessionId": "{{child-1}}",
         "event": {
           "type": "agent/inbox/spliced",
-          "seq": 4,
+          "seq": 5,
           "time": 0,
           "data": {
             "target": "next-turn",
@@ -3441,7 +3441,7 @@
         "sessionId": "{{child-1}}",
         "event": {
           "type": "step/start",
-          "seq": 5,
+          "seq": 6,
           "time": 0,
           "data": {
             "turn": 1,
@@ -3456,7 +3456,7 @@
         "sessionId": "{{child-1}}",
         "event": {
           "type": "user/message",
-          "seq": 6,
+          "seq": 7,
           "time": 0,
           "data": {
             "content": [
@@ -3493,7 +3493,7 @@
         "sessionId": "{{child-1}}",
         "event": {
           "type": "user/message",
-          "seq": 7,
+          "seq": 8,
           "time": 0,
           "data": {
             "content": [
@@ -3518,12 +3518,12 @@
         "sessionId": "{{child-1}}",
         "event": {
           "type": "session/title",
-          "seq": 8,
+          "seq": 9,
           "time": 0,
           "data": {
             "title": "Reply with exactly DIRECT_CHILD_OK and",
             "messageSeqs": [
-              7
+              8
             ],
             "source": {
               "kind": "fallback"
@@ -3538,7 +3538,7 @@
         "sessionId": "{{child-1}}",
         "event": {
           "type": "request/header",
-          "seq": 9,
+          "seq": 10,
           "time": 0,
           "data": {
             "header": {
@@ -3581,7 +3581,7 @@
         "sessionId": "{{child-1}}",
         "event": {
           "type": "request/context",
-          "seq": 10,
+          "seq": 11,
           "time": 0,
           "data": {
             "provider": "deepseek-official",
@@ -3597,7 +3597,7 @@
         "sessionId": "{{child-1}}",
         "event": {
           "type": "assistant/chunk",
-          "seq": 11,
+          "seq": 12,
           "time": 0,
           "data": {
             "turn": 1,
@@ -3617,7 +3617,7 @@
         "sessionId": "{{child-1}}",
         "event": {
           "type": "assistant/chunk",
-          "seq": 12,
+          "seq": 13,
           "time": 0,
           "data": {
             "turn": 1,
@@ -3637,7 +3637,7 @@
         "sessionId": "{{child-1}}",
         "event": {
           "type": "assistant/chunk",
-          "seq": 13,
+          "seq": 14,
           "time": 0,
           "data": {
             "turn": 1,
@@ -3660,7 +3660,7 @@
         "sessionId": "{{child-1}}",
         "event": {
           "type": "assistant/chunk",
-          "seq": 14,
+          "seq": 15,
           "time": 0,
           "data": {
             "turn": 1,
@@ -3682,7 +3682,7 @@
         "sessionId": "{{child-1}}",
         "event": {
           "type": "assistant/chunk",
-          "seq": 15,
+          "seq": 16,
           "time": 0,
           "data": {
             "turn": 1,
@@ -3703,7 +3703,7 @@
         "sessionId": "{{child-1}}",
         "event": {
           "type": "llm/wire-attempt",
-          "seq": 16,
+          "seq": 17,
           "time": 0,
           "data": {
             "exchangeId": "{{exchangeId}}",
@@ -3714,7 +3714,7 @@
             "url": "{{modelUrl}}/chat/completions",
             "method": "POST",
             "request": {
-              "bytes": 49158,
+              "bytes": 52083,
               "fingerprint": "{{fingerprint}}",
               "parameters": {
                 "model": "smoke-model",
@@ -3741,9 +3741,9 @@
             "durationMs": 0,
             "turn": 1,
             "step": 1,
-            "historyCutSeq": 10,
-            "requestHeaderSeq": 9,
-            "requestContextSeq": 10
+            "historyCutSeq": 11,
+            "requestHeaderSeq": 10,
+            "requestContextSeq": 11
           }
         }
       }
@@ -3754,7 +3754,7 @@
         "sessionId": "{{child-1}}",
         "event": {
           "type": "assistant/message",
-          "seq": 17,
+          "seq": 18,
           "time": 0,
           "data": {
             "turn": 1,
@@ -3780,11 +3780,11 @@
             }
           },
           "sourceEventSeqs": [
-            11,
             12,
             13,
             14,
-            15
+            15,
+            16
           ],
           "surfaceOp": "append"
         }
@@ -3796,7 +3796,7 @@
         "sessionId": "{{child-1}}",
         "event": {
           "type": "step/end",
-          "seq": 18,
+          "seq": 19,
           "time": 0,
           "data": {
             "turn": 1,
@@ -3811,7 +3811,7 @@
         "sessionId": "{{child-1}}",
         "event": {
           "type": "turn/end",
-          "seq": 19,
+          "seq": 20,
           "time": 0,
           "data": {
             "turn": 1,
@@ -4143,7 +4143,7 @@
             "url": "{{modelUrl}}/chat/completions",
             "method": "POST",
             "request": {
-              "bytes": 51372,
+              "bytes": 54297,
               "fingerprint": "{{fingerprint}}",
               "parameters": {
                 "model": "smoke-model",
@@ -4267,7 +4267,7 @@
         "sessionId": "{{child-2}}",
         "event": {
           "type": "agent/inbox/spliced",
-          "seq": 0,
+          "seq": 1,
           "time": 0,
           "data": {
             "target": "next-turn",
@@ -4304,7 +4304,7 @@
         "sessionId": "{{child-2}}",
         "event": {
           "type": "turn/start",
-          "seq": 1,
+          "seq": 2,
           "time": 0,
           "data": {
             "turn": 1
@@ -4318,7 +4318,7 @@
         "sessionId": "{{child-2}}",
         "event": {
           "type": "agent/inbox/spliced",
-          "seq": 2,
+          "seq": 3,
           "time": 0,
           "data": {
             "target": "next-turn",
@@ -4335,7 +4335,7 @@
         "sessionId": "{{child-2}}",
         "event": {
           "type": "subagent/descriptor",
-          "seq": 3,
+          "seq": 4,
           "time": 0,
           "data": {
             "version": 4,
@@ -4351,7 +4351,7 @@
         "sessionId": "{{child-2}}",
         "event": {
           "type": "step/start",
-          "seq": 4,
+          "seq": 5,
           "time": 0,
           "data": {
             "turn": 1,
@@ -4366,7 +4366,7 @@
         "sessionId": "{{child-2}}",
         "event": {
           "type": "user/message",
-          "seq": 5,
+          "seq": 6,
           "time": 0,
           "data": {
             "content": [
@@ -4403,7 +4403,7 @@
         "sessionId": "{{child-2}}",
         "event": {
           "type": "user/message",
-          "seq": 6,
+          "seq": 7,
           "time": 0,
           "data": {
             "content": [
@@ -4428,12 +4428,12 @@
         "sessionId": "{{child-2}}",
         "event": {
           "type": "session/title",
-          "seq": 7,
+          "seq": 8,
           "time": 0,
           "data": {
             "title": "Reply with exactly WORKFLOW_CHILD_OK and",
             "messageSeqs": [
-              6
+              7
             ],
             "source": {
               "kind": "fallback"
@@ -4448,7 +4448,7 @@
         "sessionId": "{{child-2}}",
         "event": {
           "type": "request/header",
-          "seq": 8,
+          "seq": 9,
           "time": 0,
           "data": {
             "header": {
@@ -4491,7 +4491,7 @@
         "sessionId": "{{child-2}}",
         "event": {
           "type": "request/context",
-          "seq": 9,
+          "seq": 10,
           "time": 0,
           "data": {
             "provider": "deepseek-official",
@@ -4525,7 +4525,7 @@
         "sessionId": "{{child-2}}",
         "event": {
           "type": "assistant/chunk",
-          "seq": 10,
+          "seq": 11,
           "time": 0,
           "data": {
             "turn": 1,
@@ -4545,7 +4545,7 @@
         "sessionId": "{{child-2}}",
         "event": {
           "type": "assistant/chunk",
-          "seq": 11,
+          "seq": 12,
           "time": 0,
           "data": {
             "turn": 1,
@@ -4565,7 +4565,7 @@
         "sessionId": "{{child-2}}",
         "event": {
           "type": "assistant/chunk",
-          "seq": 12,
+          "seq": 13,
           "time": 0,
           "data": {
             "turn": 1,
@@ -4588,7 +4588,7 @@
         "sessionId": "{{child-2}}",
         "event": {
           "type": "assistant/chunk",
-          "seq": 13,
+          "seq": 14,
           "time": 0,
           "data": {
             "turn": 1,
@@ -4610,7 +4610,7 @@
         "sessionId": "{{child-2}}",
         "event": {
           "type": "assistant/chunk",
-          "seq": 14,
+          "seq": 15,
           "time": 0,
           "data": {
             "turn": 1,
@@ -4631,7 +4631,7 @@
         "sessionId": "{{child-2}}",
         "event": {
           "type": "llm/wire-attempt",
-          "seq": 15,
+          "seq": 16,
           "time": 0,
           "data": {
             "exchangeId": "{{exchangeId}}",
@@ -4642,7 +4642,7 @@
             "url": "{{modelUrl}}/chat/completions",
             "method": "POST",
             "request": {
-              "bytes": 49160,
+              "bytes": 52085,
               "fingerprint": "{{fingerprint}}",
               "parameters": {
                 "model": "smoke-model",
@@ -4669,9 +4669,9 @@
             "durationMs": 0,
             "turn": 1,
             "step": 1,
-            "historyCutSeq": 9,
-            "requestHeaderSeq": 8,
-            "requestContextSeq": 9
+            "historyCutSeq": 10,
+            "requestHeaderSeq": 9,
+            "requestContextSeq": 10
           }
         }
       }
@@ -4682,7 +4682,7 @@
         "sessionId": "{{child-2}}",
         "event": {
           "type": "assistant/message",
-          "seq": 16,
+          "seq": 17,
           "time": 0,
           "data": {
             "turn": 1,
@@ -4708,11 +4708,11 @@
             }
           },
           "sourceEventSeqs": [
-            10,
             11,
             12,
             13,
-            14
+            14,
+            15
           ],
           "surfaceOp": "append"
         }
@@ -4724,7 +4724,7 @@
         "sessionId": "{{child-2}}",
         "event": {
           "type": "step/end",
-          "seq": 17,
+          "seq": 18,
           "time": 0,
           "data": {
             "turn": 1,
@@ -4739,7 +4739,7 @@
         "sessionId": "{{child-2}}",
         "event": {
           "type": "turn/end",
-          "seq": 18,
+          "seq": 19,
           "time": 0,
           "data": {
             "turn": 1,
@@ -5002,7 +5002,7 @@
             "url": "{{modelUrl}}/chat/completions",
             "method": "POST",
             "request": {
-              "bytes": 51965,
+              "bytes": 54890,
               "fingerprint": "{{fingerprint}}",
               "parameters": {
                 "model": "smoke-model",
@@ -5333,7 +5333,7 @@
             "url": "{{modelUrl}}/chat/completions",
             "method": "POST",
             "request": {
-              "bytes": 51867,
+              "bytes": 54792,
               "fingerprint": "{{fingerprint}}",
               "parameters": {
                 "model": "smoke-model",

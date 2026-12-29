@@ -16,7 +16,7 @@
 
 `childPreset` 让每个 child 都跑在该 agent preset 上，而不是加入调用方 agent 自己的组装。没有开发工具的 agent 正是这样把工作交给拥有这些工具的 child：随附的 `orchestrator` preset 点名 `standard`。该键需要可继续生命周期、组装了 agent-presets roster 的宿主，以及其 child 从全新上下文启动的提供方；其他任何组合都在加载时失败。roster 不提供的 id 会在第一次使用它的委派上失败，并点名可用的 id。
 
-启用可选的 Profile 管理面后，`subagent_profile_define` 和 `subagent_profile_list` 只操作调用方 Agent 的私有内存命名空间。`subagent_profile_list` 会在已有 revision 旁返回可用 grant；省略能力数组表示继承该 grant，显式空数组表示不授予该类能力。这个 grant 就是该父级的 child 所运行的组合：配置了 `childPreset` 时是那个预设的组合，否则是父级自己的组合。委派工具接受 `subagent_profile_id`；Host 会在启动前解析其 immutable snapshot、模型路由、深度/token 上限、工作区和工具边界。Profile 在 child 所运行的任何组合之上收窄，因此跑在指定预设上的 child 保留该预设，只看到 Profile 从中授予的部分。Profile 缺失或未授权时直接报错，不会回退到父级默认路由；父级注册表消失后，每个已启动 child 仍持久保留其 resolved snapshot。
+启用可选的 Profile 管理面后，`subagent_profile_define` 和 `subagent_profile_list` 只操作调用方 Agent 的私有内存命名空间。`subagent_profile_list` 会在已有 revision 旁返回可用 grant；省略能力数组表示继承该 grant，显式空数组表示不授予该类能力。这个 grant 就是该父级的 child 所运行的组合：配置了 `childPreset` 时是那个预设的组合，否则是父级自己的组合。委派工具接受 `subagent_profile_id`；Host 会在启动前解析其 immutable snapshot、模型路由、深度/token 上限、工作区和工具边界。除该 id 之外，且仅对能强制执行 Child Profile 的提供方，工具还接受所有适合单次委派的 Profile 字段——`workspace_cwd`、`sandbox_mode`、`tools`、`skills`、`mcp_server_ids`、`supervision_mode`、`max_depth`、`max_tokens`——并逐字段解析：取本次调用的值，否则取具名 Profile 的值，否则取父级自身的值；默认 grant 镜像父级的工具、Skill、MCP 服务器与有效目录。只传参数而未指定 Profile 的调用得到按次生成的 `adhoc` Profile。Host 会在启动前对照父级当前的沙箱策略，为准入判定解析后的模式与目录（[决策](../../../.agents/notes/implemented/feature/2026-12-29-subagent-delegation-parameters.md)）。Profile 在 child 所运行的任何组合之上收窄，因此跑在指定预设上的 child 保留该预设，只看到 Profile 从中授予的部分。Profile 缺失或未授权时直接报错，不会回退到父级默认路由；父级注册表消失后，每个已启动 child 仍持久保留其 resolved snapshot。
 
 ## 配置
 
@@ -44,7 +44,7 @@
 
 #### 模型看到的内容
 
-当提供方存在时，以当前实例配置的名称公开已生成的交付版 [`subagent` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-subagent)。schema 公开 `mode: sync|async` 和可选的 `subagent_profile_id`，但不会接受原始命令、endpoint、凭据或 Profile 路径。启用 Profile 管理后，模型还会看到父级私有的 define/list 工具及可用 grant。当工具在本次组装的作用域中可见时，一个 `tool:<toolName>` 系统提示词 section 会说明异步默认策略，把 `subagent_message`、`subagent_interrupt` 与 `session_inspect` 指定为控制与读取入口，并要求仅在下一步动作依赖初始结果时选择 `mode: sync`。配置了 `childPreset` 的实例公开同一份 schema：child 跑在哪份组装上由部署方决定，不是面向模型的参数。
+当提供方存在时，以当前实例配置的名称公开已生成的交付版 [`subagent` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-subagent)。schema 公开 `mode: sync|async`、支持 Profile 的提供方的直接委派参数以及可选的 `subagent_profile_id`，但不会接受原始命令、endpoint、凭据、Profile 路径或模型路由。启用 Profile 管理后，模型还会看到父级私有的 define/list 工具及可用 grant。当工具在本次组装的作用域中可见时，一个 `tool:<toolName>` 系统提示词 section 会说明异步默认策略，把 `subagent_message`、`subagent_interrupt` 与 `session_inspect` 指定为控制与读取入口，并要求仅在下一步动作依赖初始结果时选择 `mode: sync`。配置了 `childPreset` 的实例公开同一份 schema：child 跑在哪份组装上由部署方决定，不是面向模型的参数。
 
 #### Token 影响
 
@@ -86,6 +86,6 @@
 
 - **异步运行不通过本工具公开结果**：child 的输出留在其自身会话中，按 Session id 读取。结算通知会说明该 child 如何结束，并携带可能存在的最终 assistant 消息，但它不是本次调用的返回值，也无法在此等待。
 - **等待中的实例较晚才发现重复名称**（`TODO(subagent-dup-toolname)`）：若要阻止等待中的实例回滚提供方注册，仍需要一份预期名称注册表。
-- **每个实例的子 agent 策略固定**：其他模型、persona、工具过滤器、preset 或深度上限都需要另一个名称不同的工具。
+- **模型、persona、工具过滤器和 preset 在每个实例内固定**：直接委派参数覆盖目录、沙箱模式、工具/Skill/MCP 范围、监督模式、深度和 token；换用其他模型、persona、工具过滤器或 preset 需要另一个名称不同的工具。
 - **未知的 `childPreset` 在第一次委派时才失败，而不是加载时**：roster 异步解析 id，因此加载时只检查是否组装了 roster；委派错误会点名可用的 id。
 - **Skill/MCP member 和 route fallback 仍由 Host 负责**：Profile 当前已执行主模型路由、工作区、工具和深度/token 边界；原生 Skill/MCP 投影以及多路由 fallback/scheduler 尚未由此 Consumer 暴露。

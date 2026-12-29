@@ -4,7 +4,7 @@ English | [中文](README.zh.md)
 
 `ctx.sandboxPolicy.limitWrites()` caps future resolutions throughout the instance at `workspace-write`, including explicit overrides. A standing or requested `read-only` stays read-only. Disposing the registration or unloading its caller removes only that limit. Session events and already running processes do not change.
 
-The single owner of sandbox-policy resolution: the deployment's default [`SandboxMode`](../sandbox/README.md) and fallback root, plus each session's durable mode override and immutable workspace root. Every enforcing capability receives one resolved mode-and-root policy per call; before each request, the model receives the current policy without a separate capability inventory.
+The single owner of sandbox-policy resolution: the deployment's default [`SandboxMode`](../sandbox/README.md) and fallback root, plus each session's durable mode override and effective working directory as its workspace root. Every enforcing capability receives one resolved mode-and-root policy per call; before each request, the model receives the current policy without a separate capability inventory.
 
 ## Why a shared home
 
@@ -13,7 +13,7 @@ Filesystem tools, one-shot bash commands, and terminal sessions may enforce the 
 ## Config
 
 - `mode` — the deployment default `SandboxMode` (`read-only` / `workspace-write` / `danger-full-access`), validated at load. Default `read-only` (fail-safe).
-- `workspaceRoot` — the fallback directory `workspace-write` may write under for agentless calls or sessions without a cwd. Default `process.cwd()`, resolved to its absolute filesystem identity either way. A normal agent call uses its session header's immutable `cwd` instead. In a remote execution world (the mounted subprocess provider declares `locality: 'remote'`) no host root exists, so a call without a session cwd fails instead of falling back to the configured root.
+- `workspaceRoot` — the fallback directory `workspace-write` may write under for agentless calls or sessions without a cwd. Default `process.cwd()`, resolved to its absolute filesystem identity either way. A normal agent call uses its session's effective working directory instead — the last `working-directory/change` the session logged, else its header `cwd` — so the writable boundary follows a committed directory change. In a remote execution world (the mounted subprocess provider declares `locality: 'remote'`) no host root exists, so a call without a session cwd fails instead of falling back to the configured root.
 
 ## API
 
@@ -28,7 +28,7 @@ The optional `./invariant` companion rejects a forged durable `sandbox/mode` eve
 
 ## The per-session store
 
-A runtime switch is one log-only `sandbox/mode` event on the session it applies to. `effective = explicit grant ?? fold(events) ?? deployment default`, so an override survives restart by replay and two sessions never see each other's state. Workspace identity does not need another event: the immutable `SessionHeader.cwd` recorded at creation is the root for every call in that session. The event stays log-only; before the next request, the owner contributes the current fact to the runtime-context snapshot.
+A runtime switch is one log-only `sandbox/mode` event on the session it applies to. `effective = explicit grant ?? fold(events) ?? deployment default`, so an override survives restart by replay and two sessions never see each other's state. Workspace identity needs no event of its own: the root is the session's effective working directory, read at each resolution from the [`working-directory`](../../session/working-directory/README.md) service when composed and from the header `cwd` otherwise ([decision](../../../.agents/notes/implemented/architecture/2026-12-29-write-root-follows-effective-directory.md)). The event stays log-only; before the next request, the owner contributes the current fact to the runtime-context snapshot.
 
 ## Registering a session's writable directory
 
@@ -72,6 +72,6 @@ The stable system prompt remains byte-identical across mode changes. A changed c
 
 ## Known Limitations and Deferred Work
 
-- **One primary workspace root per session** — policy resolves `SessionHeader.cwd`; extra writable directories ride `additionalWritableRoots`, never a second workspace root.
+- **One primary workspace root per session** — policy resolves the session's effective working directory; extra writable directories ride `additionalWritableRoots`, never a second workspace root.
 - **File-effect modes only** — `SandboxMode` governs file effects; network and process policy are outside its vocabulary, so no knob here restricts them.
 - **Temporary areas are deliberately summarized** — enforcing backends grant different platform temporary areas, which are selected after policy resolution and therefore cannot be enumerated truthfully in the current context.

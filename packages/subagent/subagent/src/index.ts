@@ -54,7 +54,9 @@ import type {
   SubagentRunInfo,
   SubagentStartRequest,
 } from './types.ts'
-import type { ChildProfileGrant, ChildProfileSetup, ChildProfileSpec, ResolvedChildProfile } from './types.ts'
+import type {
+  ChildDelegationParams, ChildProfileGrant, ChildProfileSetup, ChildProfileSpec, ResolvedChildProfile,
+} from './types.ts'
 import { SubagentInvocationId } from './types.ts'
 import type { AgentOptions } from '@deepseek-ai/dsh-agent'
 import { SubagentError } from './error.ts'
@@ -84,13 +86,17 @@ declare module '@deepseek-ai/dsh-workspace' {
 }
 import type { SubagentDescendantListEntry, SubagentListEntry } from './list-children.ts'
 import { snapshotSubagentDescriptor } from './descriptor.ts'
-import { assertResolvedChildProfile, childProfileToolFilter, resolveChildProfile } from './profile.ts'
+import {
+  assertDelegationAdmitted, assertResolvedChildProfile, childAdmissionOf, childProfileToolFilter,
+  resolveChildDelegation, resolveChildProfile,
+} from './profile.ts'
 import { subagentIdentityProjectionDefinition, subagentTimingProjectionDefinition } from './projection.ts'
 
 export * from './out-of-process.ts'
 export { AssistantOutputFold, finalAssistantOutput } from './assistant-output.ts'
 export { SubagentInvocationId, SubagentRunId } from './types.ts'
 export type {
+  ChildDelegationParams,
   ChildProfileGrant,
   ChildProfileSpec,
   ResolvedChildProfile,
@@ -521,7 +527,7 @@ export class SubagentRuntime extends Service {
       this.profiles.set(parent, profiles)
     }
     const previous = profiles.get(spec.profileId)
-    const profile = resolveChildProfile(spec, grant, (previous?.revision ?? 0) + 1)
+    const profile = resolveChildProfile(spec, grant, (previous?.revision ?? 0) + 1, childAdmissionOf(parent))
     if (this.ctx.get('supervision')?.modeOf(parent.session) === 'unsupervised' && profile.supervisionMode !== 'unsupervised') {
       throw new SubagentError(
         'an unsupervised parent may only define an unsupervised child profile',
@@ -529,6 +535,30 @@ export class SubagentRuntime extends Service {
     }
     profiles.set(profile.profileId, profile)
     return profile
+  }
+
+  /**
+   * Resolve one delegation's Child Profile from the delegating parent's live
+   * state: this call's parameters over the named Profile, or a per-call
+   * Profile when none was named, admitted against the parent's standing
+   * sandbox policy and bound to an existing directory. The result is what the
+   * request carries; the parent's later switches never touch it.
+   * @param parent - exact live Agent delegating.
+   * @param profile - the named Profile, or undefined when the call passed parameters alone.
+   * @param params - the parameters the call passed directly.
+   * @returns the resolved immutable profile for this delegation.
+   * @throws {SubagentError} `PROFILE_GRANT_UNAVAILABLE` when the parent has no bound grant.
+   */
+  resolveChildDelegation(
+    parent: Agent,
+    profile: ResolvedChildProfile | undefined,
+    params: ChildDelegationParams,
+  ): ResolvedChildProfile {
+    const grant = this.profileGrants.get(parent)
+    if (grant === undefined) {
+      throw new SubagentError(`no child profile grant is bound to parent "${parent.id}"`, 'PROFILE_GRANT_UNAVAILABLE')
+    }
+    return resolveChildDelegation(grant, profile, params, childAdmissionOf(parent))
   }
 
   /**
@@ -793,6 +823,7 @@ export class SubagentRuntime extends Service {
         )
       }
       childProfileToolFilter(childProfile, request.toolFilter)
+      assertDelegationAdmitted(request.parent, childProfile)
     }
     const descriptor = snapshotSubagentDescriptor({
       mode: 'one-shot',

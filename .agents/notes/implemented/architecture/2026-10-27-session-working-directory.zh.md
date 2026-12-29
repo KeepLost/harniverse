@@ -12,7 +12,7 @@ Status: implemented
 
 `dsh-working-directory` 拥有每个会话一个已记录的有效目录。其 `workingDirectory` 投影（由增量的全量 `working-directory/change` 事件折叠而来，首次变更前为 `null`）是读取面；`get()` 回退到 header cwd，再到部署默认值。`ensure()` 通过已挂载的文件系统提供方校验、首次使用时记录隐式起始目录、当前目录消失时恢复原始项目；`set()` 校验并提交。两者按会话串行，检查取消与 fiber 活性，销毁后拒绝运行。每次提交的变更通过普通 agent inbox 排入一条 `working-directory` 通知（`user/message`，source `{ kind: 'working-directory' }`）；提交后通知失败只告警、绝不回滚。挂载 system-prompt 服务时，`working-directory:current` 提示词上下文在 contexts 平面发布常驻陈述。
 
-header 保持原始项目身份：持久化布局、工作区挂接与沙箱策略根继续由它派生，因此换目录绝不扩大可写面、也不移动会话数据。消费方通过导出的 `effectiveCwd()` 帮助函数切换（服务挂载值，否则 header），无提供方组合行为不变。environment 提示词段改为陈述起始目录且目录可变，不再承诺会话固定值。
+header 保持原始项目身份：持久化布局与工作区挂接继续由它派生，因此换目录绝不移动会话数据；自[写根决定](2026-12-29-write-root-follows-effective-directory.md)起，沙箱策略根由有效目录派生。消费方通过导出的 `effectiveCwd()` 帮助函数切换（服务挂载值，否则 header），无提供方组合行为不变。environment 提示词段改为陈述起始目录且目录可变，不再承诺会话固定值。
 
 `dsh-tool-working-directory` 挂载 `working_directory({ cd? })` 工具；base 组合挂载服务与工具，Web 通过预设行限定模型可见性，包括 `minimal` 在内的每个出厂预设都携带读取/恢复能力。
 

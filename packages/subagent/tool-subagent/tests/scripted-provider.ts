@@ -35,13 +35,15 @@ export interface Config {
   structured?: unknown
   /** Observes each start; the child's result additionally waits for the returned promise. */
   onStart?: (request: SubagentStartRequest) => Promise<void> | void
+  /** Whether the provider can enforce a Child Profile; the default advertises it. */
+  supportsChildProfile?: boolean
 }
 
 /** Scripted provider whose result aborts if its signal or disposer wins first. */
 class ScriptedSubagentProvider implements SubagentProvider {
   readonly capabilities: SubagentCapabilities
   readonly inheritsParentContext: boolean
-  readonly supportsChildProfile = true
+  readonly supportsChildProfile: boolean
 
   constructor(
     readonly name: string,
@@ -49,6 +51,7 @@ class ScriptedSubagentProvider implements SubagentProvider {
   ) {
     this.capabilities = { ...DEFAULT_CAPABILITIES, ...config.capabilities }
     this.inheritsParentContext = config.inheritsParentContext ?? false
+    this.supportsChildProfile = config.supportsChildProfile ?? true
   }
 
   async start(request: SubagentStartRequest): Promise<SubagentRun> {

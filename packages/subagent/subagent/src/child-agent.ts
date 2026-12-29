@@ -13,6 +13,7 @@ import type { Agent, AgentOptions, CreateAgentOptions } from '@deepseek-ai/dsh-a
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { ToolRestriction } from '@deepseek-ai/dsh-tools'
+import { effectiveCwd } from '@deepseek-ai/dsh-working-directory'
 // Type-only: make `ctx.get('sandboxPolicy')` / `ctx.get('approval')` resolve
 // to the policy services when composed — delegation consumes both
 // opportunistically (the documented `ctx.get` pattern), never as a hard dep —
@@ -101,7 +102,7 @@ export function resolveChildAgentOptions(
  * @param parent - the delegating parent agent.
  * @param childDepth - the resolved delegation depth to persist.
  * @param lineageSeedLength - how many leading events came from the parent's log.
- * @param workspaceCwd - optional child workspace selected relative to the parent.
+ * @param workspaceCwd - the child workspace the delegation resolved; the parent's effective directory when it named none.
  * @param preset - the preset the delegation named for the child, if any.
  * @returns the `meta` for `ctx.agents.create()`.
  */
@@ -114,10 +115,9 @@ export function childSessionMeta(
 ): NonNullable<CreateAgentOptions['meta']> {
   const parentHeader = parent.session.header
   const agentProfile = preset ?? parent.ctx.get('agentPresets')?.composedPreset(parent.ctx)
+  const cwd = workspaceCwd ?? effectiveCwd(parent)
   return {
-    ...workspaceCwd !== undefined
-      ? { cwd: workspaceCwd }
-      : parentHeader.cwd !== undefined ? { cwd: parentHeader.cwd } : {},
+    ...cwd !== undefined ? { cwd } : {},
     ...agentProfile === undefined ? {} : { agentProfile },
     parentSession: parentHeader.id,
     // Navigation classification only; the descriptor remains the authority
@@ -203,7 +203,7 @@ export function applyChildComposition(
 
 /** Policy seeded onto a child session's log at the delegation boundary. */
 export interface DelegatedPolicyOverrides {
-  /** The parent session's explicit sandbox-mode override, or `undefined` without one. */
+  /** The child Profile's requested sandbox mode, or the parent session's effective one; `undefined` without a composed policy. */
   readonly sandboxMode: SandboxMode | undefined
   /**
    * `'never'` whenever the approval capability is composed, `undefined`
@@ -218,17 +218,23 @@ export interface DelegatedPolicyOverrides {
 /**
  * Capture the policy to seed into one delegation. Call synchronously before
  * the child start's first await: a later parent switch belongs to the
- * parent's future, not to this child. Only the parent session's explicit
- * sandbox override is captured — never deployment defaults or one-shot
- * grants — and the approval policy is pinned to `'never'` regardless of the
- * parent's own policy.
+ * parent's future, not to this child. The child's sandbox mode is the one its
+ * Profile requested, else the parent session's effective mode — its explicit
+ * override or the deployment default it runs under — never a one-shot grant,
+ * and the approval policy is pinned to `'never'` regardless of the parent's
+ * own policy.
  * @param parent - the delegating parent agent.
- * @param childMode - an explicit child profile mode, if one was selected.
- * @returns the sandbox override (or `undefined` without one) and the approval pin.
+ * @param childMode - the supervision mode the child Profile requested, if one was selected.
+ * @param childSandboxMode - the sandbox mode the child Profile requested, if one was selected.
+ * @returns the sandbox mode (or `undefined` without a composed policy) and the approval pin.
  */
-export function captureDelegatedPolicyOverrides(parent: Agent, childMode?: SupervisionMode): DelegatedPolicyOverrides {
+export function captureDelegatedPolicyOverrides(
+  parent: Agent,
+  childMode?: SupervisionMode,
+  childSandboxMode?: SandboxMode,
+): DelegatedPolicyOverrides {
   return {
-    sandboxMode: parent.ctx.get('sandboxPolicy')?.overrideOf(parent.session),
+    sandboxMode: childSandboxMode ?? parent.ctx.get('sandboxPolicy')?.resolve({ session: parent.session }).mode,
     approvalPolicy: parent.ctx.get('approval') === undefined ? undefined : 'never',
     supervisionMode: childMode ?? parent.ctx.get('supervision')?.modeOf(parent.session),
   }

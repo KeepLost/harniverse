@@ -686,6 +686,20 @@ registerChildProfileGrant(parent: Agent, grant: ChildProfileGrant): () => void
 defineChildProfile(parent: Agent, spec: ChildProfileSpec): ResolvedChildProfile
 
 /**
+ * Resolve one delegation's Child Profile from the delegating parent's live
+ * state: this call's parameters over the named Profile, or a per-call
+ * Profile when none was named, admitted against the parent's standing
+ * sandbox policy and bound to an existing directory. The result is what the
+ * request carries; the parent's later switches never touch it.
+ * @param parent - exact live Agent delegating.
+ * @param profile - the named Profile, or undefined when the call passed parameters alone.
+ * @param params - the parameters the call passed directly.
+ * @returns the resolved immutable profile for this delegation.
+ * @throws {SubagentError} `PROFILE_GRANT_UNAVAILABLE` when the parent has no bound grant.
+ */
+resolveChildDelegation( parent: Agent, profile: ResolvedChildProfile | undefined, params: ChildDelegationParams, ): ResolvedChildProfile
+
+/**
  * List only the exact parent's private resolved profile snapshots.
  * @param parent - exact live Agent that owns the private namespace.
  * @returns current resolved revisions in definition order.
@@ -764,7 +778,7 @@ async invoke<Mode extends SubagentInvocationMode>( name: string, mode: Mode, req
 
 Types: [Agent](core.md) · [AgentOptions](core.md) · [ContentBlock](llm-streaming.md) · [MessageId](llm-streaming.md) · [SessionId](core.md)
 
-Source: [`packages/subagent/subagent/src/index.ts:204`](../../packages/subagent/subagent/src/index.ts)
+Source: [`packages/subagent/subagent/src/index.ts:210`](../../packages/subagent/subagent/src/index.ts)
 
 <a id="subagent-events"></a>
 
@@ -790,7 +804,7 @@ A published child settled. Scope-filtered dispatch uses the same delegating pare
 
 Types: [Scoped](scope.md)
 
-Source: [`packages/subagent/subagent/src/index.ts:199`](../../packages/subagent/subagent/src/index.ts)
+Source: [`packages/subagent/subagent/src/index.ts:205`](../../packages/subagent/subagent/src/index.ts)
 
 <a id="subagentprovider-added--emit"></a>
 
@@ -807,7 +821,7 @@ A provider became resolvable in the registry.
 'subagent/provider-added'(provider: SubagentProvider): void
 ```
 
-Source: [`packages/subagent/subagent/src/index.ts:173`](../../packages/subagent/subagent/src/index.ts)
+Source: [`packages/subagent/subagent/src/index.ts:179`](../../packages/subagent/subagent/src/index.ts)
 
 <a id="subagentprovider-removed--emit"></a>
 
@@ -824,7 +838,7 @@ A provider left the registry. Accepted runs remain holder-owned.
 'subagent/provider-removed'(name: string): void
 ```
 
-Source: [`packages/subagent/subagent/src/index.ts:179`](../../packages/subagent/subagent/src/index.ts)
+Source: [`packages/subagent/subagent/src/index.ts:185`](../../packages/subagent/subagent/src/index.ts)
 
 <a id="subagentstart--emit"></a>
 
@@ -848,5 +862,5 @@ A provider established a published child. For in-process providers, `ctx.agents.
 
 Types: [Scoped](scope.md)
 
-Source: [`packages/subagent/subagent/src/index.ts:190`](../../packages/subagent/subagent/src/index.ts)
+Source: [`packages/subagent/subagent/src/index.ts:196`](../../packages/subagent/subagent/src/index.ts)
 <!-- END GENERATED cordis-surface -->
