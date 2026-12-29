@@ -2,7 +2,9 @@
  * The session-header entry of the background tasks: an always-present
  * command-prompt button with a ring that turns while any listed task is live,
  * the popover it toggles while the panel is unpinned, and the completion
- * toast it hosts. The pinned fact arrives through the inject `hooks`
+ * toast it hosts. The popover shows the grouped `jobs.surface` factory, the
+ * same body the pinned panel renders, and hands it the popover's own close as
+ * the dismiss verb. The pinned fact arrives through the inject `hooks`
  * compartment from the panel occupant; the toast fires once per task that
  * settles while its output is not expanded in a shown surface.
  */
@@ -11,11 +13,10 @@ import type { JobView } from '@deepseek-ai/dsh-client-runtime/client'
 import {
   IconCommandPrompt16, Toast, isBehindModal, useDismissOnOutsidePointer,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 // Type-only: pulls the session-header utilities slot declaration into the tree.
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { JobsInjected } from './contract.ts'
-import { JobList } from './JobList.tsx'
 import { JobsTitleBar } from './JobsTitleBar.tsx'
 import {
   isLive, listedJobs, settledOutcome, toastText, type Outcome,
@@ -35,6 +36,7 @@ interface Settled {
 /** Full props for the session-header background-task entry. */
 export type JobsHeaderButtonProps =
   PropsRuntime<'conversation.session.header.utilities'>
+  & PropsRenderFactories
   & InjectFace<JobsInjected>
   & PropsLocale<typeof NS>
 
@@ -46,14 +48,12 @@ export type JobsHeaderButtonProps =
 export function JobsHeaderButton({
   sessionId,
   useSessions,
-  api,
   togglePinned,
-  setJobExpanded,
   revealJob,
-  clearReveal,
   useJobsPinned,
   useExpandedJobs,
   useRevealRequest,
+  renderFactorySlot,
   t,
 }: JobsHeaderButtonProps) {
   const jobs = useSessions(state => state.jobsBySession[sessionId]) ?? NO_JOBS
@@ -141,15 +141,7 @@ export function JobsHeaderButton({
       {open && (
         <div ref={popoverRef} className={css.popover} role="dialog" aria-label={t('title')}>
           <JobsTitleBar pinned={pinned} onToggle={togglePinned} t={t} />
-          <JobList
-            jobs={jobs}
-            api={api}
-            sessionId={sessionId}
-            setJobExpanded={setJobExpanded}
-            clearReveal={clearReveal}
-            revealJobId={reveal?.jobId}
-            t={t}
-          />
+          {renderFactorySlot('jobs.surface', { dismiss: close })}
         </div>
       )}
       {toast !== undefined && (

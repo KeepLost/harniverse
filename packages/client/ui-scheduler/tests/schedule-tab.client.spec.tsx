@@ -10,7 +10,7 @@ import {
   type ScheduleTabActions,
   type ScheduleTabProps,
 } from '../src/client/ScheduleTab.tsx'
-import type { ScheduleTickSource } from '../src/client/ScheduleListAction.tsx'
+import type { ScheduleTickSource } from '../src/client/ScheduleListGroup.tsx'
 import { zh } from '../src/client/locales.ts'
 
 afterEach(() => {

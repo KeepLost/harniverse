@@ -6,8 +6,8 @@ import type {
   SessionId, SessionListState, SessionSummary, SubagentCatalogSnapshot,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import {
-  SubagentCatalogAction, type SubagentCatalogActionProps,
-} from '../src/client/SubagentCatalogAction.tsx'
+  SubagentCatalogGroup, type SubagentCatalogGroupProps,
+} from '../src/client/SubagentCatalogGroup.tsx'
 import { SubagentReadOnlyComposer } from '../src/client/SubagentReadOnlyComposer.tsx'
 import { zh } from '../src/client/locales.ts'
 
@@ -20,7 +20,7 @@ afterEach(() => {
 const PARENT = 'parent' as SessionId
 const CHILD = 'child' as SessionId
 const GRANDCHILD = 'grandchild' as SessionId
-const t: SubagentCatalogActionProps['t'] = makeTranslate(zh)
+const t: SubagentCatalogGroupProps['t'] = makeTranslate(zh)
 
 function catalog(over: Partial<SubagentCatalogSnapshot> = {}): SubagentCatalogSnapshot {
   return {
@@ -46,6 +46,7 @@ function props(
   value: SubagentCatalogSnapshot | undefined,
   nested: Readonly<Record<SessionId, SubagentCatalogSnapshot>> = {},
   summaries?: Readonly<Record<SessionId, SessionSummary>>,
+  dismiss?: () => void,
 ) {
   const state = {
     ids: [CHILD],
@@ -70,11 +71,14 @@ function props(
   return {
     sessionId: PARENT,
     useSessions,
+    groupClass: 'group',
+    headingClass: 'heading',
+    ...dismiss === undefined ? {} : { dismiss },
     openChild: vi.fn(),
     refresh: vi.fn(),
     setCatalogOpen: vi.fn(),
     t,
-  } as unknown as SubagentCatalogActionProps
+  } as unknown as SubagentCatalogGroupProps
 }
 
 function summary(id: SessionId, updatedAt: number): SessionSummary {
@@ -87,62 +91,31 @@ function summary(id: SessionId, updatedAt: number): SessionSummary {
   }
 }
 
-describe('SubagentCatalogAction', () => {
-  it('aggregates live descendant activity onto the closed trigger', () => {
-    const summaries: Record<SessionId, SessionSummary> = {
-      [CHILD]: {
-        ...summary(CHILD, Date.now()),
-        parentId: PARENT,
-        origin: 'subagent',
-      },
-      [GRANDCHILD]: {
-        ...summary(GRANDCHILD, Date.now()),
-        parentId: CHILD,
-        origin: 'subagent',
-        running: true,
-      },
-      ['child-2' as SessionId]: {
-        ...summary('child-2' as SessionId, Date.now()),
-        parentId: PARENT,
-        origin: 'subagent',
-      },
-    }
-    const view = render(<SubagentCatalogAction {...props(catalog(), {}, summaries)} />)
-
-    const trigger = screen.getByRole('button', { name: '1 个子代理，正在运行' })
-    expect(trigger.querySelector('[data-state="ongoing"]')).not.toBeNull()
-
-    view.rerender(<SubagentCatalogAction {...props(catalog(), {}, {
-      ...summaries,
-      [GRANDCHILD]: { ...summaries[GRANDCHILD]!, running: false },
-    })} />)
-    expect(screen.getByRole('button', { name: '3 个子代理' })
-      .querySelector('[data-state="ongoing"]')).toBeNull()
-  })
-
-  it('does not aggregate subagents reached through an ordinary fork', () => {
-    const fork = 'fork' as SessionId
-    const forkChild = 'fork-child' as SessionId
-    render(<SubagentCatalogAction {...props(catalog(), {}, {
-      [CHILD]: { ...summary(CHILD, 1), parentId: PARENT, origin: 'subagent' },
-      ['child-2' as SessionId]: {
-        ...summary('child-2' as SessionId, 1), parentId: PARENT, origin: 'subagent',
-      },
-      [fork]: { ...summary(fork, 1), parentId: PARENT },
-      [forkChild]: { ...summary(forkChild, 1), parentId: fork, origin: 'subagent', running: true },
-    })} />)
-
-    const trigger = screen.getByRole('button', { name: '2 个子代理' })
-    expect(trigger.querySelector('[data-state="ongoing"]')).toBeNull()
-  })
-
-  it('renders healthy counts, stable rows, diagnostics, and catalog-addressed navigation', () => {
+describe('SubagentCatalogGroup', () => {
+  it('renders the heading under the chrome the surface hands it and consumes the root catalog while shown', () => {
     const input = props(catalog())
-    render(<SubagentCatalogAction {...input} />)
-    const trigger = screen.getByRole('button', { name: /2 个子代理/ })
-    fireEvent.click(trigger)
-
+    render(<SubagentCatalogGroup {...input} />)
+    const heading = screen.getByRole('heading', { name: '子代理' })
+    expect(heading.className).toBe('heading')
+    expect(heading.parentElement!.className).toBe('group')
+    expect(screen.getByRole('tree', { name: '子代理会话' })).toBeTruthy()
+    // Showing the group is consuming it: the root catalog is reported live and refreshed once.
     expect(input.setCatalogOpen).toHaveBeenCalledWith(PARENT, true)
+    expect(input.refresh).not.toHaveBeenCalled()
+  })
+
+  it('releases the root catalog when the surface stops showing it', () => {
+    const input = props(catalog())
+    const view = render(<SubagentCatalogGroup {...input} />)
+    view.unmount()
+    expect(input.setCatalogOpen).toHaveBeenLastCalledWith(PARENT, false)
+  })
+
+  it('renders stable rows, diagnostics, and catalog-addressed navigation that dismisses a transient surface', () => {
+    const dismiss = vi.fn()
+    const input = { ...props(catalog()), dismiss }
+    render(<SubagentCatalogGroup {...input} />)
+
     expect(screen.getAllByRole('treeitem')).toHaveLength(3)
     expect(screen.getByText('正在扫描项目文件 · 可继续 · 正在运行')).toBeTruthy()
     expect(screen.getByText('一次性 · 当前未运行')).toBeTruthy()
@@ -156,64 +129,50 @@ describe('SubagentCatalogAction', () => {
     expect(input.openChild).toHaveBeenCalledWith({
       parentSessionId: PARENT, childSessionId: CHILD, mode: 'continuable',
     })
-    expect(input.setCatalogOpen).toHaveBeenLastCalledWith(PARENT, false)
+    // Navigating away closes a popover showing the group; the pinned column hands no verb.
+    expect(dismiss).toHaveBeenCalledOnce()
   })
 
-  it('selects singular count keys for one descendant', () => {
-    const base = props(catalog({
-      entries: [{
-        kind: 'child', id: CHILD, mode: 'continuable', label: 'worker',
-        activity: 'running', hasChildren: false,
-      }],
-    }), {}, {
-      [CHILD]: {
-        ...summary(CHILD, Date.now()), parentId: PARENT, origin: 'subagent', running: true,
-      },
-    })
-    const translate = vi.fn(base.t)
-    render(<SubagentCatalogAction {...base} t={translate} />)
-
-    expect(translate).toHaveBeenCalledWith('count.running.one', { count: 1 })
-    expect(translate).toHaveBeenCalledWith('count.total.one', { count: 1 })
+  it('navigates without a dismiss when the surface hands none', () => {
+    const input = props(catalog())
+    render(<SubagentCatalogGroup {...input} />)
+    fireEvent.click(screen.getByRole('treeitem', { name: /worker/ }))
+    expect(input.openChild).toHaveBeenCalledOnce()
+    // The group stays shown: nothing was released before the surface itself unmounts.
+    expect(input.setCatalogOpen).not.toHaveBeenCalledWith(PARENT, false)
   })
 
   it('removes the disclosure column from branchless catalog levels', () => {
-    const input = props(catalog({
+    render(<SubagentCatalogGroup {...props(catalog({
       entries: [{
         kind: 'child', id: CHILD, mode: 'continuable', label: 'worker',
         activity: 'running', hasChildren: false,
       }],
-    }))
-    render(<SubagentCatalogAction {...input} />)
-    fireEvent.click(screen.getByRole('button', { name: /1 个子代理/ }))
-
+    }))} />)
     expect(screen.getByRole('treeitem', { name: /worker/ }).children).toHaveLength(1)
   })
 
-  it('supports trigger/menu keyboard traversal, Escape focus restore, and outside close', async () => {
-    const input = props(catalog())
-    render(<SubagentCatalogAction {...input} />)
-    const trigger = screen.getByRole('button', { name: /2 个子代理/ })
-    fireEvent.keyDown(trigger, { key: 'ArrowDown' })
-    await Promise.resolve()
-    expect(document.activeElement).toBe(screen.getByRole('treeitem', { name: /worker/ }))
-
-    fireEvent.keyDown(document.activeElement as Element, { key: 'End' })
+  it('moves focus through the tree with Home, End, ArrowUp, and ArrowDown', () => {
+    render(<SubagentCatalogGroup {...props(catalog())} />)
+    fireEvent.keyDown(screen.getByRole('tree'), { key: 'ArrowUp' })
     expect(document.activeElement).toBe(screen.getByRole('treeitem', { name: /reviewer/ }))
+
     fireEvent.keyDown(document.activeElement as Element, { key: 'Home' })
     expect(document.activeElement).toBe(screen.getByRole('treeitem', { name: /worker/ }))
-    fireEvent.keyDown(document.activeElement as Element, { key: 'ArrowUp' })
+    fireEvent.keyDown(document.activeElement as Element, { key: 'End' })
     expect(document.activeElement).toBe(screen.getByRole('treeitem', { name: /reviewer/ }))
-    fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' })
-    await Promise.resolve()
-    expect(screen.queryByRole('tree')).toBeNull()
-    expect(document.activeElement).toBe(trigger)
+    fireEvent.keyDown(document.activeElement as Element, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(screen.getByRole('treeitem', { name: /worker/ }))
+    fireEvent.keyDown(document.activeElement as Element, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(screen.getByRole('treeitem', { name: /reviewer/ }))
+    // Navigation wraps: the last row's ArrowDown returns to the first.
+    fireEvent.keyDown(document.activeElement as Element, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(screen.getByRole('treeitem', { name: /worker/ }))
 
-    fireEvent.click(trigger)
-    fireEvent.pointerDown(screen.getByRole('tree'))
-    expect(screen.getByRole('tree')).toBeTruthy()
-    fireEvent.pointerDown(document.body)
-    expect(screen.queryByRole('tree')).toBeNull()
+    // Any other key is left alone: the tree handles navigation keys only.
+    const focused = document.activeElement
+    fireEvent.keyDown(screen.getByRole('tree'), { key: 'Tab' })
+    expect(document.activeElement).toBe(focused)
   })
 
   it('covers diagnostic variants, fallback labels, and keyboard row activation', () => {
@@ -234,11 +193,7 @@ describe('SubagentCatalogAction', () => {
         },
       ],
     }))
-    render(<SubagentCatalogAction {...input} />)
-    const trigger = screen.getByRole('button', { name: /2 个子代理/ })
-    fireEvent.keyDown(trigger, { key: 'Tab' })
-    expect(screen.queryByRole('tree')).toBeNull()
-    fireEvent.click(trigger)
+    render(<SubagentCatalogGroup {...input} />)
     expect(screen.getByRole('treeitem', { name: /子代理记录版本不受支持/ })).toBeTruthy()
     expect(screen.getByRole('treeitem', { name: /会话记录暂不可用/ })).toBeTruthy()
 
@@ -246,7 +201,6 @@ describe('SubagentCatalogAction', () => {
     expect(input.openChild).toHaveBeenLastCalledWith({
       parentSessionId: PARENT, childSessionId: CHILD, mode: 'continuable',
     })
-    fireEvent.click(trigger)
     fireEvent.keyDown(screen.getByRole('treeitem', { name: /unlabeled/ }), { key: ' ' })
     expect(input.openChild).toHaveBeenLastCalledWith({
       parentSessionId: PARENT, childSessionId: unlabeled, mode: 'one-shot',
@@ -321,11 +275,7 @@ describe('SubagentCatalogAction', () => {
         },
       }]
     })) as Record<SessionId, SessionSummary>
-    const input = props(catalog({ entries }), {}, summaries)
-    render(<SubagentCatalogAction {...input} />)
-    const trigger = screen.getByRole('button', { name: '1 个子代理，正在运行' })
-    expect(within(trigger).getByText('9 个子代理')).toBeTruthy()
-    fireEvent.click(trigger)
+    render(<SubagentCatalogGroup {...props(catalog({ entries }), {}, summaries)} />)
 
     const runningRow = screen.getByRole('treeitem', { name: /running.*4\.6K tok · 1分10秒/ })
     const runningMetrics = within(runningRow)
@@ -364,8 +314,7 @@ describe('SubagentCatalogAction', () => {
       [CHILD]: childCatalog,
       [GRANDCHILD]: grandchildCatalog,
     })
-    render(<SubagentCatalogAction {...input} />)
-    fireEvent.click(screen.getByRole('button', { name: /2 个子代理/ }))
+    render(<SubagentCatalogGroup {...input} />)
 
     fireEvent.click(screen.getByRole('button', { name: '展开 worker 的下级子代理' }))
     expect(input.setCatalogOpen).toHaveBeenCalledWith(CHILD, true)
@@ -376,8 +325,6 @@ describe('SubagentCatalogAction', () => {
     expect(input.openChild).toHaveBeenCalledWith({
       parentSessionId: CHILD, childSessionId: GRANDCHILD, mode: 'continuable',
     })
-    expect(input.setCatalogOpen).toHaveBeenCalledWith(PARENT, false)
-    expect(input.setCatalogOpen).toHaveBeenCalledWith(CHILD, false)
   })
 
   it('shows known descendant rows while their catalog loads', () => {
@@ -392,8 +339,7 @@ describe('SubagentCatalogAction', () => {
       },
     }
     const deferred = props(catalog(), {}, summaries)
-    const view = render(<SubagentCatalogAction {...deferred} />)
-    fireEvent.click(screen.getByRole('button', { name: /2 个子代理/ }))
+    const view = render(<SubagentCatalogGroup {...deferred} />)
     fireEvent.click(screen.getByRole('button', { name: '展开 worker 的下级子代理' }))
 
     expect(deferred.setCatalogOpen).toHaveBeenCalledWith(CHILD, true)
@@ -406,7 +352,7 @@ describe('SubagentCatalogAction', () => {
     const loading = props(catalog(), {
       [CHILD]: catalog({ entries: [], state: 'loading' }),
     }, summaries)
-    view.rerender(<SubagentCatalogAction {...loading} />)
+    view.rerender(<SubagentCatalogGroup {...loading} />)
     expect(screen.getAllByRole('treeitem', { name: '正在加载子代理' })).toHaveLength(2)
 
     const ready = props(catalog(), {
@@ -423,14 +369,14 @@ describe('SubagentCatalogAction', () => {
         ],
       }),
     }, summaries)
-    view.rerender(<SubagentCatalogAction {...ready} />)
+    view.rerender(<SubagentCatalogGroup {...ready} />)
     expect(screen.getByRole('group').getAttribute('aria-busy')).toBeNull()
     expect(screen.getByRole('treeitem', { name: /indexer/ })).toBeTruthy()
     expect(screen.getByRole('treeitem', { name: /critic/ })).toBeTruthy()
     expect(screen.queryByRole('treeitem', { name: '正在加载子代理' })).toBeNull()
   })
 
-  it('uses ArrowRight and ArrowLeft for branch disclosure', async () => {
+  it('uses ArrowRight and ArrowLeft for branch disclosure', () => {
     const input = props(catalog(), {
       [CHILD]: catalog({
         entries: [{
@@ -439,10 +385,7 @@ describe('SubagentCatalogAction', () => {
         }],
       }),
     })
-    render(<SubagentCatalogAction {...input} />)
-    const trigger = screen.getByRole('button', { name: /2 个子代理/ })
-    fireEvent.keyDown(trigger, { key: 'ArrowDown' })
-    await Promise.resolve()
+    render(<SubagentCatalogGroup {...input} />)
     const worker = screen.getByRole('treeitem', { name: /worker/ })
     fireEvent.keyDown(worker, { key: 'ArrowRight' })
     expect(screen.getByRole('treeitem', { name: /indexer/ })).toBeTruthy()
@@ -451,7 +394,7 @@ describe('SubagentCatalogAction', () => {
     expect(input.setCatalogOpen).toHaveBeenCalledWith(CHILD, false)
   })
 
-  it('closes expanded descendants even when their own catalogs have not arrived', () => {
+  it('collapses expanded descendants even when their own catalogs have not arrived', () => {
     const input = props(catalog(), {
       [CHILD]: catalog({
         entries: [
@@ -463,8 +406,7 @@ describe('SubagentCatalogAction', () => {
         ],
       }),
     })
-    render(<SubagentCatalogAction {...input} />)
-    fireEvent.click(screen.getByRole('button', { name: /2 个子代理/ }))
+    render(<SubagentCatalogGroup {...input} />)
     fireEvent.click(screen.getByRole('button', { name: '展开 worker 的下级子代理' }))
     fireEvent.click(screen.getByRole('button', { name: '展开 indexer 的下级子代理' }))
     fireEvent.click(screen.getByRole('button', { name: '收起 worker 的下级子代理' }))
@@ -474,14 +416,14 @@ describe('SubagentCatalogAction', () => {
     expect(screen.queryByRole('treeitem', { name: /indexer/ })).toBeNull()
   })
 
-  it('hides an arrived empty catalog and exposes retry for a failed one', () => {
-    const absent = render(<SubagentCatalogAction {...props(undefined)} />)
-    expect(screen.queryByRole('button')).toBeNull()
+  it('renders nothing for an absent or empty catalog, and exposes retry for a failed one', () => {
+    const absent = render(<SubagentCatalogGroup {...props(undefined)} />)
+    expect(screen.queryByRole('heading')).toBeNull()
     absent.unmount()
 
     const empty = props(catalog({ entries: [] }))
-    const view = render(<SubagentCatalogAction {...empty} />)
-    expect(screen.queryByRole('button')).toBeNull()
+    const view = render(<SubagentCatalogGroup {...empty} />)
+    expect(screen.queryByRole('heading')).toBeNull()
     view.unmount()
 
     const failed = props(catalog({
@@ -489,8 +431,8 @@ describe('SubagentCatalogAction', () => {
       state: 'error',
       error: { code: 'internal', message: 'index down', details: {} },
     }))
-    render(<SubagentCatalogAction {...failed} />)
-    fireEvent.click(screen.getByRole('button', { name: /0 个子代理/ }))
+    render(<SubagentCatalogGroup {...failed} />)
+    expect(screen.getByRole('heading', { name: '子代理' })).toBeTruthy()
     expect(screen.getByText('index down')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /重试/ }))
     expect(failed.refresh).toHaveBeenCalledWith(PARENT)
@@ -507,54 +449,53 @@ describe('SubagentCatalogAction', () => {
       },
     }
     const absent = props(undefined, {}, summaries)
-    const view = render(<SubagentCatalogAction {...absent} />)
+    const view = render(<SubagentCatalogGroup {...absent} />)
 
-    const trigger = screen.getByRole('button', { name: '1 个子代理，正在运行' })
-    expect(within(trigger).getByText('2 个子代理')).toBeTruthy()
-    fireEvent.click(trigger)
-    expect(absent.setCatalogOpen).toHaveBeenCalledWith(PARENT, true)
+    expect(screen.getByRole('heading', { name: '子代理' })).toBeTruthy()
     expect(screen.getAllByRole('treeitem', { name: '正在加载子代理' })).toHaveLength(2)
     expect(absent.openChild).not.toHaveBeenCalled()
 
     const staleEmpty = props(catalog({ entries: [] }), {}, summaries)
-    view.rerender(<SubagentCatalogAction {...staleEmpty} />)
-    expect(screen.getByRole('button', { name: '1 个子代理，正在运行' })).toBeTruthy()
+    view.rerender(<SubagentCatalogGroup {...staleEmpty} />)
     expect(screen.getAllByRole('treeitem', { name: '正在加载子代理' })).toHaveLength(2)
     expect(staleEmpty.openChild).not.toHaveBeenCalled()
   })
 
-  it('hides a bare loading catalog and keeps the error fallback without focusable rows', async () => {
-    // Selecting any session schedules a catalog refresh; a loading snapshot
-    // with no other evidence of children must not flash the action in.
+  it('hides a bare loading catalog and keeps the error fallback without focusable rows', () => {
+    // Showing the surface on any session schedules a catalog refresh; a
+    // loading snapshot with no other evidence of children must not flash the
+    // group in on childless sessions.
     const loading = props(catalog({ entries: [], state: 'loading' }))
-    const view = render(<SubagentCatalogAction {...loading} />)
-    expect(screen.queryByRole('button')).toBeNull()
+    const view = render(<SubagentCatalogGroup {...loading} />)
+    expect(screen.queryByRole('heading')).toBeNull()
+    // Nothing shown means nothing consumed: no catalog refresh is asked of a childless session.
+    expect(loading.setCatalogOpen).not.toHaveBeenCalled()
     view.unmount()
 
     const failed = props(catalog({ entries: [], state: 'error', error: null }))
-    render(<SubagentCatalogAction {...failed} />)
-    const trigger = screen.getByRole('button', { name: /0 个子代理/ })
-    fireEvent.click(trigger)
+    render(<SubagentCatalogGroup {...failed} />)
     expect(screen.getByText('无法加载子代理')).toBeTruthy()
-    fireEvent.keyDown(trigger, { key: 'ArrowDown' })
-    await Promise.resolve()
+    fireEvent.keyDown(screen.getByRole('tree'), { key: 'ArrowUp' })
     expect(screen.getByRole('tree')).toBeTruthy()
-    fireEvent.keyDown(screen.getByRole('tree'), { key: 'ArrowUp' })
   })
 
-  it('navigates from outside the tree and tolerates a deferred focus after unmount', async () => {
-    const input = props(catalog())
-    const view = render(<SubagentCatalogAction {...input} />)
-    const trigger = screen.getByRole('button', { name: /2 个子代理/ })
-    fireEvent.click(trigger)
-    fireEvent.keyDown(screen.getByRole('tree'), { key: 'ArrowUp' })
-    expect(document.activeElement).toBe(screen.getByRole('treeitem', { name: /reviewer/ }))
-    fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+  it('releases every observed catalog with the group', () => {
+    const input = props(catalog(), {
+      [CHILD]: catalog({
+        entries: [{
+          kind: 'child', id: GRANDCHILD, mode: 'continuable',
+          label: 'indexer', activity: 'inactive', hasChildren: false,
+        }],
+      }),
+    })
+    const view = render(<SubagentCatalogGroup {...input} />)
+    fireEvent.click(screen.getByRole('button', { name: '展开 worker 的下级子代理' }))
     view.unmount()
-    await Promise.resolve()
+    expect(input.setCatalogOpen).toHaveBeenCalledWith(PARENT, false)
+    expect(input.setCatalogOpen).toHaveBeenCalledWith(CHILD, false)
   })
 
-  it('closes every observed catalog when the root becomes empty', () => {
+  it('withdraws once the catalog settles empty with the summaries concurring', () => {
     const populated = props(catalog(), {
       [CHILD]: catalog({
         entries: [{
@@ -563,35 +504,32 @@ describe('SubagentCatalogAction', () => {
         }],
       }),
     })
-    const view = render(<SubagentCatalogAction {...populated} />)
-    fireEvent.click(screen.getByRole('button', { name: /2 个子代理/ }))
+    const view = render(<SubagentCatalogGroup {...populated} />)
     fireEvent.click(screen.getByRole('button', { name: '展开 worker 的下级子代理' }))
 
     const empty = props(catalog({ entries: [] }))
-    view.rerender(<SubagentCatalogAction {...empty} />)
-    expect(screen.queryByRole('button')).toBeNull()
+    view.rerender(<SubagentCatalogGroup {...empty} />)
+    expect(screen.queryByRole('heading')).toBeNull()
     expect(empty.setCatalogOpen).toHaveBeenCalledWith(PARENT, false)
     expect(empty.setCatalogOpen).toHaveBeenCalledWith(CHILD, false)
   })
 
-  it('keeps an open catalog mounted across a transient evidence dip', () => {
+  it('stays shown across a transient evidence dip, keeping its expanded branches', () => {
     const populated = props(catalog())
-    const view = render(<SubagentCatalogAction {...populated} />)
-    fireEvent.click(screen.getByRole('button', { name: /2 个子代理/ }))
+    const view = render(<SubagentCatalogGroup {...populated} />)
+    fireEvent.click(screen.getByRole('button', { name: '展开 worker 的下级子代理' }))
     expect(screen.getByRole('tree')).toBeTruthy()
 
     // A rehydration commit that momentarily drops both the catalog and the
-    // descendant summaries: the user is still holding the menu open.
-    view.rerender(<SubagentCatalogAction {...props(undefined, {}, {})} />)
-    expect(screen.getByRole('button', { name: /个子代理/ })).toBeTruthy()
+    // descendant summaries: the group is still being shown by the surface.
+    view.rerender(<SubagentCatalogGroup {...props(undefined, {}, {})} />)
+    expect(screen.getByRole('heading', { name: '子代理' })).toBeTruthy()
+    expect(screen.queryByRole('tree')).toBeNull()
     expect(populated.setCatalogOpen).not.toHaveBeenCalledWith(PARENT, false)
 
-    view.rerender(<SubagentCatalogAction {...props(catalog())} />)
+    view.rerender(<SubagentCatalogGroup {...props(catalog(), { [CHILD]: catalog({ entries: [] }) })} />)
     expect(screen.getByRole('tree')).toBeTruthy()
-
-    // Settling authoritatively empty still closes it.
-    view.rerender(<SubagentCatalogAction {...props(catalog({ entries: [] }))} />)
-    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.getByRole('treeitem', { name: /worker/ }).getAttribute('aria-expanded')).toBe('true')
   })
 })
 

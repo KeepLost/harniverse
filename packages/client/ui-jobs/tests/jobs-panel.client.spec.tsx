@@ -10,6 +10,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import type { JobView } from '@deepseek-ai/dsh-client-runtime/client'
 import { JobsPanel, type JobsPanelProps } from '../src/client/JobsPanel.tsx'
 import { SESSION, fakeJobs, job, listState, ok, refused, sourceHook, t, type FakeJobs } from './jobs-bench.client.ts'
+import { surfaceStub, type FactoryCall } from './jobs-surface-bench.client.tsx'
 
 afterEach(cleanup)
 
@@ -18,6 +19,8 @@ interface Bench {
   readonly setPinned: ReturnType<typeof vi.fn>
   readonly togglePinned: ReturnType<typeof vi.fn>
   readonly rerender: (next: Partial<JobsPanelProps>) => void
+  /** Every factory call the panel made, in order. */
+  readonly factoryCalls: readonly FactoryCall[]
 }
 
 /** `absent` mounts the panel over a session whose mirror carries no jobs entry at all. */
@@ -27,6 +30,7 @@ function mount(mode: JobsPanelProps['mode'], jobs: Mirror = [job()], width = 320
   const state = listState(jobs === 'absent' ? undefined : jobs)
   const setPinned = vi.fn()
   const togglePinned = vi.fn()
+  const factoryCalls: FactoryCall[] = []
   const props = {
     mode,
     width,
@@ -35,9 +39,13 @@ function mount(mode: JobsPanelProps['mode'], jobs: Mirror = [job()], width = 320
     api: fake.api,
     togglePinned,
     setPinned,
-    setJobExpanded: vi.fn(),
-    revealJob: vi.fn(),
-    clearReveal: vi.fn(),
+    renderFactorySlot: surfaceStub({
+      state: () => state,
+      api: fake.api,
+      setJobExpanded: vi.fn(),
+      clearReveal: vi.fn(),
+      reveal: () => null,
+    }, factoryCalls),
     useJobsPinned: sourceHook(() => mode !== 'closed'),
     useExpandedJobs: sourceHook(() => []),
     useRevealRequest: sourceHook(() => null),
@@ -48,6 +56,7 @@ function mount(mode: JobsPanelProps['mode'], jobs: Mirror = [job()], width = 320
     view,
     setPinned,
     togglePinned,
+    factoryCalls,
     rerender(next) {
       Object.assign(props, next)
       view.rerender(<JobsPanel {...props} />)
@@ -56,23 +65,29 @@ function mount(mode: JobsPanelProps['mode'], jobs: Mirror = [job()], width = 320
 }
 
 describe('JobsPanel closed form', () => {
-  it('renders nothing and still publishes the unpinned fact', () => {
-    const { view, setPinned } = mount('closed')
+  it('renders nothing, still publishes the unpinned fact, and renders no surface', () => {
+    const { view, setPinned, factoryCalls } = mount('closed')
     expect(view.container.innerHTML).toBe('')
     expect(setPinned).toHaveBeenCalledWith(false)
     expect(setPinned).toHaveBeenCalledOnce()
+    expect(factoryCalls).toEqual([])
   })
 })
 
 describe('JobsPanel column and overlay forms', () => {
-  it('docks the title bar, with the pin pressed, over the list', () => {
-    const { view, togglePinned } = mount('column')
+  it('docks the title bar, with the pin pressed, over the grouped surface it shows without a dismiss verb', () => {
+    const { view, togglePinned, factoryCalls } = mount('column')
     const region = view.getByRole('region', { name: '后台任务' })
     expect(region.getAttribute('data-mode')).toBe('column')
     expect(within(region).getByText('后台任务')).toBeDefined()
     const pin = within(region).getByRole('button', { name: '取消固定' })
     expect(pin.getAttribute('aria-pressed')).toBe('true')
+    expect(within(region).getByRole('heading', { name: '后台作业' })).toBeDefined()
     expect(within(region).getAllByRole('listitem')).toHaveLength(1)
+    // The column is not transient: its one occurrence is the surface factory, with nothing to dismiss.
+    expect(factoryCalls).toHaveLength(1)
+    expect(factoryCalls[0]?.name).toBe('jobs.surface')
+    expect(factoryCalls[0]?.dismiss).toBeUndefined()
     fireEvent.click(pin)
     expect(togglePinned).toHaveBeenCalledOnce()
   })

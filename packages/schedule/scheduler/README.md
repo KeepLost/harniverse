@@ -6,7 +6,7 @@ Host-level durable scheduler (`ctx.scheduler`). Scheduled prompts live in one ce
 
 ## Remote surface
 
-Remote reads require `harniverse.observe` (`list`, `listAll`, `preview`, `systemTimeZone`, `runPage`, `runs`, `runsOf`). Writes require `harniverse.operate` (`create`, `createGlobal`, `update`, `updateAny`, `delete`, `deleteAny`, `runNow`). Creator identity supports filtering and attribution. Tool availability and session gates control cross-session management by models.
+Remote reads require `harniverse.observe` (`list`, `listAll`, `preview`, `systemTimeZone`, `runPage`, `runs`, `runsOf`). Writes require `harniverse.operate` (`create`, `createGlobal`, `update`, `updateAny`, `delete`, `deleteAny`, `runNow`). The session-scoped `list` filters by delivery target; creator identity serves attribution only. Tool availability and session gates control cross-session management by models.
 
 Every durable write to the store announces itself: a creation, an owner edit, a removal, a dispatch advancing its record, and a recorded run each emit the payload-free host event `scheduler/change` once the new state is readable. The Host forwards it to the browser as a `host/remote-event` frame, and the Web schedule surfaces re-read through these Remotes on every announcement; a listener that throws is logged and cannot fail the committed write.
 
@@ -15,7 +15,7 @@ Every durable write to the store announces itself: a creation, an owner edit, a 
 | Operation | Result |
 |---|---|
 | `create({name?, prompt, rule, target, contextMode, createdBy})` | Validate and store one record; the first due moment arms the timer. |
-| `list()` / `listForSession(sessionId)` | All records by next due; the subset created from one session. |
+| `list()` / `listForDeliveryTarget(sessionId)` | All records by next due; the subset delivering into one session — its `current` records and the `session` records naming it, whoever created them. `job` records list under no session. The Remote `list` serves this read; it changes no management authority. |
 | `runPage({ scheduleId, before? })` | Five runs newest first. Pass the exclusive `cursor` to load older rows. `runs` and `runsOf` return the recent page only. |
 | `update(id, patch, by?)` | Edit name, prompt, status or timing while keeping identity and history. |
 | `remove(id, by?)` | Delete the schedule. |

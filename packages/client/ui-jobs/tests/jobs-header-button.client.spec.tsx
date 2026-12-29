@@ -11,6 +11,7 @@ import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import { JobsHeaderButton, type JobsHeaderButtonProps } from '../src/client/JobsHeaderButton.tsx'
 import type { RevealRequest } from '../src/client/contract.ts'
 import { SESSION, START, fakeJobs, job, listState, ok, refused, sourceHook, t, type FakeJobs } from './jobs-bench.client.ts'
+import { surfaceStub, type FactoryCall } from './jobs-surface-bench.client.tsx'
 
 // Live rows and the toast hold run on the clock, so every assertion pins it.
 beforeEach(() => {
@@ -36,6 +37,8 @@ interface Bench {
   readonly reveal: ReturnType<typeof createSnapshotStore<RevealRequest | null>>
   readonly togglePinned: ReturnType<typeof vi.fn>
   readonly revealJob: ReturnType<typeof vi.fn>
+  /** Every factory call the popover made, in order. */
+  readonly factoryCalls: readonly FactoryCall[]
 }
 
 function mount(jobs: readonly JobView[] = [], fake: FakeJobs = fakeJobs()): Bench {
@@ -49,18 +52,23 @@ function mount(jobs: readonly JobView[] = [], fake: FakeJobs = fakeJobs()): Benc
     seq += 1
     reveal.set({ jobId, seq })
   })
+  const factoryCalls: FactoryCall[] = []
   const props = {
     sessionId: SESSION,
     useSessions: sourceHook(() => state),
-    api: fake.api,
     togglePinned,
     setPinned: vi.fn(),
-    setJobExpanded: vi.fn(),
     revealJob,
-    clearReveal: vi.fn(() => { reveal.set(null) }),
     useJobsPinned: sourceHook(() => pinned.getSnapshot()),
     useExpandedJobs: sourceHook(() => expanded.getSnapshot()),
     useRevealRequest: sourceHook(() => reveal.getSnapshot()),
+    renderFactorySlot: surfaceStub({
+      state: () => state,
+      api: fake.api,
+      setJobExpanded: vi.fn(),
+      clearReveal: vi.fn(() => { reveal.set(null) }),
+      reveal: () => reveal.getSnapshot(),
+    }, factoryCalls),
     t,
   } as unknown as JobsHeaderButtonProps
   const view = render(<JobsHeaderButton {...props} />)
@@ -73,6 +81,7 @@ function mount(jobs: readonly JobView[] = [], fake: FakeJobs = fakeJobs()): Benc
     togglePinned,
     revealJob,
     flush,
+    factoryCalls,
     setJobs(next) {
       state = listState(next)
       flush()
@@ -134,14 +143,23 @@ describe('JobsHeaderButton entry', () => {
 })
 
 describe('JobsHeaderButton popover', () => {
-  it('keeps the title and the pin control over an empty list', () => {
-    const { view, togglePinned } = mount([])
+  it('shows the grouped surface under the title and the pin control, and hands it the popover\x27s own close', () => {
+    const { view, togglePinned, factoryCalls } = mount([])
+    expect(factoryCalls).toEqual([])
     fireEvent.click(view.getByRole('button', { name: '后台任务' }))
     const dialog = view.getByRole('dialog', { name: '后台任务' })
     expect(within(dialog).getByText('后台任务')).toBeDefined()
+    expect(within(dialog).getByRole('heading', { name: '后台作业' })).toBeDefined()
     expect(within(dialog).getByText('还没有后台任务')).toBeDefined()
 
-    const pin = within(dialog).getByRole('button', { name: '固定面板' })
+    // One occurrence, of the surface factory, with a dismiss that closes this popover.
+    expect(factoryCalls).toHaveLength(1)
+    expect(factoryCalls[0]?.name).toBe('jobs.surface')
+    act(() => { factoryCalls[0]?.dismiss?.() })
+    expect(view.queryByRole('dialog')).toBeNull()
+
+    fireEvent.click(view.getByRole('button', { name: '后台任务' }))
+    const pin = within(view.getByRole('dialog', { name: '后台任务' })).getByRole('button', { name: '固定面板' })
     expect(pin.getAttribute('aria-pressed')).toBe('false')
     fireEvent.click(pin)
     expect(togglePinned).toHaveBeenCalledOnce()

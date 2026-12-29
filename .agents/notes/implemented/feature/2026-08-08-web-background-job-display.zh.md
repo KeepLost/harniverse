@@ -94,7 +94,7 @@ abstract onJobsChanged(listener: JobsChangedListener): () => void
 
 [`@deepseek-ai/dsh-client-ui-jobs`](../../../../packages/client/ui-jobs/README.md) 在 `conversation.session.header.utilities` 注册一个条目，紧邻工作台按钮左侧。呈现契约归它自己的 README；值得记在这里的决策是：终态行保持可见，因为失败任务的 `detail` 是其失败唯一可读之处；列表是一份整份快照，而不是增量的累积。入口常驻，它的弹层、固定栏，以及它隐藏的前台记录，见[命令和任务视图决策](2026-12-24-command-and-job-view.md)。
 
-异步 subagent Session 则出现在 subagent 目录中。两种视图回答不同的问题：目录负责持久 child Session 的导航，这里负责进程内 shell 和终端 job。
+异步 subagent Session 则出现在同一表面的 子代理 组中（[面板决定](2026-12-29-background-tasks-panel.md)）。两个分组回答不同的问题：目录负责持久 child Session 的导航，这里负责进程内 shell 和终端 job。
 
 ### 刻意不做的事
 
@@ -110,7 +110,7 @@ abstract onJobsChanged(listener: JobsChangedListener): () => void
 
 **复用 `dsh-tool-jobs` 的 `PublicJobSnapshot`。** 字段几乎就是对的，但它属于面向模型的控制面。浏览器程序从一个 tool 包导入线路类型，会把客户端呈现耦合到面向 prompt 的决策上，并把一个 host-only 包拖进客户端构建。
 
-**并进 subagent 目录做成统一的「活动」面板。** 一个入口而不是两个。否决的理由是 `SubagentCatalogAction` 已经 605 行，其主题是含已结束子会话的持久会话血缘树；进程域的任务是第二套数据模型，身份、生命期和可用动作都不同，而目录的懒展开分支、时长与 token 契约全都要重写才能容纳它们。
+**并进 subagent 目录做成统一的「活动」面板。** 一个入口而不是两个。否决的理由是 `SubagentCatalogAction`（现为 `SubagentCatalogGroup`）当时已有 605 行，其主题是含已结束子会话的持久会话血缘树；进程域的任务是第二套数据模型，身份、生命期和可用动作都不同，而目录的懒展开分支、时长与 token 契约全都要重写才能容纳它们。[面板决定](2026-12-29-background-tasks-panel.md)后来把两者作为同一表面的分组并排放置，并未把任一数据模型折叠进另一个——那正是本备选方案否决的部分。
 
 **跨全部会话的 host 全局任务列表。**「显示所有运行中任务」的字面读法。否决是因为注册表的鉴权围栏是按 owner 会话的，全局读需要一条新的访问规则，而且全局列表不该出现在某个会话的 header 里——它需要侧栏里自己的位置。本设计没有阻挡后续再加；按会话的帧就是同一批数据。
 

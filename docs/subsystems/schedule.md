@@ -117,18 +117,22 @@ Durable scheduled prompts over the central scheduler store. One instance owns th
 list(): ScheduleRecord[]
 
 /**
- * Records created from one session. This is a view filter only.
- * @param sessionId - owning session identity.
- * @returns the owned subset, earliest due first.
+ * Records delivering into one existing session, whoever created them: a
+ * `current` record created from the session and a `session` record naming
+ * it. A `job` record has no target session before a run and never lists.
+ * This is a view filter only; it consults no archive state and changes no
+ * management authority.
+ * @param sessionId - the viewed session's identity.
+ * @returns the delivering subset, earliest due first.
  */
-listForSession(sessionId: SessionId): ScheduleRecord[]
+listForDeliveryTarget(sessionId: SessionId): ScheduleRecord[]
 
 /**
- * Remote-facing read of one session's schedules.
- * @param sessionId - owning session identity.
- * @returns the owned subset, earliest due first.
+ * Remote-facing read of the schedules delivering into one session.
+ * @param sessionId - the viewed session's identity.
+ * @returns the delivering subset, earliest due first.
  */
-@Remote({ exportName: 'list', requiredCapability: 'harniverse.observe' }) listOwned(sessionId: SessionId): ScheduleRecord[]
+@Remote({ exportName: 'list', requiredCapability: 'harniverse.observe' }) listDeliveringTo(sessionId: SessionId): ScheduleRecord[]
 
 /**
  * Remote-facing creation attributed to the owning session's human.

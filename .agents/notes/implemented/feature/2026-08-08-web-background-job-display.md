@@ -94,7 +94,7 @@ Two clears keep it honest. On re-subscribe the manager drops the session's mirro
 
 [`@deepseek-ai/dsh-client-ui-jobs`](../../../../packages/client/ui-jobs/README.md) registers one entry in `conversation.session.header.utilities`, immediately left of the workbench button. Its own README owns the presentation contract; the decisions worth recording here are that settled rows stay visible because a failed task's `detail` is the only place its failure is legible, and that the list is one whole snapshot rather than an accumulation of deltas. The entry is always present, and its popover, the pinned column, and the foreground records it hides are the [command and job view decision](2026-12-24-command-and-job-view.md).
 
-Asynchronous subagent Sessions appear in the subagent catalog instead. The two views answer different questions: the catalog owns durable child-session navigation, while this list owns process-local shell and terminal jobs.
+Asynchronous subagent Sessions appear in the 子代理 group of the same surface ([panel decision](2026-12-29-background-tasks-panel.md)). The two groups answer different questions: the catalog owns durable child-session navigation, while this list owns process-local shell and terminal jobs.
 
 ### What this deliberately does not do
 
@@ -110,7 +110,7 @@ Asynchronous subagent Sessions appear in the subagent catalog instead. The two v
 
 **Reusing `PublicJobSnapshot` from `dsh-tool-jobs`.** Nearly the right fields, but it belongs to the model-facing control surface. A wire type a browser program imports from a tool package couples client presentation to prompt-facing decisions and drags a host-only package into a client build.
 
-**Folding tasks into the subagent catalog as one "activity" panel.** One entry point instead of two. Rejected because `SubagentCatalogAction` is already 605 lines whose subject is a durable session-lineage tree including finished children; process-scoped tasks are a second data model with different identity, lifetime, and affordances, and the catalog's lazily-expanded branch, duration, and token contracts would all need rewriting to host them.
+**Folding tasks into the subagent catalog as one "activity" panel.** One entry point instead of two. Rejected because `SubagentCatalogAction` (now `SubagentCatalogGroup`) was already 605 lines whose subject is a durable session-lineage tree including finished children; process-scoped tasks are a second data model with different identity, lifetime, and affordances, and the catalog's lazily-expanded branch, duration, and token contracts would all need rewriting to host them. The [panel decision](2026-12-29-background-tasks-panel.md) later places the two side by side as groups of one surface without folding either data model into the other, which is the part this alternative rejected.
 
 **A host-global task list across every session.** The literal reading of "show all running tasks". Rejected because the registry's authorization fence is per-owner-session, so a global read needs a new access rule, and a global list has no business in a session's header — it would need its own home in the sidebar. Nothing in this design blocks adding it later; the per-session frames are the same data.
 

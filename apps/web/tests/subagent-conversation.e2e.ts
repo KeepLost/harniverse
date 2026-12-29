@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
-import type { Browser, Page } from 'playwright'
+import type { Browser, Locator, Page } from 'playwright'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import {
@@ -49,17 +49,27 @@ function childFixture(source: string, fixtureId: string, withContinuation: boole
   return [childHeader, ...eventLines, ...continued, ''].join('\n')
 }
 
-function subagentCatalogButton(page: Page) {
-  return page.getByRole('button', { name: /^\d+ subagents?$/ })
+/** The background-task entry: since the header carries no catalog trigger, it is the one way into the subagent group. */
+function backgroundTasksEntry(page: Page) {
+  return page.getByRole('button', { name: 'Background jobs', exact: true })
+}
+
+/** Show the 子代理 group — opening the background-task popover when it is closed — and return its tree. */
+async function showSubagentGroup(page: Page): Promise<Locator> {
+  const entry = backgroundTasksEntry(page)
+  if (await entry.getAttribute('aria-expanded') !== 'true') await entry.click({ timeout: 5_000 })
+  const tree = page.getByRole('tree', { name: 'Subagent sessions' })
+  await tree.waitFor({ state: 'visible', timeout: 15_000 })
+  return tree
 }
 
 async function openSubagentCatalog(page: Page, label: string = LABEL): Promise<void> {
-  // While the forked session streams, store ticks re-render the composer and
-  // can keep detaching the trigger; retry the click until the catalog tree is
-  // actually open instead of demanding one visually stable frame.
+  // While the forked session streams, store ticks re-render the surface and
+  // can keep unmounting the group's rows; retry until the row is actually
+  // shown instead of demanding one visually stable frame.
   await expect.poll(async () => {
     try {
-      await subagentCatalogButton(page).click({ timeout: 5_000 })
+      await showSubagentGroup(page)
       await page.getByRole('treeitem', { name: new RegExp(label) }).waitFor({ state: 'visible', timeout: 2_000 })
       return true
     } catch {
@@ -67,6 +77,8 @@ async function openSubagentCatalog(page: Page, label: string = LABEL): Promise<v
     }
   }, { timeout: 30_000 }).toBe(true)
   await page.getByRole('treeitem', { name: new RegExp(label) }).click()
+  // Opening the child dismisses the popover that showed the group.
+  await expect.poll(() => backgroundTasksEntry(page).getAttribute('aria-expanded')).toBe('false')
 }
 
 async function waitForAgentToSettle(scaffold: WebScaffold, id: SessionId): Promise<void> {
@@ -247,13 +259,16 @@ describe('web e2e: persisted subagent conversation and human continuation', () =
     const warningStart = tripwire.warnings.length
     await page.reload({ waitUntil: 'load' })
     await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
-    const catalogButton = page.getByRole('button', { name: /subagents/ })
-    await catalogButton.waitFor({ timeout: 15_000 })
-    await catalogButton.click()
     const catalogTree = page.getByRole('tree', { name: 'Subagent sessions' })
     await catalogTree.getByRole('treeitem').nth(1).waitFor({ timeout: 15_000 })
+    // The tree sits in the background-task popover: the heading group precedes
+    // the built-in jobs group, and the header beside the title carries no catalog entry.
+    const popover = page.getByRole('dialog', { name: 'Background jobs', exact: true })
+    expect(await popover.getByRole('heading').evaluateAll(nodes => Promise.resolve(nodes.map(node => node.textContent))))
+      .toEqual(['Subagents', 'Jobs'])
+    expect(await page.locator('[class*="headerActions"] button').count()).toBe(0)
     await catalogTree.press('Escape')
-    await catalogButton.waitFor({ timeout: 15_000 })
+    await expect.poll(() => backgroundTasksEntry(page).getAttribute('aria-expanded')).toBe('false')
     acknowledgeReloadConnectionLoss(tripwire, warningStart)
   }, 120_000)
 
@@ -288,7 +303,12 @@ describe('web e2e: persisted subagent conversation and human continuation', () =
       await page.reload({ waitUntil: 'load' })
       await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
       await expect.poll(() => emptyDelivered, { timeout: 15_000 }).toBe(true)
-      expect(await page.getByRole('button', { name: /subagents/ }).count()).toBe(0)
+      // The header has no catalog trigger to hide; the group is what stays absent:
+      // open the surface and find no subagent heading in it.
+      await backgroundTasksEntry(page).click()
+      await page.getByRole('dialog', { name: 'Background jobs', exact: true }).waitFor({ timeout: 10_000 })
+      expect(await page.getByRole('heading', { name: 'Subagents', exact: true }).count()).toBe(0)
+      expect(await page.getByRole('tree', { name: 'Subagent sessions' }).count()).toBe(0)
       acknowledgeReloadConnectionLoss(tripwire, warningStart)
     } finally {
       await page.unroute(pattern)
@@ -296,13 +316,13 @@ describe('web e2e: persisted subagent conversation and human continuation', () =
     const recoveryWarningStart = tripwire.warnings.length
     await page.reload({ waitUntil: 'load' })
     await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
-    await subagentCatalogButton(page).waitFor({ timeout: 15_000 })
+    await showSubagentGroup(page)
     acknowledgeReloadConnectionLoss(tripwire, recoveryWarningStart)
   })
 
   it('expands a persisted grandchild progressively without activating either level', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-subagent-tree'))
-    await subagentCatalogButton(page).click()
+    await showSubagentGroup(page)
     expect(await page.getByRole('button', {
       name: `Expand ${ONE_SHOT_LABEL} descendants`,
     }).count()).toBe(0)
@@ -392,8 +412,7 @@ describe('web e2e: persisted subagent conversation and human continuation', () =
 
   it('opens an unavailable persisted grandchild after recording the available child', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-subagent-grandchild'))
-    await subagentCatalogButton(page).click()
-    const tree = page.getByRole('tree', { name: 'Subagent sessions' })
+    const tree = await showSubagentGroup(page)
     const nestedRow = tree.getByRole('treeitem', { name: new RegExp(NESTED_LABEL) })
     expect(await nestedRow.locator(':scope > *').count()).toBe(1)
     const clickArea = nestedRow.locator(':scope > *')
@@ -406,7 +425,7 @@ describe('web e2e: persisted subagent conversation and human continuation', () =
     expect([
       Math.round(clickAreaBox!.x - treeBox!.x),
       Math.round(treeBox!.x + treeBox!.width - clickAreaBox!.x - clickAreaBox!.width),
-    // Menu padding alone insets the rows now that the border is gone.
+    // The tree's own padding alone insets the rows inside the surface.
     ]).toEqual([4, 4])
     await compareOrRefreshGolden(
       BRANCHLESS_EXPECTED,

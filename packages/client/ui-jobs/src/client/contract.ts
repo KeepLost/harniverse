@@ -1,7 +1,8 @@
 /**
  * Shared contracts of the background-task entries: the plugin-level reactive
- * facts every entry reads through the reserved `hooks` compartment, and the
- * verbs the apply world hands the components. Components consume the hooks as
+ * facts every entry reads through the reserved `hooks` compartment, the
+ * verbs the apply world hands the components, and the group slot the
+ * background-task surface renders. Components consume the hooks as
  * `useJobsPinned`, `useExpandedJobs`, and `useRevealRequest`.
  */
 import type { IApiClient } from '@deepseek-ai/dsh-client-connection/client'
@@ -30,20 +31,47 @@ export type JobsHooks = {
 
 /** Business face the apply world hands the header entry and the panel occupant. */
 export interface JobsInjected {
-  /** Wire face carrying the human follow, stop, and output verbs. */
-  readonly api: Pick<IApiClient, 'jobs'>
   /** Pin the jobs column, or unpin it while it shows. */
   readonly togglePinned: () => void
   /** Publish the column's open fact to the header entry. */
   readonly setPinned: (pinned: boolean) => void
-  /** Record whether one job's output is expanded in a mounted list. */
-  readonly setJobExpanded: (jobId: JobId, expanded: boolean) => void
   /** Ask a shown surface to reveal one job, opening the popover when the panel is unpinned. */
   readonly revealJob: (jobId: JobId) => void
+  /** Reserved reactive compartment. */
+  readonly hooks: JobsHooks
+}
+
+/**
+ * Chrome the `jobs.group` slot hands every entry through its slot-level
+ * inject face, so a contributed group reads like the built-in one.
+ */
+export interface JobsGroupChrome {
+  /** Class of the group's root element. */
+  readonly groupClass: string
+  /** Class of the group's heading. */
+  readonly headingClass: string
+}
+
+/** Owner props the surface passes at its `jobs.group` render site. */
+export interface JobsGroupOwnerProps {
+  /**
+   * Close the surface showing the group, for a group that navigates away.
+   * The popover hands its own close; the pinned column is not transient and
+   * hands none.
+   */
+  readonly dismiss?: () => void
+}
+
+/** Business face the apply world hands the built-in background-job group. */
+export interface JobsGroupInjected {
+  /** Wire face carrying the human follow, stop, and output verbs. */
+  readonly api: Pick<IApiClient, 'jobs'>
+  /** Record whether one job's output is expanded in a mounted list. */
+  readonly setJobExpanded: (jobId: JobId, expanded: boolean) => void
   /** Withdraw the reveal request once a shown list took it. */
   readonly clearReveal: () => void
   /** Reserved reactive compartment. */
-  readonly hooks: JobsHooks
+  readonly hooks: Pick<JobsHooks, 'revealRequest'>
 }
 
 /** Business face the apply world hands the transcript notice row. */

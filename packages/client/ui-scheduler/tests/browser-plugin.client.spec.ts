@@ -1,6 +1,7 @@
 /**
  * ui-scheduler plugin halves: the browser entry's dictionary, dashboard tab,
- * and session-header list registrations against the real SlotRegistry (with
+ * and background-task schedule group registrations against the real
+ * SlotRegistry (with
  * fiber teardown proving removal — HMR safety), the inert node entry, and
  * the invariant companion's ownership reservation.
  */
@@ -13,20 +14,20 @@ import { apply as applyLocale, inject as localeInject } from '@deepseek-ai/dsh-c
 import { apply, inject } from '../src/client/index.ts'
 import { apply as applyNode } from '../src/index.ts'
 import * as ScheduleInvariant from '../src/invariant.ts'
-import type { ScheduleTickSource } from '../src/client/ScheduleListAction.tsx'
+import type { ScheduleTickSource } from '../src/client/ScheduleListGroup.tsx'
 import { en, NS, zh } from '../src/client/locales.ts'
 
-/** Slot ledger reader: entry ids currently registered in the header list. */
-function headerEntryIds(ctx: Context): (string | undefined)[] {
+/** Slot ledger reader: entry ids currently registered in the surface's group list. */
+function groupEntryIds(ctx: Context): (string | undefined)[] {
   return ctx.slots
-    .entries('conversation.session.header.actions')
+    .entries('jobs.group')
     .map(entry => entry.options.id)
 }
 
 /** One registration captured while the plugin applies. */
 interface CapturedRegistration { options: Record<string, unknown>; component: unknown }
 
-/** Boot the browser half over a real slot tree declaring both contributions. */
+/** Boot the browser half over a real slot tree declaring the group list and the tab ring. */
 async function bench(): Promise<{
   ctx: Context
   fiber: ReturnType<Context['plugin']>
@@ -45,7 +46,7 @@ async function bench(): Promise<{
   ctx.slots.register({
     name: 'root',
     children: {
-      'conversation.session.header.actions': { kind: 'list', scope: 'session' },
+      'jobs.group': { kind: 'list', scope: 'session', inject: { groupClass: 'group', headingClass: 'heading' } },
       'dashboard.center.tab': { kind: 'list', scope: 'global' },
     },
   } as never, () => null)
@@ -113,12 +114,17 @@ describe('ui-scheduler browser half', () => {
     expect(inject).toEqual(['sessions', 'slots', 'locale', 'remote', 'remote.scheduler', 'connection'])
   })
 
-  it('registers both slots, and fiber teardown removes them (HMR safety)', async () => {
+  it('registers the group after the built-in background-job group and nothing in the session header, and fiber teardown removes both (HMR safety)', async () => {
     const { ctx, fiber } = await bench()
-    expect(headerEntryIds(ctx)).toContain('schedule-list')
+    const group = ctx.slots.entries('jobs.group')
+    expect(group.map(entry => entry.options.id)).toEqual(['schedule-list'])
+    // ui-jobs seats the background-job group at order 20; schedules list after it.
+    expect(group[0]?.options.order).toBe(30)
+    expect(group[0]?.locale).toBe(NS)
+    expect(ctx.slots.spec('conversation.session.header.actions')).toBeUndefined()
     expect(ctx.slots.entries('dashboard.center.tab').map(entry => entry.options.id)).toContain('schedules')
     await fiber.dispose()
-    expect(headerEntryIds(ctx)).not.toContain('schedule-list')
+    expect(groupEntryIds(ctx)).toEqual([])
     expect(ctx.slots.entries('dashboard.center.tab')).toEqual([])
   })
 
@@ -138,10 +144,11 @@ describe('ui-scheduler browser half', () => {
     expect(Object.keys(en).sort()).toEqual(Object.keys(zh).sort())
   })
 
-  it('binds the slot inject verbs to the scheduler Remote per session', async () => {
+  it('binds the group inject verbs to the scheduler Remote per session', async () => {
     const { ctx, captured } = await bench()
     const registration = captured.find(({ options }) => options['id'] === 'schedule-list')
     expect(registration).toBeDefined()
+    expect(registration!.options['name']).toBe('jobs.group')
     const inject = registration!.options['inject'] as (sessionId: string) => {
       onRefresh: () => Promise<unknown>
       onUpdate: (id: string, patch: { status?: 'active' | 'paused' }) => Promise<unknown>
@@ -218,14 +225,14 @@ describe('ui-scheduler browser half', () => {
     ])
   })
 
-  it('shares one tick between both surfaces, moved by forwarded scheduler changes and by a finished reconnect', async () => {
+  it('shares one tick between the group and the dashboard tab, moved by forwarded scheduler changes and by a finished reconnect', async () => {
     const { captured, subscriptions, forwarded, healthListeners, setHealth } = await bench()
     expect(subscriptions).toEqual(['scheduler/change'])
     expect(healthListeners.size).toBe(1)
     type TickFace = { hooks: { scheduleTick: ScheduleTickSource } }
-    const header = captured.find(({ options }) => options['id'] === 'schedule-list')!.options['inject'] as (sessionId: string) => TickFace
+    const group = captured.find(({ options }) => options['id'] === 'schedule-list')!.options['inject'] as (sessionId: string) => TickFace
     const tab = captured.find(({ options }) => options['id'] === 'schedules')!.options['inject'] as () => TickFace
-    const tick = header('session-z').hooks.scheduleTick
+    const tick = group('session-z').hooks.scheduleTick
     expect(tab().hooks.scheduleTick).toBe(tick)
     expect(tick.getSnapshot()).toBe(0)
     const heard: number[] = []

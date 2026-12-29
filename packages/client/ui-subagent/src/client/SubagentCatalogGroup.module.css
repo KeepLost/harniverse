@@ -1,72 +1,18 @@
-.root {
-  position: relative;
-}
-
-.trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  min-height: 28px;
-  padding: 3px 2px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 12px;
-  line-height: 18px;
-  cursor: pointer;
-}
-
-.count {
-  margin: 0 5px;
-}
-
-.activitySlot {
-  display: inline-flex;
-  flex: none;
-  width: 10px;
-  height: 10px;
-}
-
-.trigger:hover,
-.trigger:focus-visible {
-  color: var(--dsw-alias-label-secondary);
-}
-
-.trigger svg {
-  transition: transform 120ms ease;
-}
-
-.triggerOpen {
-  transform: rotate(180deg);
-}
-
-.menu {
-  position: absolute;
-  top: calc(100% + 5px);
-  left: 0;
-  z-index: 100;
+/* The subagent group's tree inside the background-task surface: the section
+   and heading chrome arrive from ui-jobs through the `jobs.group` slot, so
+   this sheet owns only the rows. */
+.tree {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  width: 336px;
-  max-width: min(400px, calc(100vw - 32px));
-  max-height: min(560px, calc(100vh - 140px));
   padding: 4px;
-  overflow: auto;
-  border-radius: 12px;
-  background: var(--dsw-surface-popover);
-  backdrop-filter: var(--dsw-material-popover-filter);
-  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
-  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
-  box-shadow: var(--dsw-shadow-lv3);
 }
 
 .node {
   position: relative;
   min-width: 0;
 }
-.menu > .node {
+.tree > .node {
   margin-left: -3px;
 }
 

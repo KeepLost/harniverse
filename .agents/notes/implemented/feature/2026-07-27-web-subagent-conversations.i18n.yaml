@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-07-27-web-subagent-conversations.md
-2026-07-27-web-subagent-conversations.md: 9418ebaa7ffd58f89b32d91dc77ba005ae33e72c
-2026-07-27-web-subagent-conversations.zh.md: f38213d3e4f8d624f86e8ba845b9e4785697af07
+2026-07-27-web-subagent-conversations.md: ae438fb7440d602be961aa58928eac59f7f7606c
+2026-07-27-web-subagent-conversations.zh.md: acb0becfabab8f5f8b7a700878acca0071d00f53

@@ -5,7 +5,7 @@ Status: implemented
 [English](2026-09-18-open-catalog-evidence-hysteresis.md) | 中文
 
 - 日期：2026-09-18
-- 范围：`@deepseek-ai/dsh-client-ui-subagent`（目录动作生命周期）
+- 范围：`@deepseek-ai/dsh-client-ui-subagent`（目录分组生命周期）
 - PR：pending（本笔记随修复一同提交）
 
 ## 问题
@@ -16,19 +16,19 @@ Status: implemented
 
 ## 决策
 
-已打开的目录由用户持有。组件在 open 状态下无视瞬态证据继续渲染（`if (!visible && !open) return null`），菜单子树额外以 `presentedCatalog !== undefined` 门控，跌零期间不会让 `CatalogRows` 拿不到快照。关闭 effect 仅在权威目录 **与摘要一致地** 落定为空（`state === 'ready'`、零条目、零索引后代）时触发——仅 stale-empty 的目录保持打开，与既有的摘要兜底引导行为一致。
+已显示的目录由显示它的表面持有。`SubagentCatalogGroup` 在 held 状态下无视瞬态证据继续渲染（`if (!held) return null`；打开的菜单及其触发器已随[面板决定](../feature/2026-12-29-background-tasks-panel.md)成为后台任务表面的一个分组），树额外以 `presentedCatalog !== undefined` 门控，跌零期间不会让 `CatalogRows` 拿不到快照。关闭 effect 仅在权威目录 **与摘要一致地** 落定为空（`state === 'ready'`、零条目、零索引后代）时触发——仅 stale-empty 的目录保持显示，与既有的摘要兜底引导行为一致。
 
-关闭态触发按钮的可见性不变：无任何其他子代理证据的裸 loading 目录依旧不会在无子会话上闪现。
+首次显示之前的可见性不变：无任何其他子代理证据的裸 loading 目录依旧不会在无子会话上闪现。
 
 ## Consequences
 
-- 流式或重水合期间点击目录可靠：触发按钮保持挂载，打开的菜单在瞬态跌零的 store 提交间存活。
-- 子代理确实全部消失的菜单，在目录刷新落定为空且摘要一致时自动关闭；observed 目录的释放与之前完全一致。
-- 跌零隐藏菜单主体（触发按钮仍在）期间，键盘树项缺席；焦点本就在触发按钮上，它始终可交互。
+- 流式或重水合期间显示目录可靠：已显示的分组在瞬态跌零的 store 提交间存活，并保留已展开的分支。
+- 子代理确实全部消失的分组，在目录刷新落定为空且摘要一致时自动撤回；observed 目录的释放与之前完全一致。
+- 跌零隐藏树（标题仍在）期间，键盘树项缺席。
 - e2e 保留轮询式 `openSubagentCatalog` helper 作为对纯视觉抖动的纵深防御，但正确性不再依赖它。
 
 ## Alternatives considered
 
-- **一旦挂载永不隐藏（全迟滞）：** 否决——真正失去全部子代理的会话将永远留下一个计数为零的死按钮；一致性检查为删除给出了确定性的落定点。
+- **一旦挂载永不隐藏（全迟滞）：** 否决——真正失去全部子代理的会话将永远留下一个空的死分组；一致性检查为删除给出了确定性的落定点。
 - **修 store 使其永不发布丢子快照：** 更深且风险更高；对象层在冷恢复期间重建基线是合法行为，表现层健壮性不应要求 store 的事务性保证。
 - **仅测试侧重试（poll-click 已合入）：** 不充分——CI 运行显示 30 秒连续 detach，菜单本身每次提交都被强制关闭时，任何点击策略都无解。

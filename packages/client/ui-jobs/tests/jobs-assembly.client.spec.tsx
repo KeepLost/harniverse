@@ -27,6 +27,33 @@ const SID = SESSION
 
 afterEach(cleanup)
 
+/** The two registry faces a contributed group needs, as the test plugins reach them. */
+interface SlotFaces {
+  inject: (key: string, setup: () => () => void) => () => void
+  register: (options: object, component: unknown) => () => void
+}
+
+/**
+ * A group contributed the way ui-subagent and ui-scheduler contribute theirs:
+ * through `slots.inject`, ordered against the built-in 后台作业 group, and
+ * dressed in the chrome the slot hands every entry.
+ * @param name - list entry id.
+ * @param order - list position; the built-in group sits at 20.
+ * @param label - heading text.
+ * @returns a plugin registering the group.
+ */
+function contributedGroup(name: string, order: number, label: string) {
+  return {
+    inject: ['slots'],
+    apply(ctx: unknown) {
+      const slots = (ctx as { slots: SlotFaces }).slots
+      slots.inject('jobs.group', () => slots.register({ name: 'jobs.group', id: name, order }, (props: { groupClass: string; headingClass: string }) => (
+        <section className={props.groupClass} data-group={name}><h3 className={props.headingClass}>{label}</h3></section>
+      )))
+    },
+  }
+}
+
 /** What the frame decides about the jobs column; the layout fake flips it. */
 interface Occupancy {
   mode: 'closed' | 'column'
@@ -223,6 +250,71 @@ describe('background tasks through the real slot machinery', () => {
     await handle.dispose()
     expect(view.queryByRole('button', { name: '后台任务' })).toBeNull()
     expect(runtime.slots.entries('conversation.session.header.utilities')).toHaveLength(0)
+    await runtime.dispose()
+  })
+
+  it('groups the surface: contributed groups order around the built-in 后台作业 group under one chrome', async () => {
+    const { runtime, view } = await bench([job()])
+    // Registration order is not display order: the scheduler group registers first.
+    await runtime.mount(contributedGroup('schedules', 30, '定时任务') as never)
+    await runtime.mount(contributedGroup('subagents', 10, '子代理') as never)
+
+    fireEvent.click(view.getByRole('button', { name: '后台任务' }))
+    const popover = view.getByRole('dialog', { name: '后台任务' })
+    const headings = within(popover).getAllByRole('heading')
+    expect(headings.map(node => node.textContent)).toEqual(['子代理', '后台作业', '定时任务'])
+    // Every group wears the chrome the slot hands it, so contributed groups match the built-in one.
+    for (const heading of headings) {
+      expect(heading.className).toBe(headings[1]!.className)
+      expect(heading.parentElement!.className).toBe(headings[1]!.parentElement!.className)
+    }
+    // The job list stays flat under its heading: one list, one row, no further layering.
+    const jobsGroup = within(popover).getByRole('heading', { name: '后台作业' }).parentElement!
+    expect(within(jobsGroup).getAllByRole('list', { name: '后台任务列表' })).toHaveLength(1)
+    expect(within(jobsGroup).getAllByRole('listitem')).toHaveLength(1)
+
+    // The pinned panel shows the same grouped surface, and the factory leaves with the plugin.
+    fireEvent.click(within(popover).getByRole('button', { name: '固定面板' }))
+    const panel = view.getByRole('region', { name: '后台任务' })
+    expect(within(panel).getAllByRole('heading').map(node => node.textContent)).toEqual(['子代理', '后台作业', '定时任务'])
+    await runtime.dispose()
+    expect(runtime.slots.entries('jobs.group')).toHaveLength(0)
+  })
+
+  it('keeps the jobs group alone with its empty state when nothing else contributes', async () => {
+    const { runtime, view } = await bench([])
+    fireEvent.click(view.getByRole('button', { name: '后台任务' }))
+    const popover = view.getByRole('dialog', { name: '后台任务' })
+    expect(within(popover).getAllByRole('heading').map(node => node.textContent)).toEqual(['后台作业'])
+    expect(within(popover).getByText('还没有后台任务')).toBeDefined()
+    await runtime.dispose()
+  })
+
+  it('hands a group the dismiss verb of its surface: a dismiss closes the popover but never the pinned column', async () => {
+    const { runtime, view } = await bench([])
+    let dismissed = 0
+    await runtime.mount({
+      inject: ['slots'],
+      apply(ctx: unknown) {
+        const slots = (ctx as { slots: SlotFaces }).slots
+        slots.inject('jobs.group', () => slots.register({ name: 'jobs.group', id: 'navigating', order: 10 }, (props: { dismiss?: () => void }) => (
+          <button type="button" onClick={() => { dismissed += 1; props.dismiss?.() }}>navigate away</button>
+        )))
+      },
+    } as never)
+
+    fireEvent.click(view.getByRole('button', { name: '后台任务' }))
+    fireEvent.click(within(view.getByRole('dialog', { name: '后台任务' })).getByRole('button', { name: 'navigate away' }))
+    expect(dismissed).toBe(1)
+    expect(view.queryByRole('dialog', { name: '后台任务' })).toBeNull()
+
+    fireEvent.click(view.getByRole('button', { name: '后台任务' }))
+    fireEvent.click(within(view.getByRole('dialog', { name: '后台任务' })).getByRole('button', { name: '固定面板' }))
+    const panel = within(view.getByRole('region', { name: '后台任务' }))
+    fireEvent.click(panel.getByRole('button', { name: 'navigate away' }))
+    // The column is not a transient surface: its occurrence hands no dismiss verb.
+    expect(dismissed).toBe(2)
+    expect(view.getByRole('region', { name: '后台任务' })).toBeDefined()
     await runtime.dispose()
   })
 })

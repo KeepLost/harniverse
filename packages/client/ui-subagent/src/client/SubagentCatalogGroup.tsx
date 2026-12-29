@@ -6,14 +6,14 @@ import {
   type SessionSummary, type SubagentAddress, type SubagentCatalogSnapshot,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import {
-  IconChevronDownOutline14, IconChevronRightOutline14, IconRefreshOutline14, StateDot,
+  IconChevronRightOutline14, IconRefreshOutline14, StateDot,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsRuntime, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import { NS } from './locales.ts'
-import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type {} from '@deepseek-ai/dsh-client-ui-jobs/client'
 import type {} from '@deepseek-ai/dsh-subagent/client'
 import type {} from '@deepseek-ai/dsh-token-meter/client'
-import css from './SubagentCatalogAction.module.css'
+import css from './SubagentCatalogGroup.module.css'
 
 type CatalogEntry = SubagentCatalogSnapshot['entries'][number]
 type Catalogs = SessionListState['subagentsByParent']
@@ -25,9 +25,9 @@ export interface SubagentCatalogInjected {
   setCatalogOpen: (parentSessionId: SessionId, open: boolean) => void
 }
 
-/** Full props for the session-header catalog action. */
-export type SubagentCatalogActionProps =
-  PropsRuntime<'conversation.session.header.actions'> & SubagentCatalogInjected & PropsLocale<typeof NS>
+/** Full props for the background-task surface's subagent group. */
+export type SubagentCatalogGroupProps =
+  PropsRuntime<'jobs.group'> & SubagentCatalogInjected & PropsLocale<typeof NS>
 
 interface CatalogRowsProps {
   parentSessionId: SessionId
@@ -40,7 +40,8 @@ interface CatalogRowsProps {
   openChild: (address: SubagentAddress) => void
   refresh: (parentSessionId: SessionId) => void
   toggleBranch: (childSessionId: SessionId) => void
-  closeCatalog: () => void
+  /** Close the surface showing the group, when that surface is transient. */
+  dismiss: (() => void) | undefined
 }
 
 function diagnosticReason(
@@ -211,7 +212,7 @@ function CatalogLoadingRows({
 /** Render one catalog level and recurse only through explicitly expanded rows. */
 function CatalogRows({
   parentSessionId, catalog, catalogs, summaries, expanded, level, now,
-  openChild, refresh, toggleBranch, closeCatalog, t,
+  openChild, refresh, toggleBranch, dismiss, t,
 }: CatalogRowsProps & { t: TranslateNS<typeof NS> }) {
   const emptyLoading = catalog.state === 'loading' && catalog.entries.length === 0
   const reserveDisclosure = catalog.entries.some(
@@ -297,7 +298,7 @@ function CatalogRows({
 
         const open = (): void => {
           openChild({ parentSessionId, childSessionId: entry.id, mode: entry.mode })
-          closeCatalog()
+          dismiss?.()
         }
         const handleKey = (event: KeyboardEvent<HTMLDivElement>): void => {
           if (event.key === 'Enter' || event.key === ' ') {
@@ -392,7 +393,7 @@ function CatalogRows({
                       openChild={openChild}
                       refresh={refresh}
                       toggleBranch={toggleBranch}
-                      closeCatalog={closeCatalog}
+                      dismiss={dismiss}
                       t={t}
                     />
                   )}
@@ -406,21 +407,23 @@ function CatalogRows({
 }
 
 /**
- * Render the current session's direct catalog and lazily expanded descendants.
- * @param props - session standard props plus catalog navigation actions.
- * @returns The action while the catalog is pending or summaries establish descendants.
+ * Render the current session's direct catalog and lazily expanded
+ * descendants as the subagent group of the background-task surface.
+ * @param props - session standard props, the group chrome, the surface's
+ * dismiss verb, and catalog navigation actions.
+ * @returns nothing without evidence of children (or while a shown group
+ * waits for an authoritative empty); otherwise the heading over the tree.
  */
-export function SubagentCatalogAction({
-  sessionId, useSessions, openChild, refresh, setCatalogOpen, t,
-}: SubagentCatalogActionProps) {
+export function SubagentCatalogGroup({
+  sessionId, useSessions, groupClass, headingClass, dismiss, openChild, refresh, setCatalogOpen, t,
+}: SubagentCatalogGroupProps) {
   const catalogs = useSessions(state => state.subagentsByParent)
   const summaries = useSessions(state => state.byId)
   const catalog = catalogs[sessionId]
-  const [open, setOpen] = useState(false)
+  const [held, setHeld] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   const [expanded, setExpanded] = useState<ReadonlySet<SessionId>>(() => new Set())
-  const rootRef = useRef<HTMLDivElement>(null)
-  const triggerRef = useRef<HTMLButtonElement>(null)
+  const treeRef = useRef<HTMLDivElement>(null)
   const observedCatalogs = useRef(new Set<SessionId>())
   const setCatalogOpenRef = useRef(setCatalogOpen)
   setCatalogOpenRef.current = setCatalogOpen
@@ -432,8 +435,6 @@ export function SubagentCatalogAction({
   // The catalog can arrive before the session-list baseline; never undercount
   // the already-visible direct rows during that short bootstrap window.
   const descendantCount = Math.max(healthy.length, descendants.count)
-  const totalCountKey = descendantCount === 1 ? 'count.total.one' : 'count.total.other'
-  const runningCountKey = descendants.runningCount === 1 ? 'count.running.one' : 'count.running.other'
   // Session summaries can announce membership before the descriptor-backed catalog catches up.
   // Keep that entry point visible through disabled loading rows; only catalog rows are navigable.
   const summaryBackedLoading = descendants.count > 0
@@ -453,22 +454,12 @@ export function SubagentCatalogAction({
     setCatalogOpen(parentSessionId, next)
   }
 
-  const closeAllCatalogs = (): void => {
+  const releaseAllCatalogs = (): void => {
     for (const parentSessionId of observedCatalogs.current) {
       setCatalogOpen(parentSessionId, false)
     }
     observedCatalogs.current.clear()
     setExpanded(new Set())
-  }
-
-  const changeOpen = (next: boolean, restoreFocus = false): void => {
-    setOpen(next)
-    if (next) {
-      setNow(Date.now())
-      observeCatalog(sessionId, true)
-    }
-    else closeAllCatalogs()
-    if (restoreFocus) queueMicrotask(() => { triggerRef.current?.focus() })
   }
 
   const closeBranch = (root: SessionId): void => {
@@ -496,21 +487,10 @@ export function SubagentCatalogAction({
   }
 
   useEffect(() => {
-    if (!open) return
-    const closeOutside = (event: PointerEvent): void => {
-      if (event.target instanceof Node && !rootRef.current?.contains(event.target)) {
-        changeOpen(false)
-      }
-    }
-    document.addEventListener('pointerdown', closeOutside)
-    return () => { document.removeEventListener('pointerdown', closeOutside) }
-  }, [open])
-
-  useEffect(() => {
-    if (!open || descendants.runningCount === 0) return
+    if (descendants.runningCount === 0) return
     const timer = setInterval(() => { setNow(Date.now()) }, 1_000)
     return () => { clearInterval(timer) }
-  }, [open, descendants.runningCount])
+  }, [descendants.runningCount])
 
   useEffect(() => () => {
     for (const parentSessionId of observedCatalogs.current) {
@@ -522,39 +502,52 @@ export function SubagentCatalogAction({
   // Visibility needs evidence of children (entries, summary-known descendants,
   // or a failed load worth retrying). A bare loading catalog is not evidence:
   // selecting any session schedules a refresh whose loading snapshot would
-  // otherwise flash the action in and out on childless sessions.
+  // otherwise flash the group in and out on childless sessions.
   const visible = presentedCatalog !== undefined
     && (presentedCatalog.state === 'error'
       || presentedCatalog.entries.length > 0
       || descendantCount > 0)
-  // An open catalog is user-held: while summaries or catalogs rehydrate, the
-  // evidence above can dip to zero for a store commit and back, and a
-  // transient dip must not yank the menu or its trigger out from under the
-  // pointer. Only the catalog settling empty with the summaries concurring —
-  // so a stale-empty snapshot alone does not count — closes the menu.
+  // A shown group is held by the surface: while summaries or catalogs
+  // rehydrate, the evidence above can dip to zero for a store commit and
+  // back, and a transient dip must not unmount the tree under the pointer.
+  // Only the catalog settling empty with the summaries concurring — so a
+  // stale-empty snapshot alone does not count — withdraws the group.
   const settledEmpty = catalog !== undefined && catalog.state === 'ready'
     && catalog.entries.length === 0 && descendantCount === 0
   useEffect(() => {
-    if (!settledEmpty || !open) return
-    setOpen(false)
-    closeAllCatalogs()
-  }, [settledEmpty, open])
+    if (held) {
+      if (settledEmpty) {
+        setHeld(false)
+        releaseAllCatalogs()
+      }
+    } else if (visible) {
+      setHeld(true)
+    }
+  }, [held, settledEmpty, visible])
 
-  if (!visible && !open) return null
+  // A shown group consumes the root catalog live: report it so membership
+  // frames refresh the tree being read, and refresh it once on show.
+  useEffect(() => {
+    if (!held) return
+    observeCatalog(sessionId, true)
+    return () => {
+      observedCatalogs.current.delete(sessionId)
+      setCatalogOpenRef.current(sessionId, false)
+    }
+  }, [held, sessionId])
+
+  if (!held) return null
 
   const focusAt = (index: number): void => {
-    const items = treeItems(rootRef.current)
+    const items = treeItems(treeRef.current)
     if (items.length === 0) return
     items[(index + items.length) % items.length]?.focus()
   }
 
   const navigate = (event: KeyboardEvent<HTMLDivElement>): void => {
-    const items = treeItems(rootRef.current)
+    const items = treeItems(treeRef.current)
     const index = items.indexOf(document.activeElement as HTMLElement)
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      changeOpen(false, true)
-    } else if (event.key === 'Home') {
+    if (event.key === 'Home') {
       event.preventDefault()
       focusAt(0)
     } else if (event.key === 'End') {
@@ -570,33 +563,10 @@ export function SubagentCatalogAction({
   }
 
   return (
-    <div className={css.root} ref={rootRef} onKeyDown={navigate}>
-      <button
-        ref={triggerRef}
-        type="button"
-        className={css.trigger}
-        aria-haspopup="tree"
-        aria-expanded={open}
-        aria-label={t(
-          descendants.runningCount > 0 ? runningCountKey : totalCountKey,
-          { count: descendants.runningCount > 0 ? descendants.runningCount : descendantCount },
-        )}
-        onClick={() => { changeOpen(!open) }}
-        onKeyDown={(event) => {
-          if (event.key !== 'ArrowDown') return
-          event.preventDefault()
-          if (!open) changeOpen(true)
-          queueMicrotask(() => { focusAt(0) })
-        }}
-      >
-        <span className={css.activitySlot}>
-          {descendants.runningCount > 0 && <StateDot state="ongoing" />}
-        </span>
-        <span className={css.count}>{t(totalCountKey, { count: descendantCount })}</span>
-        <IconChevronDownOutline14 className={open ? css.triggerOpen : undefined} />
-      </button>
-      {open && presentedCatalog !== undefined && (
-        <div className={css.menu} role="tree" aria-label={t('tree.aria')}>
+    <section className={groupClass} data-group="subagents">
+      <h3 className={headingClass}>{t('group.subagents')}</h3>
+      {presentedCatalog !== undefined && (
+        <div ref={treeRef} className={css.tree} role="tree" aria-label={t('tree.aria')} onKeyDown={navigate}>
           <CatalogRows
             parentSessionId={sessionId}
             catalog={presentedCatalog}
@@ -608,11 +578,11 @@ export function SubagentCatalogAction({
             openChild={openChild}
             refresh={refresh}
             toggleBranch={toggleBranch}
-            closeCatalog={() => { changeOpen(false) }}
+            dismiss={dismiss}
             t={t}
           />
         </div>
       )}
-    </div>
+    </section>
   )
 }

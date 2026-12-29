@@ -3,8 +3,11 @@
 // the real session header, then a genuine `run_in_background` bash call
 // registers with `ctx.jobs`; the assertion chain is the whole delivery path:
 // registry change feed → api-proxy `session/jobs` frame → the client's
-// `jobsBySession` mirror → the header entry, the popover list, the pinned
-// panel, and the running ring.
+// `jobsBySession` mirror → the header entry, the popover's 后台作业 group, the
+// pinned panel, and the running ring. The sibling scenarios cover the other
+// two groups: `schedule-list-live` the 定时任务 group, `subagent-conversation`
+// the 子代理 group, both reachable only through this entry now that the
+// session header carries no catalog or schedule trigger.
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
@@ -70,12 +73,16 @@ describe.skipIf(MODE === 'record')('web e2e: background job list', () => {
     await entry.waitFor({ timeout: 15_000 })
     expect(await page.locator('[data-ring]').count()).toBe(0)
 
-    // With no task the popover still opens: title, pin control, empty list.
+    // With no task the popover still opens: title, pin control, and the body
+    // grouped — here the jobs group alone over the empty list. The session
+    // header itself carries no subagent or schedule entry to open instead.
     await entry.click()
     const popover = page.getByRole('dialog', { name: 'Background jobs' })
     await popover.waitFor({ timeout: 10_000 })
     await expect.poll(() => popover.textContent()).toContain('No background jobs yet')
     expect(await popover.getByRole('button', { name: 'Pin panel' }).count()).toBe(1)
+    expect(await popover.getByRole('heading').allTextContents()).toEqual(['Jobs'])
+    expect(await page.locator('[class*="headerActions"] button').count()).toBe(0)
     await page.keyboard.press('Escape')
     await popover.waitFor({ state: 'detached', timeout: 10_000 })
 
@@ -95,9 +102,12 @@ describe.skipIf(MODE === 'record')('web e2e: background job list', () => {
     await page.locator('[data-ring]').waitFor({ timeout: 15_000 })
     await entry.click()
     await popover.waitFor({ timeout: 10_000 })
-    const row = popover.getByRole('list', { name: 'Background job list' }).getByRole('listitem').first()
+    // The task lists flat under the jobs group's heading: one list, no layering.
+    const jobsGroup = popover.getByRole('heading', { name: 'Jobs' }).locator('..')
+    const row = jobsGroup.getByRole('list', { name: 'Background job list' }).getByRole('listitem').first()
     await row.waitFor({ timeout: 10_000 })
     await expect.poll(() => row.textContent()).toContain(COMMAND)
+    expect(await jobsGroup.getByRole('list').count()).toBe(1)
 
     await compareGoldenWhenSettled(
       RUNNING_EXPECTED,
@@ -137,6 +147,8 @@ describe.skipIf(MODE === 'record')('web e2e: background job list', () => {
     await popover.waitFor({ state: 'detached', timeout: 10_000 })
     const column = page.locator('[class*="jobsCol"]')
     await expect.poll(() => column.textContent()).toContain(COMMAND)
+    // The column shows the same grouped surface as the popover.
+    await expect.poll(() => column.getByRole('heading').allTextContents()).toEqual(['Jobs'])
     await expect.poll(() => entry.getAttribute('aria-pressed')).toBe('true')
     // The settled task stays listed in the column, with its pin control pressed.
     await column.getByRole('button', { name: 'Unpin panel' }).click()

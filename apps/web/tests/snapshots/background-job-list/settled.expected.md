@@ -2,6 +2,7 @@
   - text: Background jobs
   - button "Pin panel":
     - img
+  - heading "Jobs" [level=3]
   - list "Background job list":
     - listitem:
       - button "sleep 45 Stopped {{duration}}"
