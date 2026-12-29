@@ -11,7 +11,7 @@ Status: implemented
 ## Decision
 
 - **缝保留凭据。** [`dsh-subprocess`](../../../../packages/subprocess/subprocess/README.md) 的 `scrubbedParentEnv()` 是 `process.env` 去掉受管的 `DSH_*` 名称与代理名称；`SENSITIVE_ENV_PATTERN` 已删除。默认基底上的每个子进程——MCP stdio 服务器、LSP 服务器、子代理后端、浏览器、ACP agent——都像交互式 shell 那样继承用户的凭据。`ambientEnv: 'full'` 与 `dshEnvTombstones()` 不变。
-- **程序运行时继承环境基底。** [`dsh-ptc-runtime-node`](../../../../packages/ptc-runtime/ptc-runtime-node/README.md) 在缝的默认基底上启动 worker，worker 不再清空 `process.env`；模型代码运行前只去掉 Electron 的 node 选择变量。[`dsh-ptc-runtime-python`](../../../../packages/ptc-runtime/ptc-runtime-python/README.md) 传递同一基底而不是只传 `PATH`，其 bootstrap 不再清空 `os.environ`。执行说明如实写明 `process.env` 的内容。
+- **程序运行时继承环境基底。** [`dsh-ptc-runtime-node`](../../../../packages/ptc-runtime/ptc-runtime-node/README.md) 在缝的默认基底上启动 worker，worker 不再清空 `process.env`；模型代码运行前只去掉 Electron 的 node 选择变量。同样继承该基底的 Python 提供方已由 [PTC 仅支持 TypeScript](../simplification/2026-12-29-typescript-only-ptc.md) 移除。执行说明如实写明 `process.env` 的内容。
 - **workflow 的 worker 继承环境基底**，不含 `DSH_*` 名称，也不含环境里的 `TSX_TSCONFIG_PATH`。
 - **桌面端 Host 保留凭据**，在受管 profile 启动前仍丢弃 Node、Electron 与 `DSH_*` 的执行覆盖项。
 - **显示掩码不变。** [`dsh-client-ui-secret-mask`](../../../../packages/client/ui-secret-mask/README.md) 在会话页的用户气泡与 Tool 文本里掩码凭据。会话日志、模型的输入、API 传输与工具执行从未被掩码，保持原样。

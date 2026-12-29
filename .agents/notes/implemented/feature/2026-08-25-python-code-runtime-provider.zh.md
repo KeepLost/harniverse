@@ -4,6 +4,8 @@ Status: implemented
 
 [English](2026-08-25-python-code-runtime-provider.md) | 中文
 
+> 本注记记录的提供方已移除；PTC 仅支持 TypeScript（见 [PTC 仅支持 TypeScript](../simplification/2026-12-29-typescript-only-ptc.md)）。本注记保留为该设计及其备选方案的记录。
+
 ## Problem
 
 code-runtime Service Definition 与 Code Mode Consumer 已经描述 Python，但唯一可执行的 Service Provider 仍在 worker 线程里运行剥离类型后的 TypeScript。官方 Python 包中的 fd 3 声明并不执行程序。可用的 Python 后端必须拥有子进程、bootstrap、绑定桥接、输出 ledger、资源限制、取消与 teardown，同时保留相同的 error-as-result 和可移植绑定约定。

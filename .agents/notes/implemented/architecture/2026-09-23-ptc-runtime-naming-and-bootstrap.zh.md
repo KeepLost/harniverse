@@ -12,7 +12,7 @@ Node 提供方启动不继承宿主环境的新子进程。在 Electron 中，`p
 
 ## Decision
 
-PTC 统一命名产品呈现方式和能力家族。[`ptc-runtime`](../../../../packages/ptc-runtime/ptc-runtime/README.md) 在 `ctx.ptcRuntime` 定义 `PtcRuntime`；[`ptc-runtime-node`](../../../../packages/ptc-runtime/ptc-runtime-node/README.md) 和 [`ptc-runtime-python`](../../../../packages/ptc-runtime/ptc-runtime-python/README.md) 提供服务。工具注册表仍是 Consumer。`code` 等持久化预设标识、`run_code` 工具和分派事件名称保留原有身份。当前源码、配置、包元数据和生成目录统一使用新名称，不提供别名。
+PTC 统一命名产品呈现方式和能力家族。[`ptc-runtime`](../../../../packages/ptc-runtime/ptc-runtime/README.md) 在 `ctx.ptcRuntime` 定义 `PtcRuntime`；[`ptc-runtime-node`](../../../../packages/ptc-runtime/ptc-runtime-node/README.md) 提供服务；Python 提供方已由 [PTC 仅支持 TypeScript](../simplification/2026-12-29-typescript-only-ptc.md) 移除。工具注册表仍是 Consumer。`code` 等持久化预设标识、`run_code` 工具和分派事件名称保留原有身份。当前源码、配置、包元数据和生成目录统一使用新名称，不提供别名。
 
 Node 提供方仅在启动 Electron 宿主自己的可执行文件时设置 `ELECTRON_RUN_AS_NODE=1`。独立配置的 Node 可执行文件不接收 Electron 开关。源码及构建入口通过 argv 接收堆上限。打包可执行文件的自调用保留路由标记和 `NODE_OPTIONS` 堆上限；显式配置的 Node／引导入口组合使用已安装入口，绕过打包路由。子进程入口在执行模型代码前删除这三个仅供引导使用的变量。
 

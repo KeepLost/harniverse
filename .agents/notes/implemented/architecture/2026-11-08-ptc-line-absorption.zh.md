@@ -12,7 +12,7 @@ Wave-6 的两项 PTC 升级——带可选保留的 Script 求值、保留态运
 
 按钉定版本 `fcc0ad4621` 吸纳官方 PTC 线：
 
-- **Seam**（`dsh-ptc-runtime`）：官方 Service Definition——`PtcRunRequest`/`PtcRunSpec` 与提供方自有的 `resolve` 步骤、`programFormat`（`function-body`/`repl`/`script`）、`retainsState`、`release(owner)`，以及 `sandbox`/`timeout` 提供方描述符。Python 提供方适配新 seam，固定以进程根为 cwd、以配置的 wall 预算为准。
+- **Seam**（`dsh-ptc-runtime`）：官方 Service Definition——`PtcRunRequest`/`PtcRunSpec` 与提供方自有的 `resolve` 步骤、`programFormat`（`function-body`/`repl`/`script`）、`retainsState`、`release(owner)`，以及 `sandbox`/`timeout` 提供方描述符。本线曾适配的 Python 提供方已移除，见 [PTC 仅支持 TypeScript](../simplification/2026-12-29-typescript-only-ptc.md)。
 - **Node 提供方**（`dsh-ptc-runtime-node`）：官方实现——per-call 异步函数体跑在全新进程；可选 `persistent-in-memory` REPL；`vm-script` 配 `scriptPersistence`（每个保留 owner 一个独立 realm，顶层 await 经 Node v26.6.0 REPL 变换（基于 Acorn）降级）。保留态中断遵循官方决策：吊销执行权、请求协作停止、以 `stopGraceMs` 约束确认时限、超时回落到托管进程组终止；确认只吊销托管执行权，不取消全部 Node 活动。
 - **基座**：`SandboxExecutionPolicy.additionalWritableRoots` 与共享的 `workspaceWritableRoots` 推导及各 runner 的执行（Windows ACL 拒绝额外根）、`FileSystem.processPathFromHostPath`、`dsh-subprocess/control` 的 fd-7 通道与 seam 上的 `stdio.control`，以及原先重复放在 bash/pwsh sandbox 助手里的共享 runner 失败诊断。
 - **消费者**（`dsh-tools`）：`run_code` 先 resolve 出 spec 再运行；提供方保留状态时以调用方 agent 为 `stateOwner`，并按 agent-提供方对注册一次 release 效果（解包 Cordis 服务原始对象）；schema 文案与 SDK 节按运行时的 `programFormat` 推导。TypeScript function-body 文案保持字节不变；script 与 REPL 形态各有自己的文案。

@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-15-unredacted-child-environments.md
-2026-12-15-unredacted-child-environments.md: 378b488994b324b6374b40baacd3fa4902a8c5c2
-2026-12-15-unredacted-child-environments.zh.md: 089dd53c79f7c2113cff16d0682050d562cf2f1a
+2026-12-15-unredacted-child-environments.md: cf11e38c84e63189610870af8914cd0773a406bc
+2026-12-15-unredacted-child-environments.zh.md: 95a8336cb7b8027b4e8fcb32400d80395406d754
