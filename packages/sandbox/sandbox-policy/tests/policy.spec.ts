@@ -222,10 +222,10 @@ describe('SandboxPolicyService', () => {
     try {
       const active = session('sess-mobile', home)
       const rootOf = (): string => ctx.sandboxPolicy.resolve({ session: active }).workspaceRoot
-      expect(rootOf()).toBe(resolve(realpathSync(home)))
+      expect(rootOf()).toBe(resolve(realpathSync.native(home)))
       // A logged change moves the root; the header keeps the original project.
       ctx.emit('session/event', active, active.append('working-directory/change', { cwd: moved }))
-      expect(rootOf()).toBe(resolve(realpathSync(moved)))
+      expect(rootOf()).toBe(resolve(realpathSync.native(moved)))
       expect(active.header.cwd).toBe(home)
       // A cwd-less session still falls to the configured root, never to the
       // working-directory service's own deployment default.

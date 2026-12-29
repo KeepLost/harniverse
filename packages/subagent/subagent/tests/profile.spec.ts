@@ -90,7 +90,7 @@ describe('Child Profile resolution', () => {
       .toBeUndefined()
     expect(resolveChildProfile(
       spec({ workspaceCwd: '/tmp/elsewhere', sandboxMode: 'read-only' }), grant, 1, admission('read-only'),
-    ).workspaceCwd).toBe('/tmp/elsewhere')
+    ).workspaceCwd).toBe(resolve('/tmp/elsewhere'))
     expect(() => resolveChildProfile(spec({ sandboxMode: 'workspace-write' }), grant, 1, admission('read-only')))
       .toThrow('a read-only parent may only delegate read-only children')
     expect(() => resolveChildProfile(spec({ sandboxMode: 'danger-full-access' }), grant, 1, admission('read-only')))
@@ -102,7 +102,7 @@ describe('Child Profile resolution', () => {
     expect(writer.workspaceCwd).toBe(resolve('/repo/sibling'))
     expect(resolveChildProfile(
       spec({ workspaceCwd: '/tmp/elsewhere', sandboxMode: 'read-only' }), grant, 1, admission('workspace-write'),
-    ).workspaceCwd).toBe('/tmp/elsewhere')
+    ).workspaceCwd).toBe(resolve('/tmp/elsewhere'))
     expect(() => resolveChildProfile(spec({ workspaceCwd: '/tmp' }), grant, 1, admission('workspace-write')))
       .toThrow('a workspace-write child must work inside the parent workspace')
     expect(() => resolveChildProfile(spec({ sandboxMode: 'danger-full-access' }), grant, 1, admission('workspace-write')))
@@ -110,11 +110,11 @@ describe('Child Profile resolution', () => {
 
     // A danger-full-access parent: every mode, every directory.
     expect(resolveChildProfile(
-      spec({ sandboxMode: 'danger-full-access', workspaceCwd: '/tmp/anywhere' }), grant, 1, admission('danger-full-access'),
-    )).toMatchObject({ sandboxMode: 'danger-full-access', workspaceCwd: '/tmp/anywhere' })
+      spec({ sandboxMode: 'danger-full-access', workspaceCwd: resolve('/tmp/anywhere') }), grant, 1, admission('danger-full-access'),
+    )).toMatchObject({ sandboxMode: 'danger-full-access', workspaceCwd: resolve('/tmp/anywhere') })
     // Without a composed policy nothing is admitted, and an omitted mode stays absent.
-    expect(resolveChildProfile(spec({ sandboxMode: 'danger-full-access', workspaceCwd: '/tmp/anywhere' }), grant, 1))
-      .toMatchObject({ sandboxMode: 'danger-full-access', workspaceCwd: '/tmp/anywhere' })
+    expect(resolveChildProfile(spec({ sandboxMode: 'danger-full-access', workspaceCwd: resolve('/tmp/anywhere') }), grant, 1))
+      .toMatchObject({ sandboxMode: 'danger-full-access', workspaceCwd: resolve('/tmp/anywhere') })
     expect('sandboxMode' in resolveChildProfile(spec(), grant, 1)).toBe(false)
   })
 
@@ -519,7 +519,7 @@ describe('delegation parameters over a Child Profile', () => {
     expect(adhoc).toMatchObject({ profileId: 'adhoc', harnessId: 'native', modelRouteId: 'fast' })
     expect(resolveChildProfile(adhoc, grant, 1, admission)).toMatchObject({
       profileId: 'adhoc', tools: ['read', 'write'], skills: ['review'], mcpServerIds: ['docs'],
-      sandboxMode: 'read-only', workspaceCwd: '/tmp/elsewhere', maxDepth: 4, maxTokens: 10_000,
+      sandboxMode: 'read-only', workspaceCwd: resolve('/tmp/elsewhere'), maxDepth: 4, maxTokens: 10_000,
     })
     expect(() => childDelegationSpec(undefined, { ...grant, modelRouteIds: [] }, {})).toThrow('requires the parent grant to name a harness and a model route')
   })
