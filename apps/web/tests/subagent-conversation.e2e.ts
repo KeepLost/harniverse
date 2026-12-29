@@ -259,16 +259,17 @@ describe('web e2e: persisted subagent conversation and human continuation', () =
     const warningStart = tripwire.warnings.length
     await page.reload({ waitUntil: 'load' })
     await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
-    const catalogTree = page.getByRole('tree', { name: 'Subagent sessions' })
+    // The tree sits in the background-task popover, which the reload closed.
+    const catalogTree = await showSubagentGroup(page)
     await catalogTree.getByRole('treeitem').nth(1).waitFor({ timeout: 15_000 })
-    // The tree sits in the background-task popover: the heading group precedes
-    // the built-in jobs group, and the header beside the title carries no catalog entry.
+    // The heading group precedes the built-in jobs group, and the header
+    // beside the title carries no catalog entry.
     const popover = page.getByRole('dialog', { name: 'Background jobs', exact: true })
     expect(await popover.getByRole('heading').evaluateAll(nodes => Promise.resolve(nodes.map(node => node.textContent))))
       .toEqual(['Subagents', 'Jobs'])
-    expect(await page.locator('[class*="headerActions"] button').count()).toBe(0)
-    await catalogTree.press('Escape')
-    await expect.poll(() => backgroundTasksEntry(page).getAttribute('aria-expanded')).toBe('false')
+    expect(await page.locator('[class*="headerActions"] button', { hasText: /subagent|schedule/i }).count()).toBe(0)
+    await page.keyboard.press('Escape')
+    await popover.waitFor({ state: 'detached', timeout: 10_000 })
     acknowledgeReloadConnectionLoss(tripwire, warningStart)
   }, 120_000)
 
@@ -401,6 +402,9 @@ describe('web e2e: persisted subagent conversation and human continuation', () =
 
   it('matches the settled addressed-conversation aria golden and stays clean', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-subagent-aria'))
+    // The pointer rests where the catalog row was clicked; under it now lies
+    // the transcript's Copy button, whose hover tooltip is not part of the golden.
+    await page.mouse.move(0, 0)
     await compareGoldenWhenSettled(
       AVAILABLE_CHILD_EXPECTED,
       () => captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd),
@@ -433,6 +437,7 @@ describe('web e2e: persisted subagent conversation and human continuation', () =
       MODE,
     )
     await nestedRow.click()
+    await page.mouse.move(0, 0)
     await page.getByText('The parent session is offline; reopen it to continue sending messages.').waitFor()
     // The offline banner renders from the descriptor alone, so it says nothing
     // about the transcript below it. The golden pins that transcript, and
