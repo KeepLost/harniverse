@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
@@ -531,7 +531,8 @@ describe('delegation parameters over a Child Profile', () => {
       const liveAdmission: SandboxExecutionPolicy = { ...admission, workspaceRoot: root }
       mkdirSync(join(root, 'sub'))
       const inside = resolveChildDelegation(live, undefined, { workspaceCwd: 'sub' }, liveAdmission)
-      expect(inside.workspaceCwd).toBe(realpathSync(join(root, 'sub')))
+      // Lexical resolution: the grant directory is taken as spelled, not realpath'd.
+      expect(inside.workspaceCwd).toBe(join(root, 'sub'))
       expect(() => resolveChildDelegation(live, undefined, { workspaceCwd: 'missing' }, liveAdmission))
         .toThrow('is not an accessible directory')
       expect(() => resolveChildDelegation(live, undefined, { workspaceCwd: '/tmp', sandboxMode: 'workspace-write' }, liveAdmission))
