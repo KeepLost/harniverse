@@ -1,0 +1,99 @@
+{
+  "dialogs": [
+    {
+      "type": "info",
+      "title": "管理 dsh 命令",
+      "message": "将 dsh 命令添加到终端。",
+      "detail": "命令路径：/usr/local/bin/dsh\n\n自带的 dsh 版本：1.0.0-rc.4",
+      "buttons": [
+        "安装",
+        "取消"
+      ],
+      "defaultId": 0,
+      "cancelId": 1,
+      "noLink": true
+    },
+    {
+      "type": "info",
+      "title": "管理 dsh 命令",
+      "message": "dsh 命令已安装。",
+      "detail": "命令路径：/usr/local/bin/dsh\n\n自带的 dsh 版本：1.0.0-rc.4\n\n终端中当前的 dsh 命令：/usr/local/bin/dsh\n\n运行的 Harniverse 位于：/Applications/Harniverse.app/Contents/MacOS/Harniverse",
+      "buttons": [
+        "关闭",
+        "修复",
+        "移除"
+      ],
+      "defaultId": 0,
+      "cancelId": 0,
+      "noLink": true
+    },
+    {
+      "type": "info",
+      "title": "管理 dsh 命令",
+      "message": "dsh 命令指向的 Harniverse 位置已不存在。",
+      "detail": "命令路径：/usr/local/bin/dsh\n\n自带的 dsh 版本：1.0.0-rc.4\n\n运行的 Harniverse 位于：/Applications/Harniverse.app/Contents/MacOS/Harniverse",
+      "buttons": [
+        "关闭",
+        "修复",
+        "移除"
+      ],
+      "defaultId": 0,
+      "cancelId": 0,
+      "noLink": true
+    },
+    {
+      "type": "info",
+      "title": "管理 dsh 命令",
+      "message": "dsh 命令运行的是另一个位置的 Harniverse。",
+      "detail": "命令路径：/usr/local/bin/dsh\n\n自带的 dsh 版本：1.0.0-rc.4\n\n终端中当前的 dsh 命令：/usr/local/bin/dsh\n\n运行的 Harniverse 位于：/Applications/Harniverse.app/Contents/MacOS/Harniverse.old",
+      "buttons": [
+        "关闭",
+        "修复",
+        "移除"
+      ],
+      "defaultId": 0,
+      "cancelId": 0,
+      "noLink": true
+    },
+    {
+      "type": "warning",
+      "title": "管理 dsh 命令",
+      "message": "dsh 命令已安装。",
+      "detail": "命令路径：/usr/local/bin/dsh\n\n自带的 dsh 版本：1.0.0-rc.4\n\n终端中当前的 dsh 命令：/opt/homebrew/bin/dsh\n\n运行的 Harniverse 位于：/Applications/Harniverse.app/Contents/MacOS/Harniverse\n\n另一个 dsh 的优先级更高。请调整 PATH，或使用上方完整路径运行该命令。",
+      "buttons": [
+        "关闭",
+        "修复",
+        "移除"
+      ],
+      "defaultId": 0,
+      "cancelId": 0,
+      "noLink": true
+    },
+    {
+      "type": "info",
+      "title": "管理 dsh 命令",
+      "message": "将 dsh 命令添加到终端。",
+      "detail": "命令路径：/usr/local/bin/dsh\n\n自带的 dsh 版本：1.0.0-rc.4\n\n无法确认终端解析到的命令。别名或另一个 dsh 安装可能具有更高优先级。",
+      "buttons": [
+        "安装",
+        "取消"
+      ],
+      "defaultId": 0,
+      "cancelId": 1,
+      "noLink": true
+    },
+    {
+      "type": "info",
+      "title": "管理 dsh 命令",
+      "message": "将 dsh 命令添加到终端。",
+      "detail": "命令路径：/usr/local/bin/dsh\n\n自带的 dsh 版本：1.0.0-rc.4\n\n此路径上已有其他命令。安装会保留它，移除此注册时恢复。\n\n终端中当前的 dsh 命令：/usr/local/bin/dsh",
+      "buttons": [
+        "安装",
+        "取消"
+      ],
+      "defaultId": 0,
+      "cancelId": 1,
+      "noLink": true
+    }
+  ]
+}

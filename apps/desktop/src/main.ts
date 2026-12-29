@@ -4,7 +4,9 @@ import { pathToFileURL } from 'node:url'
 import { createHash, randomUUID } from 'node:crypto'
 import { desktopIconBitmap } from './branding.ts'
 import { createDesktopUpdates } from './update-native.ts'
+import { createDesktopCommandManager } from './command-native.ts'
 import type { DesktopUpdates } from './update.ts'
+import type { DesktopCommandManager } from './command-management.ts'
 import {
   assertShellSender, DESKTOP_IPC, parseConnectionProfile, quitWarning, validateHostUrl,
   type AuthWebReply, type ConnectionProfile, type DirectorySelection, type RendererAuthority, type ShellActivity, type ShellState,
@@ -43,6 +45,8 @@ export interface DesktopShellOptions {
   rendererPath: string
   preloadPath: string
   updates?: Pick<DesktopUpdates, 'install' | 'recover'>
+  /** Native menu dialog for the terminal `dsh` command; defaults to the installed application's registration. */
+  commands?: Pick<DesktopCommandManager, 'show'>
 }
 
 interface Connection {
@@ -106,6 +110,7 @@ export class DesktopShell {
   private picking = false
   private updating = false
   private updates: Pick<DesktopUpdates, 'install' | 'recover'> | undefined
+  private readonly commands: Pick<DesktopCommandManager, 'show'>
   private partition = 'persist:harniverse-owned'
   private readonly securedSessions = new WeakSet<Electron.Session>()
   /** Error-level console output of the primary window, attached to crash reports. */
@@ -117,6 +122,12 @@ export class DesktopShell {
   private readonly fatal: DesktopFatalRecovery
 
   constructor(private readonly options: DesktopShellOptions) {
+    this.commands = options.commands ?? createDesktopCommandManager({
+      messages: () => this.copy,
+      show: messageOptions => dialog.showMessageBox(messageOptions),
+      isInstalling: () => this.updating,
+      isQuitting: () => this.quitting,
+    })
     this.fatal = new DesktopFatalRecovery({
       messages: () => this.copy,
       show: messageOptions => dialog.showMessageBox(messageOptions),
@@ -652,6 +663,7 @@ export class DesktopShell {
           dialog.showErrorBox(this.copy.updateTitle, error instanceof Error ? error.message : this.copy.updateFailed)
         })
       } },
+      { label: this.copy.menuManageCommand, click: safe(() => this.commands.show()) },
       { type: 'separator' },
       { label: this.copy.quitButton, click: () => { void this.requestQuit() } },
     ]

@@ -249,7 +249,7 @@ export function assembleRuntime(options: AssemblyOptions): string {
   for (const path of ['bin/pnpm.mjs', 'bin/pnpx.mjs', 'dist/pnpm.mjs']) {
     if (!existsSync(join(pnpmDirectory, path))) throw new Error(`incomplete pnpm ${PNPM_VERSION} payload: missing ${path}`)
   }
-  const required = ['apps/desktop/lib/entry.js', 'apps/desktop/lib/preload.cjs', 'apps/desktop/renderer/index.html',
+  const required = ['apps/desktop/lib/entry.js', 'apps/desktop/lib/command-manager-entry.js', 'apps/desktop/lib/preload.cjs', 'apps/desktop/renderer/index.html',
     'apps/desktop-host/lib/index.js', 'apps/cli/lib/bin.js', 'apps/cli/config', 'apps/web/dist/index.html', 'pnpm-lock.yaml']
   for (const path of required) if (!existsSync(join(workspace, path))) throw new Error(`missing built workspace asset ${path}; build the workspace and desktop entries before assembly`)
   const temporary = mkdtempSync(join(dirname(output), '.desktop-assembly-'))

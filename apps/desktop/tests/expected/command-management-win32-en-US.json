@@ -1,0 +1,99 @@
+{
+  "dialogs": [
+    {
+      "type": "info",
+      "title": "Manage dsh command",
+      "message": "Add the dsh command to your terminal.",
+      "detail": "Command path: C:\\Users\\user\\AppData\\Local\\Harniverse\\bin\\dsh.cmd\n\nBundled dsh version: 1.0.0-rc.4",
+      "buttons": [
+        "Install",
+        "Cancel"
+      ],
+      "defaultId": 0,
+      "cancelId": 1,
+      "noLink": true
+    },
+    {
+      "type": "info",
+      "title": "Manage dsh command",
+      "message": "The dsh command is installed.",
+      "detail": "Command path: C:\\Users\\user\\AppData\\Local\\Harniverse\\bin\\dsh.cmd\n\nBundled dsh version: 1.0.0-rc.4\n\nCurrent dsh command in your terminal: C:\\Users\\user\\AppData\\Local\\Harniverse\\bin\\dsh.cmd\n\nRuns Harniverse from: C:\\Users\\user\\AppData\\Local\\Programs\\Harniverse\\Harniverse.exe",
+      "buttons": [
+        "Close",
+        "Repair",
+        "Remove"
+      ],
+      "defaultId": 0,
+      "cancelId": 0,
+      "noLink": true
+    },
+    {
+      "type": "info",
+      "title": "Manage dsh command",
+      "message": "The dsh command points to a Harniverse location that is no longer available.",
+      "detail": "Command path: C:\\Users\\user\\AppData\\Local\\Harniverse\\bin\\dsh.cmd\n\nBundled dsh version: 1.0.0-rc.4\n\nRuns Harniverse from: C:\\Users\\user\\AppData\\Local\\Programs\\Harniverse\\Harniverse.exe",
+      "buttons": [
+        "Close",
+        "Repair",
+        "Remove"
+      ],
+      "defaultId": 0,
+      "cancelId": 0,
+      "noLink": true
+    },
+    {
+      "type": "info",
+      "title": "Manage dsh command",
+      "message": "The dsh command runs Harniverse from another location.",
+      "detail": "Command path: C:\\Users\\user\\AppData\\Local\\Harniverse\\bin\\dsh.cmd\n\nBundled dsh version: 1.0.0-rc.4\n\nCurrent dsh command in your terminal: C:\\Users\\user\\AppData\\Local\\Harniverse\\bin\\dsh.cmd\n\nRuns Harniverse from: C:\\Users\\user\\AppData\\Local\\Programs\\Harniverse\\Harniverse.exe.old",
+      "buttons": [
+        "Close",
+        "Repair",
+        "Remove"
+      ],
+      "defaultId": 0,
+      "cancelId": 0,
+      "noLink": true
+    },
+    {
+      "type": "warning",
+      "title": "Manage dsh command",
+      "message": "The dsh command is installed.",
+      "detail": "Command path: C:\\Users\\user\\AppData\\Local\\Harniverse\\bin\\dsh.cmd\n\nBundled dsh version: 1.0.0-rc.4\n\nCurrent dsh command in your terminal: C:\\Program Files\\nodejs\\dsh.cmd\n\nRuns Harniverse from: C:\\Users\\user\\AppData\\Local\\Programs\\Harniverse\\Harniverse.exe\n\nAnother dsh takes precedence. Adjust your PATH or run the command by its full path shown above.",
+      "buttons": [
+        "Close",
+        "Repair",
+        "Remove"
+      ],
+      "defaultId": 0,
+      "cancelId": 0,
+      "noLink": true
+    },
+    {
+      "type": "info",
+      "title": "Manage dsh command",
+      "message": "Add the dsh command to your terminal.",
+      "detail": "Command path: C:\\Users\\user\\AppData\\Local\\Harniverse\\bin\\dsh.cmd\n\nBundled dsh version: 1.0.0-rc.4\n\nThe command your terminal resolves could not be verified. An alias or another dsh installation may take precedence.",
+      "buttons": [
+        "Install",
+        "Cancel"
+      ],
+      "defaultId": 0,
+      "cancelId": 1,
+      "noLink": true
+    },
+    {
+      "type": "info",
+      "title": "Manage dsh command",
+      "message": "Add the dsh command to your terminal.",
+      "detail": "Command path: C:\\Users\\user\\AppData\\Local\\Harniverse\\bin\\dsh.cmd\n\nBundled dsh version: 1.0.0-rc.4\n\nAnother command occupies this path. Installing keeps it and restores it when you remove this registration.\n\nCurrent dsh command in your terminal: C:\\Users\\user\\AppData\\Local\\Harniverse\\bin\\dsh.cmd",
+      "buttons": [
+        "Install",
+        "Cancel"
+      ],
+      "defaultId": 0,
+      "cancelId": 1,
+      "noLink": true
+    }
+  ]
+}
