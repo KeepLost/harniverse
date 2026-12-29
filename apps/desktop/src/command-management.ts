@@ -61,7 +61,7 @@ export function commandStatus(state: CommandObservation): CommandStatus {
  * @param platform - command lookup semantics of the host operating system.
  * @returns whether both paths name the same command file.
  */
-export function sameCommand(left: string, right: string, platform: NodeJS.Platform): boolean {
+function sameCommand(left: string, right: string, platform: NodeJS.Platform): boolean {
   if (platform === 'win32') return win32.normalize(left).toLowerCase() === win32.normalize(right).toLowerCase()
   return normalize(left) === normalize(right)
 }

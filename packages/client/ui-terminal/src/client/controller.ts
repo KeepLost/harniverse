@@ -275,12 +275,18 @@ export class TerminalPanelController {
     })
   }
 
-  /** Whether the terminal section is mounted in the workbench (the panel body reports its mount). */
+  /**
+   * Whether the terminal section is mounted in the workbench (the panel body reports its mount).
+   * @returns True while the section shows.
+   */
   isShown(): boolean {
     return this.sectionShown
   }
 
-  /** Record whether the terminal section shows; an unmounted section releases the fact. */
+  /**
+   * Record whether the terminal section shows; an unmounted section releases the fact.
+   * @param shown - Whether the panel body is mounted.
+   */
   markShown(shown: boolean): void {
     this.sectionShown = shown
   }

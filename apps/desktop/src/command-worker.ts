@@ -12,7 +12,7 @@ export interface CommandPlan {
 }
 
 /** Successful workers report the resulting observation; failures report a code and exit successfully. */
-export type WorkerResponse =
+type WorkerResponse =
   | { readonly ok: true; readonly result: CommandResult }
   | { readonly ok: false; readonly code: string; readonly message: string }
 

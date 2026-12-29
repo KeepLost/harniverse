@@ -12,7 +12,7 @@ Status: implemented
 
 PTC 仅支持 Node.js 上的 TypeScript。[`dsh-tools`](../../../../packages/core/tools/README.md) 只渲染一种呈现：`renderToolsSdk` 生成 `tools:sdk` 段；`run_code` 的两条面向模型的文本只随所加载运行时的 `programFormat` 变化（function-body，或 script/REPL）。`requirePtcRuntime` 与 `run_code` 执行都会调用 `assertTypescriptRuntime`，因此所挂载运行时的 `language` 不是 `'typescript'` 时，提示词组装与执行都会失败，错误信息写明所报告的语言与 Node 提供方。
 
-移除：`packages/ptc-runtime/ptc-runtime-python` 包；`packages/core/tools/src/py-types.ts` 及其 `jsonSchemaToPy`、`renderToolsSdkPy` 导出；Python 的 `run_code` 提示词文本、`CodeSdkLanguage` 与两张分发表；该包在 `tsconfig.host.json`、`vitest.config.ts`、`knip.json`、`pnpm-lock.yaml` 以及 workspace 约束、插件入口导出、文档图脚本中的引用。
+移除：`packages/ptc-runtime/ptc-runtime-python` 包；the `py-types` module 及其 `jsonSchemaToPy`、`renderToolsSdkPy` 导出；Python 的 `run_code` 提示词文本、`CodeSdkLanguage` 与两张分发表；该包在 `tsconfig.host.json`、`vitest.config.ts`、`knip.json`、`pnpm-lock.yaml` 以及 workspace 约束、插件入口导出、文档图脚本中的引用。
 
 保持不变：`PtcRuntime.language` 描述符（信息性，供消费方读取）；可移植标识符排除集 `PORTABLE_RESERVED_WORDS`、`RESERVED_BINDING_GLOBALS`、`RESERVED_ERROR_MEMBERS`、`DUNDER_MEMBER` 及 Node 提供方对它们的执行，由[可移植标识符 seam](../architecture/2026-07-31-code-runtime-portable-identifier-seam.md) 拥有；Node 提供方及其配置；Harniverse 的 Python SDK 与 `python/sdk-runtime`（其部署清单从不依赖被移除的包）；经 Shell 工具运行普通 Python 脚本。`run_code` 恰好保留 `code` 与 `description`；Node 提供方的 README 写明这一契约。
 

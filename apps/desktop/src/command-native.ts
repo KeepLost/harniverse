@@ -51,7 +51,7 @@ export interface CommandFacts {
 export interface ProcessResult { readonly stdout: string; readonly stderr: string; readonly failed: boolean }
 
 /** Inputs of a child run: optional stdin text, environment and the deadline in milliseconds. */
-export interface RunOptions { input?: string; env?: NodeJS.ProcessEnv; timeout: number }
+interface RunOptions { input?: string; env?: NodeJS.ProcessEnv; timeout: number }
 
 /** Run one child to completion; never rejects, so callers decide what a failure means. */
 export type Run = (file: string, args: readonly string[], options: RunOptions) => Promise<ProcessResult>
