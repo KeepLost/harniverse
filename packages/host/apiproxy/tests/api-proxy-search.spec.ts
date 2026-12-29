@@ -1040,9 +1040,9 @@ describe('session.search continuation', () => {
     const searchSessions = offsetProvider(items)
     ctx.provide('sessionQuery', { searchSessions } as never)
     const api = createApiProxy(ctx, defaults).sessions
-    const minted = pageOf(await api.search({
+    const minted = mintOf(pageOf(await api.search({
       rpcId: RpcId('mint'), payload: { query: 'match', scope: 'all', archive: 'active' },
-    }, signal())).nextCursor
+    }, signal())))
     const foreign: SearchPayload[] = [
       { query: 'match', cursor: 'bm90IGEgY3Vyc29y' },
       { query: 'match', cursor: 'bnVsbA' },
@@ -1052,9 +1052,9 @@ describe('session.search continuation', () => {
         cursor: Buffer.from('{"version":1,"query":"match","scope":"messages","activeOnly":false,"limit":20,"skip":0,"provider":7}')
           .toString('base64url'),
       },
-      { query: 'other', cursor: minted as string },
-      { query: 'match', cursor: minted as string },
-      { query: 'match', scope: 'all', cursor: minted as string },
+      { query: 'other', cursor: minted },
+      { query: 'match', cursor: minted },
+      { query: 'match', scope: 'all', cursor: minted },
     ]
     searchSessions.mockClear()
 
@@ -1084,7 +1084,7 @@ describe('session.search continuation', () => {
       'SESSION_QUERY_STALE_CURSOR',
     )))
 
-    const response = await api.search(pageRequest('match', { query: 'match', cursor: minted as string }), signal())
+    const response = await api.search(pageRequest('match', { query: 'match', cursor: minted }), signal())
 
     expect(response.result).toEqual({
       ok: false,
@@ -1108,7 +1108,7 @@ describe('session.search continuation', () => {
       'SESSION_QUERY_INVALID_CURSOR',
     )))
 
-    const response = await api.search(pageRequest('match', { query: 'match', cursor: minted as string }), signal())
+    const response = await api.search(pageRequest('match', { query: 'match', cursor: minted }), signal())
 
     expect(response.result).toMatchObject({
       ok: false,

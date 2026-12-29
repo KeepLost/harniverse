@@ -919,7 +919,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 
 类型：[SessionTitleLlmRequestEventData](subsystems/session-title.md)
 
-来源：[`packages/session/session-title-llm/src/index.ts:45`](../packages/session/session-title-llm/src/index.ts)
+来源：[`packages/session/session-title-llm/src/index.ts:46`](../packages/session/session-title-llm/src/index.ts)
 
 ### `session-shell/*`
 
