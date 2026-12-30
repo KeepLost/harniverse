@@ -657,15 +657,15 @@ describe('headless per-run controls', () => {
     if (base === undefined) throw new Error('fixture: the bench profile is missing')
     const policy: ModelPolicyConfig = {
       ...MODEL_POLICY,
-      profiles: { work: { ...base, models: [{ provider: 'a', model: 'vendor/m2' }] } },
+      profiles: { work: { ...base, models: [...base.models, { provider: 'test-provider', model: 'vendor/m2' }] } },
     }
     const test = await bench({
-      before(_session, agent) { expect(agent.options).toEqual({ provider: 'a', model: 'vendor/m2' }) },
+      before(_session, agent) { expect(agent.options).toEqual({ provider: 'test-provider', model: 'vendor/m2' }) },
       afterPrompt(session, message) { appendTurn(session, 1, message, 'chosen', true) },
     }, { modelPolicy: policy, mount: async (ctx) => { ctx.provide('llm', { listProviders: () => [{ id: 'a', name: 'A' }] } as never) } })
     const result = await test.run({ model: 'vendor/m2', json: true })
     expect(result.code, result.err).toBe(0)
-    expect(JSON.parse(result.out.split('\n')[0] ?? '')).toMatchObject({ type: 'session', provider: 'a', model: 'vendor/m2' })
+    expect(JSON.parse(result.out.split('\n')[0] ?? '')).toMatchObject({ type: 'session', provider: 'test-provider', model: 'vendor/m2' })
     await test.ctx.fiber.dispose()
   })
 
