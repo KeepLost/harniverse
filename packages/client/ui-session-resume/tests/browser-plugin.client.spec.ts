@@ -74,6 +74,8 @@ describe('ui-session-resume browser plugin', () => {
     expect(c.name).toBe('resume')
     expect(c.ui.kind).toBe('popupSelect')
     const session = { sessionId: SID }
+    // The host /resume row alone gates the picker; every session it resolves for may open it.
+    expect(c.available(session)).toBe(true)
     // A session the client holds no resume row for is the product default, never a missing capability.
     expect(await c.ui.options(session, new AbortController().signal).then(o => o.map(option => option.active === true)))
       .toEqual([true, false, false])
