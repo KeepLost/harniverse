@@ -1319,23 +1319,37 @@ Source: [`packages/monitor/governor/src/types.ts:209`](../packages/monitor/gover
 Requires: `agentDefaultModel` · `agents` · `sessions` · `sandboxPolicy` · `approval` · `modelPolicy`
 
 ```ts config-catalog
-/** Plugin config: the task resolved from this app's injected provider service. */
+/** Plugin config: the invocation resolved from this app's injected provider service. */
 export type Config = HeadlessStartupValues
 
 /** What the runner row reads from {@link HEADLESS_STARTUP_SERVICE}. */
 export interface HeadlessStartupValues {
-  /** The task text this invocation asked for. */
-  task: string
+  /** Selected operation. */
+  operation: HeadlessOperation
+  /** The task text this invocation asked for; absent for a list operation. */
+  task?: string
   /** Select newline-delimited events on stdout. */
   json?: boolean
   /** Report human-readable phases on stderr. */
   progress?: boolean
   /** Exact identity of a compatible stored conversation. */
   sessionId?: string
+  /** `provider/model`, or a bare model id under the default selection's provider. */
+  model?: string
+  /** Requested file policy for this run; the policy gate refuses a wider one. */
+  permission?: HeadlessPermission
+  /** Whole milliseconds the task interval may take, counted from submission. */
+  timeoutMs?: number
 }
+
+/** What one invocation asks for: answer the task, or list sessions or models as one JSON document. */
+export type HeadlessOperation = 'run' | 'sessions' | 'models'
+
+/** Widest file policy one run may use. The runner refuses a value wider than the session's standing mode. */
+export type HeadlessPermission = 'read-only' | 'workspace-write' | 'danger-full-access'
 ```
 
-Source: [`packages/bundle/headless/src/index.ts:39`](../packages/bundle/headless/src/index.ts)
+Source: [`packages/bundle/headless/src/index.ts:45`](../packages/bundle/headless/src/index.ts)
 
 <a id="deepseek-aidsh-hooks-claude-code"></a>
 
@@ -3197,7 +3211,7 @@ export interface Config {
 
 Depends on: [`SandboxMode`](subsystems/sandbox.md)
 
-Source: [`packages/sandbox/sandbox-policy/src/index.ts:94`](../packages/sandbox/sandbox-policy/src/index.ts)
+Source: [`packages/sandbox/sandbox-policy/src/index.ts:96`](../packages/sandbox/sandbox-policy/src/index.ts)
 
 <a id="deepseek-aidsh-sdk-jsonrpc-server"></a>
 
@@ -4945,7 +4959,7 @@ export interface Config {
 export type ToolPresentationMode = 'native' | 'code' | 'both'
 ```
 
-Source: [`packages/core/tools/src/index.ts:720`](../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:723`](../packages/core/tools/src/index.ts)
 
 <a id="deepseek-aidsh-typert-loader"></a>
 
@@ -5436,6 +5450,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@deepseek-ai/dsh-client-ui-scheduler` ([`packages/client/ui-scheduler/src/index.ts`](../packages/client/ui-scheduler/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-secret-mask` ([`packages/client/ui-secret-mask/src/index.ts`](../packages/client/ui-secret-mask/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-session-import` ([`packages/client/ui-session-import/src/index.ts`](../packages/client/ui-session-import/src/index.ts))
+- `@deepseek-ai/dsh-client-ui-session-resume` ([`packages/client/ui-session-resume/src/index.ts`](../packages/client/ui-session-resume/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-settings` ([`packages/client/ui-settings/src/index.ts`](../packages/client/ui-settings/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-settings-capabilities` ([`packages/client/ui-settings-capabilities/src/index.ts`](../packages/client/ui-settings-capabilities/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-settings-exec-world` ([`packages/client/ui-settings-exec-world/src/index.ts`](../packages/client/ui-settings-exec-world/src/index.ts))
@@ -5498,6 +5513,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@deepseek-ai/dsh-session-delivery-local` — requires `agents` · `sessions` ([`packages/session-query/session-delivery-local/src/index.ts`](../packages/session-query/session-delivery-local/src/index.ts))
 - `@deepseek-ai/dsh-session-log-export` — requires `commands` ([`packages/session-query/session-log-export/src/index.ts`](../packages/session-query/session-log-export/src/index.ts))
 - `@deepseek-ai/dsh-session-projection` ([`packages/session/session-projection/src/index.ts`](../packages/session/session-projection/src/index.ts))
+- `@deepseek-ai/dsh-session-resume` — requires `agents` · `agentLoop` · `sessions` · `sessionProjections` · `storageDomain` ([`packages/session/session-resume/src/index.ts`](../packages/session/session-resume/src/index.ts))
 - `@deepseek-ai/dsh-session-shell` — requires `sessionProjections` · `tools` · `agents` ([`packages/shell/session-shell/src/index.ts`](../packages/shell/session-shell/src/index.ts))
 - `@deepseek-ai/dsh-session-stats` — requires `sessionProjections` ([`packages/session/session-stats/src/index.ts`](../packages/session/session-stats/src/index.ts))
 - `@deepseek-ai/dsh-skill-badge` — requires `skills` ([`packages/skill/skill-badge/src/index.ts`](../packages/skill/skill-badge/src/index.ts))

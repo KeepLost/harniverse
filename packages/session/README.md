@@ -40,8 +40,18 @@ Derives durable session titles from the session log, with an optional model-back
 
 Deployments may register one model-backed provider; the service retains a deterministic fallback when none is present.
 
+## Resume after a restart
+
+Continues, asks about, or leaves alone each session whose latest Turn a Host restart interrupted, by the session's own `/resume` mode.
+
+| Package | Role | ctx key |
+|---|---|---|
+| [`session-resume/`](session-resume/README.md) | Records the per-session mode, keeps the running markers, runs the startup scan, and records the restart question and its answer | registers on `ctx.commands` and `ctx.sessionProjections` |
+
+The browser picker and question card are the client package [`ui-session-resume`](../client/ui-session-resume/README.md).
+
 ## SessionTelemetryBackend
 
 Session telemetry (`session-telemetry`, `session-telemetry-otel`, and `anonymous-user-id`) was retired wholesale by the [retirement decision](../../.agents/notes/implemented/feature/2026-10-02-telemetry-retirement.md).
 
-The subsystem references: [persistence.md](../../docs/subsystems/persistence.md), [session-projection.md](../../docs/subsystems/session-projection.md), and [session-title.md](../../docs/subsystems/session-title.md). Only one title provider may register at a time; the demo spine mounts the fallback service and leaves both model providers out of default composition.
+The subsystem references: [persistence.md](../../docs/subsystems/persistence.md), [session-projection.md](../../docs/subsystems/session-projection.md), [session-title.md](../../docs/subsystems/session-title.md), and [session-resume.md](../../docs/subsystems/session-resume.md). Only one title provider may register at a time; the demo spine mounts the fallback service and leaves both model providers out of default composition.

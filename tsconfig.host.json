@@ -181,9 +181,7 @@
     // Host leaf of the split session-reading package: the sessionReading
     // Remote service that api-remotes forwards change signals for.
     { "path": "./packages/client/session-reading/tsconfig.host.json" },
-    // Host leaf of the split session-resume package: the /resume command, the
-    // running markers, and the startup scan (Host aggregate).
-    { "path": "./packages/session/session-resume/tsconfig.host.json" },
+    { "path": "./packages/session/session-resume" },
     { "path": "./packages/typert/loader" },
     { "path": "./packages/session/session-import" },
     { "path": "./packages/session/session-persistence" },

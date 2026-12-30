@@ -813,6 +813,44 @@ Source: [`packages/core/session/src/types.ts:418`](../packages/core/session/src/
 
 Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/context-reset/src/types.ts)
 
+### `resume/*`
+
+<a id="resumeasked--log-only"></a>
+
+#### `resume/asked` — log-only
+
+```ts persistence-catalog
+/**
+ * The Host found this session interrupted under mode `ask` and waits for the user before continuing it.
+ * Superseded by `resume/decided` or the next `turn/start`. Log-only.
+ */
+'resume/asked': { pending: true }
+```
+
+Source: [`packages/session/session-resume/src/types.ts:30`](../packages/session/session-resume/src/types.ts)
+
+<a id="resumedecided--log-only"></a>
+
+#### `resume/decided` — log-only
+
+```ts persistence-catalog
+/** The user's answer to the latest `resume/asked`. Log-only. */
+'resume/decided': { decision: ResumeDecision }
+```
+
+Source: [`packages/session/session-resume/src/types.ts:32`](../packages/session/session-resume/src/types.ts)
+
+<a id="resumemode--log-only"></a>
+
+#### `resume/mode` — log-only
+
+```ts persistence-catalog
+/** The resume mode the user selected for this session; the latest event wins and no event means `off`. Log-only. */
+'resume/mode': { mode: ResumeMode }
+```
+
+Source: [`packages/session/session-resume/src/types.ts:25`](../packages/session/session-resume/src/types.ts)
+
 ### `sandbox/*`
 
 <a id="sandboxmode--log-only"></a>

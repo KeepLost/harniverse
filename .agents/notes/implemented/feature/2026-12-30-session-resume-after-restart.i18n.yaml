@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-30-session-resume-after-restart.md
+2026-12-30-session-resume-after-restart.md: 83a2a47c236cb9029b058b40054a1e9e6af1f7ef
+2026-12-30-session-resume-after-restart.zh.md: 06dcb72dd6fb59c44360d08ae4d7feca8c33834e

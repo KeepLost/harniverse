@@ -1,0 +1,4 @@
+- status:
+  - text: The Harness was restarted while this session was working. Continue?
+  - button "Dismiss"
+  - button "Continue"
