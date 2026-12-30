@@ -15,9 +15,12 @@
 // their own owners. When the requester brought its own answer options (an
 // external agent's "allow once", "always allow", "reject"), the action row
 // offers them in its order and its words instead of the harness's two.
+// Collapsible in place (ui-primitives PendingCardDisclosure): the strip's
+// trailing control hides the mounted card behind a one-line notice; the wait
+// keeps pending and nothing is emitted.
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconChevronDownOutline14, PendingCardDisclosure } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { RunningToolCall } from '@deepseek-ai/dsh-client-runtime/client'
 import { PendingApproval, type ApprovalAnswer, type ApprovalChoice, type ApprovalComposerProps } from '../contract/slots.ts'
 import { rootToolCall } from './tool-node-reader.ts'
@@ -132,28 +135,41 @@ function ApprovalFlow({ pending, command, t }: {
       </Button>
     ))
   return (
-    <div
-      className={css.root}
-      data-approval-key={pending.key}
-      aria-busy={answered}
-      onKeyDown={keydown}
-      onKeyUpCapture={() => { compositionEnded.current = false }}
-      onCompositionStartCapture={() => { composing.current = true }}
-      onCompositionEndCapture={() => { composing.current = false; compositionEnded.current = true }}
-    >
-      <div className={css.card}>
-        <div className={css.strip}><span className={css.dot} />{t('approval.waiting')}</div>
-        {/* Tab stop: the region scrolls once the command passes the cap and
-            holds nothing focusable of its own, so without one a keyboard-only
-            user cannot reach the command's tail before answering. */}
-        <div className={css.body} data-approval-scroll="" tabIndex={0} role="group" aria-label={t('approval.detail.aria')}>
-          <div className={css.headline}>{pending.reason ?? t('approval.escalation', { toolName: pending.toolName })}</div>
-          {command !== undefined && <div className={css.command}>{command}</div>}
+    <PendingCardDisclosure summary={t('approval.collapsed')} expandLabel={t('approval.expand')}>
+      {({ collapsed, controlsId, toggle }) => (
+        <div
+          className={css.root}
+          data-approval-key={pending.key}
+          aria-busy={answered}
+          onKeyDown={keydown}
+          onKeyUpCapture={() => { compositionEnded.current = false }}
+          onCompositionStartCapture={() => { composing.current = true }}
+          onCompositionEndCapture={() => { composing.current = false; compositionEnded.current = true }}
+        >
+          <div className={css.card}>
+            <div className={css.strip}>
+              <span className={css.dot} />{t('approval.waiting')}
+              <button
+                type="button" className={css.collapse} aria-label={t('approval.collapse')}
+                title={t('approval.collapse')}
+                aria-expanded={!collapsed} aria-controls={controlsId} data-pending-toggle="" onClick={toggle}
+              >
+                <IconChevronDownOutline14 />
+              </button>
+            </div>
+            {/* Tab stop: the region scrolls once the command passes the cap and
+                holds nothing focusable of its own, so without one a keyboard-only
+                user cannot reach the command's tail before answering. */}
+            <div className={css.body} data-approval-scroll="" tabIndex={0} role="group" aria-label={t('approval.detail.aria')}>
+              <div className={css.headline}>{pending.reason ?? t('approval.escalation', { toolName: pending.toolName })}</div>
+              {command !== undefined && <div className={css.command}>{command}</div>}
+            </div>
+            <div className={css.actionRow}>
+              {actions}
+            </div>
+          </div>
         </div>
-        <div className={css.actionRow}>
-          {actions}
-        </div>
-      </div>
-    </div>
+      )}
+    </PendingCardDisclosure>
   )
 }

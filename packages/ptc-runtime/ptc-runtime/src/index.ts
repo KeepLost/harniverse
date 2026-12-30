@@ -26,12 +26,11 @@ export { PtcImage } from './image.ts'
 export { PtcInspectableValue } from './inspectable-value.ts'
 
 /**
- * Binding globals EVERY backend refuses because SOME backend owns the slot in
- * the program's namespace: `console`, `inspect`, and `Image` (the Node
- * backend's log capture and explicit-output selection globals), and
- * `__dsh_main__`/`__builtins__`/`__name__` (the Python backend's bootstrap
- * wrapper and seeded module globals),
- * and `__debug__`. One shared set — rather than each backend refusing only its
+ * Binding globals EVERY backend refuses because the program's namespace
+ * owns the slot: `console`, `inspect`, and `Image` (the Node backend's log
+ * capture and explicit-output selection globals), the Python-language
+ * wrapper and module globals `__dsh_main__`/`__builtins__`/`__name__`, and
+ * `__debug__`. One shared set — rather than each backend refusing only its
  * own slots — keeps the portability promise real: a namespace list valid on
  * one backend is valid on all, so a caller cannot pick a name that works on
  * Node and collides on Python (or vice versa). `__name__` et al. ARE
@@ -42,7 +41,7 @@ export { PtcInspectableValue } from './inspectable-value.ts'
  * is listed for a different reason than a collision: CPython compiles a bare
  * `__debug__` reference to the constant `True` and rejects any assignment to
  * the name at COMPILE time, so an injected global under that name is
- * unreachable from the program — accepted by validation, unusable on the
+ * unreachable from a Python program — accepted by validation, unusable on a
  * Python backend, which is exactly the split the shared set exists to prevent.
  */
 export const RESERVED_BINDING_GLOBALS: ReadonlySet<string> = new Set([
@@ -72,13 +71,12 @@ export const RESERVED_ERROR_MEMBERS: ReadonlySet<string> = new Set([
 export const DUNDER_MEMBER = /^__.+__$/
 
 /**
- * Reserved words of every portable target language (ECMAScript ∪ Python),
- * refused as {@link PtcBindingNamespace.global} / error-class names by all
- * backends, one per language: the released TypeScript Node process and the
- * experimental, private CPython subprocess. The portable-identifier contract
+ * Reserved words of every language the portable-identifier contract covers
+ * (ECMAScript ∪ Python), refused as {@link PtcBindingNamespace.global} /
+ * error-class names by all backends. The portable-identifier contract
  * promises a namespace list valid on one backend is valid on every backend; a
- * per-language check would let `lambda` pass the TypeScript backend and fail
- * the Python one. Extending the seam with a new language means widening this
+ * per-language check would let `lambda` pass the Node backend and fail a
+ * Python one. Extending the seam with a new language means widening this
  * union (a breaking review of existing binding names, by design).
  */
 export const PORTABLE_RESERVED_WORDS: ReadonlySet<string> = new Set([
@@ -120,10 +118,8 @@ export abstract class PtcRuntime extends Service {
    * The source language {@link run} expects `program` to be written in, as a
    * lowercase identifier. Informational, not gating — a consumer that
    * generates language-specific presentation (typed SDK stubs, usage
-   * instructions) switches on it and fails loud on a language it cannot
-   * present. Well-known values: `'typescript'` and `'python'`, those
-   * `dsh-tool-executor-ptc` presents; the TypeScript backend is released, the Python
-   * backend is experimental and private (not published).
+   * instructions) checks it and fails loud on a language it cannot present.
+   * The shipped Node backend reports `'typescript'`.
    */
   abstract readonly language: string
 

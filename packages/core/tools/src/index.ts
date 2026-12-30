@@ -15,38 +15,20 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { snapshotJsonValue } from '@deepseek-ai/dsh-session'
 import type { JsonValue, ToolResultArtifact, ToolUsage, UserMessage } from '@deepseek-ai/dsh-session'
 import type { ToolProviderResult } from '@deepseek-ai/dsh-system-prompt'
-import type { PtcProgramFormat, PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
+import type { PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
 // Type-only: makes `ctx.get('approval')` resolve to the ApprovalService
 // augmentation. The seam stays optional at runtime — see `serviceAsk`.
 import type {} from '@deepseek-ai/dsh-user-approval'
 import type { ToolCallView, ToolResultView } from './presentation.ts'
 import { assertSupportedJsonSchema, validateJsonSchemaValue } from './json-schema.ts'
 import type { JsonSchemaNode } from './json-schema.ts'
-import { createRunCodeTool, retainedEnvironmentReminder, RUN_CODE_NAME, SDK_SECTION_ORDER } from './ptc.ts'
+import { assertTypescriptRuntime, createRunCodeTool, retainedEnvironmentReminder, RUN_CODE_NAME, SDK_SECTION_ORDER } from './ptc.ts'
 import { PtcImage } from '@deepseek-ai/dsh-ptc-runtime'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
 import { resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm/content'
-import type { CodeSdkLanguage } from './ptc.ts'
 import { renderToolsSdk } from './ts-types.ts'
 import type { ToolSdkSchema } from './ts-types.ts'
-import { renderToolsSdkPy } from './py-types.ts'
 
-/**
- * Language → SDK-section renderer. The registry looks up the loaded
- * `ctx.ptcRuntime.language` in this table when assembling the `tools:sdk`
- * section under a non-native mode; a runtime whose language is not a key
- * fails the assembly loudly (same idiom as `toolOrder` violations). Adding a
- * new backend language is three parallel edits — a {@link CodeSdkLanguage}
- * member, an entry here, and a `RUN_CODE_FLAVORS` entry in `ptc.ts` for
- * its `run_code` schema strings — plus the renderer function this table points
- * at. The `satisfies` clause pins this table's key set to that union, which
- * the flavor table is checked against too, so any of the three left out is a
- * typecheck failure. What no check reaches is the prose that names the values
- * instead of deriving them: the seam's `dsh-ptc-runtime` README pair, its
- * `PtcRuntime.language` JSDoc, and `docs/subsystems/ptc-runtime.md`
- * with its zh pair, plus this package's own README pair and the
- * {@link Config.mode} JSDoc.
- */
 /**
  * Prompt order of the `code` collapse statement: after the persona and before
  * the 100-199 per-tool guidance band, so the model reads which tools it may
@@ -60,11 +42,6 @@ const COLLAPSE_SECTION_ORDER = 99
  * model can only discover by being denied is one it corrects too late.
  */
 const CODE_ONLY_INSTRUCTION = `\`${RUN_CODE_NAME}\` is the only tool you can call directly — a tool call naming any other tool fails. Reach every tool the SDK declares below from inside the program.`
-
-const SDK_RENDERERS: Record<string, (schemas: ToolSdkSchema[], programFormat: PtcProgramFormat) => string> = {
-  typescript: renderToolsSdk,
-  python: renderToolsSdkPy,
-} satisfies Record<CodeSdkLanguage, (schemas: ToolSdkSchema[], programFormat: PtcProgramFormat) => string>
 
 export {
   defineTool,
@@ -107,7 +84,6 @@ export type { CodeDispatchEventData, CodeDispatchStartEventData } from './types.
 
 export { CodeRunFailedError, RUN_CODE_NAME } from './ptc.ts'
 export { jsonSchemaToTs, renderToolsSdk } from './ts-types.ts'
-export { jsonSchemaToPy, renderToolsSdkPy } from './py-types.ts'
 export { defineContentToolFixture, type ContentToolFixtureOptions } from './testing.ts'
 
 // The render-intent vocabulary a tool declares via `presentCall`/`presentResult`
@@ -747,10 +723,10 @@ export interface Config {
    * sends only `run_code` plus a generated SDK prompt and collapses the
    * executor to the same surface (a model-direct call may only name
    * `run_code`; `run_code` SDK sub-dispatches keep every visible tool); `both`
-   * sends both forms. PTC modes require a `ctx.ptcRuntime` whose `language`
-   * has a registered SDK renderer (TypeScript or Python) and fail prompt
-   * assembly when it is absent or has no renderer. Under `code`, native names
-   * in `toolOrder` are invalid.
+   * sends both forms. PTC modes require a TypeScript `ctx.ptcRuntime`
+   * (`@deepseek-ai/dsh-ptc-runtime-node`) and fail prompt assembly when it
+   * is absent or reports another language. Under `code`, native names in
+   * `toolOrder` are invalid.
    */
   mode?: ToolPresentationMode
   /**
@@ -991,12 +967,7 @@ export class ToolRuntime extends Service {
         const mode = this.modeFor(context.scope)
         if (mode === 'native') return ''
         const runtime = this.requirePtcRuntime(mode)
-        // Own-property read: a language like `toString`/`constructor` would
-        // otherwise resolve an inherited Object.prototype member as a renderer.
-        const render = SDK_RENDERERS[runtime.language]
-        /* v8 ignore next -- requirePtcRuntime rejects an unknown language before this runs. */
-        if (render === undefined) throw new Error(`dsh-tools: no SDK renderer for ${runtime.language}`)
-        return render(this.sdkSchemas(context.scope), runtime.programFormat)
+        return renderToolsSdk(this.sdkSchemas(context.scope), runtime.programFormat)
       },
     }
   }
@@ -1032,7 +1003,7 @@ export class ToolRuntime extends Service {
   private requireCodeTransport(): ToolDefinition {
     this.codeTransport ??= createRunCodeTool(this, {
       requireRuntime: () => this.requirePtcRuntime(this.defaultMode),
-      // The language-aware description/parameters getters read the runtime
+      // The form-aware description/parameters getters read the runtime
       // without demanding one, so a native-default process can still project
       // the transport for an agent that chose code.
       peekRuntime: () => this.ctx.get('ptcRuntime'),
@@ -1154,11 +1125,10 @@ export class ToolRuntime extends Service {
       const schemas = [...view.visible.values()].map(definition => this.schemaOf(definition, false))
       return { schemas, knownNames: [...view.knownNames] }
     }
-    // Validate the runtime language BEFORE projecting schemas: schemaOf reads
-    // run_code's language-aware description/parameters getters, whose own
-    // flavor-table guard would otherwise surface first. This keeps the
-    // renderer-table rejection the canonical assembly-time error for a
-    // language with no SDK renderer.
+    // Validate the runtime BEFORE projecting schemas: schemaOf reads
+    // run_code's form-aware description/parameters getters, so this keeps the
+    // missing-runtime and non-TypeScript rejections the canonical
+    // assembly-time errors.
     this.requirePtcRuntime(mode)
     const schemas = [...view.visible.values()].map(definition => this.schemaOf(definition, false))
     if (mode === 'code') {
@@ -1176,25 +1146,16 @@ export class ToolRuntime extends Service {
    * `inject`: an inject entry would hold `ctx.tools` — and every tool plugin
    * behind it — hostage to a code runtime existing even under `mode:
    * 'native'` (the loop's optional-backend idiom, same as
-   * `sessionPersistence`).
-   *
-   * Assembly and `run_code` execution read separately, so the language is not
-   * bound to a request. Harmless while one published backend exists — both
-   * reads return the same flavor — but a reload that swapped in a second
-   * language between them would hand a program written against one SDK to the
-   * other. Binding it is deferred until a second backend ships (the first
-   * point it is testable); rationale in the
-   * [language-dispatch note](../../../../.agents/notes/implemented/feature/2026-07-31-code-mode-language-dispatch.md).
+   * `sessionPersistence`). Only a TypeScript runtime is presentable; the
+   * decision is recorded in the
+   * [TypeScript-only PTC note](../../../../.agents/notes/implemented/simplification/2026-12-29-typescript-only-ptc.md).
    */
   private requirePtcRuntime(mode: ToolPresentationMode): PtcRuntime {
     const runtime = this.ctx.get('ptcRuntime')
     if (!runtime) {
       throw new Error(`dsh-tools: mode "${mode}" requires a PTC runtime — load a ctx.ptcRuntime implementation (e.g. @deepseek-ai/dsh-ptc-runtime-node) or set tools mode to "native"`)
     }
-    if (!Object.hasOwn(SDK_RENDERERS, runtime.language)) {
-      const known = Object.keys(SDK_RENDERERS).map(name => JSON.stringify(name)).join(', ')
-      throw new Error(`dsh-tools: no SDK renderer registered for runtime language ${JSON.stringify(runtime.language)} (known: ${known})`)
-    }
+    assertTypescriptRuntime(runtime)
     return runtime
   }
 

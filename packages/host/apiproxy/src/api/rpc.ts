@@ -279,6 +279,15 @@ export interface RpcErrorDetailsMap {
    * message is the service's own text.
    */
   'usage-request-rejected': { reason: string }
+  /**
+   * The session-query service refused a `session.search` batch: a malformed or
+   * foreign continuation cursor, one whose index generation moved on, or one the
+   * provider no longer accepts. `reason` is the service's closed code
+   * (`SESSION_QUERY_INVALID_CURSOR`, `SESSION_QUERY_STALE_CURSOR`); the message
+   * is the service's own text. A refused continuation leaves the previous
+   * batches valid; the client restarts from the first batch.
+   */
+  'session-search-rejected': { reason: string }
 }
 
 /** Closed error-code union (the keys of RpcErrorDetailsMap). */
@@ -394,6 +403,7 @@ export const RPC_ERROR_CODES = [
   'expired-code',
   'usage-unavailable',
   'usage-request-rejected',
+  'session-search-rejected',
   'job-output-unavailable',
   'artifact-unavailable',
 ] as const satisfies readonly RpcErrorCode[]

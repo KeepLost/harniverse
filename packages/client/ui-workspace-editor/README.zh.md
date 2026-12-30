@@ -22,6 +22,10 @@ CAS 竞争失败（`stale-version`）或经文件级 watch 观察到的外部改
 
 CodeMirror 均为精确钉版（`state 6.7.6`、`view 6.43.15`、`commands 6.11.1`、`language 6.12.4`、`search 6.7.2`，以及最小语言集 `lang-javascript 6.2.5`、`lang-json 6.0.2`、`lang-python 6.2.1`、`lang-html 6.4.12`、`lang-css 6.3.1`、`lang-markdown 6.5.2`），并内联进本包自己的 client bundle——浏览器只在该行被组合时才会拉取这些字节，工作台关键路径不含编辑器体积。
 
+## 键盘快捷键
+
+编辑器保留 Mod-s 作为自己的按键：聚焦的 CodeMirror 会在任何应用命令之前消费它。经可选的 `shortcuts` 边（[dsh-client-shortcuts](../shortcuts/README.md)），占据者把它作为固定行 `editor.save`（`Ctrl+S`，macOS 为 `⌘S`）只读列出，供[速查表](../ui-shortcuts/README.md)显示；该行不预留绑定。[应用快捷键 Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-application-shortcuts.md)记录了这一决定。
+
 ## Model Experience
 
 None，因为本包是浏览器侧编辑器界面；模型可见的保存提示属于 [`@deepseek-ai/dsh-workspace-file-write`](../../host/workspace-file-write/README.md)。

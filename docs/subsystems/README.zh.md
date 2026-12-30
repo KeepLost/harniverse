@@ -66,6 +66,7 @@
 | [storage.md](storage.md) | 存储子系统：后端约定（`StorageBackend`）、`StorageForms`、`DomainSpec`/`Domain`、`domain/changed` |
 | [workspace.md](workspace.md) | 工作区注册表：`Workspace`/`WorkspaceId`、注册与解析、与会话 `cwd` 的关系 |
 | [client-modules.md](client-modules.md) | Web 插件表：`dsh.client` 声明、`WebBootGraph` 线上组合、bundle 路由与 index 转换 |
+| [shortcuts.md](shortcuts.md) | Web 客户端的应用快捷键注册表：`ShortcutBinding`、`ShortcutCommand`、分发规则、`Shortcuts` 目录与命令清单 |
 | [session-projection.md](session-projection.md) | 投影 seam：`SessionProjectionMap`、纯函数 `ProjectionDefinition` 单元、`ProjectionSnapshot` 的一致切面、变更馈送 |
 | [notification.md](notification.md) | 外发通知 seam：稳定信封与事件投影、后端所有权、HTTP outbox 投递，以及权限/隐私限制 |
 | [model-policy.md](model-policy.md) | Session 级 Model Profile、有序 Model Route、持久授权快照、目标选择与跨模型 fallback |

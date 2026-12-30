@@ -27,10 +27,11 @@ const tabsOf = (descriptors: readonly { id: string; label: string }[]): Dashboar
 })
 
 /** Mount the shell with a real store instance and a recording child renderer. */
-function mount(descriptors: readonly { id: string; label: string }[]) {
+function mount(descriptors: readonly { id: string; label: string }[], request?: string) {
   const instance = createDashboardViewStore().create()
   const useStore = hookOf(instance)
   const closeView = vi.fn()
+  const releaseRequest = vi.fn()
   const renderedOnly: string[] = []
   const renderSlot = ((_key: string, _owner: unknown, opts?: { only?: string }) => {
     renderedOnly.push(opts?.only ?? '*')
@@ -42,16 +43,31 @@ function mount(descriptors: readonly { id: string; label: string }[]) {
         useStore,
         actions: instance.actions,
         closeView,
+        releaseRequest,
+        ...(request === undefined ? {} : { request }),
         tabs: tabsOf(descriptors),
         renderSlot,
         t,
       } as unknown as DashboardViewProps}
     />,
   )
-  return { calls: instance, closeView, renderedOnly }
+  return { calls: instance, closeView, releaseRequest, renderedOnly }
 }
 
 describe('DashboardView', () => {
+  it('selects the tab an opening request names and releases the request on a manual tab click', () => {
+    const { calls, releaseRequest } = mount([{ id: 'models', label: '模型' }, { id: 'schedules', label: '定时任务' }], 'schedules')
+    expect(calls.getSnapshot().tab).toBe('schedules')
+    fireEvent.click(screen.getByRole('tab', { name: '模型' }))
+    expect(calls.getSnapshot().tab).toBe('models')
+    expect(releaseRequest).toHaveBeenCalledOnce()
+  })
+
+  it('ignores an opening request that names no registered tab', () => {
+    const { calls } = mount([{ id: 'schedules', label: '定时任务' }], 'missing')
+    expect(calls.getSnapshot().tab).toBe('')
+  })
+
   it('renders the dashboard title and dismisses through the layout exit', () => {
     const { closeView } = mount([{ id: 'schedules', label: zh['view.nav'] }])
     expect(screen.getByRole('region', { name: zh['view.title'] })).toBeDefined()

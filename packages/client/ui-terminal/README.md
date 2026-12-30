@@ -19,6 +19,10 @@ User-facing terminal panel for the Web app: one xterm.js surface over the authen
 | Presentation | xterm takes colors and metrics as JavaScript options, so the CSS declares `--dsh-terminal-{bg,fg,cursor,selection,font-family,font-size}` on the surface and the component reads the computed values back into the terminal options. A `theme/change` publication bumps an appearance revision through the inject `hooks` compartment, which re-resolves the properties and refits. |
 | Touch and phone form | `@media (pointer: coarse)` reveals a control-key bar (Esc, Tab, Ctrl C/D/Z, arrows) that writes the escape sequences a soft keyboard cannot produce, keeping focus so the keyboard stays open; `[data-viewport='phone']` drops the titles, raises every control to a 44 px target, and shrinks the cell to 12 px. |
 
+## Keyboard shortcuts
+
+Over the optional `shortcuts` edge ([dsh-client-shortcuts](../shortcuts/README.md)) the panel registers `terminal.toggle` on Ctrl+` and `terminal.new` on Ctrl+Shift+`, both on every platform and in every focus region — xterm.js produces no key for either combination. Toggle closes the workbench when the terminal section shows (the panel body reports its mount through `markShown`) and otherwise opens the section and calls `reveal(false)`: the controller binds the current Session, waits for the list, and reuses the active terminal, creating one only when the list is empty; `terminal.new` calls `reveal(true)` and always adds a terminal. The [application shortcuts Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-application-shortcuts.md) records the keys.
+
 ## Model Experience
 
 ### Terminal panel

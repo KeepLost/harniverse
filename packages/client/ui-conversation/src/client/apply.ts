@@ -31,6 +31,7 @@ import { ComposerSubmissionPolicy } from './input/submission-policy.ts'
 import { formatFileMention, hostPathBridge } from './input/file-paths.ts'
 import { relativizeToCwd, workspaceTitleOf } from '@deepseek-ai/dsh-util-workspace-path'
 import { installStopShortcut } from './stop-shortcut.ts'
+import { registerConversationShortcuts } from './shortcuts.ts'
 import { InputBar } from './skeleton/InputBar.tsx'
 import { EnterBehaviorRow } from './settings/EnterBehaviorRow.tsx'
 import type { EnterBehaviorRowInjected } from './settings/EnterBehaviorRow.tsx'
@@ -296,6 +297,7 @@ export function apply(ctx: Context): void {
     })
   }
   ctx.effect(() => installStopShortcut(sessions, stop), 'ui-conversation: fixed stop input')
+  registerConversationShortcuts(ctx, sessions)
 
   // The input machine feeds every session-scope slot
   // component through the standard provide channel — the 'input' hook plus

@@ -104,7 +104,7 @@ beforeEach(() => {
   electron.app.requestSingleInstanceLock.mockReturnValue(true)
 })
 
-async function fixture(updates?: ConstructorParameters<typeof DesktopShell>[0]['updates']) {
+async function fixture(updates?: ConstructorParameters<typeof DesktopShell>[0]['updates'], commands?: ConstructorParameters<typeof DesktopShell>[0]['commands']) {
   let callbacks: OwnedHostCallbacks | undefined
   const host = {
     start: vi.fn(async () => ({ url: 'http://127.0.0.1:9090/' })),
@@ -115,7 +115,7 @@ async function fixture(updates?: ConstructorParameters<typeof DesktopShell>[0]['
     updateTasks: vi.fn<NonNullable<OwnedDesktopHost['updateTasks']>>(async () => ({ status: 'idle', sessions: 0, tasks: 0 })),
   }
   const factory = vi.fn((value: OwnedHostCallbacks, _environment: NodeJS.ProcessEnv) => { callbacks = value; return host })
-  const shell = new DesktopShell({ createOwnedHost: factory, rendererPath: '/app/renderer/index.html', preloadPath: '/app/lib/preload.cjs', updates })
+  const shell = new DesktopShell({ createOwnedHost: factory, rendererPath: '/app/renderer/index.html', preloadPath: '/app/lib/preload.cjs', updates, commands })
   await shell.start()
   const window = electron.windows[0]
   window.webContents.session.fetch.mockImplementation(async (_url: string, options: RequestInit) => {
@@ -420,6 +420,39 @@ describe('desktop quit and failures', () => {
     expect(roles.some(item => item.accelerator === 'F12')).toBe(true)
     const trayMenu = electron.trays[0].menu as Electron.MenuItemConstructorOptions[]
     expect(trayMenu.filter(item => item.role === 'toggleDevTools')).toHaveLength(0)
+  })
+})
+
+describe('desktop terminal command menu', () => {
+  it('lists Manage dsh command directly below Install update in the tray and application menus', async () => {
+    const commands = { show: vi.fn(async () => {}) }
+    await fixture(undefined, commands)
+    const labels = (menu: { label?: string }[]): (string | undefined)[] => menu.map(item => item.label)
+    const tray = electron.trays[0].menu as { label?: string; click?(): void }[]
+    expect(labels(tray).indexOf('Manage dsh command…')).toBe(labels(tray).indexOf('Install update…') + 1)
+    // Windows has no visible application menu: the tray alone carries the shell items there.
+    const template = electron.Menu.setApplicationMenu.mock.calls.at(-1)![0] as Electron.MenuItemConstructorOptions[]
+    if (process.platform === 'win32') expect(template.every(item => item.visible === false)).toBe(true)
+    else {
+      const application = template[0].submenu as Electron.MenuItemConstructorOptions[]
+      expect(labels(application).indexOf('Manage dsh command…')).toBe(labels(application).indexOf('Install update…') + 1)
+    }
+    tray.find(item => item.label === 'Manage dsh command…')!.click!()
+    expect(commands.show).toHaveBeenCalledOnce()
+    expect(electron.handlers.has('harniverse:desktop:command')).toBe(false)
+  })
+
+  it('explains an unpackaged launch through the native dialog and surfaces a failing dialog flow', async () => {
+    await fixture()
+    const tray = electron.trays[0].menu as { label?: string; click?(): void }[]
+    tray.find(item => item.label === 'Manage dsh command…')!.click!()
+    await vi.waitFor(() => { expect(electron.dialog.showMessageBox).toHaveBeenCalledOnce() })
+    expect(electron.dialog.showMessageBox.mock.calls[0][0]).toMatchObject({ type: 'info', message: 'Install Harniverse before managing the dsh command.', buttons: ['Close'] })
+    const commands = { show: vi.fn(async () => { throw new Error('dialog unavailable') }) }
+    await fixture(undefined, commands)
+    const failing = electron.trays.at(-1)!.menu as { label?: string; click?(): void }[]
+    failing.find(item => item.label === 'Manage dsh command…')!.click!()
+    await vi.waitFor(() => { expect(electron.dialog.showErrorBox).toHaveBeenCalledWith('Harniverse', 'The requested operation failed. The Host remains attached; retry from the connection page.') })
   })
 })
 

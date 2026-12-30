@@ -10,6 +10,8 @@ export type PluginsSettingsLocaleKey =
   | 'agentLoopTitle' | 'agentLoopDescription' | 'agentLoopMaxParallel' | 'agentLoopMaxParallelHint'
   | 'compactionTitle' | 'compactionDescription' | 'compactionThreshold' | 'compactionThresholdHint'
   | 'nudgeThreshold' | 'nudgeThresholdHint' | 'nudgeDelta' | 'nudgeDeltaHint' | 'invalidTokens'
+  | 'sessionTitleTitle' | 'sessionTitleDescription' | 'sessionTitleModel' | 'sessionTitleModelHint'
+  | 'sessionTitleFollow' | 'sessionTitleUnlisted' | 'sessionTitleCrossProvider' | 'sessionTitleCatalogFailed'
   | 'webSearchTitle' | 'webSearchDescription'
   | 'webSearchProvider' | 'webSearchProviderHint' | 'webSearchProviderUnavailable'
   | 'webSearchProviderDeepSeek' | 'webSearchProviderExa' | 'webSearchProviderPerplexity'
@@ -89,6 +91,14 @@ export const en: Record<PluginsSettingsLocaleKey, string> = {
   nudgeDelta: 'Pressure notice spacing (tokens)',
   nudgeDeltaHint: 'Whole tokens. Growth required before the next notice. Must be smaller than the threshold.',
   invalidTokens: 'Enter a whole number of tokens (≥ 1).',
+  sessionTitleTitle: 'Session title generation',
+  sessionTitleDescription: 'Chooses the model that titles new sessions.',
+  sessionTitleModel: 'Title model',
+  sessionTitleModelHint: 'Follow the session model, or fix one model. Applies to later titles only; existing titles are not recomputed.',
+  sessionTitleFollow: 'Follow the session model',
+  sessionTitleUnlisted: '{name} (not in the current model list)',
+  sessionTitleCrossProvider: 'The first user message of a session will be sent to {provider}, a different provider from the session model’s.',
+  sessionTitleCatalogFailed: 'The model list could not be read; only the current setting is shown.',
   webSearchTitle: 'Web search',
   webSearchDescription: 'Select and configure the active search provider.',
   webSearchProvider: 'Search provider',
@@ -215,6 +225,14 @@ export const zh: Record<PluginsSettingsLocaleKey, string> = {
   nudgeDelta: '压力提醒间隔（token）',
   nudgeDeltaHint: '整数 token。再次提醒前需要增长的数量。必须小于阈值。',
   invalidTokens: '请输入整数 token 数（≥ 1）。',
+  sessionTitleTitle: '会话标题生成',
+  sessionTitleDescription: '选择为新会话生成标题的模型。',
+  sessionTitleModel: '标题模型',
+  sessionTitleModelHint: '跟随会话模型，或固定一个模型。只影响之后的标题生成，不重算已有标题。',
+  sessionTitleFollow: '跟随当前会话模型',
+  sessionTitleUnlisted: '{name}（不在当前模型列表）',
+  sessionTitleCrossProvider: '会话的首条用户消息将发送给{provider}，与会话模型的提供方不同。',
+  sessionTitleCatalogFailed: '模型列表读取失败，仅显示当前设置。',
   compactionThresholdHint: '范围为 17–100；留空则保留各 Agent Profile 配置的阈值。',
   webSearchTitle: '网页搜索',
   webSearchDescription: '选择并配置当前使用的搜索提供方。',

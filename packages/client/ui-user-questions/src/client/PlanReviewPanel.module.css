@@ -81,6 +81,25 @@
   background: var(--dsw-alias-state-warn-primary);
 }
 
+/* Collapse rides the strip's trailing edge in the strip's own tint. */
+.collapse {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-left: auto;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.collapse:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
 /* The plan is the panel's message: it takes the whole body and the scroll. */
 .body {
   flex: 1 1 auto;

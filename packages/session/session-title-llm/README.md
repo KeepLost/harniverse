@@ -8,13 +8,13 @@ This package is a library, not a Cordis plugin. The provider plugins call `regis
 
 ## Route and failure contract
 
-`provider` and `model` overrides are optional but must be supplied together as non-empty strings. Without that pair, the helper uses the exact provider/model route captured from the current session's logged `request/header`; an explicit refresh before any route exists therefore needs overrides. The helper measures the final JSON-framed user prompt, including seq fields, wrappers, and JSON escaping, against `maxInputBytes` before logging or dispatch instead of truncating it. Timeout and caller cancellation are rechecked while consuming the stream and after it completes, so a late successful result cannot be accepted even if an interceptor or adapter ignores abort. Malformed or empty output, tool calls, and non-stop finish reasons also reject; the session-title service decides whether that rejection is an automatic warning or an explicit caller failure.
+`provider` and `model` are optional but must be supplied together as non-empty strings. The pair is the fixed title model: every title request targets it ahead of whatever model the session itself uses. The session's Model Profile must admit that concrete selection (`allowsConcrete` on the session's effective profile); when it does not, the request is refused before any dispatch or request record and no other model is tried. A fixed model whose provider has no adapter, whose model the provider rejects, or whose call fails for any other reason rejects through the ordinary failure path below. In every such case the session keeps the fallback title the title service already logged; the helper never falls back to the session model. Without the pair the route follows the session: the model policy's first concrete target for the session's logical target, else the exact provider/model route captured from the session's logged `request/header`, so an explicit refresh before any route exists needs the pair. The helper measures the final JSON-framed user prompt, including seq fields, wrappers, and JSON escaping, against `maxInputBytes` before logging or dispatch instead of truncating it. Timeout and caller cancellation are rechecked while consuming the stream and after it completes, so a late successful result cannot be accepted even if an interceptor or adapter ignores abort. Malformed or empty output, tool calls, and non-stop finish reasons also reject; the session-title service decides whether that rejection is an automatic warning or an explicit caller failure.
 
 After route and input validation, the helper appends a log-only `session/title-llm-request` event directly through `Session` before model dispatch. It contains the title-provider id, exact source seqs, route, system prompt, message list, and output-token cap used by the call. The provider-reported usage of a completed call is not part of this record: the helper returns it with the result, and the session-title service records it on the accepted `session/title` event. Persistence observes the record eagerly; the append does not need a title-specific marker, cast, settlement queue, or flush. The dispatched envelope is deep-frozen, carries `purpose: 'session-title'`, and deliberately lacks dsh-agent-loop's process-local request identity. Interceptors stay aligned with the record while loop-only reconstruction observers do not compare it with the conversation header. The DeepSeek and pi-ai adapters map that purpose to thinking-disabled so the small output budget is reserved for visible title text; other adapters own their purpose-specific behavior. A later model failure leaves the request record intact; validation failures that never become dispatchable requests do not create one. The event stays outside derived model history.
 
 ## Configuration
 
-Every field is required except the paired route override; there are no library defaults.
+Every field is required except the paired fixed model; there are no library defaults.
 
 | Key | Contract |
 |---|---|
@@ -23,7 +23,9 @@ Every field is required except the paired route override; there are no library d
 | `maxInputBytes` | Positive UTF-8 byte ceiling for the final JSON-framed user prompt. |
 | `maxOutputTokens` | Positive auxiliary generation token cap. |
 | `timeoutMs` | Positive end-to-end deadline within the runtime timer limit. |
-| `provider`, `model` | Optional explicit route; both or neither. |
+| `provider`, `model` | Fixed title model for every request; both or neither. Subject to the session's Model Profile authorization. |
+
+While a `settings` service is mounted, `registerSessionTitleLlmProvider()` registers the composition entry as the base layer of the `session-title-llm` settings namespace and reads the live resolved section for every request, so a stored pair applies to later title requests only and never retitles a past session. The namespace runs the same validation as the entry — unknown keys, every limit, and the pairing rule — so a stored half pair is refused and the last good section stands. Without a settings service, or once one detaches, the composition entry is the configuration. One host composes at most one title provider, so both provider plugins share the namespace.
 
 ## Model Experience
 
@@ -44,4 +46,5 @@ No main-request invalidation. Auxiliary cache reuse is provider-specific; the fi
 ## Known Limitations and Deferred Work
 
 - The helper accepts text output only and rejects tool calls; structured-output adapters and provider-specific prompt variants are not exposed.
+- Authorization is checked for the fixed model only. A Profile entry that pins a reasoning effort does not admit the effort-less title request, so such a fixed model is refused and the fallback title stands; the helper offers no reasoning-effort control.
 - It enforces a byte ceiling for the whole framed user prompt rather than clipping individual messages or applying a retention policy.

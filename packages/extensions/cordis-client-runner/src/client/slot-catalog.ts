@@ -124,7 +124,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'center.view\', () => ctx.slots.register(\n      { name: \'center.view\', id: \'my-entry\', order: 100, label: \'My entry\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-layout/src/client/index.ts:79',
+    source: 'packages/client/ui-layout/src/client/index.ts:80',
   },
   {
     key: 'contextMenu.content',
@@ -228,7 +228,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'conversation\', () => ctx.slots.register(\n      { name: \'conversation\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-layout/src/client/index.ts:71',
+    source: 'packages/client/ui-layout/src/client/index.ts:72',
   },
   {
     key: 'conversation.chat.assistant-actions',
@@ -1408,8 +1408,6 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     declaredBy: 'an entry in \'conversation.session.header\' (client-ui-conversation), so it exists while that entry is mounted',
     occupants: [
       'client-ui-agent-preset AgentPresetLabel id \'agent-preset\'',
-      'client-ui-scheduler ScheduleListAction id \'schedule-list\'',
-      'client-ui-subagent SubagentCatalogAction id \'subagent-catalog\'',
     ],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'conversation.session.header.actions\', () => ctx.slots.register(\n      { name: \'conversation.session.header.actions\', id: \'my-entry\', order: 100, label: \'My entry\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
@@ -1574,7 +1572,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'dashboard.center.tab\', () => ctx.slots.register(\n      { name: \'dashboard.center.tab\', id: \'my-entry\', order: 100, label: \'My entry\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-dashboard/src/client/index.ts:36',
+    source: 'packages/client/ui-dashboard/src/client/index.ts:37',
   },
   {
     key: 'details',
@@ -1607,7 +1605,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'details\', () => ctx.slots.register(\n      { name: \'details\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-layout/src/client/index.ts:107',
+    source: 'packages/client/ui-layout/src/client/index.ts:108',
   },
   {
     key: 'jobs',
@@ -1640,7 +1638,61 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'jobs\', () => ctx.slots.register(\n      { name: \'jobs\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-layout/src/client/index.ts:127',
+    source: 'packages/client/ui-layout/src/client/index.ts:128',
+  },
+  {
+    key: 'jobs.group',
+    kind: 'list',
+    scope: 'session',
+    summary: 'One group of the background-task surface — the body the header popover and the pinned panel both render.',
+    doc: 'One group of the background-task surface — the body the header popover\nand the pinned panel both render. Register with an `id`, an `order`\n(entries render by ascending order; the built-in background-job group\nsits at 20, so a group before it takes a lower order and one after it a\nhigher), and the group\'s own `locale` and inject face. The component\nreceives the session kit (`sessionId`, `useSession`, `useSessions`), the\ngroup chrome through the slot-level inject face (`groupClass`,\n`headingClass`: the classes of the built-in group\'s root and heading, so\nevery group reads alike), and the owner share: `dismiss`, present only\non the popover occurrence, closes the popover for a group that\nnavigates away. Render a section with a heading; a group with nothing\nto show renders nothing. Absent contributions leave the surface with\nthe built-in group alone.',
+    registerOptions: [
+      {
+        name: 'id',
+        requirement: 'required',
+        type: 'string',
+        doc: 'Your cell key. Use an id of your own: a fresh id is added beside the shipped entries, while reusing a shipped id puts you in THAT cell and replaces it. Owners that filter by id address you by it.',
+      },
+      {
+        name: 'order',
+        requirement: 'optional',
+        type: 'number',
+        doc: 'Position among the entries, ascending (default 0).',
+      },
+      {
+        name: 'label',
+        requirement: 'optional',
+        type: 'string | (() => string)',
+        doc: 'Display text where the owner projects one (nav rows, tabs). A thunk is re-read on every projection, so localized text follows the active locale without re-registering.',
+      },
+    ],
+    ownerProps: [
+      '/** Owner props the surface passes at its `jobs.group` render site. */\nexport interface JobsGroupOwnerProps {\n  /**\n   * Close the surface showing the group, for a group that navigates away.\n   * The popover hands its own close; the pinned column is not transient and\n   * hands none.\n   */\n  readonly dismiss?: () => void\n}',
+    ],
+    ownerPropsReferences: [],
+    standardProps: [
+      'useSessions: SnapshotSelectorHook<SessionListState>',
+      'useWorkspaces: SnapshotSelectorHook<import(\'./contract/workspaces.ts\').WorkspaceListState>',
+      'useSessionReading?: SnapshotSelectorHook<SessionReadingState>',
+      'useContextMenu: UseContextMenu',
+      'useSession: SnapshotSelectorHook<ConversationSnapshot>',
+      'sessionId: SessionId',
+      'useProjection: UseProjection',
+      'useInput: SnapshotSelectorHook<InputState>',
+      'inputActions: InputActions',
+    ],
+    keyDomain: '',
+    hookContext: '',
+    slotInject: 'JobsGroupChrome',
+    declaredBy: 'the runtime itself (built in; always present)',
+    occupants: [
+      'client-ui-jobs JobsGroup id \'jobs\'',
+      'client-ui-scheduler ScheduleListGroup id \'schedule-list\'',
+      'client-ui-subagent SubagentCatalogGroup id \'subagent-catalog\'',
+    ],
+    replaceRisk: 'none',
+    example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'jobs.group\', () => ctx.slots.register(\n      { name: \'jobs.group\', id: \'my-entry\', order: 100, label: \'My entry\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
+    source: 'packages/client/ui-jobs/src/client/index.ts:61',
   },
   {
     key: 'root',
@@ -2015,6 +2067,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
       'client-ui-settings-plugins CompactionCard id \'compaction\'',
       'client-ui-settings-plugins WebSearchCard id \'web-search\'',
       'client-ui-settings-plugins WebFetchCard id \'web-fetch\'',
+      'client-ui-settings-plugins SessionTitleCard id \'session-title\'',
     ],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'settings.plugin.item\', () => ctx.slots.register(\n      { name: \'settings.plugin.item\', id: \'my-entry\', order: 100, label: \'My entry\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
@@ -2204,7 +2257,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'shell.backdrop\', () => ctx.slots.register(\n      { name: \'shell.backdrop\', id: \'my-entry\', order: 100, label: \'My entry\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-layout/src/client/index.ts:156',
+    source: 'packages/client/ui-layout/src/client/index.ts:157',
   },
   {
     key: 'shell.overlay',
@@ -2248,12 +2301,13 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     declaredBy: 'an entry in \'root\' (client-ui-layout), so it exists while that entry is mounted',
     occupants: [
       'client-ui-context-menu MenuOverlay id \'context-menu\'',
+      'client-ui-shortcuts ShortcutSheet id \'shortcuts\'',
       'session-log-export SessionMarkdownCopyToast id \'session-log-download.copy-toast\'',
       'session-log-export SessionLogDownloadDialog id \'session-log-download\'',
     ],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'shell.overlay\', () => ctx.slots.register(\n      { name: \'shell.overlay\', id: \'my-entry\', order: 100, label: \'My entry\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-layout/src/client/index.ts:141',
+    source: 'packages/client/ui-layout/src/client/index.ts:142',
   },
   {
     key: 'sidebar',
@@ -2281,7 +2335,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'sidebar\', () => ctx.slots.register(\n      { name: \'sidebar\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-layout/src/client/index.ts:58',
+    source: 'packages/client/ui-layout/src/client/index.ts:59',
   },
   {
     key: 'sidebar.footer.action',
@@ -2597,7 +2651,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'workbench\', () => ctx.slots.register(\n      { name: \'workbench\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-layout/src/client/index.ts:117',
+    source: 'packages/client/ui-layout/src/client/index.ts:118',
   },
   {
     key: 'workbench.preview.document',
@@ -2673,7 +2727,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'workbench.section.panel\', () => ctx.slots.register(\n      { name: \'workbench.section.panel\', id: \'my-entry\', order: 100, label: \'My entry\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-layout/src/client/index.ts:97',
+    source: 'packages/client/ui-layout/src/client/index.ts:98',
   },
   {
     key: 'workbench.section.tab',
@@ -2721,7 +2775,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'workbench.section.tab\', () => ctx.slots.register(\n      { name: \'workbench.section.tab\', id: \'my-entry\', order: 100, label: \'My entry\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-layout/src/client/index.ts:89',
+    source: 'packages/client/ui-layout/src/client/index.ts:90',
   },
 ]
 /* jscpd:ignore-end */

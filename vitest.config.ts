@@ -226,7 +226,6 @@ const processBoundTests = [
   'packages/llm/llm-pi-ai/tests/adapter.spec.ts',
   'packages/boot/app-boot/tests/app-boot.spec.ts',
   'packages/workflow/workflow-worker-thread/tests/session.spec.ts',
-  'packages/ptc-runtime/ptc-runtime-python/tests/runtime.spec.ts',
   'packages/ptc-runtime/ptc-runtime-node/tests/imports.spec.ts',
 ]
 

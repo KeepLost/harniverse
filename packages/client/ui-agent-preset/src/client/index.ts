@@ -38,6 +38,7 @@ import { AgentPresetSeatController } from './seat-store.ts'
 import type { SeatSessionSummary } from './seat-store.ts'
 import { AgentPresetSectionController } from './section-store.ts'
 import { en, zh } from './locales.ts'
+import { registerAgentPresetShortcuts } from './shortcuts.ts'
 import { AGENT_PRESET_SETTINGS_NS, AgentPresetSettingsController } from './settings-store.ts'
 
 export type { AgentPresetLabelInjected, AgentPresetLabelProps } from './AgentPresetLabel.tsx'
@@ -62,6 +63,7 @@ export const inject = ['slots', 'locale', 'connection', 'remote', 'settingsScope
  */
 export function apply(ctx: ClientContext): void {
   const { api } = ctx.get('connection') as ConnectionHandle
+  registerAgentPresetShortcuts(ctx)
   const describeFace = ctx.settingsScope.describe()
   const controller = new AgentPresetSettingsController(api, describeFace)
   // One roster, four surfaces. The chip is registered in a later scope, so it

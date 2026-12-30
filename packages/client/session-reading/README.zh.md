@@ -36,6 +36,10 @@
 
 手动未读会被保持：在会话持续被选中期间到达的、带 `manualUnread` 的记录永远不会被自动确认，无论该标记来自本页的行菜单还是另一个浏览器。离开该会话会解除保持，回到它时就像阅读任何其他完成一样把它读掉。
 
+## 键盘快捷键
+
+经可选的 `shortcuts` 边（[dsh-client-shortcuts](../shortcuts/README.md)），浏览器半部把 `session.toggleRead`（Alt+Shift+U；macOS 为 Cmd+Option+U）绑定到 page 与 editable 区域。与行菜单的标记一样，它经控制器自己的 `mark` 翻转当前会话的状态——未读行标为已读，其余标为未读；没有当前会话时按键放行。命令的标签来自本包的 `sessionReading` 语言命名空间。[应用快捷键 Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-application-shortcuts.md)记录了键位。
+
 ## 模型体验
 
 无。阅读账本是宿主的查看状态，其 Remote 从不进入提示词、工具 schema 或会话事件。

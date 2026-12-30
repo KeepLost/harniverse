@@ -228,3 +228,29 @@ describe('PlanReviewPanel', () => {
     expect(screen.getByRole('button', { name: 'Chat about it' })).toBeTruthy()
   })
 })
+
+describe('PlanReviewPanel collapse', () => {
+  it('collapses to a one-line notice without deciding, and the restored card still answers', async () => {
+    const { carrier, respond } = wait()
+    render(<QuestionComposer matched={carrier} interactions={[carrier]} {...kit} />)
+    fireEvent.click(screen.getByRole('button', { name: '收起计划审阅' }))
+    expect(respond).not.toHaveBeenCalled()
+    const card = screen.getByText(zh['plan.header']).closest('[hidden]')
+    expect(card).not.toBeNull()
+    expect(screen.getByText('计划审阅已收起，仍在等待你的决定')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: zh['plan.approve'] })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '展开' }))
+    expect(screen.getByText(zh['plan.header']).closest('[hidden]')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: zh['plan.approve'] }))
+    expect(respond).toHaveBeenCalledWith(decidedEnvelope('Approve'))
+  })
+
+  it('names the collapse control and the notice in English', () => {
+    const { carrier } = wait()
+    render(<QuestionComposer matched={carrier} interactions={[carrier]} {...kit} t={seatOver(en, commonEn)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse plan review' }))
+    expect(screen.getByText('Plan review collapsed, still waiting for your decision')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Expand' })).toBeTruthy()
+  })
+})

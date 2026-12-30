@@ -7,13 +7,14 @@
  */
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
+import type { ShortcutCommand } from '@deepseek-ai/dsh-client-shortcuts/client'
 import InvariantRegistry from '@deepseek-ai/dsh-invariants'
 import { ConversationEventRegistry, SlotRegistry } from '@deepseek-ai/dsh-client-runtime/client'
 import { stubSettingsScope } from '@deepseek-ai/dsh-client-test-runtime'
 import { apply as applyLocale, inject as localeInject } from '@deepseek-ai/dsh-client-locale/client'
 import { apply, inject } from '../src/client/index.ts'
 import { apply as applyNode } from '../src/index.ts'
-import type { JobsInjected } from '../src/client/contract.ts'
+import type { JobsGroupChrome, JobsGroupInjected, JobsInjected } from '../src/client/contract.ts'
 import type { JobId } from '../src/client/jobs-model.ts'
 import * as JobInvariant from '../src/invariant.ts'
 import { en, NS, zh } from '../src/client/locales.ts'
@@ -31,11 +32,23 @@ function entryIds(ctx: Context, slot: Parameters<SlotRegistry['entries']>[0]): (
   return ctx.slots.entries(slot).map(entry => entry.options.id)
 }
 
+type SlotKey = Parameters<SlotRegistry['entries']>[0]
+
 /** The inject face of a slot's single entry, as the outlet would resolve it. */
-function faceOf(ctx: Context, slot: Parameters<SlotRegistry['entries']>[0]): JobsInjected {
+function injectOf(ctx: Context, slot: SlotKey): unknown {
   const entry = ctx.slots.entries(slot)[0]
   if (entry === undefined || entry.inject === undefined) throw new Error(`no inject face in ${slot}`)
-  return (entry.inject as unknown as () => JobsInjected)()
+  return (entry.inject as unknown as () => unknown)()
+}
+
+/** The header entry's and the panel's face. */
+function faceOf(ctx: Context, slot: SlotKey): JobsInjected {
+  return injectOf(ctx, slot) as JobsInjected
+}
+
+/** The background-job group's face. */
+function groupFaceOf(ctx: Context, slot: SlotKey): JobsGroupInjected {
+  return injectOf(ctx, slot) as JobsGroupInjected
 }
 
 /**
@@ -43,12 +56,16 @@ function faceOf(ctx: Context, slot: Parameters<SlotRegistry['entries']>[0]): Job
  * @param declare - whether the frame declares the target slots before the plugin activates.
  * @returns the context, the plugin fiber, and the layout fake.
  */
-async function bench(declare = true): Promise<{ ctx: Context; fiber: ReturnType<Context['plugin']>; toggleJobsPinned: ReturnType<typeof vi.fn> }> {
+async function bench(declare = true): Promise<{ ctx: Context; fiber: ReturnType<Context['plugin']>; toggleJobsPinned: ReturnType<typeof vi.fn>; registered: Map<string, ShortcutCommand> }> {
   const ctx = new Context()
   await ctx.plugin(SlotRegistry).await()
   new ConversationEventRegistry(ctx)
   const toggleJobsPinned = vi.fn()
   ctx.provide('layout', { toggleJobsPinned })
+  const registered = new Map<string, ShortcutCommand>()
+  ctx.provide('shortcuts', {
+    register: (command: ShortcutCommand) => { registered.set(command.id, command); return () => { registered.delete(command.id) } },
+  })
   ctx.provide('sessions', {})
   // The locale plugin binds a settings scope, which reads the connection handle
   // and the forwarded-event port.
@@ -61,10 +78,29 @@ async function bench(declare = true): Promise<{ ctx: Context; fiber: ReturnType<
   }
   const fiber = ctx.plugin({ inject: [...inject], apply })
   await fiber.await()
-  return { ctx, fiber, toggleJobsPinned }
+  return { ctx, fiber, toggleJobsPinned, registered }
 }
 
 describe('ui-jobs browser half', () => {
+  it('binds the panel toggle to the layout pin verb over the optional shortcuts edge', async () => {
+    const { fiber, toggleJobsPinned, registered } = await bench()
+    try {
+      await vi.waitFor(() => { expect(registered.size).toBe(1) })
+      const toggle = registered.get('jobs.toggle')!
+      expect(toggle.defaults).toEqual({ windows: { code: 'KeyJ', modifiers: ['alt', 'shift'] }, linux: { code: 'KeyJ', modifiers: ['alt', 'shift'] }, macos: { code: 'KeyJ', modifiers: ['meta', 'alt'] } })
+      expect(toggle.label.zh()).toBe('开关后台任务面板')
+      expect(toggle.label.en()).toBe('Toggle background tasks panel')
+      expect(toggle.group).toBe('conversation')
+      const resolution = toggle.resolve({ region: 'terminal', target: null, modal: false })
+      expect(resolution.status).toBe('handled')
+      if (resolution.status === 'handled') resolution.run()
+      expect(toggleJobsPinned).toHaveBeenCalledOnce()
+    } finally {
+      await fiber.dispose()
+    }
+    expect(registered.size).toBe(0)
+  })
+
   it('declares the services it binds', () => {
     expect(inject).toEqual(['sessions', 'slots', 'locale', 'connection', 'layout', 'conversationEvents'])
   })
@@ -111,6 +147,27 @@ describe('ui-jobs browser half', () => {
     }
   })
 
+  it('declares the grouped surface factory with the built-in background-job group at order 20, whatever the frame declares', async () => {
+    const { ctx, fiber } = await bench(false)
+    try {
+      const group = ctx.slots.entries('jobs.group')
+      expect(group.map(entry => entry.options.id)).toEqual(['jobs'])
+      expect(group[0]?.options.order).toBe(20)
+      expect(group[0]?.locale).toBe(NS)
+      // Every group entry receives the built-in group's chrome as the slot-level inject face.
+      const spec = ctx.slots.spec('jobs.group')
+      expect(spec?.kind).toBe('list')
+      expect(spec?.scope).toBe('session')
+      const chrome = (spec as { inject?: JobsGroupChrome }).inject
+      expect(typeof chrome?.groupClass).toBe('string')
+      expect(typeof chrome?.headingClass).toBe('string')
+    } finally {
+      await fiber.dispose()
+    }
+    // The factory leaves with its plugin, and so does the slot it declared.
+    expect(ctx.slots.spec('jobs.group')).toBeUndefined()
+  })
+
   it('registers the notice Definition beside whatever else claims user messages', async () => {
     const { ctx, fiber } = await bench()
     try {
@@ -126,21 +183,23 @@ describe('ui-jobs browser half', () => {
     await fiber.dispose()
     expect(ctx.slots.entries('conversation.session.header.utilities')).toHaveLength(0)
     expect(ctx.slots.entries('jobs')).toHaveLength(0)
+    expect(ctx.slots.entries('jobs.group')).toHaveLength(0)
     expect(ctx.slots.entries('conversation.chat.node')).toHaveLength(0)
     expect((ctx.get('conversationEvents') as ConversationEventRegistry).entries().map(definition => definition.kind))
       .not.toContain('job-notice')
   })
 
-  it('hands the header entry and the panel one shared set of plugin-level facts and verbs', async () => {
+  it('hands the header entry and the panel the shared facts, and the group the verbs that move them', async () => {
     const { ctx, fiber, toggleJobsPinned } = await bench()
     try {
       const header = faceOf(ctx, 'conversation.session.header.utilities')
       const panel = faceOf(ctx, 'jobs')
-      expect(header.api).toEqual({ settings: {} })
-      expect(panel.api).toBe(header.api)
+      const group = groupFaceOf(ctx, 'jobs.group')
+      expect(group.api).toEqual({ settings: {} })
 
       header.togglePinned()
-      expect(toggleJobsPinned).toHaveBeenCalledOnce()
+      panel.togglePinned()
+      expect(toggleJobsPinned).toHaveBeenCalledTimes(2)
 
       // The panel publishes the column's open fact; the header reads the same source.
       expect(panel.hooks.jobsPinned).toBe(header.hooks.jobsPinned)
@@ -150,21 +209,22 @@ describe('ui-jobs browser half', () => {
       panel.setPinned(false)
       expect(header.hooks.jobsPinned.getSnapshot()).toBe(false)
 
-      // Rows publish expanded output into one set.
-      expect(header.hooks.expandedJobs).toBe(panel.hooks.expandedJobs)
-      panel.setJobExpanded('bash-7' as JobId, true)
+      // The group's rows publish expanded output into the set the header's toast reads.
+      expect(header.hooks.expandedJobs.getSnapshot()).toEqual([])
+      group.setJobExpanded('bash-7' as JobId, true)
       expect(header.hooks.expandedJobs.getSnapshot()).toEqual(['bash-7'])
-      header.setJobExpanded('bash-7' as JobId, false)
+      group.setJobExpanded('bash-7' as JobId, false)
       expect(header.hooks.expandedJobs.getSnapshot()).toEqual([])
 
-      // A reveal request is sequenced so a repeat of the same job is a new request.
-      expect(header.hooks.revealRequest).toBe(panel.hooks.revealRequest)
+      // A reveal request is sequenced so a repeat of the same job is a new request;
+      // the header's notice opens the surface and the group's list takes the request.
+      expect(group.hooks.revealRequest).toBe(header.hooks.revealRequest)
       header.revealJob('bash-7' as JobId)
-      expect(header.hooks.revealRequest.getSnapshot()).toEqual({ jobId: 'bash-7', seq: 1 })
-      panel.clearReveal()
+      expect(group.hooks.revealRequest.getSnapshot()).toEqual({ jobId: 'bash-7', seq: 1 })
+      group.clearReveal()
       expect(header.hooks.revealRequest.getSnapshot()).toBeNull()
       header.revealJob('bash-7' as JobId)
-      expect(header.hooks.revealRequest.getSnapshot()).toEqual({ jobId: 'bash-7', seq: 2 })
+      expect(group.hooks.revealRequest.getSnapshot()).toEqual({ jobId: 'bash-7', seq: 2 })
     } finally {
       await fiber.dispose()
     }

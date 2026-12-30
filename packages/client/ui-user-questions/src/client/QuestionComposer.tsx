@@ -3,7 +3,7 @@ import clsx from 'clsx'
 import {
   Button, IconCheckOutline14, IconChevronDownOutline14, IconChevronLeftOutline14,
   IconChevronRightOutline14, IconChevronUpOutline14, IconCloseOutline16, IconEditOutline16,
-  MarkdownText, Tooltip,
+  MarkdownText, PendingCardDisclosure, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   PendingQuestion, planReviewOf,
@@ -238,199 +238,212 @@ function QuestionFlow({ pending, t }: { pending: PendingQuestion } & Pick<Questi
   }
 
   return (
-    <div className={css.frame} data-question-key={pending.key}>
-      <section className={css.card} aria-labelledby={`question-${pending.key}-${String(index)}`}>
-        <header className={css.header}>
-          <div className={css.headingBlock}>
-            {question.header !== undefined && <div className={css.eyebrow}>{question.header}</div>}
-          </div>
-          <button
-            type="button" className={css.iconButton} aria-label={t('nav.cancel')}
-            title={t('nav.cancel')}
-            disabled={busy !== null} onClick={cancelFlow}
-          >
-            <IconCloseOutline16 />
-          </button>
-        </header>
-
-        <div ref={answerSurface} className={css.body} data-question-scroll>
-          <div className={css.questionTitle} data-expanded={expanded.has('question') || undefined}>
-            <h2
-              className={clsx(css.title, css.titlePreview)}
-              id={`question-${pending.key}-${String(index)}`}
-            >
-              {question.question}
-            </h2>
-            <Tooltip label={questionToggleLabel} side="top">
-              <button
-                type="button"
-                className={clsx(css.iconButton, css.copyToggle, css.questionToggle)}
-                aria-label={questionToggleLabel}
-                aria-expanded={expanded.has('question')}
-                aria-controls={`question-${pending.key}-${String(index)}`}
-                aria-describedby={`question-${pending.key}-${String(index)}`}
-                onClick={() => { toggleCopy('question') }}
-              >
-                {expanded.has('question')
-                  ? <IconChevronUpOutline14 />
-                  : <IconChevronDownOutline14 />}
-              </button>
-            </Tooltip>
-          </div>
-          {question.detail !== undefined && (
-            <div className={css.detail}><MarkdownText text={question.detail} /></div>
-          )}
-          <div className={css.options} role={question.multiSelect === true ? 'group' : 'radiogroup'}>
-            {(question.options ?? []).map((option, optionIndex) => {
-              const selected = draft.selected.includes(option.label)
-              const display = parseRecommendedLabel(option.label)
-              const hasDescription = option.description !== undefined && option.description.trim() !== ''
-              const descriptionExpanded = expanded.has(optionIndex)
-              const descriptionToggleLabel = t(descriptionExpanded ? 'text.collapse' : 'text.expand')
-              const descriptionId = `${descriptionIdPrefix}-question-${String(index)}-option-${String(optionIndex)}-description`
-              return (
-                <div
-                  key={`${option.label}-${String(optionIndex)}`}
-                  className={clsx(css.optionRow, selected && question.multiSelect !== true && css.optionSelected)}
-                  data-option-row
-                  data-expanded={descriptionExpanded || undefined}
+    <PendingCardDisclosure summary={t('card.collapsed')} expandLabel={t('text.expand')}>
+      {({ collapsed, controlsId, toggle }) => (
+        <div className={css.frame} data-question-key={pending.key}>
+          <section className={css.card} aria-labelledby={`question-${pending.key}-${String(index)}`}>
+            <header className={css.header}>
+              <div className={css.headingBlock}>
+                {question.header !== undefined && <div className={css.eyebrow}>{question.header}</div>}
+              </div>
+              <div className={css.headerActions}>
+                <button
+                  type="button" className={css.iconButton} aria-label={t('card.collapse')}
+                  title={t('card.collapse')}
+                  aria-expanded={!collapsed} aria-controls={controlsId} data-pending-toggle="" onClick={toggle}
                 >
+                  <IconChevronDownOutline14 />
+                </button>
+                <button
+                  type="button" className={css.iconButton} aria-label={t('nav.cancel')}
+                  title={t('nav.cancel')}
+                  disabled={busy !== null} onClick={cancelFlow}
+                >
+                  <IconCloseOutline16 />
+                </button>
+              </div>
+            </header>
+
+            <div ref={answerSurface} className={css.body} data-question-scroll>
+              <div className={css.questionTitle} data-expanded={expanded.has('question') || undefined}>
+                <h2
+                  className={clsx(css.title, css.titlePreview)}
+                  id={`question-${pending.key}-${String(index)}`}
+                >
+                  {question.question}
+                </h2>
+                <Tooltip label={questionToggleLabel} side="top">
                   <button
                     type="button"
-                    className={css.option}
-                    role={question.multiSelect === true ? 'checkbox' : 'radio'}
-                    aria-checked={selected}
-                    aria-label={display.label}
-                    aria-describedby={hasDescription ? descriptionId : undefined}
-                    disabled={busy !== null}
-                    onClick={() => { choose(option.label) }}
-                    onKeyDown={(event) => {
-                      if (event.key !== 'Enter' || !drafts.every(completed)) return
-                      event.preventDefault()
-                      submitDrafts(drafts)
-                    }}
+                    className={clsx(css.iconButton, css.copyToggle, css.questionToggle)}
+                    aria-label={questionToggleLabel}
+                    aria-expanded={expanded.has('question')}
+                    aria-controls={`question-${pending.key}-${String(index)}`}
+                    aria-describedby={`question-${pending.key}-${String(index)}`}
+                    onClick={() => { toggleCopy('question') }}
                   >
-                    {question.multiSelect === true
-                      ? (
-                        <span className={clsx(css.checkbox, selected && css.checkboxChecked)} aria-hidden="true">
-                          {selected && <IconCheckOutline14 size={12} />}
-                        </span>
-                      )
-                      : <span className={css.number}>{optionIndex + 1}</span>}
-                    <span className={css.optionCopy}>
-                      <span className={css.optionLine}>
-                        <span className={css.optionLabel}>{display.label}</span>
-                        {display.recommended && (
-                          <span className={css.badge}>{t('option.recommended')}</span>
-                        )}
-                      </span>
-                      {hasDescription && (
-                        <span id={descriptionId} className={css.description} data-option-description>
-                          {option.description}
-                        </span>
-                      )}
-                    </span>
+                    {expanded.has('question')
+                      ? <IconChevronUpOutline14 />
+                      : <IconChevronDownOutline14 />}
                   </button>
-                  {hasDescription && (
-                    <Tooltip label={descriptionToggleLabel} side="top">
+                </Tooltip>
+              </div>
+              {question.detail !== undefined && (
+                <div className={css.detail}><MarkdownText text={question.detail} /></div>
+              )}
+              <div className={css.options} role={question.multiSelect === true ? 'group' : 'radiogroup'}>
+                {(question.options ?? []).map((option, optionIndex) => {
+                  const selected = draft.selected.includes(option.label)
+                  const display = parseRecommendedLabel(option.label)
+                  const hasDescription = option.description !== undefined && option.description.trim() !== ''
+                  const descriptionExpanded = expanded.has(optionIndex)
+                  const descriptionToggleLabel = t(descriptionExpanded ? 'text.collapse' : 'text.expand')
+                  const descriptionId = `${descriptionIdPrefix}-question-${String(index)}-option-${String(optionIndex)}-description`
+                  return (
+                    <div
+                      key={`${option.label}-${String(optionIndex)}`}
+                      className={clsx(css.optionRow, selected && question.multiSelect !== true && css.optionSelected)}
+                      data-option-row
+                      data-expanded={descriptionExpanded || undefined}
+                    >
                       <button
                         type="button"
-                        className={clsx(css.iconButton, css.copyToggle, css.descriptionToggle)}
-                        aria-label={descriptionToggleLabel}
-                        aria-expanded={descriptionExpanded}
-                        aria-controls={descriptionId}
-                        aria-describedby={descriptionId}
-                        onClick={() => { toggleCopy(optionIndex) }}
+                        className={css.option}
+                        role={question.multiSelect === true ? 'checkbox' : 'radio'}
+                        aria-checked={selected}
+                        aria-label={display.label}
+                        aria-describedby={hasDescription ? descriptionId : undefined}
+                        disabled={busy !== null}
+                        onClick={() => { choose(option.label) }}
+                        onKeyDown={(event) => {
+                          if (event.key !== 'Enter' || !drafts.every(completed)) return
+                          event.preventDefault()
+                          submitDrafts(drafts)
+                        }}
                       >
-                        {descriptionExpanded
-                          ? <IconChevronUpOutline14 />
-                          : <IconChevronDownOutline14 />}
+                        {question.multiSelect === true
+                          ? (
+                            <span className={clsx(css.checkbox, selected && css.checkboxChecked)} aria-hidden="true">
+                              {selected && <IconCheckOutline14 size={12} />}
+                            </span>
+                          )
+                          : <span className={css.number}>{optionIndex + 1}</span>}
+                        <span className={css.optionCopy}>
+                          <span className={css.optionLine}>
+                            <span className={css.optionLabel}>{display.label}</span>
+                            {display.recommended && (
+                              <span className={css.badge}>{t('option.recommended')}</span>
+                            )}
+                          </span>
+                          {hasDescription && (
+                            <span id={descriptionId} className={css.description} data-option-description>
+                              {option.description}
+                            </span>
+                          )}
+                        </span>
                       </button>
-                    </Tooltip>
+                      {hasDescription && (
+                        <Tooltip label={descriptionToggleLabel} side="top">
+                          <button
+                            type="button"
+                            className={clsx(css.iconButton, css.copyToggle, css.descriptionToggle)}
+                            aria-label={descriptionToggleLabel}
+                            aria-expanded={descriptionExpanded}
+                            aria-controls={descriptionId}
+                            aria-describedby={descriptionId}
+                            onClick={() => { toggleCopy(optionIndex) }}
+                          >
+                            {descriptionExpanded
+                              ? <IconChevronUpOutline14 />
+                              : <IconChevronDownOutline14 />}
+                          </button>
+                        </Tooltip>
+                      )}
+                    </div>
+                  )
+                })}
+
+                {hasOptions
+                  ? (
+                    <div className={clsx(css.customRow, draft.custom !== '' && css.customRowActive)}>
+                      {question.multiSelect === true
+                        ? (
+                          <span
+                            className={clsx(css.checkbox, draft.custom !== '' && css.checkboxChecked)}
+                            aria-hidden="true"
+                          >
+                            {draft.custom !== '' && <IconCheckOutline14 size={12} />}
+                          </span>
+                        )
+                        : (
+                          <span className={css.number} aria-hidden="true">
+                            <IconEditOutline16 size={12} />
+                          </span>
+                        )}
+                      <input
+                        type="text"
+                        className={css.customInput}
+                        value={draft.custom}
+                        disabled={busy !== null}
+                        placeholder={t('custom.placeholder')}
+                        onChange={draftCustom}
+                        onKeyDown={continueFromCustom}
+                      />
+                    </div>
+                  )
+                  : (
+                    <textarea
+                      autoFocus
+                      className={css.customTextarea}
+                      value={draft.custom}
+                      disabled={busy !== null}
+                      rows={2}
+                      placeholder={t('custom.placeholder')}
+                      onChange={draftCustom}
+                      onKeyDown={continueFromCustom}
+                    />
                   )}
-                </div>
-              )
-            })}
+              </div>
+            </div>
 
-            {hasOptions
-              ? (
-                <div className={clsx(css.customRow, draft.custom !== '' && css.customRowActive)}>
-                  {question.multiSelect === true
-                    ? (
-                      <span
-                        className={clsx(css.checkbox, draft.custom !== '' && css.checkboxChecked)}
-                        aria-hidden="true"
-                      >
-                        {draft.custom !== '' && <IconCheckOutline14 size={12} />}
-                      </span>
-                    )
-                    : (
-                      <span className={css.number} aria-hidden="true">
-                        <IconEditOutline16 size={12} />
-                      </span>
-                    )}
-                  <input
-                    type="text"
-                    className={css.customInput}
-                    value={draft.custom}
-                    disabled={busy !== null}
-                    placeholder={t('custom.placeholder')}
-                    onChange={draftCustom}
-                    onKeyDown={continueFromCustom}
-                  />
-                </div>
-              )
-              : (
-                <textarea
-                  autoFocus
-                  className={css.customTextarea}
-                  value={draft.custom}
-                  disabled={busy !== null}
-                  rows={2}
-                  placeholder={t('custom.placeholder')}
-                  onChange={draftCustom}
-                  onKeyDown={continueFromCustom}
-                />
-              )}
-          </div>
+            <footer className={css.footer}>
+              <div className={css.pager}>
+                <button
+                  type="button" className={css.iconButton} aria-label={t('nav.prev')}
+                  disabled={index === 0 || busy !== null}
+                  onClick={() => { moveTo(index - 1); setError(null) }}
+                >
+                  <IconChevronLeftOutline14 />
+                </button>
+                <span className={css.progress}>{index + 1} / {questions.length}</span>
+                <button
+                  type="button" className={css.iconButton} aria-label={t('nav.next')}
+                  disabled={index === questions.length - 1 || busy !== null}
+                  onClick={() => { moveTo(index + 1); setError(null) }}
+                >
+                  <IconChevronRightOutline14 />
+                </button>
+              </div>
+              <div className={css.feedback} role="status">
+                {error === null ? null : 'key' in error ? t(error.key) : error.text}
+              </div>
+              <div className={css.footerActions}>
+                <Button variant="outline" disabled={busy !== null} onClick={skipQuestion}>
+                  {t('action.skip')}
+                </Button>
+                <Button
+                  variant="primary"
+                  disabled={busy !== null || !answered(draft)} onClick={continueFlow}
+                >
+                  {busy === 'answer'
+                    ? t('submitting')
+                    : index === questions.length - 1 ? t('submit') : t('action.next')}
+                </Button>
+              </div>
+            </footer>
+          </section>
         </div>
-
-        <footer className={css.footer}>
-          <div className={css.pager}>
-            <button
-              type="button" className={css.iconButton} aria-label={t('nav.prev')}
-              disabled={index === 0 || busy !== null}
-              onClick={() => { moveTo(index - 1); setError(null) }}
-            >
-              <IconChevronLeftOutline14 />
-            </button>
-            <span className={css.progress}>{index + 1} / {questions.length}</span>
-            <button
-              type="button" className={css.iconButton} aria-label={t('nav.next')}
-              disabled={index === questions.length - 1 || busy !== null}
-              onClick={() => { moveTo(index + 1); setError(null) }}
-            >
-              <IconChevronRightOutline14 />
-            </button>
-          </div>
-          <div className={css.feedback} role="status">
-            {error === null ? null : 'key' in error ? t(error.key) : error.text}
-          </div>
-          <div className={css.footerActions}>
-            <Button variant="outline" disabled={busy !== null} onClick={skipQuestion}>
-              {t('action.skip')}
-            </Button>
-            <Button
-              variant="primary"
-              disabled={busy !== null || !answered(draft)} onClick={continueFlow}
-            >
-              {busy === 'answer'
-                ? t('submitting')
-                : index === questions.length - 1 ? t('submit') : t('action.next')}
-            </Button>
-          </div>
-        </footer>
-      </section>
-    </div>
+      )}
+    </PendingCardDisclosure>
   )
 }

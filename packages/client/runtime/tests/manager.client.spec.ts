@@ -322,6 +322,27 @@ describe('search', () => {
     expect(api.lastSearchSignal).toBe(signal)
   })
 
+  it('forwards the continuation cursor and returns the next one', async () => {
+    const api = new FakeApiClient()
+    api.onSearch = () => Promise.resolve(ok({
+      items: [{ sessionId: S1, seq: 1, time: 2, type: 'user/message', surface: 'current', snippet: 'matching excerpt' }],
+      hasMore: true,
+      nextCursor: 'cursor-2',
+    }))
+    const manager = new SessionManager(api, fakeRemote())
+    const signal = new AbortController().signal
+
+    await expect(manager.search('exact phrase', signal, 'messages', 'cursor-1')).resolves.toEqual({
+      ok: true,
+      value: {
+        items: [{ sessionId: S1, seq: 1, time: 2, type: 'user/message', surface: 'current', snippet: 'matching excerpt' }],
+        hasMore: true,
+        nextCursor: 'cursor-2',
+      },
+    })
+    expect(api.callsOf('session.search')).toEqual([{ query: 'exact phrase', scope: 'messages', archive: 'active', cursor: 'cursor-1' }])
+  })
+
   it('preserves business errors and folds transport failures', async () => {
     const api = new FakeApiClient()
     const manager = new SessionManager(api, fakeRemote())

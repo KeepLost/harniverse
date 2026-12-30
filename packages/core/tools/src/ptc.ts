@@ -34,17 +34,15 @@ declare module '@deepseek-ai/dsh-llm' {
 export const SDK_SECTION_ORDER = 150
 
 /**
- * The language-specific `run_code` schema text: the tool `description` and its
- * `code` parameter description, kept together so a language's two model-facing
- * strings share one source of truth. Keyed by `PtcRuntime.language`, mirroring
- * `SDK_RENDERERS` in {@link ./index.ts}. The emitted flavor MUST match the
- * semantics the same language's SDK instructions promise, so the model never
- * receives a TypeScript schema beside a Python SDK (or vice versa).
+ * The `run_code` schema text: the tool `description` and its `code`
+ * parameter description, kept together so the two model-facing strings
+ * share one source of truth. One language (TypeScript) ships; the pair
+ * varies only by the loaded runtime's `programFormat`.
  */
 interface RunCodeFlavor {
-  /** The tool `description` the model sees for this language. */
+  /** The tool `description` the model sees for this evaluation form. */
   readonly description: string
-  /** The `code` parameter's description for this language. */
+  /** The `code` parameter's description for this evaluation form. */
   readonly codeDescription: string
 }
 
@@ -79,42 +77,24 @@ const TYPESCRIPT_PROGRAM_FLAVOR: RunCodeFlavor = {
 }
 
 /**
- * The Python flavor: the body of an async function, top-level `await` and
- * `return`, answer via `print`, matching {@link ./py-types.ts}'s SDK
- * instructions.
+ * Reject a runtime `dsh-tools` cannot present: PTC ships one TypeScript
+ * presentation (the SDK section and the `run_code` schema), so a mounted
+ * runtime that reports another language fails prompt assembly and
+ * `run_code` execution instead of receiving TypeScript text for a program
+ * it would evaluate under another language.
+ * @param runtime - The mounted `ctx.ptcRuntime`.
+ * @throws When `runtime.language` is not `'typescript'`.
  */
-const PYTHON_FLAVOR: RunCodeFlavor = {
-  description:
-    'Execute a Python program against the available tools. Takes two required '
-    + 'arguments: `code`, the BODY of an async function (top-level `await` and `return` '
-    + 'work), and `description`, a short summary of what the program does. Call tools as '
-    + '`await tools.name(args)` per the declarations in the system prompt. Answer '
-    + 'with `print(...)` — only the printed text comes back, so curate it.',
-  codeDescription: 'The program: the body of an async Python function.',
+export function assertTypescriptRuntime(runtime: PtcRuntime): void {
+  if (runtime.language !== 'typescript') {
+    throw new Error(`dsh-tools: PTC supports TypeScript runtimes only; the mounted ctx.ptcRuntime reports language ${JSON.stringify(runtime.language)} (load @deepseek-ai/dsh-ptc-runtime-node or set tools mode to "native")`)
+  }
 }
 
 /**
- * The languages PTC ships a presentation for. Both per-language tables —
- * {@link RUN_CODE_FLAVORS} here and `SDK_RENDERERS` in {@link ./index.ts} — are
- * checked against this union with `satisfies`, so a language added to one and
- * not the other fails `typecheck` instead of waiting for a runtime that reports
- * it. The tables stay declared `Record<string, …>` because `PtcRuntime.language`
- * is an unconstrained `string`: this union pins what the harness ships, while the
- * `Object.hasOwn` guards reject what a mounted runtime may report.
- */
-export type CodeSdkLanguage = 'typescript' | 'python'
-
-/** Per-language `run_code` schema flavors (see {@link RunCodeFlavor}); one entry per {@link CodeSdkLanguage}. */
-const RUN_CODE_FLAVORS: Record<string, RunCodeFlavor> = {
-  typescript: TYPESCRIPT_PROGRAM_FLAVOR,
-  python: PYTHON_FLAVOR,
-} satisfies Record<CodeSdkLanguage, RunCodeFlavor>
-
-/**
- * The `description` parameter's model-facing description: language-independent
- * (the UI label contract is the same for every runtime), shared between the
- * static spec and the language-aware `parameters` getter so the two emissions
- * can never drift.
+ * The `description` parameter's model-facing description: independent of the
+ * evaluation form, shared between the static spec and the form-aware
+ * `parameters` getter so the two emissions can never drift.
  */
 const RUN_CODE_DESCRIPTION_PARAM_DESCRIPTION
   = 'Clear, concise description of what this program does in active voice, '
@@ -122,40 +102,23 @@ const RUN_CODE_DESCRIPTION_PARAM_DESCRIPTION
     + '"Read failing test and its fixture"; "Rename config key in every cordis.yml".'
 
 /**
- * Resolve the {@link RunCodeFlavor} for the loaded runtime's language, read at
- * schema-emission time so the model-visible `run_code` schema always matches
- * the SDK section's language. `peekRuntime` returns `undefined` only when no
- * runtime is mounted, which reaches this function through definition readers
- * and `schemas()` — the doc-catalog harvest is the only shipped one, and none
- * of them feeds a model, because `wireSchemas` calls `requirePtcRuntime`
- * before projecting — so that path degrades to {@link TYPESCRIPT_FLAVOR}. A
- * mounted runtime whose language has no flavor entry fails loud, exactly as
- * `requirePtcRuntime` rejects it at assembly. Keeping this table in step with
- * `SDK_RENDERERS` is the compiler's job ({@link CodeSdkLanguage}); what this
- * guard owns is the runtime-supplied language neither table knows, which never
- * yields a wrong-language schema for a real runtime.
+ * Resolve the {@link RunCodeFlavor} for the loaded runtime's evaluation form,
+ * read at schema-emission time so the model-visible `run_code` schema always
+ * matches the SDK section's instructions. The evaluation form is part of the
+ * schema contract: a function-body runtime promises top-level `return`;
+ * script and REPL forms do not.
+ * @param peekRuntime - Reads `ctx.ptcRuntime` without throwing: `undefined` when none is mounted.
+ * @returns The function-body flavor when no runtime is mounted or the runtime evaluates function bodies, else the program flavor.
  */
 function resolveFlavor(peekRuntime: () => PtcRuntime | undefined): RunCodeFlavor {
   const runtime = peekRuntime()
-  if (runtime === undefined) {
-    // No runtime mounted: reached by definition readers and `schemas()`, of
-    // which the doc-catalog harvest is the only shipped one. None feeds a
-    // model — `wireSchemas` calls `requirePtcRuntime` before projecting, so
-    // the assembly path never arrives here. Degrade to the TS function-body
-    // default every released TypeScript runtime has shipped.
-    return TYPESCRIPT_FUNCTION_FLAVOR
-  }
-  // Own-property read: a language like `toString`/`constructor` would otherwise
-  // resolve an inherited Object.prototype member as a flavor.
-  const flavor = RUN_CODE_FLAVORS[runtime.language]
-  if (!Object.hasOwn(RUN_CODE_FLAVORS, runtime.language) || flavor === undefined) {
-    const known = Object.keys(RUN_CODE_FLAVORS).map(name => JSON.stringify(name)).join(', ')
-    throw new Error(`dsh-tools: no run_code schema flavor registered for runtime language ${JSON.stringify(runtime.language)} (known: ${known})`)
-  }
-  // The evaluation form is part of the schema contract: a function-body runtime
-  // promises top-level `return`; script and REPL forms do not.
-  return runtime.language === 'typescript' && runtime.programFormat === 'function-body'
-    ? TYPESCRIPT_FUNCTION_FLAVOR : flavor
+  // No runtime mounted: reached by definition readers and `schemas()`, of
+  // which the doc-catalog harvest is the only shipped one. None feeds a
+  // model — `wireSchemas` calls `requirePtcRuntime` before projecting, so
+  // the assembly path never arrives here. Degrade to the TS function-body
+  // default.
+  if (runtime === undefined || runtime.programFormat === 'function-body') return TYPESCRIPT_FUNCTION_FLAVOR
+  return TYPESCRIPT_PROGRAM_FLAVOR
 }
 
 /**
@@ -252,9 +215,9 @@ export interface RunCodeBridgeOptions {
   requireRuntime: () => PtcRuntime
   /**
    * Reads `ctx.ptcRuntime` without throwing: `undefined` when none is mounted.
-   * Lets schema emission tell "no runtime" (degrade to TS; the readers that
-   * reach it are {@link resolveFlavor}'s) apart from "unknown language" (fail
-   * loud).
+   * Schema emission degrades to the TypeScript function-body default when no
+   * runtime is mounted ({@link resolveFlavor}'s readers never feed a model);
+   * the runtime's language is checked by {@link assertTypescriptRuntime}.
    */
   peekRuntime: () => PtcRuntime | undefined
   /** The run's overlap cap for parallel-classified sub-calls (the registry passes its validated `maxParallelSubCalls`). */
@@ -360,11 +323,11 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
   const definition = defineTool({
     name: RUN_CODE_NAME,
     // The description and `code` parameter description are placeholders here:
-    // the language-aware getters installed below replace both, resolving the
+    // the form-aware getters installed below replace both, resolving the
     // loaded runtime's flavor at schema-emission time so the schema the MODEL
-    // sees matches the SDK section's language. Argument VALIDATION still keys
-    // off this static spec (defineTool closes over it), which is language-
-    // independent (one required string `code`).
+    // sees matches the SDK section's instructions. Argument VALIDATION still
+    // keys off this static spec (defineTool closes over it), which is
+    // form-independent (one required string `code`).
     description: TYPESCRIPT_FUNCTION_FLAVOR.description,
     parameters: {
       code: { type: 'string', required: true, description: TYPESCRIPT_FUNCTION_FLAVOR.codeDescription },
@@ -764,10 +727,10 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
       return renderRunOutput(selected.value, selected.output, RUN_CODE_NAME)
     },
   })
-  // Resolve the language flavor lazily, at the moment the registry projects the
+  // Resolve the flavor lazily, at the moment the registry projects the
   // schema (`schemaOf` destructures `description`/`parameters`). The definition
   // is minted once at registration, before a runtime is known; deferring here
-  // is the least invasive point that still emits the loaded runtime's language.
+  // is the least invasive point that still emits the loaded runtime's form.
   Object.defineProperty(definition, 'description', {
     enumerable: true,
     get: () => resolveFlavor(peekRuntime).description,

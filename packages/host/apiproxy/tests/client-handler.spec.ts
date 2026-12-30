@@ -313,8 +313,8 @@ describe('unary round trip', () => {
     expect((await c.usage.read({ sessionId: 's1' } as never)).result).toMatchObject({ ok: false, error: { code: 'bad-request' } })
   })
 
-  it('round-trips a trimmed session search query and its bounded result metadata', async () => {
-    let seen: RpcRequest<{ query: string }> | undefined
+  it('round-trips a trimmed session search query, its continuation, and bounded result metadata', async () => {
+    let seen: RpcRequest<{ query: string; cursor?: string }> | undefined
     const api = scriptedApi({
       sessions: {
         search: (request) => {
@@ -322,17 +322,19 @@ describe('unary round trip', () => {
           return ok(request, {
             items: [{ sessionId: sid('s1'), seq: 1, time: 2, type: 'user/message', surface: 'current', snippet: 'matching message text' }],
             hasMore: true,
+            nextCursor: 'offset-20',
           })
         },
       },
     })
-    const response = await client(api).sessions.search({ query: '  message text  ' })
-    expect(seen?.payload).toEqual({ query: 'message text' })
+    const response = await client(api).sessions.search({ query: '  message text  ', cursor: 'offset-0' })
+    expect(seen?.payload).toEqual({ query: 'message text', cursor: 'offset-0' })
     expect(response.result).toEqual({
       ok: true,
       value: {
         items: [{ sessionId: 's1', seq: 1, time: 2, type: 'user/message', surface: 'current', snippet: 'matching message text' }],
         hasMore: true,
+        nextCursor: 'offset-20',
       },
     })
   })

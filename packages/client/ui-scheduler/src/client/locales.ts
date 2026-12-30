@@ -6,7 +6,7 @@ import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 export const NS = 'schedule'
 
 /**
- * Display the same pinned wall clock in the table and the session header.
+ * Display the same pinned wall clock in the table and the session's schedule group.
  * @param record - Stored schedule with its next due instant.
  * @param t - Schedule dictionary translator.
  * @param empty - The caller's label for a finished or unscheduled task.
@@ -35,13 +35,9 @@ export function formatInstant(date: Date, zone: string | undefined, t: Translate
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
-  'count.active.one': '{count} 个定时任务',
-  'count.active.other': '{count} 个定时任务',
-  'count.paused.one': '{count} 个已暂停任务',
-  'count.paused.other': '{count} 个已暂停任务',
-  'count.done.one': '{count} 个已结束任务',
-  'count.done.other': '{count} 个已结束任务',
+  'group.schedules': '定时任务',
   'list.aria': '定时任务',
+  'shortcut.open': '打开定时任务管理页',
   'row.aria': '定时任务 {prompt}',
   'due.none': '已结束',
   'due.paused': '恢复时重算',
@@ -155,13 +151,9 @@ export type ScheduleKey = keyof typeof zh
 
 /** English dictionary, key-identical to the Chinese source of truth. */
 export const en: Record<ScheduleKey, string> = {
-  'count.active.one': '{count} scheduled task',
-  'count.active.other': '{count} scheduled tasks',
-  'count.paused.one': '{count} paused task',
-  'count.paused.other': '{count} paused tasks',
-  'count.done.one': '{count} finished task',
-  'count.done.other': '{count} finished tasks',
+  'group.schedules': 'Scheduled tasks',
   'list.aria': 'Scheduled tasks',
+  'shortcut.open': 'Open scheduled tasks page',
   'row.aria': 'Scheduled task {prompt}',
   'due.none': 'finished',
   'due.paused': 'Recalculated on resume',

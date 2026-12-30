@@ -1,0 +1,1 @@
+- text: Showing the first 100 results.

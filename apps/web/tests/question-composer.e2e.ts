@@ -151,6 +151,37 @@ describe('web e2e: resident question composer round trip', () => {
         MODE,
       )
     }
+
+    // Collapsed in place: the card hides behind a one-line notice and the
+    // seat gives its height back to the transcript, while nothing reaches the
+    // host — the wait is still pending, so the gesture is race-free in both
+    // modes. Expanded again, the same request keeps its selection and draft.
+    const seat = page.locator('[data-composer-seat]')
+    const expandedHeight = (await seat.boundingBox())?.height ?? 0
+    const resultsBefore = sessionEvents.filter(e => e.type === 'tool/result').length
+    await composer.getByRole('button', { name: 'Collapse question' }).click()
+    const notice = page.locator('[data-pending-notice]')
+    await notice.waitFor({ timeout: 10_000 })
+    await notice.getByText('Question collapsed, still waiting for your answer').waitFor({ timeout: 10_000 })
+    await expect.poll(() => composer.isVisible(), { timeout: 10_000 }).toBe(false)
+    expect((await notice.boundingBox())?.height ?? Number.NaN).toBeLessThan(60)
+    const collapsedHeight = (await seat.boundingBox())?.height ?? 0
+    expect(collapsedHeight).toBeLessThan(expandedHeight / 2)
+    expect(sessionEvents.filter(e => e.type === 'tool/result').length).toBe(resultsBefore)
+    await notice.getByRole('button', { name: 'Expand' }).click()
+    await notice.waitFor({ state: 'detached', timeout: 10_000 })
+    await composer.waitFor({ timeout: 10_000 })
+    expect(await blue.getAttribute('aria-checked')).toBe('true')
+    expect(await custom.inputValue()).toBe('Include accessibility notes')
+    expect(sessionEvents.filter(e => e.type === 'tool/result').length).toBe(resultsBefore)
+    if (MODE !== 'record') {
+      // The restored card is the composed card: same request, selection, and draft.
+      await compareGoldenWhenSettled(
+        COMPOSED_EXPECTED,
+        () => captureStableAria(page, '[data-question-key]', scaffold.workspaceCwd),
+        MODE,
+      )
+    }
     await custom.press('Enter')
 
     const sessionId = await settled

@@ -27,6 +27,9 @@
       "path": "../ui-input-trigger"
     },
     {
+      "path": "../ui-jobs"
+    },
+    {
       "path": "../ui-slots"
     },
     {

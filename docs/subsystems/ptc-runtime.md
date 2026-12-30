@@ -164,8 +164,8 @@ interface PtcBindingNamespace {
    * The global identifier the program sees. Must match the LANGUAGE-PORTABLE
    * identifier subset `[A-Za-z_][A-Za-z0-9_]*` and no language's reserved
    * words, so the same namespace list works against every backend regardless
-   * of `language` — a JS-only spelling like `$tools` is rejected by design,
-   * not just by the Python backend. Names that satisfy the identifier rule but
+   * of `language` — a JS-only spelling like `$tools` is always rejected. Names
+   * that satisfy the identifier rule but
    * name a backend-owned slot (`RESERVED_BINDING_GLOBALS`, e.g. `console`,
    * `__dsh_main__`) are also refused everywhere; see its declaration for the
    * exact set and why each entry is reserved.
@@ -272,7 +272,7 @@ abstract resolve(request: PtcRunRequest): PtcRunSpec
 abstract run(spec: PtcRunSpec): Promise<PtcRunResult>
 ```
 
-Source: [`packages/ptc-runtime/ptc-runtime/src/index.ts:118`](../../packages/ptc-runtime/ptc-runtime/src/index.ts)
+Source: [`packages/ptc-runtime/ptc-runtime/src/index.ts:116`](../../packages/ptc-runtime/ptc-runtime/src/index.ts)
 
 <a id="ptc-runtime-events"></a>
 
@@ -293,5 +293,5 @@ A previously usable retained environment is permanently closed to further runs. 
 'ptc-runtime/state-lost'(loss: { runtime: PtcRuntime; owner: object }): void
 ```
 
-Source: [`packages/ptc-runtime/ptc-runtime/src/index.ts:107`](../../packages/ptc-runtime/ptc-runtime/src/index.ts)
+Source: [`packages/ptc-runtime/ptc-runtime/src/index.ts:105`](../../packages/ptc-runtime/ptc-runtime/src/index.ts)
 <!-- END GENERATED cordis-surface -->

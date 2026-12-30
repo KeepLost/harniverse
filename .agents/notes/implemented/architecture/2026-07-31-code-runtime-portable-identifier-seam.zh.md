@@ -25,7 +25,7 @@ Service Definition 同时把可移植标识符子集收窄为 `[A-Za-z_][A-Za-z0
 
 ## Scope
 
-本决策拥有 Service Definition 扩展与每个提供方对它的采用。`py-types` 渲染器与 Code Mode 的语言分发归[语言分发 note](../feature/2026-07-31-code-mode-language-dispatch.md) 所有；[Python 提供方](../feature/2026-08-25-python-code-runtime-provider.md)导入并执行这些共享常量。
+本决策拥有 Service Definition 扩展与每个提供方对它的采用。`py-types` 渲染器与 Code Mode 的语言分发归[语言分发 note](../feature/2026-07-31-code-mode-language-dispatch.md) 所有；[Python 提供方](../feature/2026-08-25-python-code-runtime-provider.md)在被移除前导入并执行这些共享常量（见 [PTC 仅支持 TypeScript](../simplification/2026-12-29-typescript-only-ptc.md)）；集合本身不变。
 
 `RESERVED_BINDING_GLOBALS` 先于后端本身编码了 Python bootstrap 的具体设计：它恰好 seed `__builtins__`/`__name__`，并把程序包装在 `__dsh_main__` 之下。任何 seed 额外模块 global（`__doc__`、`__loader__`、`__spec__`、`__file__`、`__package__` 等）的 Python 后端必须在同一改动中扩宽此集合，正如新增一门语言即扩宽 `PORTABLE_RESERVED_WORDS`——bootstrap 会 seed 却不在集合中的名称，正是本约定要防止的可移植性分裂。
 

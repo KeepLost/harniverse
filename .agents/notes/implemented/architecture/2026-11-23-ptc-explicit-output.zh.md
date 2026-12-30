@@ -14,9 +14,9 @@ TypeScript `run_code` 程序通过顶层 `inspect(...values)` 全局选择文本
 
 执行方请求 `discardCompletion: true`，完成值在 JSON 校验前即被丢弃，`run_code` 只以捕获输出作答——此前的渲染值通道从工具 schema 与结果中移除。直接使用运行时的 workflow 等消费方在未设置该选项时仍获得完成值。
 
-宿主绑定可返回 `PtcImage`（嵌套 `read_image` 恰好以此形式返回一张图像）或 `PtcInspectableValue`：对象/数组值类型的工具结果在未被改动地直接检视时按该工具面向模型的文本渲染，程序仍持有该 JSON 值。seam 的保留绑定全局名在 `console` 之外新增 `inspect` 与 `Image`，命名空间列表在 Node 与 Python 后端间保持可移植。
+宿主绑定可返回 `PtcImage`（嵌套 `read_image` 恰好以此形式返回一张图像）或 `PtcInspectableValue`：对象/数组值类型的工具结果在未被改动地直接检视时按该工具面向模型的文本渲染，程序仍持有该 JSON 值。seam 的保留绑定全局名在 `console` 之外新增 `inspect` 与 `Image`，命名空间列表跨程序语言保持可移植。
 
-Node 环境在完整原生 console 之外提供 `inspect`；原生 console 方法保持 Node 自身的格式化，其 stdout/stderr 写入进入捕获输出序列。Python 以 `print` 作为选择机制，并同样获得 `discardCompletion` 选项与有序输出片段；片段拼接同时修复了 `print` 此前产生的双换行。
+Node 环境在完整原生 console 之外提供 `inspect`；原生 console 方法保持 Node 自身的格式化，其 stdout/stderr 写入进入捕获输出序列。
 
 外层结果在原组合字节预算下携带有序 `PtcOutput` 片段——文本或持久图像引用；ledger 整体收纳图像并保留文本前缀，截断丢弃后续输出而不取消执行，最终化的 `run_code` 内容在规范 logs-only 值之外把被检图像与文本交错渲染。运行时自身实验性 Node 特性产生的警告被过滤出程序输出。
 
@@ -38,8 +38,8 @@ Node 环境在完整原生 console 之外提供 `inspect`；原生 console 方�
 
 ## 验证
 
-Node 运行时：bootstrap/json-wire/output-ledger/process/process-main/persistent\* 套件覆盖 inspect 渲染、图像收集与重入、绑定检视元数据、片段记账、`discardCompletion` 与原生 console。Python 运行时：片段输出、丢弃与边界套件。执行方：inspectable 适配、不可读图像拒绝、交错最终化与丢弃契约；spill 测试锚定截断成功的沉降；无密钥快照（acp、headless、web、python-sdk）已按 inspect 契约重录。
+Node 运行时：bootstrap/json-wire/output-ledger/process/process-main/persistent\* 套件覆盖 inspect 渲染、图像收集与重入、绑定检视元数据、片段记账、`discardCompletion` 与原生 console。执行方：inspectable 适配、不可读图像拒绝、交错最终化与丢弃契约；spill 测试锚定截断成功的沉降；无密钥快照（acp、headless、web、python-sdk）已按 inspect 契约重录。
 
 ## 偏离记录（harniverse）
 
-移植自官方 `explicit-ptc-output` 线（2026-11-09 注记）。有意偏离：保留可移植保留字约定（不含 `$`、跨后端共享保留全局名），因为本树交付 `ptc-runtime-python`（上游已删除）；未移植 `substituteProgramImages`（MCP 图像内容替换进程序值）——本树 MCP 工具将图像块降级为文本占位符，不存在生产方；官方 `projectContent` 钩子由本树已有的 `finalizeContent` 契约承担；run_code 截断提示保留在规范 logs 值内，而非仅渲染的细节文本。
+移植自官方 `explicit-ptc-output` 线（2026-11-09 注记）。有意偏离：保留可移植保留字约定（不含 `$`、跨后端共享保留全局名），为它保留的 `ptc-runtime-python` 提供方已由 [PTC 仅支持 TypeScript](../simplification/2026-12-29-typescript-only-ptc.md) 移除；未移植 `substituteProgramImages`（MCP 图像内容替换进程序值）——本树 MCP 工具将图像块降级为文本占位符，不存在生产方；官方 `projectContent` 钩子由本树已有的 `finalizeContent` 契约承担；run_code 截断提示保留在规范 logs 值内，而非仅渲染的细节文本。

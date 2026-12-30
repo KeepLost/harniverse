@@ -154,6 +154,7 @@ export class TerminalPanelController {
   private reattachTimer: ReturnType<typeof setTimeout> | undefined
   private readonly holds = new Map<WebTerminalId, AbortController>()
   private fitDims: { cols: number; rows: number } = { cols: DEFAULT_COLS, rows: DEFAULT_ROWS }
+  private sectionShown = false
 
   /**
    * @param deps - the connection RPC caller and the terminal/hold streams.
@@ -272,6 +273,48 @@ export class TerminalPanelController {
       } })
       return undefined
     })
+  }
+
+  /**
+   * Whether the terminal section is mounted in the workbench (the panel body reports its mount).
+   * @returns True while the section shows.
+   */
+  isShown(): boolean {
+    return this.sectionShown
+  }
+
+  /**
+   * Record whether the terminal section shows; an unmounted section releases the fact.
+   * @param shown - Whether the panel body is mounted.
+   */
+  markShown(shown: boolean): void {
+    this.sectionShown = shown
+  }
+
+  /**
+   * Reveal the bound session's terminal: reuse the list's active terminal and create the
+   * first one only once the list is known to be empty; `forceNew` adds a terminal regardless.
+   * @param forceNew - create a new terminal even when the session already has one.
+   */
+  reveal(forceNew: boolean): void {
+    const snapshot = this.state.getSnapshot()
+    const session = snapshot.session
+    if (session === undefined) return
+    if (forceNew) { this.create(undefined); return }
+    if (snapshot.ready) { this.revealLoaded(); return }
+    const unsubscribe = this.state.subscribe(() => {
+      const latest = this.state.getSnapshot()
+      if (latest.session !== session || this.disposed) { unsubscribe(); return }
+      if (!latest.ready) return
+      unsubscribe()
+      this.revealLoaded()
+    })
+  }
+
+  /** Reuse the list's active terminal; an empty list gets its first one. */
+  private revealLoaded(): void {
+    if (this.state.getSnapshot().terminals.length === 0) this.create(undefined)
+    else this.activate(undefined)
   }
 
   /** Refresh the terminal list from the host. */

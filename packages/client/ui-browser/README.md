@@ -17,6 +17,10 @@ Browser panel for the Web app: a URL bar, history controls, and a tab strip over
 | Input control | One attachment controls a page at a time. A second client takes control and this panel shows a read-only notice with a take-control action; navigation and input from the demoted attachment are refused host-side. |
 | Surface | An imperative image sink: frames are assigned to an `<img>` outside React state, and the panel publishes its own size so the host resizes the page viewport to match. |
 
+## Keyboard shortcuts
+
+Over the optional `shortcuts` edge ([dsh-client-shortcuts](../shortcuts/README.md)) the panel registers `browser.newTab` (Alt+Shift+T; Cmd+Option+T on macOS) in every focus region: it binds the controller to the current Session, opens the browser section, and calls `create()`, so a new page lands in the selected Session's panel. The [application shortcuts Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-application-shortcuts.md) records the keys.
+
 ## Model Experience
 
 ### Browser panel

@@ -112,6 +112,33 @@ describe('SelectField', () => {
     expect(onEdit).toHaveBeenCalledWith('perplexity')
   })
 
+  it('renders grouped options under one optgroup each after the ungrouped ones and reports their selection', () => {
+    const onEdit = vi.fn()
+    render(
+      <SelectField
+        {...frame}
+        text=""
+        options={[{ value: '', label: 'Follow' }]}
+        groups={[
+          { id: 'a', label: 'Provider A', options: [{ value: 'a1', label: 'One' }] },
+          { id: 'b', label: 'Provider B', options: [{ value: 'b1', label: 'Uno' }, { value: 'b2', label: 'Dos' }] },
+        ]}
+        onEdit={onEdit}
+        onReset={vi.fn()}
+      />,
+    )
+
+    const select = screen.getByLabelText('Command timeout')
+    expect(Array.from(select.querySelectorAll('optgroup'), group => [group.label, group.querySelectorAll('option').length]))
+      .toEqual([['Provider A', 1], ['Provider B', 2]])
+    expect(Array.from(select.querySelectorAll('option'), option => option.textContent)).toEqual(['Follow', 'One', 'Uno', 'Dos'])
+    expect(select.querySelector('optgroup')?.previousElementSibling).toBe(screen.getByRole('option', { name: 'Follow' }))
+
+    fireEvent.change(select, { target: { value: 'b2' } })
+
+    expect(onEdit).toHaveBeenCalledWith('b2')
+  })
+
   it('offers the staged reset and respects read-only state', () => {
     const onReset = vi.fn()
     render(

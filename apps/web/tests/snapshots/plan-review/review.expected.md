@@ -1,5 +1,7 @@
 - region "Approve this plan and leave plan mode?":
   - text: Plan review
+  - button "Collapse plan review" [expanded]:
+    - img
   - heading "Add --greeting flag to CLI" [level=1]:
     - text: Add
     - code: "--greeting"

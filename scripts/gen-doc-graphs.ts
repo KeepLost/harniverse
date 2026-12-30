@@ -876,9 +876,9 @@ const SERVICE_ROLES: ServiceRole[] = [
     pkg: 'ptc-runtime',
     title: 'PTC runtime seam',
     mode: 'seam',
-    implementations: ['ptc-runtime-node', 'ptc-runtime-python'],
+    implementations: ['ptc-runtime-node'],
     consumers: ['tools'],
-    note: 'Runs one model-written program against host-provided async bindings; backends differ by substrate and language (the tool registry consumes it for PTC).',
+    note: 'Runs one model-written program against host-provided async bindings (the tool registry consumes it for PTC).',
   },
   {
     key: 'fs',

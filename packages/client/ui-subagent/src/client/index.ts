@@ -9,14 +9,16 @@
  * visuals are derived by scanning against the source lexicon, and the
  * prompt ships the same literal). Consumption semantics stay with future
  * business work. No adjudication hooks: subagent
- * references never enter command adjudication.
+ * references never enter command adjudication. The subagent catalog is the
+ * 子代理 group of the background-task surface (the `jobs.group` slot
+ * ui-jobs declares), ordered before the built-in background-job group.
  */
 import type {
   ClientContext, SessionId, SubagentAddress,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ComposerChainProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ClientSessionContext, InputTriggerServiceContract, InputTriggerSource } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
-import { SubagentCatalogAction, type SubagentCatalogInjected } from './SubagentCatalogAction.tsx'
+import { SubagentCatalogGroup, type SubagentCatalogInjected } from './SubagentCatalogGroup.tsx'
 import {
   SubagentReadOnlyComposer, type SubagentReadOnlyMatch,
 } from './SubagentReadOnlyComposer.tsx'
@@ -31,8 +33,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 }
 
 export type {
-  SubagentCatalogActionProps, SubagentCatalogInjected,
-} from './SubagentCatalogAction.tsx'
+  SubagentCatalogGroupProps, SubagentCatalogInjected,
+} from './SubagentCatalogGroup.tsx'
 export type {
   SubagentReadOnlyComposerProps, SubagentReadOnlyMatch,
 } from './SubagentReadOnlyComposer.tsx'
@@ -107,15 +109,16 @@ export function apply(ctx: ClientContext): void {
       sessions.setSubagentCatalogOpen(parentSessionId, open)
     },
   })
+  // Before the built-in background-job group (order 20): subagents list first.
   ctx.slots.inject(
-    'conversation.session.header.actions',
+    'jobs.group',
     () => ctx.slots.register({
-      name: 'conversation.session.header.actions',
+      name: 'jobs.group',
       id: 'subagent-catalog',
       order: 10,
       locale: NS,
       inject: catalogActions,
-    }, SubagentCatalogAction),
+    }, SubagentCatalogGroup),
   )
   ctx.slots.inject(
     'conversation.composer',

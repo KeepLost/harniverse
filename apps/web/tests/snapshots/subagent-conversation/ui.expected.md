@@ -3,9 +3,6 @@
     - button "Ask a research subagent to"
     - text: /
     - button "event-sourcing researcher" [disabled]
-  - button "1 subagent":
-    - text: 1 subagent
-    - img
   - button "Background jobs":
     - img
   - button "Open workspace workbench":

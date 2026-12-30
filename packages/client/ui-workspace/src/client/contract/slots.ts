@@ -182,7 +182,13 @@ export type DirectoryPickingHooks = {
  * browsing region drives.
  */
 export type WorkspaceBrowserInjected = DirectoryPickingInjected & {
-  hooks: { textMask: HostObservable<SentTextMask> }
+  hooks: {
+    textMask: HostObservable<SentTextMask>
+    /** The pending shortcut gesture; null while none waits for the browser. */
+    browserRequest: HostObservable<WorkspaceBrowserRequest | null>
+  }
+  /** Take the pending gesture so a later identical request publishes again. */
+  clearBrowserRequest: () => void
   /**
    * Start a New Session in a Workspace: reuse-or-create its blank session and
    * open it; without an explicit workspace, inherit the current Session
@@ -192,15 +198,19 @@ export type WorkspaceBrowserInjected = DirectoryPickingInjected & {
   /** Open a real Session. */
   open: (sessionId: SessionId) => void
   /**
-   * Search the selected events in active sessions. The Host fixes the result
-   * bound; `hasMore` means the query needs narrowing.
+   * Search the selected events in active sessions. The Host returns one batch
+   * of at most `searchResultLimit` sessions; a batch with `hasMore` carries
+   * `nextCursor`, which the same query and scope pass back to append the next
+   * batch of the ranked stream. A continuation the Host no longer accepts
+   * rejects with `SearchRefused`; other failures reject with their own errors.
    */
   searchSessions: (
     query: string,
     signal: AbortSignal,
     scope: SessionSearchScope,
-  ) => Promise<{ items: readonly SessionSearchResultItem[]; hasMore: boolean }>
-  /** Maximum number of merged rows rendered for one search. */
+    cursor?: string,
+  ) => Promise<{ items: readonly SessionSearchResultItem[]; hasMore: boolean; nextCursor?: string }>
+  /** Host result bound of one batch; the merged list holds at most five batches. */
   searchResultLimit: number
   /** Rename a Session (explicit user title; resolves on host acceptance). */
   renameSession: (sessionId: SessionId, title: string) => Promise<void>
@@ -280,7 +290,7 @@ export type WorkspaceBrowserProps =
   & PropsRenderSlots<'sidebar.workspaces.directoryFlow' | 'sidebar.workspaces.machine'>
   & PropsStore<ReturnType<typeof createWorkspaceViewStore>>
   & Omit<WorkspaceBrowserInjected, 'hooks'>
-  & { useTextMask: SnapshotSelectorHook<SentTextMask> }
+  & { useTextMask: SnapshotSelectorHook<SentTextMask>; useBrowserRequest: SnapshotSelectorHook<WorkspaceBrowserRequest | null> }
   & DirectoryPickingHooks
   & PropsLocale<'workspace'>
 
@@ -305,6 +315,17 @@ export type WorkspacePickerProps =
   & Omit<WorkspacePickerInjected, 'hooks'>
   & DirectoryPickingHooks
   & PropsLocale<'workspace'>
+
+/**
+ * One gesture an application shortcut asked the browser to perform: the
+ * component owns the dialogs and lists these open, so the request only names it.
+ */
+export type WorkspaceBrowserRequest =
+  | { readonly kind: 'focusSearch' }
+  | { readonly kind: 'addWorkspace' }
+  | { readonly kind: 'renameSession'; readonly sessionId: SessionId }
+  | { readonly kind: 'archiveSession'; readonly sessionId: SessionId }
+  | { readonly kind: 'adjacentSession'; readonly direction: -1 | 1 }
 
 /** One rename the entry menu asked the tree to start. */
 export interface WorkbenchRenameRequest {

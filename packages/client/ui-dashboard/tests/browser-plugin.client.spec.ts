@@ -5,7 +5,8 @@
  * ownership reservation.
  */
 import { Context } from '@deepseek-ai/cordis'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import type { ShortcutCommand } from '@deepseek-ai/dsh-client-shortcuts/client'
 import InvariantRegistry from '@deepseek-ai/dsh-invariants'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-runtime/client'
 import { stubSettingsScope } from '@deepseek-ai/dsh-client-test-runtime'
@@ -24,6 +25,7 @@ async function bench(): Promise<{
   fiber: ReturnType<Context['plugin']>
   captured: CapturedRegistration[]
   layoutCalls: string[]
+  registered: Map<string, ShortcutCommand>
 }> {
   const ctx = new Context()
   await ctx.plugin(SlotRegistry).await()
@@ -40,9 +42,13 @@ async function bench(): Promise<{
   ctx.provide('settingsScope', { bind: () => stubSettingsScope().scope } as never)
   const layoutCalls: string[] = []
   ctx.provide('layout', {
-    setCenterView: (id: string | undefined) => { layoutCalls.push(id === undefined ? 'clear' : `set:${id}`) },
+    setCenterView: (id: string | undefined, request?: string) => { layoutCalls.push(id === undefined ? 'clear' : `set:${id}${request === undefined ? '' : `:${request}`}`) },
     clearCenterView: () => { layoutCalls.push('clear') },
   } as never)
+  const registered = new Map<string, ShortcutCommand>()
+  ctx.provide('shortcuts', {
+    register: (command: ShortcutCommand) => { registered.set(command.id, command); return () => { registered.delete(command.id) } },
+  })
   await ctx.plugin({ inject: localeInject, apply: applyLocale }).await()
   const captured: CapturedRegistration[] = []
   const fiber = ctx.plugin({
@@ -60,7 +66,7 @@ async function bench(): Promise<{
     },
   })
   await fiber.await()
-  return { ctx, fiber, captured, layoutCalls }
+  return { ctx, fiber, captured, layoutCalls, registered }
 }
 
 describe('ui-dashboard browser half', () => {
@@ -109,9 +115,28 @@ describe('ui-dashboard browser half', () => {
     const injectFace = registration!.options['inject'] as () => { openView: () => void }
     injectFace().openView()
     const centerRegistration = captured.find(({ options }) => options['id'] === 'dashboard')
-    const centerInject = centerRegistration!.options['inject'] as () => { closeView: () => void }
+    const centerInject = centerRegistration!.options['inject'] as () => { closeView: () => void; releaseRequest: () => void }
     centerInject().closeView()
-    expect(layoutCalls).toEqual(['set:dashboard', 'clear'])
+    // A tab click inside the view drops the opening request while the view stays.
+    centerInject().releaseRequest()
+    expect(layoutCalls).toEqual(['set:dashboard', 'clear', 'set:dashboard'])
+  })
+
+  it('binds the dashboard command over the optional shortcuts edge and retracts it with the fiber', async () => {
+    const { fiber, layoutCalls, registered } = await bench()
+    await vi.waitFor(() => { expect(registered.size).toBe(1) })
+    const open = registered.get('dashboard.open')!
+    expect(open.defaults).toEqual({
+      windows: { code: 'KeyD', modifiers: ['alt', 'shift'] }, linux: { code: 'KeyD', modifiers: ['alt', 'shift'] }, macos: { code: 'KeyD', modifiers: ['meta', 'alt', 'shift'] },
+    })
+    expect(open.label.zh()).toBe('打开仪表盘')
+    expect(open.label.en()).toBe('Open dashboard')
+    const resolution = open.resolve({ region: 'page', target: null, modal: false })
+    expect(resolution.status).toBe('handled')
+    if (resolution.status === 'handled') resolution.run()
+    expect(layoutCalls).toEqual(['set:dashboard'])
+    await fiber.dispose()
+    expect(registered.size).toBe(0)
   })
 
   it('serves the tab ledger with thunk, string, and absent labels', async () => {

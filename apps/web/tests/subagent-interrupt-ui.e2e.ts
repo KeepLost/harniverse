@@ -81,6 +81,17 @@ function textCompletion(text: string): object {
   }
 }
 
+/**
+ * Show the subagent catalog: it is the 子代理 group of the background-task
+ * popover, so open that popover when it is closed and wait for the tree.
+ * @param page - the browser page.
+ */
+async function openSubagentGroup(page: Page): Promise<void> {
+  const entry = page.getByRole('button', { name: 'Background jobs', exact: true })
+  if (await entry.getAttribute('aria-expanded') !== 'true') await entry.click()
+  await page.getByRole('tree', { name: 'Subagent sessions' }).waitFor({ timeout: 15_000 })
+}
+
 describe.skipIf(MODE === 'record')('web e2e: composer interrupt for a running continuable child', () => {
   let scaffold: WebScaffold
   let browser: Browser
@@ -152,7 +163,7 @@ describe.skipIf(MODE === 'record')('web e2e: composer interrupt for a running co
     await waitFor(() => existsSync(readyFile), 'the held child turn to open')
 
     // One prompted parent turn makes the parent non-blank so the session
-    // header (and its subagent catalog action) renders.
+    // header (and, under it, the background-task surface's subagent group) renders.
     const parentSettled = scaffold.whenTurnSettled()
     const parentInput = page.locator('textarea:enabled').first()
     await parentInput.fill('Ask a research subagent to explain event sourcing.')
@@ -164,7 +175,7 @@ describe.skipIf(MODE === 'record')('web e2e: composer interrupt for a running co
     const warningStart = tripwire.warnings.length
     await page.reload({ waitUntil: 'load' })
     await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
-    await page.getByRole('button', { name: /1 subagent/ }).waitFor({ timeout: 15_000 })
+    await openSubagentGroup(page)
     acknowledgeReloadConnectionLoss(tripwire, warningStart)
     expect(scaffold.ctx.agents.get(childId)?.status).toBe('running')
   }, 120_000)
@@ -186,7 +197,11 @@ describe.skipIf(MODE === 'record')('web e2e: composer interrupt for a running co
     // Simulate a parent that went offline: the catalog delivers
     // parentAvailable: false while the child Activation stays live (the
     // interrupt RPC itself needs no live parent — covered host-side by
-    // subagent-interrupt.e2e.ts).
+    // subagent-interrupt.e2e.ts). The group still shows the catalog read
+    // before the route existed, so close the surface first: reopening it
+    // reads the catalog again, this time through the route.
+    await page.keyboard.press('Escape')
+    await page.getByRole('dialog', { name: 'Background jobs', exact: true }).waitFor({ state: 'detached', timeout: 10_000 })
     const pattern = '**/api/subagent.list'
     await page.route(pattern, async (route) => {
       const response = await route.fetch()
@@ -197,7 +212,7 @@ describe.skipIf(MODE === 'record')('web e2e: composer interrupt for a running co
       await route.fulfill({ response, json: body })
     })
     try {
-      await page.getByRole('button', { name: /1 subagent/ }).click()
+      await openSubagentGroup(page)
       await page.getByRole('treeitem', { name: new RegExp(LABEL) }).click()
       const input = page.getByRole('textbox', {
         name: 'Parent session offline; sending is unavailable but you can still stop the run',
@@ -258,7 +273,7 @@ describe.skipIf(MODE === 'record')('web e2e: composer interrupt for a running co
     // Reselect the child with the truthful catalog: parent available again.
     await page.getByRole('navigation', { name: 'Session hierarchy' })
       .getByRole('button').first().click()
-    await page.getByRole('button', { name: /1 subagent/ }).click()
+    await openSubagentGroup(page)
     await page.getByRole('treeitem', { name: new RegExp(LABEL) }).click()
     const input = page.getByRole('textbox', { name: 'Message the agent' })
     await input.waitFor({ timeout: 15_000 })

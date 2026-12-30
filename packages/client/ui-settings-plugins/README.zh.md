@@ -8,7 +8,9 @@
 
 只有当某个命名空间既被存活的 Host 插件注册、又被服务给浏览器时，它的卡片才会渲染。未组装该插件的部署——或未向任何客户端服务该命名空间的部署——不会渲染空卡片或禁用卡片，而是什么都不渲染，因此“插件配置”标签页反映的是该部署实际运行的东西。
 
-第一批覆盖 shell 执行器（`bash`）、agent 循环的工具调用并行度（`agent-loop`）、全局自动压缩阈值（`compaction`），以及两张网页卡片——搜索与抓取——它们横跨搜索与抓取默认值（`web`）、DeepSeek（`web-deepseek-api`）、Exa（`web-search-exa`）、Perplexity（`web-search-perplexity`）、Tavily（`web-search-tavily`）、Brave（`web-search-brave`）、Kagi（`web-search-kagi`）、Cloudflare（`web-search-cloudflare`）和 Firecrawl（`web-firecrawl`）设置。压缩卡片把 ratio 显示为整数百分比，例如 `80` 会存为 `0.8`；留空则由各 Agent Profile 自身的阈值继续控制。
+第一批覆盖 shell 执行器（`bash`）、agent 循环的工具调用并行度（`agent-loop`）、全局自动压缩阈值（`compaction`）、会话标题模型（`session-title-llm`），以及两张网页卡片——搜索与抓取——它们横跨搜索与抓取默认值（`web`）、DeepSeek（`web-deepseek-api`）、Exa（`web-search-exa`）、Perplexity（`web-search-perplexity`）、Tavily（`web-search-tavily`）、Brave（`web-search-brave`）、Kagi（`web-search-kagi`）、Cloudflare（`web-search-cloudflare`）和 Firecrawl（`web-firecrawl`）设置。压缩卡片把 ratio 显示为整数百分比，例如 `80` 会存为 `0.8`；留空则由各 Agent Profile 自身的阈值继续控制。
+
+会话标题卡片只有一个选择器：跟随会话模型（默认），或从 `llm.models` 目录中固定一个模型；目录按提供方分组，并在转发的 `llm/adapters-updated` 与 `settings/document-updated` 事件到达时重读。目录不再列出的已存储模型会以自己的名称保留为可选项，因此所选绝不会被悄悄改名。当所显示的固定模型的提供方与 Model Policy 默认 Profile 让新会话起步所用模型的提供方不同时，卡片会说明首条用户消息将发送给该提供方。
 
 ## 扩展点
 
@@ -22,7 +24,9 @@
 
 密钥控件初始为空，并以 `autocomplete="new-password"` 渲染，阻止浏览器自动填充已保存的登录密码。密钥也可能从别的表层写入——模型页寻址的是同一个引用——而那不改变任何 settings 分节，因此卡片会分别跟踪每个提供方当前使用的引用，并只在转发来的 `credentials/updated` 事件匹配这些引用时重读。Firecrawl 的搜索与抓取能力共用一个 `FIRECRAWL_API_KEY` 引用和一份暂存密钥；两张卡片都选中 Firecrawl 时，各自渲染这同一个控件。
 
-字段是否被覆盖，取决于它是否出现在原始用户层中，而非取决于它的值；重置会清除该字段，使其重新继承组装层。secret 角色的字段绝不搭乘响应，因此密钥控件初始为空、只报告是否已配置，并经由 credentials 领域而非 settings 分节写入；空草稿不写入任何东西，保留已存密钥。
+字段是否被覆盖，取决于它是否出现在原始用户层中，而非取决于它的值；重置会清除该字段，使其重新继承组装层。
+
+取值横跨多个存储字段的控件是一个整体单元：它的草稿文本就是整个取值，留空即清除，保存时只为它执行一次写入。会话标题模型就是这样一种单元，因为 Host 拒绝只有 `provider` 而没有 `model` 的取值：选择或清除模型都会在同一次 `settings.mutate` 中发送这两个字段，并以命名空间 revision 设栅；被接受的视图会折叠回共享的 settings 描述，使卡片从 Host 持有的状态重新播种。被拒绝或失败的写入与其他字段一样保留草稿并报告失败。secret 角色的字段绝不搭乘响应，因此密钥控件初始为空、只报告是否已配置，并经由 credentials 领域而非 settings 分节写入；空草稿不写入任何东西，保留已存密钥。
 
 ## 模型体验
 
@@ -37,4 +41,5 @@
 - **只有宿主平面的插件会出现**——由 agent preset 挂载的插件把配置内联在该 preset 的 `agent.cordis.yml` 中，且根本无法注册 settings 命名空间（同一 preset 挂载第二个会话时会因重复注册而失败），因此本分区不会列出它。编辑那些值仍是 preset 编辑器的职责。
 - **暴露是 Host 的白名单，而非插件的声明**——不在 api-proxy 白名单中的命名空间，即便其拥有方已注册，也只会得到 `settings-not-exposed`，因此在本仓库之外分发的插件无法在不改动 `packages/host/apiproxy` 的前提下让自己的配置出现在这里。
 - **shell 卡片跟随被组装的执行器**——POSIX 与 PowerShell 两个执行器家族共用 `bash` 命名空间，因为一个宿主只组装其中之一，所以被服务的 schema 随平台不同（PowerShell 多出 `pwshPath`），尽管卡片在两者下编辑的都是同样两个字段；而两者都不组装的部署不会显示这张卡片。
+- **跨提供方提示读取的是默认会话模型**——设置页是根级作用域，没有任何 settings 命名空间携带某个打开的会话当前使用的模型，因此该提示比较的是固定模型的提供方与 Model Policy 默认 Profile 默认目标的提供方（Route 取其第一个目标）。当该 Profile 是 unrestricted 或没有目标时，页面无法得知会话的提供方，也就不显示提示；创建后切换过模型或 Profile 的会话不会在这里体现。
 - **空态数的是已注册卡片，不是可见卡片**——命名空间未被本部署暴露的卡片什么都不渲染，但仍计入数量，因此一个都不暴露的部署看到的是空列表而非那行空态文案。该计数还只读取一次，因为渲染器会缓存根级 entry 的 inject face；之后注册的卡片不会让它变大。

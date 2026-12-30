@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-09-18-open-catalog-evidence-hysteresis.md
-2026-09-18-open-catalog-evidence-hysteresis.md: 7b9b96e6d84d6985a65699cf4c7aabe884e30f05
-2026-09-18-open-catalog-evidence-hysteresis.zh.md: 8d7989da81b8e6239e5d8f27312308c6b6d24088
+2026-09-18-open-catalog-evidence-hysteresis.md: a54d8733fe6d9694497034b672cfc3e70deae752
+2026-09-18-open-catalog-evidence-hysteresis.zh.md: a11832359e6d75ace2e4f1933a2313255149ca09

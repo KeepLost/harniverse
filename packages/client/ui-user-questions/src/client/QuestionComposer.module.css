@@ -74,6 +74,14 @@
   min-width: 0;
 }
 
+/* Collapse sits beside close: both are 24px icon buttons on the header's
+   baseline row. */
+.headerActions {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+
 .eyebrow {
   /* Eyebrow-to-title gap widened from the figma 2px (user-tuned). */
   margin-bottom: 5px;

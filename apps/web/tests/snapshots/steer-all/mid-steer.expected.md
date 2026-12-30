@@ -43,6 +43,8 @@
   - img
 - region "Ready to continue?":
   - text: Checkpoint
+  - button "Collapse question" [expanded]:
+    - img
   - button "Dismiss all questions":
     - img
   - heading "Ready to continue?" [level=2]

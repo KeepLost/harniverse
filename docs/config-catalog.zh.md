@@ -2888,34 +2888,6 @@ export type LaunchConfig = {
 
 Source: [`packages/ptc-runtime/ptc-runtime-node/src/config.ts:6`](../packages/ptc-runtime/ptc-runtime-node/src/config.ts)
 
-<a id="deepseek-aidsh-ptc-runtime-python"></a>
-
-## `@deepseek-ai/dsh-ptc-runtime-python`
-
-```ts config-catalog
-/** Validated deployment limits and Python executable selection. */
-export interface Config {
-  /**
-   * Python interpreter resolved at plugin load: an absolute or relative path
-   * to an executable regular file, or a bare name searched on the Host `PATH`.
-   * The resolved file must report CPython 3.10 or newer in an isolated probe.
-   */
-  pythonExecutable?: string
-  /** Per-process `RLIMIT_CPU` soft limit in whole seconds where supported. */
-  cpuSeconds?: number
-  /** Host wall-clock ceiling for one complete process run. */
-  maxWallMs?: number
-  /** Per-process `RLIMIT_AS` soft limit in MiB where supported. */
-  maxAddressSpaceMb?: number
-  /** Combined serialized logs/value/diagnostic cap. */
-  maxOutputBytes?: number
-  /** Maximum bytes in one control frame, including binding payloads. */
-  maxControlBytes?: number
-}
-```
-
-Source: [`packages/ptc-runtime/ptc-runtime-python/src/index.ts:25`](../packages/ptc-runtime/ptc-runtime-python/src/index.ts)
-
 <a id="deepseek-aidsh-pwsh-local"></a>
 
 ## `@deepseek-ai/dsh-pwsh-local`
@@ -4955,10 +4927,10 @@ export interface Config {
    * sends only `run_code` plus a generated SDK prompt and collapses the
    * executor to the same surface (a model-direct call may only name
    * `run_code`; `run_code` SDK sub-dispatches keep every visible tool); `both`
-   * sends both forms. PTC modes require a `ctx.ptcRuntime` whose `language`
-   * has a registered SDK renderer (TypeScript or Python) and fail prompt
-   * assembly when it is absent or has no renderer. Under `code`, native names
-   * in `toolOrder` are invalid.
+   * sends both forms. PTC modes require a TypeScript `ctx.ptcRuntime`
+   * (`@deepseek-ai/dsh-ptc-runtime-node`) and fail prompt assembly when it
+   * is absent or reports another language. Under `code`, native names in
+   * `toolOrder` are invalid.
    */
   mode?: ToolPresentationMode
   /**
@@ -4975,7 +4947,7 @@ export interface Config {
 export type ToolPresentationMode = 'native' | 'code' | 'both'
 ```
 
-Source: [`packages/core/tools/src/index.ts:744`](../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:720`](../packages/core/tools/src/index.ts)
 
 <a id="deepseek-aidsh-typert-loader"></a>
 
@@ -5434,6 +5406,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@deepseek-ai/dsh-client-modules` — requires `webServer` · `loader` · `connection` ([`packages/client/modules/src/index.ts`](../packages/client/modules/src/index.ts))
 - `@deepseek-ai/dsh-client-runtime` ([`packages/client/runtime/src/index.ts`](../packages/client/runtime/src/index.ts))
 - `@deepseek-ai/dsh-client-session-reading` — requires `sessions` ([`packages/client/session-reading/src/index.ts`](../packages/client/session-reading/src/index.ts))
+- `@deepseek-ai/dsh-client-shortcuts` ([`packages/client/shortcuts/src/index.ts`](../packages/client/shortcuts/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-agent-preset` ([`packages/client/ui-agent-preset/src/index.ts`](../packages/client/ui-agent-preset/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-browser` ([`packages/client/ui-browser/src/index.ts`](../packages/client/ui-browser/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-commands` ([`packages/client/ui-commands/src/index.ts`](../packages/client/ui-commands/src/index.ts))
@@ -5476,6 +5449,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@deepseek-ai/dsh-client-ui-settings-plugin-inventory` ([`packages/client/ui-settings-plugin-inventory/src/index.ts`](../packages/client/ui-settings-plugin-inventory/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-settings-plugins` ([`packages/client/ui-settings-plugins/src/index.ts`](../packages/client/ui-settings-plugins/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-settings-shell-backend` ([`packages/client/ui-settings-shell-backend/src/index.ts`](../packages/client/ui-settings-shell-backend/src/index.ts))
+- `@deepseek-ai/dsh-client-ui-shortcuts` ([`packages/client/ui-shortcuts/src/index.ts`](../packages/client/ui-shortcuts/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-sidebar` ([`packages/client/ui-sidebar/src/index.ts`](../packages/client/ui-sidebar/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-skill` ([`packages/client/ui-skill/src/index.ts`](../packages/client/ui-skill/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-skin` ([`packages/client/ui-skin/src/index.ts`](../packages/client/ui-skin/src/index.ts))

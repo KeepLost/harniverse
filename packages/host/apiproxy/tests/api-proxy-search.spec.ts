@@ -17,7 +17,7 @@ import {
   type SessionSearchHit,
   type SessionSearchRequest,
 } from '@deepseek-ai/dsh-session-query'
-import type { RpcRequest } from '@deepseek-ai/dsh-host-apiproxy/api'
+import type { RpcRequest, SessionsApi } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { RpcId } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { createApiProxy } from '@deepseek-ai/dsh-host-apiproxy'
 
@@ -31,6 +31,42 @@ const defaults = { defaultModelSelection: () => ({ provider: 'p', model: 'm' }),
 
 function request(query: string): RpcRequest<{ query: string }> {
   return { rpcId: RpcId(`search-${query}`), payload: { query } }
+}
+
+type SearchPayload = NonNullable<Parameters<SessionsApi['search']>[0]['payload']>
+
+function pageRequest(query: string, payload: SearchPayload): RpcRequest<SearchPayload> {
+  return { rpcId: RpcId(`search-${query}-${payload.cursor ?? 'first'}`), payload }
+}
+
+function pageOf(response: Awaited<ReturnType<SessionsApi['search']>>) {
+  if (!response.result.ok) throw new Error(`search failed: ${response.result.error.message}`)
+  return response.result.value
+}
+
+/** The continuation a `hasMore` page must carry; fails the test when it does not. */
+function mintOf(page: ReturnType<typeof pageOf>): string {
+  if (page.nextCursor === undefined) throw new Error('expected a next cursor on a page that has more')
+  return page.nextCursor
+}
+
+/**
+ * Provider double with the SQLite page contract: at most `limit` hits per call
+ * and a cursor naming the next offset exactly while earlier rows remain.
+ */
+function offsetProvider(items: SessionSearchHit[], maxLimit = 20) {
+  return vi.fn((providerRequest: SessionSearchRequest) => {
+    const limit = providerRequest.limit
+    if (limit === undefined || limit > maxLimit) {
+      return Promise.reject(new SessionQueryError(`provider accepts at most ${maxLimit} items`, 'SESSION_QUERY_INVALID_LIMIT'))
+    }
+    const offset = providerRequest.cursor === undefined ? 0 : Number.parseInt(providerRequest.cursor.slice('offset-'.length), 10)
+    const remaining = items.length - offset
+    return Promise.resolve({
+      items: items.slice(offset, offset + limit),
+      ...remaining > limit ? { nextCursor: `offset-${offset + limit}` } : {},
+    })
+  })
 }
 
 function header(id: string, cwd: string | null = '/project'): SessionHeader {
@@ -923,5 +959,187 @@ describe('session.search', () => {
     if (failed.result.ok) throw new Error('unreachable')
     expect(failed.result.error.code).toBe('internal')
     expect(failed.result.error.message).toContain('database unavailable')
+  })
+})
+
+describe('session.search continuation', () => {
+  const signal = (): AbortSignal => new AbortController().signal
+
+  async function visibleContext(count: number): Promise<{ ctx: Context; items: SessionSearchHit[] }> {
+    const ctx = await baseContext()
+    const items = Array.from({ length: count }, (_, index) => hit(`visible-${index}`, index))
+    // An opened turn keeps every session inside the active (nonblank) set.
+    for (const item of items) ctx.sessions.create(item.header.id, { meta: item.header }).append('turn/start', { turn: 0 })
+    return { ctx, items }
+  }
+
+  it('resumes three batches at the lookahead without repeating or skipping a session', async () => {
+    const { ctx, items } = await visibleContext(60)
+    const searchSessions = offsetProvider(items)
+    ctx.provide('sessionQuery', { searchSessions } as never)
+    const api = createApiProxy(ctx, defaults).sessions
+
+    const first = pageOf(await api.search(request('match'), signal()))
+    const second = pageOf(await api.search(pageRequest('match', { query: 'match', cursor: mintOf(first) }), signal()))
+    const third = pageOf(await api.search(pageRequest('match', { query: 'match', cursor: mintOf(second) }), signal()))
+
+    expect(first).toEqual({
+      items: items.slice(0, 20).map(item => item.bestMatch),
+      hasMore: true,
+      nextCursor: expect.any(String) as string,
+    })
+    expect(second.hasMore).toBe(true)
+    expect(second.nextCursor).toEqual(expect.any(String))
+    expect(second.nextCursor).not.toBe(first.nextCursor)
+    expect(third).toEqual({ items: items.slice(40).map(item => item.bestMatch), hasMore: false })
+    expect([first, second, third].flatMap(page => page.items.map(item => item.sessionId)))
+      .toEqual(items.map(item => item.header.id))
+    // Every batch ends by reading the provider page that holds its lookahead; the
+    // next batch re-reads that page and continues after it.
+    expect(searchSessions.mock.calls.map(([providerRequest]) => (
+      { limit: providerRequest.limit, cursor: providerRequest.cursor }
+    ))).toEqual([
+      { limit: 20, cursor: undefined },
+      { limit: 20, cursor: 'offset-20' },
+      { limit: 20, cursor: 'offset-20' },
+      { limit: 20, cursor: 'offset-40' },
+      { limit: 20, cursor: 'offset-40' },
+    ])
+  })
+
+  it('returns the lookahead of an exhausted stream as the final batch', async () => {
+    const { ctx, items } = await visibleContext(21)
+    ctx.provide('sessionQuery', { searchSessions: offsetProvider(items) } as never)
+    const api = createApiProxy(ctx, defaults).sessions
+
+    const first = pageOf(await api.search(request('match'), signal()))
+
+    expect(first.items).toHaveLength(20)
+    expect(first.hasMore).toBe(true)
+    expect(pageOf(await api.search(pageRequest('match', { query: 'match', cursor: mintOf(first) }), signal())))
+      .toEqual({ items: [items[20]!.bestMatch], hasMore: false })
+  })
+
+  it('re-checks visibility for every batch against the current archive set', async () => {
+    const { ctx, items } = await visibleContext(22)
+    const registry: { archivedSessionIds: SessionId[] } = { archivedSessionIds: [] }
+    ctx.provide('workspaceRegistry', registry as never)
+    ctx.provide('sessionQuery', { searchSessions: offsetProvider(items) } as never)
+    const api = createApiProxy(ctx, defaults).sessions
+    const payload = { query: 'match', archive: 'active' as const }
+
+    const first = pageOf(await api.search({ rpcId: RpcId('first'), payload }, signal()))
+    registry.archivedSessionIds.push(items[20]!.header.id)
+    const second = pageOf(await api.search(pageRequest('match', { ...payload, cursor: mintOf(first) }), signal()))
+
+    expect(second).toEqual({ items: [items[21]!.bestMatch], hasMore: false })
+  })
+
+  it('rejects a malformed or foreign continuation before touching the index', async () => {
+    const { ctx, items } = await visibleContext(21)
+    const searchSessions = offsetProvider(items)
+    ctx.provide('sessionQuery', { searchSessions } as never)
+    const api = createApiProxy(ctx, defaults).sessions
+    const minted = mintOf(pageOf(await api.search({
+      rpcId: RpcId('mint'), payload: { query: 'match', scope: 'all', archive: 'active' },
+    }, signal())))
+    const foreign: SearchPayload[] = [
+      { query: 'match', cursor: 'bm90IGEgY3Vyc29y' },
+      { query: 'match', cursor: 'bnVsbA' },
+      { query: 'match', cursor: Buffer.from('{"version":1,"query":"match"}').toString('base64url') },
+      {
+        query: 'match',
+        cursor: Buffer.from('{"version":1,"query":"match","scope":"messages","activeOnly":false,"limit":20,"skip":0,"provider":7}')
+          .toString('base64url'),
+      },
+      { query: 'other', cursor: minted },
+      { query: 'match', cursor: minted },
+      { query: 'match', scope: 'all', cursor: minted },
+    ]
+    searchSessions.mockClear()
+
+    for (const payload of foreign) {
+      const response = await api.search(pageRequest('match', payload), signal())
+      expect(response.result).toEqual({
+        ok: false,
+        error: {
+          code: 'session-search-rejected',
+          message: 'session search cursor is invalid',
+          details: { reason: 'SESSION_QUERY_INVALID_CURSOR' },
+        },
+      })
+    }
+    expect(searchSessions).not.toHaveBeenCalled()
+  })
+
+  it('reports a stale continuation instead of restarting the stream', async () => {
+    const { ctx, items } = await visibleContext(21)
+    const searchSessions = offsetProvider(items)
+    ctx.provide('sessionQuery', { searchSessions } as never)
+    const api = createApiProxy(ctx, defaults).sessions
+    const minted = mintOf(pageOf(await api.search(request('match'), signal())))
+    searchSessions.mockClear()
+    searchSessions.mockImplementation(() => Promise.reject(new SessionQueryError(
+      'session-search cursor is stale because its relevant corpus changed',
+      'SESSION_QUERY_STALE_CURSOR',
+    )))
+
+    const response = await api.search(pageRequest('match', { query: 'match', cursor: minted }), signal())
+
+    expect(response.result).toEqual({
+      ok: false,
+      error: {
+        code: 'session-search-rejected',
+        message: 'session-search cursor is stale because its relevant corpus changed',
+        details: { reason: 'SESSION_QUERY_STALE_CURSOR' },
+      },
+    })
+    expect(searchSessions).toHaveBeenCalledOnce()
+  })
+
+  it('reports a provider that no longer accepts the carried cursor', async () => {
+    const { ctx, items } = await visibleContext(21)
+    const searchSessions = offsetProvider(items)
+    ctx.provide('sessionQuery', { searchSessions } as never)
+    const api = createApiProxy(ctx, defaults).sessions
+    const minted = mintOf(pageOf(await api.search(request('match'), signal())))
+    searchSessions.mockImplementation(() => Promise.reject(new SessionQueryError(
+      'session-search cursor is invalid',
+      'SESSION_QUERY_INVALID_CURSOR',
+    )))
+
+    const response = await api.search(pageRequest('match', { query: 'match', cursor: minted }), signal())
+
+    expect(response.result).toMatchObject({
+      ok: false,
+      error: { code: 'session-search-rejected', details: { reason: 'SESSION_QUERY_INVALID_CURSOR' } },
+    })
+  })
+
+  it('carries the learned provider page limit into the continuation', async () => {
+    const { ctx, items } = await visibleContext(45)
+    const searchSessions = offsetProvider(items, 10)
+    ctx.provide('sessionQuery', { searchSessions } as never)
+    const api = createApiProxy(ctx, defaults).sessions
+
+    const first = pageOf(await api.search(request('match'), signal()))
+    searchSessions.mockClear()
+    const second = pageOf(await api.search(pageRequest('match', { query: 'match', cursor: mintOf(first) }), signal()))
+
+    expect(first.items).toHaveLength(20)
+    expect(second).toEqual({
+      items: items.slice(20, 40).map(item => item.bestMatch),
+      hasMore: true,
+      nextCursor: expect.any(String) as string,
+    })
+    // The continuation keeps the learned size (no limit probe): two provider
+    // pages fill the batch and a third holds its lookahead.
+    expect(searchSessions.mock.calls.map(([providerRequest]) => (
+      { limit: providerRequest.limit, cursor: providerRequest.cursor }
+    ))).toEqual([
+      { limit: 10, cursor: 'offset-20' },
+      { limit: 10, cursor: 'offset-30' },
+      { limit: 10, cursor: 'offset-40' },
+    ])
   })
 })

@@ -2724,7 +2724,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     methods: [
       {
         signature: 'abstract readonly language: string',
-        description: 'The source language run expects `program` to be written in, as a lowercase identifier. Informational, not gating — a consumer that generates language-specific presentation (typed SDK stubs, usage instructions) switches on it and fails loud on a language it cannot present. Well-known values: `\'typescript\'` and `\'python\'`, those `dsh-tool-executor-ptc` presents; the TypeScript backend is released, the Python backend is experimental and private (not published).',
+        description: 'The source language run expects `program` to be written in, as a lowercase identifier. Informational, not gating — a consumer that generates language-specific presentation (typed SDK stubs, usage instructions) checks it and fails loud on a language it cannot present. The shipped Node backend reports `\'typescript\'`.',
         parameters: [],
       },
       {
@@ -3164,16 +3164,16 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'every stored record, earliest due first.',
       },
       {
-        signature: 'listForSession(sessionId: SessionId): ScheduleRecord[]',
-        description: 'Records created from one session. This is a view filter only.',
-        parameters: [{ name: 'sessionId', description: 'owning session identity.' }],
-        returns: 'the owned subset, earliest due first.',
+        signature: 'listForDeliveryTarget(sessionId: SessionId): ScheduleRecord[]',
+        description: 'Records delivering into one existing session, whoever created them: a `current` record created from the session and a `session` record naming it. A `job` record has no target session before a run and never lists. This is a view filter only; it consults no archive state and changes no management authority.',
+        parameters: [{ name: 'sessionId', description: 'the viewed session\'s identity.' }],
+        returns: 'the delivering subset, earliest due first.',
       },
       {
-        signature: '@Remote({ exportName: \'list\', requiredCapability: \'harniverse.observe\' }) listOwned(sessionId: SessionId): ScheduleRecord[]',
-        description: 'Remote-facing read of one session\'s schedules.',
-        parameters: [{ name: 'sessionId', description: 'owning session identity.' }],
-        returns: 'the owned subset, earliest due first.',
+        signature: '@Remote({ exportName: \'list\', requiredCapability: \'harniverse.observe\' }) listDeliveringTo(sessionId: SessionId): ScheduleRecord[]',
+        description: 'Remote-facing read of the schedules delivering into one session.',
+        parameters: [{ name: 'sessionId', description: 'the viewed session\'s identity.' }],
+        returns: 'the delivering subset, earliest due first.',
       },
       {
         signature: '@Remote({ exportName: \'create\', requiredCapability: \'harniverse.operate\' }) createOwned(sessionId: SessionId, input: ScheduleCreateRemoteInput): Promise<ScheduleRecord>',

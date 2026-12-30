@@ -20,7 +20,7 @@ Groups hold `packages/<group>/<pkg>/`; names stay `@deepseek-ai/dsh-<pkg>`. **Gr
 | [`subprocess/`](subprocess/README.md) | Subprocess capability family: Service Definition + local process-tree provider | Product — stable API |
 | [`shell/`](shell/README.md) | Bash capability family: executor seam, local impl, model-facing tool | Product — stable API |
 | [`terminal/`](terminal/README.md) | Persistent PTY capability family: owner-scoped sessions, local implementation, model-facing tools | Product — stable API |
-| [`ptc-runtime/`](ptc-runtime/README.md) | PTC capability family: Service Definition + Node/Python process providers + tool-registry Consumer | Product — stable API |
+| [`ptc-runtime/`](ptc-runtime/README.md) | PTC capability family: Service Definition + Node process provider + tool-registry Consumer | Product — stable API |
 | [`sandbox/`](sandbox/README.md) | Process-confinement seam; bwrap/Landlock/Seatbelt backends | Product — stable API |
 | [`vm/`](vm/README.md) | Micro-VM execution-world provider family: local QEMU world seed | Product — stable API |
 | [`ssh/`](ssh/README.md) | POSIX SSH provider family: shared connection, remote filesystem, subprocess and sandbox providers | Product — stable API |

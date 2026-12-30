@@ -20,7 +20,7 @@ import type {
 } from '@deepseek-ai/dsh-client-runtime/client'
 import type { SessionReadingFace, WorkspaceBrowserProps } from './contract/slots.ts'
 import type { SessionNode, SessionOrderBy } from './tree.ts'
-import { deriveFlat, deriveGroups, deriveSearchResults, UNGROUPED_KEY } from './tree.ts'
+import { deriveFlat, deriveGroups, deriveSearchResults, SearchRefused, UNGROUPED_KEY } from './tree.ts'
 import { ProjectRowItem, SearchResultItem, SessionNodeItem } from './rows/Rows.tsx'
 import { SessionArchiveActiveError, WorkspaceSessionsActiveError } from '@deepseek-ai/dsh-client-runtime/client'
 import { FLAT_SESSION_ORDER_KEY } from './stores.ts'
@@ -38,6 +38,8 @@ const EXPAND_SLIDE_MS = 300
 const SEARCH_DEBOUNCE_MS = 250
 /** `session.search` wire bound, measured in JavaScript UTF-16 code units. */
 const SEARCH_QUERY_MAX_CODE_UNITS = 500
+/** Batches of the Host page size the merged search list holds before it stops offering more. */
+const SEARCH_BATCH_CAP = 5
 /** Session rows visible per Workspace before the local overflow control. */
 const COLLAPSED_SESSION_LIMIT = 5
 
@@ -725,9 +727,23 @@ interface RemoteSearchState {
   status: 'idle' | 'loading' | 'ready' | 'error'
   items: readonly SessionSearchResultItem[]
   hasMore: boolean
+  /** Host continuation for the next batch; present while `hasMore`. */
+  nextCursor?: string
+  /** The next batch is in flight; the loaded rows stay visible. */
+  loadingMore: boolean
+  /**
+   * Outcome of the last batch request: `retry` after a failure the same batch
+   * can repeat, `restart` when the Host refused the continuation.
+   */
+  failure: 'none' | 'retry' | 'restart'
 }
 
-/** Flat search body: local metadata matches plus the current Host result page. */
+/** A search whose Host results are not loaded (yet): no rows, nothing pending. */
+function unloadedSearch(query: string, scope: SessionSearchScope, status: RemoteSearchState['status']): RemoteSearchState {
+  return { scope, query, status, items: [], hasMore: false, loadingMore: false, failure: 'none' }
+}
+
+/** Flat search body: local metadata matches plus the Host batches loaded so far. */
 function SearchResults({
   useSessions,
   open,
@@ -738,6 +754,8 @@ function SearchResults({
   useTextMask,
   remote,
   resultLimit,
+  loadMore,
+  restartSearch,
   reading,
   t,
 }: Pick<SessionTreeProps, 'useSessions' | 'open' | 't' | 'reading'> & Pick<WorkspaceBrowserProps, 'useTextMask'> & {
@@ -747,18 +765,26 @@ function SearchResults({
   scope: SessionSearchScope
   remote: RemoteSearchState
   resultLimit: number
+  /** Request the next batch and append it. */
+  loadMore: () => void
+  /** Request the first batch again, replacing the loaded rows. */
+  restartSearch: () => void
 }) {
   const list = useSessions(s => s)
   const mask = useTextMask(value => value)
   const currentRemote = remote.query === query && remote.scope === scope
     ? remote
-    : { query, scope, status: 'loading' as const, items: [], hasMore: false }
+    : unloadedSearch(query, scope, 'loading')
+  const rowCap = resultLimit * SEARCH_BATCH_CAP
   const results = useMemo(
-    () => deriveSearchResults(list, workspaces, query, archivedSessionIds, currentRemote, resultLimit, reading?.unread),
-    [list, workspaces, query, archivedSessionIds, currentRemote, resultLimit, reading],
+    () => deriveSearchResults(list, workspaces, query, archivedSessionIds, currentRemote, rowCap, reading?.unread),
+    [list, workspaces, query, archivedSessionIds, currentRemote, rowCap, reading],
   )
   const pending = currentRemote.status === 'loading'
   const failed = currentRemote.status === 'error'
+  // The Host's `hasMore` offers the next batch until the merged list holds five batches.
+  const canLoadMore = currentRemote.status === 'ready' && currentRemote.hasMore
+    && currentRemote.nextCursor !== undefined && results.items.length < rowCap
 
   return (
     <div className={clsx(css.treeBody, css.wide)}>
@@ -787,10 +813,28 @@ function SearchResults({
         {!pending && !failed && results.items.length === 0 && (
           <div className={css.empty}>{t('search.noMatches')}</div>
         )}
-        {results.hasMore && (
+        {canLoadMore && (
           <div className={css.searchStatus}>
-            {t('search.hasMore', { n: resultLimit })}
+            {currentRemote.loadingMore
+              ? <div role="status">{t('search.loadMorePending')}</div>
+              : currentRemote.failure === 'none'
+                ? null
+                : (
+                  <div className={css.searchWarning} role="status">
+                    {t(currentRemote.failure === 'restart' ? 'search.loadMoreStale' : 'search.loadMoreFailed')}
+                  </div>
+                )}
+            <Button
+              variant="outline"
+              disabled={currentRemote.loadingMore}
+              onClick={currentRemote.failure === 'restart' ? restartSearch : loadMore}
+            >
+              {t(currentRemote.failure === 'restart' ? 'search.loadMoreRestart' : 'search.loadMore')}
+            </Button>
           </div>
+        )}
+        {results.hasMore && !canLoadMore && results.items.length >= rowCap && (
+          <div className={css.searchStatus}>{t('search.capped', { n: rowCap })}</div>
         )}
       </div>
     </div>
@@ -853,6 +897,8 @@ function WorkspaceBrowserBody({
   searchResultLimit,
   useTextMask,
   useDirectoryFlow,
+  useBrowserRequest,
+  clearBrowserRequest,
   renderSlot,
   t,
 }: WorkspaceBrowserProps) {
@@ -873,7 +919,11 @@ function WorkspaceBrowserBody({
     }, [reading])
   const current = sessionList.current
   const reportRows = reading?.report
+  // The rows a list rendered last, in display order: the adjacent-session
+  // gesture steps through exactly the order the operator sees.
+  const renderedRows = useRef<readonly SessionId[]>([])
   const onRowsRendered = useCallback((ids: readonly SessionId[]) => {
+    renderedRows.current = ids
     if (current !== undefined) reportRows?.(current, ids.includes(current))
   }, [current, reportRows])
   const archivedItems = useMemo(() => archivedSessionIds.flatMap((id) => {
@@ -911,13 +961,12 @@ function WorkspaceBrowserBody({
   const [searchExpanded, setSearchExpanded] = useState(false)
   const [scope, setScope] = useState<SessionSearchScope>('messages')
   const normalizedQuery = sanitizeSearchQuery(query).trim()
-  const [remoteSearch, setRemoteSearch] = useState<RemoteSearchState>({
-    scope,
-    query: '',
-    status: 'idle',
-    items: [],
-    hasMore: false,
-  })
+  const [remoteSearch, setRemoteSearch] = useState<RemoteSearchState>(() => unloadedSearch('', scope, 'idle'))
+  // Bumped to request the first batch again (a refused continuation); the
+  // search effect re-runs exactly as it does for a new query.
+  const [searchAttempt, setSearchAttempt] = useState(0)
+  const loadMoreController = useRef<AbortController | null>(null)
+  const restartSearch = useCallback((): void => { setSearchAttempt(attempt => attempt + 1) }, [])
   const searchRoot = useRef<HTMLDivElement | null>(null)
   const searchInput = useRef<HTMLInputElement | null>(null)
   // Section-header ＋ opens the picker menu (same popover in wide and rail
@@ -962,44 +1011,68 @@ function WorkspaceBrowserBody({
   }, [normalizedQuery, wide, searchExpanded])
 
   useEffect(() => {
+    // A new attempt supersedes a batch in flight; its late result is also
+    // dropped below because the fresh state carries no continuation.
+    loadMoreController.current?.abort()
     if (normalizedQuery === '' || !wide) {
-      setRemoteSearch({ query: '', scope, status: 'idle', items: [], hasMore: false })
+      setRemoteSearch(unloadedSearch('', scope, 'idle'))
       return
     }
     const controller = new AbortController()
-    setRemoteSearch({
-      query: normalizedQuery,
-      scope,
-      status: 'loading',
-      items: [],
-      hasMore: false,
-    })
+    setRemoteSearch(unloadedSearch(normalizedQuery, scope, 'loading'))
     const timer = window.setTimeout(() => {
       searchSessions(normalizedQuery, controller.signal, scope).then((result) => {
         if (controller.signal.aborted) return
         setRemoteSearch({
-          query: normalizedQuery,
           scope,
+          query: normalizedQuery,
           status: 'ready',
           items: result.items,
           hasMore: result.hasMore,
+          loadingMore: false,
+          failure: 'none',
+          ...result.nextCursor === undefined ? {} : { nextCursor: result.nextCursor },
         })
       }).catch(() => {
         if (controller.signal.aborted) return
-        setRemoteSearch({
-          query: normalizedQuery,
-          scope,
-          status: 'error',
-          items: [],
-          hasMore: false,
-        })
+        setRemoteSearch(unloadedSearch(normalizedQuery, scope, 'error'))
       })
     }, SEARCH_DEBOUNCE_MS)
     return () => {
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [normalizedQuery, scope, wide, searchSessions])
+  }, [normalizedQuery, scope, wide, searchSessions, searchAttempt])
+
+  const loadMore = (): void => {
+    const { nextCursor, query: batchQuery, scope: batchScope } = remoteSearch
+    if (remoteSearch.status !== 'ready' || !remoteSearch.hasMore || nextCursor === undefined || remoteSearch.loadingMore) return
+    const controller = new AbortController()
+    loadMoreController.current = controller
+    setRemoteSearch(prev => ({ ...prev, loadingMore: true, failure: 'none' }))
+    searchSessions(batchQuery, controller.signal, batchScope, nextCursor).then((result) => {
+      if (controller.signal.aborted) return
+      setRemoteSearch((prev) => {
+        if (prev.nextCursor !== nextCursor || prev.query !== batchQuery || prev.scope !== batchScope) return prev
+        return {
+          scope: batchScope,
+          query: batchQuery,
+          status: 'ready',
+          items: [...prev.items, ...result.items],
+          hasMore: result.hasMore,
+          loadingMore: false,
+          failure: 'none',
+          ...(result.nextCursor === undefined ? {} : { nextCursor: result.nextCursor }),
+        }
+      })
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted) return
+      setRemoteSearch((prev) => {
+        if (prev.nextCursor !== nextCursor || prev.query !== batchQuery || prev.scope !== batchScope) return prev
+        return { ...prev, loadingMore: false, failure: error instanceof SearchRefused ? 'restart' : 'retry' }
+      })
+    })
+  }
 
   // Rename dialog (browser-owned so it outlives row unmounts during collapse).
   const [renameTarget, setRenameTarget] = useState<{ workspaceId: WorkspaceId; currentTitle: string } | null>(null)
@@ -1085,6 +1158,41 @@ function WorkspaceBrowserBody({
       setSessionArchiveError(reason instanceof Error ? reason.message : String(reason))
     })
   }
+  // An application shortcut names a gesture; the browser opens the same
+  // dialog or list its own controls open and takes the request at once.
+  const requested = useBrowserRequest(request => request)
+  useEffect(() => {
+    if (requested === null) return
+    clearBrowserRequest()
+    if (requested.kind === 'focusSearch') {
+      expandSidebar()
+      setSearchExpanded(true)
+      setSearchOnExpand(true)
+      return
+    }
+    if (requested.kind === 'addWorkspace') {
+      if (!directoryFlowAvailable) return
+      expandSidebar()
+      setWsPickerOpen(true)
+      return
+    }
+    if (requested.kind === 'renameSession') {
+      const summary = sessionList.byId[requested.sessionId]
+      if (summary !== undefined) onSessionRename(summary.id, summary.displayTitle)
+      return
+    }
+    if (requested.kind === 'archiveSession') {
+      onSessionArchive(requested.sessionId)
+      return
+    }
+    const rows = renderedRows.current
+    const index = current === undefined ? -1 : rows.indexOf(current)
+    const adjacent = index < 0 ? undefined : rows[index + requested.direction]
+    if (adjacent !== undefined) open(adjacent)
+  }, [
+    clearBrowserRequest, current, directoryFlowAvailable, expandSidebar, onSessionArchive, onSessionRename, open, requested,
+    sessionList.byId,
+  ])
   // Archive-all is the Workspace menu's counterpart of the row archive:
   // every member goes in one Host write, so a refusal reports how many
   // members still run and leaves every row in place. Like the batch picker,
@@ -1391,6 +1499,8 @@ function WorkspaceBrowserBody({
                   useTextMask={useTextMask}
                   remote={remoteSearch}
                   resultLimit={searchResultLimit}
+                  loadMore={loadMore}
+                  restartSearch={restartSearch}
                   reading={readingFace}
                   t={t}
                 />

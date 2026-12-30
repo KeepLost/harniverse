@@ -36,6 +36,10 @@ The facts are re-evaluated whenever one moves, so a completion that lands while 
 
 A manual unread is held: a record carrying `manualUnread` that arrives while its session stays selected is never acknowledged automatically, whether the mark came from this page's row menu or from another browser. Leaving the session releases the hold, and returning to it reads it like any other completion.
 
+## Keyboard shortcuts
+
+Over the optional `shortcuts` edge ([dsh-client-shortcuts](../shortcuts/README.md)) the browser half registers `session.toggleRead` (Alt+Shift+U; Cmd+Option+U on macOS) for the page and editable regions. Like the row menu's mark it flips the current Session's state — an unread row is marked read, anything else unread — through the controller's own `mark`; without a current Session the key passes. The command's label is the package's `sessionReading` locale namespace. The [application shortcuts Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-application-shortcuts.md) records the keys.
+
 ## Model Experience
 
 None, as the reading ledger is Host view state and its Remote never enters a prompt, tool schema, or session event.

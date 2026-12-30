@@ -6,11 +6,14 @@ export const SESSION_SEARCH_TYPES = {
   all: ['user/message', 'assistant/message', 'tool/call', 'tool/result'],
 } as const
 
-/** Maximum number of sessions returned by one sidebar search. */
+/** Maximum number of sessions returned by one sidebar search batch. */
 export const SESSION_SEARCH_RESULT_LIMIT = 20
 
 /** Maximum snippet length in Unicode code points. */
 export const SESSION_SEARCH_SNIPPET_MAX_CODE_POINTS = 240
+
+/** Maximum length of one `session.search` continuation cursor, in UTF-16 code units. */
+export const SESSION_SEARCH_CURSOR_MAX_CODE_UNITS = 8192
 
 /**
  * Return the longest prefix containing at most `maximum` Unicode code points.

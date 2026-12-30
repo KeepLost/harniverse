@@ -8,6 +8,8 @@ export const zh = {
   'drawer.workbench': '工作区工作台',
   'sidebar.dismiss': '关闭侧栏遮罩',
   'sidebar.open': '打开侧边栏',
+  'shortcut.sidebarToggle': '开关左侧会话栏',
+  'shortcut.workbenchToggle': '开关右侧工作台',
 } as const
 
 /** English layout accessibility copy. */
@@ -20,6 +22,8 @@ export const en: Record<keyof typeof zh, string> = {
   'drawer.workbench': 'Workspace workbench',
   'sidebar.dismiss': 'Dismiss sidebar overlay',
   'sidebar.open': 'Open sidebar',
+  'shortcut.sidebarToggle': 'Toggle session sidebar',
+  'shortcut.workbenchToggle': 'Toggle workbench',
 }
 
 /** Closed key set for the layout locale namespace. */

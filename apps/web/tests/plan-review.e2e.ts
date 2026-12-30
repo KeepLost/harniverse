@@ -101,6 +101,33 @@ describe('web e2e: plan review takeover round trip', () => {
       )
     }
 
+    // Collapsed in place: the card hides behind a one-line notice and the
+    // seat gives its height back to the transcript, while no verdict reaches
+    // the host — the wait is still pending, so the gesture is race-free in
+    // both modes. Expanded again, the same request still decides.
+    const seat = page.locator('[data-composer-seat]')
+    const expandedHeight = (await seat.boundingBox())?.height ?? 0
+    const resultsBefore = sessionEvents.filter(e => e.type === 'tool/result').length
+    await card.getByRole('button', { name: 'Collapse plan review' }).click()
+    const notice = page.locator('[data-pending-notice]')
+    await notice.waitFor({ timeout: 10_000 })
+    await notice.getByText('Plan review collapsed, still waiting for your decision').waitFor({ timeout: 10_000 })
+    await expect.poll(() => card.isVisible(), { timeout: 10_000 }).toBe(false)
+    expect((await notice.boundingBox())?.height ?? Number.NaN).toBeLessThan(60)
+    expect(((await seat.boundingBox())?.height ?? 0)).toBeLessThan(expandedHeight / 2)
+    expect(sessionEvents.filter(e => e.type === 'tool/result').length).toBe(resultsBefore)
+    await notice.getByRole('button', { name: 'Expand' }).click()
+    await notice.waitFor({ state: 'detached', timeout: 10_000 })
+    await card.waitFor({ timeout: 10_000 })
+    expect(sessionEvents.filter(e => e.type === 'tool/result').length).toBe(resultsBefore)
+    if (MODE !== 'record') {
+      await compareGoldenWhenSettled(
+        REVIEW_EXPECTED,
+        () => captureStableAria(page, '[data-plan-review-key]', scaffold.workspaceCwd),
+        MODE,
+      )
+    }
+
     await card.getByRole('button', { name: 'Approve' }).click()
 
     const sessionId = await settled

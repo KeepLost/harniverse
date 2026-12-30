@@ -19,6 +19,10 @@ Web 应用的用户终端面板：基于认证的 terminal-controller 流的一�
 | 呈现 | xterm 以 JavaScript 选项接收颜色与度量，因此 CSS 在面上声明 `--dsh-terminal-{bg,fg,cursor,selection,font-family,font-size}`，组件再把计算值读回终端选项。`theme/change` 发布会经 inject 的 `hooks` 间隔推进一个外观修订号，由它重新解析这些属性并重新拟合。 |
 | 触摸与手机形态 | `@media (pointer: coarse)` 显示控制键条（Esc、Tab、Ctrl C/D/Z、方向键），写入软键盘无法产生的转义序列，并保持焦点以免键盘收起；`[data-viewport='phone']` 隐去标题、把每个控件提升到 44 像素触摸目标，并把单元格缩到 12 像素。 |
 
+## 键盘快捷键
+
+经可选的 `shortcuts` 边（[dsh-client-shortcuts](../shortcuts/README.md)），面板把 `terminal.toggle` 绑定到 Ctrl+`，把 `terminal.new` 绑定到 Ctrl+Shift+`，两者在所有平台、所有聚焦区域生效——xterm.js 对这两个组合都不产生按键。终端区域显示时，开关键关闭工作台（面板主体经 `markShown` 报告自己的挂载），否则打开该区域并调用 `reveal(false)`：控制器绑定当前会话、等待列表、复用活动终端，仅在列表为空时创建；`terminal.new` 调用 `reveal(true)`，始终新增一个终端。[应用快捷键 Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-application-shortcuts.md)记录了键位。
+
 ## Model Experience
 
 ### 终端面板

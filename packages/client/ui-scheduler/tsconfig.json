@@ -21,10 +21,16 @@
       "path": "../runtime"
     },
     {
-      "path": "../ui-conversation"
+      "path": "../shortcuts"
+    },
+    {
+      "path": "../ui-jobs"
     },
     {
       "path": "../ui-dashboard"
+    },
+    {
+      "path": "../ui-layout"
     },
     {
       "path": "../ui-primitives"

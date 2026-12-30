@@ -328,9 +328,9 @@ describe('scheduler storage and ownership', () => {
       expect(record.nextDue).toBe(record.createdAt + 60_000)
       const all = test.service.list()
       expect(all.map(row => row.id)).toEqual([record.id])
-      const mine = test.service.listForSession(script.session.id)
+      const mine = test.service.listForDeliveryTarget(script.session.id)
       expect(mine).toHaveLength(1)
-      const other = test.service.listForSession(SessionId('someone-else'))
+      const other = test.service.listForDeliveryTarget(SessionId('someone-else'))
       expect(other).toEqual([])
     } finally {
       await cleanup()
@@ -1125,7 +1125,7 @@ describe('scheduler dispatch while its record changes', () => {
 })
 
 describe('scheduler session-scoped Remote surface', () => {
-  it('filters by creator and allows mutations from other sessions', async () => {
+  it('reads by delivery target and allows mutations from other sessions', async () => {
     const { test, cleanup } = await harness()
     try {
       const owner = liveScript(test, 'remote-owner')
@@ -1139,14 +1139,139 @@ describe('scheduler session-scoped Remote surface', () => {
       expect(created.status).toBe('active')
       expect(created.createdBy).toEqual({ kind: 'user', sessionId: owner.session.id })
 
-      expect(test.service.listOwned(owner.session.id).map(row => row.id)).toEqual([created.id])
-      expect(test.service.listOwned(foreign.session.id)).toEqual([])
+      expect(test.service.listDeliveringTo(owner.session.id).map(row => row.id)).toEqual([created.id])
+      expect(test.service.listDeliveringTo(foreign.session.id)).toEqual([])
 
       const paused = await test.service.updateOwned(owner.session.id, created.id, { status: 'paused' })
       expect(paused?.status).toBe('paused')
       expect(await test.service.updateOwned(foreign.session.id, created.id, { status: 'active' })).toMatchObject({ status: 'active' })
       expect(await test.service.removeOwned(foreign.session.id, created.id)).toBe(true)
-      expect(test.service.listOwned(owner.session.id)).toEqual([])
+      expect(test.service.listDeliveringTo(owner.session.id)).toEqual([])
+    } finally {
+      await cleanup()
+    }
+  })
+})
+
+describe('scheduler delivery-target listing', () => {
+  const rule = { kind: 'after', delayMs: 60_000 } as const
+
+  /** A session the viewed session may deliver into. */
+  function targetSession(test: Harness, name: string): SessionId {
+    return liveScript(test, name).session.id
+  }
+
+  it('lists a `current` plan under its creator, the session it delivers into, and nowhere else', async () => {
+    const { test, cleanup } = await harness()
+    try {
+      const viewed = targetSession(test, 'current-viewed')
+      const other = targetSession(test, 'current-other')
+      const created = await test.service.create({
+        prompt: 'standup summary',
+        rule,
+        target: { kind: 'current' },
+        contextMode: 'continue',
+        createdBy: { kind: 'user', sessionId: viewed },
+      })
+      expect(test.service.listForDeliveryTarget(viewed).map(row => row.id)).toEqual([created.id])
+      expect(test.service.listForDeliveryTarget(other)).toEqual([])
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('lists a `session` plan under its named target whoever created it, the target itself included', async () => {
+    const { test, cleanup } = await harness()
+    try {
+      const viewed = targetSession(test, 'session-viewed')
+      const creator = targetSession(test, 'session-creator')
+      const fromOther = await test.service.create({
+        prompt: 'from another session',
+        rule,
+        target: { kind: 'session', sessionId: viewed },
+        contextMode: 'continue',
+        createdBy: { kind: 'user', sessionId: creator },
+      })
+      const fromSelf = await test.service.create({
+        prompt: 'from the target itself',
+        rule,
+        target: { kind: 'session', sessionId: viewed },
+        contextMode: 'continue',
+        createdBy: { kind: 'user', sessionId: viewed },
+      })
+      expect(test.service.listForDeliveryTarget(viewed).map(row => row.id)).toEqual([fromOther.id, fromSelf.id])
+      // The creator's own view holds neither: both plans deliver into the other session.
+      expect(test.service.listForDeliveryTarget(creator)).toEqual([])
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('lists a plan the viewed session created for another session under that other session only', async () => {
+    const { test, cleanup } = await harness()
+    try {
+      const viewed = targetSession(test, 'elsewhere-viewed')
+      const destination = targetSession(test, 'elsewhere-destination')
+      const created = await test.service.create({
+        prompt: 'ship it into the other room',
+        rule,
+        target: { kind: 'session', sessionId: destination },
+        contextMode: 'continue',
+        createdBy: { kind: 'user', sessionId: viewed },
+      })
+      expect(test.service.listForDeliveryTarget(viewed)).toEqual([])
+      expect(test.service.listForDeliveryTarget(destination).map(row => row.id)).toEqual([created.id])
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('lists a `job` plan under no session, while the global read keeps it', async () => {
+    const { test, cleanup } = await harness()
+    try {
+      const creator = targetSession(test, 'job-creator')
+      const created = await test.service.create({
+        prompt: 'fresh session each run',
+        rule,
+        target: { kind: 'job' },
+        contextMode: 'fresh',
+        createdBy: { kind: 'user', sessionId: creator },
+      })
+      expect(test.service.listForDeliveryTarget(creator)).toEqual([])
+      expect(test.service.listAll().map(row => row.id)).toEqual([created.id])
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('lists earliest due first and keeps a plan whose target is archived under that target', async () => {
+    let archived: SessionId[] = []
+    const { test, cleanup } = await harness((ctx) => {
+      ctx.provide('workspaceRegistry', {
+        get archivedSessionIds() { return [...archived] },
+      } as never)
+    })
+    try {
+      const viewed = targetSession(test, 'archived-viewed')
+      const later = await test.service.create({
+        prompt: 'later',
+        rule: { kind: 'after', delayMs: 120_000 },
+        target: { kind: 'current' },
+        contextMode: 'continue',
+        createdBy: { kind: 'user', sessionId: viewed },
+      })
+      const sooner = await test.service.create({
+        prompt: 'sooner',
+        rule,
+        target: { kind: 'current' },
+        contextMode: 'continue',
+        createdBy: { kind: 'user', sessionId: viewed },
+      })
+      expect(test.service.listForDeliveryTarget(viewed).map(row => row.id)).toEqual([sooner.id, later.id])
+
+      // Archive admission keeps the plan and only skips its dispatch; the read mirrors the store.
+      archived = [viewed]
+      expect(test.service.listForDeliveryTarget(viewed).map(row => row.id)).toEqual([sooner.id, later.id])
     } finally {
       await cleanup()
     }
@@ -1243,9 +1368,9 @@ describe('scheduler session targets', () => {
       })
       expect((target.followups[0]?.content[0] as { text: string } | undefined)?.text.endsWith('\n\nship it into the other room')).toBe(true)
       expect(creator.followups).toHaveLength(0)
-      // Ownership stays with the creator: the target session holds no claim.
-      expect(test.service.listForSession(creator.session.id).map(row => row.id)).toEqual([created.id])
-      expect(test.service.listForSession(target.session.id)).toEqual([])
+      // The plan delivers into the target, so the target's view lists it and the creator's does not.
+      expect(test.service.listForDeliveryTarget(creator.session.id)).toEqual([])
+      expect(test.service.listForDeliveryTarget(target.session.id).map(row => row.id)).toEqual([created.id])
       await waitForDelivery(() => {
         expect(test.service.listRunsOf(created.id)[0]?.targetSessionId).toBe(target.session.id)
       })

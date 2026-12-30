@@ -9,6 +9,8 @@ export interface DashboardCenterActions {
   closeView: () => void
   /** Tab descriptors resolved from the `dashboard.center.tab` slot registry. */
   tabs: DashboardTabsSource
+  /** Drop the opener's tab request so a later request for the same tab selects it again. */
+  releaseRequest: () => void
 }
 
 /** One in-page tab descriptor: entry id plus its resolved label. */
@@ -37,11 +39,16 @@ export type DashboardViewProps =
  * ring over the `dashboard.center.tab` contributions, and the active tab's
  * surface. With a single contribution the tab ring stays hidden and the view
  * reads as the plain surface it hosts.
+ * An opener may name the tab to show through the center-view request; a manual tab
+ * click releases that request so the same request can select the tab again.
  * @param props - center slot currency, the shared store, the tabs ledger, the child renderer, and the translator.
  * @returns the panel shell.
  */
-export function DashboardView({ actions, closeView, tabs, useStore, renderSlot, t }: DashboardViewProps) {
+export function DashboardView({ actions, closeView, tabs, releaseRequest, request, useStore, renderSlot, t }: DashboardViewProps) {
   useEffect(() => { actions.setOpen(true); return () => { actions.setOpen(false) } }, [actions])
+  useEffect(() => {
+    if (request !== undefined && tabs.list().some(descriptor => descriptor.id === request)) actions.setTab(request)
+  }, [actions, request, tabs])
   useSyncExternalStore(tabs.subscribe, tabs.version)
   const tab = useStore(state => state.tab)
   const descriptors = tabs.list()
@@ -63,7 +70,10 @@ export function DashboardView({ actions, closeView, tabs, useStore, renderSlot, 
               role="tab"
               aria-selected={descriptor.id === active?.id}
               className={descriptor.id === active?.id ? `${css.tab} ${css.tabActive}` : css.tab}
-              onClick={() => { actions.setTab(descriptor.id) }}
+              onClick={() => {
+                actions.setTab(descriptor.id)
+                if (request !== undefined) releaseRequest()
+              }}
             >
               {descriptor.label}
             </button>

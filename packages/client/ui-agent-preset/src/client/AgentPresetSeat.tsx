@@ -144,6 +144,7 @@ export function AgentPresetSeat({ load, select, choose, reask, cancelAsking, int
       className={css.seat}
       aria-haspopup="menu"
       aria-expanded={open || asking !== null}
+      data-shortcut-target="agentPreset.open"
       title={state.error ?? t('seatHint')}
       disabled={state.busy}
       onClick={() => {

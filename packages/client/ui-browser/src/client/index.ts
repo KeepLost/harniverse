@@ -19,6 +19,7 @@ import { BrowserPanelView } from './BrowserPanelView.tsx'
 import { BrowserSectionTab } from './BrowserSectionTab.tsx'
 import { BrowserPanelController } from './controller.ts'
 import { en, NS, zh, type BrowserKey } from './locales.ts'
+import { registerBrowserShortcuts } from './shortcuts.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
@@ -33,8 +34,11 @@ export {
   BrowserPanelController, type BrowserPanelDeps, type BrowserPanelState, type BrowserSurface,
 } from './controller.ts'
 
-/** Required services for locale registration, the slots, the connection, and the layout exit. */
-export const inject = ['slots', 'locale', 'layout', 'connection']
+/**
+ * Required services for locale registration, the slots, the connection, the layout exit,
+ * and the current Session the new-tab command binds.
+ */
+export const inject = ['slots', 'locale', 'layout', 'connection', 'sessions']
 
 /**
  * Client plugin body: register the dictionaries, the workbench section tab,
@@ -75,4 +79,5 @@ export function apply(ctx: ClientContext): void {
       bindSurface: controller.bindSurface.bind(controller),
     }),
   }, BrowserPanelView))
+  registerBrowserShortcuts(ctx, controller)
 }

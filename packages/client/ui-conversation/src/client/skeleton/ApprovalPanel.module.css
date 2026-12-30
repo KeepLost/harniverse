@@ -69,6 +69,25 @@
   background: var(--dsw-alias-state-warn-primary);
 }
 
+/* Collapse rides the strip's trailing edge in the strip's own tint. */
+.collapse {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-left: auto;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.collapse:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
 /* Scroll region: an agent's justification and its command are unbounded model
    text (a one-line `cd` or a 40-line heredoc), and the seat sits in a
    fixed-height column — uncapped, a long command pushed the action row past

@@ -77,6 +77,8 @@
     { "path": "./packages/client/ui-sidebar" },
     { "path": "./packages/client/ui-connection-status" },
     { "path": "./packages/client/ui-context-menu" },
+    { "path": "./packages/client/shortcuts" },
+    { "path": "./packages/client/ui-shortcuts" },
     { "path": "./packages/client/ui-conversation" },
     { "path": "./packages/client/ui-dashboard" },
     { "path": "./packages/client/ui-tool" },

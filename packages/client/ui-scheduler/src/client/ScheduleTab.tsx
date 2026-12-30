@@ -6,7 +6,7 @@ import type { InjectFace, PropsLocale, PropsRuntime, TranslateNS } from '@deepse
 import type {} from '@deepseek-ai/dsh-client-ui-dashboard/client'
 import type { ScheduleEditorVerbs } from './ScheduleEditorDrawer.tsx'
 import { ScheduleEditorDrawer, targetSummary } from './ScheduleEditorDrawer.tsx'
-import type { ScheduleTickSource } from './ScheduleListAction.tsx'
+import type { ScheduleTickSource } from './ScheduleListGroup.tsx'
 import { formatDue, formatInstant, NS } from './locales.ts'
 import css from './ScheduleTab.module.css'
 

@@ -20,6 +20,10 @@ export const zh = {
   'plan.approve': '确认执行',
   'plan.decline': '拒绝',
   'plan.discuss': '去聊天里说',
+  'card.collapse': '收起提问',
+  'card.collapsed': '提问已收起，仍在等待你的回答',
+  'plan.collapse': '收起计划审阅',
+  'plan.collapsed': '计划审阅已收起，仍在等待你的决定',
 } satisfies Record<string, string>
 
 /** The question namespace key union. */
@@ -45,4 +49,8 @@ export const en = {
   'plan.approve': 'Approve',
   'plan.decline': 'Refuse',
   'plan.discuss': 'Chat about it',
+  'card.collapse': 'Collapse question',
+  'card.collapsed': 'Question collapsed, still waiting for your answer',
+  'plan.collapse': 'Collapse plan review',
+  'plan.collapsed': 'Plan review collapsed, still waiting for your decision',
 } satisfies Record<QuestionKey, string>

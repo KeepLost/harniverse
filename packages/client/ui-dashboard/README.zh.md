@@ -10,6 +10,10 @@
 - 声明根作用域的 `dashboard.center.tab` 列表槽位为中心视图的 children；选项卡注册携带自身的 `order`（决定环上顺序）与 `label`（thunk 或字符串），由外壳解析。
 - `inject`：`slots`、`locale`、`layout`。
 
+## 键盘快捷键
+
+经可选的 `shortcuts` 边（[dsh-client-shortcuts](../shortcuts/README.md)），外壳把 `dashboard.open`（Alt+Shift+D；macOS 为 Cmd+Option+Shift+D，因为 Cmd+Option+D 切换 Dock 自动隐藏）绑定到 `ctx.layout.setCenterView('dashboard')`。视图响应指定已注册标签的中央视图请求并选中该标签；手动点击标签会释放该请求，使同一请求可以再次选中——[`ui-scheduler`](../ui-scheduler/README.md) 打开其页面走的就是这条路。[应用快捷键 Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-application-shortcuts.md)记录了键位。
+
 ## 模型体验
 
 无：外壳仅组合其他插件的管理界面；每个选项卡的数据通路归其所属包。

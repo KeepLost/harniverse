@@ -10,11 +10,17 @@ A request whose single question declares a presentation intent renders as that i
 
 Selection state is local to a component keyed by the request rpcId. A replay with the same id preserves a still-mounted draft, while `question/resolved` from the host removes the composer. The host remains authoritative: successful HTTP delivery does not remove pending state locally.
 
+Either card collapses in place through the shared `PendingCardDisclosure` shell of [`ui-primitives`](../ui-primitives/README.md): the header's collapse control (the strip's trailing control on the plan card) hides the whole card behind a one-line notice carrying an `Expand` entry, and the freed height returns to the transcript. Collapse is view-local and emits nothing — the request keeps waiting, and close on the question flow still cancels the whole wait as `ASK_CANCELLED` — while the card stays mounted behind the notice, so expanding restores the same request with its selections, custom-text drafts, and current question index. The state lives in the shell and ends with the request; it is never persisted or sent to the Host.
+
 Long question text previews under a three-line CSS clamp with an aria-labeled expand/collapse control; option descriptions wrap as their own block with the same per-row disclosure, and every expansion resets when the step pager navigates. A question without options stays answerable through the custom answer, and no question length hides the submission control.
 
 Answered batches stay visible in the transcript: the plugin registers the `question-reply` conversation chat node, which pairs a settled `ask_user_question` call with its complete answer batch and renders a right-aligned user-style bubble — collapsible with a compact answer summary, copy-to-clipboard, and the settle time. The node hides while the call is pending and never renders a partial batch.
 
 Composer chrome copy (pager, buttons, placeholders, validation feedback) is bilingual: the plugin registers zh/en dictionaries under the `question` namespace of `dsh-client-locale` and hands the entry its bound translator plus the locale snapshot source through the inject face, so a locale switch re-renders a mounted composer. Question and option text arrives from the model and renders verbatim; carrier failure messages also display untranslated.
+
+## Keyboard shortcuts
+
+The plan-review and question cards mark their collapse buttons with `data-pending-toggle=""`, so the application command `conversation.pendingToggle` (Alt+Shift+E; Cmd+Option+E on macOS) presses the shown card's own button and leaves the toggle state with the card. See the [application shortcuts Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-application-shortcuts.md).
 
 ## Model Experience
 
@@ -26,5 +32,5 @@ No direct invalidation; `dsh-tool-ask-user` owns the model-visible tool call and
 
 ## Known Limitations and Deferred Work
 
-- **Unsubmitted drafts are not durable** — reconnect resync or a full page reload restores the host-owned pending request with the same rpcId, but a composer unmount resets local option and custom-text drafts.
+- **Unsubmitted drafts are not durable** — reconnect resync or a full page reload restores the host-owned pending request with the same rpcId, but a composer unmount resets local option and custom-text drafts, and the card's collapsed state is the same view-local kind: it ends with the request.
 - **One request owns the composer at a time** — later pending requests remain in the session snapshot and become visible after the earlier request resolves.

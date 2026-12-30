@@ -35,6 +35,7 @@ import {
   workspaceUnpinSessionRequestSchema, workspaceUnpinSessionValueSchema,
 } from '../src/api/workspace.schema.ts'
 import { skillEntrySchema, skillListRequestSchema, skillListValueSchema } from '../src/api/skills.schema.ts'
+import { SESSION_SEARCH_CURSOR_MAX_CODE_UNITS } from '../src/api/session-search.ts'
 import {
   agentPresetEntrySchema, agentPresetListValueSchema, agentPresetOpenDocumentValueSchema,
 } from '../src/api/agent-presets.schema.ts'
@@ -144,6 +145,12 @@ describe('rpcErrorSchema', () => {
     }
   })
 
+  it('carries a refused session.search continuation reason on the closed vocabulary', () => {
+    const refusal = { code: 'session-search-rejected', message: 'session-search cursor is invalid', details: { reason: 'SESSION_QUERY_INVALID_CURSOR' } }
+    expect(rpcErrorSchema.parse(refusal)).toEqual(refusal)
+    expect(() => rpcErrorSchema.parse({ code: 'session-search-rejected', message: 'm', details: {} })).toThrow()
+  })
+
   it('rejects a known code with missing details', () => {
     expect(() => rpcErrorSchema.parse({ code: 'agent-busy', message: 'm', details: {} })).toThrow()
     expect(() => rpcErrorSchema.parse({ code: 'title-invalid', message: 'm', details: {} })).toThrow()
@@ -246,14 +253,25 @@ describe('sessions domain schemas', () => {
     expect(() => sessionSearchRequestSchema.parse({ query: '   ' })).toThrow()
     expect(() => sessionSearchRequestSchema.parse({ query: 'bad\0query' })).toThrow(/NUL/)
     expect(() => sessionSearchRequestSchema.parse({ query: 'x'.repeat(501) })).toThrow()
+    expect(sessionSearchRequestSchema.parse({ query: 'needle', cursor: 'c'.repeat(SESSION_SEARCH_CURSOR_MAX_CODE_UNITS) }).cursor)
+      .toHaveLength(SESSION_SEARCH_CURSOR_MAX_CODE_UNITS)
+    expect(() => sessionSearchRequestSchema.parse({ query: 'needle', cursor: '' })).toThrow()
+    expect(() => sessionSearchRequestSchema.parse({ query: 'needle', cursor: 'c'.repeat(SESSION_SEARCH_CURSOR_MAX_CODE_UNITS + 1) })).toThrow()
+    expect(() => sessionSearchRequestSchema.parse({ query: 'needle', cursor: 7 })).toThrow()
     const event = { sessionId: 's1', seq: 1, time: 2, type: 'tool/call', surface: 'log-only', snippet: 'matching text' }
     expect(sessionSearchValueSchema.parse({
       items: [event],
       hasMore: true,
+      nextCursor: 'next',
     })).toEqual({
       items: [event],
       hasMore: true,
+      nextCursor: 'next',
     })
+    // A continuation rides exactly the pages that report more results.
+    expect(() => sessionSearchValueSchema.parse({ items: [event], hasMore: true })).toThrow(/nextCursor/)
+    expect(() => sessionSearchValueSchema.parse({ items: [event], hasMore: false, nextCursor: 'next' })).toThrow(/nextCursor/)
+    expect(() => sessionSearchValueSchema.parse({ items: [event], hasMore: true, nextCursor: '' })).toThrow()
     expect(sessionSearchValueSchema.parse({
       items: [{ ...event, snippet: '😀'.repeat(240) }],
       hasMore: false,
@@ -272,6 +290,7 @@ describe('sessions domain schemas', () => {
         (_, index) => ({ ...event, sessionId: `s${index}` }),
       ),
       hasMore: true,
+      nextCursor: 'next',
     })).toThrow()
     expect(sessionCreateRequestSchema.parse({ cwd: '/w' }).cwd).toBe('/w')
     expect(sessionCreateRequestSchema.parse({ workspaceId: 'w1', agentProfile: 'minimal' }))

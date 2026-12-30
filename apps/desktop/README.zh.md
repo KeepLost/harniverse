@@ -22,7 +22,7 @@ POSIX 桌面启动只继承会话管理器的环境，因此外壳在启动时�
 
 [package.json](package.json) 固定 Electron 与 electron-builder 的版本，并声明 `com.keeplost.harniverse` 应用标识。主要 CI 矩阵构建 Linux x64 AppImage、Windows x64 NSIS、macOS arm64 DMG，以及各自的解包目录。工具接受其他 x64/arm64 组合，但此矩阵不证明它们具备发行资格。安装包须在目标操作系统上构建，使用兼容的原生依赖和预先准备的 Electron；构建期间可以获取安装器工具。这些命令生成未签名的资格验证产物。当前源码品牌使用同一个 Harniverse 蓝色 H 图案作为原生窗口、托盘以及生成的 PNG、ICO 和 ICNS 图标，Electron 默认图标已固定到这一资源系列；品牌化 Linux x64 产物已通过本地资格验证。macOS 保留 Electron 原有的可执行文件签名，验证 runAsNode fuse 而不改写它。发布者签名和公证需要单独的发行门禁，并校验最终签名运行时的资源清单。
 
-组装器读取已构建、按冻结锁文件安装依赖的工作区，复制桌面入口、预加载脚本、渲染资源、`apps/desktop-host/lib/index.js`、CLI 配置、Web `dist`，以及已安装的生产依赖和 peer 依赖闭包。工作区发布清单选择构建产物和许可证；第三方 JavaScript、原生载荷和辅助可执行文件予以保留。pnpm 链接转为物理文件，版本冲突转为嵌套依赖，兼容的依赖环通过祖先包解析，无法用无链接布局表达的循环版本冲突明确报错。输出可迁移，不依赖工作区或包存储目录。构建和依赖准备在组装前完成，可以访问软件仓库；组装与启动不会安装依赖。
+组装器读取已构建、按冻结锁文件安装依赖的工作区，复制桌面入口、Node 模式命令工作进程、预加载脚本、渲染资源、`apps/desktop-host/lib/index.js`、CLI 配置、Web `dist`，以及已安装的生产依赖和 peer 依赖闭包；这些入口都是必需资产，缺少工作进程的装配会在打包前失败。工作区发布清单选择构建产物和许可证；第三方 JavaScript、原生载荷和辅助可执行文件予以保留。pnpm 链接转为物理文件，版本冲突转为嵌套依赖，兼容的依赖环通过祖先包解析，无法用无链接布局表达的循环版本冲突明确报错。输出可迁移，不依赖工作区或包存储目录。构建和依赖准备在组装前完成，可以访问软件仓库；组装与启动不会安装依赖。
 
 `packaging-assembly.ts` 生成 `runtime-input.json` 和 `assembly.json`，记录目标、锁文件 SHA-256、解析后的包版本以及必需的入口和原生文件路径。所有运行时路径相对于输出根目录。生成的启动契约如下：
 
@@ -98,6 +98,22 @@ Linux x64、Windows x64 和 macOS arm64 已在 CI 中通过原生安装包构建
 对于当前运行且可写的 Linux AppImage，替换流程保留并验证旧可执行文件，原子替换目标，然后重新启动。安装失败只能恢复本次事务验证过的旧字节，拒绝覆盖无关替换文件。启动恢复可从原路径或验证过的保留可执行文件恢复中断的便携更新。无法原地替换时，单独启动所选 AppImage，当前安装继续保留。Windows NSIS 与 macOS DMG 更新交给原生安装器或 Finder；按其提示完成操作后再启动 Harniverse。这些原生交接不支持自动回滚安装器的变更。
 
 恢复会重放日志并拒绝不一致的元数据。安装前操作中断需要重新同意。以预期的新应用版本启动会记录完成；这是版本启动检查，不是完整的运行时健康验证。保留的 AppImage 仍然可用。恢复绝不控制独立拥有的 Host；恢复失败会禁用本次启动的更新功能，并保留日志与旧可执行文件。
+
+## 终端命令参考
+
+原生 **管理 dsh 命令…** 菜单位于托盘菜单和 macOS 应用菜单中 **安装更新…** 的下方，是唯一的入口：渲染进程通道、设置页和首次启动都不会注册命令。对话框显示注册状态（未安装、已安装、指向的 Harniverse 位置已不存在，或运行的是另一个 Harniverse 位置）、命令路径、自带的 dsh 版本、终端当前解析到的命令，以及是否有另一个 `dsh` 优先级更高。**安装**和**修复**注册当前安装的启动器；**移除**只删除此注册。替换终端当前依赖的命令前会先要求确认。未打包的开发启动和正在进行的更新只显示说明。
+
+启动器以 Node 模式通过已安装的 Electron 可执行文件运行自带的 `node_modules/@deepseek-ai/dsh/lib/bin.js` 并带上 `--expose-internals`，与外壳启动自有 Host 的方式一致，因此关闭桌面应用后命令仍可使用，也不需要系统 Node。[`command-native.ts`](src/command-native.ts) 根据运行中的安装固定所有位置：
+
+| 平台 | 启动器 | 注册方式 |
+| --- | --- | --- |
+| Linux | `~/.local/bin/dsh` | Bash 脚本。AppImage 安装每次调用时私有地重新挂载镜像（通过 `setsid` 和 `setpriv --pdeathsig` 执行 `--appimage-mount`，挂载随 CLI 结束），需要 FUSE 和 util-linux；解包目录构建直接运行其可执行文件。 |
+| macOS | `/usr/local/bin/dsh` | `sh` 脚本。目录不可写时，同一操作通过 `osascript` 和 Node 模式工作进程 `lib/command-manager-entry.js` 在管理员授权下重新执行；取消授权不会改变任何内容。 |
+| Windows | `%LOCALAPPDATA%\Harniverse\bin\dsh.cmd` | PowerShell 脚本把该目录加入用户级 `PATH`（`HKCU\Environment`）的最前面，保留其他所有条目，在 `HKCU\Software\KeepLost\Harniverse\Command` 下记录归属，并广播环境变更。 |
+
+文件注册保留归属记录（启动器旁的 `.harniverse-command.json`）和被替换的外部命令的备份；**移除**逐字节恢复该备份，绝不触碰之后替换了启动器的命令。决定绑定到检查时的状态：对话框打开期间启动器或 `PATH` 发生变化会被报告为已改变，而不是被覆盖。绝不修改 shell 启动文件；`~/.local/bin` 不在 `PATH` 中时对话框会说明。终端查询在 Linux 和 macOS 上于用户的登录 shell 中运行，在 Windows 上扫描 `PATH`；桌面应用持有的凭据会从查询环境中移除。
+
+移动或重命名 AppImage 或应用、或安装到其他目录后，注册仍指向旧位置；**修复**会重新注册当前位置。Linux 更新器原地替换 AppImage，原地更新无需修复。NSIS 卸载器会移除应用目录，但不会移除用户级 `PATH` 条目或启动器；macOS 则没有卸载器。卸载前请通过对话框移除注册。
 
 ## 致命失败与崩溃报告
 

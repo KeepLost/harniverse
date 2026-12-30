@@ -14,7 +14,7 @@
 // answer, not an escape hatch.
 
 import { useState } from 'react'
-import { Button, IconEditOutline16, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconChevronDownOutline14, IconEditOutline16, MarkdownText, PendingCardDisclosure } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PendingQuestion, PlanReview, QuestionComposerProps } from './contract/slots.ts'
 import css from './PlanReviewPanel.module.css'
 
@@ -60,41 +60,52 @@ export function PlanReviewPanel({ pending, review, t }: PlanReviewPanelProps) {
   const decline = review.decline
 
   return (
-    <div className={css.frame} data-plan-review-key={pending.key}>
-      <section className={css.card} aria-label={review.question}>
-        <div className={css.strip}>
-          <span className={css.dot} />
-          {t('plan.header')}
-        </div>
-        <div className={css.body} data-plan-review-scroll>
-          <MarkdownText text={review.plan} />
-        </div>
-        <div className={css.footer}>
-          <div className={css.feedback} role="status">{error}</div>
-          <div className={css.actions}>
-            <Button
-              variant="ghost" className={css.discuss} icon={<IconEditOutline16 size={14} />}
-              disabled={busy} onClick={() => { settle(() => pending.cancel()) }}
-            >
-              {t('plan.discuss')}
-            </Button>
-            {decline !== undefined && (
-              <Button
-                variant="outline" {...tooltip(decline.description)}
-                disabled={busy} onClick={() => { decide(decline.label) }}
+    <PendingCardDisclosure summary={t('plan.collapsed')} expandLabel={t('text.expand')}>
+      {({ collapsed, controlsId, toggle }) => (
+        <div className={css.frame} data-plan-review-key={pending.key}>
+          <section className={css.card} aria-label={review.question}>
+            <div className={css.strip}>
+              <span className={css.dot} />
+              {t('plan.header')}
+              <button
+                type="button" className={css.collapse} aria-label={t('plan.collapse')}
+                title={t('plan.collapse')}
+                aria-expanded={!collapsed} aria-controls={controlsId} data-pending-toggle="" onClick={toggle}
               >
-                {t('plan.decline')}
-              </Button>
-            )}
-            <Button
-              variant="primary" {...tooltip(review.approve.description)}
-              disabled={busy} onClick={() => { decide(review.approve.label) }}
-            >
-              {t('plan.approve')}
-            </Button>
-          </div>
+                <IconChevronDownOutline14 />
+              </button>
+            </div>
+            <div className={css.body} data-plan-review-scroll>
+              <MarkdownText text={review.plan} />
+            </div>
+            <div className={css.footer}>
+              <div className={css.feedback} role="status">{error}</div>
+              <div className={css.actions}>
+                <Button
+                  variant="ghost" className={css.discuss} icon={<IconEditOutline16 size={14} />}
+                  disabled={busy} onClick={() => { settle(() => pending.cancel()) }}
+                >
+                  {t('plan.discuss')}
+                </Button>
+                {decline !== undefined && (
+                  <Button
+                    variant="outline" {...tooltip(decline.description)}
+                    disabled={busy} onClick={() => { decide(decline.label) }}
+                  >
+                    {t('plan.decline')}
+                  </Button>
+                )}
+                <Button
+                  variant="primary" {...tooltip(review.approve.description)}
+                  disabled={busy} onClick={() => { decide(review.approve.label) }}
+                >
+                  {t('plan.approve')}
+                </Button>
+              </div>
+            </div>
+          </section>
         </div>
-      </section>
-    </div>
+      )}
+    </PendingCardDisclosure>
   )
 }

@@ -7,11 +7,13 @@
  * ownership reservation.
  */
 import { Context } from '@deepseek-ai/cordis'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import InvariantRegistry from '@deepseek-ai/dsh-invariants'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-runtime/client'
 import { stubSettingsScope } from '@deepseek-ai/dsh-client-test-runtime'
 import { apply as applyLocale, inject as localeInject } from '@deepseek-ai/dsh-client-locale/client'
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
+import type { ShortcutCommand } from '@deepseek-ai/dsh-client-shortcuts/client'
 import { apply, inject } from '../src/client/index.ts'
 import { apply as applyNode } from '../src/index.ts'
 import * as TerminalInvariant from '../src/invariant.ts'
@@ -38,6 +40,7 @@ async function bench(): Promise<{
   layoutCalls: string[]
   rpcCalls: Array<{ channel: string; endpoint: string }>
   publishTheme: (revision: number) => void
+  registered: Map<string, ShortcutCommand>
 }> {
   const ctx = new Context()
   await ctx.plugin(SlotRegistry).await()
@@ -48,7 +51,11 @@ async function bench(): Promise<{
       'workbench.section.panel': { kind: 'list', scope: 'global' },
     },
   } as never, () => null)
-  ctx.provide('sessions', {})
+  ctx.provide('sessions', { list: createSnapshotStore({ current: 'session-z' }) })
+  const registered = new Map<string, ShortcutCommand>()
+  ctx.provide('shortcuts', {
+    register: (command: ShortcutCommand) => { registered.set(command.id, command); return () => { registered.delete(command.id) } },
+  })
   // The locale plugin binds a settings scope, which reads the connection
   // handle; the terminal panel's controller rides the same handle's RPC face.
   const rpcCalls: Array<{ channel: string; endpoint: string }> = []
@@ -58,7 +65,9 @@ async function bench(): Promise<{
     rpc: {
       call: async (channel: string, endpoint: string) => {
         rpcCalls.push({ channel, endpoint })
-        return { ok: true, value: endpoint === 'terminal/list' ? [] : undefined }
+        return { ok: true, value: endpoint === 'terminal/list' ? [] : endpoint === 'terminal/create' ? {
+          id: 't-new', title: 'term t-new', shell: { path: '/bin/bash', args: [], name: 'bash' }, cwd: '/tmp', cols: 80, rows: 24, state: 'running', exitCode: null,
+        } : undefined }
       },
     },
   } as never)
@@ -76,6 +85,7 @@ async function bench(): Promise<{
   ctx.provide('layout', {
     openWorkbench: () => { layoutCalls.push('open') },
     closeWorkbench: () => { layoutCalls.push('close') },
+    openWorkbenchSection: (section: string) => { layoutCalls.push(`section:${section}`) },
   } as never)
   await ctx.plugin({ inject: localeInject, apply: applyLocale }).await()
   const captured: CapturedRegistration[] = []
@@ -94,12 +104,45 @@ async function bench(): Promise<{
     },
   })
   await fiber.await()
-  return { ctx, fiber, captured, layoutCalls, rpcCalls, publishTheme }
+  return { ctx, fiber, captured, layoutCalls, rpcCalls, publishTheme, registered }
 }
 
 describe('ui-terminal browser half', () => {
   it('declares the services it binds', () => {
-    expect(inject).toEqual(['slots', 'locale', 'layout', 'connection', 'theme'])
+    expect(inject).toEqual(['slots', 'locale', 'layout', 'connection', 'theme', 'sessions'])
+  })
+
+  it('binds Ctrl+` to the toggle and Ctrl+Shift+` to an always-new terminal over the current Session', async () => {
+    const { fiber, captured, layoutCalls, rpcCalls, registered } = await bench()
+    await vi.waitFor(() => { expect(registered.size).toBe(2) })
+    const toggle = registered.get('terminal.toggle')!
+    const fresh = registered.get('terminal.new')!
+    expect(toggle.defaults).toEqual({ windows: { code: 'Backquote', modifiers: ['control'] }, linux: { code: 'Backquote', modifiers: ['control'] }, macos: { code: 'Backquote', modifiers: ['control'] } })
+    expect(fresh.defaults.windows).toEqual({ code: 'Backquote', modifiers: ['control', 'shift'] })
+    expect(toggle.label.zh()).toBe('打开或收起终端')
+    expect(fresh.label.en()).toBe('New terminal tab')
+    expect(toggle.regions).toEqual(['page', 'editable', 'terminal'])
+    const view = captured.find(({ options }) => options['name'] === 'workbench.section.panel')!
+    const face = view.options['inject'] as () => TerminalFace & { markShown: (shown: boolean) => void }
+    const fire = (command: ShortcutCommand) => {
+      const resolution = command.resolve({ region: 'terminal', target: null, modal: false })
+      if (resolution.status !== 'handled') throw new Error('expected a handled resolution')
+      resolution.run()
+    }
+    fire(toggle)
+    expect(layoutCalls).toEqual(['section:terminal'])
+    expect(face().hooks.terminals.getSnapshot().session).toBe('session-z')
+    await new Promise<void>((resolve) => { queueMicrotask(resolve) })
+    expect(rpcCalls.filter(call => call.endpoint === 'terminal/list')).toHaveLength(1)
+    // The mounted section reports itself; the toggle then closes the column instead of reopening it.
+    face().markShown(true)
+    fire(toggle)
+    expect(layoutCalls).toEqual(['section:terminal', 'close'])
+    fire(fresh)
+    expect(layoutCalls).toEqual(['section:terminal', 'close', 'section:terminal'])
+    expect(rpcCalls.filter(call => call.endpoint === 'terminal/create')).toHaveLength(1)
+    await fiber.dispose()
+    expect(registered.size).toBe(0)
   })
 
   it('registers both slots after their targets, and fiber teardown removes them (HMR safety)', async () => {

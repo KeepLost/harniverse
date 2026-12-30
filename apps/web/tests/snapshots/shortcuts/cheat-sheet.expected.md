@@ -1,0 +1,7 @@
+- banner:
+  - heading "Keyboard shortcuts" [level=2]
+  - paragraph: Linux · Web
+  - button "Close":
+    - img
+- img
+- searchbox "Search by action or key"

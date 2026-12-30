@@ -129,18 +129,40 @@
   background: var(--dsw-alias-interactive-bg-active);
 }
 
-/* The list fills whatever height its surface has and scrolls inside. */
+/* The grouped body of a surface: one section per group, the whole column
+   filling the surface's height and scrolling inside. */
+.groups {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  padding-bottom: 4px;
+  overflow: auto;
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+}
+
+/* The chrome every group wears: a section under a small heading. The classes
+   reach contributed groups through the `jobs.group` slot-level inject face. */
+.group {
+  display: flex;
+  flex-direction: column;
+}
+
+.groupHeading {
+  margin: 0;
+  padding: 10px 14px 2px;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
+}
+
+/* The task list itself does not scroll: its group and the surface do. */
 .list {
   display: flex;
   flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
   margin: 0;
   padding: 4px;
-  overflow: auto;
   list-style: none;
-  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
-  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
 }
 
 .empty {

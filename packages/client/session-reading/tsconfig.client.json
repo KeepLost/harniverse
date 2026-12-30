@@ -8,6 +8,8 @@
   "files": [
     "src/client/index.ts",
     "src/client/controller.ts",
+    "src/client/locales.ts",
+    "src/client/shortcuts.ts",
     "src/invariant.ts",
     "src/types.ts"
   ],
@@ -25,7 +27,13 @@
       "path": "../../typert/protocol"
     },
     {
+      "path": "../locale"
+    },
+    {
       "path": "../runtime"
+    },
+    {
+      "path": "../shortcuts"
     },
     {
       "path": "../ui-slots"

@@ -5,7 +5,7 @@ Status: implemented
 English | [中文](2026-09-18-open-catalog-evidence-hysteresis.zh.md)
 
 - Date: 2026-09-18
-- Scope: `@deepseek-ai/dsh-client-ui-subagent` (catalog action lifecycle)
+- Scope: `@deepseek-ai/dsh-client-ui-subagent` (catalog group lifecycle)
 - PR: pending (this note ships with the fix)
 
 ## Problem
@@ -16,19 +16,19 @@ The `cold-resumes the original subagent while its ordinary fork stays active` e2
 
 ## Decision
 
-An open catalog is user-held. The component now renders while open regardless of the momentary evidence (`if (!visible && !open) return null`), and the menu subtree is additionally guarded on `presentedCatalog !== undefined` so a dip cannot render `CatalogRows` without a snapshot. The close-on-empty effect fires only when the authoritative catalog settles empty **with the summaries concurring** (`state === 'ready'`, zero entries, zero indexed descendants) — a stale-empty catalog alone stays open, matching the documented summary-backed bootstrap behavior.
+A shown catalog is held by the surface that shows it. `SubagentCatalogGroup` renders while held regardless of the momentary evidence (`if (!held) return null`; the open menu and its trigger became a group of the background-task surface in the [panel decision](../feature/2026-12-29-background-tasks-panel.md)), and the tree is additionally guarded on `presentedCatalog !== undefined` so a dip cannot render `CatalogRows` without a snapshot. The close-on-empty effect fires only when the authoritative catalog settles empty **with the summaries concurring** (`state === 'ready'`, zero entries, zero indexed descendants) — a stale-empty catalog alone stays shown, matching the documented summary-backed bootstrap behavior.
 
-Closed-trigger visibility is unchanged: a bare loading catalog with no other child evidence still does not flash the action in on childless sessions.
+Visibility before the first show is unchanged: a bare loading catalog with no other child evidence still does not flash the group in on childless sessions.
 
 ## Consequences
 
-- Clicking the catalog during streaming or rehydration is reliable: the trigger stays attached and an open menu survives store-commit dips that transiently drop child evidence.
-- A menu whose children genuinely disappear closes automatically once the catalog refresh settles empty and the summaries agree; observed catalogs are released exactly as before.
-- While a dip hides the menu body (trigger remains), keyboard tree items are absent for that commit; focus already sits on the trigger, which remains interactive.
+- Showing the catalog during streaming or rehydration is reliable: a shown group survives store-commit dips that transiently drop child evidence, keeping its expanded branches.
+- A group whose children genuinely disappear withdraws automatically once the catalog refresh settles empty and the summaries agree; observed catalogs are released exactly as before.
+- While a dip hides the tree (the heading remains), keyboard tree items are absent for that commit.
 - The e2e keeps its poll-based `openSubagentCatalog` helper as defense-in-depth against pure visual jitter, but it no longer depends on it for correctness.
 
 ## Alternatives considered
 
-- **Never hide once mounted (full hysteresis):** rejected — a session that truly loses all children would keep a dead count-zero trigger forever; the concurrence check gives deletion a deterministic settle point.
+- **Never hide once mounted (full hysteresis):** rejected — a session that truly loses all children would keep a dead empty group forever; the concurrence check gives deletion a deterministic settle point.
 - **Fixing the store to never publish child-dropping snapshots:** deeper and riskier; the object layer legitimately rebuilds baselines during cold resume, and presentation robustness should not require transactional store guarantees.
 - **Test-side retry only (the poll-click already merged):** insufficient — the CI run showed 30 seconds of continuous detach, which no click strategy defeats when the menu itself is force-closed each commit.

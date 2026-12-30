@@ -222,6 +222,12 @@ export interface LaunchOptions {
    */
   replayFixture?: string
   /**
+   * Keep the model-backed session title plugin mounted. Only for scenarios
+   * that send no message: its fire-and-forget title call would otherwise race
+   * the loop for the session's replay cursor.
+   */
+  sessionTitleLlm?: boolean
+  /**
    * Recorded child logs assigned in child creation order. Each child owns its
    * own positional replay cursor across initial and continuation turns.
    */
@@ -291,8 +297,10 @@ export interface LaunchOptions {
 async function cleanupScaffoldWorld(ctx: Context, workspaceCwd: string, persistenceRoot: string): Promise<unknown[]> {
   const failures: unknown[] = []
   await Promise.resolve(ctx.fiber.dispose()).catch((error: unknown) => failures.push(error))
-  await rm(workspaceCwd, { recursive: true, force: true }).catch((error: unknown) => failures.push(error))
-  await rm(persistenceRoot, { recursive: true, force: true }).catch((error: unknown) => failures.push(error))
+  // A late Host flush can still land while the tree goes; ENOTEMPTY then deserves retries.
+  const retry = { maxRetries: 10, retryDelay: 100 }
+  await rm(workspaceCwd, { recursive: true, force: true, ...retry }).catch((error: unknown) => failures.push(error))
+  await rm(persistenceRoot, { recursive: true, force: true, ...retry }).catch((error: unknown) => failures.push(error))
   return failures
 }
 
@@ -442,7 +450,7 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
     // user home (pinned to the same workspace above), keeping the composition
     // untouched.
     { id: 'agent-instructions', disabled: true },
-    { id: 'session-title-llm', disabled: true },
+    ...options.sessionTitleLlm === true ? [] : [{ id: 'session-title-llm', disabled: true }],
     // Use an ephemeral port unless a scenario pins one, while preserving the
     // shipped compression policy; a patch replaces the row's complete config.
     {

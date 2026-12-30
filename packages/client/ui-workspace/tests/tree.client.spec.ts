@@ -351,6 +351,16 @@ describe('deriveSearchResults', () => {
     expect(result.hasMore).toBe(true)
   })
 
+  it('keeps only Host hits in the tool scopes', () => {
+    const titled = summary('needle-title', 30)
+    titled.displayTitle = 'Needle title'
+    const hit = { ...message, sessionId: sid('body'), snippet: 'needle' }
+    for (const scope of ['calls', 'results'] as const) {
+      const result = deriveSearchResults(list(titled, summary('body', 2)), [], 'needle', noArchive, { items: [hit], hasMore: false, scope }, 10)
+      expect(result.items.map(item => item.id)).toEqual(['body'])
+    }
+  })
+
   it('merges local title/Workspace matches before ranked content hits and enriches duplicates', () => {
     const titleHit = summary('title-hit', 30, '/projects/a')
     titleHit.displayTitle = 'Needle title'

@@ -10,6 +10,10 @@ Dashboard, browser half: one sidebar footer trigger opens the dashboard (仪表�
 - Declares the root-scoped `dashboard.center.tab` list slot as the center view's children; a tab registration carries its `order` (the ring) and a `label` (thunk or string) resolved by the shell.
 - `inject`: `slots`, `locale`, `layout`.
 
+## Keyboard shortcuts
+
+Over the optional `shortcuts` edge ([dsh-client-shortcuts](../shortcuts/README.md)) the shell registers `dashboard.open` (Alt+Shift+D; Cmd+Option+Shift+D on macOS, because Cmd+Option+D toggles Dock hiding) on `ctx.layout.setCenterView('dashboard')`. The view honors a center-view request that names a registered tab by selecting it, and a manual tab click releases the request so the same request can select again — the route [`ui-scheduler`](../ui-scheduler/README.md) takes to open its page. The [application shortcuts Agent Note](../../../.agents/notes/implemented/feature/2026-12-29-application-shortcuts.md) records the keys.
+
 ## Model Experience
 
 None, as the shell only composes other plugins' management surfaces; every tab's data path belongs to its owning package.

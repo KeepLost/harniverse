@@ -225,6 +225,76 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+describe('TerminalPanelController reveal', () => {
+  it('tracks whether the terminal section shows', () => {
+    const { controller } = rig()
+    expect(controller.isShown()).toBe(false)
+    controller.markShown(true)
+    expect(controller.isShown()).toBe(true)
+    controller.markShown(false)
+    expect(controller.isShown()).toBe(false)
+  })
+
+  it('reveal does nothing without a bound session', () => {
+    const harness = rig()
+    scriptSession(harness.rpc, [])
+    harness.controller.reveal(false)
+    harness.controller.reveal(true)
+    expect(harness.rpc.calls).toEqual([])
+  })
+
+  it('reveal reuses the listed terminal once the list lands and creates the first one for an empty list', async () => {
+    const listed = rig()
+    scriptSession(listed.rpc, [info('t1')])
+    listed.controller.bindSession(session)
+    listed.controller.reveal(false)
+    expect(listed.rpc.calls.filter(call => call.endpoint === 'terminal/create')).toEqual([])
+    await settle()
+    expect(listed.terminal.opens).toHaveLength(1)
+    expect(listed.controller.state.getSnapshot().activeId).toBe('t1')
+    const empty = rig()
+    scriptSession(empty.rpc, [])
+    empty.rpc.on('create', () => info('t2'))
+    empty.controller.bindSession(session)
+    empty.controller.reveal(false)
+    await settle()
+    expect(empty.rpc.calls.filter(call => call.endpoint === 'terminal/create').map(call => call.args.agentId)).toEqual([session])
+    expect(empty.controller.state.getSnapshot().terminals.map(item => item.id)).toEqual(['t2'])
+  })
+
+  it('reveal on a ready session activates the first terminal without creating, and reveal(true) adds one', async () => {
+    const harness = rig()
+    scriptSession(harness.rpc, [info('t1')])
+    harness.rpc.on('create', () => info('t2'))
+    harness.controller.bindSession(session)
+    await settle()
+    harness.controller.reveal(false)
+    expect(harness.rpc.calls.filter(call => call.endpoint === 'terminal/create')).toEqual([])
+    expect(harness.terminal.opens).toHaveLength(1)
+    harness.controller.reveal(true)
+    await settle()
+    expect(harness.rpc.calls.filter(call => call.endpoint === 'terminal/create')).toHaveLength(1)
+    expect(harness.controller.state.getSnapshot().activeId).toBe('t2')
+  })
+
+  it('reveal gives up when the session changes or the controller disposes before the list lands', async () => {
+    const harness = rig()
+    scriptSession(harness.rpc, [])
+    harness.controller.bindSession(session)
+    harness.controller.reveal(false)
+    harness.controller.bindSession(undefined)
+    await settle()
+    expect(harness.rpc.calls.filter(call => call.endpoint === 'terminal/create')).toEqual([])
+    const disposed = rig()
+    scriptSession(disposed.rpc, [])
+    disposed.controller.bindSession(session)
+    disposed.controller.reveal(false)
+    disposed.controller.dispose()
+    await settle()
+    expect(disposed.rpc.calls.filter(call => call.endpoint === 'terminal/create')).toEqual([])
+  })
+})
+
 describe('TerminalPanelController session binding', () => {
   it('binds a session, loads environment, shells, and the list, then reports ready', async () => {
     const { rpc, controller } = rig()

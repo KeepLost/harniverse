@@ -25,7 +25,7 @@ The constants live in the Service Definition above both the worker-thread and Py
 
 ## Scope
 
-This decision owns the Service Definition extension and every provider's adoption of it. The `py-types` renderer and Code Mode language dispatch are owned by the [language-dispatch note](../feature/2026-07-31-code-mode-language-dispatch.md); the [Python provider](../feature/2026-08-25-python-code-runtime-provider.md) imports and enforces these shared constants.
+This decision owns the Service Definition extension and every provider's adoption of it. The `py-types` renderer and Code Mode language dispatch are owned by the [language-dispatch note](../feature/2026-07-31-code-mode-language-dispatch.md); the [Python provider](../feature/2026-08-25-python-code-runtime-provider.md) imported and enforced them until its removal ([PTC supports TypeScript only](../simplification/2026-12-29-typescript-only-ptc.md)); the sets are unchanged.
 
 `RESERVED_BINDING_GLOBALS` encodes the Python bootstrap's concrete design ahead of the backend itself: it seeds exactly `__builtins__`/`__name__` and wraps the program under `__dsh_main__`. A Python backend that seeds any additional module global (`__doc__`, `__loader__`, `__spec__`, `__file__`, `__package__`, …) MUST widen this set in the same change, exactly as adding a language widens `PORTABLE_RESERVED_WORDS` — a name the bootstrap seeds but the set omits is the portability split this contract exists to prevent.
 

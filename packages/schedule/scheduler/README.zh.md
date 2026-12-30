@@ -6,7 +6,7 @@
 
 ## Remote 面
 
-Remote 读取需要 `harniverse.observe`（`list`、`listAll`、`preview`、`systemTimeZone`、`runPage`、`runs`、`runsOf`），变更需要 `harniverse.operate`（`create`、`createGlobal`、`update`、`updateAny`、`delete`、`deleteAny`、`runNow`）。创建会话标识用于筛选与溯源。模型能否跨会话管理取决于工具与会话门禁。
+Remote 读取需要 `harniverse.observe`（`list`、`listAll`、`preview`、`systemTimeZone`、`runPage`、`runs`、`runsOf`），变更需要 `harniverse.operate`（`create`、`createGlobal`、`update`、`updateAny`、`delete`、`deleteAny`、`runNow`）。会话作用域的 `list` 按投递目标筛选，创建会话标识只用于溯源。模型能否跨会话管理取决于工具与会话门禁。
 
 每一次对存储的持久写入都会自我通告：创建、属主编辑、删除、投递推进其记录以及记录一次运行，都会在新状态可读后发出无载荷的宿主事件 `scheduler/change`。宿主将其作为 `host/remote-event` 帧转发给浏览器，Web 定时任务面在每次通告后经这些 Remote 重新读取；抛错的监听器只会被记入日志，不会让已提交的写入失败。
 
@@ -15,7 +15,7 @@ Remote 读取需要 `harniverse.observe`（`list`、`listAll`、`preview`、`sys
 | 操作 | 结果 |
 |---|---|
 | `create({name?, prompt, rule, target, contextMode, createdBy})` | 校验并存储一条记录；首个到期时刻武装定时器。 |
-| `list()` / `listForSession(sessionId)` | 全部记录按下次到期排序；某会话创建的子集。 |
+| `list()` / `listForDeliveryTarget(sessionId)` | 全部记录按下次到期排序；投递到某会话的子集——该会话的 `current` 记录和点名它的 `session` 记录，无论由谁创建。`job` 记录不在任何会话列出。Remote `list` 提供此读取，不改变管理权限。 |
 | `runPage({ scheduleId, before? })` | 每页五条，最新优先。用返回的 `cursor` 排他读取更早一页。`runs`、`runsOf` 仅返回最近一页。 |
 | `update(id, patch, by?)` | 修改名称、提示词、状态或时间规则；保留任务 ID 和历史。 |
 | `remove(id, by?)` | 删除任务。 |

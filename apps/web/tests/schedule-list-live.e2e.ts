@@ -3,7 +3,11 @@
 // Host-side scheduler writes stand in for the model tools and other pages.
 // The assertion chain is the whole delivery path: scheduler write →
 // `scheduler/change` → api-proxy `host/remote-event` frame → the client's
-// shared tick → the surface re-reads through the scheduler Remote.
+// shared tick → the surface re-reads through the scheduler Remote. The
+// session-scoped surface is the 定时任务 group of the background-task popover:
+// the session header carries no schedule trigger, and the group lists by
+// delivery target — a plan another session or the dashboard aims at this one
+// shows here, while a `job` plan this session created shows nowhere.
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import type { Browser, Page } from 'playwright'
@@ -11,6 +15,7 @@ import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ScheduleRecord } from '@deepseek-ai/dsh-scheduler/types'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import {
   fixtureUserPrompts, launchWebScaffold, watchConsole, webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
@@ -21,7 +26,12 @@ const MODE = webSnapshotMode()
 // Long enough that nothing dispatches during the scenario.
 const DELAY_MS = 30 * 60_000
 const PROMPT = 'Archive last week build artifacts'
+const INCOMING_PROMPT = 'Summarize this session for the coordinator'
+const ELSEWHERE_PROMPT = 'Water the plants in another session'
+const JOB_PROMPT = 'Nightly dependency audit in a fresh session'
 const LIST_NAME = 'Scheduled tasks'
+const GROUP_NAME = 'Scheduled tasks'
+const ENTRY_NAME = 'Background jobs'
 
 /** Store one schedule attributed to the live session, as the model tools do.
  * @param scaffold - the running host.
@@ -44,6 +54,9 @@ describe.skipIf(MODE === 'record')('web e2e: schedule surfaces follow Host chang
   let tripwire: ReturnType<typeof watchConsole>
   let agent: Agent
   let created: ScheduleRecord
+  let elsewhere: ScheduleRecord
+  let job: ScheduleRecord
+  let incoming: ScheduleRecord
 
   beforeAll(async () => {
     scaffold = await launchWebScaffold({ replayFixture: FIXTURE })
@@ -70,54 +83,100 @@ describe.skipIf(MODE === 'record')('web e2e: schedule surfaces follow Host chang
     await scaffold?.close()
   })
 
-  it('shows a schedule the Host stores while the conversation is open, without a refresh', async () => {
+  it('shows a schedule the Host stores in the background-task group, without a refresh and with no header trigger', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-schedule-live-create'))
     // Point assertion, not a poll: `expect.poll` retries until a predicate
     // holds, so polling for zero passes at t=0 and proves nothing. The
     // "renders nothing without a schedule" branch is owned by the component suite.
-    const trigger = page.getByRole('button', { name: '1 scheduled task', exact: true })
-    expect(await trigger.count()).toBe(0)
+    const list = page.getByRole('list', { name: LIST_NAME, exact: true })
+    expect(await list.count()).toBe(0)
 
     created = await storeSchedule(scaffold, agent)
 
-    await trigger.waitFor({ timeout: 15_000 })
-    await trigger.click()
-    const list = page.getByRole('list', { name: LIST_NAME, exact: true })
+    // The header keeps session navigation, the mode label and the utilities only:
+    // no schedule trigger grew beside the title.
+    expect(await page.locator('[class*="headerActions"] button', { hasText: /scheduled|paused|finished/ }).count()).toBe(0)
+    const entry = page.getByRole('button', { name: ENTRY_NAME, exact: true })
+    await entry.click()
+    const popover = page.getByRole('dialog', { name: ENTRY_NAME, exact: true })
+    await popover.waitFor({ timeout: 10_000 })
+    // The surface is grouped: the schedule follows the built-in jobs group once
+    // the group's first read of the scheduler Remote lands.
+    await popover.getByRole('heading', { name: GROUP_NAME, exact: true }).waitFor({ timeout: 15_000 })
+    expect(await popover.getByRole('heading').evaluateAll(nodes => Promise.resolve(nodes.map(node => node.textContent))))
+      .toEqual(['Jobs', GROUP_NAME])
     await list.waitFor({ timeout: 10_000 })
     await expect.poll(() => list.textContent()).toContain(PROMPT)
+
+    // The group lists by delivery target, not by creator. Point assertions:
+    // each plan below is stored after the group is already showing one row.
+    const rule = { kind: 'after', delayMs: DELAY_MS } as const
+    elsewhere = await scaffold.ctx.scheduler.create({
+      prompt: ELSEWHERE_PROMPT, rule, target: { kind: 'session', sessionId: SessionId('schedule-live-elsewhere') },
+      contextMode: 'continue', createdBy: { kind: 'model', sessionId: agent.id },
+    })
+    job = await scaffold.ctx.scheduler.create({
+      prompt: JOB_PROMPT, rule, target: { kind: 'job' },
+      contextMode: 'fresh', createdBy: { kind: 'model', sessionId: agent.id },
+    })
+    // A `job` plan has no target session before its first run and lists under no
+    // session; a plan this session aims at another session lists in that one.
+    await expect.poll(() => list.getByRole('listitem').count()).toBe(1)
+    incoming = await scaffold.ctx.scheduler.create({
+      prompt: INCOMING_PROMPT, rule, target: { kind: 'session', sessionId: agent.id },
+      contextMode: 'continue', createdBy: { kind: 'user', sessionId: SessionId('schedule-live-other-creator') },
+    })
+    // Another session's plan aimed here shows up unaided, beside this session's own.
+    await expect.poll(() => list.getByRole('listitem').count()).toBe(2)
+    await expect.poll(() => list.textContent()).toContain(INCOMING_PROMPT)
+    expect(await list.textContent()).not.toContain(ELSEWHERE_PROMPT)
+    expect(await list.textContent()).not.toContain(JOB_PROMPT)
   }, 60_000)
 
-  it('follows a pause, a resume, and a finish while the list stays open', async () => {
+  it('follows a pause, a resume, and a finish while the group stays shown', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-schedule-live-status'))
     const list = page.getByRole('list', { name: LIST_NAME, exact: true })
 
     await scaffold.ctx.scheduler.update(created.id, { status: 'paused' })
-    await page.getByRole('button', { name: '1 paused task', exact: true }).waitFor({ timeout: 15_000 })
+    await list.getByRole('button', { name: 'Resume', exact: true }).waitFor({ timeout: 15_000 })
 
     await scaffold.ctx.scheduler.update(created.id, { status: 'active' })
-    await page.getByRole('button', { name: '1 scheduled task', exact: true }).waitFor({ timeout: 15_000 })
+    await list.getByRole('button', { name: 'Pause', exact: true }).waitFor({ timeout: 15_000 })
 
     await scaffold.ctx.scheduler.update(created.id, { status: 'done' })
-    await page.getByRole('button', { name: '1 finished task', exact: true }).waitFor({ timeout: 15_000 })
-    // A finished schedule offers no verbs and names itself finished in the row.
-    await expect.poll(() => list.textContent()).toContain('finished')
-    await expect.poll(() => list.getByRole('button').count()).toBe(0)
+    // A finished schedule offers no verbs and names itself finished in the row;
+    // the incoming plan from the other session keeps its own verbs.
+    const row = list.getByRole('listitem').filter({ hasText: PROMPT })
+    await expect.poll(() => row.textContent()).toContain('finished')
+    await expect.poll(() => row.getByRole('button').count()).toBe(0)
+    expect(await list.getByRole('listitem').filter({ hasText: INCOMING_PROMPT }).getByRole('button', { name: 'Pause', exact: true }).count()).toBe(1)
   }, 60_000)
 
-  it('drops the entry once the Host removes the schedule', async () => {
+  it('withdraws the group once the Host removes the schedule, leaving the popover on its jobs group', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-schedule-live-remove'))
-    const finished = page.getByRole('button', { name: '1 finished task', exact: true })
-    // Point assertion: the finished entry of the previous step is on screen.
-    expect(await finished.count()).toBe(1)
+    const list = page.getByRole('list', { name: LIST_NAME, exact: true })
+    const popover = page.getByRole('dialog', { name: ENTRY_NAME, exact: true })
+    const group = popover.getByRole('heading', { name: GROUP_NAME, exact: true })
+    // Point assertion: the finished group of the previous step is on screen.
+    expect(await group.count()).toBe(1)
     await scaffold.ctx.scheduler.remove(created.id)
-    await finished.waitFor({ state: 'hidden', timeout: 15_000 })
+    // The incoming plan keeps the group shown until the Host removes it too.
+    await expect.poll(() => list.getByRole('listitem').count()).toBe(1)
+    await scaffold.ctx.scheduler.remove(incoming.id)
+    await group.waitFor({ state: 'detached', timeout: 15_000 })
+    // The plans that list under no session here still fill the global table.
+    await scaffold.ctx.scheduler.remove(elsewhere.id)
+    await scaffold.ctx.scheduler.remove(job.id)
     await page.getByRole('list', { name: LIST_NAME, exact: true }).waitFor({ state: 'hidden', timeout: 10_000 })
+    expect(await popover.getByRole('heading').evaluateAll(nodes => Promise.resolve(nodes.map(node => node.textContent))))
+      .toEqual(['Jobs'])
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])
   }, 60_000)
 
   it('re-reads the dashboard table while it stays open', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-schedule-live-tab'))
+    // The popover yields to a pointer press outside it, as the dashboard button is.
     await page.getByRole('button', { name: 'Open the dashboard' }).click()
     const dashboard = page.getByRole('region', { name: 'Dashboard' })
     // The mount read settled on the empty state before the Host writes.

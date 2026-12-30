@@ -36,7 +36,7 @@ root 标准 source 走同一个 `provideRoot({ hooks, keyedHooks })` 贡献（se
 
 `SessionListState.jobsBySession` 按 last-wins 镜像宿主的 `session/jobs` 帧，以会话为键，不需要 Session 实例。被清空的集合存为缺失的键，因此「缺失」与 `[]` 是同一种表示，消费方永远不必检测哨兵值。两处清理让它不至于比它所反映的真相活得更久：`session/subscribed` 丢弃该会话的镜像，因为新一代只为非空集合发送 baseline，被留下的列表会变成幽灵；`host/session-removed` 再丢一次，因为 owner 销毁是在 mux 流上移除记录的，而移除帧走 host 流，两者没有相对顺序。
 
-`SessionRuntime.search(query, signal, scope?)` 通过 [`session.search`](../../host/apiproxy/README.md) 发送 `archive: 'active'` 和所选范围（默认 `messages`）。排序后的命中包含最佳事件的地址、来源、时间与片段。UI 负责查询状态、防抖、取消、抑制过时响应和回退呈现。搜索不改变共享会话列表。`searchResultLimit` 以注入的呈现数据公开传输 schema 的 `SESSION_SEARCH_RESULT_LIMIT`，与连接无关。
+`SessionRuntime.search(query, signal, scope?, cursor?)` 通过 [`session.search`](../../host/apiproxy/README.md) 发送 `archive: 'active'` 和所选范围（默认 `messages`）。排序后的命中包含最佳事件的地址、来源、时间与片段。UI 负责查询状态、防抖、取消、抑制过时响应和回退呈现。搜索不改变共享会话列表。`searchResultLimit` 以注入的呈现数据公开传输 schema 的 `SESSION_SEARCH_RESULT_LIMIT`，与连接无关。
 
 ## New Session 与 blank 镜像
 

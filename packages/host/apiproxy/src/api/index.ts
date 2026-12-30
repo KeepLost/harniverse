@@ -138,6 +138,7 @@ export type { RpcError, RpcErrorCode, RpcErrorDetailsMap, RpcResult } from './rp
 export type { AuthenticationPrincipal, AuthenticationPrincipalIdentity } from '@deepseek-ai/dsh-authentication'
 // ---- Fixed session-search product bounds ----
 export {
+  SESSION_SEARCH_CURSOR_MAX_CODE_UNITS,
   SESSION_SEARCH_RESULT_LIMIT,
   SESSION_SEARCH_TYPES,
   SESSION_SEARCH_SNIPPET_MAX_CODE_POINTS,

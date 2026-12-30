@@ -184,10 +184,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'completion of the current or newly started refresh.',
       },
       {
-        signature: 'search( query: string, signal: AbortSignal, scope?: SessionSearchScope, ): Promise<RpcResult<{ items: SessionSearchResultItem[]; hasMore: boolean }>>',
+        signature: 'search( query: string, signal: AbortSignal, scope?: SessionSearchScope, cursor?: string, ): Promise<RpcResult<{ items: SessionSearchResultItem[]; hasMore: boolean; nextCursor?: string }>>',
         description: 'Search active sessions visible to this client. Results stay request-local; the list snapshot remains the metadata authority.',
-        parameters: [{ name: 'query', description: 'non-blank search text.' }, { name: 'signal', description: 'cancellation for a superseded search.' }, { name: 'scope', description: 'event selection; defaults to current messages.' }],
-        returns: 'bounded results, or a business/transport error.',
+        parameters: [{ name: 'query', description: 'non-blank search text.' }, { name: 'signal', description: 'cancellation for a superseded search.' }, { name: 'scope', description: 'event selection; defaults to current messages.' }, { name: 'cursor', description: 'continuation returned as `nextCursor` by the previous page.' }],
+        returns: 'bounded results plus the next-page cursor when more remain, or a business/transport error.',
       },
       {
         signature: 'fork(opts: { sessionId: SessionId; atSeq?: number; increaseTitle?: boolean }): Promise<SessionId>',
@@ -737,6 +737,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'QueueAction',
     declaration: 'export type QueueAction = Parameters<SessionFace[\'updateQueue\']>[1];',
+  },
+  {
+    name: 'QueuedMessage',
+    declaration: 'export interface QueuedMessage {\n    readonly id: MessageId;\n    readonly messageId: MessageId;\n    readonly placement: \'queued\' | \'steering\' | \'context\';\n    readonly content: readonly ContentBlock[];\n    readonly preview: string;\n    readonly text: string | null;\n}',
   },
   {
     name: 'RegisterFactory',

@@ -7,6 +7,7 @@ import { apply, inject } from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { WorkspaceBrowserInjected, WorkspacePickerInjected } from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { MenuContribution } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import { WorkspaceBrowser } from '../src/client/WorkspaceBrowser.tsx'
+import { SearchRefused } from '../src/client/tree.ts'
 import { WorkspacePicker } from '../src/client/WorkspacePicker.tsx'
 import { WorkspaceWorkbench } from '../src/client/WorkspaceWorkbench.tsx'
 import { WorkspaceWorkbenchButton } from '../src/client/WorkspaceWorkbenchButton.tsx'
@@ -189,11 +190,11 @@ describe('ui-workspace apply', () => {
     browser.open('session' as never)
     expect(b.open).toHaveBeenCalledWith('session')
     const signal = new AbortController().signal
-    await expect(browser.searchSessions('match', signal, 'all')).resolves.toEqual({
+    await expect(browser.searchSessions('match', signal, 'all', 'c1')).resolves.toEqual({
       items: [{ sessionId: 'session', snippet: 'match' }],
       hasMore: false,
     })
-    expect(b.search).toHaveBeenCalledWith('match', signal, 'all')
+    expect(b.search).toHaveBeenCalledWith('match', signal, 'all', 'c1')
     expect(browser.searchResultLimit).toBe(20)
     await browser.renameSession('session' as never, 'renamed session')
     expect(b.binding).toHaveBeenCalledWith('session')
@@ -524,6 +525,24 @@ describe('ui-workspace apply', () => {
     const browser = (b.slots.entries('sidebar.workspaces')[0]!.inject as () => WorkspaceBrowserInjected)()
     await expect(browser.searchSessions('needle', new AbortController().signal, 'calls'))
       .rejects.toThrow('index unavailable')
+  })
+
+  it('marks a continuation the Host refused so the browser restarts instead of retrying', async () => {
+    const b = await bench()
+    b.search.mockImplementationOnce(async () => ({
+      ok: false,
+      error: {
+        code: 'session-search-rejected',
+        message: 'session-search cursor is stale because its relevant corpus changed',
+        details: { reason: 'SESSION_QUERY_STALE_CURSOR' },
+      },
+    }) as never)
+    declare(b.slots, 'sidebar.workspaces')
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const browser = (b.slots.entries('sidebar.workspaces')[0]!.inject as () => WorkspaceBrowserInjected)()
+    const refusal = await browser.searchSessions('needle', new AbortController().signal, 'messages', 'stale').catch((error: unknown) => error)
+    expect(refusal).toBeInstanceOf(SearchRefused)
+    expect(refusal).toHaveProperty('message', 'session-search cursor is stale because its relevant corpus changed')
   })
 
   it('opens a file of the current Session in the workbench through the chatDocumentOpener service', async () => {

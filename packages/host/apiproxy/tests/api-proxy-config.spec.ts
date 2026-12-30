@@ -478,6 +478,9 @@ describe('settings domain', () => {
     ctx.settings.register(settingsNamespace('web-firecrawl'), z.object({
       baseURL: z.string(),
     }))
+    ctx.settings.register(settingsNamespace('session-title-llm'), z.object({
+      timeoutMs: z.number().default(60_000),
+    }))
     const api = createApiProxy(ctx, DEFAULTS)
 
     const value = expectOk(await api.settings.describe(request({})))
@@ -485,7 +488,7 @@ describe('settings domain', () => {
       'llm-deepseek', 'permission', 'mcp', 'ui-theme', 'locale', 'ui-conversation', 'ui-skin',
       'shell', 'agent-loop', 'compaction', 'web-deepseek-api', 'web', 'web-search-exa',
       'web-search-perplexity', 'web-search-tavily', 'web-search-brave',
-      'web-search-kagi', 'web-search-cloudflare', 'web-firecrawl',
+      'web-search-kagi', 'web-search-cloudflare', 'web-firecrawl', 'session-title-llm',
     ])
     const permission = expectOk(await api.settings.mutate(request({
       ns: 'permission',

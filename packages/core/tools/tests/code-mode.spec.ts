@@ -8,7 +8,7 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { PtcInspectableValue, PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { AttachmentId } from '@deepseek-ai/dsh-attachment'
-import type { PtcRunRequest, PtcRunResult, PtcRunSpec } from '@deepseek-ai/dsh-ptc-runtime'
+import type { PtcProgramFormat, PtcRunRequest, PtcRunResult, PtcRunSpec } from '@deepseek-ai/dsh-ptc-runtime'
 import ToolRuntime, { CodeRunFailedError, RUN_CODE_NAME, TOOL_ABORTED_BEFORE_DISPATCH, defineContentToolFixture, defineTool } from '@deepseek-ai/dsh-tools'
 import type { Config, JsonSchemaNode, PostToolDecision, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import { agentEvents } from '@deepseek-ai/dsh-agent'
@@ -33,12 +33,15 @@ class FakeRuntime extends PtcRuntime {
   }
   readonly language: string
   readonly isolation = 'fake'
+  private readonly format: PtcProgramFormat
+  override get programFormat(): PtcProgramFormat { return this.format }
   behavior: (request: PtcRunRequest) => Promise<PtcRunResult> = () => Promise.resolve({ output: [] })
   lastRequest?: PtcRunRequest
 
-  constructor(ctx: Context, config: { language?: string } = {}) {
+  constructor(ctx: Context, config: { language?: string; programFormat?: PtcProgramFormat } = {}) {
     super(ctx)
     this.language = config.language ?? 'typescript'
+    this.format = config.programFormat ?? 'function-body'
   }
 
   run(request: PtcRunRequest): Promise<PtcRunResult> {
@@ -52,7 +55,7 @@ class FakeRuntime extends PtcRuntime {
 interface SetupOptions {
   mode?: Config['mode']
   maxParallelSubCalls?: number
-  runtime?: false | { language?: string }
+  runtime?: false | { language?: string; programFormat?: PtcProgramFormat }
   toolOrder?: string[]
 }
 
@@ -379,35 +382,24 @@ describe('mode-aware wire contribution', () => {
     await expect(systemPrompt.assemble()).rejects.toThrow(/requires a PTC runtime/)
   })
 
-  it('rejects every assembly when the runtime language has no registered SDK renderer', async () => {
-    const { systemPrompt } = await setup({ mode: 'code', runtime: { language: 'ruby' } })
-    await expect(systemPrompt.assemble()).rejects.toThrow(/no SDK renderer registered for runtime language "ruby"/)
+  it.each(['code', 'both'] as const)('rejects assembly in mode %s when the runtime reports a non-TypeScript language', async (mode) => {
+    // The rejection names the mounted language and the runtime to load
+    // instead, so a composition that selects a Python or unknown-language
+    // runtime fails at the earliest resolvable point with a route to fix it.
+    for (const language of ['python', 'ruby']) {
+      const { systemPrompt } = await setup({ mode, runtime: { language } })
+      await expect(systemPrompt.assemble()).rejects.toThrow(
+        new RegExp(`PTC supports TypeScript runtimes only.*language "${language}".*dsh-ptc-runtime-node`),
+      )
+    }
   })
 
-  it('assembles under a python runtime by picking the Python SDK renderer', async () => {
-    const { ctx, systemPrompt } = await setup({ mode: 'code', runtime: { language: 'python' } })
+  it('rejects run_code execution when the runtime reports a non-TypeScript language', async () => {
+    const { ctx } = await setup({ mode: 'both', runtime: { language: 'python' } })
     registerEcho(ctx)
-    const assembly = await systemPrompt.assemble()
-    const sdk = assembly.sections.find(section => section.name === 'tools:sdk')
-    expect(sdk?.text).toContain('class Tools(Protocol):')
-    expect(sdk?.text).toContain('async def echo(self, args:')
-    expect(sdk?.text).toContain('top-level `await`')
-  })
-
-  it("assembles under a python runtime in mode 'both' as well, SDK and schema together", async () => {
-    // `both` reaches the same wireSchemas/requirePtcRuntime/SDK-section code
-    // as `code`, so this pins the mode-by-language matrix rather than a
-    // separate path — including that the `wireSchemas` projection behind
-    // `assembly.tools` picks the Python flavor under `both` instead of hitting
-    // the flavor-table guard.
-    const { ctx, systemPrompt } = await setup({ mode: 'both', runtime: { language: 'python' } })
-    registerEcho(ctx)
-    const assembly = await systemPrompt.assemble()
-    expect(assembly.sections.find(section => section.name === 'tools:sdk')?.text).toContain('class Tools(Protocol):')
-    const runCodeSchema = assembly.tools.find(tool => tool.name === RUN_CODE_NAME)
-    expect(runCodeSchema?.description).toContain('Execute a Python program')
-    // `both` keeps the native tools alongside run_code; `code` does not.
-    expect(assembly.tools.map(tool => tool.name)).toContain('echo')
+    const result = await runCode(ctx, 'program')
+    expect(result.isError).toBe(true)
+    expect(result.error?.message).toMatch(/PTC supports TypeScript runtimes only.*language "python"/)
   })
 
   it('emits a TypeScript-flavored run_code schema under a typescript runtime', async () => {
@@ -423,36 +415,20 @@ describe('mode-aware wire contribution', () => {
     expect(runCodeSchema?.description).toContain('`description`')
     const codeParam = (runCodeSchema?.parameters as { properties: { code: { description: string } } }).properties.code
     expect(codeParam.description).toBe('The program: the body of an async TypeScript function.')
+    // run_code exposes exactly the two documented parameters.
+    expect(Object.keys((runCodeSchema?.parameters as { properties: object }).properties).sort()).toEqual(['code', 'description'])
   })
 
-  it('emits a Python-flavored run_code schema under a python runtime (matches the SDK language)', async () => {
-    const { ctx, systemPrompt } = await setup({ mode: 'code', runtime: { language: 'python' } })
+  it.each(['script', 'repl'] as const)('emits the program-form run_code schema under a %s-form runtime', async (programFormat) => {
+    const { ctx, systemPrompt } = await setup({ mode: 'code', runtime: { programFormat } })
     registerEcho(ctx)
     const assembly = await systemPrompt.assemble()
     const runCodeSchema = assembly.tools.find(tool => tool.name === RUN_CODE_NAME)
-    expect(runCodeSchema?.description).toContain('Execute a Python program')
-    expect(runCodeSchema?.description).toContain('`print(...)`')
+    expect(runCodeSchema?.description).toContain('Execute a TypeScript program')
+    expect(runCodeSchema?.description).not.toContain('BODY of an')
     expect(runCodeSchema?.description).toContain('`description`')
-    expect(runCodeSchema?.description).not.toContain('TypeScript')
     const codeParam = (runCodeSchema?.parameters as { properties: { code: { description: string } } }).properties.code
-    expect(codeParam.description).toBe('The program: the body of an async Python function.')
-  })
-
-  it('resolves the run_code schema flavor lazily and fails loud on a language absent from the flavor table', async () => {
-    // The flavor getter reads the runtime directly (peekRuntime), so it — not
-    // requirePtcRuntime — owns the flavor-table guard. Keeping
-    // RUN_CODE_FLAVORS in step with SDK_RENDERERS is the compiler's job (both
-    // are `satisfies`-checked against CodeSdkLanguage), so what the guard
-    // covers is a mounted runtime naming a language absent from both tables,
-    // which throws when the schema is projected. Assembly's
-    // requirePtcRuntime rejects such a language earlier; this reaches the
-    // guard on its own.
-    const { ctx } = await setup({ mode: 'code', runtime: { language: 'ruby' } })
-    const definition = ctx.tools.get(RUN_CODE_NAME)
-    // Names the known languages, symmetric with the SDK_RENDERERS guard: this
-    // is the reachable rejection, so it must be at least as diagnosable.
-    expect(() => definition?.description)
-      .toThrow(/no run_code schema flavor registered for runtime language "ruby" \(known: "typescript", "python"\)/)
+    expect(codeParam.description).toBe('The program: follow the execution instructions in the system prompt.')
   })
 
   it('degrades the run_code flavor to TypeScript when no runtime is mounted', async () => {

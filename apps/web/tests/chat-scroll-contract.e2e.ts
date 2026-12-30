@@ -41,6 +41,11 @@ const LIVE_TOOL_DONE = 'CHAT_SCROLL_TOOL_STREAM_DONE'
 const TOOL_READY_FILE = '.chat-scroll-tool-ready'
 const TOOL_RELEASE_FILE = '.chat-scroll-tool-release'
 const INPUTS_SESSION_ID = 'chat-scroll-inputs-e2e'
+const COLLAPSE_SESSION_ID = 'chat-scroll-collapse-e2e'
+const LIVE_COLLAPSE_PROMPT = 'CHAT_SCROLL_COLLAPSE_USER Pause on a question while I read older history.'
+const LIVE_COLLAPSE_CALL_ID = CallId('chat-scroll-live-question-call')
+const LIVE_COLLAPSE_FIRST = 'CHAT_SCROLL_COLLAPSE_STREAM_FIRST'
+const LIVE_COLLAPSE_DONE = 'CHAT_SCROLL_COLLAPSE_STREAM_DONE'
 const FLING_SESSION_ID = 'chat-scroll-fling-e2e'
 const LIVE_FLING_PROMPT = 'CHAT_SCROLL_FLING_USER Keep streaming while I fling back through older output.'
 const LIVE_FLING_FIRST = 'CHAT_SCROLL_FLING_STREAM_FIRST'
@@ -66,6 +71,10 @@ const RESTORE_FIXTURE_B = createChatScrollFixture({
 const INPUTS_FIXTURE = createChatScrollFixture({
   markerPrefix: 'INPUTS',
   title: 'CHAT_SCROLL_INPUTS non-wheel reader input session',
+})
+const COLLAPSE_FIXTURE = createChatScrollFixture({
+  markerPrefix: 'COLLAPSE',
+  title: 'CHAT_SCROLL_COLLAPSE pending card resize session',
 })
 
 interface ScrollGeometry {
@@ -132,6 +141,35 @@ function toolStream(): StreamChunk[] {
       type: 'block-end',
       index: 0,
       block: { type: 'tool-call', id: LIVE_TOOL_CALL_ID, name: 'bash', arguments: args },
+    },
+    { type: 'usage', usage: { inputTokens: 256, outputTokens: 48 } },
+    { type: 'finish', reason: { kind: 'tool-calls' } },
+  ]
+}
+
+/** A real `ask_user_question` call: the tool blocks the turn on a pending question card. */
+function questionStream(): StreamChunk[] {
+  const args = JSON.stringify({
+    questions: [{
+      id: 'color',
+      header: 'Pick one',
+      question: 'Which color do you prefer?',
+      options: [{ label: 'Blue' }, { label: 'Green' }],
+    }],
+  })
+  return [
+    { type: 'block-start', index: 0, blockType: 'tool-call' },
+    {
+      type: 'tool-call-delta',
+      index: 0,
+      id: LIVE_COLLAPSE_CALL_ID,
+      name: 'ask_user_question',
+      argumentsDelta: args,
+    },
+    {
+      type: 'block-end',
+      index: 0,
+      block: { type: 'tool-call', id: LIVE_COLLAPSE_CALL_ID, name: 'ask_user_question', arguments: args },
     },
     { type: 'usage', usage: { inputTokens: 256, outputTokens: 48 } },
     { type: 'finish', reason: { kind: 'tool-calls' } },
@@ -737,6 +775,65 @@ describe('web e2e: long Chat scroll contract', () => {
   // Keyboard is the only non-wheel device this lane's Chromium can drive for
   // real (see flingTranscript for the probe results on touch and scrollbars),
   // so it stands in for the whole hardware input pipeline here.
+  // A pending-interaction card collapses and expands while the reader is in
+  // history: the composer seat changes height under the scrollport, and the
+  // reader keeps both its position and its ownership of the scroll.
+  it.skipIf(MODE === 'record')('collapsing and expanding a pending card keeps the reader anchor and ownership', async () => {
+    await withScrollWorld({
+      failureShot: 'web-e2e-chat-scroll-collapse',
+      replay: [replayEntry(questionStream()), replayEntry(textStream(LIVE_COLLAPSE_FIRST, LIVE_COLLAPSE_DONE, 60))],
+      seeds: [{ fixture: COLLAPSE_FIXTURE, id: COLLAPSE_SESSION_ID }],
+    }, async (world) => {
+      await openSeed(
+        world.page,
+        COLLAPSE_FIXTURE,
+        COLLAPSE_FIXTURE.markers.assistant(COLLAPSE_FIXTURE.turns),
+      )
+      const settled = world.scaffold.whenTurnSettled(60_000)
+      const composer = world.page.locator('textarea:enabled').last()
+      await composer.fill(LIVE_COLLAPSE_PROMPT)
+      await world.page.getByRole('button', { name: 'Send message', exact: true }).click()
+      const card = world.page.locator('[data-question-key]')
+      await card.waitFor({ timeout: 30_000 })
+      await expectBottom(world.page)
+
+      // Into history: the reader owns the scroll away from the floor.
+      await wheelTranscript(world.page, -1_800)
+      const backToBottom = world.page.getByRole('button', { name: 'Back to bottom', exact: true })
+      await backToBottom.waitFor({ timeout: 10_000 })
+      const readerAnchor = await visibleFlowAnchor(world.page)
+      const before = await scrollGeometry(world.page)
+      const resultsBefore = world.events.filter(event => event.type === 'tool/result').length
+
+      // Collapse: the seat shrinks to one line and the freed height goes to
+      // the transcript; the anchor stays put and the reader keeps ownership.
+      await card.getByRole('button', { name: 'Collapse question' }).click()
+      const notice = world.page.locator('[data-pending-notice]')
+      await notice.waitFor({ timeout: 10_000 })
+      await expect.poll(() => card.isVisible(), { timeout: 10_000 }).toBe(false)
+      await nextPaint(world.page)
+      await expectSameFlowTop(world.page, readerAnchor)
+      await backToBottom.waitFor({ timeout: 10_000 })
+      expect((await scrollGeometry(world.page)).distanceFromBottom).toBeLessThan(before.distanceFromBottom)
+      // Expand: the seat grows back; the reader's position is still the one they chose.
+      await notice.getByRole('button', { name: 'Expand' }).click()
+      await notice.waitFor({ state: 'detached', timeout: 10_000 })
+      await card.waitFor({ timeout: 10_000 })
+      await nextPaint(world.page)
+      await expectSameFlowTop(world.page, readerAnchor)
+      await backToBottom.waitFor({ timeout: 10_000 })
+      expect((await scrollGeometry(world.page)).distanceFromBottom).toBeGreaterThan(0)
+      // Neither gesture answered: the wait is the same one, still pending.
+      expect(world.events.filter(event => event.type === 'tool/result').length).toBe(resultsBefore)
+      await card.getByRole('radio', { name: 'Blue' }).click()
+      await card.getByRole('button', { name: 'Submit', exact: true }).click()
+
+      await settled
+      await world.page.getByText(LIVE_COLLAPSE_DONE, { exact: false }).last().waitFor({ timeout: 15_000 })
+      assertClean(world)
+    })
+  }, 180_000)
+
   it.skipIf(MODE === 'record')('keyboard paging owns bottom-follow without wheel input', async () => {
     await withScrollWorld({
       failureShot: 'web-e2e-chat-scroll-keyboard',

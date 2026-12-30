@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-08-25-python-code-runtime-provider.zh.md)
 
+> The provider this note records is removed; PTC supports TypeScript only ([PTC supports TypeScript only](../simplification/2026-12-29-typescript-only-ptc.md)). This note remains the record of the design and its alternatives.
+
 ## Problem
 
 The code-runtime Service Definition and Code Mode Consumer already describe Python, but the only executable Service Provider runs type-stripped TypeScript in a worker thread. The official Python package's fd-3 declarations do not execute a program. A usable Python backend must own the subprocess, bootstrap, binding bridge, output ledger, resource limits, cancellation, and teardown while preserving the same error-as-result and portable-binding contracts.

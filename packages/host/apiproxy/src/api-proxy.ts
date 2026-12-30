@@ -110,6 +110,12 @@ import {
   SESSION_SEARCH_SNIPPET_MAX_CODE_POINTS,
   truncateUnicodeCodePoints,
 } from './api/session-search.ts'
+import {
+  decodeSessionSearchCursor,
+  encodeSessionSearchCursor,
+  type SessionSearchContinuation,
+  type SessionSearchCursorRequest,
+} from './session-search-cursor.ts'
 // Type-only: resolves `ctx.get('sessionProjections')` to the projection registry.
 import type {} from '@deepseek-ai/dsh-session-projection'
 // Type-only: resolves `ctx.get('tasks')` to the background job registry.
@@ -313,6 +319,7 @@ const WEB_SETTINGS_NAMESPACES = [
   'agent-loop', 'compaction', 'governor', 'shell', 'shell-registry', 'exec-world', 'locale', 'permission', 'mcp', 'speech', 'ui-conversation', 'ui-skin', 'ui-sound', 'ui-theme',
   'web', 'web-deepseek-api', 'web-search-exa', 'web-search-perplexity',
   'web-search-tavily', 'web-search-brave', 'web-search-kagi', 'web-search-cloudflare', 'web-firecrawl', 'network-proxy',
+  'session-title-llm',
 ] as const
 
 /** Maximum decoded WAV bytes admitted by one speech.transcribe request. */
@@ -3919,7 +3926,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       },
 
       async search(request, signal) {
-        const cancelled = () => err<{ items: SessionSearchItem[]; hasMore: boolean }>(request, {
+        const cancelled = () => err<{ items: SessionSearchItem[]; hasMore: boolean; nextCursor?: string }>(request, {
           code: 'cancelled',
           message: 'session search was aborted',
           details: {},
@@ -3933,24 +3940,40 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             details: {},
           })
         }
+        const scope = request.payload.scope ?? 'messages'
+        const activeOnly = request.payload.archive === 'active'
+        const cursorRequest: SessionSearchCursorRequest = { query: request.payload.query, scope, activeOnly }
+        const continuation = request.payload.cursor === undefined
+          ? undefined
+          : decodeSessionSearchCursor(request.payload.cursor, cursorRequest)
+        if (request.payload.cursor !== undefined && continuation === undefined) {
+          return err(request, {
+            code: 'session-search-rejected',
+            message: 'session search cursor is invalid',
+            details: { reason: 'SESSION_QUERY_INVALID_CURSOR' },
+          })
+        }
         try {
           const visible = await listVisibleSessionSummaries(signal)
           if (isAborted(signal)) return cancelled()
-          const activeOnly = request.payload.archive === 'active'
           const archived = new Set(ctx.get('workspaceRegistry')?.archivedSessionIds)
           const visibleIds = new Set(visible
             .filter(item => !activeOnly || (!item.blank && !archived.has(item.sessionId)))
             .map(item => item.sessionId))
           if (visibleIds.size === 0) return ok(request, { items: [], hasMore: false })
-          const types = SESSION_SEARCH_TYPES[request.payload.scope ?? 'messages']
+          const types = SESSION_SEARCH_TYPES[scope]
           const surfaces = [...new Set(types.map(type => type === 'tool/call' ? 'log-only' : 'current'))]
           const authorized: SessionSearchItem[] = []
           const acceptedIds = new Set<SessionId>()
           const seenCursors = new Set<SessionSearchCursor>()
-          let cursor: SessionSearchCursor | undefined
+          let cursor = continuation?.provider
+          let skip = continuation?.skip ?? 0
           let providerCallCount = 0
-          let providerPageLimit = SESSION_SEARCH_RESULT_LIMIT
-          while (authorized.length <= SESSION_SEARCH_RESULT_LIMIT) {
+          let providerPageLimit = continuation?.limit ?? SESSION_SEARCH_RESULT_LIMIT
+          // The first accepted row past the page proves more results; the next
+          // batch resumes at that row of the page holding it.
+          let resume: SessionSearchContinuation | undefined
+          while (resume === undefined) {
             if (isAborted(signal)) return cancelled()
             if (providerCallCount >= SESSION_SEARCH_PROVIDER_CALL_LIMIT) {
               throw new Error(
@@ -3982,8 +4005,11 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
                 providerPageLimit = Math.max(1, Math.floor(requestedPageLimit / 2))
                 continue
               }
+              // A continuation the client holds is never restarted: its batches
+              // would repeat, so a moved-on index generation is reported instead.
               if (
                 requestedCursor !== undefined
+                && continuation === undefined
                 && error instanceof SessionQueryError
                 && error.code === 'SESSION_QUERY_STALE_CURSOR'
               ) {
@@ -3991,6 +4017,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
                 acceptedIds.clear()
                 seenCursors.clear()
                 cursor = undefined
+                skip = 0
                 continue
               }
               throw error
@@ -4006,8 +4033,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             // provider's globally ranked results rather than binding every
             // visible id into one SQLite statement. In the union scope only
             // independent tool calls may come from the raw log.
-            for (const hit of page.items) {
-              if (authorized.length > SESSION_SEARCH_RESULT_LIMIT) continue
+            for (const [offset, hit] of page.items.slice(skip).entries()) {
+              const row = skip + offset
               const type = types.find(candidate => candidate === hit.bestMatch.type)
               const surface = type === 'tool/call' ? 'log-only' : 'current'
               if (
@@ -4016,6 +4043,12 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
                 || type === undefined || hit.bestMatch.surface !== surface
                 || acceptedIds.has(hit.header.id)
               ) continue
+              if (authorized.length === SESSION_SEARCH_RESULT_LIMIT) {
+                /* v8 ignore next -- a page holds at most the page size, so the row past a full batch is never on page one. */
+                if (requestedCursor === undefined) throw new Error('session search provider paged beyond its limit')
+                resume = { limit: requestedPageLimit, skip: row, provider: requestedCursor }
+                break
+              }
               const snippet = truncateUnicodeCodePoints(
                 hit.bestMatch.snippet,
                 SESSION_SEARCH_SNIPPET_MAX_CODE_POINTS,
@@ -4027,6 +4060,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
                 snippet,
               })
             }
+            skip = 0
             const nextCursor = page.nextCursor
             if (nextCursor !== undefined) {
               if (seenCursors.has(nextCursor)) {
@@ -4034,18 +4068,30 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
               }
               seenCursors.add(nextCursor)
             }
-            if (authorized.length > SESSION_SEARCH_RESULT_LIMIT || nextCursor === undefined) break
+            if (resume !== undefined || nextCursor === undefined) break
             cursor = nextCursor
           }
           return ok(request, {
-            items: authorized.slice(0, SESSION_SEARCH_RESULT_LIMIT),
-            hasMore: authorized.length > SESSION_SEARCH_RESULT_LIMIT,
+            items: authorized,
+            hasMore: resume !== undefined,
+            ...resume === undefined ? {} : { nextCursor: encodeSessionSearchCursor(resume, cursorRequest) },
           })
         } catch (error: unknown) {
           if (
             isAborted(signal)
             || (error instanceof SessionQueryError && error.code === 'SESSION_QUERY_ABORTED')
           ) return cancelled()
+          if (
+            continuation !== undefined
+            && error instanceof SessionQueryError
+            && (error.code === 'SESSION_QUERY_STALE_CURSOR' || error.code === 'SESSION_QUERY_INVALID_CURSOR')
+          ) {
+            return err(request, {
+              code: 'session-search-rejected',
+              message: error.message,
+              details: { reason: error.code },
+            })
+          }
           // XXX: Redact provider details before exposing this gateway beyond
           // its current single-user local deployment.
           return err(request, {

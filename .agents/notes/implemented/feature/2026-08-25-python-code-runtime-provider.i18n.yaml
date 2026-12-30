@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-08-25-python-code-runtime-provider.md
-2026-08-25-python-code-runtime-provider.md: 4371a9781babda4465fbc4cd3d9613ccacd66c4e
-2026-08-25-python-code-runtime-provider.zh.md: db86bf47242ee0a99ddbcb0612f76e68a6f2b046
+2026-08-25-python-code-runtime-provider.md: df3ec2b6b6d5ab3f0d8de576a74d4dca3e687543
+2026-08-25-python-code-runtime-provider.zh.md: e0d4add8f19a50679b483a01bca7ee97fc3f7d9b
