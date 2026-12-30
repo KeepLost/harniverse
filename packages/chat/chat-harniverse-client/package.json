@@ -34,7 +34,7 @@
   "license": "MIT",
   "dependencies": {
     "@deepseek-ai/schemastery": "workspace:^",
-    "ws": "^8.23.0",
+    "ws": "^8.23.2",
     "zod": "^4.6.6"
   },
   "peerDependencies": {
