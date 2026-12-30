@@ -56,10 +56,14 @@ type RetainedPage<T> = Pick<RetainedItems<T>, 'items' | 'truncated' | 'seen'>
  * alias is assignable to the `JsonValue` index signature `presentationMeta`
  * returns; the two are structurally identical, so the projected value still reads
  * back as a {@link SearchResultView}.
+ *
+ * `incomplete` marks a run the time budget stopped: its rows are a lower
+ * bound, so {@link searchViewFromMeta} offers no card for it and a UI shows
+ * the raw result text, whose header states the fact.
  */
 export type SearchMeta =
-  | { shape: 'matches'; files: MetaFileMatches[]; truncated: boolean; total: number }
-  | { shape: 'paths'; paths: string[]; truncated: boolean; total: number }
+  | { shape: 'matches'; files: MetaFileMatches[]; truncated: boolean; total: number; incomplete?: true }
+  | { shape: 'paths'; paths: string[]; truncated: boolean; total: number; incomplete?: true }
 
 /** One matched line in {@link SearchMeta} (the JSON-assignable form of {@link SearchLineMatch}). */
 type MetaLineMatch = { lineNumber: number; line: string }
@@ -125,14 +129,16 @@ function capMetaBytes(meta: SearchMeta, maxMetaBytes: number): SearchMeta {
  *
  * @param retained - the retention outcome over every parsed match (previewed, capped).
  * @param maxMetaBytes - the serialized-meta byte budget.
+ * @param incomplete - present when the time budget stopped the search.
  * @returns the `matches`-shaped search metadata.
  */
-export function grepSearchMeta(retained: RetainedPage<GrepMatch>, maxMetaBytes: number): SearchMeta {
+export function grepSearchMeta(retained: RetainedPage<GrepMatch>, maxMetaBytes: number, incomplete?: { reason: 'timeout' }): SearchMeta {
   const meta: SearchMeta = {
     shape: 'matches',
     files: groupMatchesByFile(retained.items),
     truncated: retained.truncated,
     total: retained.seen,
+    ...incomplete !== undefined ? { incomplete: true as const } : {},
   }
   return capMetaBytes(meta, maxMetaBytes)
 }
@@ -145,14 +151,16 @@ export function grepSearchMeta(retained: RetainedPage<GrepMatch>, maxMetaBytes: 
  *
  * @param retained - the retention outcome over every discovered path (capped).
  * @param maxMetaBytes - the serialized-meta byte budget.
+ * @param incomplete - present when the time budget stopped the search.
  * @returns the `paths`-shaped search metadata.
  */
-export function globSearchMeta(retained: RetainedPage<string>, maxMetaBytes: number): SearchMeta {
+export function globSearchMeta(retained: RetainedPage<string>, maxMetaBytes: number, incomplete?: { reason: 'timeout' }): SearchMeta {
   const meta: SearchMeta = {
     shape: 'paths',
     paths: retained.items,
     truncated: retained.truncated,
     total: retained.seen,
+    ...incomplete !== undefined ? { incomplete: true as const } : {},
   }
   return capMetaBytes(meta, maxMetaBytes)
 }
@@ -183,14 +191,18 @@ function isSearchFileMatches(value: unknown): value is SearchFileMatches {
  * zero-match grep is a legitimate result a UI shows as "no matches", not an
  * absent projection.
  *
+ * An incomplete run's meta is recognized and declined: its rows are a lower
+ * bound, so the card must not present them as the search's outcome.
+ *
  * @param meta - result metadata (the {@link SearchMeta} the tool projected).
- * @returns the search view, or `undefined` for absent or malformed metadata.
+ * @returns the search view, or `undefined` for absent, malformed, or incomplete metadata.
  */
 export function searchViewFromMeta(meta: unknown): SearchResultView | undefined {
   if (typeof meta !== 'object' || meta === null || Array.isArray(meta)) return undefined
   const record = meta as Record<string, unknown>
   const { truncated, total } = record
   if (typeof truncated !== 'boolean' || typeof total !== 'number') return undefined
+  if (record.incomplete === true) return undefined
   if (record.shape === 'matches') {
     const { files } = record
     if (!Array.isArray(files) || !files.every(isSearchFileMatches)) return undefined

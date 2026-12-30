@@ -353,6 +353,10 @@ const SCENARIOS: Scenario[] = [
     name: 'fs-glob-sampling',
     hasModelTurn: true,
     recorded: true,
+    // The recorded turn's glob call is patched to request `sort: "modified-asc"`:
+    // the default listing order is unspecified, and a sampled page over an
+    // unordered listing is not reproducible between runs.
+    overridden: true,
     posixOnly: true,
     pinsHeader: true,
     headerClass: 'fs-search',

@@ -1,0 +1,346 @@
+{
+  "patches": [
+    {
+      "at": 0,
+      "entry": {
+        "kind": "chunks",
+        "chunks": [
+          {
+            "type": "block-start",
+            "index": 0,
+            "blockType": "reasoning"
+          },
+          {
+            "type": "reasoning-delta",
+            "index": 0,
+            "text": "The"
+          },
+          {
+            "type": "reasoning-delta",
+            "index": 0,
+            "text": " user"
+          },
+          {
+            "type": "reasoning-delta",
+            "index": 0,
+            "text": " wants"
+          },
+          {
+            "type": "reasoning-delta",
+            "index": 0,
+            "text": " me"
+          },
+          {
+            "type": "reasoning-delta",
+            "index": 0,
+            "text": " to"
+          },
+          {
+            "type": "reasoning-delta",
+            "index": 0,
+            "text": " call"
+          },
+          {
+            "type": "reasoning-delta",
+            "index": 0,
+            "text": " glob"
+          },
+          {
+            "type": "reasoning-delta",
+            "index": 0,
+            "text": " exactly"
+          },
+          {
+            "type": "reasoning-delta",
+            "index": 0,
+            "text": " once"
+          },
+          {
+            "type": "reasoning-delta",
+            "index": 0,
+            "text": " with"
+          },
+          {
+            "type": "reasoning-delta",
+            "index": 0,
+            "text": " pattern"
+          },
+          {
+            "type": "reasoning-delta",
+            "index": 0,
+            "text": " *"
+          },
+          {
+            "type": "reasoning-delta",
+            "index": 0,
+            "text": " and"
+          },
+          {
+            "type": "reasoning-delta",
+            "index": 0,
+            "text": " path"
+          },
+          {
+            "type": "reasoning-delta",
+            "index": 0,
+            "text": " tree"
+          },
+          {
+            "type": "reasoning-delta",
+            "index": 0,
+            "text": ","
+          },
+          {
+            "type": "reasoning-delta",
+            "index": 0,
+            "text": " then"
+          },
+          {
+            "type": "reasoning-delta",
+            "index": 0,
+            "text": " reply"
+          },
+          {
+            "type": "reasoning-delta",
+            "index": 0,
+            "text": " with"
+          },
+          {
+            "type": "reasoning-delta",
+            "index": 0,
+            "text": " exactly"
+          },
+          {
+            "type": "reasoning-delta",
+            "index": 0,
+            "text": " \""
+          },
+          {
+            "type": "reasoning-delta",
+            "index": 0,
+            "text": "G"
+          },
+          {
+            "type": "reasoning-delta",
+            "index": 0,
+            "text": "LOB"
+          },
+          {
+            "type": "reasoning-delta",
+            "index": 0,
+            "text": "_S"
+          },
+          {
+            "type": "reasoning-delta",
+            "index": 0,
+            "text": "AM"
+          },
+          {
+            "type": "reasoning-delta",
+            "index": 0,
+            "text": "PL"
+          },
+          {
+            "type": "reasoning-delta",
+            "index": 0,
+            "text": "ED"
+          },
+          {
+            "type": "reasoning-delta",
+            "index": 0,
+            "text": "\"."
+          },
+          {
+            "type": "block-start",
+            "index": 1,
+            "blockType": "tool-call"
+          },
+          {
+            "type": "tool-call-delta",
+            "index": 1,
+            "id": "call_00_1cLZjkCW0vxVw0e3xVfh3430",
+            "name": "glob",
+            "argumentsDelta": "{"
+          },
+          {
+            "type": "tool-call-delta",
+            "index": 1,
+            "id": "call_00_1cLZjkCW0vxVw0e3xVfh3430",
+            "argumentsDelta": "\""
+          },
+          {
+            "type": "tool-call-delta",
+            "index": 1,
+            "id": "call_00_1cLZjkCW0vxVw0e3xVfh3430",
+            "argumentsDelta": "pattern"
+          },
+          {
+            "type": "tool-call-delta",
+            "index": 1,
+            "id": "call_00_1cLZjkCW0vxVw0e3xVfh3430",
+            "argumentsDelta": "\""
+          },
+          {
+            "type": "tool-call-delta",
+            "index": 1,
+            "id": "call_00_1cLZjkCW0vxVw0e3xVfh3430",
+            "argumentsDelta": ": "
+          },
+          {
+            "type": "tool-call-delta",
+            "index": 1,
+            "id": "call_00_1cLZjkCW0vxVw0e3xVfh3430",
+            "argumentsDelta": "\""
+          },
+          {
+            "type": "tool-call-delta",
+            "index": 1,
+            "id": "call_00_1cLZjkCW0vxVw0e3xVfh3430",
+            "argumentsDelta": "*"
+          },
+          {
+            "type": "tool-call-delta",
+            "index": 1,
+            "id": "call_00_1cLZjkCW0vxVw0e3xVfh3430",
+            "argumentsDelta": "\""
+          },
+          {
+            "type": "tool-call-delta",
+            "index": 1,
+            "id": "call_00_1cLZjkCW0vxVw0e3xVfh3430",
+            "argumentsDelta": ", "
+          },
+          {
+            "type": "tool-call-delta",
+            "index": 1,
+            "id": "call_00_1cLZjkCW0vxVw0e3xVfh3430",
+            "argumentsDelta": "\""
+          },
+          {
+            "type": "tool-call-delta",
+            "index": 1,
+            "id": "call_00_1cLZjkCW0vxVw0e3xVfh3430",
+            "argumentsDelta": "path"
+          },
+          {
+            "type": "tool-call-delta",
+            "index": 1,
+            "id": "call_00_1cLZjkCW0vxVw0e3xVfh3430",
+            "argumentsDelta": "\""
+          },
+          {
+            "type": "tool-call-delta",
+            "index": 1,
+            "id": "call_00_1cLZjkCW0vxVw0e3xVfh3430",
+            "argumentsDelta": ": "
+          },
+          {
+            "type": "tool-call-delta",
+            "index": 1,
+            "id": "call_00_1cLZjkCW0vxVw0e3xVfh3430",
+            "argumentsDelta": "\""
+          },
+          {
+            "type": "tool-call-delta",
+            "index": 1,
+            "id": "call_00_1cLZjkCW0vxVw0e3xVfh3430",
+            "argumentsDelta": "tree"
+          },
+          {
+            "type": "tool-call-delta",
+            "index": 1,
+            "id": "call_00_1cLZjkCW0vxVw0e3xVfh3430",
+            "argumentsDelta": "\""
+          },
+          {
+            "type": "tool-call-delta",
+            "index": 1,
+            "id": "call_00_1cLZjkCW0vxVw0e3xVfh3430",
+            "argumentsDelta": ", "
+          },
+          {
+            "type": "tool-call-delta",
+            "index": 1,
+            "id": "call_00_1cLZjkCW0vxVw0e3xVfh3430",
+            "argumentsDelta": "\""
+          },
+          {
+            "type": "tool-call-delta",
+            "index": 1,
+            "id": "call_00_1cLZjkCW0vxVw0e3xVfh3430",
+            "argumentsDelta": "sort"
+          },
+          {
+            "type": "tool-call-delta",
+            "index": 1,
+            "id": "call_00_1cLZjkCW0vxVw0e3xVfh3430",
+            "argumentsDelta": "\""
+          },
+          {
+            "type": "tool-call-delta",
+            "index": 1,
+            "id": "call_00_1cLZjkCW0vxVw0e3xVfh3430",
+            "argumentsDelta": ": "
+          },
+          {
+            "type": "tool-call-delta",
+            "index": 1,
+            "id": "call_00_1cLZjkCW0vxVw0e3xVfh3430",
+            "argumentsDelta": "\""
+          },
+          {
+            "type": "tool-call-delta",
+            "index": 1,
+            "id": "call_00_1cLZjkCW0vxVw0e3xVfh3430",
+            "argumentsDelta": "modified-asc"
+          },
+          {
+            "type": "tool-call-delta",
+            "index": 1,
+            "id": "call_00_1cLZjkCW0vxVw0e3xVfh3430",
+            "argumentsDelta": "\""
+          },
+          {
+            "type": "tool-call-delta",
+            "index": 1,
+            "id": "call_00_1cLZjkCW0vxVw0e3xVfh3430",
+            "argumentsDelta": "}"
+          },
+          {
+            "type": "block-end",
+            "index": 0,
+            "block": {
+              "type": "reasoning",
+              "text": "The user wants me to call glob exactly once with pattern * and path tree, then reply with exactly \"GLOB_SAMPLED\"."
+            }
+          },
+          {
+            "type": "block-end",
+            "index": 1,
+            "block": {
+              "type": "tool-call",
+              "id": "call_00_1cLZjkCW0vxVw0e3xVfh3430",
+              "name": "glob",
+              "arguments": "{\"pattern\": \"*\", \"path\": \"tree\", \"sort\": \"modified-asc\"}"
+            }
+          },
+          {
+            "type": "usage",
+            "usage": {
+              "inputTokens": 1286,
+              "outputTokens": 87,
+              "cacheReadTokens": 0,
+              "reasoningTokens": 28
+            }
+          },
+          {
+            "type": "finish",
+            "reason": {
+              "kind": "tool-calls"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
