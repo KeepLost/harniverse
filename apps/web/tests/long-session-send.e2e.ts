@@ -1,9 +1,11 @@
 // Web e2e gate: an ultra-long session stays serviceable. A cold session of
 // thousands of turns with dense tool traffic and one history compaction
 // opens, and a message sent from the composer reaches the Host's turn loop
-// within a fixed budget — cold and warm — while the Host's heap stays
-// bounded. The budget excludes model time: it ends at the `turn/start` the
+// within a fixed budget — cold, warm, and while large file searches run on
+// the same Host — while the Host's heap stays bounded. The budget excludes model time: it ends at the `turn/start` the
 // Host appends for the sent message.
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
@@ -33,6 +35,11 @@ const TOOL_RESULT_CHARS = 2_000
 const VISIBLE_TURNS = 50
 const PROMPT = 'ULTRA_LONG_SEND_PROMPT'
 const PROMPT_TWO = 'ULTRA_LONG_SEND_PROMPT_TWO'
+const PROMPT_THREE = 'ULTRA_LONG_SEND_PROMPT_UNDER_SEARCH'
+/** The repository's `packages/` tree: a real broad `glob` root for the concurrent-search send. */
+const PACKAGES_DIR = fileURLToPath(new URL('../../../packages', import.meta.url))
+/** Matching lines in the synthetic file of the concurrent-search send. */
+const CONCURRENT_GREP_MATCHES = 100_000
 /** Click-to-turn-start budget for one sent message, model time excluded. */
 const SEND_BUDGET_MS = 3_000
 /** Heap the Host may retain after opening the session and running both turns. */
@@ -240,5 +247,52 @@ describe('web e2e: ultra-long session send latency', () => {
     expect((heapAfterWarm - heapBeforeOpen) * 1024 * 1024).toBeLessThanOrEqual(HEAP_GROWTH_BUDGET_BYTES)
     expect(tripwire.warnings).toEqual([])
     expect(tripwire.pageErrors).toEqual([])
+  }, 300_000)
+
+  it('accepts a message into the turn loop within budget while large file searches run on the same Host', async () => {
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-long-session-send-search'))
+    // The heaviest Host-side search work — one grep whose 100,000 matches are
+    // snapshotted, validated, and frozen in the registry — plus four broad
+    // globs over the real package tree, all started on the real search tools
+    // right before the composer sends.
+    const scratch = await mkdtemp(join(tmpdir(), 'dsh-long-session-search-'))
+    try {
+      await writeFile(join(scratch, 'many.txt'), 'let word = "matched data";\n'.repeat(CONCURRENT_GREP_MATCHES))
+      // The search tools belong to an agent's preset, so the searches run under
+      // their own short-lived agent rather than the long session's.
+      const searcher = await scaffold.ctx.agents.create({
+        sessionId: SessionId('long-session-search'),
+        setup: async (agentCtx) => {
+          await scaffold.ctx.agentPresets.mount(agentCtx)
+        },
+      })
+      try {
+        const signal = new AbortController().signal
+        const searchesStarted = performance.now()
+        const searches = [
+          scaffold.ctx.tools.execute({ signal, agent: searcher.agent, callId: CallId('long-session-search-grep'), name: 'grep', arguments: { pattern: 'word', path: join(scratch, 'many.txt') } }),
+          ...Array.from({ length: 4 }, (_, index) =>
+            scaffold.ctx.tools.execute({ signal, agent: searcher.agent, callId: CallId(`long-session-search-glob-${String(index)}`), name: 'glob', arguments: { pattern: '**/*.ts', path: PACKAGES_DIR } })),
+        ]
+        const underSearch = await send(PROMPT_THREE)
+        report.underSearchSendMs = underSearch.sendMs
+        report.underSearchSendStages = sendStages[2]
+        const results = await Promise.all(searches)
+        report.concurrentSearchMs = Math.round(performance.now() - searchesStarted)
+        report.concurrentSearchErrors = results.filter(result => result.isError).length
+        const failed = results.find(result => result.isError)
+        report.concurrentSearchErrorText = failed?.isError === true ? failed.error.message : undefined
+        await underSearch.turnMs
+      } finally {
+        await searcher.dispose()
+      }
+
+      expect(report.concurrentSearchErrors).toBe(0)
+      expect(report.underSearchSendMs).toBeLessThanOrEqual(SEND_BUDGET_MS)
+      expect(tripwire.warnings).toEqual([])
+      expect(tripwire.pageErrors).toEqual([])
+    } finally {
+      await rm(scratch, { recursive: true, force: true })
+    }
   }, 300_000)
 })

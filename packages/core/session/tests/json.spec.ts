@@ -13,6 +13,20 @@ function objectWithForgedIntrinsicPrototype(revoked = false): Record<string, unk
   return Object.assign(Object.create(prototype) as Record<string, unknown>, { value: 1 })
 }
 
+/** Nest a value `levels` object levels deep, past the recursive walk's depth limit. */
+function nest(value: unknown, levels = 80): unknown {
+  let cursor = value
+  for (let level = 0; level < levels; level++) cursor = { child: cursor }
+  return cursor
+}
+
+/** Follow `child` links down to the leaf a {@link nest}ed value holds. */
+function leafOf(value: unknown): Record<string, unknown> {
+  let cursor = value as Record<string, unknown>
+  while (typeof cursor.child === 'object' && cursor.child !== null) cursor = cursor.child as Record<string, unknown>
+  return cursor
+}
+
 describe('snapshotJsonValue', () => {
   it('copies the complete JSON scalar vocabulary and rejects unsupported scalars', () => {
     const unsupportedFunction = (): void => {}
@@ -163,6 +177,116 @@ describe('snapshotJsonValue', () => {
     expect(Object.getPrototypeOf(snapshot)).toBe(Object.prototype)
     expect(Object.prototype.hasOwnProperty.call(snapshot, '__proto__')).toBe(true)
     expect(snapshot.__proto__).toEqual({ safe: true })
+  })
+
+  it('hands a subtree past the recursive depth limit to the iterative walker without changing the result', () => {
+    const leaf = { value: 1, list: [1, 'two', null, true, { nested: [false, 0] }], text: 'héllo' }
+    const deep = nest(leaf)
+
+    expect(snapshotJsonValue(deep)).toEqual(deep)
+    expect(snapshotJsonValue(deep)).not.toBe(deep)
+    expect(isJsonValue(deep)).toBe(true)
+  })
+
+  it('rejects deep invalid values exactly like shallow ones', () => {
+    class Exotic {
+      readonly value = 1
+    }
+    class ExoticArray extends Array<number> {}
+    const sparse = new Array<number>(1)
+    const compensatedSparse = new Array<number>(1)
+    Object.defineProperty(compensatedSparse, 'extra', { value: true })
+    const decorated = [1]
+    Object.defineProperty(decorated, 'extra', { value: true })
+    const hiddenObject = Object.defineProperty({}, 'hidden', { value: true })
+    const symbolObject = { [Symbol('extra')]: true }
+    const customPrototype = Object.create(null) as Record<string, unknown>
+    const customPrototypeObject = Object.assign(Object.create(customPrototype) as Record<string, unknown>, { value: 1 })
+    const cases: unknown[] = [
+      nest({ value: undefined }),
+      nest([undefined]),
+      nest({ value: -0 }),
+      nest({ value: Number.NaN }),
+      nest({ value: Number.POSITIVE_INFINITY }),
+      nest(new Exotic()),
+      nest(new Map([['value', 1]])),
+      nest(new ExoticArray(1)),
+      nest(sparse),
+      nest(compensatedSparse),
+      nest(decorated),
+      nest(hiddenObject),
+      nest(symbolObject),
+      nest(customPrototypeObject),
+      nest(objectWithForgedIntrinsicPrototype()),
+    ]
+    for (const value of cases) {
+      expect(snapshotJsonValue(value)).toBeUndefined()
+      expect(isJsonValue(value)).toBe(false)
+    }
+    // The sibling after an invalid deep child is never read.
+    const unread = nest({ value: undefined, sibling: 'never read' })
+    expect(snapshotJsonValue(unread)).toBeUndefined()
+  })
+
+  it('rejects cycles inside a deep subtree and cycles that reach back across the depth limit', () => {
+    const inner: Record<string, unknown> = {}
+    inner.self = inner
+    expect(snapshotJsonValue(nest({ inner }))).toBeUndefined()
+    expect(isJsonValue(nest({ inner }))).toBe(false)
+
+    const root = nest({}) as Record<string, unknown>
+    let leaf = root
+    while (typeof leaf.child === 'object' && leaf.child !== null) leaf = leaf.child as Record<string, unknown>
+    leaf.back = root
+    expect(snapshotJsonValue(root)).toBeUndefined()
+    expect(isJsonValue(root)).toBe(false)
+  })
+
+  it('reads each deep value once, and propagates a deep throwing getter', () => {
+    let reads = 0
+    const source = Object.defineProperty({}, 'value', {
+      enumerable: true,
+      get: () => {
+        reads += 1
+        return { accepted: reads === 1 }
+      },
+    })
+    expect(snapshotJsonValue(nest({ source }))).toEqual(nest({ source: { value: { accepted: true } } }))
+    expect(reads).toBe(1)
+
+    const failure = new Error('deep getter failed')
+    let failingReads = 0
+    const failing = Object.defineProperty({}, 'value', {
+      enumerable: true,
+      get: () => {
+        failingReads += 1
+        throw failure
+      },
+    })
+    expect(() => snapshotJsonValue(nest({ failing }))).toThrow(failure)
+    expect(failingReads).toBe(1)
+  })
+
+  it('preserves a literal __proto__ key past the depth limit without changing the snapshot prototype', () => {
+    const leaf = Object.create(null) as Record<string, unknown>
+    leaf.__proto__ = { safe: true }
+    const leafCopy = leafOf(snapshotJsonValue(nest(leaf)))
+    expect(Object.getPrototypeOf(leafCopy)).toBe(Object.prototype)
+    expect(Object.prototype.hasOwnProperty.call(leafCopy, '__proto__')).toBe(true)
+    expect(leafCopy.__proto__).toEqual({ safe: true })
+  })
+
+  it('a setter added to Object.prototype for an ordinary key cannot swallow a snapshot property', () => {
+    let captured: unknown
+    Object.defineProperty(Object.prototype, 'captured', { configurable: true, set: (value: unknown) => { captured = value } })
+    try {
+      const snapshot = snapshotJsonValue({ captured: 'kept', other: 1 })! as Record<string, unknown>
+      expect(Object.prototype.hasOwnProperty.call(snapshot, 'captured')).toBe(true)
+      expect(snapshot.captured).toBe('kept')
+      expect(captured).toBeUndefined()
+    } finally {
+      delete (Object.prototype as Record<string, unknown>).captured
+    }
   })
 
   it('propagates a throwing getter after reading it once', () => {

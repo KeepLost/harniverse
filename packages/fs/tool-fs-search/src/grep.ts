@@ -4,10 +4,15 @@
  * (`@vscode/ripgrep`) directly through the subprocess seam with a plain argv
  * vector using a fixed line-oriented command whose NUL-separated fields keep
  * file path and line number unambiguous while ripgrep bounds line previews — this module
- * owns the model-facing schema, argument validation, argv construction,
- * bounded-record parsing, per-line preview retention, match retention,
- * grouping, and formatting; process concerns stay behind `ctx.subprocess`.
+ * owns the model-facing schema, argument validation, argv construction, the
+ * ignore-respecting candidate pass, match filtering, per-line preview
+ * retention, match retention, grouping, and formatting; process concerns stay
+ * behind `ctx.subprocess`.
  *
+ * A positive `--glob` is a whitelist that overrides ripgrep's ignore rules,
+ * so an `include` filter applied under those rules runs a second enumeration
+ * of the files the rules let through and keeps a match only when its file is
+ * in it.
  * @module @deepseek-ai/dsh-tool-fs-search/grep
  */
 
@@ -17,10 +22,22 @@ import type { GenericCallView, SearchResultView, ToolResult } from '@deepseek-ai
 import type { RetainedItems } from '@deepseek-ai/dsh-output-retention'
 import type { SpillRef } from '@deepseek-ai/dsh-spill'
 import type {} from '@deepseek-ai/dsh-system-prompt'
-import type { GrepMatch } from './search-core.ts'
-import { SearchError, previewLine, retainGrepMatches, runRipgrep, toWorkdirRelative, trySaveFormattedResult } from './search-core.ts'
+import type { GrepMatch, SearchResultRecovery, SearchTrace } from './search-core.ts'
+import {
+  GrepRecordParser,
+  PathLineParser,
+  SearchError,
+  recoveryText,
+  registerSearchPostExecute,
+  retainGrepMatches,
+  runSearch,
+  runTracedSearch,
+  searchBudgetMs,
+  searchWorkdir,
+  startSearchTrace,
+} from './search-core.ts'
+import { GLOB_VCS_EXCLUDES } from './glob.ts'
 import { grepSearchMeta, searchViewFromMeta } from './presentation.ts'
-import { acceptedDirectCallValue } from './direct-call.ts'
 
 /**
  * Default cap on flat matches retained inline by one `grep` call (the
@@ -51,13 +68,27 @@ export interface GrepToolCaps {
   stderrMaxBytes: number
   /** Cooperative tool-call budget (ms) attached as `ToolDefinition.timeoutMs`. */
   timeoutMs: number
+  /** Whether each run logs its content-free stage timings. */
+  diagnostics: boolean
 }
 
-/** Validated `grep` arguments. */
+/** Model-facing arguments of one `grep` call, with defaults applied. */
 export interface GrepInput {
   pattern: string
   path?: string
   include?: string
+  /**
+   * Whether the project's ignore rules (`.gitignore`, `.ignore`, ...) apply.
+   * `false` also searches ignored files.
+   */
+  respectIgnore: boolean
+}
+
+/** The canonical output value of one `grep` call. */
+export interface GrepOutput {
+  matches: GrepMatch[]
+  /** Present when the time budget stopped the search: `matches` is then a lower bound. */
+  incomplete?: { reason: 'timeout' }
 }
 
 /**
@@ -79,17 +110,17 @@ function validateInclude(include: string): void {
 }
 
 /**
- * Validate value constraints the schema DSL can't express: a non-EMPTY
- * `pattern` (whitespace is a legitimate regex), a non-blank `path` when given,
- * and a single positive `include` glob ({@link GrepInput}). An exactly empty
+ * Validate value constraints the schema can't express: a non-EMPTY `pattern`
+ * (whitespace is a legitimate regex), a non-blank `path` when given, and a
+ * single positive `include` glob ({@link GrepInput}). An exactly empty
  * `include` counts as omitted — models echo optional fields they did not
  * mean — while a whitespace-only filter stays invalid. Throws a plain
  * `Error` (an ordinary tool argument error) otherwise.
  *
  * @param args - the schema-validated `grep` arguments.
- * @returns the accepted input; an empty `include` becomes `undefined`.
+ * @returns the accepted input; `respectIgnore` defaults to true.
  */
-export function parseGrepArgs(args: { pattern: string; path?: string; include?: string }): GrepInput {
+export function parseGrepArgs(args: { pattern: string; path?: string; include?: string; respectIgnore?: boolean }): GrepInput {
   if (args.pattern.length === 0) throw new ToolArgsError(['pattern must be a non-empty string'])
   if (args.path !== undefined && args.path.trim().length === 0) throw new ToolArgsError(['path must be a non-empty string when given'])
   const include = args.include === '' ? undefined : args.include
@@ -98,25 +129,32 @@ export function parseGrepArgs(args: { pattern: string; path?: string; include?: 
     pattern: args.pattern,
     ...args.path !== undefined ? { path: args.path } : {},
     ...include !== undefined ? { include } : {},
+    respectIgnore: args.respectIgnore ?? true,
   }
 }
+
+/** Append the search root behind `--`, so a leading-dash path can never be parsed as a flag. */
+function withPath(argv: readonly string[], path: string | undefined): string[] {
+  return path === undefined ? [...argv] : [...argv, '--', path]
+}
+
+/** Both VCS exclusion globs per name ({@link GLOB_VCS_EXCLUDES}), as ripgrep arguments. */
+const VCS_EXCLUDE_ARGS: readonly string[] = GLOB_VCS_EXCLUDES.flatMap(name => [`--glob=!**/${name}`, `--glob=!**/${name}/**`])
 
 /**
  * Build the fixed line-oriented bounded-output argv for one `grep` call.
  * `--max-columns-preview` makes ripgrep cap each matching line before stdout
  * capture; NUL field separators preserve paths containing colons or newlines.
  * ripgrep ignores `--max-columns` in JSON mode, so this transport deliberately
- * uses its standard match printer instead of `--json`.
- * Every
- * model-controlled value ({@link GrepInput.pattern}, {@link GrepInput.path},
+ * uses its standard match printer instead of `--json`. Hidden files are
+ * searched; the project's ignore rules apply unless `respectIgnore` is false.
+ * Every model-controlled value ({@link GrepInput.pattern}, {@link GrepInput.path},
  * {@link GrepInput.include}) is a plain argv element — no shell layer exists,
- * so no quoting applies; the pattern and include ride in `--flag=value` form
- * and the target behind `--`, so a leading-dash value can never be parsed as
- * a flag.
+ * so no quoting applies; the pattern and include ride in `--flag=value` form.
  *
  * @param input - the validated arguments.
  * @param maxLineBytes - producer-side byte cap for one matching-line preview.
- * @returns the complete ripgrep argument vector (excluding the binary itself).
+ * @returns the complete ripgrep argument vector (excluding the binary and `--no-config`).
  */
 export function buildGrepCommand(input: GrepInput, maxLineBytes: number): string[] {
   const parts = [
@@ -124,54 +162,43 @@ export function buildGrepCommand(input: GrepInput, maxLineBytes: number): string
     '--line-number',
     '--no-heading',
     '--color=never',
+    '--hidden',
     '--field-match-separator=\\x00',
     `--max-columns=${maxLineBytes}`,
     '--max-columns-preview',
     `--regexp=${input.pattern}`,
+    input.respectIgnore ? '--no-require-git' : '--no-ignore',
   ]
   if (input.include !== undefined) parts.push(`--glob=${input.include}`)
-  if (input.path !== undefined) parts.push('--', input.path)
-  return parts
+  parts.push(...VCS_EXCLUDE_ARGS)
+  return withPath(parts, input.path)
 }
 
 /**
- * The uniform malformed-output failure: raw bounded `rg` output is an internal
- * transport, so missing or invalid response fields cause a search failure, not a partial result.
+ * Build the argv of the candidate pass that lists every file the project's
+ * ignore rules let through. A positive `--glob` always overrides those rules,
+ * so an `include` filter needs this second listing: a match is kept only when
+ * its file is in it. `undefined` when no pass is needed — the search either
+ * ignores the rules or has no filter that could override them.
+ * @param input - the validated arguments.
+ * @returns the candidate listing's ripgrep argument vector, or `undefined`.
  */
-function malformedRecord(detail: string): SearchError {
-  return new SearchError(`grep received malformed ripgrep output (${detail})`, 'SEARCH_FAILED')
+export function buildGrepCandidates(input: GrepInput): string[] | undefined {
+  if (!input.respectIgnore || input.include === undefined) return undefined
+  return withPath(['--files', '--hidden', '--no-require-git', ...VCS_EXCLUDE_ARGS], input.path)
 }
 
 /**
- * Parse complete bounded ripgrep stdout. Each record is
- * `<path> NUL <line-number> NUL <bounded-preview> LF`; NUL cannot occur in a
- * filesystem path, and ripgrep's ordinary line printer never puts LF in the
- * preview. `--max-columns-preview` bounds the preview before the subprocess
- * captures it, so retaining whole stdout remains safe under the aggregate raw
- * output cap without a streaming parser.
+ * Parse complete bounded ripgrep stdout into matches, every path exactly as
+ * printed. Each record is `<path> NUL <line-number> NUL <bounded-preview> LF`.
  *
  * @param stdout - complete output from the fixed grep command.
  * @returns matches in ripgrep output order.
  */
 export function parseGrepMatches(stdout: string): GrepMatch[] {
-  const matches: GrepMatch[] = []
-  let cursor = 0
-  while (cursor < stdout.length) {
-    const pathEnd = stdout.indexOf('\0', cursor)
-    if (pathEnd < 0) throw malformedRecord('a record has no path separator')
-    const lineNumberEnd = stdout.indexOf('\0', pathEnd + 1)
-    if (lineNumberEnd < 0) throw malformedRecord('a record has no line-number separator')
-    const recordEnd = stdout.indexOf('\n', lineNumberEnd + 1)
-    if (recordEnd < 0) throw malformedRecord('a record has no line terminator')
-    const path = stdout.slice(cursor, pathEnd)
-    if (path.length === 0) throw malformedRecord('a record has an empty path')
-    const lineNumberText = stdout.slice(pathEnd + 1, lineNumberEnd)
-    if (!/^[1-9]\d*$/.test(lineNumberText)) throw malformedRecord('a record has an invalid line number')
-    const line = stdout.slice(lineNumberEnd + 1, recordEnd).replace(/\r$/, '')
-    matches.push({ path, lineNumber: Number(lineNumberText), line })
-    cursor = recordEnd + 1
-  }
-  return matches
+  const parser = new GrepRecordParser(undefined)
+  parser.push(stdout)
+  return parser.complete()
 }
 
 /** `match` / `matches` for a count. */
@@ -186,7 +213,7 @@ function matchNoun(count: number): string {
  * @param matches - the flat matches to render.
  * @returns the grouped body text.
  */
-export function formatGrepMatches(matches: GrepMatch[]): string {
+export function formatGrepMatches(matches: readonly GrepMatch[]): string {
   const byFile = new Map<string, GrepMatch[]>()
   for (const match of matches) {
     const group = byFile.get(match.path)
@@ -200,32 +227,52 @@ export function formatGrepMatches(matches: GrepMatch[]): string {
   return sections.join('\n\n')
 }
 
+/** The recovery footer facts of one `grep` result. */
+function grepRecovery(spillRef: SpillRef | undefined, value: Pick<GrepOutput, 'incomplete'>): SearchResultRecovery {
+  return value.incomplete === undefined
+    ? { spillRef, saved: 'Full grep result', unsaved: 'complete result', narrow: 'narrow pattern, path, or include to see more.' }
+    : { spillRef, saved: 'Observed matches', unsaved: 'observed matches', narrow: 'narrow pattern, path, or include to retry.' }
+}
+
 /**
  * Format the model-facing `grep` result: a found-count header, the retained
  * matches grouped by file, then — when the result was capped — a footer
  * carrying either the formatted-spill recovery locator or the could-not-save
  * explanation. The omitted count is a budget fact: the search itself completed.
+ * An incomplete run opens with a `Search incomplete` header that states the
+ * lower bound instead, and ends with the narrowing advice.
  *
  * @param retained - the retention outcome over every parsed match.
- * @param spillRef - the saved complete-result reference, or `undefined` when unsaved.
+ * @param recovery - the recovery footer facts.
+ * @param incomplete - present when the time budget stopped the search.
  * @returns the model-facing text.
  */
-export function formatGrepOutput(retained: RetainedItems<GrepMatch>, spillRef: SpillRef | undefined): string {
-  const header = retained.truncated
-    ? `Found ${retained.kept} of ${retained.seen} matches`
-    : `Found ${retained.seen} ${matchNoun(retained.seen)}`
-  const body = formatGrepMatches(retained.items)
-  if (!retained.truncated) return `${header}\n\n${body}`
-  const recovery = spillRef !== undefined
-    ? `Full grep result stored at: ${spillRef.locator}. Pass this locator unchanged to the configured artifact reader.`
-    : 'The complete result could not be saved; narrow pattern, path, or include to see more.'
-  return `${header}\n\n${body}\n\n(${recovery})`
+export function formatGrepOutput(retained: RetainedItems<GrepMatch>, recovery: SearchResultRecovery, incomplete?: GrepOutput['incomplete']): string {
+  if (incomplete === undefined && retained.seen === 0) return 'No matches found'
+  const truncated = retained.truncated
+  const parts: string[] = []
+  if (incomplete === undefined) {
+    parts.push(truncated ? `Found ${retained.kept} of ${retained.seen} matches` : `Found ${retained.seen} ${matchNoun(retained.seen)}`)
+  } else {
+    parts.push('Search incomplete: grep stopped at its time budget before finishing.')
+    parts.push(retained.seen === 0
+      ? 'No match had been found in the part that was searched; this is not proof that none exists.'
+      : `At least ${retained.seen} ${matchNoun(retained.seen)} ${retained.seen === 1 ? 'was' : 'were'} found in the part that was searched; more may exist, so a file missing here is not proven free of them.`)
+    if (truncated) parts.push(`Showing ${retained.kept} of them.`)
+  }
+  if (retained.seen > 0) parts.push('', formatGrepMatches(retained.items))
+  if (truncated) parts.push('', `(${recoveryText(recovery)})`)
+  if (incomplete !== undefined) parts.push('', 'Narrow pattern, path, or include and retry.')
+  return parts.join('\n')
 }
 
-/** Format one already-retained match list for the Native surface. */
-function formatRetainedGrep(retained: RetainedItems<GrepMatch>, spillRef?: SpillRef): string {
-  if (retained.seen === 0) return 'No matches found'
-  return formatGrepOutput(retained, spillRef)
+/** The complete formatted match list saved as the recovery artifact; an incomplete run says so in its header. */
+function formatGrepArtifact(value: GrepOutput, maxLineBytes: number): string {
+  const count = value.matches.length
+  const header = value.incomplete === undefined
+    ? `Found ${count} ${matchNoun(count)}`
+    : `Search incomplete: grep stopped at its time budget before finishing; these are at least the ${count} ${matchNoun(count)} found.`
+  return `${header}\n\n${formatGrepMatches(retainGrepMatches(value.matches, Number.MAX_SAFE_INTEGER, maxLineBytes).items)}`
 }
 
 /**
@@ -246,14 +293,14 @@ export function presentGrepCall(args: { pattern: string; path?: string; include?
  * `presentationMeta` (matches grouped by file, with the truncation signal). A UI
  * without a search card falls back to the raw `tool/result` content, so the view
  * carries no result text of its own. Malformed or absent metadata (an obsolete or
- * hand-edited replayed log) falls back to the generic card.
+ * hand-edited replayed log) and an incomplete search fall back to the generic card.
  *
  * @param _args - the raw tool arguments; unused, the view derives from the result.
  * @param result - the final model-facing tool result carrying the projected metadata.
  * @returns the search card view, or `undefined` for the generic fallback.
  */
 export function presentGrepResult(
-  _args: { pattern: string; path?: string; include?: string },
+  _args: { pattern: string; include?: string },
   result: ToolResult,
 ): SearchResultView | undefined {
   if (result.isError) return undefined
@@ -273,21 +320,29 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
   ctx.systemPrompt.section({
     name: 'tool:grep',
     order: 104,
-    text: 'Use the grep tool — not shell grep or rg — to search file contents. Use read on a matched file when you need surrounding context. If a matching line is truncated, read that path with its line number as offset; continue the same line with line_byte_offset when needed.',
+    text: 'Use the grep tool — not shell grep or rg — to search file contents. Use read on a matched file when you need surrounding context. If a matching line is truncated, read that path with its line number as offset; continue the same line with line_byte_offset when needed. '
+      + 'Hidden files are searched; files the project ignores (.gitignore, .ignore) are skipped unless respectIgnore is false. '
+      + 'A result headed "Search incomplete" was cut by the time budget and lists only what it found: it never proves that a match is absent.',
   })
 
   const tool = defineTool({
     name: 'grep',
     description: 'Search file contents with a ripgrep regular expression. Returns matching lines with line numbers, grouped by file. '
+      + 'Includes hidden files and skips files the project ignores (.gitignore, .ignore) unless respectIgnore is false. '
       + `Returns the first ${caps.maxMatches} matches inline; a capped result reports where the complete match list was saved. `
+      + 'A result headed "Search incomplete" was stopped by the time budget and holds only the matches found so far. '
       + 'Use read on a matched file for surrounding context. For a truncated matching line, use its line number as read offset and continue with line_byte_offset.',
     parameters: {
       pattern: { type: 'string', required: true, description: 'Regular expression to search for (ripgrep syntax).' },
       path: { type: 'string', description: 'File or directory to search. Defaults to the session workspace; a relative path resolves against it.' },
       include: { type: 'string', description: 'One glob filter for which files to search (e.g. "*.ts", "*.{js,jsx}"). Not a list; negation is not supported.' },
+      respectIgnore: {
+        type: 'boolean',
+        description: 'Set false to also search files the project ignores (.gitignore, .ignore). Defaults to true. An explicit file path is searched either way.',
+      },
     },
     timeoutMs: caps.timeoutMs,
-    // Path listing records no file observation; over-cap spilling runs in model-ordered post-execute.
+    // Content search records no file observation; over-cap spilling runs in model-ordered post-execute.
     isConcurrencySafe: () => true,
     output: {
       schema: {
@@ -307,58 +362,68 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
               },
             },
           },
+          incomplete: {
+            type: 'object',
+            additionalProperties: false,
+            properties: { reason: { type: 'string', enum: ['timeout'], required: true } },
+          },
         },
       },
       render: (_args, value) => [{
         type: 'text',
-        text: formatRetainedGrep(retainGrepMatches(value.matches, caps.maxMatches, caps.maxLineBytes)),
+        text: formatGrepOutput(
+          retainGrepMatches(value.matches, caps.maxMatches, caps.maxLineBytes),
+          grepRecovery(undefined, value),
+          value.incomplete,
+        ),
       }],
-      presentationMeta: (_args, value) =>
-        grepSearchMeta(retainGrepMatches(value.matches, caps.maxMatches, caps.maxLineBytes), caps.maxMetaBytes),
+      presentationMeta: (_args, value) => grepSearchMeta(
+        retainGrepMatches(value.matches, caps.maxMatches, caps.maxLineBytes),
+        caps.maxMetaBytes,
+        value.incomplete,
+      ),
     },
     async execute(args, exec) {
       const input = parseGrepArgs(args)
-      const run = await runRipgrep(ctx, exec, 'grep', buildGrepCommand(input, caps.maxLineBytes), caps.rawOutputMaxBytes, caps.graceMs, caps.stderrMaxBytes)
-      if (run.noMatches) return { matches: [] }
-
-      const all: GrepMatch[] = []
-      for (const raw of parseGrepMatches(run.stdout)) {
-        const match: GrepMatch = {
-          path: toWorkdirRelative(raw.path, run.workdir),
-          lineNumber: raw.lineNumber,
-          line: raw.line,
+      const candidates = buildGrepCandidates(input)
+      const trace: SearchTrace = startSearchTrace('grep', ctx, { respectIgnore: input.respectIgnore, candidates: candidates !== undefined })
+      return runTracedSearch(ctx, exec, trace, caps.diagnostics, async () => {
+        const workdir = searchWorkdir(exec)
+        const run = await runSearch<GrepMatch[]>(ctx, exec, [
+          { argv: buildGrepCommand(input, caps.maxLineBytes), records: new GrepRecordParser(workdir) },
+          ...candidates !== undefined ? [{ argv: candidates, records: new PathLineParser(workdir) }] : [],
+        ], searchBudgetMs(caps.timeoutMs, caps.graceMs), caps.rawOutputMaxBytes, caps.graceMs, caps.stderrMaxBytes, trace)
+        let matches = run.records
+        if (candidates !== undefined) {
+          const listed = new Set(run.results[1] as string[])
+          matches = matches.filter(match => listed.has(match.path))
         }
-        all.push(match)
-      }
-      return { matches: all }
+        trace.records = matches.length
+        trace.shown = Math.min(matches.length, caps.maxMatches)
+        if (!run.incomplete) return { matches }
+        if (exec.parent !== undefined) {
+          throw new SearchError(
+            `grep stopped at its time budget before the search finished; the ${matches.length} ${matchNoun(matches.length)} it had found ${matches.length === 1 ? 'is' : 'are'} a lower bound, not the complete result. Narrow pattern, path, or include and retry.`,
+            'SEARCH_INCOMPLETE',
+          )
+        }
+        return { matches, incomplete: { reason: 'timeout' as const } }
+      })
     },
     presentCall: presentGrepCall,
     presentResult: presentGrepResult,
   })
   ctx.tools.register(tool)
 
-  ctx.on('tools/post-execute', async (exec, result, next) => {
-    const decision = await next()
-    const value = acceptedDirectCallValue(ctx, tool, exec, result, decision) as { matches: GrepMatch[] } | undefined
-    if (value === undefined) return decision
-    const matches = value.matches
-    if (matches.length <= caps.maxMatches) return decision
-    // The spill artifact holds the COMPLETE result: preview each line, but keep
-    // every match (no inline cap), so the recovery file is the full search.
-    const previewedAll = matches.map(match => ({ ...match, line: previewLine(match.line, caps.maxLineBytes) }))
-    const spillRef = await trySaveFormattedResult(
-      ctx,
-      exec,
-      'grep-results.txt',
-      `Found ${matches.length} ${matchNoun(matches.length)}\n\n${formatGrepMatches(previewedAll)}`,
-    )
-    return {
-      kind: 'accept',
-      content: [{
-        type: 'text',
-        text: formatRetainedGrep(retainGrepMatches(matches, caps.maxMatches, caps.maxLineBytes), spillRef),
-      }],
-      ...decision.additionalContexts !== undefined ? { additionalContexts: decision.additionalContexts } : {},
-    }
+  registerSearchPostExecute<GrepOutput>(ctx, tool, caps.diagnostics, {
+    suggestedName: 'grep-results.txt',
+    isCapped: value => value.matches.length > caps.maxMatches,
+    artifact: value => formatGrepArtifact(value, caps.maxLineBytes),
+    recovery: grepRecovery,
+    render: (_exec, value, recovery) => formatGrepOutput(
+      retainGrepMatches(value.matches, caps.maxMatches, caps.maxLineBytes),
+      recovery,
+      value.incomplete,
+    ),
   })
 }

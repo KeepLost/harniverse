@@ -27,7 +27,7 @@
 | `@deepseek-ai/dsh-tool-pwsh-persistent` | `pwsh` | `ctx.tools`、`ctx.terminals`、`an owning Agent at execution time` | `tool/call`、`PTY shell state`、`tool/result` | - | 一个按所有者隔离的持久 pwsh 工具；显式部署组合提供 PowerShell 方言 PTY 后端，并可覆盖面向模型的环境描述。 |
 | `@deepseek-ai/dsh-tool-str-replace-editor` | `str_replace_editor` | `ctx.tools`、`ctx.fs` | `tool/call`、`fs/observed after view presence/absence, edit absence, or successful mutation`、`tool/result` | - | 基于文件系统 seam 的独立查看／创建／唯一字面量替换／按行插入工具；可与任何 shell 或终端接口组合。 |
 | `@deepseek-ai/dsh-tool-fs` | `apply_patch`、`edit`、`read`、`read_image`、`write` | `ctx.tools`、`ctx.fs`、`ctx.systemPrompt`、`ctx.attachments (read_image registration)`、`ctx.llm + an image-capable route (read_image execution)` | `tool/call`、`fs/write-intent or fs/edit-intent for mutations`、`fs/observed after read presence/absence or successful file operation`、`durable attachment (read_image)`、`tool/result` | - | 先读后写／编辑策略由 `@deepseek-ai/dsh-fs-observation-policy` 添加；它是一个 `fs/*` 事件门禁插件，不会改变 schema。加载这些工具的部署按预期也应加载该插件。没有 `ctx.attachments` 时 `read_image` 不会注册；其 schema 与路由无关，执行时除非确切路由的模型声明图像输入，否则拒绝。 `apply_patch` 仅在 `applyPatch` 下注册（默认关）；standard、code、cordis 预设开启了它，因此在此一并 harvested。 |
-| `@deepseek-ai/dsh-tool-fs-search` | `glob`、`grep` | `ctx.tools`、`ctx.subprocess`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | glob 和 grep 是无条件可用的发现工具，通过 ctx.subprocess spawn 随包提供的 ripgrep 二进制文件（`@vscode/ripgrep`），并作为普通前台调用运行，绝不作为后台任务；无需在宿主机安装 `rg`，也不经过 shell 层。本目录使用 `sampleOverCapGlobResults: true`；部署必须显式选择该行为。结果超过上限时，会通过可选的 ctx.spillStore 后端保存完整的格式化列表；在共置部署中，如果后端公开本地路径，返回的定位信息可供后续读取／搜索。 |
+| `@deepseek-ai/dsh-tool-fs-search` | `glob`、`grep` | `ctx.tools`、`ctx.subprocess`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | glob 和 grep 是无条件可用的发现工具，通过 ctx.subprocess spawn 随包提供的 ripgrep 二进制文件（`@vscode/ripgrep`），并作为普通前台调用运行，绝不作为后台任务；无需在宿主机安装 `rg`，也不经过 shell 层。本目录使用 `sampleOverCapGlobResults: true`；部署必须显式选择该行为。结果超过上限时，会通过可选的 ctx.spillStore 后端保存完整的格式化列表；两个工具默认都搜索隐藏文件并应用项目的忽略规则，glob 默认不排序；在共置部署中，如果后端公开本地路径，返回的定位信息可供后续读取／搜索。 |
 | `@deepseek-ai/dsh-tool-terminal` | `terminal_close`、`terminal_list`、`terminal_open`、`terminal_read`、`terminal_send`、`terminal_signal` | `ctx.tools`、`ctx.terminals`、`ctx.systemPrompt`、`ctx.jobs at call time for run_in_background` | `tool/call`、`tool/result` | - | 这 6 个终端工具需要选择启用，用于补充一次性 bash／文件系统工具。`terminal_send(run_in_background: true)` 会注册到 `ctx.jobs`；schema 不包含 TUI、具名按键序列、BEL、调整尺寸、自动启动和跨 agent 共享。 |
 | `@deepseek-ai/dsh-tool-goal` | `create_goal`、`get_goal`、`update_goal` | `ctx.tools`、`ctx.agents`、`ctx.goals`、`ctx.systemPrompt`、`ctx.sessionProjections`、`a calling Agent in an authorized open turn` | `tool/call`、`goal/change for mutations`、`tool/result` | - | create、edit 和 resume 要求直接来自人类的根权限；complete、blocked 和 pause 也接受确切的当前 Goal Round。blocked 的默认下限是 3 个获准的 Round。 |
 | `@deepseek-ai/dsh-tool-scheduler` | `schedule_create`、`schedule_delete`、`schedule_list`、`schedule_update` | `ctx.tools`、`ctx.scheduler`（web-app bundle）、开放回合中的调用 Agent | `tool/call`、`schedule store create or delete`、`tool/result` | - | 与 dsh-tool-goal 一样按预设选配：宿主调度服务保持在宿主平面，本行决定 agent 可见性，minimal Profile 因此保持两工具契约。create 接受 run_at 或 after_minutes，可加 every_minutes（最小 5 分钟）；也可用 local_time，可选 weekdays 和 time_zone。list、update 与 delete 按调用会话的归属过滤；update 仅编辑 prompt 与暂停/恢复状态（人工可在管理页修改规则，目标在创建时固定）。 |
@@ -798,7 +798,7 @@ Source: [`packages/fs/tool-fs/src/index.ts`](../packages/fs/tool-fs/src/index.ts
 
 ### `glob`
 
-查找路径匹配 glob 模式的文件。只返回匹配的文件路径，绝不返回目录；包括隐藏文件和被忽略的文件，但排除 VCS 元数据目录。最多按修改时间顺序返回 100 条路径；如果结果更多，则改为返回从顶层条目中抽样的 100 条路径，说明已抽样，并报告完整排序列表的保存位置。该工具不枚举目录条目。
+查找路径匹配 glob 模式的文件。只返回匹配的文件路径，绝不返回目录；包括隐藏文件，并跳过项目忽略的文件（.gitignore、.ignore），除非 respectIgnore 为 false（VCS 元数据目录始终排除）。除非设置了 sort，否则最多 100 条路径按不作保证的顺序返回；如果结果更多，则改为返回从顶层条目中抽样的 100 条路径，说明已抽样，并报告完整列表的保存位置。以 "Search incomplete" 开头的结果是被时间预算停止的，只包含目前已找到的路径。该工具不枚举目录条目。
 
 ```json
 {
@@ -811,6 +811,19 @@ Source: [`packages/fs/tool-fs/src/index.ts`](../packages/fs/tool-fs/src/index.ts
     "path": {
       "type": "string",
       "description": "Directory to search in. Defaults to the session workspace; a relative path resolves against it."
+    },
+    "sort": {
+      "type": "string",
+      "description": "Order of the result. Omit for the fastest listing, in an unspecified order. \"modified-asc\" lists oldest first (the order the tool used to return by default) and \"modified-desc\" newest first; both read every file's modification time before the first path is listed and are slower.",
+      "enum": [
+        "none",
+        "modified-asc",
+        "modified-desc"
+      ]
+    },
+    "respectIgnore": {
+      "type": "boolean",
+      "description": "Set false to also list files the project ignores (.gitignore, .ignore). Defaults to true."
     }
   },
   "required": [
@@ -823,7 +836,7 @@ Source: [`packages/fs/tool-fs/src/index.ts`](../packages/fs/tool-fs/src/index.ts
 
 ### `grep`
 
-使用 ripgrep 正则表达式搜索文件内容。返回带行号的匹配行，并按文件分组。前 250 条匹配会直接返回；结果达到上限时会报告完整匹配列表的保存位置。如需周边上下文，请对匹配的文件使用 read。对于被截断的匹配行，将其行号作为 read offset，并使用 line_byte_offset 继续读取。
+使用 ripgrep 正则表达式搜索文件内容。返回带行号的匹配行，并按文件分组。包括隐藏文件，并跳过项目忽略的文件（.gitignore、.ignore），除非 respectIgnore 为 false。前 250 条匹配会直接返回；结果达到上限时会报告完整匹配列表的保存位置。以 "Search incomplete" 开头的结果是被时间预算停止的，只包含目前已找到的匹配。如需周边上下文，请对匹配的文件使用 read。对于被截断的匹配行，将其行号作为 read offset，并使用 line_byte_offset 继续读取。
 
 ```json
 {
@@ -840,6 +853,10 @@ Source: [`packages/fs/tool-fs/src/index.ts`](../packages/fs/tool-fs/src/index.ts
     "include": {
       "type": "string",
       "description": "One glob filter for which files to search (e.g. \"*.ts\", \"*.{js,jsx}\"). Not a list; negation is not supported."
+    },
+    "respectIgnore": {
+      "type": "boolean",
+      "description": "Set false to also search files the project ignores (.gitignore, .ignore). Defaults to true. An explicit file path is searched either way."
     }
   },
   "required": [

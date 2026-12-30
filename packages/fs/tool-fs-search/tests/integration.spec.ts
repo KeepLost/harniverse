@@ -3,8 +3,11 @@
  * ripgrep binary (`@vscode/ripgrep`), exercised through `ctx.tools.execute()`.
  * These verify the WORLD — actual files on disk are discovered and grepped,
  * hostile patterns stay inert (they are plain argv elements; there is no
- * shell layer to escape), and real `rg` stderr classifies into the
- * `SEARCH_*` vocabulary. The binary ships inside the npm dependency, so the
+ * shell layer to escape), real `rg` stderr classifies into the
+ * `SEARCH_*` vocabulary, the project's ignore rules shape both tools' scope
+ * exactly as ripgrep applies them (including the whitelist override a positive
+ * `--glob` would otherwise cause), the requested orders hold, and a large
+ * real result streams through the pipe to a complete artifact. The binary ships inside the npm dependency, so the
  * suite runs on every platform without a system `rg` install; the
  * fake-service suite (tools.spec.ts) carries the coverage gate.
  */
@@ -72,15 +75,23 @@ describe('search tools over the real subprocess service + the packaged rg', () =
   })
 
   describe('glob', () => {
-    it('discovers files by pattern, sorted by modification time, hidden included, .git excluded', async () => {
+    it('discovers files by pattern, hidden included, .git excluded', async () => {
       const result = await call('glob', { pattern: '**/*.ts' }, agent())
       expect(result.isError).toBe(false)
-      const paths = text(result).split('\n')
-      expect(paths.indexOf(join('src', 'alpha.ts'))).toBeLessThan(paths.indexOf(join('src', 'beta.ts')))
-      expect(paths).toContain('.hidden.ts')
-      expect(paths).toContain(join('spaced dir', "wei'rd name.ts"))
-      expect(paths).not.toContain(join('.git', 'config.ts'))
-      expect(paths).not.toContain('notes.md')
+      const paths = text(result).split('\n').sort()
+      expect(paths).toEqual(['.hidden.ts', join('spaced dir', "wei'rd name.ts"), join('src', 'alpha.ts'), join('src', 'beta.ts')])
+    })
+
+    it('the same pattern yields the same files in the default and both requested orders, oldest and newest first', async () => {
+      const unordered = await call('glob', { pattern: '**/*.ts' }, agent())
+      const oldestFirst = await call('glob', { pattern: '**/*.ts', sort: 'modified-asc' }, agent())
+      const newestFirst = await call('glob', { pattern: '**/*.ts', sort: 'modified-desc' }, agent())
+      expect(text(unordered).split('\n').sort()).toEqual(text(oldestFirst).split('\n').sort())
+      expect(text(oldestFirst).split('\n').sort()).toEqual(text(newestFirst).split('\n').sort())
+      const oldest = text(oldestFirst).split('\n')
+      expect(oldest.indexOf(join('src', 'alpha.ts'))).toBeLessThan(oldest.indexOf(join('src', 'beta.ts')))
+      const newest = text(newestFirst).split('\n')
+      expect(newest.indexOf(join('src', 'beta.ts'))).toBeLessThan(newest.indexOf(join('src', 'alpha.ts')))
     })
 
     it('scopes to a directory search root (path arg)', async () => {
@@ -178,6 +189,147 @@ describe('search tools over the real subprocess service + the packaged rg', () =
       const result = await call('grep', { pattern: 'x', path: 'no-such-dir' })
       expect(result.isError).toBe(true)
       expect(result.error).toMatchObject({ info: { code: 'SEARCH_FAILED' } })
+    })
+  })
+
+  describe('project ignore rules', () => {
+    /** A git workspace whose root and one subdirectory carry ignore rules. */
+    let repo: string
+    const repoAgent = () => ({ session: { header: { id: 'session-int', cwd: repo } } })
+    const lines = (result: { content: { type: string; text?: string }[] }): string[] => text(result).split('\n')
+
+    beforeEach(async () => {
+      repo = await mkdtemp(join(tmpdir(), 'dsh-search-ignore-'))
+      await mkdir(join(repo, '.git'), { recursive: true })
+      await mkdir(join(repo, 'build'), { recursive: true })
+      await mkdir(join(repo, 'sub'), { recursive: true })
+      await writeFile(join(repo, '.gitignore'), 'ignored.ts\nbuild/\n*.log\n!keep.log\n')
+      await writeFile(join(repo, 'sub', '.gitignore'), 'local.txt\n')
+      for (const file of ['source.ts', 'ignored.ts', '.hidden.ts', 'build/generated.ts', 'keep.log', 'other.log', 'sub/kept.ts', 'sub/local.txt', 'sub/ignored.ts']) {
+        await writeFile(join(repo, file), 'sample needle\n')
+      }
+      await writeFile(join(repo, '.git', 'config.ts'), 'needle\n')
+    })
+
+    afterEach(async () => {
+      await rm(repo, { recursive: true, force: true })
+    })
+
+    it('glob skips ignored files and directories that the pattern would otherwise re-include', async () => {
+      // A positive --glob is a whitelist in ripgrep: without the candidate
+      // pass, `ignored.ts` and `sub/ignored.ts` would come back.
+      const result = await call('glob', { pattern: '*.ts' }, repoAgent())
+      expect(result.isError).toBe(false)
+      expect(lines(result).sort()).toEqual(['.hidden.ts', join('sub', 'kept.ts'), 'source.ts'].sort())
+      const everything = await call('glob', { pattern: '*' }, repoAgent())
+      // Every file that is not ignored, at any depth.
+      expect(lines(everything).sort()).toEqual(['.gitignore', '.hidden.ts', 'keep.log', 'source.ts', join('sub', '.gitignore'), join('sub', 'kept.ts')].sort())
+    })
+
+    it('glob honors ignore rules in a subdirectory and outside a git repository', async () => {
+      const sub = await call('glob', { pattern: '*.txt', path: 'sub' }, repoAgent())
+      expect(text(sub)).toBe('No files found')
+      // The same workspace without its .git directory: the .gitignore files still apply.
+      await rm(join(repo, '.git'), { recursive: true, force: true })
+      // Without the rules, sub/local.txt would be listed.
+      const noGit = await call('glob', { pattern: '*.txt' }, repoAgent())
+      expect(text(noGit)).toBe('No files found')
+    })
+
+    it('glob with respectIgnore false lists the ignored files too, in one exact search', async () => {
+      const result = await call('glob', { pattern: '*.ts', respectIgnore: false }, repoAgent())
+      expect(lines(result).sort()).toEqual(['.hidden.ts', join('build', 'generated.ts'), join('sub', 'ignored.ts'), join('sub', 'kept.ts'), 'ignored.ts', 'source.ts'].sort())
+      // VCS metadata stays excluded even when the rules are off.
+      expect(lines(result)).not.toContain(join('.git', 'config.ts'))
+    })
+
+    it('grep with an include filter skips ignored files that the filter would otherwise re-include', async () => {
+      const result = await call('grep', { pattern: 'needle', include: '*.ts' }, repoAgent())
+      expect(result.isError).toBe(false)
+      expect(text(result)).toContain('Found 3 matches\n\n')
+      for (const file of ['.hidden.ts', join('sub', 'kept.ts'), 'source.ts']) expect(text(result)).toContain(`${file}\nLine 1: sample needle`)
+      expect(text(result)).not.toContain('ignored.ts')
+      expect(text(result)).not.toContain('generated.ts')
+    })
+
+    it('grep searches hidden files, skips ignored files, and never descends into VCS metadata', async () => {
+      const result = await call('grep', { pattern: 'needle' }, repoAgent())
+      expect(result.isError).toBe(false)
+      expect(text(result)).toContain('.hidden.ts\nLine 1: sample needle')
+      expect(text(result)).toContain('keep.log\nLine 1: sample needle')
+      expect(text(result)).not.toContain('other.log')
+      expect(text(result)).not.toContain('ignored.ts')
+      expect(text(result)).not.toContain('config.ts')
+    })
+
+    it('grep with respectIgnore false searches the ignored files too', async () => {
+      const result = await call('grep', { pattern: 'needle', respectIgnore: false, include: '*.txt' }, repoAgent())
+      expect(text(result)).toContain('local.txt\nLine 1: sample needle')
+      expect(text(result)).not.toContain('config.ts')
+    })
+
+    it('an explicitly named ignored file is still searched', async () => {
+      const result = await call('grep', { pattern: 'needle', path: 'ignored.ts' }, repoAgent())
+      expect(text(result)).toBe('Found 1 match\n\nignored.ts\nLine 1: sample needle')
+    })
+
+    it('a failing search reports a ripgrep error without the ignore rules hiding it', async () => {
+      const result = await call('grep', { pattern: 'x', path: 'no-such-dir' }, repoAgent())
+      expect(result.isError).toBe(true)
+      expect(result.error).toMatchObject({ info: { code: 'SEARCH_FAILED' } })
+    })
+  })
+
+  describe('large results through the real pipe', () => {
+    it('a grep with more matches than the inline cap keeps every match in the value and the complete artifact', async () => {
+      const total = 5_000
+      await writeFile(join(dir, 'many.txt'), 'needle\n'.repeat(total))
+      const { ctx: wide } = await (async () => {
+        const ctx = new Context()
+        await ctx.plugin(SystemPrompt)
+        await ctx.plugin(ToolRuntime)
+        await ctx.plugin(LocalSubprocessRuntime)
+        const { SpillLocator } = await import('@deepseek-ai/dsh-spill')
+        void SpillLocator
+        const { default: LocalSpill } = await import('@deepseek-ai/dsh-spill-local')
+        await ctx.plugin(LocalSpill, { root: join(dir, 'artifacts'), cleanupPeriodDays: 0 })
+        await ctx.plugin(ToolFsSearch, { sampleOverCapGlobResults: true })
+        return { ctx }
+      })()
+      const result = await wide.tools.execute({
+        signal: testToolSignal,
+        callId: CallId('it-many'),
+        name: 'grep',
+        arguments: { pattern: 'needle', path: 'many.txt' },
+        agent: agent() as never,
+      })
+      expect(result.isError).toBe(false)
+      const value = result.value as { matches: unknown[] }
+      expect(value.matches).toHaveLength(total)
+      expect(text(result)).toContain(`Found 250 of ${total} matches`)
+      expect(text(result)).toContain('Full grep result stored at:')
+      expect(result.artifact).toBeUndefined()
+    })
+
+    it('a search whose raw output passes the byte cap fails at once with SEARCH_RAW_OUTPUT_OVERFLOW', async () => {
+      await writeFile(join(dir, 'many.txt'), 'needle\n'.repeat(2_000))
+      const ctx = new Context()
+      await ctx.plugin(SystemPrompt)
+      await ctx.plugin(ToolRuntime)
+      await ctx.plugin(LocalSubprocessRuntime)
+      await ctx.plugin(ToolFsSearch, { sampleOverCapGlobResults: true, rawOutputMaxBytes: 1_000 })
+      const started = performance.now()
+      const result = await ctx.tools.execute({
+        signal: testToolSignal,
+        callId: CallId('it-overflow'),
+        name: 'grep',
+        arguments: { pattern: 'needle', path: 'many.txt' },
+        agent: agent() as never,
+      })
+      expect(result.isError).toBe(true)
+      expect(result.error).toMatchObject({ info: { code: 'SEARCH_RAW_OUTPUT_OVERFLOW' } })
+      // The search was stopped as the cap was passed, not run to completion.
+      expect(performance.now() - started).toBeLessThan(5_000)
     })
   })
 

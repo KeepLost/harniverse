@@ -794,7 +794,7 @@ The read-before-write/edit policy is added by `@deepseek-ai/dsh-fs-observation-p
 
 ### `glob`
 
-Find files whose paths match a glob pattern. Returns matching file paths — never directories — including hidden and ignored files (VCS metadata directories are excluded). Up to 100 paths come back in modification-time order; a larger result instead returns 100 paths sampled across top-level entries, says so, and reports where the complete sorted list was saved. This tool does not enumerate directory entries.
+Find files whose paths match a glob pattern. Returns matching file paths — never directories — including hidden files, and skipping files the project ignores (.gitignore, .ignore) unless respectIgnore is false (VCS metadata directories are always excluded). Up to 100 paths come back in an unspecified order unless sort is set; a larger result instead returns 100 paths sampled across top-level entries, says so, and reports where the complete list was saved. A result headed "Search incomplete" was stopped by the time budget and holds only the paths found so far. This tool does not enumerate directory entries.
 
 ```json
 {
@@ -807,6 +807,19 @@ Find files whose paths match a glob pattern. Returns matching file paths — nev
     "path": {
       "type": "string",
       "description": "Directory to search in. Defaults to the session workspace; a relative path resolves against it."
+    },
+    "sort": {
+      "type": "string",
+      "description": "Order of the result. Omit for the fastest listing, in an unspecified order. \"modified-asc\" lists oldest first (the order the tool used to return by default) and \"modified-desc\" newest first; both read every file's modification time before the first path is listed and are slower.",
+      "enum": [
+        "none",
+        "modified-asc",
+        "modified-desc"
+      ]
+    },
+    "respectIgnore": {
+      "type": "boolean",
+      "description": "Set false to also list files the project ignores (.gitignore, .ignore). Defaults to true."
     }
   },
   "required": [
@@ -819,7 +832,7 @@ Source: [`packages/fs/tool-fs-search/src/index.ts`](../packages/fs/tool-fs-searc
 
 ### `grep`
 
-Search file contents with a ripgrep regular expression. Returns matching lines with line numbers, grouped by file. Returns the first 250 matches inline; a capped result reports where the complete match list was saved. Use read on a matched file for surrounding context. For a truncated matching line, use its line number as read offset and continue with line_byte_offset.
+Search file contents with a ripgrep regular expression. Returns matching lines with line numbers, grouped by file. Includes hidden files and skips files the project ignores (.gitignore, .ignore) unless respectIgnore is false. Returns the first 250 matches inline; a capped result reports where the complete match list was saved. A result headed "Search incomplete" was stopped by the time budget and holds only the matches found so far. Use read on a matched file for surrounding context. For a truncated matching line, use its line number as read offset and continue with line_byte_offset.
 
 ```json
 {
@@ -836,6 +849,10 @@ Search file contents with a ripgrep regular expression. Returns matching lines w
     "include": {
       "type": "string",
       "description": "One glob filter for which files to search (e.g. \"*.ts\", \"*.{js,jsx}\"). Not a list; negation is not supported."
+    },
+    "respectIgnore": {
+      "type": "boolean",
+      "description": "Set false to also search files the project ignores (.gitignore, .ignore). Defaults to true. An explicit file path is searched either way."
     }
   },
   "required": [

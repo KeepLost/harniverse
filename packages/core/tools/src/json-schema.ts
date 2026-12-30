@@ -87,15 +87,27 @@ const ANNOTATION_KEYWORDS = new Set(['description', 'title', 'default', 'example
 const SCHEMA_TYPES: readonly JsonSchemaType[] = ['object', 'array', 'string', 'number', 'integer', 'boolean', 'null']
 
 /* jscpd:ignore-start -- this realm boundary mirrors the session-owned lossless-JSON intrinsic test */
+/**
+ * Prototypes proven to carry a realm's native `Array` or `Object`
+ * constructor, by identity. The proof is permanent — a native function's
+ * `prototype` is non-writable, and the `constructor` property of an
+ * intrinsic prototype is non-writable and non-configurable — so the expensive
+ * native-source check runs once per prototype instead of once per value.
+ */
+const nativeConstructorPrototypes = new WeakMap<object, 'Array' | 'Object'>()
+
 /** Whether a realm-owned intrinsic prototype is backed by its native constructor. */
 function hasIntrinsicConstructor(prototype: object, name: 'Array' | 'Object'): boolean {
+  if (nativeConstructorPrototypes.get(prototype) === name) return true
   const descriptor = Object.getOwnPropertyDescriptor(prototype, 'constructor')
   const constructor: unknown = descriptor?.value
   if (typeof constructor !== 'function') return false
   try {
-    return constructor.name === name
+    const proven = constructor.name === name
       && constructor.prototype === prototype
       && Function.prototype.toString.call(constructor) === `function ${name}() { [native code] }`
+    if (proven) nativeConstructorPrototypes.set(prototype, name)
+    return proven
   } catch {
     return false
   }

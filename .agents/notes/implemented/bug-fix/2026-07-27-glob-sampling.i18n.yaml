@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-07-27-glob-sampling.md
-2026-07-27-glob-sampling.md: 67912cf290b127a96819d57f30387197af68323d
-2026-07-27-glob-sampling.zh.md: b8d7bbe1bc70e94cc4239867244be554eaf33e63
+2026-07-27-glob-sampling.md: 02694a3f0aa64b89d003de09ddd566294c294b61
+2026-07-27-glob-sampling.zh.md: edae1f0e1254b2710cbe2864e067a60234b12c60
