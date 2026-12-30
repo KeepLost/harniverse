@@ -32,6 +32,8 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 // opportunistically (the documented `ctx.get` pattern), never as a hard dep.
 import type {} from '@deepseek-ai/dsh-working-directory'
 
+import { SANDBOX_MODES } from './session-mode.ts'
+
 export { SANDBOX_MODES, effectiveSandboxMode, setSandboxMode } from './session-mode.ts'
 
 /** Resolve filesystem identity before lexical normalization can erase symlink-sensitive components. */
@@ -115,6 +117,14 @@ export interface SandboxPolicyRequest {
   mode?: SandboxMode
 }
 
+/** The earliest mode in {@link SANDBOX_MODES} order among the arguments. */
+function narrowestMode(first: SandboxMode, ...others: readonly SandboxMode[]): SandboxMode {
+  return others.reduce(
+    (strictest, mode) => SANDBOX_MODES.indexOf(mode) < SANDBOX_MODES.indexOf(strictest) ? mode : strictest,
+    first,
+  )
+}
+
 /**
  * The sandbox-policy service (`ctx.sandboxPolicy`). Owns the deployment
  * default mode, fallback workspace root, and current request-time policy
@@ -139,7 +149,7 @@ export class SandboxPolicyService extends Service {
   readonly additionalWritableRoots: readonly string[] | undefined
   /** Independently owned grants for each live Session; never restored from its log. */
   private readonly writableRootRegistrations = new WeakMap<Session, Map<symbol, string>>()
-  private readonly writeLimits = new Set<symbol>()
+  private readonly limits = new Map<symbol, SandboxMode>()
   constructor(ctx: Context, config: Config) {
     super(ctx, 'sandboxPolicy')
     // schemastery (static Config) already filled `mode`; the cast records that
@@ -168,12 +178,30 @@ export class SandboxPolicyService extends Service {
    * @returns the caller-owned disposer; concurrent limits remain in force.
    */
   limitWrites(): () => void {
+    return this.limitMode('workspace-write')
+  }
+
+  /**
+   * Cap this instance's future resolutions at one mode, so no session, explicit
+   * override or delegated child resolves wider; a narrower standing or requested
+   * mode stays as it is.
+   * @param mode - the widest mode any later resolution may return.
+   * @returns the caller-owned disposer; the strictest concurrent limit wins.
+   */
+  limitMode(mode: SandboxMode): () => void {
     const key = Symbol()
     const dispose = this.ctx.effect(() => {
-      this.writeLimits.add(key)
-      return () => { this.writeLimits.delete(key) }
-    }, 'sandboxPolicy.limitWrites()')
+      this.limits.set(key, mode)
+      return () => { this.limits.delete(key) }
+    }, 'sandboxPolicy.limitMode()')
     return () => { void dispose() }
+  }
+
+  /** The strictest active instance limit, or `undefined` when none is registered. */
+  private limitFor(): SandboxMode | undefined {
+    let strictest: SandboxMode | undefined
+    for (const limit of this.limits.values()) strictest = strictest === undefined ? limit : narrowestMode(strictest, limit)
+    return strictest
   }
 
   /**
@@ -204,12 +232,12 @@ export class SandboxPolicyService extends Service {
       : resolveAdditionalWritableRoots([...(this.additionalWritableRoots ?? []), ...registrations.values()])
     const standing = (session === undefined ? undefined : this.overrideOf(session)) ?? this.defaultMode
     const mode = request.mode ?? standing
+    const limit = this.limitFor()
     const directory = session === undefined
       ? undefined
       : this.ctx.get('workingDirectory')?.directoryOf(session) ?? session.header.cwd
     return {
-      mode: this.writeLimits.size === 0 ? mode
-        : standing === 'read-only' || mode === 'read-only' ? 'read-only' : 'workspace-write',
+      mode: limit === undefined ? mode : narrowestMode(limit, standing, mode),
       workspaceRoot: resolveWorkspaceRoot(directory ?? this.workspaceRoot),
       ...additionalWritableRoots === undefined ? {} : { additionalWritableRoots },
       ...session === undefined ? {} : { sessionId: session.id },

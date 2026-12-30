@@ -82,6 +82,23 @@ describe('SandboxPolicyService', () => {
     await ctx.fiber.dispose()
   })
 
+  it('narrows every resolution to the strictest active limit, including explicit overrides', async () => {
+    const ctx = await mounted({ mode: 'danger-full-access' })
+    const target = session('restricted')
+    const readOnly = ctx.sandboxPolicy.limitMode('read-only')
+    const writes = ctx.sandboxPolicy.limitMode('workspace-write')
+    expect(ctx.sandboxPolicy.resolve({ mode: 'danger-full-access' }).mode).toBe('read-only')
+    expect(ctx.sandboxPolicy.resolve({ session: target }).mode).toBe('read-only')
+    readOnly()
+    expect(ctx.sandboxPolicy.resolve({ mode: 'danger-full-access' }).mode).toBe('workspace-write')
+    setSandboxMode(target, 'read-only')
+    expect(ctx.sandboxPolicy.resolve({ session: target }).mode).toBe('read-only')
+    writes()
+    expect(ctx.sandboxPolicy.resolve({ session: target }).mode).toBe('read-only')
+    expect(ctx.sandboxPolicy.resolve({ mode: 'danger-full-access' }).mode).toBe('danger-full-access')
+    await ctx.fiber.dispose()
+  })
+
   it('defaults to read-only under the process cwd', async () => {
     const ctx = await mounted()
     expect(ctx.sandboxPolicy.defaultMode).toBe('read-only')
