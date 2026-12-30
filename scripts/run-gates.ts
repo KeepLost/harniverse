@@ -23,6 +23,7 @@ export type Mode =
   | 'ci-artifacts'
   | 'ci-consumers'
   | 'ci-web-shard'
+  | 'ci-long-session'
   | 'ci-windows-blocking'
   | 'ci-windows-complete'
   | 'ci-windows-observational'
@@ -111,6 +112,7 @@ function parseMode(raw: string | undefined): Mode {
     case 'ci-artifacts':
     case 'ci-consumers':
     case 'ci-web-shard':
+    case 'ci-long-session':
     case 'ci-windows-blocking':
     case 'ci-windows-complete':
     case 'ci-windows-observational':
@@ -224,6 +226,8 @@ export function gatesForMode(selected: Mode): Gate[] {
       return ciConsumerGates()
     case 'ci-web-shard':
       return ciWebShardGates()
+    case 'ci-long-session':
+      return ciLongSessionGates()
     case 'ci-windows-blocking':
       return ciWindowsBlockingGates()
     case 'ci-windows-complete':
@@ -471,8 +475,31 @@ function ciConsumerGates(): Gate[] {
   ]
 }
 
+/** The browser scenario that owns the ultra-long session budget; it runs in its own job under a heap cap. */
+const LONG_SESSION_SCENARIO = 'apps/web/tests/long-session-send.e2e.ts'
+
+/**
+ * Build once, then run only the ultra-long session scenario under a bounded
+ * Node heap: a Host that balloons while loading or serving the session fails
+ * the job as an out-of-memory crash instead of a slow runner.
+ * @returns the build gate and the capped long-session gate.
+ */
+function ciLongSessionGates(): Gate[] {
+  return [ciBuildGate(), {
+    id: 'web-long-session',
+    label: 'web long session send',
+    displayCommand: `DSH_SNAPSHOT=replay pnpm exec vitest run --config vitest.web.config.ts --silent=false ${LONG_SESSION_SCENARIO}`,
+    ...pnpmInvocation([
+      'exec', 'vitest', 'run', '--config', 'vitest.web.config.ts', '--silent=false', LONG_SESSION_SCENARIO,
+    ]),
+    env: { DSH_SNAPSHOT: 'replay', NODE_OPTIONS: '--max-old-space-size=3072' },
+    needs: ['build'],
+  }]
+}
+
 function webSnapshotGate(needs: string[], allowFailure = false, shard?: string): Gate {
-  const shardArgs = shard === undefined ? [] : [`--shard=${shard}`]
+  // The long-session scenario runs alone in its own job; the shards skip it.
+  const shardArgs = shard === undefined ? [] : [`--shard=${shard}`, '--exclude', LONG_SESSION_SCENARIO]
   return {
     id: 'web-snapshot',
     label: 'web browser snapshot',

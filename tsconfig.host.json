@@ -19,6 +19,7 @@
     "apps/web/tests/declared-reasoning.e2e.ts",
     "apps/web/tests/preparing-tool-row.e2e.ts",
     "apps/web/tests/support.ts",
+    "apps/web/tests/session-resume.e2e.ts",
     "apps/web/tests/scaffold-hermetic.e2e.ts",
     "apps/web/tests/seed-realize.spec.ts",
     "apps/web/tests/minimal-preset.snapshot.ts",
@@ -65,6 +66,7 @@
     "apps/web/tests/markdown-images.e2e.ts",
     "apps/web/tests/math-rendering.e2e.ts",
     "apps/web/tests/markdown-cjk-strong.e2e.ts",
+    "apps/web/tests/long-session-send.e2e.ts",
     "apps/web/tests/markdown-cjk-strong-open.e2e.ts",
     "apps/web/tests/markdown-inline-code-links.e2e.ts",
     "apps/web/tests/queue-actions.e2e.ts",
@@ -179,6 +181,9 @@
     // Host leaf of the split session-reading package: the sessionReading
     // Remote service that api-remotes forwards change signals for.
     { "path": "./packages/client/session-reading/tsconfig.host.json" },
+    // Host leaf of the split session-resume package: the /resume command, the
+    // running markers, and the startup scan (Host aggregate).
+    { "path": "./packages/session/session-resume/tsconfig.host.json" },
     { "path": "./packages/typert/loader" },
     { "path": "./packages/session/session-import" },
     { "path": "./packages/session/session-persistence" },

@@ -41,7 +41,7 @@ The calibration on 2026-09-26 used Linux x64, Node v24.14.0, pnpm 11.7.0, and Pl
 
 ## Consequences
 
-Pull requests now receive a blocking Linux performance signal focused on the I/O paths most visible to coding-agent users. The gate adds three hosted jobs and each job repeats install/build setup, but the families run in parallel and cannot consume one another's memory. The current scope deliberately leaves MCP discovery, cold history, browser startup-only analysis, and high-cardinality long-session diagnostics outside the blocking timing contract; those remain candidates for separately calibrated evidence when a concrete regression justifies them.
+Pull requests now receive a blocking Linux performance signal focused on the I/O paths most visible to coding-agent users. The gate adds three hosted jobs and each job repeats install/build setup, but the families run in parallel and cannot consume one another's memory. The current scope deliberately leaves MCP discovery, cold history, browser startup-only analysis, and high-cardinality long-session diagnostics outside the blocking timing contract; those remain candidates for separately calibrated evidence when a concrete regression justifies them. Cold history and long sessions later received their own blocking gate, the [long-session send gate](2026-12-30-long-session-send-gate.md), after a production incident; the benchmarks here do not cover them.
 
 ## Testing
 

@@ -41,7 +41,7 @@ Harniverse 原有按需启用的浏览器性能诊断和一份简短的 Python S
 
 ## Consequences
 
-PR 现在获得一组面向 coding-agent 用户最可感知 I/O 路径的 Linux blocking performance signal。门禁增加三个 hosted job，每个 job 会重复 install/build，但三个族并行运行，且不会互相争抢内存。本次范围有意不把 MCP discovery、cold history、仅浏览器启动分析和高基数长会话诊断纳入 blocking timing contract；当具体回归证明有必要时，再为它们单独校准证据。
+PR 现在获得一组面向 coding-agent 用户最可感知 I/O 路径的 Linux blocking performance signal。门禁增加三个 hosted job，每个 job 会重复 install/build，但三个族并行运行，且不会互相争抢内存。本次范围有意不把 MCP discovery、cold history、仅浏览器启动分析和高基数长会话诊断纳入 blocking timing contract；当具体回归证明有必要时，再为它们单独校准证据。cold history 与长会话后来在一次生产事故之后获得了各自的阻断门禁，即[长会话发送门禁](2026-12-30-long-session-send-gate.md)；这里的基准不覆盖它们。
 
 ## Testing
 

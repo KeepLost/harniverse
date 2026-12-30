@@ -308,13 +308,28 @@ describe('CI web shard graph', () => {
     const web = subject.find(item => item.id === 'web-snapshot')
     expect(web?.args).toEqual([
       '/private/pnpm.cjs',
-      'exec', 'vitest', 'run', '--config', 'vitest.web.config.ts', '--shard=2/3',
+      'exec', 'vitest', 'run', '--config', 'vitest.web.config.ts', '--shard=2/3', '--exclude',
+      'apps/web/tests/long-session-send.e2e.ts',
     ])
     expect(web?.displayCommand).toBe(
       'DSH_SNAPSHOT=replay pnpm exec vitest run --config vitest.web.config.ts --shard=2/3',
     )
     expect(web?.env).toEqual({ DSH_SNAPSHOT: 'replay' })
     expect(web?.needs).toEqual(['build'])
+  })
+
+  it('runs the long session scenario alone under a bounded heap', () => {
+    const subject = withPnpmEntrypoint(() => gatesForMode('ci-long-session'))
+
+    expect(subject.map(item => item.id)).toEqual(['build', 'web-long-session'])
+    const gate = subject.find(item => item.id === 'web-long-session')
+    expect(gate?.args).toEqual([
+      '/private/pnpm.cjs',
+      'exec', 'vitest', 'run', '--config', 'vitest.web.config.ts', '--silent=false', 'apps/web/tests/long-session-send.e2e.ts',
+    ])
+    expect(gate?.env).toEqual({ DSH_SNAPSHOT: 'replay', NODE_OPTIONS: '--max-old-space-size=3072' })
+    expect(gate?.allowFailure).toBeFalsy()
+    expect(gate?.needs).toEqual(['build'])
   })
 
   it('rejects a missing or out-of-range shard assignment', () => {
